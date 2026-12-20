@@ -1,12 +1,14 @@
-//! Registration, editing, classification and search use cases.
+//! Registration, editing, classification, trash and search use cases.
 
 mod labels;
 mod search;
+mod trash;
 
 pub use crate::labels::{LabelError, LabelStore};
 pub use crate::search::{
     BrowsePage, ReferenceSearch, SearchFilter, SearchPage, SearchRequest, SearchResults, SearchSort,
 };
+pub use crate::trash::{TrashEntry, TrashError, TrashStore};
 
 use reference_domain::{Bibliography, CitationKey, Reference, ReferenceId};
 use thiserror::Error;
@@ -23,7 +25,7 @@ pub trait ReferenceStore {
         work: &Bibliography,
     ) -> Result<Option<ReferenceId>, Self::Error>;
 
-    /// Read all references in registration order.
+    /// Read all active references in registration order.
     fn list(&self) -> Result<Vec<Reference>, Self::Error>;
 }
 
@@ -31,7 +33,7 @@ pub trait ReferenceStore {
 pub enum EditOutcome {
     /// The replacement was committed.
     Updated,
-    /// The original ID is absent.
+    /// The original ID is absent or in the trash.
     NotFound,
     /// The stored record no longer matches the one the user saw.
     Conflict,
@@ -53,7 +55,7 @@ pub enum EditError<E> {
     /// The new title is blank.
     #[error("a title is required")]
     InvalidTitle,
-    /// The selected record is missing.
+    /// The selected record is missing or in the trash.
     #[error("reference not found")]
     NotFound,
     /// Another writer changed this record since it was opened.
@@ -70,7 +72,7 @@ pub enum RegistrationError<E> {
     /// The supplied key is empty or contains whitespace or controls.
     #[error("invalid citation key")]
     InvalidCitationKey,
-    /// The key already identifies another reference.
+    /// The key identifies an existing or permanently deleted reference.
     #[error("citation key already in use")]
     DuplicateCitationKey,
     /// The store could not commit the work.
@@ -118,7 +120,7 @@ impl<S: ReferenceStore> Library<S> {
             .ok_or(RegistrationError::DuplicateCitationKey)
     }
 
-    /// List saved works in registration order.
+    /// List active works in registration order.
     pub fn list(&self) -> Result<Vec<Reference>, S::Error> {
         self.0.list()
     }

@@ -129,7 +129,10 @@ impl LabelStore for SqliteStore {
                 return Err(LabelError::NotFound);
             }
             let mut work = tx
-                .prepare("SELECT 1 FROM works WHERE id = ?1")
+                .prepare(
+                    "SELECT 1 FROM works WHERE id = ?1
+                     AND NOT EXISTS (SELECT 1 FROM trash WHERE work_id = ?1)",
+                )
                 .map_err(storage)?;
             let mut change = tx
                 .prepare(if assigned {

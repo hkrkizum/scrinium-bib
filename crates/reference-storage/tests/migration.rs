@@ -24,14 +24,70 @@ fn old_library(path: &Path) -> TestResult<Connection> {
     Ok(db)
 }
 
+fn labeled_library(path: &Path) -> TestResult<Connection> {
+    let db = old_library(path)?;
+    db.execute_batch(include_str!("../src/labels.sql"))?;
+    db.pragma_update(None, "user_version", 2)?;
+    db.execute_batch(
+        "INSERT INTO labels(id, kind, name) VALUES(4, 'tag', 'pilot'), (9, 'collection', 'source');
+         INSERT INTO work_labels(work_id, label_id) VALUES(17, 4), (17, 9);",
+    )?;
+    Ok(db)
+}
+
+fn check_memberships(db: &Connection) -> TestResult {
+    let mut query = db.prepare(
+        "SELECT label_id, kind, name FROM work_labels JOIN labels ON labels.id = label_id
+         WHERE work_id = 17 ORDER BY label_id",
+    )?;
+    let rows = query
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    assert_eq!(
+        rows,
+        [
+            (4, "tag".into(), "pilot".into()),
+            (9, "collection".into(), "source".into())
+        ]
+    );
+    Ok(())
+}
+
 #[test]
-fn a_new_library_starts_at_v2_without_a_backup() -> TestResult {
+fn a_new_library_starts_at_v3_without_a_backup() -> TestResult {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("new.sqlite");
     drop(SqliteStore::open(&path)?);
     let db = Connection::open(&path)?;
-    assert_eq!(version(&db)?, 2);
-    assert!(!dir.path().join("new.sqlite.v1.sqlite3").exists());
+    assert_eq!(version(&db)?, 3);
+    assert_eq!(std::fs::read_dir(dir.path())?.count(), 1);
+    db.execute_batch(
+        "PRAGMA foreign_keys = ON;
+         INSERT INTO works(id, citation_key, kind, title) VALUES(17, 'guide', 'book', 'Guide');
+         INSERT INTO trash(work_id) VALUES(17);
+         INSERT INTO retired_keys(citation_key) VALUES('old-key');",
+    )?;
+    assert!(
+        db.execute("INSERT INTO trash(work_id) VALUES(17)", [])
+            .is_err()
+    );
+    assert!(
+        db.execute("INSERT INTO trash(work_id) VALUES(99)", [])
+            .is_err()
+    );
+    assert!(
+        db.execute(
+            "INSERT INTO retired_keys(citation_key) VALUES('old-key')",
+            []
+        )
+        .is_err()
+    );
     db.execute_batch(
         "INSERT INTO labels(kind, name) VALUES('tag', 'pilot'), ('collection', 'pilot');",
     )?;
@@ -61,7 +117,8 @@ fn migration_and_recovery_include_committed_wal_data_and_keep_the_backup() -> Te
          UPDATE works SET title = 'WAL revision';",
     )?;
     let records = Library::new(SqliteStore::open(&path)?).list()?;
-    assert_eq!(version(&writer)?, 2);
+    assert_eq!(version(&writer)?, 3);
+    assert!(!dir.path().join("works.sqlite.v2.sqlite3").exists());
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].id, ReferenceId(17));
     assert_eq!(records[0].citation_key.as_str(), "guide");
@@ -79,6 +136,76 @@ fn migration_and_recovery_include_committed_wal_data_and_keep_the_backup() -> Te
     assert_eq!(Library::new(SqliteStore::open(&path)?).list()?, records);
     assert_eq!(std::fs::read(backup)?, original_backup);
     assert!(!dir.path().join("works.sqlite.v1.1.sqlite3").exists());
+    Ok(())
+}
+
+#[test]
+fn v2_upgrade_keeps_label_links_and_a_reusable_v2_backup() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("labeled.sqlite");
+    let db = labeled_library(&path)?;
+    drop(SqliteStore::open(&path)?);
+    assert_eq!(version(&db)?, 3);
+    check_memberships(&db)?;
+    assert!(
+        !db.prepare("SELECT 1 FROM trash UNION ALL SELECT 1 FROM retired_keys")?
+            .exists([])?
+    );
+    let copy = dir.path().join("labeled.sqlite.v2.sqlite3");
+    let restored = dir.path().join("restored.sqlite");
+    std::fs::copy(&copy, &restored)?;
+    let old = Connection::open(&restored)?;
+    assert_eq!(version(&old)?, 2);
+    check_memberships(&old)?;
+    drop(SqliteStore::open(restored)?);
+    assert_eq!(version(&old)?, 3);
+    check_memberships(&old)?;
+    drop(SqliteStore::open(path)?);
+    assert!(!dir.path().join("labeled.sqlite.v2.1.sqlite3").exists());
+    Ok(())
+}
+
+#[test]
+fn v2_failure_rolls_back_trash_and_preserves_labels_and_earlier_backups() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("retry.sqlite");
+    let db = labeled_library(&path)?;
+    db.execute_batch("CREATE INDEX retired_keys ON works(title)")?;
+    assert!(SqliteStore::open(&path).is_err());
+    assert_eq!(version(&db)?, 2);
+    check_memberships(&db)?;
+    assert!(
+        !db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'trash'")?
+            .exists([])?
+    );
+    let first = dir.path().join("retry.sqlite.v2.sqlite3");
+    let original = std::fs::read(&first)?;
+    db.execute_batch("DROP INDEX retired_keys")?;
+    drop(SqliteStore::open(path)?);
+    assert_eq!(version(&db)?, 3);
+    check_memberships(&db)?;
+    assert_eq!(std::fs::read(first)?, original);
+    let retry = Connection::open(dir.path().join("retry.sqlite.v2.1.sqlite3"))?;
+    assert_eq!(version(&retry)?, 2);
+    check_memberships(&retry)?;
+    Ok(())
+}
+
+#[test]
+fn v3_header_with_incompatible_trash_tables_is_rejected_without_writing() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("malformed.sqlite");
+    let db = labeled_library(&path)?;
+    db.execute_batch(
+        "CREATE TABLE trash(work_id INTEGER);
+         CREATE TABLE retired_keys(citation_key TEXT PRIMARY KEY) STRICT;
+         PRAGMA user_version = 3;",
+    )?;
+    drop(db);
+    let original = std::fs::read(&path)?;
+    assert!(SqliteStore::open(&path).is_err());
+    assert_eq!(std::fs::read(path)?, original);
+    assert_eq!(std::fs::read_dir(dir.path())?.count(), 1);
     Ok(())
 }
 
@@ -105,19 +232,21 @@ fn failed_schema_change_rolls_back_and_retry_keeps_the_first_backup() -> TestRes
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("retry.db");
     let db = old_library(&path)?;
-    // A pre-existing index name collides after both v2 tables have been created.
-    db.execute_batch("CREATE INDEX work_labels_by_label ON works(title)")?;
+    // A failure in the last v3 statement must roll back the v2 tables too.
+    db.execute_batch("CREATE INDEX retired_keys ON works(title)")?;
     assert!(SqliteStore::open(&path).is_err());
     assert_eq!(version(&db)?, 1);
     assert!(
-        !db.prepare("SELECT 1 FROM sqlite_schema WHERE name IN ('labels', 'work_labels')")?
-            .exists([])?
+        !db.prepare(
+            "SELECT 1 FROM sqlite_schema WHERE name IN ('labels', 'work_labels', 'trash')"
+        )?
+        .exists([])?
     );
     let first = dir.path().join("retry.db.v1.sqlite3");
     let original = std::fs::read(&first)?;
-    db.execute_batch("DROP INDEX work_labels_by_label")?;
+    db.execute_batch("DROP INDEX retired_keys")?;
     assert_eq!(Library::new(SqliteStore::open(&path)?).list()?.len(), 1);
-    assert_eq!(version(&db)?, 2);
+    assert_eq!(version(&db)?, 3);
     assert_eq!(std::fs::read(first)?, original);
     assert_eq!(
         version(&Connection::open(dir.path().join("retry.db.v1.1.sqlite3"))?)?,
@@ -218,7 +347,7 @@ fn simultaneous_openers_migrate_only_once() -> TestResult {
         other.join().map_err(|_| "second opener failed")??;
         Ok(())
     })?;
-    assert_eq!(version(&Connection::open(path)?)?, 2);
+    assert_eq!(version(&Connection::open(path)?)?, 3);
     assert_eq!(std::fs::read_dir(dir.path())?.count(), 2);
     Ok(())
 }

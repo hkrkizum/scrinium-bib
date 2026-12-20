@@ -1,7 +1,8 @@
-//! Selection for bulk classification is restricted to visible results.
+//! Bulk actions are restricted to visible works and current trash entries.
 
+use reference_application::TrashEntry;
 use reference_domain::{LabelId, ReferenceId};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Checked rows are independent of the work open in the bibliography editor.
 #[derive(Default)]
@@ -9,6 +10,8 @@ pub(crate) struct Selection {
     /// Works checked on this page.
     pub(crate) checked: BTreeSet<ReferenceId>,
     links: BTreeSet<(ReferenceId, LabelId)>,
+    trash: BTreeMap<ReferenceId, i64>,
+    pending_delete: Option<Vec<TrashEntry>>,
 }
 
 impl Selection {
@@ -17,14 +20,20 @@ impl Selection {
         &mut self,
         visible: impl IntoIterator<Item = ReferenceId>,
         links: Vec<(ReferenceId, LabelId)>,
+        entries: Vec<TrashEntry>,
     ) {
+        self.cancel_delete();
         let visible: BTreeSet<_> = visible.into_iter().collect();
-        self.checked.retain(|id| visible.contains(id));
+        let trash: BTreeMap<_, _> = entries.into_iter().map(|e| (e.work_id, e.id)).collect();
+        self.checked
+            .retain(|id| visible.contains(id) && self.trash.get(id) == trash.get(id));
+        self.trash = trash;
         self.links = links.into_iter().collect();
     }
 
     /// Change the inclusion of a work in the next bulk operation.
     pub(crate) fn set(&mut self, work: ReferenceId, checked: bool) {
+        self.cancel_delete();
         if checked {
             self.checked.insert(work);
         } else {
@@ -34,7 +43,44 @@ impl Selection {
 
     /// Clear the checkboxes without changing library membership.
     pub(crate) fn clear(&mut self) {
+        self.cancel_delete();
         self.checked.clear();
+    }
+
+    /// Never act on a partial selection or infer a trash entry from a work ID.
+    pub(crate) fn trash_targets(&self) -> Option<Vec<TrashEntry>> {
+        if self.checked.is_empty() {
+            return None;
+        }
+        self.checked
+            .iter()
+            .map(|&work_id| {
+                self.trash
+                    .get(&work_id)
+                    .map(|&id| TrashEntry { id, work_id })
+            })
+            .collect()
+    }
+
+    /// Capture exactly what is about to be confirmed.
+    pub(crate) fn request_delete(&mut self) {
+        self.pending_delete = self.trash_targets();
+    }
+
+    /// Whether to display the irreversible action and its warning.
+    pub(crate) fn confirming_delete(&self) -> bool {
+        self.pending_delete.is_some()
+    }
+
+    /// A new query or selection always requires fresh confirmation.
+    pub(crate) fn cancel_delete(&mut self) {
+        self.pending_delete = None;
+    }
+
+    /// Consume the confirmation once, only if the selection still matches.
+    pub(crate) fn confirm_delete(&mut self) -> Option<Vec<TrashEntry>> {
+        let pending = self.pending_delete.take()?;
+        self.trash_targets().filter(|entries| *entries == pending)
     }
 
     /// Check a link using stable IDs, regardless of display names.
@@ -65,13 +111,54 @@ mod tests {
     use super::*;
 
     #[test]
+    fn deletion_needs_a_second_action_for_the_same_selection() {
+        let mut selection = Selection::default();
+        let (a, b) = (ReferenceId(1), ReferenceId(2));
+        let first = TrashEntry { work_id: a, id: 17 };
+        let second = TrashEntry { work_id: b, id: 18 };
+        selection.refresh([a, b], vec![], vec![first, second]);
+        selection.set(a, true);
+        assert_eq!(selection.trash_targets(), Some(vec![first]));
+        assert!(selection.confirm_delete().is_none());
+        selection.request_delete();
+        selection.set(b, true);
+        assert!(selection.confirm_delete().is_none());
+        selection.request_delete();
+        selection.cancel_delete();
+        assert!(selection.confirm_delete().is_none());
+        selection.request_delete();
+        assert_eq!(selection.confirm_delete(), Some(vec![first, second]));
+        assert!(selection.confirm_delete().is_none());
+    }
+
+    #[test]
+    fn reloading_the_page_invalidates_confirmation_and_replaced_trash_entries() {
+        let mut selection = Selection::default();
+        let a = ReferenceId(1);
+        let entry = TrashEntry { work_id: a, id: 17 };
+        selection.refresh([a], vec![], vec![entry]);
+        selection.set(a, true);
+        selection.request_delete();
+        selection.refresh([a], vec![], vec![entry]);
+        assert!(selection.confirm_delete().is_none());
+        assert_eq!(selection.trash_targets(), Some(vec![entry]));
+        selection.refresh([a], vec![], vec![TrashEntry { id: 18, ..entry }]);
+        assert!(selection.checked.is_empty());
+        assert!(selection.trash_targets().is_none());
+        selection.refresh([a], vec![], vec![]);
+        selection.set(a, true);
+        selection.request_delete();
+        assert!(selection.confirm_delete().is_none());
+    }
+
+    #[test]
     fn refreshing_the_page_discards_hidden_ids_but_keeps_visible_checks() {
         let mut selection = Selection::default();
         let (a, b, c) = (ReferenceId(1), ReferenceId(2), ReferenceId(3));
         selection.set(a, true);
         selection.set(b, true);
         selection.set(b, true);
-        selection.refresh([b, c], vec![]);
+        selection.refresh([b, c], vec![], vec![]);
         assert_eq!(selection.checked, BTreeSet::from([b]));
         selection.set(b, false);
         assert!(selection.checked.is_empty());
@@ -82,7 +169,7 @@ mod tests {
         let mut selection = Selection::default();
         let (a, b) = (ReferenceId(1), ReferenceId(2));
         let (x, y) = (LabelId(3), LabelId(4));
-        selection.refresh([a, b], vec![(a, x), (a, y), (b, y)]);
+        selection.refresh([a, b], vec![(a, x), (a, y), (b, y)], vec![]);
         selection.set(a, true);
         selection.set(b, true);
         assert_eq!(selection.targets(x, true), [a, b]);

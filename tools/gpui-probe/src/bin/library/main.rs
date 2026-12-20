@@ -21,7 +21,7 @@ use reference_domain::{Author, Reference, ReferenceId, ReferenceKind};
 
 use crate::classification::Classification;
 use crate::form::{Draft, FormError};
-use crate::worker::{Command, Event, Failure, Query, Worker};
+use crate::worker::{Command, Event, Failure, Query, Scope, Worker};
 
 fn label(key: &'static str) -> &'static str {
     static TEXT: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| {
@@ -226,7 +226,7 @@ impl LibraryView {
         let closing = view.clone();
         window.on_window_should_close(cx, move |_, cx| {
             let this = closing.read(cx);
-            !this.editor.saving && !this.classification.busy
+            !this.editor.saving && !this.classification.busy()
         });
         let library_id = window.window_handle().window_id();
         cx.on_window_closed(move |cx, id| {
@@ -256,7 +256,7 @@ impl LibraryView {
             show_editor: false,
             search,
             query: Query {
-                label: None,
+                scope: Scope::All,
                 key_mode: false,
                 term: String::new(),
                 sort: SearchSort::Registration,
@@ -278,6 +278,7 @@ impl LibraryView {
     }
 
     fn load(&mut self, offset: u32, cx: &mut Context<Self>) {
+        self.classification.selection.cancel_delete();
         self.query.generation += 1;
         self.query.offset = offset;
         self.results.begin(&self.query.request());
@@ -300,6 +301,7 @@ impl LibraryView {
         let key = &event.keystroke;
         let narrow = Self::narrow(window);
         if event.is_held
+            || self.in_trash()
             || event.prefer_character_input
             || self.editor.saving
             || (self.classification.form.is_some() && (!narrow || !self.show_editor))
@@ -334,7 +336,12 @@ impl LibraryView {
     }
 
     fn begin_edit(&mut self, id: ReferenceId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.editing.is_some() || self.editor.saving || self.unavailable {
+        if self.in_trash()
+            || self.editing.is_some()
+            || self.editor.saving
+            || self.unavailable
+            || self.classification.busy()
+        {
             return;
         }
         let Some(original) = self
@@ -367,7 +374,7 @@ impl LibraryView {
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
-        if self.editor.saving || self.unavailable || self.editor.composing(cx) {
+        if self.in_trash() || self.editor.saving || self.unavailable || self.editor.composing(cx) {
             return;
         }
         self.editor.message = match self.editor.draft(cx).and_then(|draft| draft.parse()) {
@@ -422,16 +429,10 @@ impl LibraryView {
                     self.load(self.query.offset, cx);
                 }
             }
-            Event::LabelSaved(result) => {
-                let message = if self.classification.renaming() {
-                    "renamed"
-                } else {
-                    "created"
-                };
-                self.classification_done(result.map(|_| message), cx);
-            }
-            Event::MembershipSet(result) => {
-                self.classification_done(result.map(|_| "membership-saved"), cx)
+            Event::LabelSaved(result) => self.action_done(result.map(|_| ()), cx),
+            // Refresh removes departed rows while preserving newer checks.
+            Event::MembershipSet(result) | Event::TrashChanged(result) => {
+                self.action_done(result, cx)
             }
             Event::Searched { generation, result } if generation == self.query.generation => {
                 match result {
@@ -447,6 +448,7 @@ impl LibraryView {
                         self.classification.selection.refresh(
                             data.page.records.iter().map(|work| work.id),
                             data.memberships,
+                            data.trash_entries,
                         );
                         self.results.accept(data.page);
                     }
@@ -456,7 +458,7 @@ impl LibraryView {
             Event::Searched { .. } => return,
             Event::OpenFailed => {
                 self.unavailable = true;
-                self.classification.busy = false;
+                self.classification.pending = None;
                 if self.editor.saving {
                     self.editor.saving = false;
                     self.editor.message = Some("failed");

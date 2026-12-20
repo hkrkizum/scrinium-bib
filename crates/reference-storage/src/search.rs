@@ -1,5 +1,5 @@
 use reference_application::{
-    BrowsePage, ReferenceSearch, SearchFilter, SearchPage, SearchRequest, SearchSort,
+    BrowsePage, ReferenceSearch, SearchFilter, SearchPage, SearchRequest, SearchSort, TrashEntry,
 };
 use reference_domain::{LabelId, Reference, ReferenceId};
 use rusqlite::{Transaction, params, params_from_iter};
@@ -7,12 +7,17 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::{Result, SqliteStore, read_records};
 
+enum Scope {
+    Active(Option<LabelId>),
+    Trash,
+}
+
 impl SqliteStore {
     // Keep the count, works and optional classification data on one snapshot.
     fn with_page<T>(
         &mut self,
         request: SearchRequest<'_>,
-        label: Option<LabelId>,
+        scope: Scope,
         finish: impl FnOnce(&Transaction<'_>, SearchPage) -> Result<T>,
     ) -> Result<T> {
         let tx = self.db.transaction()?;
@@ -31,13 +36,21 @@ impl SqliteStore {
             SearchSort::Title => "w.title, w.id",
             SearchSort::YearDescending => "w.year DESC NULLS LAST, w.id",
         };
-        let scope = if label.is_some() {
+        // The title index covers both scopes. A move only changes membership,
+        // so restoration never needs to reinsert an older ID into the index.
+        let (visibility, label_id) = match scope {
+            Scope::Active(label) => (
+                "w.id NOT IN (SELECT work_id FROM trash)",
+                label.map(|id| id.0),
+            ),
+            Scope::Trash => ("w.id IN (SELECT work_id FROM trash)", None),
+        };
+        let label_filter = if label_id.is_some() {
             "w.id IN (SELECT work_id FROM work_labels WHERE label_id = ?2)"
         } else {
             "?2 IS NULL"
         };
-        let label_id = label.map(|id| id.0);
-        let matches = format!("FROM works w WHERE {predicate} AND {scope}");
+        let matches = format!("FROM works w WHERE {predicate} AND {visibility} AND {label_filter}");
         let total: i64 = tx.query_row(
             &format!("SELECT count(*) {matches}"),
             params![term, label_id],
@@ -93,16 +106,26 @@ fn memberships(tx: &Transaction<'_>, works: &[Reference]) -> Result<Vec<(Referen
 
 impl ReferenceSearch for SqliteStore {
     fn search(&mut self, request: SearchRequest<'_>) -> Result<SearchPage> {
-        self.with_page(request, None, |_, page| Ok(page))
+        self.with_page(request, Scope::Active(None), |_, page| Ok(page))
     }
 
     fn browse(&mut self, request: SearchRequest<'_>, label: Option<LabelId>) -> Result<BrowsePage> {
-        self.with_page(request, label, |tx, page| {
-            Ok(BrowsePage {
-                labels: crate::labels::read_labels(tx)?,
-                memberships: memberships(tx, &page.records)?,
-                page,
-            })
+        self.with_page(request, Scope::Active(label), |tx, page| {
+            browse_page(tx, page, Vec::new())
+        })
+    }
+
+    fn browse_trash(&mut self, request: SearchRequest<'_>) -> Result<BrowsePage> {
+        self.with_page(request, Scope::Trash, |tx, page| {
+            let mut query = tx.prepare("SELECT id FROM trash WHERE work_id = ?1")?;
+            let mut entries = Vec::with_capacity(page.records.len());
+            for record in &page.records {
+                entries.push(TrashEntry {
+                    id: query.query_row([record.id.0], |row| row.get(0))?,
+                    work_id: record.id,
+                });
+            }
+            browse_page(tx, page, entries)
         })
     }
 
@@ -113,6 +136,19 @@ impl ReferenceSearch for SqliteStore {
         self.indexed_version = Some(version);
         Ok(())
     }
+}
+
+fn browse_page(
+    tx: &Transaction<'_>,
+    page: SearchPage,
+    trash_entries: Vec<TrashEntry>,
+) -> Result<BrowsePage> {
+    Ok(BrowsePage {
+        labels: crate::labels::read_labels(tx)?,
+        memberships: memberships(tx, &page.records)?,
+        trash_entries,
+        page,
+    })
 }
 
 fn normalized(text: &str) -> String {

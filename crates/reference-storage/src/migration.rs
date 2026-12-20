@@ -6,9 +6,13 @@ use tempfile::NamedTempFile;
 use crate::{Result, StorageError};
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"SBIB");
-const SCHEMA_VERSION: i32 = 2;
-const V1: &str = include_str!("schema.sql");
-const LABELS: &str = include_str!("labels.sql");
+// Each version adds objects without changing the earlier definitions.
+const SCHEMA_STEPS: &[&str] = &[
+    include_str!("schema.sql"),
+    include_str!("labels.sql"),
+    include_str!("trash.sql"),
+];
+const SCHEMA_VERSION: i32 = SCHEMA_STEPS.len() as i32;
 
 /// Run under the same immediate transaction as the write or initial open.
 /// Only the initial open may initialize or upgrade a library.
@@ -22,21 +26,22 @@ pub(super) fn check_schema(tx: &Transaction<'_>, initialize: bool) -> Result<()>
             }
             return Ok(());
         }
-        (APPLICATION_ID, 1) if initialize => {
+        (APPLICATION_ID, 1..SCHEMA_VERSION) if initialize => {
             validate(tx, version)?;
             let status: String = tx.pragma_query_value(None, "quick_check", |row| row.get(0))?;
             if status != "ok" || tx.prepare("PRAGMA foreign_key_check")?.exists([])? {
                 return Err(StorageError::UnsupportedSchema(version));
             }
-            backup(tx)?;
+            backup(tx, version)?;
         }
         (0, 0) if initialize && !tx.prepare("SELECT 1 FROM sqlite_schema")?.exists([])? => {
-            tx.execute_batch(V1)?;
             tx.pragma_update(None, "application_id", APPLICATION_ID)?;
         }
         _ => return Err(StorageError::UnsupportedSchema(version)),
     }
-    tx.execute_batch(LABELS)?;
+    for step in SCHEMA_STEPS.iter().skip(version as usize) {
+        tx.execute_batch(step)?;
+    }
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     Ok(())
 }
@@ -48,9 +53,9 @@ fn validate(db: &Connection, version: i32) -> Result<()> {
     let definitions = query
         .query_map([], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let labels = if version == 1 { "" } else { LABELS };
-    for required in [V1, labels]
+    for required in SCHEMA_STEPS
         .iter()
+        .take(version as usize)
         .flat_map(|sql| sql.split(';'))
         .map(str::trim)
         .filter(|s| !s.is_empty())
@@ -65,7 +70,7 @@ fn validate(db: &Connection, version: i32) -> Result<()> {
     Ok(())
 }
 
-fn backup(tx: &Transaction<'_>) -> Result<()> {
+fn backup(tx: &Transaction<'_>, version: i32) -> Result<()> {
     let path = tx.path().ok_or(StorageError::TemporaryDatabase)?;
     let parent = Path::new(path)
         .parent()
@@ -80,9 +85,9 @@ fn backup(tx: &Transaction<'_>) -> Result<()> {
     // Follow-up attempts after a failed migration keep every earlier copy.
     'candidate: for number in 0..=u32::MAX {
         let candidate = if number == 0 {
-            format!("{path}.v1.sqlite3")
+            format!("{path}.v{version}.sqlite3")
         } else {
-            format!("{path}.v1.{number}.sqlite3")
+            format!("{path}.v{version}.{number}.sqlite3")
         };
         // Even a dangling link can later point at another database's journal.
         for suffix in ["-journal", "-wal", "-shm"] {

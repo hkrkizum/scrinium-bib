@@ -17,7 +17,7 @@ use gpui_kit::{
 use reference_application::SearchSort;
 use reference_domain::{Author, LabelKind, Reference, ReferenceKind};
 
-use crate::{AuthorFields, Editor, LibraryView, TextField, label};
+use crate::{AuthorFields, Editor, LibraryView, TextField, label, worker::Scope};
 
 pub(super) const ACCENT: u32 = 0x14796a;
 const INK: u32 = 0x1c303f;
@@ -77,10 +77,11 @@ fn header(view: &LibraryView, narrow: bool, cx: &Context<LibraryView>) -> Div {
                 .child("Scrinium"),
         )
         .child(div().flex_1())
-        .when(narrow, |bar| {
+        .when(narrow && !view.in_trash(), |bar| {
             bar.child(
                 Button::new("switch-panel")
                     .outline()
+                    .disabled(view.editor.saving)
                     .label(label(if view.show_editor {
                         "organize"
                     } else if view.editing.is_some() {
@@ -348,7 +349,7 @@ impl LibraryView {
             .classification
             .labels
             .iter()
-            .find(|item| Some(item.id) == self.query.label);
+            .find(|item| Scope::Label(item.id) == self.query.scope);
         let filter = h_flex()
             .gap_1()
             .children([("title", false), ("key", true)].map(|(name, key)| {
@@ -392,11 +393,9 @@ impl LibraryView {
                             .truncate()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_size(px(20.))
-                            .child(
-                                scope
-                                    .map(|item| item.name.clone())
-                                    .unwrap_or_else(|| label("library").to_owned()),
-                            ),
+                            .child(scope.map(|item| item.name.clone()).unwrap_or_else(|| {
+                                label(if self.in_trash() { "trash" } else { "library" }).to_owned()
+                            })),
                     )
                     .when_some(self.results.current(), |row, page| {
                         row.child(
@@ -469,6 +468,12 @@ impl LibraryView {
         .collect::<Vec<_>>()
         .join("  /  ");
         let key = work.citation_key.as_str().to_owned();
+        let checked = selection.checked.contains(&id);
+        let highlighted = if self.in_trash() {
+            checked
+        } else {
+            self.selected == Some(id)
+        };
         h_flex()
             .id(("row", id.0 as u64))
             .w_full()
@@ -479,10 +484,10 @@ impl LibraryView {
             .border_color(rgb(LINE))
             .cursor_pointer()
             .hover(|style| style.bg(rgb(0xf1f7f6)))
-            .when(self.selected == Some(id), |row| row.bg(rgb(TINT)))
+            .when(highlighted, |row| row.bg(rgb(TINT)))
             .child(
                 Checkbox::new("check")
-                    .checked(selection.checked.contains(&id))
+                    .checked(checked)
                     .accessibility_label(label("select-work"))
                     .on_change(cx.listener(move |this, checked: &bool, _, cx| {
                         this.classification.selection.set(id, *checked);
@@ -530,22 +535,108 @@ impl LibraryView {
                     .text_color(rgb(ACCENT))
                     .child(key),
             )
-            .child(
-                Button::new("edit")
-                    .small()
-                    .ghost()
-                    .icon(IconName::Pencil)
-                    .label(label("edit"))
-                    .tooltip(label("edit-hint"))
-                    .disabled(self.editing.is_some() || self.editor.saving || self.unavailable)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.begin_edit(id, window, cx);
-                    })),
-            )
+            .when(!self.in_trash(), |row| {
+                row.child(
+                    Button::new("edit")
+                        .small()
+                        .ghost()
+                        .icon(IconName::Pencil)
+                        .label(label("edit"))
+                        .tooltip(label("edit-hint"))
+                        .disabled(
+                            self.editing.is_some()
+                                || self.editor.saving
+                                || self.unavailable
+                                || self.classification.busy(),
+                        )
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.begin_edit(id, window, cx);
+                        })),
+                )
+            })
             .on_click(cx.listener(move |this, _, _, cx| {
-                this.selected = Some(id);
+                if this.in_trash() {
+                    // A checkbox click can reach the row too. Use the rendered
+                    // value so both handlers target the same state.
+                    this.classification.selection.set(id, !checked);
+                    this.classification.feedback = None;
+                } else {
+                    this.selected = Some(id);
+                }
                 cx.notify();
             }))
+    }
+
+    fn trash_actions(&self, cx: &Context<Self>) -> Div {
+        let panel = &self.classification;
+        let count = panel.selection.checked.len();
+        let disabled =
+            count == 0 || panel.busy() || self.unavailable || self.results.current().is_none();
+        let bar = h_flex()
+            .flex_shrink_0()
+            .gap_3()
+            .px_4()
+            .py_3()
+            .border_b_1()
+            .border_color(rgb(LINE));
+        if panel.selection.confirming_delete() {
+            // Put cancel where the initiating button was. A second click in
+            // the same position must never confirm an irreversible action.
+            bar.bg(rgb(0xfff4ef))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_color(rgb(ERROR))
+                        .text_size(px(14.))
+                        .child(format!("{count} {}", label("delete-warning"))),
+                )
+                .child(
+                    Button::new("delete-confirm")
+                        .danger()
+                        .label(label("delete-confirm"))
+                        .disabled(disabled || self.editing_checked())
+                        .on_click(cx.listener(|this, _, _, cx| this.delete_confirmed(cx))),
+                )
+                .child(
+                    Button::new("cancel-delete")
+                        .outline()
+                        .w(px(130.))
+                        .label(label("cancel"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.classification.selection.cancel_delete();
+                            cx.notify();
+                        })),
+                )
+        } else {
+            bar.child(
+                caption(if self.editing_checked() {
+                    "edit-in-trash"
+                } else {
+                    "trash-hint"
+                })
+                .flex_1(),
+            )
+            .child(
+                Button::new("restore")
+                    .primary()
+                    .icon(IconName::Undo2)
+                    .label(label("restore"))
+                    .disabled(disabled)
+                    .on_click(cx.listener(|this, _, _, cx| this.restore_checked(cx))),
+            )
+            .child(
+                Button::new("delete-request")
+                    .outline()
+                    .w(px(130.))
+                    .icon(IconName::Trash)
+                    .label(label("delete-request"))
+                    .disabled(disabled || self.editing_checked())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.classification.selection.request_delete();
+                        cx.notify();
+                    })),
+            )
+        }
     }
 
     fn list(&self, cx: &Context<Self>) -> Div {
@@ -637,7 +728,10 @@ impl LibraryView {
                             this.load(this.query.offset.saturating_add(this.query.limit), cx)
                         })),
                 );
-            return panel.child(list).child(pager);
+            return panel
+                .when(self.in_trash(), |panel| panel.child(self.trash_actions(cx)))
+                .child(list)
+                .child(pager);
         }
         let (title, hint) = if self.unavailable {
             ("unavailable", None)
@@ -645,7 +739,9 @@ impl LibraryView {
             ("search-error", None)
         } else if page.is_none() {
             ("searching", None)
-        } else if self.query.term.is_empty() && self.query.label.is_some() {
+        } else if self.query.term.is_empty() && self.in_trash() {
+            ("empty-trash", None)
+        } else if self.query.term.is_empty() && matches!(self.query.scope, Scope::Label(_)) {
             ("empty-label", Some("add-hint"))
         } else if self.query.term.is_empty() {
             ("empty", Some("start"))
@@ -660,7 +756,11 @@ impl LibraryView {
                 div()
                     .text_color(rgb(ACCENT))
                     .text_size(px(36.))
-                    .child(IconName::BookOpen),
+                    .child(if self.in_trash() {
+                        IconName::Trash
+                    } else {
+                        IconName::BookOpen
+                    }),
             )
             .child(div().font_weight(FontWeight::SEMIBOLD).child(label(title)))
             .when_some(hint, |panel, hint| panel.child(caption(hint)))
@@ -682,7 +782,7 @@ impl Render for LibraryView {
                     .flex_1()
                     .min_h_0()
                     .items_start()
-                    .when(!narrow || !self.show_editor, |body| {
+                    .when(self.in_trash() || !narrow || !self.show_editor, |body| {
                         body.child(self.sidebar(cx))
                     })
                     .child(
@@ -695,7 +795,7 @@ impl Render for LibraryView {
                             .child(self.tools(cx))
                             .child(self.list(cx)),
                     )
-                    .when(!narrow || self.show_editor, |body| {
+                    .when(!self.in_trash() && (!narrow || self.show_editor), |body| {
                         body.child(self.editor(cx))
                     }),
             )

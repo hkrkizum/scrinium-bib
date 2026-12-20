@@ -33,6 +33,90 @@ fn keys(page: &SearchPage) -> Vec<&str> {
 }
 
 #[test]
+fn trash_is_scoped_before_counting_paging_and_reading_memberships() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite");
+    let mut library = seeded(&path)?;
+    let records = library.list()?;
+    let (a, b, c) = (records[0].id, records[1].id, records[2].id);
+    let tag = library.create_label(LabelKind::Tag, "Pilot")?;
+    library.set_membership(tag.id, &[a, b, c], true)?;
+    library.move_to_trash(&[a, c])?;
+    drop(library);
+
+    let mut library = Library::new(SqliteStore::open(&path)?);
+    let mut query = request(SearchFilter::TitleContains(""));
+    query.sort = SearchSort::YearDescending;
+    query.limit = 1;
+    let active = library.browse(query, Some(tag.id))?;
+    assert_eq!(active.page.total, 1);
+    assert_eq!(keys(&active.page), ["study2024b"]);
+    assert_eq!(active.memberships, [(b, tag.id)]);
+    assert!(active.trash_entries.is_empty());
+    assert_eq!(library.search(query)?, active.page);
+
+    let first = library.browse_trash(query)?;
+    assert_eq!(first.page.total, 2);
+    assert_eq!(keys(&first.page), ["group2025"]);
+    assert_eq!(first.trash_entries.len(), 1);
+    assert_eq!(first.trash_entries[0].work_id, c);
+    assert_eq!(first.memberships, [(c, tag.id)]);
+    query.offset = 1;
+    let second = library.browse_trash(query)?;
+    assert_eq!(keys(&second.page), ["study2024a"]);
+    assert_eq!(second.trash_entries.len(), 1);
+    assert_eq!(second.trash_entries[0].work_id, a);
+    library.restore(&second.trash_entries)?;
+    assert_eq!(
+        keys(&library.browse(query, Some(tag.id))?.page),
+        ["study2024b"]
+    );
+    assert!(library.browse_trash(query)?.trash_entries.is_empty());
+    Ok(())
+}
+
+#[test]
+fn title_and_key_searches_follow_trash_restore_and_purge_across_connections() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite");
+    let mut writer = seeded(&path)?;
+    let mut reader = Library::new(SqliteStore::open(&path)?);
+    let b = writer.list()?[1].id;
+    let queries = [
+        request(SearchFilter::TitleContains("\u{03ba}")),
+        request(SearchFilter::TitleContains("phq-9")),
+        request(SearchFilter::CitationKey("study2024b")),
+    ];
+    for library in [&mut writer, &mut reader] {
+        assert_eq!(keys(&library.search(queries[1])?), ["study2024b"]);
+    }
+    writer.move_to_trash(&[b])?;
+    for library in [&mut writer, &mut reader] {
+        for query in queries {
+            assert_eq!(library.search(query)?.total, 0);
+            assert_eq!(keys(&library.browse_trash(query)?.page), ["study2024b"]);
+        }
+    }
+    reader.rebuild_search_index()?;
+    let entries = reader.browse_trash(queries[1])?.trash_entries;
+    reader.restore(&entries)?;
+    for query in queries {
+        assert_eq!(keys(&writer.search(query)?), ["study2024b"]);
+        assert_eq!(reader.browse_trash(query)?.page.total, 0);
+    }
+    writer.move_to_trash(&[b])?;
+    let entries = writer.browse_trash(queries[0])?.trash_entries;
+    writer.delete_permanently(&entries)?;
+    for library in [&mut writer, &mut reader] {
+        for query in queries {
+            assert_eq!(library.search(query)?.total, 0);
+            assert_eq!(library.browse_trash(query)?.page.total, 0);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn browsing_applies_the_label_before_counting_and_paging() -> TestResult {
     let dir = tempfile::tempdir()?;
     let mut library = seeded(&dir.path().join("library.sqlite"))?;

@@ -13,7 +13,7 @@ use gpui_kit::{
 use reference_domain::{Label, LabelKind};
 
 use super::{ACCENT, ERROR, INK, LINE, PAPER, TINT, caption};
-use crate::{LibraryView, label};
+use crate::{LibraryView, label, worker::Scope};
 
 fn action(name: &'static str, icon: IconName) -> Button {
     Button::new(name)
@@ -27,10 +27,10 @@ fn action(name: &'static str, icon: IconName) -> Button {
 impl LibraryView {
     fn label_row(&self, item: &Label, cx: &Context<Self>) -> impl IntoElement + use<> {
         let id = item.id;
-        let active = self.query.label == Some(id);
+        let active = self.query.scope == Scope::Label(id);
         let panel = &self.classification;
         let selection = &panel.selection;
-        let disabled = panel.busy || panel.form.is_some() || self.unavailable;
+        let disabled = panel.busy() || panel.form.is_some() || self.unavailable;
         let icon = match item.kind {
             LabelKind::Collection => IconName::Folder,
             LabelKind::Tag => IconName::Tag,
@@ -55,10 +55,14 @@ impl LibraryView {
                     .hover(|style| style.text_color(rgb(ACCENT)))
                     .child(icon)
                     .child(div().truncate().flex_1().min_w_0().child(item.name.clone()))
-                    .on_click(cx.listener(move |this, _, _, cx| this.filter_label(Some(id), cx))),
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.switch_scope(Scope::Label(id), cx)),
+                    ),
             )
             .map(|row| {
-                if selection.checked.is_empty() {
+                if self.in_trash() {
+                    row
+                } else if selection.checked.is_empty() {
                     let original = item.clone();
                     row.child(
                         action("rename", IconName::Pencil)
@@ -110,13 +114,15 @@ impl LibraryView {
                     .justify_between()
                     .px_1()
                     .child(caption(title).font_weight(FontWeight::SEMIBOLD))
-                    .child(
-                        action(new, IconName::Plus)
-                            .disabled(panel.busy || panel.form.is_some() || self.unavailable)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.open_label_form(kind, None, window, cx)
-                            })),
-                    ),
+                    .when(!self.in_trash(), |header| {
+                        header.child(
+                            action(new, IconName::Plus)
+                                .disabled(panel.busy() || panel.form.is_some() || self.unavailable)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.open_label_form(kind, None, window, cx)
+                                })),
+                        )
+                    }),
             )
             .when(entries.peek().is_none(), |section| {
                 section.child(caption(empty).pl_2().py_2())
@@ -155,7 +161,7 @@ impl LibraryView {
                 .child(
                     Input::new(&form.input)
                         .aria_label(label(title))
-                        .disabled(panel.busy),
+                        .disabled(panel.busy()),
                 )
                 .child(
                     h_flex()
@@ -165,7 +171,7 @@ impl LibraryView {
                                 .small()
                                 .ghost()
                                 .label(label("cancel"))
-                                .disabled(panel.busy)
+                                .disabled(panel.busy())
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.classification.form = None;
                                     this.classification.feedback = None;
@@ -178,7 +184,7 @@ impl LibraryView {
                                 .primary()
                                 .flex_1()
                                 .label(label(if panel.renaming() { "rename" } else { "create" }))
-                                .disabled(panel.busy || self.unavailable)
+                                .disabled(panel.busy() || self.unavailable)
                                 .on_click(cx.listener(|this, _, _, cx| this.save_label(cx))),
                         ),
                 )
@@ -204,10 +210,59 @@ impl LibraryView {
                                 })),
                         ),
                 )
-                .child(caption("change-links"))
+                .when(!self.in_trash(), |bar| {
+                    bar.child(caption(if self.editing_checked() {
+                        "finish-edit"
+                    } else {
+                        "change-links"
+                    }))
+                    .child(
+                        Button::new("move-trash")
+                            .outline()
+                            .icon(IconName::Trash)
+                            .label(label("move-trash"))
+                            .disabled(
+                                self.editing_checked()
+                                    || panel.busy()
+                                    || self.editor.saving
+                                    || self.results.current().is_none()
+                                    || self.unavailable,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.move_checked(cx))),
+                    )
+                })
         } else {
-            controls.child(caption("pick-works"))
+            controls.child(caption(if self.in_trash() {
+                "restore-hint"
+            } else {
+                "pick-works"
+            }))
         }
+    }
+
+    fn navigation(
+        &self,
+        scope: Scope,
+        name: &'static str,
+        icon: IconName,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        h_flex()
+            .id(name)
+            .h(px(38.))
+            .flex_shrink_0()
+            .px_2()
+            .gap_2()
+            .rounded_md()
+            .cursor_pointer()
+            .hover(|row| row.text_color(rgb(ACCENT)))
+            .font_weight(FontWeight::SEMIBOLD)
+            .when(self.query.scope == scope, |row| {
+                row.bg(rgb(TINT)).text_color(rgb(ACCENT))
+            })
+            .child(icon)
+            .child(label(name))
+            .on_click(cx.listener(move |this, _, _, cx| this.switch_scope(scope, cx)))
     }
 
     pub(super) fn sidebar(&self, cx: &Context<Self>) -> Div {
@@ -229,22 +284,11 @@ impl LibraryView {
                     .py_5()
                     .gap_5()
                     .child(
-                        h_flex()
-                            .id("all-works")
-                            .h(px(38.))
+                        v_flex()
                             .flex_shrink_0()
-                            .px_2()
-                            .gap_2()
-                            .rounded_md()
-                            .cursor_pointer()
-                            .hover(|row| row.text_color(rgb(ACCENT)))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .when(self.query.label.is_none(), |row| {
-                                row.bg(rgb(TINT)).text_color(rgb(ACCENT))
-                            })
-                            .child(IconName::Library)
-                            .child(label("all-works"))
-                            .on_click(cx.listener(|this, _, _, cx| this.filter_label(None, cx))),
+                            .gap_1()
+                            .child(self.navigation(Scope::All, "all-works", IconName::Library, cx))
+                            .child(self.navigation(Scope::Trash, "trash", IconName::Trash, cx)),
                     )
                     .child(self.label_section(LabelKind::Collection, cx))
                     .child(self.label_section(LabelKind::Tag, cx)),

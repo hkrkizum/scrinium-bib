@@ -3,6 +3,7 @@
 mod labels;
 mod migration;
 mod search;
+mod trash;
 
 use std::path::Path;
 
@@ -42,7 +43,7 @@ pub struct SqliteStore {
 }
 
 impl SqliteStore {
-    /// Open or create a persistent library. Before upgrading v1, save a
+    /// Open or create a persistent library. Before upgrading v1 or v2, save a
     /// recovery copy alongside the original without replacing older copies.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let mut db = Connection::open(path)?;
@@ -71,7 +72,8 @@ impl ReferenceStore for SqliteStore {
         let id = tx
             .query_row(
                 "INSERT INTO works (citation_key, kind, title, year, container_title, doi)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6
+                 WHERE NOT EXISTS (SELECT 1 FROM retired_keys WHERE citation_key = ?1)
                  ON CONFLICT(citation_key) DO NOTHING RETURNING id",
                 params![
                     key.as_str(),
@@ -94,7 +96,12 @@ impl ReferenceStore for SqliteStore {
     }
 
     fn list(&self) -> Result<Vec<Reference>> {
-        read_records(&self.db, "", "w.id", [])
+        read_records(
+            &self.db,
+            "WHERE NOT EXISTS (SELECT 1 FROM trash WHERE work_id = w.id)",
+            "w.id",
+            [],
+        )
     }
 }
 
@@ -106,7 +113,12 @@ impl ReferenceEditor for SqliteStore {
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         check_schema(&tx, false)?;
         let id = original.id.0;
-        let current = read_records(&tx, "WHERE w.id = ?1", "w.id", [id])?;
+        let current = read_records(
+            &tx,
+            "WHERE w.id = ?1 AND NOT EXISTS (SELECT 1 FROM trash WHERE work_id = w.id)",
+            "w.id",
+            [id],
+        )?;
         let Some(saved) = current.first() else {
             tx.rollback()?;
             return Ok(EditOutcome::NotFound);

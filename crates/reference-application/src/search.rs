@@ -1,6 +1,6 @@
 use reference_domain::{Label, LabelId, Reference, ReferenceId};
 
-use crate::{Library, ReferenceStore};
+use crate::{Library, ReferenceStore, TrashEntry};
 
 /// Select works by one public field.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -57,6 +57,8 @@ pub struct BrowsePage {
     pub labels: Vec<Label>,
     /// Label links for the returned works only.
     pub memberships: Vec<(ReferenceId, LabelId)>,
+    /// Current trash entries in page order. Empty for active works.
+    pub trash_entries: Vec<TrashEntry>,
 }
 
 /// The visible page for the latest committed request.
@@ -88,7 +90,7 @@ impl SearchResults {
 
 /// Search capability of a library store.
 pub trait ReferenceSearch: ReferenceStore {
-    /// Count and page works using the same snapshot.
+    /// Count and page active works using the same snapshot.
     fn search(&mut self, request: SearchRequest<'_>) -> Result<SearchPage, Self::Error>;
 
     /// Include the label catalog and optionally restrict matches to one label.
@@ -98,12 +100,15 @@ pub trait ReferenceSearch: ReferenceStore {
         label: Option<LabelId>,
     ) -> Result<BrowsePage, Self::Error>;
 
+    /// Search only works in the trash, including their current entry IDs.
+    fn browse_trash(&mut self, request: SearchRequest<'_>) -> Result<BrowsePage, Self::Error>;
+
     /// Recreate the derived search data from the stored originals.
     fn rebuild_search_index(&mut self) -> Result<(), Self::Error>;
 }
 
 impl<S: ReferenceSearch> Library<S> {
-    /// Search within a tag, a collection or the entire library.
+    /// Search active works within a tag, a collection or the entire library.
     pub fn browse(
         &mut self,
         request: SearchRequest<'_>,
@@ -112,7 +117,12 @@ impl<S: ReferenceSearch> Library<S> {
         self.0.browse(request, label)
     }
 
-    /// Search the library for one page of references.
+    /// Browse the trash without mixing deleted works into active search results.
+    pub fn browse_trash(&mut self, request: SearchRequest<'_>) -> Result<BrowsePage, S::Error> {
+        self.0.browse_trash(request)
+    }
+
+    /// Search the library for one page of active references.
     pub fn search(&mut self, request: SearchRequest<'_>) -> Result<SearchPage, S::Error> {
         self.0.search(request)
     }

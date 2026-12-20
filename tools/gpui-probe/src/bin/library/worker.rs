@@ -4,7 +4,7 @@ use std::thread::{self, JoinHandle};
 
 use reference_application::{
     BrowsePage, EditError, LabelError, Library, RegistrationError, SearchFilter, SearchRequest,
-    SearchSort,
+    SearchSort, TrashEntry, TrashError,
 };
 use reference_domain::{Bibliography, Label, LabelId, LabelKind, Reference, ReferenceId};
 use reference_storage::SqliteStore;
@@ -32,7 +32,18 @@ pub(super) enum Command {
         ids: Vec<ReferenceId>,
         assigned: bool,
     },
+    MoveToTrash(Vec<ReferenceId>),
+    Restore(Vec<TrashEntry>),
+    DeletePermanently(Vec<TrashEntry>),
     Search(Query),
+}
+
+/// Choose one source for a page of matching works.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Scope {
+    All,
+    Label(LabelId),
+    Trash,
 }
 
 /// Owned equivalent of a search request for crossing the thread boundary.
@@ -40,7 +51,7 @@ pub(super) enum Command {
 pub(super) struct Query {
     pub key_mode: bool,
     pub term: String,
-    pub label: Option<LabelId>,
+    pub scope: Scope,
     pub sort: SearchSort,
     pub offset: u32,
     pub limit: u32,
@@ -48,7 +59,7 @@ pub(super) struct Query {
 }
 
 impl Query {
-    /// Clearing the text filter keeps the selected label.
+    /// Clearing the text filter keeps the selected scope.
     pub(super) fn request(&self) -> SearchRequest<'_> {
         SearchRequest {
             filter: if self.key_mode && !self.term.is_empty() {
@@ -89,12 +100,22 @@ impl<E> From<LabelError<E>> for Failure {
     }
 }
 
+impl<E> From<TrashError<E>> for Failure {
+    fn from(error: TrashError<E>) -> Self {
+        match error {
+            TrashError::Conflict => Self::Conflict,
+            TrashError::Storage(_) => Self::Storage,
+        }
+    }
+}
+
 /// Search failures carry the request generation so stale errors can be discarded.
 pub(super) enum Event {
     Registered(Result<ReferenceId, Failure>),
     Edited(Result<ReferenceId, Failure>),
     LabelSaved(Result<Label, Failure>),
     MembershipSet(Result<(), Failure>),
+    TrashChanged(Result<(), Failure>),
     Searched {
         generation: u64,
         result: Result<BrowsePage, Failure>,
@@ -186,10 +207,23 @@ fn execute(library: &mut Library<SqliteStore>, command: Command) -> Event {
                 .set_membership(label, &ids, assigned)
                 .map_err(Failure::from),
         ),
+        Command::MoveToTrash(ids) => {
+            Event::TrashChanged(library.move_to_trash(&ids).map_err(Failure::from))
+        }
+        Command::Restore(entries) => {
+            Event::TrashChanged(library.restore(&entries).map_err(Failure::from))
+        }
+        Command::DeletePermanently(entries) => {
+            Event::TrashChanged(library.delete_permanently(&entries).map_err(Failure::from))
+        }
         Command::Search(query) => {
-            let result = library
-                .browse(query.request(), query.label)
-                .map_err(|_| Failure::Storage);
+            let request = query.request();
+            let result = match query.scope {
+                Scope::All => library.browse(request, None),
+                Scope::Label(id) => library.browse(request, Some(id)),
+                Scope::Trash => library.browse_trash(request),
+            }
+            .map_err(|_| Failure::Storage);
             Event::Searched {
                 generation: query.generation,
                 result,
@@ -233,12 +267,34 @@ mod tests {
         Command::Search(Query {
             key_mode,
             term: term.into(),
-            label: None,
+            scope: Scope::All,
             sort: SearchSort::Registration,
             offset: 0,
             limit: 1,
             generation: 7,
         })
+    }
+
+    fn browse(
+        submit: impl Fn(Command) -> TestResult<Event>,
+        scope: Scope,
+    ) -> TestResult<BrowsePage> {
+        let Event::Searched {
+            generation: 9,
+            result: Ok(page),
+        } = submit(Command::Search(Query {
+            key_mode: false,
+            term: "pilot".into(),
+            scope,
+            sort: SearchSort::Registration,
+            offset: 0,
+            limit: 2,
+            generation: 9,
+        }))?
+        else {
+            return Err("scope query failed".into());
+        };
+        Ok(page)
     }
 
     #[test]
@@ -354,24 +410,6 @@ mod tests {
             return Err("collection creation failed".into());
         };
         let label = original.id;
-        let browse = || -> TestResult<BrowsePage> {
-            let Event::Searched {
-                generation: 9,
-                result: Ok(page),
-            } = submit(Command::Search(Query {
-                key_mode: false,
-                term: "pilot".into(),
-                label: Some(label),
-                sort: SearchSort::Registration,
-                offset: 0,
-                limit: 2,
-                generation: 9,
-            }))?
-            else {
-                return Err("collection query failed".into());
-            };
-            Ok(page)
-        };
         let change = |ids, assigned| {
             submit(Command::SetMembership {
                 label,
@@ -383,7 +421,7 @@ mod tests {
             change(vec![a, b], true)?,
             Event::MembershipSet(Ok(()))
         ));
-        assert_eq!(browse()?.page.total, 2);
+        assert_eq!(browse(submit, Scope::Label(label))?.page.total, 2);
         assert!(matches!(
             change(vec![a], false)?,
             Event::MembershipSet(Ok(()))
@@ -397,7 +435,7 @@ mod tests {
         };
         assert_eq!(renamed.id, label);
         assert_eq!(renamed.name, "Reviewed");
-        let result = browse()?;
+        let result = browse(submit, Scope::Label(label))?;
         assert_eq!(result.labels, [renamed]);
         assert_eq!(result.memberships, [(b, label)]);
         assert_eq!(result.page.total, 1);
@@ -452,6 +490,58 @@ mod tests {
     }
 
     #[test]
+    fn trash_survives_restart_and_stale_entries_cannot_delete_restored_works() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("library.sqlite");
+        let (worker, events) = Worker::start(path.clone())?;
+        let submit = submitter(&worker, &events);
+        let Event::Registered(Ok(id)) = submit(register("alpha"))? else {
+            return Err("registration failed".into());
+        };
+        let original = browse(submit, Scope::All)?;
+        assert!(original.trash_entries.is_empty());
+        assert!(matches!(
+            submit(Command::MoveToTrash(vec![id]))?,
+            Event::TrashChanged(Ok(()))
+        ));
+        assert_eq!(browse(submit, Scope::All)?.page.total, 0);
+        let trashed = browse(submit, Scope::Trash)?;
+        assert_eq!(trashed.page, original.page);
+        let [entry] = trashed.trash_entries.as_slice() else {
+            return Err("expected one trash entry".into());
+        };
+        assert_eq!(entry.work_id, id);
+        worker.shutdown().map_err(|_| "shutdown failed")?;
+
+        let (worker, events) = Worker::start(path)?;
+        let submit = submitter(&worker, &events);
+        assert_eq!(browse(submit, Scope::Trash)?, trashed);
+        assert!(matches!(
+            submit(Command::Restore(vec![*entry]))?,
+            Event::TrashChanged(Ok(()))
+        ));
+        assert_eq!(browse(submit, Scope::All)?, original);
+        assert!(matches!(
+            submit(Command::MoveToTrash(vec![id]))?,
+            Event::TrashChanged(Ok(()))
+        ));
+        assert!(matches!(
+            submit(Command::DeletePermanently(vec![*entry]))?,
+            Event::TrashChanged(Err(Failure::Conflict))
+        ));
+        let current = browse(submit, Scope::Trash)?;
+        assert!(matches!(
+            submit(Command::DeletePermanently(current.trash_entries))?,
+            Event::TrashChanged(Ok(()))
+        ));
+        for scope in [Scope::Trash, Scope::All] {
+            assert_eq!(browse(submit, scope)?.page.total, 0);
+        }
+        worker.shutdown().map_err(|_| "shutdown failed")?;
+        Ok(())
+    }
+
+    #[test]
     fn clearing_the_key_filter_restores_the_requested_page_and_total() -> TestResult {
         let dir = tempfile::tempdir()?;
         let (worker, events) = Worker::start(dir.path().join("library.sqlite"))?;
@@ -463,7 +553,7 @@ mod tests {
             .send(Command::Search(Query {
                 key_mode: true,
                 term: String::new(),
-                label: None,
+                scope: Scope::All,
                 sort: SearchSort::Registration,
                 offset: 1,
                 limit: 1,
