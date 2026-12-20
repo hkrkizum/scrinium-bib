@@ -342,6 +342,7 @@ impl Files {
         };
         let path = file.path.to_string_lossy().into_owned();
         h_flex()
+            .w_full()
             .h(px(72.))
             .px_2()
             .gap_2()
@@ -382,6 +383,8 @@ impl Files {
             )
             .child(
                 v_flex()
+                    .flex_none()
+                    .w(px(76.))
                     .text_size(px(13.))
                     .text_color(rgb(if file.missing { 0xa23423 } else { 0x146355 }))
                     .child(text(status))
@@ -416,6 +419,7 @@ impl Files {
         .flex_1()
         .min_h_0();
         v_flex()
+            .w_full()
             .flex_1()
             .min_h_0()
             .gap_2()
