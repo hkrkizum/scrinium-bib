@@ -92,6 +92,14 @@ fn header(view: &LibraryView, narrow: bool, cx: &Context<LibraryView>) -> Div {
                     crate::imports::open_import(this.database.clone(), cx)
                 })),
         )
+        .child(
+            Button::new("files-open")
+                .outline()
+                .small()
+                .label(label("files-open"))
+                .disabled(view.editor.saving)
+                .on_click(cx.listener(|this, _, _, cx| this.open_files(cx))),
+        )
         .when(narrow && !view.in_trash(), |bar| {
             bar.child(
                 Button::new("switch-panel")

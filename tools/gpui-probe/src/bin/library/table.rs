@@ -292,6 +292,10 @@ impl LibraryView {
         if !self.list_focus.is_focused(window) {
             return false;
         }
+        if key.key == "p" && !key.modifiers.modified() && !event.is_held && !self.in_trash() {
+            self.open_files(cx);
+            return true;
+        }
         let current = self
             .selected
             .and_then(|id| self.results.rank(id))

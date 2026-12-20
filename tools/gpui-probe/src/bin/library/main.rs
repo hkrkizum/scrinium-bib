@@ -4,6 +4,7 @@
 
 mod classification;
 mod editor_settings;
+mod files;
 mod form;
 mod imports;
 mod layout;
@@ -12,6 +13,7 @@ mod pagination;
 mod selection;
 mod table;
 mod view;
+mod viewer;
 mod worker;
 
 use std::{collections::HashMap, path::PathBuf, sync::LazyLock};
@@ -364,6 +366,13 @@ impl LibraryView {
         self.results.rows.clear();
         self.search_failed = self.send(Command::Index(self.query.clone())).is_err();
         cx.notify();
+    }
+
+    fn open_files(&self, cx: &mut App) {
+        let selected = self.selected.filter(|&id| {
+            !self.in_trash() && self.results.ready && self.results.rank(id).is_some()
+        });
+        files::open_files(self.database.clone(), selected, cx);
     }
 
     fn search(&mut self, cx: &mut Context<Self>) {
@@ -727,6 +736,13 @@ fn launch() -> Result<(), &'static str> {
 }
 
 fn main() {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--pdf-render-worker")
+    {
+        viewer::render_worker();
+        return;
+    }
     if let Err(message) = launch() {
         eprintln!("{message}");
         std::process::exit(1);

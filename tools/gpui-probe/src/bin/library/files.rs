@@ -1,0 +1,568 @@
+//! The attachment window is pinned to its original work, even while the
+//! library selection changes. File and SQLite operations run off the UI thread.
+
+use std::path::{Path, PathBuf};
+
+use gpui::{
+    App, Bounds, Context, Div, ExternalPaths, FontWeight, PathPromptOptions, Window, WindowBounds,
+    WindowOptions, div, prelude::*, px, rgb, size,
+};
+use gpui_kit::component::{
+    Disableable as _, Sizable as _,
+    button::{Button, ButtonVariants as _},
+    h_flex, v_flex,
+};
+use reference_domain::ReferenceId;
+use reference_storage::{
+    Attachment, AttachmentMode, AttachmentRole, BackupReport, SqliteStore, StorageError,
+};
+
+fn text(key: &'static str) -> &'static str {
+    include_str!("files-ja.tsv")
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .find_map(|(name, value)| (name == key).then_some(value))
+        .unwrap_or(key)
+}
+
+fn role_name(role: AttachmentRole) -> &'static str {
+    match role {
+        AttachmentRole::Main => "main",
+        AttachmentRole::Supplement => "supplement",
+        AttachmentRole::Other => "other",
+    }
+}
+
+fn mode_name(mode: AttachmentMode) -> &'static str {
+    match mode {
+        AttachmentMode::Managed => "managed",
+        AttachmentMode::External => "external",
+    }
+}
+
+fn can_open(file: &Attachment) -> bool {
+    !file.missing
+        && file
+            .path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+}
+
+enum Action {
+    Load,
+    Add(Vec<PathBuf>, AttachmentRole, AttachmentMode),
+    Relink(i64, PathBuf),
+    Refresh(i64),
+    Open(i64, bool),
+    Backup(PathBuf),
+    Restore(PathBuf, PathBuf),
+}
+
+struct Outcome {
+    items: Option<Vec<Attachment>>,
+    message: String,
+    open: Option<(PathBuf, bool)>,
+}
+
+fn snapshot(result: BackupReport, message: &'static str) -> Outcome {
+    let message = format!(
+        "{}   {} {}   {} {}   {} {}   {} {}",
+        text(message),
+        text("work"),
+        result.works,
+        text("managed"),
+        result.managed,
+        text("external"),
+        result.external,
+        text("missing"),
+        result.missing
+    );
+    Outcome {
+        items: None,
+        message,
+        open: None,
+    }
+}
+
+fn run(db: &Path, work: Option<ReferenceId>, action: Action) -> Result<Outcome, StorageError> {
+    if let Action::Restore(source, target) = action {
+        return Ok(snapshot(
+            SqliteStore::restore_from(source, target)?,
+            "restored",
+        ));
+    }
+    let mut store = SqliteStore::open(db)?;
+    if let Action::Backup(target) = action {
+        return Ok(snapshot(store.backup_to(target)?, "saved"));
+    }
+    let id = work.ok_or(StorageError::Attachment)?;
+    let mut open = None;
+    let message = match action {
+        Action::Load => String::new(),
+        Action::Add(paths, role, mode) => {
+            let total = paths.len();
+            let saved = paths
+                .iter()
+                .filter(|path| store.attach(id, path, role, mode).is_ok())
+                .count();
+            format!(
+                "{} {}{}    {} {}{}",
+                text("added"),
+                saved,
+                text("unit"),
+                text("errors"),
+                total - saved,
+                text("unit")
+            )
+        }
+        Action::Relink(item, path) => {
+            store.relink_attachment(item, path)?;
+            text("updated").to_owned()
+        }
+        Action::Refresh(item) => {
+            store.refresh_attachment(item)?;
+            text("checked").to_owned()
+        }
+        Action::Open(item, system) => {
+            let file = store
+                .attachments(id)?
+                .into_iter()
+                .find(|file| file.id == item && can_open(file))
+                .ok_or(StorageError::Attachment)?;
+            open = Some((file.path, system));
+            String::new()
+        }
+        Action::Restore(..) | Action::Backup(_) => return Err(StorageError::Snapshot),
+    };
+    Ok(Outcome {
+        items: Some(store.attachments(id)?),
+        message,
+        open,
+    })
+}
+
+enum Picker {
+    Add,
+    Relink(i64),
+    Backup,
+    Source,
+    Destination(PathBuf),
+}
+
+struct Files {
+    db: PathBuf,
+    selected: Option<ReferenceId>,
+    items: Vec<Attachment>,
+    role: AttachmentRole,
+    mode: AttachmentMode,
+    message: String,
+    busy: bool,
+}
+
+impl Files {
+    fn start(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.message = text("busy").to_owned();
+        let db = self.db.clone();
+        let selected = self.selected;
+        let task = cx
+            .background_executor()
+            .spawn(async move { run(&db, selected, action) });
+        cx.spawn_in(window, async move |view, cx| {
+            let result = task.await;
+            // A closed window has no recipient for the completed task.
+            let _ = view.update_in(cx, |this, _, cx| {
+                this.busy = false;
+                match result {
+                    Ok(outcome) => {
+                        this.message = outcome.message;
+                        if let Some(items) = outcome.items {
+                            this.items = items;
+                        }
+                        if let Some((path, external)) = outcome.open {
+                            if external {
+                                cx.open_with_system(&path);
+                            } else {
+                                crate::viewer::open_pdf(path, cx);
+                            }
+                        }
+                    }
+                    Err(_) => this.message = text("failed").to_owned(),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn pick(&mut self, picker: Picker, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let prompt = match picker {
+            Picker::Add => "add",
+            Picker::Relink(_) => "relink",
+            Picker::Source => "source",
+            Picker::Backup | Picker::Destination(_) => "target",
+        };
+        let files = matches!(picker, Picker::Add | Picker::Relink(_));
+        let pending = cx.prompt_for_paths(PathPromptOptions {
+            files,
+            directories: !files,
+            multiple: matches!(picker, Picker::Add),
+            prompt: Some(text(prompt).into()),
+        });
+        self.busy = true;
+        self.message = text("choose").to_owned();
+        cx.notify();
+        cx.spawn_in(window, async move |view, cx| {
+            let answer = pending.await;
+            // Dropping a picker with its parent window needs no follow-up.
+            let _ = view.update_in(cx, |this, window, cx| {
+                this.busy = false;
+                this.message.clear();
+                cx.notify();
+                let paths = match answer {
+                    Ok(Ok(Some(paths))) => paths,
+                    Ok(Ok(None)) => return,
+                    _ => {
+                        this.message = text("picker-failed").to_owned();
+                        return;
+                    }
+                };
+                let Some(first) = paths.first().cloned() else {
+                    return;
+                };
+                let action = match picker {
+                    Picker::Add => Action::Add(paths, this.role, this.mode),
+                    Picker::Relink(id) => Action::Relink(id, first),
+                    Picker::Backup => Action::Backup(first),
+                    Picker::Source => return this.pick(Picker::Destination(first), window, cx),
+                    Picker::Destination(source) => Action::Restore(source, first),
+                };
+                this.start(action, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn row(&self, file: &Attachment, cx: &Context<Self>) -> Div {
+        let id = file.id;
+        let mut details = format!(
+            "{}  /  {}",
+            text(role_name(file.role)),
+            text(mode_name(file.mode))
+        );
+        if file.missing {
+            details.push_str(&format!("  /  {}", text("missing")));
+        }
+        h_flex()
+            .gap_2()
+            .p_3()
+            .bg(rgb(0xffffff))
+            .rounded_md()
+            .child(
+                v_flex()
+                    .min_w_0()
+                    .flex_1()
+                    .gap_1()
+                    .child(
+                        div()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(file.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(rgb(if file.missing { 0xa23423 } else { 0x566976 }))
+                            .child(details),
+                    ),
+            )
+            .children([("open", false), ("system", true)].map(|(label, system)| {
+                Button::new((label, id as u64))
+                    .small()
+                    .outline()
+                    .label(text(label))
+                    .disabled(self.busy || !can_open(file))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.start(Action::Open(id, system), window, cx)
+                    }))
+            }))
+            .child(
+                Button::new(("refresh", id as u64))
+                    .small()
+                    .ghost()
+                    .label(text("refresh"))
+                    .disabled(self.busy || file.missing)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.start(Action::Refresh(id), window, cx)
+                    })),
+            )
+            .child(
+                Button::new(("relink", id as u64))
+                    .small()
+                    .ghost()
+                    .label(text("relink"))
+                    .disabled(self.busy)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.pick(Picker::Relink(id), window, cx)
+                    })),
+            )
+    }
+}
+
+fn choice(key: &'static str, active: bool, disabled: bool) -> Button {
+    Button::new(key)
+        .label(text(key))
+        .disabled(disabled)
+        .small()
+        .map(|button| {
+            if active {
+                button.primary()
+            } else {
+                button.ghost()
+            }
+        })
+}
+
+impl Render for Files {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let inactive = self.busy || self.selected.is_none();
+        let title = self
+            .selected
+            .map(|id| format!("{}    {} #{}", text("attachments"), text("work"), id.0))
+            .unwrap_or_else(|| text("attachments").to_owned());
+        let heading = h_flex()
+            .justify_between()
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(20.))
+                    .child(title),
+            )
+            .child(
+                Button::new("reload")
+                    .outline()
+                    .small()
+                    .disabled(inactive)
+                    .label(text("reload"))
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.start(Action::Load, window, cx)),
+                    ),
+            );
+        let controls = h_flex()
+            .gap_1()
+            .children(
+                [
+                    AttachmentRole::Main,
+                    AttachmentRole::Supplement,
+                    AttachmentRole::Other,
+                ]
+                .map(|role| {
+                    choice(role_name(role), self.role == role, inactive).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.role = role;
+                            cx.notify();
+                        },
+                    ))
+                }),
+            )
+            .child(div().flex_1())
+            .children(
+                [AttachmentMode::Managed, AttachmentMode::External].map(|mode| {
+                    choice(mode_name(mode), self.mode == mode, inactive).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            this.mode = mode;
+                            cx.notify();
+                        },
+                    ))
+                }),
+            )
+            .child(
+                Button::new("add")
+                    .primary()
+                    .label(text("add"))
+                    .disabled(inactive)
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.pick(Picker::Add, window, cx)),
+                    ),
+            );
+        let drop_zone = h_flex()
+            .id("drop-pdf")
+            .justify_center()
+            .py_4()
+            .rounded_lg()
+            .bg(rgb(0xe2f3ee))
+            .border_1()
+            .border_color(rgb(0xb8dcd4))
+            .text_color(rgb(0x146355))
+            .child(text(if self.selected.is_some() {
+                "drop"
+            } else {
+                "none"
+            }))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                if this.selected.is_some() && !paths.paths().is_empty() {
+                    this.start(
+                        Action::Add(paths.paths().to_vec(), this.role, this.mode),
+                        window,
+                        cx,
+                    );
+                }
+            }));
+        let list = v_flex()
+            .id("attachment-list")
+            .flex_1()
+            .min_h_0()
+            .gap_2()
+            .overflow_y_scroll()
+            .when(self.items.is_empty() && !self.busy, |list| {
+                list.child(div().text_color(rgb(0x566976)).child(text("empty")))
+            })
+            .children(self.items.iter().map(|file| self.row(file, cx)));
+        let snapshot = h_flex()
+            .gap_2()
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(text("backup-title")),
+            )
+            .child(div().flex_1())
+            .child(
+                Button::new("backup")
+                    .outline()
+                    .disabled(self.busy)
+                    .label(text("backup"))
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.pick(Picker::Backup, window, cx)),
+                    ),
+            )
+            .child(
+                Button::new("restore")
+                    .outline()
+                    .disabled(self.busy)
+                    .label(text("restore"))
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.pick(Picker::Source, window, cx)),
+                    ),
+            );
+        v_flex()
+            .size_full()
+            .p_5()
+            .gap_3()
+            .bg(rgb(0xf5f8fa))
+            .text_color(rgb(0x1c303f))
+            .text_size(px(14.))
+            .child(heading)
+            .child(controls)
+            .child(drop_zone)
+            .child(list)
+            .child(
+                div()
+                    .text_color(rgb(0x566976))
+                    .text_size(px(13.))
+                    .child(text("hint")),
+            )
+            .child(
+                div()
+                    .border_t_1()
+                    .border_color(rgb(0xdce3e8))
+                    .pt_3()
+                    .child(snapshot),
+            )
+            .child(
+                div()
+                    .text_color(rgb(0x566976))
+                    .text_size(px(13.))
+                    .child(text("details")),
+            )
+            .child(
+                div()
+                    .min_h(px(22.))
+                    .text_color(rgb(0x146355))
+                    .child(self.message.clone()),
+            )
+    }
+}
+
+/// Open the file panel for a fixed selection, or only backup tools with no selection.
+pub(super) fn open_files(db: PathBuf, selected: Option<ReferenceId>, cx: &mut App) {
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+            None,
+            size(px(850.), px(580.)),
+            cx,
+        ))),
+        window_min_size: Some(size(px(720.), px(455.))),
+        ..Default::default()
+    };
+    let opening = gpui_kit::open_window(options, cx, move |window, cx| {
+        window.set_window_title(text("window"));
+        cx.new(|cx| {
+            let mut panel = Files {
+                db,
+                selected,
+                items: Vec::new(),
+                role: AttachmentRole::Main,
+                mode: AttachmentMode::Managed,
+                message: String::new(),
+                busy: false,
+            };
+            if selected.is_some() {
+                panel.start(Action::Load, window, cx);
+            }
+            panel
+        })
+    });
+    cx.spawn(async move |_| {
+        if opening.await.is_err() {
+            eprintln!("File window unavailable.");
+        }
+    })
+    .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    #[test]
+    fn file_changes_require_selection_but_snapshots_do_not() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("data.db");
+        let copy = dir.path().join("copy");
+        let target = dir.path().join("restored");
+        SqliteStore::open(&db)?;
+        assert!(run(&db, None, Action::Refresh(1)).is_err());
+        run(&db, None, Action::Backup(copy.clone()))?;
+        run(&db, None, Action::Restore(copy, target.clone()))?;
+        assert!(target.join("library.sqlite3").is_file());
+        Ok(())
+    }
+
+    #[test]
+    fn open_does_not_use_missing_or_non_pdf_targets() {
+        let mut item = Attachment {
+            id: 1,
+            work_id: ReferenceId(1),
+            name: "main.pdf".into(),
+            path: "main.pdf".into(),
+            mode: AttachmentMode::Managed,
+            role: AttachmentRole::Main,
+            missing: true,
+            sha256: None,
+        };
+        assert!(!can_open(&item));
+        item.missing = false;
+        assert!(can_open(&item));
+        item.path = "main.pdf.exe".into();
+        assert!(!can_open(&item));
+    }
+}
