@@ -1,0 +1,30 @@
+---
+name: Build
+"on":
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  CARGO_BUILD_JOBS: 2
+  CARGO_TERM_COLOR: always
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      # actions/checkout v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Check formatting, lints, tests and dependency policy
+        run: |
+          nix develop --no-update-lock-file "$FLAKE#desktop" -c mise trust
+          nix develop --no-update-lock-file "$FLAKE#desktop" -c mise run QA-full
+      - name: Test the desktop app and PDFium
+        run: >-
+          nix develop --no-update-lock-file "$FLAKE#desktop"
+          -c mise run library:check

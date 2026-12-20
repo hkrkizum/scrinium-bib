@@ -238,6 +238,10 @@ env  = { RUST_LOG = "WARN" }
 hide = true
 run  = "taplo lint"
 
+[tasks."lint:actions"]
+hide = true
+run  = "actionlint"
+
 [tasks."lint:yaml"]
 hide = true
 run  = "yamllint ."

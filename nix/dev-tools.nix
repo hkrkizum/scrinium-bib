@@ -1,6 +1,7 @@
 { pkgs }:
 with pkgs;
 [
+  actionlint
   cargo-deny
   curl
   fd
