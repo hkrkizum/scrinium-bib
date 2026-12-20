@@ -6,6 +6,8 @@ Rust で開発するローカル文献管理アプリです。[要求仕様書](
 
 [文献管理機能の実装計画](docs/scrinium-plan-ja.md)と[書誌項目・文献タイプの比較](docs/scrinium-metadata-ja.md)に，P1 の拡張と P2 の受入条件をまとめています。
 
+[統合試験と 10 万件の実測結果](docs/library-results-ja.md)に，旧版との比較と Linux での画面試験を掲載しています。
+
 ## Linux・WSL2 で開発を始める
 
 x86_64 Linux で Nix の `nix-command` と `flakes` を有効にします。起動スクリプトを実行するには、開発シェルに入る前から Nushell（`nu`）が使える必要があります。
@@ -75,7 +77,7 @@ cargo test --locked --workspace --doc
 | `mise run check` | 環境確認、整形検査、Clippy、Mille、設定の検査、本体のテストと依存ポリシーの確認 |
 | `cargo nextest run --locked -p reference-storage --test registration` | 一時ファイルを使って文献の登録，保存，復元を検査 |
 | `cargo nextest run --locked -p reference-storage --test search` | 9 項目の検索，並べ替え，ページ分割，索引再構築を検査 |
-| `mise run perf:library` | [合成文献 10 万件で検索とページ移動を計測](docs/p1_performance_ja.md)。一時ファイルを使い，各条件を 30 回ずつ実行 |
+| `mise run perf:library` | [合成文献 10 万件で検索と一覧取得を計測](docs/library-results-ja.md)。一時ファイルを使い，各条件を 30 回ずつ実行 |
 | `mise run QA-full`（旧名 `QA-ci` も使用可） | `check` と `deny` を実行。本体の依存ポリシーと `audit` による RustSec 勧告・公開撤回の検査を含む。ネットワークが必要 |
 | `mise run fmt` | Rust、Nushell、TOML、YAML、Nix を整形 |
 | `mise run build` | 本体のワークスペースをホスト向けにリリースビルド |
