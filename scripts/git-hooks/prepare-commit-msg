@@ -1,0 +1,16 @@
+#!/bin/sh
+# Managed by scrinium-bib (mise run setup:hooks).
+set -eu
+
+# At this point both automatic and manually completed merges have MERGE_HEAD.
+branch=$(git branch --show-current)
+if [ "$branch" = main ] && [ ! -s "$(git rev-parse --git-path MERGE_HEAD)" ]; then
+    echo 'main への直接コミットは禁止です。作業ブランチにコミットしてマージしてください。' >&2
+    exit 1
+fi
+
+# Editors may invoke Git outside the development shell.
+if [ -z "${IN_NIX_SHELL:-}" ] && [ -f .envrc ] && command -v direnv >/dev/null; then
+    exec direnv exec . mise run QA
+fi
+exec mise run QA

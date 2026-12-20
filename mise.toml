@@ -21,6 +21,19 @@ run         = "nu --no-config-file scripts/check-setup.nu"
 description = "Check native GPUI dependencies in the desktop shell"
 run         = "nu --no-config-file scripts/check-setup.nu --desktop"
 
+[tasks."setup:hooks"]
+description = "Install the Git hook for QA and main branch protection"
+run = '''
+if (git config --get core.hooksPath | complete).exit_code != 1 {
+    error make --unspanned "Check core.hooksPath before installing the project hook."
+}
+let hook = git rev-parse --git-path hooks/prepare-commit-msg | str trim
+if ($hook | path exists) and not (open --raw $hook | str contains "# Managed by scrinium-bib") {
+    error make --unspanned $"Refusing to overwrite an existing hook at ($hook)."
+}
+install -Dm755 scripts/git-hooks/prepare-commit-msg $hook
+'''
+
 [tasks."gpu:gpui"]
 depends = ["setup:desktop"]
 description = "Open a GPUI window and report its renderer"

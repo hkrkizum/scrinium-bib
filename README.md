@@ -13,6 +13,7 @@ x86_64 Linux で Nix の `nix-command` と `flakes` を有効にします。起�
 ```sh
 direnv allow .
 mise trust
+mise run setup:hooks
 mise run check
 ```
 
@@ -26,6 +27,14 @@ direnv reload
 ```
 
 direnv を使わない場合は `./scripts/dev.nu` で標準シェルを起動できます。
+
+### コミット前の検査
+
+`mise run setup:hooks` は、このリポジトリの Git フック用ディレクトリに [`prepare-commit-msg`](scripts/git-hooks/prepare-commit-msg) をコピーします。クローンしたときとフックを更新したときに実行してください。`core.hooksPath` が設定済みの場合や、同名の独自フックがある場合は上書きせず停止します。
+
+- `main` への直接コミットは拒否します。作業ブランチでコミットし、`main` で `git merge --no-ff <ブランチ名>` を実行してください。競合を解消した後のマージコミットも許可します。スカッシュ後のコミットは直接コミット扱いです。
+- 通常のコミットとマージコミットの作成前に、未ステージの変更を含む作業ツリーで `mise run QA` を実行します。検査に失敗したら修正してから再度コミットしてください。
+- `prepare-commit-msg` は `--no-verify` 指定時にも動作します。フックの対象はローカルでのコミット作成です。fast-forward やリモートへの push は制限しません。
 
 ### SHA-256 形式の Git リポジトリでの起動
 
