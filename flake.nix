@@ -22,6 +22,7 @@
       nativeBuildInputs = [
         rust
         pkgs.pkg-config
+        pkgs.python3
         pkgs.sqlite.bin
         pkgs.nushell
       ];

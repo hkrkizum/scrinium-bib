@@ -3,11 +3,12 @@ def menu-items []: nothing -> table {
         "Quality Assurance": [
             check
             QA
-            QA-ci
+            QA-full
             QA-fix
             format
             fmt
             lint
+            lint:yomiyasu
             deny
             audit
         ]

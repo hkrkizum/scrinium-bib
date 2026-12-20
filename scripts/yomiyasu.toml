@@ -1,0 +1,26 @@
+# fd excludes hidden paths and ignored files and does not follow symlinks.
+# A bare name matches at any depth. Use e.g. "docs/export/**" for a path glob.
+exclude = [
+  # Agent installations and skill aliases
+  ".agents",
+  ".claude",
+  ".codex",
+  ".posit",
+  "skills",
+  # Local data and generated files
+  ".direnv",
+  ".git",
+  "__pycache__",
+  "build",
+  "dist",
+  "generated",
+  "local",
+  "node_modules",
+  "result",
+  "result-*",
+  "target",
+  "*.material.txt",
+]
+extensions = ["md", "markdown", "txt"]
+# Use "warn" to fail on warnings as well.
+fail_on = "error"

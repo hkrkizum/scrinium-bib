@@ -8,8 +8,9 @@ def main [
         cargo clippy --version
         rustfmt --version
         rust-analyzer --version
+        python3 --version
     } catch {|err|
-        error make --unspanned $"Rust toolchain check failed: ($err.msg)"
+        error make --unspanned $"Development tool check failed: ($err.msg)"
     }
 
     let sqlite = pkg-config --modversion sqlite3 | str trim
