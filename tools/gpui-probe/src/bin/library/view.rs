@@ -688,7 +688,7 @@ impl LibraryView {
             let list = uniform_list(
                 ("works", self.query.generation),
                 length,
-                cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
                     // GPUI also asks for item zero for measurement before painting the viewport.
                     if range.len() > 1 || length == 1 {
                         let visible = (range.start + base)..(range.end + base);
@@ -702,7 +702,9 @@ impl LibraryView {
                             }
                             this.results.visible = visible;
                             this.fetch_visible(cx);
-                            cx.notify();
+                            // The footer has already been rendered for this
+                            // frame. A short list may have no more row replies.
+                            cx.on_next_frame(window, |_, _, cx| cx.notify());
                         }
                     }
                     range

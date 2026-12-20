@@ -347,6 +347,8 @@ impl LibraryView {
             search_failed: false,
             unavailable: false,
         };
+        // Give keyboard-only launches a focus path before the first click.
+        this.search.update(cx, |input, cx| input.focus(window, cx));
         this.load(0, cx);
         this
     }
