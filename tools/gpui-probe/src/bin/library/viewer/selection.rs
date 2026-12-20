@@ -1,0 +1,324 @@
+//! Page-local PDF text in reading order. Coordinates refer to the raster,
+//! never the window or a particular zoom level.
+
+use std::sync::Arc;
+
+use gpui::{
+    Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, HitboxBehavior, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Window, canvas, fill,
+    point, prelude::*, px, rgba, size,
+};
+use serde::{Deserialize, Serialize};
+
+use super::Reader;
+
+// A compact tuple keeps even 100,000 glyphs within the worker's JSON limit.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub(super) struct Glyph(pub char, pub [u16; 4]);
+
+pub(super) struct Layer {
+    pub width: u32,
+    pub height: u32,
+    pub glyphs: Vec<Glyph>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Selection {
+    page: usize,
+    anchor: usize,
+    origin: Point<Pixels>,
+    end: Option<usize>,
+    dragging: bool,
+}
+
+impl Layer {
+    // Use the exact painted bounds, including any list and horizontal scroll.
+    fn closest(&self, frame: Bounds<Pixels>, position: Point<Pixels>) -> Option<(usize, f32)> {
+        let scale_x = f32::from(frame.size.width) / self.width as f32;
+        let scale_y = f32::from(frame.size.height) / self.height as f32;
+        let x = f32::from(position.x - frame.origin.x);
+        let y = f32::from(position.y - frame.origin.y);
+        let mut best = None;
+        let mut distance = f32::INFINITY;
+        for (index, Glyph(_, [left, top, right, bottom])) in self.glyphs.iter().copied().enumerate()
+        {
+            if left >= right || top >= bottom {
+                continue;
+            }
+            let dx = (left as f32 * scale_x - x)
+                .max(x - right as f32 * scale_x)
+                .max(0.);
+            let dy = (top as f32 * scale_y - y)
+                .max(y - bottom as f32 * scale_y)
+                .max(0.);
+            let d = dx * dx + dy * dy;
+            if d < distance {
+                best = Some((index, d));
+                distance = d;
+                if distance == 0. {
+                    break;
+                }
+            }
+        }
+        best
+    }
+
+    fn begin(
+        &self,
+        page: usize,
+        frame: Bounds<Pixels>,
+        origin: Point<Pixels>,
+    ) -> Option<Selection> {
+        let (anchor, distance) = self.closest(frame, origin)?;
+        // Tolerate a few pixels of leading whitespace, but ignore page margins.
+        (distance <= 36.).then_some(Selection {
+            page,
+            anchor,
+            origin,
+            end: None,
+            dragging: true,
+        })
+    }
+}
+
+impl Selection {
+    fn extend(
+        &mut self,
+        layer: &Layer,
+        frame: Bounds<Pixels>,
+        position: Point<Pixels>,
+        release: bool,
+    ) {
+        if !self.dragging {
+            return;
+        }
+        self.dragging = !release;
+        if self.end.is_none() && (position - self.origin).magnitude() < 2. {
+            return;
+        }
+        self.end = layer.closest(frame, position).map(|(index, _)| index);
+    }
+
+    fn selected<'a>(&self, page: usize, layer: &'a Layer) -> Option<&'a [Glyph]> {
+        let end = self.end?;
+        if page != self.page {
+            return None;
+        }
+        layer
+            .glyphs
+            .get(self.anchor.min(end)..=self.anchor.max(end))
+    }
+
+    fn text(&self, page: usize, layer: &Layer) -> Option<String> {
+        let glyphs = self.selected(page, layer)?;
+        Some(glyphs.iter().map(|glyph| glyph.0).collect())
+    }
+
+    fn highlights(&self, page: usize, layer: &Layer, frame: Bounds<Pixels>) -> Vec<Bounds<Pixels>> {
+        let mut rows: Vec<Bounds<Pixels>> = Vec::new();
+        let sx = f32::from(frame.size.width) / layer.width as f32;
+        let sy = f32::from(frame.size.height) / layer.height as f32;
+        for Glyph(_, [left, top, right, bottom]) in self
+            .selected(page, layer)
+            .unwrap_or_default()
+            .iter()
+            .copied()
+        {
+            if left >= right || top >= bottom {
+                continue;
+            }
+            let rect = Bounds::new(
+                frame.origin + point(px(left as f32 * sx), px(top as f32 * sy)),
+                size(
+                    px((right - left) as f32 * sx),
+                    px((bottom - top) as f32 * sy),
+                ),
+            );
+            // Merge adjacent cells on the same line to avoid double alpha.
+            if let Some(last) = rows.last_mut()
+                && (last.top() - rect.top()).abs() <= px(1.)
+                && (last.bottom() - rect.bottom()).abs() <= px(1.)
+                && rect.left() <= last.right() + px(2.)
+                && last.left() <= rect.right() + px(2.)
+            {
+                *last = last.union(&rect);
+            } else {
+                rows.push(rect);
+            }
+        }
+        rows
+    }
+}
+
+impl Reader {
+    pub(super) fn can_copy(&self) -> bool {
+        self.error.is_none()
+            && self
+                .selection
+                .is_some_and(|s| s.end.is_some() && self.cache.contains_key(&s.page))
+    }
+
+    pub(super) fn copy_selection(&self, cx: &mut Context<Self>) {
+        if self.error.is_none()
+            && let Some(selection) = self.selection
+            && let Some(page) = self.cache.get(&selection.page)
+            && let Some(text) = selection.text(selection.page, &page.layer)
+        {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
+    pub(super) fn document_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = &event.keystroke;
+        let modifiers = key.modifiers;
+        if !self.document_focus.is_focused(window) || event.prefer_character_input {
+            return;
+        }
+        if key.key == "c"
+            && modifiers.secondary(cx)
+            && !modifiers.shift
+            && !modifiers.alt
+            && self.can_copy()
+        {
+            self.copy_selection(cx);
+        } else if key.key == "escape" && !modifiers.modified() && self.selection.take().is_some() {
+            cx.notify();
+        } else {
+            return;
+        }
+        window.prevent_default();
+        cx.stop_propagation();
+    }
+
+    pub(super) fn overlay(
+        &self,
+        page: usize,
+        layer: Arc<Layer>,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let selection = self.selection.filter(|s| s.page == page);
+        let down = cx.listener(move |this, &(frame, pos), window, cx| {
+            this.document_focus.focus(window, cx);
+            this.selection = this
+                .cache
+                .get(&page)
+                .and_then(|p| p.layer.begin(page, frame, pos));
+            cx.notify();
+        });
+        let drag = cx.listener(move |this, &(frame, pos, release), _, cx| {
+            if let Some(drag) = &mut this.selection
+                && drag.page == page
+                && drag.dragging
+                && let Some(raster) = this.cache.get(&page)
+            {
+                let end = drag.end;
+                drag.extend(&raster.layer, frame, pos, release);
+                if drag.end != end {
+                    cx.notify();
+                }
+            }
+        });
+        let drag = std::rc::Rc::new(drag);
+        canvas(
+            |frame, window, _| window.insert_hitbox(frame, HitboxBehavior::Normal),
+            move |frame, hitbox, window, _| {
+                if !layer.glyphs.is_empty() {
+                    window.set_cursor_style(CursorStyle::IBeam, &hitbox);
+                }
+                if let Some(selection) = selection {
+                    for rect in selection.highlights(page, &layer, frame) {
+                        window.paint_quad(fill(rect, rgba(0x2786f05c)));
+                    }
+                }
+                window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Bubble
+                        && e.button == MouseButton::Left
+                        && hitbox.is_hovered(window)
+                    {
+                        down(&(frame, e.position), window, cx);
+                    }
+                });
+                // Keep tracking the anchor page if the pointer leaves its bounds.
+                let extend = drag.clone();
+                window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture && e.dragging() {
+                        extend(&(frame, e.position, false), window, cx);
+                    }
+                });
+                window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Capture && e.button == MouseButton::Left {
+                        drag(&(frame, e.position, true), window, cx);
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
+        .size_full()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{point, px, size};
+
+    fn sheet() -> Layer {
+        Layer {
+            width: 400,
+            height: 600,
+            glyphs: vec![
+                Glyph('A', [100, 20, 120, 60]),
+                Glyph('\u{65e5}', [120, 20, 160, 60]),
+                Glyph(' ', [160, 20, 180, 60]),
+                Glyph('B', [180, 20, 200, 60]),
+                Glyph('\r', [0; 4]),
+                Glyph('\n', [0; 4]),
+                Glyph('C', [100, 80, 120, 120]),
+            ],
+        }
+    }
+
+    #[test]
+    fn highlighting_and_hit_testing_share_the_zoomed_scrolled_page_bounds()
+    -> Result<(), &'static str> {
+        let layer = sheet();
+        let frame = Bounds::new(point(px(-40.), px(123.)), size(px(200.), px(300.)));
+        let start = point(px(29.), px(142.));
+        let end = point(px(55.), px(140.));
+        let mut drag = layer.begin(2, frame, start).ok_or("Missing glyph")?;
+        assert_eq!(drag.text(2, &layer), None);
+        drag.extend(&layer, frame, end, false);
+        assert_eq!(drag.text(2, &layer).as_deref(), Some("\u{65e5} B"));
+        assert_eq!(drag.text(1, &layer), None);
+        assert_eq!(
+            drag.highlights(2, &layer, frame),
+            [Bounds::new(
+                point(px(20.), px(133.)),
+                size(px(40.), px(20.))
+            )]
+        );
+        assert!(drag.highlights(1, &layer, frame).is_empty());
+        assert!(layer.begin(2, frame, point(px(10.), px(210.))).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn reverse_drag_preserves_line_breaks_and_stops_on_release() -> Result<(), &'static str> {
+        let layer = sheet();
+        let frame = Bounds::new(point(px(0.), px(0.)), size(px(800.), px(1200.)));
+        let mut drag = layer
+            .begin(0, frame, point(px(225.), px(211.)))
+            .ok_or("Missing glyph")?;
+        drag.extend(&layer, frame, point(px(276.), px(78.)), true);
+        drag.extend(&layer, frame, point(px(202.), px(80.)), false);
+        assert_eq!(drag.text(0, &layer).as_deref(), Some("\u{65e5} B\r\nC"));
+        assert_eq!(drag.highlights(0, &layer, frame).len(), 2);
+        Ok(())
+    }
+}

@@ -17,3 +17,24 @@ extra-repeat	同じ項目を追加
 extra-done	完了
 extra-settings-failure	表示設定を保存できませんでした。この画面だけに反映します。
 extra-settings-hint	チェックした項目が追加候補に並びます。入力済みの値は残ります。
+detail	文献詳細
+preview	プレビュー
+new-work	新規登録
+resume-edit	編集に戻る
+editing-other	別の文献を編集中です
+preview-saved	保存済みの内容を表示しています
+detail-loading	文献を読み込んでいます…
+detail-failed	文献を読み込めませんでした。選び直してください。
+section-basic	基本情報
+section-publication	掲載誌・出版情報
+section-ids	識別子・リンク
+section-contributors	所属・著者情報
+section-subjects	キーワード・索引語
+section-dates	日付・出版履歴
+section-notes	メモ・助成・権利
+section-other	その他の項目
+resize-panel	ドラッグで右パネルの幅を調整
+attachment-failure	PDF を追加できませんでした。
+section-source	掲載誌・DOI・PMID
+fold-all	すべて閉じる
+unfold-all	すべて開く

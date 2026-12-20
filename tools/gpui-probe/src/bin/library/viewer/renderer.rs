@@ -1,4 +1,5 @@
-//! One renderer process per open PDF. Only raster bytes and plain text go to GPUI.
+//! One renderer process per open PDF. Only raster bytes, plain text and
+//! page-local glyph bounds go to GPUI.
 
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -8,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use pdfium_render::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::{MAX_PIXELS, pixel_size};
+use super::{MAX_PIXELS, pixel_size, selection::Glyph};
 
 const MAX_FILE: u64 = 256 * 1024 * 1024;
 const MAX_CHARS: i32 = 100_000;
@@ -54,6 +55,7 @@ pub(super) enum Reply {
         width: u32,
         height: u32,
         text: String,
+        glyphs: Vec<Glyph>,
     },
     Found(Option<usize>),
     Failed(Failure),
@@ -82,12 +84,60 @@ fn receive<T: serde::de::DeserializeOwned>(input: &mut impl Read) -> Result<T, F
     serde_json::from_slice(&bytes).map_err(|_| Failure::Stopped)
 }
 
-fn page_text(page: &PdfPage<'_>) -> Result<String, Failure> {
+fn page_text<'a>(page: &'a PdfPage<'a>) -> Result<PdfPageText<'a>, Failure> {
     let text = page.text()?;
-    if text.len() > MAX_CHARS {
+    if !(0..=MAX_CHARS).contains(&text.len()) {
         return Err(Failure::TooLarge);
     }
-    Ok(text.all())
+    Ok(text)
+}
+
+fn glyphs(
+    page: &PdfPage<'_>,
+    text: &PdfPageText<'_>,
+    config: &PdfRenderConfig,
+    w: u32,
+    h: u32,
+) -> Vec<Glyph> {
+    // Let PDFium account for the page crop, orientation and inverted y axis.
+    // Keep generated spaces and line breaks even when they have no ink.
+    let normalize = |rect: PdfRect| {
+        let (x1, y1) = page
+            .points_to_pixels(rect.left(), rect.top(), config)
+            .ok()?;
+        let (x2, y2) = page
+            .points_to_pixels(rect.right(), rect.bottom(), config)
+            .ok()?;
+        let left = x1.min(x2).max(0);
+        let top = y1.min(y2).max(0);
+        let right = x1.max(x2).min(w as i32);
+        let bottom = y1.max(y2).min(h as i32);
+        (left < right && top < bottom).then_some([
+            left as u16,
+            top as u16,
+            right as u16,
+            bottom as u16,
+        ])
+    };
+    text.chars()
+        .iter()
+        .filter_map(|glyph| {
+            let ch = glyph.unicode_char()?;
+            if matches!(ch, '\r' | '\n' | '\t') {
+                return Some(Glyph(ch, [0; 4]));
+            }
+            if ch.is_control() {
+                return None;
+            }
+            let bounds = glyph
+                .loose_bounds()
+                .ok()
+                .and_then(normalize)
+                .or_else(|| glyph.tight_bounds().ok().and_then(normalize))
+                .or_else(|| ch.is_whitespace().then_some([0; 4]))?;
+            Some(Glyph(ch, bounds))
+        })
+        .collect()
 }
 
 fn process(document: &PdfDocument<'_>, request: Request) -> Result<(Reply, Vec<u8>), Failure> {
@@ -96,11 +146,10 @@ fn process(document: &PdfDocument<'_>, request: Request) -> Result<(Reply, Vec<u
             let page = document.pages().get(index as i32)?;
             let (w, h) = pixel_size(page.width().value, page.height().value, width)
                 .ok_or(Failure::TooLarge)?;
-            let bitmap = page.render_with_config(
-                &PdfRenderConfig::new()
-                    .set_fixed_size(w as i32, h as i32)
-                    .set_reverse_byte_order(false),
-            )?;
+            let config = PdfRenderConfig::new()
+                .set_fixed_size(w as i32, h as i32)
+                .set_reverse_byte_order(false);
+            let bitmap = page.render_with_config(&config)?;
             let pixels = bitmap.as_raw_bytes();
             if pixels.len() != (w * h * 4) as usize {
                 return Err(Failure::Damaged);
@@ -110,7 +159,8 @@ fn process(document: &PdfDocument<'_>, request: Request) -> Result<(Reply, Vec<u
                 Reply::Image {
                     width: w,
                     height: h,
-                    text,
+                    text: text.all(),
+                    glyphs: glyphs(&page, &text, &config, w, h),
                 },
                 pixels,
             ))
@@ -120,7 +170,7 @@ fn process(document: &PdfDocument<'_>, request: Request) -> Result<(Reply, Vec<u
             let count = document.pages().len() as usize;
             for index in (start..count).chain(0..start.min(count)) {
                 let page = document.pages().get(index as i32)?;
-                if page_text(&page)?.to_lowercase().contains(&term) {
+                if page_text(&page)?.all().to_lowercase().contains(&term) {
                     return Ok((Reply::Found(Some(index)), Vec::new()));
                 }
             }
@@ -191,6 +241,26 @@ pub(super) struct Session {
     output: std::process::ChildStdout,
 }
 
+// Validate both layers before passing worker-provided geometry to GPUI.
+fn raster_bytes(width: u32, height: u32, glyphs: &[Glyph]) -> Result<usize, Failure> {
+    let area = width
+        .checked_mul(height)
+        .filter(|n| *n > 0 && *n <= MAX_PIXELS)
+        .ok_or(Failure::TooLarge)?;
+    if glyphs.len() > MAX_CHARS as usize {
+        return Err(Failure::TooLarge);
+    }
+    for Glyph(ch, [left, top, right, bottom]) in glyphs.iter().copied() {
+        if ch.is_whitespace() && [left, top, right, bottom] == [0; 4] {
+            continue;
+        }
+        if left >= right || top >= bottom || right as u32 > width || bottom as u32 > height {
+            return Err(Failure::Damaged);
+        }
+    }
+    Ok((area * 4) as usize)
+}
+
 impl Session {
     pub(super) fn start(path: &Path, process: &Process) -> Result<Self, Failure> {
         let file = std::fs::File::open(path).map_err(|_| Failure::Missing)?;
@@ -228,12 +298,13 @@ impl Session {
         let reply = receive(&mut self.output)?;
         let mut pixels = Vec::new();
         match reply {
-            Reply::Image { width, height, .. } => {
-                let area = width
-                    .checked_mul(height)
-                    .filter(|n| *n > 0 && *n <= MAX_PIXELS)
-                    .ok_or(Failure::TooLarge)?;
-                pixels.resize((area * 4) as usize, 0);
+            Reply::Image {
+                width,
+                height,
+                ref glyphs,
+                ..
+            } => {
+                pixels.resize(raster_bytes(width, height, glyphs)?, 0);
                 self.output.read_exact(&mut pixels)?;
             }
             Reply::Failed(error) => return Err(error),
@@ -252,7 +323,7 @@ mod tests {
         let mut offsets = Vec::new();
         let objects = [
             "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
-            "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 /MediaBox [0 0 300 400] /Resources << /Font << /F 6 0 R /J 10 0 R >> >> >>".to_string(),
+            "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R 12 0 R] /Count 4 /MediaBox [0 0 300 400] /Resources << /Font << /F 6 0 R /J 10 0 R >> >> >>".to_string(),
             "<< /Type /Page /Parent 2 0 R /Contents 7 0 R >>".to_string(),
             "<< /Type /Page /Parent 2 0 R /Contents 8 0 R >>".to_string(),
             "<< /Type /Page /Parent 2 0 R /Contents 9 0 R >>".to_string(),
@@ -262,6 +333,7 @@ mod tests {
             stream("BT /J 26 Tf 40 210 Td <65E5672C8A9E> Tj ET"),
             "<< /Type /Font /Subtype /Type0 /BaseFont /HeiseiKakuGo-W5 /Encoding /UniJIS-UTF16-H /DescendantFonts [11 0 R] >>".to_string(),
             "<< /Type /Font /Subtype /CIDFontType0 /BaseFont /HeiseiKakuGo-W5 /CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) /Supplement 6 >> >>".to_string(),
+            "<< /Type /Page /Parent 2 0 R /CropBox [10 20 290 370] /Rotate 90 /Contents 7 0 R >>".to_string(),
         ];
         for (id, obj) in objects.iter().enumerate() {
             offsets.push(bytes.len());
@@ -294,6 +366,18 @@ mod tests {
             receive::<usize>(&mut [32, 0, 0, 0].as_slice()),
             Err(Failure::Stopped)
         );
+        assert_eq!(
+            raster_bytes(500, 700, &[Glyph('F', [20, 40, 501, 60])]),
+            Err(Failure::Damaged)
+        );
+        assert_eq!(
+            raster_bytes(500, 700, &vec![Glyph(' ', [0; 4]); MAX_CHARS as usize + 1]),
+            Err(Failure::TooLarge)
+        );
+        assert_eq!(
+            raster_bytes(500, 700, &[Glyph('\n', [0; 4])]),
+            Ok(1_400_000)
+        );
     }
 
     #[test]
@@ -302,7 +386,7 @@ mod tests {
         let lib = std::env::var_os("SCRINIUM_TEST_PDFIUM").ok_or(Failure::Engine)?;
         let engine = Pdfium::new(Pdfium::bind_to_library(lib).map_err(|_| Failure::Engine)?);
         let document = engine.load_pdf_from_byte_vec(synthetic_pdf(), None)?;
-        assert_eq!(document.pages().len(), 3);
+        assert_eq!(document.pages().len(), 4);
         for (index, expected) in ["First page", "", "\u{65e5}\u{672c}\u{8a9e}"]
             .iter()
             .enumerate()
@@ -312,23 +396,55 @@ mod tests {
                 width,
                 height,
                 text,
+                glyphs,
             } = reply
             else {
                 return Err(Failure::Damaged);
             };
             assert_eq!((width, height), (600, 800));
             assert_eq!(text, *expected);
+            assert_eq!(glyphs.iter().map(|g| g.0).collect::<String>(), *expected);
+            if index == 0 {
+                let [left, top, right, bottom] = glyphs[0].1;
+                assert!(left <= 78 && right > 78 && top <= 291 && bottom > 291);
+            }
             if index == 1 {
                 assert_eq!(&pixels[0..4], &[0, 0, 255, 255]);
             } else {
                 assert!(pixels.contains(&0));
             }
         }
+        // A rotated and cropped copy of page one. Verify that the first
+        // glyph overlays the visible ink after the page-to-device transform.
+        let (reply, pixels) = process(
+            &document,
+            Request::Page {
+                index: 3,
+                width: 700,
+            },
+        )?;
+        let Reply::Image {
+            width,
+            height,
+            glyphs,
+            ..
+        } = reply
+        else {
+            return Err(Failure::Damaged);
+        };
+        assert_eq!((width, height), (700, 560));
+        let Glyph('F', [left, top, right, bottom]) = glyphs[0] else {
+            return Err(Failure::Damaged);
+        };
+        assert!(left < 470 && 470 < right && top < 60 && 60 < bottom);
+        assert!((top..bottom).any(|y| {
+            (left..right).any(|x| pixels[(y as usize * width as usize + x as usize) * 4] < 128)
+        }));
         let (reply, _) = process(
             &document,
             Request::Find {
                 term: "FIRST".into(),
-                start: 1,
+                start: 4,
             },
         )?;
         assert!(matches!(reply, Reply::Found(Some(0))));

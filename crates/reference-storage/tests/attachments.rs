@@ -19,6 +19,36 @@ fn seeded(path: &Path) -> TestResult<(SqliteStore, ReferenceId)> {
 const PDF: &[u8] = b"%PDF-1.5\nbody\n%%EOF\n";
 
 #[test]
+fn preview_never_creates_an_absent_library() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("absent.sqlite");
+    let result = SqliteStore::preview_attachments(&path, ReferenceId(1));
+    assert!(!path.exists());
+    assert!(result.is_err());
+    Ok(())
+}
+
+#[test]
+fn preview_reads_only_committed_associations_while_a_writer_is_active() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db.sqlite");
+    let (mut store, work) = seeded(&path)?;
+    let source = dir.path().join("file.pdf");
+    fs::write(&source, PDF)?;
+    let main = store.attach(work, &source, Role::Main, Mode::Managed)?;
+    let link = store.attach(work, &source, Role::Other, Mode::External)?;
+    let missing = store.import_attachment(work, dir.path(), "unavailable.pdf", Role::Supplement)?;
+    let writer = Connection::open(&path)?;
+    writer.execute_batch("BEGIN IMMEDIATE; DELETE FROM attachments")?;
+    let preview = SqliteStore::preview_attachments(&path, work)?;
+    assert_eq!(preview, [main, link, missing]);
+    assert!(SqliteStore::preview_attachments(&path, ReferenceId(work.0 + 1))?.is_empty());
+    writer.execute_batch("ROLLBACK")?;
+    assert_eq!(preview, store.attachments(work)?);
+    Ok(())
+}
+
+#[test]
 fn removal_checks_the_confirmed_version_and_only_deletes_managed_copies() -> TestResult {
     let dir = tempfile::tempdir()?;
     let root = dir.path();

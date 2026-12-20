@@ -222,6 +222,8 @@ pdf-external	既定のアプリで開く
 pdf-text	テキストを表示
 pdf-hide	テキストを閉じる
 pdf-copy	選択して Ctrl+C でコピー
+pdf-copy-selection	選択範囲をコピー
+pdf-copy-shortcut	PDF 上で文字をドラッグして選択し，Ctrl+C または Cmd+C でコピー
 pdf-no-text	このページには抽出できる文字がありません。
 pdf-loading	ページを読み込んでいます…
 pdf-missing	ファイルが見つからないか，読み取れません。

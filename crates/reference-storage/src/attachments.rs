@@ -7,7 +7,9 @@ use std::{
 };
 
 use reference_domain::{CitationKey, ReferenceId};
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
+};
 use sha2::{Digest, Sha256};
 use tempfile::{Builder, NamedTempFile, TempDir};
 
@@ -372,6 +374,16 @@ struct Change<'a> {
 }
 
 impl SqliteStore {
+    /// Read one work from a library already opened by the application.
+    /// Selection changes must not create, upgrade, or recover library files.
+    pub fn preview_attachments(
+        path: impl AsRef<Path>,
+        work: ReferenceId,
+    ) -> Result<Vec<Attachment>> {
+        let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        Self { db }.attachments(work)
+    }
+
     /// Check availability across the library in citation-key order. Include
     /// external targets even when present, since backups do not copy them.
     pub fn attachment_review(&self) -> Result<Vec<AttachmentReview>> {
@@ -399,11 +411,16 @@ impl SqliteStore {
 
     /// List all associations, including missing files.
     pub fn attachments(&self, work: ReferenceId) -> Result<Vec<Attachment>> {
-        let mut query = self
-            .db
-            .prepare("SELECT id FROM attachments WHERE work_id=?1 ORDER BY id")?;
-        let ids = query.query_map([work.0], |row| row.get::<_, i64>(0))?;
-        ids.map(|id| load(&self.db, id?)).collect()
+        let mut query = self.db.prepare(
+            "SELECT work_id, name, role, mode, path, sha256, id
+             FROM attachments WHERE work_id=?1 ORDER BY id",
+        )?;
+        let mut rows = query.query([work.0])?;
+        let mut items = Vec::new();
+        while let Some(row) = rows.next()? {
+            items.push(read_attachment(&self.db, row.get(6)?, row)?);
+        }
+        Ok(items)
     }
 
     /// Add a local PDF, preserving its original bytes and filename.

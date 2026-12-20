@@ -2,6 +2,7 @@
 
 mod grid;
 mod metadata;
+mod preview;
 mod sidebar;
 
 use gpui::{Context, Div, FontWeight, Window, div, prelude::*, px, rgb, uniform_list};
@@ -20,7 +21,9 @@ use gpui_kit::{
 use reference_application::SearchSort;
 
 use crate::{
-    AuthorFields, Editor, LibraryView, TextField, label, pagination,
+    AuthorFields, Editor, LibraryView, TextField,
+    inspector::Section,
+    label, pagination,
     worker::{Scope, SearchField},
 };
 
@@ -107,8 +110,8 @@ fn header(view: &LibraryView, narrow: bool, cx: &Context<LibraryView>) -> Div {
                     .disabled(view.editor.saving)
                     .label(label(if view.show_editor {
                         "organize"
-                    } else if view.editing.is_some() {
-                        "editing"
+                    } else if view.selected.is_some() || view.editing.is_some() {
+                        "detail"
                     } else {
                         "register"
                     }))
@@ -145,9 +148,39 @@ impl Editor {
 }
 
 impl LibraryView {
+    fn editor_group(
+        &self,
+        group: Section,
+        count: Option<usize>,
+        cx: &Context<Self>,
+        content: impl FnOnce() -> Div,
+    ) -> Div {
+        let closed = self.editor.collapsed.contains(&group);
+        let mut title = label(group.key()).to_owned();
+        if let Some(n) = count {
+            title.push_str(&format!("  ({n})"));
+        }
+        v_flex()
+            .gap_2()
+            .flex_none()
+            .min_w_0()
+            .child(
+                preview::section_button(group, title, closed)
+                    .disabled(self.editor.saving)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let collapsed = &mut this.editor.collapsed;
+                        if !collapsed.remove(&group) {
+                            collapsed.insert(group);
+                        }
+                        cx.notify();
+                    })),
+            )
+            .when(!closed, |d| d.child(content()))
+    }
+
     fn authors(&self, cx: &Context<Self>) -> Div {
         let editor = &self.editor;
-        let header = h_flex().justify_between().child(caption("author")).child(
+        let header = h_flex().justify_end().child(
             Button::new("add-author")
                 .small()
                 .ghost()
@@ -287,7 +320,13 @@ impl LibraryView {
                     .outline()
                     .label(label(if editing { "cancel" } else { "clear" }))
                     .disabled(editor.saving)
-                    .on_click(cx.listener(|this, _, window, cx| this.reset_editor(window, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if this.editing.is_some() {
+                            this.cancel_edit(window, cx);
+                        } else {
+                            this.reset_editor(window, cx);
+                        }
+                    })),
             )
             .child(
                 Button::new("save")
@@ -308,62 +347,89 @@ impl LibraryView {
                     .disabled(editor.saving || self.unavailable)
                     .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
             );
+        let fold_label =
+            if editor.collapsed.is_empty() && !self.editor_settings.layout(editor.kind).collapsed {
+                "fold-all"
+            } else {
+                "unfold-all"
+            };
         v_flex()
-            .w(px(self.layout.right as f32))
-            .h_full()
-            .flex_shrink_0()
-            .border_l_1()
-            .border_color(rgb(LINE))
-            .bg(rgb(PAPER))
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .child(
+                h_flex()
+                    .flex_none()
+                    .px_4()
+                    .pt_3()
+                    .justify_between()
+                    .when(!editing, |bar| bar.child(heading("register")))
+                    .child(caption("required"))
+                    .child(
+                        Button::new("fold-toggle")
+                            .small()
+                            .ghost()
+                            .label(label(fold_label))
+                            .disabled(editor.saving)
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.toggle_all(window, cx)),
+                            ),
+                    ),
+            )
             .child(
                 v_flex()
                     .id(if editing { "edit-form" } else { "form" })
                     .overflow_y_scroll()
                     .flex_1()
                     .min_h_0()
-                    .p_6()
+                    .p_4()
                     .gap_3()
-                    .child(
-                        h_flex()
-                            .justify_between()
-                            .child(heading(if editing { "editing" } else { "register" }))
-                            .child(caption("required")),
-                    )
-                    .child(kind)
-                    .child(editor.field("title-required", &editor.title).flex_none())
-                    .child(
-                        h_flex()
-                            .gap_3()
-                            .child(key)
-                            .child(editor.field("year", &editor.year).flex_none().w(px(102.))),
-                    )
-                    .child(self.authors(cx))
-                    .child(editor.field("container", &editor.container).flex_none())
-                    .child(
-                        h_flex()
-                            .flex_none()
-                            .gap_3()
-                            .child(editor.field("DOI", &editor.doi))
-                            .child(editor.field("PMID", &editor.pmid).flex_none().w(px(124.))),
-                    )
-                    .child(
+                    .when(editing, |form| form.children(self.attachment_widget()))
+                    .child(self.editor_group(Section::Basic, None, cx, || {
                         v_flex()
-                            .flex_none()
-                            .gap_1()
-                            .child(caption("abstract"))
+                            .gap_2()
+                            .child(kind)
+                            .child(editor.field("title-required", &editor.title).flex_none())
                             .child(
-                                Textarea::new(&editor.abstract_text)
-                                    .h(px(94.))
-                                    .aria_label(label("abstract"))
-                                    .disabled(editor.saving),
-                            ),
-                    )
+                                h_flex().gap_3().child(key).child(
+                                    editor.field("year", &editor.year).flex_none().w(px(102.)),
+                                ),
+                            )
+                    }))
+                    .child(self.editor_group(
+                        Section::Authors,
+                        (editor.authors.len() > 1).then_some(editor.authors.len()),
+                        cx,
+                        || self.authors(cx),
+                    ))
+                    .child(self.editor_group(Section::Source, None, cx, || {
+                        v_flex()
+                            .gap_2()
+                            .child(editor.field("container", &editor.container).flex_none())
+                            .child(
+                                h_flex()
+                                    .flex_none()
+                                    .gap_3()
+                                    .child(editor.field("DOI", &editor.doi))
+                                    .child(
+                                        editor.field("PMID", &editor.pmid).flex_none().w(px(124.)),
+                                    ),
+                            )
+                    }))
+                    .child(self.editor_group(Section::Abstract, None, cx, || {
+                        div().child(
+                            Textarea::new(&editor.abstract_text)
+                                .h(px(94.))
+                                .aria_label(label("abstract"))
+                                .disabled(editor.saving),
+                        )
+                    }))
                     .child(self.extended_fields(cx)),
             )
             .child(
                 v_flex()
-                    .px_6()
-                    .pb_6()
+                    .px_4()
+                    .pb_4()
                     .pt_3()
                     .gap_2()
                     .when_some(editor.message, |panel, message| {
@@ -662,7 +728,7 @@ impl LibraryView {
             })
     }
 
-    fn list(&self, cx: &Context<Self>) -> Div {
+    fn list(&self, window: &Window, cx: &Context<Self>) -> Div {
         let panel = v_flex()
             .flex_1()
             .min_h_0()
@@ -727,7 +793,7 @@ impl LibraryView {
             return panel
                 .when(self.in_trash(), |p| p.child(self.trash_actions(cx)))
                 .child(self.modes(cx))
-                .when(self.layout.open, |p| p.child(self.settings(cx)))
+                .when(self.layout.open, |p| p.child(self.settings(window, cx)))
                 .child(
                     v_flex()
                         .id("table-scroll")
@@ -803,7 +869,7 @@ impl SearchField {
 impl Render for LibraryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let narrow = Self::narrow(window);
-        v_flex()
+        self.track_resize(v_flex(), cx)
             .size_full()
             .capture_key_down(cx.listener(Self::shortcut))
             .text_color(rgb(INK))
@@ -826,10 +892,11 @@ impl Render for LibraryView {
                             .p_6()
                             .gap_5()
                             .child(self.tools(cx))
-                            .child(self.list(cx)),
+                            .child(self.list(window, cx)),
                     )
                     .when(!self.in_trash() && (!narrow || self.show_editor), |body| {
-                        body.child(self.editor(cx))
+                        body.child(self.divider(cx))
+                            .child(self.right_panel(window, cx))
                     }),
             )
     }

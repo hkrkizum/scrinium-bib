@@ -7,6 +7,7 @@ mod editor_settings;
 mod files;
 mod form;
 mod imports;
+mod inspector;
 mod layout;
 mod metadata_editor;
 mod pagination;
@@ -32,6 +33,7 @@ use reference_domain::{Author, Reference, ReferenceId, ReferenceKind};
 use crate::classification::Classification;
 use crate::editor_settings::EditorSettings;
 use crate::form::{Draft, FormError};
+use crate::inspector::{Inspector, Intent, Panel, Preview, Reply};
 use crate::worker::{Command, Event, Failure, Query, Scope, SearchField, Worker};
 
 fn label(key: &'static str) -> &'static str {
@@ -114,6 +116,7 @@ struct Editor {
     key: TextField,
     year: TextField,
     authors: Vec<AuthorFields>,
+    collapsed: std::collections::HashSet<inspector::Section>,
     container: TextField,
     doi: TextField,
     pmid: TextField,
@@ -147,6 +150,7 @@ impl Editor {
             key: TextField::new("key-hint", draft.key, window, cx),
             year: TextField::new("2024", draft.year, window, cx),
             authors,
+            collapsed: Default::default(),
             container: TextField::new("", draft.container_title, window, cx),
             doi: TextField::new("10.1234/example", draft.doi, window, cx),
             pmid: TextField::new("12345678", draft.pmid, window, cx),
@@ -225,6 +229,9 @@ struct LibraryView {
     editor_settings: EditorSettings,
     editor: Editor,
     editing: Option<EditSession>,
+    inspector: Inspector,
+    attachments: Option<(ReferenceId, Entity<files::AttachmentPanel>)>,
+    copying: usize,
     classification: Classification,
     show_editor: bool,
     search: Entity<InputState>,
@@ -296,13 +303,20 @@ impl LibraryView {
         let closing = view.clone();
         window.on_window_should_close(cx, move |_, cx| {
             let this = closing.read(cx);
-            !this.editor.saving && !this.classification.busy() && cx.windows().len() <= 1
+            this.copying == 0
+                && !this.editor.saving
+                && !this.classification.busy()
+                && cx.windows().len() <= 1
         });
         let library_id = window.window_handle().window_id();
         cx.on_window_closed(move |cx, id| {
             if id != library_id {
                 // Imports and file changes use separate database connections.
-                view.update(cx, |this, cx| this.load(this.query.offset, cx));
+                view.update(cx, |this, cx| {
+                    this.attachments = None;
+                    this.load(this.query.offset, cx);
+                    this.sync_attachments(cx);
+                });
                 return;
             }
             let worker = view.update(cx, |this, _| this.worker.take());
@@ -326,6 +340,9 @@ impl LibraryView {
             editor: Editor::new(Draft::default(), &editor_settings, window, cx),
             editor_settings,
             editing: None,
+            inspector: Inspector::default(),
+            attachments: None,
+            copying: 0,
             classification: Classification::default(),
             show_editor: false,
             search,
@@ -363,16 +380,56 @@ impl LibraryView {
         self.query.offset = offset;
         self.results.ready = false;
         self.results.pending = false;
-        self.results.detail = None;
+        self.inspector.refresh(self.selected, self.edit_id());
         self.results.notice = None;
         self.results.rows.clear();
         self.search_failed = self.send(Command::Index(self.query.clone())).is_err();
+        if self.search_failed && self.inspector.pending().is_some() {
+            self.inspector.failed();
+        }
         cx.notify();
     }
 
+    fn edit_id(&self) -> Option<ReferenceId> {
+        self.editing.as_ref().map(|edit| edit.original.id)
+    }
+
+    fn attachment_target(&self) -> Option<ReferenceId> {
+        if self.in_trash() {
+            return None;
+        }
+        self.inspector.panel.attachment_target(self.edit_id())
+    }
+
+    fn sync_attachments(&mut self, cx: &mut Context<Self>) {
+        let target = self.attachment_target();
+        if self.attachments.as_ref().map(|(id, _)| *id) == target {
+            return;
+        }
+        self.attachments = target.map(|id| {
+            let panel = cx.new(|cx| files::AttachmentPanel::new(self.database.clone(), id, cx));
+            cx.subscribe(&panel, |this, _, event, cx| match event {
+                files::AttachmentsChanged::Started => this.copying += 1,
+                files::AttachmentsChanged::Finished(saved) => {
+                    this.copying = this.copying.saturating_sub(1);
+                    if *saved {
+                        this.load(this.query.offset, cx);
+                    } else {
+                        this.results.notice = Some("attachment-failure");
+                        cx.notify();
+                    }
+                }
+            })
+            .detach();
+            (id, panel)
+        });
+    }
+
     fn open_files(&self, cx: &mut App) {
-        let selected = self.selected.filter(|&id| {
-            !self.in_trash() && self.results.ready && self.results.rank(id).is_some()
+        let selected = self.attachment_target().or_else(|| {
+            self.selected.filter(|&id| {
+                !self.in_trash() && self.results.ready && self.results.rank(id).is_some()
+            })
         });
         files::open_files(self.database.clone(), selected, cx);
     }
@@ -425,7 +482,7 @@ impl LibraryView {
         {
             return;
         }
-        if key.key == "f2" && !key.modifiers.modified() && self.editing.is_none() {
+        if key.key == "f2" && !key.modifiers.modified() && !self.inspector.editing() {
             let Some(page) = self.results.current() else {
                 return;
             };
@@ -439,8 +496,9 @@ impl LibraryView {
             }
         } else if key.key == "s"
             && key.modifiers == gpui::Modifiers::control()
-            && self.editing.is_some()
-            && (!narrow || self.show_editor)
+            && self
+                .inspector
+                .edit_visible(self.in_trash(), narrow, self.show_editor)
         {
             self.save(cx);
         } else {
@@ -450,13 +508,106 @@ impl LibraryView {
         cx.stop_propagation();
     }
 
-    fn begin_edit(&mut self, id: ReferenceId, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.in_trash()
-            || self.editing.is_some()
-            || self.editor.saving
-            || self.unavailable
-            || self.classification.busy()
+    fn request_detail(&mut self, id: ReferenceId, intent: Intent) {
+        if let Some(id) = self.inspector.request(id, intent) {
+            self.send_detail(id);
+        }
+    }
+
+    fn send_detail(&mut self, id: ReferenceId) {
+        if self
+            .send(Command::Detail {
+                generation: self.query.generation,
+                id,
+            })
+            .is_err()
         {
+            self.inspector.failed();
+        }
+    }
+
+    fn show_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.in_trash() || self.editor.saving {
+            return;
+        }
+        self.show_editor = true;
+        // A changed editor remains available even when previewing a different work.
+        if let Some(edit) = &self.editing
+            && self.selected != Some(edit.original.id)
+            && !self.editor.composing(cx)
+            && self
+                .editor
+                .draft(cx)
+                .and_then(|d| d.parse())
+                .is_ok_and(|(_, work)| work == edit.original.bibliography)
+        {
+            self.reset_editor(window, cx);
+        }
+        if let Some(id) = self.selected {
+            self.request_detail(id, Intent::Preview);
+        } else if self.editing.is_some() {
+            self.inspector.show(Panel::Editing);
+        } else {
+            self.inspector.show(Panel::Registration);
+        }
+        self.sync_attachments(cx);
+        cx.notify();
+    }
+
+    fn new_registration(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editing.is_some() || self.editor.saving {
+            return;
+        }
+        self.selected = None;
+        self.results.picks = table::Picks::default();
+        self.inspector.show(Panel::Registration);
+        self.editor.collapsed.remove(&inspector::Section::Basic);
+        self.sync_attachments(cx);
+        self.show_editor = true;
+        self.editor
+            .title
+            .input
+            .update(cx, |field, cx| field.focus(window, cx));
+        cx.notify();
+    }
+
+    fn resume_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(edit) = &self.editing else { return };
+        let id = edit.original.id;
+        if let Some(rank) = self.results.rank(id) {
+            self.selected = Some(id);
+            if !self.results.picks.contains(id) {
+                self.results.picks.pick(&[id], 0, false, false);
+            }
+            self.reveal(rank, ScrollStrategy::Nearest, cx);
+        } else {
+            self.selected = None;
+        }
+        self.show_editor = true;
+        self.inspector.show(Panel::Editing);
+        self.editor.collapsed.remove(&inspector::Section::Basic);
+        self.sync_attachments(cx);
+        self.editor
+            .title
+            .input
+            .update(cx, |field, cx| field.focus(window, cx));
+        cx.notify();
+    }
+
+    fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reset_editor(window, cx);
+        self.show_selection(window, cx);
+        self.list_focus.focus(window, cx);
+    }
+
+    fn begin_edit(&mut self, id: ReferenceId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.in_trash() || self.editor.saving || self.unavailable || self.classification.busy() {
+            return;
+        }
+        if let Some(edit) = &self.editing {
+            if edit.original.id == id {
+                self.resume_edit(window, cx);
+            }
             return;
         }
         if !self.results.ready || self.results.rank(id).is_none() {
@@ -466,17 +617,8 @@ impl LibraryView {
         if !self.results.picks.contains(id) {
             self.results.picks.pick(&[id], 0, false, false);
         }
-        if self
-            .send(Command::Detail {
-                generation: self.query.generation,
-                id,
-            })
-            .is_ok()
-        {
-            self.results.detail = Some(id);
-        } else {
-            self.editor.message = Some("failed");
-        }
+        self.show_editor = true;
+        self.request_detail(id, Intent::Edit);
         cx.notify();
     }
 
@@ -487,6 +629,7 @@ impl LibraryView {
             .title
             .input
             .update(cx, |input, cx| input.focus(window, cx));
+        self.inspector.show(Panel::Editing);
         self.editing = Some(EditSession {
             original,
             registration: std::mem::replace(&mut self.editor, editor),
@@ -497,6 +640,7 @@ impl LibraryView {
     }
 
     fn reset_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.inspector.show(Panel::Registration);
         self.editor = match self.editing.take() {
             Some(edit) => {
                 let mut editor = edit.registration;
@@ -514,7 +658,17 @@ impl LibraryView {
         if self.in_trash() || self.editor.saving || self.unavailable || self.editor.composing(cx) {
             return;
         }
-        self.editor.message = match self.editor.draft(cx).and_then(|draft| draft.parse()) {
+        let proposed = self.editor.draft(cx).and_then(|draft| draft.parse());
+        match &proposed {
+            Err(FormError::Author) => {
+                self.editor.collapsed.remove(&inspector::Section::Authors);
+            }
+            Err(_) => {
+                self.editor.collapsed.remove(&inspector::Section::Basic);
+            }
+            Ok(_) => {}
+        }
+        self.editor.message = match proposed {
             Err(FormError::Title) => Some("invalid-title"),
             Err(FormError::Key) => Some("invalid-key"),
             Err(FormError::Year) => Some("invalid-year"),
@@ -547,11 +701,12 @@ impl LibraryView {
                     "saved"
                 };
                 self.reset_editor(window, cx);
-                self.editor.message = Some(message);
+
                 self.selected = Some(id);
                 self.results.picks.pick(&[id], 0, false, false);
                 // The user may have started another search while saving.
                 self.load(self.query.offset, cx);
+                self.results.notice = Some(message);
             }
             Event::Registered(Err(error)) | Event::Edited(Err(error)) => {
                 self.editor.saving = false;
@@ -591,7 +746,16 @@ impl LibraryView {
                     self.page_input
                         .update(cx, |input, cx| input.set_value("", window, cx));
                     self.reveal(start, ScrollStrategy::Center, cx);
+                    if !self.in_trash() {
+                        self.inspector.refresh(self.selected, self.edit_id());
+                        if let Some((id, intent)) = self.inspector.pending() {
+                            self.request_detail(id, intent);
+                        }
+                    }
                 } else {
+                    if matches!(self.inspector.panel, Panel::Loading(..)) {
+                        self.inspector.failed();
+                    }
                     self.search_failed = true;
                 }
             }
@@ -628,21 +792,30 @@ impl LibraryView {
                 generation,
                 id,
                 result,
-            } if generation == self.query.generation && self.results.detail == Some(id) => {
-                self.results.detail = None;
-                if self.selected == Some(id)
-                    && self.editing.is_none()
-                    && !self.editor.saving
-                    && !self.in_trash()
-                    && !self.classification.busy()
-                {
-                    match result {
-                        Ok(Some(original)) => self.open_detail(*original, window, cx),
-                        Ok(None) => self.editor.message = Some("not-found"),
-                        Err(_) => self.editor.message = Some("failed"),
+            } if generation == self.query.generation => match self.inspector.receive(id) {
+                Reply::Ignore => return,
+                Reply::Fetch(next) => self.send_detail(next),
+                Reply::Open(intent) => {
+                    if self.selected.or_else(|| self.edit_id()) != Some(id)
+                        || self.in_trash()
+                        || self.editor.saving
+                    {
+                        self.inspector.show(if self.editing.is_some() {
+                            Panel::Editing
+                        } else {
+                            Panel::Registration
+                        });
+                    } else if let Ok(Some(saved)) = result {
+                        if intent == Intent::Edit && self.editing.is_none() {
+                            self.open_detail(*saved, window, cx);
+                        } else {
+                            self.inspector.show(Panel::Preview(Preview::new(&saved)));
+                        }
+                    } else {
+                        self.inspector.failed();
                     }
                 }
-            }
+            },
             Event::Keys {
                 generation,
                 formatted,
@@ -666,6 +839,7 @@ impl LibraryView {
                 }
             }
         }
+        self.sync_attachments(cx);
         cx.notify();
     }
 }
