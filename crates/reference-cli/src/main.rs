@@ -45,7 +45,13 @@ fn run(output: Option<&Path>, count: u32, repeats: u32) -> Result {
     let mut library = Library::new(SqliteStore::open(&path)?);
     let start = Instant::now();
     library.rebuild_search_index()?;
-    println!("build_index_ms={:.3}", ms(start.elapsed()));
+    println!(
+        "build_index_ms={:.3} indexed_bytes={}",
+        ms(start.elapsed()),
+        path.metadata()?.len()
+    );
+    drop(library);
+    let mut library = measure_reopen(&path, count)?;
     measure(&mut library, count, repeats, tag)?;
     exercise_edits(&mut library, &path, count, repeats)?;
     drop(library);
@@ -55,6 +61,29 @@ fn run(output: Option<&Path>, count: u32, repeats: u32) -> Result {
         saved.sync_all()?;
     }
     Ok(())
+}
+
+// The unfiltered first page bypasses FTS. Time a real indexed query on a
+// separate connection, including open time in the end-to-end figure.
+fn measure_reopen(path: &Path, count: u32) -> Result<Library<SqliteStore>> {
+    let query = request(SearchFilter::TitleContains("phq-9"), 0, 1);
+    let start = Instant::now();
+    let mut library = Library::new(SqliteStore::open(path)?);
+    let opened = start.elapsed();
+    let page = library.browse(query, None)?;
+    let elapsed = start.elapsed();
+    let total = count / 10;
+    let ids: Vec<_> = (0..total.min(PAGE))
+        .map(|i| ReferenceId(i64::from(3 + i * 10)))
+        .collect();
+    verify(&page, total, &ids, query.generation)?;
+    println!(
+        "open_ms={:.3} first_search_ms={:.3} reopen_and_search_ms={:.3}",
+        ms(opened),
+        ms(elapsed - opened),
+        ms(elapsed)
+    );
+    Ok(library)
 }
 
 fn request(filter: SearchFilter<'_>, offset: u32, generation: u64) -> SearchRequest<'_> {
@@ -225,9 +254,11 @@ fn exercise_edits(
         }
     }
     println!("edit_and_search_p95_ms={:.3}", ms(p95(&mut times)));
-    // Restore from a second connection so the next indexed search must rebuild.
+    // Measure writer and reader separately to catch work shifted to the writer.
     let mut writer = Library::new(SqliteStore::open(path)?);
+    let start = Instant::now();
     writer.edit(&selected, &original.bibliography)?;
+    let write = start.elapsed();
     let start = Instant::now();
     let restored = library.browse(
         request(
@@ -238,7 +269,8 @@ fn exercise_edits(
         None,
     )?;
     println!(
-        "external_edit_rebuild_and_search_ms={:.3}",
+        "external_write_ms={:.3} external_search_ms={:.3}",
+        ms(write),
         ms(start.elapsed())
     );
     verify(&restored, 1, &[id], 1)?;

@@ -3,6 +3,18 @@ use reference_domain::ReferenceId;
 use std::fs;
 
 #[test]
+fn reopened_search_checks_membership_even_before_explicit_index_rebuild() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite3");
+    let tag = seed(&path, 100)?;
+    let mut library = measure_reopen(&path, 100)?;
+    library.set_membership(tag, &[ReferenceId(3)], false)?;
+    drop(library);
+    assert!(measure_reopen(&path, 100).is_err());
+    Ok(())
+}
+
+#[test]
 fn existing_directory_is_never_used_as_a_benchmark_library() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("library.sqlite3");
