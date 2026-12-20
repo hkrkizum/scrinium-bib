@@ -19,7 +19,7 @@ mise run library
 別のファイルを使う場合は，次のように保存先を指定する。試験用には未使用のファイル名を選ぶ。ビルド後は外部ネットワークを遮断してから実行できる。
 
 ```sh
-cargo build --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib
+mise run library:build
 tools/gpui-probe/target/debug/scrinium-bib ./p1-test.sqlite3
 ```
 

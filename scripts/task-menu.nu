@@ -16,6 +16,7 @@ def menu-items []: nothing -> table {
         Setup: [welcome setup setup:desktop setup:hooks]
         Desktop: [
             library
+            library:build
             library:check
             gpu:gpui
             gpu:check
