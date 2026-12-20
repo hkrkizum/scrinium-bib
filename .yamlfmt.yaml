@@ -3,9 +3,10 @@ exclude:
   - .agents/
   - .codex/
   - .direnv/
-  - .git
+  - .git/
   - local/
   - "**/target/**"
 gitignore_excludes: true
 formatter:
   include_document_start: true
+  scan_folded_as_literal: true
