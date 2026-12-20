@@ -51,6 +51,8 @@ external_allow = [
   "reference_application",
   "reference_domain",
   "rusqlite",
+  "serde",
+  "serde_json",
   "sha2",
   "tempfile",
   "thiserror",

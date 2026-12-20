@@ -1,6 +1,7 @@
 //! SQLite storage for a local reference library.
 
 mod attachments;
+mod backup;
 mod index;
 mod labels;
 mod metadata;
@@ -9,6 +10,7 @@ mod search;
 mod trash;
 
 pub use crate::attachments::{Attachment, AttachmentMode, AttachmentRole};
+pub use crate::backup::BackupReport;
 
 use std::path::Path;
 
@@ -34,6 +36,9 @@ pub enum StorageError {
     /// The requested attachment cannot be read, stored or changed safely.
     #[error("invalid or unavailable attachment")]
     Attachment,
+    /// A snapshot is incomplete, inconsistent or has an unsafe target.
+    #[error("invalid library snapshot or nonempty destination")]
+    Snapshot,
     /// A stored value violates a domain invariant.
     #[error("invalid stored field: {0}")]
     InvalidField(&'static str),

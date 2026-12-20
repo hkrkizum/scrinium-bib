@@ -114,7 +114,7 @@ pub(super) fn local_entry(path: &Path) -> Result<Option<fs::Metadata>> {
     }
 }
 
-fn local_path(path: &Path) -> Result<()> {
+pub(super) fn local_path(path: &Path) -> Result<()> {
     let value = text(path)?;
     if value.starts_with("//") || value.starts_with(r"\\") || value.contains("://") {
         return Err(Invalid);
@@ -472,6 +472,14 @@ impl SqliteStore {
         let (path, sha) = if missing && origin.is_some() {
             (None, None)
         } else {
+            // Library-owned files can disappear on relink or purge. Never treat
+            // one as an original, including a relink to the same managed copy.
+            let root = managed_dir(&tx)?;
+            if local_entry(&root)?.is_some()
+                && source.canonicalize()?.starts_with(root.canonicalize()?)
+            {
+                return Err(Invalid);
+            }
             let hash = checked_pdf(source)?;
             let path = if mode == AttachmentMode::Managed {
                 let copy = Staged::copy(&tx, source, &hash)?;
@@ -479,14 +487,7 @@ impl SqliteStore {
                 staged = Some(copy);
                 filename
             } else {
-                let absolute = std::path::absolute(source)?;
-                let root = managed_dir(&tx)?;
-                if local_entry(&root)?.is_some()
-                    && absolute.canonicalize()?.starts_with(root.canonicalize()?)
-                {
-                    return Err(Invalid);
-                }
-                text(&absolute)?.to_owned()
+                text(&std::path::absolute(source)?)?.to_owned()
             };
             (Some(path), Some(hash))
         };

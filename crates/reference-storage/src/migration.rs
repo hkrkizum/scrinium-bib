@@ -89,6 +89,19 @@ fn validate(db: &Connection, version: i32) -> Result<bool> {
     Ok(missing)
 }
 
+// A snapshot has no write connection or cached schema cookie. Earlier
+// snapshots can be migrated after restoration through the normal open path.
+pub(super) fn verify_snapshot(tx: &Transaction<'_>) -> Result<()> {
+    let version = tx.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))?;
+    let app = tx.pragma_query_value(None, "application_id", |row| row.get::<_, i32>(0))?;
+    if app != APPLICATION_ID || !(7..=SCHEMA_VERSION).contains(&version) {
+        return Err(StorageError::UnsupportedSchema(version));
+    }
+    // Missing derived objects will be regenerated when the library opens.
+    validate(tx, version)?;
+    check_integrity(tx)
+}
+
 pub(super) fn check_integrity(tx: &Transaction<'_>) -> Result<()> {
     let status: String = tx.pragma_query_value(None, "quick_check", |row| row.get(0))?;
     if status != "ok" || tx.prepare("PRAGMA foreign_key_check")?.exists([])? {

@@ -30,6 +30,8 @@ fn same_names_distinct_copies_external_relink_and_purge() -> TestResult {
     fs::write(&source, PDF)?;
     fs::write(&extra, b"%PDF-1.6\nappendix\n%%EOF\n")?;
     let main = store.attach(work, &source, Role::Main, Mode::Managed)?;
+    assert!(store.relink_attachment(main.id, &main.path).is_err());
+    assert!(main.path.is_file());
     let supplement = store.attach(work, &extra, Role::Supplement, Mode::Managed)?;
     let link = store.attach(work, &extra, Role::Other, Mode::External)?;
     assert_eq!(main.name, supplement.name);
@@ -44,7 +46,7 @@ fn same_names_distinct_copies_external_relink_and_purge() -> TestResult {
     assert_eq!(records.len(), 3);
     assert!(records[2].missing);
     let updated = store.relink_attachment(link.id, &moved)?;
-    assert_eq!(updated.path, moved.canonicalize()?);
+    assert_eq!(updated.path.canonicalize()?, moved.canonicalize()?);
     assert!(!updated.missing);
     store.move_to_trash(&[work])?;
     assert!(
