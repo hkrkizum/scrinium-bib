@@ -107,6 +107,17 @@ impl LibraryView {
         }
     }
 
+    pub(super) fn attachment_widget(&self) -> Option<gpui::Entity<crate::files::AttachmentPanel>> {
+        let target = self
+            .inspector
+            .panel
+            .attachment_target(self.editing.as_ref().map(|edit| edit.original.id));
+        self.attachments
+            .as_ref()
+            .filter(|(id, _)| Some(*id) == target)
+            .map(|(_, panel)| panel.clone())
+    }
+
     fn preview(&self, preview: &Preview, cx: &Context<Self>) -> impl IntoElement + use<> {
         v_flex()
             .id(("saved-work", preview.id.0 as u64))
@@ -117,6 +128,7 @@ impl LibraryView {
             .px_4()
             .py_3()
             .gap_3()
+            .children(self.attachment_widget())
             .children(Section::ALL.into_iter().filter_map(|group| {
                 let rows = preview
                     .rows

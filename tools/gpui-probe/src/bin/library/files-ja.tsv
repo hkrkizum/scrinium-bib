@@ -9,6 +9,11 @@ other	その他
 managed	管理コピー
 external	外部リンク
 add	PDF を選択
+panel-add	PDF を追加
+panel-main	本文としてライブラリにコピーします。
+panel-supplement	補足としてライブラリにコピーします。
+panel-manage	管理
+panel-add-failed	PDF を追加できませんでした。ファイルの内容と保存先を確認してください。
 drop	ここに PDF をドロップ
 missing	ファイルなし
 open	閲覧
@@ -57,3 +62,5 @@ saved	バックアップ完了
 restored	復元完了
 unit	件
 hint	外部アプリで編集した後は「変更を反映」を押してください。
+panel-one	PDF を 1 件ずつドロップしてください。
+panel-drop	ここに PDF をドロップして本文を添付

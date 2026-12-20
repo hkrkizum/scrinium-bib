@@ -1,6 +1,10 @@
 //! The attachment window is pinned to its original work, even while the
 //! library selection changes. File and SQLite operations run off the UI thread.
 
+mod panel;
+
+pub(super) use crate::files::panel::{AttachmentPanel, AttachmentsChanged};
+
 use std::path::{Path, PathBuf};
 
 use gpui::{
@@ -52,11 +56,20 @@ fn can_open(file: &Attachment) -> bool {
             .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
 }
 
+fn default_role(items: &[Attachment]) -> AttachmentRole {
+    if items.iter().any(|file| file.role == AttachmentRole::Main) {
+        AttachmentRole::Supplement
+    } else {
+        AttachmentRole::Main
+    }
+}
+
 enum Action {
     Load,
     Review,
     VerifyIndex,
     Add(Vec<PathBuf>, AttachmentRole, AttachmentMode),
+    AttachPdf(PathBuf),
     Relink(i64, PathBuf),
     Remove(Attachment),
     Refresh(i64),
@@ -97,6 +110,13 @@ fn snapshot(result: BackupReport, message: &'static str) -> Outcome {
 }
 
 fn run(db: &Path, work: Option<ReferenceId>, action: Action) -> Result<Outcome, StorageError> {
+    if let Action::Load = action {
+        let id = work.ok_or(StorageError::Attachment)?;
+        return Ok(Outcome {
+            items: Some(SqliteStore::preview_attachments(db, id)?),
+            ..Default::default()
+        });
+    }
     if let Action::Restore(source, target) = action {
         return Ok(snapshot(
             SqliteStore::restore_from(source, target)?,
@@ -121,9 +141,17 @@ fn run(db: &Path, work: Option<ReferenceId>, action: Action) -> Result<Outcome, 
         return Ok(snapshot(store.backup_to(target)?, "saved"));
     }
     let id = work.ok_or(StorageError::Attachment)?;
-    let mut open = None;
     let message = match action {
-        Action::Load => String::new(),
+        Action::AttachPdf(path) => {
+            // The full manager may have changed the work since the picker opened.
+            let mut items = store.attachments(id)?;
+            let role = default_role(&items);
+            items.push(store.attach(id, path, role, AttachmentMode::Managed)?);
+            return Ok(Outcome {
+                items: Some(items),
+                ..Default::default()
+            });
+        }
         Action::Add(paths, role, mode) => {
             let total = paths.len();
             let saved = paths
@@ -156,23 +184,29 @@ fn run(db: &Path, work: Option<ReferenceId>, action: Action) -> Result<Outcome, 
             text("removed").to_owned()
         }
         Action::Open(item, system) => {
-            let file = store
-                .attachments(id)?
-                .into_iter()
+            let items = store.attachments(id)?;
+            let file = items
+                .iter()
                 .find(|file| file.id == item && can_open(file))
                 .ok_or(StorageError::Attachment)?;
-            open = Some((file.path, system));
-            String::new()
+            return Ok(Outcome {
+                open: Some((file.path.clone(), system)),
+                items: Some(items),
+                ..Default::default()
+            });
         }
-        Action::Restore(..) | Action::Backup(_) | Action::VerifyIndex | Action::Review => {
+        Action::Load
+        | Action::Restore(..)
+        | Action::Backup(_)
+        | Action::VerifyIndex
+        | Action::Review => {
             return Err(StorageError::Snapshot);
         }
     };
     Ok(Outcome {
         items: Some(store.attachments(id)?),
-        review: None,
         message,
-        open,
+        ..Default::default()
     })
 }
 
@@ -772,6 +806,16 @@ mod tests {
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
     #[test]
+    fn loading_a_detail_panel_does_not_recreate_a_missing_library() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("missing.sqlite3");
+        let result = run(&db, Some(ReferenceId(1)), Action::Load);
+        assert!(!db.exists());
+        assert!(result.is_err());
+        Ok(())
+    }
+
+    #[test]
     fn index_maintenance_is_library_wide_and_reports_the_result() -> TestResult {
         let dir = tempfile::tempdir()?;
         let db = dir.path().join("library.sqlite3");
@@ -810,7 +854,7 @@ mod tests {
         }
     }
 
-    fn seed_missing(db: &Path, root: &Path) -> TestResult<Attachment> {
+    fn seed_work(db: &Path) -> TestResult<ReferenceId> {
         use reference_application::ReferenceStore;
         use reference_domain::CitationKey;
 
@@ -822,8 +866,71 @@ mod tests {
         };
         let (key, work) = draft.parse().map_err(|_| "invalid work")?;
         let key = CitationKey::new(key).ok_or("invalid key")?;
-        let id = store.insert(&key, &work)?.ok_or("duplicate key")?;
+        Ok(store.insert(&key, &work)?.ok_or("duplicate key")?)
+    }
+
+    fn seed_missing(db: &Path, root: &Path) -> TestResult<Attachment> {
+        let id = seed_work(db)?;
+        let mut store = SqliteStore::open(db)?;
         Ok(store.import_attachment(id, root, "missing.pdf", AttachmentRole::Main)?)
+    }
+
+    #[test]
+    fn detail_pdf_actions_preserve_the_main_copy_and_open_the_selected_supplement() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("library.sqlite3");
+        let id = seed_work(&db)?;
+        let main = dir.path().join("paper.pdf");
+        let extra = dir.path().join("appendix.PDF");
+        std::fs::write(&main, b"%PDF-1.7 paper")?;
+        std::fs::write(&extra, b"%PDF-1.7 appendix")?;
+        let items = run(&db, Some(id), Action::AttachPdf(main.clone()))?
+            .items
+            .ok_or("missing attachment list")?;
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].mode, AttachmentMode::Managed);
+        assert_eq!(items[0].role, AttachmentRole::Main);
+        assert_ne!(items[0].path, main);
+        let updated = run(&db, Some(id), Action::AttachPdf(extra.clone()))?
+            .items
+            .ok_or("missing attachment list")?;
+        assert_eq!(updated.len(), 2);
+        assert_eq!(items[0], updated[0]);
+        assert_eq!(updated[1].role, AttachmentRole::Supplement);
+        assert_eq!(updated[1].mode, AttachmentMode::Managed);
+        std::fs::remove_file(extra)?;
+        let open = run(&db, Some(id), Action::Open(updated[1].id, false))?;
+        assert_eq!(open.open, Some((updated[1].path.clone(), false)));
+        assert_eq!(open.items.as_ref(), Some(&updated));
+        assert!(
+            run(
+                &db,
+                Some(ReferenceId(id.0 + 1)),
+                Action::Open(updated[1].id, false)
+            )
+            .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn detail_pdf_action_reports_invalid_input_and_keeps_missing_main_associations() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("library.sqlite3");
+        let missing = seed_missing(&db, dir.path())?;
+        let selected = Some(missing.work_id);
+        let file = dir.path().join("appendix.pdf");
+        std::fs::write(&file, b"invalid")?;
+        assert!(run(&db, selected, Action::AttachPdf(file.clone())).is_err());
+        assert!(run(&db, selected, Action::Open(missing.id, false)).is_err());
+        std::fs::write(&file, b"%PDF-1.7 appendix")?;
+        let items = run(&db, selected, Action::AttachPdf(file))?
+            .items
+            .ok_or("missing attachment list")?;
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0], missing);
+        assert_eq!(items[1].role, AttachmentRole::Supplement);
+        Ok(())
     }
 
     #[test]
@@ -871,5 +978,17 @@ mod tests {
         assert!(can_open(&item));
         item.path = "main.pdf.exe".into();
         assert!(!can_open(&item));
+    }
+
+    #[test]
+    fn non_main_associations_do_not_prevent_adding_a_main_pdf() {
+        let mut item = missing_file();
+        for role in [AttachmentRole::Supplement, AttachmentRole::Other] {
+            item.role = role;
+            assert_eq!(
+                default_role(std::slice::from_ref(&item)),
+                AttachmentRole::Main
+            );
+        }
     }
 }

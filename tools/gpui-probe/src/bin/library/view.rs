@@ -333,6 +333,7 @@ impl LibraryView {
                             .when(!editing, |bar| bar.child(heading("register")))
                             .child(caption("required")),
                     )
+                    .when(editing, |form| form.children(self.attachment_widget()))
                     .child(kind)
                     .child(editor.field("title-required", &editor.title).flex_none())
                     .child(

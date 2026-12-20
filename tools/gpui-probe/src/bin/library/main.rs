@@ -228,6 +228,8 @@ struct LibraryView {
     editor: Editor,
     editing: Option<EditSession>,
     inspector: Inspector,
+    attachments: Option<(ReferenceId, Entity<files::AttachmentPanel>)>,
+    copying: usize,
     classification: Classification,
     show_editor: bool,
     search: Entity<InputState>,
@@ -299,13 +301,20 @@ impl LibraryView {
         let closing = view.clone();
         window.on_window_should_close(cx, move |_, cx| {
             let this = closing.read(cx);
-            !this.editor.saving && !this.classification.busy() && cx.windows().len() <= 1
+            this.copying == 0
+                && !this.editor.saving
+                && !this.classification.busy()
+                && cx.windows().len() <= 1
         });
         let library_id = window.window_handle().window_id();
         cx.on_window_closed(move |cx, id| {
             if id != library_id {
                 // Imports and file changes use separate database connections.
-                view.update(cx, |this, cx| this.load(this.query.offset, cx));
+                view.update(cx, |this, cx| {
+                    this.attachments = None;
+                    this.load(this.query.offset, cx);
+                    this.sync_attachments(cx);
+                });
                 return;
             }
             let worker = view.update(cx, |this, _| this.worker.take());
@@ -330,6 +339,8 @@ impl LibraryView {
             editor_settings,
             editing: None,
             inspector: Inspector::default(),
+            attachments: None,
+            copying: 0,
             classification: Classification::default(),
             show_editor: false,
             search,
@@ -379,6 +390,33 @@ impl LibraryView {
         self.results.rows.clear();
         self.search_failed = self.send(Command::Index(self.query.clone())).is_err();
         cx.notify();
+    }
+
+    fn sync_attachments(&mut self, cx: &mut Context<Self>) {
+        let target = self
+            .inspector
+            .panel
+            .attachment_target(self.editing.as_ref().map(|edit| edit.original.id));
+        if self.attachments.as_ref().map(|(id, _)| *id) == target {
+            return;
+        }
+        self.attachments = target.map(|id| {
+            let panel = cx.new(|cx| files::AttachmentPanel::new(self.database.clone(), id, cx));
+            cx.subscribe(&panel, |this, _, event, cx| match event {
+                files::AttachmentsChanged::Started => this.copying += 1,
+                files::AttachmentsChanged::Finished(saved) => {
+                    this.copying = this.copying.saturating_sub(1);
+                    if *saved {
+                        this.load(this.query.offset, cx);
+                    } else {
+                        this.results.notice = Some("attachment-failure");
+                        cx.notify();
+                    }
+                }
+            })
+            .detach();
+            (id, panel)
+        });
     }
 
     fn open_files(&self, cx: &mut App) {
@@ -503,6 +541,7 @@ impl LibraryView {
         } else {
             self.inspector.show(Panel::Registration);
         }
+        self.sync_attachments(cx);
         cx.notify();
     }
 
@@ -513,6 +552,7 @@ impl LibraryView {
         self.selected = None;
         self.results.picks = table::Picks::default();
         self.inspector.show(Panel::Registration);
+        self.sync_attachments(cx);
         self.show_editor = true;
         self.editor
             .title
@@ -535,6 +575,7 @@ impl LibraryView {
         }
         self.show_editor = true;
         self.inspector.show(Panel::Editing);
+        self.sync_attachments(cx);
         self.editor
             .title
             .input
@@ -773,6 +814,7 @@ impl LibraryView {
                 }
             }
         }
+        self.sync_attachments(cx);
         cx.notify();
     }
 }

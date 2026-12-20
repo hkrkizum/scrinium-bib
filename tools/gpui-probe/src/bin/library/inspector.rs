@@ -22,6 +22,16 @@ pub(super) enum Panel {
     Failed,
 }
 
+impl Panel {
+    pub(super) fn attachment_target(&self, editing: Option<ReferenceId>) -> Option<ReferenceId> {
+        match self {
+            Self::Preview(preview) => Some(preview.id),
+            Self::Editing => editing,
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Eq, PartialEq)]
 pub(super) enum Reply {
     Ignore,
@@ -286,6 +296,27 @@ mod tests {
         assert_eq!(panel.request(last, Intent::Edit), None);
         assert_eq!(panel.receive(last), Reply::Open(Intent::Edit));
         assert_eq!(panel.receive(first), Reply::Ignore);
+    }
+
+    #[test]
+    fn attachments_follow_the_displayed_record_only_after_its_details_arrive() {
+        let edit = Some(ReferenceId(3));
+        assert_eq!(Panel::Editing.attachment_target(edit), edit);
+        assert_eq!(Panel::Registration.attachment_target(edit), None);
+        assert_eq!(Panel::Failed.attachment_target(edit), None);
+        assert_eq!(
+            Panel::Loading(ReferenceId(1), Intent::Preview).attachment_target(edit),
+            None
+        );
+        let preview = Preview {
+            id: ReferenceId(1),
+            rows: vec![],
+            collapsed: HashSet::new(),
+        };
+        assert_eq!(
+            Panel::Preview(preview).attachment_target(edit),
+            Some(ReferenceId(1))
+        );
     }
 
     #[test]
