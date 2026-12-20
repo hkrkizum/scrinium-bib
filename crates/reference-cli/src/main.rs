@@ -4,6 +4,7 @@ mod fixture;
 #[cfg(test)]
 mod tests;
 
+use std::ffi::OsString;
 use std::fs::File;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -19,24 +20,45 @@ const PAGE: u32 = 50;
 
 fn main() -> Result {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let output = match args.as_slice() {
-        [cmd] if cmd == "benchmark" => None,
-        [cmd, flag, dir] if cmd == "benchmark" && flag == "--keep" => Some(Path::new(dir)),
-        _ => return Err("usage: reference-cli benchmark [--keep NEW_DIRECTORY]".into()),
-    };
-    run(output, 100_000, 30)
+    let (output, rich) = options(&args)?;
+    run(output, 100_000, 30, rich)
 }
 
-fn run(output: Option<&Path>, count: u32, repeats: u32) -> Result {
+fn options(args: &[OsString]) -> Result<(Option<&Path>, bool)> {
+    const USAGE: &str = "usage: reference-cli benchmark [--rich] [--keep NEW_DIRECTORY]";
+    let mut args = args.iter();
+    if args.next().is_none_or(|arg| arg != "benchmark") {
+        return Err(USAGE.into());
+    }
+    let mut output = None;
+    let mut rich = false;
+    while let Some(arg) = args.next() {
+        if arg == "--rich" && !rich {
+            rich = true;
+        } else if arg == "--keep" && output.is_none() {
+            let dir = args
+                .next()
+                .filter(|dir| !dir.as_encoded_bytes().starts_with(b"--"))
+                .ok_or(USAGE)?;
+            output = Some(Path::new(dir));
+        } else {
+            return Err(USAGE.into());
+        }
+    }
+    Ok((output, rich))
+}
+
+fn run(output: Option<&Path>, count: u32, repeats: u32, rich: bool) -> Result {
     if let Some(dir) = output {
         std::fs::create_dir(dir)?;
     }
     // SQLite only opens our own temporary file, never a caller-supplied path.
     let temporary = tempfile::tempdir()?;
     let path = std::path::absolute(temporary.path())?.join("library.sqlite3");
-    println!("works={count} seed={SEED} samples={repeats} page={PAGE}");
+    let profile = if rich { "rich" } else { "standard" };
+    println!("works={count} seed={SEED} samples={repeats} page={PAGE} profile={profile}");
     let start = Instant::now();
-    let tag = seed(&path, count)?;
+    let tag = seed(&path, count, rich)?;
     println!(
         "seed_ms={:.3} bytes={}",
         ms(start.elapsed()),
@@ -52,7 +74,7 @@ fn run(output: Option<&Path>, count: u32, repeats: u32) -> Result {
     );
     drop(library);
     let mut library = measure_reopen(&path, count)?;
-    measure(&mut library, count, repeats, tag)?;
+    measure(&mut library, count, repeats, tag, rich)?;
     exercise_edits(&mut library, &path, count, repeats)?;
     drop(library);
     if let Some(dir) = output {
@@ -137,7 +159,13 @@ fn p95(samples: &mut [Duration]) -> Duration {
     samples[(samples.len() * 95).div_ceil(100) - 1]
 }
 
-fn measure(library: &mut Library<SqliteStore>, count: u32, repeats: u32, tag: LabelId) -> Result {
+fn measure(
+    library: &mut Library<SqliteStore>,
+    count: u32,
+    repeats: u32,
+    tag: LabelId,
+    rich: bool,
+) -> Result {
     let all = SearchFilter::TitleContains("");
     let title = SearchFilter::TitleContains;
     let mut state = SEED;
@@ -148,7 +176,7 @@ fn measure(library: &mut Library<SqliteStore>, count: u32, repeats: u32, tag: La
         .collect();
     println!("case,total,page_p50_ms,page_p95_ms,count_probe_p95_ms");
     // With the fixed permutation, IDs ending in 3 have topic 0 and IDs ending in 4 have topic 1.
-    for (name, filter, scope, first, step) in [
+    let mut cases = vec![
         ("first", all, None, 1, 1),
         ("middle", all, None, 1, 1),
         ("last", all, None, 1, 1),
@@ -166,7 +194,19 @@ fn measure(library: &mut Library<SqliteStore>, count: u32, repeats: u32, tag: La
             10,
         ),
         ("tag_scope", all, Some(tag), 3, 10),
-    ] {
+    ];
+    if rich {
+        // Distinct record IDs in the long abstracts exercise the selective
+        // search path without changing any of the baseline match sets.
+        cases.push((
+            "abstract_id",
+            SearchFilter::AbstractContains("record 000003"),
+            None,
+            3,
+            count,
+        ));
+    }
+    for (name, filter, scope, first, step) in cases {
         let total = if name == "sparse" {
             sparse.len() as u32
         } else {

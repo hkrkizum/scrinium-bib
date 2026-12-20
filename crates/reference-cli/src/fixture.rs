@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use reference_application::Library;
-use reference_domain::{Author, Bibliography, LabelId, LabelKind, ReferenceKind};
+use reference_domain::{Author, Bibliography, LabelId, LabelKind, MetadataField, ReferenceKind};
 use reference_storage::SqliteStore;
 
 use crate::Result;
@@ -15,7 +15,7 @@ pub(super) fn slot(number: u32) -> usize {
     ((u64::from(number) * 48_271 + u64::from(SEED)) % 100_000) as usize
 }
 
-pub(super) fn seed(path: &Path, count: u32) -> Result<LabelId> {
+pub(super) fn seed(path: &Path, count: u32, rich: bool) -> Result<LabelId> {
     let mut library = Library::new(SqliteStore::open(path)?);
     let mut topics = [const { Vec::new() }; 10];
     let mut stages = [const { Vec::new() }; 2];
@@ -27,7 +27,7 @@ pub(super) fn seed(path: &Path, count: u32) -> Result<LabelId> {
             1 => "\u{4e00}\u{81f4}\u{5ea6} \u{03ba}",
             _ => "\u{5c3a}\u{5ea6}\u{8a55}\u{4fa1} HAM-D",
         };
-        let work = Bibliography {
+        let mut work = Bibliography {
             kind: ReferenceKind::JournalArticle,
             title: format!("{subject} Study {slot:05}"),
             year: Some(1986 + (slot / 20 % 40) as i32),
@@ -47,6 +47,9 @@ pub(super) fn seed(path: &Path, count: u32) -> Result<LabelId> {
                 slot % 17
             )),
         };
+        if rich {
+            enrich(&mut work, number, slot);
+        }
         let id = library.register(&format!("ref{number:06}"), &work)?;
         topics[topic].push(id);
         stages[slot / 10 % 2].push(id);
@@ -62,4 +65,43 @@ pub(super) fn seed(path: &Path, count: u32) -> Result<LabelId> {
         library.set_membership(tag.id, ids, true)?;
     }
     first.ok_or_else(|| "missing topic tag".into())
+}
+
+// Synthetic only. Keep the same titles, author prefixes, IDs and labels as
+// the standard run to make the extra cost of dense records measurable.
+fn enrich(work: &mut Bibliography, number: u32, slot: usize) {
+    for i in 2..10 {
+        work.authors.push(Author::Person {
+            family: format!("Researcher {}", (slot + i) % 217),
+            given: format!("Sample {i}"),
+        });
+    }
+    for i in 0..work.authors.len() {
+        work.metadata.push(MetadataField {
+            name: "affiliation".into(),
+            value: format!(
+                "Laboratory {}, Synthetic Institute {}",
+                (slot + i) % 29,
+                slot % 11
+            ),
+            author: Some(i),
+        });
+    }
+    for (name, count, vocabulary) in [("mesh", 22, 1_000), ("keyword", 5, 100)] {
+        for i in 0..count {
+            work.metadata.push(MetadataField {
+                name: name.into(),
+                value: format!("Synthetic {name} {:04}", (slot + i) % vocabulary),
+                author: None,
+            });
+        }
+    }
+    let mut summary = format!("Synthetic record {number:06}. No real observations.\n");
+    for i in 0..12 {
+        summary.push_str(&format!(
+            "Section {i}: simulated follow-up at site {} included {} participants in group {}. Outcomes were generated for testing pagination and search only.\n",
+            slot % 23, (slot + 17 * i) % 479, (slot + i) % 17
+        ));
+    }
+    work.abstract_text = Some(summary);
 }
