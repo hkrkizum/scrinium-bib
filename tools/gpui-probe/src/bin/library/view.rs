@@ -666,7 +666,7 @@ impl LibraryView {
             })
     }
 
-    fn list(&self, cx: &Context<Self>) -> Div {
+    fn list(&self, window: &Window, cx: &Context<Self>) -> Div {
         let panel = v_flex()
             .flex_1()
             .min_h_0()
@@ -731,7 +731,7 @@ impl LibraryView {
             return panel
                 .when(self.in_trash(), |p| p.child(self.trash_actions(cx)))
                 .child(self.modes(cx))
-                .when(self.layout.open, |p| p.child(self.settings(cx)))
+                .when(self.layout.open, |p| p.child(self.settings(window, cx)))
                 .child(
                     v_flex()
                         .id("table-scroll")
@@ -807,7 +807,7 @@ impl SearchField {
 impl Render for LibraryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let narrow = Self::narrow(window);
-        v_flex()
+        self.track_resize(v_flex(), cx)
             .size_full()
             .capture_key_down(cx.listener(Self::shortcut))
             .text_color(rgb(INK))
@@ -830,10 +830,11 @@ impl Render for LibraryView {
                             .p_6()
                             .gap_5()
                             .child(self.tools(cx))
-                            .child(self.list(cx)),
+                            .child(self.list(window, cx)),
                     )
                     .when(!self.in_trash() && (!narrow || self.show_editor), |body| {
-                        body.child(self.right_panel(cx))
+                        body.child(self.divider(cx))
+                            .child(self.right_panel(window, cx))
                     }),
             )
     }

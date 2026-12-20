@@ -18,10 +18,11 @@ use crate::{
 };
 
 impl LibraryView {
-    pub(super) fn right_panel(&self, cx: &Context<Self>) -> Div {
+    pub(super) fn right_panel(&self, window: &gpui::Window, cx: &Context<Self>) -> Div {
         let panel = &self.inspector.panel;
         let mut column = v_flex()
-            .w(px(self.layout.right as f32))
+            .w(self.right_width(window))
+            .overflow_hidden()
             .h_full()
             .flex_shrink_0()
             .min_w_0()

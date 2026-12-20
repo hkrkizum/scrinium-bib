@@ -261,7 +261,11 @@ impl LibraryView {
             })
             .when_some(self.results.notice, |d, msg| d.child(caption(msg)))
     }
-    pub(super) fn settings(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn settings(
+        &self,
+        window: &gpui::Window,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
         v_flex()
             .id("column-settings")
             .h(px(164.))
@@ -277,7 +281,7 @@ impl LibraryView {
                         let width = if left {
                             self.layout.left
                         } else {
-                            self.layout.right
+                            f32::from(self.right_width(window)) as u16
                         };
                         h_flex()
                             .gap_1()
@@ -286,12 +290,12 @@ impl LibraryView {
                                     .small()
                                     .outline()
                                     .label(if wider { "+" } else { "-" })
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        let size = if wider { width + 12 } else { width - 12 };
+                                    .on_click(cx.listener(move |this, _, window, cx| {
                                         if left {
+                                            let size = if wider { width + 12 } else { width - 12 };
                                             this.layout.left = size.clamp(180, 280);
                                         } else {
-                                            this.layout.right = size.clamp(360, 500);
+                                            this.step_right(wider, window);
                                         }
                                         cx.notify();
                                     }))
