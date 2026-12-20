@@ -4,8 +4,9 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    App, Bounds, Context, Div, ExternalPaths, FontWeight, PathPromptOptions, PromptButton,
-    PromptLevel, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size,
+    App, Bounds, ClipboardItem, Context, Div, ExternalPaths, FontWeight, PathPromptOptions,
+    PromptButton, PromptLevel, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size,
+    uniform_list,
 };
 use gpui_kit::component::{
     Disableable as _, Sizable as _,
@@ -16,7 +17,8 @@ use gpui_kit::component::{
 };
 use reference_domain::ReferenceId;
 use reference_storage::{
-    Attachment, AttachmentMode, AttachmentRole, BackupReport, SqliteStore, StorageError,
+    Attachment, AttachmentMode, AttachmentReview, AttachmentRole, BackupReport, SqliteStore,
+    StorageError,
 };
 
 fn text(key: &'static str) -> &'static str {
@@ -52,6 +54,7 @@ fn can_open(file: &Attachment) -> bool {
 
 enum Action {
     Load,
+    Review,
     VerifyIndex,
     Add(Vec<PathBuf>, AttachmentRole, AttachmentMode),
     Relink(i64, PathBuf),
@@ -66,8 +69,10 @@ fn confirmed_removal(file: &Attachment, answer: Option<usize>) -> Option<Action>
     (answer == Some(1)).then(|| Action::Remove(file.clone()))
 }
 
+#[derive(Default)]
 struct Outcome {
     items: Option<Vec<Attachment>>,
+    review: Option<Vec<AttachmentReview>>,
     message: String,
     open: Option<(PathBuf, bool)>,
 }
@@ -86,9 +91,8 @@ fn snapshot(result: BackupReport, message: &'static str) -> Outcome {
         result.missing
     );
     Outcome {
-        items: None,
         message,
-        open: None,
+        ..Default::default()
     }
 }
 
@@ -100,12 +104,17 @@ fn run(db: &Path, work: Option<ReferenceId>, action: Action) -> Result<Outcome, 
         ));
     }
     let mut store = SqliteStore::open(db)?;
+    if let Action::Review = action {
+        return Ok(Outcome {
+            review: Some(store.attachment_review()?),
+            ..Default::default()
+        });
+    }
     if let Action::VerifyIndex = action {
         let repaired = store.verify_search_index()?;
         return Ok(Outcome {
-            items: None,
             message: text(if repaired { "repaired" } else { "verified" }).to_owned(),
-            open: None,
+            ..Default::default()
         });
     }
     if let Action::Backup(target) = action {
@@ -155,12 +164,13 @@ fn run(db: &Path, work: Option<ReferenceId>, action: Action) -> Result<Outcome, 
             open = Some((file.path, system));
             String::new()
         }
-        Action::Restore(..) | Action::Backup(_) | Action::VerifyIndex => {
+        Action::Restore(..) | Action::Backup(_) | Action::VerifyIndex | Action::Review => {
             return Err(StorageError::Snapshot);
         }
     };
     Ok(Outcome {
         items: Some(store.attachments(id)?),
+        review: None,
         message,
         open,
     })
@@ -178,6 +188,7 @@ struct Files {
     db: PathBuf,
     selected: Option<ReferenceId>,
     items: Vec<Attachment>,
+    review: Option<Vec<AttachmentReview>>,
     role: AttachmentRole,
     mode: AttachmentMode,
     message: String,
@@ -191,6 +202,7 @@ impl Files {
         }
         self.busy = true;
         let (progress, failure) = match action {
+            Action::Review => ("reviewing", "review-failed"),
             Action::VerifyIndex => ("verifying", "verify-failed"),
             Action::Remove(_) => ("busy", "remove-failed"),
             _ => ("busy", "failed"),
@@ -209,6 +221,9 @@ impl Files {
                 match result {
                     Ok(outcome) => {
                         this.message = outcome.message;
+                        if let Some(rows) = outcome.review {
+                            this.review = Some(rows);
+                        }
                         if let Some(items) = outcome.items {
                             this.items = items;
                         }
@@ -316,6 +331,102 @@ impl Files {
         .detach();
     }
 
+    fn review_row(&self, row: &AttachmentReview, cx: &Context<Self>) -> Div {
+        let file = &row.file;
+        let id = file.id as u64;
+        let work = file.work_id;
+        let status = match (file.mode, file.missing) {
+            (AttachmentMode::External, true) => "broken-link",
+            (AttachmentMode::External, false) => "preserve",
+            _ => "missing",
+        };
+        let path = file.path.to_string_lossy().into_owned();
+        h_flex()
+            .h(px(72.))
+            .px_2()
+            .gap_2()
+            .border_b_1()
+            .border_color(rgb(0xdce3e8))
+            .child(
+                Button::new(("review-key", id))
+                    .outline()
+                    .small()
+                    .disabled(self.busy || row.in_trash)
+                    .child(
+                        div()
+                            .w(px(138.))
+                            .truncate()
+                            .child(row.citation_key.as_str().to_owned()),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        open_files(this.db.clone(), Some(work), cx);
+                    })),
+            )
+            .child(
+                v_flex()
+                    .min_w_0()
+                    .flex_1()
+                    .child(
+                        div()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(file.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(13.))
+                            .text_color(rgb(0x566976))
+                            .child(path.clone()),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .text_size(px(13.))
+                    .text_color(rgb(if file.missing { 0xa23423 } else { 0x146355 }))
+                    .child(text(status))
+                    .when(row.in_trash, |label| label.child(text("trash"))),
+            )
+            .child(
+                Button::new(("copy-path", id))
+                    .small()
+                    .ghost()
+                    .label(text("copy-path"))
+                    .disabled(path.is_empty())
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(path.clone()));
+                    })),
+            )
+    }
+
+    fn review_list(&self, count: usize, cx: &Context<Self>) -> Div {
+        let list = uniform_list(
+            "backup-review",
+            count,
+            cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                range
+                    .filter_map(|i| {
+                        let row = this.review.as_ref()?.get(i)?;
+                        Some(this.review_row(row, cx))
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .w_full()
+        .flex_1()
+        .min_h_0();
+        v_flex()
+            .flex_1()
+            .min_h_0()
+            .gap_2()
+            .child(text(if count == 0 {
+                "review-empty"
+            } else {
+                "review-hint"
+            }))
+            .child(list)
+    }
+
     fn row(&self, file: &Attachment, cx: &Context<Self>) -> Div {
         let id = file.id;
         let original = file.clone();
@@ -410,27 +521,55 @@ fn choice(key: &'static str, active: bool, disabled: bool) -> Button {
 impl Render for Files {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let inactive = self.busy || self.selected.is_none();
-        let title = self
-            .selected
-            .map(|id| format!("{}    {} #{}", text("attachments"), text("work"), id.0))
-            .unwrap_or_else(|| text("attachments").to_owned());
+        let reviewing = self.review.is_some();
+        let title = match (&self.review, self.selected) {
+            (Some(rows), _) => format!("{}    {}{}", text("review"), rows.len(), text("unit")),
+            (_, Some(id)) => format!("{}    {} #{}", text("attachments"), text("work"), id.0),
+            _ => text("attachments").to_owned(),
+        };
         let heading = h_flex()
-            .justify_between()
+            .gap_2()
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_size(px(20.))
                     .child(title),
             )
+            .child(div().flex_1())
+            .child(
+                Button::new("review")
+                    .outline()
+                    .small()
+                    .disabled(self.busy)
+                    .label(text(if reviewing { "review-back" } else { "review" }))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if this.review.take().is_none() {
+                            this.start(Action::Review, window, cx);
+                        } else if this.selected.is_some() {
+                            this.start(Action::Load, window, cx);
+                        } else {
+                            this.message.clear();
+                            cx.notify();
+                        }
+                    })),
+            )
             .child(
                 Button::new("reload")
                     .outline()
                     .small()
-                    .disabled(inactive)
+                    .disabled(self.busy || (!reviewing && self.selected.is_none()))
                     .label(text("reload"))
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.start(Action::Load, window, cx)),
-                    ),
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.start(
+                            if reviewing {
+                                Action::Review
+                            } else {
+                                Action::Load
+                            },
+                            window,
+                            cx,
+                        )
+                    })),
             );
         let controls = h_flex()
             .gap_1()
@@ -501,7 +640,9 @@ impl Render for Files {
             .when(self.items.is_empty() && !self.busy, |list| {
                 list.child(div().text_color(rgb(0x566976)).child(text("empty")))
             })
-            .children(self.items.iter().map(|file| self.row(file, cx)));
+            .when(!reviewing, |list| {
+                list.children(self.items.iter().map(|file| self.row(file, cx)))
+            });
         let snapshot = h_flex()
             .gap_2()
             .child(
@@ -545,15 +686,17 @@ impl Render for Files {
             .text_color(rgb(0x1c303f))
             .text_size(px(14.))
             .child(heading)
-            .child(controls)
-            .child(drop_zone)
-            .child(list)
-            .child(
-                div()
-                    .text_color(rgb(0x566976))
-                    .text_size(px(13.))
-                    .child(text("hint")),
-            )
+            .when_some(self.review.as_ref(), |panel, rows| {
+                panel.child(self.review_list(rows.len(), cx))
+            })
+            .when(!reviewing, |panel| {
+                panel.child(controls).child(drop_zone).child(list).child(
+                    div()
+                        .text_color(rgb(0x566976))
+                        .text_size(px(13.))
+                        .child(text("hint")),
+                )
+            })
             .child(
                 div()
                     .border_t_1()
@@ -598,6 +741,7 @@ pub(super) fn open_files(db: PathBuf, selected: Option<ReferenceId>, cx: &mut Ap
                 db,
                 selected,
                 items: Vec::new(),
+                review: None,
                 role: AttachmentRole::Main,
                 mode: AttachmentMode::Managed,
                 message: String::new(),
@@ -621,7 +765,7 @@ pub(super) fn open_files(db: PathBuf, selected: Option<ReferenceId>, cx: &mut Ap
 mod tests {
     use super::*;
 
-    type TestResult = Result<(), Box<dyn std::error::Error>>;
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
     #[test]
     fn index_maintenance_is_library_wide_and_reports_the_result() -> TestResult {
@@ -662,14 +806,11 @@ mod tests {
         }
     }
 
-    #[test]
-    fn removal_requires_explicit_confirmation_and_the_original_work() -> TestResult {
+    fn seed_missing(db: &Path, root: &Path) -> TestResult<Attachment> {
         use reference_application::ReferenceStore;
         use reference_domain::CitationKey;
 
-        let dir = tempfile::tempdir()?;
-        let db = dir.path().join("library.sqlite3");
-        let mut store = SqliteStore::open(&db)?;
+        let mut store = SqliteStore::open(db)?;
         let draft = crate::form::Draft {
             key: "sample".into(),
             title: "Sample".into(),
@@ -678,7 +819,34 @@ mod tests {
         let (key, work) = draft.parse().map_err(|_| "invalid work")?;
         let key = CitationKey::new(key).ok_or("invalid key")?;
         let id = store.insert(&key, &work)?.ok_or("duplicate key")?;
-        let file = store.import_attachment(id, dir.path(), "missing.pdf", AttachmentRole::Main)?;
+        Ok(store.import_attachment(id, root, "missing.pdf", AttachmentRole::Main)?)
+    }
+
+    #[test]
+    fn review_is_library_wide_and_preserves_the_original_work_selection() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("library.sqlite3");
+        let file = seed_missing(&db, dir.path())?;
+        let result = run(&db, None, Action::Review)?;
+        assert!(result.items.is_none() && result.open.is_none());
+        let rows = result.review.ok_or("review not loaded")?;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].citation_key.as_str(), "sample");
+        assert_eq!(rows[0].file, file);
+        assert!(
+            !result
+                .message
+                .contains(dir.path().to_string_lossy().as_ref())
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn removal_requires_explicit_confirmation_and_the_original_work() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("library.sqlite3");
+        let file = seed_missing(&db, dir.path())?;
+        let id = file.work_id;
         for answer in [None, Some(0), Some(2)] {
             assert!(confirmed_removal(&file, answer).is_none());
         }

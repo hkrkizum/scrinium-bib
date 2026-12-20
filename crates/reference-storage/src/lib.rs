@@ -13,7 +13,7 @@ pub mod transfer;
 mod trash;
 mod viewport;
 
-pub use crate::attachments::{Attachment, AttachmentMode, AttachmentRole};
+pub use crate::attachments::{Attachment, AttachmentMode, AttachmentReview, AttachmentRole};
 pub use crate::backup::BackupReport;
 
 use std::path::Path;

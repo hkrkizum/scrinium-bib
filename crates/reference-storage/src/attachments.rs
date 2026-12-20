@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use reference_domain::ReferenceId;
+use reference_domain::{CitationKey, ReferenceId};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
 use tempfile::{Builder, NamedTempFile, TempDir};
@@ -72,6 +72,17 @@ pub struct Attachment {
     pub missing: bool,
     /// SHA-256 when last copied or linked.
     pub sha256: Option<String>,
+}
+
+/// One external or missing file to review before preserving the library.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AttachmentReview {
+    /// Citation key of the owning work.
+    pub citation_key: CitationKey,
+    /// Trashed works are included in library backups.
+    pub in_trash: bool,
+    /// Association with the current availability of its file.
+    pub file: Attachment,
 }
 
 pub(super) fn library_path(db: &Connection) -> Result<&Path> {
@@ -308,6 +319,10 @@ fn load(db: &Connection, id: i64) -> Result<Attachment> {
         db.prepare("SELECT work_id, name, role, mode, path, sha256 FROM attachments WHERE id=?1")?;
     let mut rows = query.query([id])?;
     let row = rows.next()?.ok_or(Invalid)?;
+    read_attachment(db, id, row)
+}
+
+fn read_attachment(db: &Connection, id: i64, row: &rusqlite::Row<'_>) -> Result<Attachment> {
     let role = match row.get::<_, String>(2)?.as_str() {
         "main" => AttachmentRole::Main,
         "supplement" => AttachmentRole::Supplement,
@@ -357,6 +372,31 @@ struct Change<'a> {
 }
 
 impl SqliteStore {
+    /// Check availability across the library in citation-key order. Include
+    /// external targets even when present, since backups do not copy them.
+    pub fn attachment_review(&self) -> Result<Vec<AttachmentReview>> {
+        let mut query = self.db.prepare(
+            "SELECT a.work_id, a.name, a.role, a.mode, a.path, a.sha256,
+                    a.id, w.citation_key, t.work_id IS NOT NULL
+             FROM attachments a JOIN works w ON w.id=a.work_id
+             LEFT JOIN trash t ON t.work_id=w.id
+             ORDER BY w.citation_key, a.id",
+        )?;
+        let mut rows = query.query([])?;
+        let mut review = Vec::new();
+        while let Some(row) = rows.next()? {
+            let file = read_attachment(&self.db, row.get(6)?, row)?;
+            if file.missing || file.mode == AttachmentMode::External {
+                review.push(AttachmentReview {
+                    citation_key: CitationKey::new(row.get::<_, String>(7)?).ok_or(Invalid)?,
+                    in_trash: row.get(8)?,
+                    file,
+                });
+            }
+        }
+        Ok(review)
+    }
+
     /// List all associations, including missing files.
     pub fn attachments(&self, work: ReferenceId) -> Result<Vec<Attachment>> {
         let mut query = self

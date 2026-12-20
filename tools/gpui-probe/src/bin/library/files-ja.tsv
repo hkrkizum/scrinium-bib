@@ -24,6 +24,16 @@ remove-failed	解除できませんでした。再読込して添付の状態を
 cancel	キャンセル
 removed	添付を解除しました。
 reload	再読込
+review	外部リンクと欠落ファイル
+review-back	添付に戻る
+reviewing	全ての文献の添付を確認しています…
+review-failed	添付一覧を取得できませんでした。ライブラリの状態を確認してください。
+review-hint	引用キーを押すと文献の添付を開けます。ごみ箱の文献は復元後に開けます。
+review-empty	別途保管が必要な外部リンクや欠落ファイルはありません。
+broken-link	リンク切れ
+preserve	別途保管
+trash	ごみ箱
+copy-path	パスをコピー
 backup-title	ライブラリ全体
 verify	検索索引を検証・修復
 verifying	検索索引を検証し，必要な箇所を修復しています…

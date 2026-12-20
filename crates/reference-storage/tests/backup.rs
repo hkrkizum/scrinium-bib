@@ -10,6 +10,56 @@ use support::{TestResult, fixtures};
 const PDF: &[u8] = b"%PDF-1.6\ncontent\n%%EOF\n";
 
 #[test]
+fn review_includes_each_external_and_missing_attachment_once_in_citation_order() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let db = root.join("data.db");
+    let mut store = SqliteStore::open(&db)?;
+    let [fixture, _, _] = fixtures()?;
+    let mut register = |name: &str| -> TestResult<ReferenceId> {
+        let key = CitationKey::new(name).ok_or("invalid key")?;
+        Ok(store
+            .insert(&key, &fixture.bibliography())?
+            .ok_or("key used")?)
+    };
+    let second = register("Zulu")?;
+    let first = register("Alpha")?;
+    let source = root.join("source.pdf");
+    let lost = root.join("lost.pdf");
+    fs::write(&source, PDF)?;
+    fs::write(&lost, PDF)?;
+    let copy = store.attach(second, &source, Role::Main, Mode::Managed)?;
+    let link = store.attach(second, &source, Role::Other, Mode::External)?;
+    let broken = store.attach(first, &lost, Role::Main, Mode::External)?;
+    let missing = store.import_attachment(first, root, "unknown.pdf", Role::Supplement)?;
+    store.move_to_trash(&[second])?;
+    fs::remove_file(&lost)?;
+    let review = store.attachment_review()?;
+    assert_eq!(review.len(), 3);
+    assert_eq!(review[0].citation_key.as_str(), "Alpha");
+    assert_eq!(review[0].file.id, broken.id);
+    assert!(review[0].file.missing && !review[0].in_trash);
+    assert_eq!(review[1].file, missing);
+    assert_eq!(review[2].citation_key.as_str(), "Zulu");
+    assert_eq!(review[2].file, link);
+    assert!(review[2].in_trash);
+
+    fs::write(&lost, PDF)?;
+    fs::remove_file(&copy.path)?;
+    let review = store.attachment_review()?;
+    assert_eq!(review.len(), 4);
+    assert!(!review[0].file.missing);
+    assert_eq!(review[2].file.id, copy.id);
+    assert!(review[2].file.missing);
+    Connection::open(db)?.execute(
+        "UPDATE attachments SET path='../outside.pdf' WHERE id=?1",
+        [broken.id],
+    )?;
+    assert!(store.attachment_review().is_err());
+    Ok(())
+}
+
+#[test]
 fn separate_restore_preserves_wal_trash_ordered_files_settings_and_missing_links() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let root = tmp.path();
