@@ -10,6 +10,7 @@ mod search;
 /// Preview, apply and audit local bibliographic file imports.
 pub mod transfer;
 mod trash;
+mod viewport;
 
 pub use crate::attachments::{Attachment, AttachmentMode, AttachmentRole};
 pub use crate::backup::BackupReport;

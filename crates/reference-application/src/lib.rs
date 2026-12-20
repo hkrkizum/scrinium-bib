@@ -3,12 +3,14 @@
 mod labels;
 mod search;
 mod trash;
+mod viewport;
 
 pub use crate::labels::{LabelError, LabelStore};
 pub use crate::search::{
     BrowsePage, ReferenceSearch, SearchFilter, SearchPage, SearchRequest, SearchResults, SearchSort,
 };
 pub use crate::trash::{TrashEntry, TrashError, TrashStore};
+pub use crate::viewport::{ListIndex, ListRow, ListScope, ListStore};
 
 use reference_domain::{Bibliography, CitationKey, Reference, ReferenceId};
 use thiserror::Error;

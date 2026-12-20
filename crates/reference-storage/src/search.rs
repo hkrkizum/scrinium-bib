@@ -6,10 +6,7 @@ use rusqlite::{Transaction, params, params_from_iter};
 
 use crate::{Result, SqliteStore, index, read_records};
 
-enum Scope {
-    Active(Option<LabelId>),
-    Trash,
-}
+use reference_application::ListScope as Scope;
 
 // Only fixed column names from the enum enter SQL. A bound FTS phrase
 // narrows the candidates, then a literal comparison verifies the full term.
@@ -75,6 +72,66 @@ fn candidates(tx: &Transaction<'_>, filter: SearchFilter<'_>) -> Result<(String,
     Ok((format!("{scan} AND id IN ({hits})"), term))
 }
 
+pub(super) struct Matched {
+    pub order: &'static str,
+    pub matches: String,
+    pub term: String,
+    pub label_id: Option<i64>,
+}
+
+pub(super) fn matched(
+    tx: &Transaction<'_>,
+    request: SearchRequest<'_>,
+    scope: Scope,
+) -> Result<Matched> {
+    let (candidates, term) = candidates(tx, request.filter)?;
+    let order = match request.sort {
+        SearchSort::Registration => "w.id",
+        SearchSort::Title => "w.title, w.id",
+        SearchSort::YearDescending => "w.year DESC NULLS LAST, w.id",
+    };
+    // The search index covers both scopes. A move only changes membership,
+    // so restoration never needs to reinsert an older ID into the index.
+    let (visibility, label_id) = match scope {
+        Scope::Active(label) => {
+            let visible = if tx.prepare("SELECT 1 FROM trash LIMIT 1")?.exists([])? {
+                "w.id NOT IN (SELECT work_id FROM trash)"
+            } else {
+                "1"
+            };
+            (visible, label.map(|id| id.0))
+        }
+        Scope::Trash => ("w.id IN (SELECT work_id FROM trash)", None),
+    };
+    let unfiltered = request.filter == SearchFilter::TitleContains("");
+    let matches = match (label_id, unfiltered) {
+        // The label index already contains unique, ordered work IDs.
+        (Some(_), true) => format!(
+            "FROM (SELECT work_id AS id FROM work_labels WHERE label_id = ?2) w WHERE {visibility}"
+        ),
+        (Some(_), false) => format!(
+            "FROM ({candidates}) w WHERE {visibility}
+                 AND w.id IN (SELECT work_id FROM work_labels WHERE label_id = ?2)"
+        ),
+        (None, _) => format!("FROM ({candidates}) w WHERE {visibility} AND ?2 IS NULL"),
+    };
+
+    Ok(Matched {
+        order,
+        matches,
+        term,
+        label_id,
+    })
+}
+
+pub(super) fn ordered_ids(matches: &str, sort: SearchSort) -> String {
+    let ids = format!("SELECT w.id {matches}");
+    match sort {
+        SearchSort::Registration => ids,
+        _ => format!("SELECT w.id FROM works w WHERE w.id IN ({ids})"),
+    }
+}
+
 impl SqliteStore {
     // Keep the count, works and optional classification data on one snapshot.
     fn with_page<T>(
@@ -84,37 +141,13 @@ impl SqliteStore {
         finish: impl FnOnce(&Transaction<'_>, SearchPage) -> Result<T>,
     ) -> Result<T> {
         let tx = self.db.transaction()?;
-        let (candidates, term) = candidates(&tx, request.filter)?;
-        let order = match request.sort {
-            SearchSort::Registration => "w.id",
-            SearchSort::Title => "w.title, w.id",
-            SearchSort::YearDescending => "w.year DESC NULLS LAST, w.id",
-        };
-        // The search index covers both scopes. A move only changes membership,
-        // so restoration never needs to reinsert an older ID into the index.
-        let (visibility, label_id) = match scope {
-            Scope::Active(label) => {
-                let visible = if tx.prepare("SELECT 1 FROM trash LIMIT 1")?.exists([])? {
-                    "w.id NOT IN (SELECT work_id FROM trash)"
-                } else {
-                    "1"
-                };
-                (visible, label.map(|id| id.0))
-            }
-            Scope::Trash => ("w.id IN (SELECT work_id FROM trash)", None),
-        };
+        let Matched {
+            order,
+            matches,
+            term,
+            label_id,
+        } = matched(&tx, request, scope)?;
         let unfiltered = request.filter == SearchFilter::TitleContains("");
-        let matches = match (label_id, unfiltered) {
-            // The label index already contains unique, ordered work IDs.
-            (Some(_), true) => format!(
-                "FROM (SELECT work_id AS id FROM work_labels WHERE label_id = ?2) w WHERE {visibility}"
-            ),
-            (Some(_), false) => format!(
-                "FROM ({candidates}) w WHERE {visibility}
-                 AND w.id IN (SELECT work_id FROM work_labels WHERE label_id = ?2)"
-            ),
-            (None, _) => format!("FROM ({candidates}) w WHERE {visibility} AND ?2 IS NULL"),
-        };
         let total: i64 = if unfiltered && label_id.is_none() {
             let count = match scope {
                 Scope::Active(_) => {
@@ -134,11 +167,7 @@ impl SqliteStore {
         let records = if i64::from(request.offset) >= total || request.limit == 0 {
             Vec::new()
         } else {
-            let ids = format!("SELECT w.id {matches}");
-            let ordered = match request.sort {
-                SearchSort::Registration => ids,
-                _ => format!("SELECT w.id FROM works w WHERE w.id IN ({ids})"),
-            };
+            let ordered = ordered_ids(&matches, request.sort);
             read_records(
                 &tx,
                 &format!("WHERE w.id IN ({ordered} ORDER BY {order} LIMIT ?3 OFFSET ?4)"),
