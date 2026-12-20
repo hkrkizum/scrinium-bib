@@ -52,6 +52,7 @@ def check-windows [binary: path, --library, --dll]: nothing -> nothing {
         bcryptprimitives.dll
         combase.dll
         comctl32.dll
+        d2d1.dll
         d3d11.dll
         dcomp.dll
         dwmapi.dll
