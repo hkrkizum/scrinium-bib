@@ -304,3 +304,28 @@ run         = "cargo deny --locked check advisories"
 depends     = ["deny:local", "audit"]
 description = "Run all cargo-deny checks including advisories"
 hide        = true
+
+[tasks."lint:dist"]
+alias       = "dist:plan"
+description = "Validate the release tag, archive names and planned contents"
+run         = "nu --no-config-file scripts/test-dist.nu"
+
+[tasks."dist:windows"]
+description = "Package and verify the Windows x64 desktop app and CLI"
+run         = "nu --no-config-file scripts/dist.nu windows"
+
+[tasks."dist:linux"]
+description = "Package and verify the Linux x64 desktop app and CLI"
+run         = "nu --no-config-file scripts/dist.nu linux"
+
+[tasks."fmt:python"]
+hide = true
+run  = "ruff format --no-cache --check tests"
+
+[tasks."fmt-write:python"]
+hide = true
+run  = "ruff format --no-cache tests"
+
+[tasks."lint:python"]
+hide = true
+run  = "ruff check --no-cache tests"
