@@ -1,5 +1,6 @@
 //! Parse bibliographic exports without touching the library or opening attachments.
 
+mod endnote;
 mod nbib;
 mod ris;
 mod tagged;
@@ -14,6 +15,8 @@ pub enum Format {
     Nbib,
     /// Research Information Systems tagged records.
     Ris,
+    /// EndNote XML export.
+    EndNoteXml,
 }
 
 /// One preview row before allocating a library identity or citation key.
@@ -60,6 +63,7 @@ pub fn parse(format: Format, bytes: &[u8]) -> Result<Vec<ImportedRecord>, ParseE
     let mut rows = match format {
         Format::Nbib => tagged::parse(text, "PMID", nbib::record)?,
         Format::Ris => tagged::parse(text, "TY", ris::record)?,
+        Format::EndNoteXml => endnote::parse(text)?,
     };
     if rows.is_empty() {
         return Err(ParseError::Empty);
