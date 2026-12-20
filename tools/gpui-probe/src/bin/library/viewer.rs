@@ -1,6 +1,7 @@
 //! A separate reading window for a single local attachment.
 
 mod renderer;
+mod selection;
 
 /// Run just the isolated decoder before starting GPUI.
 pub(crate) fn render_worker() {
@@ -51,6 +52,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use self::selection::{Layer, Selection};
 use crate::label;
 use crate::viewer::renderer::{Failure, Process, Reply, Request, Session};
 use gpui::{
@@ -101,6 +103,7 @@ struct Raster {
     image: Arc<RenderImage>,
     ratio: f32,
     text: String,
+    layer: Arc<Layer>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -143,6 +146,8 @@ struct Reader {
     target: u32,
     scale: Scale,
     list: ListState,
+    document_focus: gpui::FocusHandle,
+    selection: Option<Selection>,
     number: Entity<InputState>,
     search: Entity<InputState>,
     text: Entity<TextareaState>,
@@ -237,6 +242,8 @@ impl Reader {
             scale: Scale::Page,
             // Measure the adjacent page even when a fitted page fills the viewport.
             list: ListState::new(0, ListAlignment::Top, px(900.)),
+            document_focus: cx.focus_handle(),
+            selection: None,
             show_text: false,
             finding: None,
             term: String::new(),
@@ -290,6 +297,7 @@ impl Reader {
     }
 
     fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.selection = None;
         self.pages = Pages::default();
         self.pending.clear();
         for (_, page) in std::mem::take(&mut self.cache) {
@@ -314,6 +322,7 @@ impl Reader {
                 self.jump(self.current.min(count - 1), window, cx);
             }
             Reply::Failed(error) => {
+                self.selection = None;
                 self.error = Some(error);
                 self.finding = None;
             }
@@ -333,6 +342,7 @@ impl Reader {
                 width,
                 height,
                 text,
+                glyphs,
             } => {
                 if !self.pages.wanted(index) || target != self.target {
                     return;
@@ -351,6 +361,11 @@ impl Reader {
                         image,
                         ratio: height as f32 / width as f32,
                         text,
+                        layer: Arc::new(Layer {
+                            width,
+                            height,
+                            glyphs,
+                        }),
                     },
                 );
                 self.list.remeasure_items(index..index + 1);
@@ -389,6 +404,7 @@ impl Reader {
     }
 
     fn set_page(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.selection = None;
         self.current = index;
         // Reading history stays in memory for this application session only.
         let positions = &mut cx.default_global::<Positions>().0;
@@ -625,6 +641,15 @@ impl Reader {
             .when_some(self.status, |row, status| row.child(label(status)))
             .child(div().flex_1())
             .child(
+                Button::new("pdf-copy-selection")
+                    .small()
+                    .outline()
+                    .label(label("pdf-copy-selection"))
+                    .tooltip(label("pdf-copy-shortcut"))
+                    .disabled(!self.can_copy())
+                    .on_click(cx.listener(|this, _, _, cx| this.copy_selection(cx))),
+            )
+            .child(
                 Button::new("pdf-text")
                     .small()
                     .outline()
@@ -649,7 +674,7 @@ impl Reader {
         }
     }
 
-    fn page(&self, index: usize, width: f32, height: f32) -> Div {
+    fn page(&self, index: usize, width: f32, height: f32, cx: &Context<Self>) -> Div {
         let row = h_flex()
             .w_full()
             .min_h(px(slot_height(height, None)))
@@ -659,10 +684,14 @@ impl Reader {
             let width = self.scale.display_width(width, height, raster.ratio);
             row.h(px(slot_height(height, Some(width * raster.ratio))))
                 .child(
-                    img(raster.image.clone())
+                    div()
+                        .relative()
+                        .flex_none()
                         .w(px(width))
                         .h(px(width * raster.ratio))
-                        .shadow_md(),
+                        .shadow_md()
+                        .child(img(raster.image.clone()).size_full())
+                        .child(self.overlay(index, raster.layer.clone(), cx)),
                 )
         } else {
             row.h(px(slot_height(height, None)))
@@ -710,8 +739,8 @@ impl Render for Reader {
         } else {
             let pages = list(
                 self.list.clone(),
-                cx.processor(move |this, index, _, _| {
-                    this.page(index, width, height).into_any_element()
+                cx.processor(move |this, index, _, cx| {
+                    this.page(index, width, height, cx).into_any_element()
                 }),
             )
             .w(px(width))
@@ -721,6 +750,8 @@ impl Render for Reader {
             panel.items_start().child(
                 div()
                     .id("pdf-scroll")
+                    .track_focus(&self.document_focus)
+                    .capture_key_down(cx.listener(Self::document_key))
                     .size_full()
                     .overflow_x_scroll()
                     .child(pages),
