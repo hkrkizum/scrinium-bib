@@ -12,7 +12,14 @@ def menu-items []: nothing -> table {
             deny
             audit
         ]
-        Development: [build build:linux build:windows test perf:library]
+        Development: [
+            PR
+            build
+            build:linux
+            build:windows
+            test
+            perf:library
+        ]
         Setup: [welcome setup setup:desktop setup:pdfium setup:hooks]
         Desktop: [
             library

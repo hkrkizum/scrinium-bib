@@ -170,7 +170,7 @@ run  = "taplo fmt --check"
 
 [tasks."fmt:yaml"]
 hide = true
-run  = "yamlfmt -lint ."
+run  = "yamlfmt -lint"
 
 [tasks."fmt:nix"]
 hide = true
@@ -203,7 +203,7 @@ wait_for = ["fmt-write:rust", "fmt-write:gpui"]
 
 [tasks."fmt-write:yaml"]
 hide = true
-run  = "yamlfmt ."
+run  = "yamlfmt"
 
 [tasks."fmt-write:nix"]
 hide = true
@@ -273,6 +273,7 @@ hide = true
 run  = "statix fix ."
 
 [tasks.test]
+depends = ["test:PR"]
 description = "Run workspace tests with nextest and doctests with Cargo"
 run = [
   "cargo nextest run --locked --workspace",
@@ -329,3 +330,13 @@ run  = "ruff format --no-cache tests"
 [tasks."lint:python"]
 hide = true
 run  = "ruff check --no-cache tests"
+
+[tasks.PR]
+description = "Check a branch and open a GitHub pull request"
+raw         = true
+run         = "nu --no-config-file scripts/create_pr.nu"
+
+[tasks."test:PR"]
+description = "Test pull requests offline with a temporary Git remote"
+hide        = true
+run         = "nu --no-config-file scripts/test-create-pr.nu"
