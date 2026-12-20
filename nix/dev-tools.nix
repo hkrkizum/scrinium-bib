@@ -1,7 +1,9 @@
 { pkgs }:
 with pkgs;
 [
+  actionlint
   cargo-deny
+  cargo-dist
   curl
   fd
   git
@@ -10,6 +12,7 @@ with pkgs;
   nixfmt
   nu-lint
   nufmt
+  ruff
   statix
   taplo
   yamlfmt

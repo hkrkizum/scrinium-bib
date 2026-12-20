@@ -1,0 +1,23 @@
+---
+name: Scrinium environment
+description: Prepare the locked Nix flake and cache Cargo downloads
+runs:
+  using: composite
+  steps:
+    # cachix/install-nix-action v32.1.1
+    - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c
+    - name: Prepare a path flake for SHA-256 repositories
+      shell: bash
+      run: |
+        test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+        mkdir -p "$RUNNER_TEMP/flake"
+        git archive HEAD flake.nix flake.lock rust-toolchain.toml nix scripts |
+          tar -x -C "$RUNNER_TEMP/flake"
+        echo "FLAKE=path:$RUNNER_TEMP/flake" >> "$GITHUB_ENV"
+    # actions/cache v6.1.0
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: |
+          ~/.cargo/registry/cache
+          ~/.cargo/registry/index
+        key: cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
