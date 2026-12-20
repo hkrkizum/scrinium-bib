@@ -505,3 +505,80 @@ fn simultaneous_openers_migrate_only_once() -> TestResult {
     assert_eq!(std::fs::read_dir(dir.path())?.count(), 2);
     Ok(())
 }
+
+#[test]
+fn intermediate_library_versions_retain_ordered_metadata_and_external_files() -> TestResult {
+    use reference_application::{SearchFilter, SearchRequest, SearchSort};
+    for version in 5..=7 {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("sample.sqlite3");
+        let db = Connection::open(&path)?;
+        db.pragma_update(None, "application_id", APP_ID)?;
+        db.pragma_update(None, "user_version", version)?;
+        for schema in [
+            include_str!("../src/schema.sql"),
+            include_str!("../src/labels.sql"),
+            include_str!("../src/trash.sql"),
+            include_str!("../src/work_details.sql"),
+            include_str!("../src/work_metadata.sql"),
+        ] {
+            db.execute_batch(schema)?;
+        }
+        db.execute_batch(
+            "INSERT INTO works(id,citation_key,kind,title,year) VALUES(42,'alpha','book','First',2024);
+             INSERT INTO authors VALUES(42,0,'Doe','Jo',NULL);
+             INSERT INTO work_metadata VALUES(42,0,'affiliation','Lab',0);
+             INSERT INTO work_metadata VALUES(42,1,'keyword','Topic',NULL);"
+        )?;
+        if version >= 6 {
+            // The early persistent search schema did not have sort or ID indexes.
+            db.execute_batch(include_str!("../src/search_index.sql"))?;
+            db.execute_batch(
+                "DROP INDEX search_sort_title; DROP INDEX search_sort_year;
+                 DROP INDEX search_doi_idx; DROP INDEX search_pmid_idx;
+                 INSERT INTO search_index(id,title) VALUES(42,'first');
+                 DELETE FROM search_dirty;
+                 INSERT INTO search_state VALUES(1,1);",
+            )?;
+        }
+        let file = dir.path().join("file.pdf");
+        let bytes = b"%PDF-1.7\n";
+        if version == 7 {
+            db.execute_batch(include_str!("../src/attachments.sql"))?;
+            std::fs::write(&file, bytes)?;
+            db.execute(
+                "INSERT INTO attachments(work_id,mode,role,name,path,sha256)
+                       VALUES(42,'external','main','file.pdf',?1,lower(hex(zeroblob(32))))",
+                [file.to_str().ok_or("path")?],
+            )?;
+        }
+        drop(db);
+        let mut store = SqliteStore::open(&path)?;
+        assert!(!store.verify_search_index()?);
+        if version == 7 {
+            let files = store.attachments(ReferenceId(42))?;
+            assert_eq!(files.len(), 1);
+            assert_eq!(files[0].path, file);
+            assert_eq!(std::fs::read(&file)?, bytes);
+        }
+        let mut library = Library::new(store);
+        let page = library.search(SearchRequest {
+            filter: SearchFilter::Advanced("affiliation:lab AND keyword:topic"),
+            sort: SearchSort::YearDescending,
+            limit: 1,
+            offset: 0,
+            generation: 1,
+        })?;
+        assert_eq!(page.records.len(), 1);
+        let found = &page.records[0];
+        assert_eq!(found.id, ReferenceId(42));
+        assert_eq!(found.citation_key.as_str(), "alpha");
+        assert_eq!(found.bibliography.metadata[0].author, Some(0));
+        let backup = Connection::open(
+            dir.path()
+                .join(format!("sample.sqlite3.v{version}.sqlite3")),
+        )?;
+        assert_eq!(self::version(&backup)?, version);
+    }
+    Ok(())
+}
