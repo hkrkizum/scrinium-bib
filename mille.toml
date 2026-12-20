@@ -18,7 +18,23 @@ dependency_mode = "opt-in"
 external_allow  = ["gpui", "gpui_platform"]
 external_mode   = "opt-in"
 name            = "gpui-probe"
-paths           = ["tools/gpui-probe/src/**"]
+paths           = ["tools/gpui-probe/src/main.rs"]
+
+[[layers]]
+allow = ["application", "domain", "storage"]
+dependency_mode = "opt-in"
+external_allow = [
+  "async_channel",
+  "gpui",
+  "gpui_kit",
+  "reference_application",
+  "reference_domain",
+  "reference_storage",
+  "tempfile",
+]
+external_mode = "opt-in"
+name = "library"
+paths = ["tools/gpui-probe/src/bin/library/**"]
 
 [[layers]]
 allow           = ["domain"]

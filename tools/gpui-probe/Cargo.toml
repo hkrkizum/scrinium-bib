@@ -2,14 +2,42 @@
 [workspace]
 
 [package]
-edition = "2024"
-name    = "scrinium-gpui-probe"
-publish = false
-version = "0.0.0"
+autobins    = false
+default-run = "scrinium-gpui-probe"
+edition     = "2024"
+name        = "scrinium-gpui-probe"
+publish     = false
+version     = "0.0.0"
+
+[[bin]]
+name = "scrinium-gpui-probe"
+path = "src/main.rs"
+
+[[bin]]
+name              = "scrinium-bib"
+path              = "src/bin/library/main.rs"
+required-features = ["library"]
+
+[features]
+library = [
+  "dep:async-channel",
+  "dep:gpui-kit",
+  "dep:reference-application",
+  "dep:reference-domain",
+  "dep:reference-storage",
+]
 
 [dependencies]
-gpui          = "=0.3.0"
-gpui_platform = { features = ["wayland", "x11"], version = "=0.3.0" }
+async-channel         = { optional = true, version = "2" }
+gpui                  = "=0.3.0"
+gpui-kit              = { optional = true, version = "=1.0.0" }
+gpui_platform         = { features = ["wayland", "x11"], version = "=0.3.0" }
+reference-application = { optional = true, path = "../../crates/reference-application", version = "0.1.0" }
+reference-domain      = { optional = true, path = "../../crates/reference-domain", version = "0.1.0" }
+reference-storage     = { optional = true, path = "../../crates/reference-storage", version = "0.1.0" }
+
+[dev-dependencies]
+tempfile = "3"
 
 [profile.dev]
 debug       = 0

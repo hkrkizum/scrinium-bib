@@ -1,6 +1,8 @@
 # scrinium-bib
 
-Rust で開発するローカル文献管理アプリです。[要求仕様書](docs/rust_reference_manager_requirements_ja.md) の主対象は Windows 11 x64 です。WSL2 では Linux 版を WSLg 経由で動かす方針です。現在は，画面を使わずに[文献の登録と SQLite への保存・再読み込み](docs/p1_registration_ja.md)，[表題と引用キーの検索](docs/p1_search_ja.md)を試せます。GPUI の描画診断は独立しています。
+Rust で開発するローカル文献管理アプリです。[要求仕様書](docs/rust_reference_manager_requirements_ja.md)では Windows 11 x64 を主対象とし，WSL2 では Linux 版を WSLg 経由で動かす方針です。
+
+[文献登録と検索の画面](docs/p1_library_ja.md)から，SQLite に保存した文献を再起動後に検索できます。画面を使わない試験は[登録と再読み込み](docs/p1_registration_ja.md)，[表題と引用キーの検索](docs/p1_search_ja.md)にまとめています。
 
 ## Linux・WSL2 で開発を始める
 
@@ -82,6 +84,17 @@ direnv も同じスクリプトで作った flake を使います。nix-direnv �
 たとえば `exclude` に `"export"` を追加すると，どの階層でも同名のディレクトリを除外できます。`docs/export` 以下だけを除くには `"docs/export/**"` を指定してください。
 
 初期設定の `fail_on = "error"` では警告だけなら QA は成功します。警告でも QA を失敗させるには `fail_on = "warn"` に変更してください。
+
+## 文献の登録と検索を試す
+
+Linux または WSLg のデスクトップ用シェルで次を実行します。初回ビルドには依存の取得が必要です。
+
+```sh
+./scripts/dev.nu desktop
+mise run library
+```
+
+表題と引用キーを入力し，「登録する」を押します。保存先は `local/scrinium.sqlite3` です。同じコマンドで開き直し，表題の一部または引用キー全体で検索できます。[試験用ファイルの指定と Windows の起動手順](docs/p1_library_ja.md)も参照してください。
 
 ## WSLg・Linux で描画を試す
 

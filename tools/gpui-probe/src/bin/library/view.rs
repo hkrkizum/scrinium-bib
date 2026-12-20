@@ -1,0 +1,507 @@
+//! GPUI presentation. Rendering reads the last accepted page, never the store.
+
+use gpui::{Context, Div, Entity, FontWeight, Window, div, prelude::*, px, rgb, uniform_list};
+use gpui_kit::{
+    assets::IconName,
+    component::{
+        Disableable as _, Sizable as _,
+        button::{Button, ButtonVariants as _},
+        h_flex,
+        input::{Input, InputState},
+        v_flex,
+    },
+};
+use reference_application::SearchSort;
+use reference_domain::{Author, Reference, ReferenceKind};
+
+use crate::{Editor, LibraryView, label};
+
+pub(super) const ACCENT: u32 = 0x14796a;
+const INK: u32 = 0x1c303f;
+const MUTED: u32 = 0x566976;
+const LINE: u32 = 0xdce3e8;
+const TINT: u32 = 0xe2f3ee;
+const PAPER: u32 = 0xffffff;
+const ERROR: u32 = 0xb43527;
+
+fn heading(text: &'static str) -> Div {
+    div()
+        .text_size(px(20.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(label(text))
+}
+
+fn caption(text: &'static str) -> Div {
+    div()
+        .text_size(px(13.))
+        .text_color(rgb(MUTED))
+        .child(label(text))
+}
+
+fn choice(name: &'static str, active: bool) -> Button {
+    Button::new(name).small().label(label(name)).map(|button| {
+        if active {
+            button.primary()
+        } else {
+            button.ghost()
+        }
+    })
+}
+
+fn header() -> Div {
+    h_flex()
+        .h(px(64.))
+        .flex_shrink_0()
+        .px_6()
+        .gap_3()
+        .bg(rgb(PAPER))
+        .border_b_1()
+        .border_color(rgb(LINE))
+        .child(
+            h_flex()
+                .justify_center()
+                .size(px(34.))
+                .rounded_lg()
+                .bg(rgb(ACCENT))
+                .text_color(rgb(PAPER))
+                .text_size(px(21.))
+                .child(IconName::LibraryBig),
+        )
+        .child(
+            div()
+                .font_weight(FontWeight::BOLD)
+                .text_size(px(21.))
+                .child("Scrinium"),
+        )
+        .child(div().flex_1())
+        .child(
+            h_flex()
+                .gap_2()
+                .text_color(rgb(MUTED))
+                .child(IconName::HardDrive)
+                .child(caption("local")),
+        )
+}
+
+impl Editor {
+    fn input(&self, id: &'static str, state: &Entity<InputState>) -> Input {
+        Input::new(state)
+            .aria_label(label(id))
+            .disabled(self.saving)
+    }
+
+    fn field(&self, id: &'static str, state: &Entity<InputState>) -> Div {
+        v_flex()
+            .gap_1()
+            .min_w_0()
+            .flex_1()
+            .child(caption(id))
+            .child(self.input(id, state))
+    }
+}
+
+impl LibraryView {
+    fn editor(&self, cx: &Context<Self>) -> Div {
+        let editor = &self.editor;
+        let kinds = [
+            ("journal", ReferenceKind::JournalArticle),
+            ("book", ReferenceKind::Book),
+            ("chapter", ReferenceKind::Chapter),
+            ("report", ReferenceKind::Report),
+            ("other", ReferenceKind::Other),
+        ];
+        let kind = v_flex()
+            .gap_1()
+            .child(caption("type"))
+            .child(h_flex().gap_1().children(kinds.map(|(name, kind)| {
+                choice(name, editor.kind == kind)
+                    .disabled(editor.saving)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.editor.kind = kind;
+                        cx.notify();
+                    }))
+            })));
+        let author = v_flex()
+            .gap_1()
+            .child(
+                h_flex()
+                    .gap_1()
+                    .child(caption("author"))
+                    .child(div().flex_1())
+                    .children([("person", false), ("group", true)].map(|(name, group)| {
+                        choice(name, editor.organization == group)
+                            .disabled(editor.saving)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.editor.organization = group;
+                                cx.notify();
+                            }))
+                    })),
+            )
+            .child(if editor.organization {
+                h_flex().child(editor.input("organization", &editor.group))
+            } else {
+                h_flex()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(editor.input("family", &editor.family)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(editor.input("given", &editor.given)),
+                    )
+            });
+
+        let actions = h_flex()
+            .gap_3()
+            .child(
+                Button::new("clear")
+                    .outline()
+                    .label(label("clear"))
+                    .disabled(editor.saving)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.editor = Editor::new(window, cx);
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("save")
+                    .flex_1()
+                    .primary()
+                    .icon(IconName::Plus)
+                    .label(label(if editor.saving { "saving" } else { "save" }))
+                    .disabled(editor.saving || self.unavailable)
+                    .on_click(cx.listener(|this, _, _, cx| this.register(cx))),
+            );
+        v_flex()
+            .w(px(396.))
+            .h_full()
+            .flex_shrink_0()
+            .border_l_1()
+            .border_color(rgb(LINE))
+            .bg(rgb(PAPER))
+            .child(
+                v_flex()
+                    .id("form")
+                    .overflow_y_scroll()
+                    .flex_1()
+                    .min_h_0()
+                    .p_6()
+                    .gap_4()
+                    .child(
+                        h_flex()
+                            .justify_between()
+                            .child(heading("register"))
+                            .child(caption("required")),
+                    )
+                    .child(kind)
+                    .child(editor.field("title-required", &editor.title).flex_none())
+                    .child(
+                        h_flex()
+                            .gap_3()
+                            .child(editor.field("key-required", &editor.key))
+                            .child(editor.field("year", &editor.year).flex_none().w(px(102.))),
+                    )
+                    .child(author)
+                    .child(editor.field("container", &editor.container).flex_none())
+                    .child(editor.field("DOI", &editor.doi).flex_none()),
+            )
+            .child(
+                v_flex()
+                    .px_6()
+                    .pb_6()
+                    .pt_3()
+                    .gap_2()
+                    .when_some(editor.message, |panel, message| {
+                        panel.child(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(rgb(if message == "saved" { ACCENT } else { ERROR }))
+                                .child(label(message)),
+                        )
+                    })
+                    .child(actions),
+            )
+    }
+
+    fn tools(&self, cx: &Context<Self>) -> Div {
+        let filter = h_flex()
+            .gap_1()
+            .children([("title", false), ("key", true)].map(|(name, key)| {
+                choice(name, self.query.key_mode == key).on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        this.query.key_mode = key;
+                        this.search.update(cx, |input, cx| {
+                            input.set_placeholder(
+                                label(if key { "search-key" } else { "search-title" }),
+                                window,
+                                cx,
+                            )
+                        });
+                        this.search(cx);
+                    },
+                ))
+            }));
+        let sort = h_flex().gap_1().children(
+            [
+                ("registered-order", SearchSort::Registration),
+                ("year-order", SearchSort::YearDescending),
+                ("title-order", SearchSort::Title),
+            ]
+            .map(|(name, sort)| {
+                choice(name, self.query.sort == sort).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.query.sort = sort;
+                        this.load(0, cx);
+                    },
+                ))
+            }),
+        );
+        v_flex()
+            .gap_5()
+            .child(
+                h_flex()
+                    .gap_3()
+                    .child(heading("library"))
+                    .when_some(self.results.current(), |row, page| {
+                        row.child(
+                            div()
+                                .rounded_full()
+                                .bg(rgb(TINT))
+                                .text_color(rgb(ACCENT))
+                                .px_2()
+                                .py_1()
+                                .text_size(px(13.))
+                                .child(format!("{} {}", page.total, label("count"))),
+                        )
+                    })
+                    .child(div().flex_1())
+                    .child(sort),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(filter)
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Input::new(&self.search)
+                                .aria_label(label("search"))
+                                .cleanable(true)
+                                .prefix(IconName::Search),
+                        ),
+                    )
+                    .child(
+                        Button::new("search")
+                            .primary()
+                            .label(label("search"))
+                            .on_click(cx.listener(|this, _, _, cx| this.search(cx))),
+                    ),
+            )
+    }
+
+    fn row(&self, work: &Reference, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let id = work.id;
+        let bib = &work.bibliography;
+        let authors = bib
+            .authors
+            .iter()
+            .map(|author| match author {
+                Author::Organization(name) => name.clone(),
+                Author::Person { family, given } => format!("{family} {given}").trim().to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let details = [
+            Some(authors),
+            bib.year.map(|year| year.to_string()),
+            bib.container_title.clone(),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("  /  ");
+        let key = work.citation_key.as_str().to_owned();
+        h_flex()
+            .id(("row", id.0 as u64))
+            .w_full()
+            .h(px(80.))
+            .gap_4()
+            .px_4()
+            .border_b_1()
+            .border_color(rgb(LINE))
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(0xf1f7f6)))
+            .when(self.selected == Some(id), |row| row.bg(rgb(TINT)))
+            .child(
+                div()
+                    .text_size(px(20.))
+                    .text_color(rgb(ACCENT))
+                    .child(IconName::BookOpen),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_2()
+                    .child(
+                        div()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(bib.title.clone()),
+                    )
+                    .when(!details.is_empty(), |col| {
+                        col.child(
+                            div()
+                                .truncate()
+                                .text_color(rgb(MUTED))
+                                .text_size(px(13.))
+                                .child(details),
+                        )
+                    }),
+            )
+            .child(
+                div()
+                    .max_w(px(150.))
+                    .truncate()
+                    .text_size(px(13.))
+                    .text_color(rgb(ACCENT))
+                    .child(key),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.selected = Some(id);
+                cx.notify();
+            }))
+    }
+
+    fn list(&self, cx: &Context<Self>) -> Div {
+        let panel = v_flex()
+            .flex_1()
+            .min_h_0()
+            .bg(rgb(PAPER))
+            .border_1()
+            .border_color(rgb(LINE))
+            .rounded_lg()
+            .overflow_hidden();
+        let page = self.results.current();
+        if let Some(page) = page
+            && !page.records.is_empty()
+        {
+            let list = uniform_list(
+                ("works", self.query.generation),
+                page.records.len(),
+                cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                    this.results
+                        .current()
+                        .and_then(|page| page.records.get(range))
+                        .unwrap_or_default()
+                        .iter()
+                        .map(|work| this.row(work, cx))
+                        .collect::<Vec<_>>()
+                }),
+            )
+            .flex_1()
+            .w_full()
+            .min_h_0();
+            let start = self.query.offset;
+            let end = u64::from(start) + page.records.len() as u64;
+            let pager = h_flex()
+                .gap_1()
+                .px_4()
+                .py_2()
+                .border_t_1()
+                .border_color(rgb(LINE))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_color(rgb(MUTED))
+                        .text_size(px(13.))
+                        .child(format!(
+                            "{} - {} / {} {}",
+                            u64::from(start) + 1,
+                            end,
+                            page.total,
+                            label("count")
+                        )),
+                )
+                .child(
+                    Button::new("prev")
+                        .ghost()
+                        .small()
+                        .icon(IconName::ChevronLeft)
+                        .tooltip(label("prev"))
+                        .disabled(start == 0)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.load(this.query.offset.saturating_sub(this.query.limit), cx)
+                        })),
+                )
+                .child(
+                    Button::new("next")
+                        .ghost()
+                        .small()
+                        .icon(IconName::ChevronRight)
+                        .tooltip(label("next"))
+                        .disabled(end >= page.total)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.load(this.query.offset.saturating_add(this.query.limit), cx)
+                        })),
+                );
+            return panel.child(list).child(pager);
+        }
+        let (title, hint) = if self.unavailable {
+            ("unavailable", None)
+        } else if self.search_failed {
+            ("search-error", None)
+        } else if page.is_none() {
+            ("searching", None)
+        } else if self.query.term.is_empty() {
+            ("empty", Some("start"))
+        } else {
+            ("none", Some("retry"))
+        };
+        panel
+            .items_center()
+            .justify_center()
+            .gap_3()
+            .child(
+                div()
+                    .text_color(rgb(ACCENT))
+                    .text_size(px(36.))
+                    .child(IconName::BookOpen),
+            )
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(label(title)))
+            .when_some(hint, |panel, hint| panel.child(caption(hint)))
+    }
+}
+
+impl Render for LibraryView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        v_flex()
+            .size_full()
+            .text_color(rgb(INK))
+            .text_size(px(15.))
+            .bg(rgb(0xf5f8fa))
+            .child(header())
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .items_start()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .p_6()
+                            .gap_5()
+                            .child(self.tools(cx))
+                            .child(self.list(cx)),
+                    )
+                    .child(self.editor(cx)),
+            )
+    }
+}

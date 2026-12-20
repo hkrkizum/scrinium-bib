@@ -14,7 +14,15 @@ def menu-items []: nothing -> table {
         ]
         Development: [build test]
         Setup: [welcome setup setup:desktop setup:hooks]
-        Desktop: [gpu:gpui gpu:check gpu:info gpu:wayland gpu:x11]
+        Desktop: [
+            library
+            library:check
+            gpu:gpui
+            gpu:check
+            gpu:info
+            gpu:wayland
+            gpu:x11
+        ]
     }
     let tasks = try {
         mise tasks ls --local --json | from json | where name != default | select name description

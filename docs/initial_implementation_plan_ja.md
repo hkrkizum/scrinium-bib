@@ -12,7 +12,7 @@
 
 P0-B と P0-A は並行して始める。P1 はまず画面なしで動かし，P0-A の最小画面が使える段階で同じ登録・検索処理を接続する。Windows や Office を使えない間も P1 を進め，実機での判定は未実施とする。
 
-計画の作成時点では，[開発環境の検証記録](environment.md) にある WSLg での GPUI 起動と，メモリ上の SQLite での日本語 3 文字の検索までを確認した。その後の P1 の進捗は[文献登録](p1_registration_ja.md)と[文献検索](p1_search_ja.md)の試験記録にまとめた。Windows 実機の描画と Word 操作は未検証である。
+計画の作成時点では，[開発環境の検証記録](environment.md) にある WSLg での GPUI 起動と，メモリ上の SQLite での日本語 3 文字の検索までを確認した。その後の P1 の進捗は[文献登録](p1_registration_ja.md)，[文献検索](p1_search_ja.md)，[画面での登録と再検索](p1_library_ja.md)の試験記録にまとめた。Windows 実機の描画と Word 操作は未検証である。
 
 ## 最初のテストと実装の分け方
 

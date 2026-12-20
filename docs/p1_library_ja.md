@@ -1,0 +1,95 @@
+# P1 文献登録画面の試験記録
+
+[初回の実装計画](initial_implementation_plan_ja.md)の手順 5 では，[文献登録](p1_registration_ja.md)と[検索](p1_search_ja.md)を GPUI の画面から呼び出す。試験には[合成文献 A～C](../tests/fixtures/references.json)と新しい SQLite ファイルを使う。
+
+## 起動と保存先
+
+Linux と WSLg では，リポジトリのルートでデスクトップ用シェルを開く。初回ビルドと依存監査にはネットワーク接続が必要になる。
+
+```sh
+./scripts/dev.nu desktop
+mise run library:check
+mise run library
+```
+
+`mise run library` は `local/scrinium.sqlite3` を開く。ファイルがなければ新規作成する。起動時に試験データは投入しない。描画診断だけを行う `mise run gpu:gpui` は従来どおり約 1 秒で終了する。
+
+別のファイルを使う場合は，次のように保存先を指定する。試験用には未使用のファイル名を選ぶ。ビルド後は外部ネットワークを遮断してから実行できる。
+
+```sh
+cargo build --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib
+tools/gpui-probe/target/debug/scrinium-bib ./p1-test.sqlite3
+```
+
+## 操作
+
+1. 「文献を登録」で種類を選び，表題と引用キーを入力する。年，著者，掲載誌・収録書，DOI は省略できる。著者欄は個人 1 名または団体 1 件を扱う。
+2. 「登録する」を押す。引用キーが重複したら，入力欄に残った値を修正してもう一度押す。登録欄で Enter を押しても保存しない。
+3. 「表題」か「引用キー」を選び，検索語を入力して「検索」または Enter で確定する。表題は部分一致，引用キーは完全一致で検索する。検索語を消すと全件に戻る。
+4. 一覧は 50 件ずつ表示する。行を選択して登録順，出版年順，表題順を切り替える。選択の判定には内部 ID を使う。
+5. ウィンドウを閉じ，同じファイルを開き直して，件数と検索結果を照合する。
+
+[画面](../tools/gpui-probe/src/bin/library/main.rs)は入力を検証し，[専用スレッド](../tools/gpui-probe/src/bin/library/worker.rs)に処理を依頼する。SQLite 接続はこのスレッドだけが持つ。[一覧](../tools/gpui-probe/src/bin/library/view.rs)は最新の検索要求に対応するページから可視行を描画する。保存中は二重登録を防ぎ，検索中の入力は保存完了後も保持する。
+
+## 試験環境
+
+Debian 13 x86_64，Rust 1.100.1，GPUI 0.3.0，GPUI Kit 1.0.0，rusqlite 0.44.0。バージョンは[専用のロックファイル](../tools/gpui-probe/Cargo.lock)に固定した。
+
+## 自動テスト
+
+`mise run QA-full` は本体のテスト 22 件と静的検査，依存監査を実行する。画面用の独立したワークスペースは `mise run library:check` でテスト，Clippy，RustSec と依存元の検査を行う。
+
+| 要件 ID | 試験 ID と証跡 | 操作と期待値 | 実測値 | 判定 |
+| --- | --- | --- | --- | --- |
+| LIB-01 | [FORM-01・02](../tools/gpui-probe/src/bin/library/form.rs) | 未入力や不正な年を拒否し，個人と団体を区別する | 2 件合格。年の省略，原題，掲載誌，DOI も照合 | 合格 |
+| LIB-01，DATA-01 | [WORKER-01・02](../tools/gpui-probe/src/bin/library/worker.rs) | 重複・不正キーの後も検索でき，終了時の登録が残る | 再起動後も同じ ID を取得。画面を閉じた場合も受け付けた 2 件を保存 | 合格 |
+| FIND-01・02 | [WORKER-03](../tools/gpui-probe/src/bin/library/worker.rs) | キー欄を空にして 2 件目だけを取得する | 2 件目のキーは `second`，総件数は 2 件 | 合格 |
+| PRIV-01 | [WORKER-04](../tools/gpui-probe/src/bin/library/worker.rs) | ディレクトリを保存先に指定し，パスを返さずに失敗を通知する | `OpenFailed` を受信。以降の登録を拒否 | 合格 |
+
+依存監査では，描画診断と同じく保守終了を警告として扱った。間接依存の `paste`，`ttf-parser`，`zvariant`，`zbus_names`，`zvariant_derive` に警告が残る。GPUI と GPUI Kit を更新する際に改めて確認する。
+
+## Linux での画面試験
+
+ビルド後に `bwrap --unshare-net` でネットワークを分離した。通信先への経路はなく，ネットワークインターフェースはループバックだけだった。Xvfb の X11 画面（1440 × 960）で，Mesa 26.3.1 の llvmpipe を使って開発用ビルドを実行した。日本語はクリップボードから貼り付け，クリックとキー入力には xdotool を使った。
+
+| 要件 ID | 試験 ID | 操作と期待値 | 実測値と証跡 | 判定 |
+| --- | --- | --- | --- | --- |
+| LIB-01，UI-02 の一部 | GUI-01 | A～C を順に登録する。Enter で保存せず，B に A のキーを指定した場合は入力を残す | 登録欄の Enter では件数不変。重複時は 1 件のまま。キー修正後に B，続いて C を登録し，一覧に 3 件 | 合格 |
+| LIB-01，DATA-01 | GUI-02 | 終了後に同じファイルを開く。書誌と ID が変わらないことを照合する | `works` と `authors` が合成文献 3 件と一致。ID は順に 1，2，3。再起動前後の SQLite の `.dump` 出力は各 1,374 バイトで一致 | 合格 |
+| FIND-01，AT-03 の一部 | GUI-03 | 再起動の前後に短語と記号入りの語を検索する | いずれも `うつ` は A のみ，`κ`，`ｐｈｑ-9`，`HAM-D` は B のみ。原題を表示 | 合格 |
+| FIND-01 | GUI-04 | 引用キーを完全一致で検索してから入力を消す | 前後とも `study2024b` は B のみ，`study2024` は 0 件。入力を消すと 3 件に戻った | 合格 |
+| UI-01，AT-09 の一部 | GUI-05 | B を選択し出版年順に変更する。別ファイルに合成文献を追加してページを往復する | 順序は C，A，B。選択は B のまま。51 件のファイルでは 1～50 件目，51 件目，1～50 件目を順に表示 | 合格 |
+| PRIV-01，AT-10 の一部 | GUI-06 | 外部接続なしで登録と再検索を行い，保存先が開けない場合も出力を調べる | GUI-01～05 を完了。存在しない親ディレクトリを指定すると画面にエラーを表示。実行ファイルの標準出力・標準エラーは合わせて 0 バイト | 合格 |
+
+保存内容を調べる場合は，試験ファイルだけを対象に次の SQL で書誌と著者を取得する。再起動前後の出力と合成文献を照合する。
+
+```sql
+SELECT w.id, w.citation_key, w.kind, w.title, w.year, w.container_title, w.doi,
+       a.position, a.family, a.given_name, a.organization
+FROM works AS w LEFT JOIN authors AS a ON a.work_id = w.id
+ORDER BY w.id, a.position;
+```
+
+## Windows 11 x64 での再現手順
+
+[開発環境の準備](../README.md)を済ませ，Developer PowerShell で次を実行する。
+
+```powershell
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+$manifest = "tools/gpui-probe/Cargo.toml"
+cargo fmt --manifest-path $manifest -- --check
+cargo test --locked --manifest-path $manifest --features library --bin scrinium-bib
+cargo clippy --locked --manifest-path $manifest --features library --bin scrinium-bib --tests -- -D warnings
+cargo build --locked --manifest-path $manifest --features library --bin scrinium-bib
+$db = Join-Path $env:TEMP ("scrinium-" + [guid]::NewGuid() + ".sqlite3")
+```
+
+外部ネットワークを遮断し，次のコマンドで起動する。再起動時は同じ PowerShell で同じ `$db` を使う。
+
+```powershell
+.\tools\gpui-probe\target\debug\scrinium-bib.exe $db
+```
+
+上記の操作に加えて，表示倍率 100% と 150% で IME の変換確定，取消，連続入力を試す。変換確定の Enter で登録件数が増えないことを確認する。Windows 実機の入力，描画性能，10 万件の負荷試験は未実施。AT-10 のうち PDF，Word，ファイル出力も未実施。
