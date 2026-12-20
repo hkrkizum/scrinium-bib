@@ -14,6 +14,7 @@ run         = "nu --no-config-file scripts/task-menu.nu"
 
 [tasks.welcome]
 description = "Show the active development shell and library versions"
+hide        = true
 quiet       = true
 raw         = true
 run         = "nu --no-config-file scripts/welcome.nu"
@@ -25,10 +26,12 @@ run         = "nu --no-config-file scripts/check-setup.nu"
 
 [tasks."setup:desktop"]
 description = "Check native GPUI dependencies in the desktop shell"
+hide        = true
 run         = "nu --no-config-file scripts/check-setup.nu --desktop"
 
 [tasks."setup:hooks"]
 description = "Install the Git hook for QA and main branch protection"
+hide = true
 run = '''
 if (git config --get core.hooksPath | complete).exit_code != 1 {
     error make --unspanned "Check core.hooksPath before installing the project hook."
