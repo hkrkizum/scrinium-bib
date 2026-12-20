@@ -269,9 +269,10 @@ impl LibraryView {
             return true;
         }
         if key.key == "escape"
-            && self.inspector.editing()
+            && self
+                .inspector
+                .edit_visible(self.in_trash(), Self::narrow(window), self.show_editor)
             && !self.editor.saving
-            && (!Self::narrow(window) || self.show_editor)
             && !self.search.read(cx).focus_handle(cx).is_focused(window)
             && !self.page_input.read(cx).focus_handle(cx).is_focused(window)
             && self.classification.form.is_none()

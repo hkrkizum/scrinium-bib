@@ -13,7 +13,7 @@ use gpui_kit::{
 use super::{ACCENT, INK, LINE, MUTED, PAPER, TINT, caption, choice, heading};
 use crate::{
     LibraryView,
-    inspector::{Panel, Preview, Section, Value},
+    inspector::{Intent, Panel, Preview, Section, Value},
     label,
 };
 
@@ -50,10 +50,9 @@ impl LibraryView {
                     .disabled(busy)
                     .on_click(cx.listener(|this, _, _, cx| {
                         if this.inspector.editing()
-                            && let Some(edit) = &this.editing
+                            && let Some(id) = this.edit_id()
                         {
-                            this.inspector
-                                .show(Panel::Preview(Preview::new(&edit.original)));
+                            this.request_detail(id, Intent::Preview);
                             cx.notify();
                         }
                     })),
@@ -130,10 +129,7 @@ impl LibraryView {
     }
 
     pub(super) fn attachment_widget(&self) -> Option<gpui::Entity<crate::files::AttachmentPanel>> {
-        let target = self
-            .inspector
-            .panel
-            .attachment_target(self.editing.as_ref().map(|edit| edit.original.id));
+        let target = self.attachment_target();
         self.attachments
             .as_ref()
             .filter(|(id, _)| Some(*id) == target)

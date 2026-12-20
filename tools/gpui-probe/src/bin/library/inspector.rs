@@ -80,11 +80,35 @@ impl Inspector {
         self.show(Panel::Failed);
     }
 
-    pub(super) fn invalidate(&mut self) {
+    // A background refresh supersedes replies for the old generation, not
+    // the user's request to edit a particular work.
+    pub(super) fn refresh(&mut self, selected: Option<ReferenceId>, edited: Option<ReferenceId>) {
         self.in_flight = None;
-        if !matches!(self.panel, Panel::Editing) {
-            self.show(Panel::Registration);
+        if self.editing() && edited.is_some() {
+            return;
         }
+        let Some(id) = selected.or(edited) else {
+            self.show(Panel::Registration);
+            return;
+        };
+        let intent = match self.pending() {
+            Some((target, Intent::Edit)) if selected == Some(target) && edited.is_none() => {
+                Intent::Edit
+            }
+            _ => Intent::Preview,
+        };
+        self.show(Panel::Loading(id, intent));
+    }
+
+    pub(super) fn pending(&self) -> Option<(ReferenceId, Intent)> {
+        match self.panel {
+            Panel::Loading(id, intent) => Some((id, intent)),
+            _ => None,
+        }
+    }
+
+    pub(super) fn edit_visible(&self, trash: bool, narrow: bool, show_editor: bool) -> bool {
+        self.editing() && !trash && (!narrow || show_editor)
     }
 
     pub(super) fn editing(&self) -> bool {
@@ -333,6 +357,48 @@ mod tests {
             Panel::Preview(preview).attachment_target(edit),
             Some(ReferenceId(1))
         );
+    }
+
+    #[test]
+    fn refresh_preserves_the_pencil_request_but_never_retargets_it() {
+        let mut panel = Inspector::default();
+        let first = ReferenceId(7);
+        let second = ReferenceId(12);
+        panel.request(first, Intent::Edit);
+        panel.refresh(Some(first), None);
+        assert_eq!(panel.pending(), Some((first, Intent::Edit)));
+        assert_eq!(panel.request(first, Intent::Edit), Some(first));
+        panel.refresh(Some(second), None);
+        assert_eq!(panel.pending(), Some((second, Intent::Preview)));
+        panel.refresh(None, None);
+        assert!(matches!(panel.panel, Panel::Registration));
+    }
+
+    #[test]
+    fn filtered_edit_uses_its_own_attachment_target_and_reads_a_fresh_preview() {
+        let id = ReferenceId(8);
+        let mut panel = Inspector::default();
+        panel.show(Panel::Editing);
+        panel.refresh(None, Some(id));
+        assert_eq!(panel.panel.attachment_target(Some(id)), Some(id));
+        assert!(panel.editing());
+        assert_eq!(panel.request(id, Intent::Preview), Some(id));
+        panel.refresh(None, Some(id));
+        assert_eq!(panel.pending(), Some((id, Intent::Preview)));
+        assert_eq!(panel.request(id, Intent::Preview), Some(id));
+        assert_eq!(panel.receive(id), Reply::Open(Intent::Preview));
+    }
+
+    #[test]
+    fn hidden_edits_never_receive_cancel_or_save_shortcuts() {
+        let mut panel = Inspector::default();
+        panel.show(Panel::Editing);
+        assert!(!panel.edit_visible(true, false, true));
+        assert!(!panel.edit_visible(false, true, false));
+        assert!(panel.edit_visible(false, true, true));
+        assert!(panel.edit_visible(false, false, false));
+        panel.request(ReferenceId(3), Intent::Preview);
+        assert!(!panel.edit_visible(false, false, true));
     }
 
     #[test]

@@ -380,25 +380,29 @@ impl LibraryView {
         self.query.offset = offset;
         self.results.ready = false;
         self.results.pending = false;
-        self.inspector.invalidate();
-        if !self.inspector.editing() && !self.in_trash() {
-            if let Some(id) = self.selected {
-                self.inspector.show(Panel::Loading(id, Intent::Preview));
-            } else if self.editing.is_some() {
-                self.inspector.show(Panel::Editing);
-            }
-        }
+        self.inspector.refresh(self.selected, self.edit_id());
         self.results.notice = None;
         self.results.rows.clear();
         self.search_failed = self.send(Command::Index(self.query.clone())).is_err();
+        if self.search_failed && self.inspector.pending().is_some() {
+            self.inspector.failed();
+        }
         cx.notify();
     }
 
+    fn edit_id(&self) -> Option<ReferenceId> {
+        self.editing.as_ref().map(|edit| edit.original.id)
+    }
+
+    fn attachment_target(&self) -> Option<ReferenceId> {
+        if self.in_trash() {
+            return None;
+        }
+        self.inspector.panel.attachment_target(self.edit_id())
+    }
+
     fn sync_attachments(&mut self, cx: &mut Context<Self>) {
-        let target = self
-            .inspector
-            .panel
-            .attachment_target(self.editing.as_ref().map(|edit| edit.original.id));
+        let target = self.attachment_target();
         if self.attachments.as_ref().map(|(id, _)| *id) == target {
             return;
         }
@@ -422,8 +426,10 @@ impl LibraryView {
     }
 
     fn open_files(&self, cx: &mut App) {
-        let selected = self.selected.filter(|&id| {
-            !self.in_trash() && self.results.ready && self.results.rank(id).is_some()
+        let selected = self.attachment_target().or_else(|| {
+            self.selected.filter(|&id| {
+                !self.in_trash() && self.results.ready && self.results.rank(id).is_some()
+            })
         });
         files::open_files(self.database.clone(), selected, cx);
     }
@@ -490,8 +496,9 @@ impl LibraryView {
             }
         } else if key.key == "s"
             && key.modifiers == gpui::Modifiers::control()
-            && self.inspector.editing()
-            && (!narrow || self.show_editor)
+            && self
+                .inspector
+                .edit_visible(self.in_trash(), narrow, self.show_editor)
         {
             self.save(cx);
         } else {
@@ -739,13 +746,10 @@ impl LibraryView {
                     self.page_input
                         .update(cx, |input, cx| input.set_value("", window, cx));
                     self.reveal(start, ScrollStrategy::Center, cx);
-                    if !self.in_trash() && !self.inspector.editing() {
-                        if let Some(id) = self.selected {
-                            self.request_detail(id, Intent::Preview);
-                        } else if self.editing.is_some() {
-                            self.inspector.show(Panel::Editing);
-                        } else {
-                            self.inspector.show(Panel::Registration);
+                    if !self.in_trash() {
+                        self.inspector.refresh(self.selected, self.edit_id());
+                        if let Some((id, intent)) = self.inspector.pending() {
+                            self.request_detail(id, intent);
                         }
                     }
                 } else {
@@ -792,8 +796,15 @@ impl LibraryView {
                 Reply::Ignore => return,
                 Reply::Fetch(next) => self.send_detail(next),
                 Reply::Open(intent) => {
-                    if self.selected != Some(id) || self.in_trash() || self.editor.saving {
-                        self.inspector.invalidate();
+                    if self.selected.or_else(|| self.edit_id()) != Some(id)
+                        || self.in_trash()
+                        || self.editor.saving
+                    {
+                        self.inspector.show(if self.editing.is_some() {
+                            Panel::Editing
+                        } else {
+                            Panel::Registration
+                        });
                     } else if let Ok(Some(saved)) = result {
                         if intent == Intent::Edit && self.editing.is_none() {
                             self.open_detail(*saved, window, cx);
