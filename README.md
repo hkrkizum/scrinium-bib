@@ -2,7 +2,7 @@
 
 Rust で開発するローカル文献管理アプリです。[要求仕様書](docs/rust_reference_manager_requirements_ja.md)では Windows 11 x64 を主対象とし，WSL2 では Linux 版を WSLg 経由で動かす方針です。
 
-[文献管理画面](docs/p1_library_ja.md)で文献を登録できます。[検索対象](docs/p1_search_ja.md)は表題，著者，DOI など 9 項目から選べます。[書誌を編集](docs/p1_edit_ja.md)しても，文献の内部 ID と引用キーは変わりません。[登録と再読み込み](docs/p1_registration_ja.md)の試験には合成文献を使います。
+[文献の移行・検索と PDF 管理](docs/library-guide-ja.md)に，4 形式の取込，標準 71 種の編集，複合検索，引用キーのコピー，PDF の閲覧，バックアップと別の場所への復元手順をまとめました。
 
 [文献管理機能の実装計画](docs/scrinium-plan-ja.md)と[書誌項目・文献タイプの比較](docs/scrinium-metadata-ja.md)に，P1 の拡張と P2 の受入条件をまとめています。
 
@@ -56,7 +56,7 @@ direnv も同じスクリプトで作った flake を使います。nix-direnv �
 
 ### 標準シェルでの作業
 
-本体のワークスペースには，外部依存のない `reference-domain`，登録・一覧取得・検索を扱う `reference-application`，SQLite を同梱する `reference-storage`，合成データで性能を測る `reference-cli` があります。テストの実行に画面，GPU，Office は不要です。Rust のバージョンとコンポーネントは Nix と Windows の rustup で [rust-toolchain.toml](rust-toolchain.toml) を共有します。
+本体のワークスペースには，外部依存のない `reference-domain`，登録・一覧取得・検索を扱う `reference-application`，文献ファイルを解析する `reference-import`，SQLite を同梱する `reference-storage`，合成データで性能を測る `reference-cli` があります。テストの実行に画面，GPU，Office は不要です。Rust のバージョンとコンポーネントは Nix と Windows の rustup で [rust-toolchain.toml](rust-toolchain.toml) を共有します。
 
 Nix の標準シェルとデスクトップ用シェルには `cargo-nextest` が入っています。`mise run test` では本体の単体テストと結合テストを nextest で，ドキュメントテストを Cargo で実行します。
 
@@ -92,6 +92,8 @@ Linux または WSL2 の標準シェルで次のタスクを実行すると，Ni
 | `mise run library:build:linux` | `tools/gpui-probe/target/x86_64-unknown-linux-gnu/release/scrinium-bib` |
 | `mise run library:build:windows` | `tools/gpui-probe/target/x86_64-pc-windows-gnu/release/scrinium-bib.exe` |
 
+**デスクトップ版の配布時は実行ファイルと同じ場所に `pdfium/` フォルダーを丸ごと置いてください。** GUI のビルドでは [PDFium 8179](https://github.com/bblanchon/pdfium-binaries/releases/tag/chromium%2F8179) のライブラリと再配布用のライセンスを同梱します。[取得スクリプト](scripts/pdfium.nu)はアーカイブ，本体，ライセンスなどのハッシュを検証します。あらかじめ `pdfium-linux-x64.tgz` と `pdfium-win-x64.tgz` を入れたディレクトリを環境変数 `SCRINIUM_PDFIUM_ARCHIVE_DIR` に指定すると，PDFium をオフラインで配置できます。起動後の閲覧にダウンロードは不要です。
+
 Linux 版のリンカーは [mold](https://github.com/rui314/mold#verify-that-you-are-using-mold) です。CLI は musl と SQLite を含めて完全静的リンクにし，`readelf` で動的ローダーと共有ライブラリへの依存がないことを確認します。
 
 Linux の GUI は GPUI が実行時に描画ライブラリを読み込むため，glibc などを動的にリンクします。実行には Nix ストア内の動的ローダーと共有ライブラリが必要です。ビルドした環境で `./scripts/dev.nu desktop` を開き，表の実行ファイルを起動してください。
@@ -116,7 +118,7 @@ Windows 版は [mold が Windows の実行形式に対応していない](https:
 
 ## 文献の登録・検索・編集・分類・復元を試す
 
-第 1～3 版のライブラリは，起動時に同じフォルダーへ復旧用コピーを保存してから第 4 版に移行します。[移行と復旧の手順](docs/p1_trash_ja.md)を確認し，コピーを保存できる空き容量を確保してください。
+第 1～7 版の DB は，初回起動時に同じフォルダーへ復旧用コピーを保存してから第 8 版へ移行します。事前に[移行と復旧の手順](docs/library-guide-ja.md)を確認し，コピーと索引のための空き容量を確保してください。
 
 Linux または WSLg のデスクトップ用シェルで次を実行します。初回ビルドには依存の取得が必要です。
 
@@ -127,7 +129,7 @@ mise run library
 
 表題と引用キーを入力し，「登録する」を押します。保存先は `local/scrinium.sqlite3` です。同じコマンドで開き直し，検索欄の左で項目を選んで検索できます。[試験用ファイルの指定と Windows の起動手順](docs/p1_library_ja.md)も参照してください。
 
-目的のページを開くには，一覧の下にページ番号を入力し，Enter または「移動」を押してください。書誌を訂正するには，一覧の「編集」を押し，右側のフォームで「変更を保存」を選びます。キーボードでの操作は，選択した文献を開くときが `F2`，変更の保存が `Ctrl+S` です。
+一覧では全件を連続スクロールできます。「順位」に番号を入力して Enter を押すとその位置に移動します。ページ単位にも切り替えられます。選択した文献を F2 で開き，Ctrl+S で保存できます。Ctrl+C で引用キー，Ctrl+Shift+C で引用の形式をコピーできます。
 
 [タグとコレクション](docs/p1_labels_ja.md)は左側の各見出しの「＋」から作成できます。文献にチェックを入れ，分類名の横の「＋」で追加，「－」で解除します。画面が狭い場合は上部のボタンで分類と登録を切り替えます。
 

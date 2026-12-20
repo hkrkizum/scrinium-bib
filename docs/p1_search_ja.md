@@ -46,13 +46,13 @@ let page = library.search(SearchRequest {
 
 [第 4 版への移行](p1_trash_ja.md#第-4-版への移行と復旧)で，PMID と抄録の保存先を追加した。どちらも省略できる。旧版から引き継いだ文献は，必要に応じて[書誌編集](p1_edit_ja.md)で追記できる。
 
-[SQLite の検索処理](../crates/reference-storage/src/search.rs)は，表題，著者，掲載誌・収録書，抄録，DOI，PMID の検索時に，[接続ごとの一時索引](../crates/reference-storage/src/index.rs)を作る。検索対象と検索語を Unicode NFKC で正規化し，小文字に変換する。
+[SQLite の検索処理](../crates/reference-storage/src/search.rs)は，表題，著者，掲載誌・収録書，抄録，DOI，PMID の検索時に，[永続索引](../crates/reference-storage/src/index.rs)を使う。検索対象と検索語を Unicode NFKC で正規化し，小文字に変換する。
 
 正規化後に 3 文字以上ある語は FTS5 の trigram で候補を絞る。候補が 2,048 件を超えると，文献ごとに候補を読み出す費用が増えるため，[一時表](../crates/reference-storage/src/search_index.sql)の正規化した列を直接照合する。1～2 文字の語とヌル文字を含む語も直接照合する。いずれの場合も同じ部分一致または完全一致の条件を適用する。
 
 出版年と引用キーは書誌の列を直接照合する。タグは最新の名前と所属から検索する。複数の著者やタグが一致しても，文献 1 件につき 1 行だけを返す。
 
-同じ接続で登録した文献は，次に索引を使うときに追加する。索引にある文献を編集した場合は，書誌と同じトランザクションで該当行を更新する。別の接続からの書き込みは `PRAGMA main.data_version` で検出し，次に索引を使うときに全体を作り直す。接続を閉じると索引は消える。`Library::rebuild_search_index` を呼ぶと接続中でも保存した書誌から作り直せる。
+登録と編集に伴う索引更新は書誌と同じトランザクションで実行する。別の接続からの直接変更もトリガーで対象 ID を記録し，次に索引を使う時点で反映する。接続を閉じても索引は残る。`SqliteStore::verify_search_index` は保存した書誌との照合，FTS5 の検査，必要時の再構築を行う。[複合検索の条件と操作例](library-guide-ja.md)も参照。
 
 ごみ箱の文献も索引に残す。`Library::search` と `Library::browse` は通常の文献だけを，`Library::browse_trash` はごみ箱の文献だけを対象にしてから，総件数と表示範囲を求める。完全削除時は同じトランザクションで対象の索引行も削除する。
 
