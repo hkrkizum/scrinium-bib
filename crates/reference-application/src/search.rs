@@ -5,6 +5,8 @@ use crate::{Library, ReferenceStore, TrashEntry};
 /// Select works by one public field.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SearchFilter<'a> {
+    /// Boolean expression with field-specific operands.
+    Advanced(&'a str),
     /// Literal substring of the title. An empty term clears the filter.
     TitleContains(&'a str),
     /// Literal substring of a personal or organizational author.

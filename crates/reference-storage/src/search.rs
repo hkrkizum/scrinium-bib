@@ -12,6 +12,10 @@ use reference_application::ListScope as Scope;
 // narrows the candidates, then a literal comparison verifies the full term.
 fn candidates(tx: &Transaction<'_>, filter: SearchFilter<'_>) -> Result<(String, String)> {
     let (column, term) = match filter {
+        SearchFilter::Advanced(text) => {
+            index::sync(tx)?;
+            return crate::advanced::candidates(tx, text);
+        }
         SearchFilter::TitleContains("") => {
             return Ok(("SELECT id FROM works WHERE ?1 = ''".into(), String::new()));
         }

@@ -376,6 +376,7 @@ impl LibraryView {
             .dropdown_menu(move |mut menu, _, _| {
                 menu = menu.min_w(px(176.)).label(label("search-contains"));
                 for field in [
+                    SearchField::Advanced,
                     SearchField::Title,
                     SearchField::Author,
                     SearchField::Container,
@@ -765,6 +766,7 @@ impl LibraryView {
 impl SearchField {
     fn labels(self) -> (&'static str, &'static str) {
         match self {
+            Self::Advanced => ("advanced", "advanced-hint"),
             Self::Title => ("title", "search-title"),
             Self::Author => ("author", "search-author"),
             Self::Container => ("publication", "search-container"),

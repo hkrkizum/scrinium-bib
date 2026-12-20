@@ -133,3 +133,5 @@ copy-citation	引用をコピー
 pick-all	表示行を選択
 pane-widths	左右のペイン幅
 done	完了
+advanced	複合検索
+advanced-hint	例　mesh:Mice AND year:2020..2024 AND pdf:main

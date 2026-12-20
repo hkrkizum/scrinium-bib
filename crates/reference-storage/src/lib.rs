@@ -1,5 +1,6 @@
 //! SQLite storage for a local reference library.
 
+mod advanced;
 mod attachments;
 mod backup;
 mod index;

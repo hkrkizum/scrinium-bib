@@ -69,6 +69,7 @@ pub(super) enum Scope {
 /// Field selected in the library search bar.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum SearchField {
+    Advanced,
     Title,
     Author,
     Container,
@@ -98,6 +99,7 @@ impl Query {
         SearchRequest {
             filter: match (self.field, self.term.as_str()) {
                 (_, "") => SearchFilter::TitleContains(""),
+                (SearchField::Advanced, term) => SearchFilter::Advanced(term),
                 (SearchField::Title, term) => SearchFilter::TitleContains(term),
                 (SearchField::Author, term) => SearchFilter::AuthorContains(term),
                 (SearchField::Container, term) => SearchFilter::ContainerContains(term),
@@ -412,6 +414,7 @@ mod tests {
         let term = " Mixed-Case ";
         for (field, expected) in [
             (SearchField::Title, SearchFilter::TitleContains(term)),
+            (SearchField::Advanced, SearchFilter::Advanced(term)),
             (SearchField::Author, SearchFilter::AuthorContains(term)),
             (
                 SearchField::Container,
