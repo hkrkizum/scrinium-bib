@@ -12,7 +12,7 @@ def menu-items []: nothing -> table {
             deny
             audit
         ]
-        Development: [build test]
+        Development: [build test perf:library]
         Setup: [welcome setup setup:desktop setup:hooks]
         Desktop: [
             library

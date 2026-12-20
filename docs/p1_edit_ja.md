@@ -48,4 +48,4 @@ mise run QA-full
 
 ## 残課題
 
-Windows 11 x64 の実機での入力と描画は未実施。[Windows の起動手順](p1_library_ja.md)で合成文献を登録し，GUI-EDIT-01～04 と IME の確定・取消を試す。別接続での書き込み後に検索索引全体を作り直す時間は，10 万件の負荷試験で計測する。Word への訂正反映と Quarto の再出力は後続の実装範囲である。
+Windows 11 x64 の実機での入力と描画は未実施。[Windows の起動手順](p1_library_ja.md)で合成文献を登録し，GUI-EDIT-01～04 と IME の確定・取消を試す。別接続での書き込み後に検索索引全体を作り直す時間は，Linux での[10 万件の負荷試験](p1_performance_ja.md)で計測した。Word への訂正反映と Quarto の再出力は後続の実装範囲である。

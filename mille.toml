@@ -58,3 +58,16 @@ external_allow = [
 external_mode = "opt-in"
 name = "storage"
 paths = ["crates/reference-storage/src/**"]
+
+[[layers]]
+allow = ["application", "domain", "storage"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_application",
+  "reference_domain",
+  "reference_storage",
+  "tempfile",
+]
+external_mode = "opt-in"
+name = "cli"
+paths = ["crates/reference-cli/src/**"]

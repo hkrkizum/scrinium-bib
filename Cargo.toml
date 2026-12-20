@@ -3,6 +3,7 @@ members = [
   "crates/reference-domain",
   "crates/reference-application",
   "crates/reference-storage",
+  "crates/reference-cli",
 ]
 resolver = "3"
 

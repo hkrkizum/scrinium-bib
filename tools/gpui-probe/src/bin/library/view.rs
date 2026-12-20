@@ -19,7 +19,7 @@ use reference_application::SearchSort;
 use reference_domain::{Author, LabelKind, Reference, ReferenceKind};
 
 use crate::{
-    AuthorFields, Editor, LibraryView, TextField, label,
+    AuthorFields, Editor, LibraryView, TextField, label, pagination,
     worker::{Scope, SearchField},
 };
 
@@ -693,6 +693,60 @@ impl LibraryView {
         }
     }
 
+    fn page_controls(&self, total: u64, end: u64, cx: &Context<Self>) -> Div {
+        let pages = pagination::page_count(total);
+        let target = self.page_target(cx);
+        h_flex()
+            .gap_1()
+            .flex_shrink_0()
+            .child(
+                Button::new("prev")
+                    .ghost()
+                    .small()
+                    .icon(IconName::ChevronLeft)
+                    .tooltip(label("prev"))
+                    .accessibility_label(label("prev"))
+                    .disabled(self.query.offset == 0)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.load(this.query.offset.saturating_sub(this.query.limit), cx)
+                    })),
+            )
+            .child(
+                div().w(px(66.)).child(
+                    Input::new(&self.page_input)
+                        .small()
+                        .aria_label(label("page-number"))
+                        .disabled(pages == 1),
+                ),
+            )
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .text_color(rgb(if target.is_none() { ERROR } else { MUTED }))
+                    .child(format!("/ {pages}")),
+            )
+            .child(
+                Button::new("jump")
+                    .outline()
+                    .small()
+                    .label(label("jump"))
+                    .disabled(target.is_none() || target == Some(self.query.offset))
+                    .on_click(cx.listener(|this, _, _, cx| this.jump_to_page(cx))),
+            )
+            .child(
+                Button::new("next")
+                    .ghost()
+                    .small()
+                    .icon(IconName::ChevronRight)
+                    .tooltip(label("next"))
+                    .accessibility_label(label("next"))
+                    .disabled(end >= total)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.load(this.query.offset.saturating_add(this.query.limit), cx)
+                    })),
+            )
+    }
+
     fn list(&self, cx: &Context<Self>) -> Div {
         let panel = v_flex()
             .flex_1()
@@ -719,6 +773,7 @@ impl LibraryView {
                         .collect::<Vec<_>>()
                 }),
             )
+            .track_scroll(&self.list_scroll)
             .flex_1()
             .w_full()
             .min_h_0();
@@ -741,47 +796,29 @@ impl LibraryView {
                     }
                 }));
             let pager = h_flex()
-                .gap_3()
-                .px_4()
+                .flex_wrap()
+                .flex_shrink_0()
+                .justify_between()
+                .gap_2()
+                .px_3()
                 .py_2()
                 .border_t_1()
                 .border_color(rgb(LINE))
-                .child(select_page)
                 .child(
-                    div()
-                        .flex_1()
-                        .text_color(rgb(MUTED))
-                        .text_size(px(13.))
-                        .child(format!(
-                            "{} - {} / {} {}",
-                            u64::from(start) + 1,
-                            end,
-                            page.total,
-                            label("count")
-                        )),
+                    h_flex().gap_3().child(select_page).child(
+                        div()
+                            .text_color(rgb(MUTED))
+                            .text_size(px(13.))
+                            .child(format!(
+                                "{}-{} / {} {}",
+                                u64::from(start) + 1,
+                                end,
+                                page.total,
+                                label("count")
+                            )),
+                    ),
                 )
-                .child(
-                    Button::new("prev")
-                        .ghost()
-                        .small()
-                        .icon(IconName::ChevronLeft)
-                        .tooltip(label("prev"))
-                        .disabled(start == 0)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.load(this.query.offset.saturating_sub(this.query.limit), cx)
-                        })),
-                )
-                .child(
-                    Button::new("next")
-                        .ghost()
-                        .small()
-                        .icon(IconName::ChevronRight)
-                        .tooltip(label("next"))
-                        .disabled(end >= page.total)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.load(this.query.offset.saturating_add(this.query.limit), cx)
-                        })),
-                );
+                .child(self.page_controls(page.total, end, cx));
             return panel
                 .when(self.in_trash(), |panel| panel.child(self.trash_actions(cx)))
                 .child(list)

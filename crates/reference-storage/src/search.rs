@@ -13,13 +13,15 @@ enum Scope {
 
 // Only fixed column names from the enum enter SQL. A bound FTS phrase
 // narrows the candidates, then a literal comparison verifies the full term.
-fn predicate(
+fn candidates(
     tx: &Transaction<'_>,
     filter: SearchFilter<'_>,
     version: &mut Option<i64>,
 ) -> Result<(String, String)> {
     let (column, term) = match filter {
-        SearchFilter::TitleContains("") => return Ok(("?1 = ''".into(), String::new())),
+        SearchFilter::TitleContains("") => {
+            return Ok(("SELECT id FROM works WHERE ?1 = ''".into(), String::new()));
+        }
         SearchFilter::TitleContains(s) => ("title", index::normalized(s)),
         SearchFilter::AuthorContains(s) => ("authors", index::author(s)),
         SearchFilter::ContainerContains(s) => ("container", index::normalized(s)),
@@ -27,24 +29,30 @@ fn predicate(
         SearchFilter::Doi(s) => ("doi", index::doi(s)),
         SearchFilter::Pmid(s) => ("pmid", index::trimmed(s)),
         SearchFilter::Year(year) => {
-            return Ok(("CAST(w.year AS TEXT) = ?1".into(), index::trimmed(year)));
+            return Ok((
+                "SELECT id FROM works WHERE CAST(year AS TEXT) = ?1".into(),
+                index::trimmed(year),
+            ));
         }
         SearchFilter::CitationKey(key) => {
-            return Ok(("w.citation_key = ?1".into(), key.to_owned()));
+            return Ok((
+                "SELECT id FROM works WHERE citation_key = ?1".into(),
+                key.to_owned(),
+            ));
         }
         SearchFilter::TagContains(s) => {
             // Read live tag names so a rename never rewrites every linked work.
             return Ok((
-                "?1 <> '' AND w.id IN (SELECT work_id FROM work_labels WHERE label_id IN (
+                "SELECT DISTINCT work_id AS id FROM work_labels WHERE ?1 <> '' AND label_id IN (
                 SELECT id FROM labels WHERE kind = 'tag' AND instr(search_text(name), ?1) > 0
-            ))"
+            )"
                 .into(),
                 index::normalized(s),
             ));
         }
     };
     if term.is_empty() {
-        return Ok(("?1 <> ''".into(), term));
+        return Ok(("SELECT id FROM works WHERE ?1 <> ''".into(), term));
     }
     *version = Some(index::sync(tx, *version)?);
     let check = if matches!(filter, SearchFilter::Doi(_) | SearchFilter::Pmid(_)) {
@@ -52,15 +60,23 @@ fn predicate(
     } else {
         format!("instr({column}, ?1) > 0")
     };
-    let candidate = if term.chars().nth(2).is_none() || term.contains('\0') {
-        String::new()
-    } else {
-        format!(r#"{column} MATCH ('"' || replace(?1, '"', '""') || '"') AND "#)
-    };
-    Ok((
-        format!("w.id IN (SELECT rowid FROM temp.search_index WHERE {candidate}{check})"),
-        term,
-    ))
+
+    let scan = format!("SELECT id FROM temp.search_index WHERE {check}");
+    if term.chars().nth(2).is_none() || term.contains('\0') {
+        return Ok((scan, term));
+    }
+    // A broad phrase can match the entire library. Bound the probe so that
+    // SQLite never materializes a large posting list for individual lookups.
+    let hits = format!(
+        r#"SELECT rowid FROM temp.search_fts WHERE {column} MATCH ('"' || replace(?1, '"', '""') || '"')"#
+    );
+    if tx
+        .prepare(&format!("{hits} LIMIT 1 OFFSET 2048"))?
+        .exists([&term])?
+    {
+        return Ok((scan, term));
+    }
+    Ok((format!("{scan} AND id IN ({hits})"), term))
 }
 
 impl SqliteStore {
@@ -73,7 +89,7 @@ impl SqliteStore {
     ) -> Result<T> {
         let tx = self.db.transaction()?;
         let mut indexed_version = self.indexed_version;
-        let (predicate, term) = predicate(&tx, request.filter, &mut indexed_version)?;
+        let (candidates, term) = candidates(&tx, request.filter, &mut indexed_version)?;
         let order = match request.sort {
             SearchSort::Registration => "w.id",
             SearchSort::Title => "w.title, w.id",
@@ -82,36 +98,59 @@ impl SqliteStore {
         // The search index covers both scopes. A move only changes membership,
         // so restoration never needs to reinsert an older ID into the index.
         let (visibility, label_id) = match scope {
-            Scope::Active(label) => (
-                "w.id NOT IN (SELECT work_id FROM trash)",
-                label.map(|id| id.0),
-            ),
+            Scope::Active(label) => {
+                let visible = if tx.prepare("SELECT 1 FROM trash LIMIT 1")?.exists([])? {
+                    "w.id NOT IN (SELECT work_id FROM trash)"
+                } else {
+                    "1"
+                };
+                (visible, label.map(|id| id.0))
+            }
             Scope::Trash => ("w.id IN (SELECT work_id FROM trash)", None),
         };
-        let label_filter = if label_id.is_some() {
-            "w.id IN (SELECT work_id FROM work_labels WHERE label_id = ?2)"
-        } else {
-            "?2 IS NULL"
+        let unfiltered = request.filter == SearchFilter::TitleContains("");
+        let matches = match (label_id, unfiltered) {
+            // The label index already contains unique, ordered work IDs.
+            (Some(_), true) => format!(
+                "FROM (SELECT work_id AS id FROM work_labels WHERE label_id = ?2) w WHERE {visibility}"
+            ),
+            (Some(_), false) => format!(
+                "FROM ({candidates}) w WHERE {visibility}
+                 AND w.id IN (SELECT work_id FROM work_labels WHERE label_id = ?2)"
+            ),
+            (None, _) => format!("FROM ({candidates}) w WHERE {visibility} AND ?2 IS NULL"),
         };
-        let matches = format!("FROM works w WHERE {predicate} AND {visibility} AND {label_filter}");
-        let total: i64 = tx.query_row(
-            &format!("SELECT count(*) {matches}"),
-            params![term, label_id],
-            |row| row.get(0),
-        )?;
+        let total: i64 = if unfiltered && label_id.is_none() {
+            let count = match scope {
+                Scope::Active(_) => {
+                    "SELECT (SELECT count(*) FROM works) - (SELECT count(*) FROM trash)"
+                }
+                Scope::Trash => "SELECT count(*) FROM trash",
+            };
+            tx.query_row(count, [], |row| row.get(0))?
+        } else {
+            tx.query_row(
+                &format!("SELECT count(*) {matches}"),
+                params![term, label_id],
+                |row| row.get(0),
+            )?
+        };
         // Apply the range before joining authors so a page cannot split a work.
-        let filter = format!(
-            "WHERE w.id IN (
-                SELECT w.id {matches}
-                ORDER BY {order} LIMIT ?3 OFFSET ?4
-             )"
-        );
-        let records = read_records(
-            &tx,
-            &filter,
-            order,
-            params![term, label_id, request.limit, request.offset],
-        )?;
+        let records = if i64::from(request.offset) >= total || request.limit == 0 {
+            Vec::new()
+        } else {
+            let ids = format!("SELECT w.id {matches}");
+            let ordered = match request.sort {
+                SearchSort::Registration => ids,
+                _ => format!("SELECT w.id FROM works w WHERE w.id IN ({ids})"),
+            };
+            read_records(
+                &tx,
+                &format!("WHERE w.id IN ({ordered} ORDER BY {order} LIMIT ?3 OFFSET ?4)"),
+                order,
+                params![term, label_id, request.limit, request.offset],
+            )?
+        };
         let result = finish(
             &tx,
             SearchPage {

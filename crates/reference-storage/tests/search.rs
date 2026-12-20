@@ -33,6 +33,95 @@ fn keys(page: &SearchPage) -> Vec<&str> {
 }
 
 #[test]
+fn crossing_the_fts_candidate_limit_keeps_exact_matches_and_sort_order() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite");
+    let mut library = Library::new(SqliteStore::open(&path)?);
+    // One more phrase candidate than the cutoff. Only two are exact identifiers.
+    rusqlite::Connection::open(&path)?.execute_batch(
+        "WITH RECURSIVE seq(n) AS (
+            SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 2049
+         )
+         INSERT INTO works (citation_key, kind, title, year, doi)
+         SELECT 'k' || n, 'report', 'Study', n,
+             CASE WHEN n IN (1, 2049) THEN '10.1234/shared' ELSE '10.1234/shared-part' END
+         FROM seq",
+    )?;
+    let query = SearchRequest {
+        sort: SearchSort::YearDescending,
+        ..request(SearchFilter::Doi("DOI:10.1234/SHARED"))
+    };
+    assert_eq!(keys(&library.search(query)?), ["k2049", "k1"]);
+    let mut partial = library.search(request(SearchFilter::CitationKey("k2")))?;
+    let before = partial.records.remove(0);
+    let mut changed = before.bibliography.clone();
+    changed.doi = Some("10.1234/other".into());
+    library.edit(&before, &changed)?;
+    assert_eq!(keys(&library.search(query)?), ["k2049", "k1"]);
+    let page = library.search(SearchRequest {
+        offset: 1,
+        limit: 1,
+        ..query
+    })?;
+    assert_eq!(page.total, 2);
+    assert_eq!(keys(&page), ["k1"]);
+    Ok(())
+}
+
+#[test]
+fn dense_matches_keep_the_same_scope_counts_and_order_at_page_boundaries() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut library = Library::new(SqliteStore::open(dir.path().join("library.sqlite"))?);
+    let mut work = fixtures()?[0].bibliography();
+    work.authors.push(Author::Organization("Second".into()));
+    let tag = library.create_label(LabelKind::Tag, "subset")?;
+    let mut ids = Vec::new();
+    for number in 0..110 {
+        work.title = if number % 11 == 0 { "Other" } else { "Abc" }.into();
+        let id = library.register(&format!("key{number}"), &work)?;
+        if number % 11 != 0 && number % 3 != 0 {
+            ids.push(id);
+        }
+    }
+    library.set_membership(tag.id, &ids, true)?;
+    let removed = ids.remove(17);
+    library.move_to_trash(&[removed])?;
+    for term in ["a", "abc"] {
+        let query = request(SearchFilter::TitleContains(term));
+        for (offset, limit) in [(0, 50), (50, 50), (100, 50), (1, 0), (0, u32::MAX)] {
+            let result = library.browse(
+                SearchRequest {
+                    offset,
+                    limit,
+                    ..query
+                },
+                Some(tag.id),
+            )?;
+            let expected = ids
+                .iter()
+                .copied()
+                .skip(offset as usize)
+                .take(limit as usize);
+            assert_eq!(result.page.total, ids.len() as u64);
+            assert_eq!(result.page.generation, query.generation);
+            assert_eq!(result.memberships.len(), result.page.records.len());
+            assert!(result.page.records.iter().map(|w| w.id).eq(expected));
+            assert!(
+                result
+                    .page
+                    .records
+                    .iter()
+                    .all(|w| w.bibliography.authors.len() == 2)
+            );
+        }
+        let trash = library.browse_trash(query)?;
+        assert_eq!(trash.page.total, 1);
+        assert_eq!(trash.page.records[0].id, removed);
+    }
+    Ok(())
+}
+
+#[test]
 fn search_distinguishes_people_organizations_publications_and_years() -> TestResult {
     use SearchFilter::*;
     let dir = tempfile::tempdir()?;

@@ -151,6 +151,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "reference-cli"
+version = "0.1.0"
+dependencies = [
+ "reference-application",
+ "reference-domain",
+ "reference-storage",
+ "tempfile",
+]
+
+[[package]]
 name = "reference-domain"
 version = "0.1.0"
 

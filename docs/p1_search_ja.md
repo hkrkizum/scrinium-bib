@@ -46,7 +46,9 @@ let page = library.search(SearchRequest {
 
 [第 4 版への移行](p1_trash_ja.md#第-4-版への移行と復旧)で，PMID と抄録の保存先を追加した。どちらも省略できる。旧版から引き継いだ文献は，必要に応じて[書誌編集](p1_edit_ja.md)で追記できる。
 
-[SQLite の検索処理](../crates/reference-storage/src/search.rs)は，表題，著者，掲載誌・収録書，抄録，DOI，PMID の検索時に，[接続ごとの一時索引](../crates/reference-storage/src/index.rs)を作る。検索対象と検索語を Unicode NFKC で正規化し，小文字に変換する。正規化後に 3 文字以上ある語は FTS5 の trigram で候補を絞ってから，部分一致または完全一致を確認する。1～2 文字の語とヌル文字を含む語は正規化した列を直接照合する。
+[SQLite の検索処理](../crates/reference-storage/src/search.rs)は，表題，著者，掲載誌・収録書，抄録，DOI，PMID の検索時に，[接続ごとの一時索引](../crates/reference-storage/src/index.rs)を作る。検索対象と検索語を Unicode NFKC で正規化し，小文字に変換する。
+
+正規化後に 3 文字以上ある語は FTS5 の trigram で候補を絞る。候補が 2,048 件を超えると，文献ごとに候補を読み出す費用が増えるため，[一時表](../crates/reference-storage/src/search_index.sql)の正規化した列を直接照合する。1～2 文字の語とヌル文字を含む語も直接照合する。いずれの場合も同じ部分一致または完全一致の条件を適用する。
 
 出版年と引用キーは書誌の列を直接照合する。タグは最新の名前と所属から検索する。複数の著者やタグが一致しても，文献 1 件につき 1 行だけを返す。
 
@@ -101,4 +103,4 @@ mise run QA-full
 
 ## 残課題
 
-Windows 実機の IME と画面操作，10 万件での索引作成・再構築時間や検索速度の測定は未実施。複数条件を組み合わせて保存する機能は P3 で扱う。
+Linux での[10 万件の計測結果](p1_performance_ja.md)には，索引作成・再構築の所要時間と作成後の検索速度を分けて記録した。Windows 実機の IME と画面操作の検証が残る。複数条件を組み合わせて保存する機能は P3 で扱う。

@@ -109,6 +109,8 @@ none	該当する文献がありません
 retry	検索条件を変更してお試しください。
 prev	前のページ
 next	次のページ
+page-number	ページ番号
+jump	移動
 count	件
 invalid-title	表題を入力してください。
 invalid-author	著者名を入力するか，× で著者を削除してください。

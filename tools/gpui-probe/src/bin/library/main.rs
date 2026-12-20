@@ -2,6 +2,7 @@
 
 mod classification;
 mod form;
+mod pagination;
 mod selection;
 mod view;
 mod worker;
@@ -9,8 +10,8 @@ mod worker;
 use std::{collections::HashMap, path::PathBuf, sync::LazyLock};
 
 use gpui::{
-    App, Bounds, Context, Entity, KeyDownEvent, Window, WindowBounds, WindowOptions, prelude::*,
-    px, rgb, size,
+    App, Bounds, Context, Entity, KeyDownEvent, ScrollStrategy, UniformListScrollHandle, Window,
+    WindowBounds, WindowOptions, prelude::*, px, rgb, size,
 };
 use gpui_kit::component::{
     Theme, ThemeMode,
@@ -191,6 +192,8 @@ struct LibraryView {
     classification: Classification,
     show_editor: bool,
     search: Entity<InputState>,
+    page_input: Entity<InputState>,
+    list_scroll: UniformListScrollHandle,
     query: Query,
     results: SearchResults,
     selected: Option<ReferenceId>,
@@ -217,6 +220,20 @@ impl LibraryView {
                 this.search(cx);
             }
         })
+        .detach();
+        let page_input = cx.new(|cx| InputState::new(window, cx));
+        cx.subscribe_in(
+            &page_input,
+            window,
+            |this, input, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter { .. } => this.jump_to_page(cx),
+                InputEvent::Change => cx.notify(),
+                InputEvent::Focus if !input.read(cx).is_composing() => {
+                    input.update(cx, |input, cx| input.select_all(window, cx));
+                }
+                _ => {}
+            },
+        )
         .detach();
         cx.spawn_in(window, async move |view, cx| {
             loop {
@@ -267,13 +284,15 @@ impl LibraryView {
             classification: Classification::default(),
             show_editor: false,
             search,
+            page_input,
+            list_scroll: UniformListScrollHandle::new(),
             query: Query {
                 scope: Scope::All,
                 field: SearchField::Title,
                 term: String::new(),
                 sort: SearchSort::Registration,
                 offset: 0,
-                limit: 50,
+                limit: pagination::PAGE_SIZE,
                 generation: 0,
             },
             results: SearchResults::default(),
@@ -305,6 +324,23 @@ impl LibraryView {
         }
     }
 
+    fn page_target(&self, cx: &App) -> Option<u32> {
+        let page = self.results.current()?;
+        let input = self.page_input.read(cx);
+        if input.is_composing() {
+            return None;
+        }
+        pagination::offset_for_page(&input.value(), page.total)
+    }
+
+    fn jump_to_page(&mut self, cx: &mut Context<Self>) {
+        if let Some(offset) = self.page_target(cx)
+            && offset != self.query.offset
+        {
+            self.load(offset, cx);
+        }
+    }
+
     fn narrow(window: &Window) -> bool {
         window.viewport_size().width < px(1110.)
     }
@@ -315,6 +351,7 @@ impl LibraryView {
         if event.is_held
             || self.in_trash()
             || event.prefer_character_input
+            || self.page_input.read(cx).is_composing()
             || self.editor.saving
             || (self.classification.form.is_some() && (!narrow || !self.show_editor))
         {
@@ -324,10 +361,11 @@ impl LibraryView {
             let Some(page) = self.results.current() else {
                 return;
             };
-            let id = match page.records.as_slice() {
-                [only] => Some(only.id),
-                _ => self.selected,
-            };
+            let id = selection::edit_target(
+                self.selected,
+                page.total,
+                page.records.iter().map(|work| work.id),
+            );
             if let Some(id) = id
                 && !self.search.read(cx).is_composing()
                 && !self.editor.composing(cx)
@@ -448,14 +486,29 @@ impl LibraryView {
             }
             Event::Searched { generation, result } if generation == self.query.generation => {
                 match result {
-                    // An edit or removal can move the last match off the current page.
-                    Ok(data)
-                        if data.page.total > 0
-                            && u64::from(self.query.offset) >= data.page.total =>
-                    {
-                        self.load(self.query.offset.saturating_sub(self.query.limit), cx);
-                    }
                     Ok(data) => {
+                        let offset = pagination::clamp_offset(self.query.offset, data.page.total);
+                        if offset != self.query.offset && data.page.total > 0 {
+                            self.load(offset, cx);
+                            return;
+                        }
+                        self.query.offset = offset;
+                        self.page_input.update(cx, |input, cx| {
+                            input.set_value(
+                                pagination::page_number(offset).to_string(),
+                                window,
+                                cx,
+                            );
+                        });
+                        self.list_scroll = UniformListScrollHandle::new();
+                        if let Some(row) = data
+                            .page
+                            .records
+                            .iter()
+                            .position(|work| Some(work.id) == self.selected)
+                        {
+                            self.list_scroll.scroll_to_item(row, ScrollStrategy::Center);
+                        }
                         self.classification.labels = data.labels;
                         self.classification.selection.refresh(
                             data.page.records.iter().map(|work| work.id),

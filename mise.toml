@@ -53,6 +53,10 @@ depends     = ["setup:desktop"]
 description = "Open the local reference library"
 run         = "cargo run --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib"
 
+[tasks."perf:library"]
+description = "Measure search and paging on 100,000 synthetic references"
+run         = "cargo run --locked --release -p reference-cli -- benchmark"
+
 [tasks."library:check"]
 description = "Test, lint and audit the interactive library"
 run = [

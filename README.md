@@ -54,7 +54,7 @@ direnv も同じスクリプトで作った flake を使います。nix-direnv �
 
 ### 標準シェルでの作業
 
-本体は，外部依存のない `reference-domain`，登録・一覧取得・検索を扱う `reference-application`，SQLite を同梱する `reference-storage` の 3 クレートです。テストの実行に画面，GPU，Office は不要です。Rust のバージョンとコンポーネントは Nix と Windows の rustup で [rust-toolchain.toml](rust-toolchain.toml) を共有します。
+本体のワークスペースには，外部依存のない `reference-domain`，登録・一覧取得・検索を扱う `reference-application`，SQLite を同梱する `reference-storage`，合成データで性能を測る `reference-cli` があります。テストの実行に画面，GPU，Office は不要です。Rust のバージョンとコンポーネントは Nix と Windows の rustup で [rust-toolchain.toml](rust-toolchain.toml) を共有します。
 
 | コマンド | 用途 |
 | --- | --- |
@@ -64,6 +64,7 @@ direnv も同じスクリプトで作った flake を使います。nix-direnv �
 | `mise run check` | 環境確認、整形検査、Clippy、Mille、設定の検査、本体のテストと依存ポリシーの確認 |
 | `cargo test --locked -p reference-storage --test registration` | 一時ファイルを使って文献の登録，保存，復元を検査 |
 | `cargo test --locked -p reference-storage --test search` | 9 項目の検索，並べ替え，ページ分割，索引再構築を検査 |
+| `mise run perf:library` | [合成文献 10 万件で検索とページ移動を計測](docs/p1_performance_ja.md)。一時ファイルを使い，各条件を 30 回ずつ実行 |
 | `mise run QA-full`（旧名 `QA-ci` も使用可） | `check` と `deny` を実行。本体の依存ポリシーと `audit` による RustSec 勧告・公開撤回の検査を含む。ネットワークが必要 |
 | `mise run fmt` | Rust、Nushell、TOML、YAML、Nix を整形 |
 | `mise run build` | 本体のワークスペースをホスト向けにリリースビルド |
@@ -98,7 +99,7 @@ mise run library
 
 表題と引用キーを入力し，「登録する」を押します。保存先は `local/scrinium.sqlite3` です。同じコマンドで開き直し，検索欄の左で項目を選んで検索できます。[試験用ファイルの指定と Windows の起動手順](docs/p1_library_ja.md)も参照してください。
 
-書誌を訂正するには，一覧の「編集」を押し，右側のフォームで「変更を保存」を選びます。選択した文献を `F2` で開き，`Ctrl+S` で変更を保存することもできます。
+目的のページを開くには，一覧の下にページ番号を入力し，Enter または「移動」を押してください。書誌を訂正するには，一覧の「編集」を押し，右側のフォームで「変更を保存」を選びます。キーボードでの操作は，選択した文献を開くときが `F2`，変更の保存が `Ctrl+S` です。
 
 [タグとコレクション](docs/p1_labels_ja.md)は左側の各見出しの「＋」から作成できます。文献にチェックを入れ，分類名の横の「＋」で追加，「－」で解除します。画面が狭い場合は上部のボタンで分類と登録を切り替えます。
 

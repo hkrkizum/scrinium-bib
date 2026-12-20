@@ -1,8 +1,19 @@
-//! Bulk actions are restricted to visible works and current trash entries.
+//! Editor and bulk actions are restricted to visible works and current trash entries.
 
 use reference_application::TrashEntry;
 use reference_domain::{LabelId, ReferenceId};
 use std::collections::{BTreeMap, BTreeSet};
+
+/// F2 can infer a target for a single search result, not a single row on the last page.
+pub(crate) fn edit_target(
+    selected: Option<ReferenceId>,
+    total: u64,
+    visible: impl IntoIterator<Item = ReferenceId>,
+) -> Option<ReferenceId> {
+    visible
+        .into_iter()
+        .find(|&id| total == 1 || selected == Some(id))
+}
 
 /// Checked rows are independent of the work open in the bibliography editor.
 #[derive(Default)]
@@ -109,6 +120,15 @@ impl Selection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn editing_follows_the_selected_id_across_pages_and_sort_orders() {
+        let (a, b) = (ReferenceId(1), ReferenceId(2));
+        assert_eq!(edit_target(Some(a), 51, [b]), None);
+        assert_eq!(edit_target(Some(a), 51, [b, a]), Some(a));
+        assert_eq!(edit_target(None, 51, [b]), None);
+        assert_eq!(edit_target(None, 1, [b]), Some(b));
+    }
 
     #[test]
     fn deletion_needs_a_second_action_for_the_same_selection() {

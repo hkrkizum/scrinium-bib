@@ -58,8 +58,8 @@ pub(super) fn register_functions(db: &Connection) -> Result<()> {
 
 // Read the same stored form for new registrations, edits and rebuilds.
 const INDEX_WORKS: &str = "
-    INSERT OR REPLACE INTO temp.search_index
-        (rowid, title, authors, container, summary, doi, pmid)
+    INSERT INTO temp.search_index
+        (id, title, authors, container, summary, doi, pmid)
     SELECT w.id, search_text(w.title),
            (SELECT group_concat(search_author(coalesce(a.organization, a.family || ' ' || a.given_name)), char(10))
             FROM authors a WHERE a.work_id = w.id),
@@ -69,10 +69,7 @@ const INDEX_WORKS: &str = "
 
 /// Only update an existing row so an unindexed edit cannot skip pending registrations.
 pub(super) fn update(tx: &Transaction<'_>, id: i64) -> Result<()> {
-    if tx
-        .prepare("SELECT 1 FROM temp.search_index WHERE rowid = ?1")?
-        .exists([id])?
-    {
+    if tx.execute("DELETE FROM temp.search_index WHERE id = ?1", [id])? != 0 {
         tx.execute(&format!("{INDEX_WORKS} WHERE w.id = ?1"), [id])?;
     }
     Ok(())
@@ -83,13 +80,7 @@ pub(super) fn update(tx: &Transaction<'_>, id: i64) -> Result<()> {
 pub(super) fn sync(tx: &Transaction<'_>, indexed_version: Option<i64>) -> Result<i64> {
     let version = tx.pragma_query_value(Some("main"), "data_version", |row| row.get(0))?;
     if indexed_version != Some(version) {
-        tx.execute_batch(
-            "DROP TABLE IF EXISTS temp.search_index;
-             CREATE VIRTUAL TABLE temp.search_index USING fts5(
-                title, authors, container, summary, doi, pmid,
-                tokenize='trigram case_sensitive 1'
-             )",
-        )?;
+        tx.execute_batch(include_str!("search_index.sql"))?;
     }
     tx.execute(
         &format!("{INDEX_WORKS}
