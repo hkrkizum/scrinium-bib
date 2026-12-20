@@ -1,3 +1,5 @@
+DROP INDEX IF EXISTS search_sort_title;
+DROP INDEX IF EXISTS search_sort_year;
 DROP TRIGGER IF EXISTS search_work_insert;
 DROP TRIGGER IF EXISTS search_work_update;
 DROP TRIGGER IF EXISTS search_work_delete;

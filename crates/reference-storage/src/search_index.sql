@@ -15,6 +15,8 @@ CREATE TABLE search_index (
     pmid TEXT
 ) STRICT;
 
+CREATE INDEX search_sort_year ON works(year DESC, id);
+CREATE INDEX search_sort_title ON works(title, id);
 CREATE INDEX search_titles ON search_index(title);
 CREATE INDEX search_doi_idx ON search_index(doi) WHERE doi IS NOT NULL;
 CREATE INDEX search_pmid_idx ON search_index(pmid) WHERE pmid IS NOT NULL;

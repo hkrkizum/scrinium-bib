@@ -11,7 +11,7 @@ impl ListStore for SqliteStore {
     fn list_index(&mut self, request: SearchRequest<'_>, scope: ListScope) -> Result<ListIndex> {
         let tx = self.db.transaction()?;
         let plan = search::matched(&tx, request, scope)?;
-        let ordered = search::ordered_ids(&plan.matches, request.sort);
+        let ordered = plan.ordered;
         let ids = tx
             .prepare(&format!("{ordered} ORDER BY {}", plan.order))?
             .query_map(params![plan.term, plan.label_id], |r| {

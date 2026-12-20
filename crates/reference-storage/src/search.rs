@@ -79,6 +79,7 @@ fn candidates(tx: &Transaction<'_>, filter: SearchFilter<'_>) -> Result<(String,
 pub(super) struct Matched {
     pub order: &'static str,
     pub matches: String,
+    pub ordered: String,
     pub term: String,
     pub label_id: Option<i64>,
 }
@@ -117,23 +118,26 @@ pub(super) fn matched(
             "FROM ({candidates}) w WHERE {visibility}
                  AND w.id IN (SELECT work_id FROM work_labels WHERE label_id = ?2)"
         ),
-        (None, _) => format!("FROM ({candidates}) w WHERE {visibility} AND ?2 IS NULL"),
+        (None, true) => format!("FROM works w WHERE {visibility} AND ?1 = '' AND ?2 IS NULL"),
+        (None, false) => format!("FROM ({candidates}) w WHERE {visibility} AND ?2 IS NULL"),
     };
 
+    // For a whole-library sort, walk the covering index in display order.
+    // A filtered result may provide only IDs, so join back for its sort key.
+    let ids = format!("SELECT w.id {matches}");
+    let ordered = if request.sort == SearchSort::Registration || (unfiltered && label_id.is_none())
+    {
+        ids
+    } else {
+        format!("SELECT w.id FROM works w WHERE w.id IN ({ids})")
+    };
     Ok(Matched {
+        ordered,
         order,
         matches,
         term,
         label_id,
     })
-}
-
-pub(super) fn ordered_ids(matches: &str, sort: SearchSort) -> String {
-    let ids = format!("SELECT w.id {matches}");
-    match sort {
-        SearchSort::Registration => ids,
-        _ => format!("SELECT w.id FROM works w WHERE w.id IN ({ids})"),
-    }
 }
 
 impl SqliteStore {
@@ -146,6 +150,7 @@ impl SqliteStore {
     ) -> Result<T> {
         let tx = self.db.transaction()?;
         let Matched {
+            ordered,
             order,
             matches,
             term,
@@ -171,7 +176,6 @@ impl SqliteStore {
         let records = if i64::from(request.offset) >= total || request.limit == 0 {
             Vec::new()
         } else {
-            let ordered = ordered_ids(&matches, request.sort);
             read_records(
                 &tx,
                 &format!("WHERE w.id IN ({ordered} ORDER BY {order} LIMIT ?3 OFFSET ?4)"),
@@ -260,4 +264,47 @@ fn browse_page(
         trash_entries,
         page,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unfiltered_grid_order_does_not_materialize_or_sort_the_library() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut store = SqliteStore::open(dir.path().join("library"))?;
+        let tx = store.db.transaction()?;
+        for sort in [SearchSort::YearDescending, SearchSort::Title] {
+            let request = SearchRequest {
+                sort,
+                filter: SearchFilter::TitleContains(""),
+                generation: 1,
+                offset: 0,
+                limit: 50,
+            };
+            let plan = matched(&tx, request, Scope::Active(None))?;
+            let ordered = plan.ordered;
+            let sql = format!("EXPLAIN QUERY PLAN {ordered} ORDER BY {}", plan.order);
+            let operations = tx
+                .prepare(&sql)?
+                .query_map(params![plan.term, plan.label_id], |row| {
+                    row.get::<_, String>(3)
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            assert!(
+                operations
+                    .iter()
+                    .all(|step| !step.contains("TEMP B-TREE") && !step.contains("LIST SUBQUERY")),
+                "{operations:?}"
+            );
+            assert!(
+                operations
+                    .iter()
+                    .any(|step| step.contains("COVERING INDEX")),
+                "{operations:?}"
+            );
+        }
+        Ok(())
+    }
 }
