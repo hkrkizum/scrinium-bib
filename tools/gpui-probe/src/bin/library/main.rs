@@ -7,6 +7,7 @@ mod editor_settings;
 mod files;
 mod form;
 mod imports;
+mod inspector;
 mod layout;
 mod metadata_editor;
 mod pagination;
@@ -32,6 +33,7 @@ use reference_domain::{Author, Reference, ReferenceId, ReferenceKind};
 use crate::classification::Classification;
 use crate::editor_settings::EditorSettings;
 use crate::form::{Draft, FormError};
+use crate::inspector::{Inspector, Intent, Panel, Preview, Reply};
 use crate::worker::{Command, Event, Failure, Query, Scope, SearchField, Worker};
 
 fn label(key: &'static str) -> &'static str {
@@ -225,6 +227,7 @@ struct LibraryView {
     editor_settings: EditorSettings,
     editor: Editor,
     editing: Option<EditSession>,
+    inspector: Inspector,
     classification: Classification,
     show_editor: bool,
     search: Entity<InputState>,
@@ -326,6 +329,7 @@ impl LibraryView {
             editor: Editor::new(Draft::default(), &editor_settings, window, cx),
             editor_settings,
             editing: None,
+            inspector: Inspector::default(),
             classification: Classification::default(),
             show_editor: false,
             search,
@@ -363,7 +367,14 @@ impl LibraryView {
         self.query.offset = offset;
         self.results.ready = false;
         self.results.pending = false;
-        self.results.detail = None;
+        self.inspector.invalidate();
+        if !self.inspector.editing() && !self.in_trash() {
+            if let Some(id) = self.selected {
+                self.inspector.show(Panel::Loading(id, Intent::Preview));
+            } else if self.editing.is_some() {
+                self.inspector.show(Panel::Editing);
+            }
+        }
         self.results.notice = None;
         self.results.rows.clear();
         self.search_failed = self.send(Command::Index(self.query.clone())).is_err();
@@ -425,7 +436,7 @@ impl LibraryView {
         {
             return;
         }
-        if key.key == "f2" && !key.modifiers.modified() && self.editing.is_none() {
+        if key.key == "f2" && !key.modifiers.modified() && !self.inspector.editing() {
             let Some(page) = self.results.current() else {
                 return;
             };
@@ -439,7 +450,7 @@ impl LibraryView {
             }
         } else if key.key == "s"
             && key.modifiers == gpui::Modifiers::control()
-            && self.editing.is_some()
+            && self.inspector.editing()
             && (!narrow || self.show_editor)
         {
             self.save(cx);
@@ -450,13 +461,101 @@ impl LibraryView {
         cx.stop_propagation();
     }
 
-    fn begin_edit(&mut self, id: ReferenceId, _window: &mut Window, cx: &mut Context<Self>) {
-        if self.in_trash()
-            || self.editing.is_some()
-            || self.editor.saving
-            || self.unavailable
-            || self.classification.busy()
+    fn request_detail(&mut self, id: ReferenceId, intent: Intent) {
+        if let Some(id) = self.inspector.request(id, intent) {
+            self.send_detail(id);
+        }
+    }
+
+    fn send_detail(&mut self, id: ReferenceId) {
+        if self
+            .send(Command::Detail {
+                generation: self.query.generation,
+                id,
+            })
+            .is_err()
         {
+            self.inspector.failed();
+        }
+    }
+
+    fn show_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.in_trash() || self.editor.saving {
+            return;
+        }
+        self.show_editor = true;
+        // A changed editor remains available even when previewing a different work.
+        if let Some(edit) = &self.editing
+            && self.selected != Some(edit.original.id)
+            && !self.editor.composing(cx)
+            && self
+                .editor
+                .draft(cx)
+                .and_then(|d| d.parse())
+                .is_ok_and(|(_, work)| work == edit.original.bibliography)
+        {
+            self.reset_editor(window, cx);
+        }
+        if let Some(id) = self.selected {
+            self.request_detail(id, Intent::Preview);
+        } else if self.editing.is_some() {
+            self.inspector.show(Panel::Editing);
+        } else {
+            self.inspector.show(Panel::Registration);
+        }
+        cx.notify();
+    }
+
+    fn new_registration(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editing.is_some() || self.editor.saving {
+            return;
+        }
+        self.selected = None;
+        self.results.picks = table::Picks::default();
+        self.inspector.show(Panel::Registration);
+        self.show_editor = true;
+        self.editor
+            .title
+            .input
+            .update(cx, |field, cx| field.focus(window, cx));
+        cx.notify();
+    }
+
+    fn resume_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(edit) = &self.editing else { return };
+        let id = edit.original.id;
+        if let Some(rank) = self.results.rank(id) {
+            self.selected = Some(id);
+            if !self.results.picks.contains(id) {
+                self.results.picks.pick(&[id], 0, false, false);
+            }
+            self.reveal(rank, ScrollStrategy::Nearest, cx);
+        } else {
+            self.selected = None;
+        }
+        self.show_editor = true;
+        self.inspector.show(Panel::Editing);
+        self.editor
+            .title
+            .input
+            .update(cx, |field, cx| field.focus(window, cx));
+        cx.notify();
+    }
+
+    fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reset_editor(window, cx);
+        self.show_selection(window, cx);
+        self.list_focus.focus(window, cx);
+    }
+
+    fn begin_edit(&mut self, id: ReferenceId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.in_trash() || self.editor.saving || self.unavailable || self.classification.busy() {
+            return;
+        }
+        if let Some(edit) = &self.editing {
+            if edit.original.id == id {
+                self.resume_edit(window, cx);
+            }
             return;
         }
         if !self.results.ready || self.results.rank(id).is_none() {
@@ -466,17 +565,8 @@ impl LibraryView {
         if !self.results.picks.contains(id) {
             self.results.picks.pick(&[id], 0, false, false);
         }
-        if self
-            .send(Command::Detail {
-                generation: self.query.generation,
-                id,
-            })
-            .is_ok()
-        {
-            self.results.detail = Some(id);
-        } else {
-            self.editor.message = Some("failed");
-        }
+        self.show_editor = true;
+        self.request_detail(id, Intent::Edit);
         cx.notify();
     }
 
@@ -487,6 +577,7 @@ impl LibraryView {
             .title
             .input
             .update(cx, |input, cx| input.focus(window, cx));
+        self.inspector.show(Panel::Editing);
         self.editing = Some(EditSession {
             original,
             registration: std::mem::replace(&mut self.editor, editor),
@@ -497,6 +588,7 @@ impl LibraryView {
     }
 
     fn reset_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.inspector.show(Panel::Registration);
         self.editor = match self.editing.take() {
             Some(edit) => {
                 let mut editor = edit.registration;
@@ -547,11 +639,12 @@ impl LibraryView {
                     "saved"
                 };
                 self.reset_editor(window, cx);
-                self.editor.message = Some(message);
+
                 self.selected = Some(id);
                 self.results.picks.pick(&[id], 0, false, false);
                 // The user may have started another search while saving.
                 self.load(self.query.offset, cx);
+                self.results.notice = Some(message);
             }
             Event::Registered(Err(error)) | Event::Edited(Err(error)) => {
                 self.editor.saving = false;
@@ -591,7 +684,19 @@ impl LibraryView {
                     self.page_input
                         .update(cx, |input, cx| input.set_value("", window, cx));
                     self.reveal(start, ScrollStrategy::Center, cx);
+                    if !self.in_trash() && !self.inspector.editing() {
+                        if let Some(id) = self.selected {
+                            self.request_detail(id, Intent::Preview);
+                        } else if self.editing.is_some() {
+                            self.inspector.show(Panel::Editing);
+                        } else {
+                            self.inspector.show(Panel::Registration);
+                        }
+                    }
                 } else {
+                    if matches!(self.inspector.panel, Panel::Loading(..)) {
+                        self.inspector.failed();
+                    }
                     self.search_failed = true;
                 }
             }
@@ -628,21 +733,23 @@ impl LibraryView {
                 generation,
                 id,
                 result,
-            } if generation == self.query.generation && self.results.detail == Some(id) => {
-                self.results.detail = None;
-                if self.selected == Some(id)
-                    && self.editing.is_none()
-                    && !self.editor.saving
-                    && !self.in_trash()
-                    && !self.classification.busy()
-                {
-                    match result {
-                        Ok(Some(original)) => self.open_detail(*original, window, cx),
-                        Ok(None) => self.editor.message = Some("not-found"),
-                        Err(_) => self.editor.message = Some("failed"),
+            } if generation == self.query.generation => match self.inspector.receive(id) {
+                Reply::Ignore => return,
+                Reply::Fetch(next) => self.send_detail(next),
+                Reply::Open(intent) => {
+                    if self.selected != Some(id) || self.in_trash() || self.editor.saving {
+                        self.inspector.invalidate();
+                    } else if let Ok(Some(saved)) = result {
+                        if intent == Intent::Edit && self.editing.is_none() {
+                            self.open_detail(*saved, window, cx);
+                        } else {
+                            self.inspector.show(Panel::Preview(Preview::new(&saved)));
+                        }
+                    } else {
+                        self.inspector.failed();
                     }
                 }
-            }
+            },
             Event::Keys {
                 generation,
                 formatted,

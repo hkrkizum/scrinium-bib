@@ -117,9 +117,10 @@ impl LibraryView {
                                 || self.unavailable
                                 || self.classification.busy(),
                         )
-                        .on_click(
-                            cx.listener(move |this, _, window, cx| this.begin_edit(id, window, cx)),
-                        ),
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.begin_edit(id, window, cx);
+                        })),
                 )
             })
             .children(self.layout.columns.iter().filter(|c| c.visible).map(|col| {

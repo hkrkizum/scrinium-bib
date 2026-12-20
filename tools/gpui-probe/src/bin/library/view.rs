@@ -2,6 +2,7 @@
 
 mod grid;
 mod metadata;
+mod preview;
 mod sidebar;
 
 use gpui::{Context, Div, FontWeight, Window, div, prelude::*, px, rgb, uniform_list};
@@ -107,8 +108,8 @@ fn header(view: &LibraryView, narrow: bool, cx: &Context<LibraryView>) -> Div {
                     .disabled(view.editor.saving)
                     .label(label(if view.show_editor {
                         "organize"
-                    } else if view.editing.is_some() {
-                        "editing"
+                    } else if view.selected.is_some() || view.editing.is_some() {
+                        "detail"
                     } else {
                         "register"
                     }))
@@ -287,7 +288,13 @@ impl LibraryView {
                     .outline()
                     .label(label(if editing { "cancel" } else { "clear" }))
                     .disabled(editor.saving)
-                    .on_click(cx.listener(|this, _, window, cx| this.reset_editor(window, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if this.editing.is_some() {
+                            this.cancel_edit(window, cx);
+                        } else {
+                            this.reset_editor(window, cx);
+                        }
+                    })),
             )
             .child(
                 Button::new("save")
@@ -309,24 +316,21 @@ impl LibraryView {
                     .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
             );
         v_flex()
-            .w(px(self.layout.right as f32))
-            .h_full()
-            .flex_shrink_0()
-            .border_l_1()
-            .border_color(rgb(LINE))
-            .bg(rgb(PAPER))
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
             .child(
                 v_flex()
                     .id(if editing { "edit-form" } else { "form" })
                     .overflow_y_scroll()
                     .flex_1()
                     .min_h_0()
-                    .p_6()
+                    .p_4()
                     .gap_3()
                     .child(
                         h_flex()
                             .justify_between()
-                            .child(heading(if editing { "editing" } else { "register" }))
+                            .when(!editing, |bar| bar.child(heading("register")))
                             .child(caption("required")),
                     )
                     .child(kind)
@@ -362,8 +366,8 @@ impl LibraryView {
             )
             .child(
                 v_flex()
-                    .px_6()
-                    .pb_6()
+                    .px_4()
+                    .pb_4()
                     .pt_3()
                     .gap_2()
                     .when_some(editor.message, |panel, message| {
@@ -829,7 +833,7 @@ impl Render for LibraryView {
                             .child(self.list(cx)),
                     )
                     .when(!self.in_trash() && (!narrow || self.show_editor), |body| {
-                        body.child(self.editor(cx))
+                        body.child(self.right_panel(cx))
                     }),
             )
     }

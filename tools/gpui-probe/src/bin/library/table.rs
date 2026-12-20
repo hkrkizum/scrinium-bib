@@ -97,7 +97,6 @@ pub(super) struct Table {
     pub ready: bool,
     pub picks: Picks,
     pub paged: bool,
-    pub detail: Option<ReferenceId>,
     pub notice: Option<&'static str>,
 }
 
@@ -190,6 +189,9 @@ impl LibraryView {
         let Some(&id) = self.results.ids.get(index) else {
             return;
         };
+        if self.editor.saving {
+            return;
+        }
         self.list_focus.focus(window, cx);
         self.results.notice = None;
         self.results
@@ -201,6 +203,7 @@ impl LibraryView {
             self.results.picks.ids.last().copied()
         };
         self.reveal(index, ScrollStrategy::Nearest, cx);
+        self.show_selection(window, cx);
     }
 
     pub(super) fn copy_keys(&mut self, formatted: bool, cx: &mut Context<Self>) {
@@ -266,16 +269,14 @@ impl LibraryView {
             return true;
         }
         if key.key == "escape"
-            && self.editing.is_some()
+            && self.inspector.editing()
             && !self.editor.saving
             && (!Self::narrow(window) || self.show_editor)
             && !self.search.read(cx).focus_handle(cx).is_focused(window)
             && !self.page_input.read(cx).focus_handle(cx).is_focused(window)
             && self.classification.form.is_none()
         {
-            self.reset_editor(window, cx);
-            self.show_editor = false;
-            self.list_focus.focus(window, cx);
+            self.cancel_edit(window, cx);
             return true;
         }
         if !self.results.ready || self.results.ids.is_empty() {
