@@ -1,0 +1,234 @@
+mod support;
+
+use std::path::Path;
+
+use reference_application::{Library, SearchFilter, SearchPage, SearchRequest, SearchSort};
+use reference_storage::SqliteStore;
+use support::{TestResult, fixtures};
+
+fn seeded(path: &Path) -> TestResult<Library<SqliteStore>> {
+    let mut library = Library::new(SqliteStore::open(path)?);
+    for source in fixtures()? {
+        library.register(&source.id, &source.bibliography())?;
+    }
+    Ok(library)
+}
+
+fn request(filter: SearchFilter<'_>) -> SearchRequest<'_> {
+    SearchRequest {
+        filter,
+        sort: SearchSort::Registration,
+        offset: 0,
+        limit: 50,
+        generation: 7,
+    }
+}
+
+fn keys(page: &SearchPage) -> Vec<&str> {
+    page.records
+        .iter()
+        .map(|r| r.citation_key.as_str())
+        .collect()
+}
+
+#[test]
+fn short_and_punctuated_titles_match_only_the_expected_work() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut library = seeded(&dir.path().join("library.sqlite"))?;
+    let originals = library.list()?;
+    for (query, index) in [
+        ("\u{3046}\u{3064}", 0),
+        ("\u{03ba}", 1),
+        ("PHQ-9", 1),
+        ("HAM-D", 1),
+        ("phq-9", 1),
+        ("\u{ff30}\u{ff48}\u{ff31}\u{ff0d}\u{ff19}", 1),
+    ] {
+        let page = library.search(request(SearchFilter::TitleContains(query)))?;
+        assert_eq!(page.total, 1);
+        assert_eq!(page.generation, 7);
+        assert_eq!(page.records, originals[index..=index]);
+    }
+    Ok(())
+}
+
+#[test]
+fn citation_keys_match_exactly_and_never_as_title_terms() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut library = seeded(&dir.path().join("library.sqlite"))?;
+    let page = library.search(request(SearchFilter::CitationKey("study2024b")))?;
+    assert_eq!(keys(&page), ["study2024b"]);
+    for key in ["study2024", "STUDY2024B", "study2024b ", "PHQ-9", ""] {
+        let page = library.search(request(SearchFilter::CitationKey(key)))?;
+        assert_eq!(page.total, 0);
+        assert!(page.records.is_empty());
+    }
+    let page = library.search(request(SearchFilter::TitleContains("study2024b")))?;
+    assert!(page.records.is_empty());
+    Ok(())
+}
+
+#[test]
+fn normalize_both_sides_but_keep_fts_and_sql_syntax_literal() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut library = seeded(&dir.path().join("library.sqlite"))?;
+    let [a, _, _] = fixtures()?;
+    let mut work = a.bibliography();
+    work.title = "\u{ff21}Bc \"quoted\" 100% _ \u{ff76}\u{ff9e} OR *".to_owned();
+    library.register("literal", &work)?;
+    for term in ["abc", "\"quoted\"", "%", "_", "\u{30ac}", "OR *", "100% _"] {
+        let page = library.search(request(SearchFilter::TitleContains(term)))?;
+        assert_eq!(keys(&page), ["literal"]);
+        assert_eq!(page.records[0].bibliography, work);
+    }
+    for term in [
+        "PHQ OR HAM",
+        "PHQ*",
+        "title:PHQ",
+        "phq%9",
+        "phq_9",
+        "\" OR 1=1 --",
+    ] {
+        let page = library.search(request(SearchFilter::TitleContains(term)))?;
+        assert_eq!(page.total, 0);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_literal_substring_cannot_skip_an_embedded_nul() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut library = Library::new(SqliteStore::open(dir.path().join("library.sqlite"))?);
+    let [a, _, _] = fixtures()?;
+    let mut work = a.bibliography();
+    work.title = "foo\0bar".to_owned();
+    library.register("nul", &work)?;
+    for (term, total) in [("oob", 0), ("oo\0b", 1), ("bar", 1)] {
+        let page = library.search(request(SearchFilter::TitleContains(term)))?;
+        assert_eq!(page.total, total);
+    }
+    Ok(())
+}
+
+#[test]
+fn searches_see_committed_registrations_from_both_connections_and_after_reopen() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite");
+    let mut library = Library::new(SqliteStore::open(&path)?);
+    let mut other = Library::new(SqliteStore::open(&path)?);
+    let [_, b, _] = fixtures()?;
+    let search = request(SearchFilter::TitleContains("PHQ-9"));
+    assert_eq!(library.search(search)?.total, 0);
+    other.register(&b.id, &b.bibliography())?;
+    assert_eq!(keys(&library.search(search)?), ["study2024b"]);
+    library.register("second", &b.bibliography())?;
+    let results = library.search(search)?;
+    assert_eq!(keys(&results), ["study2024b", "second"]);
+    drop(other);
+    drop(library);
+    let mut reopened = Library::new(SqliteStore::open(&path)?);
+    assert_eq!(reopened.search(search)?, results);
+    Ok(())
+}
+
+#[test]
+fn paging_counts_works_before_joining_authors_and_keeps_total_out_of_range() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut library = seeded(&dir.path().join("library.sqlite"))?;
+    let [_, b, c] = fixtures()?;
+    let mut work = b.bibliography();
+    work.authors.extend(c.bibliography().authors);
+    library.register("second", &work)?;
+    let mut query = request(SearchFilter::TitleContains("HAM-D"));
+    query.limit = 1;
+    query.offset = 1;
+    let page = library.search(query)?;
+    assert_eq!(page.total, 2);
+    assert_eq!(keys(&page), ["second"]);
+    assert_eq!(page.records[0].bibliography, work);
+    for (offset, limit) in [(0, 0), (2, 4), (u32::MAX, 1)] {
+        let page = library.search(SearchRequest {
+            offset,
+            limit,
+            ..query
+        })?;
+        assert_eq!(page.total, 2);
+        assert!(page.records.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn sorting_uses_library_id_to_break_ties_and_places_unknown_years_last() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut library = seeded(&dir.path().join("library.sqlite"))?;
+    let [_, b, _] = fixtures()?;
+    let mut work = b.bibliography();
+    work.year = None;
+    library.register("undated", &work)?;
+    let mut query = request(SearchFilter::TitleContains(""));
+    query.sort = SearchSort::YearDescending;
+    let page = library.search(query)?;
+    assert_eq!(
+        keys(&page),
+        ["group2025", "study2024a", "study2024b", "undated"]
+    );
+    query.sort = SearchSort::Title;
+    query.limit = 2;
+    let page = library.search(query)?;
+    assert_eq!(page.total, 4);
+    assert_eq!(keys(&page), ["study2024b", "undated"]);
+    Ok(())
+}
+
+#[test]
+fn rebuilding_and_reopening_keep_the_same_short_and_long_matches() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite");
+    let mut library = seeded(&path)?;
+    let original_file = std::fs::read(&path)?;
+    let short = request(SearchFilter::TitleContains("\u{3046}\u{3064}"));
+    let long = request(SearchFilter::TitleContains("ham-d"));
+    let a = library.search(short)?;
+    let b = library.search(long)?;
+    assert_eq!(keys(&a), ["study2024a"]);
+    assert_eq!(keys(&b), ["study2024b"]);
+    library.rebuild_search_index()?;
+    assert_eq!(library.search(short)?, a);
+    assert_eq!(library.search(long)?, b);
+    drop(library);
+    let mut reopened = Library::new(SqliteStore::open(&path)?);
+    assert_eq!(reopened.search(short)?, a);
+    assert_eq!(reopened.search(long)?, b);
+    assert_eq!(std::fs::read(&path)?, original_file);
+    Ok(())
+}
+
+#[test]
+fn out_of_order_responses_cannot_overwrite_the_latest_search() -> TestResult {
+    use reference_application::SearchResults;
+
+    let dir = tempfile::tempdir()?;
+    let mut library = seeded(&dir.path().join("library.sqlite"))?;
+    let first = request(SearchFilter::CitationKey("study2024a"));
+    let latest = SearchRequest {
+        generation: first.generation + 1,
+        ..request(SearchFilter::TitleContains("PHQ-9"))
+    };
+    let mut results = SearchResults::default();
+    results.begin(&first);
+    results.begin(&latest);
+    results.accept(library.search(first)?);
+    assert!(results.current().is_none());
+    results.accept(library.search(latest)?);
+    results.accept(library.search(first)?);
+    let page = results.current().ok_or("missing latest search results")?;
+    assert_eq!(page.generation, latest.generation);
+    assert_eq!(keys(page), ["study2024b"]);
+    results.begin(&SearchRequest {
+        generation: latest.generation + 1,
+        ..latest
+    });
+    assert!(results.current().is_none());
+    Ok(())
+}

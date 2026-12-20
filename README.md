@@ -1,6 +1,6 @@
 # scrinium-bib
 
-Rust で開発するローカル文献管理アプリです。[要求仕様書](docs/rust_reference_manager_requirements_ja.md) の主対象は Windows 11 x64 です。WSL2 では Linux 版を WSLg 経由で動かす方針です。現在は開発環境と GPUI の描画診断を用意した段階です。
+Rust で開発するローカル文献管理アプリです。[要求仕様書](docs/rust_reference_manager_requirements_ja.md) の主対象は Windows 11 x64 です。WSL2 では Linux 版を WSLg 経由で動かす方針です。現在は，画面を使わずに[文献の登録と SQLite への保存・再読み込み](docs/p1_registration_ja.md)，[表題と引用キーの検索](docs/p1_search_ja.md)を試せます。GPUI の描画診断は独立しています。
 
 ## Linux・WSL2 で開発を始める
 
@@ -52,7 +52,7 @@ direnv も同じスクリプトで作った flake を使います。nix-direnv �
 
 ### 標準シェルでの作業
 
-標準シェルで開発する `reference-domain` は現在、外部依存のないライブラリのひな形です。テストの実行に画面、GPU、Office は不要です。Rust のバージョンとコンポーネントは Nix と Windows の rustup で [rust-toolchain.toml](rust-toolchain.toml) を共有します。
+本体は，外部依存のない `reference-domain`，登録・一覧取得・検索を扱う `reference-application`，SQLite を同梱する `reference-storage` の 3 クレートです。テストの実行に画面，GPU，Office は不要です。Rust のバージョンとコンポーネントは Nix と Windows の rustup で [rust-toolchain.toml](rust-toolchain.toml) を共有します。
 
 | コマンド | 用途 |
 | --- | --- |
@@ -60,6 +60,8 @@ direnv も同じスクリプトで作った flake を使います。nix-direnv �
 | `mise run setup` | Rust と Python を確認し，メモリ上の SQLite FTS5 で日本語の trigram 検索を試す |
 | `mise run lint:yomiyasu` | 日本語の表現と Markdown の書式を検査 |
 | `mise run check` | 環境確認、整形検査、Clippy、Mille、設定の検査、本体のテストと依存ポリシーの確認 |
+| `cargo test --locked -p reference-storage --test registration` | 一時ファイルを使って文献の登録，保存，復元を検査 |
+| `cargo test --locked -p reference-storage --test search` | 表題・引用キーの検索，並べ替え，ページ分割，索引再構築を検査 |
 | `mise run QA-full`（旧名 `QA-ci` も使用可） | `check` と `deny` を実行。本体の依存ポリシーと `audit` による RustSec 勧告・公開撤回の検査を含む。ネットワークが必要 |
 | `mise run fmt` | Rust、Nushell、TOML、YAML、Nix を整形 |
 | `mise run build` | 本体のワークスペースをホスト向けにリリースビルド |

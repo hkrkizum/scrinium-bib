@@ -19,3 +19,25 @@ external_allow  = ["gpui", "gpui_platform"]
 external_mode   = "opt-in"
 name            = "gpui-probe"
 paths           = ["tools/gpui-probe/src/**"]
+
+[[layers]]
+allow           = ["domain"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain", "thiserror"]
+external_mode   = "opt-in"
+name            = "application"
+paths           = ["crates/reference-application/src/**"]
+
+[[layers]]
+allow = ["application", "domain"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_application",
+  "reference_domain",
+  "rusqlite",
+  "thiserror",
+  "unicode_normalization",
+]
+external_mode = "opt-in"
+name = "storage"
+paths = ["crates/reference-storage/src/**"]

@@ -1,5 +1,9 @@
 [workspace]
-members  = ["crates/reference-domain"]
+members = [
+  "crates/reference-domain",
+  "crates/reference-application",
+  "crates/reference-storage",
+]
 resolver = "3"
 
 [workspace.package]

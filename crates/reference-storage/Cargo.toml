@@ -1,0 +1,18 @@
+[package]
+edition.workspace = true
+license.workspace = true
+name              = "reference-storage"
+publish.workspace = true
+version           = "0.1.0"
+
+[dependencies]
+reference-application = { path = "../reference-application", version = "0.1.0" }
+reference-domain      = { path = "../reference-domain", version = "0.1.0" }
+rusqlite              = { features = ["bundled"], version = "0.44" }
+thiserror             = "2"
+unicode-normalization = "0.1"
+
+[dev-dependencies]
+serde      = { features = ["derive"], version = "1" }
+serde_json = "1"
+tempfile   = { default-features = false, version = "3" }
