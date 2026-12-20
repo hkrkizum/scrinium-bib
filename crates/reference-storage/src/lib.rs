@@ -2,6 +2,7 @@
 
 mod index;
 mod labels;
+mod metadata;
 mod migration;
 mod search;
 mod trash;
@@ -79,7 +80,7 @@ impl ReferenceStore for SqliteStore {
                  ON CONFLICT(citation_key) DO NOTHING RETURNING id",
                 params![
                     key.as_str(),
-                    kind_name(work.kind),
+                    work.kind.as_str(),
                     work.title,
                     work.year,
                     work.container_title,
@@ -93,6 +94,7 @@ impl ReferenceStore for SqliteStore {
             return Ok(None);
         };
         insert_authors(&tx, id, &work.authors)?;
+        metadata::insert(&tx, id, &work.metadata)?;
         if work.pmid.is_some() || work.abstract_text.is_some() {
             save_details(&tx, id, work)?;
         }
@@ -101,12 +103,16 @@ impl ReferenceStore for SqliteStore {
     }
 
     fn list(&self) -> Result<Vec<Reference>> {
-        read_records(
-            &self.db,
+        // Keep authors and extended fields on the same snapshot.
+        let tx = self.db.unchecked_transaction()?;
+        let records = read_records(
+            &tx,
             "WHERE NOT EXISTS (SELECT 1 FROM trash WHERE work_id = w.id)",
             "w.id",
             [],
-        )
+        )?;
+        tx.commit()?;
+        Ok(records)
     }
 }
 
@@ -137,7 +143,7 @@ impl ReferenceEditor for SqliteStore {
              WHERE id = ?1",
             params![
                 id,
-                kind_name(work.kind),
+                work.kind.as_str(),
                 work.title,
                 work.year,
                 work.container_title,
@@ -147,6 +153,10 @@ impl ReferenceEditor for SqliteStore {
         if work.authors != original.bibliography.authors {
             tx.execute("DELETE FROM authors WHERE work_id = ?1", [id])?;
             insert_authors(&tx, id, &work.authors)?;
+        }
+        if work.metadata != original.bibliography.metadata {
+            tx.execute("DELETE FROM work_metadata WHERE work_id = ?1", [id])?;
+            metadata::insert(&tx, id, &work.metadata)?;
         }
         if work.pmid != original.bibliography.pmid
             || work.abstract_text != original.bibliography.abstract_text
@@ -194,32 +204,16 @@ fn read_records(
             record.bibliography.authors.push(author);
         }
     }
+    metadata::read(db, &mut records)?;
     Ok(records)
 }
 
-fn kind_name(kind: ReferenceKind) -> &'static str {
-    match kind {
-        ReferenceKind::JournalArticle => "article-journal",
-        ReferenceKind::Book => "book",
-        ReferenceKind::Chapter => "chapter",
-        ReferenceKind::Report => "report",
-        ReferenceKind::Other => "other",
-    }
-}
-
 fn read_reference(id: ReferenceId, row: &Row<'_>) -> Result<Reference> {
-    let kind = match row
+    let code = row
         .get_ref("kind")?
         .as_str()
-        .map_err(|_| StorageError::InvalidField("kind"))?
-    {
-        "article-journal" => ReferenceKind::JournalArticle,
-        "book" => ReferenceKind::Book,
-        "chapter" => ReferenceKind::Chapter,
-        "report" => ReferenceKind::Report,
-        "other" => ReferenceKind::Other,
-        _ => return Err(StorageError::InvalidField("kind")),
-    };
+        .map_err(|_| StorageError::InvalidField("kind"))?;
+    let kind = ReferenceKind::from_code(code).ok_or(StorageError::InvalidField("kind"))?;
     Ok(Reference {
         id,
         citation_key: CitationKey::new(row.get::<_, String>("citation_key")?)
@@ -233,6 +227,7 @@ fn read_reference(id: ReferenceId, row: &Row<'_>) -> Result<Reference> {
             pmid: row.get("pmid")?,
             abstract_text: row.get("abstract_text")?,
             authors: Vec::new(),
+            metadata: Vec::new(),
         },
     })
 }

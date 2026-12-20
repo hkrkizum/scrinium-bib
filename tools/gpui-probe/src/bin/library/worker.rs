@@ -282,6 +282,7 @@ mod tests {
                 doi: Some("10.1234/Example".into()),
                 pmid: Some("12345678".into()),
                 abstract_text: Some("Observed improvement".into()),
+                metadata: Vec::new(),
             },
         }
     }

@@ -31,6 +31,7 @@ fn corrected() -> Bibliography {
         container_title: Some("Handbook".into()),
         doi: Some("10.1234/Example".into()),
         pmid: Some("2147483648".into()),
+        metadata: Vec::new(),
         abstract_text: Some("Introduction\n\nFinal paragraph".into()),
     }
 }

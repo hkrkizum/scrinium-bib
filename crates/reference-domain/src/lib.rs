@@ -1,5 +1,9 @@
 //! Domain rules shared by the desktop and CLI, independent of GUI, COM and storage.
 
+mod kind;
+
+pub use crate::kind::{ReferenceKind, field_name_ja};
+
 /// A permanent identifier within one library, independent of citation keys.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct ReferenceId(pub i64);
@@ -48,19 +52,15 @@ impl CitationKey {
     }
 }
 
-/// The kind of work being cited.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ReferenceKind {
-    /// An article in a journal.
-    JournalArticle,
-    /// A whole book.
-    Book,
-    /// A chapter in a book.
-    Chapter,
-    /// A published report.
-    Report,
-    /// A work outside the other publication types.
-    Other,
+/// A single occurrence of a bibliographic field in source order.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MetadataField {
+    /// Standard key or the unchanged source field name.
+    pub name: String,
+    /// Original spelling with whitespace and punctuation preserved.
+    pub value: String,
+    /// Zero-based author position, or None for a work-level field.
+    pub author: Option<usize>,
 }
 
 /// An author as supplied, without inferring name boundaries.
@@ -96,6 +96,8 @@ pub struct Bibliography {
     pub pmid: Option<String>,
     /// Original abstract, including any line breaks.
     pub abstract_text: Option<String>,
+    /// Additional fields in order, including repeated values.
+    pub metadata: Vec<MetadataField>,
 }
 
 /// A saved work with its library identity and citation key.

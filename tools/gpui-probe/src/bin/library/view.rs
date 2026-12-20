@@ -189,6 +189,9 @@ impl LibraryView {
                                         && other < rows.len()
                                     {
                                         rows.swap(index, other);
+                                        let mut order: Vec<_> = (0..rows.len()).collect();
+                                        order.swap(index, other);
+                                        crate::form::relink(&mut this.editor.metadata, &order);
                                         cx.notify();
                                     }
                                 }))
@@ -205,6 +208,9 @@ impl LibraryView {
                         .disabled(editor.saving)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if index < this.editor.authors.len() {
+                                let mut order: Vec<_> = (0..this.editor.authors.len()).collect();
+                                order.remove(index);
+                                crate::form::relink(&mut this.editor.metadata, &order);
                                 this.editor.authors.remove(index);
                                 cx.notify();
                             }

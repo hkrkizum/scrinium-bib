@@ -41,6 +41,7 @@ pub(super) fn seed(path: &Path, count: u32) -> Result<LabelId> {
             container_title: Some(format!("Journal {}", slot % 23)),
             doi: Some(format!("10.1234/example.{number}")),
             pmid: Some(format!("{number:08}")),
+            metadata: Vec::new(),
             abstract_text: Some(format!(
                 "Synthetic observation {slot} in group {}.",
                 slot % 17

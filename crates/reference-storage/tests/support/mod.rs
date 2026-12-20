@@ -69,6 +69,7 @@ impl Fixture {
             doi: None,
             pmid: None,
             abstract_text: None,
+            metadata: Vec::new(),
         }
     }
 }

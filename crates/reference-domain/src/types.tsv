@@ -1,0 +1,71 @@
+article-journal	雑誌論文	volume issue pages part supplement article-number start-page publication-date epub-date print-date accepted-date publication-history publication-type journal-abbreviation issn nlm-id pmcid nihmsid pii accession-number mesh substance grant conflict-of-interest orcid affiliation keyword author-id author-abbreviation language translated-title short-title translated-author errata original-publication reprint-edition reviewed-item legal-note call-number label notes research-notes url access-date database-name database-provider copyright
+electronic-article	電子雑誌論文	volume issue pages article-number epub-date publication-date journal-abbreviation issn pmcid nihmsid mesh keyword url access-date
+serial	逐次刊行物	publisher volume issue issn editor publication-date
+magazine-article	一般誌記事	volume issue pages publication-date issn url
+newspaper-article	新聞記事	publication-date edition section pages place url
+book	書籍	publisher place edition isbn editor translator series series-editor volume pages
+edited-book	編著書	editor publisher place edition isbn translator series
+electronic-book	電子書籍	publisher place edition isbn editor translator url access-date
+chapter	書籍の章	editor translator publisher place edition chapter pages isbn series series-editor
+electronic-book-section	電子書籍の章	editor translator publisher edition chapter pages isbn url access-date
+pamphlet	パンフレット	publisher place pages publication-date
+conference-paper	会議論文	conference-name conference-location conference-date proceedings-title editor publisher pages isbn
+conference-proceeding	会議録	conference-name conference-location conference-date editor publisher publication-date isbn
+presentation	発表	conference-name conference-location conference-date presentation-type url
+thesis	学位論文	university department degree advisor place publication-date pages url
+report	報告書	institution report-number document-number place publisher publication-date pages
+government-document	政府刊行物	institution document-number place publisher publication-date pages
+manuscript	原稿	manuscript-type institution place publication-date pages
+unpublished-work	未刊行資料	institution publication-status publication-date pages
+grant	研究助成	grant institution investigator grant-number publication-date
+preprint	プレプリント	repository version identifier publication-date published-version url
+working-paper	ワーキングペーパー	institution series report-number repository publication-date url
+dataset	データセット	repository version identifier publication-date distributor published-version url
+computer-program	コンピュータープログラム	version programming-language publisher distributor repository publication-date url
+multimedia-application	マルチメディアアプリ	version publisher distributor publication-date url
+aggregated-database	統合データベース	database-provider publisher version access-date url
+online-database	オンラインデータベース	database-provider publisher version access-date url
+patent	特許	inventor applicant application-number application-date publication-number publication-date registration-number registration-date jurisdiction
+standard	規格	standard-number institution publisher edition publication-date
+bill	法案	legislative-body bill-number session jurisdiction publication-date
+case	判例	court docket-number jurisdiction decision-date pages
+hearing	公聴会	legislative-body committee session jurisdiction publication-date
+legal-rule-or-regulation	規則・規制	institution document-number jurisdiction enactment-date
+statute	法令	statute-number legislative-body jurisdiction enactment-date
+dictionary	辞書	editor publisher place edition isbn
+dictionary-entry	辞書項目	editor publisher place edition isbn pages
+encyclopedia	百科事典	editor publisher place edition isbn
+encyclopedia-article	百科事典項目	editor publisher place edition isbn pages
+catalog	目録	institution publisher place publication-date
+ancient-text	古文書	translator editor original-publication archive language
+classical-work	古典作品	translator editor original-publication publisher language
+web-page	ウェブページ	website-title publication-date access-date url
+blog	ブログ	website-title publication-date access-date url
+discussion-forum	掲示板	website-title publication-date access-date url
+social-media	ソーシャルメディア	website-title publication-date access-date url
+blog-post	ブログ投稿	website-title publication-date access-date url
+forum-post	掲示板投稿	website-title publication-date access-date url
+personal-communication	私信	recipient publication-date medium
+interview	インタビュー	interviewer interviewee publication-date place medium
+press-release	プレスリリース	institution publication-date url
+email	電子メール	recipient publication-date
+letter	書簡	recipient publication-date place archive
+instant-message	インスタントメッセージ	recipient publication-date medium
+audiovisual-material	視聴覚資料	director performer duration medium publication-date
+film-or-broadcast	映画・放送	director performer duration producer publication-date
+music	音楽	composer performer publisher duration publication-date
+online-multimedia	オンライン映像・音声	director performer duration publication-date access-date url
+podcast	ポッドキャスト	episode-number performer duration publication-date url
+television-episode	テレビ番組の一話	episode-number director producer performer duration publication-date
+film	映画	director producer performer duration publication-date
+radio-broadcast	ラジオ放送	producer performer duration publication-date
+tv-broadcast	テレビ放送	director producer performer duration publication-date
+audio-recording	録音資料	performer duration medium publication-date
+video-recording	映像資料	director performer duration medium publication-date
+artwork	美術作品	medium place archive publication-date
+chart-or-table	図表	caption medium publication-date
+equation	数式	caption publication-date
+figure	図版	caption medium publication-date
+map	地図	scale publisher place publication-date
+document	文書	publisher place publication-date url
+other	その他	source-type publication-date url notes

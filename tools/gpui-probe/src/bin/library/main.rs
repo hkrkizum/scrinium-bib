@@ -20,7 +20,7 @@ use gpui_kit::component::{
     input::{InputEvent, InputState, TextareaState},
 };
 use reference_application::{SearchResults, SearchSort};
-use reference_domain::{Author, Reference, ReferenceId, ReferenceKind};
+use reference_domain::{Author, MetadataField, Reference, ReferenceId, ReferenceKind};
 
 use crate::classification::Classification;
 use crate::form::{Draft, FormError};
@@ -108,6 +108,7 @@ struct Editor {
     doi: TextField,
     pmid: TextField,
     abstract_text: Entity<TextareaState>,
+    metadata: Vec<MetadataField>,
     message: Option<&'static str>,
     saving: bool,
 }
@@ -132,6 +133,7 @@ impl Editor {
             container: TextField::new("", draft.container_title, window, cx),
             doi: TextField::new("10.1234/example", draft.doi, window, cx),
             pmid: TextField::new("12345678", draft.pmid, window, cx),
+            metadata: draft.metadata,
             abstract_text: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .placeholder(label("abstract-hint"))
@@ -143,16 +145,23 @@ impl Editor {
     }
 
     fn draft(&self, cx: &App) -> Result<Draft, FormError> {
+        let mut authors = Vec::new();
+        let mut order = Vec::new();
+        for (index, fields) in self.authors.iter().enumerate() {
+            if let Some(author) = fields.author(cx)? {
+                authors.push(author);
+                order.push(index);
+            }
+        }
+        let mut metadata = self.metadata.clone();
+        form::relink(&mut metadata, &order);
         Ok(Draft {
             kind: Some(self.kind),
             title: self.title.value(cx),
             key: self.key.value(cx),
             year: self.year.value(cx),
-            authors: self
-                .authors
-                .iter()
-                .filter_map(|fields| fields.author(cx).transpose())
-                .collect::<Result<_, _>>()?,
+            authors,
+            metadata,
             container_title: self.container.value(cx),
             doi: self.doi.value(cx),
             pmid: self.pmid.value(cx),

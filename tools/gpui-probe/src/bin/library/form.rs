@@ -1,4 +1,6 @@
-use reference_domain::{Author, Bibliography, CitationKey, Reference, ReferenceKind};
+use reference_domain::{
+    Author, Bibliography, CitationKey, MetadataField, Reference, ReferenceKind,
+};
 
 /// Uncommitted contents of the registration or edit panel.
 #[derive(Default)]
@@ -12,6 +14,7 @@ pub(crate) struct Draft {
     pub doi: String,
     pub pmid: String,
     pub abstract_text: String,
+    pub metadata: Vec<MetadataField>,
 }
 
 impl From<&Reference> for Draft {
@@ -27,6 +30,7 @@ impl From<&Reference> for Draft {
             doi: work.doi.clone().unwrap_or_default(),
             pmid: work.pmid.clone().unwrap_or_default(),
             abstract_text: work.abstract_text.clone().unwrap_or_default(),
+            metadata: work.metadata.clone(),
         }
     }
 }
@@ -67,6 +71,16 @@ pub(crate) fn checked_author(author: Author, required: bool) -> Result<Option<Au
     }
 }
 
+/// Keep linked fields with the original author after reordering or removal.
+/// An explicitly removed author leaves their field unassigned.
+pub(crate) fn relink(metadata: &mut [MetadataField], order: &[usize]) {
+    for field in metadata {
+        if let Some(author) = field.author {
+            field.author = order.iter().position(|&old| old == author);
+        }
+    }
+}
+
 impl Draft {
     /// Preserve the original fields and omit blank optional values.
     pub(crate) fn parse(&self) -> Result<(String, Bibliography), FormError> {
@@ -89,6 +103,7 @@ impl Draft {
                 doi: optional(&self.doi),
                 pmid: optional(&self.pmid),
                 abstract_text: optional(&self.abstract_text),
+                metadata: self.metadata.clone(),
             },
         ))
     }
@@ -136,6 +151,11 @@ mod tests {
                 container_title: Some("A book".into()),
                 doi: Some("10.1234/Original".into()),
                 pmid: Some("00123456".into()),
+                metadata: vec![MetadataField {
+                    name: "affiliation".into(),
+                    value: "Institute".into(),
+                    author: Some(0),
+                }],
                 abstract_text: Some("Background\r\n\n  Findings.\n".into()),
             },
         };
@@ -145,6 +165,7 @@ mod tests {
         assert_eq!(key, original.citation_key.as_str());
         draft.title = "Revised".into();
         draft.authors.reverse();
+        relink(&mut draft.metadata, &[1, 0]);
         draft.year.clear();
         draft.doi.clear();
         let (key, changed) = draft.parse()?;
@@ -155,6 +176,10 @@ mod tests {
         assert_eq!(changed.abstract_text, original.bibliography.abstract_text);
         assert_eq!(changed.authors[0], original.bibliography.authors[1]);
         assert_eq!(changed.authors[1], original.bibliography.authors[0]);
+        assert_eq!(changed.metadata[0].author, Some(1));
+        relink(&mut draft.metadata, &[0]);
+        assert_eq!(draft.metadata[0].author, None);
+        assert_eq!(draft.metadata[0].value, "Institute");
         Ok(())
     }
 

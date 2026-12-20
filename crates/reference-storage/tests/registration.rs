@@ -70,6 +70,7 @@ fn undated_work() -> Bibliography {
         doi: None,
         pmid: None,
         abstract_text: None,
+        metadata: Vec::new(),
     }
 }
 

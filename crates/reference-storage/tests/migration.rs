@@ -6,7 +6,7 @@ use reference_storage::SqliteStore;
 use rusqlite::Connection;
 
 const APP_ID: i32 = i32::from_be_bytes(*b"SBIB");
-const CURRENT_VERSION: i32 = 4;
+const CURRENT_VERSION: i32 = 5;
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 fn version(db: &Connection) -> rusqlite::Result<i32> {
@@ -260,6 +260,44 @@ fn a_failed_v3_upgrade_leaves_trash_and_classification_intact_for_retry() -> Tes
     let retry = Connection::open(dir.path().join("retry.sqlite.v3.1.sqlite3"))?;
     assert_eq!(version(&retry)?, 3);
     check_trash(&retry)?;
+    Ok(())
+}
+
+#[test]
+fn v4_upgrade_preserves_details_authors_and_trash_and_keeps_a_recovery_copy() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("details.sqlite");
+    let db = trash_library(&path)?;
+    db.execute_batch(include_str!("../src/work_details.sql"))?;
+    db.execute_batch(
+        "PRAGMA user_version = 4;
+         INSERT INTO work_details VALUES(17, '00017', 'Summary');
+         INSERT INTO authors(work_id, position, organization) VALUES(17, 1, 'Reviewers');",
+    )?;
+    let mut library = Library::new(SqliteStore::open(&path)?);
+    assert_eq!(version(&db)?, CURRENT_VERSION);
+    check_trash(&db)?;
+    assert!(!db.prepare("SELECT 1 FROM work_metadata")?.exists([])?);
+    let copy = Connection::open(dir.path().join("details.sqlite.v4.sqlite3"))?;
+    assert_eq!(version(&copy)?, 4);
+    check_trash(&copy)?;
+    library.restore(&[reference_application::TrashEntry {
+        work_id: ReferenceId(17),
+        id: 42,
+    }])?;
+    let work = &library.list()?[0];
+    assert_eq!(work.id, ReferenceId(17));
+    assert_eq!(work.citation_key.as_str(), "guide");
+    assert_eq!(work.bibliography.pmid.as_deref(), Some("00017"));
+    assert_eq!(work.bibliography.abstract_text.as_deref(), Some("Summary"));
+    assert!(work.bibliography.metadata.is_empty());
+    assert_eq!(
+        work.bibliography.authors,
+        [
+            Author::Organization("Editors".into()),
+            Author::Organization("Reviewers".into())
+        ]
+    );
     Ok(())
 }
 

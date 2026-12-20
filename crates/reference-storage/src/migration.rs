@@ -12,6 +12,7 @@ const SCHEMA_STEPS: &[&str] = &[
     include_str!("labels.sql"),
     include_str!("trash.sql"),
     include_str!("work_details.sql"),
+    include_str!("work_metadata.sql"),
 ];
 const SCHEMA_VERSION: i32 = SCHEMA_STEPS.len() as i32;
 
