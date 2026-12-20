@@ -3,7 +3,7 @@ use std::{io::ErrorKind, path::Path};
 use rusqlite::{Connection, MAIN_DB, OpenFlags, Transaction, backup::NO_PROGRESS};
 use tempfile::NamedTempFile;
 
-use crate::{Result, StorageError};
+use crate::{Result, StorageError, index};
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"SBIB");
 // Each version adds objects without changing the earlier definitions.
@@ -13,6 +13,7 @@ const SCHEMA_STEPS: &[&str] = &[
     include_str!("trash.sql"),
     include_str!("work_details.sql"),
     include_str!("work_metadata.sql"),
+    index::SCHEMA,
 ];
 const SCHEMA_VERSION: i32 = SCHEMA_STEPS.len() as i32;
 
@@ -25,6 +26,7 @@ pub(super) fn check_schema(tx: &Transaction<'_>, initialize: bool) -> Result<()>
         (APPLICATION_ID, SCHEMA_VERSION) => {
             if initialize {
                 validate(tx, version)?;
+                index::sync(tx)?;
             }
             return Ok(());
         }
@@ -42,30 +44,35 @@ pub(super) fn check_schema(tx: &Transaction<'_>, initialize: bool) -> Result<()>
         _ => return Err(StorageError::UnsupportedSchema(version)),
     }
     for step in SCHEMA_STEPS.iter().skip(version as usize) {
-        tx.execute_batch(step)?;
+        if *step == index::SCHEMA {
+            index::create(tx)?;
+        } else {
+            tx.execute_batch(step)?;
+        }
     }
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     Ok(())
 }
 
-// Match the shipped table and index definitions, allowing CRLF and LF files.
-// An application ID and version alone do not identify a usable library.
+// Let SQLite parse the migration scripts, including multi-statement triggers
+// and FTS shadow tables. Compare the shipped definitions, allowing CRLF.
 fn validate(db: &Connection, version: i32) -> Result<()> {
-    let mut query = db.prepare("SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL")?;
-    let definitions = query
-        .query_map([], |row| row.get::<_, String>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    for required in SCHEMA_STEPS
-        .iter()
-        .take(version as usize)
-        .flat_map(|sql| sql.split(';'))
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        if !definitions
-            .iter()
-            .any(|sql| sql.split_whitespace().eq(required.split_whitespace()))
-        {
+    let expected = Connection::open_in_memory()?;
+    for step in SCHEMA_STEPS.iter().take(version as usize) {
+        expected.execute_batch(step)?;
+    }
+    let mut lookup = db.prepare("SELECT sql FROM sqlite_schema WHERE name = ?1")?;
+    let mut schema =
+        expected.prepare("SELECT name, sql FROM sqlite_schema WHERE sql IS NOT NULL")?;
+    let mut rows = schema.query([])?;
+    while let Some(row) = rows.next()? {
+        let name: String = row.get(0)?;
+        let definition: String = row.get(1)?;
+        let mut actual = lookup.query([name])?;
+        if !actual.next()?.is_some_and(|row| {
+            row.get::<_, String>(0)
+                .is_ok_and(|sql| sql.split_whitespace().eq(definition.split_whitespace()))
+        }) {
             return Err(StorageError::UnsupportedSchema(version));
         }
     }

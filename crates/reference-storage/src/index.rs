@@ -1,9 +1,13 @@
-//! Connection-local, rebuildable search data. Originals stay untouched.
+//! Persistent, rebuildable search data. Originals stay untouched.
 
 use rusqlite::{Connection, Transaction, functions::FunctionFlags};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::Result;
+
+pub(super) const SCHEMA: &str = include_str!("search_index.sql");
+// Bump when normalization rules change, independently of the source schema.
+const REVISION: i64 = 1;
 
 pub(super) fn normalized(text: &str) -> String {
     text.nfkc().flat_map(char::to_lowercase).collect()
@@ -57,36 +61,58 @@ pub(super) fn register_functions(db: &Connection) -> Result<()> {
 }
 
 // Read the same stored form for new registrations, edits and rebuilds.
-const INDEX_WORKS: &str = "
-    INSERT INTO temp.search_index
-        (id, title, authors, container, summary, doi, pmid)
+const SOURCE: &str = "
     SELECT w.id, search_text(w.title),
-           (SELECT group_concat(search_author(coalesce(a.organization, a.family || ' ' || a.given_name)), char(10))
+           (SELECT group_concat(search_author(coalesce(a.organization, a.family || ' ' || a.given_name)), char(10) ORDER BY a.position)
             FROM authors a WHERE a.work_id = w.id),
            search_text(w.container_title), search_text(d.abstract_text),
            search_doi(w.doi), search_pmid(d.pmid)
     FROM works w LEFT JOIN work_details d ON d.work_id = w.id";
 
-/// Only update an existing row so an unindexed edit cannot skip pending registrations.
-pub(super) fn update(tx: &Transaction<'_>, id: i64) -> Result<()> {
-    if tx.execute("DELETE FROM temp.search_index WHERE id = ?1", [id])? != 0 {
-        tx.execute(&format!("{INDEX_WORKS} WHERE w.id = ?1"), [id])?;
-    }
+// The queue is populated by persistent triggers using no connection-specific
+// functions. Coalesce author and detail edits before normalizing the work.
+pub(super) fn flush(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    tx.prepare_cached("DELETE FROM search_index WHERE id IN (SELECT id FROM search_dirty)")?
+        .execute([])?;
+    tx.prepare_cached(&format!(
+        "INSERT INTO search_index {SOURCE}
+        WHERE w.id IN (SELECT id FROM search_dirty)"
+    ))?
+    .execute([])?;
+    tx.prepare_cached("DELETE FROM search_dirty")?.execute([])?;
     Ok(())
 }
 
-/// Other connections can change existing IDs. Changes on this connection
-/// update existing rows during the write and append new rows on the next read.
-pub(super) fn sync(tx: &Transaction<'_>, indexed_version: Option<i64>) -> Result<i64> {
-    let version = tx.pragma_query_value(Some("main"), "data_version", |row| row.get(0))?;
-    if indexed_version != Some(version) {
-        tx.execute_batch(include_str!("search_index.sql"))?;
-    }
+pub(super) fn create(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(SCHEMA)?;
     tx.execute(
-        &format!("{INDEX_WORKS}
-            WHERE w.id > coalesce((SELECT rowid FROM temp.search_index ORDER BY rowid DESC LIMIT 1), 0)
-            ORDER BY w.id"),
+        &format!("INSERT INTO search_index {SOURCE} ORDER BY w.id"),
         [],
     )?;
-    Ok(version)
+    tx.execute("DELETE FROM search_dirty", [])?;
+    tx.execute("INSERT INTO search_state VALUES (1, ?1)", [REVISION])?;
+    Ok(())
+}
+
+pub(super) fn rebuild(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(include_str!("drop_index.sql"))?;
+    create(tx)
+}
+
+// Reconcile writes committed by a plain SQLite connection on this snapshot.
+pub(super) fn sync(tx: &Transaction<'_>) -> Result<()> {
+    if !tx
+        .prepare_cached("SELECT 1 FROM search_state WHERE revision = ?1")?
+        .exists([REVISION])?
+    {
+        crate::check_schema(tx, false)?;
+        rebuild(tx)?;
+    } else if tx
+        .prepare_cached("SELECT 1 FROM search_dirty")?
+        .exists([])?
+    {
+        crate::check_schema(tx, false)?;
+        flush(tx)?;
+    }
+    Ok(())
 }

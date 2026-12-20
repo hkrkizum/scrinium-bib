@@ -659,20 +659,26 @@ fn rebuilding_and_reopening_keep_the_same_short_and_long_matches() -> TestResult
     let path = dir.path().join("library.sqlite");
     let mut library = seeded(&path)?;
     let original_file = std::fs::read(&path)?;
+    let works = library.list()?;
     let short = request(SearchFilter::TitleContains("\u{3046}\u{3064}"));
     let long = request(SearchFilter::TitleContains("ham-d"));
     let a = library.search(short)?;
     let b = library.search(long)?;
     assert_eq!(keys(&a), ["study2024a"]);
     assert_eq!(keys(&b), ["study2024b"]);
+    assert_eq!(std::fs::read(&path)?, original_file);
+    // An explicit rebuild now writes derived data, never the source records.
     library.rebuild_search_index()?;
+    assert_eq!(library.list()?, works);
+    let rebuilt = std::fs::read(&path)?;
     assert_eq!(library.search(short)?, a);
     assert_eq!(library.search(long)?, b);
     drop(library);
     let mut reopened = Library::new(SqliteStore::open(&path)?);
     assert_eq!(reopened.search(short)?, a);
     assert_eq!(reopened.search(long)?, b);
-    assert_eq!(std::fs::read(&path)?, original_file);
+    assert_eq!(reopened.list()?, works);
+    assert_eq!(std::fs::read(&path)?, rebuilt);
     Ok(())
 }
 

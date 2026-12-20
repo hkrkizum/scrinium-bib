@@ -60,7 +60,6 @@ impl TrashStore for SqliteStore {
     }
 
     fn delete_permanently(&mut self, entries: &[TrashEntry]) -> WriteResult {
-        let indexed = self.indexed_version.is_some();
         self.write_trash(|tx| {
             if !remove_receipts(tx, entries)? {
                 return Ok(false);
@@ -71,9 +70,6 @@ impl TrashStore for SqliteStore {
             )?;
             let mut links = tx.prepare("DELETE FROM work_labels WHERE work_id = ?1")?;
             let mut authors = tx.prepare("DELETE FROM authors WHERE work_id = ?1")?;
-            let mut titles = indexed
-                .then(|| tx.prepare("DELETE FROM temp.search_index WHERE rowid = ?1"))
-                .transpose()?;
             let mut works = tx.prepare("DELETE FROM works WHERE id = ?1")?;
             for entry in entries {
                 let id = [entry.work_id.0];
@@ -82,13 +78,11 @@ impl TrashStore for SqliteStore {
                 }
                 links.execute(id)?;
                 authors.execute(id)?;
-                if let Some(titles) = &mut titles {
-                    titles.execute(id)?;
-                }
                 if works.execute(id)? != 1 {
                     return Ok(false);
                 }
             }
+            crate::index::flush(tx)?;
             Ok(true)
         })
     }
@@ -125,7 +119,7 @@ mod tests {
         store.delete_permanently(&entries)?;
         let remaining = store
             .db
-            .prepare("SELECT rowid FROM temp.search_index")?
+            .prepare("SELECT rowid FROM search_index")?
             .query_map([], |row| row.get::<_, i64>(0))?
             .collect::<Result<Vec<_>, _>>()?;
         assert_eq!(remaining, [2]);

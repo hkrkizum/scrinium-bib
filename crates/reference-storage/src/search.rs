@@ -13,11 +13,7 @@ enum Scope {
 
 // Only fixed column names from the enum enter SQL. A bound FTS phrase
 // narrows the candidates, then a literal comparison verifies the full term.
-fn candidates(
-    tx: &Transaction<'_>,
-    filter: SearchFilter<'_>,
-    version: &mut Option<i64>,
-) -> Result<(String, String)> {
+fn candidates(tx: &Transaction<'_>, filter: SearchFilter<'_>) -> Result<(String, String)> {
     let (column, term) = match filter {
         SearchFilter::TitleContains("") => {
             return Ok(("SELECT id FROM works WHERE ?1 = ''".into(), String::new()));
@@ -54,21 +50,21 @@ fn candidates(
     if term.is_empty() {
         return Ok(("SELECT id FROM works WHERE ?1 <> ''".into(), term));
     }
-    *version = Some(index::sync(tx, *version)?);
+    index::sync(tx)?;
     let check = if matches!(filter, SearchFilter::Doi(_) | SearchFilter::Pmid(_)) {
         format!("{column} = ?1")
     } else {
         format!("instr({column}, ?1) > 0")
     };
 
-    let scan = format!("SELECT id FROM temp.search_index WHERE {check}");
+    let scan = format!("SELECT id FROM search_index WHERE {check}");
     if term.chars().nth(2).is_none() || term.contains('\0') {
         return Ok((scan, term));
     }
     // A broad phrase can match the entire library. Bound the probe so that
     // SQLite never materializes a large posting list for individual lookups.
     let hits = format!(
-        r#"SELECT rowid FROM temp.search_fts WHERE {column} MATCH ('"' || replace(?1, '"', '""') || '"')"#
+        r#"SELECT rowid FROM search_fts WHERE {column} MATCH ('"' || replace(?1, '"', '""') || '"')"#
     );
     if tx
         .prepare(&format!("{hits} LIMIT 1 OFFSET 2048"))?
@@ -88,8 +84,7 @@ impl SqliteStore {
         finish: impl FnOnce(&Transaction<'_>, SearchPage) -> Result<T>,
     ) -> Result<T> {
         let tx = self.db.transaction()?;
-        let mut indexed_version = self.indexed_version;
-        let (candidates, term) = candidates(&tx, request.filter, &mut indexed_version)?;
+        let (candidates, term) = candidates(&tx, request.filter)?;
         let order = match request.sort {
             SearchSort::Registration => "w.id",
             SearchSort::Title => "w.title, w.id",
@@ -160,7 +155,6 @@ impl SqliteStore {
             },
         )?;
         tx.commit()?;
-        self.indexed_version = indexed_version;
         Ok(result)
     }
 }
@@ -212,10 +206,12 @@ impl ReferenceSearch for SqliteStore {
     }
 
     fn rebuild_search_index(&mut self) -> Result<()> {
-        let tx = self.db.transaction()?;
-        let version = index::sync(&tx, None)?;
+        let tx = self
+            .db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        crate::check_schema(&tx, false)?;
+        index::rebuild(&tx)?;
         tx.commit()?;
-        self.indexed_version = Some(version);
         Ok(())
     }
 }

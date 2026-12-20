@@ -41,7 +41,6 @@ type Result<T> = std::result::Result<T, StorageError>;
 /// SQLite connection for a single library file.
 pub struct SqliteStore {
     db: Connection,
-    indexed_version: Option<i64>,
 }
 
 impl SqliteStore {
@@ -57,10 +56,7 @@ impl SqliteStore {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         check_schema(&tx, true)?;
         tx.commit()?;
-        Ok(Self {
-            db,
-            indexed_version: None,
-        })
+        Ok(Self { db })
     }
 }
 
@@ -98,6 +94,7 @@ impl ReferenceStore for SqliteStore {
         if work.pmid.is_some() || work.abstract_text.is_some() {
             save_details(&tx, id, work)?;
         }
+        index::flush(&tx)?;
         tx.commit()?;
         Ok(Some(ReferenceId(id)))
     }
@@ -163,9 +160,7 @@ impl ReferenceEditor for SqliteStore {
         {
             save_details(&tx, id, work)?;
         }
-        if self.indexed_version.is_some() && work != &original.bibliography {
-            index::update(&tx, id)?;
-        }
+        index::flush(&tx)?;
         tx.commit()?;
         Ok(EditOutcome::Updated)
     }
