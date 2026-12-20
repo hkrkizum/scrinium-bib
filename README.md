@@ -4,6 +4,8 @@ Rust で開発するローカル文献管理アプリです。[要求仕様書](
 
 [文献管理画面](docs/p1_library_ja.md)で文献を登録できます。[検索対象](docs/p1_search_ja.md)は表題，著者，DOI など 9 項目から選べます。[書誌を編集](docs/p1_edit_ja.md)しても，文献の内部 ID と引用キーは変わりません。[登録と再読み込み](docs/p1_registration_ja.md)の試験には合成文献を使います。
 
+[文献管理機能の実装計画](docs/scrinium-plan-ja.md)と[書誌項目・文献タイプの比較](docs/scrinium-metadata-ja.md)に，P1 の拡張と P2 の受入条件をまとめています。
+
 ## Linux・WSL2 で開発を始める
 
 x86_64 Linux で Nix の `nix-command` と `flakes` を有効にします。起動スクリプトを実行するには、開発シェルに入る前から Nushell（`nu`）が使える必要があります。
