@@ -370,10 +370,8 @@ impl Reader {
             .unwrap_or("");
         self.text.update(cx, |field, cx| {
             field.set_value(text.to_string(), window, cx);
-            if !self.term.is_empty()
-                && let Some(start) = text.find(&self.term)
-            {
-                field.set_selected_range_with_direction(start..start + self.term.len(), false, cx);
+            if let Some(range) = matched_text(text, &self.term) {
+                field.set_selected_range_with_direction(range, false, cx);
             }
         });
     }
@@ -459,6 +457,38 @@ impl Reader {
             self.pending.insert(index, token);
         }
     }
+}
+
+fn text_hint(error: Option<Failure>, text: Option<&str>) -> &'static str {
+    match (error, text) {
+        (Some(error), _) => error.message(),
+        (_, None) => "pdf-loading",
+        (_, Some(t)) if t.trim().is_empty() => "pdf-no-text",
+        _ => "pdf-copy",
+    }
+}
+
+// The renderer finds a page case-insensitively. Translate the matching
+// byte range back to the original text before selecting it for copying.
+fn matched_text(text: &str, term: &str) -> Option<std::ops::Range<usize>> {
+    if term.is_empty() {
+        return None;
+    }
+    let term = term.to_lowercase();
+    let start = text.to_lowercase().find(&term)?;
+    let end = start + term.len();
+    let mut offset = 0;
+    let mut from = None;
+    for (index, ch) in text.char_indices() {
+        offset += ch.to_lowercase().map(char::len_utf8).sum::<usize>();
+        if offset > start {
+            from.get_or_insert(index);
+        }
+        if offset >= end {
+            return Some(from?..index + ch.len_utf8());
+        }
+    }
+    None
 }
 
 impl Failure {
@@ -717,7 +747,10 @@ impl Render for Reader {
                                 .bg(rgb(0xffffff))
                                 .p_3()
                                 .gap_2()
-                                .child(label("pdf-copy"))
+                                .child(label(text_hint(
+                                    self.error,
+                                    self.cache.get(&self.current).map(|page| page.text.as_str()),
+                                )))
                                 .child(
                                     Textarea::new(&self.text)
                                         .readonly(true)
@@ -733,6 +766,23 @@ impl Render for Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn distinguish_pages_without_extractable_text_from_pending_or_failed_renders() {
+        assert_eq!(text_hint(None, None), "pdf-loading");
+        assert_eq!(text_hint(None, Some("  \r\n")), "pdf-no-text");
+        assert_eq!(text_hint(None, Some("Text")), "pdf-copy");
+        assert_eq!(text_hint(Some(Failure::Locked), None), "pdf-locked");
+    }
+
+    #[test]
+    fn highlight_the_original_utf8_byte_range_even_when_case_conversion_changes_length() {
+        assert_eq!(matched_text("First page", "FIRST"), Some(0..5));
+        assert_eq!(matched_text("\u{130} KyOto", "kyoto"), Some(3..8));
+        assert_eq!(matched_text("\u{65e5}Abc", "abc"), Some(3..6));
+        assert_eq!(matched_text("page", "missing"), None);
+        assert_eq!(matched_text("page", ""), None);
+    }
 
     #[test]
     fn fit_and_zoom_keep_the_final_page_and_placeholder_at_least_one_viewport_high() {
