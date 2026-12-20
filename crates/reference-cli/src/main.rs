@@ -3,6 +3,7 @@
 mod fixture;
 #[cfg(test)]
 mod tests;
+mod viewport;
 
 use std::ffi::OsString;
 use std::fs::File;
@@ -76,6 +77,7 @@ fn run(output: Option<&Path>, count: u32, repeats: u32, rich: bool) -> Result {
     let mut library = measure_reopen(&path, count)?;
     measure(&mut library, count, repeats, tag, rich)?;
     exercise_edits(&mut library, &path, count, repeats)?;
+    viewport::measure(&mut library, count, repeats, rich)?;
     drop(library);
     if let Some(dir) = output {
         let mut saved = File::create_new(dir.join("library.sqlite3"))?;

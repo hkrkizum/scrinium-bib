@@ -159,3 +159,52 @@ fn rich_fixture_keeps_author_links_headings_and_long_abstracts_after_reopen() ->
     );
     Ok(())
 }
+
+// Compute expectations for all 100k identities without building an on-disk
+// fixture in CI. The real command times exactly these ordered ranges.
+#[test]
+fn virtual_list_keeps_bounded_prefetch_at_both_ends() {
+    assert_eq!(viewport::prefetch(0, 100_000), 0..100);
+    assert_eq!(viewport::prefetch(50_013, 100_000), 49_950..50_100);
+    assert_eq!(viewport::prefetch(99_999, 100_000), 99_900..100_000);
+    assert_eq!(viewport::prefetch(0, 3), 0..3);
+}
+
+#[test]
+fn projection_rejects_incomplete_detail_and_an_incorrect_combined_match_set() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("grid.sqlite3");
+    seed(&path, 200, true)?;
+    let mut library = Library::new(SqliteStore::open(path)?);
+    viewport::measure(&mut library, 200, 1, true)?;
+
+    // The middle row keeps the same compact fields but loses its metadata.
+    let middle = library.detail(ReferenceId(101))?.ok_or("missing detail")?;
+    let mut changed = middle.bibliography.clone();
+    changed.metadata.clear();
+    library.edit(&middle, &changed)?;
+    let err = viewport::measure(&mut library, 200, 1, true)
+        .err()
+        .ok_or("lost detail accepted")?;
+    assert_eq!(err.to_string(), "unexpected detail");
+    let edited = library.detail(middle.id)?.ok_or("missing detail")?;
+    library.edit(&edited, &middle.bibliography)?;
+
+    // ID 144 is outside the first viewport. Its tag is a branch of the OR.
+    // Only the combined query should lose an ID.
+    let topic = library
+        .list_index(
+            request(SearchFilter::TitleContains(""), 0, 1),
+            reference_application::ListScope::Active(None),
+        )?
+        .labels
+        .into_iter()
+        .find(|tag| tag.name == "Topic 1")
+        .ok_or("missing topic")?;
+    library.set_membership(topic.id, &[ReferenceId(144)], false)?;
+    let err = viewport::measure(&mut library, 200, 1, true)
+        .err()
+        .ok_or("bad query accepted")?;
+    assert_eq!(err.to_string(), "unexpected IDs for advanced");
+    Ok(())
+}
