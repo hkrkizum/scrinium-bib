@@ -79,6 +79,23 @@ cargo test --locked --workspace --doc
 | `mise run build` | 本体のワークスペースをホスト向けにリリースビルド |
 | `./scripts/dev.nu check` | ディスプレイを使わず、Nix 内でツール、SQLite、描画ライブラリ、日本語フォント、WSL 用ドライバー定義を検査 |
 
+### Linux と Windows の x64 版をビルドする
+
+Linux または WSL2 の標準シェルで次のタスクを実行すると，Nix の `cross` シェルに切り替えてリリースビルドを行います。初回はツールチェーンの取得にネットワーク接続が必要です。繰り返しビルドするときは，先に `./scripts/dev.nu cross` でシェルを開いておくと，毎回の切り替えを省けます。
+
+| コマンド | 実行ファイル |
+| --- | --- |
+| `mise run build:linux` | `target/x86_64-unknown-linux-musl/release/reference-cli` |
+| `mise run build:windows` | `target/x86_64-pc-windows-gnu/release/reference-cli.exe` |
+| `mise run library:build:linux` | `tools/gpui-probe/target/x86_64-unknown-linux-gnu/release/scrinium-bib` |
+| `mise run library:build:windows` | `tools/gpui-probe/target/x86_64-pc-windows-gnu/release/scrinium-bib.exe` |
+
+Linux 版のリンカーは [mold](https://github.com/rui314/mold#verify-that-you-are-using-mold) です。CLI は musl と SQLite を含めて完全静的リンクにし，`readelf` で動的ローダーと共有ライブラリへの依存がないことを確認します。
+
+Linux の GUI は GPUI が実行時に描画ライブラリを読み込むため，glibc などを動的にリンクします。実行には Nix ストア内の動的ローダーと共有ライブラリが必要です。ビルドした環境で `./scripts/dev.nu desktop` を開き，表の実行ファイルを起動してください。
+
+Windows 版は [mold が Windows の実行形式に対応していない](https://github.com/rui314/mold/discussions/1469)ため，MinGW-w64 を使います。SQLite と MinGW のランタイムは静的にリンクします。`msvcrt.dll` など Windows 標準の DLL は必要です。ビルド後に `objdump` で直接参照する DLL を調べ，[許可したシステム DLL](scripts/build.nu) 以外を検出するとタスクは失敗します。GUI 用の Direct3D 11 シェーダーは，GPUI に付属するソースから `vkd3d-compiler` で生成します。
+
 ### yomiyasu で文書を検査する
 
 標準シェルとデスクトップ用シェルのどちらでも Nix の Python 3（`python`，`python3`）が使えます。`mise run QA` とコミット前のフックは [同梱の yomiyasu リンター](.agents/skills/yomiyasu/scripts/yomiyasu_lint.py) で文書を検査します。

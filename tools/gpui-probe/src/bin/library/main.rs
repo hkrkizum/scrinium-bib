@@ -1,5 +1,7 @@
 //! Interactive reference registration, editing, classification and search.
 
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
 mod classification;
 mod form;
 mod pagination;
@@ -555,6 +557,9 @@ fn launch() -> Result<(), &'static str> {
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            // Use the monochrome glyph pass on Windows to avoid invisible subpixel text.
+            #[cfg(target_os = "windows")]
+            cx.set_text_rendering_mode(gpui::TextRenderingMode::Grayscale);
             Theme::change(ThemeMode::Light, None, cx);
             Theme::update(cx, |theme| {
                 #[cfg(target_os = "linux")]

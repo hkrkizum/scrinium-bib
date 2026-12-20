@@ -60,6 +60,14 @@ run         = "cargo run --locked --manifest-path tools/gpui-probe/Cargo.toml --
 description = "Build the scrinium-bib desktop app without launching it"
 run         = "cargo build --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib"
 
+[tasks."library:build:linux"]
+description = "Build the Linux x64 desktop app with mold and dynamic graphics support"
+run         = "nu --no-config-file scripts/build.nu linux --library"
+
+[tasks."library:build:windows"]
+description = "Cross-compile the Windows x64 desktop app and its D3D11 shaders"
+run         = "nu --no-config-file scripts/build.nu windows --library"
+
 [tasks."perf:library"]
 description = "Measure search and paging on 100,000 synthetic references"
 run         = "cargo run --locked --release -p reference-cli -- benchmark"
@@ -254,6 +262,14 @@ run = [
 [tasks.build]
 description = "Build the workspace in release mode on the current host"
 run         = "cargo build --locked --release --workspace"
+
+[tasks."build:linux"]
+description = "Build a fully static Linux x64 CLI with musl and mold"
+run         = "nu --no-config-file scripts/build.nu linux"
+
+[tasks."build:windows"]
+description = "Cross-compile the Windows x64 CLI with static MinGW libraries"
+run         = "nu --no-config-file scripts/build.nu windows"
 
 [tasks."deny:local"]
 description = "Check dependency bans, licenses and sources"

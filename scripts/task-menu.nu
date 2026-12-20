@@ -12,11 +12,13 @@ def menu-items []: nothing -> table {
             deny
             audit
         ]
-        Development: [build test perf:library]
+        Development: [build build:linux build:windows test perf:library]
         Setup: [welcome setup setup:desktop setup:hooks]
         Desktop: [
             library
             library:build
+            library:build:linux
+            library:build:windows
             library:check
             gpu:gpui
             gpu:check

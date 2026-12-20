@@ -18,6 +18,14 @@
         overlays = [ rust-overlay.overlays.default ];
       };
       rust = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
+      crossRust = rust.override {
+        targets = [
+          "x86_64-unknown-linux-musl"
+          "x86_64-pc-windows-gnu"
+        ];
+      };
+      musl = pkgs.pkgsCross.musl64.stdenv.cc;
+      win = pkgs.pkgsCross.mingw-msvcrt-x86_64;
       tools = import ./nix/dev-tools.nix { inherit pkgs; };
       nativeBuildInputs = [
         rust
@@ -55,6 +63,30 @@
     {
       devShells.${system} = {
         default = pkgs.mkShell common;
+        cross = pkgs.mkShell (
+          common
+          // {
+            SCRINIUM_PROFILE = "cross";
+            nativeBuildInputs = [ crossRust ] ++ pkgs.lib.remove rust nativeBuildInputs;
+            buildInputs = buildInputs ++ desktopLibs;
+            packages = tools ++ [
+              pkgs.mold
+              pkgs.vkd3d
+              # windres invokes the prefixed GCC by name when embedding GPUI's manifest.
+              win.stdenv.cc
+            ];
+            # Compile bundled SQLite for each target, keeping the host compiler for build scripts.
+            CC_x86_64_unknown_linux_musl = "${musl}/bin/x86_64-unknown-linux-musl-gcc";
+            AR_x86_64_unknown_linux_musl = "${musl.bintools}/bin/x86_64-unknown-linux-musl-ar";
+            CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER = "${pkgs.mold-unwrapped}/bin/ld.mold";
+            CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS = "-C linker-flavor=ld -C link-self-contained=yes -C target-feature=+crt-static";
+            CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS = "-C linker-features=-lld -C link-arg=-fuse-ld=mold";
+            CC_x86_64_pc_windows_gnu = "${win.stdenv.cc}/bin/x86_64-w64-mingw32-gcc";
+            AR_x86_64_pc_windows_gnu = "${win.stdenv.cc.bintools}/bin/x86_64-w64-mingw32-ar";
+            CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER = "${win.stdenv.cc}/bin/x86_64-w64-mingw32-gcc";
+            CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS = "-C link-arg=-static -L native=${win.windows.pthreads}/lib";
+          }
+        );
         desktop = pkgs.mkShell (
           common
           // {

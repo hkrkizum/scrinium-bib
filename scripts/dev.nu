@@ -2,16 +2,16 @@
 
 # Start a development shell, check the flake, or print its store path for direnv.
 def --wrapped main [
-    ...args: string # Optional mode (default, desktop, check, flake-path) and Nix arguments.
+    ...args: string # Optional mode (default, desktop, cross, check, flake-path) and Nix arguments.
 ]: nothing -> nothing {
     let mode = $args | get --optional 0 | default default
     let options = match $mode {
-        "default" | "desktop" | "check" | "flake-path" => {
+        "default" | "desktop" | "cross" | "check" | "flake-path" => {
             $args | skip 1
         }
         "-c" | "--command" => { $args }
         _ => {
-            print --stderr "Usage: ./scripts/dev.nu [default|desktop] [-c command ...] or ./scripts/dev.nu check|flake-path"
+            print --stderr "Usage: ./scripts/dev.nu [default|desktop|cross] [-c command ...] or ./scripts/dev.nu check|flake-path"
             exit 2
         }
     }
@@ -32,7 +32,7 @@ def --wrapped main [
         } else if $mode == check {
             nix flake check --no-update-lock-file $"path:($flake)" ...$options
         } else {
-            let shell = if $mode == desktop { "desktop" } else { "default" }
+            let shell = if $mode in [desktop cross] { $mode } else { "default" }
             nix develop --no-update-lock-file $"path:($flake)#($shell)" ...$options
         }
     } finally {
