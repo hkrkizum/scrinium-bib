@@ -28,6 +28,12 @@ direnv reload
 
 direnv を使わない場合は `./scripts/dev.nu` で標準シェルを起動できます。
 
+### 開発シェルの起動画面
+
+direnv でプロジェクトに入ったときや `./scripts/dev.nu` で対話シェルを開いたときに，[起動バナー](scripts/welcome.nu) が表示されます。もう一度見るには `mise run welcome` を実行してください。
+
+Rust，Python，Nushell，SQLite のバージョンは起動した環境から取得します。GPUI と wgpu は[描画診断用の Cargo.lock](tools/gpui-probe/Cargo.lock) に記録されたバージョンです。デスクトップ用シェルでは Vulkan ローダーと Wayland クライアントのバージョンも表示します。
+
 ### コミット前の検査
 
 `mise run setup:hooks` は、このリポジトリの Git フック用ディレクトリに [`prepare-commit-msg`](scripts/git-hooks/prepare-commit-msg) をコピーします。クローンしたときとフックを更新したときに実行してください。`core.hooksPath` が設定済みの場合や、同名の独自フックがある場合は上書きせず停止します。

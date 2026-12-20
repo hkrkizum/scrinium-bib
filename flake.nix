@@ -43,6 +43,12 @@
         inherit nativeBuildInputs buildInputs;
         packages = tools;
         RUST_SRC_PATH = "${rust}/lib/rustlib/src/rust/library";
+        SCRINIUM_PROFILE = "default";
+        shellHook = ''
+          if [[ $- == *i* && -t 2 && -z ''${DIRENV_IN_ENVRC:-} ]]; then
+            nu --no-config-file ${./scripts/welcome.nu} >&2 || true
+          fi
+        '';
       };
     in
     {
@@ -58,8 +64,9 @@
               pkgs.vulkan-tools
             ];
             FONTCONFIG_FILE = fonts;
+            SCRINIUM_PROFILE = "desktop";
             # GPUI's Linux backends load libraries by name at runtime.
-            shellHook = ''
+            shellHook = common.shellHook + ''
               export LD_LIBRARY_PATH="${pkgs.lib.makeLibraryPath desktopLibs}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
               # Use Nix Mesa with the Windows host's D3D12 bridge under WSLg.
               if [[ -e /usr/lib/wsl/lib/libdxcore.so ]]; then

@@ -12,6 +12,12 @@ quiet       = true
 raw         = true
 run         = "nu --no-config-file scripts/task-menu.nu"
 
+[tasks.welcome]
+description = "Show the active development shell and library versions"
+quiet       = true
+raw         = true
+run         = "nu --no-config-file scripts/welcome.nu"
+
 [tasks.setup]
 alias       = "setup:check"
 description = "Verify Rust, Python and SQLite FTS5 with a Japanese title"
