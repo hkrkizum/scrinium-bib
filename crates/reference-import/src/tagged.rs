@@ -13,22 +13,23 @@ pub(super) fn parse(
     let mut fields = Fields::new();
     let mut start = 0;
     let mut offset = 0;
-    for raw in input.split_inclusive('\n') {
+    let ris = first == "TY";
+    let delimiter = if input.contains('\n') { '\n' } else { '\r' };
+    for raw in input.split_inclusive(delimiter) {
         let line = raw.trim_end();
+        let pair = line
+            .split_once('-')
+            .map(|(name, v)| (name.trim_end(), v.trim_start()))
+            .filter(|(tag, _)| {
+                !tag.is_empty()
+                    && (if ris { tag.len() == 2 } else { tag.len() <= 4 })
+                    && tag.bytes().all(|b| b.is_ascii_alphanumeric())
+            });
         if line.is_empty() {
-            if !fields.is_empty() {
+            if !ris && !fields.is_empty() {
                 rows.push(convert(&input[start..offset], std::mem::take(&mut fields)));
             }
-        } else if line.starts_with(char::is_whitespace) {
-            let (_, value) = fields.last_mut().ok_or(ParseError::Malformed)?;
-            value.push(' ');
-            value.push_str(line.trim_start());
-        } else {
-            let (name, value) = line.split_once('-').ok_or(ParseError::Malformed)?;
-            let tag = name.trim_end();
-            if tag.is_empty() || tag.len() > 4 || !tag.bytes().all(|b| b.is_ascii_alphanumeric()) {
-                return Err(ParseError::Malformed);
-            }
+        } else if let Some((tag, value)) = pair {
             if tag == first && !fields.is_empty() {
                 rows.push(convert(&input[start..offset], std::mem::take(&mut fields)));
             }
@@ -38,7 +39,19 @@ pub(super) fn parse(
                 }
                 start = offset;
             }
-            fields.push((tag, value.trim_start().into()));
+            fields.push((tag, value.into()));
+            if ris && tag == "ER" {
+                rows.push(convert(
+                    &input[start..offset + raw.len()],
+                    std::mem::take(&mut fields),
+                ));
+            }
+        } else if ris || line.starts_with(char::is_whitespace) {
+            let (_, value) = fields.last_mut().ok_or(ParseError::Malformed)?;
+            value.push(' ');
+            value.push_str(line.trim_start());
+        } else {
+            return Err(ParseError::Malformed);
         }
         offset += raw.len();
     }

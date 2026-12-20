@@ -1,6 +1,7 @@
 //! Parse bibliographic exports without touching the library or opening attachments.
 
 mod nbib;
+mod ris;
 mod tagged;
 
 use reference_domain::{Author, Bibliography, MetadataField, ReferenceKind};
@@ -11,6 +12,8 @@ use thiserror::Error;
 pub enum Format {
     /// PubMed text records.
     Nbib,
+    /// Research Information Systems tagged records.
+    Ris,
 }
 
 /// One preview row before allocating a library identity or citation key.
@@ -56,6 +59,7 @@ pub fn parse(format: Format, bytes: &[u8]) -> Result<Vec<ImportedRecord>, ParseE
     }
     let mut rows = match format {
         Format::Nbib => tagged::parse(text, "PMID", nbib::record)?,
+        Format::Ris => tagged::parse(text, "TY", ris::record)?,
     };
     if rows.is_empty() {
         return Err(ParseError::Empty);
