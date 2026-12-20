@@ -3,11 +3,14 @@ use std::sync::mpsc::{SyncSender, sync_channel};
 use std::thread::{self, JoinHandle};
 
 use reference_application::{
-    BrowsePage, EditError, LabelError, Library, RegistrationError, SearchFilter, SearchRequest,
-    SearchSort, TrashEntry, TrashError,
+    EditError, LabelError, Library, ListIndex, ListRow, ListScope, RegistrationError, SearchFilter,
+    SearchRequest, SearchSort, TrashEntry, TrashError,
 };
 use reference_domain::{Bibliography, Label, LabelId, LabelKind, Reference, ReferenceId};
 use reference_storage::SqliteStore;
+
+#[cfg(test)]
+use reference_application::BrowsePage;
 
 /// Owned inputs that can leave the UI thread.
 pub(super) enum Command {
@@ -35,6 +38,23 @@ pub(super) enum Command {
     MoveToTrash(Vec<ReferenceId>),
     Restore(Vec<TrashEntry>),
     DeletePermanently(Vec<TrashEntry>),
+    Index(Query),
+    Rows {
+        generation: u64,
+        start: usize,
+        ids: Vec<ReferenceId>,
+        trash: bool,
+    },
+    Detail {
+        generation: u64,
+        id: ReferenceId,
+    },
+    Keys {
+        generation: u64,
+        ids: Vec<ReferenceId>,
+        formatted: bool,
+    },
+    #[cfg(test)]
     Search(Query),
 }
 
@@ -137,6 +157,26 @@ pub(super) enum Event {
     LabelSaved(Result<Label, Failure>),
     MembershipSet(Result<(), Failure>),
     TrashChanged(Result<(), Failure>),
+    Index {
+        generation: u64,
+        result: Result<ListIndex, Failure>,
+    },
+    Rows {
+        generation: u64,
+        start: usize,
+        result: Result<Vec<ListRow>, Failure>,
+    },
+    Detail {
+        generation: u64,
+        id: ReferenceId,
+        result: Result<Option<Box<Reference>>, Failure>,
+    },
+    Keys {
+        generation: u64,
+        formatted: bool,
+        result: Result<Vec<String>, Failure>,
+    },
+    #[cfg(test)]
     Searched {
         generation: u64,
         result: Result<BrowsePage, Failure>,
@@ -166,7 +206,15 @@ impl Worker {
                 };
                 let mut library = Library::new(store);
                 for command in requests {
-                    if events.is_closed() && matches!(command, Command::Search(_)) {
+                    if events.is_closed()
+                        && matches!(
+                            command,
+                            Command::Index(_)
+                                | Command::Rows { .. }
+                                | Command::Detail { .. }
+                                | Command::Keys { .. }
+                        )
+                    {
                         continue;
                     }
                     let event = execute(&mut library, command);
@@ -237,6 +285,47 @@ fn execute(library: &mut Library<SqliteStore>, command: Command) -> Event {
         Command::DeletePermanently(entries) => {
             Event::TrashChanged(library.delete_permanently(&entries).map_err(Failure::from))
         }
+        Command::Index(query) => {
+            let scope = match query.scope {
+                Scope::All => ListScope::Active(None),
+                Scope::Label(id) => ListScope::Active(Some(id)),
+                Scope::Trash => ListScope::Trash,
+            };
+            Event::Index {
+                generation: query.generation,
+                result: library
+                    .list_index(query.request(), scope)
+                    .map_err(|_| Failure::Storage),
+            }
+        }
+        Command::Rows {
+            generation,
+            start,
+            ids,
+            trash,
+        } => Event::Rows {
+            generation,
+            start,
+            result: library.list_rows(&ids, trash).map_err(|_| Failure::Storage),
+        },
+        Command::Detail { generation, id } => Event::Detail {
+            generation,
+            id,
+            result: library
+                .detail(id)
+                .map(|item| item.map(Box::new))
+                .map_err(|_| Failure::Storage),
+        },
+        Command::Keys {
+            generation,
+            ids,
+            formatted,
+        } => Event::Keys {
+            generation,
+            formatted,
+            result: library.list_keys(&ids).map_err(|_| Failure::Storage),
+        },
+        #[cfg(test)]
         Command::Search(query) => {
             let request = query.request();
             let result = match query.scope {

@@ -122,3 +122,14 @@ conflict	別の変更があります。キャンセルして最新の文献を�
 not-found	対象の文献が見つかりません。入力内容は保持しています。
 unavailable	ライブラリを開けません。保存先を確認してください。
 search-error	検索できませんでした。もう一度お試しください。
+rank	順位
+lead	筆頭著者
+columns	列と幅
+continuous	連続
+paged	ページ
+keys-copied	コピー済み
+copy-key	キーをコピー
+copy-citation	引用をコピー
+pick-all	表示行を選択
+pane-widths	左右のペイン幅
+done	完了

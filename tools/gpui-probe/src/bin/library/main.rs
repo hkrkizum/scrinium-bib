@@ -5,9 +5,11 @@
 mod classification;
 mod editor_settings;
 mod form;
+mod layout;
 mod metadata_editor;
 mod pagination;
 mod selection;
+mod table;
 mod view;
 mod worker;
 
@@ -21,7 +23,7 @@ use gpui_kit::component::{
     Theme, ThemeMode,
     input::{InputEvent, InputState, TextareaState},
 };
-use reference_application::{SearchResults, SearchSort};
+use reference_application::SearchSort;
 use reference_domain::{Author, Reference, ReferenceId, ReferenceKind};
 
 use crate::classification::Classification;
@@ -225,7 +227,9 @@ struct LibraryView {
     page_input: Entity<InputState>,
     list_scroll: UniformListScrollHandle,
     query: Query,
-    results: SearchResults,
+    results: table::Table,
+    layout: layout::Layout,
+    list_focus: gpui::FocusHandle,
     selected: Option<ReferenceId>,
     search_failed: bool,
     unavailable: bool,
@@ -236,6 +240,7 @@ impl LibraryView {
         worker: Worker,
         events: async_channel::Receiver<Event>,
         editor_settings: EditorSettings,
+        layout: layout::Layout,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -252,7 +257,7 @@ impl LibraryView {
             }
         })
         .detach();
-        let page_input = cx.new(|cx| InputState::new(window, cx));
+        let page_input = cx.new(|cx| InputState::new(window, cx).placeholder(label("rank")));
         cx.subscribe_in(
             &page_input,
             window,
@@ -327,7 +332,9 @@ impl LibraryView {
                 limit: pagination::PAGE_SIZE,
                 generation: 0,
             },
-            results: SearchResults::default(),
+            results: table::Table::default(),
+            layout,
+            list_focus: cx.focus_handle().tab_stop(true),
             selected: None,
             search_failed: false,
             unavailable: false,
@@ -344,8 +351,12 @@ impl LibraryView {
         self.classification.selection.cancel_delete();
         self.query.generation += 1;
         self.query.offset = offset;
-        self.results.begin(&self.query.request());
-        self.search_failed = self.send(Command::Search(self.query.clone())).is_err();
+        self.results.ready = false;
+        self.results.pending = false;
+        self.results.detail = None;
+        self.results.notice = None;
+        self.results.rows.clear();
+        self.search_failed = self.send(Command::Index(self.query.clone())).is_err();
         cx.notify();
     }
 
@@ -362,14 +373,16 @@ impl LibraryView {
         if input.is_composing() {
             return None;
         }
-        pagination::offset_for_page(&input.value(), page.total)
+        if page.paged {
+            pagination::offset_for_page(&input.value(), page.total())
+        } else {
+            pagination::offset_for_rank(&input.value(), page.total())
+        }
     }
 
     fn jump_to_page(&mut self, cx: &mut Context<Self>) {
-        if let Some(offset) = self.page_target(cx)
-            && offset != self.query.offset
-        {
-            self.load(offset, cx);
+        if let Some(offset) = self.page_target(cx) {
+            self.reveal(offset as usize, ScrollStrategy::Top, cx);
         }
     }
 
@@ -380,10 +393,16 @@ impl LibraryView {
     fn shortcut(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
         let narrow = Self::narrow(window);
+        if self.table_key(event, window, cx) {
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         if event.is_held
             || self.in_trash()
             || event.prefer_character_input
             || self.page_input.read(cx).is_composing()
+            || self.search.read(cx).is_composing()
             || self.editor.saving
             || (self.classification.form.is_some() && (!narrow || !self.show_editor))
         {
@@ -393,11 +412,8 @@ impl LibraryView {
             let Some(page) = self.results.current() else {
                 return;
             };
-            let id = selection::edit_target(
-                self.selected,
-                page.total,
-                page.records.iter().map(|work| work.id),
-            );
+            let visible = page.ids.get(page.visible.clone()).unwrap_or_default();
+            let id = selection::edit_target(self.selected, page.total(), visible.iter().copied());
             if let Some(id) = id
                 && !self.search.read(cx).is_composing()
                 && !self.editor.composing(cx)
@@ -417,7 +433,7 @@ impl LibraryView {
         cx.stop_propagation();
     }
 
-    fn begin_edit(&mut self, id: ReferenceId, window: &mut Window, cx: &mut Context<Self>) {
+    fn begin_edit(&mut self, id: ReferenceId, _window: &mut Window, cx: &mut Context<Self>) {
         if self.in_trash()
             || self.editing.is_some()
             || self.editor.saving
@@ -426,20 +442,36 @@ impl LibraryView {
         {
             return;
         }
-        let Some(original) = self
-            .results
-            .current()
-            .and_then(|page| page.records.iter().find(|record| record.id == id))
-        else {
+        if !self.results.ready || self.results.rank(id).is_none() {
             return;
-        };
-        let editor = Editor::new(Draft::from(original), &self.editor_settings, window, cx);
+        }
+        self.selected = Some(id);
+        if !self.results.picks.contains(id) {
+            self.results.picks.pick(&[id], 0, false, false);
+        }
+        if self
+            .send(Command::Detail {
+                generation: self.query.generation,
+                id,
+            })
+            .is_ok()
+        {
+            self.results.detail = Some(id);
+        } else {
+            self.editor.message = Some("failed");
+        }
+        cx.notify();
+    }
+
+    fn open_detail(&mut self, original: Reference, window: &mut Window, cx: &mut Context<Self>) {
+        let id = original.id;
+        let editor = Editor::new(Draft::from(&original), &self.editor_settings, window, cx);
         editor
             .title
             .input
             .update(cx, |input, cx| input.focus(window, cx));
         self.editing = Some(EditSession {
-            original: original.clone(),
+            original,
             registration: std::mem::replace(&mut self.editor, editor),
         });
         self.selected = Some(id);
@@ -500,6 +532,7 @@ impl LibraryView {
                 self.reset_editor(window, cx);
                 self.editor.message = Some(message);
                 self.selected = Some(id);
+                self.results.picks.pick(&[id], 0, false, false);
                 // The user may have started another search while saving.
                 self.load(self.query.offset, cx);
             }
@@ -522,43 +555,91 @@ impl LibraryView {
             Event::MembershipSet(result) | Event::TrashChanged(result) => {
                 self.action_done(result, cx)
             }
-            Event::Searched { generation, result } if generation == self.query.generation => {
-                match result {
-                    Ok(data) => {
-                        let offset = pagination::clamp_offset(self.query.offset, data.page.total);
-                        if offset != self.query.offset && data.page.total > 0 {
-                            self.load(offset, cx);
-                            return;
-                        }
-                        self.query.offset = offset;
-                        self.page_input.update(cx, |input, cx| {
-                            input.set_value(
-                                pagination::page_number(offset).to_string(),
-                                window,
-                                cx,
-                            );
-                        });
-                        self.list_scroll = UniformListScrollHandle::new();
-                        if let Some(row) = data
-                            .page
-                            .records
-                            .iter()
-                            .position(|work| Some(work.id) == self.selected)
-                        {
-                            self.list_scroll.scroll_to_item(row, ScrollStrategy::Center);
-                        }
-                        self.classification.labels = data.labels;
-                        self.classification.selection.refresh(
-                            data.page.records.iter().map(|work| work.id),
-                            data.memberships,
-                            data.trash_entries,
-                        );
-                        self.results.accept(data.page);
+
+            Event::Index { generation, result } if generation == self.query.generation => {
+                if let Ok(index) = result {
+                    self.classification.labels = index.labels;
+                    self.results.ids = index.ids;
+                    self.results.ready = true;
+                    self.results.picks.retain(&self.results.ids);
+                    let rank = self.selected.and_then(|id| self.results.rank(id));
+                    if rank.is_none() {
+                        self.selected = None;
                     }
-                    Err(_) => self.search_failed = true,
+                    let start = rank.unwrap_or_else(|| {
+                        pagination::clamp_offset(self.query.offset, self.results.total()) as usize
+                    });
+                    self.list_scroll = UniformListScrollHandle::new();
+                    self.classification.selection.clear();
+                    self.page_input
+                        .update(cx, |input, cx| input.set_value("", window, cx));
+                    self.reveal(start, ScrollStrategy::Center, cx);
+                } else {
+                    self.search_failed = true;
                 }
             }
+            Event::Rows {
+                generation,
+                start,
+                result,
+            } if generation == self.query.generation => {
+                self.results.pending = false;
+                if let Ok(rows) = result {
+                    if !self.results.wanted(start, rows.len()) {
+                        self.fetch_visible(cx);
+                        return;
+                    }
+                    let links = rows
+                        .iter()
+                        .flat_map(|row| row.labels.iter().map(move |&label| (row.id, label)))
+                        .collect();
+                    let trash = rows.iter().filter_map(|row| row.trash).collect();
+                    self.classification.selection.refresh(
+                        rows.iter().map(|row| row.id),
+                        links,
+                        trash,
+                    );
+                    self.results.start = start;
+                    self.results.rows = rows;
+                    self.fetch_visible(cx);
+                } else {
+                    self.search_failed = true;
+                    self.results.ready = false;
+                }
+            }
+            Event::Detail {
+                generation,
+                id,
+                result,
+            } if generation == self.query.generation && self.results.detail == Some(id) => {
+                self.results.detail = None;
+                if self.selected == Some(id)
+                    && self.editing.is_none()
+                    && !self.editor.saving
+                    && !self.in_trash()
+                    && !self.classification.busy()
+                {
+                    match result {
+                        Ok(Some(original)) => self.open_detail(*original, window, cx),
+                        Ok(None) => self.editor.message = Some("not-found"),
+                        Err(_) => self.editor.message = Some("failed"),
+                    }
+                }
+            }
+            Event::Keys {
+                generation,
+                formatted,
+                result,
+            } if generation == self.query.generation => match result {
+                Ok(keys) => self.write_keys(keys, formatted, cx),
+                Err(_) => self.results.notice = Some("action-failed"),
+            },
+            #[cfg(test)]
             Event::Searched { .. } => return,
+            Event::Index { .. }
+            | Event::Rows { .. }
+            | Event::Detail { .. }
+            | Event::Keys { .. } => return,
             Event::OpenFailed => {
                 self.unavailable = true;
                 self.classification.pending = None;
@@ -588,6 +669,7 @@ fn launch() -> Result<(), &'static str> {
         PathBuf::from("local/scrinium.sqlite3")
     };
     let editor_settings = EditorSettings::load(&path);
+    let layout = layout::Layout::load(&path);
     let (worker, events) = Worker::start(path).map_err(|_| "Library worker unavailable.")?;
     gpui_kit::application()
         .with_quit_mode(gpui::QuitMode::Explicit)
@@ -622,7 +704,7 @@ fn launch() -> Result<(), &'static str> {
             };
             let opening = gpui_kit::open_window(options, cx, move |window, cx| {
                 window.set_window_title("Scrinium Bib");
-                cx.new(|cx| LibraryView::new(worker, events, editor_settings, window, cx))
+                cx.new(|cx| LibraryView::new(worker, events, editor_settings, layout, window, cx))
             });
             cx.spawn(async move |_| {
                 if opening.await.is_err() {

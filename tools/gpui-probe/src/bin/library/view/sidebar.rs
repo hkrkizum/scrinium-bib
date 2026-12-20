@@ -268,7 +268,7 @@ impl LibraryView {
     pub(super) fn sidebar(&self, cx: &Context<Self>) -> Div {
         v_flex()
             .h_full()
-            .w(px(228.))
+            .w(px(self.layout.left as f32))
             .flex_shrink_0()
             .bg(rgb(PAPER))
             .border_r_1()

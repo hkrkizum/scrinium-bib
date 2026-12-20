@@ -1,5 +1,6 @@
 //! GPUI presentation. Rendering reads the last accepted page, never the store.
 
+mod grid;
 mod metadata;
 mod sidebar;
 
@@ -9,7 +10,6 @@ use gpui_kit::{
     component::{
         Disableable as _, Sizable as _,
         button::{Button, ButtonVariants as _},
-        checkbox::Checkbox,
         h_flex,
         input::{Input, Textarea},
         menu::{DropdownMenu as _, PopupMenuItem},
@@ -18,7 +18,6 @@ use gpui_kit::{
     },
 };
 use reference_application::SearchSort;
-use reference_domain::{Author, LabelKind, Reference};
 
 use crate::{
     AuthorFields, Editor, LibraryView, TextField, label, pagination,
@@ -292,7 +291,7 @@ impl LibraryView {
                     .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
             );
         v_flex()
-            .w(px(396.))
+            .w(px(self.layout.right as f32))
             .h_full()
             .flex_shrink_0()
             .border_l_1()
@@ -459,7 +458,7 @@ impl LibraryView {
                                 .px_2()
                                 .py_1()
                                 .text_size(px(13.))
-                                .child(format!("{} {}", page.total, label("count"))),
+                                .child(format!("{} {}", page.total(), label("count"))),
                         )
                     })
                     .child(div().flex_1())
@@ -484,140 +483,6 @@ impl LibraryView {
                             .on_click(cx.listener(|this, _, _, cx| this.search(cx))),
                     ),
             )
-    }
-
-    fn row(&self, work: &Reference, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let id = work.id;
-        let selection = &self.classification.selection;
-        let labels = self
-            .classification
-            .labels
-            .iter()
-            .filter(|item| selection.contains(id, item.id))
-            .map(|item| match item.kind {
-                LabelKind::Tag => format!("#{}", item.name),
-                LabelKind::Collection => item.name.clone(),
-            })
-            .collect::<Vec<_>>()
-            .join("    ");
-        let bib = &work.bibliography;
-        let authors = bib
-            .authors
-            .iter()
-            .map(|author| match author {
-                Author::Organization(name) => name.clone(),
-                Author::Person { family, given } => format!("{family} {given}").trim().to_string(),
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
-        let details = [
-            Some(authors),
-            bib.year.map(|year| year.to_string()),
-            bib.container_title.clone(),
-        ]
-        .into_iter()
-        .flatten()
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join("  /  ");
-        let key = work.citation_key.as_str().to_owned();
-        let checked = selection.checked.contains(&id);
-        let highlighted = if self.in_trash() {
-            checked
-        } else {
-            self.selected == Some(id)
-        };
-        h_flex()
-            .id(("row", id.0 as u64))
-            .w_full()
-            .h(px(90.))
-            .gap_3()
-            .px_3()
-            .border_b_1()
-            .border_color(rgb(LINE))
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(0xf1f7f6)))
-            .when(highlighted, |row| row.bg(rgb(TINT)))
-            .child(
-                Checkbox::new("check")
-                    .checked(checked)
-                    .accessibility_label(label("select-work"))
-                    .on_change(cx.listener(move |this, checked: &bool, _, cx| {
-                        this.classification.selection.set(id, *checked);
-                        if this.classification.form.is_none() {
-                            this.classification.feedback = None;
-                        }
-                        cx.notify();
-                    })),
-            )
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap_1()
-                    .child(
-                        div()
-                            .truncate()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(bib.title.clone()),
-                    )
-                    .when(!details.is_empty(), |col| {
-                        col.child(
-                            div()
-                                .truncate()
-                                .text_color(rgb(MUTED))
-                                .text_size(px(13.))
-                                .child(details),
-                        )
-                    })
-                    .when(!labels.is_empty(), |col| {
-                        col.child(
-                            div()
-                                .truncate()
-                                .text_size(px(12.))
-                                .text_color(rgb(ACCENT))
-                                .child(labels),
-                        )
-                    }),
-            )
-            .child(
-                div()
-                    .max_w(px(122.))
-                    .truncate()
-                    .text_size(px(13.))
-                    .text_color(rgb(ACCENT))
-                    .child(key),
-            )
-            .when(!self.in_trash(), |row| {
-                row.child(
-                    Button::new("edit")
-                        .small()
-                        .ghost()
-                        .icon(IconName::Pencil)
-                        .label(label("edit"))
-                        .tooltip(label("edit-hint"))
-                        .disabled(
-                            self.editing.is_some()
-                                || self.editor.saving
-                                || self.unavailable
-                                || self.classification.busy(),
-                        )
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.begin_edit(id, window, cx);
-                        })),
-                )
-            })
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if this.in_trash() {
-                    // A checkbox click can reach the row too. Use the rendered
-                    // value so both handlers target the same state.
-                    this.classification.selection.set(id, !checked);
-                    this.classification.feedback = None;
-                } else {
-                    this.selected = Some(id);
-                }
-                cx.notify();
-            }))
     }
 
     fn trash_actions(&self, cx: &Context<Self>) -> Div {
@@ -692,58 +557,90 @@ impl LibraryView {
         }
     }
 
-    fn page_controls(&self, total: u64, end: u64, cx: &Context<Self>) -> Div {
-        let pages = pagination::page_count(total);
+    fn page_controls(&self, cx: &Context<Self>) -> Div {
+        let page = &self.results;
+        let paged = page.paged;
         let target = self.page_target(cx);
+        let total = page.total();
+        let position = if paged {
+            format!(
+                "{} / {}",
+                pagination::page_number(self.query.offset),
+                pagination::page_count(total)
+            )
+        } else {
+            format!(
+                "{}-{} / {}",
+                page.visible.start + 1,
+                page.visible.end,
+                total
+            )
+        };
         h_flex()
             .gap_1()
             .flex_shrink_0()
+            .px_2()
+            .py_1()
+            .border_t_1()
+            .border_color(rgb(LINE))
             .child(
-                Button::new("prev")
-                    .ghost()
-                    .small()
-                    .icon(IconName::ChevronLeft)
-                    .tooltip(label("prev"))
-                    .accessibility_label(label("prev"))
-                    .disabled(self.query.offset == 0)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.load(this.query.offset.saturating_sub(this.query.limit), cx)
-                    })),
+                div()
+                    .flex_1()
+                    .text_size(px(13.))
+                    .text_color(rgb(MUTED))
+                    .child(position),
             )
+            .when(paged, |d| {
+                d.child(
+                    Button::new("prev")
+                        .small()
+                        .ghost()
+                        .icon(IconName::ChevronLeft)
+                        .tooltip(label("prev"))
+                        .disabled(self.query.offset == 0)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.reveal(
+                                this.query.offset.saturating_sub(this.query.limit) as usize,
+                                gpui::ScrollStrategy::Top,
+                                cx,
+                            );
+                        })),
+                )
+            })
             .child(
-                div().w(px(66.)).child(
+                div().w(px(88.)).child(
                     Input::new(&self.page_input)
                         .small()
-                        .aria_label(label("page-number"))
-                        .disabled(pages == 1),
+                        .aria_label(label(if paged { "page-number" } else { "rank" })),
                 ),
             )
             .child(
-                div()
-                    .text_size(px(13.))
-                    .text_color(rgb(if target.is_none() { ERROR } else { MUTED }))
-                    .child(format!("/ {pages}")),
-            )
-            .child(
                 Button::new("jump")
-                    .outline()
                     .small()
+                    .outline()
                     .label(label("jump"))
-                    .disabled(target.is_none() || target == Some(self.query.offset))
+                    .disabled(target.is_none())
                     .on_click(cx.listener(|this, _, _, cx| this.jump_to_page(cx))),
             )
-            .child(
-                Button::new("next")
-                    .ghost()
-                    .small()
-                    .icon(IconName::ChevronRight)
-                    .tooltip(label("next"))
-                    .accessibility_label(label("next"))
-                    .disabled(end >= total)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.load(this.query.offset.saturating_add(this.query.limit), cx)
-                    })),
-            )
+            .when(paged, |d| {
+                d.child(
+                    Button::new("next")
+                        .small()
+                        .ghost()
+                        .icon(IconName::ChevronRight)
+                        .tooltip(label("next"))
+                        .disabled(
+                            self.query.offset.saturating_add(self.query.limit) as u64 >= total,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.reveal(
+                                this.query.offset.saturating_add(this.query.limit) as usize,
+                                gpui::ScrollStrategy::Top,
+                                cx,
+                            );
+                        })),
+                )
+            })
     }
 
     fn list(&self, cx: &Context<Self>) -> Div {
@@ -757,18 +654,40 @@ impl LibraryView {
             .overflow_hidden();
         let page = self.results.current();
         if let Some(page) = page
-            && !page.records.is_empty()
+            && !page.ids.is_empty()
         {
+            let base = if page.paged {
+                self.query.offset as usize
+            } else {
+                0
+            };
+            let length = if page.paged {
+                (page.ids.len().saturating_sub(base)).min(self.query.limit as usize)
+            } else {
+                page.ids.len()
+            };
             let list = uniform_list(
                 ("works", self.query.generation),
-                page.records.len(),
-                cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                    this.results
-                        .current()
-                        .and_then(|page| page.records.get(range))
-                        .unwrap_or_default()
-                        .iter()
-                        .map(|work| this.row(work, cx))
+                length,
+                cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                    // GPUI also asks for item zero for measurement before painting the viewport.
+                    if range.len() > 1 || length == 1 {
+                        let visible = (range.start + base)..(range.end + base);
+                        if this.results.visible != visible {
+                            if !this.results.paged {
+                                let check = &mut this.classification.selection;
+                                let shown =
+                                    this.results.ids.get(visible.clone()).unwrap_or_default();
+                                check.checked.retain(|id| shown.contains(id));
+                                check.cancel_delete();
+                            }
+                            this.results.visible = visible;
+                            this.fetch_visible(cx);
+                            cx.notify();
+                        }
+                    }
+                    range
+                        .map(|i| this.grid_row(i + base, cx))
                         .collect::<Vec<_>>()
                 }),
             )
@@ -776,52 +695,38 @@ impl LibraryView {
             .flex_1()
             .w_full()
             .min_h_0();
-            let start = self.query.offset;
-            let end = u64::from(start) + page.records.len() as u64;
-            let checked = self.classification.selection.checked.len();
-            let select_page = Checkbox::new("select-page")
-                .label(label("select-page"))
-                .checked(checked == page.records.len())
-                .indeterminate(checked != 0 && checked < page.records.len())
-                .on_change(cx.listener(|this, checked: &bool, _, cx| {
-                    if let Some(page) = this.results.current() {
-                        for work in &page.records {
-                            this.classification.selection.set(work.id, *checked);
-                        }
-                        if this.classification.form.is_none() {
-                            this.classification.feedback = None;
-                        }
-                        cx.notify();
-                    }
-                }));
-            let pager = h_flex()
-                .flex_wrap()
-                .flex_shrink_0()
-                .justify_between()
-                .gap_2()
-                .px_3()
-                .py_2()
-                .border_t_1()
-                .border_color(rgb(LINE))
-                .child(
-                    h_flex().gap_3().child(select_page).child(
-                        div()
-                            .text_color(rgb(MUTED))
-                            .text_size(px(13.))
-                            .child(format!(
-                                "{}-{} / {} {}",
-                                u64::from(start) + 1,
-                                end,
-                                page.total,
-                                label("count")
-                            )),
-                    ),
-                )
-                .child(self.page_controls(page.total, end, cx));
+            let width = self
+                .layout
+                .columns
+                .iter()
+                .filter(|c| c.visible)
+                .map(|c| u32::from(c.width))
+                .sum::<u32>()
+                + 72;
             return panel
-                .when(self.in_trash(), |panel| panel.child(self.trash_actions(cx)))
-                .child(list)
-                .child(pager);
+                .when(self.in_trash(), |p| p.child(self.trash_actions(cx)))
+                .child(self.modes(cx))
+                .when(self.layout.open, |p| p.child(self.settings(cx)))
+                .child(
+                    v_flex()
+                        .id("table-scroll")
+                        .track_focus(&self.list_focus)
+                        .focus(|s| s.border_color(rgb(ACCENT)))
+                        .border_1()
+                        .border_color(rgb(LINE))
+                        .overflow_x_scroll()
+                        .flex_1()
+                        .min_h_0()
+                        .child(
+                            v_flex()
+                                .min_w(px(width as f32))
+                                .w_full()
+                                .h_full()
+                                .child(self.grid_header(cx))
+                                .child(list),
+                        ),
+                )
+                .child(self.page_controls(cx));
         }
         let (title, hint) = if self.unavailable {
             ("unavailable", None)

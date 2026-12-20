@@ -15,6 +15,11 @@ pub(crate) fn page_number(offset: u32) -> u32 {
 
 /// Accept ASCII or full-width digits only if the page exists and its offset fits.
 pub(crate) fn offset_for_page(input: &str, total: u64) -> Option<u32> {
+    offset_for_rank(input, page_count(total))?.checked_mul(PAGE_SIZE)
+}
+
+/// Convert the one-based visible rank into a zero-based row.
+pub(crate) fn offset_for_rank(input: &str, total: u64) -> Option<u32> {
     let page = input.trim().chars().try_fold(0_u32, |value, c| {
         let digit = match c {
             '\u{ff10}'..='\u{ff19}' => u32::from(c) - 0xff10,
@@ -22,7 +27,7 @@ pub(crate) fn offset_for_page(input: &str, total: u64) -> Option<u32> {
         };
         value.checked_mul(10)?.checked_add(digit)
     })?;
-    let offset = page.checked_sub(1)?.checked_mul(PAGE_SIZE)?;
+    let offset = page.checked_sub(1)?;
     (u64::from(offset) < total).then_some(offset)
 }
 
@@ -39,6 +44,8 @@ mod tests {
     #[test]
     fn jumps_to_first_middle_arbitrary_and_last_pages_of_a_large_library() {
         assert_eq!(page_count(100_000), 2_000);
+        assert_eq!(offset_for_rank("61701", 100_000), Some(61_700));
+        assert_eq!(offset_for_rank("100001", 100_000), None);
         for (page, offset) in [(1, 0), (1001, 50_000), (1235, 61_700), (2000, 99_950)] {
             assert_eq!(offset_for_page(&page.to_string(), 100_000), Some(offset));
             assert_eq!(page_number(offset), page);
