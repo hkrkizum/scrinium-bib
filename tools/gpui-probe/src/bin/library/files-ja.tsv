@@ -64,3 +64,5 @@ unit	件
 hint	外部アプリで編集した後は「変更を反映」を押してください。
 panel-one	PDF を 1 件ずつドロップしてください。
 panel-drop	ここに PDF をドロップして本文を添付
+panel-path-hint	PDF のフルパス
+panel-no-picker	ファイル選択を開けません。パスを貼り付けるか，PDF をドロップしてください。

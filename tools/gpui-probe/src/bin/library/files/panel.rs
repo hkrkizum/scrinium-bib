@@ -3,13 +3,14 @@
 use std::path::PathBuf;
 
 use gpui::{
-    Context, Div, EventEmitter, ExternalPaths, FontWeight, PathPromptOptions, Window, div,
+    Context, Div, Entity, EventEmitter, ExternalPaths, FontWeight, PathPromptOptions, Window, div,
     prelude::*, px, rgb,
 };
 use gpui_kit::component::{
     Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
+    input::{Input, InputEvent, InputState},
     spinner::Spinner,
     v_flex,
 };
@@ -17,6 +18,16 @@ use reference_domain::ReferenceId;
 use reference_storage::{Attachment, AttachmentRole};
 
 use crate::files::{Action, can_open, default_role, open_files, role_name, run, text};
+
+fn pasted_path(value: &str) -> Option<PathBuf> {
+    let value = value.trim();
+    let path = ['"', '\'']
+        .into_iter()
+        .find_map(|quote| value.strip_prefix(quote)?.strip_suffix(quote))
+        .unwrap_or(value);
+    let path = PathBuf::from(path);
+    (path.is_absolute() && !value.chars().any(char::is_control)).then_some(path)
+}
 
 /// Keep the library open for the copy and refresh the table after success.
 pub(crate) enum AttachmentsChanged {
@@ -30,6 +41,7 @@ pub(crate) struct AttachmentPanel {
     id: ReferenceId,
     items: Vec<Attachment>,
     busy: bool,
+    manual: Option<Entity<InputState>>,
     error: Option<&'static str>,
 }
 
@@ -43,6 +55,7 @@ impl AttachmentPanel {
             id,
             items: Vec::new(),
             busy: false,
+            manual: None,
             error: None,
         };
         panel.start(Action::Load, cx);
@@ -73,6 +86,9 @@ impl AttachmentPanel {
                 }
                 match result {
                     Ok(outcome) => {
+                        if writing.is_some() {
+                            this.manual = None;
+                        }
                         if let Some(items) = outcome.items {
                             this.items = items;
                         }
@@ -95,7 +111,32 @@ impl AttachmentPanel {
         cx.notify();
     }
 
-    fn pick(&mut self, cx: &mut Context<Self>) {
+    fn submit_path(&mut self, cx: &mut Context<Self>) {
+        let Some(field) = &self.manual else { return };
+        if self.busy || field.read(cx).is_composing() {
+            return;
+        }
+        if let Some(path) = pasted_path(&field.read(cx).value()) {
+            self.start(Action::AttachPdf(path), cx);
+        } else {
+            self.error = Some(text("panel-path-hint"));
+            cx.notify();
+        }
+    }
+
+    fn manual_path(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let field = cx.new(|cx| InputState::new(window, cx).placeholder(text("panel-path-hint")));
+        cx.subscribe(&field, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                this.submit_path(cx);
+            }
+        })
+        .detach();
+        field.update(cx, |input, cx| input.focus(window, cx));
+        self.manual = Some(field);
+    }
+
+    fn pick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
@@ -107,10 +148,10 @@ impl AttachmentPanel {
             multiple: false,
             prompt: Some(text("add").into()),
         });
-        cx.spawn(async move |view, cx| {
+        cx.spawn_in(window, async move |view, cx| {
             let answer = pending.await;
             // A dismissed panel can no longer confirm a file choice.
-            let _ = view.update(cx, |this, cx| {
+            let _ = view.update_in(cx, |this, window, cx| {
                 this.busy = false;
                 match answer {
                     Ok(Ok(Some(paths))) => {
@@ -119,7 +160,7 @@ impl AttachmentPanel {
                         }
                     }
                     Ok(Ok(None)) => {}
-                    _ => this.error = Some(text("picker-failed")),
+                    _ => this.manual_path(window, cx),
                 }
                 cx.notify();
             });
@@ -200,10 +241,21 @@ impl Render for AttachmentPanel {
                         Button::new("detail-add")
                             .small()
                             .outline()
-                            .label(text("panel-add"))
-                            .tooltip(text(hint))
+                            .label(if self.manual.is_some() {
+                                crate::label("cancel")
+                            } else {
+                                text("panel-add")
+                            })
                             .disabled(self.busy)
-                            .on_click(cx.listener(|this, _, _, cx| this.pick(cx))),
+                            .when(self.manual.is_none(), |button| button.tooltip(text(hint)))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                if this.manual.take().is_some() {
+                                    this.error = None;
+                                    cx.notify();
+                                } else {
+                                    this.pick(window, cx);
+                                }
+                            })),
                     )
                     .child(
                         Button::new("detail-manage")
@@ -216,13 +268,65 @@ impl Render for AttachmentPanel {
                             })),
                     ),
             )
+            .when_some(self.manual.as_ref(), |panel, field| {
+                panel
+                    .child(
+                        div()
+                            .text_color(rgb(0x566976))
+                            .child(text("panel-no-picker")),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .child(
+                                div().flex_1().min_w_0().child(
+                                    Input::new(field)
+                                        .small()
+                                        .aria_label(text("panel-path-hint"))
+                                        .disabled(self.busy),
+                                ),
+                            )
+                            .child(
+                                Button::new("attach-path")
+                                    .small()
+                                    .primary()
+                                    .label(text("panel-add"))
+                                    .tooltip(text(hint))
+                                    .disabled(self.busy)
+                                    .on_click(cx.listener(|this, _, _, cx| this.submit_path(cx))),
+                            ),
+                    )
+            })
             .when(
-                self.items.is_empty() && self.error.is_none() && !self.busy,
+                self.manual.is_none()
+                    && self.items.is_empty()
+                    && self.error.is_none()
+                    && !self.busy,
                 |panel| panel.child(div().text_color(rgb(0x566976)).child(text("panel-drop"))),
             )
             .when_some(self.error, |panel, message| {
                 panel.child(div().text_color(rgb(0xa23423)).child(message))
             })
             .children(self.items.iter().map(|file| self.row(file, cx)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pasted_file_is_one_absolute_path_with_optional_shell_quotes() {
+        let value = std::env::temp_dir()
+            .join("Research Files")
+            .join("Article.PDF");
+        for quote in ["", "'", "\""] {
+            let input = format!(" {quote}{}{quote} ", value.display());
+            assert_eq!(pasted_path(&input).as_ref(), Some(&value));
+        }
+        assert!(pasted_path("   ").is_none());
+        assert!(pasted_path("local.pdf").is_none());
+        assert!(pasted_path(&format!("{}\n{}", value.display(), value.display())).is_none());
+        assert!(pasted_path("https://example.test/file.pdf").is_none());
     }
 }
