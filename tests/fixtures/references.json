@@ -1,0 +1,25 @@
+[
+  {
+    "id": "study2024a",
+    "type": "article-journal",
+    "title": "うつ症状の回答パターンと尺度得点",
+    "author": [{"family": "山田", "given": "太郎"}],
+    "issued": {"date-parts": [[2024]]},
+    "container-title": "試験用雑誌"
+  },
+  {
+    "id": "study2024b",
+    "type": "article-journal",
+    "title": "PHQ-9 と HAM-D の一致度と κ",
+    "author": [{"family": "山田", "given": "太郎"}],
+    "issued": {"date-parts": [[2024]]},
+    "container-title": "試験用雑誌"
+  },
+  {
+    "id": "group2025",
+    "type": "report",
+    "title": "試験用の評価方法報告書",
+    "author": [{"literal": "試験用研究班"}],
+    "issued": {"date-parts": [[2025]]}
+  }
+]

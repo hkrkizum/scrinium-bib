@@ -1,0 +1,8 @@
+CREATE TABLE trash (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    work_id INTEGER NOT NULL UNIQUE REFERENCES works(id)
+) STRICT;
+
+CREATE TABLE retired_keys (
+    citation_key TEXT PRIMARY KEY
+) STRICT;

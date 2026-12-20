@@ -1,0 +1,752 @@
+//! Interactive reference registration, editing, classification and search.
+
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
+mod classification;
+mod editor_settings;
+mod files;
+mod form;
+mod imports;
+mod layout;
+mod metadata_editor;
+mod pagination;
+mod selection;
+mod table;
+mod view;
+mod viewer;
+mod worker;
+
+use std::{collections::HashMap, path::PathBuf, sync::LazyLock};
+
+use gpui::{
+    App, Bounds, Context, Entity, KeyDownEvent, ScrollStrategy, UniformListScrollHandle, Window,
+    WindowBounds, WindowOptions, prelude::*, px, rgb, size,
+};
+use gpui_kit::component::{
+    Theme, ThemeMode,
+    input::{InputEvent, InputState, TextareaState},
+};
+use reference_application::SearchSort;
+use reference_domain::{Author, Reference, ReferenceId, ReferenceKind};
+
+use crate::classification::Classification;
+use crate::editor_settings::EditorSettings;
+use crate::form::{Draft, FormError};
+use crate::worker::{Command, Event, Failure, Query, Scope, SearchField, Worker};
+
+fn label(key: &'static str) -> &'static str {
+    static TEXT: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| {
+        include_str!("ja.tsv")
+            .lines()
+            .chain(include_str!("editor-ja.tsv").lines())
+            .filter_map(|line| line.split_once('\t'))
+            .collect()
+    });
+    TEXT.get(key).copied().unwrap_or(key)
+}
+
+struct TextField {
+    input: Entity<InputState>,
+    original: String,
+}
+
+impl TextField {
+    fn new(hint: &'static str, original: String, window: &mut Window, cx: &mut App) -> Self {
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(label(hint))
+                .default_value(form::single_line(&original))
+        });
+        Self { input, original }
+    }
+
+    fn value(&self, cx: &App) -> String {
+        form::field_value(&self.original, &self.input.read(cx).value())
+    }
+}
+
+struct AuthorFields {
+    saved: bool,
+    organization: bool,
+    family: TextField,
+    given: TextField,
+    group: TextField,
+}
+
+impl AuthorFields {
+    fn new(author: Option<Author>, window: &mut Window, cx: &mut App) -> Self {
+        let saved = author.is_some();
+        let organization = matches!(author, Some(Author::Organization(_)));
+        let (family, given, group) = match author {
+            Some(Author::Person { family, given }) => (family, given, String::new()),
+            Some(Author::Organization(name)) => (String::new(), String::new(), name),
+            None => Default::default(),
+        };
+        Self {
+            organization,
+            saved,
+            family: TextField::new("family", family, window, cx),
+            given: TextField::new("given", given, window, cx),
+            group: TextField::new("organization", group, window, cx),
+        }
+    }
+
+    fn author(&self, cx: &App) -> Result<Option<Author>, FormError> {
+        let family = self.family.value(cx);
+        let given = self.given.value(cx);
+        let group = self.group.value(cx);
+        let (author, hidden) = if self.organization {
+            (
+                Author::Organization(group),
+                !family.trim().is_empty() || !given.trim().is_empty(),
+            )
+        } else {
+            (Author::Person { family, given }, !group.trim().is_empty())
+        };
+        form::checked_author(author, self.saved || hidden)
+    }
+}
+
+struct Editor {
+    kind: ReferenceKind,
+    picker: metadata_editor::KindPicker,
+    title: TextField,
+    key: TextField,
+    year: TextField,
+    authors: Vec<AuthorFields>,
+    container: TextField,
+    doi: TextField,
+    pmid: TextField,
+    abstract_text: Entity<TextareaState>,
+    metadata: metadata_editor::Fields,
+    message: Option<&'static str>,
+    saving: bool,
+}
+
+impl Editor {
+    fn new(
+        draft: Draft,
+        settings: &EditorSettings,
+        window: &mut Window,
+        cx: &mut Context<LibraryView>,
+    ) -> Self {
+        let kind = draft.kind.unwrap_or(ReferenceKind::JournalArticle);
+        let authors = if draft.authors.is_empty() {
+            vec![AuthorFields::new(None, window, cx)]
+        } else {
+            draft
+                .authors
+                .into_iter()
+                .map(|author| AuthorFields::new(Some(author), window, cx))
+                .collect()
+        };
+        Self {
+            kind,
+            picker: metadata_editor::picker(kind, window, cx),
+            title: TextField::new("title-hint", draft.title, window, cx),
+            key: TextField::new("key-hint", draft.key, window, cx),
+            year: TextField::new("2024", draft.year, window, cx),
+            authors,
+            container: TextField::new("", draft.container_title, window, cx),
+            doi: TextField::new("10.1234/example", draft.doi, window, cx),
+            pmid: TextField::new("12345678", draft.pmid, window, cx),
+            metadata: metadata_editor::Fields::new(
+                draft.metadata,
+                &settings.layout(kind),
+                window,
+                cx,
+            ),
+            abstract_text: cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .placeholder(label("abstract-hint"))
+                    .default_value(draft.abstract_text)
+            }),
+            message: None,
+            saving: false,
+        }
+    }
+
+    fn draft(&self, cx: &App) -> Result<Draft, FormError> {
+        let mut authors = Vec::new();
+        let mut order = Vec::new();
+        for (index, fields) in self.authors.iter().enumerate() {
+            if let Some(author) = fields.author(cx)? {
+                authors.push(author);
+                order.push(index);
+            }
+        }
+        let mut metadata = self.metadata.submitted(cx);
+        form::link_saved_authors(&mut metadata, &order)?;
+        Ok(Draft {
+            kind: Some(self.kind),
+            title: self.title.value(cx),
+            key: self.key.value(cx),
+            year: self.year.value(cx),
+            authors,
+            metadata,
+            container_title: self.container.value(cx),
+            doi: self.doi.value(cx),
+            pmid: self.pmid.value(cx),
+            abstract_text: self.abstract_text.read(cx).value().to_string(),
+        })
+    }
+
+    fn composing(&self, cx: &App) -> bool {
+        let composing = |field: &TextField| field.input.read(cx).is_composing();
+        [
+            &self.title,
+            &self.key,
+            &self.year,
+            &self.container,
+            &self.doi,
+            &self.pmid,
+        ]
+        .into_iter()
+        .any(composing)
+            || self.abstract_text.read(cx).is_composing()
+            || self.metadata.composing(cx)
+            || self.authors.iter().any(|row| {
+                [&row.family, &row.given, &row.group]
+                    .into_iter()
+                    .any(composing)
+            })
+    }
+}
+
+// Searching or sorting during an edit must never retarget the write.
+struct EditSession {
+    original: Reference,
+    registration: Editor,
+}
+
+struct LibraryView {
+    database: PathBuf,
+    worker: Option<Worker>,
+    editor_settings: EditorSettings,
+    editor: Editor,
+    editing: Option<EditSession>,
+    classification: Classification,
+    show_editor: bool,
+    search: Entity<InputState>,
+    page_input: Entity<InputState>,
+    list_scroll: UniformListScrollHandle,
+    query: Query,
+    results: table::Table,
+    layout: layout::Layout,
+    list_focus: gpui::FocusHandle,
+    selected: Option<ReferenceId>,
+    search_failed: bool,
+    unavailable: bool,
+}
+
+impl LibraryView {
+    fn new(
+        database: PathBuf,
+        worker: Worker,
+        events: async_channel::Receiver<Event>,
+        editor_settings: EditorSettings,
+        layout: layout::Layout,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(label("search-title")));
+        // Enter is only a search shortcut. Registration requires the save button.
+        cx.subscribe_in(&search, window, |this, input, event: &InputEvent, _, cx| {
+            if input.read(cx).is_composing() {
+                return;
+            }
+            if matches!(event, InputEvent::PressEnter { .. })
+                || (matches!(event, InputEvent::Change) && input.read(cx).value().is_empty())
+            {
+                this.search(cx);
+            }
+        })
+        .detach();
+        let page_input = cx.new(|cx| InputState::new(window, cx).placeholder(label("rank")));
+        cx.subscribe_in(
+            &page_input,
+            window,
+            |this, input, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter { .. } => this.jump_to_page(cx),
+                InputEvent::Change => cx.notify(),
+                InputEvent::Focus if !input.read(cx).is_composing() => {
+                    input.update(cx, |input, cx| input.select_all(window, cx));
+                }
+                _ => {}
+            },
+        )
+        .detach();
+        cx.spawn_in(window, async move |view, cx| {
+            loop {
+                let event = events.recv().await.unwrap_or(Event::OpenFailed);
+                let disconnected = matches!(event, Event::OpenFailed);
+                if view
+                    .update_in(cx, |this, window, cx| this.handle(event, window, cx))
+                    .is_err()
+                    || disconnected
+                {
+                    // Either the window closed or the worker stopped.
+                    return;
+                }
+            }
+        })
+        .detach();
+        // Keep the sender alive until the single library window closes.
+        let view = cx.entity();
+        let closing = view.clone();
+        window.on_window_should_close(cx, move |_, cx| {
+            let this = closing.read(cx);
+            !this.editor.saving && !this.classification.busy() && cx.windows().len() <= 1
+        });
+        let library_id = window.window_handle().window_id();
+        cx.on_window_closed(move |cx, id| {
+            if id != library_id {
+                // Imports and file changes use separate database connections.
+                view.update(cx, |this, cx| this.load(this.query.offset, cx));
+                return;
+            }
+            let worker = view.update(cx, |this, _| this.worker.take());
+            let drained = cx.background_executor().spawn(async move {
+                if let Some(worker) = worker
+                    && worker.shutdown().is_err()
+                {
+                    eprintln!("Library worker failed.");
+                }
+            });
+            cx.spawn(async move |cx| {
+                drained.await;
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        })
+        .detach();
+        let mut this = Self {
+            database,
+            worker: Some(worker),
+            editor: Editor::new(Draft::default(), &editor_settings, window, cx),
+            editor_settings,
+            editing: None,
+            classification: Classification::default(),
+            show_editor: false,
+            search,
+            page_input,
+            list_scroll: UniformListScrollHandle::new(),
+            query: Query {
+                scope: Scope::All,
+                field: SearchField::Title,
+                term: String::new(),
+                sort: SearchSort::Registration,
+                offset: 0,
+                limit: pagination::PAGE_SIZE,
+                generation: 0,
+            },
+            results: table::Table::default(),
+            layout,
+            list_focus: cx.focus_handle().tab_stop(true),
+            selected: None,
+            search_failed: false,
+            unavailable: false,
+        };
+        // Give keyboard-only launches a focus path before the first click.
+        this.search.update(cx, |input, cx| input.focus(window, cx));
+        this.load(0, cx);
+        this
+    }
+
+    fn send(&self, command: Command) -> Result<(), Failure> {
+        self.worker.as_ref().ok_or(Failure::Storage)?.send(command)
+    }
+
+    fn load(&mut self, offset: u32, cx: &mut Context<Self>) {
+        self.classification.selection.cancel_delete();
+        self.query.generation += 1;
+        self.query.offset = offset;
+        self.results.ready = false;
+        self.results.pending = false;
+        self.results.detail = None;
+        self.results.notice = None;
+        self.results.rows.clear();
+        self.search_failed = self.send(Command::Index(self.query.clone())).is_err();
+        cx.notify();
+    }
+
+    fn open_files(&self, cx: &mut App) {
+        let selected = self.selected.filter(|&id| {
+            !self.in_trash() && self.results.ready && self.results.rank(id).is_some()
+        });
+        files::open_files(self.database.clone(), selected, cx);
+    }
+
+    fn search(&mut self, cx: &mut Context<Self>) {
+        if !self.search.read(cx).is_composing() {
+            self.query.term = self.search.read(cx).value().to_string();
+            self.load(0, cx);
+        }
+    }
+
+    fn page_target(&self, cx: &App) -> Option<u32> {
+        let page = self.results.current()?;
+        let input = self.page_input.read(cx);
+        if input.is_composing() {
+            return None;
+        }
+        if page.paged {
+            pagination::offset_for_page(&input.value(), page.total())
+        } else {
+            pagination::offset_for_rank(&input.value(), page.total())
+        }
+    }
+
+    fn jump_to_page(&mut self, cx: &mut Context<Self>) {
+        if let Some(offset) = self.page_target(cx) {
+            self.reveal(offset as usize, ScrollStrategy::Top, cx);
+        }
+    }
+
+    fn narrow(window: &Window) -> bool {
+        window.viewport_size().width < px(1110.)
+    }
+
+    fn shortcut(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let key = &event.keystroke;
+        let narrow = Self::narrow(window);
+        if self.table_key(event, window, cx) {
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
+        if event.is_held
+            || self.in_trash()
+            || event.prefer_character_input
+            || self.page_input.read(cx).is_composing()
+            || self.search.read(cx).is_composing()
+            || self.editor.saving
+            || (self.classification.form.is_some() && (!narrow || !self.show_editor))
+        {
+            return;
+        }
+        if key.key == "f2" && !key.modifiers.modified() && self.editing.is_none() {
+            let Some(page) = self.results.current() else {
+                return;
+            };
+            let visible = page.ids.get(page.visible.clone()).unwrap_or_default();
+            let id = selection::edit_target(self.selected, page.total(), visible.iter().copied());
+            if let Some(id) = id
+                && !self.search.read(cx).is_composing()
+                && !self.editor.composing(cx)
+            {
+                self.begin_edit(id, window, cx);
+            }
+        } else if key.key == "s"
+            && key.modifiers == gpui::Modifiers::control()
+            && self.editing.is_some()
+            && (!narrow || self.show_editor)
+        {
+            self.save(cx);
+        } else {
+            return;
+        }
+        window.prevent_default();
+        cx.stop_propagation();
+    }
+
+    fn begin_edit(&mut self, id: ReferenceId, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.in_trash()
+            || self.editing.is_some()
+            || self.editor.saving
+            || self.unavailable
+            || self.classification.busy()
+        {
+            return;
+        }
+        if !self.results.ready || self.results.rank(id).is_none() {
+            return;
+        }
+        self.selected = Some(id);
+        if !self.results.picks.contains(id) {
+            self.results.picks.pick(&[id], 0, false, false);
+        }
+        if self
+            .send(Command::Detail {
+                generation: self.query.generation,
+                id,
+            })
+            .is_ok()
+        {
+            self.results.detail = Some(id);
+        } else {
+            self.editor.message = Some("failed");
+        }
+        cx.notify();
+    }
+
+    fn open_detail(&mut self, original: Reference, window: &mut Window, cx: &mut Context<Self>) {
+        let id = original.id;
+        let editor = Editor::new(Draft::from(&original), &self.editor_settings, window, cx);
+        editor
+            .title
+            .input
+            .update(cx, |input, cx| input.focus(window, cx));
+        self.editing = Some(EditSession {
+            original,
+            registration: std::mem::replace(&mut self.editor, editor),
+        });
+        self.selected = Some(id);
+        self.show_editor = true;
+        cx.notify();
+    }
+
+    fn reset_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor = match self.editing.take() {
+            Some(edit) => {
+                let mut editor = edit.registration;
+                editor
+                    .metadata
+                    .sync(&self.editor_settings.layout(editor.kind), window, cx);
+                editor
+            }
+            None => Editor::new(Draft::default(), &self.editor_settings, window, cx),
+        };
+        cx.notify();
+    }
+
+    fn save(&mut self, cx: &mut Context<Self>) {
+        if self.in_trash() || self.editor.saving || self.unavailable || self.editor.composing(cx) {
+            return;
+        }
+        self.editor.message = match self.editor.draft(cx).and_then(|draft| draft.parse()) {
+            Err(FormError::Title) => Some("invalid-title"),
+            Err(FormError::Key) => Some("invalid-key"),
+            Err(FormError::Year) => Some("invalid-year"),
+            Err(FormError::Author) => Some("invalid-author"),
+            Ok((key, work)) => {
+                let command = match &self.editing {
+                    Some(edit) => Command::Edit {
+                        original: Box::new(edit.original.clone()),
+                        work,
+                    },
+                    None => Command::Register { key, work },
+                };
+                if self.send(command).is_ok() {
+                    self.editor.saving = true;
+                    None
+                } else {
+                    Some("failed")
+                }
+            }
+        };
+        cx.notify();
+    }
+
+    fn handle(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
+        match event {
+            Event::Registered(Ok(id)) | Event::Edited(Ok(id)) => {
+                let message = if self.editing.is_some() {
+                    "edited"
+                } else {
+                    "saved"
+                };
+                self.reset_editor(window, cx);
+                self.editor.message = Some(message);
+                self.selected = Some(id);
+                self.results.picks.pick(&[id], 0, false, false);
+                // The user may have started another search while saving.
+                self.load(self.query.offset, cx);
+            }
+            Event::Registered(Err(error)) | Event::Edited(Err(error)) => {
+                self.editor.saving = false;
+                self.editor.message = Some(match error {
+                    Failure::DuplicateKey => "duplicate",
+                    Failure::InvalidKey => "invalid-key",
+                    Failure::InvalidTitle => "invalid-title",
+                    Failure::Storage | Failure::InvalidName | Failure::DuplicateName => "failed",
+                    Failure::Conflict => "conflict",
+                    Failure::NotFound => "not-found",
+                });
+                if matches!(error, Failure::Conflict | Failure::NotFound) {
+                    self.load(self.query.offset, cx);
+                }
+            }
+            Event::LabelSaved(result) => self.action_done(result.map(|_| ()), cx),
+            // Refresh removes departed rows while preserving newer checks.
+            Event::MembershipSet(result) | Event::TrashChanged(result) => {
+                self.action_done(result, cx)
+            }
+
+            Event::Index { generation, result } if generation == self.query.generation => {
+                if let Ok(index) = result {
+                    self.classification.labels = index.labels;
+                    self.results.ids = index.ids;
+                    self.results.ready = true;
+                    self.results.picks.retain(&self.results.ids);
+                    let rank = self.selected.and_then(|id| self.results.rank(id));
+                    if rank.is_none() {
+                        self.selected = None;
+                    }
+                    let start = rank.unwrap_or_else(|| {
+                        pagination::clamp_offset(self.query.offset, self.results.total()) as usize
+                    });
+                    self.list_scroll = UniformListScrollHandle::new();
+                    self.classification.selection.clear();
+                    self.page_input
+                        .update(cx, |input, cx| input.set_value("", window, cx));
+                    self.reveal(start, ScrollStrategy::Center, cx);
+                } else {
+                    self.search_failed = true;
+                }
+            }
+            Event::Rows {
+                generation,
+                start,
+                result,
+            } if generation == self.query.generation => {
+                self.results.pending = false;
+                if let Ok(rows) = result {
+                    if !self.results.wanted(start, rows.len()) {
+                        self.fetch_visible(cx);
+                        return;
+                    }
+                    let links = rows
+                        .iter()
+                        .flat_map(|row| row.labels.iter().map(move |&label| (row.id, label)))
+                        .collect();
+                    let trash = rows.iter().filter_map(|row| row.trash).collect();
+                    self.classification.selection.refresh(
+                        rows.iter().map(|row| row.id),
+                        links,
+                        trash,
+                    );
+                    self.results.start = start;
+                    self.results.rows = rows;
+                    self.fetch_visible(cx);
+                } else {
+                    self.search_failed = true;
+                    self.results.ready = false;
+                }
+            }
+            Event::Detail {
+                generation,
+                id,
+                result,
+            } if generation == self.query.generation && self.results.detail == Some(id) => {
+                self.results.detail = None;
+                if self.selected == Some(id)
+                    && self.editing.is_none()
+                    && !self.editor.saving
+                    && !self.in_trash()
+                    && !self.classification.busy()
+                {
+                    match result {
+                        Ok(Some(original)) => self.open_detail(*original, window, cx),
+                        Ok(None) => self.editor.message = Some("not-found"),
+                        Err(_) => self.editor.message = Some("failed"),
+                    }
+                }
+            }
+            Event::Keys {
+                generation,
+                formatted,
+                result,
+            } if generation == self.query.generation => match result {
+                Ok(keys) => self.write_keys(keys, formatted, cx),
+                Err(_) => self.results.notice = Some("action-failed"),
+            },
+            #[cfg(test)]
+            Event::Searched { .. } => return,
+            Event::Index { .. }
+            | Event::Rows { .. }
+            | Event::Detail { .. }
+            | Event::Keys { .. } => return,
+            Event::OpenFailed => {
+                self.unavailable = true;
+                self.classification.pending = None;
+                if self.editor.saving {
+                    self.editor.saving = false;
+                    self.editor.message = Some("failed");
+                }
+            }
+        }
+        cx.notify();
+    }
+}
+
+fn launch() -> Result<(), &'static str> {
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("GPUI_HEADLESS").is_some()
+        || !["WAYLAND_DISPLAY", "DISPLAY"]
+            .iter()
+            .any(|key| std::env::var_os(key).is_some_and(|s| !s.is_empty()))
+    {
+        return Err("A Wayland or X11 session is required.");
+    }
+    let path = if let Some(path) = std::env::args_os().nth(1) {
+        PathBuf::from(path)
+    } else {
+        std::fs::create_dir_all("local").map_err(|_| "Library directory unavailable.")?;
+        PathBuf::from("local/scrinium.sqlite3")
+    };
+    let editor_settings = EditorSettings::load(&path);
+    let layout = layout::Layout::load(&path);
+    let (worker, events) =
+        Worker::start(path.clone()).map_err(|_| "Library worker unavailable.")?;
+    gpui_kit::application()
+        .with_quit_mode(gpui::QuitMode::Explicit)
+        .with_assets(gpui_kit::assets::AllAssets)
+        .run(move |cx| {
+            gpui_kit::init(cx);
+            // Use the monochrome glyph pass on Windows to avoid invisible subpixel text.
+            #[cfg(target_os = "windows")]
+            cx.set_text_rendering_mode(gpui::TextRenderingMode::Grayscale);
+            Theme::change(ThemeMode::Light, None, cx);
+            Theme::update(cx, |theme| {
+                #[cfg(target_os = "linux")]
+                {
+                    theme.font_family = "BIZ UDPGothic".into();
+                }
+                theme.primary = rgb(view::ACCENT).into();
+                theme.primary_hover = rgb(0x11665b).into();
+                theme.primary_active = rgb(0x0c564e).into();
+                theme.ring = theme.primary;
+                theme.button_primary = theme.primary;
+                theme.button_primary_hover = theme.primary_hover;
+                theme.button_primary_active = theme.primary_active;
+            });
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                    None,
+                    size(px(1310.), px(780.)),
+                    cx,
+                ))),
+                window_min_size: Some(size(px(930.), px(640.))),
+                ..Default::default()
+            };
+            let opening = gpui_kit::open_window(options, cx, move |window, cx| {
+                window.set_window_title("Scrinium Bib");
+                cx.new(|cx| {
+                    LibraryView::new(path, worker, events, editor_settings, layout, window, cx)
+                })
+            });
+            cx.spawn(async move |_| {
+                if opening.await.is_err() {
+                    eprintln!("Window unavailable.");
+                    std::process::exit(1);
+                }
+            })
+            .detach();
+        });
+    Ok(())
+}
+
+fn main() {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--pdf-render-worker")
+    {
+        viewer::render_worker();
+        return;
+    }
+    if let Err(message) = launch() {
+        eprintln!("{message}");
+        std::process::exit(1);
+    }
+}

@@ -1,0 +1,1151 @@
+//! Preview and confirm a transfer without blocking the library window.
+use gpui::{
+    App, Bounds, Context, Div, Entity, FontWeight, PathPromptOptions, Window, WindowBounds,
+    WindowOptions, div, prelude::*, px, rgb, size, uniform_list,
+};
+use gpui_kit::component::{
+    Disableable as _, Sizable as _,
+    button::{Button, ButtonVariants as _},
+    h_flex,
+    input::{Input, InputState},
+    v_flex,
+};
+use reference_domain::{Author, Bibliography, ReferenceId, field_name_ja};
+use reference_import::Format;
+use reference_storage::transfer::{self, Action, Preview, PreviewRow, Status, Summary};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+use crate::{label, view::ACCENT};
+
+const LINE: u32 = 0xdce3e8;
+const MUTED: u32 = 0x566976;
+const WARNING: u32 = 0x9f431c;
+const FORMATS: [(&str, Format); 4] = [
+    ("NBIB", Format::Nbib),
+    ("EndNote XML", Format::EndNoteXml),
+    ("RIS", Format::Ris),
+    ("BibTeX", Format::BibTex),
+];
+
+pub(super) fn open_import(db: PathBuf, cx: &mut App) {
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+            None,
+            size(px(1110.), px(720.)),
+            cx,
+        ))),
+        window_min_size: Some(size(px(880.), px(580.))),
+        ..Default::default()
+    };
+    let task = gpui_kit::open_window(options, cx, move |window, cx| {
+        window.set_window_title(label("import-title"));
+        cx.new(|cx| ImportView::new(db, window, cx))
+    });
+    cx.spawn(async move |_| {
+        if task.await.is_err() {
+            eprintln!("Import window unavailable.");
+        }
+    })
+    .detach();
+}
+
+// First option is the default. Only an explicit decision may replace a record.
+fn choices(status: Status) -> &'static [Action] {
+    match status {
+        Status::New => &[Action::Insert, Action::Skip],
+        Status::Existing => &[Action::Keep, Action::Skip],
+        Status::Changed => &[Action::Skip, Action::Keep, Action::Update],
+        Status::Ambiguous | Status::KeyConflict => &[Action::Skip, Action::Separate],
+        Status::Trashed | Status::Invalid => &[Action::Skip],
+    }
+}
+
+fn source_id(file: &Path, name: &str) -> String {
+    match name.trim() {
+        "" => file
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default()
+            .into(),
+        given => given.into(),
+    }
+}
+
+fn may_apply(actions: &[Action], confirmed: bool) -> bool {
+    actions.iter().any(|a| *a != Action::Skip) && (confirmed || !actions.contains(&Action::Update))
+}
+
+fn status_text(status: Status) -> &'static str {
+    label(match status {
+        Status::New => "import-new",
+        Status::Existing => "import-existing",
+        Status::Changed => "import-changed",
+        Status::Ambiguous => "import-ambiguous",
+        Status::Trashed => "import-trashed",
+        Status::Invalid => "import-invalid",
+        Status::KeyConflict => "import-conflict",
+    })
+}
+
+fn action_key(action: Action) -> &'static str {
+    match action {
+        Action::Skip => "import-skip",
+        Action::Keep => "import-keep",
+        Action::Update => "import-update",
+        Action::Separate => "import-separate",
+        Action::Insert => "import-insert",
+    }
+}
+
+enum Request {
+    Preview {
+        file: PathBuf,
+        format: Format,
+        source: String,
+        root: Option<PathBuf>,
+    },
+    Apply(Arc<Preview>, Vec<Action>),
+    History,
+    Original(ReferenceId),
+}
+
+enum Reply {
+    Preview(Arc<Preview>),
+    Completed(Summary),
+    History(Vec<Summary>),
+    Original(ReferenceId, Option<String>),
+}
+
+impl Request {
+    fn run(
+        self,
+        db: &Path,
+        cancel: &AtomicBool,
+        progress: async_channel::Sender<usize>,
+    ) -> Result<Reply, &'static str> {
+        match self {
+            Self::Preview {
+                file,
+                format,
+                source,
+                root,
+            } => transfer::preview(db, &file, format, &source, root.as_deref())
+                .map(|p| Reply::Preview(Arc::new(p)))
+                .map_err(|_| "import-read-error"),
+            Self::Apply(plan, actions) => transfer::apply(db, &plan, &actions, cancel, |count| {
+                // Intermediate counts can be dropped while the UI is busy.
+                let _ = progress.try_send(count);
+            })
+            .map(Reply::Completed)
+            .map_err(|_| "import-write-error"),
+            Self::Original(id) => transfer::original(db, id)
+                .map(|text| Reply::Original(id, text))
+                .map_err(|_| "import-original-error"),
+            Self::History => transfer::history(db)
+                .map(Reply::History)
+                .map_err(|_| "import-history-error"),
+        }
+    }
+}
+
+struct ImportView {
+    db: PathBuf,
+    file: Entity<InputState>,
+    source: Entity<InputState>,
+    root: Entity<InputState>,
+    format: Format,
+    plan: Option<Arc<Preview>>,
+    actions: Vec<Action>,
+    selected: usize,
+    previous: Option<(ReferenceId, String)>,
+    counts: Counts,
+    history: Vec<Summary>,
+    message: &'static str,
+    confirm: bool,
+    busy: bool,
+    applying: Option<Arc<AtomicBool>>,
+    progress: usize,
+}
+
+impl ImportView {
+    fn new(db: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut input = |key| cx.new(|cx| InputState::new(window, cx).placeholder(label(key)));
+        let file = input("import-path-hint");
+        let source = input("import-source-hint");
+        let root = input("import-root-hint");
+        let closing = cx.entity();
+        window.on_window_should_close(cx, move |_, cx| closing.read(cx).applying.is_none());
+        Self {
+            db,
+            file,
+            source,
+            root,
+            format: Format::Nbib,
+            plan: None,
+            actions: Vec::new(),
+            selected: 0,
+            previous: None,
+            history: Vec::new(),
+            counts: Counts::default(),
+            message: "",
+            confirm: false,
+            busy: false,
+            applying: None,
+            progress: 0,
+        }
+    }
+
+    fn browse(&mut self, root: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.busy = true;
+        cx.notify();
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: !root,
+            directories: root,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |view, cx| {
+            let result = paths.await;
+            // Closing the preview discards a pending picker response.
+            let _ = view.update_in(cx, |this, window, cx| {
+                this.busy = false;
+                match result {
+                    Ok(Ok(Some(paths))) => {
+                        if let Some(path) = paths.first()
+                            && let Some(s) = path.to_str()
+                        {
+                            let input = if root { &this.root } else { &this.file };
+                            input.update(cx, |input, cx| input.set_value(s.to_owned(), window, cx));
+                            if !root {
+                                let extension = path
+                                    .extension()
+                                    .and_then(|s| s.to_str())
+                                    .unwrap_or_default()
+                                    .to_ascii_lowercase();
+                                this.format = match extension.as_str() {
+                                    "nbib" => Format::Nbib,
+                                    "xml" => Format::EndNoteXml,
+                                    "ris" => Format::Ris,
+                                    "bib" | "bibtex" => Format::BibTex,
+                                    _ => this.format,
+                                };
+                            }
+                            this.message = "";
+                        } else {
+                            this.message = "import-picker-error";
+                        }
+                    }
+                    Ok(Ok(None)) => {}
+                    _ => this.message = "import-picker-error",
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn preview(&mut self, cx: &mut Context<Self>) {
+        let file = PathBuf::from(self.file.read(cx).value().trim());
+        if file.as_os_str().is_empty() {
+            self.message = "import-path-hint";
+            cx.notify();
+            return;
+        }
+        let source = source_id(&file, &self.source.read(cx).value());
+        let root = PathBuf::from(self.root.read(cx).value().trim());
+        self.start(
+            Request::Preview {
+                file,
+                source,
+                format: self.format,
+                root: (!root.as_os_str().is_empty()).then_some(root),
+            },
+            cx,
+        );
+    }
+
+    fn apply(&mut self, cx: &mut Context<Self>) {
+        let Some(plan) = &self.plan else {
+            return;
+        };
+        if !may_apply(&self.actions, self.confirm) {
+            self.confirm = self.actions.contains(&Action::Update);
+            cx.notify();
+            return;
+        }
+        self.start(Request::Apply(plan.clone(), self.actions.clone()), cx);
+    }
+
+    fn start(&mut self, request: Request, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.message = "";
+        self.progress = 0;
+        self.confirm = false;
+        let cancel = Arc::new(AtomicBool::new(false));
+        if matches!(request, Request::Apply(..)) {
+            self.applying = Some(cancel.clone());
+        }
+        let db = self.db.clone();
+        let (tx, rx) = async_channel::bounded(1);
+        let job = cx.background_spawn(async move { request.run(&db, &cancel, tx) });
+        cx.spawn(async move |view, cx| {
+            while let Ok(progress) = rx.recv().await {
+                if view
+                    .update(cx, |this, cx| {
+                        this.progress = progress;
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    return;
+                }
+            }
+            let result = job.await;
+            // A closed preview window no longer needs the read result.
+            let _ = view.update(cx, |this, cx| {
+                this.busy = false;
+                let stopped = this
+                    .applying
+                    .take()
+                    .is_some_and(|flag| flag.load(Ordering::Relaxed));
+                match result {
+                    Ok(Reply::Preview(plan)) => {
+                        this.actions = plan.rows.iter().map(|r| choices(r.status)[0]).collect();
+                        this.counts =
+                            Counts::from_rows(plan.rows.iter().map(|r| (r.status, r.missing)));
+                        this.plan = Some(plan);
+                        this.history.clear();
+                    }
+                    Ok(Reply::Completed(summary)) => {
+                        this.reset();
+                        this.message = completion_label(summary.pending, stopped);
+                        this.history = vec![summary];
+                    }
+                    Ok(Reply::Original(id, text)) => {
+                        this.previous = Some((
+                            id,
+                            text.unwrap_or_else(|| label("import-original-none").into()),
+                        ));
+                    }
+                    Ok(Reply::History(history)) => {
+                        if history.is_empty() {
+                            this.message = "import-history-empty";
+                        }
+                        this.history = history;
+                    }
+                    Err("import-original-error") => {
+                        this.message = "import-original-error";
+                    }
+                    Err(message) => {
+                        this.reset();
+                        this.message = message;
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn reset(&mut self) {
+        self.plan = None;
+        self.previous = None;
+        self.selected = 0;
+        self.actions.clear();
+        self.confirm = false;
+        self.message = "";
+    }
+}
+fn format_name(format: Format) -> &'static str {
+    FORMATS
+        .iter()
+        .find_map(|&(name, f)| (f == format).then_some(name))
+        .unwrap_or_default()
+}
+
+fn caption(key: &'static str) -> Div {
+    div()
+        .text_size(px(13.))
+        .text_color(rgb(MUTED))
+        .child(label(key))
+}
+
+fn button(key: &'static str) -> Button {
+    Button::new(key).small().label(label(key))
+}
+
+fn summary(row: &Summary) -> Div {
+    let stats = [
+        ("import-total", row.total),
+        ("import-new", row.added),
+        ("import-matched", row.matched),
+        ("import-updated", row.updated),
+        ("import-review", row.review),
+        ("import-failed", row.failed),
+        ("import-pending", row.pending),
+        ("import-attached", row.attached),
+        ("import-missing", row.missing),
+    ];
+    h_flex()
+        .gap_3()
+        .flex_wrap()
+        .flex_shrink_0()
+        .py_3()
+        .border_b_1()
+        .border_color(rgb(LINE))
+        .child(
+            div()
+                .text_color(rgb(ACCENT))
+                .child(format!("#{}", row.batch)),
+        )
+        .children(stats.map(|(key, count)| div().child(format!("{} {}", label(key), count))))
+}
+
+fn fields(work: &Bibliography) -> BTreeMap<String, String> {
+    let mut values = BTreeMap::new();
+    values.insert(label("type").into(), work.kind.name_ja().into());
+    values.insert(label("title").into(), work.title.clone());
+    for (i, author) in work.authors.iter().enumerate() {
+        let name = match author {
+            Author::Person { family, given } => format!("{family}, {given}"),
+            Author::Organization(group) => format!("{}  {group}", label("group")),
+        };
+        values.insert(format!("{} {}", label("author"), i + 1), name);
+    }
+    if let Some(year) = work.year {
+        values.insert(label("year").into(), year.to_string());
+    }
+    for (name, value) in [
+        (label("container"), &work.container_title),
+        ("DOI", &work.doi),
+        ("PMID", &work.pmid),
+        (label("abstract"), &work.abstract_text),
+    ] {
+        if let Some(value) = value {
+            values.insert(name.into(), value.clone());
+        }
+    }
+    for field in &work.metadata {
+        let mut name = field_name_ja(&field.name).to_owned();
+        if let Some(i) = field.author {
+            name = format!("{name} ({} {})", label("author"), i + 1);
+        }
+        let entry = values.entry(name).or_default();
+        if !entry.is_empty() {
+            entry.push('\n');
+        }
+        entry.push_str(&field.value);
+    }
+    values
+}
+
+fn comparison(row: &PreviewRow) -> Div {
+    let incoming = fields(&row.record.work);
+    let mut current = row
+        .existing
+        .as_ref()
+        .map(|r| fields(&r.bibliography))
+        .unwrap_or_default();
+    let mut lines = Vec::new();
+    for (name, value) in incoming {
+        let old = current.remove(&name);
+        let changed = row.existing.is_some() && old.as_ref() != Some(&value);
+        lines.push((name, old, value, changed));
+    }
+    lines.extend(
+        current
+            .into_iter()
+            .map(|(key, old)| (key, Some(old), String::new(), true)),
+    );
+    lines.sort_by_key(|line| !line.3);
+    v_flex()
+        .gap_2()
+        .flex_shrink_0()
+        .children(lines.into_iter().map(|(key, old, value, changed)| {
+            let mut field = v_flex()
+                .gap_1()
+                .py_1()
+                .border_b_1()
+                .border_color(rgb(LINE))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(rgb(if changed { WARNING } else { MUTED }))
+                        .child(key),
+                );
+            if changed {
+                field = field.child(div().text_color(rgb(MUTED)).child(format!(
+                    "{}  {}",
+                    label("import-before"),
+                    old.as_deref().unwrap_or("-")
+                )));
+            }
+            let text = if changed {
+                format!(
+                    "{}  {}",
+                    label("import-after"),
+                    if value.is_empty() { "-" } else { &value }
+                )
+            } else {
+                value
+            };
+            field.child(text)
+        }))
+}
+
+impl ImportView {
+    fn settings(&self, cx: &Context<Self>) -> Div {
+        let field = |key, input: &Entity<InputState>| {
+            h_flex().gap_3().child(caption(key).w(px(145.))).child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(Input::new(input).aria_label(label(key)).disabled(self.busy)),
+            )
+        };
+        v_flex()
+            .gap_3()
+            .flex_1()
+            .min_h_0()
+            .child(caption("import-guide"))
+            .child(
+                field("import-file", &self.file).child(
+                    button("import-browse")
+                        .outline()
+                        .disabled(self.busy)
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.browse(false, window, cx)),
+                        ),
+                ),
+            )
+            .child(
+                h_flex()
+                    .gap_3()
+                    .child(caption("import-format").w(px(145.)))
+                    .children(FORMATS.map(|(name, format)| {
+                        button(name)
+                            .map(|b| {
+                                if format == self.format {
+                                    b.primary()
+                                } else {
+                                    b.outline()
+                                }
+                            })
+                            .disabled(self.busy)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.format = format;
+                                cx.notify();
+                            }))
+                    }))
+                    .child(caption("UTF-8")),
+            )
+            .child(field("import-source", &self.source))
+            .child(caption("import-source-help").ml(px(157.)))
+            .child(
+                field("import-root", &self.root).child(
+                    button("import-directory")
+                        .outline()
+                        .disabled(self.busy)
+                        .on_click(cx.listener(|this, _, window, cx| this.browse(true, window, cx))),
+                ),
+            )
+            .child(
+                h_flex()
+                    .gap_3()
+                    .py_2()
+                    .child(
+                        Button::new("import-preview")
+                            .primary()
+                            .label(label("import-preview"))
+                            .disabled(self.busy)
+                            .on_click(cx.listener(|this, _, _, cx| this.preview(cx))),
+                    )
+                    .child(
+                        button("import-history")
+                            .outline()
+                            .disabled(self.busy)
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.start(Request::History, cx)),
+                            ),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        button("import-close")
+                            .ghost()
+                            .on_click(cx.listener(|_, _, window, _| window.remove_window())),
+                    ),
+            )
+            .when(self.busy, |panel| panel.child(caption("import-reading")))
+            .when(!self.message.is_empty(), |panel| {
+                panel.child(
+                    div()
+                        .text_color(rgb(if self.message == "import-done" {
+                            ACCENT
+                        } else {
+                            WARNING
+                        }))
+                        .child(label(self.message)),
+                )
+            })
+            .when(!self.history.is_empty(), |panel| {
+                panel.child(
+                    v_flex()
+                        .id("import-history-list")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .child(caption("import-history-help"))
+                        .children(self.history.iter().map(summary)),
+                )
+            })
+    }
+
+    fn row(&self, index: usize, row: &PreviewRow, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let action = self.actions.get(index).copied().unwrap_or(Action::Skip);
+        let review = row.missing > 0 || !row.record.warnings.is_empty();
+        h_flex()
+            .id(("import-row", index))
+            .h(px(42.))
+            .px_2()
+            .gap_2()
+            .w_full()
+            .cursor_pointer()
+            .border_b_1()
+            .border_color(rgb(LINE))
+            .hover(|s| s.bg(rgb(0xf1f7f6)))
+            .when(self.selected == index, |s| s.bg(rgb(0xe2f3ee)))
+            .child(
+                div()
+                    .text_color(rgb(if review { WARNING } else { MUTED }))
+                    .w(px(92.))
+                    .child(format!(
+                        "{}{}",
+                        if review { "! " } else { "" },
+                        status_text(row.status)
+                    )),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .truncate()
+                    .child(row.record.work.title.clone()),
+            )
+            .child(
+                div()
+                    .text_color(rgb(if action == Action::Skip {
+                        MUTED
+                    } else {
+                        ACCENT
+                    }))
+                    .child(label(action_key(action))),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.selected = index;
+                this.message = "";
+                this.confirm = false;
+                cx.notify();
+            }))
+    }
+
+    fn details(&self, row: &PreviewRow, cx: &Context<Self>) -> Div {
+        let item = &row.record;
+        let selected = self.selected;
+        let options = choices(row.status).iter().copied().map(|action| {
+            let active = self.actions.get(selected) == Some(&action);
+            button(action_key(action))
+                .map(|b| if active { b.primary() } else { b.outline() })
+                .disabled(self.busy)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(choice) = this.actions.get_mut(selected) {
+                        *choice = action;
+                    }
+                    this.confirm = false;
+                    cx.notify();
+                }))
+        });
+        let mut details = v_flex()
+            .gap_2()
+            .flex_shrink_0()
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(item.work.title.clone()),
+            )
+            .child(format!(
+                "{}  {}     {}  {}",
+                label("key"),
+                row.key,
+                label("import-record"),
+                item.source_id.as_deref().unwrap_or("-")
+            ))
+            .child(caption("import-links").child(format!(
+                " {}     {} {}",
+                item.attachments.len(),
+                label("import-missing"),
+                row.missing
+            )))
+            .children(
+                item.attachments
+                    .iter()
+                    .cloned()
+                    .map(|path| div().text_color(rgb(MUTED)).child(path)),
+            )
+            .children(item.warnings.iter().map(|msg| {
+                div()
+                    .text_color(rgb(WARNING))
+                    .child(warning(msg).to_owned())
+            }));
+        if let Some(existing) = &row.existing {
+            let id = existing.id;
+            let previous = self.previous.as_ref().filter(|(key, _)| *key == id);
+            details = details
+                .child(caption("import-current").child(format!(
+                    "   {}   {}",
+                    existing.citation_key.as_str(),
+                    existing.bibliography.title
+                )))
+                .child(
+                    h_flex().gap_2().child(
+                        button(if previous.is_some() {
+                            "import-hide-original"
+                        } else {
+                            "import-original"
+                        })
+                        .outline()
+                        .disabled(self.busy)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if this.previous.as_ref().is_some_and(|(key, _)| *key == id) {
+                                this.previous = None;
+                                cx.notify();
+                            } else {
+                                this.start(Request::Original(id), cx);
+                            }
+                        })),
+                    ),
+                )
+                .when(self.message == "import-original-error", |panel| {
+                    panel.child(caption("import-original-error"))
+                })
+                .when_some(previous, |panel, (_, text)| {
+                    panel.child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(rgb(MUTED))
+                            .child(text.clone()),
+                    )
+                });
+        }
+        v_flex()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .gap_2()
+            .pl_4()
+            .child(
+                h_flex()
+                    .gap_2()
+                    .flex_wrap()
+                    .flex_shrink_0()
+                    .child(caption("import-action"))
+                    .children(options),
+            )
+            .child(
+                v_flex()
+                    .id(("import-details", selected))
+                    .overflow_y_scroll()
+                    .flex_1()
+                    .min_h_0()
+                    .gap_2()
+                    .pr_3()
+                    .child(details)
+                    .child(comparison(row))
+                    .child(caption("import-raw").flex_shrink_0())
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .flex_shrink_0()
+                            .child(item.raw.clone()),
+                    ),
+            )
+    }
+
+    fn review(&self, plan: &Preview, cx: &Context<Self>) -> Div {
+        let list = uniform_list(
+            "import-rows",
+            plan.rows.len(),
+            cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
+                range
+                    .filter_map(|i| {
+                        this.plan
+                            .as_ref()?
+                            .rows
+                            .get(i)
+                            .map(|row| this.row(i, row, cx))
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .w_full()
+        .flex_1()
+        .min_h_0();
+        let selected = self.actions.iter().filter(|a| **a != Action::Skip).count();
+        let updates = self
+            .actions
+            .iter()
+            .filter(|a| **a == Action::Update)
+            .count();
+        let file = self.file.read(cx).value();
+        let source = source_id(Path::new(file.trim()), &self.source.read(cx).value());
+        let mut controls = h_flex()
+            .gap_3()
+            .flex_shrink_0()
+            .pt_2()
+            .border_t_1()
+            .border_color(rgb(LINE));
+        if let Some(cancel) = self.applying.clone() {
+            controls = controls
+                .child(format!(
+                    "{}  {} / {}",
+                    label("import-progress"),
+                    self.progress,
+                    plan.rows.len()
+                ))
+                .child(div().flex_1())
+                .child(
+                    button("import-stop")
+                        .outline()
+                        .disabled(cancel.load(Ordering::Relaxed))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cancel.store(true, Ordering::Relaxed);
+                            cx.notify();
+                        })),
+                );
+        } else {
+            controls = controls
+                .child(
+                    button("import-back")
+                        .disabled(self.busy)
+                        .ghost()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.reset();
+                            cx.notify();
+                        })),
+                )
+                .child(div().flex_1())
+                .child(format!(
+                    "{}{}    {} {}",
+                    selected,
+                    label("selected"),
+                    label("import-update"),
+                    updates
+                ))
+                .child(
+                    button("cancel")
+                        .outline()
+                        .on_click(cx.listener(|_, _, window, _| window.remove_window())),
+                )
+                .child(
+                    Button::new("import-apply")
+                        .primary()
+                        .label(label(if self.confirm {
+                            "import-confirm"
+                        } else {
+                            "import-apply"
+                        }))
+                        .disabled(self.busy || selected == 0)
+                        .on_click(cx.listener(|this, _, _, cx| this.apply(cx))),
+                );
+        }
+        v_flex()
+            .flex_1()
+            .min_h_0()
+            .gap_3()
+            .child(div().text_color(rgb(MUTED)).truncate().child(format!(
+                "{}   {} {}   {}   {}   UTF-8",
+                format_name(self.format),
+                plan.rows.len(),
+                label("count"),
+                source,
+                file
+            )))
+            .child(self.counts.summary())
+            .child(
+                h_flex()
+                    .items_stretch()
+                    .min_h_0()
+                    .flex_1()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .border_1()
+                            .border_color(rgb(LINE))
+                            .rounded_lg()
+                            .overflow_hidden()
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .p_2()
+                                    .flex_shrink_0()
+                                    .child(
+                                        button("import-defaults")
+                                            .outline()
+                                            .disabled(self.busy)
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                if let Some(plan) = &this.plan {
+                                                    this.actions = plan
+                                                        .rows
+                                                        .iter()
+                                                        .map(|r| choices(r.status)[0])
+                                                        .collect();
+                                                }
+                                                this.confirm = false;
+                                                cx.notify();
+                                            })),
+                                    )
+                                    .child(
+                                        button("import-clear")
+                                            .ghost()
+                                            .disabled(self.busy)
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.actions.fill(Action::Skip);
+                                                this.confirm = false;
+                                                cx.notify();
+                                            })),
+                                    ),
+                            )
+                            .child(list),
+                    )
+                    .when_some(plan.rows.get(self.selected), |panel, row| {
+                        panel.child(self.details(row, cx))
+                    }),
+            )
+            .when(self.confirm, |panel| {
+                panel.child(
+                    div()
+                        .text_color(rgb(WARNING))
+                        .child(label("import-overwrite-warning")),
+                )
+            })
+            .child(controls)
+    }
+}
+
+impl Render for ImportView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        v_flex()
+            .size_full()
+            .gap_3()
+            .p_5()
+            .bg(rgb(0xffffff))
+            .text_color(rgb(0x1c303f))
+            .text_size(px(14.))
+            .child(
+                div()
+                    .text_size(px(20.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(label(if self.plan.is_some() {
+                        "import-preview"
+                    } else {
+                        "import-title"
+                    })),
+            )
+            .child(match &self.plan {
+                Some(plan) => self.review(plan, cx),
+                None => self.settings(cx),
+            })
+    }
+}
+
+fn warning(message: &str) -> &str {
+    match message {
+        "Missing title" => label("invalid-title"),
+        "Unmapped fields retained" => label("import-unmapped"),
+        "Check publication date" => label("import-check-date"),
+        "Conflicting PMIDs" => label("import-check-pmid"),
+        "Conflicting DOIs" => label("import-check-doi"),
+        "Check source type" => label("import-check-type"),
+        "Check TeX commands" => label("import-check-tex"),
+        "Verify customized EndNote fields" => label("import-custom"),
+        "Unassigned author detail" => label("import-author-detail"),
+        "Missing RIS end marker" => label("import-check-end"),
+        _ => message,
+    }
+}
+
+#[derive(Clone, Default, Debug, Eq, PartialEq)]
+struct Counts {
+    new: usize,
+    existing: usize,
+    review: usize,
+    invalid: usize,
+    missing: usize,
+}
+
+impl Counts {
+    fn from_rows(rows: impl Iterator<Item = (Status, usize)>) -> Self {
+        let mut result = Self::default();
+        for (status, missing) in rows {
+            match status {
+                Status::New => result.new += 1,
+                Status::Existing => result.existing += 1,
+                Status::Invalid => result.invalid += 1,
+                Status::Changed | Status::Ambiguous | Status::KeyConflict | Status::Trashed => {
+                    result.review += 1
+                }
+            }
+            result.missing += missing;
+        }
+        result
+    }
+
+    fn summary(&self) -> Div {
+        let numbers = [
+            ("import-new", self.new),
+            ("import-existing", self.existing),
+            ("import-review", self.review),
+            ("import-invalid", self.invalid),
+            ("import-missing", self.missing),
+        ];
+        h_flex()
+            .gap_4()
+            .flex_shrink_0()
+            .children(numbers.map(|(key, count)| {
+                let warning = count > 0
+                    && matches!(key, "import-invalid" | "import-missing" | "import-review");
+                div()
+                    .text_color(rgb(if warning { WARNING } else { MUTED }))
+                    .child(format!("{}  {}", label(key), count))
+            }))
+    }
+}
+fn completion_label(pending: usize, stopped: bool) -> &'static str {
+    if stopped && pending > 0 {
+        "import-stopped"
+    } else {
+        "import-done"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn conflicting_and_deleted_records_never_default_to_writes() {
+        assert_eq!(choices(Status::New), [Action::Insert, Action::Skip]);
+        assert_eq!(choices(Status::Existing), [Action::Keep, Action::Skip]);
+        assert_eq!(
+            choices(Status::Changed),
+            [Action::Skip, Action::Keep, Action::Update]
+        );
+        for status in [Status::Ambiguous, Status::KeyConflict] {
+            assert_eq!(choices(status), [Action::Skip, Action::Separate]);
+        }
+        for status in [Status::Trashed, Status::Invalid] {
+            assert_eq!(choices(status), [Action::Skip]);
+        }
+    }
+
+    #[test]
+    fn preview_only_does_not_write_and_overwrites_need_confirmation() {
+        assert!(!may_apply(&[], true));
+        assert!(!may_apply(&[Action::Skip], true));
+        assert!(may_apply(&[Action::Skip, Action::Insert], false));
+        assert!(!may_apply(&[Action::Keep, Action::Update], false));
+        assert!(may_apply(&[Action::Keep, Action::Update], true));
+    }
+
+    #[test]
+    fn user_supplied_library_name_survives_a_file_rename() {
+        assert_eq!(source_id(Path::new("folder/input.bib"), "  "), "input");
+        assert_eq!(
+            source_id(Path::new("folder/other.bib"), " old name "),
+            "old name"
+        );
+    }
+
+    #[test]
+    fn preview_counts_every_record_once_and_missing_links_independently() {
+        let rows = [
+            (Status::New, 3),
+            (Status::Existing, 0),
+            (Status::Invalid, 1),
+            (Status::Changed, 1),
+            (Status::Ambiguous, 0),
+            (Status::KeyConflict, 0),
+            (Status::Trashed, 0),
+        ];
+        assert_eq!(
+            Counts::from_rows(rows.into_iter()),
+            Counts {
+                new: 1,
+                existing: 1,
+                invalid: 1,
+                review: 4,
+                missing: 5
+            }
+        );
+    }
+
+    #[test]
+    fn deliberately_skipped_rows_are_not_a_cancellation() {
+        assert_eq!(completion_label(1, false), "import-done");
+        assert_eq!(completion_label(1, true), "import-stopped");
+        assert_eq!(completion_label(0, true), "import-done");
+    }
+
+    #[test]
+    fn worker_preview_is_read_only_and_matching_row_can_show_its_saved_original()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("test.sqlite3");
+        drop(reference_storage::SqliteStore::open(&db)?);
+        let file = dir.path().join("records.bib");
+        let raw = "@article{Study,title={Original},year={2020}}";
+        std::fs::write(&file, raw)?;
+        let read = || Request::Preview {
+            file: file.clone(),
+            format: Format::BibTex,
+            source: "lab".into(),
+            root: None,
+        };
+        let run = |request: Request| {
+            request.run(&db, &AtomicBool::new(false), async_channel::bounded(1).0)
+        };
+        let Reply::Preview(plan) = run(read())? else {
+            return Err("preview missing".into());
+        };
+        assert_eq!(plan.rows[0].status, Status::New);
+        let Reply::History(batches) = run(Request::History)? else {
+            return Err("history missing".into());
+        };
+        assert!(batches.is_empty());
+        let Reply::Completed(summary) = run(Request::Apply(plan, vec![Action::Insert]))? else {
+            return Err("apply failed".into());
+        };
+        assert_eq!(summary.added, 1);
+        let Reply::Preview(again) = run(read())? else {
+            return Err("repeat preview missing".into());
+        };
+        let id = again.rows[0].existing.as_ref().ok_or("missing match")?.id;
+        let Reply::Original(saved_id, text) = run(Request::Original(id))? else {
+            return Err("missing original".into());
+        };
+        assert_eq!(saved_id, id);
+        assert_eq!(text.as_deref(), Some(raw));
+        Ok(())
+    }
+}

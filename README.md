@@ -1,6 +1,12 @@
 # scrinium-bib
 
-Rust で開発するローカル文献管理アプリです。[要求仕様書](docs/rust_reference_manager_requirements_ja.md) の主対象は Windows 11 x64 です。WSL2 では Linux 版を WSLg 経由で動かす方針です。現在は開発環境と GPUI の描画診断を用意した段階です。
+Rust で開発するローカル文献管理アプリです。[要求仕様書](docs/rust_reference_manager_requirements_ja.md)では Windows 11 x64 を主対象とし，WSL2 では Linux 版を WSLg 経由で動かす方針です。
+
+[文献の移行・検索と PDF 管理](docs/library-guide-ja.md)に，4 形式の取込，標準 71 種の編集，複合検索，引用キーのコピー，PDF の閲覧，バックアップと別の場所への復元手順をまとめました。
+
+[文献管理機能の実装計画](docs/scrinium-plan-ja.md)と[書誌項目・文献タイプの比較](docs/scrinium-metadata-ja.md)に，P1 の拡張と P2 の受入条件をまとめています。
+
+[統合試験と 10 万件の実測結果](docs/library-results-ja.md)に，旧版との比較と Linux での画面試験を掲載しています。
 
 ## Linux・WSL2 で開発を始める
 
@@ -52,18 +58,49 @@ direnv も同じスクリプトで作った flake を使います。nix-direnv �
 
 ### 標準シェルでの作業
 
-標準シェルで開発する `reference-domain` は現在、外部依存のないライブラリのひな形です。テストの実行に画面、GPU、Office は不要です。Rust のバージョンとコンポーネントは Nix と Windows の rustup で [rust-toolchain.toml](rust-toolchain.toml) を共有します。
+本体のワークスペースには，外部依存のない `reference-domain`，登録・一覧取得・検索を扱う `reference-application`，文献ファイルを解析する `reference-import`，SQLite を同梱する `reference-storage`，合成データで性能を測る `reference-cli` があります。テストの実行に画面，GPU，Office は不要です。Rust のバージョンとコンポーネントは Nix と Windows の rustup で [rust-toolchain.toml](rust-toolchain.toml) を共有します。
+
+Nix の標準シェルとデスクトップ用シェルには `cargo-nextest` が入っています。`mise run test` では本体の単体テストと結合テストを nextest で，ドキュメントテストを Cargo で実行します。
+
+```sh
+cargo nextest run --locked --workspace
+cargo test --locked --workspace --doc
+```
+
+[本体](Cargo.toml)と[デスクトップ](tools/gpui-probe/Cargo.toml)では，テストを含めて `unsafe` をビルド時に禁止します。Clippy では `unwrap()`，`expect()`，`panic!()`，`unreachable!()` も禁止します。いずれも `forbid` に設定しているため，`#[allow(...)]` で解除できません。本体にクレートを追加するときは，その `Cargo.toml` の `[lints]` に `workspace = true` を指定します。
 
 | コマンド | 用途 |
 | --- | --- |
 | `mise run` | タスクを選択。非対話時は一覧を表示 |
-| `mise run setup` | Rust と Python を確認し，メモリ上の SQLite FTS5 で日本語の trigram 検索を試す |
+| `mise run setup` | Rust，cargo-nextest，Python を確認し，メモリ上の SQLite FTS5 で日本語の trigram 検索を試す |
 | `mise run lint:yomiyasu` | 日本語の表現と Markdown の書式を検査 |
 | `mise run check` | 環境確認、整形検査、Clippy、Mille、設定の検査、本体のテストと依存ポリシーの確認 |
+| `cargo nextest run --locked -p reference-storage --test registration` | 一時ファイルを使って文献の登録，保存，復元を検査 |
+| `cargo nextest run --locked -p reference-storage --test search` | 9 項目の検索，並べ替え，ページ分割，索引再構築を検査 |
+| `mise run perf:library` | [合成文献 10 万件で検索と一覧取得を計測](docs/library-results-ja.md)。一時ファイルを使い，各条件を 30 回ずつ実行 |
 | `mise run QA-full`（旧名 `QA-ci` も使用可） | `check` と `deny` を実行。本体の依存ポリシーと `audit` による RustSec 勧告・公開撤回の検査を含む。ネットワークが必要 |
 | `mise run fmt` | Rust、Nushell、TOML、YAML、Nix を整形 |
 | `mise run build` | 本体のワークスペースをホスト向けにリリースビルド |
 | `./scripts/dev.nu check` | ディスプレイを使わず、Nix 内でツール、SQLite、描画ライブラリ、日本語フォント、WSL 用ドライバー定義を検査 |
+
+### Linux と Windows の x64 版をビルドする
+
+Linux または WSL2 の標準シェルで次のタスクを実行すると，Nix の `cross` シェルに切り替えてリリースビルドを行います。初回はツールチェーンの取得にネットワーク接続が必要です。繰り返しビルドするときは，先に `./scripts/dev.nu cross` でシェルを開いておくと，毎回の切り替えを省けます。
+
+| コマンド | 実行ファイル |
+| --- | --- |
+| `mise run build:linux` | `target/x86_64-unknown-linux-musl/release/reference-cli` |
+| `mise run build:windows` | `target/x86_64-pc-windows-gnu/release/reference-cli.exe` |
+| `mise run library:build:linux` | `tools/gpui-probe/target/x86_64-unknown-linux-gnu/release/scrinium-bib` |
+| `mise run library:build:windows` | `tools/gpui-probe/target/x86_64-pc-windows-gnu/release/scrinium-bib.exe` |
+
+**デスクトップ版の配布時は実行ファイルと同じ場所に `pdfium/` フォルダーを丸ごと置いてください。** GUI のビルドでは [PDFium 8179](https://github.com/bblanchon/pdfium-binaries/releases/tag/chromium%2F8179) のライブラリと再配布用のライセンスを同梱します。[取得スクリプト](scripts/pdfium.nu)はアーカイブ，本体，ライセンスなどのハッシュを検証します。あらかじめ `pdfium-linux-x64.tgz` と `pdfium-win-x64.tgz` を入れたディレクトリを環境変数 `SCRINIUM_PDFIUM_ARCHIVE_DIR` に指定すると，PDFium をオフラインで配置できます。起動後の閲覧にダウンロードは不要です。
+
+Linux 版のリンカーは [mold](https://github.com/rui314/mold#verify-that-you-are-using-mold) です。CLI は musl と SQLite を含めて完全静的リンクにし，`readelf` で動的ローダーと共有ライブラリへの依存がないことを確認します。
+
+Linux の GUI は GPUI が実行時に描画ライブラリを読み込むため，glibc などを動的にリンクします。実行には Nix ストア内の動的ローダーと共有ライブラリが必要です。ビルドした環境で `./scripts/dev.nu desktop` を開き，表の実行ファイルを起動してください。
+
+Windows 版は [mold が Windows の実行形式に対応していない](https://github.com/rui314/mold/discussions/1469)ため，MinGW-w64 を使います。SQLite と MinGW のランタイムは静的にリンクします。`msvcrt.dll` など Windows 標準の DLL は必要です。ビルド後に `objdump` で直接参照する DLL を調べ，[許可したシステム DLL](scripts/build.nu) 以外を検出するとタスクは失敗します。GUI 用の Direct3D 11 シェーダーは，GPUI に付属するソースから `vkd3d-compiler` で生成します。
 
 ### yomiyasu で文書を検査する
 
@@ -80,6 +117,31 @@ direnv も同じスクリプトで作った flake を使います。nix-direnv �
 たとえば `exclude` に `"export"` を追加すると，どの階層でも同名のディレクトリを除外できます。`docs/export` 以下だけを除くには `"docs/export/**"` を指定してください。
 
 初期設定の `fail_on = "error"` では警告だけなら QA は成功します。警告でも QA を失敗させるには `fail_on = "warn"` に変更してください。
+
+## 文献の登録・検索・編集・分類・復元を試す
+
+第 1～7 版の DB は，初回起動時に同じフォルダーへ復旧用コピーを保存してから第 8 版へ移行します。事前に[移行と復旧の手順](docs/library-guide-ja.md)を確認し，コピーと索引のための空き容量を確保してください。
+
+Linux または WSLg のデスクトップ用シェルで次を実行します。初回ビルドには依存の取得が必要です。
+
+```sh
+./scripts/dev.nu desktop
+mise run library
+```
+
+表題と引用キーを入力し，「登録する」を押します。保存先は `local/scrinium.sqlite3` です。同じコマンドで開き直し，検索欄の左で項目を選んで検索できます。[試験用ファイルの指定と Windows の起動手順](docs/p1_library_ja.md)も参照してください。
+
+一覧では全件を連続スクロールできます。「順位」に番号を入力して Enter を押すとその位置に移動します。ページ単位にも切り替えられます。選択した文献を F2 で開き，Ctrl+S で保存できます。Ctrl+C で引用キー，Ctrl+Shift+C で引用の形式をコピーできます。
+
+[タグとコレクション](docs/p1_labels_ja.md)は左側の各見出しの「＋」から作成できます。文献にチェックを入れ，分類名の横の「＋」で追加，「－」で解除します。画面が狭い場合は上部のボタンで分類と登録を切り替えます。
+
+チェックした文献は「ごみ箱へ移動」で一覧から外せます。左側の[ごみ箱](docs/p1_trash_ja.md)で「元に戻す」を押すと，元の引用キーと分類を保ったまま復元できます。完全削除は確認後に実行し，削除した文献の引用キーは再利用できません。
+
+デスクトップ用シェルの `mise run library:check` は画面のテスト，Clippy，依存監査を実行します。テストだけを実行する場合は次のコマンドを使います。
+
+```sh
+cargo nextest run --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib
+```
 
 ## WSLg・Linux で描画を試す
 
@@ -107,10 +169,14 @@ mise run gpu:gpui
 
 [GPUI の Windows 向け手順](https://gpui.rs/docs/platforms/windows/) に沿って MSVC の C++ デスクトップ開発ツール、Windows SDK、rustup を用意します。Developer PowerShell で `rustc -vV` の host が `x86_64-pc-windows-msvc` であることを確認します。
 
+`cargo-nextest` が未導入の場合は `cargo install --locked cargo-nextest` でインストールします。次の 1 行目でバージョンを確認してから，本体の検査と描画診断を実行します。
+
 ```powershell
+cargo nextest --version
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo test --locked --workspace
+cargo nextest run --locked --workspace
+cargo test --locked --workspace --doc
 cargo run --locked --manifest-path tools/gpui-probe/Cargo.toml
 ```
 

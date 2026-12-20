@@ -1,0 +1,15 @@
+DROP INDEX IF EXISTS search_sort_title;
+DROP INDEX IF EXISTS search_sort_year;
+DROP TRIGGER IF EXISTS search_work_insert;
+DROP TRIGGER IF EXISTS search_work_update;
+DROP TRIGGER IF EXISTS search_work_delete;
+DROP TRIGGER IF EXISTS search_author_insert;
+DROP TRIGGER IF EXISTS search_author_update;
+DROP TRIGGER IF EXISTS search_author_delete;
+DROP TRIGGER IF EXISTS search_details_insert;
+DROP TRIGGER IF EXISTS search_details_update;
+DROP TRIGGER IF EXISTS search_details_delete;
+DROP TABLE IF EXISTS search_fts;
+DROP TABLE IF EXISTS search_index;
+DROP TABLE IF EXISTS search_dirty;
+DROP TABLE IF EXISTS search_state;

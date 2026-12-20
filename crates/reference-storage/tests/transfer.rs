@@ -1,0 +1,389 @@
+use reference_application::Library;
+use reference_import::Format;
+use reference_storage::{
+    SqliteStore,
+    transfer::{self, Action, Status},
+};
+use std::{
+    fs,
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+};
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+const ITEMS: &str = "TY  - JOUR\nID  - A\nTI  - Study one\nDO  - 10.1000/AA\nPY  - 2024\nAU  - Smith, J\nER  -\nTY  - JOUR\nID  - B\nTI  - Study two\nPY  - 2024\nAU  - Smith, J\nER  -\n";
+
+fn preview(db: &Path, file: &Path) -> TestResult<transfer::Preview> {
+    Ok(transfer::preview(db, file, Format::Ris, "test", None)?)
+}
+
+#[test]
+fn cancelled_import_resumes_without_duplicating_keys_or_losing_private_edits() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("library");
+    let file = tmp.path().join("input.ris");
+    let mut library = Library::new(SqliteStore::open(&db)?);
+    fs::write(&file, ITEMS)?;
+    let before = fs::read(&db)?;
+    let plan = preview(&db, &file)?;
+    assert_eq!(before, fs::read(&db)?);
+    assert!(plan.rows.iter().all(|r| r.status == Status::New));
+    let cancel = AtomicBool::new(false);
+    let first = transfer::apply(&db, &plan, &[Action::Insert; 2], &cancel, |n| {
+        cancel.store(n == 1, Ordering::Relaxed)
+    })?;
+    assert_eq!((first.added, first.pending), (1, 1));
+    let mut list = library.list()?;
+    let row = list.remove(0);
+    let mut edited = row.bibliography.clone();
+    edited.title = "Local edits".into();
+    library.edit(&row, &edited)?;
+    let restart = preview(&db, &file)?;
+    assert_eq!(restart.rows[0].status, Status::Existing);
+    let second = transfer::apply(
+        &db,
+        &restart,
+        &[Action::Keep, Action::Insert],
+        &AtomicBool::new(false),
+        |_| {},
+    )?;
+    assert_eq!((second.added, second.matched, second.pending), (1, 1, 0));
+    assert_eq!(library.list()?[0].bibliography, edited);
+    assert_eq!(library.list()?.len(), 2);
+    let third = transfer::apply(
+        &db,
+        &preview(&db, &file)?,
+        &[Action::Keep; 2],
+        &AtomicBool::new(false),
+        |_| {},
+    )?;
+    assert_eq!((third.matched, third.added), (2, 0));
+    assert_eq!(transfer::history(&db)?.len(), 3);
+    assert_eq!(fs::read_to_string(&file)?, ITEMS);
+    Ok(())
+}
+
+#[test]
+fn changed_source_requires_explicit_approval_and_rechecks_file_and_library() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("db");
+    let file = tmp.path().join("input.ris");
+    let mut library = Library::new(SqliteStore::open(&db)?);
+    fs::write(&file, ITEMS)?;
+    let plan = preview(&db, &file)?;
+    let cancel = AtomicBool::new(false);
+    fs::write(&file, ITEMS.replace("one", "new"))?;
+    assert!(transfer::apply(&db, &plan, &[Action::Insert; 2], &cancel, |_| {}).is_err());
+    assert!(library.list()?.is_empty());
+    transfer::apply(
+        &db,
+        &preview(&db, &file)?,
+        &[Action::Insert; 2],
+        &cancel,
+        |_| {},
+    )?;
+    fs::write(&file, ITEMS)?;
+    let changed = preview(&db, &file)?;
+    assert_eq!(changed.rows[0].status, Status::Changed);
+    let row = &library.list()?[0];
+    let mut edited = row.bibliography.clone();
+    edited.year = Some(2025);
+    library.edit(row, &edited)?;
+    assert!(
+        transfer::apply(
+            &db,
+            &changed,
+            &[Action::Update, Action::Keep],
+            &cancel,
+            |_| {}
+        )
+        .is_err()
+    );
+    let update = transfer::apply(
+        &db,
+        &preview(&db, &file)?,
+        &[Action::Update, Action::Keep],
+        &cancel,
+        |_| {},
+    )?;
+    assert_eq!((update.matched, update.updated, update.added), (2, 1, 0));
+    assert_eq!(library.list()?[0].id, row.id);
+    assert_eq!(library.list()?[0].citation_key, row.citation_key);
+    assert_eq!(library.list()?[0].bibliography.title, "Study one");
+    library.move_to_trash(&[row.id])?;
+    assert_eq!(preview(&db, &file)?.rows[0].status, Status::Trashed);
+    Ok(())
+}
+
+#[test]
+fn missing_and_untrusted_pdfs_do_not_lose_valid_records_or_escape_the_root() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("db");
+    let file = tmp.path().join("input.ris");
+    let store = SqliteStore::open(&db)?;
+    let root = tmp.path().join("PDF");
+    fs::create_dir(&root)?;
+    fs::write(tmp.path().join("secret.pdf"), b"%PDF-1.6\n")?;
+    fs::write(root.join("main.pdf"), b"%PDF-1.6\n")?;
+    fs::write(
+        &file,
+        "TY  - JOUR\nTI  - A\nL1  - internal-pdf://main.pdf\nL1  - supplement.pdf\nL1  - ../secret.pdf\nER  -\n",
+    )?;
+    let plan = transfer::preview(&db, &file, Format::Ris, "sample", Some(&root))?;
+    assert_eq!(plan.rows[0].missing, 2);
+    let result = transfer::apply(
+        &db,
+        &plan,
+        &[Action::Insert],
+        &AtomicBool::new(false),
+        |_| {},
+    )?;
+    assert_eq!((result.attached, result.missing), (1, 2));
+    let id = reference_application::ReferenceStore::list(&store)?[0].id;
+    assert_eq!(store.attachments(id)?.len(), 2);
+    fs::write(root.join("supplement.pdf"), b"%PDF-1.6\nsupp")?;
+    let plan = transfer::preview(&db, &file, Format::Ris, "sample", Some(&root))?;
+    let result = transfer::apply(&db, &plan, &[Action::Keep], &AtomicBool::new(false), |_| {})?;
+    assert_eq!((result.added, result.attached, result.missing), (0, 2, 1));
+    assert_eq!(store.attachments(id)?.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn original_records_survive_edits_and_are_removed_on_permanent_deletion() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("db");
+    let file = tmp.path().join("input.ris");
+    let mut library = Library::new(SqliteStore::open(&db)?);
+    fs::write(&file, ITEMS)?;
+    let plan = preview(&db, &file)?;
+    transfer::apply(
+        &db,
+        &plan,
+        &[Action::Insert; 2],
+        &AtomicBool::new(false),
+        |_| {},
+    )?;
+    let first = library.list()?.remove(0);
+    let mut work = first.bibliography.clone();
+    work.title = "Private title".into();
+    library.edit(&first, &work)?;
+    assert_eq!(
+        transfer::original(&db, first.id)?.as_ref(),
+        Some(&plan.rows[0].record.raw)
+    );
+    library.move_to_trash(&[first.id])?;
+    let conn = rusqlite::Connection::open(&db)?;
+    let receipt = conn.query_row("SELECT id FROM trash", [], |r| r.get(0))?;
+    library.delete_permanently(&[reference_application::TrashEntry {
+        work_id: first.id,
+        id: receipt,
+    }])?;
+    assert_eq!(
+        conn.query_row(
+            "SELECT count(*) FROM import_lines WHERE original IS NOT NULL",
+            [],
+            |r| r.get::<_, i64>(0)
+        )?,
+        1
+    );
+    assert_eq!(preview(&db, &file)?.rows[0].status, Status::Trashed);
+    Ok(())
+}
+
+#[test]
+fn doi_collisions_and_repeated_source_ids_are_never_auto_inserted() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("db");
+    let file = tmp.path().join("input.ris");
+    let _store = SqliteStore::open(&db)?;
+    fs::write(
+        &file,
+        ITEMS.replace(
+            "TI  - Study two",
+            "DO  - https://doi.org/10.1000/aa\nTI  - Study two",
+        ),
+    )?;
+    let plan = preview(&db, &file)?;
+    assert_eq!(plan.rows[1].status, Status::Ambiguous);
+    let result = transfer::apply(
+        &db,
+        &plan,
+        &[Action::Insert, Action::Skip],
+        &AtomicBool::new(false),
+        |_| {},
+    )?;
+    assert_eq!((result.added, result.review), (1, 1));
+    fs::write(
+        &file,
+        ITEMS
+            .replace("ID  - A", "ID  - DIFFERENT")
+            .replace("Study one", "Revised study"),
+    )?;
+    assert_eq!(preview(&db, &file)?.rows[0].status, Status::Ambiguous);
+    fs::write(&file, ITEMS.replace("ID  - B", "ID  - A"))?;
+    assert_eq!(preview(&db, &file)?.rows[1].status, Status::Ambiguous);
+    Ok(())
+}
+
+#[test]
+fn second_writer_between_rows_cannot_duplicate_a_work_under_a_different_key() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("library");
+    let library = Library::new(SqliteStore::open(&db)?);
+    let file = tmp.path().join("input.ris");
+    fs::write(
+        &file,
+        ITEMS.replace("TI  - Study two", "TI  - Study two\nDO  - 10.1000/BB"),
+    )?;
+    let plan = preview(&db, &file)?;
+    let other = tmp.path().join("other.bib");
+    fs::write(
+        &other,
+        "@article{external,title={Study two},doi={https://doi.org/10.1000/bb}}",
+    )?;
+    let cancel = AtomicBool::new(false);
+    let result = transfer::apply(&db, &plan, &[Action::Insert; 2], &cancel, |n| {
+        if n == 1 {
+            let concurrent = transfer::preview(&db, &other, Format::BibTex, "other", None)
+                .and_then(|p| transfer::apply(&db, &p, &[Action::Insert], &cancel, |_| {}));
+            assert!(concurrent.is_ok_and(|s| s.added == 1));
+        }
+    });
+    assert!(result.is_err());
+    assert_eq!(library.list()?.len(), 2);
+    let runs = transfer::history(&db)?;
+    assert_eq!((runs[1].added, runs[1].pending), (1, 1));
+    assert_eq!(preview(&db, &file)?.rows[1].status, Status::Ambiguous);
+    Ok(())
+}
+
+#[test]
+fn read_only_preview_never_trusts_dirty_or_outdated_search_data() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("library");
+    let _store = SqliteStore::open(&db)?;
+    let file = tmp.path().join("input.ris");
+    fs::write(&file, ITEMS)?;
+    let writer = rusqlite::Connection::open(&db)?;
+    writer.execute("INSERT INTO works(citation_key,kind,title,doi) VALUES('other','article-journal','Study one','10.1000/AA')",[])?;
+    let bytes = fs::read(&db)?;
+    assert!(preview(&db, &file).is_err());
+    assert_eq!(bytes, fs::read(&db)?);
+    writer.execute_batch("DELETE FROM search_dirty; UPDATE search_state SET revision=0;")?;
+    assert!(preview(&db, &file).is_err());
+    Ok(())
+}
+
+#[test]
+fn replay_deduplicates_originals_without_losing_skip_update_or_revert_history() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("library");
+    let library = Library::new(SqliteStore::open(&db)?);
+    let file = tmp.path().join("input.ris");
+    let run = |title: &str, action| -> TestResult {
+        fs::write(
+            &file,
+            format!("TY  - JOUR\nID  - A\nTI  - {title}\nER  -\n"),
+        )?;
+        transfer::apply(
+            &db,
+            &preview(&db, &file)?,
+            &[action],
+            &AtomicBool::new(false),
+            |_| {},
+        )?;
+        Ok(())
+    };
+    run("First", Action::Insert)?;
+    let id = library.list()?[0].id;
+    let original = transfer::original(&db, id)?;
+    run("First", Action::Keep)?;
+    run("Revised", Action::Skip)?;
+    assert_eq!(transfer::original(&db, id)?, original);
+    assert_eq!(preview(&db, &file)?.rows[0].status, Status::Changed);
+    run("Revised", Action::Update)?;
+    assert_ne!(transfer::original(&db, id)?, original);
+    run("First", Action::Update)?;
+    assert_eq!(transfer::original(&db, id)?, original);
+    let conn = rusqlite::Connection::open(&db)?;
+    assert_eq!(
+        conn.query_row("SELECT count(original) FROM import_lines", [], |r| r
+            .get::<_, i64>(0))?,
+        2
+    );
+    assert_eq!(transfer::history(&db)?.len(), 5);
+    Ok(())
+}
+
+#[test]
+fn unrecognized_types_and_conflicting_identifiers_require_a_decision() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("library");
+    let _store = SqliteStore::open(&db)?;
+    let file = tmp.path().join("input.bib");
+    fs::write(
+        &file,
+        r#"
+    @unknown{a,title={Unrecognized}}
+    @article{b,title={Two DOIs},doi={10.1000/1},doi={10.1000/2}}
+    @article{c,title={Two PMIDs},pmid={100},pmid={200}}
+    @article{d,title={Shared DOI},doi={10.1000/3},pmid={300}}
+    @article{e,title={Other PMID},doi={https://doi.org/10.1000/3},pmid={400}}
+    @article{f,title={Shared PMID},doi={10.1000/4},pmid={500}}
+    @article{g,title={Other DOI},doi={10.1000/5},pmid={500}}
+    "#,
+    )?;
+    let plan = transfer::preview(&db, &file, Format::BibTex, "test", None)?;
+    assert_eq!(
+        plan.rows.iter().map(|r| r.status).collect::<Vec<_>>(),
+        vec![Status::Ambiguous; 7]
+    );
+    let repeated = &plan.rows[2].record.work;
+    assert_eq!(repeated.pmid.as_deref(), Some("100"));
+    assert!(
+        repeated
+            .metadata
+            .iter()
+            .any(|field| field.name == "pmid" && field.value == "200")
+    );
+    Ok(())
+}
+
+#[test]
+fn conflicting_identifiers_for_one_source_record_require_review_on_both_rows() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("library");
+    let _store = SqliteStore::open(&db)?;
+    let input = tmp.path().join("input.ris");
+    fs::write(
+        &input,
+        ITEMS.replace("ID  - B", "ID  - A\nDO  - 10.1000/DIFFERENT"),
+    )?;
+    let rows = preview(&db, &input)?.rows;
+    assert_eq!([rows[0].status, rows[1].status], [Status::Ambiguous; 2]);
+    Ok(())
+}
+
+#[test]
+fn missing_library_at_confirmation_is_not_replaced_with_an_empty_one() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("library");
+    drop(SqliteStore::open(&db)?);
+    let input = tmp.path().join("input.ris");
+    fs::write(&input, ITEMS)?;
+    let plan = preview(&db, &input)?;
+    fs::rename(&db, tmp.path().join("moved"))?;
+    assert!(
+        transfer::apply(
+            &db,
+            &plan,
+            &[Action::Insert; 2],
+            &AtomicBool::new(false),
+            |_| {}
+        )
+        .is_err()
+    );
+    assert!(!db.exists());
+    Ok(())
+}

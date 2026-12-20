@@ -18,4 +18,78 @@ dependency_mode = "opt-in"
 external_allow  = ["gpui", "gpui_platform"]
 external_mode   = "opt-in"
 name            = "gpui-probe"
-paths           = ["tools/gpui-probe/src/**"]
+paths           = ["tools/gpui-probe/src/main.rs"]
+
+[[layers]]
+allow = ["application", "domain", "import", "storage"]
+dependency_mode = "opt-in"
+external_allow = [
+  "async_channel",
+  "gpui",
+  "gpui_kit",
+  "image",
+  "pdfium_render",
+  "serde",
+  "serde_json",
+  "reference_application",
+  "reference_domain",
+  "reference_import",
+  "reference_storage",
+  "tempfile",
+]
+external_mode = "opt-in"
+name = "library"
+paths = ["tools/gpui-probe/src/bin/library/**"]
+
+[[layers]]
+allow           = ["domain"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain", "thiserror"]
+external_mode   = "opt-in"
+name            = "application"
+paths           = ["crates/reference-application/src/**"]
+
+[[layers]]
+allow = ["application", "domain", "import"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_application",
+  "reference_domain",
+  "reference_import",
+  "rusqlite",
+  "serde",
+  "serde_json",
+  "sha2",
+  "tempfile",
+  "thiserror",
+  "unicode_normalization",
+]
+external_mode = "opt-in"
+name = "storage"
+paths = ["crates/reference-storage/src/**"]
+
+[[layers]]
+allow = ["application", "domain", "storage"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_application",
+  "reference_domain",
+  "reference_storage",
+  "tempfile",
+]
+external_mode = "opt-in"
+name = "cli"
+paths = ["crates/reference-cli/src/**"]
+
+[[layers]]
+allow = ["domain"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_domain",
+  "roxmltree",
+  "thiserror",
+  "unicode_normalization",
+]
+external_mode = "opt-in"
+name = "import"
+paths = ["crates/reference-import/src/**"]

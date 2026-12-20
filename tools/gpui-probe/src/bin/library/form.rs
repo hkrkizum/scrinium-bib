@@ -1,0 +1,310 @@
+use reference_domain::{
+    Author, Bibliography, CitationKey, MetadataField, Reference, ReferenceKind,
+};
+
+/// Uncommitted contents of the registration or edit panel.
+#[derive(Default)]
+pub(crate) struct Draft {
+    pub title: String,
+    pub key: String,
+    pub year: String,
+    pub kind: Option<ReferenceKind>,
+    pub authors: Vec<Author>,
+    pub container_title: String,
+    pub doi: String,
+    pub pmid: String,
+    pub abstract_text: String,
+    pub metadata: Vec<MetadataField>,
+}
+
+impl From<&Reference> for Draft {
+    fn from(original: &Reference) -> Self {
+        let work = &original.bibliography;
+        Self {
+            title: work.title.clone(),
+            key: original.citation_key.as_str().to_owned(),
+            year: work.year.map(|year| year.to_string()).unwrap_or_default(),
+            kind: Some(work.kind),
+            authors: work.authors.clone(),
+            container_title: work.container_title.clone().unwrap_or_default(),
+            doi: work.doi.clone().unwrap_or_default(),
+            pmid: work.pmid.clone().unwrap_or_default(),
+            abstract_text: work.abstract_text.clone().unwrap_or_default(),
+            metadata: work.metadata.clone(),
+        }
+    }
+}
+
+/// Input that needs correction before submitting a command.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum FormError {
+    Title,
+    Key,
+    Year,
+    Author,
+}
+
+/// GPUI single-line inputs would otherwise silently drop these characters.
+pub(crate) fn single_line(text: &str) -> String {
+    text.replace(['\r', '\n', '\t'], " ")
+}
+
+/// Preserve the stored spelling when the user changed another field.
+pub(crate) fn field_value(original: &str, display: &str) -> String {
+    if original.contains(['\r', '\n', '\t']) && single_line(original) == display {
+        original.to_owned()
+    } else {
+        display.to_owned()
+    }
+}
+
+/// A saved author must be explicitly removed rather than lost on a type switch.
+pub(crate) fn checked_author(author: Author, required: bool) -> Result<Option<Author>, FormError> {
+    let empty = match &author {
+        Author::Organization(name) => name.trim().is_empty(),
+        Author::Person { family, given } => family.trim().is_empty() && given.trim().is_empty(),
+    };
+    match (empty, required) {
+        (true, true) => Err(FormError::Author),
+        (true, false) => Ok(None),
+        (false, _) => Ok(Some(author)),
+    }
+}
+
+/// Keep linked fields with the original author after reordering or removal.
+/// An explicitly removed author leaves their field unassigned.
+pub(crate) fn relink(metadata: &mut [MetadataField], order: &[usize]) {
+    for field in metadata {
+        if let Some(author) = field.author {
+            field.author = order.iter().position(|&old| old == author);
+        }
+    }
+}
+
+/// Blank author inputs may be omitted only when no field refers to them.
+pub(crate) fn link_saved_authors(
+    metadata: &mut [MetadataField],
+    order: &[usize],
+) -> Result<(), FormError> {
+    if metadata
+        .iter()
+        .filter_map(|field| field.author)
+        .any(|i| !order.contains(&i))
+    {
+        return Err(FormError::Author);
+    }
+    relink(metadata, order);
+    Ok(())
+}
+
+impl Draft {
+    /// Preserve the original fields and omit blank optional values.
+    pub(crate) fn parse(&self) -> Result<(String, Bibliography), FormError> {
+        if self.title.trim().is_empty() {
+            return Err(FormError::Title);
+        }
+        CitationKey::new(&self.key).ok_or(FormError::Key)?;
+        let optional = |value: &String| (!value.trim().is_empty()).then(|| value.clone());
+        let year = optional(&self.year)
+            .map(|year| year.trim().parse().map_err(|_| FormError::Year))
+            .transpose()?;
+        Ok((
+            self.key.clone(),
+            Bibliography {
+                kind: self.kind.unwrap_or(ReferenceKind::JournalArticle),
+                title: self.title.clone(),
+                authors: self.authors.clone(),
+                year,
+                container_title: optional(&self.container_title),
+                doi: optional(&self.doi),
+                pmid: optional(&self.pmid),
+                abstract_text: optional(&self.abstract_text),
+                metadata: self.metadata.clone(),
+            },
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reference_domain::ReferenceId;
+
+    #[test]
+    fn unchanged_single_line_fields_keep_original_line_breaks_and_tabs() {
+        let raw = "First\nSecond\tEdition";
+        let display = single_line(raw);
+        assert_eq!(display, "First Second Edition");
+        assert_eq!(field_value(raw, &display), raw);
+        assert_eq!(field_value(raw, "Edited"), "Edited");
+    }
+
+    #[test]
+    fn switching_the_author_type_requires_a_replacement_or_explicit_removal() {
+        let blank = Author::Organization(" ".into());
+        assert_eq!(checked_author(blank.clone(), true), Err(FormError::Author));
+        assert_eq!(checked_author(blank, false), Ok(None));
+        let group = Author::Organization("Research Group".into());
+        assert_eq!(checked_author(group.clone(), true), Ok(Some(group)));
+    }
+
+    #[test]
+    fn opening_an_existing_work_preserves_order_and_all_fields() -> Result<(), FormError> {
+        let original = Reference {
+            id: ReferenceId(42),
+            citation_key: CitationKey::new("study2024a").ok_or(FormError::Key)?,
+            bibliography: Bibliography {
+                kind: ReferenceKind::Chapter,
+                title: "Original title".into(),
+                authors: vec![
+                    Author::Organization("Research Group".into()),
+                    Author::Person {
+                        family: "Yamada".into(),
+                        given: "Taro".into(),
+                    },
+                ],
+                year: Some(2024),
+                container_title: Some("A book".into()),
+                doi: Some("10.1234/Original".into()),
+                pmid: Some("00123456".into()),
+                metadata: vec![MetadataField {
+                    name: "affiliation".into(),
+                    value: "Institute".into(),
+                    author: Some(0),
+                }],
+                abstract_text: Some("Background\r\n\n  Findings.\n".into()),
+            },
+        };
+        let mut draft = Draft::from(&original);
+        let (key, work) = draft.parse()?;
+        assert_eq!(work, original.bibliography);
+        assert_eq!(key, original.citation_key.as_str());
+        draft.title = "Revised".into();
+        draft.authors.reverse();
+        relink(&mut draft.metadata, &[1, 0]);
+        draft.year.clear();
+        draft.doi.clear();
+        let (key, changed) = draft.parse()?;
+        assert_eq!(key, "study2024a");
+        assert_eq!(changed.year, None);
+        assert_eq!(changed.doi, None);
+        assert_eq!(changed.pmid, original.bibliography.pmid);
+        assert_eq!(changed.abstract_text, original.bibliography.abstract_text);
+        assert_eq!(changed.authors[0], original.bibliography.authors[1]);
+        assert_eq!(changed.authors[1], original.bibliography.authors[0]);
+        assert_eq!(changed.metadata[0].author, Some(1));
+        relink(&mut draft.metadata, &[0]);
+        assert_eq!(draft.metadata[0].author, None);
+        assert_eq!(draft.metadata[0].value, "Institute");
+        Ok(())
+    }
+
+    #[test]
+    fn pmid_and_multiline_abstract_can_be_entered_and_cleared() -> Result<(), FormError> {
+        let mut draft = Draft {
+            title: "Study".into(),
+            key: "study2024a".into(),
+            pmid: "00123456".into(),
+            abstract_text: "Methods\n\nResults\n".into(),
+            ..Draft::default()
+        };
+        let (_, work) = draft.parse()?;
+        assert_eq!(work.pmid.as_deref(), Some("00123456"));
+        assert_eq!(work.abstract_text.as_deref(), Some("Methods\n\nResults\n"));
+
+        draft.pmid.clear();
+        draft.abstract_text = " \n\t ".into();
+        let (_, cleared) = draft.parse()?;
+        assert_eq!(cleared.pmid, None);
+        assert_eq!(cleared.abstract_text, None);
+        Ok(())
+    }
+
+    #[test]
+    fn linking_an_empty_input_row_must_not_silently_remove_an_author_link() {
+        let mut fields = [MetadataField {
+            name: "affiliation".into(),
+            value: "Institute".into(),
+            author: Some(1),
+        }];
+        assert_eq!(
+            link_saved_authors(&mut fields, &[0, 2]),
+            Err(FormError::Author)
+        );
+        assert_eq!(fields[0].author, Some(1));
+        assert_eq!(link_saved_authors(&mut fields, &[1, 2]), Ok(()));
+        assert_eq!(fields[0].author, Some(0));
+    }
+
+    #[test]
+    fn empty_author_rows_do_not_create_phantom_people() -> Result<(), FormError> {
+        let person = Author::Person {
+            family: String::new(),
+            given: " ".into(),
+        };
+        assert_eq!(checked_author(person.clone(), false)?, None);
+        assert_eq!(checked_author(person, true), Err(FormError::Author));
+        Ok(())
+    }
+
+    #[test]
+    fn required_fields_and_optional_year_are_validated_before_saving() -> Result<(), FormError> {
+        let mut form = Draft::default();
+        assert_eq!(form.parse(), Err(FormError::Title));
+        form.title = "Test title".into();
+        assert_eq!(form.parse(), Err(FormError::Key));
+        form.key = "study 2024".into();
+        assert_eq!(form.parse(), Err(FormError::Key));
+        form.key = "study2024a".into();
+        form.year = "202x".into();
+        assert_eq!(form.parse(), Err(FormError::Year));
+        form.year.clear();
+        let (key, work) = form.parse()?;
+        assert_eq!(key, "study2024a");
+        assert_eq!(work.title, "Test title");
+        assert_eq!(work.year, None);
+        assert_eq!(work.container_title, None);
+        assert_eq!(work.doi, None);
+        assert_eq!(work.pmid, None);
+        assert_eq!(work.abstract_text, None);
+        assert!(work.authors.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn group_and_person_are_distinct_and_preserve_the_original_title() -> Result<(), FormError> {
+        let mut form = Draft {
+            title: "Title: original!".into(),
+            key: "group2025".into(),
+            year: "2025".into(),
+            authors: vec![Author::Organization("Research Group".into())],
+            kind: Some(ReferenceKind::Report),
+            ..Draft::default()
+        };
+        let (_, work) = form.parse()?;
+        assert_eq!(work.kind, ReferenceKind::Report);
+        assert_eq!(work.year, Some(2025));
+        assert_eq!(
+            work.authors,
+            [Author::Organization("Research Group".into())]
+        );
+        form.authors = vec![Author::Person {
+            family: "Jones".into(),
+            given: "Jo".into(),
+        }];
+        form.container_title = "Pilot Journal".into();
+        form.doi = "10.1234/Example".into();
+        let (_, work) = form.parse()?;
+        assert_eq!(
+            work.authors,
+            [Author::Person {
+                family: "Jones".into(),
+                given: "Jo".into()
+            }]
+        );
+        assert_eq!(work.title, form.title);
+        assert_eq!(work.container_title.as_deref(), Some("Pilot Journal"));
+        assert_eq!(work.doi.as_deref(), Some("10.1234/Example"));
+        Ok(())
+    }
+}

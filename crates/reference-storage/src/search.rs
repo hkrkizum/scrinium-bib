@@ -1,0 +1,310 @@
+use reference_application::{
+    BrowsePage, ReferenceSearch, SearchFilter, SearchPage, SearchRequest, SearchSort, TrashEntry,
+};
+use reference_domain::{LabelId, Reference, ReferenceId};
+use rusqlite::{Transaction, params, params_from_iter};
+
+use crate::{Result, SqliteStore, index, read_records};
+
+use reference_application::ListScope as Scope;
+
+// Only fixed column names from the enum enter SQL. A bound FTS phrase
+// narrows the candidates, then a literal comparison verifies the full term.
+fn candidates(tx: &Transaction<'_>, filter: SearchFilter<'_>) -> Result<(String, String)> {
+    let (column, term) = match filter {
+        SearchFilter::Advanced(text) => {
+            index::sync(tx)?;
+            return crate::advanced::candidates(tx, text);
+        }
+        SearchFilter::TitleContains("") => {
+            return Ok(("SELECT id FROM works WHERE ?1 = ''".into(), String::new()));
+        }
+        SearchFilter::TitleContains(s) => ("title", index::normalized(s)),
+        SearchFilter::AuthorContains(s) => ("authors", index::author(s)),
+        SearchFilter::ContainerContains(s) => ("container", index::normalized(s)),
+        SearchFilter::AbstractContains(s) => ("summary", index::normalized(s)),
+        SearchFilter::Doi(s) => ("doi", index::doi(s)),
+        SearchFilter::Pmid(s) => ("pmid", index::trimmed(s)),
+        SearchFilter::Year(year) => {
+            return Ok((
+                "SELECT id FROM works WHERE CAST(year AS TEXT) = ?1".into(),
+                index::trimmed(year),
+            ));
+        }
+        SearchFilter::CitationKey(key) => {
+            return Ok((
+                "SELECT id FROM works WHERE citation_key = ?1".into(),
+                key.to_owned(),
+            ));
+        }
+        SearchFilter::TagContains(s) => {
+            // Read live tag names so a rename never rewrites every linked work.
+            return Ok((
+                "SELECT DISTINCT work_id AS id FROM work_labels WHERE ?1 <> '' AND label_id IN (
+                SELECT id FROM labels WHERE kind = 'tag' AND instr(search_text(name), ?1) > 0
+            )"
+                .into(),
+                index::normalized(s),
+            ));
+        }
+    };
+    if term.is_empty() {
+        return Ok(("SELECT id FROM works WHERE ?1 <> ''".into(), term));
+    }
+    index::sync(tx)?;
+    let check = if matches!(filter, SearchFilter::Doi(_) | SearchFilter::Pmid(_)) {
+        format!("{column} = ?1")
+    } else {
+        format!("instr({column}, ?1) > 0")
+    };
+
+    let scan = format!("SELECT id FROM search_index WHERE {check}");
+    if term.chars().nth(2).is_none() || term.contains('\0') {
+        return Ok((scan, term));
+    }
+    // A broad phrase can match the entire library. Bound the probe so that
+    // SQLite never materializes a large posting list for individual lookups.
+    let hits = format!(
+        r#"SELECT rowid FROM search_fts WHERE {column} MATCH ('"' || replace(?1, '"', '""') || '"')"#
+    );
+    if tx
+        .prepare(&format!("{hits} LIMIT 1 OFFSET 2048"))?
+        .exists([&term])?
+    {
+        return Ok((scan, term));
+    }
+    Ok((format!("{scan} AND id IN ({hits})"), term))
+}
+
+pub(super) struct Matched {
+    pub order: &'static str,
+    pub matches: String,
+    pub ordered: String,
+    pub term: String,
+    pub label_id: Option<i64>,
+}
+
+pub(super) fn matched(
+    tx: &Transaction<'_>,
+    request: SearchRequest<'_>,
+    scope: Scope,
+) -> Result<Matched> {
+    let (candidates, term) = candidates(tx, request.filter)?;
+    let order = match request.sort {
+        SearchSort::Registration => "w.id",
+        SearchSort::Title => "w.title, w.id",
+        SearchSort::YearDescending => "w.year DESC NULLS LAST, w.id",
+    };
+    // The search index covers both scopes. A move only changes membership,
+    // so restoration never needs to reinsert an older ID into the index.
+    let (visibility, label_id) = match scope {
+        Scope::Active(label) => {
+            let visible = if tx.prepare("SELECT 1 FROM trash LIMIT 1")?.exists([])? {
+                "w.id NOT IN (SELECT work_id FROM trash)"
+            } else {
+                "1"
+            };
+            (visible, label.map(|id| id.0))
+        }
+        Scope::Trash => ("w.id IN (SELECT work_id FROM trash)", None),
+    };
+    let unfiltered = request.filter == SearchFilter::TitleContains("");
+    let matches = match (label_id, unfiltered) {
+        // The label index already contains unique, ordered work IDs.
+        (Some(_), true) => format!(
+            "FROM (SELECT work_id AS id FROM work_labels WHERE label_id = ?2) w WHERE {visibility}"
+        ),
+        (Some(_), false) => format!(
+            "FROM ({candidates}) w WHERE {visibility}
+                 AND w.id IN (SELECT work_id FROM work_labels WHERE label_id = ?2)"
+        ),
+        (None, true) => format!("FROM works w WHERE {visibility} AND ?1 = '' AND ?2 IS NULL"),
+        (None, false) => format!("FROM ({candidates}) w WHERE {visibility} AND ?2 IS NULL"),
+    };
+
+    // For a whole-library sort, walk the covering index in display order.
+    // A filtered result may provide only IDs, so join back for its sort key.
+    let ids = format!("SELECT w.id {matches}");
+    let ordered = if request.sort == SearchSort::Registration || (unfiltered && label_id.is_none())
+    {
+        ids
+    } else {
+        format!("SELECT w.id FROM works w WHERE w.id IN ({ids})")
+    };
+    Ok(Matched {
+        ordered,
+        order,
+        matches,
+        term,
+        label_id,
+    })
+}
+
+impl SqliteStore {
+    // Keep the count, works and optional classification data on one snapshot.
+    fn with_page<T>(
+        &mut self,
+        request: SearchRequest<'_>,
+        scope: Scope,
+        finish: impl FnOnce(&Transaction<'_>, SearchPage) -> Result<T>,
+    ) -> Result<T> {
+        let tx = self.db.transaction()?;
+        let Matched {
+            ordered,
+            order,
+            matches,
+            term,
+            label_id,
+        } = matched(&tx, request, scope)?;
+        let unfiltered = request.filter == SearchFilter::TitleContains("");
+        let total: i64 = if unfiltered && label_id.is_none() {
+            let count = match scope {
+                Scope::Active(_) => {
+                    "SELECT (SELECT count(*) FROM works) - (SELECT count(*) FROM trash)"
+                }
+                Scope::Trash => "SELECT count(*) FROM trash",
+            };
+            tx.query_row(count, [], |row| row.get(0))?
+        } else {
+            tx.query_row(
+                &format!("SELECT count(*) {matches}"),
+                params![term, label_id],
+                |row| row.get(0),
+            )?
+        };
+        // Apply the range before joining authors so a page cannot split a work.
+        let records = if i64::from(request.offset) >= total || request.limit == 0 {
+            Vec::new()
+        } else {
+            read_records(
+                &tx,
+                &format!("WHERE w.id IN ({ordered} ORDER BY {order} LIMIT ?3 OFFSET ?4)"),
+                order,
+                params![term, label_id, request.limit, request.offset],
+            )?
+        };
+        let result = finish(
+            &tx,
+            SearchPage {
+                generation: request.generation,
+                total: total as u64,
+                records,
+            },
+        )?;
+        tx.commit()?;
+        Ok(result)
+    }
+}
+
+fn memberships(tx: &Transaction<'_>, works: &[Reference]) -> Result<Vec<(ReferenceId, LabelId)>> {
+    let mut links = Vec::new();
+    // Keep even large API requests below SQLite's bound parameter limit.
+    for chunk in works.chunks(500) {
+        let placeholders = std::iter::repeat_n("?", chunk.len())
+            .collect::<Vec<_>>()
+            .join(",");
+        let mut query = tx.prepare(&format!(
+            "SELECT work_id, label_id FROM work_labels
+             WHERE work_id IN ({placeholders}) ORDER BY work_id, label_id"
+        ))?;
+        let ids = params_from_iter(chunk.iter().map(|work| work.id.0));
+        for row in query.query_map(ids, |row| {
+            Ok((ReferenceId(row.get(0)?), LabelId(row.get(1)?)))
+        })? {
+            links.push(row?);
+        }
+    }
+    Ok(links)
+}
+
+impl ReferenceSearch for SqliteStore {
+    fn search(&mut self, request: SearchRequest<'_>) -> Result<SearchPage> {
+        self.with_page(request, Scope::Active(None), |_, page| Ok(page))
+    }
+
+    fn browse(&mut self, request: SearchRequest<'_>, label: Option<LabelId>) -> Result<BrowsePage> {
+        self.with_page(request, Scope::Active(label), |tx, page| {
+            browse_page(tx, page, Vec::new())
+        })
+    }
+
+    fn browse_trash(&mut self, request: SearchRequest<'_>) -> Result<BrowsePage> {
+        self.with_page(request, Scope::Trash, |tx, page| {
+            let mut query = tx.prepare("SELECT id FROM trash WHERE work_id = ?1")?;
+            let mut entries = Vec::with_capacity(page.records.len());
+            for record in &page.records {
+                entries.push(TrashEntry {
+                    id: query.query_row([record.id.0], |row| row.get(0))?,
+                    work_id: record.id,
+                });
+            }
+            browse_page(tx, page, entries)
+        })
+    }
+
+    fn rebuild_search_index(&mut self) -> Result<()> {
+        let tx = self
+            .db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        crate::check_schema(&tx, false)?;
+        index::rebuild(&tx)?;
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+fn browse_page(
+    tx: &Transaction<'_>,
+    page: SearchPage,
+    trash_entries: Vec<TrashEntry>,
+) -> Result<BrowsePage> {
+    Ok(BrowsePage {
+        labels: crate::labels::read_labels(tx)?,
+        memberships: memberships(tx, &page.records)?,
+        trash_entries,
+        page,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unfiltered_grid_order_does_not_materialize_or_sort_the_library() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut store = SqliteStore::open(dir.path().join("library"))?;
+        let tx = store.db.transaction()?;
+        for sort in [SearchSort::YearDescending, SearchSort::Title] {
+            let request = SearchRequest {
+                sort,
+                filter: SearchFilter::TitleContains(""),
+                generation: 1,
+                offset: 0,
+                limit: 50,
+            };
+            let plan = matched(&tx, request, Scope::Active(None))?;
+            let ordered = plan.ordered;
+            let sql = format!("EXPLAIN QUERY PLAN {ordered} ORDER BY {}", plan.order);
+            let operations = tx
+                .prepare(&sql)?
+                .query_map(params![plan.term, plan.label_id], |row| {
+                    row.get::<_, String>(3)
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            assert!(
+                operations
+                    .iter()
+                    .all(|step| !step.contains("TEMP B-TREE") && !step.contains("LIST SUBQUERY")),
+                "{operations:?}"
+            );
+            assert!(
+                operations
+                    .iter()
+                    .any(|step| step.contains("COVERING INDEX")),
+                "{operations:?}"
+            );
+        }
+        Ok(())
+    }
+}

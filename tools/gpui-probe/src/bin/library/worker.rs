@@ -1,0 +1,797 @@
+use std::path::PathBuf;
+use std::sync::mpsc::{SyncSender, sync_channel};
+use std::thread::{self, JoinHandle};
+
+use reference_application::{
+    EditError, LabelError, Library, ListIndex, ListRow, ListScope, RegistrationError, SearchFilter,
+    SearchRequest, SearchSort, TrashEntry, TrashError,
+};
+use reference_domain::{Bibliography, Label, LabelId, LabelKind, Reference, ReferenceId};
+use reference_storage::SqliteStore;
+
+#[cfg(test)]
+use reference_application::BrowsePage;
+
+/// Owned inputs that can leave the UI thread.
+pub(super) enum Command {
+    Register {
+        key: String,
+        work: Bibliography,
+    },
+    Edit {
+        original: Box<Reference>,
+        work: Bibliography,
+    },
+    CreateLabel {
+        kind: LabelKind,
+        name: String,
+    },
+    RenameLabel {
+        original: Label,
+        name: String,
+    },
+    SetMembership {
+        label: LabelId,
+        ids: Vec<ReferenceId>,
+        assigned: bool,
+    },
+    MoveToTrash(Vec<ReferenceId>),
+    Restore(Vec<TrashEntry>),
+    DeletePermanently(Vec<TrashEntry>),
+    Index(Query),
+    Rows {
+        generation: u64,
+        start: usize,
+        ids: Vec<ReferenceId>,
+        trash: bool,
+    },
+    Detail {
+        generation: u64,
+        id: ReferenceId,
+    },
+    Keys {
+        generation: u64,
+        ids: Vec<ReferenceId>,
+        formatted: bool,
+    },
+    #[cfg(test)]
+    Search(Query),
+}
+
+/// Choose one source for a page of matching works.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Scope {
+    All,
+    Label(LabelId),
+    Trash,
+}
+
+/// Field selected in the library search bar.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum SearchField {
+    Advanced,
+    Title,
+    Author,
+    Container,
+    Year,
+    Doi,
+    Pmid,
+    Abstract,
+    Tag,
+    CitationKey,
+}
+
+/// Owned equivalent of a search request for crossing the thread boundary.
+#[derive(Clone)]
+pub(super) struct Query {
+    pub field: SearchField,
+    pub term: String,
+    pub scope: Scope,
+    pub sort: SearchSort,
+    pub offset: u32,
+    pub limit: u32,
+    pub generation: u64,
+}
+
+impl Query {
+    /// Clearing the text filter keeps the selected scope.
+    pub(super) fn request(&self) -> SearchRequest<'_> {
+        SearchRequest {
+            filter: match (self.field, self.term.as_str()) {
+                (_, "") => SearchFilter::TitleContains(""),
+                (SearchField::Advanced, term) => SearchFilter::Advanced(term),
+                (SearchField::Title, term) => SearchFilter::TitleContains(term),
+                (SearchField::Author, term) => SearchFilter::AuthorContains(term),
+                (SearchField::Container, term) => SearchFilter::ContainerContains(term),
+                (SearchField::Year, term) => SearchFilter::Year(term),
+                (SearchField::Doi, term) => SearchFilter::Doi(term),
+                (SearchField::Pmid, term) => SearchFilter::Pmid(term),
+                (SearchField::Abstract, term) => SearchFilter::AbstractContains(term),
+                (SearchField::Tag, term) => SearchFilter::TagContains(term),
+                (SearchField::CitationKey, term) => SearchFilter::CitationKey(term),
+            },
+            sort: self.sort,
+            offset: self.offset,
+            limit: self.limit,
+            generation: self.generation,
+        }
+    }
+}
+
+/// Only error categories cross the worker boundary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Failure {
+    DuplicateKey,
+    InvalidKey,
+    InvalidTitle,
+    InvalidName,
+    DuplicateName,
+    NotFound,
+    Conflict,
+    Storage,
+}
+
+impl<E> From<LabelError<E>> for Failure {
+    fn from(error: LabelError<E>) -> Self {
+        match error {
+            LabelError::InvalidName => Self::InvalidName,
+            LabelError::DuplicateName => Self::DuplicateName,
+            LabelError::NotFound => Self::NotFound,
+            LabelError::Conflict => Self::Conflict,
+            LabelError::Storage(_) => Self::Storage,
+        }
+    }
+}
+
+impl<E> From<TrashError<E>> for Failure {
+    fn from(error: TrashError<E>) -> Self {
+        match error {
+            TrashError::Conflict => Self::Conflict,
+            TrashError::Storage(_) => Self::Storage,
+        }
+    }
+}
+
+/// Search failures carry the request generation so stale errors can be discarded.
+pub(super) enum Event {
+    Registered(Result<ReferenceId, Failure>),
+    Edited(Result<ReferenceId, Failure>),
+    LabelSaved(Result<Label, Failure>),
+    MembershipSet(Result<(), Failure>),
+    TrashChanged(Result<(), Failure>),
+    Index {
+        generation: u64,
+        result: Result<ListIndex, Failure>,
+    },
+    Rows {
+        generation: u64,
+        start: usize,
+        result: Result<Vec<ListRow>, Failure>,
+    },
+    Detail {
+        generation: u64,
+        id: ReferenceId,
+        result: Result<Option<Box<Reference>>, Failure>,
+    },
+    Keys {
+        generation: u64,
+        formatted: bool,
+        result: Result<Vec<String>, Failure>,
+    },
+    #[cfg(test)]
+    Searched {
+        generation: u64,
+        result: Result<BrowsePage, Failure>,
+    },
+    OpenFailed,
+}
+
+/// Sole sender for the database thread. Dropping it closes the request queue.
+pub(super) struct Worker {
+    commands: SyncSender<Command>,
+    thread: JoinHandle<()>,
+}
+
+impl Worker {
+    /// Open the library and process commands in order on a dedicated thread.
+    pub(super) fn start(path: PathBuf) -> std::io::Result<(Self, async_channel::Receiver<Event>)> {
+        let (commands, requests) = sync_channel(16);
+        let (events, receiver) = async_channel::unbounded();
+        let thread = thread::Builder::new()
+            .name("library".into())
+            .spawn(move || {
+                let Ok(store) = SqliteStore::open(path) else {
+                    drop(requests);
+                    // The window may already have closed while opening the file.
+                    let _ = events.try_send(Event::OpenFailed);
+                    return;
+                };
+                let mut library = Library::new(store);
+                for command in requests {
+                    if events.is_closed()
+                        && matches!(
+                            command,
+                            Command::Index(_)
+                                | Command::Rows { .. }
+                                | Command::Detail { .. }
+                                | Command::Keys { .. }
+                        )
+                    {
+                        continue;
+                    }
+                    let event = execute(&mut library, command);
+                    // Losing the window must not cancel queued writes.
+                    let _ = events.try_send(event);
+                }
+            })?;
+        Ok((Self { commands, thread }, receiver))
+    }
+
+    /// Report a full or disconnected queue without blocking the UI.
+    pub(super) fn send(&self, command: Command) -> Result<(), Failure> {
+        self.commands
+            .try_send(command)
+            .map_err(|_| Failure::Storage)
+    }
+
+    /// Drain accepted writes after the window closes. This waits for the thread.
+    pub(super) fn shutdown(self) -> Result<(), Failure> {
+        drop(self.commands);
+        self.thread.join().map_err(|_| Failure::Storage)
+    }
+}
+
+fn execute(library: &mut Library<SqliteStore>, command: Command) -> Event {
+    match command {
+        Command::Register { key, work } => {
+            Event::Registered(library.register(&key, &work).map_err(|error| match error {
+                RegistrationError::DuplicateCitationKey => Failure::DuplicateKey,
+                RegistrationError::InvalidCitationKey => Failure::InvalidKey,
+                RegistrationError::Storage(_) => Failure::Storage,
+            }))
+        }
+        Command::Edit { original, work } => Event::Edited(
+            library
+                .edit(&original, &work)
+                .map(|()| original.id)
+                .map_err(|error| match error {
+                    EditError::NotFound => Failure::NotFound,
+                    EditError::Conflict => Failure::Conflict,
+                    EditError::InvalidTitle => Failure::InvalidTitle,
+                    EditError::Storage(_) => Failure::Storage,
+                }),
+        ),
+        Command::CreateLabel { kind, name } => {
+            Event::LabelSaved(library.create_label(kind, &name).map_err(Failure::from))
+        }
+        Command::RenameLabel { original, name } => Event::LabelSaved(
+            library
+                .rename_label(&original, &name)
+                .map_err(Failure::from),
+        ),
+        Command::SetMembership {
+            label,
+            ids,
+            assigned,
+        } => Event::MembershipSet(
+            library
+                .set_membership(label, &ids, assigned)
+                .map_err(Failure::from),
+        ),
+        Command::MoveToTrash(ids) => {
+            Event::TrashChanged(library.move_to_trash(&ids).map_err(Failure::from))
+        }
+        Command::Restore(entries) => {
+            Event::TrashChanged(library.restore(&entries).map_err(Failure::from))
+        }
+        Command::DeletePermanently(entries) => {
+            Event::TrashChanged(library.delete_permanently(&entries).map_err(Failure::from))
+        }
+        Command::Index(query) => {
+            let scope = match query.scope {
+                Scope::All => ListScope::Active(None),
+                Scope::Label(id) => ListScope::Active(Some(id)),
+                Scope::Trash => ListScope::Trash,
+            };
+            Event::Index {
+                generation: query.generation,
+                result: library
+                    .list_index(query.request(), scope)
+                    .map_err(|_| Failure::Storage),
+            }
+        }
+        Command::Rows {
+            generation,
+            start,
+            ids,
+            trash,
+        } => Event::Rows {
+            generation,
+            start,
+            result: library.list_rows(&ids, trash).map_err(|_| Failure::Storage),
+        },
+        Command::Detail { generation, id } => Event::Detail {
+            generation,
+            id,
+            result: library
+                .detail(id)
+                .map(|item| item.map(Box::new))
+                .map_err(|_| Failure::Storage),
+        },
+        Command::Keys {
+            generation,
+            ids,
+            formatted,
+        } => Event::Keys {
+            generation,
+            formatted,
+            result: library.list_keys(&ids).map_err(|_| Failure::Storage),
+        },
+        #[cfg(test)]
+        Command::Search(query) => {
+            let request = query.request();
+            let result = match query.scope {
+                Scope::All => library.browse(request, None),
+                Scope::Label(id) => library.browse(request, Some(id)),
+                Scope::Trash => library.browse_trash(request),
+            }
+            .map_err(|_| Failure::Storage);
+            Event::Searched {
+                generation: query.generation,
+                result,
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reference_domain::{Author, ReferenceKind};
+
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    fn submitter<'a>(
+        worker: &'a Worker,
+        events: &'a async_channel::Receiver<Event>,
+    ) -> impl Fn(Command) -> TestResult<Event> + Copy + 'a {
+        move |command| {
+            worker.send(command).map_err(|_| "queue closed")?;
+            Ok(events.recv_blocking()?)
+        }
+    }
+
+    fn register(key: &str) -> Command {
+        Command::Register {
+            key: key.into(),
+            work: Bibliography {
+                kind: ReferenceKind::Report,
+                title: "A pilot study".into(),
+                authors: vec![Author::Organization("Research Group".into())],
+                year: Some(2024),
+                container_title: Some("Pilot Journal".into()),
+                doi: Some("10.1234/Example".into()),
+                pmid: Some("12345678".into()),
+                abstract_text: Some("Observed improvement".into()),
+                metadata: Vec::new(),
+            },
+        }
+    }
+
+    fn query(field: SearchField, term: &str) -> Query {
+        Query {
+            field,
+            term: term.into(),
+            scope: Scope::All,
+            sort: SearchSort::Registration,
+            offset: 0,
+            limit: 1,
+            generation: 7,
+        }
+    }
+
+    fn browse(
+        submit: impl Fn(Command) -> TestResult<Event>,
+        scope: Scope,
+    ) -> TestResult<BrowsePage> {
+        let Event::Searched {
+            generation: 9,
+            result: Ok(page),
+        } = submit(Command::Search(Query {
+            scope,
+            limit: 2,
+            generation: 9,
+            ..query(SearchField::Title, "pilot")
+        }))?
+        else {
+            return Err("scope query failed".into());
+        };
+        Ok(page)
+    }
+
+    #[test]
+    fn every_field_preserves_the_literal_term_and_clears_to_unfiltered() {
+        let term = " Mixed-Case ";
+        for (field, expected) in [
+            (SearchField::Title, SearchFilter::TitleContains(term)),
+            (SearchField::Advanced, SearchFilter::Advanced(term)),
+            (SearchField::Author, SearchFilter::AuthorContains(term)),
+            (
+                SearchField::Container,
+                SearchFilter::ContainerContains(term),
+            ),
+            (SearchField::Year, SearchFilter::Year(term)),
+            (SearchField::Doi, SearchFilter::Doi(term)),
+            (SearchField::Pmid, SearchFilter::Pmid(term)),
+            (SearchField::Abstract, SearchFilter::AbstractContains(term)),
+            (SearchField::Tag, SearchFilter::TagContains(term)),
+            (SearchField::CitationKey, SearchFilter::CitationKey(term)),
+        ] {
+            assert_eq!(query(field, term).request().filter, expected);
+            assert_eq!(
+                query(field, "").request().filter,
+                SearchFilter::TitleContains("")
+            );
+        }
+    }
+
+    #[test]
+    fn field_search_respects_the_selected_tag_and_trash() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let (worker, events) = Worker::start(dir.path().join("library.sqlite"))?;
+        let submit = submitter(&worker, &events);
+        let (Event::Registered(Ok(id)), Event::Registered(Ok(_))) =
+            (submit(register("alpha"))?, submit(register("beta"))?)
+        else {
+            return Err("registration failed".into());
+        };
+        let Event::LabelSaved(Ok(tag)) = submit(Command::CreateLabel {
+            kind: LabelKind::Tag,
+            name: "Priority".into(),
+        })?
+        else {
+            return Err("tag creation failed".into());
+        };
+        assert!(matches!(
+            submit(Command::SetMembership {
+                label: tag.id,
+                ids: vec![id],
+                assigned: true,
+            })?,
+            Event::MembershipSet(Ok(()))
+        ));
+        let matches = |scope, field, term| -> TestResult<u64> {
+            let Event::Searched {
+                result: Ok(data), ..
+            } = submit(Command::Search(Query {
+                scope,
+                ..query(field, term)
+            }))?
+            else {
+                return Err("search failed".into());
+            };
+            Ok(data.page.total)
+        };
+        let tagged = Scope::Label(tag.id);
+        assert_eq!(matches(Scope::All, SearchField::Author, "group")?, 2);
+        for (field, term) in [
+            (SearchField::Author, "group"),
+            (SearchField::Container, "Journal"),
+            (SearchField::Year, "2024"),
+            (SearchField::Doi, "10.1234/Example"),
+            (SearchField::Pmid, "12345678"),
+            (SearchField::Abstract, "improve"),
+            (SearchField::Tag, "rior"),
+        ] {
+            assert_eq!(matches(tagged, field, term)?, 1, "{field:?}");
+        }
+        assert_eq!(matches(tagged, SearchField::Pmid, "1234")?, 0);
+        assert_eq!(matches(tagged, SearchField::Pmid, "")?, 1);
+        assert!(matches!(
+            submit(Command::MoveToTrash(vec![id]))?,
+            Event::TrashChanged(Ok(()))
+        ));
+        assert_eq!(matches(tagged, SearchField::Abstract, "improve")?, 0);
+        assert_eq!(matches(Scope::Trash, SearchField::Abstract, "improve")?, 1);
+        worker.shutdown().map_err(|_| "shutdown failed")?;
+        Ok(())
+    }
+
+    #[test]
+    fn failed_registrations_do_not_interrupt_search_or_restart() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("library.sqlite");
+        let (worker, events) = Worker::start(path.clone())?;
+        worker.send(register("alpha")).map_err(|_| "queue closed")?;
+        let Event::Registered(Ok(id)) = events.recv_blocking()? else {
+            return Err("registration failed".into());
+        };
+        for (key, failure) in [("alpha", Failure::DuplicateKey), (" ", Failure::InvalidKey)] {
+            worker.send(register(key)).map_err(|_| "queue closed")?;
+            assert!(matches!(events.recv_blocking()?, Event::Registered(Err(e)) if e == failure));
+        }
+        worker
+            .send(Command::Search(query(SearchField::Title, "PILOT")))
+            .map_err(|_| "queue closed")?;
+        let Event::Searched {
+            generation: 7,
+            result: Ok(BrowsePage { page, .. }),
+        } = events.recv_blocking()?
+        else {
+            return Err("title search failed".into());
+        };
+        assert_eq!(page.total, 1);
+        assert_eq!(page.generation, 7);
+        assert_eq!(page.records[0].id, id);
+        drop(worker);
+        assert!(events.recv_blocking().is_err());
+
+        let (worker, events) = Worker::start(path)?;
+        worker
+            .send(Command::Search(query(SearchField::CitationKey, "alpha")))
+            .map_err(|_| "queue closed")?;
+        assert!(
+            matches!(events.recv_blocking()?, Event::Searched { result: Ok(saved), .. } if saved.page == page)
+        );
+        worker.shutdown().map_err(|_| "shutdown failed")?;
+        Ok(())
+    }
+
+    #[test]
+    fn edits_keep_the_key_and_report_invalid_missing_and_stale_writes() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let (worker, events) = Worker::start(dir.path().join("library.sqlite"))?;
+        let submit = submitter(&worker, &events);
+        let Event::Registered(Ok(id)) = submit(register("alpha"))? else {
+            return Err("registration failed".into());
+        };
+        let Event::Searched {
+            result: Ok(BrowsePage { page, .. }),
+            ..
+        } = submit(Command::Search(query(SearchField::Title, "pilot")))?
+        else {
+            return Err("title search failed".into());
+        };
+        let original = page.records.into_iter().next().ok_or("missing work")?;
+        let edit = |id, title: &str| {
+            let mut snapshot = original.clone();
+            snapshot.id = id;
+            Command::Edit {
+                original: Box::new(snapshot),
+                work: Bibliography {
+                    title: title.into(),
+                    ..original.bibliography.clone()
+                },
+            }
+        };
+        for (command, expected) in [
+            (edit(id, " "), Err(Failure::InvalidTitle)),
+            (
+                edit(ReferenceId(id.0 + 1), "Missing"),
+                Err(Failure::NotFound),
+            ),
+            (edit(id, "Corrected title"), Ok(id)),
+            (edit(id, "Late correction"), Err(Failure::Conflict)),
+        ] {
+            let Event::Edited(result) = submit(command)? else {
+                return Err("missing edit response".into());
+            };
+            assert_eq!(result, expected);
+        }
+        let Event::Searched {
+            result: Ok(BrowsePage { page: saved, .. }),
+            ..
+        } = submit(Command::Search(query(SearchField::CitationKey, "alpha")))?
+        else {
+            return Err("citation key search failed".into());
+        };
+        assert_eq!(saved.total, 1);
+        assert_eq!(saved.records[0].id, id);
+        assert_eq!(saved.records[0].bibliography.title, "Corrected title");
+        worker.shutdown().map_err(|_| "shutdown failed")?;
+        Ok(())
+    }
+
+    #[test]
+    fn bulk_assignment_and_removal_are_visible_in_the_renamed_collection() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let (worker, events) = Worker::start(dir.path().join("library.sqlite"))?;
+        let submit = submitter(&worker, &events);
+        let (Event::Registered(Ok(a)), Event::Registered(Ok(b))) =
+            (submit(register("alpha"))?, submit(register("beta"))?)
+        else {
+            return Err("registration failed".into());
+        };
+        let Event::LabelSaved(Ok(original)) = submit(Command::CreateLabel {
+            kind: LabelKind::Collection,
+            name: "Reading".into(),
+        })?
+        else {
+            return Err("collection creation failed".into());
+        };
+        let label = original.id;
+        let change = |ids, assigned| {
+            submit(Command::SetMembership {
+                label,
+                ids,
+                assigned,
+            })
+        };
+        assert!(matches!(
+            change(vec![a, b], true)?,
+            Event::MembershipSet(Ok(()))
+        ));
+        assert_eq!(browse(submit, Scope::Label(label))?.page.total, 2);
+        assert!(matches!(
+            change(vec![a], false)?,
+            Event::MembershipSet(Ok(()))
+        ));
+        let Event::LabelSaved(Ok(renamed)) = submit(Command::RenameLabel {
+            original,
+            name: "Reviewed".into(),
+        })?
+        else {
+            return Err("collection rename failed".into());
+        };
+        assert_eq!(renamed.id, label);
+        assert_eq!(renamed.name, "Reviewed");
+        let result = browse(submit, Scope::Label(label))?;
+        assert_eq!(result.labels, [renamed]);
+        assert_eq!(result.memberships, [(b, label)]);
+        assert_eq!(result.page.total, 1);
+        assert_eq!(result.page.records[0].id, b);
+        worker.shutdown().map_err(|_| "shutdown failed")?;
+        Ok(())
+    }
+
+    #[test]
+    fn label_failures_return_only_the_error_category() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let (worker, events) = Worker::start(dir.path().join("library.sqlite"))?;
+        let submit = submitter(&worker, &events);
+        let create = |name: &str| {
+            submit(Command::CreateLabel {
+                kind: LabelKind::Tag,
+                name: name.into(),
+            })
+        };
+        assert!(matches!(
+            create(" ")?,
+            Event::LabelSaved(Err(Failure::InvalidName))
+        ));
+        let Event::LabelSaved(Ok(tag)) = create("priority")? else {
+            return Err("tag creation failed".into());
+        };
+        assert!(matches!(
+            create("priority")?,
+            Event::LabelSaved(Err(Failure::DuplicateName))
+        ));
+        let rename = |name: &str| {
+            submit(Command::RenameLabel {
+                original: tag.clone(),
+                name: name.into(),
+            })
+        };
+        assert!(matches!(rename("urgent")?, Event::LabelSaved(Ok(_))));
+        assert!(matches!(
+            rename("stale")?,
+            Event::LabelSaved(Err(Failure::Conflict))
+        ));
+        assert!(matches!(
+            submit(Command::SetMembership {
+                label: tag.id,
+                ids: vec![ReferenceId(1)],
+                assigned: true,
+            })?,
+            Event::MembershipSet(Err(Failure::NotFound))
+        ));
+        worker.shutdown().map_err(|_| "shutdown failed")?;
+        Ok(())
+    }
+
+    #[test]
+    fn trash_survives_restart_and_stale_entries_cannot_delete_restored_works() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("library.sqlite");
+        let (worker, events) = Worker::start(path.clone())?;
+        let submit = submitter(&worker, &events);
+        let Event::Registered(Ok(id)) = submit(register("alpha"))? else {
+            return Err("registration failed".into());
+        };
+        let original = browse(submit, Scope::All)?;
+        assert!(original.trash_entries.is_empty());
+        assert!(matches!(
+            submit(Command::MoveToTrash(vec![id]))?,
+            Event::TrashChanged(Ok(()))
+        ));
+        assert_eq!(browse(submit, Scope::All)?.page.total, 0);
+        let trashed = browse(submit, Scope::Trash)?;
+        assert_eq!(trashed.page, original.page);
+        let [entry] = trashed.trash_entries.as_slice() else {
+            return Err("expected one trash entry".into());
+        };
+        assert_eq!(entry.work_id, id);
+        worker.shutdown().map_err(|_| "shutdown failed")?;
+
+        let (worker, events) = Worker::start(path)?;
+        let submit = submitter(&worker, &events);
+        assert_eq!(browse(submit, Scope::Trash)?, trashed);
+        assert!(matches!(
+            submit(Command::Restore(vec![*entry]))?,
+            Event::TrashChanged(Ok(()))
+        ));
+        assert_eq!(browse(submit, Scope::All)?, original);
+        assert!(matches!(
+            submit(Command::MoveToTrash(vec![id]))?,
+            Event::TrashChanged(Ok(()))
+        ));
+        assert!(matches!(
+            submit(Command::DeletePermanently(vec![*entry]))?,
+            Event::TrashChanged(Err(Failure::Conflict))
+        ));
+        let current = browse(submit, Scope::Trash)?;
+        assert!(matches!(
+            submit(Command::DeletePermanently(current.trash_entries))?,
+            Event::TrashChanged(Ok(()))
+        ));
+        for scope in [Scope::Trash, Scope::All] {
+            assert_eq!(browse(submit, scope)?.page.total, 0);
+        }
+        worker.shutdown().map_err(|_| "shutdown failed")?;
+        Ok(())
+    }
+
+    #[test]
+    fn clearing_the_key_filter_restores_the_requested_page_and_total() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let (worker, events) = Worker::start(dir.path().join("library.sqlite"))?;
+        for key in ["first", "second"] {
+            worker.send(register(key)).map_err(|_| "queue closed")?;
+            assert!(matches!(events.recv_blocking()?, Event::Registered(Ok(_))));
+        }
+        worker
+            .send(Command::Search(Query {
+                offset: 1,
+                generation: 8,
+                ..query(SearchField::CitationKey, "")
+            }))
+            .map_err(|_| "queue closed")?;
+        let Event::Searched {
+            generation: 8,
+            result: Ok(BrowsePage { page, .. }),
+        } = events.recv_blocking()?
+        else {
+            return Err("page request failed".into());
+        };
+        assert_eq!(page.total, 2);
+        assert_eq!(page.records.len(), 1);
+        assert_eq!(page.records[0].citation_key.as_str(), "second");
+        worker.shutdown().map_err(|_| "shutdown failed")?;
+        Ok(())
+    }
+
+    #[test]
+    fn shutdown_drains_accepted_writes_after_the_window_closes() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("library.sqlite");
+        let (worker, events) = Worker::start(path.clone())?;
+        drop(events);
+        for key in ["alpha", "beta"] {
+            worker.send(register(key)).map_err(|_| "queue closed")?;
+        }
+        worker.shutdown().map_err(|_| "shutdown failed")?;
+        let library = Library::new(SqliteStore::open(path)?);
+        assert_eq!(library.list()?.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn open_failure_reports_no_path_and_closes_the_queue() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let (worker, events) = Worker::start(dir.path().to_owned())?;
+        assert!(matches!(events.recv_blocking()?, Event::OpenFailed));
+        assert!(events.recv_blocking().is_err());
+        assert_eq!(worker.send(register("alpha")), Err(Failure::Storage));
+        Ok(())
+    }
+}

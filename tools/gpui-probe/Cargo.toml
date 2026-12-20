@@ -2,14 +2,64 @@
 [workspace]
 
 [package]
-edition = "2024"
-name    = "scrinium-gpui-probe"
-publish = false
-version = "0.0.0"
+autobins    = false
+default-run = "scrinium-gpui-probe"
+edition     = "2024"
+name        = "scrinium-gpui-probe"
+publish     = false
+version     = "0.0.0"
+
+# This standalone workspace cannot inherit the root workspace lints.
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+expect_used = "forbid"
+panic       = "forbid"
+unreachable = "forbid"
+unwrap_used = "forbid"
+
+[[bin]]
+name = "scrinium-gpui-probe"
+path = "src/main.rs"
+
+[[bin]]
+name              = "scrinium-bib"
+path              = "src/bin/library/main.rs"
+required-features = ["library"]
+
+[features]
+library = [
+  "dep:async-channel",
+  "dep:gpui-kit",
+  "dep:image",
+  "dep:pdfium-render",
+  "dep:serde",
+  "dep:serde_json",
+  "dep:reference-application",
+  "dep:reference-domain",
+  "dep:reference-import",
+  "dep:reference-storage",
+  "dep:tempfile",
+]
 
 [dependencies]
-gpui          = "=0.3.0"
+async-channel = { optional = true, version = "2" }
+gpui = "=0.3.0"
+gpui-kit = { optional = true, version = "=1.0.0" }
 gpui_platform = { features = ["wayland", "x11"], version = "=0.3.0" }
+image = { default-features = false, optional = true, version = "0.25" }
+pdfium-render = { default-features = false, features = [
+  "pdfium_8179",
+  "thread_safe",
+], optional = true, version = "=0.9.8" }
+reference-application = { optional = true, path = "../../crates/reference-application", version = "0.1.0" }
+reference-domain = { optional = true, path = "../../crates/reference-domain", version = "0.1.0" }
+reference-import = { optional = true, path = "../../crates/reference-import", version = "0.1.0" }
+reference-storage = { optional = true, path = "../../crates/reference-storage", version = "0.1.0" }
+serde = { features = ["derive"], optional = true, version = "1" }
+serde_json = { optional = true, version = "1" }
+tempfile = { optional = true, version = "3" }
 
 [profile.dev]
 debug       = 0

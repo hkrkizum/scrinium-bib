@@ -1,5 +1,68 @@
 {
   "skills": {
+    "alt-text": {
+      "commit": "2cacc6651c71834cdfa2055be63642c743669c2a",
+      "computedHash": "45e48e4a8bbc643f10edc066cf8a26b3f4213bdbec0bd22446a1ca2d269b421e",
+      "skillPath": "alt-text/SKILL.md",
+      "source": "posit-dev/skills",
+      "sourceType": "github"
+    },
+    "brand-yml": {
+      "commit": "2cacc6651c71834cdfa2055be63642c743669c2a",
+      "computedHash": "f55f0ac7d48d7a55d174f2f6e8bb44d3c880958f3c8fcae1b6f5815ffd46b125",
+      "skillPath": "brand-yml/SKILL.md",
+      "source": "posit-dev/skills",
+      "sourceType": "github"
+    },
+    "create-release-checklist": {
+      "commit": "2cacc6651c71834cdfa2055be63642c743669c2a",
+      "computedHash": "d8845dde5e8edf925e1e5fa3b03777f263354cbf03ea5d425b5126e8c2606d26",
+      "skillPath": "open-source/create-release-checklist/SKILL.md",
+      "source": "posit-dev/skills",
+      "sourceType": "github"
+    },
+    "pr-create": {
+      "commit": "2cacc6651c71834cdfa2055be63642c743669c2a",
+      "computedHash": "68b2b6653323940d4f6ecdbb089757e3ded1f5cc392d195d29456aea01abf21e",
+      "skillPath": "github/pr-create/SKILL.md",
+      "source": "posit-dev/skills",
+      "sourceType": "github"
+    },
+    "pr-description": {
+      "commit": "2cacc6651c71834cdfa2055be63642c743669c2a",
+      "computedHash": "63f462b62b46d0ce851474175f20f6d88b8076ff67c0a376576f67d61d3995d0",
+      "skillPath": "github/pr-description/SKILL.md",
+      "source": "posit-dev/skills",
+      "sourceType": "github"
+    },
+    "pr-threads-address": {
+      "commit": "2cacc6651c71834cdfa2055be63642c743669c2a",
+      "computedHash": "09482f3a0e63499f3b3f2e412365d19d2eeca8ed97a219f48b05234fca23d068",
+      "skillPath": "github/pr-threads-address/SKILL.md",
+      "source": "posit-dev/skills",
+      "sourceType": "github"
+    },
+    "pr-threads-resolve": {
+      "commit": "2cacc6651c71834cdfa2055be63642c743669c2a",
+      "computedHash": "a7550950a2c4a117ac937ab86824a1c5d23955acd0822bf1642f7a91d900497d",
+      "skillPath": "github/pr-threads-resolve/SKILL.md",
+      "source": "posit-dev/skills",
+      "sourceType": "github"
+    },
+    "quarto-authoring": {
+      "commit": "2cacc6651c71834cdfa2055be63642c743669c2a",
+      "computedHash": "a14760c30fdbca9f2cd26a6d206c8d3fe57e9ff9643a90e1f36f3b7816e37ddb",
+      "skillPath": "quarto/quarto-authoring/SKILL.md",
+      "source": "posit-dev/skills",
+      "sourceType": "github"
+    },
+    "release-post": {
+      "commit": "2cacc6651c71834cdfa2055be63642c743669c2a",
+      "computedHash": "4d9f9ed39418757c0be2bdd8d246036d2b2cb4bfbf0b170043ee40becfb47bf5",
+      "skillPath": "open-source/release-post/SKILL.md",
+      "source": "posit-dev/skills",
+      "sourceType": "github"
+    },
     "yomiyasu": {
       "commit": "d0cb703cbca12320bbd800bd7a3ec3fd35a03288",
       "computedHash": "8338b4d0aba21388872aeac0a32a01652b8910fafb9c52d78579a076e160221e",

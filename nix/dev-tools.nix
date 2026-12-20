@@ -2,6 +2,7 @@
 with pkgs;
 [
   cargo-deny
+  curl
   fd
   git
   (callPackage ./mille.nix { })

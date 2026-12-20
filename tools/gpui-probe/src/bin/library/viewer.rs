@@ -1,0 +1,822 @@
+//! A separate reading window for a single local attachment.
+
+mod renderer;
+
+/// Run just the isolated decoder before starting GPUI.
+pub(crate) fn render_worker() {
+    renderer::child_main();
+}
+
+const MAX_PIXELS: u32 = 4_000_000;
+
+fn pixel_size(width: f32, height: f32, target: u32) -> Option<(u32, u32)> {
+    if !width.is_finite() || !height.is_finite() || width <= 0. || height <= 0. {
+        return None;
+    }
+    let ratio = height as f64 / width as f64;
+    let w = (target.min(4096) as f64)
+        .min((MAX_PIXELS as f64 / ratio).sqrt())
+        .min(4096. / ratio)
+        .max(1.);
+    let h = (w * ratio).clamp(1., 4096.);
+    Some((w as u32, h as u32))
+}
+
+fn page_index(input: &str, total: usize) -> Option<usize> {
+    input
+        .trim()
+        .parse::<usize>()
+        .ok()?
+        .checked_sub(1)
+        .filter(|n| *n < total)
+}
+
+#[derive(Default)]
+struct Pages {
+    visible: std::ops::Range<usize>,
+}
+
+impl Pages {
+    fn request(&mut self, visible: std::ops::Range<usize>) -> Vec<usize> {
+        let new = visible.clone().filter(|i| !self.wanted(*i)).collect();
+        self.visible = visible;
+        new
+    }
+    fn wanted(&self, index: usize) -> bool {
+        self.visible.contains(&index)
+    }
+}
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use crate::label;
+use crate::viewer::renderer::{Failure, Process, Reply, Request, Session};
+use gpui::{
+    App, Bounds, Context, Div, Entity, ListAlignment, ListOffset, ListState, RenderImage, Task,
+    Window, WindowBounds, WindowOptions, div, img, list, prelude::*, px, rgb, size,
+};
+use gpui_kit::component::{
+    Disableable as _, Sizable as _,
+    button::{Button, ButtonVariants as _},
+    h_flex,
+    input::{Input, InputEvent, InputState, Textarea, TextareaState},
+    v_flex,
+};
+
+type Response = (usize, u32, Reply, Vec<u8>);
+
+fn serve_requests(
+    path: PathBuf,
+    process: &Process,
+    requests: async_channel::Receiver<(Request, std::sync::Weak<()>)>,
+    events: &async_channel::Sender<Response>,
+) -> Result<(), Failure> {
+    let mut session = Session::start(&path, process)?;
+    events
+        .send_blocking((0, 0, Reply::Ready(session.count), Vec::new()))
+        .map_err(|_| Failure::Stopped)?;
+    while let Ok((request, token)) = requests.recv_blocking() {
+        if token.strong_count() == 0 {
+            continue;
+        }
+        let (index, width) = match &request {
+            Request::Page { index, width } => (*index, *width),
+            Request::Find { .. } => (0, 0),
+        };
+        let (result, pixels) = session.request(request)?;
+        if token.strong_count() > 0
+            && events
+                .send_blocking((index, width, result, pixels))
+                .is_err()
+        {
+            break;
+        }
+    }
+    Ok(())
+}
+
+struct Raster {
+    image: Arc<RenderImage>,
+    ratio: f32,
+    text: String,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Scale {
+    Width,
+    Page,
+    Zoom(f32),
+}
+
+impl Scale {
+    fn display_width(self, width: f32, height: f32, ratio: f32) -> f32 {
+        if self == Self::Page {
+            width.min(height / ratio)
+        } else {
+            width
+        }
+    }
+}
+
+// Do not let the list clamp a jump to the final page back into the
+// preceding one while an image is pending or shorter than the viewport.
+fn slot_height(height: f32, image: Option<f32>) -> f32 {
+    height.max(image.unwrap_or_default()) + 12.
+}
+
+#[derive(Default)]
+struct Positions(Vec<(PathBuf, usize)>);
+impl gpui::Global for Positions {}
+
+struct Reader {
+    path: PathBuf,
+    process: Process,
+    task: Option<Task<()>>,
+    commands: async_channel::Sender<(Request, std::sync::Weak<()>)>,
+    pending: BTreeMap<usize, Arc<()>>,
+    cache: BTreeMap<usize, Raster>,
+    pages: Pages,
+    count: usize,
+    current: usize,
+    target: u32,
+    scale: Scale,
+    list: ListState,
+    number: Entity<InputState>,
+    search: Entity<InputState>,
+    text: Entity<TextareaState>,
+    show_text: bool,
+    finding: Option<Arc<()>>,
+    term: String,
+    status: Option<&'static str>,
+    error: Option<Failure>,
+}
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        self.process.stop();
+    }
+}
+
+/// Open a validated, existing local PDF in its own reading window.
+pub(crate) fn open_pdf(path: PathBuf, cx: &mut App) {
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+            None,
+            size(px(1050.), px(820.)),
+            cx,
+        ))),
+        window_min_size: Some(size(px(740.), px(520.))),
+        ..Default::default()
+    };
+    let open = gpui_kit::open_window(options, cx, move |window, cx| {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        window.set_window_title(&format!("{name}  |  Scrinium Bib"));
+        cx.new(|cx| Reader::new(path, window, cx))
+    });
+    cx.spawn(async move |_| {
+        if open.await.is_err() {
+            eprintln!("Cannot open PDF viewer window.");
+        }
+    })
+    .detach();
+}
+
+impl Reader {
+    fn new(path: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let number = cx.new(|cx| InputState::new(window, cx));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(label("pdf-search")));
+        let text = cx.new(|cx| TextareaState::new(window, cx).placeholder(label("pdf-no-text")));
+        cx.subscribe_in(
+            &number,
+            window,
+            |this, input, event: &InputEvent, window, cx| {
+                let value = input.read(cx);
+                if matches!(event, InputEvent::PressEnter { .. })
+                    && !value.is_composing()
+                    && let Some(n) = page_index(&value.value(), this.count)
+                {
+                    this.jump(n, window, cx);
+                }
+            },
+        )
+        .detach();
+        cx.subscribe_in(&search, window, |this, _, event: &InputEvent, _, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                this.find(cx);
+            } else if matches!(event, InputEvent::Change) {
+                this.finding = None;
+                this.term.clear();
+                this.status = None;
+                cx.notify();
+            }
+        })
+        .detach();
+        let current = cx
+            .default_global::<Positions>()
+            .0
+            .iter()
+            .find(|(file, _)| file == &path)
+            .map(|(_, index)| *index)
+            .unwrap_or_default();
+        let mut this = Self {
+            path,
+            number,
+            search,
+            text,
+            process: Process::default(),
+            task: None,
+            commands: async_channel::bounded(1).0,
+            pending: BTreeMap::new(),
+            cache: BTreeMap::new(),
+            pages: Pages::default(),
+            count: 0,
+            current,
+            target: 0,
+            scale: Scale::Page,
+            // Measure the adjacent page even when a fitted page fills the viewport.
+            list: ListState::new(0, ListAlignment::Top, px(900.)),
+            show_text: false,
+            finding: None,
+            term: String::new(),
+            status: None,
+            error: None,
+        };
+        this.reload(window, cx);
+        this
+    }
+
+    fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.task.take();
+        self.process.stop();
+        self.process = Process::default();
+        self.clear(window, cx);
+        self.error = None;
+        self.count = 0;
+        self.target = 0;
+        self.term.clear();
+        self.finding = None;
+        self.status = None;
+        let (tx, rx) = async_channel::unbounded();
+        self.commands = tx;
+        let (events, receiver) = async_channel::bounded(1);
+        let path = self.path.clone();
+        let process = self.process.clone();
+        if std::thread::Builder::new()
+            .name("pdf".into())
+            .spawn(move || {
+                if let Err(error) = serve_requests(path, &process, rx, &events) {
+                    // Closing the reading window drops the receiver.
+                    let _ = events.send_blocking((0, 0, Reply::Failed(error), Vec::new()));
+                }
+                process.stop();
+            })
+            .is_err()
+        {
+            self.error = Some(Failure::Stopped);
+        }
+        self.task = Some(cx.spawn_in(window, async move |view, cx| {
+            while let Ok(event) = receiver.recv().await {
+                if view
+                    .update_in(cx, |this, window, cx| this.receive(event, window, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }));
+        cx.notify();
+    }
+
+    fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pages = Pages::default();
+        self.pending.clear();
+        for (_, page) in std::mem::take(&mut self.cache) {
+            cx.drop_image(page.image, Some(window));
+        }
+        self.sync_text(window, cx);
+    }
+
+    fn receive(
+        &mut self,
+        (index, target, reply, pixels): Response,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match reply {
+            Reply::Ready(count) => {
+                self.count = count;
+                self.list.reset_with_uniform_height(
+                    count,
+                    px(slot_height(content_height(window), None)),
+                );
+                self.jump(self.current.min(count - 1), window, cx);
+            }
+            Reply::Failed(error) => {
+                self.error = Some(error);
+                self.finding = None;
+            }
+            Reply::Found(found) => {
+                if self.finding.take().is_none() {
+                    return;
+                }
+                if let Some(index) = found.filter(|i| *i < self.count) {
+                    self.show_text = true;
+                    self.status = None;
+                    self.jump(index, window, cx);
+                } else {
+                    self.status = Some("pdf-no-match");
+                }
+            }
+            Reply::Image {
+                width,
+                height,
+                text,
+            } => {
+                if !self.pages.wanted(index) || target != self.target {
+                    return;
+                }
+                self.pending.remove(&index);
+                let Some(data) = image::RgbaImage::from_raw(width, height, pixels) else {
+                    self.error = Some(Failure::Damaged);
+                    cx.notify();
+                    return;
+                };
+                // GPUI RenderImage expects BGRA. PDFium byte reversal is disabled.
+                let image = Arc::new(RenderImage::new([image::Frame::new(data)]));
+                self.cache.insert(
+                    index,
+                    Raster {
+                        image,
+                        ratio: height as f32 / width as f32,
+                        text,
+                    },
+                );
+                self.list.remeasure_items(index..index + 1);
+                if index == self.current {
+                    self.sync_text(window, cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn sync_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self
+            .cache
+            .get(&self.current)
+            .map(|p| p.text.as_str())
+            .unwrap_or("");
+        self.text.update(cx, |field, cx| {
+            field.set_value(text.to_string(), window, cx);
+            if let Some(range) = matched_text(text, &self.term) {
+                field.set_selected_range_with_direction(range, false, cx);
+            }
+        });
+    }
+
+    fn jump(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if index >= self.count {
+            return;
+        }
+        self.list.scroll_to(ListOffset {
+            item_ix: index,
+            offset_in_item: px(0.),
+        });
+        self.set_page(index, window, cx);
+        cx.notify();
+    }
+
+    fn set_page(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.current = index;
+        // Reading history stays in memory for this application session only.
+        let positions = &mut cx.default_global::<Positions>().0;
+        positions.retain(|(file, _)| file != &self.path);
+        positions.insert(0, (self.path.clone(), index));
+        positions.truncate(32);
+        self.number.update(cx, |input, cx| {
+            input.set_value((index + 1).to_string(), window, cx)
+        });
+        self.sync_text(window, cx);
+    }
+
+    fn find(&mut self, cx: &mut Context<Self>) {
+        let input = self.search.read(cx);
+        if input.is_composing() || self.count == 0 || self.finding.is_some() {
+            return;
+        }
+        let term = input.value().trim().to_owned();
+        if term.is_empty() {
+            return;
+        }
+        let start = self.current + usize::from(term == self.term);
+        self.term = term.clone();
+        let token = Arc::new(());
+        if self
+            .commands
+            .try_send((Request::Find { term, start }, Arc::downgrade(&token)))
+            .is_ok()
+        {
+            self.finding = Some(token);
+            self.status = Some("pdf-finding");
+        } else {
+            self.error = Some(Failure::Stopped);
+        }
+        cx.notify();
+    }
+
+    fn fetch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let end = (self.current + 2).min(self.count);
+        let wanted = self.pages.request(self.current..end);
+        self.cache.retain(|i, raster| {
+            if !self.pages.wanted(*i) {
+                cx.drop_image(raster.image.clone(), Some(window));
+                false
+            } else {
+                true
+            }
+        });
+        self.pending.retain(|i, _| self.pages.wanted(*i));
+        for index in wanted {
+            let token = Arc::new(());
+            if self
+                .commands
+                .try_send((
+                    Request::Page {
+                        index,
+                        width: self.target,
+                    },
+                    Arc::downgrade(&token),
+                ))
+                .is_err()
+            {
+                self.error = Some(Failure::Stopped);
+                break;
+            }
+            self.pending.insert(index, token);
+        }
+    }
+}
+
+fn text_hint(error: Option<Failure>, text: Option<&str>) -> &'static str {
+    match (error, text) {
+        (Some(error), _) => error.message(),
+        (_, None) => "pdf-loading",
+        (_, Some(t)) if t.trim().is_empty() => "pdf-no-text",
+        _ => "pdf-copy",
+    }
+}
+
+// The renderer finds a page case-insensitively. Translate the matching
+// byte range back to the original text before selecting it for copying.
+fn matched_text(text: &str, term: &str) -> Option<std::ops::Range<usize>> {
+    if term.is_empty() {
+        return None;
+    }
+    let term = term.to_lowercase();
+    let start = text.to_lowercase().find(&term)?;
+    let end = start + term.len();
+    let mut offset = 0;
+    let mut from = None;
+    for (index, ch) in text.char_indices() {
+        offset += ch.to_lowercase().map(char::len_utf8).sum::<usize>();
+        if offset > start {
+            from.get_or_insert(index);
+        }
+        if offset >= end {
+            return Some(from?..index + ch.len_utf8());
+        }
+    }
+    None
+}
+
+impl Failure {
+    fn message(self) -> &'static str {
+        match self {
+            Self::Missing => "pdf-missing",
+            Self::TooLarge => "pdf-large",
+            Self::Engine => "pdf-engine",
+            Self::Locked => "pdf-locked",
+            Self::Damaged => "pdf-invalid",
+            Self::Stopped => "pdf-stopped",
+        }
+    }
+}
+
+impl Reader {
+    fn toolbar(&self, cx: &Context<Self>) -> Div {
+        let disabled = self.error.is_some() || self.count == 0;
+        h_flex()
+            .flex_none()
+            .px_3()
+            .gap_2()
+            .h(px(50.))
+            .bg(rgb(0xffffff))
+            .child(
+                Button::new("pdf-prev")
+                    .small()
+                    .outline()
+                    .label("<")
+                    .tooltip(label("pdf-prev"))
+                    .disabled(disabled || self.current == 0)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.jump(this.current.saturating_sub(1), window, cx)
+                    })),
+            )
+            .child(
+                div().w(px(65.)).child(
+                    Input::new(&self.number)
+                        .small()
+                        .disabled(disabled)
+                        .aria_label(label("page-number")),
+                ),
+            )
+            .child(format!("/ {}", self.count))
+            .child(
+                Button::new("pdf-next")
+                    .small()
+                    .outline()
+                    .label(">")
+                    .tooltip(label("pdf-next"))
+                    .disabled(disabled || self.current + 1 >= self.count)
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.jump(this.current + 1, window, cx)),
+                    ),
+            )
+            .child(div().flex_1())
+            .children(
+                [("pdf-width", Scale::Width), ("pdf-page", Scale::Page)].map(|(key, mode)| {
+                    Button::new(key)
+                        .small()
+                        .outline()
+                        .label(label(key))
+                        .disabled(disabled)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.scale = mode;
+                            this.jump(this.current, window, cx);
+                        }))
+                }),
+            )
+            .children([("-", 0.8), ("+", 1.25)].map(|(name, factor)| {
+                Button::new(name)
+                    .small()
+                    .outline()
+                    .label(name)
+                    .disabled(disabled)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let width = this.logical_width(window);
+                        let scale = this
+                            .cache
+                            .get(&this.current)
+                            .map(|raster| {
+                                this.scale.display_width(
+                                    width,
+                                    content_height(window),
+                                    raster.ratio,
+                                )
+                            })
+                            .unwrap_or(width)
+                            * factor;
+                        this.scale = Scale::Zoom(scale.clamp(200., 4096.));
+                        this.jump(this.current, window, cx);
+                    }))
+            }))
+            .child(div().flex_1())
+            .child(
+                Button::new("pdf-reload")
+                    .small()
+                    .ghost()
+                    .label(label("pdf-reload"))
+                    .on_click(cx.listener(|this, _, window, cx| this.reload(window, cx))),
+            )
+            .child(
+                Button::new("pdf-external")
+                    .small()
+                    .outline()
+                    .label(label("pdf-external"))
+                    .on_click(cx.listener(|this, _, _, cx| cx.open_with_system(&this.path))),
+            )
+    }
+
+    fn search_bar(&self, cx: &Context<Self>) -> Div {
+        h_flex()
+            .flex_none()
+            .gap_2()
+            .px_3()
+            .h(px(46.))
+            .bg(rgb(0xf9fbfb))
+            .child(
+                div().max_w(px(320.)).flex_1().child(
+                    Input::new(&self.search)
+                        .small()
+                        .cleanable(true)
+                        .aria_label(label("pdf-search")),
+                ),
+            )
+            .child(
+                Button::new("pdf-find")
+                    .small()
+                    .primary()
+                    .label(label("pdf-find"))
+                    .disabled(self.finding.is_some() || self.count == 0 || self.error.is_some())
+                    .on_click(cx.listener(|this, _, _, cx| this.find(cx))),
+            )
+            .when_some(self.status, |row, status| row.child(label(status)))
+            .child(div().flex_1())
+            .child(
+                Button::new("pdf-text")
+                    .small()
+                    .outline()
+                    .label(label(if self.show_text {
+                        "pdf-hide"
+                    } else {
+                        "pdf-text"
+                    }))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.show_text = !this.show_text;
+                        cx.notify();
+                    })),
+            )
+    }
+
+    fn logical_width(&self, window: &Window) -> f32 {
+        let available =
+            f32::from(window.viewport_size().width) - if self.show_text { 316. } else { 28. };
+        match self.scale {
+            Scale::Zoom(width) => width,
+            _ => available.max(100.),
+        }
+    }
+
+    fn page(&self, index: usize, width: f32, height: f32) -> Div {
+        let row = h_flex()
+            .w_full()
+            .min_h(px(slot_height(height, None)))
+            .justify_center()
+            .py(px(6.));
+        if let Some(raster) = self.cache.get(&index) {
+            let width = self.scale.display_width(width, height, raster.ratio);
+            row.h(px(slot_height(height, Some(width * raster.ratio))))
+                .child(
+                    img(raster.image.clone())
+                        .w(px(width))
+                        .h(px(width * raster.ratio))
+                        .shadow_md(),
+                )
+        } else {
+            row.h(px(slot_height(height, None)))
+                .child(label("pdf-loading"))
+        }
+    }
+}
+
+fn content_height(window: &Window) -> f32 {
+    (f32::from(window.viewport_size().height) - 108.).max(100.)
+}
+
+impl Render for Reader {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let width = self.logical_width(window);
+        let height = content_height(window);
+        let target = (width * window.scale_factor()).ceil() as u32;
+        if self.count > 0 && self.error.is_none() {
+            let index = self.list.logical_scroll_top().item_ix.min(self.count - 1);
+            if index != self.current {
+                self.set_page(index, window, cx);
+            }
+            if target != self.target {
+                self.target = target;
+                self.clear(window, cx);
+                self.list
+                    .reset_with_uniform_height(self.count, px(slot_height(height, None)));
+                self.list.scroll_to(ListOffset {
+                    item_ix: self.current,
+                    offset_in_item: px(0.),
+                });
+            }
+            self.fetch(window, cx);
+        }
+        let panel = v_flex()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .items_center()
+            .justify_center();
+        let document = if let Some(error) = self.error {
+            panel.child(label(error.message()))
+        } else if self.count == 0 {
+            panel.child(label("pdf-loading"))
+        } else {
+            let pages = list(
+                self.list.clone(),
+                cx.processor(move |this, index, _, _| {
+                    this.page(index, width, height).into_any_element()
+                }),
+            )
+            .w(px(width))
+            .min_w_full()
+            .h_full()
+            .flex_none();
+            panel.items_start().child(
+                div()
+                    .id("pdf-scroll")
+                    .size_full()
+                    .overflow_x_scroll()
+                    .child(pages),
+            )
+        };
+        v_flex()
+            .size_full()
+            .text_size(px(14.))
+            .text_color(rgb(0x243846))
+            .bg(rgb(0xdce4e7))
+            .child(self.toolbar(cx))
+            .child(self.search_bar(cx))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .items_stretch()
+                    .child(document)
+                    .when(self.show_text, |area| {
+                        area.child(
+                            v_flex()
+                                .flex_none()
+                                .w(px(288.))
+                                .bg(rgb(0xffffff))
+                                .p_3()
+                                .gap_2()
+                                .child(label(text_hint(
+                                    self.error,
+                                    self.cache.get(&self.current).map(|page| page.text.as_str()),
+                                )))
+                                .child(
+                                    Textarea::new(&self.text)
+                                        .readonly(true)
+                                        .h_full()
+                                        .aria_label(label("pdf-text")),
+                                ),
+                        )
+                    }),
+            )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn distinguish_pages_without_extractable_text_from_pending_or_failed_renders() {
+        assert_eq!(text_hint(None, None), "pdf-loading");
+        assert_eq!(text_hint(None, Some("  \r\n")), "pdf-no-text");
+        assert_eq!(text_hint(None, Some("Text")), "pdf-copy");
+        assert_eq!(text_hint(Some(Failure::Locked), None), "pdf-locked");
+    }
+
+    #[test]
+    fn highlight_the_original_utf8_byte_range_even_when_case_conversion_changes_length() {
+        assert_eq!(matched_text("First page", "FIRST"), Some(0..5));
+        assert_eq!(matched_text("\u{130} KyOto", "kyoto"), Some(3..8));
+        assert_eq!(matched_text("\u{65e5}Abc", "abc"), Some(3..6));
+        assert_eq!(matched_text("page", "missing"), None);
+        assert_eq!(matched_text("page", ""), None);
+    }
+
+    #[test]
+    fn fit_and_zoom_keep_the_final_page_and_placeholder_at_least_one_viewport_high() {
+        assert_eq!(slot_height(710., None), 722.);
+        assert_eq!(slot_height(710., Some(400.)), 722.);
+        assert_eq!(slot_height(710., Some(890.)), 902.);
+        assert_eq!(Scale::Page.display_width(1000., 600., 1.5), 400.);
+        assert_eq!(Scale::Width.display_width(1000., 600., 1.5), 1000.);
+    }
+
+    #[test]
+    fn opening_and_zooming_fit_even_very_large_pages_in_the_pixel_budget() {
+        assert_eq!(pixel_size(600., 800., 900), Some((900, 1200)));
+        assert_eq!(pixel_size(0., 800., 900), None);
+        assert_eq!(pixel_size(f32::INFINITY, 800., 900), None);
+        assert_eq!(pixel_size(1., f32::NAN, 900), None);
+        assert!(pixel_size(60., 9_000., 4_000).is_some_and(|(w, h)| w * h <= MAX_PIXELS));
+    }
+
+    #[test]
+    fn reading_position_and_pages_are_bounded() {
+        assert_eq!(page_index("1", 3), Some(0));
+        assert_eq!(page_index("3", 3), Some(2));
+        for bad in ["0", "-1", "4", "bad", ""] {
+            assert_eq!(page_index(bad, 3), None);
+        }
+    }
+
+    #[test]
+    fn navigation_prioritizes_visible_pages_and_evicts_obsolete_images() {
+        let mut pages = Pages::default();
+        assert_eq!(pages.request(3..6), [3, 4, 5]);
+        assert!(pages.request(4..6).is_empty());
+        assert_eq!(pages.request(40..42), [40, 41]);
+        assert!(!pages.wanted(3));
+    }
+}

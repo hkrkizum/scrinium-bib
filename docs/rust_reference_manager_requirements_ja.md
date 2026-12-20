@@ -335,7 +335,7 @@ bibliography: references.json
 ### 9.2 完了の記録方法
 
 - 実装前に対象要件IDと失敗例を決める。引用キーの一意性、再取込の冪等性、保存ビューの再現性はプロパティテストの候補にする。
-- Rustでは `cargo fmt --all -- --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo test --workspace` を対象環境で実行する。別OSでは実行可能なクレートを明示し、Windows固有の試験結果と区別する。
+- 対象環境で本体のワークスペースを検査する。整形と静的検査には `cargo fmt --all -- --check` と `cargo clippy --locked --workspace --all-targets -- -D warnings` を使う。テストは `cargo nextest run --locked --workspace`，ドキュメントテストは `cargo test --locked --workspace --doc` で実行する。別の OS では実行可能なクレートを明示し，Windows 固有の試験結果と区別する。
 - 受入台帳に「要件ID、試験ID、実行環境、操作、期待値、実測値、判定、証跡、残課題」を記録する。判定は合格・不合格・未実施・対象外の4区分とし、対象外には理由を付ける。
 - Word・EndNote・GPUの判定には実機の証跡を使う。モック、DOCX内部のXML検査、Pandoc単体試験は補助証跡とする。実機が使えないときは再現用コードと実行手順を残し、独立した実装を継続する。
 - 元のライブラリ・原稿・社内PDFをソース管理や公開テストデータに入れない。仕様変更時は理由、該当ID、変更後の期待値を記録する。

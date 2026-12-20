@@ -1,0 +1,15 @@
+[package]
+edition.workspace = true
+license.workspace = true
+name              = "reference-cli"
+publish.workspace = true
+version           = "0.1.0"
+
+[lints]
+workspace = true
+
+[dependencies]
+reference-application = { path = "../reference-application", version = "0.1.0" }
+reference-domain      = { path = "../reference-domain", version = "0.1.0" }
+reference-storage     = { path = "../reference-storage", version = "0.1.0" }
+tempfile              = { default-features = false, version = "3" }

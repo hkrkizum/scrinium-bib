@@ -1,0 +1,836 @@
+//! GPUI presentation. Rendering reads the last accepted page, never the store.
+
+mod grid;
+mod metadata;
+mod sidebar;
+
+use gpui::{Context, Div, FontWeight, Window, div, prelude::*, px, rgb, uniform_list};
+use gpui_kit::{
+    assets::IconName,
+    component::{
+        Disableable as _, Sizable as _,
+        button::{Button, ButtonVariants as _},
+        h_flex,
+        input::{Input, Textarea},
+        menu::{DropdownMenu as _, PopupMenuItem},
+        select::Select,
+        v_flex,
+    },
+};
+use reference_application::SearchSort;
+
+use crate::{
+    AuthorFields, Editor, LibraryView, TextField, label, pagination,
+    worker::{Scope, SearchField},
+};
+
+pub(super) const ACCENT: u32 = 0x14796a;
+const INK: u32 = 0x1c303f;
+const MUTED: u32 = 0x566976;
+const LINE: u32 = 0xdce3e8;
+const TINT: u32 = 0xe2f3ee;
+const PAPER: u32 = 0xffffff;
+const ERROR: u32 = 0xb43527;
+
+fn heading(text: &'static str) -> Div {
+    div()
+        .text_size(px(20.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(label(text))
+}
+
+fn caption(text: &'static str) -> Div {
+    div()
+        .text_size(px(13.))
+        .text_color(rgb(MUTED))
+        .child(label(text))
+}
+
+fn choice(name: &'static str, active: bool) -> Button {
+    Button::new(name).small().label(label(name)).map(|button| {
+        if active {
+            button.primary()
+        } else {
+            button.ghost()
+        }
+    })
+}
+
+fn header(view: &LibraryView, narrow: bool, cx: &Context<LibraryView>) -> Div {
+    h_flex()
+        .h(px(64.))
+        .flex_shrink_0()
+        .px_6()
+        .gap_3()
+        .bg(rgb(PAPER))
+        .border_b_1()
+        .border_color(rgb(LINE))
+        .child(
+            h_flex()
+                .justify_center()
+                .size(px(34.))
+                .rounded_lg()
+                .bg(rgb(ACCENT))
+                .text_color(rgb(PAPER))
+                .text_size(px(21.))
+                .child(IconName::LibraryBig),
+        )
+        .child(
+            div()
+                .font_weight(FontWeight::BOLD)
+                .text_size(px(21.))
+                .child("Scrinium"),
+        )
+        .child(div().flex_1())
+        .child(
+            Button::new("import-open")
+                .outline()
+                .small()
+                .label(label("import-open"))
+                .disabled(view.unavailable || view.editor.saving)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    crate::imports::open_import(this.database.clone(), cx)
+                })),
+        )
+        .child(
+            Button::new("files-open")
+                .outline()
+                .small()
+                .label(label("files-open"))
+                .disabled(view.editor.saving)
+                .on_click(cx.listener(|this, _, _, cx| this.open_files(cx))),
+        )
+        .when(narrow && !view.in_trash(), |bar| {
+            bar.child(
+                Button::new("switch-panel")
+                    .outline()
+                    .disabled(view.editor.saving)
+                    .label(label(if view.show_editor {
+                        "organize"
+                    } else if view.editing.is_some() {
+                        "editing"
+                    } else {
+                        "register"
+                    }))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.show_editor = !this.show_editor;
+                        cx.notify();
+                    })),
+            )
+        })
+        .child(
+            h_flex()
+                .gap_2()
+                .text_color(rgb(MUTED))
+                .child(IconName::HardDrive)
+                .child(caption("local")),
+        )
+}
+
+impl Editor {
+    fn input(&self, id: &'static str, state: &TextField) -> Input {
+        Input::new(&state.input)
+            .aria_label(label(id))
+            .disabled(self.saving)
+    }
+
+    fn field(&self, id: &'static str, state: &TextField) -> Div {
+        v_flex()
+            .gap_1()
+            .min_w_0()
+            .flex_1()
+            .child(caption(id))
+            .child(self.input(id, state))
+    }
+}
+
+impl LibraryView {
+    fn authors(&self, cx: &Context<Self>) -> Div {
+        let editor = &self.editor;
+        let header = h_flex().justify_between().child(caption("author")).child(
+            Button::new("add-author")
+                .small()
+                .ghost()
+                .icon(IconName::Plus)
+                .label(label("add-author"))
+                .disabled(editor.saving)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    let row = AuthorFields::new(None, window, cx);
+                    row.family
+                        .input
+                        .update(cx, |field, cx| field.focus(window, cx));
+                    this.editor.authors.push(row);
+                    cx.notify();
+                })),
+        );
+        let rows = editor.authors.iter().enumerate().map(|(index, row)| {
+            let controls = h_flex()
+                .gap_1()
+                .child(
+                    div()
+                        .text_color(rgb(MUTED))
+                        .text_size(px(13.))
+                        .child((index + 1).to_string()),
+                )
+                .children([("person", false), ("group", true)].map(|(name, group)| {
+                    choice(name, row.organization == group)
+                        .disabled(editor.saving)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(row) = this.editor.authors.get_mut(index) {
+                                row.organization = group;
+                                cx.notify();
+                            }
+                        }))
+                }))
+                .child(div().flex_1())
+                .when(editor.authors.len() > 1, |bar| {
+                    bar.children(
+                        [
+                            ("earlier", IconName::ChevronUp, index.checked_sub(1)),
+                            (
+                                "later",
+                                IconName::ChevronDown,
+                                (index + 1 < editor.authors.len()).then_some(index + 1),
+                            ),
+                        ]
+                        .map(|(name, icon, target)| {
+                            Button::new(name)
+                                .small()
+                                .ghost()
+                                .icon(icon)
+                                .accessibility_label(label(name))
+                                .tooltip(label(name))
+                                .disabled(editor.saving || target.is_none())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let rows = &mut this.editor.authors;
+                                    if let Some(other) = target
+                                        && index < rows.len()
+                                        && other < rows.len()
+                                    {
+                                        rows.swap(index, other);
+                                        let mut order: Vec<_> = (0..rows.len()).collect();
+                                        order.swap(index, other);
+                                        this.editor.metadata.relink(&order);
+                                        cx.notify();
+                                    }
+                                }))
+                        }),
+                    )
+                })
+                .child(
+                    Button::new("remove-author")
+                        .small()
+                        .ghost()
+                        .icon(IconName::X)
+                        .tooltip(label("remove-author"))
+                        .accessibility_label(label("remove-author"))
+                        .disabled(editor.saving)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if index < this.editor.authors.len() {
+                                let mut order: Vec<_> = (0..this.editor.authors.len()).collect();
+                                order.remove(index);
+                                this.editor.metadata.relink(&order);
+                                this.editor.authors.remove(index);
+                                cx.notify();
+                            }
+                        })),
+                );
+            let fields = if row.organization {
+                h_flex().child(editor.input("organization", &row.group))
+            } else {
+                h_flex()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(editor.input("family", &row.family)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(editor.input("given", &row.given)),
+                    )
+            };
+            v_flex()
+                .id(("author", index))
+                .gap_1()
+                .child(controls)
+                .child(fields)
+        });
+        v_flex().flex_none().gap_2().child(header).children(rows)
+    }
+
+    fn editor(&self, cx: &Context<Self>) -> Div {
+        let editing = self.editing.is_some();
+        let editor = &self.editor;
+        let kind = v_flex().gap_1().flex_none().child(caption("type")).child(
+            Select::new(&editor.picker)
+                .accessibility_label(label("type"))
+                .search_placeholder(label("type-search"))
+                .highlight_matches(true)
+                .menu_max_h(px(290.))
+                .disabled(editor.saving),
+        );
+        let key_label = if editing { "key-fixed" } else { "key-required" };
+        let key = v_flex()
+            .gap_1()
+            .min_w_0()
+            .flex_1()
+            .child(caption(key_label))
+            .child(editor.input(key_label, &editor.key).readonly(editing));
+        let actions = h_flex()
+            .gap_3()
+            .child(
+                Button::new("clear")
+                    .outline()
+                    .label(label(if editing { "cancel" } else { "clear" }))
+                    .disabled(editor.saving)
+                    .on_click(cx.listener(|this, _, window, cx| this.reset_editor(window, cx))),
+            )
+            .child(
+                Button::new("save")
+                    .flex_1()
+                    .primary()
+                    .icon(if editing {
+                        IconName::Check
+                    } else {
+                        IconName::Plus
+                    })
+                    .label(label(if editor.saving {
+                        "saving"
+                    } else if editing {
+                        "update"
+                    } else {
+                        "save"
+                    }))
+                    .disabled(editor.saving || self.unavailable)
+                    .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
+            );
+        v_flex()
+            .w(px(self.layout.right as f32))
+            .h_full()
+            .flex_shrink_0()
+            .border_l_1()
+            .border_color(rgb(LINE))
+            .bg(rgb(PAPER))
+            .child(
+                v_flex()
+                    .id(if editing { "edit-form" } else { "form" })
+                    .overflow_y_scroll()
+                    .flex_1()
+                    .min_h_0()
+                    .p_6()
+                    .gap_3()
+                    .child(
+                        h_flex()
+                            .justify_between()
+                            .child(heading(if editing { "editing" } else { "register" }))
+                            .child(caption("required")),
+                    )
+                    .child(kind)
+                    .child(editor.field("title-required", &editor.title).flex_none())
+                    .child(
+                        h_flex()
+                            .gap_3()
+                            .child(key)
+                            .child(editor.field("year", &editor.year).flex_none().w(px(102.))),
+                    )
+                    .child(self.authors(cx))
+                    .child(editor.field("container", &editor.container).flex_none())
+                    .child(
+                        h_flex()
+                            .flex_none()
+                            .gap_3()
+                            .child(editor.field("DOI", &editor.doi))
+                            .child(editor.field("PMID", &editor.pmid).flex_none().w(px(124.))),
+                    )
+                    .child(
+                        v_flex()
+                            .flex_none()
+                            .gap_1()
+                            .child(caption("abstract"))
+                            .child(
+                                Textarea::new(&editor.abstract_text)
+                                    .h(px(94.))
+                                    .aria_label(label("abstract"))
+                                    .disabled(editor.saving),
+                            ),
+                    )
+                    .child(self.extended_fields(cx)),
+            )
+            .child(
+                v_flex()
+                    .px_6()
+                    .pb_6()
+                    .pt_3()
+                    .gap_2()
+                    .when_some(editor.message, |panel, message| {
+                        panel.child(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(rgb(if matches!(message, "saved" | "edited") {
+                                    ACCENT
+                                } else {
+                                    ERROR
+                                }))
+                                .child(label(message)),
+                        )
+                    })
+                    .child(actions),
+            )
+    }
+
+    fn field_menu(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let selected = self.query.field;
+        let view = cx.entity();
+        Button::new("search-field")
+            .outline()
+            .w(px(114.))
+            .label(label(selected.labels().0))
+            .accessibility_label(label("search-field"))
+            .dropdown_caret(true)
+            .dropdown_menu(move |mut menu, _, _| {
+                menu = menu.min_w(px(176.)).label(label("search-contains"));
+                for field in [
+                    SearchField::Advanced,
+                    SearchField::Title,
+                    SearchField::Author,
+                    SearchField::Container,
+                    SearchField::Abstract,
+                    SearchField::Tag,
+                    SearchField::Year,
+                    SearchField::Doi,
+                    SearchField::Pmid,
+                    SearchField::CitationKey,
+                ] {
+                    if field == SearchField::Year {
+                        menu = menu.separator().label(label("search-exact"));
+                    }
+                    let (name, hint) = field.labels();
+                    let view = view.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(label(name))
+                            .checked(field == selected)
+                            .on_click(move |_, window, cx| {
+                                view.update(cx, |this, cx| {
+                                    if this.search.read(cx).is_composing() {
+                                        return;
+                                    }
+                                    this.query.field = field;
+                                    this.search.update(cx, |input, cx| {
+                                        input.set_placeholder(label(hint), window, cx);
+                                        input.focus(window, cx);
+                                    });
+                                    this.search(cx);
+                                })
+                            }),
+                    );
+                }
+                menu
+            })
+    }
+
+    fn tools(&self, cx: &Context<Self>) -> Div {
+        let scope = self
+            .classification
+            .labels
+            .iter()
+            .find(|item| Scope::Label(item.id) == self.query.scope);
+        let sort = h_flex().gap_1().children(
+            [
+                ("registered-order", SearchSort::Registration),
+                ("year-order", SearchSort::YearDescending),
+                ("title-order", SearchSort::Title),
+            ]
+            .map(|(name, sort)| {
+                choice(name, self.query.sort == sort).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.query.sort = sort;
+                        this.load(0, cx);
+                    },
+                ))
+            }),
+        );
+        v_flex()
+            .gap_5()
+            .child(
+                h_flex()
+                    .gap_3()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(20.))
+                            .child(scope.map(|item| item.name.clone()).unwrap_or_else(|| {
+                                label(if self.in_trash() { "trash" } else { "library" }).to_owned()
+                            })),
+                    )
+                    .when_some(self.results.current(), |row, page| {
+                        row.child(
+                            div()
+                                .rounded_full()
+                                .bg(rgb(TINT))
+                                .text_color(rgb(ACCENT))
+                                .px_2()
+                                .py_1()
+                                .text_size(px(13.))
+                                .child(format!("{} {}", page.total(), label("count"))),
+                        )
+                    })
+                    .child(div().flex_1())
+                    .child(sort),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(self.field_menu(cx))
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Input::new(&self.search)
+                                .aria_label(label("search"))
+                                .cleanable(true)
+                                .prefix(IconName::Search),
+                        ),
+                    )
+                    .child(
+                        Button::new("search")
+                            .primary()
+                            .label(label("search"))
+                            .on_click(cx.listener(|this, _, _, cx| this.search(cx))),
+                    ),
+            )
+    }
+
+    fn trash_actions(&self, cx: &Context<Self>) -> Div {
+        let panel = &self.classification;
+        let count = panel.selection.checked.len();
+        let disabled =
+            count == 0 || panel.busy() || self.unavailable || self.results.current().is_none();
+        let bar = h_flex()
+            .flex_shrink_0()
+            .gap_3()
+            .px_4()
+            .py_3()
+            .border_b_1()
+            .border_color(rgb(LINE));
+        if panel.selection.confirming_delete() {
+            // Put cancel where the initiating button was. A second click in
+            // the same position must never confirm an irreversible action.
+            bar.bg(rgb(0xfff4ef))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_color(rgb(ERROR))
+                        .text_size(px(14.))
+                        .child(format!("{count} {}", label("delete-warning"))),
+                )
+                .child(
+                    Button::new("delete-confirm")
+                        .danger()
+                        .label(label("delete-confirm"))
+                        .disabled(disabled || self.editing_checked())
+                        .on_click(cx.listener(|this, _, _, cx| this.delete_confirmed(cx))),
+                )
+                .child(
+                    Button::new("cancel-delete")
+                        .outline()
+                        .w(px(130.))
+                        .label(label("cancel"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.classification.selection.cancel_delete();
+                            cx.notify();
+                        })),
+                )
+        } else {
+            bar.child(
+                caption(if self.editing_checked() {
+                    "edit-in-trash"
+                } else {
+                    "trash-hint"
+                })
+                .flex_1(),
+            )
+            .child(
+                Button::new("restore")
+                    .primary()
+                    .icon(IconName::Undo2)
+                    .label(label("restore"))
+                    .disabled(disabled)
+                    .on_click(cx.listener(|this, _, _, cx| this.restore_checked(cx))),
+            )
+            .child(
+                Button::new("delete-request")
+                    .outline()
+                    .w(px(130.))
+                    .icon(IconName::Trash)
+                    .label(label("delete-request"))
+                    .disabled(disabled || self.editing_checked())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.classification.selection.request_delete();
+                        cx.notify();
+                    })),
+            )
+        }
+    }
+
+    fn page_controls(&self, cx: &Context<Self>) -> Div {
+        let page = &self.results;
+        let paged = page.paged;
+        let target = self.page_target(cx);
+        let total = page.total();
+        let position = if paged {
+            format!(
+                "{} / {}",
+                pagination::page_number(self.query.offset),
+                pagination::page_count(total)
+            )
+        } else {
+            format!(
+                "{}-{} / {}",
+                page.visible.start + 1,
+                page.visible.end,
+                total
+            )
+        };
+        h_flex()
+            .gap_1()
+            .flex_shrink_0()
+            .px_2()
+            .py_1()
+            .border_t_1()
+            .border_color(rgb(LINE))
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(px(13.))
+                    .text_color(rgb(MUTED))
+                    .child(position),
+            )
+            .when(paged, |d| {
+                d.child(
+                    Button::new("prev")
+                        .small()
+                        .ghost()
+                        .icon(IconName::ChevronLeft)
+                        .tooltip(label("prev"))
+                        .disabled(self.query.offset == 0)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.reveal(
+                                this.query.offset.saturating_sub(this.query.limit) as usize,
+                                gpui::ScrollStrategy::Top,
+                                cx,
+                            );
+                        })),
+                )
+            })
+            .child(
+                div().w(px(88.)).child(
+                    Input::new(&self.page_input)
+                        .small()
+                        .aria_label(label(if paged { "page-number" } else { "rank" })),
+                ),
+            )
+            .child(
+                Button::new("jump")
+                    .small()
+                    .outline()
+                    .label(label("jump"))
+                    .disabled(target.is_none())
+                    .on_click(cx.listener(|this, _, _, cx| this.jump_to_page(cx))),
+            )
+            .when(paged, |d| {
+                d.child(
+                    Button::new("next")
+                        .small()
+                        .ghost()
+                        .icon(IconName::ChevronRight)
+                        .tooltip(label("next"))
+                        .disabled(
+                            self.query.offset.saturating_add(self.query.limit) as u64 >= total,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.reveal(
+                                this.query.offset.saturating_add(this.query.limit) as usize,
+                                gpui::ScrollStrategy::Top,
+                                cx,
+                            );
+                        })),
+                )
+            })
+    }
+
+    fn list(&self, cx: &Context<Self>) -> Div {
+        let panel = v_flex()
+            .flex_1()
+            .min_h_0()
+            .bg(rgb(PAPER))
+            .border_1()
+            .border_color(rgb(LINE))
+            .rounded_lg()
+            .overflow_hidden();
+        let page = self.results.current();
+        if let Some(page) = page
+            && !page.ids.is_empty()
+        {
+            let base = if page.paged {
+                self.query.offset as usize
+            } else {
+                0
+            };
+            let length = if page.paged {
+                (page.ids.len().saturating_sub(base)).min(self.query.limit as usize)
+            } else {
+                page.ids.len()
+            };
+            let list = uniform_list(
+                ("works", self.query.generation),
+                length,
+                cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
+                    // GPUI also asks for item zero for measurement before painting the viewport.
+                    if range.len() > 1 || length == 1 {
+                        let visible = (range.start + base)..(range.end + base);
+                        if this.results.visible != visible {
+                            if !this.results.paged {
+                                let check = &mut this.classification.selection;
+                                let shown =
+                                    this.results.ids.get(visible.clone()).unwrap_or_default();
+                                check.checked.retain(|id| shown.contains(id));
+                                check.cancel_delete();
+                            }
+                            this.results.visible = visible;
+                            this.fetch_visible(cx);
+                            // The footer has already been rendered for this
+                            // frame. A short list may have no more row replies.
+                            cx.on_next_frame(window, |_, _, cx| cx.notify());
+                        }
+                    }
+                    range
+                        .map(|i| this.grid_row(i + base, cx))
+                        .collect::<Vec<_>>()
+                }),
+            )
+            .track_scroll(&self.list_scroll)
+            .flex_1()
+            .w_full()
+            .min_h_0();
+            let width = self
+                .layout
+                .columns
+                .iter()
+                .filter(|c| c.visible)
+                .map(|c| u32::from(c.width))
+                .sum::<u32>()
+                + 72;
+            return panel
+                .when(self.in_trash(), |p| p.child(self.trash_actions(cx)))
+                .child(self.modes(cx))
+                .when(self.layout.open, |p| p.child(self.settings(cx)))
+                .child(
+                    v_flex()
+                        .id("table-scroll")
+                        .track_focus(&self.list_focus)
+                        .focus(|s| s.border_color(rgb(ACCENT)))
+                        .border_1()
+                        .border_color(rgb(LINE))
+                        .overflow_x_scroll()
+                        .flex_1()
+                        .min_h_0()
+                        .child(
+                            v_flex()
+                                .min_w(px(width as f32))
+                                .w_full()
+                                .h_full()
+                                .child(self.grid_header(cx))
+                                .child(list),
+                        ),
+                )
+                .child(self.page_controls(cx));
+        }
+        let (title, hint) = if self.unavailable {
+            ("unavailable", None)
+        } else if self.search_failed {
+            ("search-error", None)
+        } else if page.is_none() {
+            ("searching", None)
+        } else if self.query.term.is_empty() && self.in_trash() {
+            ("empty-trash", None)
+        } else if self.query.term.is_empty() && matches!(self.query.scope, Scope::Label(_)) {
+            ("empty-label", Some("add-hint"))
+        } else if self.query.term.is_empty() {
+            ("empty", Some("start"))
+        } else {
+            ("none", Some("retry"))
+        };
+        panel
+            .items_center()
+            .justify_center()
+            .gap_3()
+            .child(
+                div()
+                    .text_color(rgb(ACCENT))
+                    .text_size(px(36.))
+                    .child(if self.in_trash() {
+                        IconName::Trash
+                    } else {
+                        IconName::BookOpen
+                    }),
+            )
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(label(title)))
+            .when_some(hint, |panel, hint| panel.child(caption(hint)))
+    }
+}
+
+impl SearchField {
+    fn labels(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Advanced => ("advanced", "advanced-hint"),
+            Self::Title => ("title", "search-title"),
+            Self::Author => ("author", "search-author"),
+            Self::Container => ("publication", "search-container"),
+            Self::Year => ("year", "search-year"),
+            Self::Doi => ("DOI", "search-doi"),
+            Self::Pmid => ("PMID", "search-pmid"),
+            Self::Abstract => ("abstract", "search-abstract"),
+            Self::Tag => ("tag", "search-tag"),
+            Self::CitationKey => ("key", "search-key"),
+        }
+    }
+}
+
+impl Render for LibraryView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let narrow = Self::narrow(window);
+        v_flex()
+            .size_full()
+            .capture_key_down(cx.listener(Self::shortcut))
+            .text_color(rgb(INK))
+            .text_size(px(15.))
+            .bg(rgb(0xf5f8fa))
+            .child(header(self, narrow, cx))
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .items_start()
+                    .when(self.in_trash() || !narrow || !self.show_editor, |body| {
+                        body.child(self.sidebar(cx))
+                    })
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .p_6()
+                            .gap_5()
+                            .child(self.tools(cx))
+                            .child(self.list(cx)),
+                    )
+                    .when(!self.in_trash() && (!narrow || self.show_editor), |body| {
+                        body.child(self.editor(cx))
+                    }),
+            )
+    }
+}

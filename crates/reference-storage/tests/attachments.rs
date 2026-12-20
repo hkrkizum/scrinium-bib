@@ -1,0 +1,261 @@
+mod support;
+
+use std::{fs, path::Path};
+
+use reference_application::{ReferenceStore, TrashEntry, TrashStore};
+use reference_domain::{CitationKey, ReferenceId};
+use reference_storage::{AttachmentMode as Mode, AttachmentRole as Role, SqliteStore};
+use rusqlite::Connection;
+use support::{TestResult, fixtures};
+
+fn seeded(path: &Path) -> TestResult<(SqliteStore, ReferenceId)> {
+    let mut store = SqliteStore::open(path)?;
+    let [a, _, _] = fixtures()?;
+    let key = CitationKey::new(a.id.clone()).ok_or("invalid key")?;
+    let id = store.insert(&key, &a.bibliography())?.ok_or("key used")?;
+    Ok((store, id))
+}
+
+const PDF: &[u8] = b"%PDF-1.5\nbody\n%%EOF\n";
+
+#[test]
+fn removal_checks_the_confirmed_version_and_only_deletes_managed_copies() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let path = root.join("db.sqlite");
+    let (mut store, work) = seeded(&path)?;
+    let source = root.join("source.pdf");
+    fs::write(&source, PDF)?;
+    let first = store.attach(work, &source, Role::Main, Mode::Managed)?;
+    let link = store.attach(work, &source, Role::Other, Mode::External)?;
+    let pending = store.import_attachment(work, root, "missing.pdf", Role::Supplement)?;
+    let revised = SqliteStore::open(&path)?.relink_attachment(first.id, &source)?;
+    assert!(store.remove_attachment(&first).is_err());
+    assert!(revised.path.is_file());
+    store.remove_attachment(&link)?;
+    assert_eq!(fs::read(&source)?, PDF);
+    assert!(store.remove_attachment(&link).is_err());
+    store.remove_attachment(&pending)?;
+    assert_eq!(store.attachments(work)?, std::slice::from_ref(&revised));
+    store.remove_attachment(&revised)?;
+    assert!(!revised.path.exists());
+    assert_eq!(fs::read(source)?, PDF);
+    assert!(SqliteStore::open(path)?.attachments(work)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn rejected_removal_never_leaves_a_cleanup_job_or_deletes_a_trashed_copy() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db.sqlite");
+    let (mut store, work) = seeded(&path)?;
+    let source = dir.path().join("source.pdf");
+    fs::write(&source, PDF)?;
+    let main = store.attach(work, &source, Role::Main, Mode::Managed)?;
+    let db = Connection::open(&path)?;
+    db.execute_batch("CREATE TRIGGER stop BEFORE DELETE ON attachments BEGIN SELECT RAISE(ABORT, 'failed'); END;")?;
+    assert!(store.remove_attachment(&main).is_err());
+    assert!(!db.prepare("SELECT 1 FROM attachment_cleanup")?.exists([])?);
+    db.execute_batch("DROP TRIGGER stop")?;
+    store.move_to_trash(&[work])?;
+    assert!(store.remove_attachment(&main).is_err());
+    assert!(main.path.is_file());
+    assert_eq!(SqliteStore::open(path)?.attachments(work)?, [main]);
+    Ok(())
+}
+
+#[test]
+fn same_names_distinct_copies_external_relink_and_purge() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let path = root.join("db.sqlite");
+    let (mut store, work) = seeded(&path)?;
+    let source = root.join("file.pdf");
+    fs::create_dir(root.join("more"))?;
+    let extra = root.join("more/file.pdf");
+    fs::write(&source, PDF)?;
+    fs::write(&extra, b"%PDF-1.6\nappendix\n%%EOF\n")?;
+    let main = store.attach(work, &source, Role::Main, Mode::Managed)?;
+    assert!(store.relink_attachment(main.id, &main.path).is_err());
+    assert!(main.path.is_file());
+    let supplement = store.attach(work, &extra, Role::Supplement, Mode::Managed)?;
+    let link = store.attach(work, &extra, Role::Other, Mode::External)?;
+    assert_eq!(main.name, supplement.name);
+    assert_ne!(main.path, supplement.path);
+    assert_eq!(fs::read(&main.path)?, PDF);
+    assert_eq!(fs::read(&supplement.path)?, fs::read(&extra)?);
+    assert_ne!(main.sha256, supplement.sha256);
+    let moved = root.join("moved.pdf");
+    fs::rename(&extra, &moved)?;
+    let mut store = SqliteStore::open(&path)?;
+    let records = store.attachments(work)?;
+    assert_eq!(records.len(), 3);
+    assert!(records[2].missing);
+    let updated = store.relink_attachment(link.id, &moved)?;
+    assert_eq!(updated.path.canonicalize()?, moved.canonicalize()?);
+    assert!(!updated.missing);
+    store.move_to_trash(&[work])?;
+    assert!(
+        store
+            .attach(work, &source, Role::Main, Mode::Managed)
+            .is_err()
+    );
+    assert!(store.relink_attachment(link.id, &source).is_err());
+    let db = Connection::open(path)?;
+    let receipt = || -> rusqlite::Result<TrashEntry> {
+        db.query_row("SELECT id FROM trash WHERE work_id=?1", [work.0], |row| {
+            Ok(TrashEntry {
+                work_id: work,
+                id: row.get(0)?,
+            })
+        })
+    };
+    store.restore(&[receipt()?])?;
+    assert_eq!(
+        store.attachments(work)?,
+        [main.clone(), supplement.clone(), updated]
+    );
+    store.move_to_trash(&[work])?;
+    store.delete_permanently(&[receipt()?])?;
+    assert!(store.attachments(work)?.is_empty());
+    assert!(!main.path.exists() && !supplement.path.exists());
+    assert!(source.is_file() && moved.is_file());
+    Ok(())
+}
+
+#[test]
+fn relative_import_remembers_missing_and_does_not_duplicate_on_retry() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let (mut store, work) = seeded(&root.join("db.sqlite"))?;
+    let first = store.import_attachment(work, root, "PDF/a.pdf", Role::Main)?;
+    assert!(first.missing && first.sha256.is_none());
+    assert_eq!(
+        store.import_attachment(work, root, "PDF/a.pdf", Role::Main)?,
+        first
+    );
+    fs::create_dir(root.join("PDF"))?;
+    fs::write(root.join("PDF/a.pdf"), PDF)?;
+    let next = store.import_attachment(work, root, r"PDF\a.pdf", Role::Main)?;
+    assert!(!next.missing);
+    assert_eq!(first.id, next.id);
+    assert_eq!(
+        store.import_attachment(work, root, "PDF/a.pdf", Role::Main)?,
+        next
+    );
+    assert_eq!(store.attachments(work)?, [next]);
+    let missing = store.import_attachment(work, root, "absent.pdf", Role::Supplement)?;
+    let linked = store.relink_attachment(missing.id, root.join("PDF/a.pdf"))?;
+    assert_eq!(missing.id, linked.id);
+    assert!(!linked.missing);
+    assert_eq!(linked.mode, Mode::Managed);
+    Ok(())
+}
+
+#[test]
+fn imported_paths_cannot_escape_or_follow_links_or_urls() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join("PDF");
+    fs::create_dir(&root)?;
+    let (mut store, work) = seeded(&dir.path().join("db.sqlite"))?;
+    fs::write(dir.path().join("secret.pdf"), PDF)?;
+    for relative in [
+        "../secret.pdf",
+        r"..\secret.pdf",
+        "/etc/foo.pdf",
+        "file://server/x.pdf",
+        "https://host/a.pdf",
+        r"\\host\share\file.pdf",
+        "C:/file.pdf",
+        "foo:bar.pdf",
+    ] {
+        assert!(
+            store
+                .import_attachment(work, &root, relative, Role::Main)
+                .is_err()
+        );
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(dir.path(), root.join("outside"))?;
+        assert!(
+            store
+                .import_attachment(work, &root, "outside/secret.pdf", Role::Main)
+                .is_err()
+        );
+    }
+    assert!(store.attachments(work)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn invalid_copy_and_failed_db_commit_do_not_publish_files() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let path = root.join("db.sqlite");
+    let (mut store, work) = seeded(&path)?;
+    let source = root.join("file.pdf");
+    fs::write(&source, b"not a PDF")?;
+    assert!(
+        store
+            .attach(work, &source, Role::Main, Mode::Managed)
+            .is_err()
+    );
+    fs::write(&source, PDF)?;
+    let db = Connection::open(path)?;
+    db.execute_batch("CREATE TRIGGER fail_insert BEFORE INSERT ON attachments BEGIN SELECT RAISE(ABORT, 'failed'); END;")?;
+    assert!(
+        store
+            .attach(work, &source, Role::Main, Mode::Managed)
+            .is_err()
+    );
+    assert!(store.attachments(work)?.is_empty());
+    assert_eq!(fs::read_dir(root.join("db.sqlite.files"))?.count(), 0);
+    assert_eq!(fs::read(&source)?, PDF);
+    Ok(())
+}
+
+#[test]
+fn recovery_distinguishes_incomplete_publication_from_committed_copy() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let path = root.join("db.sqlite");
+    let (mut store, work) = seeded(&path)?;
+    let source = root.join("file.pdf");
+    fs::write(&source, PDF)?;
+    let main = store.attach(work, &source, Role::Main, Mode::Managed)?;
+    drop(store);
+    let pending = root.join("db.sqlite.files.pending");
+    let interrupted = "pdf-abcdefghijklmnopqrstuvwx";
+    let orphan = root
+        .join("db.sqlite.files")
+        .join(format!("{interrupted}.pdf"));
+    fs::create_dir(pending.join(interrupted))?;
+    fs::write(&orphan, PDF)?;
+    fs::create_dir(pending.join(main.path.file_stem().ok_or("missing name")?))?;
+    fs::write(pending.join("unrelated.txt"), b"kept")?;
+    let store = SqliteStore::open(path)?;
+    assert_eq!(store.attachments(work)?, [main]);
+    assert!(!orphan.exists());
+    assert_eq!(fs::read_dir(pending)?.count(), 1);
+    Ok(())
+}
+
+#[test]
+fn refresh_after_external_edit_checks_pdf_before_changing_hash() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db.sqlite");
+    let (mut store, work) = seeded(&path)?;
+    let source = dir.path().join("file.pdf");
+    fs::write(&source, PDF)?;
+    let main = store.attach(work, &source, Role::Main, Mode::Managed)?;
+    fs::write(&main.path, b"invalid")?;
+    assert!(store.refresh_attachment(main.id).is_err());
+    assert_eq!(store.attachments(work)?[0].sha256, main.sha256);
+    fs::write(&main.path, b"%PDF-1.5\nedited\n%%EOF\n")?;
+    let revised = store.refresh_attachment(main.id)?;
+    assert_ne!(revised.sha256, main.sha256);
+    assert_eq!(revised.path, main.path);
+    assert_eq!(fs::read(source)?, PDF);
+    Ok(())
+}

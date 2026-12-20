@@ -14,21 +14,32 @@ run         = "nu --no-config-file scripts/task-menu.nu"
 
 [tasks.welcome]
 description = "Show the active development shell and library versions"
+hide        = true
 quiet       = true
 raw         = true
 run         = "nu --no-config-file scripts/welcome.nu"
 
 [tasks.setup]
 alias       = "setup:check"
-description = "Verify Rust, Python and SQLite FTS5 with a Japanese title"
+description = "Verify Rust, cargo-nextest, Python and SQLite FTS5 with a Japanese title"
 run         = "nu --no-config-file scripts/check-setup.nu"
 
 [tasks."setup:desktop"]
 description = "Check native GPUI dependencies in the desktop shell"
+hide        = true
 run         = "nu --no-config-file scripts/check-setup.nu --desktop"
+
+[tasks."setup:pdfium"]
+description = "Stage PDFium and notices for the Linux desktop app"
+hide = true
+run = '''
+let dir = cargo metadata --locked --no-deps --format-version 1 --manifest-path tools/gpui-probe/Cargo.toml | from json | get target_directory
+nu --no-config-file scripts/pdfium.nu linux ($dir | path join debug)
+'''
 
 [tasks."setup:hooks"]
 description = "Install the Git hook for QA and main branch protection"
+hide = true
 run = '''
 if (git config --get core.hooksPath | complete).exit_code != 1 {
     error make --unspanned "Check core.hooksPath before installing the project hook."
@@ -46,6 +57,43 @@ description = "Open a GPUI window and report its renderer"
 run = [
   "cargo build --locked --manifest-path tools/gpui-probe/Cargo.toml",
   "timeout 30s cargo run --locked --manifest-path tools/gpui-probe/Cargo.toml",
+]
+
+[tasks.library]
+depends     = ["setup:desktop", "setup:pdfium"]
+description = "Open the local reference library"
+run         = "cargo run --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib"
+
+[tasks."library:build"]
+depends     = ["setup:pdfium"]
+description = "Build the scrinium-bib desktop app without launching it"
+run         = "cargo build --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib"
+
+[tasks."library:build:linux"]
+description = "Build the Linux x64 desktop app with mold and dynamic graphics support"
+run         = "nu --no-config-file scripts/build.nu linux --library"
+
+[tasks."library:build:windows"]
+description = "Cross-compile the Windows x64 desktop app and its D3D11 shaders"
+run         = "nu --no-config-file scripts/build.nu windows --library"
+
+[tasks."perf:library"]
+description = "Measure search and paging on 100,000 synthetic references"
+run         = "cargo run --locked --release -p reference-cli -- benchmark"
+
+[tasks."library:check"]
+depends = ["setup:pdfium"]
+description = "Test, lint and audit the interactive library"
+run = [
+  '''
+let dir = cargo metadata --locked --no-deps --format-version 1 --manifest-path tools/gpui-probe/Cargo.toml | from json | get target_directory
+let output = $dir | path join debug
+nu --no-config-file scripts/test-pdfium.nu linux $output
+$env.SCRINIUM_TEST_PDFIUM = $output | path join pdfium libpdfium.so
+cargo nextest run --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib --run-ignored all
+''',
+  "cargo clippy --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib --tests -- -D warnings",
+  "cargo deny --locked --manifest-path tools/gpui-probe/Cargo.toml --features library check --warn unmaintained --hide-inclusion-graph advisories sources",
 ]
 
 [tasks."gpu:info"]
@@ -221,12 +269,23 @@ hide = true
 run  = "statix fix ."
 
 [tasks.test]
-description = "Run workspace tests including doctests"
-run         = "cargo test --locked --workspace"
+description = "Run workspace tests with nextest and doctests with Cargo"
+run = [
+  "cargo nextest run --locked --workspace",
+  "cargo test --locked --workspace --doc",
+]
 
 [tasks.build]
 description = "Build the workspace in release mode on the current host"
 run         = "cargo build --locked --release --workspace"
+
+[tasks."build:linux"]
+description = "Build a fully static Linux x64 CLI with musl and mold"
+run         = "nu --no-config-file scripts/build.nu linux"
+
+[tasks."build:windows"]
+description = "Cross-compile the Windows x64 CLI with static MinGW libraries"
+run         = "nu --no-config-file scripts/build.nu windows"
 
 [tasks."deny:local"]
 description = "Check dependency bans, licenses and sources"

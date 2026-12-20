@@ -12,9 +12,20 @@ def menu-items []: nothing -> table {
             deny
             audit
         ]
-        Development: [build test]
-        Setup: [welcome setup setup:desktop setup:hooks]
-        Desktop: [gpu:gpui gpu:check gpu:info gpu:wayland gpu:x11]
+        Development: [build build:linux build:windows test perf:library]
+        Setup: [welcome setup setup:desktop setup:pdfium setup:hooks]
+        Desktop: [
+            library
+            library:build
+            library:build:linux
+            library:build:windows
+            library:check
+            gpu:gpui
+            gpu:check
+            gpu:info
+            gpu:wayland
+            gpu:x11
+        ]
     }
     let tasks = try {
         mise tasks ls --local --json | from json | where name != default | select name description

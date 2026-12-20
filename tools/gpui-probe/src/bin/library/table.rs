@@ -1,0 +1,390 @@
+//! Ordered IDs are lightweight. Only the viewport and adjacent rows carry display data.
+use crate::{LibraryView, pagination::PAGE_SIZE, worker::Command};
+use gpui::{App, ClipboardItem, Context, Focusable, KeyDownEvent, ScrollStrategy, Window};
+use reference_application::ListRow;
+use reference_domain::ReferenceId;
+use std::{collections::HashSet, ops::Range};
+
+pub(super) fn prefetch(position: usize, total: usize) -> Range<usize> {
+    let block = PAGE_SIZE as usize;
+    let base = position / block * block;
+    base.saturating_sub(block)..total.min(base + 2 * block)
+}
+
+pub(super) fn move_to(key: &str, current: usize, total: usize, step: usize) -> Option<usize> {
+    let last = total.checked_sub(1)?;
+    let next = match key {
+        "up" => current.saturating_sub(1),
+        "down" => current.saturating_add(1),
+        "pageup" => current.saturating_sub(step),
+        "pagedown" => current.saturating_add(step),
+        "home" => 0,
+        "end" => last,
+        _ => return None,
+    };
+    Some(next.min(last))
+}
+
+pub(super) fn citation(keys: &[String]) -> String {
+    format!("[@{}]", keys.join("; @"))
+}
+
+#[derive(Default)]
+pub(super) struct Picks {
+    pub ids: Vec<ReferenceId>,
+    anchor: Option<ReferenceId>,
+    members: HashSet<ReferenceId>,
+}
+
+impl Picks {
+    pub fn contains(&self, id: ReferenceId) -> bool {
+        self.members.contains(&id)
+    }
+
+    pub fn pick(&mut self, ids: &[ReferenceId], pos: usize, extend: bool, toggle: bool) {
+        let Some(&target) = ids.get(pos) else {
+            return;
+        };
+        if !toggle {
+            self.ids.clear();
+            self.members.clear();
+        }
+        if extend
+            && let Some(anchor) = self
+                .anchor
+                .and_then(|id| ids.iter().position(|entry| *entry == id))
+        {
+            let range = anchor.min(pos)..=anchor.max(pos);
+            for index in range {
+                let id = ids[if anchor <= pos {
+                    index
+                } else {
+                    anchor - (index - pos)
+                }];
+                if self.members.insert(id) {
+                    self.ids.push(id);
+                }
+            }
+        } else {
+            self.anchor = Some(target);
+            if self.members.insert(target) {
+                self.ids.push(target);
+            } else {
+                self.members.remove(&target);
+                self.ids.retain(|id| *id != target);
+            }
+        }
+    }
+
+    pub fn retain(&mut self, ids: &[ReferenceId]) {
+        if self.ids.is_empty() {
+            return;
+        }
+        let visible: HashSet<_> = ids.iter().copied().collect();
+        self.ids.retain(|id| visible.contains(id));
+        self.members.retain(|id| visible.contains(id));
+        self.anchor = self.anchor.filter(|id| visible.contains(id));
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Table {
+    pub ids: Vec<ReferenceId>,
+    pub rows: Vec<ListRow>,
+    pub start: usize,
+    pub visible: Range<usize>,
+    pub pending: bool,
+    pub ready: bool,
+    pub picks: Picks,
+    pub paged: bool,
+    pub detail: Option<ReferenceId>,
+    pub notice: Option<&'static str>,
+}
+
+impl Table {
+    pub fn current(&self) -> Option<&Self> {
+        self.ready.then_some(self)
+    }
+    pub fn total(&self) -> u64 {
+        self.ids.len() as u64
+    }
+    pub fn rank(&self, id: ReferenceId) -> Option<usize> {
+        self.ids.iter().position(|entry| *entry == id)
+    }
+    pub fn get(&self, i: usize) -> Option<&ListRow> {
+        self.rows.get(i.checked_sub(self.start)?)
+    }
+    /// A fast jump may supersede a request without changing the search generation.
+    pub fn wanted(&self, start: usize, count: usize) -> bool {
+        self.request() == Some(start..start + count)
+    }
+
+    pub fn request(&self) -> Option<Range<usize>> {
+        if !self.ready || self.pending || self.ids.is_empty() {
+            return None;
+        }
+        let range = if self.paged {
+            let start = self.visible.start / PAGE_SIZE as usize * PAGE_SIZE as usize;
+            start..(start + PAGE_SIZE as usize).min(self.ids.len())
+        } else {
+            prefetch(self.visible.start, self.ids.len())
+        };
+        (range.start != self.start || range.len() != self.rows.len()).then_some(range)
+    }
+}
+
+impl LibraryView {
+    pub(super) fn fetch_visible(&mut self, cx: &mut Context<Self>) {
+        if self.search_failed {
+            return;
+        }
+        let Some(range) = self.results.request() else {
+            return;
+        };
+        let request = Command::Rows {
+            generation: self.query.generation,
+            start: range.start,
+            ids: self.results.ids[range].to_vec(),
+            trash: self.in_trash(),
+        };
+        if self.send(request).is_ok() {
+            self.results.pending = true;
+        } else {
+            self.search_failed = true;
+            cx.notify();
+        }
+    }
+
+    pub(super) fn reveal(
+        &mut self,
+        index: usize,
+        strategy: ScrollStrategy,
+        cx: &mut Context<Self>,
+    ) {
+        let page = index / PAGE_SIZE as usize * PAGE_SIZE as usize;
+        self.query.offset = page as u32;
+        let local = if self.results.paged {
+            index - page
+        } else {
+            index
+        };
+        if strategy == ScrollStrategy::Top {
+            self.list_scroll.scroll_to_item_strict(local, strategy);
+        } else {
+            self.list_scroll.scroll_to_item(local, strategy);
+        }
+        self.results.visible =
+            index..(index + self.results.visible.len().max(1)).min(self.results.ids.len());
+        self.fetch_visible(cx);
+        cx.notify();
+    }
+
+    pub(super) fn select_row(
+        &mut self,
+        index: usize,
+        extend: bool,
+        toggle: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(&id) = self.results.ids.get(index) else {
+            return;
+        };
+        self.list_focus.focus(window, cx);
+        self.results.notice = None;
+        self.results
+            .picks
+            .pick(&self.results.ids, index, extend, toggle);
+        self.selected = if self.results.picks.contains(id) {
+            Some(id)
+        } else {
+            self.results.picks.ids.last().copied()
+        };
+        self.reveal(index, ScrollStrategy::Nearest, cx);
+    }
+
+    pub(super) fn copy_keys(&mut self, formatted: bool, cx: &mut Context<Self>) {
+        if self.in_trash() || !self.results.ready || self.results.picks.ids.is_empty() {
+            return;
+        }
+        let ids = self.results.picks.ids.clone();
+        let formatted = formatted || ids.len() > 1;
+        self.results.notice = if self
+            .send(Command::Keys {
+                generation: self.query.generation,
+                ids,
+                formatted,
+            })
+            .is_ok()
+        {
+            None
+        } else {
+            Some("action-failed")
+        };
+        cx.notify();
+    }
+
+    pub(super) fn write_keys(&mut self, keys: Vec<String>, formatted: bool, cx: &mut App) {
+        if let Some(key) = keys.first() {
+            let value = if formatted {
+                citation(&keys)
+            } else {
+                key.clone()
+            };
+            cx.write_to_clipboard(ClipboardItem::new_string(value));
+            self.results.notice = Some("keys-copied");
+        }
+    }
+
+    pub(super) fn table_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let key = &event.keystroke;
+        if self.search.read(cx).is_composing()
+            || self.page_input.read(cx).is_composing()
+            || self.editor.composing(cx)
+            || self
+                .classification
+                .form
+                .as_ref()
+                .is_some_and(|form| form.input.read(cx).is_composing())
+        {
+            return false;
+        }
+        if key.key == "f" && key.modifiers == gpui::Modifiers::control() {
+            if Self::narrow(window) {
+                self.show_editor = false;
+            }
+            self.search.update(cx, |field, cx| {
+                field.focus(window, cx);
+                field.select_all(window, cx);
+            });
+            cx.notify();
+            return true;
+        }
+        if key.key == "escape"
+            && self.editing.is_some()
+            && !self.editor.saving
+            && (!Self::narrow(window) || self.show_editor)
+            && !self.search.read(cx).focus_handle(cx).is_focused(window)
+            && !self.page_input.read(cx).focus_handle(cx).is_focused(window)
+            && self.classification.form.is_none()
+        {
+            self.reset_editor(window, cx);
+            self.show_editor = false;
+            self.list_focus.focus(window, cx);
+            return true;
+        }
+        if !self.results.ready || self.results.ids.is_empty() {
+            return false;
+        }
+        if (self.search.read(cx).focus_handle(cx).is_focused(window)
+            || self.page_input.read(cx).focus_handle(cx).is_focused(window))
+            && key.key == "down"
+            && !key.modifiers.modified()
+        {
+            self.select_row(self.results.visible.start, false, false, window, cx);
+            return true;
+        }
+        if !self.list_focus.is_focused(window) {
+            return false;
+        }
+        if key.key == "p" && !key.modifiers.modified() && !event.is_held && !self.in_trash() {
+            self.open_files(cx);
+            return true;
+        }
+        let current = self
+            .selected
+            .and_then(|id| self.results.rank(id))
+            .unwrap_or(self.results.visible.start);
+        if key.key == "c" && key.modifiers.control {
+            self.copy_keys(key.modifiers.shift, cx);
+            return true;
+        }
+        if key.key == "space" && !event.is_held {
+            if let Some(row) = self.results.get(current) {
+                let id = row.id;
+                let selection = &mut self.classification.selection;
+                selection.set(id, !selection.checked.contains(&id));
+                cx.notify();
+            }
+            return true;
+        }
+        if let Some(index) = move_to(
+            &key.key,
+            current,
+            self.results.ids.len(),
+            self.results.visible.len().saturating_sub(1).max(1),
+        ) {
+            self.select_row(index, key.modifiers.shift, false, window, cx);
+            return true;
+        }
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn cache_is_bounded_during_random_scrolling_and_adjacent_pages_overlap() {
+        for pos in [0, 49, 50, 61_700, 99_999] {
+            let window = prefetch(pos, 100_000);
+            assert!(window.contains(&pos));
+            assert!(window.len() <= 150);
+            assert!(window.end <= 100_000);
+        }
+        assert!(prefetch(49, 100_000).contains(&51));
+        assert!(prefetch(50, 100_000).contains(&49));
+        assert_eq!(prefetch(0, 0), 0..0);
+    }
+    #[test]
+    fn rapid_jumps_keep_one_request_in_flight_and_discard_old_positions() {
+        let mut state = Table {
+            ids: (1..=100_000).map(ReferenceId).collect(),
+            ready: true,
+            visible: 0..14,
+            ..Table::default()
+        };
+        assert_eq!(state.request(), Some(0..100));
+        state.pending = true;
+        state.visible = 50_000..50_014;
+        assert_eq!(state.request(), None);
+        state.visible = 99_985..100_000;
+        assert_eq!(state.request(), None);
+        state.pending = false;
+        assert!(!state.wanted(0, 100));
+        assert!(state.wanted(99_900, 100));
+        state.paged = true;
+        assert_eq!(state.request(), Some(99_950..100_000));
+    }
+
+    #[test]
+    fn moving_over_page_boundaries_never_wraps_or_loses_the_target() {
+        assert_eq!(move_to("down", 49, 100_000, 17), Some(50));
+        assert_eq!(move_to("pageup", 50, 100_000, 17), Some(33));
+        assert_eq!(move_to("pagedown", 99_999, 100_000, 17), Some(99_999));
+        assert_eq!(move_to("end", 0, 100_000, 17), Some(99_999));
+        assert_eq!(move_to("home", 99_999, 100_000, 17), Some(0));
+        assert_eq!(move_to("up", 0, 0, 17), None);
+    }
+    #[test]
+    fn citations_keep_individual_and_reverse_range_selection_order() {
+        let ids = [ReferenceId(3), ReferenceId(1), ReferenceId(2)];
+        let mut selection = Picks::default();
+        selection.pick(&ids, 2, false, false);
+        selection.pick(&ids, 0, false, true);
+        assert_eq!(selection.ids, [ids[2], ids[0]]);
+        selection.pick(&ids, 1, true, false);
+        assert_eq!(selection.ids, [ids[0], ids[1]]);
+        selection.pick(&ids, 2, false, false);
+        selection.pick(&ids, 0, true, false);
+        assert_eq!(selection.ids, [ids[2], ids[1], ids[0]]);
+        selection.retain(&[ids[0], ids[2]]);
+        assert_eq!(selection.ids, [ids[2], ids[0]]);
+        assert_eq!(citation(&["b".into(), "a".into()]), "[@b; @a]");
+    }
+}

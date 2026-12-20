@@ -1,0 +1,298 @@
+//! Label navigation and bulk classification.
+use gpui::{Context, Div, FontWeight, div, prelude::*, px, rgb};
+use gpui_kit::{
+    assets::IconName,
+    component::{
+        Disableable as _, Sizable as _,
+        button::{Button, ButtonVariants as _},
+        h_flex,
+        input::Input,
+        v_flex,
+    },
+};
+use reference_domain::{Label, LabelKind};
+
+use super::{ACCENT, ERROR, INK, LINE, PAPER, TINT, caption};
+use crate::{LibraryView, label, worker::Scope};
+
+fn action(name: &'static str, icon: IconName) -> Button {
+    Button::new(name)
+        .small()
+        .ghost()
+        .icon(icon)
+        .tooltip(label(name))
+        .accessibility_label(label(name))
+}
+
+impl LibraryView {
+    fn label_row(&self, item: &Label, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let id = item.id;
+        let active = self.query.scope == Scope::Label(id);
+        let panel = &self.classification;
+        let selection = &panel.selection;
+        let disabled = panel.busy() || panel.form.is_some() || self.unavailable;
+        let icon = match item.kind {
+            LabelKind::Collection => IconName::Folder,
+            LabelKind::Tag => IconName::Tag,
+        };
+        h_flex()
+            .id(("label", id.0 as u64))
+            .w_full()
+            .h(px(36.))
+            .px_1()
+            .rounded_md()
+            .gap_1()
+            .when(active, |row| row.bg(rgb(TINT)).text_color(rgb(ACCENT)))
+            .child(
+                h_flex()
+                    .id("browse")
+                    .h_full()
+                    .pl_1()
+                    .gap_2()
+                    .min_w_0()
+                    .flex_1()
+                    .cursor_pointer()
+                    .hover(|style| style.text_color(rgb(ACCENT)))
+                    .child(icon)
+                    .child(div().truncate().flex_1().min_w_0().child(item.name.clone()))
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.switch_scope(Scope::Label(id), cx)),
+                    ),
+            )
+            .map(|row| {
+                if self.in_trash() {
+                    row
+                } else if selection.checked.is_empty() {
+                    let original = item.clone();
+                    row.child(
+                        action("rename", IconName::Pencil)
+                            .disabled(disabled)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.open_label_form(
+                                    original.kind,
+                                    Some(original.clone()),
+                                    window,
+                                    cx,
+                                );
+                            })),
+                    )
+                } else {
+                    row.children(
+                        [
+                            ("add-links", IconName::Plus, true),
+                            ("remove-links", IconName::Minus, false),
+                        ]
+                        .map(|(name, icon, assigned)| {
+                            let possible = selection.can_change(id, assigned);
+                            action(name, icon)
+                                .disabled(disabled || self.results.current().is_none() || !possible)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.change_links(id, assigned, cx)
+                                }))
+                        }),
+                    )
+                }
+            })
+    }
+
+    fn label_section(&self, kind: LabelKind, cx: &Context<Self>) -> Div {
+        let (title, new, empty) = match kind {
+            LabelKind::Collection => ("collections", "add-collection", "no-collections"),
+            LabelKind::Tag => ("tags", "add-tag", "no-tags"),
+        };
+        let panel = &self.classification;
+        let mut entries = panel
+            .labels
+            .iter()
+            .filter(|item| item.kind == kind)
+            .peekable();
+        v_flex()
+            .gap_1()
+            .flex_none()
+            .child(
+                h_flex()
+                    .justify_between()
+                    .px_1()
+                    .child(caption(title).font_weight(FontWeight::SEMIBOLD))
+                    .when(!self.in_trash(), |header| {
+                        header.child(
+                            action(new, IconName::Plus)
+                                .disabled(panel.busy() || panel.form.is_some() || self.unavailable)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.open_label_form(kind, None, window, cx)
+                                })),
+                        )
+                    }),
+            )
+            .when(entries.peek().is_none(), |section| {
+                section.child(caption(empty).pl_2().py_2())
+            })
+            .children(entries.map(|item| self.label_row(item, cx)))
+    }
+
+    fn label_controls(&self, cx: &Context<Self>) -> Div {
+        let panel = &self.classification;
+        let count = panel.selection.checked.len();
+        let controls = v_flex()
+            .gap_2()
+            .p_4()
+            .border_t_1()
+            .border_color(rgb(LINE))
+            .flex_shrink_0()
+            .when_some(panel.feedback, |bar, feedback| {
+                let (message, color) = match feedback {
+                    Ok(key) => (key, ACCENT),
+                    Err(key) => (key, ERROR),
+                };
+                bar.child(caption(message).text_color(rgb(color)))
+            });
+        if let Some(form) = &panel.form {
+            let title = match (panel.renaming(), form.kind) {
+                (true, _) => "rename",
+                (_, LabelKind::Collection) => "add-collection",
+                (_, LabelKind::Tag) => "add-tag",
+            };
+            controls
+                .child(
+                    caption(title)
+                        .text_color(rgb(INK))
+                        .font_weight(FontWeight::SEMIBOLD),
+                )
+                .child(
+                    Input::new(&form.input)
+                        .aria_label(label(title))
+                        .disabled(panel.busy()),
+                )
+                .child(
+                    h_flex()
+                        .gap_1()
+                        .child(
+                            Button::new("cancel-label")
+                                .small()
+                                .ghost()
+                                .label(label("cancel"))
+                                .disabled(panel.busy())
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.classification.form = None;
+                                    this.classification.feedback = None;
+                                    cx.notify();
+                                })),
+                        )
+                        .child(
+                            Button::new("save-label")
+                                .small()
+                                .primary()
+                                .flex_1()
+                                .label(label(if panel.renaming() { "rename" } else { "create" }))
+                                .disabled(panel.busy() || self.unavailable)
+                                .on_click(cx.listener(|this, _, _, cx| this.save_label(cx))),
+                        ),
+                )
+        } else if count > 0 {
+            controls
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_color(rgb(ACCENT))
+                                .child(format!("{count} {}", label("selected"))),
+                        )
+                        .child(
+                            Button::new("uncheck")
+                                .small()
+                                .ghost()
+                                .label(label("uncheck"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.classification.selection.clear();
+                                    this.classification.feedback = None;
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .when(!self.in_trash(), |bar| {
+                    bar.child(caption(if self.editing_checked() {
+                        "finish-edit"
+                    } else {
+                        "change-links"
+                    }))
+                    .child(
+                        Button::new("move-trash")
+                            .outline()
+                            .icon(IconName::Trash)
+                            .label(label("move-trash"))
+                            .disabled(
+                                self.editing_checked()
+                                    || panel.busy()
+                                    || self.editor.saving
+                                    || self.results.current().is_none()
+                                    || self.unavailable,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.move_checked(cx))),
+                    )
+                })
+        } else {
+            controls.child(caption(if self.in_trash() {
+                "restore-hint"
+            } else {
+                "pick-works"
+            }))
+        }
+    }
+
+    fn navigation(
+        &self,
+        scope: Scope,
+        name: &'static str,
+        icon: IconName,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        h_flex()
+            .id(name)
+            .h(px(38.))
+            .flex_shrink_0()
+            .px_2()
+            .gap_2()
+            .rounded_md()
+            .cursor_pointer()
+            .hover(|row| row.text_color(rgb(ACCENT)))
+            .font_weight(FontWeight::SEMIBOLD)
+            .when(self.query.scope == scope, |row| {
+                row.bg(rgb(TINT)).text_color(rgb(ACCENT))
+            })
+            .child(icon)
+            .child(label(name))
+            .on_click(cx.listener(move |this, _, _, cx| this.switch_scope(scope, cx)))
+    }
+
+    pub(super) fn sidebar(&self, cx: &Context<Self>) -> Div {
+        v_flex()
+            .h_full()
+            .w(px(self.layout.left as f32))
+            .flex_shrink_0()
+            .bg(rgb(PAPER))
+            .border_r_1()
+            .border_color(rgb(LINE))
+            .text_size(px(14.))
+            .child(
+                v_flex()
+                    .id("sidebar")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px_3()
+                    .py_5()
+                    .gap_5()
+                    .child(
+                        v_flex()
+                            .flex_shrink_0()
+                            .gap_1()
+                            .child(self.navigation(Scope::All, "all-works", IconName::Library, cx))
+                            .child(self.navigation(Scope::Trash, "trash", IconName::Trash, cx)),
+                    )
+                    .child(self.label_section(LabelKind::Collection, cx))
+                    .child(self.label_section(LabelKind::Tag, cx)),
+            )
+            .child(self.label_controls(cx))
+    }
+}

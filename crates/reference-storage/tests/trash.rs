@@ -1,0 +1,230 @@
+mod support;
+
+use std::path::Path;
+
+use reference_application::{
+    EditError, LabelError, Library, RegistrationError, TrashEntry, TrashError,
+};
+use reference_domain::{LabelKind, ReferenceId};
+use reference_storage::{SqliteStore, StorageError};
+use rusqlite::Connection;
+use support::{TestResult, fixtures};
+
+fn seeded(path: &Path) -> TestResult<Library<SqliteStore>> {
+    let mut library = Library::new(SqliteStore::open(path)?);
+    for source in fixtures()? {
+        library.register(&source.id, &source.bibliography())?;
+    }
+    Ok(library)
+}
+
+fn receipt(db: &Connection, work_id: ReferenceId) -> TestResult<TrashEntry> {
+    let id = db.query_row(
+        "SELECT id FROM trash WHERE work_id = ?1",
+        [work_id.0],
+        |row| row.get(0),
+    )?;
+    Ok(TrashEntry { id, work_id })
+}
+
+#[test]
+fn restore_preserves_identity_authors_and_labels_across_restart() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite");
+    let mut library = seeded(&path)?;
+    let before = library.list()?;
+    let a = &before[0];
+    let b = &before[1];
+    let tag = library.create_label(LabelKind::Tag, "Tag")?;
+    let collection = library.create_label(LabelKind::Collection, "Collection")?;
+    for label in [&tag, &collection] {
+        library.set_membership(label.id, &[a.id], true)?;
+    }
+    library.move_to_trash(&[a.id, b.id])?;
+    assert_eq!(library.list()?, before[2..]);
+    assert!(matches!(
+        library.edit(a, &b.bibliography),
+        Err(EditError::NotFound)
+    ));
+    for assign in [false, true] {
+        assert!(matches!(
+            library.set_membership(tag.id, &[a.id], assign),
+            Err(LabelError::NotFound)
+        ));
+    }
+    assert!(matches!(
+        library.register(a.citation_key.as_str(), &a.bibliography),
+        Err(RegistrationError::DuplicateCitationKey)
+    ));
+    drop(library);
+    let mut library = Library::new(SqliteStore::open(&path)?);
+    let db = Connection::open(&path)?;
+    library.restore(&[receipt(&db, a.id)?, receipt(&db, b.id)?])?;
+    assert_eq!(library.list()?, before);
+    let mut links =
+        db.prepare("SELECT label_id FROM work_labels WHERE work_id = ?1 ORDER BY label_id")?;
+    let kept = links
+        .query_map([a.id.0], |row| row.get::<_, i64>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(kept, [tag.id.0, collection.id.0]);
+    Ok(())
+}
+
+#[test]
+fn stale_receipts_do_not_delete_or_restore_a_later_trash_entry() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite");
+    let mut library = seeded(&path)?;
+    let db = Connection::open(&path)?;
+    let id = library.list()?[0].id;
+    library.move_to_trash(&[id])?;
+    let old = receipt(&db, id)?;
+    let mut other = Library::new(SqliteStore::open(&path)?);
+    other.restore(&[old])?;
+    assert!(matches!(
+        library.delete_permanently(&[old]),
+        Err(TrashError::Conflict)
+    ));
+    other.move_to_trash(&[id])?;
+    let latest = receipt(&db, id)?;
+    assert_ne!(latest, old);
+    assert!(matches!(library.restore(&[old]), Err(TrashError::Conflict)));
+    assert!(matches!(
+        library.delete_permanently(&[old]),
+        Err(TrashError::Conflict)
+    ));
+    assert_eq!(receipt(&db, id)?, latest);
+    Ok(())
+}
+
+#[test]
+fn permanent_delete_removes_only_selected_data_and_retires_the_key() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite");
+    let mut library = seeded(&path)?;
+    let db = Connection::open(&path)?;
+    let before = library.list()?;
+    let a = &before[0];
+    let b = &before[1];
+    let tag = library.create_label(LabelKind::Tag, "Tag")?;
+    library.set_membership(tag.id, &[a.id, b.id], true)?;
+    library.rebuild_search_index()?;
+    library.move_to_trash(&[a.id, b.id])?;
+    let entry = receipt(&db, a.id)?;
+    library.delete_permanently(&[entry])?;
+    assert!(matches!(
+        library.restore(&[entry]),
+        Err(TrashError::Conflict)
+    ));
+    for table in ["trash", "authors", "work_labels"] {
+        let mut query = db.prepare(&format!("SELECT 1 FROM {table} WHERE work_id = ?1"))?;
+        assert!(!query.exists([a.id.0])?);
+        assert!(query.exists([b.id.0])?);
+    }
+    library.restore(&[receipt(&db, b.id)?])?;
+    drop(library);
+    let mut reopened = Library::new(SqliteStore::open(&path)?);
+    assert_eq!(reopened.list()?, before[1..]);
+    assert_eq!(reopened.labels()?, [tag]);
+    assert!(matches!(
+        reopened.register(a.citation_key.as_str(), &a.bibliography),
+        Err(RegistrationError::DuplicateCitationKey)
+    ));
+    assert_ne!(reopened.register("another", &a.bibliography)?, a.id);
+    Ok(())
+}
+
+#[test]
+fn invalid_selections_roll_back_all_three_batch_operations() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite");
+    let mut library = seeded(&path)?;
+    let db = Connection::open(&path)?;
+    let before = library.list()?;
+    let a = before[0].id;
+    let b = before[1].id;
+    library.move_to_trash(&[b])?;
+    for invalid in [b, ReferenceId(-1), a] {
+        assert!(matches!(
+            library.move_to_trash(&[a, invalid]),
+            Err(TrashError::Conflict)
+        ));
+    }
+    library.move_to_trash(&[a])?;
+    let first = receipt(&db, a)?;
+    let second = receipt(&db, b)?;
+    let wrong_pair = TrashEntry {
+        work_id: b,
+        id: first.id,
+    };
+    assert!(matches!(
+        library.restore(&[wrong_pair]),
+        Err(TrashError::Conflict)
+    ));
+    assert!(matches!(
+        library.delete_permanently(&[wrong_pair]),
+        Err(TrashError::Conflict)
+    ));
+    assert!(matches!(
+        library.restore(&[first, wrong_pair]),
+        Err(TrashError::Conflict)
+    ));
+    assert!(matches!(
+        library.delete_permanently(&[first, wrong_pair]),
+        Err(TrashError::Conflict)
+    ));
+    assert!(!db.prepare("SELECT 1 FROM retired_keys")?.exists([])?);
+    library.restore(&[first, second])?;
+    assert_eq!(library.list()?, before);
+    Ok(())
+}
+
+#[test]
+fn failed_purge_leaves_every_entry_restorable_and_no_key_retired() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite");
+    let mut library = seeded(&path)?;
+    let db = Connection::open(&path)?;
+    let before = library.list()?;
+    let a = before[0].id;
+    let b = before[1].id;
+    library.move_to_trash(&[a, b])?;
+    let entries = [receipt(&db, a)?, receipt(&db, b)?];
+    db.execute_batch(
+        "CREATE TRIGGER fail_delete BEFORE DELETE ON works
+        WHEN OLD.citation_key = 'study2024b' BEGIN SELECT RAISE(ABORT, 'delete failed'); END;",
+    )?;
+    assert!(matches!(
+        library.delete_permanently(&entries),
+        Err(TrashError::Storage(_))
+    ));
+    assert!(!db.prepare("SELECT 1 FROM retired_keys")?.exists([])?);
+    library.restore(&entries)?;
+    assert_eq!(library.list()?, before);
+    Ok(())
+}
+
+#[test]
+fn all_trash_writers_reject_newer_schemas() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite");
+    let mut library = seeded(&path)?;
+    let db = Connection::open(&path)?;
+    let before = library.list()?;
+    library.move_to_trash(&[before[0].id])?;
+    let entry = receipt(&db, before[0].id)?;
+    db.pragma_update(None, "user_version", 999)?;
+    for result in [
+        library.move_to_trash(&[before[1].id]),
+        library.restore(&[entry]),
+        library.delete_permanently(&[entry]),
+    ] {
+        assert!(matches!(
+            result,
+            Err(TrashError::Storage(StorageError::UnsupportedSchema(999)))
+        ));
+    }
+    assert_eq!(receipt(&db, entry.work_id)?, entry);
+    assert_eq!(library.list()?, before[1..]);
+    Ok(())
+}
