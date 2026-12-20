@@ -1,0 +1,225 @@
+# Nix supplies the tools. Do not install missing tools from global profiles.
+[settings.task]
+run_auto_install = false
+
+[task_config]
+shell = "nu --no-config-file -c"
+
+[tasks.default]
+description = "Choose a task"
+hide        = true
+quiet       = true
+raw         = true
+run         = "nu --no-config-file scripts/task-menu.nu"
+
+[tasks.setup]
+alias       = "setup:check"
+description = "Verify Rust and SQLite FTS5 with a Japanese title"
+run         = "nu --no-config-file scripts/check-setup.nu"
+
+[tasks."setup:desktop"]
+description = "Check native GPUI dependencies in the desktop shell"
+run         = "nu --no-config-file scripts/check-setup.nu --desktop"
+
+[tasks."setup:hooks"]
+description = "Install the Git hook for QA and main branch protection"
+run = '''
+if (git config --get core.hooksPath | complete).exit_code != 1 {
+    error make --unspanned "Check core.hooksPath before installing the project hook."
+}
+let hook = git rev-parse --git-path hooks/prepare-commit-msg | str trim
+if ($hook | path exists) and not (open --raw $hook | str contains "# Managed by scrinium-bib") {
+    error make --unspanned $"Refusing to overwrite an existing hook at ($hook)."
+}
+install -Dm755 scripts/git-hooks/prepare-commit-msg $hook
+'''
+
+[tasks."gpu:gpui"]
+depends = ["setup:desktop"]
+description = "Open a GPUI window and report its renderer"
+run = [
+  "cargo build --locked --manifest-path tools/gpui-probe/Cargo.toml",
+  "timeout 30s cargo run --locked --manifest-path tools/gpui-probe/Cargo.toml",
+]
+
+[tasks."gpu:info"]
+description = "List Vulkan devices and drivers, including software renderers"
+run         = "vulkaninfo --summary"
+
+[tasks."gpu:check"]
+description = "Lint the optional GPUI probe and audit its dependencies"
+run = [
+  "cargo clippy --locked --manifest-path tools/gpui-probe/Cargo.toml --all-targets -- -D warnings",
+  # Report unmaintained transitive crates in this diagnostic tool as warnings.
+  "cargo deny --locked --manifest-path tools/gpui-probe/Cargo.toml check --warn unmaintained --hide-inclusion-graph advisories sources",
+]
+
+[tasks."gpu:wayland"]
+description = "Check Wayland EGL and draw 10 Vulkan frames"
+run = [
+  "eglinfo -B -p wayland",
+  "timeout 20s vkcube --wsi wayland --width 280 --height 200 --c 10 --suppress_popups",
+]
+
+[tasks."gpu:x11"]
+description = "Check X11 GLX and draw 10 Vulkan frames"
+run = [
+  "glxinfo -B",
+  "timeout 20s vkcube --wsi xcb --width 280 --height 200 --c 10 --suppress_popups",
+]
+
+[tasks.check]
+depends     = ["setup", "QA", "test", "deny:local"]
+description = "Check the environment, code, tests and dependency policy"
+
+[tasks.QA]
+depends     = ["format", "lint"]
+description = "Check formatting and run linters"
+
+[tasks.QA-ci]
+depends     = ["check", "audit"]
+description = "Run application checks including online RustSec advisories"
+
+[tasks.QA-fix]
+depends = ["fix:*"]
+description = "Apply automatic fixes, format, then check QA"
+run = [
+  { task = "fmt" },
+  { task = "QA" },
+]
+
+# Formatting checks
+[tasks.format]
+alias       = "fmt:check"
+depends     = ["fmt:*"]
+description = "Check formatting without writing files"
+
+[tasks."fmt:rust"]
+hide = true
+run  = "cargo fmt --all -- --check"
+
+[tasks."fmt:gpui"]
+hide = true
+run  = "cargo fmt --manifest-path tools/gpui-probe/Cargo.toml -- --check"
+
+[tasks."fmt:nu"]
+hide = true
+run  = "nufmt --dry-run scripts"
+
+[tasks."fmt:toml"]
+env  = { RUST_LOG = "WARN" }
+hide = true
+run  = "taplo fmt --check"
+
+[tasks."fmt:yaml"]
+hide = true
+run  = "yamlfmt -lint ."
+
+[tasks."fmt:nix"]
+hide = true
+run  = "fd --hidden -t f -e nix -E .git -E .agents -E .codex --exec-batch nixfmt --check"
+
+# Keep writes outside the fmt:* checks.
+[tasks.fmt]
+depends     = ["fmt-write:*"]
+description = "Format Rust, Nushell, TOML, YAML and Nix"
+
+[tasks."fmt-write:rust"]
+hide = true
+run  = "cargo fmt --all"
+
+[tasks."fmt-write:gpui"]
+hide = true
+run  = "cargo fmt --manifest-path tools/gpui-probe/Cargo.toml"
+
+[tasks."fmt-write:nu"]
+hide = true
+run  = "nufmt scripts"
+
+[tasks."fmt-write:toml"]
+# Let both cargo fmt tasks read their manifests before Taplo rewrites them.
+env      = { RUST_LOG = "WARN" }
+hide     = true
+run      = "taplo fmt"
+wait_for = ["fmt-write:rust", "fmt-write:gpui"]
+
+[tasks."fmt-write:yaml"]
+hide = true
+run  = "yamlfmt ."
+
+[tasks."fmt-write:nix"]
+hide = true
+run  = "fd --hidden -t f -e nix -E .git -E .agents -E .codex --exec-batch nixfmt"
+
+# Lint
+[tasks.lint]
+depends     = ["lint:*"]
+description = "Check Rust, architecture, scripts and configuration"
+
+[tasks."lint:rust"]
+hide = true
+run  = "cargo clippy --locked --workspace --all-targets -- -D warnings"
+
+[tasks."lint:architecture"]
+hide = true
+run  = "mille check --fail-on warning"
+
+[tasks."lint:nu"]
+hide = true
+run  = "nu-lint check scripts"
+
+[tasks."lint:toml"]
+env  = { RUST_LOG = "WARN" }
+hide = true
+run  = "taplo lint"
+
+[tasks."lint:yaml"]
+hide = true
+run  = "yamllint ."
+
+[tasks."lint:nix"]
+hide = true
+run  = "statix check ."
+
+# Automatic fixes
+[tasks."fix:rust"]
+# Cargo can miss SHA-256 worktrees. Confirm one with Git before bypassing Cargo's VCS check.
+hide = true
+run = '''
+let repo = git rev-parse --is-inside-work-tree --show-object-format | complete
+let flags = if $repo.exit_code == 0 and ($repo.stdout | lines) == ["true" "sha256"] {
+    ["--allow-no-vcs"]
+} else {
+    []
+}
+cargo clippy --fix ...$flags --allow-dirty --locked --workspace --all-targets
+'''
+
+[tasks."fix:nu"]
+hide = true
+run  = "nu-lint fix scripts"
+
+[tasks."fix:nix"]
+hide = true
+run  = "statix fix ."
+
+[tasks.test]
+description = "Run workspace tests including doctests"
+run         = "cargo test --locked --workspace"
+
+[tasks.build]
+description = "Build the workspace in release mode on the current host"
+run         = "cargo build --locked --release --workspace"
+
+[tasks."deny:local"]
+description = "Check dependency bans, licenses and sources"
+hide        = true
+run         = "cargo deny --locked check bans licenses sources"
+
+[tasks.audit]
+description = "Check RustSec advisories and yanked crates (requires network)"
+run         = "cargo deny --locked check advisories"
+
+[tasks.deny]
+depends     = ["deny:local", "audit"]
+description = "Run all cargo-deny checks including advisories"

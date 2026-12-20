@@ -1,0 +1,21 @@
+[project]
+languages = ["rust"]
+name      = "scrinium-bib"
+root      = "."
+
+# The domain must remain usable without a display, Office or SQLite.
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "domain"
+paths           = ["crates/reference-domain/src/**"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["gpui", "gpui_platform"]
+external_mode   = "opt-in"
+name            = "gpui-probe"
+paths           = ["tools/gpui-probe/src/**"]

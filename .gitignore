@@ -1,0 +1,20 @@
+target/
+/result
+/result-*
+/.direnv/
+/mise.local.toml
+/.mise.local.toml
+
+# Keep private libraries, manuscripts and attachments outside test fixtures.
+/local/
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+*.sqlite-*
+*.sqlite3-*
+*.enl
+*.Data/
+*.pdf
+*.docx

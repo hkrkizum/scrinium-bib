@@ -1,0 +1,11 @@
+---
+exclude:
+  - .agents/
+  - .codex/
+  - .direnv/
+  - .git
+  - local/
+  - "**/target/**"
+gitignore_excludes: true
+formatter:
+  include_document_start: true
