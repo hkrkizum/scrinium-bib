@@ -1,11 +1,14 @@
 //! SQLite storage for a local reference library.
 
+mod attachments;
 mod index;
 mod labels;
 mod metadata;
 mod migration;
 mod search;
 mod trash;
+
+pub use crate::attachments::{Attachment, AttachmentMode, AttachmentRole};
 
 use std::path::Path;
 
@@ -25,9 +28,12 @@ pub enum StorageError {
     /// The file is not a supported scrinium-bib library.
     #[error("unrecognized library or unsupported schema version {0}")]
     UnsupportedSchema(i32),
-    /// The pre-migration recovery copy could not be safely published.
-    #[error("library backup failed")]
+    /// A library or attachment file operation failed.
+    #[error("library file operation failed")]
     Backup(#[from] std::io::Error),
+    /// The requested attachment cannot be read, stored or changed safely.
+    #[error("invalid or unavailable attachment")]
+    Attachment,
     /// A stored value violates a domain invariant.
     #[error("invalid stored field: {0}")]
     InvalidField(&'static str),
@@ -55,6 +61,7 @@ impl SqliteStore {
         index::register_functions(&db)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         check_schema(&tx, true)?;
+        attachments::recover(&tx)?;
         tx.commit()?;
         Ok(Self { db })
     }

@@ -47,7 +47,7 @@ impl<S: TrashStore> Library<S> {
         self.0.restore(entries)
     }
 
-    /// Permanently remove the selected works from the library without deleting files.
+    /// Permanently remove selected works and managed copies. Keep external files.
     pub fn delete_permanently(
         &mut self,
         entries: &[TrashEntry],

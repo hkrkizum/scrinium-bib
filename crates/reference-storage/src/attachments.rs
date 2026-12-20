@@ -1,0 +1,525 @@
+//! Attachment identities and paths remain independent of the input filename.
+
+use std::{
+    fs::{self, File},
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+};
+
+use reference_domain::ReferenceId;
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use sha2::{Digest, Sha256};
+use tempfile::{Builder, NamedTempFile, TempDir};
+
+use crate::StorageError::Attachment as Invalid;
+use crate::{Result, SqliteStore, StorageError, check_schema};
+
+/// Purpose of a PDF within a work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttachmentRole {
+    /// Main article.
+    Main,
+    /// Related appendix or data.
+    Supplement,
+    /// Other material.
+    Other,
+}
+
+impl AttachmentRole {
+    fn code(self) -> &'static str {
+        match self {
+            Self::Main => "main",
+            Self::Supplement => "supplement",
+            Self::Other => "other",
+        }
+    }
+}
+
+/// Whether the library owns the copy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttachmentMode {
+    /// Copy into the library.
+    Managed,
+    /// Keep the original file in place.
+    External,
+}
+
+impl AttachmentMode {
+    fn code(self) -> &'static str {
+        match self {
+            Self::Managed => "managed",
+            Self::External => "external",
+        }
+    }
+}
+
+/// Metadata and current availability of one attachment.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Attachment {
+    /// Stable identity, including after relinking.
+    pub id: i64,
+    /// Parent work.
+    pub work_id: ReferenceId,
+    /// User-facing filename.
+    pub name: String,
+    /// Publication role.
+    pub role: AttachmentRole,
+    /// Ownership.
+    pub mode: AttachmentMode,
+    /// Resolved local file, empty for an unresolved import.
+    pub path: PathBuf,
+    /// No usable local file is available.
+    pub missing: bool,
+    /// SHA-256 when last copied or linked.
+    pub sha256: Option<String>,
+}
+
+pub(super) fn library_path(db: &Connection) -> Result<&Path> {
+    db.path()
+        .map(Path::new)
+        .ok_or(StorageError::TemporaryDatabase)
+}
+
+pub(super) fn managed_dir(db: &Connection) -> Result<PathBuf> {
+    let mut path = library_path(db)?.as_os_str().to_owned();
+    path.push(".files");
+    Ok(path.into())
+}
+
+fn text(path: &Path) -> Result<&str> {
+    path.to_str().ok_or(Invalid)
+}
+
+fn file_name(path: &Path) -> Result<&str> {
+    path.file_name().and_then(|s| s.to_str()).ok_or(Invalid)
+}
+
+// Windows junctions are not always reported as symbolic links.
+fn is_link(meta: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_attributes() & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    meta.is_symlink()
+}
+
+pub(super) fn local_entry(path: &Path) -> Result<Option<fs::Metadata>> {
+    match path.symlink_metadata() {
+        Ok(meta) if is_link(&meta) => Err(Invalid),
+        Ok(meta) => Ok(Some(meta)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn local_path(path: &Path) -> Result<()> {
+    let value = text(path)?;
+    if value.starts_with("//") || value.starts_with(r"\\") || value.contains("://") {
+        return Err(Invalid);
+    }
+    Ok(())
+}
+
+fn relative_source(root: &Path, relative: &Path) -> Result<(String, PathBuf)> {
+    local_path(root)?;
+    local_entry(root)?;
+    let relative = text(relative)?.replace('\\', "/");
+    let mut path = root.to_owned();
+    for part in relative.split('/') {
+        if part.is_empty()
+            || part.contains(':')
+            || part.ends_with([' ', '.'])
+            || part.chars().any(char::is_control)
+        {
+            return Err(Invalid);
+        }
+        path.push(part);
+        local_entry(&path)?;
+    }
+    Ok((relative, path))
+}
+
+fn valid_token(token: &str) -> bool {
+    token
+        .strip_prefix("pdf-")
+        .is_some_and(|v| v.len() == 24 && v.bytes().all(|b| b.is_ascii_alphanumeric()))
+}
+
+pub(super) fn managed_path(root: &Path, name: &str) -> Result<PathBuf> {
+    if !name.strip_suffix(".pdf").is_some_and(valid_token) {
+        return Err(Invalid);
+    }
+    local_entry(root)?;
+    Ok(root.join(name))
+}
+
+pub(super) fn digest(path: &Path) -> Result<String> {
+    let mut file = File::open(path)?;
+    let mut sha = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        sha.update(&buf[..n]);
+    }
+    Ok(sha.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn checked_pdf(path: &Path) -> Result<String> {
+    if !local_entry(path)?.is_some_and(|meta| meta.is_file()) {
+        return Err(Invalid);
+    }
+    let mut header = [0; 5];
+    File::open(path)?.read_exact(&mut header)?;
+    if &header != b"%PDF-" {
+        return Err(Invalid);
+    }
+    digest(path)
+}
+
+fn require_active(db: &Connection, work: ReferenceId) -> Result<()> {
+    if !db
+        .prepare(
+            "SELECT 1 FROM works WHERE id=?1 AND NOT EXISTS (SELECT 1 FROM trash WHERE work_id=?1)",
+        )?
+        .exists([work.0])?
+    {
+        return Err(Invalid);
+    }
+    Ok(())
+}
+
+fn staging_dir(db: &Connection) -> Result<PathBuf> {
+    let mut path = managed_dir(db)?.into_os_string();
+    path.push(".pending");
+    Ok(path.into())
+}
+
+fn ensure_dir(path: &Path) -> Result<()> {
+    if local_entry(path)?.is_none() {
+        fs::create_dir(path)?;
+    }
+    Ok(())
+}
+
+// Keep the marker directory until commit. On power loss its name identifies
+// exactly one possible orphan, without scanning the full attachment collection.
+struct Staged {
+    marker: TempDir,
+    file: NamedTempFile,
+    target: PathBuf,
+}
+
+impl Staged {
+    fn copy(db: &Connection, source: &Path, expected: &str) -> Result<Self> {
+        let root = managed_dir(db)?;
+        let pending = staging_dir(db)?;
+        ensure_dir(&root)?;
+        ensure_dir(&pending)?;
+        let marker = Builder::new()
+            .prefix("pdf-")
+            .rand_bytes(24)
+            .tempdir_in(pending)?;
+        let target = root.join(format!("{}.pdf", file_name(marker.path())?));
+        let mut file = NamedTempFile::new_in(marker.path())?;
+        io::copy(&mut File::open(source)?, file.as_file_mut())?;
+        file.flush()?;
+        file.as_file().sync_all()?;
+        if digest(file.path())? != expected {
+            return Err(Invalid);
+        }
+        Ok(Self {
+            marker,
+            file,
+            target,
+        })
+    }
+
+    fn publish(self, tx: Transaction<'_>) -> Result<()> {
+        self.file
+            .persist_noclobber(&self.target)
+            .map_err(|error| error.error)?;
+        #[cfg(unix)]
+        File::open(self.target.parent().ok_or(Invalid)?)?.sync_all()?;
+        if let Err(error) = tx.commit() {
+            fs::remove_file(&self.target)?;
+            return Err(error.into());
+        }
+        drop(self.marker);
+        Ok(())
+    }
+}
+
+fn remove_unused(tx: &Transaction<'_>, filename: &str) -> Result<()> {
+    let file = managed_path(&managed_dir(tx)?, filename)?;
+    if !tx
+        .prepare("SELECT 1 FROM attachments WHERE path=?1 AND mode='managed'")?
+        .exists([filename])?
+        && local_entry(&file)?.is_some_and(|meta| meta.is_file())
+    {
+        fs::remove_file(file)?;
+    }
+    Ok(())
+}
+
+fn cleanup(tx: &Transaction<'_>) -> Result<()> {
+    let mut statement = tx.prepare("SELECT path FROM attachment_cleanup")?;
+    let names = statement
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for name in names {
+        remove_unused(tx, &name)?;
+        tx.execute("DELETE FROM attachment_cleanup WHERE path=?1", [name])?;
+    }
+    Ok(())
+}
+
+/// A writer lock excludes concurrent publishers while cleaning incomplete copies.
+pub(super) fn recover(tx: &Transaction<'_>) -> Result<()> {
+    let pending = staging_dir(tx)?;
+    if local_entry(&pending)?.is_some() {
+        for entry in fs::read_dir(pending)? {
+            let marker = entry?.path();
+            let token = file_name(&marker)?;
+            if valid_token(token) && local_entry(&marker)?.is_some_and(|meta| meta.is_dir()) {
+                remove_unused(tx, &format!("{token}.pdf"))?;
+                fs::remove_dir_all(marker)?;
+            }
+        }
+    }
+    cleanup(tx)
+}
+
+fn load(db: &Connection, id: i64) -> Result<Attachment> {
+    let mut query =
+        db.prepare("SELECT work_id, name, role, mode, path, sha256 FROM attachments WHERE id=?1")?;
+    let mut rows = query.query([id])?;
+    let row = rows.next()?.ok_or(Invalid)?;
+    let role = match row.get::<_, String>(2)?.as_str() {
+        "main" => AttachmentRole::Main,
+        "supplement" => AttachmentRole::Supplement,
+        "other" => AttachmentRole::Other,
+        _ => return Err(Invalid),
+    };
+    let mode = match row.get::<_, String>(3)?.as_str() {
+        "managed" => AttachmentMode::Managed,
+        "external" => AttachmentMode::External,
+        _ => return Err(Invalid),
+    };
+    let stored: Option<String> = row.get(4)?;
+    let path = match (mode, stored) {
+        (AttachmentMode::Managed, Some(name)) => managed_path(&managed_dir(db)?, &name)?,
+        (AttachmentMode::Managed, None) => PathBuf::new(),
+        (AttachmentMode::External, Some(name)) => {
+            let path = PathBuf::from(name);
+            local_path(&path)?;
+            if !path.is_absolute() {
+                return Err(Invalid);
+            }
+            path
+        }
+        _ => return Err(Invalid),
+    };
+    let missing = path.as_os_str().is_empty()
+        || !matches!(local_entry(&path),Ok(Some(meta)) if meta.is_file());
+    Ok(Attachment {
+        id,
+        work_id: ReferenceId(row.get(0)?),
+        name: row.get(1)?,
+        role,
+        mode,
+        path,
+        missing,
+        sha256: row.get(5)?,
+    })
+}
+
+struct Change<'a> {
+    work: ReferenceId,
+    source: &'a Path,
+    role: AttachmentRole,
+    mode: AttachmentMode,
+    origin: Option<&'a str>,
+    replacing: Option<i64>,
+}
+
+impl SqliteStore {
+    /// List all associations, including missing files.
+    pub fn attachments(&self, work: ReferenceId) -> Result<Vec<Attachment>> {
+        let mut query = self
+            .db
+            .prepare("SELECT id FROM attachments WHERE work_id=?1 ORDER BY id")?;
+        let ids = query.query_map([work.0], |row| row.get::<_, i64>(0))?;
+        ids.map(|id| load(&self.db, id?)).collect()
+    }
+
+    /// Add a local PDF, preserving its original bytes and filename.
+    pub fn attach(
+        &mut self,
+        work: ReferenceId,
+        path: impl AsRef<Path>,
+        role: AttachmentRole,
+        mode: AttachmentMode,
+    ) -> Result<Attachment> {
+        self.change(Change {
+            work,
+            source: path.as_ref(),
+            role,
+            mode,
+            origin: None,
+            replacing: None,
+        })
+    }
+
+    /// Resolve an imported relative path only inside the selected root.
+    /// A missing PDF keeps its association and can be retried or relinked.
+    pub fn import_attachment(
+        &mut self,
+        work: ReferenceId,
+        root: impl AsRef<Path>,
+        relative: impl AsRef<Path>,
+        role: AttachmentRole,
+    ) -> Result<Attachment> {
+        let (origin, path) = relative_source(root.as_ref(), relative.as_ref())?;
+        self.change(Change {
+            work,
+            source: &path,
+            role,
+            mode: AttachmentMode::Managed,
+            origin: Some(&origin),
+            replacing: None,
+        })
+    }
+
+    /// Associate a replacement file without changing the attachment ID or mode.
+    pub fn relink_attachment(&mut self, id: i64, path: impl AsRef<Path>) -> Result<Attachment> {
+        let item = load(&self.db, id)?;
+        self.change(Change {
+            work: item.work_id,
+            source: path.as_ref(),
+            role: item.role,
+            mode: item.mode,
+            origin: None,
+            replacing: Some(id),
+        })
+    }
+
+    /// Recompute the fingerprint after an intentional edit in another application.
+    pub fn refresh_attachment(&mut self, id: i64) -> Result<Attachment> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        check_schema(&tx, false)?;
+        let mut item = load(&tx, id)?;
+        require_active(&tx, item.work_id)?;
+        let sha = checked_pdf(&item.path)?;
+        tx.execute(
+            "UPDATE attachments SET sha256=?1 WHERE id=?2",
+            params![sha, id],
+        )?;
+        tx.commit()?;
+        item.sha256 = Some(sha);
+        Ok(item)
+    }
+
+    pub(super) fn cleanup_attachments(&mut self) -> Result<()> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        check_schema(&tx, false)?;
+        cleanup(&tx)?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    fn change(&mut self, change: Change<'_>) -> Result<Attachment> {
+        let Change {
+            work,
+            source,
+            role,
+            mode,
+            origin,
+            mut replacing,
+        } = change;
+        local_path(source)?;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        check_schema(&tx, false)?;
+        require_active(&tx, work)?;
+        let missing = local_entry(source)?.is_none();
+        if let Some(key) = origin {
+            replacing = tx
+                .query_row(
+                    "SELECT id FROM attachments WHERE work_id=?1 AND role=?2 AND origin=?3",
+                    params![work.0, role.code(), key],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if let Some(id) = replacing {
+                let old = load(&tx, id)?;
+                if !old.missing || missing {
+                    return Ok(old);
+                }
+            }
+        }
+        let name = file_name(source)?;
+        let mut staged = None;
+        let (path, sha) = if missing && origin.is_some() {
+            (None, None)
+        } else {
+            let hash = checked_pdf(source)?;
+            let path = if mode == AttachmentMode::Managed {
+                let copy = Staged::copy(&tx, source, &hash)?;
+                let filename = file_name(&copy.target)?.to_owned();
+                staged = Some(copy);
+                filename
+            } else {
+                let absolute = std::path::absolute(source)?;
+                let root = managed_dir(&tx)?;
+                if local_entry(&root)?.is_some()
+                    && absolute.canonicalize()?.starts_with(root.canonicalize()?)
+                {
+                    return Err(Invalid);
+                }
+                text(&absolute)?.to_owned()
+            };
+            (Some(path), Some(hash))
+        };
+        let id = if let Some(id) = replacing {
+            tx.execute(
+                "INSERT INTO attachment_cleanup(path)
+                 SELECT path FROM attachments WHERE id=?1 AND mode='managed' AND path IS NOT NULL",
+                [id],
+            )?;
+            if tx.execute(
+                "UPDATE attachments SET name=?2,path=?3,sha256=?4 WHERE id=?1 AND work_id=?5",
+                params![id, name, path, sha, work.0],
+            )? != 1
+            {
+                return Err(Invalid);
+            }
+            id
+        } else {
+            tx.query_row(
+                "INSERT INTO attachments (work_id,role,mode,name,path,sha256,origin)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7) RETURNING id",
+                params![work.0, role.code(), mode.code(), name, path, sha, origin],
+                |row| row.get(0),
+            )?
+        };
+        if let Some(copy) = staged {
+            copy.publish(tx)?;
+        } else {
+            tx.commit()?;
+        }
+        if replacing.is_some() {
+            self.cleanup_attachments()?;
+        }
+        load(&self.db, id)
+    }
+}

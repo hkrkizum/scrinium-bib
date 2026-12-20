@@ -73,6 +73,12 @@ impl TrashStore for SqliteStore {
             let mut works = tx.prepare("DELETE FROM works WHERE id = ?1")?;
             for entry in entries {
                 let id = [entry.work_id.0];
+                tx.execute(
+                    "INSERT INTO attachment_cleanup(path)
+                     SELECT path FROM attachments
+                     WHERE work_id=?1 AND mode='managed' AND path IS NOT NULL",
+                    id,
+                )?;
                 if retire.execute(id)? != 1 {
                     return Ok(false);
                 }
@@ -84,7 +90,8 @@ impl TrashStore for SqliteStore {
             }
             crate::index::flush(tx)?;
             Ok(true)
-        })
+        })?;
+        self.cleanup_attachments().map_err(storage)
     }
 }
 

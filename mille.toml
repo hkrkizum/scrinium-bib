@@ -51,6 +51,7 @@ external_allow = [
   "reference_application",
   "reference_domain",
   "rusqlite",
+  "sha2",
   "tempfile",
   "thiserror",
   "unicode_normalization",

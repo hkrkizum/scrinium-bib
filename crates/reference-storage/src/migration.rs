@@ -16,6 +16,7 @@ const SCHEMA_STEPS: &[&str] = &[
     include_str!("work_details.sql"),
     include_str!("work_metadata.sql"),
     index::SCHEMA,
+    include_str!("attachments.sql"),
 ];
 const SCHEMA_VERSION: i32 = SCHEMA_STEPS.len() as i32;
 
