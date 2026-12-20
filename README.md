@@ -1,6 +1,6 @@
 # scrinium-bib
 
-Rust で開発するローカル文献管理アプリです。[要求仕様書](rust_reference_manager_requirements_ja.md) の主対象は Windows 11 x64 です。WSL2 では Linux 版を WSLg 経由で動かす方針です。現在は開発環境と GPUI の描画診断を用意した段階です。
+Rust で開発するローカル文献管理アプリです。[要求仕様書](docs/rust_reference_manager_requirements_ja.md) の主対象は Windows 11 x64 です。WSL2 では Linux 版を WSLg 経由で動かす方針です。現在は開発環境と GPUI の描画診断を用意した段階です。
 
 ## Linux・WSL2 で開発を始める
 
