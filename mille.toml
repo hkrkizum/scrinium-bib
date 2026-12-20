@@ -71,3 +71,11 @@ external_allow = [
 external_mode = "opt-in"
 name = "cli"
 paths = ["crates/reference-cli/src/**"]
+
+[[layers]]
+allow           = ["domain"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain", "thiserror"]
+external_mode   = "opt-in"
+name            = "import"
+paths           = ["crates/reference-import/src/**"]
