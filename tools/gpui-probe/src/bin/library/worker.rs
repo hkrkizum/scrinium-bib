@@ -3,14 +3,21 @@ use std::sync::mpsc::{SyncSender, sync_channel};
 use std::thread::{self, JoinHandle};
 
 use reference_application::{
-    Library, RegistrationError, SearchFilter, SearchPage, SearchRequest, SearchSort,
+    EditError, Library, RegistrationError, SearchFilter, SearchPage, SearchRequest, SearchSort,
 };
-use reference_domain::{Bibliography, ReferenceId};
+use reference_domain::{Bibliography, Reference, ReferenceId};
 use reference_storage::SqliteStore;
 
 /// Owned inputs that can leave the UI thread.
 pub(super) enum Command {
-    Register { key: String, work: Bibliography },
+    Register {
+        key: String,
+        work: Bibliography,
+    },
+    Edit {
+        original: Box<Reference>,
+        work: Bibliography,
+    },
     Search(Query),
 }
 
@@ -47,12 +54,16 @@ impl Query {
 pub(super) enum Failure {
     DuplicateKey,
     InvalidKey,
+    InvalidTitle,
+    NotFound,
+    Conflict,
     Storage,
 }
 
 /// Search failures carry the request generation so stale errors can be discarded.
 pub(super) enum Event {
     Registered(Result<ReferenceId, Failure>),
+    Edited(Result<ReferenceId, Failure>),
     Searched {
         generation: u64,
         result: Result<SearchPage, Failure>,
@@ -86,7 +97,7 @@ impl Worker {
                         continue;
                     }
                     let event = execute(&mut library, command);
-                    // Losing the window must not cancel queued registrations.
+                    // Losing the window must not cancel queued writes.
                     let _ = events.try_send(event);
                 }
             })?;
@@ -116,6 +127,17 @@ fn execute(library: &mut Library<SqliteStore>, command: Command) -> Event {
                 RegistrationError::Storage(_) => Failure::Storage,
             }))
         }
+        Command::Edit { original, work } => Event::Edited(
+            library
+                .edit(&original, &work)
+                .map(|()| original.id)
+                .map_err(|error| match error {
+                    EditError::NotFound => Failure::NotFound,
+                    EditError::Conflict => Failure::Conflict,
+                    EditError::InvalidTitle => Failure::InvalidTitle,
+                    EditError::Storage(_) => Failure::Storage,
+                }),
+        ),
         Command::Search(query) => {
             let result = library
                 .search(query.request())
@@ -196,6 +218,62 @@ mod tests {
         assert!(
             matches!(events.recv_blocking()?, Event::Searched { result: Ok(saved), .. } if saved == page)
         );
+        worker.shutdown().map_err(|_| "shutdown failed")?;
+        Ok(())
+    }
+
+    #[test]
+    fn edits_keep_the_key_and_report_invalid_missing_and_stale_writes() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let (worker, events) = Worker::start(dir.path().join("library.sqlite"))?;
+        let submit = |command| -> Result<Event, Box<dyn std::error::Error>> {
+            worker.send(command).map_err(|_| "queue closed")?;
+            Ok(events.recv_blocking()?)
+        };
+        let Event::Registered(Ok(id)) = submit(register("alpha"))? else {
+            return Err("registration failed".into());
+        };
+        let Event::Searched {
+            result: Ok(page), ..
+        } = submit(search(false, "pilot"))?
+        else {
+            return Err("title search failed".into());
+        };
+        let original = page.records.into_iter().next().ok_or("missing work")?;
+        let edit = |id, title: &str| {
+            let mut snapshot = original.clone();
+            snapshot.id = id;
+            Command::Edit {
+                original: Box::new(snapshot),
+                work: Bibliography {
+                    title: title.into(),
+                    ..original.bibliography.clone()
+                },
+            }
+        };
+        for (command, expected) in [
+            (edit(id, " "), Err(Failure::InvalidTitle)),
+            (
+                edit(ReferenceId(id.0 + 1), "Missing"),
+                Err(Failure::NotFound),
+            ),
+            (edit(id, "Corrected title"), Ok(id)),
+            (edit(id, "Late correction"), Err(Failure::Conflict)),
+        ] {
+            let Event::Edited(result) = submit(command)? else {
+                return Err("missing edit response".into());
+            };
+            assert_eq!(result, expected);
+        }
+        let Event::Searched {
+            result: Ok(saved), ..
+        } = submit(search(true, "alpha"))?
+        else {
+            return Err("citation key search failed".into());
+        };
+        assert_eq!(saved.total, 1);
+        assert_eq!(saved.records[0].id, id);
+        assert_eq!(saved.records[0].bibliography.title, "Corrected title");
         worker.shutdown().map_err(|_| "shutdown failed")?;
         Ok(())
     }

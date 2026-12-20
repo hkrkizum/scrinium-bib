@@ -1,6 +1,13 @@
 library	文献一覧
 local	ローカルライブラリ
 register	文献を登録
+edit	編集
+edit-hint	文献を編集（F2）
+editing	文献を編集
+edited	変更を保存しました
+update	変更を保存
+cancel	キャンセル
+key-fixed	引用キー（変更不可）
 required	＊ は必須項目です
 title	表題
 title-required	表題 ＊
@@ -14,6 +21,10 @@ chapter	章
 report	報告書
 other	その他
 author	著者
+add-author	著者を追加
+remove-author	著者を削除
+earlier	著者を上に移動
+later	著者を下に移動
 person	個人
 group	団体
 family	姓
@@ -30,7 +41,7 @@ registered-order	登録順
 year-order	出版年順
 title-order	表題順
 save	登録する
-saving	登録中…
+saving	保存中…
 saved	登録しました
 clear	クリア
 empty	まだ文献がありません
@@ -41,9 +52,12 @@ prev	前のページ
 next	次のページ
 count	件
 invalid-title	表題を入力してください。
+invalid-author	著者名を入力するか，× で著者を削除してください。
 invalid-key	空白を含まない引用キーを入力してください。
 invalid-year	出版年を整数で入力してください。
 duplicate	この引用キーは既に登録されています。
-failed	登録できませんでした。入力内容は保持しています。
+failed	保存できませんでした。入力内容は保持しています。
+conflict	別の変更があります。キャンセルして最新の文献を開き直してください。
+not-found	対象の文献が見つかりません。入力内容は保持しています。
 unavailable	ライブラリを開けません。保存先を確認してください。
 search-error	検索できませんでした。もう一度お試しください。

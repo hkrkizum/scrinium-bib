@@ -1,4 +1,4 @@
-//! Interactive reference registration and search.
+//! Interactive reference registration, editing and search.
 
 mod form;
 mod view;
@@ -7,14 +7,15 @@ mod worker;
 use std::{collections::HashMap, path::PathBuf, sync::LazyLock};
 
 use gpui::{
-    App, Bounds, Context, Entity, Window, WindowBounds, WindowOptions, prelude::*, px, rgb, size,
+    App, Bounds, Context, Entity, KeyDownEvent, Window, WindowBounds, WindowOptions, prelude::*,
+    px, rgb, size,
 };
 use gpui_kit::component::{
     Theme, ThemeMode,
     input::{InputEvent, InputState},
 };
 use reference_application::{SearchResults, SearchSort};
-use reference_domain::{ReferenceId, ReferenceKind};
+use reference_domain::{Author, Reference, ReferenceId, ReferenceKind};
 
 use crate::form::{Draft, FormError};
 use crate::worker::{Command, Event, Failure, Query, Worker};
@@ -29,66 +30,149 @@ fn label(key: &'static str) -> &'static str {
     TEXT.get(key).copied().unwrap_or(key)
 }
 
-fn field(hint: &'static str, window: &mut Window, cx: &mut App) -> Entity<InputState> {
-    cx.new(|cx| InputState::new(window, cx).placeholder(label(hint)))
+struct TextField {
+    input: Entity<InputState>,
+    original: String,
+}
+
+impl TextField {
+    fn new(hint: &'static str, original: String, window: &mut Window, cx: &mut App) -> Self {
+        let input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(label(hint))
+                .default_value(form::single_line(&original))
+        });
+        Self { input, original }
+    }
+
+    fn value(&self, cx: &App) -> String {
+        form::field_value(&self.original, &self.input.read(cx).value())
+    }
+}
+
+struct AuthorFields {
+    saved: bool,
+    organization: bool,
+    family: TextField,
+    given: TextField,
+    group: TextField,
+}
+
+impl AuthorFields {
+    fn new(author: Option<Author>, window: &mut Window, cx: &mut App) -> Self {
+        let saved = author.is_some();
+        let organization = matches!(author, Some(Author::Organization(_)));
+        let (family, given, group) = match author {
+            Some(Author::Person { family, given }) => (family, given, String::new()),
+            Some(Author::Organization(name)) => (String::new(), String::new(), name),
+            None => Default::default(),
+        };
+        Self {
+            organization,
+            saved,
+            family: TextField::new("family", family, window, cx),
+            given: TextField::new("given", given, window, cx),
+            group: TextField::new("organization", group, window, cx),
+        }
+    }
+
+    fn author(&self, cx: &App) -> Result<Option<Author>, FormError> {
+        let family = self.family.value(cx);
+        let given = self.given.value(cx);
+        let group = self.group.value(cx);
+        let (author, hidden) = if self.organization {
+            (
+                Author::Organization(group),
+                !family.trim().is_empty() || !given.trim().is_empty(),
+            )
+        } else {
+            (Author::Person { family, given }, !group.trim().is_empty())
+        };
+        form::checked_author(author, self.saved || hidden)
+    }
 }
 
 struct Editor {
     kind: ReferenceKind,
-    organization: bool,
-    title: Entity<InputState>,
-    key: Entity<InputState>,
-    year: Entity<InputState>,
-    family: Entity<InputState>,
-    given: Entity<InputState>,
-    group: Entity<InputState>,
-    container: Entity<InputState>,
-    doi: Entity<InputState>,
+    title: TextField,
+    key: TextField,
+    year: TextField,
+    authors: Vec<AuthorFields>,
+    container: TextField,
+    doi: TextField,
     message: Option<&'static str>,
     saving: bool,
 }
 
 impl Editor {
-    fn new(window: &mut Window, cx: &mut App) -> Self {
+    fn new(draft: Draft, window: &mut Window, cx: &mut App) -> Self {
+        let authors = if draft.authors.is_empty() {
+            vec![AuthorFields::new(None, window, cx)]
+        } else {
+            draft
+                .authors
+                .into_iter()
+                .map(|author| AuthorFields::new(Some(author), window, cx))
+                .collect()
+        };
         Self {
-            kind: ReferenceKind::JournalArticle,
-            organization: false,
-            title: field("title-hint", window, cx),
-            key: field("key-hint", window, cx),
-            year: field("2024", window, cx),
-            family: field("family", window, cx),
-            given: field("given", window, cx),
-            group: field("organization", window, cx),
-            container: field("", window, cx),
-            doi: field("10.1234/example", window, cx),
+            kind: draft.kind.unwrap_or(ReferenceKind::JournalArticle),
+            title: TextField::new("title-hint", draft.title, window, cx),
+            key: TextField::new("key-hint", draft.key, window, cx),
+            year: TextField::new("2024", draft.year, window, cx),
+            authors,
+            container: TextField::new("", draft.container_title, window, cx),
+            doi: TextField::new("10.1234/example", draft.doi, window, cx),
             message: None,
             saving: false,
         }
     }
 
-    fn draft(&self, cx: &App) -> Draft {
-        let value = |field: &Entity<InputState>| field.read(cx).value().to_string();
-        Draft {
+    fn draft(&self, cx: &App) -> Result<Draft, FormError> {
+        Ok(Draft {
             kind: Some(self.kind),
-            title: value(&self.title),
-            key: value(&self.key),
-            year: value(&self.year),
-            organization: self.organization,
-            family: value(if self.organization {
-                &self.group
-            } else {
-                &self.family
-            }),
-            given: value(&self.given),
-            container_title: value(&self.container),
-            doi: value(&self.doi),
-        }
+            title: self.title.value(cx),
+            key: self.key.value(cx),
+            year: self.year.value(cx),
+            authors: self
+                .authors
+                .iter()
+                .filter_map(|fields| fields.author(cx).transpose())
+                .collect::<Result<_, _>>()?,
+            container_title: self.container.value(cx),
+            doi: self.doi.value(cx),
+        })
     }
+
+    fn composing(&self, cx: &App) -> bool {
+        let composing = |field: &TextField| field.input.read(cx).is_composing();
+        [
+            &self.title,
+            &self.key,
+            &self.year,
+            &self.container,
+            &self.doi,
+        ]
+        .into_iter()
+        .any(composing)
+            || self.authors.iter().any(|row| {
+                [&row.family, &row.given, &row.group]
+                    .into_iter()
+                    .any(composing)
+            })
+    }
+}
+
+// Searching or sorting during an edit must never retarget the write.
+struct EditSession {
+    original: Reference,
+    registration: Editor,
 }
 
 struct LibraryView {
     worker: Option<Worker>,
     editor: Editor,
+    editing: Option<EditSession>,
     search: Entity<InputState>,
     query: Query,
     results: SearchResults,
@@ -104,7 +188,7 @@ impl LibraryView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = field("search-title", window, cx);
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(label("search-title")));
         // Enter is only a search shortcut. Registration requires the save button.
         cx.subscribe_in(&search, window, |this, input, event: &InputEvent, _, cx| {
             if input.read(cx).is_composing() {
@@ -158,7 +242,8 @@ impl LibraryView {
         .detach();
         let mut this = Self {
             worker: Some(worker),
-            editor: Editor::new(window, cx),
+            editor: Editor::new(Draft::default(), window, cx),
+            editing: None,
             search,
             query: Query {
                 key_mode: false,
@@ -196,16 +281,87 @@ impl LibraryView {
         }
     }
 
-    fn register(&mut self, cx: &mut Context<Self>) {
-        if self.editor.saving || self.unavailable {
+    fn shortcut(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let key = &event.keystroke;
+        if event.is_held || event.prefer_character_input || self.editor.saving {
             return;
         }
-        self.editor.message = match self.editor.draft(cx).parse() {
+        if key.key == "f2" && !key.modifiers.modified() && self.editing.is_none() {
+            let Some(page) = self.results.current() else {
+                return;
+            };
+            let id = match page.records.as_slice() {
+                [only] => Some(only.id),
+                _ => self.selected,
+            };
+            if let Some(id) = id
+                && !self.search.read(cx).is_composing()
+                && !self.editor.composing(cx)
+            {
+                self.begin_edit(id, window, cx);
+            }
+        } else if key.key == "s"
+            && key.modifiers == gpui::Modifiers::control()
+            && self.editing.is_some()
+        {
+            self.save(cx);
+        } else {
+            return;
+        }
+        window.prevent_default();
+        cx.stop_propagation();
+    }
+
+    fn begin_edit(&mut self, id: ReferenceId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.editing.is_some() || self.editor.saving || self.unavailable {
+            return;
+        }
+        let Some(original) = self
+            .results
+            .current()
+            .and_then(|page| page.records.iter().find(|record| record.id == id))
+        else {
+            return;
+        };
+        let editor = Editor::new(Draft::from(original), window, cx);
+        editor
+            .title
+            .input
+            .update(cx, |input, cx| input.focus(window, cx));
+        self.editing = Some(EditSession {
+            original: original.clone(),
+            registration: std::mem::replace(&mut self.editor, editor),
+        });
+        self.selected = Some(id);
+        cx.notify();
+    }
+
+    fn reset_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor = match self.editing.take() {
+            Some(edit) => edit.registration,
+            None => Editor::new(Draft::default(), window, cx),
+        };
+        cx.notify();
+    }
+
+    fn save(&mut self, cx: &mut Context<Self>) {
+        if self.editor.saving || self.unavailable || self.editor.composing(cx) {
+            return;
+        }
+        self.editor.message = match self.editor.draft(cx).and_then(|draft| draft.parse()) {
             Err(FormError::Title) => Some("invalid-title"),
             Err(FormError::Key) => Some("invalid-key"),
             Err(FormError::Year) => Some("invalid-year"),
+            Err(FormError::Author) => Some("invalid-author"),
             Ok((key, work)) => {
-                if self.send(Command::Register { key, work }).is_ok() {
+                let command = match &self.editing {
+                    Some(edit) => Command::Edit {
+                        original: Box::new(edit.original.clone()),
+                        work,
+                    },
+                    None => Command::Register { key, work },
+                };
+                if self.send(command).is_ok() {
                     self.editor.saving = true;
                     None
                 } else {
@@ -218,23 +374,38 @@ impl LibraryView {
 
     fn handle(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
         match event {
-            Event::Registered(Ok(id)) => {
-                self.editor = Editor::new(window, cx);
-                self.editor.message = Some("saved");
+            Event::Registered(Ok(id)) | Event::Edited(Ok(id)) => {
+                let message = if self.editing.is_some() {
+                    "edited"
+                } else {
+                    "saved"
+                };
+                self.reset_editor(window, cx);
+                self.editor.message = Some(message);
                 self.selected = Some(id);
                 // The user may have started another search while saving.
                 self.load(self.query.offset, cx);
             }
-            Event::Registered(Err(error)) => {
+            Event::Registered(Err(error)) | Event::Edited(Err(error)) => {
                 self.editor.saving = false;
                 self.editor.message = Some(match error {
                     Failure::DuplicateKey => "duplicate",
                     Failure::InvalidKey => "invalid-key",
+                    Failure::InvalidTitle => "invalid-title",
                     Failure::Storage => "failed",
+                    Failure::Conflict => "conflict",
+                    Failure::NotFound => "not-found",
                 });
+                if matches!(error, Failure::Conflict | Failure::NotFound) {
+                    self.load(self.query.offset, cx);
+                }
             }
             Event::Searched { generation, result } if generation == self.query.generation => {
                 match result {
+                    // Editing the last match on a page can leave it out of range.
+                    Ok(page) if page.total > 0 && u64::from(self.query.offset) >= page.total => {
+                        self.load(self.query.offset.saturating_sub(self.query.limit), cx);
+                    }
                     Ok(page) => self.results.accept(page),
                     Err(_) => self.search_failed = true,
                 }

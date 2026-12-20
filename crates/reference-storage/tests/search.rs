@@ -132,6 +132,71 @@ fn searches_see_committed_registrations_from_both_connections_and_after_reopen()
 }
 
 #[test]
+fn edits_refresh_short_and_fts_matches_on_both_connections_and_after_reopen() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite");
+    let mut writer = seeded(&path)?;
+    let mut reader = Library::new(SqliteStore::open(&path)?);
+    let old_terms = ["\u{03ba}", "PHQ-9"];
+    for library in [&mut writer, &mut reader] {
+        for term in old_terms {
+            let page = library.search(request(SearchFilter::TitleContains(term)))?;
+            assert_eq!(keys(&page), ["study2024b"]);
+        }
+    }
+    let key = request(SearchFilter::CitationKey("study2024b"));
+    let mut expected = writer.search(key)?;
+    let original = expected.records.first_mut().ok_or("missing B")?;
+    let mut revised = original.bibliography.clone();
+    revised.title = "\u{ff21}BC-7 \u{0394}".into();
+    writer.edit(original, &revised)?;
+    original.bibliography = revised;
+
+    let check = |library: &mut Library<SqliteStore>| -> TestResult {
+        for term in old_terms {
+            assert_eq!(
+                library
+                    .search(request(SearchFilter::TitleContains(term)))?
+                    .total,
+                0
+            );
+        }
+        for term in ["\u{03b4}", "abc-7"] {
+            assert_eq!(
+                library.search(request(SearchFilter::TitleContains(term)))?,
+                expected
+            );
+        }
+        assert_eq!(library.search(key)?, expected);
+        Ok(())
+    };
+    check(&mut writer)?;
+    check(&mut reader)?;
+    writer.rebuild_search_index()?;
+    check(&mut writer)?;
+    drop((writer, reader));
+    check(&mut Library::new(SqliteStore::open(path)?))
+}
+
+#[test]
+fn editing_the_newest_unindexed_work_does_not_skip_pending_registrations() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut library = seeded(&dir.path().join("library.sqlite"))?;
+    let query = request(SearchFilter::TitleContains("PHQ-9"));
+    assert_eq!(keys(&library.search(query)?), ["study2024b"]);
+    let [a, b, _] = fixtures()?;
+    for key in ["pending", "latest"] {
+        library.register(key, &b.bibliography())?;
+    }
+    let latest = library.list()?.pop().ok_or("missing last registration")?;
+    library.edit(&latest, &a.bibliography())?;
+    assert_eq!(keys(&library.search(query)?), ["study2024b", "pending"]);
+    let short = request(SearchFilter::TitleContains("\u{3046}\u{3064}"));
+    assert_eq!(keys(&library.search(short)?), ["study2024a", "latest"]);
+    Ok(())
+}
+
+#[test]
 fn paging_counts_works_before_joining_authors_and_keeps_total_out_of_range() -> TestResult {
     let dir = tempfile::tempdir()?;
     let mut library = seeded(&dir.path().join("library.sqlite"))?;

@@ -4,7 +4,7 @@ mod search;
 
 use std::path::Path;
 
-use reference_application::ReferenceStore;
+use reference_application::{EditOutcome, ReferenceEditor, ReferenceStore};
 use reference_domain::{Author, Bibliography, CitationKey, Reference, ReferenceId, ReferenceKind};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use thiserror::Error;
@@ -47,7 +47,10 @@ fn check_schema(tx: &Transaction<'_>, initialize: bool) -> Result<()> {
 }
 
 /// SQLite connection for a single library file.
-pub struct SqliteStore(Connection);
+pub struct SqliteStore {
+    db: Connection,
+    indexed_version: Option<i64>,
+}
 
 impl SqliteStore {
     /// Open or create a file-backed library. Temporary databases are rejected.
@@ -60,7 +63,10 @@ impl SqliteStore {
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         check_schema(&tx, true)?;
         tx.commit()?;
-        Ok(Self(db))
+        Ok(Self {
+            db,
+            indexed_version: None,
+        })
     }
 }
 
@@ -69,7 +75,7 @@ impl ReferenceStore for SqliteStore {
 
     fn insert(&mut self, key: &CitationKey, work: &Bibliography) -> Result<Option<ReferenceId>> {
         let tx = self
-            .0
+            .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         check_schema(&tx, false)?;
         let id = tx
@@ -98,7 +104,48 @@ impl ReferenceStore for SqliteStore {
     }
 
     fn list(&self) -> Result<Vec<Reference>> {
-        read_records(&self.0, "", "w.id", [])
+        read_records(&self.db, "", "w.id", [])
+    }
+}
+
+impl ReferenceEditor for SqliteStore {
+    fn replace(&mut self, original: &Reference, work: &Bibliography) -> Result<EditOutcome> {
+        // Reserve the writer before comparing, including the ordered authors.
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        check_schema(&tx, false)?;
+        let id = original.id.0;
+        let current = read_records(&tx, "WHERE w.id = ?1", "w.id", [id])?;
+        let Some(saved) = current.first() else {
+            tx.rollback()?;
+            return Ok(EditOutcome::NotFound);
+        };
+        if saved != original {
+            tx.rollback()?;
+            return Ok(EditOutcome::Conflict);
+        }
+        tx.execute(
+            "UPDATE works SET kind = ?2, title = ?3, year = ?4, container_title = ?5, doi = ?6
+             WHERE id = ?1",
+            params![
+                id,
+                kind_name(work.kind),
+                work.title,
+                work.year,
+                work.container_title,
+                work.doi
+            ],
+        )?;
+        if work.authors != original.bibliography.authors {
+            tx.execute("DELETE FROM authors WHERE work_id = ?1", [id])?;
+            insert_authors(&tx, id, &work.authors)?;
+        }
+        if self.indexed_version.is_some() && work.title != original.bibliography.title {
+            search::update_title(&tx, id, &work.title)?;
+        }
+        tx.commit()?;
+        Ok(EditOutcome::Updated)
     }
 }
 

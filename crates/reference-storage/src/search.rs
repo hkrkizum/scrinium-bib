@@ -6,11 +6,12 @@ use crate::{Result, SqliteStore, read_records};
 
 impl ReferenceSearch for SqliteStore {
     fn search(&mut self, request: SearchRequest<'_>) -> Result<SearchPage> {
-        let tx = self.0.transaction()?;
+        let tx = self.db.transaction()?;
+        let mut indexed_version = self.indexed_version;
         let (predicate, term) = match request.filter {
             SearchFilter::TitleContains("") => ("?1 = ''", String::new()),
             SearchFilter::TitleContains(term) => {
-                sync_titles(&tx)?;
+                indexed_version = Some(sync_titles(&tx, indexed_version)?);
                 let term = normalized(term);
                 (title_predicate(&term), term)
             }
@@ -40,6 +41,7 @@ impl ReferenceSearch for SqliteStore {
             params![term, request.limit, request.offset],
         )?;
         tx.commit()?;
+        self.indexed_version = indexed_version;
         Ok(SearchPage {
             generation: request.generation,
             total: total as u64,
@@ -48,10 +50,10 @@ impl ReferenceSearch for SqliteStore {
     }
 
     fn rebuild_search_index(&mut self) -> Result<()> {
-        let tx = self.0.transaction()?;
-        tx.execute_batch("DROP TABLE IF EXISTS temp.title_index")?;
-        sync_titles(&tx)?;
+        let tx = self.db.transaction()?;
+        let version = sync_titles(&tx, None)?;
         tx.commit()?;
+        self.indexed_version = Some(version);
         Ok(())
     }
 }
@@ -73,13 +75,27 @@ fn title_predicate(term: &str) -> &'static str {
     )"#
 }
 
-// Registration is append-only. AUTOINCREMENT lets each connection catch up
-// with committed works in the same snapshot used to count and page matches.
-fn sync_titles(tx: &Transaction<'_>) -> Result<()> {
-    tx.execute_batch(
-        "CREATE VIRTUAL TABLE IF NOT EXISTS temp.title_index
-         USING fts5(title, tokenize='trigram case_sensitive 1')",
+/// Update only existing rows. Inserting a new row here could skip earlier
+/// registrations when the next search picks up after the highest indexed ID.
+pub(super) fn update_title(tx: &Transaction<'_>, id: i64, title: &str) -> Result<()> {
+    tx.execute(
+        "UPDATE temp.title_index SET title = ?1 WHERE rowid = ?2",
+        (normalized(title), id),
     )?;
+    Ok(())
+}
+
+fn sync_titles(tx: &Transaction<'_>, indexed_version: Option<i64>) -> Result<i64> {
+    // Read the version in the same transaction as the rows. Only commits
+    // from other connections change it, and those can edit any existing ID.
+    let version = tx.pragma_query_value(Some("main"), "data_version", |row| row.get(0))?;
+    if indexed_version != Some(version) {
+        tx.execute_batch(
+            "DROP TABLE IF EXISTS temp.title_index;
+             CREATE VIRTUAL TABLE temp.title_index
+             USING fts5(title, tokenize='trigram case_sensitive 1')",
+        )?;
+    }
     let mut pending = tx.prepare(
         "SELECT id, title FROM works
          WHERE id > coalesce((SELECT rowid FROM temp.title_index ORDER BY rowid DESC LIMIT 1), 0)
@@ -92,5 +108,5 @@ fn sync_titles(tx: &Transaction<'_>) -> Result<()> {
         let title: String = row.get(1)?;
         insert.execute((id, normalized(&title)))?;
     }
-    Ok(())
+    Ok(version)
 }

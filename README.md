@@ -2,7 +2,7 @@
 
 Rust で開発するローカル文献管理アプリです。[要求仕様書](docs/rust_reference_manager_requirements_ja.md)では Windows 11 x64 を主対象とし，WSL2 では Linux 版を WSLg 経由で動かす方針です。
 
-[文献登録と検索の画面](docs/p1_library_ja.md)から，SQLite に保存した文献を再起動後に検索できます。画面を使わない試験は[登録と再読み込み](docs/p1_registration_ja.md)，[表題と引用キーの検索](docs/p1_search_ja.md)にまとめています。
+[文献管理画面](docs/p1_library_ja.md)で文献を登録し，表題の一部や引用キーで検索できます。[書誌を編集](docs/p1_edit_ja.md)しても，文献の内部 ID と引用キーは変わりません。画面を使わない試験は[登録と再読み込み](docs/p1_registration_ja.md)，[表題と引用キーの検索](docs/p1_search_ja.md)にまとめています。
 
 ## Linux・WSL2 で開発を始める
 
@@ -85,7 +85,7 @@ direnv も同じスクリプトで作った flake を使います。nix-direnv �
 
 初期設定の `fail_on = "error"` では警告だけなら QA は成功します。警告でも QA を失敗させるには `fail_on = "warn"` に変更してください。
 
-## 文献の登録と検索を試す
+## 文献の登録・検索・編集を試す
 
 Linux または WSLg のデスクトップ用シェルで次を実行します。初回ビルドには依存の取得が必要です。
 
@@ -95,6 +95,8 @@ mise run library
 ```
 
 表題と引用キーを入力し，「登録する」を押します。保存先は `local/scrinium.sqlite3` です。同じコマンドで開き直し，表題の一部または引用キー全体で検索できます。[試験用ファイルの指定と Windows の起動手順](docs/p1_library_ja.md)も参照してください。
+
+書誌を訂正するには，一覧の「編集」を押し，右側のフォームで「変更を保存」を選びます。選択した文献を `F2` で開き，`Ctrl+S` で変更を保存することもできます。
 
 ## WSLg・Linux で描画を試す
 

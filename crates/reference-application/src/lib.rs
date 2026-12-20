@@ -1,4 +1,4 @@
-//! Registration, listing and search use cases.
+//! Registration, editing, listing and search use cases.
 
 mod search;
 
@@ -25,6 +25,43 @@ pub trait ReferenceStore {
     fn list(&self) -> Result<Vec<Reference>, Self::Error>;
 }
 
+/// Result of comparing the original record and replacing its bibliography.
+pub enum EditOutcome {
+    /// The replacement was committed.
+    Updated,
+    /// The original ID is absent.
+    NotFound,
+    /// The stored record no longer matches the one the user saw.
+    Conflict,
+}
+
+/// Persistence capability for correcting a saved work in place.
+pub trait ReferenceEditor: ReferenceStore {
+    /// Atomically compare the full original and replace only its descriptive fields.
+    fn replace(
+        &mut self,
+        original: &Reference,
+        work: &Bibliography,
+    ) -> Result<EditOutcome, Self::Error>;
+}
+
+/// Reason why an edit did not complete.
+#[derive(Debug, Error)]
+pub enum EditError<E> {
+    /// The new title is blank.
+    #[error("a title is required")]
+    InvalidTitle,
+    /// The selected record is missing.
+    #[error("reference not found")]
+    NotFound,
+    /// Another writer changed this record since it was opened.
+    #[error("reference changed since editing began")]
+    Conflict,
+    /// The store could not commit the edit.
+    #[error("could not edit reference")]
+    Storage(#[source] E),
+}
+
 /// Reason why registration did not complete.
 #[derive(Debug, Error)]
 pub enum RegistrationError<E> {
@@ -41,6 +78,24 @@ pub enum RegistrationError<E> {
 
 /// Application entry point for a local library.
 pub struct Library<S>(S);
+
+impl<S: ReferenceEditor> Library<S> {
+    /// Save a correction without changing the original ID or citation key.
+    pub fn edit(
+        &mut self,
+        original: &Reference,
+        work: &Bibliography,
+    ) -> Result<(), EditError<S::Error>> {
+        if work.title.trim().is_empty() {
+            return Err(EditError::InvalidTitle);
+        }
+        match self.0.replace(original, work).map_err(EditError::Storage)? {
+            EditOutcome::Updated => Ok(()),
+            EditOutcome::NotFound => Err(EditError::NotFound),
+            EditOutcome::Conflict => Err(EditError::Conflict),
+        }
+    }
+}
 
 impl<S: ReferenceStore> Library<S> {
     /// Use the supplied store for this library.

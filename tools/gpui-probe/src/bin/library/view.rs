@@ -1,20 +1,20 @@
 //! GPUI presentation. Rendering reads the last accepted page, never the store.
 
-use gpui::{Context, Div, Entity, FontWeight, Window, div, prelude::*, px, rgb, uniform_list};
+use gpui::{Context, Div, FontWeight, Window, div, prelude::*, px, rgb, uniform_list};
 use gpui_kit::{
     assets::IconName,
     component::{
         Disableable as _, Sizable as _,
         button::{Button, ButtonVariants as _},
         h_flex,
-        input::{Input, InputState},
+        input::Input,
         v_flex,
     },
 };
 use reference_application::SearchSort;
 use reference_domain::{Author, Reference, ReferenceKind};
 
-use crate::{Editor, LibraryView, label};
+use crate::{AuthorFields, Editor, LibraryView, TextField, label};
 
 pub(super) const ACCENT: u32 = 0x14796a;
 const INK: u32 = 0x1c303f;
@@ -84,13 +84,13 @@ fn header() -> Div {
 }
 
 impl Editor {
-    fn input(&self, id: &'static str, state: &Entity<InputState>) -> Input {
-        Input::new(state)
+    fn input(&self, id: &'static str, state: &TextField) -> Input {
+        Input::new(&state.input)
             .aria_label(label(id))
             .disabled(self.saving)
     }
 
-    fn field(&self, id: &'static str, state: &Entity<InputState>) -> Div {
+    fn field(&self, id: &'static str, state: &TextField) -> Div {
         v_flex()
             .gap_1()
             .min_w_0()
@@ -101,7 +101,119 @@ impl Editor {
 }
 
 impl LibraryView {
+    fn authors(&self, cx: &Context<Self>) -> Div {
+        let editor = &self.editor;
+        let header = h_flex().justify_between().child(caption("author")).child(
+            Button::new("add-author")
+                .small()
+                .ghost()
+                .icon(IconName::Plus)
+                .label(label("add-author"))
+                .disabled(editor.saving)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    let row = AuthorFields::new(None, window, cx);
+                    row.family
+                        .input
+                        .update(cx, |field, cx| field.focus(window, cx));
+                    this.editor.authors.push(row);
+                    cx.notify();
+                })),
+        );
+        let rows = editor.authors.iter().enumerate().map(|(index, row)| {
+            let controls = h_flex()
+                .gap_1()
+                .child(
+                    div()
+                        .text_color(rgb(MUTED))
+                        .text_size(px(13.))
+                        .child((index + 1).to_string()),
+                )
+                .children([("person", false), ("group", true)].map(|(name, group)| {
+                    choice(name, row.organization == group)
+                        .disabled(editor.saving)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(row) = this.editor.authors.get_mut(index) {
+                                row.organization = group;
+                                cx.notify();
+                            }
+                        }))
+                }))
+                .child(div().flex_1())
+                .when(editor.authors.len() > 1, |bar| {
+                    bar.children(
+                        [
+                            ("earlier", IconName::ChevronUp, index.checked_sub(1)),
+                            (
+                                "later",
+                                IconName::ChevronDown,
+                                (index + 1 < editor.authors.len()).then_some(index + 1),
+                            ),
+                        ]
+                        .map(|(name, icon, target)| {
+                            Button::new(name)
+                                .small()
+                                .ghost()
+                                .icon(icon)
+                                .accessibility_label(label(name))
+                                .tooltip(label(name))
+                                .disabled(editor.saving || target.is_none())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let rows = &mut this.editor.authors;
+                                    if let Some(other) = target
+                                        && index < rows.len()
+                                        && other < rows.len()
+                                    {
+                                        rows.swap(index, other);
+                                        cx.notify();
+                                    }
+                                }))
+                        }),
+                    )
+                })
+                .child(
+                    Button::new("remove-author")
+                        .small()
+                        .ghost()
+                        .icon(IconName::X)
+                        .tooltip(label("remove-author"))
+                        .accessibility_label(label("remove-author"))
+                        .disabled(editor.saving)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if index < this.editor.authors.len() {
+                                this.editor.authors.remove(index);
+                                cx.notify();
+                            }
+                        })),
+                );
+            let fields = if row.organization {
+                h_flex().child(editor.input("organization", &row.group))
+            } else {
+                h_flex()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(editor.input("family", &row.family)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(editor.input("given", &row.given)),
+                    )
+            };
+            v_flex()
+                .id(("author", index))
+                .gap_1()
+                .child(controls)
+                .child(fields)
+        });
+        v_flex().flex_none().gap_2().child(header).children(rows)
+    }
+
     fn editor(&self, cx: &Context<Self>) -> Div {
+        let editing = self.editing.is_some();
         let editor = &self.editor;
         let kinds = [
             ("journal", ReferenceKind::JournalArticle),
@@ -121,61 +233,40 @@ impl LibraryView {
                         cx.notify();
                     }))
             })));
-        let author = v_flex()
+        let key_label = if editing { "key-fixed" } else { "key-required" };
+        let key = v_flex()
             .gap_1()
-            .child(
-                h_flex()
-                    .gap_1()
-                    .child(caption("author"))
-                    .child(div().flex_1())
-                    .children([("person", false), ("group", true)].map(|(name, group)| {
-                        choice(name, editor.organization == group)
-                            .disabled(editor.saving)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.editor.organization = group;
-                                cx.notify();
-                            }))
-                    })),
-            )
-            .child(if editor.organization {
-                h_flex().child(editor.input("organization", &editor.group))
-            } else {
-                h_flex()
-                    .gap_3()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(editor.input("family", &editor.family)),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(editor.input("given", &editor.given)),
-                    )
-            });
-
+            .min_w_0()
+            .flex_1()
+            .child(caption(key_label))
+            .child(editor.input(key_label, &editor.key).readonly(editing));
         let actions = h_flex()
             .gap_3()
             .child(
                 Button::new("clear")
                     .outline()
-                    .label(label("clear"))
+                    .label(label(if editing { "cancel" } else { "clear" }))
                     .disabled(editor.saving)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.editor = Editor::new(window, cx);
-                        cx.notify();
-                    })),
+                    .on_click(cx.listener(|this, _, window, cx| this.reset_editor(window, cx))),
             )
             .child(
                 Button::new("save")
                     .flex_1()
                     .primary()
-                    .icon(IconName::Plus)
-                    .label(label(if editor.saving { "saving" } else { "save" }))
+                    .icon(if editing {
+                        IconName::Check
+                    } else {
+                        IconName::Plus
+                    })
+                    .label(label(if editor.saving {
+                        "saving"
+                    } else if editing {
+                        "update"
+                    } else {
+                        "save"
+                    }))
                     .disabled(editor.saving || self.unavailable)
-                    .on_click(cx.listener(|this, _, _, cx| this.register(cx))),
+                    .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
             );
         v_flex()
             .w(px(396.))
@@ -186,7 +277,7 @@ impl LibraryView {
             .bg(rgb(PAPER))
             .child(
                 v_flex()
-                    .id("form")
+                    .id(if editing { "edit-form" } else { "form" })
                     .overflow_y_scroll()
                     .flex_1()
                     .min_h_0()
@@ -195,7 +286,7 @@ impl LibraryView {
                     .child(
                         h_flex()
                             .justify_between()
-                            .child(heading("register"))
+                            .child(heading(if editing { "editing" } else { "register" }))
                             .child(caption("required")),
                     )
                     .child(kind)
@@ -203,10 +294,10 @@ impl LibraryView {
                     .child(
                         h_flex()
                             .gap_3()
-                            .child(editor.field("key-required", &editor.key))
+                            .child(key)
                             .child(editor.field("year", &editor.year).flex_none().w(px(102.))),
                     )
-                    .child(author)
+                    .child(self.authors(cx))
                     .child(editor.field("container", &editor.container).flex_none())
                     .child(editor.field("DOI", &editor.doi).flex_none()),
             )
@@ -220,7 +311,11 @@ impl LibraryView {
                         panel.child(
                             div()
                                 .text_size(px(13.))
-                                .text_color(rgb(if message == "saved" { ACCENT } else { ERROR }))
+                                .text_color(rgb(if matches!(message, "saved" | "edited") {
+                                    ACCENT
+                                } else {
+                                    ERROR
+                                }))
                                 .child(label(message)),
                         )
                     })
@@ -372,6 +467,18 @@ impl LibraryView {
                     .text_color(rgb(ACCENT))
                     .child(key),
             )
+            .child(
+                Button::new("edit")
+                    .small()
+                    .ghost()
+                    .icon(IconName::Pencil)
+                    .label(label("edit"))
+                    .tooltip(label("edit-hint"))
+                    .disabled(self.editing.is_some() || self.editor.saving || self.unavailable)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.begin_edit(id, window, cx);
+                    })),
+            )
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.selected = Some(id);
                 cx.notify();
@@ -482,6 +589,7 @@ impl Render for LibraryView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
             .size_full()
+            .capture_key_down(cx.listener(Self::shortcut))
             .text_color(rgb(INK))
             .text_size(px(15.))
             .bg(rgb(0xf5f8fa))
