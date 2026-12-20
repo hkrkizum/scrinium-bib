@@ -1,0 +1,70 @@
+# 配布版の入手とリリース
+
+## アプリを起動する
+
+[GitHub Releases](https://github.com/hkrkizum/scrinium-bib/releases) から，利用する OS のアーカイブと同名の `.sha256` を取得します。リリース前のビルドは [Actions の Build](https://github.com/hkrkizum/scrinium-bib/actions/workflows/build.yml) で，成功した `main` の実行を選び，Artifacts からダウンロードできます。Actions が出力する外側の ZIP を先に展開してください。
+
+| 対象 | Actions の成果物 | 配布ファイル |
+| --- | --- | --- |
+| Windows 11 x64 | `scrinium-bib-windows-x64` | `scrinium-bib-x86_64-pc-windows-gnu.zip` |
+| Ubuntu 24.04 x64 | `scrinium-bib-linux-x64` | `scrinium-bib-x86_64-unknown-linux-gnu.tar.gz` |
+
+**展開後は実行ファイルと同じ階層に `pdfium/` を残してください。** このフォルダーには PDF の描画・検索に必要なライブラリとライセンスが入っています。`reference-cli` は合成データの計測に使うツールです。通常は `scrinium-bib` を起動します。
+
+### Windows
+
+保存先で PowerShell を開いて実行します。チェックサムの不一致を検出すると展開前に停止します。署名証明書は使用していません。
+
+```powershell
+$zip = "scrinium-bib-x86_64-pc-windows-gnu.zip"
+$expected = ((Get-Content "$zip.sha256" -Raw) -split "\s+")[0]
+if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $expected) {
+    throw "Checksum mismatch"
+}
+Expand-Archive $zip -DestinationPath .\scrinium-bib
+.\scrinium-bib\scrinium-bib.exe
+```
+
+### Linux
+
+GUI には X11 または Wayland，Vulkan 対応ドライバー，システムの共有ライブラリと日本語フォントを使います。Ubuntu 24.04 では次の例を参考にしてください。GPU ドライバーは利用する機器に合わせて選びます。
+
+```sh
+sudo apt-get install libxcb1 libxkbcommon0 libxkbcommon-x11-0 \
+  libfontconfig1 libwayland-client0 libvulkan1 libegl1 fonts-noto-cjk
+sha256sum --check scrinium-bib-x86_64-unknown-linux-gnu.tar.gz.sha256 &&
+  tar -xzf scrinium-bib-x86_64-unknown-linux-gnu.tar.gz &&
+  ./scrinium-bib-x86_64-unknown-linux-gnu/scrinium-bib
+```
+
+## 開発環境で検証する
+
+[開発環境](../README.md#linuxwsl2-で開発を始める)に入ってから実行します。Linux 配布版の最終リンクにはホスト側の GCC と開発ライブラリが必要です。
+
+```sh
+sudo apt-get install build-essential libxcb1-dev libxkbcommon-dev \
+  libxkbcommon-x11-dev libfontconfig-dev libfreetype-dev
+mise run dist:plan
+mise run dist:windows
+mise run dist:linux
+```
+
+[配布設定](../dist-workspace.toml)は，独立した二つの Cargo ワークスペースを一つの製品として扱います。Nix が提供する cargo-dist の `dist` コマンドから[既存のビルド処理](../scripts/build.nu)を呼び出し，GUI，CLI，PDFium をまとめます。同じ作業ツリーでは順番に実行してください。
+
+[パッケージ検査](../scripts/dist.nu)では `target/distrib/` のアーカイブを一時ディレクトリに展開し，SHA-256，実行ファイル，依存ライブラリ，PDFium のライセンスを確認します。Linux の GUI はシステムのローダーで動作し，CLI は musl を静的リンクした実行ファイルです。Linux では展開直後に，Windows では Actions の Windows ランナーで，[合成 PDF による動作確認](../tests/test_distribution.py)を実行します。チェック対象は CLI の引数処理，PDF の描画，文字抽出，文字位置と検索です。
+
+## リリースを公開する
+
+[Build ワークフロー](../.github/workflows/build.yml)ではブランチへの push とプルリクエストで `QA-full` と `library:check` を実行します。`main` への push と手動実行（Run workflow）では両 OS の配布物も作成し，Actions に 14 日間保存します。手動実行ではリリースを公開しません。
+
+1. 開発ブランチで [dist-workspace.toml](../dist-workspace.toml) の `[package].version` を更新し，`mise run dist:plan` を実行します。配布バージョンは診断用クレートのバージョンと独立しています。
+2. `main` にマージし，Build の成功と配布物を確認します。
+3. 確認したコミットにバージョンと一致する `v` 始まりのタグを付けて push します。次の例では `0.1.0` を公開します。
+
+```sh
+git fetch origin main
+git tag -a v0.1.0 origin/main -m "Release v0.1.0"
+git push origin refs/tags/v0.1.0
+```
+
+タグを push すると再ビルドと検査が始まります。検査に合格し，対象が `main` の履歴に含まれる場合に，公開ジョブが GitHub Releases に両アーカイブと各 SHA-256 を登録します。`v0.1.0-rc.1` のようなタグの公開先はプレリリースです。書き込み権限は公開ジョブだけに付与します。既存リリースの上書きやタグの自動作成は行いません。
