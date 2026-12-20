@@ -1,5 +1,6 @@
 //! Parse bibliographic exports without touching the library or opening attachments.
 
+mod bibtex;
 mod endnote;
 mod nbib;
 mod ris;
@@ -17,6 +18,8 @@ pub enum Format {
     Ris,
     /// EndNote XML export.
     EndNoteXml,
+    /// BibTeX entries.
+    BibTex,
 }
 
 /// One preview row before allocating a library identity or citation key.
@@ -64,6 +67,7 @@ pub fn parse(format: Format, bytes: &[u8]) -> Result<Vec<ImportedRecord>, ParseE
         Format::Nbib => tagged::parse(text, "PMID", nbib::record)?,
         Format::Ris => tagged::parse(text, "TY", ris::record)?,
         Format::EndNoteXml => endnote::parse(text)?,
+        Format::BibTex => bibtex::parse(text)?,
     };
     if rows.is_empty() {
         return Err(ParseError::Empty);

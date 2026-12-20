@@ -171,6 +171,7 @@ dependencies = [
  "reference-domain",
  "roxmltree",
  "thiserror",
+ "unicode-normalization",
 ]
 
 [[package]]

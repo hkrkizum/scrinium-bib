@@ -73,9 +73,14 @@ name = "cli"
 paths = ["crates/reference-cli/src/**"]
 
 [[layers]]
-allow           = ["domain"]
+allow = ["domain"]
 dependency_mode = "opt-in"
-external_allow  = ["reference_domain", "roxmltree", "thiserror"]
-external_mode   = "opt-in"
-name            = "import"
-paths           = ["crates/reference-import/src/**"]
+external_allow = [
+  "reference_domain",
+  "roxmltree",
+  "thiserror",
+  "unicode_normalization",
+]
+external_mode = "opt-in"
+name = "import"
+paths = ["crates/reference-import/src/**"]
