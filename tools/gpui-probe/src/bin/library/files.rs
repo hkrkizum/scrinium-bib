@@ -4,13 +4,15 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    App, Bounds, Context, Div, ExternalPaths, FontWeight, PathPromptOptions, Window, WindowBounds,
-    WindowOptions, div, prelude::*, px, rgb, size,
+    App, Bounds, Context, Div, ExternalPaths, FontWeight, PathPromptOptions, PromptButton,
+    PromptLevel, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size,
 };
 use gpui_kit::component::{
     Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
-    h_flex, v_flex,
+    h_flex,
+    spinner::Spinner,
+    v_flex,
 };
 use reference_domain::ReferenceId;
 use reference_storage::{
@@ -50,12 +52,18 @@ fn can_open(file: &Attachment) -> bool {
 
 enum Action {
     Load,
+    VerifyIndex,
     Add(Vec<PathBuf>, AttachmentRole, AttachmentMode),
     Relink(i64, PathBuf),
+    Remove(Attachment),
     Refresh(i64),
     Open(i64, bool),
     Backup(PathBuf),
     Restore(PathBuf, PathBuf),
+}
+
+fn confirmed_removal(file: &Attachment, answer: Option<usize>) -> Option<Action> {
+    (answer == Some(1)).then(|| Action::Remove(file.clone()))
 }
 
 struct Outcome {
@@ -92,6 +100,14 @@ fn run(db: &Path, work: Option<ReferenceId>, action: Action) -> Result<Outcome, 
         ));
     }
     let mut store = SqliteStore::open(db)?;
+    if let Action::VerifyIndex = action {
+        let repaired = store.verify_search_index()?;
+        return Ok(Outcome {
+            items: None,
+            message: text(if repaired { "repaired" } else { "verified" }).to_owned(),
+            open: None,
+        });
+    }
     if let Action::Backup(target) = action {
         return Ok(snapshot(store.backup_to(target)?, "saved"));
     }
@@ -123,6 +139,13 @@ fn run(db: &Path, work: Option<ReferenceId>, action: Action) -> Result<Outcome, 
             store.refresh_attachment(item)?;
             text("checked").to_owned()
         }
+        Action::Remove(file) => {
+            if file.work_id != id {
+                return Err(StorageError::Attachment);
+            }
+            store.remove_attachment(&file)?;
+            text("removed").to_owned()
+        }
         Action::Open(item, system) => {
             let file = store
                 .attachments(id)?
@@ -132,7 +155,9 @@ fn run(db: &Path, work: Option<ReferenceId>, action: Action) -> Result<Outcome, 
             open = Some((file.path, system));
             String::new()
         }
-        Action::Restore(..) | Action::Backup(_) => return Err(StorageError::Snapshot),
+        Action::Restore(..) | Action::Backup(_) | Action::VerifyIndex => {
+            return Err(StorageError::Snapshot);
+        }
     };
     Ok(Outcome {
         items: Some(store.attachments(id)?),
@@ -165,7 +190,12 @@ impl Files {
             return;
         }
         self.busy = true;
-        self.message = text("busy").to_owned();
+        let (progress, failure) = match action {
+            Action::VerifyIndex => ("verifying", "verify-failed"),
+            Action::Remove(_) => ("busy", "remove-failed"),
+            _ => ("busy", "failed"),
+        };
+        self.message = text(progress).to_owned();
         let db = self.db.clone();
         let selected = self.selected;
         let task = cx
@@ -190,7 +220,7 @@ impl Files {
                             }
                         }
                     }
-                    Err(_) => this.message = text("failed").to_owned(),
+                    Err(_) => this.message = text(failure).to_owned(),
                 }
                 cx.notify();
             });
@@ -250,8 +280,45 @@ impl Files {
         .detach();
     }
 
+    fn confirm_remove(&mut self, file: &Attachment, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let warning = match file.mode {
+            AttachmentMode::Managed if !file.missing => "remove-managed",
+            _ => "remove-link",
+        };
+        let file = file.clone();
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &format!("{}   {}", text("remove-title"), file.name),
+            Some(text(warning)),
+            &[
+                PromptButton::cancel(text("cancel")),
+                PromptButton::new(text("remove-confirm")),
+            ],
+            cx,
+        );
+        self.busy = true;
+        cx.notify();
+        cx.spawn_in(window, async move |view, cx| {
+            let removal = confirmed_removal(&file, answer.await.ok());
+            // A dismissed prompt or a closed window is cancellation.
+            let _ = view.update_in(cx, |this, window, cx| {
+                this.busy = false;
+                if let Some(action) = removal {
+                    this.start(action, window, cx);
+                } else {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     fn row(&self, file: &Attachment, cx: &Context<Self>) -> Div {
         let id = file.id;
+        let original = file.clone();
         let mut details = format!(
             "{}  /  {}",
             text(role_name(file.role)),
@@ -311,6 +378,16 @@ impl Files {
                     .disabled(self.busy)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.pick(Picker::Relink(id), window, cx)
+                    })),
+            )
+            .child(
+                Button::new(("remove", id as u64))
+                    .small()
+                    .ghost()
+                    .label(text("remove"))
+                    .disabled(self.busy)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.confirm_remove(&original, window, cx)
                     })),
             )
     }
@@ -434,6 +511,15 @@ impl Render for Files {
             )
             .child(div().flex_1())
             .child(
+                Button::new("verify")
+                    .outline()
+                    .disabled(self.busy)
+                    .label(text("verify"))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.start(Action::VerifyIndex, window, cx)
+                    })),
+            )
+            .child(
                 Button::new("backup")
                     .outline()
                     .disabled(self.busy)
@@ -482,15 +568,17 @@ impl Render for Files {
                     .child(text("details")),
             )
             .child(
-                div()
+                h_flex()
                     .min_h(px(22.))
+                    .gap_2()
                     .text_color(rgb(0x146355))
+                    .when(self.busy, |status| status.child(Spinner::new().small()))
                     .child(self.message.clone()),
             )
     }
 }
 
-/// Open the file panel for a fixed selection, or only backup tools with no selection.
+/// Open the file panel for a fixed selection, or only library tools with no selection.
 pub(super) fn open_files(db: PathBuf, selected: Option<ReferenceId>, cx: &mut App) {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
@@ -503,7 +591,9 @@ pub(super) fn open_files(db: PathBuf, selected: Option<ReferenceId>, cx: &mut Ap
     };
     let opening = gpui_kit::open_window(options, cx, move |window, cx| {
         window.set_window_title(text("window"));
-        cx.new(|cx| {
+        cx.new(|cx: &mut Context<Files>| {
+            let closing = cx.entity();
+            window.on_window_should_close(cx, move |_, cx| !closing.read(cx).busy);
             let mut panel = Files {
                 db,
                 selected,
@@ -534,6 +624,18 @@ mod tests {
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
     #[test]
+    fn index_maintenance_is_library_wide_and_reports_the_result() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("library.sqlite3");
+        SqliteStore::open(&db)?;
+        let result = run(&db, None, Action::VerifyIndex)?;
+        assert_eq!(result.message, text("verified"));
+        assert!(result.items.is_none());
+        assert!(result.open.is_none());
+        Ok(())
+    }
+
+    #[test]
     fn file_changes_require_selection_but_snapshots_do_not() -> TestResult {
         let dir = tempfile::tempdir()?;
         let db = dir.path().join("data.db");
@@ -547,9 +649,8 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn open_does_not_use_missing_or_non_pdf_targets() {
-        let mut item = Attachment {
+    fn missing_file() -> Attachment {
+        Attachment {
             id: 1,
             work_id: ReferenceId(1),
             name: "main.pdf".into(),
@@ -558,7 +659,41 @@ mod tests {
             role: AttachmentRole::Main,
             missing: true,
             sha256: None,
+        }
+    }
+
+    #[test]
+    fn removal_requires_explicit_confirmation_and_the_original_work() -> TestResult {
+        use reference_application::ReferenceStore;
+        use reference_domain::CitationKey;
+
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("library.sqlite3");
+        let mut store = SqliteStore::open(&db)?;
+        let draft = crate::form::Draft {
+            key: "sample".into(),
+            title: "Sample".into(),
+            ..Default::default()
         };
+        let (key, work) = draft.parse().map_err(|_| "invalid work")?;
+        let key = CitationKey::new(key).ok_or("invalid key")?;
+        let id = store.insert(&key, &work)?.ok_or("duplicate key")?;
+        let file = store.import_attachment(id, dir.path(), "missing.pdf", AttachmentRole::Main)?;
+        for answer in [None, Some(0), Some(2)] {
+            assert!(confirmed_removal(&file, answer).is_none());
+        }
+        let action = confirmed_removal(&file, Some(1)).ok_or("missing confirmation")?;
+        assert!(run(&db, Some(ReferenceId(id.0 + 1)), action).is_err());
+        let action = confirmed_removal(&file, Some(1)).ok_or("missing confirmation")?;
+        let result = run(&db, Some(id), action)?;
+        assert_eq!(result.items, Some(Vec::new()));
+        assert_eq!(result.message, text("removed"));
+        Ok(())
+    }
+
+    #[test]
+    fn open_does_not_use_missing_or_non_pdf_targets() {
+        let mut item = missing_file();
         assert!(!can_open(&item));
         item.missing = false;
         assert!(can_open(&item));

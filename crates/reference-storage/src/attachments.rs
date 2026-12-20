@@ -266,6 +266,15 @@ fn remove_unused(tx: &Transaction<'_>, filename: &str) -> Result<()> {
     Ok(())
 }
 
+fn queue_managed_copy(tx: &Transaction<'_>, id: i64) -> Result<()> {
+    tx.execute(
+        "INSERT INTO attachment_cleanup(path)
+         SELECT path FROM attachments WHERE id=?1 AND mode='managed' AND path IS NOT NULL",
+        [id],
+    )?;
+    Ok(())
+}
+
 fn cleanup(tx: &Transaction<'_>) -> Result<()> {
     let mut statement = tx.prepare("SELECT path FROM attachment_cleanup")?;
     let names = statement
@@ -426,6 +435,26 @@ impl SqliteStore {
         Ok(item)
     }
 
+    /// Remove exactly the confirmed association. A relink, a changed file
+    /// record or a move to trash invalidates the confirmation. External files
+    /// remain untouched and managed copies are cleaned up only after commit.
+    pub fn remove_attachment(&mut self, original: &Attachment) -> Result<()> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        check_schema(&tx, false)?;
+        require_active(&tx, original.work_id)?;
+        if load(&tx, original.id)? != *original {
+            return Err(Invalid);
+        }
+        queue_managed_copy(&tx, original.id)?;
+        if tx.execute("DELETE FROM attachments WHERE id=?1", [original.id])? != 1 {
+            return Err(Invalid);
+        }
+        tx.commit()?;
+        self.cleanup_attachments()
+    }
+
     pub(super) fn cleanup_attachments(&mut self) -> Result<()> {
         let tx = self
             .db
@@ -492,11 +521,7 @@ impl SqliteStore {
             (Some(path), Some(hash))
         };
         let id = if let Some(id) = replacing {
-            tx.execute(
-                "INSERT INTO attachment_cleanup(path)
-                 SELECT path FROM attachments WHERE id=?1 AND mode='managed' AND path IS NOT NULL",
-                [id],
-            )?;
+            queue_managed_copy(&tx, id)?;
             if tx.execute(
                 "UPDATE attachments SET name=?2,path=?3,sha256=?4 WHERE id=?1 AND work_id=?5",
                 params![id, name, path, sha, work.0],

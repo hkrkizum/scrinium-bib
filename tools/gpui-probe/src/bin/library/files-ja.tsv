@@ -1,4 +1,4 @@
-window	添付とバックアップ
+window	添付とライブラリ管理
 attachments	添付ファイル
 work	文献
 none	文献を選択すると PDF を追加できます。
@@ -15,8 +15,21 @@ open	閲覧
 system	外部アプリで開く
 refresh	変更を反映
 relink	再関連付け
+remove	解除
+remove-title	この文献から添付を解除しますか？
+remove-managed	管理コピーは削除されます。元のファイルは残ります。この操作は取り消せません。
+remove-link	添付の関連付けだけを解除します。リンク先のファイルは削除しません。
+remove-confirm	添付を解除する
+remove-failed	解除できませんでした。再読込して添付の状態を確認してください。
+cancel	キャンセル
+removed	添付を解除しました。
 reload	再読込
 backup-title	ライブラリ全体
+verify	検索索引を検証・修復
+verifying	検索索引を検証し，必要な箇所を修復しています…
+verified	検索索引の整合性を確認しました。
+repaired	検索索引を再構築し，整合性を確認しました。
+verify-failed	検索索引の検証を完了できませんでした。ライブラリの状態を確認してください。
 details	管理コピーと表示設定を含めます。外部リンク先のファイルは別途保管してください。
 backup	バックアップ
 restore	別の場所に復元

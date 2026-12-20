@@ -19,6 +19,52 @@ fn seeded(path: &Path) -> TestResult<(SqliteStore, ReferenceId)> {
 const PDF: &[u8] = b"%PDF-1.5\nbody\n%%EOF\n";
 
 #[test]
+fn removal_checks_the_confirmed_version_and_only_deletes_managed_copies() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let path = root.join("db.sqlite");
+    let (mut store, work) = seeded(&path)?;
+    let source = root.join("source.pdf");
+    fs::write(&source, PDF)?;
+    let first = store.attach(work, &source, Role::Main, Mode::Managed)?;
+    let link = store.attach(work, &source, Role::Other, Mode::External)?;
+    let pending = store.import_attachment(work, root, "missing.pdf", Role::Supplement)?;
+    let revised = SqliteStore::open(&path)?.relink_attachment(first.id, &source)?;
+    assert!(store.remove_attachment(&first).is_err());
+    assert!(revised.path.is_file());
+    store.remove_attachment(&link)?;
+    assert_eq!(fs::read(&source)?, PDF);
+    assert!(store.remove_attachment(&link).is_err());
+    store.remove_attachment(&pending)?;
+    assert_eq!(store.attachments(work)?, std::slice::from_ref(&revised));
+    store.remove_attachment(&revised)?;
+    assert!(!revised.path.exists());
+    assert_eq!(fs::read(source)?, PDF);
+    assert!(SqliteStore::open(path)?.attachments(work)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn rejected_removal_never_leaves_a_cleanup_job_or_deletes_a_trashed_copy() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db.sqlite");
+    let (mut store, work) = seeded(&path)?;
+    let source = dir.path().join("source.pdf");
+    fs::write(&source, PDF)?;
+    let main = store.attach(work, &source, Role::Main, Mode::Managed)?;
+    let db = Connection::open(&path)?;
+    db.execute_batch("CREATE TRIGGER stop BEFORE DELETE ON attachments BEGIN SELECT RAISE(ABORT, 'failed'); END;")?;
+    assert!(store.remove_attachment(&main).is_err());
+    assert!(!db.prepare("SELECT 1 FROM attachment_cleanup")?.exists([])?);
+    db.execute_batch("DROP TRIGGER stop")?;
+    store.move_to_trash(&[work])?;
+    assert!(store.remove_attachment(&main).is_err());
+    assert!(main.path.is_file());
+    assert_eq!(SqliteStore::open(path)?.attachments(work)?, [main]);
+    Ok(())
+}
+
+#[test]
 fn same_names_distinct_copies_external_relink_and_purge() -> TestResult {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
