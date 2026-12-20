@@ -43,6 +43,21 @@ pub(super) fn author(text: &str) -> String {
         .join(" ")
 }
 
+// Keep original qualifiers (e.g. "(Electronic)") in the bibliography.
+// Exact identifier comparisons ignore only presentation differences.
+pub(super) fn number(text: &str) -> String {
+    let token = trimmed(text);
+    let value = token
+        .strip_prefix("https://orcid.org/")
+        .or_else(|| token.strip_prefix("http://orcid.org/"))
+        .unwrap_or(&token);
+    let digits = value.split_once('(').map_or(value, |(v, _)| v);
+    digits
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect()
+}
+
 pub(super) fn register_functions(db: &Connection) -> Result<()> {
     let flags = FunctionFlags::SQLITE_UTF8
         | FunctionFlags::SQLITE_DETERMINISTIC
@@ -51,6 +66,7 @@ pub(super) fn register_functions(db: &Connection) -> Result<()> {
         ("search_text", normalized as fn(&str) -> String),
         ("search_author", author),
         ("search_doi", doi),
+        ("search_number", number),
         ("search_pmid", trimmed),
     ] {
         db.create_scalar_function(name, 1, flags, move |ctx| {

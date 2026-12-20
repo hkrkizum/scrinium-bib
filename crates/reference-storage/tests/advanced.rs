@@ -107,3 +107,47 @@ fn combine_author_affiliation_mesh_year_range_and_main_pdf() -> TestResult {
     assert!(keys(&mut lib, "pdf:unknown").is_err());
     Ok(())
 }
+
+#[test]
+fn identifier_search_matches_print_and_electronic_issn_but_never_a_partial_number() -> TestResult {
+    use reference_domain::MetadataField;
+    let tmp = tempfile::tempdir()?;
+    let mut lib = Library::new(SqliteStore::open(tmp.path().join("library"))?);
+    let mut w = fixtures()?[0].bibliography();
+    w.metadata = vec![
+        MetadataField {
+            name: "issn".into(),
+            value: "1234-567X (Electronic)".into(),
+            author: None,
+        },
+        MetadataField {
+            name: "issn".into(),
+            value: "1212-3434 (Linking)".into(),
+            author: None,
+        },
+        MetadataField {
+            name: "orcid".into(),
+            value: "https://orcid.org/0000-0001-2345-678X".into(),
+            author: Some(0),
+        },
+        MetadataField {
+            name: "isbn".into(),
+            value: "978-1-23456-789-0".into(),
+            author: None,
+        },
+    ];
+    lib.register("alpha", &w)?;
+    for term in [
+        "issn:1234-567x",
+        "issn:12123434",
+        "issn:\"1212-3434 (Linking)\"",
+        "isbn:9781234567890",
+        "orcid:0000-0001-2345-678x",
+    ] {
+        assert_eq!(keys(&mut lib, term)?, ["alpha"], "{term}");
+    }
+    for term in ["issn:1234", "isbn:978", "orcid:678x", "issn:121234345"] {
+        assert!(keys(&mut lib, term)?.is_empty(), "{term}");
+    }
+    Ok(())
+}

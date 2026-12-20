@@ -130,6 +130,7 @@ impl Builder {
         let empty = normalized.is_empty();
         let arg = self.bind(match name.as_str() {
             "doi" => index::doi(value),
+            "issn" | "orcid" | "isbn" => index::number(value),
             "key" => value.to_owned(),
             "author" => index::author(value),
             _ => normalized.clone(),
@@ -145,7 +146,7 @@ impl Builder {
             format!("w.id IN (SELECT id FROM search_index WHERE {test})")
         };
         let has = |sql: String| format!("w.id {} IN ({sql})", if empty { "NOT" } else { "" });
-        Ok(match name.as_str(){
+        let predicate = match name.as_str() {
             "pdf"=> match normalized.as_str(){
                 "yes"=>"w.id IN (SELECT work_id FROM attachments WHERE path IS NOT NULL)".into(),
                 "no"|""=>"w.id NOT IN (SELECT work_id FROM attachments WHERE path IS NOT NULL)".into(),
@@ -177,11 +178,16 @@ impl Builder {
                  OR search_text(w.citation_key)={arg}"),
             "any"=>return Err(INVALID),
             _=>{
-                let exact=matches!(name.as_str(),"pmcid"|"orcid"|"isbn"|"issn"|"pii"|"nihmsid"|"arxiv"|"nlm-id");
+                let test = match name.as_str() {
+                    _ if empty => "value<>''".into(),
+                    "orcid"|"isbn"|"issn" => format!("search_number(value)={arg} AND {arg}<>''"),
+                    "pmcid"|"pii"|"nihmsid"|"arxiv"|"nlm-id" => format!("search_text(value)={arg}"),
+                    _ => format!("instr(search_text(value),{arg})>0"),
+                };
                 let key=self.bind(name);
-                let test=if empty {"value<>''".into()} else if exact {format!("search_text(value)={arg}")} else {format!("instr(search_text(value),{arg})>0")};
                 has(format!("SELECT work_id FROM work_metadata WHERE name={key} AND {test}"))
             }
-        })
+        };
+        Ok(predicate)
     }
 }
