@@ -13,7 +13,7 @@ def menu-items []: nothing -> table {
             audit
         ]
         Development: [build build:linux build:windows test perf:library]
-        Setup: [welcome setup setup:desktop setup:hooks]
+        Setup: [welcome setup setup:desktop setup:pdfium setup:hooks]
         Desktop: [
             library
             library:build

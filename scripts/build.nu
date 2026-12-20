@@ -44,7 +44,7 @@ def check-linux [binary: path, --static]: nothing -> nothing {
     }
 }
 
-def check-windows [binary: path, --library]: nothing -> nothing {
+def check-windows [binary: path, --library, --dll]: nothing -> nothing {
 
     # Keep the import list explicit so a new redistributable cannot slip into a release.
     let system = [
@@ -78,7 +78,7 @@ def check-windows [binary: path, --library]: nothing -> nothing {
     ]
     let headers = x86_64-w64-mingw32-objdump -p $binary | collect
     let subsystem = if $library { "Windows GUI" } else { "Windows CUI" }
-    if ($headers | lines | where $it starts-with Subsystem | str join) !~ $subsystem {
+    if not $dll and ($headers | lines | where $it starts-with Subsystem | str join) !~ $subsystem {
         error make --unspanned $"Expected ($subsystem) subsystem: ($binary)"
     }
     let imports = $headers
@@ -132,8 +132,15 @@ def main [
     cargo build --locked --release --target $target ...$manifest ...$scope
     let output = $metadata.target_directory | path join $target release
     $env.LC_ALL = "C"
+    if $library {
+        nu --no-config-file scripts/pdfium.nu $platform $output
+    }
     if $platform == windows {
         check-windows ($output | path join $"($name).exe") --library=$library
+        if $library {
+            # Runtime binding keeps the renderer out of the EXE import table.
+            check-windows ($output | path join pdfium pdfium.dll) --dll
+        }
     } else {
         check-linux ($output | path join $name) --static=(not $library)
     }
