@@ -3,7 +3,9 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 mod classification;
+mod editor_settings;
 mod form;
+mod metadata_editor;
 mod pagination;
 mod selection;
 mod view;
@@ -20,9 +22,10 @@ use gpui_kit::component::{
     input::{InputEvent, InputState, TextareaState},
 };
 use reference_application::{SearchResults, SearchSort};
-use reference_domain::{Author, MetadataField, Reference, ReferenceId, ReferenceKind};
+use reference_domain::{Author, Reference, ReferenceId, ReferenceKind};
 
 use crate::classification::Classification;
+use crate::editor_settings::EditorSettings;
 use crate::form::{Draft, FormError};
 use crate::worker::{Command, Event, Failure, Query, Scope, SearchField, Worker};
 
@@ -30,6 +33,7 @@ fn label(key: &'static str) -> &'static str {
     static TEXT: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| {
         include_str!("ja.tsv")
             .lines()
+            .chain(include_str!("editor-ja.tsv").lines())
             .filter_map(|line| line.split_once('\t'))
             .collect()
     });
@@ -100,6 +104,7 @@ impl AuthorFields {
 
 struct Editor {
     kind: ReferenceKind,
+    picker: metadata_editor::KindPicker,
     title: TextField,
     key: TextField,
     year: TextField,
@@ -108,13 +113,19 @@ struct Editor {
     doi: TextField,
     pmid: TextField,
     abstract_text: Entity<TextareaState>,
-    metadata: Vec<MetadataField>,
+    metadata: metadata_editor::Fields,
     message: Option<&'static str>,
     saving: bool,
 }
 
 impl Editor {
-    fn new(draft: Draft, window: &mut Window, cx: &mut App) -> Self {
+    fn new(
+        draft: Draft,
+        settings: &EditorSettings,
+        window: &mut Window,
+        cx: &mut Context<LibraryView>,
+    ) -> Self {
+        let kind = draft.kind.unwrap_or(ReferenceKind::JournalArticle);
         let authors = if draft.authors.is_empty() {
             vec![AuthorFields::new(None, window, cx)]
         } else {
@@ -125,7 +136,8 @@ impl Editor {
                 .collect()
         };
         Self {
-            kind: draft.kind.unwrap_or(ReferenceKind::JournalArticle),
+            kind,
+            picker: metadata_editor::picker(kind, window, cx),
             title: TextField::new("title-hint", draft.title, window, cx),
             key: TextField::new("key-hint", draft.key, window, cx),
             year: TextField::new("2024", draft.year, window, cx),
@@ -133,7 +145,12 @@ impl Editor {
             container: TextField::new("", draft.container_title, window, cx),
             doi: TextField::new("10.1234/example", draft.doi, window, cx),
             pmid: TextField::new("12345678", draft.pmid, window, cx),
-            metadata: draft.metadata,
+            metadata: metadata_editor::Fields::new(
+                draft.metadata,
+                &settings.layout(kind),
+                window,
+                cx,
+            ),
             abstract_text: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .placeholder(label("abstract-hint"))
@@ -153,8 +170,8 @@ impl Editor {
                 order.push(index);
             }
         }
-        let mut metadata = self.metadata.clone();
-        form::relink(&mut metadata, &order);
+        let mut metadata = self.metadata.submitted(cx);
+        form::link_saved_authors(&mut metadata, &order)?;
         Ok(Draft {
             kind: Some(self.kind),
             title: self.title.value(cx),
@@ -182,6 +199,7 @@ impl Editor {
         .into_iter()
         .any(composing)
             || self.abstract_text.read(cx).is_composing()
+            || self.metadata.composing(cx)
             || self.authors.iter().any(|row| {
                 [&row.family, &row.given, &row.group]
                     .into_iter()
@@ -198,6 +216,7 @@ struct EditSession {
 
 struct LibraryView {
     worker: Option<Worker>,
+    editor_settings: EditorSettings,
     editor: Editor,
     editing: Option<EditSession>,
     classification: Classification,
@@ -216,6 +235,7 @@ impl LibraryView {
     fn new(
         worker: Worker,
         events: async_channel::Receiver<Event>,
+        editor_settings: EditorSettings,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -290,7 +310,8 @@ impl LibraryView {
         .detach();
         let mut this = Self {
             worker: Some(worker),
-            editor: Editor::new(Draft::default(), window, cx),
+            editor: Editor::new(Draft::default(), &editor_settings, window, cx),
+            editor_settings,
             editing: None,
             classification: Classification::default(),
             show_editor: false,
@@ -412,7 +433,7 @@ impl LibraryView {
         else {
             return;
         };
-        let editor = Editor::new(Draft::from(original), window, cx);
+        let editor = Editor::new(Draft::from(original), &self.editor_settings, window, cx);
         editor
             .title
             .input
@@ -428,8 +449,14 @@ impl LibraryView {
 
     fn reset_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.editor = match self.editing.take() {
-            Some(edit) => edit.registration,
-            None => Editor::new(Draft::default(), window, cx),
+            Some(edit) => {
+                let mut editor = edit.registration;
+                editor
+                    .metadata
+                    .sync(&self.editor_settings.layout(editor.kind), window, cx);
+                editor
+            }
+            None => Editor::new(Draft::default(), &self.editor_settings, window, cx),
         };
         cx.notify();
     }
@@ -560,6 +587,7 @@ fn launch() -> Result<(), &'static str> {
         std::fs::create_dir_all("local").map_err(|_| "Library directory unavailable.")?;
         PathBuf::from("local/scrinium.sqlite3")
     };
+    let editor_settings = EditorSettings::load(&path);
     let (worker, events) = Worker::start(path).map_err(|_| "Library worker unavailable.")?;
     gpui_kit::application()
         .with_quit_mode(gpui::QuitMode::Explicit)
@@ -594,7 +622,7 @@ fn launch() -> Result<(), &'static str> {
             };
             let opening = gpui_kit::open_window(options, cx, move |window, cx| {
                 window.set_window_title("Scrinium Bib");
-                cx.new(|cx| LibraryView::new(worker, events, window, cx))
+                cx.new(|cx| LibraryView::new(worker, events, editor_settings, window, cx))
             });
             cx.spawn(async move |_| {
                 if opening.await.is_err() {

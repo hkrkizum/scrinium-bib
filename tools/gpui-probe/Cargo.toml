@@ -35,6 +35,7 @@ library = [
   "dep:reference-application",
   "dep:reference-domain",
   "dep:reference-storage",
+  "dep:tempfile",
 ]
 
 [dependencies]
@@ -45,9 +46,7 @@ gpui_platform         = { features = ["wayland", "x11"], version = "=0.3.0" }
 reference-application = { optional = true, path = "../../crates/reference-application", version = "0.1.0" }
 reference-domain      = { optional = true, path = "../../crates/reference-domain", version = "0.1.0" }
 reference-storage     = { optional = true, path = "../../crates/reference-storage", version = "0.1.0" }
-
-[dev-dependencies]
-tempfile = "3"
+tempfile              = { optional = true, version = "3" }
 
 [profile.dev]
 debug       = 0

@@ -1,5 +1,6 @@
 //! GPUI presentation. Rendering reads the last accepted page, never the store.
 
+mod metadata;
 mod sidebar;
 
 use gpui::{Context, Div, FontWeight, Window, div, prelude::*, px, rgb, uniform_list};
@@ -12,11 +13,12 @@ use gpui_kit::{
         h_flex,
         input::{Input, Textarea},
         menu::{DropdownMenu as _, PopupMenuItem},
+        select::Select,
         v_flex,
     },
 };
 use reference_application::SearchSort;
-use reference_domain::{Author, LabelKind, Reference, ReferenceKind};
+use reference_domain::{Author, LabelKind, Reference};
 
 use crate::{
     AuthorFields, Editor, LibraryView, TextField, label, pagination,
@@ -191,7 +193,7 @@ impl LibraryView {
                                         rows.swap(index, other);
                                         let mut order: Vec<_> = (0..rows.len()).collect();
                                         order.swap(index, other);
-                                        crate::form::relink(&mut this.editor.metadata, &order);
+                                        this.editor.metadata.relink(&order);
                                         cx.notify();
                                     }
                                 }))
@@ -210,7 +212,7 @@ impl LibraryView {
                             if index < this.editor.authors.len() {
                                 let mut order: Vec<_> = (0..this.editor.authors.len()).collect();
                                 order.remove(index);
-                                crate::form::relink(&mut this.editor.metadata, &order);
+                                this.editor.metadata.relink(&order);
                                 this.editor.authors.remove(index);
                                 cx.notify();
                             }
@@ -246,24 +248,14 @@ impl LibraryView {
     fn editor(&self, cx: &Context<Self>) -> Div {
         let editing = self.editing.is_some();
         let editor = &self.editor;
-        let kinds = [
-            ("journal", ReferenceKind::JournalArticle),
-            ("book", ReferenceKind::Book),
-            ("chapter", ReferenceKind::Chapter),
-            ("report", ReferenceKind::Report),
-            ("other", ReferenceKind::Other),
-        ];
-        let kind = v_flex()
-            .gap_1()
-            .child(caption("type"))
-            .child(h_flex().gap_1().children(kinds.map(|(name, kind)| {
-                choice(name, editor.kind == kind)
-                    .disabled(editor.saving)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.editor.kind = kind;
-                        cx.notify();
-                    }))
-            })));
+        let kind = v_flex().gap_1().flex_none().child(caption("type")).child(
+            Select::new(&editor.picker)
+                .accessibility_label(label("type"))
+                .search_placeholder(label("type-search"))
+                .highlight_matches(true)
+                .menu_max_h(px(290.))
+                .disabled(editor.saving),
+        );
         let key_label = if editing { "key-fixed" } else { "key-required" };
         let key = v_flex()
             .gap_1()
@@ -348,7 +340,8 @@ impl LibraryView {
                                     .aria_label(label("abstract"))
                                     .disabled(editor.saving),
                             ),
-                    ),
+                    )
+                    .child(self.extended_fields(cx)),
             )
             .child(
                 v_flex()

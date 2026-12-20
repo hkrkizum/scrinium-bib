@@ -81,6 +81,22 @@ pub(crate) fn relink(metadata: &mut [MetadataField], order: &[usize]) {
     }
 }
 
+/// Blank author inputs may be omitted only when no field refers to them.
+pub(crate) fn link_saved_authors(
+    metadata: &mut [MetadataField],
+    order: &[usize],
+) -> Result<(), FormError> {
+    if metadata
+        .iter()
+        .filter_map(|field| field.author)
+        .any(|i| !order.contains(&i))
+    {
+        return Err(FormError::Author);
+    }
+    relink(metadata, order);
+    Ok(())
+}
+
 impl Draft {
     /// Preserve the original fields and omit blank optional values.
     pub(crate) fn parse(&self) -> Result<(String, Bibliography), FormError> {
@@ -202,6 +218,22 @@ mod tests {
         assert_eq!(cleared.pmid, None);
         assert_eq!(cleared.abstract_text, None);
         Ok(())
+    }
+
+    #[test]
+    fn linking_an_empty_input_row_must_not_silently_remove_an_author_link() {
+        let mut fields = [MetadataField {
+            name: "affiliation".into(),
+            value: "Institute".into(),
+            author: Some(1),
+        }];
+        assert_eq!(
+            link_saved_authors(&mut fields, &[0, 2]),
+            Err(FormError::Author)
+        );
+        assert_eq!(fields[0].author, Some(1));
+        assert_eq!(link_saved_authors(&mut fields, &[1, 2]), Ok(()));
+        assert_eq!(fields[0].author, Some(0));
     }
 
     #[test]
