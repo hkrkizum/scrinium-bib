@@ -1,0 +1,16 @@
+# Keep GPUI dependencies separate from the domain tests.
+[workspace]
+
+[package]
+edition = "2024"
+name    = "scrinium-gpui-probe"
+publish = false
+version = "0.0.0"
+
+[dependencies]
+gpui          = "=0.3.0"
+gpui_platform = { features = ["wayland", "x11"], version = "=0.3.0" }
+
+[profile.dev]
+debug       = 0
+incremental = false

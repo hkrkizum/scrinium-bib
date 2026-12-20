@@ -1,1 +1,85 @@
 # scrinium-bib
+
+Rust で開発するローカル文献管理アプリです。[要求仕様書](rust_reference_manager_requirements_ja.md) の主対象は Windows 11 x64 です。WSL2 では Linux 版を WSLg 経由で動かす方針です。現在は開発環境と GPUI の描画診断を用意した段階です。
+
+## Linux・WSL2 で開発を始める
+
+x86_64 Linux で Nix の `nix-command` と `flakes` を有効にします。起動スクリプトを実行するには、開発シェルに入る前から Nushell（`nu`）が使える必要があります。
+
+### direnv で自動的に切り替える
+
+シェルで direnv のフックを有効にします。初回はリポジトリのルートで [`.envrc`](.envrc) と [`mise.toml`](mise.toml) を確認し、次のコマンドを順に実行してください。
+
+```sh
+direnv allow .
+mise trust
+mise run check
+```
+
+以降はリポジトリに入ると標準の開発環境が有効になり、外に出ると元の環境に戻ります。Nix の設定や Rust ツールチェーンの変更も自動で読み込みます。
+
+デスクトップ用に切り替えるには、Nushell で次のように実行します。標準に戻すには `hide-env SCRINIUM_SHELL` を実行し、もう一度 `direnv reload` を実行します。
+
+```nu
+$env.SCRINIUM_SHELL = "desktop"
+direnv reload
+```
+
+direnv を使わない場合は `./scripts/dev.nu` で標準シェルを起動できます。
+
+### SHA-256 形式の Git リポジトリでの起動
+
+引数なしの `nix develop` は [ローカルの Git リポジトリを自動検出します](https://nix.dev/manual/nix/2.33/command-ref/new-cli/nix3-flake.html#path-like-syntax)。このリポジトリでは、Determinate Nix 3.17.0（Nix 2.33.3）が `flake.nix` の評価前に `unknown object format 'sha256'` で停止します。Git で追跡済みのファイルでも発生します。
+
+[`./scripts/dev.nu`](scripts/dev.nu) は flake の評価に必要な設定とスクリプトだけを一時ディレクトリにコピーし、`path:` を指定して Nix を起動します。作業場所はリポジトリのルートのままです。Git の設定変更や履歴変換は不要です。
+
+direnv も同じスクリプトで作った flake を使います。nix-direnv があれば、設定が変わるまでキャッシュを再利用できます。`nix develop path:.` は `.git`、ビルド成果物、未追跡ファイルも Nix ストアに取り込み得るため、実データはリポジトリの外に置いてください。
+
+### 標準シェルでの作業
+
+標準シェルで開発する `reference-domain` は現在、外部依存のないライブラリのひな形です。テストの実行に画面、GPU、Office は不要です。Rust のバージョンとコンポーネントは Nix と Windows の rustup で [rust-toolchain.toml](rust-toolchain.toml) を共有します。
+
+| コマンド | 用途 |
+| --- | --- |
+| `mise run` | タスクを選択。非対話時は一覧を表示 |
+| `mise run setup` | Rust ツールを確認し、メモリ上の SQLite FTS5 で日本語の trigram 検索を試す |
+| `mise run check` | 環境確認、整形検査、Clippy、Mille、設定の検査、本体のテストと依存ポリシーの確認 |
+| `mise run QA-ci` | 上記に本体の RustSec 監査を追加。ネットワークが必要 |
+| `mise run fmt` | Rust、Nushell、TOML、YAML、Nix を整形 |
+| `mise run build` | 本体のワークスペースをホスト向けにリリースビルド |
+| `./scripts/dev.nu check` | ディスプレイを使わず、Nix 内でツール、SQLite、描画ライブラリ、日本語フォント、WSL 用ドライバー定義を検査 |
+
+## WSLg・Linux で描画を試す
+
+WSL2 では Windows 側の GPU ドライバーと WSLg を用意します。[Microsoft の WSLg 手順](https://learn.microsoft.com/ja-jp/windows/wsl/tutorials/gui-apps) と [GPUI の Linux 向け手順](https://gpui.rs/docs/platforms/linux/) を参照してください。direnv でデスクトップ用の環境を有効にしている場合は、次の 1 行目を省略できます。
+
+```sh
+./scripts/dev.nu desktop
+mise run setup:desktop
+mise run gpu:gpui
+```
+
+[診断プログラム](tools/gpui-probe) は独立した Cargo ワークスペースです。初回は依存を取得してビルドします。メモリが足りない場合は `CARGO_BUILD_JOBS=4 mise run gpu:gpui` で並列数を抑えられます。起動後は日本語を含む小さなウィンドウを約 1 秒表示し、端末に GPUI が選んだデバイスを出力します。`software = true` は CPU 描画です。デバイス情報を取得できない場合は GPU 利用を未確認とします。
+
+| 切り分けたいこと | コマンド |
+| --- | --- |
+| Vulkan に見える GPU と CPU | `mise run gpu:info` |
+| Wayland の EGL と Vulkan 10 フレーム | `mise run gpu:wayland` |
+| X11 の GLX と Vulkan 10 フレーム | `mise run gpu:x11` |
+| GPUI を Wayland または X11 に限定 | `env -u DISPLAY mise run gpu:gpui` または `env -u WAYLAND_DISPLAY mise run gpu:gpui` |
+| 診断プログラムの Clippy、RustSec、依存元 | `mise run gpu:check` |
+
+デスクトップ用シェルは BIZ UD ゴシックを Fontconfig に追加します。WSL の Direct3D 12 ライブラリがあるときは Nix の Mesa を接続します。Vulkan のドライバー指定がなければ Dozen と CPU 描画用の Lavapipe を候補にします。Dozen は試験用で、Vulkan 準拠の保証はありません。実際に選ばれたデバイスは各プログラムの出力で確認してください。
+
+## Windows 11 x64 で確認する
+
+[GPUI の Windows 向け手順](https://gpui.rs/docs/platforms/windows/) に沿って MSVC の C++ デスクトップ開発ツール、Windows SDK、rustup を用意します。Developer PowerShell で `rustc -vV` の host が `x86_64-pc-windows-msvc` であることを確認します。
+
+```powershell
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+cargo run --locked --manifest-path tools/gpui-probe/Cargo.toml
+```
+
+Windows ネイティブでの GPU・IME・Word COM・EndNote の確認は別途行います。WSL2 での描画結果と未検証項目は[開発環境の検証記録](docs/environment.md)にまとめています。

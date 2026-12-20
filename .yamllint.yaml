@@ -1,0 +1,11 @@
+---
+extends: default
+ignore: |
+  /.agents/
+  /.codex/
+  /.direnv/
+  /.git/
+  /local/
+  **/target/
+  /result
+  /result-*

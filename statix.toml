@@ -1,0 +1,10 @@
+ignore = [
+  ".agents/",
+  ".codex/",
+  ".direnv/",
+  ".git/",
+  ".vscode/",
+  "local/",
+  "result/",
+  "target/",
+]
