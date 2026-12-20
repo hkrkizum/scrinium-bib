@@ -21,5 +21,6 @@
   "evenBetterToml.formatter.reorderArrays": false,
   "evenBetterToml.formatter.reorderInlineTables": true,
   "evenBetterToml.formatter.reorderKeys": true,
-  "markdown.extension.toc.levels": "2..6"
+  "markdown.extension.toc.levels": "2..6",
+  "terminal.integrated.defaultProfile.linux": "Nushell"
 }

@@ -3,16 +3,17 @@ def menu-items []: nothing -> table {
         "Quality Assurance": [
             check
             QA
-            QA-ci
+            QA-full
             QA-fix
             format
             fmt
             lint
+            lint:yomiyasu
             deny
             audit
         ]
         Development: [build test]
-        Setup: [setup setup:desktop setup:hooks]
+        Setup: [welcome setup setup:desktop setup:hooks]
         Desktop: [gpu:gpui gpu:check gpu:info gpu:wayland gpu:x11]
     }
     let tasks = try {

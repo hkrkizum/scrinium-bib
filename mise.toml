@@ -12,9 +12,15 @@ quiet       = true
 raw         = true
 run         = "nu --no-config-file scripts/task-menu.nu"
 
+[tasks.welcome]
+description = "Show the active development shell and library versions"
+quiet       = true
+raw         = true
+run         = "nu --no-config-file scripts/welcome.nu"
+
 [tasks.setup]
 alias       = "setup:check"
-description = "Verify Rust and SQLite FTS5 with a Japanese title"
+description = "Verify Rust, Python and SQLite FTS5 with a Japanese title"
 run         = "nu --no-config-file scripts/check-setup.nu"
 
 [tasks."setup:desktop"]
@@ -48,6 +54,7 @@ run         = "vulkaninfo --summary"
 
 [tasks."gpu:check"]
 description = "Lint the optional GPUI probe and audit its dependencies"
+hide = true
 run = [
   "cargo clippy --locked --manifest-path tools/gpui-probe/Cargo.toml --all-targets -- -D warnings",
   # Report unmaintained transitive crates in this diagnostic tool as warnings.
@@ -76,9 +83,10 @@ description = "Check the environment, code, tests and dependency policy"
 depends     = ["format", "lint"]
 description = "Check formatting and run linters"
 
-[tasks.QA-ci]
-depends     = ["check", "audit"]
-description = "Run application checks including online RustSec advisories"
+[tasks.QA-full]
+alias       = "QA-ci"
+depends     = ["check", "deny"]
+description = "Run all application checks including dependency policy and RustSec audit (requires network)"
 
 [tasks.QA-fix]
 depends = ["fix:*"]
@@ -93,6 +101,7 @@ run = [
 alias       = "fmt:check"
 depends     = ["fmt:*"]
 description = "Check formatting without writing files"
+hide        = true
 
 [tasks."fmt:rust"]
 hide = true
@@ -123,6 +132,7 @@ run  = "fd --hidden -t f -e nix -E .git -E .agents -E .codex --exec-batch nixfmt
 [tasks.fmt]
 depends     = ["fmt-write:*"]
 description = "Format Rust, Nushell, TOML, YAML and Nix"
+hide        = true
 
 [tasks."fmt-write:rust"]
 hide = true
@@ -154,7 +164,14 @@ run  = "fd --hidden -t f -e nix -E .git -E .agents -E .codex --exec-batch nixfmt
 # Lint
 [tasks.lint]
 depends     = ["lint:*"]
-description = "Check Rust, architecture, scripts and configuration"
+description = "Check Rust, architecture, scripts, configuration and documentation"
+hide        = true
+
+[tasks."lint:yomiyasu"]
+alias       = "yomiyasu"
+description = "Check Japanese prose and Markdown with yomiyasu"
+hide        = true
+run         = "nu --no-config-file scripts/yomiyasu.nu"
 
 [tasks."lint:rust"]
 hide = true
@@ -223,3 +240,4 @@ run         = "cargo deny --locked check advisories"
 [tasks.deny]
 depends     = ["deny:local", "audit"]
 description = "Run all cargo-deny checks including advisories"
+hide        = true

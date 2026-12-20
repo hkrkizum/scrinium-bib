@@ -1,6 +1,6 @@
 # scrinium-bib
 
-Rust で開発するローカル文献管理アプリです。[要求仕様書](rust_reference_manager_requirements_ja.md) の主対象は Windows 11 x64 です。WSL2 では Linux 版を WSLg 経由で動かす方針です。現在は開発環境と GPUI の描画診断を用意した段階です。
+Rust で開発するローカル文献管理アプリです。[要求仕様書](docs/rust_reference_manager_requirements_ja.md) の主対象は Windows 11 x64 です。WSL2 では Linux 版を WSLg 経由で動かす方針です。現在は開発環境と GPUI の描画診断を用意した段階です。
 
 ## Linux・WSL2 で開発を始める
 
@@ -28,6 +28,12 @@ direnv reload
 
 direnv を使わない場合は `./scripts/dev.nu` で標準シェルを起動できます。
 
+### 開発シェルの起動画面
+
+direnv でプロジェクトに入ったときや `./scripts/dev.nu` で対話シェルを開いたときに，[起動バナー](scripts/welcome.nu) が表示されます。もう一度見るには `mise run welcome` を実行してください。
+
+Rust，Python，Nushell，SQLite のバージョンは起動した環境から取得します。GPUI と wgpu は[描画診断用の Cargo.lock](tools/gpui-probe/Cargo.lock) に記録されたバージョンです。デスクトップ用シェルでは Vulkan ローダーと Wayland クライアントのバージョンも表示します。
+
 ### コミット前の検査
 
 `mise run setup:hooks` は、このリポジトリの Git フック用ディレクトリに [`prepare-commit-msg`](scripts/git-hooks/prepare-commit-msg) をコピーします。クローンしたときとフックを更新したときに実行してください。`core.hooksPath` が設定済みの場合や、同名の独自フックがある場合は上書きせず停止します。
@@ -51,12 +57,29 @@ direnv も同じスクリプトで作った flake を使います。nix-direnv �
 | コマンド | 用途 |
 | --- | --- |
 | `mise run` | タスクを選択。非対話時は一覧を表示 |
-| `mise run setup` | Rust ツールを確認し、メモリ上の SQLite FTS5 で日本語の trigram 検索を試す |
+| `mise run setup` | Rust と Python を確認し，メモリ上の SQLite FTS5 で日本語の trigram 検索を試す |
+| `mise run lint:yomiyasu` | 日本語の表現と Markdown の書式を検査 |
 | `mise run check` | 環境確認、整形検査、Clippy、Mille、設定の検査、本体のテストと依存ポリシーの確認 |
-| `mise run QA-ci` | 上記に本体の RustSec 監査を追加。ネットワークが必要 |
+| `mise run QA-full`（旧名 `QA-ci` も使用可） | `check` と `deny` を実行。本体の依存ポリシーと `audit` による RustSec 勧告・公開撤回の検査を含む。ネットワークが必要 |
 | `mise run fmt` | Rust、Nushell、TOML、YAML、Nix を整形 |
 | `mise run build` | 本体のワークスペースをホスト向けにリリースビルド |
 | `./scripts/dev.nu check` | ディスプレイを使わず、Nix 内でツール、SQLite、描画ライブラリ、日本語フォント、WSL 用ドライバー定義を検査 |
+
+### yomiyasu で文書を検査する
+
+標準シェルとデスクトップ用シェルのどちらでも Nix の Python 3（`python`，`python3`）が使えます。`mise run QA` とコミット前のフックは [同梱の yomiyasu リンター](.agents/skills/yomiyasu/scripts/yomiyasu_lint.py) で文書を検査します。
+
+| コマンド | 用途 |
+| --- | --- |
+| `mise run yomiyasu` | `mise run lint:yomiyasu` の短縮形。ファイルごとに指摘の件数を表示 |
+| `mise run yomiyasu -- --list` | 検査対象のファイルだけを一覧表示 |
+| `mise run yomiyasu -- --details` | 警告や参考情報を含む指摘を行番号付きで表示 |
+
+対象の拡張子と除外パターンは [`scripts/yomiyasu.toml`](scripts/yomiyasu.toml) の `extensions` と `exclude` で変更できます。初期設定では `.md`，`.markdown`，`.txt` を対象とし，エージェントのスキル，`target` などの生成物，`local` を除外します。隠しファイルと隠しディレクトリは検索せず，シンボリックリンクもたどりません。
+
+たとえば `exclude` に `"export"` を追加すると，どの階層でも同名のディレクトリを除外できます。`docs/export` 以下だけを除くには `"docs/export/**"` を指定してください。
+
+初期設定の `fail_on = "error"` では警告だけなら QA は成功します。警告でも QA を失敗させるには `fail_on = "warn"` に変更してください。
 
 ## WSLg・Linux で描画を試す
 
