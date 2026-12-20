@@ -116,6 +116,7 @@ struct Editor {
     key: TextField,
     year: TextField,
     authors: Vec<AuthorFields>,
+    collapsed: std::collections::HashSet<inspector::Section>,
     container: TextField,
     doi: TextField,
     pmid: TextField,
@@ -149,6 +150,7 @@ impl Editor {
             key: TextField::new("key-hint", draft.key, window, cx),
             year: TextField::new("2024", draft.year, window, cx),
             authors,
+            collapsed: Default::default(),
             container: TextField::new("", draft.container_title, window, cx),
             doi: TextField::new("10.1234/example", draft.doi, window, cx),
             pmid: TextField::new("12345678", draft.pmid, window, cx),
@@ -552,6 +554,7 @@ impl LibraryView {
         self.selected = None;
         self.results.picks = table::Picks::default();
         self.inspector.show(Panel::Registration);
+        self.editor.collapsed.remove(&inspector::Section::Basic);
         self.sync_attachments(cx);
         self.show_editor = true;
         self.editor
@@ -575,6 +578,7 @@ impl LibraryView {
         }
         self.show_editor = true;
         self.inspector.show(Panel::Editing);
+        self.editor.collapsed.remove(&inspector::Section::Basic);
         self.sync_attachments(cx);
         self.editor
             .title
@@ -647,7 +651,17 @@ impl LibraryView {
         if self.in_trash() || self.editor.saving || self.unavailable || self.editor.composing(cx) {
             return;
         }
-        self.editor.message = match self.editor.draft(cx).and_then(|draft| draft.parse()) {
+        let proposed = self.editor.draft(cx).and_then(|draft| draft.parse());
+        match &proposed {
+            Err(FormError::Author) => {
+                self.editor.collapsed.remove(&inspector::Section::Authors);
+            }
+            Err(_) => {
+                self.editor.collapsed.remove(&inspector::Section::Basic);
+            }
+            Ok(_) => {}
+        }
+        self.editor.message = match proposed {
             Err(FormError::Title) => Some("invalid-title"),
             Err(FormError::Key) => Some("invalid-key"),
             Err(FormError::Year) => Some("invalid-year"),

@@ -21,7 +21,9 @@ use gpui_kit::{
 use reference_application::SearchSort;
 
 use crate::{
-    AuthorFields, Editor, LibraryView, TextField, label, pagination,
+    AuthorFields, Editor, LibraryView, TextField,
+    inspector::Section,
+    label, pagination,
     worker::{Scope, SearchField},
 };
 
@@ -146,9 +148,39 @@ impl Editor {
 }
 
 impl LibraryView {
+    fn editor_group(
+        &self,
+        group: Section,
+        count: Option<usize>,
+        cx: &Context<Self>,
+        content: impl FnOnce() -> Div,
+    ) -> Div {
+        let closed = self.editor.collapsed.contains(&group);
+        let mut title = label(group.key()).to_owned();
+        if let Some(n) = count {
+            title.push_str(&format!("  ({n})"));
+        }
+        v_flex()
+            .gap_2()
+            .flex_none()
+            .min_w_0()
+            .child(
+                preview::section_button(group, title, closed)
+                    .disabled(self.editor.saving)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let collapsed = &mut this.editor.collapsed;
+                        if !collapsed.remove(&group) {
+                            collapsed.insert(group);
+                        }
+                        cx.notify();
+                    })),
+            )
+            .when(!closed, |d| d.child(content()))
+    }
+
     fn authors(&self, cx: &Context<Self>) -> Div {
         let editor = &self.editor;
-        let header = h_flex().justify_between().child(caption("author")).child(
+        let header = h_flex().justify_end().child(
             Button::new("add-author")
                 .small()
                 .ghost()
@@ -315,10 +347,35 @@ impl LibraryView {
                     .disabled(editor.saving || self.unavailable)
                     .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
             );
+        let fold_label =
+            if editor.collapsed.is_empty() && !self.editor_settings.layout(editor.kind).collapsed {
+                "fold-all"
+            } else {
+                "unfold-all"
+            };
         v_flex()
             .flex_1()
             .min_h_0()
             .min_w_0()
+            .child(
+                h_flex()
+                    .flex_none()
+                    .px_4()
+                    .pt_3()
+                    .justify_between()
+                    .when(!editing, |bar| bar.child(heading("register")))
+                    .child(caption("required"))
+                    .child(
+                        Button::new("fold-toggle")
+                            .small()
+                            .ghost()
+                            .label(label(fold_label))
+                            .disabled(editor.saving)
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.toggle_all(window, cx)),
+                            ),
+                    ),
+            )
             .child(
                 v_flex()
                     .id(if editing { "edit-form" } else { "form" })
@@ -327,42 +384,46 @@ impl LibraryView {
                     .min_h_0()
                     .p_4()
                     .gap_3()
-                    .child(
-                        h_flex()
-                            .justify_between()
-                            .when(!editing, |bar| bar.child(heading("register")))
-                            .child(caption("required")),
-                    )
                     .when(editing, |form| form.children(self.attachment_widget()))
-                    .child(kind)
-                    .child(editor.field("title-required", &editor.title).flex_none())
-                    .child(
-                        h_flex()
-                            .gap_3()
-                            .child(key)
-                            .child(editor.field("year", &editor.year).flex_none().w(px(102.))),
-                    )
-                    .child(self.authors(cx))
-                    .child(editor.field("container", &editor.container).flex_none())
-                    .child(
-                        h_flex()
-                            .flex_none()
-                            .gap_3()
-                            .child(editor.field("DOI", &editor.doi))
-                            .child(editor.field("PMID", &editor.pmid).flex_none().w(px(124.))),
-                    )
-                    .child(
+                    .child(self.editor_group(Section::Basic, None, cx, || {
                         v_flex()
-                            .flex_none()
-                            .gap_1()
-                            .child(caption("abstract"))
+                            .gap_2()
+                            .child(kind)
+                            .child(editor.field("title-required", &editor.title).flex_none())
                             .child(
-                                Textarea::new(&editor.abstract_text)
-                                    .h(px(94.))
-                                    .aria_label(label("abstract"))
-                                    .disabled(editor.saving),
-                            ),
-                    )
+                                h_flex().gap_3().child(key).child(
+                                    editor.field("year", &editor.year).flex_none().w(px(102.)),
+                                ),
+                            )
+                    }))
+                    .child(self.editor_group(
+                        Section::Authors,
+                        (editor.authors.len() > 1).then_some(editor.authors.len()),
+                        cx,
+                        || self.authors(cx),
+                    ))
+                    .child(self.editor_group(Section::Source, None, cx, || {
+                        v_flex()
+                            .gap_2()
+                            .child(editor.field("container", &editor.container).flex_none())
+                            .child(
+                                h_flex()
+                                    .flex_none()
+                                    .gap_3()
+                                    .child(editor.field("DOI", &editor.doi))
+                                    .child(
+                                        editor.field("PMID", &editor.pmid).flex_none().w(px(124.)),
+                                    ),
+                            )
+                    }))
+                    .child(self.editor_group(Section::Abstract, None, cx, || {
+                        div().child(
+                            Textarea::new(&editor.abstract_text)
+                                .h(px(94.))
+                                .aria_label(label("abstract"))
+                                .disabled(editor.saving),
+                        )
+                    }))
                     .child(self.extended_fields(cx)),
             )
             .child(

@@ -16,7 +16,31 @@ use gpui_kit::{
 use reference_domain::field_name_ja;
 
 use super::{LINE, MUTED, caption};
-use crate::{LibraryView, editor_settings::Layout, label, metadata_editor::Row};
+use crate::{
+    LibraryView, editor_settings::Layout, inspector::Section, label, metadata_editor::Row,
+};
+
+// Group by presentation only. Field indices always refer to the original draft.
+fn groups<'a>(keys: impl IntoIterator<Item = &'a str>) -> Vec<(Section, Vec<usize>)> {
+    let mut grouped = std::collections::HashMap::<Section, Vec<usize>>::new();
+    for (i, key) in keys.into_iter().enumerate() {
+        grouped.entry(Section::metadata(key)).or_default().push(i);
+    }
+    Section::ALL
+        .into_iter()
+        .filter_map(|section| grouped.remove(&section).map(|rows| (section, rows)))
+        .collect()
+}
+
+fn neighbors(indices: &[usize], position: usize) -> [Option<usize>; 2] {
+    [
+        position
+            .checked_sub(1)
+            .and_then(|i| indices.get(i))
+            .copied(),
+        indices.get(position + 1).copied(),
+    ]
+}
 
 fn action(key: &'static str, icon: IconName) -> Button {
     Button::new(key)
@@ -41,6 +65,21 @@ impl LibraryView {
         self.editor
             .metadata
             .sync(&self.editor_settings.layout(kind), window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn toggle_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor.metadata.configuring = false;
+        if self.editor.collapsed.is_empty()
+            && !self.editor_settings.layout(self.editor.kind).collapsed
+        {
+            self.editor.collapsed.extend(Section::ALL);
+        } else {
+            self.editor.collapsed.clear();
+            if self.editor_settings.layout(self.editor.kind).collapsed {
+                self.configure(|layout| layout.collapsed = false, window, cx);
+            }
+        }
         cx.notify();
     }
 
@@ -96,19 +135,23 @@ impl LibraryView {
         if layout.collapsed {
             return panel;
         }
+        let rows = &editor.metadata.rows;
         panel
-            .when(editor.metadata.rows.is_empty(), |panel| {
-                panel.child(caption("extra-empty"))
-            })
-            .children(
-                editor
-                    .metadata
-                    .rows
-                    .iter()
-                    .enumerate()
-                    .map(|(i, row)| self.field_row(i, row, cx)),
-            )
             .child(self.add_field(layout.offered(), cx))
+            .when(rows.is_empty(), |panel| panel.child(caption("extra-empty")))
+            .children(
+                groups(rows.iter().map(|row| row.field.name.as_str()))
+                    .into_iter()
+                    .map(|(group, ids)| {
+                        self.editor_group(group, Some(ids.len()), cx, || {
+                            v_flex().gap_2().children(ids.iter().enumerate().map(
+                                |(position, &i)| {
+                                    self.field_row(i, &rows[i], neighbors(&ids, position), cx)
+                                },
+                            ))
+                        })
+                    }),
+            )
     }
 
     fn add_field(&self, keys: Vec<&'static str>, cx: &Context<Self>) -> impl IntoElement + use<> {
@@ -128,6 +171,7 @@ impl LibraryView {
                         move |_, window, cx| {
                             view.update(cx, |this, cx| {
                                 if !this.editor.saving {
+                                    this.editor.collapsed.remove(&Section::metadata(key));
                                     this.editor.metadata.add(key, window, cx);
                                     cx.notify();
                                 }
@@ -139,14 +183,16 @@ impl LibraryView {
             })
     }
 
-    fn reorder_buttons(&self, index: usize, len: usize, settings: bool, cx: &Context<Self>) -> Div {
+    fn reorder_buttons(
+        &self,
+        index: usize,
+        adjacent: [Option<usize>; 2],
+        settings: bool,
+        cx: &Context<Self>,
+    ) -> Div {
         let targets = [
-            ("extra-up", IconName::ChevronUp, index.checked_sub(1)),
-            (
-                "extra-down",
-                IconName::ChevronDown,
-                (index + 1 < len).then_some(index + 1),
-            ),
+            ("extra-up", IconName::ChevronUp, adjacent[0]),
+            ("extra-down", IconName::ChevronDown, adjacent[1]),
         ];
         h_flex().children(targets.map(|(key, icon, target)| {
             action(key, icon)
@@ -217,12 +263,26 @@ impl LibraryView {
                                         },
                                     )),
                             )
-                            .child(self.reorder_buttons(index, layout.fields.len(), true, cx))
+                            .child(self.reorder_buttons(
+                                index,
+                                [
+                                    index.checked_sub(1),
+                                    (index + 1 < layout.fields.len()).then_some(index + 1),
+                                ],
+                                true,
+                                cx,
+                            ))
                     })),
             )
     }
 
-    fn field_row(&self, index: usize, row: &Row, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn field_row(
+        &self,
+        index: usize,
+        row: &Row,
+        adjacent: [Option<usize>; 2],
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
         let field = &row.field;
         let title = field_name_ja(&field.name).to_owned();
         let count = self.editor.authors.len();
@@ -264,7 +324,7 @@ impl LibraryView {
             });
         let controls = h_flex().justify_between().child(author_menu).child(
             h_flex()
-                .child(self.reorder_buttons(index, self.editor.metadata.rows.len(), false, cx))
+                .child(self.reorder_buttons(index, adjacent, false, cx))
                 .child(
                     action("extra-repeat", IconName::Plus)
                         .disabled(self.editor.saving)
@@ -303,5 +363,55 @@ impl LibraryView {
                     .disabled(self.editor.saving),
             )
             .child(controls)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reference_domain::ReferenceKind;
+
+    #[test]
+    fn grouping_keeps_author_metadata_separate_and_reorders_only_visible_siblings() {
+        let sections = groups([
+            "mesh",
+            "affiliation",
+            "issue",
+            "affiliation",
+            "X-tag",
+            "orcid",
+        ]);
+        assert_eq!(
+            sections,
+            vec![
+                (Section::Publication, vec![2]),
+                (Section::Contributors, vec![1, 3, 5]),
+                (Section::Subjects, vec![0]),
+                (Section::Other, vec![4]),
+            ]
+        );
+        assert_eq!(neighbors(&sections[1].1, 0), [None, Some(3)]);
+        assert_eq!(neighbors(&sections[1].1, 1), [Some(1), Some(5)]);
+        assert_eq!(neighbors(&sections[1].1, 2), [Some(3), None]);
+    }
+
+    #[test]
+    fn first_edit_exposes_the_standard_fields_for_every_type() {
+        for &kind in ReferenceKind::ALL {
+            let layout = Layout::new(kind);
+            assert!(layout.show_empty && !layout.collapsed);
+            let offered = layout.offered();
+            assert!(
+                kind.recommended_fields()
+                    .iter()
+                    .all(|key| offered.contains(key))
+            );
+            let mut indices = groups(offered.iter().copied())
+                .into_iter()
+                .flat_map(|(_, ids)| ids)
+                .collect::<Vec<_>>();
+            indices.sort_unstable();
+            assert_eq!(indices, (0..offered.len()).collect::<Vec<_>>());
+        }
     }
 }

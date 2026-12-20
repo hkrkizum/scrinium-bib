@@ -96,6 +96,7 @@ impl Inspector {
 pub(super) enum Section {
     Basic,
     Authors,
+    Source,
     Publication,
     Identifiers,
     Abstract,
@@ -107,9 +108,10 @@ pub(super) enum Section {
 }
 
 impl Section {
-    pub(super) const ALL: [Self; 10] = [
+    pub(super) const ALL: [Self; 11] = [
         Self::Basic,
         Self::Authors,
+        Self::Source,
         Self::Publication,
         Self::Identifiers,
         Self::Abstract,
@@ -124,6 +126,7 @@ impl Section {
         match self {
             Self::Basic => "section-basic",
             Self::Authors => "author",
+            Self::Source => "section-source",
             Self::Publication => "section-publication",
             Self::Identifiers => "section-ids",
             Self::Abstract => "abstract",
@@ -198,6 +201,19 @@ pub(super) struct Preview {
 }
 
 impl Preview {
+    pub(super) fn toggle_all(&mut self) {
+        if self.collapsed.is_empty() {
+            self.collapsed.extend(
+                self.rows
+                    .iter()
+                    .map(|row| row.section)
+                    .filter(|section| *section != Section::Basic),
+            );
+        } else {
+            self.collapsed.clear();
+        }
+    }
+
     pub(super) fn new(saved: &Reference) -> Self {
         let rows = preview_rows(saved);
         let mut collapsed = HashSet::new();
@@ -327,6 +343,48 @@ mod tests {
         panel.show(Panel::Registration);
         assert_eq!(panel.receive(id), Reply::Ignore);
         assert!(matches!(panel.panel, Panel::Registration));
+    }
+
+    #[test]
+    fn long_sections_fold_independently_and_basic_fields_stay_visible() -> Result<(), &'static str>
+    {
+        let work = Reference {
+            id: ReferenceId(19),
+            citation_key: CitationKey::new("group").ok_or("key")?,
+            bibliography: Bibliography {
+                kind: ReferenceKind::Report,
+                title: "Team report".into(),
+                year: None,
+                authors: (1..=15)
+                    .map(|i| Author::Organization(format!("Team {i}")))
+                    .collect(),
+                container_title: None,
+                doi: None,
+                pmid: None,
+                abstract_text: Some("Summary".into()),
+                metadata: (0..15)
+                    .map(|i| MetadataField {
+                        name: "affiliation".into(),
+                        value: "Lab".into(),
+                        author: Some(i),
+                    })
+                    .collect(),
+            },
+        };
+        let mut preview = Preview::new(&work);
+        assert_eq!(
+            preview.collapsed,
+            HashSet::from([Section::Authors, Section::Contributors])
+        );
+        preview.toggle_all();
+        assert!(preview.collapsed.is_empty());
+        preview.toggle_all();
+        assert_eq!(
+            preview.collapsed,
+            HashSet::from([Section::Authors, Section::Abstract, Section::Contributors])
+        );
+        assert_eq!(preview.rows.len(), 34);
+        Ok(())
     }
 
     #[test]

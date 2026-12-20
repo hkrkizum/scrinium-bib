@@ -44,7 +44,7 @@ impl Layout {
         }
         Self {
             collapsed: false,
-            show_empty: false,
+            show_empty: true,
             fields: keys
                 .into_iter()
                 .map(|key| Choice { key, enabled: true })

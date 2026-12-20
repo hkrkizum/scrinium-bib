@@ -79,6 +79,28 @@ impl LibraryView {
                     }
                 })),
             );
+        let bar = if let Panel::Preview(saved) = panel
+            && saved.rows.iter().any(|row| row.section != Section::Basic)
+        {
+            bar.child(div().flex_1()).child(
+                Button::new("preview-toggle")
+                    .small()
+                    .ghost()
+                    .label(label(if saved.collapsed.is_empty() {
+                        "fold-all"
+                    } else {
+                        "unfold-all"
+                    }))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Panel::Preview(saved) = &mut this.inspector.panel {
+                            saved.toggle_all();
+                            cx.notify();
+                        }
+                    })),
+            )
+        } else {
+            bar
+        };
         column = column.child(
             v_flex()
                 .flex_none()
