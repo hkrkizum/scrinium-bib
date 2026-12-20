@@ -67,6 +67,8 @@ impl Fixture {
             year: Some(self.issued.parts[0][0]),
             container_title: self.journal.clone(),
             doi: None,
+            pmid: None,
+            abstract_text: None,
         }
     }
 }

@@ -2,7 +2,7 @@
 
 Rust で開発するローカル文献管理アプリです。[要求仕様書](docs/rust_reference_manager_requirements_ja.md)では Windows 11 x64 を主対象とし，WSL2 では Linux 版を WSLg 経由で動かす方針です。
 
-[文献管理画面](docs/p1_library_ja.md)で文献を登録し，表題の一部や引用キーで検索できます。[書誌を編集](docs/p1_edit_ja.md)しても，文献の内部 ID と引用キーは変わりません。画面を使わない試験は[登録と再読み込み](docs/p1_registration_ja.md)，[表題と引用キーの検索](docs/p1_search_ja.md)にまとめています。
+[文献管理画面](docs/p1_library_ja.md)で文献を登録できます。[検索対象](docs/p1_search_ja.md)は表題，著者，DOI など 9 項目から選べます。[書誌を編集](docs/p1_edit_ja.md)しても，文献の内部 ID と引用キーは変わりません。[登録と再読み込み](docs/p1_registration_ja.md)の試験には合成文献を使います。
 
 ## Linux・WSL2 で開発を始める
 
@@ -63,7 +63,7 @@ direnv も同じスクリプトで作った flake を使います。nix-direnv �
 | `mise run lint:yomiyasu` | 日本語の表現と Markdown の書式を検査 |
 | `mise run check` | 環境確認、整形検査、Clippy、Mille、設定の検査、本体のテストと依存ポリシーの確認 |
 | `cargo test --locked -p reference-storage --test registration` | 一時ファイルを使って文献の登録，保存，復元を検査 |
-| `cargo test --locked -p reference-storage --test search` | 表題・引用キーの検索，並べ替え，ページ分割，索引再構築を検査 |
+| `cargo test --locked -p reference-storage --test search` | 9 項目の検索，並べ替え，ページ分割，索引再構築を検査 |
 | `mise run QA-full`（旧名 `QA-ci` も使用可） | `check` と `deny` を実行。本体の依存ポリシーと `audit` による RustSec 勧告・公開撤回の検査を含む。ネットワークが必要 |
 | `mise run fmt` | Rust、Nushell、TOML、YAML、Nix を整形 |
 | `mise run build` | 本体のワークスペースをホスト向けにリリースビルド |
@@ -87,7 +87,7 @@ direnv も同じスクリプトで作った flake を使います。nix-direnv �
 
 ## 文献の登録・検索・編集・分類・復元を試す
 
-第 1 版・第 2 版のライブラリは，起動時に同じフォルダーへ復旧用コピーを保存してから第 3 版に移行します。[移行と復旧の手順](docs/p1_trash_ja.md)を確認し，コピーを保存できる空き容量を確保してください。
+第 1～3 版のライブラリは，起動時に同じフォルダーへ復旧用コピーを保存してから第 4 版に移行します。[移行と復旧の手順](docs/p1_trash_ja.md)を確認し，コピーを保存できる空き容量を確保してください。
 
 Linux または WSLg のデスクトップ用シェルで次を実行します。初回ビルドには依存の取得が必要です。
 
@@ -96,7 +96,7 @@ Linux または WSLg のデスクトップ用シェルで次を実行します�
 mise run library
 ```
 
-表題と引用キーを入力し，「登録する」を押します。保存先は `local/scrinium.sqlite3` です。同じコマンドで開き直し，表題の一部または引用キー全体で検索できます。[試験用ファイルの指定と Windows の起動手順](docs/p1_library_ja.md)も参照してください。
+表題と引用キーを入力し，「登録する」を押します。保存先は `local/scrinium.sqlite3` です。同じコマンドで開き直し，検索欄の左で項目を選んで検索できます。[試験用ファイルの指定と Windows の起動手順](docs/p1_library_ja.md)も参照してください。
 
 書誌を訂正するには，一覧の「編集」を押し，右側のフォームで「変更を保存」を選びます。選択した文献を `F2` で開き，`Ctrl+S` で変更を保存することもできます。
 

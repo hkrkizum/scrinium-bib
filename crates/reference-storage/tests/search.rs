@@ -3,7 +3,7 @@ mod support;
 use std::path::Path;
 
 use reference_application::{Library, SearchFilter, SearchPage, SearchRequest, SearchSort};
-use reference_domain::LabelKind;
+use reference_domain::{Author, LabelKind};
 use reference_storage::SqliteStore;
 use support::{TestResult, fixtures};
 
@@ -30,6 +30,183 @@ fn keys(page: &SearchPage) -> Vec<&str> {
         .iter()
         .map(|r| r.citation_key.as_str())
         .collect()
+}
+
+#[test]
+fn search_distinguishes_people_organizations_publications_and_years() -> TestResult {
+    use SearchFilter::*;
+    let dir = tempfile::tempdir()?;
+    let mut library = seeded(&dir.path().join("library.sqlite"))?;
+    let mut work = fixtures()?[0].bibliography();
+    work.year = None;
+    work.container_title = Some("Journal of \u{ff21}BC-7".into());
+    work.authors = vec![
+        Author::Person {
+            family: "Smith".into(),
+            given: "FRAN".into(),
+        },
+        Author::Organization("SMITH group".into()),
+    ];
+    library.register("same", &work)?;
+    for (filter, expected) in [
+        (
+            AuthorContains("\u{5c71}\u{7530}"),
+            vec!["study2024a", "study2024b"],
+        ),
+        (
+            AuthorContains("\u{7814}\u{7a76}\u{73ed}"),
+            vec!["group2025"],
+        ),
+        (AuthorContains("smith fran"), vec!["same"]),
+        (AuthorContains("smith"), vec!["same"]),
+        (AuthorContains("fran smith"), vec![]),
+        (ContainerContains("abC-7"), vec!["same"]),
+        (
+            ContainerContains("\u{96d1}\u{8a8c}"),
+            vec!["study2024a", "study2024b"],
+        ),
+        (TitleContains("abc-7"), vec![]),
+        (Year("\u{ff12}024"), vec!["study2024a", "study2024b"]),
+        (Year("202"), vec![]),
+        (Year("2024.0"), vec![]),
+        (Year("unknown"), vec![]),
+    ] {
+        let page = library.search(request(filter))?;
+        assert_eq!(keys(&page), expected, "{filter:?}");
+        assert_eq!(page.total, expected.len() as u64);
+    }
+    Ok(())
+}
+
+#[test]
+fn identifiers_match_whole_values_and_abstracts_match_literal_text() -> TestResult {
+    use SearchFilter::*;
+    let dir = tempfile::tempdir()?;
+    let mut library = seeded(&dir.path().join("library.sqlite"))?;
+    let mut work = fixtures()?[2].bibliography();
+    work.doi = Some("https://doi.org/10.1234/AbC-007".into());
+    work.pmid = Some("\t12345678\r\n".into());
+    work.abstract_text = Some("Pilot \u{03ba}\n\u{ff30}HQ-9 \"OR\" 100%_done".into());
+    library.register("PilotA", &work)?;
+    for filter in [
+        Doi("10.1234/abc-007"),
+        Doi(" DOI: 10.1234/\u{ff21}BC-007 "),
+        Doi("https://doi.org/10.1234/ABC-007"),
+        Pmid("\u{ff11}2345678"),
+        AbstractContains("phq-9"),
+        AbstractContains("\u{03ba}"),
+        AbstractContains("\"OR\""),
+        AbstractContains("%_"),
+        AbstractContains("9 \"or\" 100"),
+    ] {
+        let page = library.search(request(filter))?;
+        assert_eq!(keys(&page), ["PilotA"], "{filter:?}");
+        assert_eq!(page.records[0].bibliography, work);
+    }
+    for filter in [
+        Doi("10.1234/ABC"),
+        Doi("abc-007"),
+        Doi("doi:"),
+        Pmid("2345678"),
+        Pmid("123456780"),
+        CitationKey("pilota"),
+        AbstractContains("9 *"),
+        AbstractContains("x' OR 1=1 --"),
+        ContainerContains("pilot"),
+    ] {
+        assert_eq!(library.search(request(filter))?.total, 0, "{filter:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn tag_search_combines_with_collection_paging_changes_and_trash() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite");
+    let mut library = seeded(&path)?;
+    let works = library.list()?;
+    let (a, b, c) = (works[0].id, works[1].id, works[2].id);
+    let collection = library.create_label(LabelKind::Collection, "Pilot")?;
+    let tag = library.create_label(LabelKind::Tag, "\u{ff30}ilot")?;
+    let other = library.create_label(LabelKind::Tag, "Pilot Plan")?;
+    library.set_membership(collection.id, &[a, c], true)?;
+    library.set_membership(tag.id, &[a, b], true)?;
+    library.set_membership(other.id, &[b], true)?;
+    assert_eq!(
+        library
+            .search(request(SearchFilter::TagContains("")))?
+            .total,
+        0
+    );
+    let query = request(SearchFilter::TagContains("PIL"));
+    assert_eq!(keys(&library.search(query)?), ["study2024a", "study2024b"]);
+    let page = library.browse(query, Some(collection.id))?;
+    assert_eq!(keys(&page.page), ["study2024a"]);
+    let second = library.search(SearchRequest {
+        limit: 1,
+        offset: 1,
+        ..query
+    })?;
+    assert_eq!(second.total, 2);
+    assert_eq!(keys(&second), ["study2024b"]);
+    library.rename_label(&tag, "Other")?;
+    assert_eq!(keys(&library.search(query)?), ["study2024b"]);
+    library.move_to_trash(&[b])?;
+    assert_eq!(library.search(query)?.total, 0);
+    let trash = library.browse_trash(query)?;
+    assert_eq!(keys(&trash.page), ["study2024b"]);
+    library.restore(&trash.trash_entries)?;
+    library.set_membership(other.id, &[b], false)?;
+    assert_eq!(library.search(query)?.total, 0);
+    Ok(())
+}
+
+#[test]
+fn changing_only_metadata_refreshes_each_field_locally_and_on_other_connections() -> TestResult {
+    use SearchFilter::*;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite");
+    let mut writer = seeded(&path)?;
+    let mut reader = Library::new(SqliteStore::open(&path)?);
+    let original = writer.list()?.remove(0);
+    let mut changed = original.bibliography.clone();
+    changed.authors = vec![Author::Organization("Consortium".into())];
+    changed.container_title = Some("Revised Journal".into());
+    changed.abstract_text = Some("Second edition".into());
+    changed.pmid = Some("98765".into());
+    changed.doi = Some("10.1000/revised".into());
+    changed.year = Some(2026);
+    let filters = [
+        AuthorContains("consortium"),
+        ContainerContains("journal"),
+        AbstractContains("edition"),
+        Pmid("98765"),
+        Doi("10.1000/revised"),
+        Year("2026"),
+    ];
+    for library in [&mut writer, &mut reader] {
+        for filter in filters {
+            assert_eq!(library.search(request(filter))?.total, 0);
+        }
+    }
+    writer.edit(&original, &changed)?;
+    let mut reopened = Library::new(SqliteStore::open(&path)?);
+    reopened.rebuild_search_index()?;
+    for library in [&mut writer, &mut reader, &mut reopened] {
+        for filter in filters {
+            assert_eq!(
+                keys(&library.search(request(filter))?),
+                ["study2024a"],
+                "{filter:?}"
+            );
+        }
+    }
+    let revised = writer.list()?.remove(0);
+    writer.edit(&revised, &original.bibliography)?;
+    for filter in filters {
+        assert_eq!(writer.search(request(filter))?.total, 0, "{filter:?}");
+    }
+    Ok(())
 }
 
 #[test]

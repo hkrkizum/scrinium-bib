@@ -1,5 +1,6 @@
 //! SQLite storage for a local reference library.
 
+mod index;
 mod labels;
 mod migration;
 mod search;
@@ -43,7 +44,7 @@ pub struct SqliteStore {
 }
 
 impl SqliteStore {
-    /// Open or create a persistent library. Before upgrading v1 or v2, save a
+    /// Open or create a persistent library. Before upgrading the schema, save a
     /// recovery copy alongside the original without replacing older copies.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let mut db = Connection::open(path)?;
@@ -51,6 +52,7 @@ impl SqliteStore {
             return Err(StorageError::TemporaryDatabase);
         }
         db.pragma_update(None, "foreign_keys", true)?;
+        index::register_functions(&db)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         check_schema(&tx, true)?;
         tx.commit()?;
@@ -91,6 +93,9 @@ impl ReferenceStore for SqliteStore {
             return Ok(None);
         };
         insert_authors(&tx, id, &work.authors)?;
+        if work.pmid.is_some() || work.abstract_text.is_some() {
+            save_details(&tx, id, work)?;
+        }
         tx.commit()?;
         Ok(Some(ReferenceId(id)))
     }
@@ -143,8 +148,13 @@ impl ReferenceEditor for SqliteStore {
             tx.execute("DELETE FROM authors WHERE work_id = ?1", [id])?;
             insert_authors(&tx, id, &work.authors)?;
         }
-        if self.indexed_version.is_some() && work.title != original.bibliography.title {
-            search::update_title(&tx, id, &work.title)?;
+        if work.pmid != original.bibliography.pmid
+            || work.abstract_text != original.bibliography.abstract_text
+        {
+            save_details(&tx, id, work)?;
+        }
+        if self.indexed_version.is_some() && work != &original.bibliography {
+            index::update(&tx, id)?;
         }
         tx.commit()?;
         Ok(EditOutcome::Updated)
@@ -159,8 +169,10 @@ fn read_records(
 ) -> Result<Vec<Reference>> {
     let mut query = db.prepare(&format!(
         "SELECT w.id, w.citation_key, w.kind, w.title, w.year, w.container_title, w.doi,
+                d.pmid, d.abstract_text,
                 a.position, a.family, a.given_name, a.organization
-         FROM works w LEFT JOIN authors a ON a.work_id = w.id
+         FROM works w LEFT JOIN work_details d ON d.work_id = w.id
+         LEFT JOIN authors a ON a.work_id = w.id
          {filter} ORDER BY {order}, a.position"
     ))?;
     let mut rows = query.query(params)?;
@@ -218,9 +230,25 @@ fn read_reference(id: ReferenceId, row: &Row<'_>) -> Result<Reference> {
             year: row.get("year")?,
             container_title: row.get("container_title")?,
             doi: row.get("doi")?,
+            pmid: row.get("pmid")?,
+            abstract_text: row.get("abstract_text")?,
             authors: Vec::new(),
         },
     })
+}
+
+fn save_details(tx: &Transaction<'_>, id: i64, work: &Bibliography) -> Result<()> {
+    if work.pmid.is_none() && work.abstract_text.is_none() {
+        tx.execute("DELETE FROM work_details WHERE work_id = ?1", [id])?;
+    } else {
+        tx.execute(
+            "INSERT INTO work_details (work_id, pmid, abstract_text) VALUES (?1, ?2, ?3)
+             ON CONFLICT(work_id) DO UPDATE SET
+                 pmid = excluded.pmid, abstract_text = excluded.abstract_text",
+            params![id, work.pmid, work.abstract_text],
+        )?;
+    }
+    Ok(())
 }
 
 fn insert_authors(tx: &Transaction<'_>, id: i64, authors: &[Author]) -> Result<()> {

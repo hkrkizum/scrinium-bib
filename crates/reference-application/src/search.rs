@@ -7,6 +7,20 @@ use crate::{Library, ReferenceStore, TrashEntry};
 pub enum SearchFilter<'a> {
     /// Literal substring of the title. An empty term clears the filter.
     TitleContains(&'a str),
+    /// Literal substring of a personal or organizational author.
+    AuthorContains(&'a str),
+    /// Literal substring of the journal or other containing publication.
+    ContainerContains(&'a str),
+    /// Entire publication year, excluding undated works.
+    Year(&'a str),
+    /// Whole DOI, also accepting the doi.org URL or DOI: prefix.
+    Doi(&'a str),
+    /// Whole PubMed identifier, preserving leading zeroes.
+    Pmid(&'a str),
+    /// Literal substring of the abstract.
+    AbstractContains(&'a str),
+    /// Literal substring of a tag name, excluding collections.
+    TagContains(&'a str),
     /// Exact, case-sensitive spelling of a citation key.
     CitationKey(&'a str),
 }

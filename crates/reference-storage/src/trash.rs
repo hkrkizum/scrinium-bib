@@ -72,7 +72,7 @@ impl TrashStore for SqliteStore {
             let mut links = tx.prepare("DELETE FROM work_labels WHERE work_id = ?1")?;
             let mut authors = tx.prepare("DELETE FROM authors WHERE work_id = ?1")?;
             let mut titles = indexed
-                .then(|| tx.prepare("DELETE FROM temp.title_index WHERE rowid = ?1"))
+                .then(|| tx.prepare("DELETE FROM temp.search_index WHERE rowid = ?1"))
                 .transpose()?;
             let mut works = tx.prepare("DELETE FROM works WHERE id = ?1")?;
             for entry in entries {
@@ -102,7 +102,7 @@ mod tests {
     use crate::SqliteStore;
 
     #[test]
-    fn purge_clears_selected_rows_from_the_live_title_index()
+    fn purge_clears_selected_rows_from_the_live_search_index()
     -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempfile::tempdir()?;
         let mut store = SqliteStore::open(dir.path().join("library.sqlite"))?;
@@ -125,7 +125,7 @@ mod tests {
         store.delete_permanently(&entries)?;
         let remaining = store
             .db
-            .prepare("SELECT rowid FROM temp.title_index")?
+            .prepare("SELECT rowid FROM temp.search_index")?
             .query_map([], |row| row.get::<_, i64>(0))?
             .collect::<Result<Vec<_>, _>>()?;
         assert_eq!(remaining, [2]);

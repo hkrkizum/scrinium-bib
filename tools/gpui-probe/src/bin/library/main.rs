@@ -14,14 +14,14 @@ use gpui::{
 };
 use gpui_kit::component::{
     Theme, ThemeMode,
-    input::{InputEvent, InputState},
+    input::{InputEvent, InputState, TextareaState},
 };
 use reference_application::{SearchResults, SearchSort};
 use reference_domain::{Author, Reference, ReferenceId, ReferenceKind};
 
 use crate::classification::Classification;
 use crate::form::{Draft, FormError};
-use crate::worker::{Command, Event, Failure, Query, Scope, Worker};
+use crate::worker::{Command, Event, Failure, Query, Scope, SearchField, Worker};
 
 fn label(key: &'static str) -> &'static str {
     static TEXT: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| {
@@ -103,6 +103,8 @@ struct Editor {
     authors: Vec<AuthorFields>,
     container: TextField,
     doi: TextField,
+    pmid: TextField,
+    abstract_text: Entity<TextareaState>,
     message: Option<&'static str>,
     saving: bool,
 }
@@ -126,6 +128,12 @@ impl Editor {
             authors,
             container: TextField::new("", draft.container_title, window, cx),
             doi: TextField::new("10.1234/example", draft.doi, window, cx),
+            pmid: TextField::new("12345678", draft.pmid, window, cx),
+            abstract_text: cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .placeholder(label("abstract-hint"))
+                    .default_value(draft.abstract_text)
+            }),
             message: None,
             saving: false,
         }
@@ -144,6 +152,8 @@ impl Editor {
                 .collect::<Result<_, _>>()?,
             container_title: self.container.value(cx),
             doi: self.doi.value(cx),
+            pmid: self.pmid.value(cx),
+            abstract_text: self.abstract_text.read(cx).value().to_string(),
         })
     }
 
@@ -155,9 +165,11 @@ impl Editor {
             &self.year,
             &self.container,
             &self.doi,
+            &self.pmid,
         ]
         .into_iter()
         .any(composing)
+            || self.abstract_text.read(cx).is_composing()
             || self.authors.iter().any(|row| {
                 [&row.family, &row.given, &row.group]
                     .into_iter()
@@ -257,7 +269,7 @@ impl LibraryView {
             search,
             query: Query {
                 scope: Scope::All,
-                key_mode: false,
+                field: SearchField::Title,
                 term: String::new(),
                 sort: SearchSort::Registration,
                 offset: 0,

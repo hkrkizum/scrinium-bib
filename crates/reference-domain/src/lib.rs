@@ -92,6 +92,10 @@ pub struct Bibliography {
     pub container_title: Option<String>,
     /// Digital object identifier, if supplied.
     pub doi: Option<String>,
+    /// PubMed identifier in its original spelling.
+    pub pmid: Option<String>,
+    /// Original abstract, including any line breaks.
+    pub abstract_text: Option<String>,
 }
 
 /// A saved work with its library identity and citation key.

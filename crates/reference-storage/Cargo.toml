@@ -8,7 +8,7 @@ version           = "0.1.0"
 [dependencies]
 reference-application = { path = "../reference-application", version = "0.1.0" }
 reference-domain      = { path = "../reference-domain", version = "0.1.0" }
-rusqlite              = { features = ["backup", "bundled"], version = "0.44" }
+rusqlite              = { features = ["backup", "bundled", "functions"], version = "0.44" }
 tempfile              = { default-features = false, version = "3" }
 thiserror             = "2"
 unicode-normalization = "0.1"

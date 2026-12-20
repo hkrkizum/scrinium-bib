@@ -46,10 +46,24 @@ pub(super) enum Scope {
     Trash,
 }
 
+/// Field selected in the library search bar.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum SearchField {
+    Title,
+    Author,
+    Container,
+    Year,
+    Doi,
+    Pmid,
+    Abstract,
+    Tag,
+    CitationKey,
+}
+
 /// Owned equivalent of a search request for crossing the thread boundary.
 #[derive(Clone)]
 pub(super) struct Query {
-    pub key_mode: bool,
+    pub field: SearchField,
     pub term: String,
     pub scope: Scope,
     pub sort: SearchSort,
@@ -62,10 +76,17 @@ impl Query {
     /// Clearing the text filter keeps the selected scope.
     pub(super) fn request(&self) -> SearchRequest<'_> {
         SearchRequest {
-            filter: if self.key_mode && !self.term.is_empty() {
-                SearchFilter::CitationKey(&self.term)
-            } else {
-                SearchFilter::TitleContains(&self.term)
+            filter: match (self.field, self.term.as_str()) {
+                (_, "") => SearchFilter::TitleContains(""),
+                (SearchField::Title, term) => SearchFilter::TitleContains(term),
+                (SearchField::Author, term) => SearchFilter::AuthorContains(term),
+                (SearchField::Container, term) => SearchFilter::ContainerContains(term),
+                (SearchField::Year, term) => SearchFilter::Year(term),
+                (SearchField::Doi, term) => SearchFilter::Doi(term),
+                (SearchField::Pmid, term) => SearchFilter::Pmid(term),
+                (SearchField::Abstract, term) => SearchFilter::AbstractContains(term),
+                (SearchField::Tag, term) => SearchFilter::TagContains(term),
+                (SearchField::CitationKey, term) => SearchFilter::CitationKey(term),
             },
             sort: self.sort,
             offset: self.offset,
@@ -235,7 +256,7 @@ fn execute(library: &mut Library<SqliteStore>, command: Command) -> Event {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use reference_domain::ReferenceKind;
+    use reference_domain::{Author, ReferenceKind};
 
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -255,24 +276,26 @@ mod tests {
             work: Bibliography {
                 kind: ReferenceKind::Report,
                 title: "A pilot study".into(),
-                authors: Vec::new(),
-                year: None,
-                container_title: None,
-                doi: None,
+                authors: vec![Author::Organization("Research Group".into())],
+                year: Some(2024),
+                container_title: Some("Pilot Journal".into()),
+                doi: Some("10.1234/Example".into()),
+                pmid: Some("12345678".into()),
+                abstract_text: Some("Observed improvement".into()),
             },
         }
     }
 
-    fn search(key_mode: bool, term: &str) -> Command {
-        Command::Search(Query {
-            key_mode,
+    fn query(field: SearchField, term: &str) -> Query {
+        Query {
+            field,
             term: term.into(),
             scope: Scope::All,
             sort: SearchSort::Registration,
             offset: 0,
             limit: 1,
             generation: 7,
-        })
+        }
     }
 
     fn browse(
@@ -283,18 +306,102 @@ mod tests {
             generation: 9,
             result: Ok(page),
         } = submit(Command::Search(Query {
-            key_mode: false,
-            term: "pilot".into(),
             scope,
-            sort: SearchSort::Registration,
-            offset: 0,
             limit: 2,
             generation: 9,
+            ..query(SearchField::Title, "pilot")
         }))?
         else {
             return Err("scope query failed".into());
         };
         Ok(page)
+    }
+
+    #[test]
+    fn every_field_preserves_the_literal_term_and_clears_to_unfiltered() {
+        let term = " Mixed-Case ";
+        for (field, expected) in [
+            (SearchField::Title, SearchFilter::TitleContains(term)),
+            (SearchField::Author, SearchFilter::AuthorContains(term)),
+            (
+                SearchField::Container,
+                SearchFilter::ContainerContains(term),
+            ),
+            (SearchField::Year, SearchFilter::Year(term)),
+            (SearchField::Doi, SearchFilter::Doi(term)),
+            (SearchField::Pmid, SearchFilter::Pmid(term)),
+            (SearchField::Abstract, SearchFilter::AbstractContains(term)),
+            (SearchField::Tag, SearchFilter::TagContains(term)),
+            (SearchField::CitationKey, SearchFilter::CitationKey(term)),
+        ] {
+            assert_eq!(query(field, term).request().filter, expected);
+            assert_eq!(
+                query(field, "").request().filter,
+                SearchFilter::TitleContains("")
+            );
+        }
+    }
+
+    #[test]
+    fn field_search_respects_the_selected_tag_and_trash() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let (worker, events) = Worker::start(dir.path().join("library.sqlite"))?;
+        let submit = submitter(&worker, &events);
+        let (Event::Registered(Ok(id)), Event::Registered(Ok(_))) =
+            (submit(register("alpha"))?, submit(register("beta"))?)
+        else {
+            return Err("registration failed".into());
+        };
+        let Event::LabelSaved(Ok(tag)) = submit(Command::CreateLabel {
+            kind: LabelKind::Tag,
+            name: "Priority".into(),
+        })?
+        else {
+            return Err("tag creation failed".into());
+        };
+        assert!(matches!(
+            submit(Command::SetMembership {
+                label: tag.id,
+                ids: vec![id],
+                assigned: true,
+            })?,
+            Event::MembershipSet(Ok(()))
+        ));
+        let matches = |scope, field, term| -> TestResult<u64> {
+            let Event::Searched {
+                result: Ok(data), ..
+            } = submit(Command::Search(Query {
+                scope,
+                ..query(field, term)
+            }))?
+            else {
+                return Err("search failed".into());
+            };
+            Ok(data.page.total)
+        };
+        let tagged = Scope::Label(tag.id);
+        assert_eq!(matches(Scope::All, SearchField::Author, "group")?, 2);
+        for (field, term) in [
+            (SearchField::Author, "group"),
+            (SearchField::Container, "Journal"),
+            (SearchField::Year, "2024"),
+            (SearchField::Doi, "10.1234/Example"),
+            (SearchField::Pmid, "12345678"),
+            (SearchField::Abstract, "improve"),
+            (SearchField::Tag, "rior"),
+        ] {
+            assert_eq!(matches(tagged, field, term)?, 1, "{field:?}");
+        }
+        assert_eq!(matches(tagged, SearchField::Pmid, "1234")?, 0);
+        assert_eq!(matches(tagged, SearchField::Pmid, "")?, 1);
+        assert!(matches!(
+            submit(Command::MoveToTrash(vec![id]))?,
+            Event::TrashChanged(Ok(()))
+        ));
+        assert_eq!(matches(tagged, SearchField::Abstract, "improve")?, 0);
+        assert_eq!(matches(Scope::Trash, SearchField::Abstract, "improve")?, 1);
+        worker.shutdown().map_err(|_| "shutdown failed")?;
+        Ok(())
     }
 
     #[test]
@@ -311,7 +418,7 @@ mod tests {
             assert!(matches!(events.recv_blocking()?, Event::Registered(Err(e)) if e == failure));
         }
         worker
-            .send(search(false, "PILOT"))
+            .send(Command::Search(query(SearchField::Title, "PILOT")))
             .map_err(|_| "queue closed")?;
         let Event::Searched {
             generation: 7,
@@ -328,7 +435,7 @@ mod tests {
 
         let (worker, events) = Worker::start(path)?;
         worker
-            .send(search(true, "alpha"))
+            .send(Command::Search(query(SearchField::CitationKey, "alpha")))
             .map_err(|_| "queue closed")?;
         assert!(
             matches!(events.recv_blocking()?, Event::Searched { result: Ok(saved), .. } if saved.page == page)
@@ -348,7 +455,7 @@ mod tests {
         let Event::Searched {
             result: Ok(BrowsePage { page, .. }),
             ..
-        } = submit(search(false, "pilot"))?
+        } = submit(Command::Search(query(SearchField::Title, "pilot")))?
         else {
             return Err("title search failed".into());
         };
@@ -381,7 +488,7 @@ mod tests {
         let Event::Searched {
             result: Ok(BrowsePage { page: saved, .. }),
             ..
-        } = submit(search(true, "alpha"))?
+        } = submit(Command::Search(query(SearchField::CitationKey, "alpha")))?
         else {
             return Err("citation key search failed".into());
         };
@@ -551,13 +658,9 @@ mod tests {
         }
         worker
             .send(Command::Search(Query {
-                key_mode: true,
-                term: String::new(),
-                scope: Scope::All,
-                sort: SearchSort::Registration,
                 offset: 1,
-                limit: 1,
                 generation: 8,
+                ..query(SearchField::CitationKey, "")
             }))
             .map_err(|_| "queue closed")?;
         let Event::Searched {

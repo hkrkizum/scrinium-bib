@@ -30,6 +30,8 @@ fn corrected() -> Bibliography {
         year: None,
         container_title: Some("Handbook".into()),
         doi: Some("10.1234/Example".into()),
+        pmid: Some("2147483648".into()),
+        abstract_text: Some("Introduction\n\nFinal paragraph".into()),
     }
 }
 
@@ -50,6 +52,8 @@ fn edit_preserves_identity_author_order_and_other_works_after_reopen() -> TestRe
     let work = Bibliography {
         authors: Vec::new(),
         doi: None,
+        pmid: None,
+        abstract_text: None,
         container_title: None,
         year: Some(2026),
         ..corrected()
@@ -104,6 +108,60 @@ fn a_stale_edit_cannot_overwrite_a_concurrent_author_change() -> TestResult {
         Err(EditError::Conflict)
     ));
     assert_eq!(first.list()?[0].bibliography, work);
+    Ok(())
+}
+
+#[test]
+fn details_only_edits_detect_stale_copies_and_clear_fields_independently() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite");
+    let mut library = seeded(&path)?;
+    let mut other = Library::new(SqliteStore::open(&path)?);
+    let mut previous = library.list()?[0].clone();
+    for (pmid, text) in [
+        (Some("0123"), None),
+        (Some("0123"), Some("First line\nSecond line")),
+        (Some("456"), Some("First line\nSecond line")),
+        (None, Some("First line\nSecond line")),
+        (None, Some("Updated")),
+        (None, None),
+    ] {
+        let mut changed = previous.bibliography.clone();
+        changed.pmid = pmid.map(str::to_owned);
+        changed.abstract_text = text.map(str::to_owned);
+        other.edit(&previous, &changed)?;
+        assert!(matches!(
+            library.edit(&previous, &corrected()),
+            Err(EditError::Conflict)
+        ));
+        previous.bibliography = changed;
+        assert_eq!(library.list()?[0], previous);
+    }
+    let db = Connection::open(path)?;
+    assert!(!db.prepare("SELECT 1 FROM work_details")?.exists([])?);
+    Ok(())
+}
+
+#[test]
+fn failed_details_update_rolls_back_title_and_authors() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite");
+    let mut library = seeded(&path)?;
+    let mut changed = corrected();
+    library.edit(&library.list()?[0], &changed)?;
+    let before = library.list()?;
+    Connection::open(&path)?.execute_batch(
+        "CREATE TRIGGER fail_details BEFORE UPDATE ON work_details
+         BEGIN SELECT RAISE(ABORT, 'details failed'); END;",
+    )?;
+    changed.title = "Replacement".into();
+    changed.authors.clear();
+    changed.pmid = None;
+    assert!(matches!(
+        library.edit(&before[0], &changed),
+        Err(EditError::Storage(_))
+    ));
+    assert_eq!(library.list()?, before);
     Ok(())
 }
 

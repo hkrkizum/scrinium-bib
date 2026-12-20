@@ -10,6 +10,8 @@ pub(crate) struct Draft {
     pub authors: Vec<Author>,
     pub container_title: String,
     pub doi: String,
+    pub pmid: String,
+    pub abstract_text: String,
 }
 
 impl From<&Reference> for Draft {
@@ -23,6 +25,8 @@ impl From<&Reference> for Draft {
             authors: work.authors.clone(),
             container_title: work.container_title.clone().unwrap_or_default(),
             doi: work.doi.clone().unwrap_or_default(),
+            pmid: work.pmid.clone().unwrap_or_default(),
+            abstract_text: work.abstract_text.clone().unwrap_or_default(),
         }
     }
 }
@@ -83,6 +87,8 @@ impl Draft {
                 year,
                 container_title: optional(&self.container_title),
                 doi: optional(&self.doi),
+                pmid: optional(&self.pmid),
+                abstract_text: optional(&self.abstract_text),
             },
         ))
     }
@@ -129,6 +135,8 @@ mod tests {
                 year: Some(2024),
                 container_title: Some("A book".into()),
                 doi: Some("10.1234/Original".into()),
+                pmid: Some("00123456".into()),
+                abstract_text: Some("Background\r\n\n  Findings.\n".into()),
             },
         };
         let mut draft = Draft::from(&original);
@@ -143,8 +151,31 @@ mod tests {
         assert_eq!(key, "study2024a");
         assert_eq!(changed.year, None);
         assert_eq!(changed.doi, None);
+        assert_eq!(changed.pmid, original.bibliography.pmid);
+        assert_eq!(changed.abstract_text, original.bibliography.abstract_text);
         assert_eq!(changed.authors[0], original.bibliography.authors[1]);
         assert_eq!(changed.authors[1], original.bibliography.authors[0]);
+        Ok(())
+    }
+
+    #[test]
+    fn pmid_and_multiline_abstract_can_be_entered_and_cleared() -> Result<(), FormError> {
+        let mut draft = Draft {
+            title: "Study".into(),
+            key: "study2024a".into(),
+            pmid: "00123456".into(),
+            abstract_text: "Methods\n\nResults\n".into(),
+            ..Draft::default()
+        };
+        let (_, work) = draft.parse()?;
+        assert_eq!(work.pmid.as_deref(), Some("00123456"));
+        assert_eq!(work.abstract_text.as_deref(), Some("Methods\n\nResults\n"));
+
+        draft.pmid.clear();
+        draft.abstract_text = " \n\t ".into();
+        let (_, cleared) = draft.parse()?;
+        assert_eq!(cleared.pmid, None);
+        assert_eq!(cleared.abstract_text, None);
         Ok(())
     }
 
@@ -177,6 +208,8 @@ mod tests {
         assert_eq!(work.year, None);
         assert_eq!(work.container_title, None);
         assert_eq!(work.doi, None);
+        assert_eq!(work.pmid, None);
+        assert_eq!(work.abstract_text, None);
         assert!(work.authors.is_empty());
         Ok(())
     }

@@ -2,7 +2,25 @@
 
 [初回の実装計画](initial_implementation_plan_ja.md)の手順 3・4 を画面なしで検証した。[合成文献 A～C](../tests/fixtures/references.json)の表題を検索すると，`うつ` は A だけに，`κ`，`PHQ-9`，`HAM-D` はそれぞれ B だけに一致した。
 
-## 検索方法
+## 画面での検索
+
+[文献管理画面](p1_library_ja.md)で検索欄の左のメニューを開き，「部分一致」または「完全一致」の下から項目を 1 つ選ぶ。検索語を入力し，Enter または「検索」で確定する。検索対象を変えると，入力した語で再検索する。検索語を消すと，選択中のコレクション，タグ，ごみ箱などの範囲を保ったまま全件に戻る。
+
+引用キー以外の項目では英字の大小と全角・半角を区別しない。表示と保存には原文を使う。例えば，抄録に「第１報」と記載した文献は「第1報」で探せる。
+
+| 項目 | 照合方法 | 検索条件の例（`SearchFilter`） |
+| --- | --- | --- |
+| 表題 | 部分一致。空文字列で絞り込みを解除する | `TitleContains("phq-9")` |
+| 著者 | 個人は「姓 名」，団体は団体名の部分一致。複数の著者にはまたがらない | `AuthorContains("山田")` |
+| 掲載誌 | 掲載誌・収録書の部分一致 | `ContainerContains("雑誌")` |
+| 抄録 | 複数行の本文の部分一致 | `AbstractContains("第1報")` |
+| タグ | タグ名の部分一致。コレクション名は対象外 | `TagContains("phq")` |
+| 出版年 | 年全体が一致。年不明は除く | `Year("2024")` |
+| DOI | 前後の空白と `DOI:` や `https://doi.org/` などの接頭辞を除いて完全一致 | `Doi("10.1234/abc-007")` |
+| PMID | 前後の空白を除き，先頭のゼロを含めて完全一致 | `Pmid("00123456")` |
+| 引用キー | 大小文字や末尾の空白も含めて完全一致 | `CitationKey("study2024b")` |
+
+## プログラムからの検索
 
 [登録に使ったライブラリ](p1_registration_ja.md)の `Library::search` に[検索条件と取得範囲](../crates/reference-application/src/search.rs)を渡す。次の例では，表題に `phq-9` を含む文献を出版年の新しい順に最大 50 件取得する。
 
@@ -18,10 +36,7 @@ let page = library.search(SearchRequest {
 })?;
 ```
 
-| 検索条件 | 照合方法 |
-| --- | --- |
-| `SearchFilter::TitleContains("phq-9")` | 英字の大小と全角・半角を区別せず，部分一致で検索して原題を返す。空文字列で全件を表示する |
-| `SearchFilter::CitationKey("study2024b")` | 大小文字や末尾の空白も含めて完全一致で照合する |
+画面で入力を消したときは，どの項目を選んでいても `SearchFilter::TitleContains("")` を渡す。ほかの項目に直接空文字列を渡すと 0 件になる。
 
 並べ替えは登録順，原題のバイナリ順，出版年の降順から選べる。同順位は内部 ID の昇順とし，年不明は出版年順の末尾に置く。`records` は指定範囲の文献，`total` は範囲を適用する前の総件数を表す。両方を同じトランザクションで取得する。
 
@@ -29,13 +44,15 @@ let page = library.search(SearchRequest {
 
 ## 索引と保存データ
 
-[SQLite の検索処理](../crates/reference-storage/src/search.rs)は，接続ごとに初回の表題検索で一時索引を作る。表題と検索語を Unicode NFKC で正規化し，小文字に変換する。正規化後に 3 文字以上ある語は FTS5 の trigram で候補を絞り，文字列の連続を確認する。1～2 文字の語とヌル文字を含む語は正規化した列を直接照合する。
+[第 4 版への移行](p1_trash_ja.md#第-4-版への移行と復旧)で，PMID と抄録の保存先を追加した。どちらも省略できる。旧版から引き継いだ文献は，必要に応じて[書誌編集](p1_edit_ja.md)で追記できる。
 
-第 1 版・第 2 版の保存ファイルは，[ごみ箱の追加に伴う移行](p1_trash_ja.md)で第 3 版になる。同じ接続で登録した文献は，次の表題検索で索引内の最大 ID を超える分を追加する。[書誌編集](p1_edit_ja.md)で索引にある表題を変更した場合は，書誌と同じトランザクションで該当行を更新する。
+[SQLite の検索処理](../crates/reference-storage/src/search.rs)は，表題，著者，掲載誌・収録書，抄録，DOI，PMID の検索時に，[接続ごとの一時索引](../crates/reference-storage/src/index.rs)を作る。検索対象と検索語を Unicode NFKC で正規化し，小文字に変換する。正規化後に 3 文字以上ある語は FTS5 の trigram で候補を絞ってから，部分一致または完全一致を確認する。1～2 文字の語とヌル文字を含む語は正規化した列を直接照合する。
 
-ごみ箱の文献も表題索引に残す。`Library::search` と `Library::browse` は通常の文献だけを，`Library::browse_trash` はごみ箱の文献だけを対象にしてから，総件数と表示範囲を求める。完全削除時は同じトランザクションで対象の索引行も削除する。
+出版年と引用キーは書誌の列を直接照合する。タグは最新の名前と所属から検索する。複数の著者やタグが一致しても，文献 1 件につき 1 行だけを返す。
 
-別の接続からの書き込みは `PRAGMA main.data_version` で検出し，次の空でない表題検索で索引全体を作り直す。接続を閉じると索引は消える。`Library::rebuild_search_index` を呼ぶと接続中でも原題から作り直せる。
+同じ接続で登録した文献は，次に索引を使うときに追加する。索引にある文献を編集した場合は，書誌と同じトランザクションで該当行を更新する。別の接続からの書き込みは `PRAGMA main.data_version` で検出し，次に索引を使うときに全体を作り直す。接続を閉じると索引は消える。`Library::rebuild_search_index` を呼ぶと接続中でも保存した書誌から作り直せる。
+
+ごみ箱の文献も索引に残す。`Library::search` と `Library::browse` は通常の文献だけを，`Library::browse_trash` はごみ箱の文献だけを対象にしてから，総件数と表示範囲を求める。完全削除時は同じトランザクションで対象の索引行も削除する。
 
 ## 試験結果
 
@@ -43,7 +60,7 @@ let page = library.search(SearchRequest {
 
 ```sh
 cargo test --locked -p reference-storage --test search
-mise run check
+mise run QA-full
 ```
 
 | 要件 ID | 試験 ID | 操作と期待値 | 実測値 | 判定 |
@@ -58,6 +75,30 @@ mise run check
 | FIND-02 | `rebuilding_and_reopening_keep_the_same_short_and_long_matches` | 索引の再構築と再接続の前後で結果を照合する | 短語・長語とも結果が一致し，保存ファイルの全バイトも一致 | 合格 |
 | FIND-02，UI-01 の一部 | `out_of_order_responses_cannot_overwrite_the_latest_search` | 最新の応答の前後に古い応答を渡す | 古い結果を両方とも破棄し，最新の B だけを保持 | 合格 |
 
+## 検索項目を増やした後の試験
+
+同じ環境で検索の結合テスト 19 件が合格した。画面側は GPUI 0.3.0，GPUI Kit 1.0.0 のデスクトップ用シェルで `mise run library:check` を実行した。
+
+| 要件 ID | 試験 ID と証跡 | 操作と期待値 | 実測値 | 判定 |
+| --- | --- | --- | --- | --- |
+| FIND-01 | `search_distinguishes_people_organizations_publications_and_years` | 姓，団体名，掲載誌，年で絞る。著者をまたぐ語や年の一部を除く | 山田は A・B，研究班は C。著者をまたぐ語と 3 桁の年は 0 件 | 合格 |
+| FIND-01 | `identifiers_match_whole_values_and_abstracts_match_literal_text` | DOI と PMID の表記を変え，抄録を記号や短語で検索する | URL，接頭辞付き DOI，前後に改行などがある PMID で同じ 1 件。識別子の一部は 0 件。抄録の引用符も照合し原文を保持 | 合格 |
+| FIND-01・02 | `tag_search_combines_with_collection_paging_changes_and_trash` | 同名のコレクションとタグを作り，タグを改名してごみ箱へ移す | タグに一致する文献は 2 件，コレクション内は 1 件。改名後の 1 件を移すと通常 0 件，ごみ箱 1 件 | 合格 |
+| FIND-02 | `changing_only_metadata_refreshes_each_field_locally_and_on_other_connections` | 表題を変えずに 6 項目を編集し，別の接続と再構築後も照合する | すべての項目で編集後は A だけが一致。元に戻すと 0 件 | 合格 |
+| LIB-01，DATA-03 | [FIND-05](../crates/reference-storage/tests/registration.rs)，[FIND-06](../crates/reference-storage/tests/edit.rs) | 先頭のゼロと改行を保存し，片方を消す。保存失敗と同時編集を試す | 旧版の編集内容による上書きを拒否。保存失敗時に書誌と著者をまとめて復旧 | 合格 |
+| FIND-01・02 | [FIND-07](../tools/gpui-probe/src/bin/library/form.rs)，[FIND-08](../tools/gpui-probe/src/bin/library/worker.rs) | 9 項目の切替と解除，分類内とごみ箱での絞り込みを確認する | 検索語を消しても選択中のタグ内は 1 件。移動後の抄録検索はタグ内 0 件，ごみ箱 1 件 | 合格 |
+
+### Linux でのオフライン画面試験
+
+外部ネットワークを遮断し，Xvfb の 1310 × 780 の画面で開発用ビルドを起動した。第 3 版の合成文献 A～C を複製し，A と B にタグ「PHQ-9」，A にコレクション「尺度研究」が付いた状態から始めた。日本語は貼り付けて入力した。
+
+| 要件 ID | 試験 ID | 操作と期待値 | 実測値と証跡 | 判定 |
+| --- | --- | --- | --- | --- |
+| FIND-01，LIB-01 | GUI-FIND-01 | 著者「山田」で A・B を表示し，B に DOI の URL，PMID，2 行の抄録を保存する | 2 件から B を編集できた。再起動後も `work_details` の PMID は `00123456`，抄録の全角数字と改行も一致 | 合格 |
+| FIND-01 | GUI-FIND-02 | 再起動前後に識別子の全体と抄録の一部で B を探す | `doi:10.1234/ABC-007` と `10.1234/abc-007`，PMID 全体，「第1報」は B のみ。PMID の `123456` は 0 件 | 合格 |
+| FIND-01・02 | GUI-FIND-03 | 検索項目と範囲を切り替え，件数と引用キーを確認する | 表題「κ」と引用キー `study2024b` は B，掲載誌「雑誌」は A・B，出版年「２０２５」は C。タグ「ｐｈｑ」は A・B，「尺度研究」内では A のみ。「第1報」を抄録から表題に切り替えると 0 件，解除後は 3 件 | 合格 |
+| DATA-03，PRIV-01 の一部 | GUI-FIND-04 | 終了後に復旧用コピーと移行後のファイルを読み取り専用で照合する | 著者 3 件，分類 4 件，所属 5 件が一致。両方とも `integrity_check` は `ok`，外部キー違反 0 件。アプリの標準出力・標準エラーは計 0 バイト | 合格 |
+
 ## 残課題
 
-今後は著者，掲載誌，年，DOI，PMID，抄録，タグにも検索対象を広げる。Windows 実機の画面操作と，10 万件での索引作成・再構築時間や検索速度の測定は未実施。
+Windows 実機の IME と画面操作，10 万件での索引作成・再構築時間や検索速度の測定は未実施。複数条件を組み合わせて保存する機能は P3 で扱う。

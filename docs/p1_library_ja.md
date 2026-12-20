@@ -14,7 +14,7 @@ mise run library
 
 `mise run library` は `local/scrinium.sqlite3` を開く。ファイルがなければ新規作成する。起動時に試験データは投入しない。描画診断だけを行う `mise run gpu:gpui` は従来どおり約 1 秒で終了する。
 
-第 1 版・第 2 版の既存ファイルを開くと，復旧用コピーを保存してから第 3 版へ自動で移行する。[移行と復旧の手順](p1_trash_ja.md)を参照する。
+第 1～3 版の既存ファイルを開くと，復旧用コピーを保存してから第 4 版へ自動で移行する。[移行と復旧の手順](p1_trash_ja.md)を参照する。
 
 別のファイルを使う場合は，次のように保存先を指定する。試験用には未使用のファイル名を選ぶ。ビルド後は外部ネットワークを遮断してから実行できる。
 
@@ -25,9 +25,9 @@ tools/gpui-probe/target/debug/scrinium-bib ./p1-test.sqlite3
 
 ## 操作
 
-1. 「文献を登録」で種類を選び，表題と引用キーを入力する。年，著者，掲載誌・収録書，DOI は省略できる。「著者を追加」で個人と団体を混在させ，矢印で並べ替えられる。
+1. 「文献を登録」で種類を選び，表題と引用キーを入力する。出版年，著者，掲載誌・収録書，DOI，PMID，抄録は省略できる。「著者を追加」で個人と団体を混在させ，矢印で並べ替えられる。
 2. 「登録する」を押す。引用キーが重複したら，入力欄に残った値を修正してもう一度押す。登録欄で Enter を押しても保存しない。
-3. 「表題」か「引用キー」を選び，検索語を入力して「検索」または Enter で確定する。表題は部分一致，引用キーは完全一致で検索する。検索語を消すと選択中の分類の全件に戻る。「すべての文献」を押すと分類による絞り込みが外れる。
+3. 検索欄の左で[検索対象](p1_search_ja.md)を選ぶ。表題，著者，掲載誌，抄録，タグは部分一致，出版年，DOI，PMID，引用キーは完全一致で検索する。検索語を入力して「検索」または Enter で確定する。項目を切り替えると同じ語で再検索する。検索語を消すと選択中の範囲の全件に戻る。
 4. 一覧は 50 件ずつ表示する。行を選択して登録順，出版年順，表題順を切り替える。選択の判定には内部 ID を使う。
 5. ウィンドウを閉じ，同じファイルを開き直して，件数と検索結果を照合する。
 
@@ -69,8 +69,10 @@ Debian 13 x86_64，Rust 1.100.1，GPUI 0.3.0，GPUI Kit 1.0.0，rusqlite 0.44.0�
 
 ```sql
 SELECT w.id, w.citation_key, w.kind, w.title, w.year, w.container_title, w.doi,
-       a.position, a.family, a.given_name, a.organization
-FROM works AS w LEFT JOIN authors AS a ON a.work_id = w.id
+       d.pmid, d.abstract_text, a.position, a.family, a.given_name, a.organization
+FROM works AS w
+LEFT JOIN work_details AS d ON d.work_id = w.id
+LEFT JOIN authors AS a ON a.work_id = w.id
 ORDER BY w.id, a.position;
 ```
 

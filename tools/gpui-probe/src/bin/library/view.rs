@@ -10,14 +10,18 @@ use gpui_kit::{
         button::{Button, ButtonVariants as _},
         checkbox::Checkbox,
         h_flex,
-        input::Input,
+        input::{Input, Textarea},
+        menu::{DropdownMenu as _, PopupMenuItem},
         v_flex,
     },
 };
 use reference_application::SearchSort;
 use reference_domain::{Author, LabelKind, Reference, ReferenceKind};
 
-use crate::{AuthorFields, Editor, LibraryView, TextField, label, worker::Scope};
+use crate::{
+    AuthorFields, Editor, LibraryView, TextField, label,
+    worker::{Scope, SearchField},
+};
 
 pub(super) const ACCENT: u32 = 0x14796a;
 const INK: u32 = 0x1c303f;
@@ -303,7 +307,7 @@ impl LibraryView {
                     .flex_1()
                     .min_h_0()
                     .p_6()
-                    .gap_4()
+                    .gap_3()
                     .child(
                         h_flex()
                             .justify_between()
@@ -320,7 +324,25 @@ impl LibraryView {
                     )
                     .child(self.authors(cx))
                     .child(editor.field("container", &editor.container).flex_none())
-                    .child(editor.field("DOI", &editor.doi).flex_none()),
+                    .child(
+                        h_flex()
+                            .flex_none()
+                            .gap_3()
+                            .child(editor.field("DOI", &editor.doi))
+                            .child(editor.field("PMID", &editor.pmid).flex_none().w(px(124.))),
+                    )
+                    .child(
+                        v_flex()
+                            .flex_none()
+                            .gap_1()
+                            .child(caption("abstract"))
+                            .child(
+                                Textarea::new(&editor.abstract_text)
+                                    .h(px(94.))
+                                    .aria_label(label("abstract"))
+                                    .disabled(editor.saving),
+                            ),
+                    ),
             )
             .child(
                 v_flex()
@@ -344,29 +366,61 @@ impl LibraryView {
             )
     }
 
+    fn field_menu(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let selected = self.query.field;
+        let view = cx.entity();
+        Button::new("search-field")
+            .outline()
+            .w(px(114.))
+            .label(label(selected.labels().0))
+            .accessibility_label(label("search-field"))
+            .dropdown_caret(true)
+            .dropdown_menu(move |mut menu, _, _| {
+                menu = menu.min_w(px(176.)).label(label("search-contains"));
+                for field in [
+                    SearchField::Title,
+                    SearchField::Author,
+                    SearchField::Container,
+                    SearchField::Abstract,
+                    SearchField::Tag,
+                    SearchField::Year,
+                    SearchField::Doi,
+                    SearchField::Pmid,
+                    SearchField::CitationKey,
+                ] {
+                    if field == SearchField::Year {
+                        menu = menu.separator().label(label("search-exact"));
+                    }
+                    let (name, hint) = field.labels();
+                    let view = view.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(label(name))
+                            .checked(field == selected)
+                            .on_click(move |_, window, cx| {
+                                view.update(cx, |this, cx| {
+                                    if this.search.read(cx).is_composing() {
+                                        return;
+                                    }
+                                    this.query.field = field;
+                                    this.search.update(cx, |input, cx| {
+                                        input.set_placeholder(label(hint), window, cx);
+                                        input.focus(window, cx);
+                                    });
+                                    this.search(cx);
+                                })
+                            }),
+                    );
+                }
+                menu
+            })
+    }
+
     fn tools(&self, cx: &Context<Self>) -> Div {
         let scope = self
             .classification
             .labels
             .iter()
             .find(|item| Scope::Label(item.id) == self.query.scope);
-        let filter = h_flex()
-            .gap_1()
-            .children([("title", false), ("key", true)].map(|(name, key)| {
-                choice(name, self.query.key_mode == key).on_click(cx.listener(
-                    move |this, _, window, cx| {
-                        this.query.key_mode = key;
-                        this.search.update(cx, |input, cx| {
-                            input.set_placeholder(
-                                label(if key { "search-key" } else { "search-title" }),
-                                window,
-                                cx,
-                            )
-                        });
-                        this.search(cx);
-                    },
-                ))
-            }));
         let sort = h_flex().gap_1().children(
             [
                 ("registered-order", SearchSort::Registration),
@@ -415,7 +469,7 @@ impl LibraryView {
             .child(
                 h_flex()
                     .gap_2()
-                    .child(filter)
+                    .child(self.field_menu(cx))
                     .child(
                         div().flex_1().min_w_0().child(
                             Input::new(&self.search)
@@ -764,6 +818,22 @@ impl LibraryView {
             )
             .child(div().font_weight(FontWeight::SEMIBOLD).child(label(title)))
             .when_some(hint, |panel, hint| panel.child(caption(hint)))
+    }
+}
+
+impl SearchField {
+    fn labels(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Title => ("title", "search-title"),
+            Self::Author => ("author", "search-author"),
+            Self::Container => ("publication", "search-container"),
+            Self::Year => ("year", "search-year"),
+            Self::Doi => ("DOI", "search-doi"),
+            Self::Pmid => ("PMID", "search-pmid"),
+            Self::Abstract => ("abstract", "search-abstract"),
+            Self::Tag => ("tag", "search-tag"),
+            Self::CitationKey => ("key", "search-key"),
+        }
     }
 }
 

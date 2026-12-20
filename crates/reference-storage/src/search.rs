@@ -3,13 +3,64 @@ use reference_application::{
 };
 use reference_domain::{LabelId, Reference, ReferenceId};
 use rusqlite::{Transaction, params, params_from_iter};
-use unicode_normalization::UnicodeNormalization;
 
-use crate::{Result, SqliteStore, read_records};
+use crate::{Result, SqliteStore, index, read_records};
 
 enum Scope {
     Active(Option<LabelId>),
     Trash,
+}
+
+// Only fixed column names from the enum enter SQL. A bound FTS phrase
+// narrows the candidates, then a literal comparison verifies the full term.
+fn predicate(
+    tx: &Transaction<'_>,
+    filter: SearchFilter<'_>,
+    version: &mut Option<i64>,
+) -> Result<(String, String)> {
+    let (column, term) = match filter {
+        SearchFilter::TitleContains("") => return Ok(("?1 = ''".into(), String::new())),
+        SearchFilter::TitleContains(s) => ("title", index::normalized(s)),
+        SearchFilter::AuthorContains(s) => ("authors", index::author(s)),
+        SearchFilter::ContainerContains(s) => ("container", index::normalized(s)),
+        SearchFilter::AbstractContains(s) => ("summary", index::normalized(s)),
+        SearchFilter::Doi(s) => ("doi", index::doi(s)),
+        SearchFilter::Pmid(s) => ("pmid", index::trimmed(s)),
+        SearchFilter::Year(year) => {
+            return Ok(("CAST(w.year AS TEXT) = ?1".into(), index::trimmed(year)));
+        }
+        SearchFilter::CitationKey(key) => {
+            return Ok(("w.citation_key = ?1".into(), key.to_owned()));
+        }
+        SearchFilter::TagContains(s) => {
+            // Read live tag names so a rename never rewrites every linked work.
+            return Ok((
+                "?1 <> '' AND w.id IN (SELECT work_id FROM work_labels WHERE label_id IN (
+                SELECT id FROM labels WHERE kind = 'tag' AND instr(search_text(name), ?1) > 0
+            ))"
+                .into(),
+                index::normalized(s),
+            ));
+        }
+    };
+    if term.is_empty() {
+        return Ok(("?1 <> ''".into(), term));
+    }
+    *version = Some(index::sync(tx, *version)?);
+    let check = if matches!(filter, SearchFilter::Doi(_) | SearchFilter::Pmid(_)) {
+        format!("{column} = ?1")
+    } else {
+        format!("instr({column}, ?1) > 0")
+    };
+    let candidate = if term.chars().nth(2).is_none() || term.contains('\0') {
+        String::new()
+    } else {
+        format!(r#"{column} MATCH ('"' || replace(?1, '"', '""') || '"') AND "#)
+    };
+    Ok((
+        format!("w.id IN (SELECT rowid FROM temp.search_index WHERE {candidate}{check})"),
+        term,
+    ))
 }
 
 impl SqliteStore {
@@ -22,21 +73,13 @@ impl SqliteStore {
     ) -> Result<T> {
         let tx = self.db.transaction()?;
         let mut indexed_version = self.indexed_version;
-        let (predicate, term) = match request.filter {
-            SearchFilter::TitleContains("") => ("?1 = ''", String::new()),
-            SearchFilter::TitleContains(term) => {
-                indexed_version = Some(sync_titles(&tx, indexed_version)?);
-                let term = normalized(term);
-                (title_predicate(&term), term)
-            }
-            SearchFilter::CitationKey(key) => ("w.citation_key = ?1", key.to_owned()),
-        };
+        let (predicate, term) = predicate(&tx, request.filter, &mut indexed_version)?;
         let order = match request.sort {
             SearchSort::Registration => "w.id",
             SearchSort::Title => "w.title, w.id",
             SearchSort::YearDescending => "w.year DESC NULLS LAST, w.id",
         };
-        // The title index covers both scopes. A move only changes membership,
+        // The search index covers both scopes. A move only changes membership,
         // so restoration never needs to reinsert an older ID into the index.
         let (visibility, label_id) = match scope {
             Scope::Active(label) => (
@@ -131,7 +174,7 @@ impl ReferenceSearch for SqliteStore {
 
     fn rebuild_search_index(&mut self) -> Result<()> {
         let tx = self.db.transaction()?;
-        let version = sync_titles(&tx, None)?;
+        let version = index::sync(&tx, None)?;
         tx.commit()?;
         self.indexed_version = Some(version);
         Ok(())
@@ -149,57 +192,4 @@ fn browse_page(
         trash_entries,
         page,
     })
-}
-
-fn normalized(text: &str) -> String {
-    text.nfkc().flat_map(char::to_lowercase).collect()
-}
-
-fn title_predicate(term: &str) -> &'static str {
-    if term.chars().nth(2).is_none() || term.contains('\0') {
-        return "w.id IN (SELECT rowid FROM temp.title_index WHERE instr(title, ?1) > 0)";
-    }
-    // Quote the term as a single FTS phrase. Check candidates literally because
-    // the trigram tokenizer can skip embedded NULs in the stored text.
-    r#"w.id IN (
-        SELECT rowid FROM temp.title_index
-        WHERE title_index MATCH ('"' || replace(?1, '"', '""') || '"')
-          AND instr(title, ?1) > 0
-    )"#
-}
-
-/// Update only existing rows. Inserting a new row here could skip earlier
-/// registrations when the next search picks up after the highest indexed ID.
-pub(super) fn update_title(tx: &Transaction<'_>, id: i64, title: &str) -> Result<()> {
-    tx.execute(
-        "UPDATE temp.title_index SET title = ?1 WHERE rowid = ?2",
-        (normalized(title), id),
-    )?;
-    Ok(())
-}
-
-fn sync_titles(tx: &Transaction<'_>, indexed_version: Option<i64>) -> Result<i64> {
-    // Read the version in the same transaction as the rows. Only commits
-    // from other connections change it, and those can edit any existing ID.
-    let version = tx.pragma_query_value(Some("main"), "data_version", |row| row.get(0))?;
-    if indexed_version != Some(version) {
-        tx.execute_batch(
-            "DROP TABLE IF EXISTS temp.title_index;
-             CREATE VIRTUAL TABLE temp.title_index
-             USING fts5(title, tokenize='trigram case_sensitive 1')",
-        )?;
-    }
-    let mut pending = tx.prepare(
-        "SELECT id, title FROM works
-         WHERE id > coalesce((SELECT rowid FROM temp.title_index ORDER BY rowid DESC LIMIT 1), 0)
-         ORDER BY id",
-    )?;
-    let mut insert = tx.prepare("INSERT INTO temp.title_index(rowid, title) VALUES (?1, ?2)")?;
-    let mut rows = pending.query([])?;
-    while let Some(row) = rows.next()? {
-        let id: i64 = row.get(0)?;
-        let title: String = row.get(1)?;
-        insert.execute((id, normalized(&title)))?;
-    }
-    Ok(version)
 }

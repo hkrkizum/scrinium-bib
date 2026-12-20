@@ -1,6 +1,6 @@
 mod support;
 
-use reference_application::{Library, RegistrationError};
+use reference_application::{Library, RegistrationError, TrashEntry};
 use reference_domain::{Author, Bibliography, ReferenceKind};
 use reference_storage::SqliteStore;
 use rusqlite::Connection;
@@ -68,7 +68,63 @@ fn undated_work() -> Bibliography {
         year: None,
         container_title: None,
         doi: None,
+        pmid: None,
+        abstract_text: None,
     }
+}
+
+#[test]
+fn optional_details_preserve_spelling_and_line_breaks_until_purge() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite");
+    let work = Bibliography {
+        pmid: Some("00123456".into()),
+        abstract_text: Some("  \u{6982}\u{8981}\r\n\tA's \"quote\"\n%_* \u{03b1}\0B  ".into()),
+        ..undated_work()
+    };
+    let mut library = Library::new(SqliteStore::open(&path)?);
+    let work_id = library.register("study", &work)?;
+    library.move_to_trash(&[work_id])?;
+    drop(library);
+    let db = Connection::open(&path)?;
+    let entry = || -> TestResult<TrashEntry> {
+        let id = db.query_row(
+            "SELECT id FROM trash WHERE work_id = ?1",
+            [work_id.0],
+            |row| row.get(0),
+        )?;
+        Ok(TrashEntry { work_id, id })
+    };
+    let mut library = Library::new(SqliteStore::open(&path)?);
+    library.restore(&[entry()?])?;
+    assert_eq!(library.list()?[0].bibliography, work);
+    library.move_to_trash(&[work_id])?;
+    library.delete_permanently(&[entry()?])?;
+    assert!(!db.prepare("SELECT 1 FROM work_details")?.exists([])?);
+    Ok(())
+}
+
+#[test]
+fn failed_details_insert_rolls_back_work_and_authors() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite");
+    let mut library = Library::new(SqliteStore::open(&path)?);
+    let db = Connection::open(&path)?;
+    db.execute_batch(
+        "CREATE TRIGGER fail_details BEFORE INSERT ON work_details
+         BEGIN SELECT RAISE(ABORT, 'details failed'); END;",
+    )?;
+    let work = Bibliography {
+        pmid: Some("12345".into()),
+        ..undated_work()
+    };
+    assert!(matches!(
+        library.register("study", &work),
+        Err(RegistrationError::Storage(_))
+    ));
+    assert!(library.list()?.is_empty());
+    assert!(!db.prepare("SELECT 1 FROM authors")?.exists([])?);
+    Ok(())
 }
 
 #[test]

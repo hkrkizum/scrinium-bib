@@ -76,9 +76,23 @@ family	姓
 given	名
 organization	団体名
 container	掲載誌・収録書
+abstract	抄録
+abstract-hint	抄録を入力
+tag	タグ
+publication	掲載誌
 title-hint	文献の表題
 key-hint	例）study2024a
 search-title	表題の一部を入力
+search-field	検索対象を選択
+search-contains	部分一致
+search-exact	完全一致
+search-author	著者名・団体名の一部を入力
+search-container	掲載誌・収録書名の一部を入力
+search-abstract	抄録の一部を入力
+search-tag	タグ名の一部を入力
+search-year	出版年を完全一致で検索
+search-doi	DOI を完全一致で検索
+search-pmid	PMID を完全一致で検索
 search-key	引用キーを完全一致で検索
 search	検索
 searching	検索中…
