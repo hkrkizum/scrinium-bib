@@ -5,6 +5,7 @@
 mod classification;
 mod editor_settings;
 mod form;
+mod imports;
 mod layout;
 mod metadata_editor;
 mod pagination;
@@ -217,6 +218,7 @@ struct EditSession {
 }
 
 struct LibraryView {
+    database: PathBuf,
     worker: Option<Worker>,
     editor_settings: EditorSettings,
     editor: Editor,
@@ -237,6 +239,7 @@ struct LibraryView {
 
 impl LibraryView {
     fn new(
+        database: PathBuf,
         worker: Worker,
         events: async_channel::Receiver<Event>,
         editor_settings: EditorSettings,
@@ -291,11 +294,13 @@ impl LibraryView {
         let closing = view.clone();
         window.on_window_should_close(cx, move |_, cx| {
             let this = closing.read(cx);
-            !this.editor.saving && !this.classification.busy()
+            !this.editor.saving && !this.classification.busy() && cx.windows().len() <= 1
         });
         let library_id = window.window_handle().window_id();
         cx.on_window_closed(move |cx, id| {
             if id != library_id {
+                // Imports and file changes use separate database connections.
+                view.update(cx, |this, cx| this.load(this.query.offset, cx));
                 return;
             }
             let worker = view.update(cx, |this, _| this.worker.take());
@@ -314,6 +319,7 @@ impl LibraryView {
         })
         .detach();
         let mut this = Self {
+            database,
             worker: Some(worker),
             editor: Editor::new(Draft::default(), &editor_settings, window, cx),
             editor_settings,
@@ -670,7 +676,8 @@ fn launch() -> Result<(), &'static str> {
     };
     let editor_settings = EditorSettings::load(&path);
     let layout = layout::Layout::load(&path);
-    let (worker, events) = Worker::start(path).map_err(|_| "Library worker unavailable.")?;
+    let (worker, events) =
+        Worker::start(path.clone()).map_err(|_| "Library worker unavailable.")?;
     gpui_kit::application()
         .with_quit_mode(gpui::QuitMode::Explicit)
         .with_assets(gpui_kit::assets::AllAssets)
@@ -704,7 +711,9 @@ fn launch() -> Result<(), &'static str> {
             };
             let opening = gpui_kit::open_window(options, cx, move |window, cx| {
                 window.set_window_title("Scrinium Bib");
-                cx.new(|cx| LibraryView::new(worker, events, editor_settings, layout, window, cx))
+                cx.new(|cx| {
+                    LibraryView::new(path, worker, events, editor_settings, layout, window, cx)
+                })
             });
             cx.spawn(async move |_| {
                 if opening.await.is_err() {

@@ -21,7 +21,7 @@ name            = "gpui-probe"
 paths           = ["tools/gpui-probe/src/main.rs"]
 
 [[layers]]
-allow = ["application", "domain", "storage"]
+allow = ["application", "domain", "import", "storage"]
 dependency_mode = "opt-in"
 external_allow = [
   "async_channel",
@@ -29,6 +29,7 @@ external_allow = [
   "gpui_kit",
   "reference_application",
   "reference_domain",
+  "reference_import",
   "reference_storage",
   "tempfile",
 ]

@@ -82,6 +82,16 @@ fn header(view: &LibraryView, narrow: bool, cx: &Context<LibraryView>) -> Div {
                 .child("Scrinium"),
         )
         .child(div().flex_1())
+        .child(
+            Button::new("import-open")
+                .outline()
+                .small()
+                .label(label("import-open"))
+                .disabled(view.unavailable || view.editor.saving)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    crate::imports::open_import(this.database.clone(), cx)
+                })),
+        )
         .when(narrow && !view.in_trash(), |bar| {
             bar.child(
                 Button::new("switch-panel")

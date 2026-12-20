@@ -135,3 +135,76 @@ pane-widths	左右のペイン幅
 done	完了
 advanced	複合検索
 advanced-hint	例　mesh:Mice AND year:2020..2024 AND pdf:main
+import-open	取込
+import-title	文献ファイルの取込
+import-guide	読取後に文献ごとの内容と処理を確認できます。確定するまでライブラリは変わりません。
+import-path-hint	文献ファイルのパスを入力してください。
+import-root-hint	添付を取り込む場合は，PDF の保存元を指定してください。
+import-source-hint	空欄の場合は拡張子を除いたファイル名を使います。
+import-source-help	ファイル名を変えて再取込するときは，初回と同じ取込元名を指定してください。
+import-file	文献ファイル
+import-format	形式・文字コード
+import-source	取込元名
+import-root	添付元フォルダー
+import-browse	ファイルを選択
+import-directory	フォルダーを選択
+import-history	取込履歴
+import-history-help	既存の件数には更新分を含みます。中断後は同じ取込元名でファイルをもう一度読み込んでください。
+import-history-empty	取込履歴はありません。
+import-history-error	履歴を取得できませんでした。
+import-close	閉じる
+import-preview	取込プレビュー
+import-reading	読み込んでいます…
+import-new	新規
+import-existing	登録済み
+import-changed	差異あり
+import-ambiguous	重複候補
+import-trashed	ごみ箱内
+import-invalid	登録不可
+import-conflict	キー重複
+import-insert	新規登録
+import-keep	既存を保持
+import-update	上書き
+import-separate	別文献で登録
+import-skip	見送る
+import-action	処理
+import-clear	全件を見送る
+import-defaults	初期選択に戻す
+import-record	元の ID
+import-original	前回の取込原文を表示
+import-hide-original	前回の原文を閉じる
+import-original-none	保存された原文はありません。
+import-original-error	前回の原文を取得できませんでした。
+import-raw	取込元の原文
+import-current	既存の文献
+import-links	添付候補
+import-before	現在
+import-after	取込元
+import-back	入力に戻る
+import-apply	取込を確定
+import-confirm	上書きして取り込む
+import-overwrite-warning	「上書き」にした文献の書誌全体が置き換わります。元ファイルにない項目や手作業の訂正も失われます。
+import-progress	取込中
+import-stop	取込を中断
+import-stopped	取込を中断しました。確定済みの文献は保存されています。
+import-done	取込処理が終了しました。
+import-total	対象
+import-matched	既存
+import-updated	更新
+import-review	要確認
+import-failed	失敗
+import-pending	未処理
+import-attached	添付済み
+import-missing	添付欠落
+import-read-error	読み込めません。パス，形式，文字コード（UTF-8），ファイルの内容を確認してください。
+import-write-error	取込を完了できませんでした。履歴を確認し，再度プレビューしてください。
+import-picker-error	選択できませんでした。パスを直接入力してください。
+import-unmapped	対応先が不明な項目を元の項目名で保持しています。
+import-check-date	出版日の表記を確認してください。
+import-check-doi	異なる DOI が指定されています。
+import-check-type	元の文献タイプを確認してください。
+import-check-tex	変換できない TeX コマンドがあります。原文を確認してください。
+import-custom	EndNote の独自欄を既定の設定で解釈しました。割当先を確認してください。
+import-author-detail	対応する著者が不明な所属または識別子があります。
+import-check-end	RIS の終端記号がありません。文献の区切りを確認してください。
+import-check-pmid	異なる PMID が指定されています。

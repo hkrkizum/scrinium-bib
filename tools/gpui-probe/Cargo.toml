@@ -34,6 +34,7 @@ library = [
   "dep:gpui-kit",
   "dep:reference-application",
   "dep:reference-domain",
+  "dep:reference-import",
   "dep:reference-storage",
   "dep:tempfile",
 ]
@@ -45,6 +46,7 @@ gpui-kit              = { optional = true, version = "=1.0.0" }
 gpui_platform         = { features = ["wayland", "x11"], version = "=0.3.0" }
 reference-application = { optional = true, path = "../../crates/reference-application", version = "0.1.0" }
 reference-domain      = { optional = true, path = "../../crates/reference-domain", version = "0.1.0" }
+reference-import      = { optional = true, path = "../../crates/reference-import", version = "0.1.0" }
 reference-storage     = { optional = true, path = "../../crates/reference-storage", version = "0.1.0" }
 tempfile              = { optional = true, version = "3" }
 
