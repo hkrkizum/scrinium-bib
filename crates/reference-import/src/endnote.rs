@@ -175,7 +175,7 @@ fn record(text: &str, node: Node<'_, '_>) -> ImportedRecord {
             {
                 row.doi(v)
             }
-            "pmid" => row.work.pmid = Some(v.into()),
+            "pmid" => row.pmid(v),
             "url" if matches!(parent, "pdf-urls" | "text-urls" | "image-urls") => {
                 row.attachments.push(v.into())
             }

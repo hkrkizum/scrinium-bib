@@ -118,7 +118,7 @@ fn assign(row: &mut ImportedRecord, name: &str, raw: &str) {
         "title" => row.work.title = value,
         "journal" | "journaltitle" | "booktitle" => row.work.container_title = Some(value),
         "doi" => row.doi(v),
-        "pmid" => row.work.pmid = Some(value),
+        "pmid" => row.pmid(v),
         "abstract" => row.work.abstract_text = Some(value),
         "year" | "date" => row.date(v),
         "keywords" => {

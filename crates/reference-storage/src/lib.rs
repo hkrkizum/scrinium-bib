@@ -62,7 +62,10 @@ impl SqliteStore {
     /// Open or create a persistent library. Before upgrading the schema, save a
     /// recovery copy alongside the original without replacing older copies.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        let mut db = Connection::open(path)?;
+        Self::from_connection(Connection::open(path)?)
+    }
+
+    fn from_connection(mut db: Connection) -> Result<Self> {
         if db.path() == Some("") {
             return Err(StorageError::TemporaryDatabase);
         }

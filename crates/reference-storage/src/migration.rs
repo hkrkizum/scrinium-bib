@@ -90,6 +90,22 @@ fn validate(db: &Connection, version: i32) -> Result<bool> {
     Ok(missing)
 }
 
+// A preview must not repair or migrate the source, even temporarily.
+pub(super) fn check_preview(tx: &Transaction<'_>) -> Result<()> {
+    let version = tx.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))?;
+    let app = tx.pragma_query_value(None, "application_id", |row| row.get::<_, i32>(0))?;
+    if app != APPLICATION_ID || version != SCHEMA_VERSION {
+        return Err(StorageError::UnsupportedSchema(version));
+    }
+    if validate(tx, version)?
+        || !index::aligned(tx)?
+        || tx.prepare("SELECT 1 FROM search_dirty")?.exists([])?
+    {
+        return Err(StorageError::InvalidField("stale search index"));
+    }
+    Ok(())
+}
+
 // A snapshot has no write connection or cached schema cookie. Earlier
 // snapshots can be migrated after restoration through the normal open path.
 pub(super) fn verify_snapshot(tx: &Transaction<'_>) -> Result<()> {

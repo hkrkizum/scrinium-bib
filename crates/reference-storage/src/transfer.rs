@@ -166,7 +166,8 @@ pub fn preview(
         .map_err(|_| StorageError::InvalidField("import format or encoding"))?;
     let mut conn = read_only(db)?;
     let tx = conn.transaction()?;
-    let mut seen = matching::Seen::default();
+    crate::migration::check_preview(&tx)?;
+    let mut seen = matching::Seen::in_file(&records);
     let mut rows = Vec::with_capacity(records.len());
     for record in records {
         rows.push(seen.compare(&tx, record, format, source, root)?);
@@ -247,6 +248,21 @@ fn save(
     }
 }
 
+fn version(db: &Connection) -> Result<i64> {
+    Ok(db.pragma_query_value(None, "data_version", |row| row.get(0))?)
+}
+
+// The same connection observes external commits, but not our own progress.
+// Check after reserving the writer so each decision is still valid at commit.
+fn reserve(db: &mut Connection, expected: i64) -> Result<rusqlite::Transaction<'_>> {
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if version(&tx)? != expected {
+        return Err(CONFLICT);
+    }
+    check_schema(&tx, false)?;
+    Ok(tx)
+}
+
 /// Confirm the exact preview. Cancellation is checked between durable records.
 /// Retry by previewing the file again, retaining already committed works.
 pub fn apply(
@@ -259,6 +275,12 @@ pub fn apply(
     if db != plan.db || actions.len() != plan.rows.len() {
         return Err(CONFLICT);
     }
+    // The preview was for an existing library. Never recreate a moved target.
+    let mut store = SqliteStore::from_connection(Connection::open_with_flags(
+        db,
+        OpenFlags::SQLITE_OPEN_READ_WRITE,
+    )?)?;
+    let expected_version = version(&store.db)?;
     let current = preview(
         db,
         &plan.file,
@@ -270,8 +292,8 @@ pub fn apply(
         return Err(CONFLICT);
     }
     drop(current);
-    let mut store = SqliteStore::open(db)?;
-    let batch = store.db.query_row(
+    let tx = reserve(&mut store.db, expected_version)?;
+    let batch = tx.query_row(
         "INSERT INTO import_runs (source,format,digest,total) VALUES(?1,?2,?3,?4) RETURNING batch",
         params![
             plan.source,
@@ -281,14 +303,12 @@ pub fn apply(
         ],
         |r| r.get::<_, i64>(0),
     )?;
+    tx.commit()?;
     for (n, (r, &action)) in plan.rows.iter().zip(actions).enumerate() {
         if cancel.load(Ordering::Relaxed) {
             break;
         }
-        let tx = store
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        check_schema(&tx, false)?;
+        let tx = reserve(&mut store.db, expected_version)?;
         let (decision, id) = save(&tx, r, action)?;
         let work_id = id.map(|id| id.0);
         let expected = if id.is_some() {
@@ -297,7 +317,9 @@ pub fn apply(
             0
         };
         tx.execute("INSERT INTO import_lines(batch,position,work_id,origin,fingerprint,original,decision,missing)
-        VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+        VALUES(?1,?2,?3,?4,?5,CASE WHEN NOT EXISTS (
+            SELECT 1 FROM import_lines WHERE work_id=?3 AND fingerprint=?5 AND original IS NOT NULL
+        ) THEN ?6 END,?7,?8)",
             params![batch,n as i64,work_id,r.origin,r.fingerprint,id.map(|_|&r.record.raw),decision,expected as i64])?;
         tx.commit()?;
         if let (Some(id), Some(root)) = (id, plan.root.as_ref()) {
@@ -342,7 +364,8 @@ pub fn original(db: &Path, id: ReferenceId) -> Result<Option<String>> {
     Ok(read_only(db)?
         .query_row(
             "SELECT original FROM import_lines WHERE work_id=?1 AND original IS NOT NULL
-         ORDER BY batch DESC,position DESC LIMIT 1",
+             AND fingerprint=(SELECT fingerprint FROM import_lines WHERE work_id=?1
+                 ORDER BY batch DESC,position DESC LIMIT 1) LIMIT 1",
             [id.0],
             |r| r.get(0),
         )

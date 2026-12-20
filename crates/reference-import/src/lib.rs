@@ -136,6 +136,17 @@ impl ImportedRecord {
         self.field("publication-date", value);
     }
 
+    fn pmid(&mut self, value: &str) {
+        if let Some(first) = &self.work.pmid {
+            if first != value {
+                self.field("pmid", value);
+                self.warn("Conflicting PMIDs");
+            }
+        } else {
+            self.work.pmid = Some(value.into());
+        }
+    }
+
     fn doi(&mut self, value: &str) {
         if let Some(first) = &self.work.doi {
             if !first.eq_ignore_ascii_case(value) {

@@ -1,9 +1,12 @@
 use super::{PreviewRow, Status, attachment_path, digest, format_name};
 use crate::{Result, attachments, index, read_records};
-use reference_domain::{Bibliography, CitationKey, Reference};
+use reference_domain::{Bibliography, CitationKey, Reference, ReferenceKind};
 use reference_import::{Format, ImportedRecord};
 use rusqlite::{Connection, OptionalExtension, params};
-use std::{collections::HashSet, path::Path};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+};
 
 #[derive(Default)]
 pub(super) struct Seen {
@@ -83,6 +86,43 @@ fn lookup(
 }
 
 impl Seen {
+    // If one source ID, DOI or PMID refers to incompatible works, the first
+    // row is just as uncertain as the later ones. Flag it before choosing keys.
+    pub(super) fn in_file(records: &[ImportedRecord]) -> Self {
+        let mut seen = Self::default();
+        let mut pairs = HashMap::new();
+        let mut source_ids = HashMap::new();
+        for record in records {
+            let (doi, pmid) = identifiers(&record.work);
+            if let Some(id) = record.source_id.as_deref() {
+                for (name, value) in [("doi", &doi), ("pmid", &pmid)] {
+                    if !value.is_empty()
+                        && source_ids
+                            .insert((id, name), value.clone())
+                            .is_some_and(|old| old != *value)
+                    {
+                        seen.origins.insert(id.to_owned());
+                    }
+                }
+            }
+            if doi.is_empty() || pmid.is_empty() {
+                continue;
+            }
+            for (key, value) in [
+                (format!("doi:{doi}"), &pmid),
+                (format!("pmid:{pmid}"), &doi),
+            ] {
+                if pairs
+                    .insert(key.clone(), value.clone())
+                    .is_some_and(|old| old != *value)
+                {
+                    seen.identities.insert(key);
+                }
+            }
+        }
+        seen
+    }
+
     pub(super) fn compare(
         &mut self,
         db: &Connection,
@@ -104,7 +144,16 @@ impl Seen {
             lookup(db, &record.work, &origin, &fingerprint)?
         };
         let (doi, pmid) = identifiers(&record.work);
-        let mut duplicate = !self.origins.insert(origin.clone());
+        let conflicting = record
+            .work
+            .metadata
+            .iter()
+            .any(|field| match field.name.as_str() {
+                "doi" => index::doi(&field.value) != doi,
+                "pmid" => index::trimmed(&field.value) != pmid,
+                _ => false,
+            });
+        let mut duplicate = !self.origins.insert(identity.to_owned());
         for (k, value) in [
             ("doi", doi),
             ("pmid", pmid),
@@ -121,7 +170,9 @@ impl Seen {
                 duplicate = true;
             }
         }
-        if duplicate && matches!(status, Status::New | Status::Changed) {
+        if (duplicate || conflicting || record.work.kind == ReferenceKind::Other)
+            && matches!(status, Status::New | Status::Changed)
+        {
             status = Status::Ambiguous;
         }
         let auto = format!("ref{}", &fingerprint[..12]);
