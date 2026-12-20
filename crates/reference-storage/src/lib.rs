@@ -7,6 +7,8 @@ mod labels;
 mod metadata;
 mod migration;
 mod search;
+/// Preview, apply and audit local bibliographic file imports.
+pub mod transfer;
 mod trash;
 
 pub use crate::attachments::{Attachment, AttachmentMode, AttachmentRole};
@@ -80,35 +82,9 @@ impl ReferenceStore for SqliteStore {
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         check_schema(&tx, false)?;
-        let id = tx
-            .query_row(
-                "INSERT INTO works (citation_key, kind, title, year, container_title, doi)
-                 SELECT ?1, ?2, ?3, ?4, ?5, ?6
-                 WHERE NOT EXISTS (SELECT 1 FROM retired_keys WHERE citation_key = ?1)
-                 ON CONFLICT(citation_key) DO NOTHING RETURNING id",
-                params![
-                    key.as_str(),
-                    work.kind.as_str(),
-                    work.title,
-                    work.year,
-                    work.container_title,
-                    work.doi
-                ],
-                |row| row.get::<_, i64>(0),
-            )
-            .optional()?;
-        let Some(id) = id else {
-            tx.rollback()?;
-            return Ok(None);
-        };
-        insert_authors(&tx, id, &work.authors)?;
-        metadata::insert(&tx, id, &work.metadata)?;
-        if work.pmid.is_some() || work.abstract_text.is_some() {
-            save_details(&tx, id, work)?;
-        }
-        index::flush(&tx)?;
+        let result = insert_in(&tx, key, work)?;
         tx.commit()?;
-        Ok(Some(ReferenceId(id)))
+        Ok(result)
     }
 
     fn list(&self) -> Result<Vec<Reference>> {
@@ -132,49 +108,9 @@ impl ReferenceEditor for SqliteStore {
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         check_schema(&tx, false)?;
-        let id = original.id.0;
-        let current = read_records(
-            &tx,
-            "WHERE w.id = ?1 AND NOT EXISTS (SELECT 1 FROM trash WHERE work_id = w.id)",
-            "w.id",
-            [id],
-        )?;
-        let Some(saved) = current.first() else {
-            tx.rollback()?;
-            return Ok(EditOutcome::NotFound);
-        };
-        if saved != original {
-            tx.rollback()?;
-            return Ok(EditOutcome::Conflict);
-        }
-        tx.execute(
-            "UPDATE works SET kind = ?2, title = ?3, year = ?4, container_title = ?5, doi = ?6
-             WHERE id = ?1",
-            params![
-                id,
-                work.kind.as_str(),
-                work.title,
-                work.year,
-                work.container_title,
-                work.doi
-            ],
-        )?;
-        if work.authors != original.bibliography.authors {
-            tx.execute("DELETE FROM authors WHERE work_id = ?1", [id])?;
-            insert_authors(&tx, id, &work.authors)?;
-        }
-        if work.metadata != original.bibliography.metadata {
-            tx.execute("DELETE FROM work_metadata WHERE work_id = ?1", [id])?;
-            metadata::insert(&tx, id, &work.metadata)?;
-        }
-        if work.pmid != original.bibliography.pmid
-            || work.abstract_text != original.bibliography.abstract_text
-        {
-            save_details(&tx, id, work)?;
-        }
-        index::flush(&tx)?;
+        let result = replace_in(&tx, original, work)?;
         tx.commit()?;
-        Ok(EditOutcome::Updated)
+        Ok(result)
     }
 }
 
@@ -266,4 +202,88 @@ fn insert_authors(tx: &Transaction<'_>, id: i64, authors: &[Author]) -> Result<(
         insert.execute(params![id, position, family, given, group])?;
     }
     Ok(())
+}
+
+// Import provenance and the corresponding write share a single commit.
+fn insert_in(
+    tx: &Transaction<'_>,
+    key: &CitationKey,
+    work: &Bibliography,
+) -> Result<Option<ReferenceId>> {
+    let id = tx
+        .query_row(
+            "INSERT INTO works (citation_key, kind, title, year, container_title, doi)
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6
+                 WHERE NOT EXISTS (SELECT 1 FROM retired_keys WHERE citation_key = ?1)
+                 ON CONFLICT(citation_key) DO NOTHING RETURNING id",
+            params![
+                key.as_str(),
+                work.kind.as_str(),
+                work.title,
+                work.year,
+                work.container_title,
+                work.doi
+            ],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()?;
+    let Some(id) = id else {
+        return Ok(None);
+    };
+    insert_authors(tx, id, &work.authors)?;
+    metadata::insert(tx, id, &work.metadata)?;
+    if work.pmid.is_some() || work.abstract_text.is_some() {
+        save_details(tx, id, work)?;
+    }
+    index::flush(tx)?;
+
+    Ok(Some(ReferenceId(id)))
+}
+
+fn replace_in(
+    tx: &Transaction<'_>,
+    original: &Reference,
+    work: &Bibliography,
+) -> Result<EditOutcome> {
+    let id = original.id.0;
+    let current = read_records(
+        tx,
+        "WHERE w.id = ?1 AND NOT EXISTS (SELECT 1 FROM trash WHERE work_id = w.id)",
+        "w.id",
+        [id],
+    )?;
+    let Some(saved) = current.first() else {
+        return Ok(EditOutcome::NotFound);
+    };
+    if saved != original {
+        return Ok(EditOutcome::Conflict);
+    }
+    tx.execute(
+        "UPDATE works SET kind = ?2, title = ?3, year = ?4, container_title = ?5, doi = ?6
+             WHERE id = ?1",
+        params![
+            id,
+            work.kind.as_str(),
+            work.title,
+            work.year,
+            work.container_title,
+            work.doi
+        ],
+    )?;
+    if work.authors != original.bibliography.authors {
+        tx.execute("DELETE FROM authors WHERE work_id = ?1", [id])?;
+        insert_authors(tx, id, &work.authors)?;
+    }
+    if work.metadata != original.bibliography.metadata {
+        tx.execute("DELETE FROM work_metadata WHERE work_id = ?1", [id])?;
+        metadata::insert(tx, id, &work.metadata)?;
+    }
+    if work.pmid != original.bibliography.pmid
+        || work.abstract_text != original.bibliography.abstract_text
+    {
+        save_details(tx, id, work)?;
+    }
+    index::flush(tx)?;
+
+    Ok(EditOutcome::Updated)
 }

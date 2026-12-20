@@ -5581,11 +5581,22 @@ name = "reference-domain"
 version = "0.1.0"
 
 [[package]]
+name = "reference-import"
+version = "0.1.0"
+dependencies = [
+ "reference-domain",
+ "roxmltree",
+ "thiserror 2.0.21",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "reference-storage"
 version = "0.1.0"
 dependencies = [
  "reference-application",
  "reference-domain",
+ "reference-import",
  "rusqlite",
  "serde",
  "serde_json",

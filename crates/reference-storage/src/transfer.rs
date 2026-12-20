@@ -1,0 +1,350 @@
+//! File previews use a read-only connection. Each accepted bibliography and
+//! its import provenance are committed together before copying attachments.
+mod matching;
+
+use crate::{
+    AttachmentRole, EditOutcome, Result, SqliteStore, StorageError, check_schema, insert_in,
+    replace_in,
+};
+use reference_domain::{CitationKey, Reference, ReferenceId};
+use reference_import::{Format, ImportedRecord, parse};
+use rusqlite::{Connection, OpenFlags, TransactionBehavior, params};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+const CONFLICT: StorageError = StorageError::InvalidField("stale import preview");
+
+/// Conservative outcome of matching a single source row.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Status {
+    /// No competing record or reserved key.
+    New,
+    /// Already imported or exactly identical.
+    Existing,
+    /// The same source identifier now contains a different record.
+    Changed,
+    /// Uncertain match, conflicting identifiers or repeated input.
+    Ambiguous,
+    /// Already deleted. Never silently recreate it.
+    Trashed,
+    /// Incomplete bibliography.
+    Invalid,
+    /// The requested citation key is reserved.
+    KeyConflict,
+}
+
+/// Decision confirmed by the user for one preview row.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Action {
+    /// Ignore this row for now.
+    Skip,
+    /// Register a new work.
+    Insert,
+    /// Replace the displayed original, preserving the key.
+    Update,
+    /// Keep local edits and reconcile previously missing files.
+    Keep,
+    /// Explicitly register a separate publication using the proposed key.
+    Separate,
+}
+
+/// One editable decision in a read-only preview.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreviewRow {
+    /// Original record and structured fields.
+    pub record: ImportedRecord,
+    /// Match at preview time.
+    pub status: Status,
+    /// Current bibliography for comparison.
+    pub existing: Option<Reference>,
+    /// Proposed citation key.
+    pub key: String,
+    /// Unavailable or untrusted attachment paths.
+    pub missing: usize,
+    origin: String,
+    fingerprint: String,
+}
+
+/// A file and its target snapshot. Changes invalidate confirmation.
+#[derive(Clone, Debug)]
+pub struct Preview {
+    /// Records in input order.
+    pub rows: Vec<PreviewRow>,
+    db: PathBuf,
+    file: PathBuf,
+    format: Format,
+    source: String,
+    root: Option<PathBuf>,
+    digest: String,
+}
+
+/// Counters for a completed, cancelled or interrupted batch.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Summary {
+    /// Local operation number.
+    pub batch: i64,
+    /// Input record count.
+    pub total: usize,
+    /// Newly registered works.
+    pub added: usize,
+    /// Existing works including approved changes.
+    pub matched: usize,
+    /// Approved replacements within the matched count.
+    pub updated: usize,
+    /// Records awaiting a decision.
+    pub review: usize,
+    /// Invalid records.
+    pub failed: usize,
+    /// Skipped or not yet processed records.
+    pub pending: usize,
+    /// Available managed files in the batch.
+    pub attached: usize,
+    /// Unavailable or rejected file references.
+    pub missing: usize,
+}
+
+fn read_only(path: &Path) -> Result<Connection> {
+    Ok(Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?)
+}
+
+fn digest(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn format_name(format: Format) -> &'static str {
+    match format {
+        Format::Nbib => "nbib",
+        Format::Ris => "ris",
+        Format::EndNoteXml => "endnote",
+        Format::BibTex => "bibtex",
+    }
+}
+
+// EndNote encodes managed PDF filenames as internal-pdf://folder/name.pdf.
+// Decode before the attachment boundary checks for path traversal.
+fn attachment_path(input: &str) -> Option<PathBuf> {
+    let Some(s) = input.strip_prefix("internal-pdf://") else {
+        return Some(input.into());
+    };
+    let mut bytes = Vec::new();
+    let mut iter = s.bytes();
+    while let Some(b) = iter.next() {
+        if b == b'%' {
+            let a = char::from(iter.next()?).to_digit(16)?;
+            let b = char::from(iter.next()?).to_digit(16)?;
+            bytes.push((a * 16 + b) as u8);
+        } else {
+            bytes.push(b)
+        }
+    }
+    Some(String::from_utf8(bytes).ok()?.into())
+}
+
+/// Parse, validate and compare without updating the source or destination.
+pub fn preview(
+    db: &Path,
+    file: &Path,
+    format: Format,
+    source: &str,
+    root: Option<&Path>,
+) -> Result<Preview> {
+    if source.trim().is_empty() {
+        return Err(StorageError::InvalidField("source"));
+    }
+    let bytes = fs::read(file)?;
+    let records = parse(format, &bytes)
+        .map_err(|_| StorageError::InvalidField("import format or encoding"))?;
+    let mut conn = read_only(db)?;
+    let tx = conn.transaction()?;
+    let mut seen = matching::Seen::default();
+    let mut rows = Vec::with_capacity(records.len());
+    for record in records {
+        rows.push(seen.compare(&tx, record, format, source, root)?);
+    }
+    Ok(Preview {
+        db: db.to_owned(),
+        file: file.to_owned(),
+        rows,
+        format,
+        source: source.into(),
+        root: root.map(Path::to_owned),
+        digest: digest(&bytes),
+    })
+}
+
+/// Most recent batches first. A missing line after interruption stays pending.
+pub fn history(db: &Path) -> Result<Vec<Summary>> {
+    let conn = read_only(db)?;
+    let mut q = conn.prepare(
+        "SELECT r.batch,r.total,count(*) FILTER(WHERE decision='add'),
+         count(*) FILTER(WHERE decision IN ('keep','update')),
+         count(*) FILTER(WHERE decision='update'),
+         count(*) FILTER(WHERE decision='review'),count(*) FILTER(WHERE decision='fail'),
+         coalesce(sum(attached),0),coalesce(sum(missing),0)
+         FROM import_runs r LEFT JOIN import_lines l ON l.batch=r.batch
+         GROUP BY r.batch ORDER BY r.batch DESC",
+    )?;
+    Ok(q.query_map([], |r| {
+        let mut s = Summary {
+            batch: r.get(0)?,
+            total: r.get::<_, u32>(1)? as usize,
+            added: r.get::<_, u32>(2)? as usize,
+            matched: r.get::<_, u32>(3)? as usize,
+            updated: r.get::<_, u32>(4)? as usize,
+            review: r.get::<_, u32>(5)? as usize,
+            failed: r.get::<_, u32>(6)? as usize,
+            attached: r.get::<_, u32>(7)? as usize,
+            missing: r.get::<_, u32>(8)? as usize,
+            pending: 0,
+        };
+        s.pending = s
+            .total
+            .saturating_sub(s.added + s.matched + s.review + s.failed);
+        Ok(s)
+    })?
+    .collect::<rusqlite::Result<_>>()?)
+}
+
+fn save(
+    tx: &rusqlite::Transaction<'_>,
+    r: &PreviewRow,
+    action: Action,
+) -> Result<(&'static str, Option<ReferenceId>)> {
+    match (r.status, action) {
+        (Status::Invalid, Action::Skip) => Ok(("fail", None)),
+        (
+            Status::Ambiguous | Status::Changed | Status::Trashed | Status::KeyConflict,
+            Action::Skip,
+        ) => Ok(("review", None)),
+        (_, Action::Skip) => Ok(("skip", None)),
+        (Status::New, Action::Insert)
+        | (Status::KeyConflict | Status::Ambiguous, Action::Separate) => {
+            let key = CitationKey::new(&r.key).ok_or(CONFLICT)?;
+            let id = insert_in(tx, &key, &r.record.work)?.ok_or(CONFLICT)?;
+            Ok(("add", Some(id)))
+        }
+        (Status::Changed | Status::Existing, Action::Keep) => {
+            Ok(("keep", Some(r.existing.as_ref().ok_or(CONFLICT)?.id)))
+        }
+        (Status::Changed, Action::Update) => {
+            let old = r.existing.as_ref().ok_or(CONFLICT)?;
+            if !matches!(replace_in(tx, old, &r.record.work)?, EditOutcome::Updated) {
+                return Err(CONFLICT);
+            }
+            Ok(("update", Some(old.id)))
+        }
+        _ => Err(CONFLICT),
+    }
+}
+
+/// Confirm the exact preview. Cancellation is checked between durable records.
+/// Retry by previewing the file again, retaining already committed works.
+pub fn apply(
+    db: &Path,
+    plan: &Preview,
+    actions: &[Action],
+    cancel: &AtomicBool,
+    progress: impl Fn(usize),
+) -> Result<Summary> {
+    if db != plan.db || actions.len() != plan.rows.len() {
+        return Err(CONFLICT);
+    }
+    let current = preview(
+        db,
+        &plan.file,
+        plan.format,
+        &plan.source,
+        plan.root.as_deref(),
+    )?;
+    if current.digest != plan.digest || current.rows != plan.rows {
+        return Err(CONFLICT);
+    }
+    drop(current);
+    let mut store = SqliteStore::open(db)?;
+    let batch = store.db.query_row(
+        "INSERT INTO import_runs (source,format,digest,total) VALUES(?1,?2,?3,?4) RETURNING batch",
+        params![
+            plan.source,
+            format_name(plan.format),
+            plan.digest,
+            plan.rows.len() as i64
+        ],
+        |r| r.get::<_, i64>(0),
+    )?;
+    for (n, (r, &action)) in plan.rows.iter().zip(actions).enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let tx = store
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        check_schema(&tx, false)?;
+        let (decision, id) = save(&tx, r, action)?;
+        let work_id = id.map(|id| id.0);
+        let expected = if id.is_some() {
+            r.record.attachments.len()
+        } else {
+            0
+        };
+        tx.execute("INSERT INTO import_lines(batch,position,work_id,origin,fingerprint,original,decision,missing)
+        VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+            params![batch,n as i64,work_id,r.origin,r.fingerprint,id.map(|_|&r.record.raw),decision,expected as i64])?;
+        tx.commit()?;
+        if let (Some(id), Some(root)) = (id, plan.root.as_ref()) {
+            let mut attached = 0usize;
+            for (i, path) in r.record.attachments.iter().enumerate() {
+                let role = if i == 0 {
+                    AttachmentRole::Main
+                } else {
+                    AttachmentRole::Supplement
+                };
+                if let Some(relative) = attachment_path(path)
+                    && store
+                        .import_attachment(id, root, relative, role)
+                        .is_ok_and(|item| !item.missing)
+                {
+                    attached += 1;
+                }
+            }
+            if expected > 0 {
+                store.db.execute(
+                    "UPDATE import_lines SET attached=?3,missing=?4 WHERE batch=?1 AND position=?2",
+                    params![
+                        batch,
+                        n as i64,
+                        attached as i64,
+                        (expected - attached) as i64
+                    ],
+                )?;
+            }
+        }
+        progress(n + 1);
+    }
+    history(db)?
+        .into_iter()
+        .find(|s| s.batch == batch)
+        .ok_or(CONFLICT)
+}
+
+/// Return the latest source record for comparison with local edits.
+pub fn original(db: &Path, id: ReferenceId) -> Result<Option<String>> {
+    use rusqlite::OptionalExtension;
+    Ok(read_only(db)?
+        .query_row(
+            "SELECT original FROM import_lines WHERE work_id=?1 AND original IS NOT NULL
+         ORDER BY batch DESC,position DESC LIMIT 1",
+            [id.0],
+            |r| r.get(0),
+        )
+        .optional()?)
+}

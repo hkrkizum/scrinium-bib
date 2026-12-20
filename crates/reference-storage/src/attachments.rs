@@ -122,7 +122,7 @@ pub(super) fn local_path(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn relative_source(root: &Path, relative: &Path) -> Result<(String, PathBuf)> {
+pub(super) fn relative_source(root: &Path, relative: &Path) -> Result<(String, PathBuf)> {
     local_path(root)?;
     local_entry(root)?;
     let relative = text(relative)?.replace('\\', "/");

@@ -45,11 +45,12 @@ name            = "application"
 paths           = ["crates/reference-application/src/**"]
 
 [[layers]]
-allow = ["application", "domain"]
+allow = ["application", "domain", "import"]
 dependency_mode = "opt-in"
 external_allow = [
   "reference_application",
   "reference_domain",
+  "reference_import",
   "rusqlite",
   "serde",
   "serde_json",
