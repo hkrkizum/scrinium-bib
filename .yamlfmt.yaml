@@ -1,10 +1,14 @@
 ---
+match_type: doublestar
+include:
+  - "**/*.yaml"
+  - "**/*.yml"
 exclude:
-  - .agents/
-  - .codex/
-  - .direnv/
-  - .git/
-  - local/
+  - .agents/**
+  - .codex/**
+  - .direnv/**
+  - .git/**
+  - local/**
   - "**/target/**"
 gitignore_excludes: true
 formatter:
