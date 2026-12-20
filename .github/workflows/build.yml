@@ -24,6 +24,11 @@ jobs:
         run: |
           nix develop --no-update-lock-file "$FLAKE#desktop" -c mise trust
           nix develop --no-update-lock-file "$FLAKE#desktop" -c mise run QA-full
+      # PDFium scans system font directories independently of fontconfig.
+      - name: Install Japanese fonts for the PDF rendering test
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
       - name: Test the desktop app and PDFium
         run: >-
           nix develop --no-update-lock-file "$FLAKE#desktop"
