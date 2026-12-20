@@ -1,6 +1,6 @@
 //! Lightweight ordered identifiers and bounded table projections.
 use crate::{Library, ReferenceStore, SearchRequest, TrashEntry};
-use reference_domain::{Label, LabelId, Reference, ReferenceId};
+use reference_domain::{Label, LabelId, Reference, ReferenceId, ReferenceKind};
 
 /// Library scope before text filtering.
 #[derive(Clone, Copy)]
@@ -19,14 +19,31 @@ pub struct ListIndex {
     pub labels: Vec<Label>,
 }
 
+/// Highest-priority stored PDF association, without file system access.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ListPdf {
+    /// No association.
+    None,
+    /// Only unresolved import references.
+    Unresolved,
+    /// An associated PDF without a specific role.
+    Other,
+    /// A supplemental PDF.
+    Supplement,
+    /// The main paper.
+    Main,
+}
+
 /// Compact row. Details and additional authors are fetched only on demand.
 pub struct ListRow {
     /// Stable identity.
     pub id: ReferenceId,
     /// Citation key in its original spelling.
     pub key: String,
-    /// Stored type code.
-    pub kind: String,
+    /// Bibliographic record type.
+    pub kind: ReferenceKind,
+    /// PDF association, with the main paper taking precedence.
+    pub pdf: ListPdf,
     /// Original title.
     pub title: String,
     /// Year, empty when unspecified.
@@ -35,6 +52,12 @@ pub struct ListRow {
     pub author: String,
     /// Journal or container.
     pub container: String,
+    /// First work-level volume.
+    pub volume: String,
+    /// First work-level issue.
+    pub issue: String,
+    /// First work-level page range.
+    pub pages: String,
     /// DOI as entered.
     pub doi: String,
     /// PMID including leading zeros.

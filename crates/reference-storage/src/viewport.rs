@@ -1,9 +1,11 @@
 //! Select compact rows by ID without joining the abstract or all authors.
-use reference_application::{ListIndex, ListRow, ListScope, ListStore, SearchRequest, TrashEntry};
-use reference_domain::{LabelId, Reference, ReferenceId};
+use reference_application::{
+    ListIndex, ListPdf, ListRow, ListScope, ListStore, SearchRequest, TrashEntry,
+};
+use reference_domain::{LabelId, Reference, ReferenceId, ReferenceKind};
 use rusqlite::params;
 
-use crate::{Result, SqliteStore, labels, read_records, search};
+use crate::{Result, SqliteStore, StorageError, labels, read_records, search};
 
 impl ListStore for SqliteStore {
     fn list_index(&mut self, request: SearchRequest<'_>, scope: ListScope) -> Result<ListIndex> {
@@ -26,7 +28,17 @@ impl ListStore for SqliteStore {
         let mut rows = tx.prepare(
             "SELECT w.citation_key, w.kind, w.title, coalesce(w.year || '', ''),
                 coalesce(a.organization, trim(a.family || ' ' || a.given_name), ''),
-                coalesce(w.container_title,''),coalesce(w.doi,''),coalesce(d.pmid,''),t.id
+                coalesce(w.container_title,''),coalesce(w.doi,''),coalesce(d.pmid,''),t.id,
+                coalesce((SELECT max(CASE WHEN path IS NULL THEN 1
+                                         WHEN role='main' THEN 4
+                                         WHEN role='supplement' THEN 3 ELSE 2 END)
+                          FROM attachments WHERE work_id=w.id),0),
+                coalesce((SELECT value FROM work_metadata WHERE work_id=w.id
+                          AND author IS NULL AND name='volume' ORDER BY position LIMIT 1),''),
+                coalesce((SELECT value FROM work_metadata WHERE work_id=w.id
+                          AND author IS NULL AND name='issue' ORDER BY position LIMIT 1),''),
+                coalesce((SELECT value FROM work_metadata WHERE work_id=w.id
+                          AND author IS NULL AND name='pages' ORDER BY position LIMIT 1),'')
              FROM works w LEFT JOIN work_details d ON d.work_id=w.id
              LEFT JOIN authors a ON a.work_id=w.id AND a.position=0
              LEFT JOIN trash t ON t.work_id=w.id
@@ -39,24 +51,38 @@ impl ListStore for SqliteStore {
                 let labels = links
                     .query_map([id.0], |r| Ok(LabelId(r.get(0)?)))?
                     .collect::<rusqlite::Result<_>>()?;
-                Ok(rows.query_row(params![id.0, trash], |row| {
-                    Ok(ListRow {
-                        id,
-                        key: row.get(0)?,
-                        kind: row.get(1)?,
-                        title: row.get(2)?,
-                        year: row.get(3)?,
-                        author: row.get(4)?,
-                        container: row.get(5)?,
-                        doi: row.get(6)?,
-                        pmid: row.get(7)?,
-                        labels,
-                        trash: row.get::<_, Option<i64>>(8)?.map(|entry| TrashEntry {
-                            work_id: id,
-                            id: entry,
-                        }),
-                    })
-                })?)
+                let mut selected = rows.query(params![id.0, trash])?;
+                let row = selected
+                    .next()?
+                    .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+                let kind = ReferenceKind::from_code(&row.get::<_, String>(1)?)
+                    .ok_or(StorageError::InvalidField("kind"))?;
+                Ok(ListRow {
+                    id,
+                    key: row.get(0)?,
+                    kind,
+                    title: row.get(2)?,
+                    year: row.get(3)?,
+                    author: row.get(4)?,
+                    container: row.get(5)?,
+                    doi: row.get(6)?,
+                    pmid: row.get(7)?,
+                    labels,
+                    trash: row.get::<_, Option<i64>>(8)?.map(|entry| TrashEntry {
+                        work_id: id,
+                        id: entry,
+                    }),
+                    pdf: match row.get::<_, i32>(9)? {
+                        4 => ListPdf::Main,
+                        3 => ListPdf::Supplement,
+                        2 => ListPdf::Other,
+                        1 => ListPdf::Unresolved,
+                        _ => ListPdf::None,
+                    },
+                    volume: row.get(10)?,
+                    issue: row.get(11)?,
+                    pages: row.get(12)?,
+                })
             })
             .collect()
     }

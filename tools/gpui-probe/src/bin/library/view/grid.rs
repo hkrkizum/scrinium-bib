@@ -11,7 +11,7 @@ use gpui_kit::{
         h_flex, v_flex,
     },
 };
-use reference_application::ListRow;
+use reference_application::{ListPdf, ListRow};
 
 fn cell(column: &Column, value: String) -> Div {
     div()
@@ -35,13 +35,16 @@ impl LibraryView {
             "key" => row.key.clone(),
             "DOI" => row.doi.clone(),
             "PMID" => row.pmid.clone(),
-            "type" => match row.kind.as_str() {
-                "article-journal" => label("journal").into(),
-                "chapter" => label("chapter").into(),
-                "book" => label("book").into(),
-                "report" => label("report").into(),
-                "other" => label("other").into(),
-                _ => row.kind.clone(),
+            "type" => row.kind.name_ja().into(),
+            "volume" => row.volume.clone(),
+            "issue" => row.issue.clone(),
+            "pages" => row.pages.clone(),
+            "pdf" => match row.pdf {
+                ListPdf::Main => label("list-pdf-main").into(),
+                ListPdf::Supplement => label("list-pdf-supplement").into(),
+                ListPdf::Other => label("list-pdf-other").into(),
+                ListPdf::Unresolved => label("list-pdf-unresolved").into(),
+                ListPdf::None => String::new(),
             },
             "tag" => row
                 .labels

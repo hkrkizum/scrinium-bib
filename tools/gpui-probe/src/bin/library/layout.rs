@@ -28,12 +28,16 @@ impl Layout {
         name.push(".list-settings");
         let path = PathBuf::from(name);
         let columns = [
+            ("pdf", 48, true),
             ("year", 54, true),
             ("lead", 90, true),
             ("title", 154, true),
             ("publication", 85, true),
+            ("type", 94, true),
+            ("volume", 46, true),
+            ("issue", 46, true),
+            ("pages", 78, true),
             ("tag", 84, true),
-            ("type", 80, true),
             ("key", 104, false),
             ("DOI", 148, false),
             ("PMID", 88, false),
@@ -110,6 +114,24 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn publication_and_pdf_columns_are_visible_on_first_launch() -> std::io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let layout = Layout::load(&dir.path().join("new.sqlite3"));
+        for field in ["type", "pdf", "volume", "issue", "pages"] {
+            assert!(
+                layout
+                    .columns
+                    .iter()
+                    .any(|column| column.name == field && column.visible),
+                "missing {field}"
+            );
+            assert_ne!(crate::label(field), field);
+        }
+        Ok(())
+    }
+
     #[test]
     fn columns_and_pane_widths_survive_restart_but_bad_settings_do_not_replace_defaults()
     -> Result<(), Box<dyn std::error::Error>> {

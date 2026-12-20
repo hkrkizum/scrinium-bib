@@ -230,3 +230,11 @@ pdf-invalid	PDF が破損しているか，対応していない形式です。
 pdf-engine	同梱の PDFium を読み込めません。配布ファイルを確認してください。
 pdf-stopped	描画が中断されました。再読込をお試しください。
 files-open	添付とバックアップ
+pdf	PDF
+volume	巻
+issue	号
+pages	頁
+list-pdf-main	本文
+list-pdf-supplement	補足
+list-pdf-other	他
+list-pdf-unresolved	未解決
