@@ -170,8 +170,17 @@ run  = "statix check ."
 
 # Automatic fixes
 [tasks."fix:rust"]
+# Cargo can miss SHA-256 worktrees. Confirm one with Git before bypassing Cargo's VCS check.
 hide = true
-run  = "cargo clippy --fix --allow-dirty --locked --workspace --all-targets"
+run = '''
+let repo = git rev-parse --is-inside-work-tree --show-object-format | complete
+let flags = if $repo.exit_code == 0 and ($repo.stdout | lines) == ["true" "sha256"] {
+    ["--allow-no-vcs"]
+} else {
+    []
+}
+cargo clippy --fix ...$flags --allow-dirty --locked --workspace --all-targets
+'''
 
 [tasks."fix:nu"]
 hide = true

@@ -4,7 +4,7 @@
   inputs = {
     nixpkgs.url = "tarball+https://codeload.github.com/NixOS/nixpkgs/tar.gz/2786a2a72088ecf32aea5b3ec52099e6a7cff78f";
     rust-overlay = {
-      url = "tarball+https://codeload.github.com/oxalica/rust-overlay/tar.gz/5aa410a1df0e4e9c25f3818320651c2bddf66aff";
+      url = "tarball+https://codeload.github.com/oxalica/rust-overlay/tar.gz/61811966f23788444354669db4eaaa843e5a45fb";
       inputs.nixpkgs.follows = "nixpkgs";
     };
   };
