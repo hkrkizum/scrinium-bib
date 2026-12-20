@@ -13,6 +13,7 @@ env:
   CARGO_TERM_COLOR: always
 jobs:
   checks:
+    if: github.event.deleted != true
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -36,9 +37,10 @@ jobs:
           -c mise run library:check
   package:
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      github.ref == 'refs/heads/main' ||
-      startsWith(github.ref, 'refs/tags/v')
+      github.event.deleted != true &&
+      (github.event_name == 'workflow_dispatch' ||
+       github.ref == 'refs/heads/main' ||
+       startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
@@ -100,7 +102,7 @@ jobs:
   publish:
     needs: [checks, package, windows]
     if: >-
-      github.event_name == 'push' &&
+      github.event_name == 'push' && github.event.deleted != true &&
       startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -127,6 +129,9 @@ jobs:
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then
             flags+=(--prerelease)
           fi
+          # Resolve lightweight and annotated tags again after the build.
+          tag_sha=$(gh api "repos/$repo/commits/$GITHUB_REF" --jq .sha)
+          test "$tag_sha" = "$GITHUB_SHA"
           gh release create "$GITHUB_REF_NAME" --repo "$repo" \
             --verify-tag --generate-notes "${flags[@]}" \
             "$win" "$win.sha256" "$linux" "$linux.sha256"
