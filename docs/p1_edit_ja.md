@@ -21,7 +21,7 @@
 Debian 13 x86_64，Rust 1.100.1，rusqlite 0.44.0，GPUI 0.3.0，GPUI Kit 1.0.0 で実行した。保存と検索の試験には一時ファイルと[合成文献](../tests/fixtures/references.json)を使った。
 
 ```sh
-cargo test --locked -p reference-storage --test edit --test search
+cargo nextest run --locked -p reference-storage --test edit --test search
 mise run QA-full
 ```
 

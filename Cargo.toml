@@ -11,3 +11,12 @@ resolver = "3"
 edition = "2024"
 license = "MIT"
 publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+expect_used = "forbid"
+panic       = "forbid"
+unreachable = "forbid"
+unwrap_used = "forbid"

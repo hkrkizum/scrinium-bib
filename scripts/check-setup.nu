@@ -6,6 +6,7 @@ def main [
         rustc --version
         cargo --version
         cargo clippy --version
+        cargo nextest --version
         rustfmt --version
         rust-analyzer --version
         python3 --version

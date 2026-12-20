@@ -28,7 +28,9 @@
 
 ### 第 4 版の移行試験
 
-Linux で `cargo test --locked -p reference-storage --test migration` を実行し，[移行テスト](../crates/reference-storage/tests/migration.rs) 16 件が合格した。第 3 版の復旧用コピーからも，ごみ箱への移動時に発行した番号，使用済み引用キー，タグとコレクションの所属を復元できた。移行に失敗した後も，元のデータと最初のコピーを保ったまま再試行できた。
+Linux で[移行テスト](../crates/reference-storage/tests/migration.rs) 16 件が合格した。第 3 版の復旧用コピーからも，ごみ箱への移動時に発行した番号，使用済み引用キー，タグとコレクションの所属を復元できた。移行に失敗した後も，元のデータと最初のコピーを保ったまま再試行できた。
+
+移行テストだけを再現するには `cargo nextest run --locked -p reference-storage --test migration` を実行する。
 
 第 4 版で追加した[PMID と抄録の保存処理](../crates/reference-storage/src/work_details.sql)では，文献を完全に削除したときに両項目も消えることを確認した。検索方法と試験結果は[文献検索の記録](p1_search_ja.md)にまとめた。
 
@@ -37,7 +39,7 @@ Linux で `cargo test --locked -p reference-storage --test migration` を実行�
 Debian 13 x86_64，Rust 1.100.1，rusqlite 0.44.0，同梱 SQLite 3.55.0，GPUI 0.3.0，GPUI Kit 1.0.0 で実施した。標準の開発シェルでは以下を実行する。デスクトップ用シェルでは `mise run library:check` を実行する。
 
 ```sh
-cargo test --locked -p reference-storage --lib --test trash --test migration --test search
+cargo nextest run --locked -p reference-storage --lib --test trash --test migration --test search
 mise run QA-full
 ```
 

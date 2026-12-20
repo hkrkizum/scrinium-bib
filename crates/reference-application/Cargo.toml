@@ -5,6 +5,9 @@ name              = "reference-application"
 publish.workspace = true
 version           = "0.1.0"
 
+[lints]
+workspace = true
+
 [dependencies]
 reference-domain = { path = "../reference-domain", version = "0.1.0" }
 thiserror        = "2"

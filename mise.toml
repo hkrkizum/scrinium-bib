@@ -20,7 +20,7 @@ run         = "nu --no-config-file scripts/welcome.nu"
 
 [tasks.setup]
 alias       = "setup:check"
-description = "Verify Rust, Python and SQLite FTS5 with a Japanese title"
+description = "Verify Rust, cargo-nextest, Python and SQLite FTS5 with a Japanese title"
 run         = "nu --no-config-file scripts/check-setup.nu"
 
 [tasks."setup:desktop"]
@@ -60,7 +60,7 @@ run         = "cargo run --locked --release -p reference-cli -- benchmark"
 [tasks."library:check"]
 description = "Test, lint and audit the interactive library"
 run = [
-  "cargo test --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib",
+  "cargo nextest run --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib",
   "cargo clippy --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib --tests -- -D warnings",
   "cargo deny --locked --manifest-path tools/gpui-probe/Cargo.toml --features library check --warn unmaintained --hide-inclusion-graph advisories sources",
 ]
@@ -238,8 +238,11 @@ hide = true
 run  = "statix fix ."
 
 [tasks.test]
-description = "Run workspace tests including doctests"
-run         = "cargo test --locked --workspace"
+description = "Run workspace tests with nextest and doctests with Cargo"
+run = [
+  "cargo nextest run --locked --workspace",
+  "cargo test --locked --workspace --doc",
+]
 
 [tasks.build]
 description = "Build the workspace in release mode on the current host"

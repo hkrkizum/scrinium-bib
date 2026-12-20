@@ -61,7 +61,7 @@ let page = library.search(SearchRequest {
 共通の実行環境は Debian 13 x86_64，Rust 1.100.1，rusqlite 0.44.0，同梱の SQLite 3.55.0。試験ごとに空の一時ディレクトリを用意した。試験 ID は[結合テスト](../crates/reference-storage/tests/search.rs)の関数名に対応する。
 
 ```sh
-cargo test --locked -p reference-storage --test search
+cargo nextest run --locked -p reference-storage --test search
 mise run QA-full
 ```
 

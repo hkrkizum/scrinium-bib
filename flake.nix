@@ -21,6 +21,7 @@
       tools = import ./nix/dev-tools.nix { inherit pkgs; };
       nativeBuildInputs = [
         rust
+        pkgs.cargo-nextest
         pkgs.pkg-config
         pkgs.python3
         pkgs.sqlite.bin

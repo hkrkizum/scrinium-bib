@@ -80,15 +80,17 @@ ORDER BY w.id, a.position;
 
 ## Windows 11 x64 での再現手順
 
-[開発環境の準備](../README.md)を済ませ，Developer PowerShell で次を実行する。
+[Windows の開発環境](../README.md#windows-11-x64-で確認する)に `cargo-nextest` を用意し，Developer PowerShell で次を実行する。
 
 ```powershell
+cargo nextest --version
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo test --locked --workspace
+cargo nextest run --locked --workspace
+cargo test --locked --workspace --doc
 $manifest = "tools/gpui-probe/Cargo.toml"
 cargo fmt --manifest-path $manifest -- --check
-cargo test --locked --manifest-path $manifest --features library --bin scrinium-bib
+cargo nextest run --locked --manifest-path $manifest --features library --bin scrinium-bib
 cargo clippy --locked --manifest-path $manifest --features library --bin scrinium-bib --tests -- -D warnings
 cargo build --locked --manifest-path $manifest --features library --bin scrinium-bib
 $db = Join-Path $env:TEMP ("scrinium-" + [guid]::NewGuid() + ".sqlite3")

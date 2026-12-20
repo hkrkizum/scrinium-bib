@@ -9,6 +9,16 @@ name        = "scrinium-gpui-probe"
 publish     = false
 version     = "0.0.0"
 
+# This standalone workspace cannot inherit the root workspace lints.
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+expect_used = "forbid"
+panic       = "forbid"
+unreachable = "forbid"
+unwrap_used = "forbid"
+
 [[bin]]
 name = "scrinium-gpui-probe"
 path = "src/main.rs"

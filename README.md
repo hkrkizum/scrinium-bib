@@ -56,14 +56,23 @@ direnv も同じスクリプトで作った flake を使います。nix-direnv �
 
 本体のワークスペースには，外部依存のない `reference-domain`，登録・一覧取得・検索を扱う `reference-application`，SQLite を同梱する `reference-storage`，合成データで性能を測る `reference-cli` があります。テストの実行に画面，GPU，Office は不要です。Rust のバージョンとコンポーネントは Nix と Windows の rustup で [rust-toolchain.toml](rust-toolchain.toml) を共有します。
 
+Nix の標準シェルとデスクトップ用シェルには `cargo-nextest` が入っています。`mise run test` では本体の単体テストと結合テストを nextest で，ドキュメントテストを Cargo で実行します。
+
+```sh
+cargo nextest run --locked --workspace
+cargo test --locked --workspace --doc
+```
+
+[本体](Cargo.toml)と[デスクトップ](tools/gpui-probe/Cargo.toml)では，テストを含めて `unsafe` をビルド時に禁止します。Clippy では `unwrap()`，`expect()`，`panic!()`，`unreachable!()` も禁止します。いずれも `forbid` に設定しているため，`#[allow(...)]` で解除できません。本体にクレートを追加するときは，その `Cargo.toml` の `[lints]` に `workspace = true` を指定します。
+
 | コマンド | 用途 |
 | --- | --- |
 | `mise run` | タスクを選択。非対話時は一覧を表示 |
-| `mise run setup` | Rust と Python を確認し，メモリ上の SQLite FTS5 で日本語の trigram 検索を試す |
+| `mise run setup` | Rust，cargo-nextest，Python を確認し，メモリ上の SQLite FTS5 で日本語の trigram 検索を試す |
 | `mise run lint:yomiyasu` | 日本語の表現と Markdown の書式を検査 |
 | `mise run check` | 環境確認、整形検査、Clippy、Mille、設定の検査、本体のテストと依存ポリシーの確認 |
-| `cargo test --locked -p reference-storage --test registration` | 一時ファイルを使って文献の登録，保存，復元を検査 |
-| `cargo test --locked -p reference-storage --test search` | 9 項目の検索，並べ替え，ページ分割，索引再構築を検査 |
+| `cargo nextest run --locked -p reference-storage --test registration` | 一時ファイルを使って文献の登録，保存，復元を検査 |
+| `cargo nextest run --locked -p reference-storage --test search` | 9 項目の検索，並べ替え，ページ分割，索引再構築を検査 |
 | `mise run perf:library` | [合成文献 10 万件で検索とページ移動を計測](docs/p1_performance_ja.md)。一時ファイルを使い，各条件を 30 回ずつ実行 |
 | `mise run QA-full`（旧名 `QA-ci` も使用可） | `check` と `deny` を実行。本体の依存ポリシーと `audit` による RustSec 勧告・公開撤回の検査を含む。ネットワークが必要 |
 | `mise run fmt` | Rust、Nushell、TOML、YAML、Nix を整形 |
@@ -105,6 +114,12 @@ mise run library
 
 チェックした文献は「ごみ箱へ移動」で一覧から外せます。左側の[ごみ箱](docs/p1_trash_ja.md)で「元に戻す」を押すと，元の引用キーと分類を保ったまま復元できます。完全削除は確認後に実行し，削除した文献の引用キーは再利用できません。
 
+デスクトップ用シェルの `mise run library:check` は画面のテスト，Clippy，依存監査を実行します。テストだけを実行する場合は次のコマンドを使います。
+
+```sh
+cargo nextest run --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib
+```
+
 ## WSLg・Linux で描画を試す
 
 WSL2 では Windows 側の GPU ドライバーと WSLg を用意します。[Microsoft の WSLg 手順](https://learn.microsoft.com/ja-jp/windows/wsl/tutorials/gui-apps) と [GPUI の Linux 向け手順](https://gpui.rs/docs/platforms/linux/) を参照してください。direnv でデスクトップ用の環境を有効にしている場合は、次の 1 行目を省略できます。
@@ -131,10 +146,14 @@ mise run gpu:gpui
 
 [GPUI の Windows 向け手順](https://gpui.rs/docs/platforms/windows/) に沿って MSVC の C++ デスクトップ開発ツール、Windows SDK、rustup を用意します。Developer PowerShell で `rustc -vV` の host が `x86_64-pc-windows-msvc` であることを確認します。
 
+`cargo-nextest` が未導入の場合は `cargo install --locked cargo-nextest` でインストールします。次の 1 行目でバージョンを確認してから，本体の検査と描画診断を実行します。
+
 ```powershell
+cargo nextest --version
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo test --locked --workspace
+cargo nextest run --locked --workspace
+cargo test --locked --workspace --doc
 cargo run --locked --manifest-path tools/gpui-probe/Cargo.toml
 ```
 

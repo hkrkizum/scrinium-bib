@@ -13,7 +13,7 @@
 標準の開発シェルで次のコマンドを実行する。各試験で一時ディレクトリを用意する。合成文献を使う試験だけが[共通データ](../tests/fixtures/references.json)を読み込む。再度開く際にはデータを投入しない。
 
 ```sh
-cargo test --locked -p reference-storage --test registration
+cargo nextest run --locked -p reference-storage --test registration
 mise run check
 ```
 

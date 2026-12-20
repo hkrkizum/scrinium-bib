@@ -32,7 +32,7 @@
 Debian 13 x86_64，Rust 1.100.1，rusqlite 0.44.0，同梱 SQLite 3.55.0，GPUI 0.3.0，GPUI Kit 1.0.0 で実行した。標準の開発シェルで以下を実行し，デスクトップ用シェルで `mise run library:check` を実行する。
 
 ```sh
-cargo test --locked -p reference-storage --test labels --test migration --test search
+cargo nextest run --locked -p reference-storage --test labels --test migration --test search
 mise run QA-full
 ```
 
