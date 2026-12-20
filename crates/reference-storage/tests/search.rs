@@ -3,6 +3,7 @@ mod support;
 use std::path::Path;
 
 use reference_application::{Library, SearchFilter, SearchPage, SearchRequest, SearchSort};
+use reference_domain::LabelKind;
 use reference_storage::SqliteStore;
 use support::{TestResult, fixtures};
 
@@ -29,6 +30,62 @@ fn keys(page: &SearchPage) -> Vec<&str> {
         .iter()
         .map(|r| r.citation_key.as_str())
         .collect()
+}
+
+#[test]
+fn browsing_applies_the_label_before_counting_and_paging() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut library = seeded(&dir.path().join("library.sqlite"))?;
+    let records = library.list()?;
+    let (a, b, c) = (records[0].id, records[1].id, records[2].id);
+    let group = library.create_label(LabelKind::Collection, "Manuscript")?;
+    let tag = library.create_label(LabelKind::Tag, "Manuscript")?;
+    library.set_membership(group.id, &[a, c], true)?;
+    library.set_membership(tag.id, &[b, c], true)?;
+    let mut query = request(SearchFilter::TitleContains(""));
+    query.offset = 1;
+    query.limit = 1;
+    let result = library.browse(query, Some(group.id))?;
+    assert_eq!(result.page.total, 2);
+    assert_eq!(result.page.generation, query.generation);
+    assert_eq!(keys(&result.page), ["group2025"]);
+    assert_eq!(result.memberships, [(c, group.id), (c, tag.id)]);
+    assert_eq!(result.labels, [group, tag]);
+    let unfiltered = library.browse(query, None)?;
+    assert_eq!(unfiltered.page, library.search(query)?);
+    assert_eq!(unfiltered.memberships.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_renamed_tag_still_combines_with_short_fts_and_exact_key_search() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite");
+    let mut writer = seeded(&path)?;
+    let b = writer.list()?[1].id;
+    let tag = writer.create_label(LabelKind::Tag, "PHQ")?;
+    let similar = writer.create_label(LabelKind::Tag, "PHQ-9")?;
+    writer.set_membership(tag.id, &[b], true)?;
+    let renamed = writer.rename_label(&tag, "Mood")?;
+    let mut reader = Library::new(SqliteStore::open(&path)?);
+    for filter in [
+        SearchFilter::TitleContains("\u{03ba}"),
+        SearchFilter::TitleContains("phq-9"),
+        SearchFilter::CitationKey("study2024b"),
+    ] {
+        let result = reader.browse(request(filter), Some(tag.id))?;
+        assert_eq!(keys(&result.page), ["study2024b"]);
+        assert_eq!(result.memberships, [(b, tag.id)]);
+        assert!(result.labels.contains(&renamed));
+        let empty = reader.browse(request(filter), Some(similar.id))?;
+        assert_eq!(empty.page.total, 0);
+        assert!(empty.memberships.is_empty());
+    }
+    writer.set_membership(tag.id, &[b], false)?;
+    let query = request(SearchFilter::TitleContains(""));
+    assert_eq!(reader.browse(query, Some(tag.id))?.page.total, 0);
+    assert_eq!(reader.browse(query, None)?.page.total, 3);
+    Ok(())
 }
 
 #[test]

@@ -5587,6 +5587,7 @@ dependencies = [
  "reference-application",
  "reference-domain",
  "rusqlite",
+ "tempfile",
  "thiserror 2.0.21",
  "unicode-normalization",
 ]

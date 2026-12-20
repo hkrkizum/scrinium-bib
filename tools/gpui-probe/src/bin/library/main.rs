@@ -1,6 +1,8 @@
-//! Interactive reference registration, editing and search.
+//! Interactive reference registration, editing, classification and search.
 
+mod classification;
 mod form;
+mod selection;
 mod view;
 mod worker;
 
@@ -17,6 +19,7 @@ use gpui_kit::component::{
 use reference_application::{SearchResults, SearchSort};
 use reference_domain::{Author, Reference, ReferenceId, ReferenceKind};
 
+use crate::classification::Classification;
 use crate::form::{Draft, FormError};
 use crate::worker::{Command, Event, Failure, Query, Worker};
 
@@ -173,6 +176,8 @@ struct LibraryView {
     worker: Option<Worker>,
     editor: Editor,
     editing: Option<EditSession>,
+    classification: Classification,
+    show_editor: bool,
     search: Entity<InputState>,
     query: Query,
     results: SearchResults,
@@ -219,7 +224,10 @@ impl LibraryView {
         // Keep the sender alive until the single library window closes.
         let view = cx.entity();
         let closing = view.clone();
-        window.on_window_should_close(cx, move |_, cx| !closing.read(cx).editor.saving);
+        window.on_window_should_close(cx, move |_, cx| {
+            let this = closing.read(cx);
+            !this.editor.saving && !this.classification.busy
+        });
         let library_id = window.window_handle().window_id();
         cx.on_window_closed(move |cx, id| {
             if id != library_id {
@@ -244,8 +252,11 @@ impl LibraryView {
             worker: Some(worker),
             editor: Editor::new(Draft::default(), window, cx),
             editing: None,
+            classification: Classification::default(),
+            show_editor: false,
             search,
             query: Query {
+                label: None,
                 key_mode: false,
                 term: String::new(),
                 sort: SearchSort::Registration,
@@ -281,9 +292,18 @@ impl LibraryView {
         }
     }
 
+    fn narrow(window: &Window) -> bool {
+        window.viewport_size().width < px(1110.)
+    }
+
     fn shortcut(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = &event.keystroke;
-        if event.is_held || event.prefer_character_input || self.editor.saving {
+        let narrow = Self::narrow(window);
+        if event.is_held
+            || event.prefer_character_input
+            || self.editor.saving
+            || (self.classification.form.is_some() && (!narrow || !self.show_editor))
+        {
             return;
         }
         if key.key == "f2" && !key.modifiers.modified() && self.editing.is_none() {
@@ -303,6 +323,7 @@ impl LibraryView {
         } else if key.key == "s"
             && key.modifiers == gpui::Modifiers::control()
             && self.editing.is_some()
+            && (!narrow || self.show_editor)
         {
             self.save(cx);
         } else {
@@ -333,6 +354,7 @@ impl LibraryView {
             registration: std::mem::replace(&mut self.editor, editor),
         });
         self.selected = Some(id);
+        self.show_editor = true;
         cx.notify();
     }
 
@@ -392,7 +414,7 @@ impl LibraryView {
                     Failure::DuplicateKey => "duplicate",
                     Failure::InvalidKey => "invalid-key",
                     Failure::InvalidTitle => "invalid-title",
-                    Failure::Storage => "failed",
+                    Failure::Storage | Failure::InvalidName | Failure::DuplicateName => "failed",
                     Failure::Conflict => "conflict",
                     Failure::NotFound => "not-found",
                 });
@@ -400,19 +422,41 @@ impl LibraryView {
                     self.load(self.query.offset, cx);
                 }
             }
+            Event::LabelSaved(result) => {
+                let message = if self.classification.renaming() {
+                    "renamed"
+                } else {
+                    "created"
+                };
+                self.classification_done(result.map(|_| message), cx);
+            }
+            Event::MembershipSet(result) => {
+                self.classification_done(result.map(|_| "membership-saved"), cx)
+            }
             Event::Searched { generation, result } if generation == self.query.generation => {
                 match result {
-                    // Editing the last match on a page can leave it out of range.
-                    Ok(page) if page.total > 0 && u64::from(self.query.offset) >= page.total => {
+                    // An edit or removal can move the last match off the current page.
+                    Ok(data)
+                        if data.page.total > 0
+                            && u64::from(self.query.offset) >= data.page.total =>
+                    {
                         self.load(self.query.offset.saturating_sub(self.query.limit), cx);
                     }
-                    Ok(page) => self.results.accept(page),
+                    Ok(data) => {
+                        self.classification.labels = data.labels;
+                        self.classification.selection.refresh(
+                            data.page.records.iter().map(|work| work.id),
+                            data.memberships,
+                        );
+                        self.results.accept(data.page);
+                    }
                     Err(_) => self.search_failed = true,
                 }
             }
             Event::Searched { .. } => return,
             Event::OpenFailed => {
                 self.unavailable = true;
+                self.classification.busy = false;
                 if self.editor.saving {
                     self.editor.saving = false;
                     self.editor.message = Some("failed");
@@ -461,7 +505,7 @@ fn launch() -> Result<(), &'static str> {
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                     None,
-                    size(px(1140.), px(752.)),
+                    size(px(1310.), px(780.)),
                     cx,
                 ))),
                 window_min_size: Some(size(px(930.), px(640.))),

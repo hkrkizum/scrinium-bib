@@ -1,5 +1,7 @@
 //! SQLite storage for a local reference library.
 
+mod labels;
+mod migration;
 mod search;
 
 use std::path::Path;
@@ -9,8 +11,7 @@ use reference_domain::{Author, Bibliography, CitationKey, Reference, ReferenceId
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use thiserror::Error;
 
-const APPLICATION_ID: i32 = i32::from_be_bytes(*b"SBIB");
-const SCHEMA_VERSION: i32 = 1;
+use crate::migration::check_schema;
 
 /// Reasons why a library operation could not complete.
 #[derive(Debug, Error)]
@@ -21,6 +22,9 @@ pub enum StorageError {
     /// The file is not a supported scrinium-bib library.
     #[error("unrecognized library or unsupported schema version {0}")]
     UnsupportedSchema(i32),
+    /// The pre-migration recovery copy could not be safely published.
+    #[error("library backup failed")]
+    Backup(#[from] std::io::Error),
     /// A stored value violates a domain invariant.
     #[error("invalid stored field: {0}")]
     InvalidField(&'static str),
@@ -31,21 +35,6 @@ pub enum StorageError {
 
 type Result<T> = std::result::Result<T, StorageError>;
 
-fn check_schema(tx: &Transaction<'_>, initialize: bool) -> Result<()> {
-    let version = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    let app = tx.pragma_query_value(None, "application_id", |row| row.get(0))?;
-    match (app, version) {
-        (APPLICATION_ID, SCHEMA_VERSION) => Ok(()),
-        (0, 0) if initialize && !tx.prepare("SELECT 1 FROM sqlite_schema")?.exists([])? => {
-            tx.execute_batch(include_str!("schema.sql"))?;
-            tx.pragma_update(None, "application_id", APPLICATION_ID)?;
-            tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-            Ok(())
-        }
-        _ => Err(StorageError::UnsupportedSchema(version)),
-    }
-}
-
 /// SQLite connection for a single library file.
 pub struct SqliteStore {
     db: Connection,
@@ -53,7 +42,8 @@ pub struct SqliteStore {
 }
 
 impl SqliteStore {
-    /// Open or create a file-backed library. Temporary databases are rejected.
+    /// Open or create a persistent library. Before upgrading v1, save a
+    /// recovery copy alongside the original without replacing older copies.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let mut db = Connection::open(path)?;
         if db.path() == Some("") {

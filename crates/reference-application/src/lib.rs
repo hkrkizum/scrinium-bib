@@ -1,9 +1,11 @@
-//! Registration, editing, listing and search use cases.
+//! Registration, editing, classification and search use cases.
 
+mod labels;
 mod search;
 
+pub use crate::labels::{LabelError, LabelStore};
 pub use crate::search::{
-    ReferenceSearch, SearchFilter, SearchPage, SearchRequest, SearchResults, SearchSort,
+    BrowsePage, ReferenceSearch, SearchFilter, SearchPage, SearchRequest, SearchResults, SearchSort,
 };
 
 use reference_domain::{Bibliography, CitationKey, Reference, ReferenceId};

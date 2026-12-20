@@ -1,4 +1,4 @@
-use reference_domain::Reference;
+use reference_domain::{Label, LabelId, Reference, ReferenceId};
 
 use crate::{Library, ReferenceStore};
 
@@ -48,6 +48,17 @@ pub struct SearchPage {
     pub records: Vec<Reference>,
 }
 
+/// A filtered page and its classification data from the same read transaction.
+#[derive(Debug, Eq, PartialEq)]
+pub struct BrowsePage {
+    /// Matching works after sorting and pagination.
+    pub page: SearchPage,
+    /// All available tags and collections, including empty ones.
+    pub labels: Vec<Label>,
+    /// Label links for the returned works only.
+    pub memberships: Vec<(ReferenceId, LabelId)>,
+}
+
 /// The visible page for the latest committed request.
 #[derive(Default)]
 pub struct SearchResults {
@@ -80,11 +91,27 @@ pub trait ReferenceSearch: ReferenceStore {
     /// Count and page works using the same snapshot.
     fn search(&mut self, request: SearchRequest<'_>) -> Result<SearchPage, Self::Error>;
 
+    /// Include the label catalog and optionally restrict matches to one label.
+    fn browse(
+        &mut self,
+        request: SearchRequest<'_>,
+        label: Option<LabelId>,
+    ) -> Result<BrowsePage, Self::Error>;
+
     /// Recreate the derived search data from the stored originals.
     fn rebuild_search_index(&mut self) -> Result<(), Self::Error>;
 }
 
 impl<S: ReferenceSearch> Library<S> {
+    /// Search within a tag, a collection or the entire library.
+    pub fn browse(
+        &mut self,
+        request: SearchRequest<'_>,
+        label: Option<LabelId>,
+    ) -> Result<BrowsePage, S::Error> {
+        self.0.browse(request, label)
+    }
+
     /// Search the library for one page of references.
     pub fn search(&mut self, request: SearchRequest<'_>) -> Result<SearchPage, S::Error> {
         self.0.search(request)

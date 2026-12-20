@@ -1,18 +1,21 @@
 //! GPUI presentation. Rendering reads the last accepted page, never the store.
 
+mod sidebar;
+
 use gpui::{Context, Div, FontWeight, Window, div, prelude::*, px, rgb, uniform_list};
 use gpui_kit::{
     assets::IconName,
     component::{
         Disableable as _, Sizable as _,
         button::{Button, ButtonVariants as _},
+        checkbox::Checkbox,
         h_flex,
         input::Input,
         v_flex,
     },
 };
 use reference_application::SearchSort;
-use reference_domain::{Author, Reference, ReferenceKind};
+use reference_domain::{Author, LabelKind, Reference, ReferenceKind};
 
 use crate::{AuthorFields, Editor, LibraryView, TextField, label};
 
@@ -48,7 +51,7 @@ fn choice(name: &'static str, active: bool) -> Button {
     })
 }
 
-fn header() -> Div {
+fn header(view: &LibraryView, narrow: bool, cx: &Context<LibraryView>) -> Div {
     h_flex()
         .h(px(64.))
         .flex_shrink_0()
@@ -74,6 +77,23 @@ fn header() -> Div {
                 .child("Scrinium"),
         )
         .child(div().flex_1())
+        .when(narrow, |bar| {
+            bar.child(
+                Button::new("switch-panel")
+                    .outline()
+                    .label(label(if view.show_editor {
+                        "organize"
+                    } else if view.editing.is_some() {
+                        "editing"
+                    } else {
+                        "register"
+                    }))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.show_editor = !this.show_editor;
+                        cx.notify();
+                    })),
+            )
+        })
         .child(
             h_flex()
                 .gap_2()
@@ -324,6 +344,11 @@ impl LibraryView {
     }
 
     fn tools(&self, cx: &Context<Self>) -> Div {
+        let scope = self
+            .classification
+            .labels
+            .iter()
+            .find(|item| Some(item.id) == self.query.label);
         let filter = h_flex()
             .gap_1()
             .children([("title", false), ("key", true)].map(|(name, key)| {
@@ -361,7 +386,18 @@ impl LibraryView {
             .child(
                 h_flex()
                     .gap_3()
-                    .child(heading("library"))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(20.))
+                            .child(
+                                scope
+                                    .map(|item| item.name.clone())
+                                    .unwrap_or_else(|| label("library").to_owned()),
+                            ),
+                    )
                     .when_some(self.results.current(), |row, page| {
                         row.child(
                             div()
@@ -400,6 +436,18 @@ impl LibraryView {
 
     fn row(&self, work: &Reference, cx: &Context<Self>) -> impl IntoElement + use<> {
         let id = work.id;
+        let selection = &self.classification.selection;
+        let labels = self
+            .classification
+            .labels
+            .iter()
+            .filter(|item| selection.contains(id, item.id))
+            .map(|item| match item.kind {
+                LabelKind::Tag => format!("#{}", item.name),
+                LabelKind::Collection => item.name.clone(),
+            })
+            .collect::<Vec<_>>()
+            .join("    ");
         let bib = &work.bibliography;
         let authors = bib
             .authors
@@ -424,25 +472,31 @@ impl LibraryView {
         h_flex()
             .id(("row", id.0 as u64))
             .w_full()
-            .h(px(80.))
-            .gap_4()
-            .px_4()
+            .h(px(90.))
+            .gap_3()
+            .px_3()
             .border_b_1()
             .border_color(rgb(LINE))
             .cursor_pointer()
             .hover(|style| style.bg(rgb(0xf1f7f6)))
             .when(self.selected == Some(id), |row| row.bg(rgb(TINT)))
             .child(
-                div()
-                    .text_size(px(20.))
-                    .text_color(rgb(ACCENT))
-                    .child(IconName::BookOpen),
+                Checkbox::new("check")
+                    .checked(selection.checked.contains(&id))
+                    .accessibility_label(label("select-work"))
+                    .on_change(cx.listener(move |this, checked: &bool, _, cx| {
+                        this.classification.selection.set(id, *checked);
+                        if this.classification.form.is_none() {
+                            this.classification.feedback = None;
+                        }
+                        cx.notify();
+                    })),
             )
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .gap_2()
+                    .gap_1()
                     .child(
                         div()
                             .truncate()
@@ -457,11 +511,20 @@ impl LibraryView {
                                 .text_size(px(13.))
                                 .child(details),
                         )
+                    })
+                    .when(!labels.is_empty(), |col| {
+                        col.child(
+                            div()
+                                .truncate()
+                                .text_size(px(12.))
+                                .text_color(rgb(ACCENT))
+                                .child(labels),
+                        )
                     }),
             )
             .child(
                 div()
-                    .max_w(px(150.))
+                    .max_w(px(122.))
                     .truncate()
                     .text_size(px(13.))
                     .text_color(rgb(ACCENT))
@@ -516,12 +579,29 @@ impl LibraryView {
             .min_h_0();
             let start = self.query.offset;
             let end = u64::from(start) + page.records.len() as u64;
+            let checked = self.classification.selection.checked.len();
+            let select_page = Checkbox::new("select-page")
+                .label(label("select-page"))
+                .checked(checked == page.records.len())
+                .indeterminate(checked != 0 && checked < page.records.len())
+                .on_change(cx.listener(|this, checked: &bool, _, cx| {
+                    if let Some(page) = this.results.current() {
+                        for work in &page.records {
+                            this.classification.selection.set(work.id, *checked);
+                        }
+                        if this.classification.form.is_none() {
+                            this.classification.feedback = None;
+                        }
+                        cx.notify();
+                    }
+                }));
             let pager = h_flex()
-                .gap_1()
+                .gap_3()
                 .px_4()
                 .py_2()
                 .border_t_1()
                 .border_color(rgb(LINE))
+                .child(select_page)
                 .child(
                     div()
                         .flex_1()
@@ -565,6 +645,8 @@ impl LibraryView {
             ("search-error", None)
         } else if page.is_none() {
             ("searching", None)
+        } else if self.query.term.is_empty() && self.query.label.is_some() {
+            ("empty-label", Some("add-hint"))
         } else if self.query.term.is_empty() {
             ("empty", Some("start"))
         } else {
@@ -586,19 +668,23 @@ impl LibraryView {
 }
 
 impl Render for LibraryView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let narrow = Self::narrow(window);
         v_flex()
             .size_full()
             .capture_key_down(cx.listener(Self::shortcut))
             .text_color(rgb(INK))
             .text_size(px(15.))
             .bg(rgb(0xf5f8fa))
-            .child(header())
+            .child(header(self, narrow, cx))
             .child(
                 h_flex()
                     .flex_1()
                     .min_h_0()
                     .items_start()
+                    .when(!narrow || !self.show_editor, |body| {
+                        body.child(self.sidebar(cx))
+                    })
                     .child(
                         v_flex()
                             .flex_1()
@@ -609,7 +695,9 @@ impl Render for LibraryView {
                             .child(self.tools(cx))
                             .child(self.list(cx)),
                     )
-                    .child(self.editor(cx)),
+                    .when(!narrow || self.show_editor, |body| {
+                        body.child(self.editor(cx))
+                    }),
             )
     }
 }

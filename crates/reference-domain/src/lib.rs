@@ -1,8 +1,32 @@
 //! Domain rules shared by the desktop and CLI, independent of GUI, COM and storage.
 
 /// A permanent identifier within one library, independent of citation keys.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct ReferenceId(pub i64);
+
+/// A stable identifier shared by all members of a tag or collection.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct LabelId(pub i64);
+
+/// Tags and collections have independent namespaces.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum LabelKind {
+    /// A named collection of works.
+    Collection,
+    /// A descriptive tag.
+    Tag,
+}
+
+/// A library-wide classification independent of any one work.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Label {
+    /// Memberships use this identifier even after a rename.
+    pub id: LabelId,
+    /// Distinguishes collections from tags.
+    pub kind: LabelKind,
+    /// Display name, unique within the kind.
+    pub name: String,
+}
 
 /// The external identifier used by manuscripts.
 #[derive(Clone, Debug, Eq, PartialEq)]
