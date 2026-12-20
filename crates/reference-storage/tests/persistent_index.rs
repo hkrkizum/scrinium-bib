@@ -123,3 +123,97 @@ fn index_write_failure_rolls_back_source_and_queue() -> TestResult {
     assert_eq!(library.search(query("PHQ-9"))?.total, 0);
     Ok(())
 }
+
+#[test]
+fn missing_derived_schema_is_restored_and_source_schema_is_not_recreated() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite");
+    let mut library = Library::new(SqliteStore::open(&path)?);
+    let sample = fixtures()?;
+    library.register(&sample[1].id, &sample[1].bibliography())?;
+    let before = library.search(query("PHQ-9"))?;
+    drop(library);
+    let db = Connection::open(&path)?;
+    for damage in [
+        "DROP TABLE search_fts",
+        "DROP TABLE search_index",
+        "DROP TRIGGER search_author_update",
+        "DROP TABLE search_dirty",
+        "DROP TABLE search_state",
+        "DELETE FROM search_fts_docsize",
+        "DELETE FROM search_index",
+        "UPDATE search_index SET title = 'stale'",
+        "UPDATE search_state SET revision = -1",
+    ] {
+        db.execute_batch(damage)?;
+        let mut library = Library::new(SqliteStore::open(&path)?);
+        assert_eq!(library.search(query("PHQ-9"))?, before, "{damage}");
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM search_fts_docsize", [], |r| r
+                .get::<_, i64>(0))?,
+            1
+        );
+    }
+    db.execute_batch("DROP TABLE search_index; DROP TABLE authors")?;
+    let original = std::fs::read(&path)?;
+    assert!(SqliteStore::open(&path).is_err());
+    assert!(std::fs::read(&path)? == original);
+    Ok(())
+}
+
+#[test]
+fn live_ddl_invalidation_cannot_return_stale_results() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite");
+    let mut library = Library::new(SqliteStore::open(&path)?);
+    library.register("a", &fixtures()?[1].bibliography())?;
+    let db = Connection::open(&path)?;
+    db.execute_batch("DROP TRIGGER search_work_update; UPDATE works SET title = 'Revised';")?;
+    assert_eq!(library.search(query("PHQ-9"))?.total, 0);
+    assert_eq!(library.search(query("revised"))?.total, 1);
+    Ok(())
+}
+
+#[test]
+fn search_repair_refuses_to_modify_an_orphaned_source() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite");
+    let mut library = Library::new(SqliteStore::open(&path)?);
+    library.register("a", &fixtures()?[1].bibliography())?;
+    drop(library);
+    let db = Connection::open(&path)?;
+    db.execute_batch(
+        "PRAGMA foreign_keys = OFF; UPDATE authors SET work_id = 400;
+         UPDATE search_state SET revision = -1;",
+    )?;
+    let original = std::fs::read(&path)?;
+    assert!(SqliteStore::open(&path).is_err());
+    assert!(std::fs::read(&path)? == original);
+    Ok(())
+}
+
+#[test]
+fn full_verification_compares_originals_and_fts_postings_independently() -> TestResult {
+    use reference_application::ReferenceSearch;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite");
+    let mut library = Library::new(SqliteStore::open(&path)?);
+    library.register("a", &fixtures()?[1].bibliography())?;
+    let mut store = SqliteStore::open(&path)?;
+    let db = Connection::open(&path)?;
+    assert!(!store.verify_search_index()?);
+    db.execute_batch("UPDATE works SET title='Pending'")?;
+    assert!(!store.verify_search_index()?);
+    assert_eq!(store.search(query("pending"))?.total, 1);
+    db.execute_batch("UPDATE works SET title='Original'; DELETE FROM search_dirty;")?;
+    assert!(store.verify_search_index()?);
+    assert_eq!(store.search(query("original"))?.total, 1);
+    db.execute_batch("INSERT INTO search_fts(search_fts) VALUES ('delete-all')")?;
+    assert!(store.verify_search_index()?);
+    assert!(!store.verify_search_index()?);
+    assert_eq!(store.search(query("original"))?.total, 1);
+    db.pragma_update(None, "user_version", 999)?;
+    assert!(store.verify_search_index().is_err());
+    assert!(store.rebuild_search_index().is_err());
+    Ok(())
+}

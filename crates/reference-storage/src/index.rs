@@ -3,7 +3,7 @@
 use rusqlite::{Connection, Transaction, functions::FunctionFlags};
 use unicode_normalization::UnicodeNormalization;
 
-use crate::Result;
+use crate::{Result, SqliteStore, StorageError, check_schema, migration};
 
 pub(super) const SCHEMA: &str = include_str!("search_index.sql");
 // Bump when normalization rules change, independently of the source schema.
@@ -94,25 +94,115 @@ pub(super) fn create(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
+// Keep only the schema cookie in memory. Ordinary commits do not change it.
+// This detects triggers removed after a reader has already opened the file.
+pub(super) fn remember_schema(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(
+        "CREATE TEMP TABLE IF NOT EXISTS search_layout (cookie INTEGER);
+         DELETE FROM temp.search_layout;
+         INSERT INTO temp.search_layout SELECT schema_version FROM pragma_schema_version;",
+    )?;
+    Ok(())
+}
+
+pub(super) fn same_schema(tx: &Transaction<'_>) -> Result<bool> {
+    Ok(tx
+        .prepare_cached(
+            "SELECT 1 FROM temp.search_layout, pragma_schema_version WHERE cookie = schema_version",
+        )?
+        .exists([])?)
+}
+
+fn current(tx: &Transaction<'_>) -> Result<bool> {
+    Ok(tx
+        .prepare_cached("SELECT 1 FROM search_state WHERE revision = ?1")?
+        .exists([REVISION])?)
+}
+
+// Only use cheap b-tree counts on open. Full validation is explicitly requested.
+pub(super) fn aligned(tx: &Transaction<'_>) -> Result<bool> {
+    Ok(current(tx)?
+        && tx
+            .prepare(
+                "SELECT 1 WHERE (SELECT count(*) FROM search_index) =
+                        (SELECT count(*) FROM search_fts_docsize)",
+            )?
+            .exists([])?)
+}
+
 pub(super) fn rebuild(tx: &Transaction<'_>) -> Result<()> {
+    // quick_check includes FTS structures. Remove only the disposable index
+    // inside the transaction, then reject damaged sources before rebuilding.
+    // Any failure rolls back the drops as well.
     tx.execute_batch(include_str!("drop_index.sql"))?;
-    create(tx)
+    migration::check_integrity(tx)?;
+    create(tx)?;
+    remember_schema(tx)
 }
 
 // Reconcile writes committed by a plain SQLite connection on this snapshot.
 pub(super) fn sync(tx: &Transaction<'_>) -> Result<()> {
-    if !tx
-        .prepare_cached("SELECT 1 FROM search_state WHERE revision = ?1")?
-        .exists([REVISION])?
-    {
-        crate::check_schema(tx, false)?;
+    check_schema(tx, false)?;
+    if !current(tx)? {
         rebuild(tx)?;
     } else if tx
         .prepare_cached("SELECT 1 FROM search_dirty")?
         .exists([])?
     {
-        crate::check_schema(tx, false)?;
         flush(tx)?;
     }
     Ok(())
+}
+
+fn consistent(tx: &Transaction<'_>) -> Result<bool> {
+    // Compare NULL-safe values with the original data, then ask FTS5 to
+    // validate the postings against their external content table (rank 1).
+    if !aligned(tx)?
+        || tx
+            .prepare(&format!(
+                "WITH source(id, title, authors, container, summary, doi, pmid) AS ({SOURCE})
+         SELECT 1 FROM source s LEFT JOIN search_index i ON i.id = s.id
+         WHERE (s.title, s.authors, s.container, s.summary, s.doi, s.pmid)
+            IS NOT (i.title, i.authors, i.container, i.summary, i.doi, i.pmid)
+         UNION ALL
+         SELECT 1 FROM search_index i WHERE NOT EXISTS (SELECT 1 FROM works w WHERE w.id = i.id)"
+            ))?
+            .exists([])?
+    {
+        return Ok(false);
+    }
+    match tx.execute(
+        "INSERT INTO search_fts(search_fts, rank) VALUES('integrity-check', 1)",
+        [],
+    ) {
+        Ok(_) => Ok(true),
+        Err(rusqlite::Error::SqliteFailure(err, _))
+            if err.extended_code.get() == rusqlite::ffi::SQLITE_CORRUPT_VTAB =>
+        {
+            Ok(false)
+        }
+        Err(err) => Err(err.into()),
+    }
+}
+
+impl SqliteStore {
+    /// Verify the complete normalized projection and FTS postings. Repair only
+    /// derived data, returning true if the search structures were rebuilt.
+    pub fn verify_search_index(&mut self) -> Result<bool> {
+        let tx = self
+            .db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let before: i64 = tx.pragma_query_value(None, "schema_version", |r| r.get(0))?;
+        sync(&tx)?;
+        if !consistent(&tx)? {
+            rebuild(&tx)?;
+            if !consistent(&tx)? {
+                return Err(StorageError::InvalidField("search index"));
+            }
+        }
+        migration::check_integrity(&tx)?;
+        let after: i64 = tx.pragma_query_value(None, "schema_version", |r| r.get(0))?;
+        tx.commit()?;
+        Ok(before != after)
+    }
 }

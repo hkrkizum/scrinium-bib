@@ -1,6 +1,8 @@
 use std::{io::ErrorKind, path::Path};
 
-use rusqlite::{Connection, MAIN_DB, OpenFlags, Transaction, backup::NO_PROGRESS};
+use rusqlite::{
+    Connection, MAIN_DB, OpenFlags, OptionalExtension, Transaction, backup::NO_PROGRESS,
+};
 use tempfile::NamedTempFile;
 
 use crate::{Result, StorageError, index};
@@ -24,19 +26,23 @@ pub(super) fn check_schema(tx: &Transaction<'_>, initialize: bool) -> Result<()>
     let app = tx.pragma_query_value(None, "application_id", |row| row.get(0))?;
     match (app, version) {
         (APPLICATION_ID, SCHEMA_VERSION) => {
-            if initialize {
-                validate(tx, version)?;
-                index::sync(tx)?;
+            if initialize || !index::same_schema(tx)? {
+                let missing = validate(tx, version)?;
+                if missing || !index::aligned(tx)? {
+                    index::rebuild(tx)?;
+                } else {
+                    index::remember_schema(tx)?;
+                }
             }
             return Ok(());
         }
         (APPLICATION_ID, 1..SCHEMA_VERSION) if initialize => {
-            validate(tx, version)?;
-            let status: String = tx.pragma_query_value(None, "quick_check", |row| row.get(0))?;
-            if status != "ok" || tx.prepare("PRAGMA foreign_key_check")?.exists([])? {
-                return Err(StorageError::UnsupportedSchema(version));
-            }
+            let missing = validate(tx, version)?;
+            check_integrity(tx)?;
             backup(tx, version)?;
+            if missing {
+                index::rebuild(tx)?;
+            }
         }
         (0, 0) if initialize && !tx.prepare("SELECT 1 FROM sqlite_schema")?.exists([])? => {
             tx.pragma_update(None, "application_id", APPLICATION_ID)?;
@@ -51,12 +57,14 @@ pub(super) fn check_schema(tx: &Transaction<'_>, initialize: bool) -> Result<()>
         }
     }
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    index::remember_schema(tx)?;
     Ok(())
 }
 
 // Let SQLite parse the migration scripts, including multi-statement triggers
 // and FTS shadow tables. Compare the shipped definitions, allowing CRLF.
-fn validate(db: &Connection, version: i32) -> Result<()> {
+fn validate(db: &Connection, version: i32) -> Result<bool> {
+    let mut missing = false;
     let expected = Connection::open_in_memory()?;
     for step in SCHEMA_STEPS.iter().take(version as usize) {
         expected.execute_batch(step)?;
@@ -68,13 +76,22 @@ fn validate(db: &Connection, version: i32) -> Result<()> {
     while let Some(row) = rows.next()? {
         let name: String = row.get(0)?;
         let definition: String = row.get(1)?;
-        let mut actual = lookup.query([name])?;
-        if !actual.next()?.is_some_and(|row| {
-            row.get::<_, String>(0)
-                .is_ok_and(|sql| sql.split_whitespace().eq(definition.split_whitespace()))
-        }) {
-            return Err(StorageError::UnsupportedSchema(version));
+        let actual: Option<String> = lookup.query_row([&name], |r| r.get(0)).optional()?;
+        match actual {
+            Some(sql) if sql.split_whitespace().eq(definition.split_whitespace()) => {}
+            // A missing derived object is recoverable. Never drop an unfamiliar
+            // table occupying the same name or replace missing source tables.
+            None if name.starts_with("search_") => missing = true,
+            _ => return Err(StorageError::UnsupportedSchema(version)),
         }
+    }
+    Ok(missing)
+}
+
+pub(super) fn check_integrity(tx: &Transaction<'_>) -> Result<()> {
+    let status: String = tx.pragma_query_value(None, "quick_check", |row| row.get(0))?;
+    if status != "ok" || tx.prepare("PRAGMA foreign_key_check")?.exists([])? {
+        return Err(StorageError::InvalidField("library integrity"));
     }
     Ok(())
 }
