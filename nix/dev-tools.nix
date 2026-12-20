@@ -6,6 +6,7 @@ with pkgs;
   cargo-dist
   curl
   fd
+  gh
   git
   (callPackage ./mille.nix { })
   mise
