@@ -79,7 +79,7 @@ impl LibraryView {
                 menu = menu.item(PopupMenuItem::new(label("styles-view")).on_click(
                     move |_, window, cx| {
                         view.update(cx, |this, cx| {
-                            this.open_styles(this.style_ids(detail), window, cx)
+                            this.open_output(this.style_ids(detail), None, window, cx)
                         });
                     },
                 ));
@@ -102,7 +102,7 @@ impl LibraryView {
             menu.separator()
                 .item(
                     PopupMenuItem::new(label("styles-manage")).on_click(move |_, window, cx| {
-                        view.update(cx, |this, cx| this.open_styles(Vec::new(), window, cx));
+                        view.update(cx, |this, cx| this.open_style_manager(window, cx));
                     }),
                 )
         })
@@ -162,14 +162,9 @@ impl LibraryView {
         .detach();
     }
 
-    /// Open a separate manager with the selection or a set of sample works.
-    pub(crate) fn open_styles(
-        &mut self,
-        ids: Vec<ReferenceId>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.open_output(ids, None, window, cx);
+    /// Manage styles using sample works independently of the library selection.
+    pub(crate) fn open_style_manager(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_output(Vec::new(), None, window, cx);
     }
 
     pub(super) fn open_batch(
