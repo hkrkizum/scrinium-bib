@@ -5643,6 +5643,7 @@ dependencies = [
  "reference-application",
  "reference-domain",
  "reference-import",
+ "regex",
  "rusqlite",
  "serde",
  "serde_json",

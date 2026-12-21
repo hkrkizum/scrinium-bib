@@ -20,7 +20,6 @@ use gpui_kit::{
         v_flex,
     },
 };
-use reference_storage::advanced::FlatQuery;
 
 use self::row::Row;
 use super::{ERROR, INK, LINE, MUTED, caption, choice};
@@ -119,13 +118,13 @@ impl SearchDialog {
         dialog
     }
 
-    fn load_rows(&mut self, form: FlatQuery, window: &mut Window, cx: &mut Context<Self>) {
+    fn load_rows(&mut self, form: model::Form, window: &mut Window, cx: &mut Context<Self>) {
         self.direct = false;
         self.any = form.any;
         self.rows = form
             .terms
             .into_iter()
-            .map(|(key, value)| Row::new(&key, value, window, cx))
+            .map(|term| Row::new(term, window, cx))
             .collect();
         self.scroll = ScrollHandle::new();
         cx.notify();
@@ -135,14 +134,14 @@ impl SearchDialog {
         if !self.direct
             && let Some(row) = self.rows.first()
         {
-            row.input.update(cx, |input, cx| input.focus(window, cx));
+            row.focus(window, cx);
         } else {
             self.query.update(cx, |input, cx| input.focus(window, cx));
         }
     }
 
     fn rebuild(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let terms = self.rows.iter().map(|row| row.term(cx)).collect();
+        let terms = self.rows.iter().map(|row| row.term(cx));
         let text = model::expression(self.any, terms);
         self.query
             .update(cx, |query, cx| query.set_value(text, window, cx));
@@ -153,10 +152,7 @@ impl SearchDialog {
 
     fn composing(&self, cx: &App) -> bool {
         self.query.read(cx).is_composing()
-            || self
-                .rows
-                .iter()
-                .any(|row| row.input.read(cx).is_composing())
+            || (!self.direct && self.rows.iter().any(|row| row.composing(cx)))
     }
 
     fn valid_query(&self, cx: &App) -> Option<String> {
@@ -204,8 +200,8 @@ impl SearchDialog {
 
     fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.rows.len() < model::MAX_ROWS {
-            let row = Row::new("keyword", String::new(), window, cx);
-            row.input.update(cx, |input, cx| input.focus(window, cx));
+            let row = Row::new(model::Term::literal("keyword", ""), window, cx);
+            row.focus(window, cx);
             self.rows.push(row);
             self.scroll.scroll_to_bottom();
             cx.notify();
@@ -293,9 +289,10 @@ impl Render for SearchDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let text = self.query.read(cx).value();
         let empty = text.trim().is_empty();
-        let valid = !empty && model::valid(&text);
+        let parsed = model::parse(&text);
+        let valid = !empty && parsed.is_ok();
         let ready = !self.composing(cx);
-        let raw_only = self.direct && model::initial(SearchField::Advanced, &text).is_none();
+        let raw_only = self.direct && !empty && !matches!(parsed, Ok(Some(_)));
         // Reserve one status line so an incomplete token never moves the text cursor.
         let (message, color) = if empty {
             ("query-empty", MUTED)
@@ -360,6 +357,7 @@ impl Render for SearchDialog {
                         .gap_1()
                         .child(caption("query-example"))
                         .child(caption("query-guide"))
+                        .child(caption("query-regex-guide"))
                         .child(caption("query-extra")),
                 )
             })

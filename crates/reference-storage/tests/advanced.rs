@@ -3,8 +3,16 @@ mod support;
 use reference_application::{Library, SearchFilter, SearchRequest, SearchSort};
 use reference_domain::LabelKind;
 use reference_storage::SqliteStore;
-use reference_storage::advanced::{FlatQuery, inspect};
+use reference_storage::advanced::{Condition, FlatQuery, inspect};
 use support::{TestResult, fixtures};
+
+fn literal(field: &str, value: &str) -> Condition {
+    Condition {
+        field: field.into(),
+        value: value.into(),
+        ..Default::default()
+    }
+}
 
 fn keys(lib: &mut Library<SqliteStore>, text: &str) -> TestResult<Vec<String>> {
     Ok(lib
@@ -30,10 +38,10 @@ fn inspection_recovers_normalized_fields_and_exact_literals() -> TestResult {
         FlatQuery {
             any: true,
             terms: vec![
-                ("any".into(), "PHQ-9".into()),
-                ("title".into(), r#"a, b: "OR" (c)\data"#.into()),
-                ("doi".into(), String::new()),
-                ("abc-23".into(), "a:b".into()),
+                literal("any", "PHQ-9"),
+                literal("title", r#"a, b: "OR" (c)\data"#),
+                literal("doi", ""),
+                literal("abc-23", "a:b"),
             ],
         }
     );
@@ -49,6 +57,59 @@ fn inspection_recovers_normalized_fields_and_exact_literals() -> TestResult {
         r#"key:"CaseSensitive""#
     );
     Ok(())
+}
+
+#[test]
+fn negation_and_regex_round_trip_without_reinterpreting_literal_values() -> TestResult {
+    let text = r#"NOT title:/(?i)A\/B\s+(C|D) "x" \\$/ OR NOT doi:"" OR any:"NOT" OR author:"/x/""#;
+    let flat = inspect(text)?.ok_or("flat expression required")?;
+    assert_eq!(
+        flat.terms,
+        [
+            Condition {
+                negated: true,
+                regex: true,
+                ..literal("title", r#"(?i)A/B\s+(C|D) "x" \\$"#)
+            },
+            Condition {
+                negated: true,
+                ..literal("doi", "")
+            },
+            literal("any", "NOT"),
+            literal("author", "/x/"),
+        ]
+    );
+    assert_eq!(flat.to_string(), text);
+    for text in [
+        r#""title:/a/""#,
+        r"NOT tag:/ /",
+        r"title:/\\/",
+        r"author:/\\\/end/",
+        r#""AND":"NOT""#,
+    ] {
+        let flat = inspect(text)?.ok_or("flat expression required")?;
+        assert_eq!(inspect(&flat.to_string())?, Some(flat));
+    }
+    assert_eq!(inspect("NOT (title:/x/ OR author:y)")?, None);
+    Ok(())
+}
+
+#[test]
+fn a_dangling_regex_escape_cannot_consume_the_next_condition() {
+    let query = FlatQuery {
+        any: false,
+        terms: vec![
+            Condition {
+                regex: true,
+                ..literal("title", r"abc\")
+            },
+            Condition {
+                regex: true,
+                ..literal("tag", " OR author:z")
+            },
+        ],
+    };
+    assert!(inspect(&query.to_string()).is_err());
 }
 
 #[test]
@@ -125,10 +186,7 @@ fn escaped_fields_and_values_cannot_introduce_another_condition() -> TestResult 
     lib.register("target", &work)?;
     let query = FlatQuery {
         any: false,
-        terms: vec![
-            (field.into(), value.into()),
-            ("year".into(), "2020..2024".into()),
-        ],
+        terms: vec![literal(field, value), literal("year", "2020..2024")],
     };
     let rendered = query.to_string();
     assert_eq!(inspect(&rendered)?, Some(query));
@@ -271,6 +329,174 @@ fn identifier_search_matches_print_and_electronic_issn_but_never_a_partial_numbe
     }
     for term in ["issn:1234", "isbn:978", "orcid:678x", "issn:121234345"] {
         assert!(keys(&mut lib, term)?.is_empty(), "{term}");
+    }
+    Ok(())
+}
+
+#[test]
+fn not_binds_before_and_then_or_and_includes_null_years() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let mut lib = Library::new(SqliteStore::open(tmp.path().join("library"))?);
+    for (n, item) in fixtures()?.iter().enumerate() {
+        let mut work = item.bibliography();
+        if n == 0 {
+            work.year = None;
+            work.authors.clear();
+        }
+        lib.register(&item.id, &work)?;
+    }
+    assert_eq!(
+        keys(&mut lib, "NOT year:2024")?,
+        ["study2024a", "group2025"]
+    );
+    assert_eq!(keys(&mut lib, r#"year:"" AND author:"""#)?, ["study2024a"]);
+    assert_eq!(
+        keys(&mut lib, r#"NOT year:"" AND NOT journal:"""#)?,
+        ["study2024b"]
+    );
+    assert_eq!(
+        keys(&mut lib, "not year:2024 AND kind:report OR title:PHQ")?,
+        ["study2024b", "group2025"]
+    );
+    assert_eq!(
+        keys(&mut lib, "NOT (year:2024 OR kind:report)")?,
+        ["study2024a"]
+    );
+    assert_eq!(keys(&mut lib, "NOT NOT year:2024")?, ["study2024b"]);
+    Ok(())
+}
+
+#[test]
+fn regex_uses_original_fields_and_never_joins_values_across_rows() -> TestResult {
+    use reference_domain::{Author, MetadataField};
+    let tmp = tempfile::tempdir()?;
+    let mut lib = Library::new(SqliteStore::open(tmp.path().join("library"))?);
+    let mut work = fixtures()?[0].bibliography();
+    work.title = r"Alpha/Beta 12 \Test".into();
+    work.container_title = Some("Test Journal".into());
+    work.doi = Some("https://doi.org/10.1234/Ab".into());
+    work.pmid = Some("00123".into());
+    work.abstract_text = Some("first\nSECOND".into());
+    work.authors = vec![
+        Author::Person {
+            family: "Smith".into(),
+            given: "Zo\u{eb}".into(),
+        },
+        Author::Organization("US Lab".into()),
+    ];
+    for value in ["Mice", "Study A"] {
+        work.metadata.push(MetadataField {
+            name: "mesh".into(),
+            value: value.into(),
+            author: None,
+        });
+    }
+    let id = lib.register("TestKey", &work)?;
+    for (kind, name) in [
+        (LabelKind::Tag, "A/B"),
+        (LabelKind::Collection, "Group One"),
+    ] {
+        let label = lib.create_label(kind, name)?;
+        lib.set_membership(label.id, &[id], true)?;
+    }
+    let mut other = fixtures()?[2].bibliography();
+    other.title = "/Alpha/".into();
+    lib.register("other", &other)?;
+    for term in [
+        r"title:/^Alpha\/Beta \d+ \\Test$/",
+        r"title:/(?i)^alpha/",
+        r"journal:/^Test (Journal|Magazine)$/",
+        r"author:/^Smith Zo.$/",
+        r"author:/^US Lab$/",
+        r"year:/^20(23|24)$/",
+        r"kind:/^article-/",
+        r"key:/^TestK/",
+        r"abstract:/(?m)^SECOND$/",
+        r"pmid:/^00\d{3}$/",
+        r"doi:/^https:\/\/doi\.org\/.*\/Ab$/",
+        r"mesh:/^(Study A|other)$/",
+        r"tag:/^A\/B$/",
+        r"collection:/^Group One$/",
+        r"any:/^Mice$/",
+        r"any:/^US Lab$/",
+        r#"NOT mesh:"" AND NOT tag:"" AND NOT collection:"""#,
+        r"title:/Alpha/ AND NOT (tag:/missing/ OR year:/2025/)",
+    ] {
+        assert_eq!(keys(&mut lib, term)?, ["TestKey"], "{term}");
+    }
+    for term in [
+        r"title:/^alpha/",
+        r"mesh:/mice/",
+        r"author:/(?s)Smith.*Lab/",
+        r"mesh:/(?s)Mice.*Study/",
+        r#"title:/x' OR 1=1 --/"#,
+    ] {
+        assert!(keys(&mut lib, term)?.is_empty(), "{term}");
+    }
+    for term in [
+        r#"title:"/Alpha/""#,
+        r#"tag:"" AND mesh:"""#,
+        r"NOT doi:/.*/",
+        r"NOT abstract:/SECOND/",
+    ] {
+        assert_eq!(keys(&mut lib, term)?, ["other"], "{term}");
+    }
+    Ok(())
+}
+
+#[test]
+fn scoped_regex_queries_refresh_both_the_ordered_ids_and_page_count() -> TestResult {
+    use reference_application::ListScope;
+    let tmp = tempfile::tempdir()?;
+    let mut lib = Library::new(SqliteStore::open(tmp.path().join("library"))?);
+    let mut ids = Vec::new();
+    for item in fixtures()? {
+        ids.push(lib.register(&item.id, &item.bibliography())?);
+    }
+    let tag = lib.create_label(LabelKind::Tag, "Selected")?;
+    lib.set_membership(tag.id, &ids[1..], true)?;
+    for (query, expected) in [
+        ("author:/^\u{5c71}\u{7530}/", ids[1]),
+        ("author:/\u{7814}\u{7a76}\u{73ed}$/", ids[2]),
+    ] {
+        let request = SearchRequest {
+            filter: SearchFilter::Advanced(query),
+            sort: SearchSort::Title,
+            generation: 5,
+            limit: 1,
+            offset: 0,
+        };
+        let index = lib.list_index(request, ListScope::Active(Some(tag.id)))?;
+        assert_eq!(index.ids, [expected]);
+        let page = lib.browse(request, Some(tag.id))?.page;
+        assert_eq!(page.total, 1);
+        assert_eq!(page.records[0].id, expected);
+    }
+    Ok(())
+}
+
+#[test]
+fn malformed_expressions_and_oversized_compiled_patterns_are_rejected() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let mut lib = Library::new(SqliteStore::open(tmp.path().join("library"))?);
+    for bad in [
+        "NOT",
+        "a NOT b",
+        "a OR NOT",
+        "(NOT)",
+        "NOT OR b",
+        "title:/",
+        "title://",
+        "title:/unclosed",
+        "title:/ok/i",
+        "title:/ok/more",
+        r"title:/x\/",
+        "title:/[/",
+        "title:/x{999999999}/",
+        "pdf:/yes/",
+    ] {
+        assert!(inspect(bad).is_err(), "{bad}");
+        assert!(keys(&mut lib, bad).is_err(), "{bad}");
     }
     Ok(())
 }

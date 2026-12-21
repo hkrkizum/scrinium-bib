@@ -12,6 +12,7 @@ workspace = true
 reference-application = { path = "../reference-application", version = "0.1.0" }
 reference-domain      = { path = "../reference-domain", version = "0.1.0" }
 reference-import      = { path = "../reference-import", version = "0.1.0" }
+regex                 = "1"
 rusqlite              = { features = ["backup", "bundled", "functions"], version = "0.44" }
 serde                 = { features = ["derive"], version = "1" }
 serde_json            = "1"
