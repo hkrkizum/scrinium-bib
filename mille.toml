@@ -21,10 +21,12 @@ name            = "gpui-probe"
 paths           = ["tools/gpui-probe/src/main.rs"]
 
 [[layers]]
-allow = ["application", "domain", "import", "storage"]
+allow = ["application", "domain", "import", "storage", "citation"]
 dependency_mode = "opt-in"
 external_allow = [
   "async_channel",
+  "clipboard_win",
+  "reference_citation",
   "dirs",
   "fs4",
   "time",
@@ -101,3 +103,21 @@ external_allow = [
 external_mode = "opt-in"
 name = "import"
 paths = ["crates/reference-import/src/**"]
+
+[[layers]]
+allow = ["domain"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_domain",
+  "hayagriva",
+  "roxmltree",
+  "serde",
+  "serde_json",
+  "sha2",
+  "tempfile",
+  "thiserror",
+  "url",
+]
+external_mode = "opt-in"
+name = "citation"
+paths = ["crates/reference-citation/src/**"]

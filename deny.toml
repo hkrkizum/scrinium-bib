@@ -19,6 +19,7 @@ allow = [
   "Unicode-3.0",
   "Zlib",
 ]
+exceptions = [{ allow = ["0BSD"], name = "roman-numerals-rs" }]
 private = { ignore = true }
 unused-allowed-license = "allow"
 

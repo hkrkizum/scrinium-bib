@@ -1,6 +1,7 @@
 [workspace]
 members = [
   "crates/reference-domain",
+  "crates/reference-citation",
   "crates/reference-import",
   "crates/reference-application",
   "crates/reference-storage",
