@@ -3,6 +3,7 @@ use reference_domain::ReferenceId;
 use thiserror::Error;
 
 pub mod mapping;
+pub mod output;
 pub mod validation;
 
 /// Style files included with the application, independent styles followed by aliases.
