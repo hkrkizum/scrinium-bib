@@ -6,6 +6,7 @@ pub mod catalog;
 pub mod engine;
 pub mod mapping;
 pub mod output;
+pub mod public;
 pub mod validation;
 
 /// Style files included with the application, independent styles followed by aliases.

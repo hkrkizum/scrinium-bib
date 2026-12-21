@@ -18,6 +18,13 @@ use sha2::{Digest, Sha256};
 use crate::{BUILTINS, Error, Result, validation};
 
 const PERSONAL_PREFIX: &str = "urn:scrinium:style:";
+pub(crate) const MAX_BATCH: usize = 128;
+pub(crate) const MAX_BATCH_BYTES: usize = 16 * 1024 * 1024;
+
+/// Validate an incoming style before trusting its ID or parent reference.
+pub(crate) fn inspect_xml(text: &str) -> Result<StyleInfo> {
+    xml::parse(text, false)
+}
 
 /// Identify the namespace reserved for locally generated independent copies.
 pub fn is_personal_id(id: &str) -> bool {
@@ -333,7 +340,7 @@ impl Catalog {
         files: impl ExactSizeIterator<Item = Result<String>>,
         origin: Origin,
     ) -> Result<ImportPlan> {
-        if !(1..=128).contains(&files.len()) {
+        if !(1..=MAX_BATCH).contains(&files.len()) {
             return Err(invalid("Select 1 to 128 CSL files"));
         }
         let mut index = self.index.clone();
@@ -343,10 +350,10 @@ impl Catalog {
         for raw in files {
             let raw = raw?;
             size += raw.len();
-            if size > 16 * 1024 * 1024 {
+            if size > MAX_BATCH_BYTES {
                 return Err(invalid("CSL batch exceeds 16 MiB"));
             }
-            let item = xml::parse(&raw, false)?;
+            let item = inspect_xml(&raw)?;
             match origin {
                 Origin::Editor if !is_personal_id(&item.id) || item.parent.is_some() => {
                     return Err(invalid("Only personal independent styles can be edited"));

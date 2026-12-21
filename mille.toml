@@ -110,6 +110,7 @@ dependency_mode = "opt-in"
 external_allow = [
   "reference_domain",
   "hayagriva",
+  "time",
   "roxmltree",
   "serde",
   "serde_json",
