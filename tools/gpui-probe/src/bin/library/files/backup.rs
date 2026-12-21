@@ -7,7 +7,7 @@ mod tests;
 
 use gpui::{
     App, Bounds, Context, Div, Entity, FontWeight, PathPromptOptions, Window, WindowBounds,
-    WindowOptions, div, prelude::*, px, rgb, size,
+    WindowOptions, div, prelude::*, px, rgb, size, uniform_list,
 };
 use gpui_kit::component::{
     Disableable as _, Sizable as _,
@@ -46,10 +46,12 @@ struct Wizard {
 }
 
 enum Job {
+    Verify,
     Check(Plan),
     Save(Box<Preview>),
 }
 enum Reply {
+    Verified(String, bool),
     Ready(Box<Preview>),
     Done(String),
 }
@@ -220,7 +222,13 @@ impl Wizard {
         if self.busy {
             return;
         }
-        let job = if let Some(preview) = self.preview.take() {
+        let Some(plan) = self.request(cx) else {
+            self.error = true;
+            self.message = text("absolute").into();
+            cx.notify();
+            return;
+        };
+        let job = if let Some(preview) = self.preview.take().filter(|p| p.plan == plan) {
             self.message = text(if self.restoring {
                 "restoring"
             } else {
@@ -228,16 +236,16 @@ impl Wizard {
             })
             .into();
             Job::Save(Box::new(preview))
-        } else if let Some(plan) = self.request(cx) {
+        } else {
             self.message = text("preflight-busy").into();
             Job::Check(plan)
-        } else {
-            self.error = true;
-            self.message = text("absolute").into();
-            cx.notify();
-            return;
         };
+        self.run(job, cx);
+    }
+
+    fn run(&mut self, job: Job, cx: &mut Context<Self>) {
         let checking = matches!(job, Job::Check(_));
+        let verifying = matches!(job, Job::Verify);
         self.busy = true;
         self.error = false;
         cx.notify();
@@ -245,16 +253,25 @@ impl Wizard {
         let (progress, updates) = async_channel::bounded(1);
         let task = cx.background_spawn(async move {
             match job {
+                Job::Verify => {
+                    backups::verify(&db).map(|(message, valid)| Reply::Verified(message, valid))
+                }
                 Job::Check(plan) => plan.check(&db).map(|p| Reply::Ready(Box::new(p))),
                 Job::Save(preview) => {
-                    let partial = preview.stats.missing > 0;
-                    preview
+                    let partial = preview.review.stats().missing > 0;
+                    let result = preview
                         .execute(&db, partial, move |done, total| {
                             // A pending progress frame is sufficient. Never stall
                             // a write while the UI catches up with a large batch.
                             let _ = progress.try_send((done, total));
                         })
-                        .map(|outcome| Reply::Done(outcome.message))
+                        .map(|outcome| Reply::Done(outcome.message));
+                    if result.as_ref().is_err_and(|e| !e.is_busy())
+                        && let Some(updated) = preview.recheck(&db)
+                    {
+                        return Ok(Reply::Ready(Box::new(updated)));
+                    }
+                    result
                 }
             }
         });
@@ -276,7 +293,18 @@ impl Wizard {
                 this.busy = false;
                 this.message.clear();
                 match answer {
-                    Ok(Reply::Ready(preview)) => this.preview = Some(*preview),
+                    Ok(Reply::Verified(message, valid)) => {
+                        this.error = !valid;
+                        this.message = message;
+                        this.refresh(cx);
+                    }
+                    Ok(Reply::Ready(preview)) => {
+                        if !preview.changes.is_empty() {
+                            this.error = true;
+                            this.message = backups::word("review-stale").into();
+                        }
+                        this.preview = Some(*preview);
+                    }
                     Ok(Reply::Done(message)) => {
                         this.message = message;
                         this.refresh(cx);
@@ -285,6 +313,8 @@ impl Wizard {
                         this.error = true;
                         this.message = if err.is_busy() {
                             crate::label("database-busy")
+                        } else if verifying {
+                            text("status-unavailable")
                         } else if checking {
                             text("preflight-failed")
                         } else {
@@ -321,8 +351,8 @@ impl Wizard {
             )
     }
 
-    fn summary(&self, preview: &Preview) -> Div {
-        let stats = &preview.stats;
+    fn summary(&self, preview: &Preview, cx: &Context<Self>) -> Div {
+        let stats = preview.review.stats();
         let title = if stats.automatic {
             "auto-source"
         } else if self.restoring && stats.library_id.is_empty() {
@@ -355,11 +385,15 @@ impl Wizard {
         );
         v_flex()
             .w_full()
+            .flex_none()
             .gap_1()
             .rounded_md()
             .p_3()
             .bg(rgb(0xffffff))
             .child(div().font_weight(FontWeight::SEMIBOLD).child(text(title)))
+            .when(!preview.changes.is_empty(), |panel| {
+                panel.child(div().text_color(rgb(ERROR)).child(preview.changes.clone()))
+            })
             .child(counts)
             .child(
                 div()
@@ -370,11 +404,40 @@ impl Wizard {
                 panel.child(div().text_color(rgb(ERROR)).child(text("space-short")))
             })
             .when(stats.missing > 0, |panel| {
-                panel.child(div().text_color(rgb(ERROR)).child(text(if self.restoring {
-                    "partial-restore-warning"
-                } else {
-                    "partial-save-warning"
-                })))
+                panel
+                    .child(div().text_color(rgb(ERROR)).child(text(if self.restoring {
+                        "partial-restore-warning"
+                    } else {
+                        "partial-save-warning"
+                    })))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .child(backups::word("missing-rows")),
+                    )
+                    .child(
+                        uniform_list(
+                            "backup-missing",
+                            preview.review.missing().len(),
+                            cx.processor(|this, range: std::ops::Range<usize>, _, _| {
+                                range
+                                    .filter_map(|index| {
+                                        let pdf =
+                                            this.preview.as_ref()?.review.missing().get(index)?;
+                                        Some(
+                                            div()
+                                                .h(px(24.))
+                                                .text_size(px(13.))
+                                                .truncate()
+                                                .child(plan::describe(pdf)),
+                                        )
+                                    })
+                                    .collect::<Vec<_>>()
+                            }),
+                        )
+                        .w_full()
+                        .h(px(24. * stats.missing.min(5) as f32)),
+                    )
             })
     }
 }
@@ -384,8 +447,8 @@ impl Render for Wizard {
         let restoring = self.restoring;
         let confirm = match &self.preview {
             None => "preflight",
-            Some(p) if p.stats.missing > 0 && restoring => "restore-partial",
-            Some(p) if p.stats.missing > 0 => "save-partial",
+            Some(p) if p.review.stats().missing > 0 && restoring => "restore-partial",
+            Some(p) if p.review.stats().missing > 0 => "save-partial",
             _ if restoring => "restore-confirm",
             _ => "save-confirm",
         };
@@ -417,6 +480,25 @@ impl Render for Wizard {
                     .gap_3()
                     .overflow_y_scroll()
                     .child(div().text_color(rgb(0x465b68)).child(self.status.clone()))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                Button::new("verify-latest-backup")
+                                    .outline()
+                                    .small()
+                                    .label(backups::word("verify"))
+                                    .disabled(self.busy)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if !this.busy {
+                                            this.changed(cx);
+                                            this.message = backups::word("verify-running").into();
+                                            this.run(Job::Verify, cx);
+                                        }
+                                    })),
+                            )
+                            .child(div().text_size(px(13.)).child(backups::word("verify-hint"))),
+                    )
                     .child(text(if restoring {
                         "restore-hint"
                     } else {
@@ -454,7 +536,7 @@ impl Render for Wizard {
                             .child(text(if restoring { "link-hint" } else { "zip-hint" })),
                     )
                     .when_some(self.preview.as_ref(), |panel, p| {
-                        panel.child(self.summary(p))
+                        panel.child(self.summary(p, cx))
                     }),
             )
             .child(

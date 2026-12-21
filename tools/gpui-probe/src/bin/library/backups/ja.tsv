@@ -1,0 +1,16 @@
+verify	バックアップを検証
+verify-hint	前回の完全保存を実ファイルと照合します。
+verify-running	前回の完全保存を検証しています…
+verify-none	このライブラリには，検証できる完全保存の履歴がありません。
+verify-date	前回の検証
+verify-valid	一致しました
+verify-invalid	不足，破損，または読み取れないファイルがあります。保存先を確認してください。
+verify-unavailable	保存先を開けません。接続を確認してもう一度検証してください。
+verify-next	元のライブラリと別のフォルダーへの復元を試せます。
+review-stale	内容が変わったため中止しました。新しい確認結果を見て，もう一度決定してください。
+missing-rows	含まれない PDF（文献 ID，添付 ID，記録済みの SHA-256 の先頭，名前）
+unknown	未記録
+missing-more	新たな欠落
+missing-less	欠落一覧から除外
+missing-change	保存元または復元条件が変わりました。
+missing-rest	ほか

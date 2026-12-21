@@ -16,10 +16,12 @@ use std::{
 
 use gpui::{Context, Window};
 use gpui_kit::component::{WindowExt as _, notification::Notification};
-use reference_storage::{BackupReport, BackupStats, RestoreOptions, SqliteStore, StorageError};
+use reference_storage::{
+    BackupReport, BackupReview, BackupStats, RestoreOptions, SqliteStore, StorageError,
+};
 use time::OffsetDateTime;
 
-use self::history::{Coverage, History, Trigger};
+use self::history::{Coverage, History, Integrity, Trigger, Verification};
 use crate::{
     LibraryView,
     config::{self, BackupConfig},
@@ -28,6 +30,14 @@ use crate::{
 
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static LAST_INPUT: LazyLock<Mutex<Instant>> = LazyLock::new(|| Mutex::new(Instant::now()));
+
+pub(super) fn word(key: &'static str) -> &'static str {
+    include_str!("backups/ja.tsv")
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .find_map(|(name, value)| (name == key).then_some(value))
+        .unwrap_or(key)
+}
 
 pub(super) fn busy() -> bool {
     ACTIVE.load(Ordering::Acquire)
@@ -77,10 +87,11 @@ pub(super) fn restore(
     source: &Path,
     target: &Path,
     options: &RestoreOptions,
+    review: &BackupReview,
 ) -> Result<BackupReport, StorageError> {
     let prefs = config::app()?.backup;
     if !configured(&prefs) {
-        return SqliteStore::restore_snapshot(source, target, options);
+        return SqliteStore::restore_reviewed(source, target, options, review);
     }
     let log = history(db)?;
     log.automatic(
@@ -91,7 +102,7 @@ pub(super) fn restore(
     )?;
     // Keep the cross-process lock until the selected snapshot is no longer
     // needed. A concurrent event must not prune our source during recovery.
-    SqliteStore::restore_snapshot(source, target, options)
+    SqliteStore::restore_reviewed(source, target, options, review)
 }
 
 pub(super) fn record_full(
@@ -127,10 +138,31 @@ fn coverage_text(status: &Coverage) -> String {
     )
 }
 
+impl Verification {
+    fn message(self) -> &'static str {
+        word(match self.result {
+            Integrity::Verified => "verify-valid",
+            Integrity::Invalid => "verify-invalid",
+            Integrity::Unavailable => "verify-unavailable",
+        })
+    }
+}
+
+pub(super) fn verify(db: &Path) -> Result<(String, bool), StorageError> {
+    match history(db)?.verify_latest(now())? {
+        None => Ok((word("verify-none").into(), false)),
+        Some(v) if v.result == Integrity::Verified => {
+            Ok((format!("{}  {}", v.message(), word("verify-next")), true))
+        }
+        Some(v) => Ok((v.message().into(), false)),
+    }
+}
+
 pub(super) fn status(db: &Path) -> Result<String, StorageError> {
     let prefs = config::app()?.backup;
     let log = history(db)?;
-    let current = SqliteStore::open_existing(db)?.backup_preflight()?;
+    let store = SqliteStore::open_existing(db)?;
+    let current = store.backup_preflight()?;
     let status = log.status(&current)?;
     let automatic = if !prefs.enabled {
         text("disabled").to_owned()
@@ -139,12 +171,17 @@ pub(super) fn status(db: &Path) -> Result<String, StorageError> {
     } else {
         date(status.last_auto)
     };
-    let offline = if status.last_full.is_some() && !status.available {
+    let offline = if status.last_full.is_some()
+        && !status.available
+        && status
+            .last_check
+            .is_none_or(|v| v.result == Integrity::Verified)
+    {
         text("offline")
     } else {
         ""
     };
-    Ok(format!(
+    let mut message = format!(
         "{} {}   {} {}{}\n{}     {} {}{}   {} {}{}",
         text("last-auto"),
         automatic,
@@ -158,7 +195,21 @@ pub(super) fn status(db: &Path) -> Result<String, StorageError> {
         text("missing"),
         current.missing,
         text("unit")
-    ))
+    );
+    if let Some(check) = status.last_check {
+        message.push_str(&format!(
+            "\n{} {}   {}",
+            word("verify-date"),
+            date(Some(check.checked)),
+            check.message()
+        ));
+    }
+    let pending = store.pending_attachment_cleanup()?;
+    if pending > 0 {
+        message.push('\n');
+        message.push_str(&crate::files::cleanup_warning(pending));
+    }
+    Ok(message)
 }
 
 fn idle(db: &Path, prefs: &BackupConfig, reminder: bool) -> Result<Option<String>, StorageError> {
