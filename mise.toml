@@ -81,6 +81,10 @@ run         = "nu --no-config-file scripts/build.nu windows --library"
 description = "Measure search and paging on 100,000 synthetic references"
 run         = "cargo run --locked --release -p reference-cli -- benchmark"
 
+[tasks."perf:styles"]
+description = "Measure citation previews on 100,000 synthetic references"
+run         = "cargo run --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --example citation_performance"
+
 [tasks."library:check"]
 depends = ["setup:pdfium"]
 description = "Test, lint and audit the interactive library"
@@ -90,9 +94,9 @@ let dir = cargo metadata --locked --no-deps --format-version 1 --manifest-path t
 let output = $dir | path join debug
 nu --no-config-file scripts/test-pdfium.nu linux $output
 $env.SCRINIUM_TEST_PDFIUM = $output | path join pdfium libpdfium.so
-cargo nextest run --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib --run-ignored all
+cargo nextest run --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib --example citation_performance --run-ignored all
 ''',
-  "cargo clippy --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib --tests -- -D warnings",
+  "cargo clippy --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib --example citation_performance --tests -- -D warnings",
   "cargo deny --locked --manifest-path tools/gpui-probe/Cargo.toml --features library check --warn unmaintained --hide-inclusion-graph advisories sources",
 ]
 
