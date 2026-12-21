@@ -170,6 +170,47 @@ fn only_valid_grouped_or_mixed_expressions_stay_in_text_mode() -> TestResult {
 }
 
 #[test]
+fn an_indexed_scope_does_not_change_grouping_negation_or_unknown_years() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let mut library = Library::new(SqliteStore::open(tmp.path().join("scope"))?);
+    let mut work = fixtures()?[0].bibliography();
+    for (key, year, title) in [
+        ("f", None, "First"),
+        ("s", Some(2024), "Second"),
+        ("t", Some(2024), "Third"),
+        ("x", Some(2025), "Fourth"),
+    ] {
+        work.year = year;
+        work.title = title.into();
+        library.register(key, &work)?;
+    }
+    for query in [
+        "year:2024 AND (title:FI OR title:se)",
+        "(title:se OR title:fo) AND year:2023..2024",
+        "year:2024 AND NOT (title:th OR title:fo)",
+        "key:s AND (year:2024 OR title:fi)",
+    ] {
+        assert_eq!(keys(&mut library, query)?, ["s"], "{query}");
+    }
+    assert_eq!(
+        keys(
+            &mut library,
+            "year:2024 AND (title:fi OR title:se) OR title:fo"
+        )?,
+        ["s", "x"]
+    );
+    assert_eq!(
+        keys(&mut library, "NOT (year:2024 AND (title:fi OR title:se))")?,
+        ["f", "t", "x"]
+    );
+    assert_eq!(
+        keys(&mut library, "NOT year:2024 AND (title:fi OR title:se)")?,
+        ["f"]
+    );
+    Ok(())
+}
+
+#[test]
 fn escaped_fields_and_values_cannot_introduce_another_condition() -> TestResult {
     use reference_domain::MetadataField;
     let tmp = tempfile::tempdir()?;
