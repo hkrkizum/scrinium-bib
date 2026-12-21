@@ -1,0 +1,315 @@
+//! Explicit duplicate review. Only the current pair loads full bibliographies.
+//! No files are moved, opened or deleted when consolidating attachments.
+use crate::{
+    EditOutcome, Result, SqliteStore, StorageError, check_schema, index, read_records, replace_in,
+    transfer, writers,
+};
+use reference_domain::{Bibliography, Reference, ReferenceId};
+use rusqlite::{Transaction, params};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeSet, HashSet};
+
+const STALE: StorageError = StorageError::InvalidField("stale duplicate decision");
+
+/// Independent matching signals, including contradictory known identifiers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Evidence {
+    /// Matching normalized digital object identifiers.
+    pub doi: bool,
+    /// Matching nonempty PubMed identifiers.
+    pub pmid: bool,
+    /// Same normalized title and known year.
+    pub title_year: bool,
+    /// A known pair of identifiers disagrees. Consolidation is not allowed.
+    pub conflict: bool,
+}
+fn identifiers(work: &Bibliography) -> (String, String) {
+    (
+        index::doi(work.doi.as_deref().unwrap_or_default()),
+        index::trimmed(work.pmid.as_deref().unwrap_or_default()),
+    )
+}
+fn contradictory(work: &Bibliography) -> bool {
+    let (doi, pmid) = identifiers(work);
+    work.metadata.iter().any(|field| match field.name.as_str() {
+        "doi" => index::doi(&field.value) != doi,
+        "pmid" => index::trimmed(&field.value) != pmid,
+        _ => false,
+    })
+}
+fn evidence(a: &Bibliography, b: &Bibliography) -> Evidence {
+    let (d1, p1) = identifiers(a);
+    let (d2, p2) = identifiers(b);
+    let disagree = |x: &str, y: &str| !x.is_empty() && !y.is_empty() && x != y;
+    Evidence {
+        doi: !d1.is_empty() && d1 == d2,
+        pmid: !p1.is_empty() && p1 == p2,
+        title_year: a.year.is_some()
+            && a.year == b.year
+            && !a.title.trim().is_empty()
+            && index::normalized(&a.title) == index::normalized(&b.title),
+        conflict: contradictory(a) || contradictory(b) || disagree(&d1, &d2) || disagree(&p1, &p2),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Links {
+    labels: Vec<(i64, String, String)>,
+    files: Vec<(i64, String)>,
+    trash: Option<i64>,
+}
+fn links(tx: &Transaction<'_>, id: i64) -> Result<Links> {
+    let labels=tx.prepare("SELECT l.id,l.kind,l.name FROM work_labels wl JOIN labels l ON l.id=wl.label_id WHERE wl.work_id=?1 ORDER BY l.id")?
+        .query_map([id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
+    let files=tx.prepare("SELECT id,json_array(role,mode,name,path,sha256,origin) FROM attachments WHERE work_id=?1 ORDER BY id")?
+        .query_map([id],|r|Ok((r.get(0)?,r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+    let trash = tx.query_row(
+        "SELECT (SELECT id FROM trash WHERE work_id=?1)",
+        [id],
+        |row| row.get(0),
+    )?;
+    Ok(Links {
+        labels,
+        files,
+        trash,
+    })
+}
+
+/// Immutable, comparable preview of two works and all associations being changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pair {
+    works: [Reference; 2],
+    links: [Links; 2],
+}
+
+impl Pair {
+    fn load(tx: &Transaction<'_>, ids: [i64; 2]) -> Result<Option<Self>> {
+        let rows = read_records(tx, "WHERE w.id IN (?1,?2)", "w.id", ids)?;
+        let Ok(works) = rows.try_into() else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            works,
+            links: [links(tx, ids[0])?, links(tx, ids[1])?],
+        }))
+    }
+    fn validate(&self, tx: &Transaction<'_>) -> Result<()> {
+        let now = Self::load(tx, [self.works[0].id.0, self.works[1].id.0])?;
+        if now.as_ref() != Some(self) {
+            return Err(STALE);
+        }
+        Ok(())
+    }
+    /// Both source records in stable ID order.
+    pub fn works(&self) -> &[Reference; 2] {
+        &self.works
+    }
+    /// Number of classifications and PDFs per work.
+    pub fn counts(&self) -> [(usize, usize); 2] {
+        self.links
+            .each_ref()
+            .map(|x| (x.labels.len(), x.files.len()))
+    }
+    /// Signals that caused this pair to be proposed.
+    pub fn evidence(&self) -> Evidence {
+        evidence(&self.works[0].bibliography, &self.works[1].bibliography)
+    }
+    /// A local dismissal expires on a change to either source's identifying fields.
+    pub fn signature(&self) -> String {
+        let mut h = Sha256::new();
+        for w in &self.works {
+            let b = &w.bibliography;
+            h.update(w.id.0.to_le_bytes());
+            let (d, p) = identifiers(b);
+            h.update([u8::from(contradictory(b))]);
+            for v in [
+                w.citation_key.as_str(),
+                &d,
+                &p,
+                &index::normalized(&b.title),
+                &b.year.map(|y| y.to_string()).unwrap_or_default(),
+            ] {
+                h.update((v.len() as u64).to_le_bytes());
+                h.update(v.as_bytes());
+            }
+        }
+        h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+    }
+    /// Preview how filling missing fields affects the surviving work.
+    pub fn combined(&self, keep: ReferenceId) -> Option<Bibliography> {
+        let k = self.works.iter().position(|r| r.id == keep)?;
+        let proof = self.evidence();
+        if proof.conflict || !(proof.doi || proof.pmid || proof.title_year) {
+            return None;
+        }
+        Some(transfer::fill_missing(
+            &self.works[k].bibliography,
+            &self.works[1 - k].bibliography,
+        ))
+    }
+}
+
+/// Groups of IDs, enumerated lazily to avoid allocating quadratic pair lists.
+pub struct Scan {
+    groups: Vec<Vec<i64>>,
+    i: usize,
+    j: usize,
+    seen: HashSet<[i64; 2]>,
+}
+
+impl Scan {
+    fn next_ids(&mut self) -> Option<[i64; 2]> {
+        while let Some(group) = self.groups.last() {
+            if self.j >= group.len() {
+                self.i += 1;
+                self.j = self.i + 1;
+            }
+            if self.i + 1 >= group.len() {
+                self.groups.pop();
+                self.i = 0;
+                self.j = 1;
+                continue;
+            }
+            let ids = [group[self.i], group[self.j]];
+            self.j += 1;
+            if self.seen.insert(ids) {
+                return Some(ids);
+            }
+        }
+        None
+    }
+    /// Resolve a pair on the current snapshot, skipping removed or dismissed works.
+    pub fn next_pair(
+        &mut self,
+        store: &mut SqliteStore,
+        excluded: &BTreeSet<String>,
+    ) -> Result<Option<Pair>> {
+        let tx = store.db.transaction()?;
+        while let Some(ids) = self.next_ids() {
+            let Some(pair) = Pair::load(&tx, ids)? else {
+                continue;
+            };
+            let e = pair.evidence();
+            if (e.doi || e.pmid || e.title_year)
+                && pair.links.iter().all(|l| l.trash.is_none())
+                && !excluded.contains(&pair.signature())
+            {
+                tx.commit()?;
+                return Ok(Some(pair));
+            }
+        }
+        tx.commit()?;
+        Ok(None)
+    }
+}
+
+/// A short-lived receipt for reversing the last consolidation without losing subsequent edits.
+#[derive(Debug, Clone)]
+pub struct Undo {
+    before: Pair,
+    after: Pair,
+    keep: usize,
+}
+
+impl SqliteStore {
+    /// Find matching identifiers and titles without reading abstracts or PDFs.
+    pub fn duplicate_scan(&mut self) -> Result<Scan> {
+        let tx = self.db.transaction()?;
+        index::sync(&tx)?;
+        let mut groups = Vec::new();
+        for (key, filter) in [
+            ("s.title,w.year", "w.year IS NOT NULL AND s.title<>''"),
+            ("s.pmid", "s.pmid IS NOT NULL AND s.pmid<>''"),
+            ("s.doi", "s.doi IS NOT NULL AND s.doi<>''"),
+        ] {
+            let sql=format!("SELECT group_concat(s.id ORDER BY s.id) FROM search_index s JOIN works w ON w.id=s.id
+             WHERE s.id NOT IN (SELECT work_id FROM trash) AND {filter} GROUP BY {key} HAVING count(*)>1 ORDER BY min(s.id) DESC");
+            let mut stmt = tx.prepare(&sql)?;
+            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+            for row in rows {
+                let ids = row?
+                    .split(',')
+                    .map(|s| s.parse::<i64>().map_err(|_| STALE))
+                    .collect::<Result<Vec<_>>>()?;
+                groups.push(ids);
+            }
+        }
+        tx.commit()?;
+        Ok(Scan {
+            groups,
+            i: 0,
+            j: 1,
+            seen: HashSet::new(),
+        })
+    }
+
+    /// Fill the survivor's gaps, add memberships, reparent PDFs, and trash the
+    /// other record without recycling its key or erasing its import history.
+    pub fn merge_duplicate(&mut self, pair: &Pair, keep: ReferenceId) -> Result<Undo> {
+        let combined = pair.combined(keep).ok_or(STALE)?;
+        let k = usize::from(pair.works[1].id == keep);
+        let other = pair.works[1 - k].id;
+        let tx = writers::foreground(&mut self.db)?;
+        check_schema(&tx, false)?;
+        pair.validate(&tx)?;
+        if pair.links.iter().any(|l| l.trash.is_some())
+            || !matches!(
+                replace_in(&tx, &pair.works[k], &combined)?,
+                EditOutcome::Updated
+            )
+        {
+            return Err(STALE);
+        }
+        tx.execute("INSERT INTO work_labels SELECT ?1,label_id FROM work_labels WHERE work_id=?2 ON CONFLICT DO NOTHING",params![keep.0,other.0])?;
+        // A collision of source identities must roll the entire merge back.
+        tx.execute(
+            "UPDATE attachments SET work_id=?1 WHERE work_id=?2",
+            params![keep.0, other.0],
+        )?;
+        tx.execute("INSERT INTO trash(work_id) VALUES(?1)", [other.0])?;
+        let after = Pair::load(&tx, [pair.works[0].id.0, pair.works[1].id.0])?.ok_or(STALE)?;
+        tx.commit()?;
+        Ok(Undo {
+            before: pair.clone(),
+            after,
+            keep: k,
+        })
+    }
+
+    /// Undo only if both records, classifications, trash receipt and files still match.
+    pub fn undo_duplicate_merge(&mut self, undo: &Undo) -> Result<()> {
+        let tx = writers::foreground(&mut self.db)?;
+        check_schema(&tx, false)?;
+        undo.after.validate(&tx)?;
+        let k = undo.keep;
+        let kept = &undo.before.works[k];
+        let donor = &undo.before.works[1 - k];
+        if !matches!(
+            replace_in(&tx, &undo.after.works[k], &kept.bibliography)?,
+            EditOutcome::Updated
+        ) {
+            return Err(STALE);
+        }
+        for label in &undo.after.links[k].labels {
+            if !undo.before.links[k].labels.contains(label) {
+                tx.execute(
+                    "DELETE FROM work_labels WHERE work_id=?1 AND label_id=?2",
+                    params![kept.id.0, label.0],
+                )?;
+            }
+        }
+        for (id, _) in &undo.before.links[1 - k].files {
+            tx.execute(
+                "UPDATE attachments SET work_id=?1 WHERE id=?2 AND work_id=?3",
+                params![donor.id.0, id, kept.id.0],
+            )?;
+        }
+        tx.execute(
+            "DELETE FROM trash WHERE work_id=?1 AND id=?2",
+            params![donor.id.0, undo.after.links[1 - k].trash],
+        )?;
+        undo.before.validate(&tx)?;
+        tx.commit()?;
+        Ok(())
+    }
+}
