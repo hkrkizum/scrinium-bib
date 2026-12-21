@@ -953,6 +953,7 @@ fn launch() -> Result<(), &'static str> {
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            style_clipboard::init(cx);
             // Use the monochrome glyph pass on Windows to avoid invisible subpixel text.
             #[cfg(target_os = "windows")]
             cx.set_text_rendering_mode(gpui::TextRenderingMode::Grayscale);

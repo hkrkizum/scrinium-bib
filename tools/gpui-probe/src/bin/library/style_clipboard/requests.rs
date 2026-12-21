@@ -10,9 +10,14 @@ pub(crate) struct Copies(u64);
 pub(crate) struct Ticket(u64);
 
 impl Copies {
-    /// Invalidate pending writers before starting any clipboard operation.
-    pub(crate) fn start(&mut self) -> Ticket {
+    /// A synchronous writer supersedes pending work without requesting a reply.
+    pub(crate) fn invalidate(&mut self) {
         self.0 = self.0.wrapping_add(1);
+    }
+
+    /// Begin a deferred copy and retain its identity until completion.
+    pub(crate) fn start(&mut self) -> Ticket {
+        self.invalidate();
         Ticket(self.0)
     }
 
@@ -53,6 +58,26 @@ mod tests {
         assert!(!copies.current(keys));
         assert!(!copies.current(formatted));
         assert!(copies.current(preview));
+    }
+
+    #[test]
+    fn a_native_copy_or_cut_preempts_an_unchanged_pending_selection() {
+        let mut copies = Copies::default();
+        let id = ReferenceId(2);
+        let request = KeyCopy {
+            generation: 12,
+            ids: vec![id],
+            format: "key".into(),
+            formatted: false,
+            ticket: copies.start(),
+        };
+        copies.invalidate();
+        assert!(!request.matches(&copies, 12, &[id]));
+        let rich = copies.start();
+        copies.invalidate();
+        assert!(!copies.current(rich));
+        let next = copies.start();
+        assert!(copies.current(next));
     }
 
     #[test]
