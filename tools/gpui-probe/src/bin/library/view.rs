@@ -99,14 +99,6 @@ fn header(view: &LibraryView, window: &Window, cx: &Context<LibraryView>) -> Div
                 })),
         )
         .child(
-            Button::new("files-open")
-                .outline()
-                .small()
-                .label(label("files-open"))
-                .disabled(view.editor.saving)
-                .on_click(cx.listener(|this, _, _, cx| this.open_files(cx))),
-        )
-        .child(
             h_flex()
                 .gap_2()
                 .text_color(rgb(MUTED))

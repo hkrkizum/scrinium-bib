@@ -474,7 +474,7 @@ impl LibraryView {
         }
         let key = &event.keystroke;
         let narrow = Self::narrow(window);
-        if self.table_key(event, window, cx) {
+        if self.copy_preview_selection(event, window, cx) || self.table_key(event, window, cx) {
             window.prevent_default();
             cx.stop_propagation();
             return;
