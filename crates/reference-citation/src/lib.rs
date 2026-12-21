@@ -5,6 +5,7 @@ use thiserror::Error;
 pub mod catalog;
 pub mod editor;
 pub mod engine;
+pub mod layout;
 pub mod mapping;
 pub mod output;
 pub mod public;
