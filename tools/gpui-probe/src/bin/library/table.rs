@@ -261,6 +261,15 @@ impl LibraryView {
         {
             return false;
         }
+        if key.key == "f"
+            && key.modifiers.control
+            && key.modifiers.shift
+            && !key.modifiers.alt
+            && !key.modifiers.platform
+        {
+            self.open_search(window, cx);
+            return true;
+        }
         if key.key == "f" && key.modifiers == gpui::Modifiers::control() {
             if Self::narrow(window) {
                 self.show_editor = false;

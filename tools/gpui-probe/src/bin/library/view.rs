@@ -1,5 +1,6 @@
 //! GPUI presentation. Rendering reads the last accepted page, never the store.
 
+mod advanced;
 mod grid;
 mod metadata;
 mod preview;
@@ -440,7 +441,7 @@ impl LibraryView {
         let view = cx.entity();
         Button::new("search-field")
             .outline()
-            .w(px(114.))
+            .w(px(102.))
             .label(label(selected.labels().0))
             .accessibility_label(label("search-field"))
             .dropdown_caret(true)
@@ -553,6 +554,14 @@ impl LibraryView {
                             .primary()
                             .label(label("search"))
                             .on_click(cx.listener(|this, _, _, cx| this.search(cx))),
+                    )
+                    .child(
+                        Button::new("detailed-search")
+                            .outline()
+                            .label(label("detailed-search"))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.open_search(window, cx)),
+                            ),
                     ),
             )
     }
@@ -778,6 +787,12 @@ impl LibraryView {
         }
         let (title, hint) = if self.unavailable {
             ("unavailable", None)
+        } else if self.search_failed
+            && self.query.field == SearchField::Advanced
+            && !self.query.term.is_empty()
+            && reference_storage::advanced::inspect(&self.query.term).is_err()
+        {
+            ("query-invalid", Some("query-correct"))
         } else if self.search_failed {
             ("search-error", None)
         } else if page.is_none() {

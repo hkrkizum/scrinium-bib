@@ -24,7 +24,7 @@ use gpui::{
     WindowBounds, WindowOptions, prelude::*, px, rgb, size,
 };
 use gpui_kit::component::{
-    Theme, ThemeMode,
+    Theme, ThemeMode, WindowExt as _,
     input::{InputEvent, InputState, TextareaState},
 };
 use reference_application::SearchSort;
@@ -43,6 +43,8 @@ fn label(key: &'static str) -> &'static str {
             .chain(include_str!("editor-ja.tsv").lines())
             .chain(include_str!("layout/ja.tsv").lines())
             .chain(include_str!("table/ja.tsv").lines())
+            .chain(include_str!("view/advanced/ja.tsv").lines())
+            .chain(include_str!("view/advanced/export-ja.tsv").lines())
             .filter_map(|line| line.split_once('\t'))
             .collect()
     });
@@ -438,7 +440,7 @@ impl LibraryView {
 
     fn search(&mut self, cx: &mut Context<Self>) {
         if !self.search.read(cx).is_composing() {
-            self.query.term = self.search.read(cx).value().to_string();
+            self.query.term = self.search_text(cx);
             self.load(0, cx);
         }
     }
@@ -467,6 +469,9 @@ impl LibraryView {
     }
 
     fn shortcut(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if window.has_active_dialog(cx) {
+            return;
+        }
         let key = &event.keystroke;
         let narrow = Self::narrow(window);
         if self.table_key(event, window, cx) {
