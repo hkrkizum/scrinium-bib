@@ -229,7 +229,7 @@ impl LibraryView {
                 cx,
             ))),
             window_min_size: Some(size(px(840.), px(600.))),
-            ..Default::default()
+            ..crate::window_options()
         };
         let opening = gpui_kit::open_window(options, cx, move |w, cx| {
             w.set_window_title(label("style-manager"));

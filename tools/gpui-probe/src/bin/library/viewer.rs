@@ -219,7 +219,7 @@ pub(crate) fn open_pdf(path: PathBuf, cx: &mut App) {
             cx,
         ))),
         window_min_size: Some(size(px(740.), px(520.))),
-        ..Default::default()
+        ..crate::window_options()
     };
     let open = gpui_kit::open_window(options, cx, move |window, cx| {
         let name = path.file_name().unwrap_or_default().to_string_lossy();

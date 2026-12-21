@@ -879,7 +879,7 @@ pub(super) fn open_files(db: PathBuf, selected: Option<ReferenceId>, cx: &mut Ap
             cx,
         ))),
         window_min_size: Some(size(px(720.), px(455.))),
-        ..Default::default()
+        ..crate::window_options()
     };
     let opening = gpui_kit::open_window(options, cx, move |window, cx| {
         window.set_window_title(text("window"));

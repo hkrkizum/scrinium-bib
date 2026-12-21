@@ -143,7 +143,7 @@ impl LibraryView {
                 cx,
             ))),
             window_min_size: Some(size(px(770.), px(510.))),
-            ..Default::default()
+            ..crate::window_options()
         };
         let task = gpui_kit::open_window(options, cx, move |window, cx| {
             window.set_window_title(text("title"));

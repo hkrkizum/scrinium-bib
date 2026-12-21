@@ -86,7 +86,7 @@ pub(super) fn open_import(db: PathBuf, library: &Window, cx: &mut Context<Librar
             cx,
         ))),
         window_min_size: Some(size(px(880.), px(580.))),
-        ..Default::default()
+        ..crate::window_options()
     };
     let task = gpui_kit::open_window(options, cx, move |window, cx| {
         window.set_window_title(label("import-title"));

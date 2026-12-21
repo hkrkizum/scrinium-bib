@@ -77,7 +77,7 @@ pub(super) fn open(db: PathBuf, restoring: bool, cx: &mut App) {
             cx,
         ))),
         window_min_size: Some(size(px(590.), px(475.))),
-        ..Default::default()
+        ..crate::window_options()
     };
     let opening = gpui_kit::open_window(options, cx, move |window, cx| {
         window.set_window_title(text(if restoring { "restore" } else { "backup" }));
