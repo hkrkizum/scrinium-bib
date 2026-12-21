@@ -14,6 +14,18 @@ pub(super) struct Column {
     pub visible: bool,
 }
 
+impl Column {
+    pub(super) const MIN_WIDTH: u16 = 46;
+    pub(super) const MAX_WIDTH: u16 = 440;
+}
+
+struct ColumnResize {
+    name: &'static str,
+    pointer: f32,
+    initial: u16,
+    preview: u16,
+}
+
 pub(super) struct Layout {
     pub columns: Vec<Column>,
     pub left: u16,
@@ -21,6 +33,7 @@ pub(super) struct Layout {
     pub open: bool,
     path: PathBuf,
     drag: Option<Resize>,
+    column_drag: Option<ColumnResize>,
     left_collapsed: bool,
     right_collapsed: bool,
 }
@@ -105,6 +118,7 @@ impl Layout {
             right: 396,
             open: false,
             drag: None,
+            column_drag: None,
             path,
             left_collapsed: false,
             right_collapsed: false,
@@ -134,7 +148,11 @@ impl Layout {
         let mut columns = Vec::new();
         while let Some(name) = words.next() {
             let mut column = remaining.remove(remaining.iter().position(|col| col.name == name)?);
-            column.width = words.next()?.parse::<u16>().ok()?.clamp(46, 440);
+            column.width = words
+                .next()?
+                .parse::<u16>()
+                .ok()?
+                .clamp(Column::MIN_WIDTH, Column::MAX_WIDTH);
             column.visible = words.next()?.parse::<bool>().ok()? || column.name == "title";
             columns.push(column);
         }
@@ -145,10 +163,65 @@ impl Layout {
             right,
             open: false,
             drag: None,
+            column_drag: None,
             left_collapsed,
             right_collapsed,
             path: self.path.clone(),
         })
+    }
+
+    /// The header, body and settings read the same live width during a drag.
+    pub(super) fn column_width(&self, column: &Column) -> u16 {
+        self.column_drag
+            .as_ref()
+            .filter(|drag| drag.name == column.name)
+            .map_or(column.width, |drag| drag.preview)
+    }
+
+    /// Identify the active column independently of its position in the list.
+    pub(super) fn resizing_column(&self) -> Option<&'static str> {
+        self.column_drag.as_ref().map(|drag| drag.name)
+    }
+
+    /// Remember the original width and window coordinate for the entire gesture.
+    pub(super) fn start_column_resize(&mut self, name: &'static str, pointer: f32) {
+        self.column_drag = self
+            .columns
+            .iter()
+            .find(|col| col.visible && col.name == name)
+            .map(|col| ColumnResize {
+                name,
+                pointer,
+                initial: col.width,
+                preview: col.width,
+            });
+    }
+
+    /// Return whether the rounded preview width has changed.
+    pub(super) fn drag_column_to(&mut self, pointer: f32) -> bool {
+        let Some(drag) = &mut self.column_drag else {
+            return false;
+        };
+        let delta = pointer - drag.pointer;
+        let next = (f32::from(drag.initial) + delta).round() as u16;
+        let previous = drag.preview;
+        drag.preview = next.clamp(Column::MIN_WIDTH, Column::MAX_WIDTH);
+        previous != drag.preview
+    }
+
+    /// Persist the release position or the last sample after a missed mouse-up.
+    pub(super) fn finish_column_resize(&mut self, pointer: Option<f32>) -> io::Result<()> {
+        if let Some(pointer) = pointer {
+            self.drag_column_to(pointer);
+        }
+        if let Some(drag) = self.column_drag.take()
+            && drag.preview != drag.initial
+            && let Some(column) = self.columns.iter_mut().find(|col| col.name == drag.name)
+        {
+            column.width = drag.preview;
+            self.save()?;
+        }
+        Ok(())
     }
 
     // Shrinking a window must never overwrite preferences. A hidden panel

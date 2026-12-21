@@ -33,7 +33,7 @@ tools/gpui-probe/target/debug/scrinium-bib ./p1-test.sqlite3
 
 登録順，出版年順，表題順を切り替えると先頭ページに戻る。選択は文献の内部 ID で保持する。移動先のページに選択した文献があれば，その行までスクロールする。行のチェック欄では一括操作の対象を選ぶ。表示範囲から外れた文献のチェックは解除する。
 
-登録した文献は一覧の「編集」から開ける。操作方法と試験結果は[書誌編集](p1_edit_ja.md)，[タグ・コレクション](p1_labels_ja.md)，[ごみ箱と復元](p1_trash_ja.md)にまとめた。
+登録した文献は一覧で選び，「文献詳細」の「編集」から入力欄を開ける。操作方法と試験結果は[書誌編集](p1_edit_ja.md)，[タグ・コレクション](p1_labels_ja.md)，[ごみ箱と復元](p1_trash_ja.md)にまとめた。
 
 [画面](../tools/gpui-probe/src/bin/library/main.rs)は入力を検証し，[専用スレッド](../tools/gpui-probe/src/bin/library/worker.rs)に処理を依頼する。取込と添付操作は個別の接続を使う。[一覧](../tools/gpui-probe/src/bin/library/view.rs)は検索結果の ID と可視範囲の行を分けて取得する。保存中は二重登録を防ぎ，検索中の入力は保存完了後も保持する。
 
