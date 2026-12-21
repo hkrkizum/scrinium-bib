@@ -379,3 +379,34 @@ fn missing_ids_ambiguous_sources_empty_groups_and_invalid_styles_fail_closed() -
     assert!(render(BUILTINS[6], "", &refs, &cite_one).is_err());
     Ok(())
 }
+
+#[test]
+fn removing_b_reuses_a_and_moves_c_to_two_without_mutating_the_library() -> TestResult {
+    let works = [
+        article(1, "Amber")?,
+        article(2, "Bronze")?,
+        article(3, "Zinc")?,
+    ];
+    let original = works.clone();
+    let initial = [cluster(&[1, 2]), cluster(&[3]), cluster(&[1])];
+    let before = render(BUILTINS[0], "", &works, &initial)?;
+    assert_eq!(
+        before.citations.iter().map(plain).collect::<Vec<_>>(),
+        ["(1,2)", "(3)", "(1)"]
+    );
+    assert_eq!(before.bibliography.len(), 3);
+
+    let edited = [cluster(&[1]), cluster(&[3]), cluster(&[1])];
+    let after = render(BUILTINS[0], "", &works, &edited)?;
+    assert_eq!(
+        after.citations.iter().map(plain).collect::<Vec<_>>(),
+        ["(1)", "(2)", "(1)"]
+    );
+    let entries = after.bibliography.iter().map(plain).collect::<Vec<_>>();
+    assert_eq!(entries.len(), 2);
+    assert!(entries[0].starts_with("1. ") && entries[0].contains("Amber"));
+    assert!(entries[1].starts_with("2. ") && entries[1].contains("Zinc"));
+    assert!(!entries.join(" ").contains("Bronze"));
+    assert_eq!(works, original);
+    Ok(())
+}
