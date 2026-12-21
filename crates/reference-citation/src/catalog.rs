@@ -17,6 +17,26 @@ use sha2::{Digest, Sha256};
 
 use crate::{BUILTINS, Error, Result, validation};
 
+const PERSONAL_PREFIX: &str = "urn:scrinium:style:";
+
+/// Identify the namespace reserved for locally generated independent copies.
+pub fn is_personal_id(id: &str) -> bool {
+    id.strip_prefix(PERSONAL_PREFIX).is_some_and(valid_revision)
+}
+
+enum Origin {
+    Local,
+    Editor,
+    Public,
+}
+
+fn bounded_xml(text: &str) -> Result<String> {
+    if text.len() > validation::MAX_BYTES {
+        return Err(invalid("CSL exceeds 1 MiB"));
+    }
+    Ok(text.to_owned())
+}
+
 fn invalid(message: impl Into<String>) -> Error {
     Error::Invalid(message.into())
 }
@@ -293,13 +313,29 @@ impl Catalog {
 
     /// Read and validate a local batch in memory. File order is irrelevant.
     pub fn stage(&self, files: &[PathBuf]) -> Result<ImportPlan> {
-        if files.is_empty() || files.len() > 128 {
-            return Err(invalid("Select 1 to 128 CSL files"));
-        }
-        self.prepare(files.iter().map(|p| store::read_style(p)))
+        self.prepare(files.iter().map(|p| store::read_style(p)), Origin::Local)
     }
 
-    fn prepare(&self, files: impl IntoIterator<Item = Result<String>>) -> Result<ImportPlan> {
+    /// Validate downloaded originals and their parents together without
+    /// publishing them or permitting remote writes to a personal style ID.
+    pub fn stage_xml(&self, xml: &[String]) -> Result<ImportPlan> {
+        self.prepare(xml.iter().map(|text| bounded_xml(text)), Origin::Public)
+    }
+
+    /// Review an unsaved draft or a revision of a personal independent style.
+    /// Existing public styles must first be copied with [Self::draft].
+    pub fn stage_edit(&self, xml: &str) -> Result<ImportPlan> {
+        self.prepare(std::iter::once(bounded_xml(xml)), Origin::Editor)
+    }
+
+    fn prepare(
+        &self,
+        files: impl ExactSizeIterator<Item = Result<String>>,
+        origin: Origin,
+    ) -> Result<ImportPlan> {
+        if !(1..=128).contains(&files.len()) {
+            return Err(invalid("Select 1 to 128 CSL files"));
+        }
         let mut index = self.index.clone();
         let mut seen = BTreeMap::new();
         let mut pending = Objects::new();
@@ -311,6 +347,15 @@ impl Catalog {
                 return Err(invalid("CSL batch exceeds 16 MiB"));
             }
             let item = xml::parse(&raw, false)?;
+            match origin {
+                Origin::Editor if !is_personal_id(&item.id) || item.parent.is_some() => {
+                    return Err(invalid("Only personal independent styles can be edited"));
+                }
+                Origin::Public if item.id.starts_with(PERSONAL_PREFIX) => {
+                    return Err(invalid("Public CSL cannot replace personal styles"));
+                }
+                _ => (),
+            }
             if let Some(earlier) = seen.insert(item.id.clone(), item.revision.clone()) {
                 if earlier != item.revision {
                     return Err(invalid(format!("Conflicting CSL files for {}", item.id)));
@@ -395,7 +440,7 @@ impl Catalog {
             .find(|r| r.revision == revision)
             .ok_or_else(|| invalid("Unknown prior CSL revision"))?;
         let raw = store::read_object(&self.root, &old)?;
-        self.prepare([Ok(raw)])
+        self.prepare(std::iter::once(Ok(raw)), Origin::Local)
     }
 
     /// Promote a checked previous revision, keeping the displaced version available.
@@ -403,8 +448,14 @@ impl Catalog {
         self.apply(self.stage_rollback(id, revision)?, true)
     }
 
-    /// Create a standalone personal style. A child contributes its effective locale.
-    pub fn duplicate(&mut self, id: &str, title: &str) -> Result<StyleInfo> {
+    /// Return a new independent personal copy without writing a file or
+    /// changing the catalog. A child contributes its effective locale.
+    pub fn draft(&self, id: &str, title: &str) -> Result<Resolved> {
+        let (id, plan) = self.stage_copy(id, title)?;
+        plan.resolve(&id)
+    }
+
+    fn stage_copy(&self, id: &str, title: &str) -> Result<(String, ImportPlan)> {
         let title = title.trim();
         if title.is_empty()
             || title.len() > 512
@@ -418,7 +469,7 @@ impl Catalog {
         }
         let source = self.resolve(id)?;
         let new_id = format!(
-            "urn:scrinium:style:{}",
+            "{PERSONAL_PREFIX}{}",
             digest(&format!(
                 "{}:{}:{title}",
                 source.revision, self.index.generation
@@ -428,7 +479,14 @@ impl Catalog {
             return Err(invalid("Personal CSL ID already in use"));
         }
         let raw = xml::duplicate(&source, title, &new_id)?;
-        self.apply(self.prepare([Ok(raw)])?, false)?;
+        let plan = self.prepare(std::iter::once(Ok(raw)), Origin::Editor)?;
+        Ok((new_id, plan))
+    }
+
+    /// Create and publish a standalone personal style.
+    pub fn duplicate(&mut self, id: &str, title: &str) -> Result<StyleInfo> {
+        let (new_id, plan) = self.stage_copy(id, title)?;
+        self.apply(plan, false)?;
         Ok(self.required(&new_id)?.clone())
     }
 
