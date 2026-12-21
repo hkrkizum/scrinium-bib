@@ -22,6 +22,18 @@ fn reopening_the_manager_keeps_the_manuscript_unless_given_a_new_source() {
 }
 
 #[test]
+fn samples_can_only_switch_to_real_works_through_an_explicit_selection() {
+    use super::Action;
+
+    assert!(!Action::Reload.available_for_source(true, false));
+    assert!(Action::UseSelection.available_for_source(true, false));
+    assert!(Action::Reload.available_for_source(false, false));
+    assert!(Action::UseSelection.available_for_source(false, false));
+    assert!(Action::Reload.available_for_source(false, true));
+    assert!(!Action::UseSelection.available_for_source(false, true));
+}
+
+#[test]
 fn preserve_ime_composition_before_any_locator_replacement() {
     use super::Action;
     for action in [

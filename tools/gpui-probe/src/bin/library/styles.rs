@@ -104,6 +104,14 @@ impl LibraryView {
 }
 
 impl Action {
+    fn available_for_source(&self, sample: bool, batch: bool) -> bool {
+        match self {
+            Self::Reload => !sample,
+            Self::UseSelection => !batch,
+            _ => true,
+        }
+    }
+
     fn blocked_by_locator(&self, composing: bool) -> bool {
         composing
             && matches!(
@@ -530,7 +538,10 @@ impl Manager {
     }
 
     fn act(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy || action.blocked_by_locator(self.locator.read(cx).is_composing()) {
+        if self.busy
+            || !action.available_for_source(self.sample, self.runtime.batch.is_some())
+            || action.blocked_by_locator(self.locator.read(cx).is_composing())
+        {
             return;
         }
         self.status.clear();
@@ -552,8 +563,8 @@ impl Manager {
                     let selection = main.style_selection();
                     // Saving an edit selects that one work in the library. Only
                     // the explicit selection command changes the manuscript.
-                    let (ids, batch) = if self.sample || matches!(action, Action::UseSelection) {
-                        if !self.sample && main.results.picks.ids.is_empty() {
+                    let (ids, batch) = if matches!(action, Action::UseSelection) {
+                        if main.results.picks.ids.is_empty() {
                             self.status = label("styles-pick").into();
                             return;
                         }

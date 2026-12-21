@@ -143,6 +143,10 @@ impl Manager {
     }
 
     pub(super) fn preview_controls(&self, cx: &Context<Self>) -> Div {
+        let available = |action: Action| {
+            self.plan.is_none()
+                && action.available_for_source(self.sample, self.runtime.batch.is_some())
+        };
         let pinned = self.pinned.is_some();
         let (key, icon) = if pinned {
             ("style-unpin", IconName::PinOff)
@@ -173,7 +177,7 @@ impl Manager {
                     )
                 }
             })
-            .when(self.plan.is_none(), |bar| {
+            .when(available(Action::Reload), |bar| {
                 bar.child(
                     action("style-reload", Action::Reload, cx)
                         .ghost()
@@ -186,15 +190,15 @@ impl Manager {
                         }))
                         .disabled(self.busy),
                 )
-                .when(!self.sample && self.runtime.batch.is_none(), |bar| {
-                    bar.child(
-                        action("style-reflect", Action::UseSelection, cx)
-                            .outline()
-                            .label(label("style-reflect"))
-                            .tooltip(label("style-reflect-help"))
-                            .disabled(self.busy),
-                    )
-                })
+            })
+            .when(available(Action::UseSelection), |bar| {
+                bar.child(
+                    action("style-reflect", Action::UseSelection, cx)
+                        .outline()
+                        .label(label("style-reflect"))
+                        .tooltip(label("style-reflect-help"))
+                        .disabled(self.busy),
+                )
             })
             .child(div().flex_1())
             .child(self.language(cx))
