@@ -85,6 +85,14 @@ run         = "cargo run --locked --release -p reference-cli -- benchmark"
 description = "Measure citation previews on 100,000 synthetic references"
 run         = "cargo run --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --example citation_performance"
 
+[tasks."library:e2e"]
+depends = ["library:build"]
+description = "Exercise the desktop app on an isolated Linux display with synthetic data"
+run = '''
+let dir = cargo metadata --locked --no-deps --format-version 1 --manifest-path tools/gpui-probe/Cargo.toml | from json | get target_directory
+python3 tests/test_library_e2e.py ($dir | path join debug scrinium-bib)
+'''
+
 [tasks."library:check"]
 depends = ["setup:pdfium"]
 description = "Test, lint and audit the interactive library"

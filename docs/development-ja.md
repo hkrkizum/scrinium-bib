@@ -146,11 +146,23 @@ with-env { SCRINIUM_CONFIG_DIR: ($sample | path join config) } {
 
 [操作ガイド](library-guide-ja.md) の手順で文献を登録し，同じファイルを開き直して検索結果を確認します。試験中のファイルは一時ディレクトリに残ります。
 
-デスクトップ用シェルの `mise run library:check` は画面のテスト，Clippy，依存監査を実行します。テストだけを実行する場合は次のコマンドを使います。
+デスクトップ用シェルの `mise run library:check` は GUI の Rust テスト，PDFium の検査，Clippy，依存監査を実行します。Rust の通常テストだけを実行する場合は次のコマンドを使います。
 
 ```sh
 cargo nextest run --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib
 ```
+
+### 実際のウィンドウで一連の操作を検査する
+
+`./scripts/dev.nu desktop` のシェルで `mise run library:e2e` を実行してください。GitHub Actions の Build でも同じ検査を行います。テストはアプリをビルドし，Linux の仮想画面（Xvfb）とソフトウェア描画（Lavapipe）を使って起動します。普段のライブラリ，設定，クリップボードは使いません。
+
+| シナリオ | 確認すること |
+| --- | --- |
+| [登録と検索](../tests/test_library_e2e.py) | 架空の文献を 2 件登録し，アプリを終了します。再起動後にそれぞれの表題で検索し，コピーした引用キーと照合します。 |
+| [バックアップと復元](../tests/test_recovery_e2e.py) | 完全バックアップを作り，空でない復元先の拒否と別フォルダーへの復元を確認します。両方の DB の整合性と文献を照合し，復元先を開いて引用キーをコピーします。 |
+| [画面のフォント](../tests/test_font_e2e.py) | 書体を検索して見本を確認し，取消と保存を試します。見出しの描画を変更前後と再起動後で比較し，未導入の書体を指定したときの表示も確認します。 |
+
+ウィンドウの操作には描画領域 1,600 × 890 px とデスクトップ用シェルのフォントを使います。画面構成を変更したときは，失敗した操作に対応する位置と待機条件を確認してください。Windows の日本語入力，表示倍率や GPU の違いは対象の実機で確認します。
 
 ## Linux と Windows の x64 版をビルドする
 

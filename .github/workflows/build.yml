@@ -35,6 +35,10 @@ jobs:
         run: >-
           nix develop --no-update-lock-file "$FLAKE#desktop"
           -c mise run library:check
+      - name: Exercise the native library on a private X server
+        run: >-
+          nix develop --no-update-lock-file "$FLAKE#desktop"
+          -c mise run library:e2e
   package:
     if: >-
       github.event.deleted != true &&
