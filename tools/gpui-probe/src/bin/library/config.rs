@@ -4,6 +4,7 @@ mod model;
 mod tests;
 
 pub(crate) use self::model::*;
+use reference_citation::validation::valid_id;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     fs,
@@ -108,6 +109,47 @@ pub(crate) fn update_library(
     Ok(())
 }
 
+/// Persist only the library's chosen style, never a transient preview.
+pub(crate) fn set_default_style(
+    db: &Path,
+    id: &str,
+    revision: &str,
+    locale: &str,
+) -> io::Result<()> {
+    update_library(db, |library| {
+        library.style_id = id.into();
+        library.style_revision = revision.into();
+        library.style_locale = locale.into();
+        Ok(())
+    })
+}
+
+/// Mark or unmark a style without modifying installed files or any library.
+pub(crate) fn set_style_favorite(id: &str, favorite: bool) -> io::Result<()> {
+    favorite_in(&config_dir(), id, favorite)
+}
+
+fn favorite_in(dir: &Path, id: &str, favorite: bool) -> io::Result<()> {
+    if !valid_id(id) {
+        return Err(invalid());
+    }
+    let _guard = SAVING.lock().map_err(|_| invalid())?;
+    let path = dir.join("config.toml");
+    let mut value: AppConfig = load(&path)?;
+    value.validate()?;
+    if value.style_favorites.iter().any(|item| item == id) == favorite {
+        return Ok(());
+    }
+    if favorite {
+        value.style_favorites.push(id.into());
+    } else {
+        value.style_favorites.retain(|item| item != id);
+    }
+    fs::create_dir_all(dir)?;
+    stage(&path, &value)?.persist(path)?;
+    Ok(())
+}
+
 // Only migrate readable settings. The original files remain available to
 // earlier releases, and future formats are never overwritten.
 pub(crate) fn migrate(db: &Path) -> io::Result<()> {
@@ -138,21 +180,21 @@ pub(crate) fn migrate(db: &Path) -> io::Result<()> {
     })
 }
 
-pub(crate) fn save(db: &Path, mut next: Preferences) -> io::Result<Preferences> {
-    let _guard = SAVING.lock().map_err(|_| invalid())?;
-    next.library.inherit_data(library(db)?);
-    next.validate()?;
-    let dir = config_dir();
-    fs::create_dir_all(&dir)?;
-    save_pair(&dir, db, &next)?;
-    Ok(next)
+pub(crate) fn save(db: &Path, next: Preferences) -> io::Result<Preferences> {
+    save_in(&config_dir(), db, next)
 }
 
-fn save_pair(dir: &Path, db: &Path, next: &Preferences) -> io::Result<()> {
+fn save_in(dir: &Path, db: &Path, mut next: Preferences) -> io::Result<Preferences> {
+    let _guard = SAVING.lock().map_err(|_| invalid())?;
+    next.library.inherit_data(library(db)?);
     let app_file = dir.join("config.toml");
     let library_file = library_path(db);
     let old: AppConfig = load(&app_file)?;
     old.validate()?;
+    // The style manager can change favorites while Settings is still open.
+    next.app.style_favorites.clone_from(&old.style_favorites);
+    next.validate()?;
+    fs::create_dir_all(dir)?;
     let app = stage(&app_file, &next.app)?;
     let scoped = stage(&library_file, &next.library)?;
     let previous = app_file
@@ -168,11 +210,12 @@ fn save_pair(dir: &Path, db: &Path, next: &Preferences) -> io::Result<()> {
         }
         return Err(error.error);
     }
-    Ok(())
+    Ok(next)
 }
 
 pub(crate) fn export(path: &Path, prefs: &Preferences) -> io::Result<()> {
     let mut clean = prefs.clone();
+    clean.app.style_favorites.clear();
     clean.library.inherit_data(LibraryConfig::default());
     clean.validate()?;
     stage(path, &clean)?.persist_noclobber(path)?;
@@ -181,6 +224,7 @@ pub(crate) fn export(path: &Path, prefs: &Preferences) -> io::Result<()> {
 
 pub(crate) fn import(path: &Path) -> io::Result<Preferences> {
     let mut prefs: Preferences = read(path)?;
+    prefs.app.style_favorites.clear();
     prefs.library.inherit_data(LibraryConfig::default());
     prefs.validate()?;
     Ok(prefs)
@@ -190,6 +234,8 @@ pub(crate) fn import(path: &Path) -> io::Result<Preferences> {
 #[serde(deny_unknown_fields)]
 struct State {
     recent: Vec<PathBuf>,
+    #[serde(default)]
+    recent_styles: Vec<String>,
 }
 impl State {
     fn remember(&mut self, db: PathBuf, limit: usize) {
@@ -209,12 +255,45 @@ pub(crate) fn recent() -> Vec<PathBuf> {
 }
 
 pub(crate) fn remember(db: &Path) -> io::Result<()> {
+    update_state(&config_dir(), |state| {
+        state.remember(std::path::absolute(db)?, app()?.recent_limit);
+        Ok(())
+    })
+}
+
+const STYLE_LIMIT: usize = 10;
+
+/// Most recent output styles on this device, newest first.
+pub(crate) fn recent_styles() -> Vec<String> {
+    let mut state: State = load(&config_dir().join("state.toml")).unwrap_or_default();
+    state.recent_styles.retain(|id| valid_id(id));
+    state.recent_styles.truncate(STYLE_LIMIT);
+    state.recent_styles
+}
+
+/// Remember the style used for a successful output, never its bibliography.
+pub(crate) fn remember_style(id: &str) -> io::Result<()> {
+    remember_style_in(&config_dir(), id)
+}
+
+fn remember_style_in(dir: &Path, id: &str) -> io::Result<()> {
+    if !valid_id(id) {
+        return Err(invalid());
+    }
+    update_state(dir, |state| {
+        state.recent_styles.retain(|existing| existing != id);
+        state.recent_styles.insert(0, id.into());
+        state.recent_styles.truncate(STYLE_LIMIT);
+        Ok(())
+    })
+}
+
+fn update_state(dir: &Path, change: impl FnOnce(&mut State) -> io::Result<()>) -> io::Result<()> {
     let _guard = SAVING.lock().map_err(|_| invalid())?;
-    let dir = config_dir();
-    fs::create_dir_all(&dir)?;
+    fs::create_dir_all(dir)?;
     let file = dir.join("state.toml");
     let mut state: State = load(&file)?;
-    state.remember(std::path::absolute(db)?, app()?.recent_limit);
+    change(&mut state)?;
     stage(&file, &state)?.persist(file)?;
     Ok(())
 }

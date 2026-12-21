@@ -274,6 +274,7 @@ impl LibraryView {
             .px_4()
             .py_3()
             .gap_3()
+            .child(self.style_menu(Some(preview.id), cx))
             .children(self.attachment_widget())
             .children(ordered_sections(&preview.rows).filter_map(|(group, rows)| {
                 let (first_order, first) = rows.first()?;

@@ -42,6 +42,8 @@ library = [
   "dep:serde",
   "dep:serde_json",
   "dep:reference-application",
+  "dep:reference-citation",
+  "dep:clipboard-win",
   "dep:reference-domain",
   "dep:reference-import",
   "dep:reference-storage",
@@ -61,6 +63,7 @@ pdfium-render = { default-features = false, features = [
   "thread_safe",
 ], optional = true, version = "=0.9.8" }
 reference-application = { optional = true, path = "../../crates/reference-application", version = "0.1.0" }
+reference-citation = { optional = true, path = "../../crates/reference-citation", version = "0.1.0" }
 reference-domain = { optional = true, path = "../../crates/reference-domain", version = "0.1.0" }
 reference-import = { optional = true, path = "../../crates/reference-import", version = "0.1.0" }
 reference-storage = { optional = true, path = "../../crates/reference-storage", version = "0.1.0" }
@@ -75,3 +78,10 @@ toml = { optional = true, version = "1" }
 [profile.dev]
 debug       = 0
 incremental = false
+
+[target.'cfg(windows)'.dependencies]
+clipboard-win = { optional = true, version = "=5.5.0" }
+
+# Upstream fix for RUSTSEC-2026-0194 and -0195 until the next crates.io release.
+[patch.crates-io]
+citationberg = { git = "https://github.com/typst/citationberg", rev = "06a591e2f237d25e1dfdedac3f3d1494c496c52d" }

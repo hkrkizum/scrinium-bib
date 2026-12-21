@@ -1,0 +1,201 @@
+//! Open the manager or format a snapshot directly from the library.
+use super::{
+    Catalog, Choice, LibraryView, Manager, Output, ReferenceId, SqliteStore, catalog_dir, copy,
+    document, format, label, model::pinned,
+};
+use gpui::{Bounds, Context, Window, WindowBounds, WindowOptions, prelude::*, px, size};
+use gpui_kit::component::{
+    Sizable as _,
+    button::Button,
+    menu::{DropdownMenu as _, PopupMenuItem},
+};
+
+impl LibraryView {
+    fn style_choice(&self) -> Choice {
+        let prefs = &self.prefs.library;
+        self.style_session.once.clone().unwrap_or_else(|| Choice {
+            id: prefs.style_id.clone(),
+            revision: prefs.style_revision.clone(),
+            locale: prefs.style_locale.clone(),
+        })
+    }
+
+    fn style_ids(&self, detail: Option<ReferenceId>) -> Vec<ReferenceId> {
+        if !self.results.ready || self.in_trash() {
+            return Vec::new();
+        }
+        match detail {
+            Some(id) if self.selected == Some(id) => vec![id],
+            Some(_) => Vec::new(),
+            None => self.results.picks.ids.clone(),
+        }
+    }
+
+    pub(crate) fn style_menu(
+        &self,
+        detail: Option<ReferenceId>,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let view = cx.entity();
+        let session = &self.style_session;
+        let choice = self.style_choice();
+        let name = if session.once.is_some() {
+            None
+        } else {
+            session.name.clone()
+        }
+        .unwrap_or_else(|| choice.id.rsplit('/').next().unwrap_or_default().to_owned());
+        Button::new(if detail.is_some() {
+            "styles-from-detail"
+        } else {
+            "styles-from-list"
+        })
+        .small()
+        .outline()
+        .dropdown_caret(true)
+        .label(label("styles-menu"))
+        .dropdown_menu(move |mut menu, _, cx| {
+            let main = view.read(cx);
+            let enabled = !main.style_ids(detail).is_empty();
+            menu = menu
+                .min_w(px(243.))
+                .label(name.clone())
+                .label(label("styles-quick"));
+            if enabled && !main.style_session.copying {
+                for (key, which) in [
+                    ("style-copy-citation", Output::Citation),
+                    ("style-copy-bibliography", Output::Bibliography),
+                ] {
+                    let view = view.clone();
+                    menu = menu.item(PopupMenuItem::new(label(key)).on_click(move |_, _, cx| {
+                        view.update(cx, |this, cx| this.quick_copy(detail, which, cx))
+                    }));
+                }
+            }
+            if enabled {
+                let view = view.clone();
+                menu = menu.item(PopupMenuItem::new(label("styles-view")).on_click(
+                    move |_, window, cx| {
+                        view.update(cx, |this, cx| {
+                            this.open_styles(this.style_ids(detail), window, cx)
+                        });
+                    },
+                ));
+            }
+            let view = view.clone();
+            menu.separator()
+                .item(
+                    PopupMenuItem::new(label("styles-manage")).on_click(move |_, window, cx| {
+                        view.update(cx, |this, cx| this.open_styles(Vec::new(), window, cx));
+                    }),
+                )
+        })
+    }
+
+    fn quick_copy(&mut self, detail: Option<ReferenceId>, which: Output, cx: &mut Context<Self>) {
+        let ids = self.style_ids(detail);
+        if ids.is_empty() || self.style_session.copying {
+            return;
+        }
+        self.style_session.copying = true;
+        self.results.notice = Some("styles-copying");
+        cx.notify();
+        let generation = self.query.generation;
+        let db = self.database.clone();
+        let choice = self.style_choice();
+        let snapshot = ids.clone();
+        let selected = choice.clone();
+        let job = cx.background_spawn(async move {
+            let catalog = Catalog::open(catalog_dir()).map_err(|_| "styles-catalog")?;
+            let style =
+                pinned(&catalog, &selected.id, &selected.revision).map_err(|_| "styles-missing")?;
+            let works = SqliteStore::read_selection(&db, &snapshot).map_err(|_| "styles-pick")?;
+            let rendered =
+                format(&style.xml, &selected.locale, &works, &[]).map_err(|_| "styles-failed")?;
+            Ok((
+                document(&rendered, which).map_err(|_| "styles-failed")?,
+                !rendered.warnings.is_empty(),
+            ))
+        });
+        cx.spawn(async move |view, cx| {
+            let result = job.await;
+            // If the library has closed we must not overwrite the clipboard.
+            let _ = view.update(cx, move |this, cx| {
+                this.style_session.copying = false;
+                this.results.notice = Some(
+                    if this.query.generation != generation
+                        || this.style_ids(detail) != ids
+                        || this.style_choice() != choice
+                    {
+                        "styles-changed"
+                    } else {
+                        match result {
+                            Ok((doc, warnings)) => {
+                                this.style_session.once = None;
+                                copy(doc, &choice.id, false, warnings, cx)
+                            }
+                            Err(key) => key,
+                        }
+                    },
+                );
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn open_styles(&mut self, ids: Vec<ReferenceId>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.style_session.opening {
+            return;
+        }
+        let selection = self.style_selection();
+        if let Some((handle, weak)) = self.style_session.active.clone()
+            && let Some(entity) = weak.upgrade()
+            && handle
+                .update(cx, |_, w, cx| {
+                    w.activate_window();
+                    entity.update(cx, |this, cx| {
+                        this.reload(ids.clone(), selection.clone(), w, cx)
+                    });
+                })
+                .is_ok()
+        {
+            return;
+        }
+        self.style_session.opening = true;
+        let owner = cx.weak_entity();
+        let main = window.window_handle();
+        let db = self.database.clone();
+        let choice = self.style_choice();
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                None,
+                size(px(1240.), px(780.)),
+                cx,
+            ))),
+            window_min_size: Some(size(px(840.), px(600.))),
+            ..Default::default()
+        };
+        let opening = gpui_kit::open_window(options, cx, move |w, cx| {
+            w.set_window_title(label("style-manager"));
+            let view = cx.new(|cx| Manager::new(owner, main, db, choice, w, cx));
+            view.update(cx, |this, cx| this.reload(ids, selection, w, cx));
+            view
+        });
+        cx.spawn(async move |view, cx| {
+            let result = opening.await;
+            // Do not retain a strong reference to either window.
+            let _ = view.update(cx, move |this, cx| {
+                this.style_session.opening = false;
+                match result {
+                    Ok((window, manager)) => {
+                        this.style_session.active = Some((window, manager.downgrade()))
+                    }
+                    Err(_) => this.results.notice = Some("styles-open"),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}

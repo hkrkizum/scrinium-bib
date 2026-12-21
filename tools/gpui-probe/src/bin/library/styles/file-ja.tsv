@@ -1,0 +1,40 @@
+csl-pick-import	CSL ファイルを選択
+csl-pick-export	書き出し先の空フォルダーを選択
+csl-picking	保存先またはファイルを選択してください。
+csl-processing	ファイルとスタイルを確認しています…
+csl-duplicate-prompt	複製用に別のスタイル名を入力してください。
+csl-duplicate-ok	独立した個人用スタイルを追加しました。
+csl-save-ok	プレビューの内容を保存しました。
+csl-save-lossy	テキストで保存しました。斜体や上付きなどの書式は HTML で保持できます。
+csl-save-extension	指定した出力形式に対応する拡張子を選んでください。
+csl-save-existing	同名ファイルがあります。別の名前を指定してください。
+csl-picker-failed	ファイル選択画面を開けませんでした。
+csl-export-ok	スタイルと必要な親・言語ファイル・出典を書き出しました。
+csl-import-none	すべてのスタイルが登録済みで，内容も同じです。
+csl-review	件のスタイルの試し刷りが完了しました。内容を確認してからまとめて適用してください。
+csl-applied	確認したスタイルを反映しました。
+csl-cancelled	スタイルの変更を取り消しました。
+csl-failed	処理できませんでした。
+csl-failed-trial	試し刷りに失敗したため，変更を反映しませんでした。
+csl-no-history	このスタイルに以前の版はありません。
+csl-delete-title	スタイルを削除しますか？
+csl-delete-info	この端末の登録内容と以前の版を削除します。読み込み元のファイルは残ります。
+csl-delete-ok	スタイルを削除し，ライブラリの既定のスタイルを選択しました。
+csl-delete-parent	このスタイルを親として使用しているスタイルがあります。
+csl-delete-default	ライブラリの既定のスタイルです。別のスタイルを既定に設定してください。
+csl-delete-builtin	組み込みスタイルは削除できません。
+csl-recent-failed	ファイルは保存しましたが，使用履歴を更新できませんでした。
+csl-path-title	パスを直接入力
+csl-path-import	読み込む CSL ファイルのパスを 1 行に 1 件ずつ入力してください。
+csl-path-export	スタイルの書き出し先に新規または空のフォルダーを指定してください。
+csl-path-save	保存するファイルのパスを入力してください。
+csl-path-go	実行
+csl-path-invalid	パスの入力内容を確認してください。
+csl-delete-confirm	削除
+csl-no-result	プレビューの表示を確認してから操作してください。
+csl-history	以前の版を選んで比較
+csl-history-hint	新しい順に表示します。比較後に変更を適用するまで，現在の版を維持します。
+csl-parent-needed	を使うには次の親スタイルを一緒に追加してください。
+csl-protected	組み込みスタイルは更新できません。複製して個人用スタイルを作成してください。
+csl-extension	読み込むファイルは拡張子 .csl のスタイルを指定してください。
+csl-stale	ほかのウィンドウで変更がありました。読み込み直してから内容を確認してください。

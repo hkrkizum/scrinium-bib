@@ -136,3 +136,114 @@ fn invalid_library_structure_is_never_overwritten_or_published() -> io::Result<(
     assert!(!dir.path().join("prefs.toml").exists());
     Ok(())
 }
+
+#[test]
+fn legacy_libraries_migrate_without_pinning_or_crossing_style_defaults() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let other = dir.path().join("other.sqlite3");
+    fs::write(
+        library_path(&db),
+        "copy_format='at'\n[searches]\none='title:A'\n",
+    )?;
+    let before = library(&db)?;
+    assert_eq!(
+        before.style_id,
+        "http://www.zotero.org/styles/nlm-citation-sequence"
+    );
+    assert!(before.style_revision.is_empty() && before.style_locale.is_empty());
+    let revision = "ac".repeat(32);
+    set_default_style(&db, "urn:local:journal", &revision, "zh-Hant-TW")?;
+    let saved = library(&db)?;
+    assert_eq!(saved.style_id, "urn:local:journal");
+    assert_eq!(saved.style_revision, revision);
+    assert_eq!(saved.style_locale, "zh-Hant-TW");
+    assert_eq!(saved.searches, before.searches);
+    assert_eq!(saved.copy_format, before.copy_format);
+    assert_eq!(library(&other)?.style_id, before.style_id);
+    for (id, revision, locale) in [
+        ("", "", ""),
+        ("bad id", "", ""),
+        ("urn:ok", "old", ""),
+        ("urn:ok", "", "ja_XX"),
+        ("urn:ok", "", "en--US"),
+    ] {
+        assert!(set_default_style(&db, id, revision, locale).is_err());
+    }
+    assert_eq!(library(&db)?, saved);
+    Ok(())
+}
+
+#[test]
+fn device_favorites_and_library_styles_survive_stale_settings_dialogs() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let db = root.join("library.sqlite3");
+    let config = root.join("config.toml");
+    fs::write(&config, "font_size=19\n")?;
+    let mut draft = Preferences {
+        app: read(&config)?,
+        ..Preferences::default()
+    };
+    assert!(draft.app.style_favorites.is_empty());
+    for (id, selected) in [("A", true), ("B", true), ("B", true), ("A", false)] {
+        favorite_in(root, id, selected)?;
+    }
+    let device: AppConfig = read(&config)?;
+    assert_eq!(device.style_favorites, ["B"]);
+    assert_eq!(device.font_size, 19);
+    assert!(favorite_in(root, "bad\nid", true).is_err());
+    set_default_style(&db, "B", "", "ja-JP")?;
+    draft.app.font_size = 16;
+    draft.library.copy_format = "quarto".into();
+    let merged = save_in(root, &db, draft)?;
+    assert_eq!(merged.app.style_favorites, ["B"]);
+    assert_eq!(merged.app.font_size, 16);
+    assert_eq!(merged.library.style_locale, "ja-JP");
+    assert_eq!(merged.library.copy_format, "quarto");
+    assert_eq!(read::<AppConfig>(&config)?, merged.app);
+    assert_eq!(library(&db)?, merged.library);
+    assert!(!fs::read_to_string(library_path(&db))?.contains("style_favorites"));
+    let exchange = root.join("settings.toml");
+    export(&exchange, &merged)?;
+    let shared: Preferences = read(&exchange)?;
+    assert!(shared.app.style_favorites.is_empty());
+    assert_eq!(shared.library.style_id, LibraryConfig::default().style_id);
+    assert!(shared.library.style_locale.is_empty());
+    assert_eq!(shared.library.copy_format, "quarto");
+    let future = "config_version = 91";
+    fs::write(&config, future)?;
+    assert!(favorite_in(root, "B", false).is_err());
+    assert_eq!(fs::read_to_string(config)?, future);
+    Ok(())
+}
+
+#[test]
+fn style_history_is_unique_bounded_and_separate_from_library_history() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let state = root.join("state.toml");
+    let db = root.join("library.sqlite3");
+    let mut old = toml::Table::new();
+    old.insert(
+        "recent".into(),
+        toml::Value::try_from([&db]).map_err(|_| invalid())?,
+    );
+    fs::write(&state, toml::to_string(&old).map_err(|_| invalid())?)?;
+    for n in 0..12 {
+        remember_style_in(root, &format!("s{n}"))?;
+    }
+    remember_style_in(root, "s5")?;
+    let loaded: State = read(&state)?;
+    assert_eq!(loaded.recent, [db]);
+    assert_eq!(
+        loaded.recent_styles,
+        ["s5", "s11", "s10", "s9", "s8", "s7", "s6", "s4", "s3", "s2"]
+    );
+    assert!(!root.join("config.toml").exists());
+    let future = "recent=[]\nunknown=true";
+    fs::write(&state, future)?;
+    assert!(remember_style_in(root, "test").is_err());
+    assert_eq!(fs::read_to_string(state)?, future);
+    Ok(())
+}

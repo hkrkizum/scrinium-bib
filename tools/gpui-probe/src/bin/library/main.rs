@@ -20,6 +20,9 @@ mod preferences;
 mod presets;
 mod selection;
 mod settings;
+mod style_clipboard;
+mod style_smoke;
+mod styles;
 mod table;
 mod view;
 mod viewer;
@@ -52,6 +55,8 @@ fn label(key: &'static str) -> &'static str {
             .chain(include_str!("naming/ja.tsv").lines())
             .chain(include_str!("libraries/ja.tsv").lines())
             .chain(include_str!("settings/ja.tsv").lines())
+            .chain(include_str!("styles/main-ja.tsv").lines())
+            .chain(include_str!("styles/file-ja.tsv").lines())
             .chain(include_str!("imports/ja.tsv").lines())
             .chain(include_str!("layout/ja.tsv").lines())
             .chain(include_str!("table/ja.tsv").lines())
@@ -240,6 +245,7 @@ struct EditSession {
 }
 
 struct LibraryView {
+    style_session: styles::Session,
     prefs: config::Preferences,
     opened: bool,
     database: PathBuf,
@@ -335,8 +341,14 @@ impl LibraryView {
         let library_id = window.window_handle().window_id();
         cx.on_window_closed(move |cx, id| {
             if id != library_id {
-                // Imports and file changes use separate database connections.
-                view.update(cx, Self::refresh_library);
+                view.update(cx, |this, cx| {
+                    // The style manager never writes references or changes a search.
+                    if this.style_session.closed(id) {
+                        return;
+                    }
+                    // Imports and file changes use separate database connections.
+                    this.refresh_library(cx);
+                });
                 return;
             }
             let worker = view.update(cx, |this, _| this.worker.take());
@@ -355,6 +367,7 @@ impl LibraryView {
         })
         .detach();
         let mut this = Self {
+            style_session: styles::Session::default(),
             opened: false,
             database,
             worker: Some(worker),
@@ -983,6 +996,16 @@ fn open_library(path: PathBuf, cx: &mut App) {
 }
 
 fn main() {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--check-citation-styles")
+    {
+        if let Err(message) = style_smoke::run() {
+            eprintln!("{message}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if std::env::args_os()
         .nth(1)
         .is_some_and(|arg| arg == "--pdf-render-worker")

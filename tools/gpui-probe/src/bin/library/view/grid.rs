@@ -255,6 +255,7 @@ impl LibraryView {
                         .disabled(count == 0)
                         .on_click(cx.listener(|this, _, _, cx| this.copy_keys(true, cx))),
                 )
+                .child(self.style_menu(None, cx))
             })
             .when(count > 0, |d| {
                 d.child(

@@ -1,9 +1,13 @@
 //! The app file stores device preferences. The portable file stores only
 //! library policy, saved queries, import presets and presentation data.
 use super::{default_root, invalid};
+use reference_citation::{
+    catalog::valid_revision,
+    validation::{valid_id, valid_locale},
+};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     io,
     path::{Path, PathBuf},
 };
@@ -30,6 +34,8 @@ pub(crate) struct AppConfig {
     pub(crate) notifications: bool,
     pub(crate) import_threshold_seconds: u64,
     pub(crate) external_viewer: bool,
+    /// Style IDs marked on this device, independent of any library.
+    pub(crate) style_favorites: Vec<String>,
     pub(crate) backup: BackupConfig,
 }
 
@@ -48,6 +54,7 @@ impl Default for AppConfig {
             notifications: true,
             import_threshold_seconds: 2,
             external_viewer: false,
+            style_favorites: Vec::new(),
             backup: BackupConfig::default(),
         }
     }
@@ -134,6 +141,12 @@ pub(crate) struct LibraryConfig {
     pub(crate) key_template: String,
     pub(crate) pdf_template: String,
     pub(crate) copy_format: String,
+    /// Citation style chosen for this library, independent of key copying.
+    pub(crate) style_id: String,
+    /// Empty follows the bundled style. Otherwise pin the resolved revision.
+    pub(crate) style_revision: String,
+    /// Empty selects the locale automatically.
+    pub(crate) style_locale: String,
     pub(crate) external_pdf: bool,
     pub(crate) default_kind: String,
     pub(crate) searches: BTreeMap<String, String>,
@@ -149,6 +162,9 @@ impl Default for LibraryConfig {
             key_template: "{author}{year}".into(),
             pdf_template: "{original}".into(),
             copy_format: "key".into(),
+            style_id: "http://www.zotero.org/styles/nlm-citation-sequence".into(),
+            style_revision: String::new(),
+            style_locale: String::new(),
             external_pdf: false,
             default_kind: "article-journal".into(),
             searches: BTreeMap::new(),
@@ -194,8 +210,13 @@ fn portable_root(path: &Path) -> bool {
 impl AppConfig {
     pub(crate) fn validate(&self) -> io::Result<()> {
         let b = &self.backup;
+        let mut favorites = HashSet::new();
         let valid = self.config_version == 1
             && absolute(&self.default_directory)
+            && self
+                .style_favorites
+                .iter()
+                .all(|id| valid_id(id) && favorites.insert(id))
             && (1..=50).contains(&self.recent_limit)
             && (12..=20).contains(&self.font_size)
             && (24..=56).contains(&self.row_height)
@@ -243,6 +264,9 @@ impl LibraryConfig {
                     .is_some()
             })
             && matches!(self.copy_format.as_str(), "key" | "at" | "quarto")
+            && valid_id(&self.style_id)
+            && (self.style_revision.is_empty() || valid_revision(&self.style_revision))
+            && (self.style_locale.is_empty() || valid_locale(&self.style_locale))
             && reference_domain::ReferenceKind::from_code(&self.default_kind).is_some()
             && reference_storage::naming::valid_key_template(&self.key_template)
             && reference_storage::naming::valid_pdf_template(&self.pdf_template)
@@ -262,6 +286,9 @@ impl LibraryConfig {
     }
 
     pub(crate) fn inherit_data(&mut self, current: Self) {
+        self.style_id = current.style_id;
+        self.style_revision = current.style_revision;
+        self.style_locale = current.style_locale;
         self.profiles = current.profiles;
         self.searches = current.searches;
         self.list = current.list;

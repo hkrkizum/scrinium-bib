@@ -1,0 +1,23 @@
+styles-menu	引用・文献表
+styles-quick	今回の選択内で採番
+styles-view	確認して出力…
+styles-manage	スタイルを管理…
+styles-pick	選択文献を読み込めません。選択を再読込してください。
+styles-changed	文献または選択が変わりました。選択を再読込してください。
+styles-open	スタイル画面を開けませんでした。
+styles-catalog	スタイル一覧を読み込めませんでした。設定と保存先を確認してください。
+styles-preview	スタイルを適用できませんでした。
+styles-config	設定ファイルを読み書きできませんでした。
+styles-missing	既定のスタイルまたは指定した版が見つかりません。内容を確認し，既定を選び直してください。
+styles-updated	選択したスタイルをライブラリの既定にしました。
+styles-once	次に文献一覧からコピーするときだけ使用します。
+styles-copied	コピーしました。
+styles-warning	コピーしました。要確認の項目があります。
+styles-plain	テキストでコピーしました。装飾は HTML 保存で保持できます。
+styles-recent-error	コピーしました。履歴を保存できませんでした。
+styles-failed	コピーできません。スタイル画面で確認してください。
+styles-copying	整形しています…
+styles-copying-file	出力しています…
+styles-edited	編集中の文献を保存または取り消してから開いてください。
+styles-compare-failed	比較するスタイルを読み込めませんでした。
+styles-restore	内容を確認し，必要に応じて既定を設定し直してください。
