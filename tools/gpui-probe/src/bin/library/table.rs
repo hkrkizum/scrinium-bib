@@ -5,8 +5,8 @@ mod position;
 
 pub(super) use self::position::{Anchor, jump_hint, jump_target};
 
-use crate::{LibraryView, pagination::PAGE_SIZE, worker::Command};
-use gpui::{App, ClipboardItem, Context, Focusable, KeyDownEvent, ScrollStrategy, Window};
+use crate::{LibraryView, pagination::PAGE_SIZE, style_clipboard, worker::Command};
+use gpui::{App, Context, Focusable, KeyDownEvent, ScrollStrategy, Window};
 use reference_application::ListRow;
 use reference_domain::ReferenceId;
 use std::{collections::HashSet, ops::Range};
@@ -238,15 +238,14 @@ impl LibraryView {
         if self.in_trash() || !self.results.ready || self.results.picks.ids.is_empty() {
             return;
         }
-        let ids = self.results.picks.ids.clone();
-        self.results.notice = if self
-            .send(Command::Keys {
-                generation: self.query.generation,
-                ids,
-                formatted,
-            })
-            .is_ok()
-        {
+        let request = style_clipboard::KeyCopy {
+            generation: self.query.generation,
+            ids: self.results.picks.ids.clone(),
+            format: self.prefs.library.copy_format.clone(),
+            formatted,
+            ticket: style_clipboard::copies(cx).start(),
+        };
+        self.results.notice = if self.send(Command::Keys(request)).is_ok() {
             None
         } else {
             Some("action-failed")
@@ -254,11 +253,14 @@ impl LibraryView {
         cx.notify();
     }
 
-    pub(super) fn write_keys(&mut self, keys: Vec<String>, formatted: bool, cx: &mut App) {
-        if let Some(value) =
-            crate::naming::copy_text(&self.prefs.library.copy_format, &keys, formatted)
-        {
-            cx.write_to_clipboard(ClipboardItem::new_string(value));
+    pub(super) fn write_keys(
+        &mut self,
+        keys: Vec<String>,
+        request: style_clipboard::KeyCopy,
+        cx: &mut App,
+    ) {
+        if let Some(value) = crate::naming::copy_text(&request.format, &keys, request.formatted) {
+            style_clipboard::plain(value, cx);
             self.results.notice = Some("keys-copied");
         }
     }

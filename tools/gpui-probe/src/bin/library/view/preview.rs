@@ -1,8 +1,7 @@
 //! The inspector header stays visible while the selected work scrolls.
 
 use gpui::{
-    ClipboardItem, Context, Div, FontWeight, KeyDownEvent, Keystroke, Modifiers, Window, div,
-    prelude::*, px, rgb,
+    Context, Div, FontWeight, KeyDownEvent, Keystroke, Modifiers, Window, div, prelude::*, px, rgb,
 };
 use gpui_kit::{
     assets::IconName,
@@ -41,7 +40,7 @@ impl LibraryView {
         }) else {
             return false;
         };
-        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        crate::style_clipboard::plain(text, cx);
         true
     }
 

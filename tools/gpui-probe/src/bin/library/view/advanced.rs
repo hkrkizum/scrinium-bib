@@ -8,8 +8,8 @@ mod saved;
 use std::{cell::Cell, path::PathBuf};
 
 use gpui::{
-    App, ClipboardItem, Context, Div, Entity, FontWeight, ScrollHandle, WeakEntity, Window, div,
-    prelude::*, px, rgb,
+    App, Context, Div, Entity, FontWeight, ScrollHandle, WeakEntity, Window, div, prelude::*, px,
+    rgb,
 };
 use gpui_kit::{
     assets::IconName,
@@ -342,7 +342,7 @@ impl Render for SearchDialog {
                             .disabled(!valid || !ready)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(text) = this.valid_query(cx) {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                                    crate::style_clipboard::plain(text, cx);
                                     this.copied = true;
                                     cx.notify();
                                 }

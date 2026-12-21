@@ -885,14 +885,19 @@ impl LibraryView {
                     }
                 }
             },
-            Event::Keys {
-                generation,
-                formatted,
-                result,
-            } if generation == self.query.generation => match result {
-                Ok(keys) => self.write_keys(keys, formatted, cx),
-                Err(error) => self.results.notice = Some(error.message("action-failed")),
-            },
+            Event::Keys { request, result }
+                if self.results.ready
+                    && request.matches(
+                        style_clipboard::copies(cx),
+                        self.query.generation,
+                        &self.results.picks.ids,
+                    ) =>
+            {
+                match result {
+                    Ok(keys) => self.write_keys(keys, request, cx),
+                    Err(error) => self.results.notice = Some(error.message("action-failed")),
+                }
+            }
             #[cfg(test)]
             Event::Searched { .. } => return,
             Event::Index { .. }

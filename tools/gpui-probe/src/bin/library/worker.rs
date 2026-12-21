@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::thread::{self, JoinHandle};
 
+use crate::style_clipboard::KeyCopy;
 use reference_application::{
     EditError, LabelError, Library, ListIndex, ListRow, ListScope, PdfFilter, RegistrationError,
     SearchFilter, SearchRequest, SearchSort, TrashEntry, TrashError,
@@ -50,11 +51,7 @@ pub(super) enum Command {
         generation: u64,
         id: ReferenceId,
     },
-    Keys {
-        generation: u64,
-        ids: Vec<ReferenceId>,
-        formatted: bool,
-    },
+    Keys(KeyCopy),
     #[cfg(test)]
     Search(Query),
 }
@@ -199,8 +196,7 @@ pub(super) enum Event {
         result: Result<Option<Box<Reference>>, Failure>,
     },
     Keys {
-        generation: u64,
-        formatted: bool,
+        request: KeyCopy,
         result: Result<Vec<String>, Failure>,
     },
     #[cfg(test)]
@@ -242,7 +238,7 @@ impl Worker {
                             Command::Index(_)
                                 | Command::Rows { .. }
                                 | Command::Detail { .. }
-                                | Command::Keys { .. }
+                                | Command::Keys(_)
                         )
                     {
                         continue;
@@ -373,14 +369,9 @@ fn execute(
                 .map(|item| item.map(Box::new))
                 .map_err(Failure::from),
         },
-        Command::Keys {
-            generation,
-            ids,
-            formatted,
-        } => Event::Keys {
-            generation,
-            formatted,
-            result: library.list_keys(&ids).map_err(Failure::from),
+        Command::Keys(request) => Event::Keys {
+            result: library.list_keys(&request.ids).map_err(Failure::from),
+            request,
         },
         #[cfg(test)]
         Command::Search(query) => {

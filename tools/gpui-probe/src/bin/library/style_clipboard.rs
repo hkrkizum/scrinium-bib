@@ -1,8 +1,26 @@
 //! The Windows clipboard holds a safe HTML fragment and Unicode text together.
+mod requests;
+
+use self::requests::Copies;
+pub(crate) use self::requests::KeyCopy;
 use gpui::{App, ClipboardItem};
+
+impl gpui::Global for Copies {}
+
+/// Track the latest library copy across all application windows.
+pub(crate) fn copies(cx: &mut App) -> &mut Copies {
+    cx.default_global::<Copies>()
+}
+
+/// A synchronous copy takes precedence over queued work.
+pub(crate) fn plain(text: String, cx: &mut App) {
+    copies(cx).start();
+    cx.write_to_clipboard(ClipboardItem::new_string(text));
+}
 
 /// Copy renderer output. True means both rich and plain formats were written.
 pub(crate) fn copy(plain: String, html: String, cx: &mut App) -> bool {
+    copies(cx).start();
     send(plain, &html, write_rich, |text| {
         cx.write_to_clipboard(ClipboardItem::new_string(text))
     })
