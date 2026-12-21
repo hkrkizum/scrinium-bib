@@ -967,13 +967,7 @@ fn launch() -> Result<(), &'static str> {
                 {
                     theme.font_family = "BIZ UDPGothic".into();
                 }
-                theme.primary = rgb(view::ACCENT).into();
-                theme.primary_hover = rgb(0x11665b).into();
-                theme.primary_active = rgb(0x0c564e).into();
-                theme.ring = theme.primary;
-                theme.button_primary = theme.primary;
-                theme.button_primary_hover = theme.primary_hover;
-                theme.button_primary_active = theme.primary_active;
+                set_palette(theme);
             });
             match path {
                 Some(path) if existing => libraries::startup_existing(path, cx),
@@ -1034,5 +1028,53 @@ fn main() {
     if let Err(message) = launch() {
         eprintln!("{message}");
         std::process::exit(1);
+    }
+}
+
+fn set_palette(theme: &mut Theme) {
+    theme.primary = rgb(view::ACCENT).into();
+    theme.primary_hover = rgb(0x003c78).into();
+    theme.primary_active = rgb(0x002f5e).into();
+    theme.primary_foreground = rgb(0xffffff).into();
+    theme.button_primary_foreground = theme.primary_foreground;
+    theme.danger = rgb(view::DANGER).into();
+    theme.danger_hover = rgb(0xce0017).into();
+    theme.danger_active = rgb(view::ERROR).into();
+    theme.danger_foreground = theme.primary_foreground;
+    theme.button_danger = theme.danger;
+    theme.button_danger_hover = theme.danger_hover;
+    theme.button_danger_active = theme.danger_active;
+    theme.button_danger_foreground = theme.danger_foreground;
+    theme.ring = theme.primary;
+    theme.button_primary = theme.primary;
+    theme.button_primary_hover = theme.primary_hover;
+    theme.button_primary_active = theme.primary_active;
+}
+
+#[test]
+fn lancet_buttons_and_focus_use_the_same_palette_across_dialogs() {
+    let mut theme = Theme::default();
+    set_palette(&mut theme);
+    assert_eq!(theme.primary, rgb(0x00468b).into());
+    assert_eq!(theme.primary, theme.button_primary);
+    assert_eq!(theme.primary, theme.ring);
+    assert_eq!(theme.danger, rgb(0xed0000).into());
+    assert_eq!(theme.danger, theme.button_danger);
+    for (normal, hover, active, foreground) in [
+        (
+            theme.primary,
+            theme.button_primary_hover,
+            theme.button_primary_active,
+            theme.button_primary_foreground,
+        ),
+        (
+            theme.danger,
+            theme.button_danger_hover,
+            theme.button_danger_active,
+            theme.button_danger_foreground,
+        ),
+    ] {
+        assert_eq!(foreground, rgb(0xffffff).into());
+        assert!(normal.l > hover.l && hover.l > active.l);
     }
 }

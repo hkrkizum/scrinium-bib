@@ -112,10 +112,10 @@ impl LibraryView {
             .items_center()
             .justify_center()
             .cursor_col_resize()
-            .hover(|style| style.bg(rgb(0xc0dedb)))
+            .hover(|style| style.bg(rgb(crate::view::HANDLE)))
             .when(
                 self.layout.drag.as_ref().is_some_and(|d| d.side == side),
-                |style| style.bg(rgb(0xc0dedb)),
+                |style| style.bg(rgb(crate::view::HANDLE)),
             )
             .child(div().w(px(2.)).h(px(48.)).rounded_full().bg(rgb(ACCENT)))
             .on_mouse_down(

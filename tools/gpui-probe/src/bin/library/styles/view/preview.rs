@@ -291,7 +291,7 @@ impl Manager {
             .bg(rgb(PAPER))
             .rounded_lg()
             .border_1()
-            .border_color(rgb(if other { LINE } else { 0x9ccbc2 }))
+            .border_color(rgb(if other { LINE } else { crate::view::HANDLE }))
             .child(content)
     }
 

@@ -502,7 +502,11 @@ impl Files {
                     .flex_none()
                     .w(px(76.))
                     .text_size(px(13.))
-                    .text_color(rgb(if file.missing { 0xa23423 } else { 0x146355 }))
+                    .text_color(rgb(if file.missing {
+                        crate::view::ERROR
+                    } else {
+                        crate::view::ACCENT
+                    }))
                     .child(text(status))
                     .when(row.in_trash, |label| label.child(text("trash"))),
             )
@@ -582,7 +586,11 @@ impl Files {
                     .child(
                         div()
                             .text_size(px(13.))
-                            .text_color(rgb(if file.missing { 0xa23423 } else { 0x566976 }))
+                            .text_color(rgb(if file.missing {
+                                crate::view::ERROR
+                            } else {
+                                0x566976
+                            }))
                             .truncate()
                             .child(details),
                     ),
@@ -754,10 +762,10 @@ impl Render for Files {
             .justify_center()
             .py_4()
             .rounded_lg()
-            .bg(rgb(0xe2f3ee))
+            .bg(rgb(crate::view::TINT))
             .border_1()
-            .border_color(rgb(0xb8dcd4))
-            .text_color(rgb(0x146355))
+            .border_color(rgb(crate::view::HANDLE))
+            .text_color(rgb(crate::view::ACCENT))
             .child(text(if self.selected.is_some() {
                 "drop"
             } else {
@@ -855,7 +863,7 @@ impl Render for Files {
                 h_flex()
                     .min_h(px(22.))
                     .gap_2()
-                    .text_color(rgb(0x146355))
+                    .text_color(rgb(crate::view::ACCENT))
                     .when(self.busy, |status| status.child(Spinner::new().small()))
                     .child(self.message.clone()),
             )

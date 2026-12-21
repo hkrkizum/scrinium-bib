@@ -40,11 +40,11 @@ impl Draft {
                     .flex_none()
                     .w_full()
                     .when(i == index, |row| {
-                        row.bg(rgb(0xe2f3ee)).text_color(rgb(ACCENT))
+                        row.bg(rgb(crate::view::TINT)).text_color(rgb(ACCENT))
                     })
                     .when(!busy, |row| {
                         row.cursor_pointer()
-                            .hover(|s| s.bg(rgb(0xeef6f5)))
+                            .hover(|s| s.bg(rgb(crate::view::HOVER)))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.update_draft(Edit::Select(i), window, cx)
                             }))

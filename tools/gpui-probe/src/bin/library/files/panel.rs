@@ -214,7 +214,11 @@ impl AttachmentPanel {
             )
             .child(div().flex_1().min_w_0().truncate().child(file.name.clone()))
             .when(file.missing, |row| {
-                row.child(div().text_color(rgb(0xa23423)).child(text("missing")))
+                row.child(
+                    div()
+                        .text_color(rgb(crate::view::ERROR))
+                        .child(text("missing")),
+                )
             })
             .when(!file.missing, |row| {
                 row.child(
@@ -340,7 +344,7 @@ impl Render for AttachmentPanel {
                 |panel| panel.child(div().text_color(rgb(0x566976)).child(text("panel-drop"))),
             )
             .when_some(self.error, |panel, message| {
-                panel.child(div().text_color(rgb(0xa23423)).child(message))
+                panel.child(div().text_color(rgb(crate::view::ERROR)).child(message))
             })
             .children(self.items.iter().map(|file| self.row(file, cx)))
     }

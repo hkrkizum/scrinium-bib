@@ -33,7 +33,7 @@ use crate::view::ACCENT;
 
 const LINE: u32 = 0xdce3e8;
 const MUTED: u32 = 0x566976;
-const ERROR: u32 = 0xa03726;
+const ERROR: u32 = crate::view::ERROR;
 type Inputs = BTreeMap<Field, Entity<InputState>>;
 
 pub(super) fn example_error(error: reference_citation::Error) -> String {

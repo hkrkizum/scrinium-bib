@@ -134,7 +134,7 @@ impl ImportView {
                 .rounded_sm()
                 .w_full()
                 .min_w_0()
-                .when(active, |line| line.bg(rgb(0xe2f3ee)))
+                .when(active, |line| line.bg(rgb(crate::view::TINT)))
                 .child(
                     Checkbox::new(("import-field", index))
                         .accessibility_label(format!("{mode} {hint}"))

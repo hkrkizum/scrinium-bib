@@ -32,7 +32,7 @@ use crate::view::ACCENT;
 const INK: u32 = 0x1c303f;
 const MUTED: u32 = 0x566976;
 const LINE: u32 = 0xdce3e8;
-const TINT: u32 = 0xe2f3ee;
+const TINT: u32 = crate::view::TINT;
 const PAPER: u32 = 0xffffff;
 const CANVAS: u32 = 0xf5f8fa;
 const WARNING: u32 = 0x935319;

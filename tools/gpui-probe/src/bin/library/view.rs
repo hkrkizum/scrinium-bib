@@ -28,13 +28,16 @@ use crate::{
     worker::{Scope, SearchField},
 };
 
-pub(super) const ACCENT: u32 = 0x14796a;
+pub(super) const ACCENT: u32 = 0x00468b;
 const INK: u32 = 0x1c303f;
 const MUTED: u32 = 0x566976;
 const LINE: u32 = 0xdce3e8;
-const TINT: u32 = 0xe2f3ee;
+pub(super) const TINT: u32 = 0xe5f0fc;
+pub(super) const HOVER: u32 = 0xf1f6fd;
+pub(super) const HANDLE: u32 = 0xbad4f1;
+pub(super) const DANGER: u32 = 0xed0000;
+pub(super) const ERROR: u32 = 0xad002a;
 const PAPER: u32 = 0xffffff;
-const ERROR: u32 = 0xb43527;
 
 fn heading(text: &'static str) -> Div {
     div()

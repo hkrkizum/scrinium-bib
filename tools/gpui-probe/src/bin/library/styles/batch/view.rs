@@ -171,7 +171,7 @@ impl Render for Picker {
                             .text_size(px(13.))
                             .when(self.busy, |status| status.child(text("batch-searching")))
                             .when_some(self.failure, |status, key| {
-                                status.text_color(rgb(0xb43527)).child(text(key))
+                                status.text_color(rgb(crate::view::ERROR)).child(text(key))
                             }),
                     )
                     .child(

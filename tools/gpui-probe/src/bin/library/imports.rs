@@ -34,7 +34,7 @@ use crate::{LibraryView, config, label, presets::Presets, view::ACCENT};
 
 const LINE: u32 = 0xdce3e8;
 const MUTED: u32 = 0x566976;
-const WARNING: u32 = 0x9f431c;
+const WARNING: u32 = crate::view::ERROR;
 const FORMATS: [(&str, Format); 4] = [
     ("NBIB", Format::Nbib),
     ("EndNote XML", Format::EndNoteXml),
@@ -803,8 +803,8 @@ impl ImportView {
             .cursor_pointer()
             .border_b_1()
             .border_color(rgb(LINE))
-            .hover(|s| s.bg(rgb(0xf1f7f6)))
-            .when(self.selected == index, |s| s.bg(rgb(0xe2f3ee)))
+            .hover(|s| s.bg(rgb(crate::view::HOVER)))
+            .when(self.selected == index, |s| s.bg(rgb(crate::view::TINT)))
             .child(
                 div()
                     .text_color(rgb(if review { WARNING } else { MUTED }))

@@ -133,9 +133,9 @@ impl Report {
                             div()
                                 .truncate()
                                 .text_color(rgb(if matches!(proposal, Match::Unique(_)) {
-                                    0x146355
+                                    crate::view::ACCENT
                                 } else {
-                                    0xa23423
+                                    crate::view::ERROR
                                 }))
                                 .child(evidence),
                         ),
@@ -261,7 +261,7 @@ impl Files {
                     .id("audit-source")
                     .gap_2()
                     .p_2()
-                    .bg(rgb(0xe2f3ee))
+                    .bg(rgb(crate::view::TINT))
                     .child(
                         Button::new("audit-find")
                             .small()

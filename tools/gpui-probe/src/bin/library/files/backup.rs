@@ -29,8 +29,8 @@ const RESCUE: usize = 1;
 const TARGET: usize = 2;
 const ORIGINAL: usize = 3;
 const LABELS: [&str; 4] = ["source", "rescue", "target", "original-db"];
-const ERROR: u32 = 0x9f431c;
-const ACCENT: u32 = 0x146355;
+const ERROR: u32 = crate::view::ERROR;
+const ACCENT: u32 = crate::view::ACCENT;
 
 struct Wizard {
     db: PathBuf,

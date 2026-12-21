@@ -104,7 +104,12 @@ impl Chooser {
                 )
             })
             .when_some(self.error, |form, key| {
-                form.child(div().text_sm().text_color(rgb(0xb43527)).child(label(key)))
+                form.child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(crate::view::ERROR))
+                        .child(label(key)),
+                )
             })
             .child(
                 h_flex()

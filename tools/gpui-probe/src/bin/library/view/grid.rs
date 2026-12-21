@@ -95,7 +95,7 @@ impl LibraryView {
             .border_b_1()
             .border_color(rgb(LINE))
             .cursor_pointer()
-            .hover(|s| s.bg(rgb(0xf1f7f6)))
+            .hover(|s| s.bg(rgb(crate::view::HOVER)))
             .when(selected || checked, |r| r.bg(rgb(TINT)))
             .child(
                 div()
