@@ -1,5 +1,5 @@
 # Return the unexpected names from a normalized PE import table.
-export def unexpected-dlls [imports: list<string>, --library]: nothing -> list<string> {
+export def unexpected-dlls [--library]: list<string> -> list<string> {
     # Keep the import list explicit so a new redistributable cannot slip into a release.
     let system = [
         advapi32.dll
@@ -37,5 +37,5 @@ export def unexpected-dlls [imports: list<string>, --library]: nothing -> list<s
     } else {
         []
     }
-    $imports | where $it not-in $system and $it not-in $tls and $it !~ '^api-ms-win-.*\.dll$'
+    $in | where $it not-in $system and $it not-in $tls and $it !~ '^api-ms-win-.*\.dll$'
 }

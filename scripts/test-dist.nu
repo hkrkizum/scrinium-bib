@@ -5,10 +5,10 @@ def main []: nothing -> nothing {
     # Only the GUI queries the Windows certificate store for HTTPS.
     let tls = [bcrypt.dll crypt32.dll ncrypt.dll secur32.dll]
     let imports = $tls | append [kernel32.dll api-ms-win-core-synch-l1-2-0.dll third-party.dll]
-    if (unexpected-dlls $imports --library) != [third-party.dll] {
+    if ($imports | unexpected-dlls --library) != [third-party.dll] {
         error make --unspanned "Wrong GUI certificate store DLL policy"
     }
-    if (unexpected-dlls $imports) != ($tls | append third-party.dll) {
+    if ($imports | unexpected-dlls) != ($tls | append third-party.dll) {
         error make --unspanned "Unexpected CLI or PDFium certificate store dependency"
     }
     let inputs = try {

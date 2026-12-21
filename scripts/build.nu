@@ -94,7 +94,7 @@ def check-windows [binary: path, --library, --dll]: nothing -> nothing {
     if ($imports | is-empty) {
         error make --unspanned $"No DLL imports found in ($binary)"
     }
-    let unknown = unexpected-dlls $imports --library=($library and not $dll)
+    let unknown = $imports | unexpected-dlls --library=($library and not $dll)
     if ($unknown | is-not-empty) {
         error make --unspanned $"Unexpected Windows DLLs: ($unknown | str join ', ')"
     }

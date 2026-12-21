@@ -164,8 +164,9 @@ hide = true
 run  = "cargo fmt --manifest-path tools/gpui-probe/Cargo.toml -- --check"
 
 [tasks."fmt:nu"]
+dir  = "scripts"
 hide = true
-run  = "nufmt --dry-run scripts"
+run  = "nufmt --dry-run ."
 
 [tasks."fmt:toml"]
 env  = { RUST_LOG = "WARN" }
@@ -195,8 +196,9 @@ hide = true
 run  = "cargo fmt --manifest-path tools/gpui-probe/Cargo.toml"
 
 [tasks."fmt-write:nu"]
+dir  = "scripts"
 hide = true
-run  = "nufmt scripts"
+run  = "nufmt ."
 
 [tasks."fmt-write:toml"]
 # Let both cargo fmt tasks read their manifests before Taplo rewrites them.
