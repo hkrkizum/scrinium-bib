@@ -123,14 +123,15 @@ impl LibraryView {
         if old.app.default_sort != current.default_sort {
             self.query.sort = current.sort();
         }
+        let resort = old.app.default_sort != current.default_sort;
+        let resize = old.app.row_height != current.row_height || old.app.paged != current.paged;
         if old.app.paged != current.paged {
-            self.results.paged = current.paged;
+            self.set_paged(current.paged, window, cx);
         }
-        if old.app.default_sort != current.default_sort
-            || old.app.paged != current.paged
-            || old.app.row_height != current.row_height
-        {
+        if resort {
             self.load(0, cx);
+        } else if resize {
+            self.reload_in_place(cx);
         }
         cx.notify();
         Ok(())

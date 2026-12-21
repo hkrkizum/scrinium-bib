@@ -1,6 +1,9 @@
 //! Ordered IDs are lightweight. Only the viewport and adjacent rows carry display data.
 mod columns;
 mod horizontal;
+mod position;
+
+pub(super) use self::position::{Anchor, jump_hint, jump_target};
 
 use crate::{LibraryView, pagination::PAGE_SIZE, worker::Command};
 use gpui::{App, ClipboardItem, Context, Focusable, KeyDownEvent, ScrollStrategy, Window};
@@ -92,6 +95,7 @@ impl Picks {
 
 #[derive(Default)]
 pub(super) struct Table {
+    pub anchor: Option<Anchor>,
     pub ids: Vec<ReferenceId>,
     pub horizontal: horizontal::Horizontal,
     pub rows: Vec<ListRow>,
@@ -137,6 +141,25 @@ impl Table {
 }
 
 impl LibraryView {
+    pub(super) fn set_paged(&mut self, paged: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.results.paged = paged;
+        self.page_input.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+            input.set_placeholder(crate::label(jump_hint(paged)), window, cx);
+        });
+    }
+
+    pub(super) fn reload_in_place(&mut self, cx: &mut Context<Self>) {
+        // A second child-window event may supersede a refresh already in flight.
+        let anchor = if self.results.ready {
+            Anchor::capture(&self.results.ids, self.results.visible.start)
+        } else {
+            self.results.anchor
+        };
+        self.load(self.query.offset, cx);
+        self.results.anchor = anchor;
+    }
+
     pub(super) fn fetch_visible(&mut self, cx: &mut Context<Self>) {
         if self.search_error.is_some() {
             return;

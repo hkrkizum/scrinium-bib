@@ -221,19 +221,7 @@ impl LibraryView {
                             .selected
                             .and_then(|id| this.results.rank(id))
                             .unwrap_or(this.results.visible.start);
-                        this.results.paged = !this.results.paged;
-                        this.page_input.update(cx, |input, cx| {
-                            input.set_value("", window, cx);
-                            input.set_placeholder(
-                                label(if this.results.paged {
-                                    "page-number"
-                                } else {
-                                    "rank"
-                                }),
-                                window,
-                                cx,
-                            );
-                        });
+                        this.set_paged(!this.results.paged, window, cx);
                         this.list_scroll = gpui::UniformListScrollHandle::new();
                         this.reveal(index, ScrollStrategy::Top, cx);
                     })),

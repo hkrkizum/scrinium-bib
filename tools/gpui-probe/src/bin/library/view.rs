@@ -745,7 +745,7 @@ impl LibraryView {
                 div().w(px(88.)).child(
                     Input::new(&self.page_input)
                         .small()
-                        .aria_label(label(if paged { "page-number" } else { "rank" })),
+                        .aria_label(label(crate::table::jump_hint(paged))),
                 ),
             )
             .child(

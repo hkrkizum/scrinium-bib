@@ -299,7 +299,9 @@ impl LibraryView {
             }
         })
         .detach();
-        let page_input = cx.new(|cx| InputState::new(window, cx).placeholder(label("rank")));
+        let page_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(label(table::jump_hint(prefs.app.paged)))
+        });
         cx.subscribe_in(
             &page_input,
             window,
@@ -415,7 +417,7 @@ impl LibraryView {
 
     fn refresh_library(&mut self, cx: &mut Context<Self>) {
         self.attachments = None;
-        self.load(self.query.offset, cx);
+        self.reload_in_place(cx);
         self.sync_attachments(cx);
     }
 
@@ -423,6 +425,7 @@ impl LibraryView {
         self.classification.selection.cancel_delete();
         self.query.generation += 1;
         self.query.offset = offset;
+        self.results.anchor = None;
         self.results.ready = false;
         self.results.pending = false;
         self.inspector.refresh(self.selected, self.edit_id());
@@ -458,7 +461,7 @@ impl LibraryView {
                 files::AttachmentsChanged::Finished(saved) => {
                     this.copying = this.copying.saturating_sub(1);
                     if *saved {
-                        this.load(this.query.offset, cx);
+                        this.reload_in_place(cx);
                     } else {
                         this.results.notice = Some("attachment-failure");
                         cx.notify();
@@ -492,11 +495,7 @@ impl LibraryView {
         if input.is_composing() {
             return None;
         }
-        if page.paged {
-            pagination::offset_for_page(&input.value(), page.total())
-        } else {
-            pagination::offset_for_rank(&input.value(), page.total())
-        }
+        table::jump_target(page.paged, &input.value(), page.total())
     }
 
     fn jump_to_page(&mut self, cx: &mut Context<Self>) {
@@ -799,14 +798,20 @@ impl LibraryView {
                     if rank.is_none() {
                         self.selected = None;
                     }
-                    let start = rank.unwrap_or_else(|| {
-                        pagination::clamp_offset(self.query.offset, self.results.total()) as usize
-                    });
+                    let (start, strategy) = if let Some(anchor) = self.results.anchor.take() {
+                        (anchor.resolve(&self.results.ids), ScrollStrategy::Top)
+                    } else {
+                        let start = rank.unwrap_or_else(|| {
+                            pagination::clamp_offset(self.query.offset, self.results.total())
+                                as usize
+                        });
+                        (start, ScrollStrategy::Center)
+                    };
                     self.list_scroll = UniformListScrollHandle::new();
                     self.classification.selection.clear();
                     self.page_input
                         .update(cx, |input, cx| input.set_value("", window, cx));
-                    self.reveal(start, ScrollStrategy::Center, cx);
+                    self.reveal(start, strategy, cx);
                     if !self.in_trash() {
                         self.inspector.refresh(self.selected, self.edit_id());
                         if let Some((id, intent)) = self.inspector.pending() {
