@@ -35,9 +35,9 @@ impl Document {
 fn append(out: &mut String, span: &Run, after_cr: &mut bool) {
     let link = safe_link(span);
     if let Some(url) = &link {
-        out.push_str(r#"{\field{\*\fldinst HYPERLINK ""#);
+        out.push_str(r#"{\field{\*\fldinst{HYPERLINK ""#);
         out.push_str(url.as_str());
-        out.push_str(r#""}{\fldrslt "#);
+        out.push_str(r#""}}{\fldrslt "#);
     }
     // Scope every run so emphasis cannot leak to the next one.
     out.push('{');

@@ -69,7 +69,9 @@ fn safe_links_survive_but_data_cannot_inject_field_instructions() -> TestResult 
         .collect()];
     let rtf = Document::rtf(&rows, false)?;
     assert_eq!(rtf.matches(r"\field").count(), 1);
-    assert!(rtf.contains(r#"HYPERLINK "https://example.org/?a=1&b=2""#));
+    // Pandoc's RTF reader silently drops even the visible label unless
+    // the instruction is nested in its own group.
+    assert!(rtf.contains(r#"{\*\fldinst{HYPERLINK "https://example.org/?a=1&b=2"}}"#));
     assert!(rtf.contains(r"{\fldrslt {\i visible}}"));
     assert_eq!(rtf.matches("visible").count(), links.len());
     assert!(!rtf.contains("DDE"));
