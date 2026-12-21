@@ -450,6 +450,11 @@ pub fn apply_with_fields(
         ) THEN ?6 END,?7,?8)",
             params![batch,n as i64,work_id,r.origin,r.fingerprint,id.map(|_|&r.record.raw),decision,expected as i64])?;
         tx.commit()?;
+        // data_version does not detect our own writes. A replacement can
+        // create new matches, even a title/year pair absent from the input.
+        if matches!(action, Action::Reconcile | Action::Update) {
+            confirmation.recheck = true;
+        }
         if let (Some(id), Some(root)) = (id, plan.root.as_ref()) {
             let mut attached = 0usize;
             for (i, path) in r.record.attachments.iter().enumerate() {
