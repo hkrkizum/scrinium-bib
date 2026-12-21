@@ -9,6 +9,7 @@ pub mod layout;
 pub mod mapping;
 pub mod output;
 pub mod public;
+pub mod similarity;
 pub mod validation;
 
 /// Style files included with the application, independent styles followed by aliases.
