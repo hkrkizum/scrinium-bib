@@ -815,17 +815,12 @@ impl LibraryView {
                 length,
                 cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
                     // GPUI also asks for item zero for measurement before painting the viewport.
-                    if range.len() > 1 || length == 1 {
+                    if range.start > 0 || range.len() > 1 || length == 1 {
                         let visible = (range.start + base)..(range.end + base);
-                        if this.results.visible != visible {
-                            if !this.results.paged {
-                                let check = &mut this.classification.selection;
-                                let shown =
-                                    this.results.ids.get(visible.clone()).unwrap_or_default();
-                                check.checked.retain(|id| shown.contains(id));
-                                check.cancel_delete();
-                            }
-                            this.results.visible = visible;
+                        if this
+                            .results
+                            .move_viewport(visible, &mut this.classification.selection)
+                        {
                             this.fetch_visible(cx);
                             // The footer has already been rendered for this
                             // frame. A short list may have no more row replies.

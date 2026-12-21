@@ -142,6 +142,9 @@ impl Table {
 
 impl LibraryView {
     pub(super) fn set_paged(&mut self, paged: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.results.paged != paged {
+            self.classification.selection.clear();
+        }
         self.results.paged = paged;
         self.page_input.update(cx, |input, cx| {
             input.set_value("", window, cx);
@@ -200,8 +203,8 @@ impl LibraryView {
         } else {
             self.list_scroll.scroll_to_item(local, strategy);
         }
-        self.results.visible =
-            index..(index + self.results.visible.len().max(1)).min(self.results.ids.len());
+        self.results
+            .jump(index, strategy, &mut self.classification.selection);
         self.fetch_visible(cx);
         cx.notify();
     }
@@ -352,8 +355,7 @@ impl LibraryView {
             return true;
         }
         if key.key == "space" && !event.is_held {
-            if let Some(row) = self.results.get(current) {
-                let id = row.id;
+            if let Some(id) = self.results.space_target(current) {
                 let selection = &mut self.classification.selection;
                 selection.set(id, !selection.checked.contains(&id));
                 cx.notify();
