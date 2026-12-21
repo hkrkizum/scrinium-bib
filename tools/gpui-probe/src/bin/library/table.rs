@@ -1,4 +1,7 @@
 //! Ordered IDs are lightweight. Only the viewport and adjacent rows carry display data.
+mod columns;
+mod horizontal;
+
 use crate::{LibraryView, pagination::PAGE_SIZE, worker::Command};
 use gpui::{App, ClipboardItem, Context, Focusable, KeyDownEvent, ScrollStrategy, Window};
 use reference_application::ListRow;
@@ -90,6 +93,7 @@ impl Picks {
 #[derive(Default)]
 pub(super) struct Table {
     pub ids: Vec<ReferenceId>,
+    pub horizontal: horizontal::Horizontal,
     pub rows: Vec<ListRow>,
     pub start: usize,
     pub visible: Range<usize>,
@@ -257,6 +261,15 @@ impl LibraryView {
         {
             return false;
         }
+        if key.key == "f"
+            && key.modifiers.control
+            && key.modifiers.shift
+            && !key.modifiers.alt
+            && !key.modifiers.platform
+        {
+            self.open_search(window, cx);
+            return true;
+        }
         if key.key == "f" && key.modifiers == gpui::Modifiers::control() {
             if Self::narrow(window) {
                 self.show_editor = false;
@@ -269,9 +282,11 @@ impl LibraryView {
             return true;
         }
         if key.key == "escape"
-            && self
-                .inspector
-                .edit_visible(self.in_trash(), Self::narrow(window), self.show_editor)
+            && self.inspector.edit_visible(
+                !self.inspector_visible(window),
+                Self::narrow(window),
+                self.show_editor,
+            )
             && !self.editor.saving
             && !self.search.read(cx).focus_handle(cx).is_focused(window)
             && !self.page_input.read(cx).focus_handle(cx).is_focused(window)
@@ -293,6 +308,14 @@ impl LibraryView {
         }
         if !self.list_focus.is_focused(window) {
             return false;
+        }
+        if matches!(key.key.as_str(), "left" | "right") && !key.modifiers.modified() {
+            let dx = if key.key == "left" { 48. } else { -48. };
+            self.results
+                .horizontal
+                .scroll(gpui::px(dx), gpui::px(0.), false);
+            cx.notify();
+            return true;
         }
         if key.key == "p" && !key.modifiers.modified() && !event.is_held && !self.in_trash() {
             self.open_files(cx);

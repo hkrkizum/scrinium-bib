@@ -2,41 +2,105 @@
 //! window so crossing an editor or scrolling table cannot lose the pointer.
 use gpui::{
     Context, CursorStyle, Div, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Orientation, Pixels, Role, Window, canvas, div, prelude::*, px, rgb,
+    Orientation, Role, Window, canvas, div, prelude::*, px, rgb,
 };
 
-use super::{DIVIDER, MIN_RIGHT};
+use super::{DIVIDER, Panes, Side};
 use crate::{LibraryView, label, view::ACCENT};
+use gpui_kit::{
+    assets::IconName,
+    component::{
+        Sizable as _,
+        button::{Button, ButtonVariants as _},
+    },
+};
 
 impl LibraryView {
-    fn pane_limit(&self, window: &Window) -> u16 {
-        self.layout.right_limit(
+    fn panes(&self, window: &Window) -> Panes {
+        self.layout.panes(
             f32::from(window.viewport_size().width),
-            !Self::narrow(window),
+            Self::narrow(window),
+            self.show_editor,
+            self.in_trash(),
         )
     }
 
-    pub(crate) fn right_width(&self, window: &Window) -> Pixels {
-        px(f32::from(self.layout.fitted_right(self.pane_limit(window))))
+    pub(crate) fn sidebar_visible(&self, window: &Window) -> bool {
+        self.panes(window).sidebar
     }
 
-    pub(crate) fn step_right(&mut self, wider: bool, window: &Window) {
-        let limit = self.pane_limit(window);
-        let current = self.layout.fitted_right(limit);
-        if wider && current < limit {
-            self.layout.right = current.saturating_add(12).min(limit);
-        } else if !wider && current > MIN_RIGHT {
-            self.layout.right = (current - 12).max(MIN_RIGHT);
+    pub(crate) fn inspector_visible(&self, window: &Window) -> bool {
+        self.panes(window).inspector
+    }
+
+    pub(crate) fn pane_width(&self, side: Side, window: &Window) -> u16 {
+        self.panes(window).width(side)
+    }
+
+    pub(crate) fn step_pane(&mut self, side: Side, wider: bool, window: &Window) {
+        let panes = self.panes(window);
+        let current = panes.width(side);
+        let next = if wider {
+            current.saturating_add(12)
+        } else {
+            current.saturating_sub(12)
+        };
+        let next = panes.clamp(side, next);
+        if next != current {
+            self.layout.set_width(side, next);
         }
     }
 
-    pub(crate) fn divider(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn set_pane(&mut self, side: Side, collapsed: bool, cx: &mut Context<Self>) {
+        if self.layout.set_collapsed(side, collapsed).is_err() {
+            self.results.notice = Some("action-failed");
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn reveal_inspector(&mut self, cx: &mut Context<Self>) {
+        self.show_editor = true;
+        self.set_pane(Side::Right, false, cx);
+    }
+
+    pub(crate) fn pane_toggle(&self, side: Side, window: &Window, cx: &Context<Self>) -> Button {
+        let visible = match side {
+            Side::Left => self.sidebar_visible(window),
+            Side::Right => self.inspector_visible(window),
+        };
+        let (key, icon) = match (side, visible) {
+            (Side::Left, true) => ("collapse-sidebar", IconName::PanelLeftClose),
+            (Side::Left, false) => ("expand-sidebar", IconName::PanelLeftOpen),
+            (Side::Right, true) => ("collapse-inspector", IconName::PanelRightClose),
+            (Side::Right, false) => ("expand-inspector", IconName::PanelRightOpen),
+        };
+        Button::new(key)
+            .small()
+            .ghost()
+            .icon(icon)
+            .tooltip(label(key))
+            .accessibility_label(label(key))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if !visible {
+                    this.show_editor = side == Side::Right;
+                }
+                this.set_pane(side, visible, cx);
+                // Hidden controls must not keep receiving text or keyboard shortcuts.
+                this.list_focus.focus(window, cx);
+            }))
+    }
+
+    pub(crate) fn divider(&self, side: Side, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let (id, key) = match side {
+            Side::Left => ("left-pane-divider", "resize-sidebar"),
+            Side::Right => ("right-pane-divider", "resize-panel"),
+        };
         div()
-            .id("right-pane-divider")
+            .id(id)
             .role(Role::Splitter)
             .aria_orientation(Orientation::Vertical)
-            .aria_label(label("resize-panel"))
-            .w(px(DIVIDER))
+            .aria_label(label(key))
+            .w(px(f32::from(DIVIDER)))
             .h_full()
             .flex_shrink_0()
             .flex()
@@ -44,13 +108,17 @@ impl LibraryView {
             .justify_center()
             .cursor_col_resize()
             .hover(|style| style.bg(rgb(0xc0dedb)))
-            .when(self.layout.drag.is_some(), |style| style.bg(rgb(0xc0dedb)))
+            .when(
+                self.layout.drag.as_ref().is_some_and(|d| d.side == side),
+                |style| style.bg(rgb(0xc0dedb)),
+            )
             .child(div().w(px(2.)).h(px(48.)).rounded_full().bg(rgb(ACCENT)))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, event: &MouseDownEvent, window, cx| {
-                    let limit = this.pane_limit(window);
-                    this.layout.start_resize(f32::from(event.position.x), limit);
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    let panes = this.panes(window);
+                    this.layout
+                        .start_resize(side, f32::from(event.position.x), panes);
                     window.prevent_default();
                     cx.stop_propagation();
                     cx.notify();
@@ -59,8 +127,8 @@ impl LibraryView {
     }
 
     fn release_resize(&mut self, pointer: Option<f32>, window: &Window, cx: &mut Context<Self>) {
-        let limit = self.pane_limit(window);
-        if self.layout.finish_resize(pointer, limit).is_err() {
+        let panes = self.panes(window);
+        if self.layout.finish_resize(pointer, panes).is_err() {
             self.results.notice = Some("action-failed");
         }
         cx.notify();
@@ -90,7 +158,7 @@ impl LibraryView {
                 this.release_resize(None, window, cx);
             } else if this
                 .layout
-                .drag_to(f32::from(event.position.x), this.pane_limit(window))
+                .drag_to(f32::from(event.position.x), this.panes(window))
             {
                 cx.notify();
             }

@@ -1,0 +1,10 @@
+advanced-export	検索式を書き出す
+advanced-export-choosing	保存先を選択してください。
+advanced-export-saving	検索式を保存しています…
+advanced-export-saved	検索式をテキストファイルに保存しました。
+advanced-export-path	保存先（相対パスはライブラリ基準）
+advanced-export-invalid	保存先のパスを入力してください。
+advanced-export-query	検索式を確認してください。
+advanced-export-exists	同名のファイルがあります。別の名前を指定してください。
+advanced-export-failed	保存できません。保存先を確認してください。
+advanced-export-save	保存

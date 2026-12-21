@@ -1,6 +1,7 @@
 //! SQLite storage for a local reference library.
 
-mod advanced;
+/// Validate advanced search expressions and exchange editable conditions.
+pub mod advanced;
 mod attachments;
 mod backup;
 mod index;

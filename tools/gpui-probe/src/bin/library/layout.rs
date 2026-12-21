@@ -21,20 +21,57 @@ pub(super) struct Layout {
     pub open: bool,
     path: PathBuf,
     drag: Option<Resize>,
+    left_collapsed: bool,
+    right_collapsed: bool,
 }
 
 // The saved width is a preference, independent of temporary window constraints.
+const MIN_LEFT: u16 = 180;
 const MIN_RIGHT: u16 = 360;
-const DIVIDER: f32 = 8.;
-const TABLE_SPACE: f32 = 450.;
+const DIVIDER: u16 = 8;
+const TABLE_SPACE: u16 = 450;
+pub(super) const RAIL: u16 = 44;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Side {
+    Left,
+    Right,
+}
+
+#[derive(Clone, Copy)]
+struct Panes {
+    sidebar: bool,
+    inspector: bool,
+    left: u16,
+    right: u16,
+    budget: u16,
+}
+
+impl Panes {
+    fn width(self, side: Side) -> u16 {
+        match side {
+            Side::Left => self.left,
+            Side::Right => self.right,
+        }
+    }
+
+    fn clamp(self, side: Side, size: u16) -> u16 {
+        let (minimum, opposite) = match side {
+            Side::Left => (MIN_LEFT, if self.inspector { self.right } else { 0 }),
+            Side::Right => (MIN_RIGHT, if self.sidebar { self.left } else { 0 }),
+        };
+        size.clamp(minimum, self.budget.saturating_sub(opposite).max(minimum))
+    }
+}
 
 struct Resize {
+    side: Side,
     pointer: f32,
-    initial: u16,
+    origin: Panes,
     preview: u16,
 }
 
-const MAGIC: &str = "scrinium-list-v1";
+const MAGIC: &str = "scrinium-list-v2";
 
 impl Layout {
     pub fn load(db: &Path) -> Self {
@@ -69,6 +106,8 @@ impl Layout {
             open: false,
             drag: None,
             path,
+            left_collapsed: false,
+            right_collapsed: false,
         };
         if let Ok(meta) = defaults.path.symlink_metadata()
             && meta.is_file()
@@ -80,13 +119,17 @@ impl Layout {
         }
         defaults
     }
+
     fn parse(&self, text: &str) -> Option<Self> {
         let mut words = text.split_whitespace();
-        if words.next()? != MAGIC {
-            return None;
-        }
-        let left = words.next()?.parse::<u16>().ok()?.clamp(180, 280);
+        let version = words.next()?;
+        let left = words.next()?.parse::<u16>().ok()?.max(MIN_LEFT);
         let right = words.next()?.parse::<u16>().ok()?.max(MIN_RIGHT);
+        let (left_collapsed, right_collapsed) = match version {
+            "scrinium-list-v1" => (false, false),
+            MAGIC => (words.next()?.parse().ok()?, words.next()?.parse().ok()?),
+            _ => return None,
+        };
         let mut remaining = self.columns.clone();
         let mut columns = Vec::new();
         while let Some(name) = words.next() {
@@ -102,55 +145,110 @@ impl Layout {
             right,
             open: false,
             drag: None,
+            left_collapsed,
+            right_collapsed,
             path: self.path.clone(),
         })
     }
-    fn right_limit(&self, viewport: f32, sidebar: bool) -> u16 {
-        let left = if sidebar { f32::from(self.left) } else { 0. };
-        ((viewport - left - TABLE_SPACE - DIVIDER) as u16).max(MIN_RIGHT)
+
+    // Shrinking a window must never overwrite preferences. A hidden panel
+    // reserves its rail, an open panel reserves its divider. Trash has no inspector.
+    fn panes(&self, viewport: f32, narrow: bool, editor: bool, trash: bool) -> Panes {
+        let sidebar = !self.left_collapsed && (trash || !narrow || !editor || self.right_collapsed);
+        let inspector = !self.right_collapsed && !trash && (!narrow || editor);
+        let left_space = if sidebar { DIVIDER } else { RAIL };
+        let right_space = if trash {
+            0
+        } else if inspector {
+            DIVIDER
+        } else {
+            RAIL
+        };
+        let budget = (viewport as u16).saturating_sub(TABLE_SPACE + left_space + right_space);
+        // Keep the opposite pane still during the gesture, even when its
+        // preferred width is larger than the space available in this window.
+        let preferred = |side, saved| match &self.drag {
+            Some(drag) if drag.side == side => drag.preview,
+            Some(drag) => drag.origin.width(side),
+            None => saved,
+        };
+        let mut panes = Panes {
+            sidebar,
+            inspector,
+            budget,
+            left: RAIL,
+            right: if inspector { MIN_RIGHT } else { right_space },
+        };
+        if sidebar {
+            panes.left = panes.clamp(Side::Left, preferred(Side::Left, self.left));
+        }
+        if inspector {
+            panes.right = panes.clamp(Side::Right, preferred(Side::Right, self.right));
+        }
+        panes
     }
 
-    fn fitted_right(&self, limit: u16) -> u16 {
-        self.drag
-            .as_ref()
-            .map_or(self.right, |d| d.preview)
-            .min(limit)
+    fn set_collapsed(&mut self, side: Side, collapsed: bool) -> io::Result<()> {
+        let old = match side {
+            Side::Left => &mut self.left_collapsed,
+            Side::Right => &mut self.right_collapsed,
+        };
+        if *old != collapsed {
+            *old = collapsed;
+            self.drag = None;
+            self.save()?;
+        }
+        Ok(())
     }
 
-    fn start_resize(&mut self, pointer: f32, limit: u16) {
-        let initial = self.fitted_right(limit);
+    fn start_resize(&mut self, side: Side, pointer: f32, panes: Panes) {
         self.drag = Some(Resize {
+            side,
             pointer,
-            initial,
-            preview: initial,
+            origin: panes,
+            preview: panes.width(side),
         });
     }
 
-    fn drag_to(&mut self, pointer: f32, limit: u16) -> bool {
+    fn drag_to(&mut self, pointer: f32, panes: Panes) -> bool {
         let Some(drag) = &mut self.drag else {
             return false;
         };
-        let next = (f32::from(drag.initial) + drag.pointer - pointer).round() as u16;
+        let delta = match drag.side {
+            Side::Left => pointer - drag.pointer,
+            Side::Right => drag.pointer - pointer,
+        };
+        let next = (f32::from(drag.origin.width(drag.side)) + delta).round() as u16;
         let previous = drag.preview;
-        drag.preview = next.clamp(MIN_RIGHT, limit);
+        drag.preview = panes.clamp(drag.side, next);
         drag.preview != previous
     }
 
-    fn finish_resize(&mut self, pointer: Option<f32>, limit: u16) -> io::Result<()> {
+    fn set_width(&mut self, side: Side, width: u16) {
+        match side {
+            Side::Left => self.left = width,
+            Side::Right => self.right = width,
+        }
+    }
+
+    fn finish_resize(&mut self, pointer: Option<f32>, panes: Panes) -> io::Result<()> {
         if let Some(pointer) = pointer {
-            self.drag_to(pointer, limit);
+            self.drag_to(pointer, panes);
         }
         if let Some(drag) = self.drag.take()
-            && drag.preview != drag.initial
+            && drag.preview != drag.origin.width(drag.side)
         {
-            self.right = drag.preview.min(limit);
+            self.set_width(drag.side, panes.clamp(drag.side, drag.preview));
             self.save()?;
         }
         Ok(())
     }
 
     pub fn save(&self) -> io::Result<()> {
-        let mut text = format!("{MAGIC} {} {}\n", self.left, self.right);
+        let mut text = format!(
+            "{MAGIC} {} {} {} {}\n",
+            self.left, self.right, self.left_collapsed, self.right_collapsed
+        );
         for c in &self.columns {
             text.push_str(&format!("{} {} {}\n", c.name, c.width, c.visible));
         }
@@ -224,10 +322,10 @@ mod tests {
         layout.save()?;
         let layout = Layout::load(&db);
         assert_eq!(layout.right, 800);
-        assert_eq!(layout.fitted_right(layout.right_limit(930., false)), 472);
-        assert_eq!(layout.fitted_right(layout.right_limit(1110., true)), 424);
-        assert_eq!(layout.fitted_right(layout.right_limit(1600., true)), 800);
-        assert_eq!(layout.right_limit(300., true), 360);
+        assert_eq!(layout.panes(930., true, true, false).right, 428);
+        assert_eq!(layout.panes(1110., false, false, false).right, 416);
+        assert_eq!(layout.panes(1600., false, false, false).right, 800);
+        assert_eq!(layout.panes(300., true, true, false).right, 360);
         Ok(())
     }
 
@@ -237,13 +335,13 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let db = dir.path().join("drag.sqlite3");
         let mut layout = Layout::load(&db);
-        let limit = layout.right_limit(1600., true);
-        layout.start_resize(1200., limit);
+        let limit = layout.panes(1600., false, false, false);
+        layout.start_resize(Side::Right, 1200., limit);
         assert!(layout.drag_to(1000., limit));
-        assert_eq!(layout.fitted_right(limit), 596);
+        assert_eq!(layout.panes(1600., false, false, false).right, 596);
         assert_eq!(Layout::load(&db).right, 396);
         layout.drag_to(-10., limit);
-        assert_eq!(layout.fitted_right(limit), 914);
+        assert_eq!(layout.panes(1600., false, false, false).right, 906);
         layout.finish_resize(Some(1700.), limit)?;
         assert_eq!(Layout::load(&db).right, 360);
         assert!(!layout.drag_to(100., limit));
@@ -258,15 +356,103 @@ mod tests {
         let mut layout = Layout::load(&db);
         layout.right = 780;
         layout.save()?;
-        let limit = layout.right_limit(930., false);
-        layout.start_resize(450., limit);
+        let limit = layout.panes(930., true, true, false);
+        layout.start_resize(Side::Right, 450., limit);
         layout.finish_resize(Some(450.), limit)?;
         assert_eq!(layout.right, 780);
-        layout.start_resize(450., limit);
+        layout.start_resize(Side::Right, 450., limit);
         layout.drag_to(480., limit);
         layout.finish_resize(None, limit)?;
-        assert_eq!(Layout::load(&db).right, 442);
+        assert_eq!(Layout::load(&db).right, 398);
         assert!(layout.drag.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn version_one_layout_migrates_on_change_and_remembers_independent_rails() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("legacy");
+        let settings = Layout::load(&db).path;
+        let original = "scrinium-list-v1 242 510\nyear 110 true\nkey 156 false\n";
+        fs::write(&settings, original)?;
+        let mut layout = Layout::load(&db);
+        assert_eq!(fs::read_to_string(&settings)?, original);
+        assert_eq!((layout.left, layout.right), (242, 510));
+        assert_eq!(layout.columns[0].name, "year");
+        assert_eq!(layout.columns[0].width, 110);
+        assert!(layout.panes(1500., false, false, false).sidebar);
+        layout.set_collapsed(Side::Left, true)?;
+        let mut layout = Layout::load(&db);
+        let wide = layout.panes(1500., false, false, false);
+        assert!(!wide.sidebar && wide.inspector);
+        layout.set_collapsed(Side::Right, true)?;
+        let mut layout = Layout::load(&db);
+        let both = layout.panes(1500., false, false, false);
+        assert!(!both.sidebar && !both.inspector);
+        layout.set_collapsed(Side::Left, false)?;
+        let layout = Layout::load(&db);
+        let wide = layout.panes(1500., false, false, false);
+        assert!(wide.sidebar && !wide.inspector);
+        assert_eq!((layout.left, layout.right), (242, 510));
+        assert_eq!(layout.columns[0].width, 110);
+        assert!(fs::read_to_string(&settings)?.starts_with("scrinium-list-v2 "));
+        Ok(())
+    }
+
+    #[test]
+    fn dragging_left_grows_to_the_right_and_preserves_the_inspector() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("left");
+        let mut layout = Layout::load(&db);
+        let (viewport, narrow, editor, trash) = (1500., false, false, false);
+        let panes = layout.panes(viewport, narrow, editor, trash);
+        layout.start_resize(Side::Left, 228., panes);
+        assert!(layout.drag_to(370., panes));
+        let preview = layout.panes(viewport, narrow, editor, trash);
+        assert_eq!((preview.left, preview.right), (370, 396));
+        assert_eq!(Layout::load(&db).left, 228);
+        layout.finish_resize(Some(1900.), preview)?;
+        let layout = Layout::load(&db);
+        assert_eq!((layout.left, layout.right), (638, 396));
+        Ok(())
+    }
+
+    #[test]
+    fn narrow_windows_use_rails_without_changing_wide_preferences() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut layout = Layout::load(&dir.path().join("small"));
+        layout.left = 700;
+        layout.right = 900;
+        let browse = layout.panes(930., true, false, false);
+        assert!(browse.sidebar && !browse.inspector);
+        assert_eq!(browse.left + RAIL + 8, 480);
+        let edit = layout.panes(930., true, true, false);
+        assert!(!edit.sidebar && edit.inspector);
+        assert_eq!(edit.right + RAIL + 8, 480);
+        let trash = layout.panes(930., true, true, true);
+        assert!(trash.sidebar && !trash.inspector);
+        assert_eq!(trash.left, 472);
+        let wide = layout.panes(1110., false, true, false);
+        assert!(wide.sidebar && wide.inspector);
+        assert!(wide.left >= 180 && wide.right >= 360);
+        assert_eq!(wide.left + wide.right + 16, 660);
+        assert_eq!((layout.left, layout.right), (700, 900));
+        Ok(())
+    }
+
+    #[test]
+    fn a_temporarily_clamped_inspector_does_not_follow_a_left_drag() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut layout = Layout::load(&dir.path().join("drag"));
+        layout.right = 800;
+        let initial = layout.panes(1110., false, false, false);
+        layout.start_resize(Side::Left, 228., initial);
+        layout.drag_to(185., initial);
+        let smaller = layout.panes(1110., false, false, false);
+        assert_eq!((smaller.left, smaller.right), (185, 416));
+        layout.finish_resize(Some(228.), smaller)?;
+        assert_eq!((layout.left, layout.right), (228, 800));
+        assert!(!layout.path.exists());
         Ok(())
     }
 }

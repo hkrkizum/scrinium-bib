@@ -24,7 +24,7 @@ use gpui::{
     WindowBounds, WindowOptions, prelude::*, px, rgb, size,
 };
 use gpui_kit::component::{
-    Theme, ThemeMode,
+    Theme, ThemeMode, WindowExt as _,
     input::{InputEvent, InputState, TextareaState},
 };
 use reference_application::SearchSort;
@@ -41,6 +41,10 @@ fn label(key: &'static str) -> &'static str {
         include_str!("ja.tsv")
             .lines()
             .chain(include_str!("editor-ja.tsv").lines())
+            .chain(include_str!("layout/ja.tsv").lines())
+            .chain(include_str!("table/ja.tsv").lines())
+            .chain(include_str!("view/advanced/ja.tsv").lines())
+            .chain(include_str!("view/advanced/export-ja.tsv").lines())
             .filter_map(|line| line.split_once('\t'))
             .collect()
     });
@@ -436,7 +440,7 @@ impl LibraryView {
 
     fn search(&mut self, cx: &mut Context<Self>) {
         if !self.search.read(cx).is_composing() {
-            self.query.term = self.search.read(cx).value().to_string();
+            self.query.term = self.search_text(cx);
             self.load(0, cx);
         }
     }
@@ -465,6 +469,9 @@ impl LibraryView {
     }
 
     fn shortcut(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if window.has_active_dialog(cx) {
+            return;
+        }
         let key = &event.keystroke;
         let narrow = Self::narrow(window);
         if self.table_key(event, window, cx) {
@@ -478,7 +485,7 @@ impl LibraryView {
             || self.page_input.read(cx).is_composing()
             || self.search.read(cx).is_composing()
             || self.editor.saving
-            || (self.classification.form.is_some() && (!narrow || !self.show_editor))
+            || (self.classification.form.is_some() && self.sidebar_visible(window))
         {
             return;
         }
@@ -496,9 +503,11 @@ impl LibraryView {
             }
         } else if key.key == "s"
             && key.modifiers == gpui::Modifiers::control()
-            && self
-                .inspector
-                .edit_visible(self.in_trash(), narrow, self.show_editor)
+            && self.inspector.edit_visible(
+                !self.inspector_visible(window),
+                narrow,
+                self.show_editor,
+            )
         {
             self.save(cx);
         } else {
@@ -563,7 +572,7 @@ impl LibraryView {
         self.inspector.show(Panel::Registration);
         self.editor.collapsed.remove(&inspector::Section::Basic);
         self.sync_attachments(cx);
-        self.show_editor = true;
+        self.reveal_inspector(cx);
         self.editor
             .title
             .input
@@ -583,7 +592,7 @@ impl LibraryView {
         } else {
             self.selected = None;
         }
-        self.show_editor = true;
+        self.reveal_inspector(cx);
         self.inspector.show(Panel::Editing);
         self.editor.collapsed.remove(&inspector::Section::Basic);
         self.sync_attachments(cx);
@@ -617,7 +626,7 @@ impl LibraryView {
         if !self.results.picks.contains(id) {
             self.results.picks.pick(&[id], 0, false, false);
         }
-        self.show_editor = true;
+        self.reveal_inspector(cx);
         self.request_detail(id, Intent::Edit);
         cx.notify();
     }

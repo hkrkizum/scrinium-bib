@@ -1,5 +1,6 @@
 //! GPUI presentation. Rendering reads the last accepted page, never the store.
 
+mod advanced;
 mod grid;
 mod metadata;
 mod preview;
@@ -59,15 +60,17 @@ fn choice(name: &'static str, active: bool) -> Button {
     })
 }
 
-fn header(view: &LibraryView, narrow: bool, cx: &Context<LibraryView>) -> Div {
+fn header(view: &LibraryView, window: &Window, cx: &Context<LibraryView>) -> Div {
+    use crate::layout::Side;
     h_flex()
         .h(px(64.))
         .flex_shrink_0()
-        .px_6()
+        .px_2()
         .gap_3()
         .bg(rgb(PAPER))
         .border_b_1()
         .border_color(rgb(LINE))
+        .child(view.pane_toggle(Side::Left, window, cx))
         .child(
             h_flex()
                 .justify_center()
@@ -103,24 +106,6 @@ fn header(view: &LibraryView, narrow: bool, cx: &Context<LibraryView>) -> Div {
                 .disabled(view.editor.saving)
                 .on_click(cx.listener(|this, _, _, cx| this.open_files(cx))),
         )
-        .when(narrow && !view.in_trash(), |bar| {
-            bar.child(
-                Button::new("switch-panel")
-                    .outline()
-                    .disabled(view.editor.saving)
-                    .label(label(if view.show_editor {
-                        "organize"
-                    } else if view.selected.is_some() || view.editing.is_some() {
-                        "detail"
-                    } else {
-                        "register"
-                    }))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.show_editor = !this.show_editor;
-                        cx.notify();
-                    })),
-            )
-        })
         .child(
             h_flex()
                 .gap_2()
@@ -128,6 +113,9 @@ fn header(view: &LibraryView, narrow: bool, cx: &Context<LibraryView>) -> Div {
                 .child(IconName::HardDrive)
                 .child(caption("local")),
         )
+        .when(!view.in_trash(), |bar| {
+            bar.child(view.pane_toggle(Side::Right, window, cx))
+        })
 }
 
 impl Editor {
@@ -453,7 +441,7 @@ impl LibraryView {
         let view = cx.entity();
         Button::new("search-field")
             .outline()
-            .w(px(114.))
+            .w(px(102.))
             .label(label(selected.labels().0))
             .accessibility_label(label("search-field"))
             .dropdown_caret(true)
@@ -566,6 +554,14 @@ impl LibraryView {
                             .primary()
                             .label(label("search"))
                             .on_click(cx.listener(|this, _, _, cx| this.search(cx))),
+                    )
+                    .child(
+                        Button::new("detailed-search")
+                            .outline()
+                            .label(label("detailed-search"))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.open_search(window, cx)),
+                            ),
                     ),
             )
     }
@@ -782,41 +778,21 @@ impl LibraryView {
             .flex_1()
             .w_full()
             .min_h_0();
-            let width = self
-                .layout
-                .columns
-                .iter()
-                .filter(|c| c.visible)
-                .map(|c| u32::from(c.width))
-                .sum::<u32>()
-                + 72;
             return panel
                 .when(self.in_trash(), |p| p.child(self.trash_actions(cx)))
                 .child(self.modes(cx))
                 .when(self.layout.open, |p| p.child(self.settings(window, cx)))
-                .child(
-                    v_flex()
-                        .id("table-scroll")
-                        .track_focus(&self.list_focus)
-                        .focus(|s| s.border_color(rgb(ACCENT)))
-                        .border_1()
-                        .border_color(rgb(LINE))
-                        .overflow_x_scroll()
-                        .flex_1()
-                        .min_h_0()
-                        .child(
-                            v_flex()
-                                .min_w(px(width as f32))
-                                .w_full()
-                                .h_full()
-                                .child(self.grid_header(cx))
-                                .child(list),
-                        ),
-                )
+                .child(self.grid_scroller(list.into_any_element(), cx))
                 .child(self.page_controls(cx));
         }
         let (title, hint) = if self.unavailable {
             ("unavailable", None)
+        } else if self.search_failed
+            && self.query.field == SearchField::Advanced
+            && !self.query.term.is_empty()
+            && reference_storage::advanced::inspect(&self.query.term).is_err()
+        {
+            ("query-invalid", Some("query-correct"))
         } else if self.search_failed {
             ("search-error", None)
         } else if page.is_none() {
@@ -868,21 +844,22 @@ impl SearchField {
 
 impl Render for LibraryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let narrow = Self::narrow(window);
+        use crate::layout::Side;
         self.track_resize(v_flex(), cx)
             .size_full()
             .capture_key_down(cx.listener(Self::shortcut))
             .text_color(rgb(INK))
             .text_size(px(15.))
             .bg(rgb(0xf5f8fa))
-            .child(header(self, narrow, cx))
+            .child(header(self, window, cx))
             .child(
                 h_flex()
                     .flex_1()
                     .min_h_0()
                     .items_start()
-                    .when(self.in_trash() || !narrow || !self.show_editor, |body| {
-                        body.child(self.sidebar(cx))
+                    .child(self.sidebar(window, cx))
+                    .when(self.sidebar_visible(window), |body| {
+                        body.child(self.divider(Side::Left, cx))
                     })
                     .child(
                         v_flex()
@@ -894,9 +871,11 @@ impl Render for LibraryView {
                             .child(self.tools(cx))
                             .child(self.list(window, cx)),
                     )
-                    .when(!self.in_trash() && (!narrow || self.show_editor), |body| {
-                        body.child(self.divider(cx))
-                            .child(self.right_panel(window, cx))
+                    .when(self.inspector_visible(window), |body| {
+                        body.child(self.divider(Side::Right, cx))
+                    })
+                    .when(!self.in_trash(), |body| {
+                        body.child(self.right_panel(window, cx))
                     }),
             )
     }

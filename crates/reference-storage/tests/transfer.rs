@@ -317,6 +317,41 @@ fn replay_deduplicates_originals_without_losing_skip_update_or_revert_history() 
 }
 
 #[test]
+fn endnote_accessions_are_matched_by_pmid_and_conflicts_require_review() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("library");
+    let file = tmp.path().join("input.xml");
+    let library = Library::new(SqliteStore::open(&db)?);
+    fs::write(
+        &file,
+        r#"<records>
+        <record><ref-type>17</ref-type><title>First</title><accession-num>001</accession-num></record>
+        <record><ref-type>17</ref-type><title>Conflict</title><accession-num>002</accession-num><pmid>003</pmid></record>
+        </records>"#,
+    )?;
+    let plan = transfer::preview(&db, &file, Format::EndNoteXml, "test", None)?;
+    assert_eq!(plan.rows[0].status, Status::New);
+    assert_eq!(plan.rows[1].status, Status::Ambiguous);
+    transfer::apply(
+        &db,
+        &plan,
+        &[Action::Insert, Action::Skip],
+        &AtomicBool::new(false),
+        |_| {},
+    )?;
+    let saved = library.list()?;
+    assert_eq!(saved[0].bibliography.pmid.as_deref(), Some("001"));
+    fs::write(
+        &file,
+        "<record><ref-type>17</ref-type><title>Another title</title><pmid>001</pmid></record>",
+    )?;
+    let other = transfer::preview(&db, &file, Format::EndNoteXml, "another", None)?;
+    assert_eq!(other.rows[0].status, Status::Ambiguous);
+    assert_eq!(other.rows[0].existing.as_ref(), Some(&saved[0]));
+    Ok(())
+}
+
+#[test]
 fn unrecognized_types_and_conflicting_identifiers_require_a_decision() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let db = tmp.path().join("library");

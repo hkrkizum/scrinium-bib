@@ -265,10 +265,74 @@ impl LibraryView {
             .on_click(cx.listener(move |this, _, _, cx| this.switch_scope(scope, cx)))
     }
 
-    pub(super) fn sidebar(&self, cx: &Context<Self>) -> Div {
+    fn sidebar_rail(&self, cx: &Context<Self>) -> Div {
+        let labels = self.classification.labels.iter();
         v_flex()
             .h_full()
-            .w(px(self.layout.left as f32))
+            .w(px(f32::from(crate::layout::RAIL)))
+            .flex_none()
+            .items_center()
+            .bg(rgb(PAPER))
+            .border_r_1()
+            .border_color(rgb(LINE))
+            .py_3()
+            .gap_2()
+            .children(
+                [
+                    (Scope::All, "all-works", IconName::Library),
+                    (Scope::Trash, "trash", IconName::Trash),
+                ]
+                .map(|(scope, name, icon)| {
+                    action(name, icon)
+                        .when(self.query.scope == scope, |button| {
+                            button.bg(rgb(TINT)).text_color(rgb(ACCENT))
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| this.switch_scope(scope, cx)))
+                }),
+            )
+            .child(div().h(px(1.)).w(px(24.)).bg(rgb(LINE)))
+            .child(
+                v_flex()
+                    .id("sidebar-rail")
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .items_center()
+                    .overflow_y_scroll()
+                    .gap_1()
+                    .children(labels.map(|item| {
+                        let scope = Scope::Label(item.id);
+                        let (kind, icon) = match item.kind {
+                            LabelKind::Collection => ("collections", IconName::Folder),
+                            LabelKind::Tag => ("tags", IconName::Tag),
+                        };
+                        let text = format!("{}  {}", label(kind), item.name);
+                        Button::new(("rail-label", item.id.0 as u64))
+                            .small()
+                            .ghost()
+                            .icon(icon)
+                            .tooltip(text.clone())
+                            .accessibility_label(text)
+                            .when(self.query.scope == scope, |button| {
+                                button.bg(rgb(TINT)).text_color(rgb(ACCENT))
+                            })
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.switch_scope(scope, cx)),
+                            )
+                    })),
+            )
+    }
+
+    pub(super) fn sidebar(&self, window: &gpui::Window, cx: &Context<Self>) -> Div {
+        if !self.sidebar_visible(window) {
+            return self.sidebar_rail(cx);
+        }
+        v_flex()
+            .h_full()
+            .w(px(f32::from(
+                self.pane_width(crate::layout::Side::Left, window),
+            )))
+            .overflow_hidden()
             .flex_shrink_0()
             .bg(rgb(PAPER))
             .border_r_1()

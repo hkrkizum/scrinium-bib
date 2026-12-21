@@ -142,13 +142,52 @@ impl ReferenceKind {
     }
 }
 
+fn metadata_catalog() -> impl Iterator<Item = (&'static str, &'static str)> {
+    include_str!("fields-ja.tsv")
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+}
+
+/// Standard metadata keys in catalog order, including import-only fields.
+pub fn metadata_keys() -> impl Iterator<Item = &'static str> {
+    metadata_catalog().map(|(key, _)| key)
+}
+
 /// Japanese display label, preserving unknown source field names verbatim.
 pub fn field_name_ja(name: &str) -> &str {
-    static FIELDS: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| {
-        include_str!("fields-ja.tsv")
-            .lines()
-            .filter_map(|line| line.split_once('\t'))
-            .collect()
-    });
+    static FIELDS: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| metadata_catalog().collect());
     FIELDS.get(name).copied().unwrap_or(name)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::{ReferenceKind, field_name_ja, metadata_keys};
+
+    #[test]
+    fn catalog_has_unique_labeled_keys_including_import_fields() {
+        let keys = metadata_keys().collect::<Vec<_>>();
+        let unique = keys.iter().copied().collect::<HashSet<_>>();
+        assert_eq!(keys.len(), unique.len());
+        for key in [
+            "mesh",
+            "affiliation",
+            "keyword",
+            "notes",
+            "library-id",
+            "orcid",
+        ] {
+            assert!(unique.contains(key), "{key}");
+        }
+        for kind in ReferenceKind::ALL {
+            for key in kind.recommended_fields() {
+                assert!(unique.contains(key), "{key}");
+            }
+        }
+        assert!(
+            keys.iter()
+                .all(|key| !key.is_empty() && !field_name_ja(key).is_empty())
+        );
+    }
 }
