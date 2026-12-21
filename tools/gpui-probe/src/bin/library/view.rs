@@ -99,6 +99,16 @@ fn header(view: &LibraryView, window: &Window, cx: &Context<LibraryView>) -> Div
                 })),
         )
         .child(
+            Button::new("duplicates")
+                .small()
+                .ghost()
+                .icon(IconName::CopyCheck)
+                .accessibility_label(label("duplicates"))
+                .tooltip(label("duplicates"))
+                .disabled(view.unavailable || view.editor.saving || view.classification.busy())
+                .on_click(cx.listener(|this, _, window, cx| this.open_duplicates(window, cx))),
+        )
+        .child(
             Button::new("library-manager")
                 .small()
                 .ghost()

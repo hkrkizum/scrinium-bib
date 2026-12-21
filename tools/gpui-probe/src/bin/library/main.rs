@@ -5,6 +5,7 @@
 mod backups;
 mod classification;
 mod config;
+mod duplicates;
 mod editor_settings;
 mod files;
 mod form;

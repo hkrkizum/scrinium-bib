@@ -7,7 +7,7 @@ use reference_citation::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     io,
     path::{Path, PathBuf},
 };
@@ -151,6 +151,8 @@ pub(crate) struct LibraryConfig {
     pub(crate) style_locale: String,
     pub(crate) external_pdf: bool,
     pub(crate) default_kind: String,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) duplicate_exclusions: BTreeSet<String>,
     pub(crate) searches: BTreeMap<String, String>,
     pub(crate) profiles: BTreeMap<String, ImportProfile>,
     pub(crate) list: Option<SavedList>,
@@ -170,6 +172,7 @@ impl Default for LibraryConfig {
             style_locale: String::new(),
             external_pdf: false,
             default_kind: "article-journal".into(),
+            duplicate_exclusions: BTreeSet::new(),
             searches: BTreeMap::new(),
             profiles: BTreeMap::new(),
             list: None,
@@ -274,6 +277,10 @@ impl LibraryConfig {
             && reference_domain::ReferenceKind::from_code(&self.default_kind).is_some()
             && reference_storage::naming::valid_key_template(&self.key_template)
             && reference_storage::naming::valid_pdf_template(&self.pdf_template)
+            && self
+                .duplicate_exclusions
+                .iter()
+                .all(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
             && self.searches.iter().all(|(name, query)| {
                 valid_name(name, 120)
                     && !query.is_empty()
@@ -295,6 +302,7 @@ impl LibraryConfig {
         self.style_revision = current.style_revision;
         self.style_locale = current.style_locale;
         self.profiles = current.profiles;
+        self.duplicate_exclusions = current.duplicate_exclusions;
         self.searches = current.searches;
         self.list = current.list;
         self.editor = current.editor;
@@ -305,5 +313,25 @@ impl Preferences {
     pub(crate) fn validate(&self) -> io::Result<()> {
         self.app.validate()?;
         self.library.validate()
+    }
+}
+
+#[cfg(test)]
+mod duplicate_tests {
+    use super::LibraryConfig;
+    #[test]
+    fn duplicate_dismissals_are_preserved_and_old_toml_loads()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut current: LibraryConfig = toml::from_str("config_version = 1")?;
+        assert!(current.duplicate_exclusions.is_empty());
+        let signature = "a".repeat(64);
+        current.duplicate_exclusions.insert(signature.clone());
+        current.validate()?;
+        let mut from_settings = LibraryConfig::default();
+        from_settings.inherit_data(toml::from_str(&toml::to_string(&current)?)?);
+        assert!(from_settings.duplicate_exclusions.contains(&signature));
+        from_settings.duplicate_exclusions.insert("bad".into());
+        assert!(from_settings.validate().is_err());
+        Ok(())
     }
 }
