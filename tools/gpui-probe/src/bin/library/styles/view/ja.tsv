@@ -107,5 +107,6 @@ style-edit-template	書式を編集
 style-readonly	この書式は読み取り専用です。対応テンプレート以外のマクロや構造は変更できません。
 style-commit	比較した版を保存
 style-browse	公開カタログ
+style-example	見本から探す
 style-preview	書式を比較できません。
 style-edit-pending	「変更前後を比較」で編集後の見本を表示します。

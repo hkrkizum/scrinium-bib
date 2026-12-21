@@ -124,6 +124,12 @@ impl Manager {
                         .label(label("style-browse")),
                 )
                 .child(
+                    action("style-example", Action::FindExample, cx)
+                        .outline()
+                        .disabled(self.busy || self.works.is_empty())
+                        .label(label("style-example")),
+                )
+                .child(
                     action("style-edit-template", Action::EditStyle, cx)
                         .primary()
                         .disabled(self.busy || self.preview.is_none())

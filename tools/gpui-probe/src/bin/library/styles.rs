@@ -8,6 +8,7 @@ mod files;
 mod journals;
 mod launcher;
 mod model;
+mod recommend;
 mod repository;
 #[cfg(test)]
 mod tests;
@@ -580,6 +581,7 @@ impl Manager {
                 self.finish_edit(matches!(action, Action::CommitEdit), window, cx)
             }
             Action::Browse => self.open_repository(window, cx),
+            Action::FindExample => self.open_example(window, cx),
             Action::Journals => self.open_journals(window, cx),
             Action::Repository => cx.open_url("https://www.zotero.org/styles"),
             Action::Import
