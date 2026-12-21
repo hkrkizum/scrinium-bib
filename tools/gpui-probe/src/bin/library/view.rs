@@ -94,24 +94,28 @@ fn header(view: &LibraryView, window: &Window, cx: &Context<LibraryView>) -> Div
                 .small()
                 .label(label("import-open"))
                 .disabled(view.unavailable || view.editor.saving)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    crate::imports::open_import(this.database.clone(), cx)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    crate::imports::open_import(this.database.clone(), window, cx)
                 })),
         )
         .child(
-            Button::new("files-open")
-                .outline()
+            Button::new("library-manager")
                 .small()
-                .label(label("files-open"))
-                .disabled(view.editor.saving)
-                .on_click(cx.listener(|this, _, _, cx| this.open_files(cx))),
+                .ghost()
+                .icon(IconName::HardDrive)
+                .label(label("library-manager"))
+                .tooltip(view.database.to_string_lossy().into_owned())
+                .on_click(
+                    cx.listener(|_, _, _, cx| crate::libraries::manage(cx.weak_entity(), cx)),
+                ),
         )
         .child(
-            h_flex()
-                .gap_2()
-                .text_color(rgb(MUTED))
-                .child(IconName::HardDrive)
-                .child(caption("local")),
+            Button::new("prefs-heading")
+                .small()
+                .ghost()
+                .icon(IconName::Settings)
+                .label(label("prefs-heading"))
+                .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
         )
         .when(!view.in_trash(), |bar| {
             bar.child(view.pane_toggle(Side::Right, window, cx))
@@ -786,15 +790,22 @@ impl LibraryView {
                 .child(self.page_controls(cx));
         }
         let (title, hint) = if self.unavailable {
-            ("unavailable", None)
-        } else if self.search_failed
+            (
+                if self.search_error == Some(crate::worker::Failure::Busy) {
+                    "database-open-busy"
+                } else {
+                    "unavailable"
+                },
+                None,
+            )
+        } else if self.search_error.is_some()
             && self.query.field == SearchField::Advanced
             && !self.query.term.is_empty()
             && reference_storage::advanced::inspect(&self.query.term).is_err()
         {
             ("query-invalid", Some("query-correct"))
-        } else if self.search_failed {
-            ("search-error", None)
+        } else if let Some(error) = self.search_error {
+            (error.message("search-error"), None)
         } else if page.is_none() {
             ("searching", None)
         } else if self.query.term.is_empty() && self.in_trash() {
@@ -826,7 +837,7 @@ impl LibraryView {
 }
 
 impl SearchField {
-    fn labels(self) -> (&'static str, &'static str) {
+    pub(super) fn labels(self) -> (&'static str, &'static str) {
         match self {
             Self::Advanced => ("advanced", "advanced-hint"),
             Self::Title => ("title", "search-title"),
@@ -848,8 +859,12 @@ impl Render for LibraryView {
         self.track_resize(v_flex(), cx)
             .size_full()
             .capture_key_down(cx.listener(Self::shortcut))
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, _| {
+                crate::backups::activity()
+            })
+            .on_scroll(|_, _, _| crate::backups::activity())
             .text_color(rgb(INK))
-            .text_size(px(15.))
+            .text_size(px(f32::from(self.prefs.app.font_size)))
             .bg(rgb(0xf5f8fa))
             .child(header(self, window, cx))
             .child(

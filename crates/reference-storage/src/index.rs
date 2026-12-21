@@ -62,6 +62,12 @@ pub(super) fn register_functions(db: &Connection) -> Result<()> {
     let flags = FunctionFlags::SQLITE_UTF8
         | FunctionFlags::SQLITE_DETERMINISTIC
         | FunctionFlags::SQLITE_DIRECTONLY;
+    // SQLite's default trim only strips ASCII spaces. Keep blank checks
+    // consistent with form input without changing stored/indexed text.
+    db.create_scalar_function("search_blank", 1, flags, |ctx| {
+        let text = ctx.get_raw(0).as_str_or_null()?;
+        Ok(text.is_none_or(|s| s.trim().is_empty()))
+    })?;
     for (name, normalize) in [
         ("search_text", normalized as fn(&str) -> String),
         ("search_author", author),

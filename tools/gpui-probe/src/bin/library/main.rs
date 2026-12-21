@@ -2,16 +2,24 @@
 
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
+mod backups;
 mod classification;
+mod config;
 mod editor_settings;
 mod files;
 mod form;
 mod imports;
 mod inspector;
 mod layout;
+mod libraries;
 mod metadata_editor;
+mod naming;
 mod pagination;
+mod preferences;
+#[path = "imports/presets.rs"]
+mod presets;
 mod selection;
+mod settings;
 mod table;
 mod view;
 mod viewer;
@@ -27,7 +35,7 @@ use gpui_kit::component::{
     Theme, ThemeMode, WindowExt as _,
     input::{InputEvent, InputState, TextareaState},
 };
-use reference_application::SearchSort;
+
 use reference_domain::{Author, Reference, ReferenceId, ReferenceKind};
 
 use crate::classification::Classification;
@@ -41,6 +49,10 @@ fn label(key: &'static str) -> &'static str {
         include_str!("ja.tsv")
             .lines()
             .chain(include_str!("editor-ja.tsv").lines())
+            .chain(include_str!("naming/ja.tsv").lines())
+            .chain(include_str!("libraries/ja.tsv").lines())
+            .chain(include_str!("settings/ja.tsv").lines())
+            .chain(include_str!("imports/ja.tsv").lines())
             .chain(include_str!("layout/ja.tsv").lines())
             .chain(include_str!("table/ja.tsv").lines())
             .chain(include_str!("view/advanced/ja.tsv").lines())
@@ -151,7 +163,7 @@ impl Editor {
             kind,
             picker: metadata_editor::picker(kind, window, cx),
             title: TextField::new("title-hint", draft.title, window, cx),
-            key: TextField::new("key-hint", draft.key, window, cx),
+            key: TextField::new("key-auto", draft.key, window, cx),
             year: TextField::new("2024", draft.year, window, cx),
             authors,
             collapsed: Default::default(),
@@ -228,6 +240,8 @@ struct EditSession {
 }
 
 struct LibraryView {
+    prefs: config::Preferences,
+    opened: bool,
     database: PathBuf,
     worker: Option<Worker>,
     editor_settings: EditorSettings,
@@ -246,7 +260,7 @@ struct LibraryView {
     layout: layout::Layout,
     list_focus: gpui::FocusHandle,
     selected: Option<ReferenceId>,
-    search_failed: bool,
+    search_error: Option<Failure>,
     unavailable: bool,
 }
 
@@ -260,7 +274,9 @@ impl LibraryView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(label("search-title")));
+        let prefs = config::Preferences::read_or_warn(&database, window, cx);
+        let field = prefs.app.search();
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(label(field.labels().1)));
         // Enter is only a search shortcut. Registration requires the save button.
         cx.subscribe_in(&search, window, |this, input, event: &InputEvent, _, cx| {
             if input.read(cx).is_composing() {
@@ -289,8 +305,11 @@ impl LibraryView {
         .detach();
         cx.spawn_in(window, async move |view, cx| {
             loop {
-                let event = events.recv().await.unwrap_or(Event::OpenFailed);
-                let disconnected = matches!(event, Event::OpenFailed);
+                let event = events
+                    .recv()
+                    .await
+                    .unwrap_or(Event::OpenFailed(Failure::Storage));
+                let disconnected = matches!(event, Event::OpenFailed(_));
                 if view
                     .update_in(cx, |this, window, cx| this.handle(event, window, cx))
                     .is_err()
@@ -308,6 +327,7 @@ impl LibraryView {
         window.on_window_should_close(cx, move |_, cx| {
             let this = closing.read(cx);
             this.copying == 0
+                && !backups::busy()
                 && !this.editor.saving
                 && !this.classification.busy()
                 && cx.windows().len() <= 1
@@ -316,11 +336,7 @@ impl LibraryView {
         cx.on_window_closed(move |cx, id| {
             if id != library_id {
                 // Imports and file changes use separate database connections.
-                view.update(cx, |this, cx| {
-                    this.attachments = None;
-                    this.load(this.query.offset, cx);
-                    this.sync_attachments(cx);
-                });
+                view.update(cx, Self::refresh_library);
                 return;
             }
             let worker = view.update(cx, |this, _| this.worker.take());
@@ -339,9 +355,10 @@ impl LibraryView {
         })
         .detach();
         let mut this = Self {
+            opened: false,
             database,
             worker: Some(worker),
-            editor: Editor::new(Draft::default(), &editor_settings, window, cx),
+            editor: Editor::new(prefs.library.blank(), &editor_settings, window, cx),
             editor_settings,
             editing: None,
             inspector: Inspector::default(),
@@ -354,18 +371,22 @@ impl LibraryView {
             list_scroll: UniformListScrollHandle::new(),
             query: Query {
                 scope: Scope::All,
-                field: SearchField::Title,
+                field,
                 term: String::new(),
-                sort: SearchSort::Registration,
+                sort: prefs.app.sort(),
                 offset: 0,
                 limit: pagination::PAGE_SIZE,
                 generation: 0,
             },
-            results: table::Table::default(),
+            results: table::Table {
+                paged: prefs.app.paged,
+                ..Default::default()
+            },
+            prefs,
             layout,
             list_focus: cx.focus_handle().tab_stop(true),
             selected: None,
-            search_failed: false,
+            search_error: None,
             unavailable: false,
         };
         // Give keyboard-only launches a focus path before the first click.
@@ -378,6 +399,12 @@ impl LibraryView {
         self.worker.as_ref().ok_or(Failure::Storage)?.send(command)
     }
 
+    fn refresh_library(&mut self, cx: &mut Context<Self>) {
+        self.attachments = None;
+        self.load(self.query.offset, cx);
+        self.sync_attachments(cx);
+    }
+
     fn load(&mut self, offset: u32, cx: &mut Context<Self>) {
         self.classification.selection.cancel_delete();
         self.query.generation += 1;
@@ -387,8 +414,8 @@ impl LibraryView {
         self.inspector.refresh(self.selected, self.edit_id());
         self.results.notice = None;
         self.results.rows.clear();
-        self.search_failed = self.send(Command::Index(self.query.clone())).is_err();
-        if self.search_failed && self.inspector.pending().is_some() {
+        self.search_error = self.send(Command::Index(self.query.clone())).err();
+        if self.search_error.is_some() && self.inspector.pending().is_some() {
             self.inspector.failed();
         }
         cx.notify();
@@ -474,7 +501,7 @@ impl LibraryView {
         }
         let key = &event.keystroke;
         let narrow = Self::narrow(window);
-        if self.table_key(event, window, cx) {
+        if self.copy_preview_selection(event, window, cx) || self.table_key(event, window, cx) {
             window.prevent_default();
             cx.stop_propagation();
             return;
@@ -658,7 +685,12 @@ impl LibraryView {
                     .sync(&self.editor_settings.layout(editor.kind), window, cx);
                 editor
             }
-            None => Editor::new(Draft::default(), &self.editor_settings, window, cx),
+            None => Editor::new(
+                self.prefs.library.blank(),
+                &self.editor_settings,
+                window,
+                cx,
+            ),
         };
         cx.notify();
     }
@@ -688,7 +720,11 @@ impl LibraryView {
                         original: Box::new(edit.original.clone()),
                         work,
                     },
-                    None => Command::Register { key, work },
+                    None => Command::Register {
+                        key,
+                        work,
+                        key_template: self.prefs.library.key_template.clone(),
+                    },
                 };
                 if self.send(command).is_ok() {
                     self.editor.saving = true;
@@ -723,7 +759,11 @@ impl LibraryView {
                     Failure::DuplicateKey => "duplicate",
                     Failure::InvalidKey => "invalid-key",
                     Failure::InvalidTitle => "invalid-title",
-                    Failure::Storage | Failure::InvalidName | Failure::DuplicateName => "failed",
+                    Failure::Storage
+                    | Failure::Backup
+                    | Failure::Busy
+                    | Failure::InvalidName
+                    | Failure::DuplicateName => error.message("failed"),
                     Failure::Conflict => "conflict",
                     Failure::NotFound => "not-found",
                 });
@@ -739,6 +779,9 @@ impl LibraryView {
 
             Event::Index { generation, result } if generation == self.query.generation => {
                 if let Ok(index) = result {
+                    if !self.opened {
+                        self.on_opened(window, cx);
+                    }
                     self.classification.labels = index.labels;
                     self.results.ids = index.ids;
                     self.results.ready = true;
@@ -765,7 +808,7 @@ impl LibraryView {
                     if matches!(self.inspector.panel, Panel::Loading(..)) {
                         self.inspector.failed();
                     }
-                    self.search_failed = true;
+                    self.search_error = result.err();
                 }
             }
             Event::Rows {
@@ -793,7 +836,7 @@ impl LibraryView {
                     self.results.rows = rows;
                     self.fetch_visible(cx);
                 } else {
-                    self.search_failed = true;
+                    self.search_error = result.err();
                     self.results.ready = false;
                 }
             }
@@ -821,6 +864,9 @@ impl LibraryView {
                             self.inspector.show(Panel::Preview(Preview::new(&saved)));
                         }
                     } else {
+                        if let Err(error) = result {
+                            self.results.notice = Some(error.message("action-failed"));
+                        }
                         self.inspector.failed();
                     }
                 }
@@ -831,7 +877,7 @@ impl LibraryView {
                 result,
             } if generation == self.query.generation => match result {
                 Ok(keys) => self.write_keys(keys, formatted, cx),
-                Err(_) => self.results.notice = Some("action-failed"),
+                Err(error) => self.results.notice = Some(error.message("action-failed")),
             },
             #[cfg(test)]
             Event::Searched { .. } => return,
@@ -839,8 +885,9 @@ impl LibraryView {
             | Event::Rows { .. }
             | Event::Detail { .. }
             | Event::Keys { .. } => return,
-            Event::OpenFailed => {
+            Event::OpenFailed(error) => {
                 self.unavailable = true;
+                self.search_error = Some(error);
                 self.classification.pending = None;
                 if self.editor.saving {
                     self.editor.saving = false;
@@ -862,16 +909,14 @@ fn launch() -> Result<(), &'static str> {
     {
         return Err("A Wayland or X11 session is required.");
     }
-    let path = if let Some(path) = std::env::args_os().nth(1) {
-        PathBuf::from(path)
+    let mut args = std::env::args_os().skip(1);
+    let first = args.next();
+    let existing = first.as_ref().is_some_and(|arg| arg == "--open-existing");
+    let path = if existing {
+        Some(PathBuf::from(args.next().ok_or("Missing library path.")?))
     } else {
-        std::fs::create_dir_all("local").map_err(|_| "Library directory unavailable.")?;
-        PathBuf::from("local/scrinium.sqlite3")
+        first.map(PathBuf::from)
     };
-    let editor_settings = EditorSettings::load(&path);
-    let layout = layout::Layout::load(&path);
-    let (worker, events) =
-        Worker::start(path.clone()).map_err(|_| "Library worker unavailable.")?;
     gpui_kit::application()
         .with_quit_mode(gpui::QuitMode::Explicit)
         .with_assets(gpui_kit::assets::AllAssets)
@@ -894,30 +939,42 @@ fn launch() -> Result<(), &'static str> {
                 theme.button_primary_hover = theme.primary_hover;
                 theme.button_primary_active = theme.primary_active;
             });
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                    None,
-                    size(px(1310.), px(780.)),
-                    cx,
-                ))),
-                window_min_size: Some(size(px(930.), px(640.))),
-                ..Default::default()
-            };
-            let opening = gpui_kit::open_window(options, cx, move |window, cx| {
-                window.set_window_title("Scrinium Bib");
-                cx.new(|cx| {
-                    LibraryView::new(path, worker, events, editor_settings, layout, window, cx)
-                })
-            });
-            cx.spawn(async move |_| {
-                if opening.await.is_err() {
-                    eprintln!("Window unavailable.");
-                    std::process::exit(1);
-                }
-            })
-            .detach();
+            match path {
+                Some(path) if existing => libraries::startup_existing(path, cx),
+                path => libraries::startup(path, cx),
+            }
         });
     Ok(())
+}
+
+fn open_library(path: PathBuf, cx: &mut App) {
+    let editor_settings = EditorSettings::load(&path);
+    let layout = layout::Layout::load(&path);
+    let Ok((worker, events)) = Worker::start(path.clone()) else {
+        eprintln!("Library worker unavailable.");
+        cx.quit();
+        return;
+    };
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+            None,
+            size(px(1310.), px(780.)),
+            cx,
+        ))),
+        window_min_size: Some(size(px(930.), px(640.))),
+        ..Default::default()
+    };
+    let opening = gpui_kit::open_window(options, cx, move |window, cx| {
+        window.set_window_title(&format!("Scrinium Bib - {}", path.display()));
+        cx.new(|cx| LibraryView::new(path, worker, events, editor_settings, layout, window, cx))
+    });
+    cx.spawn(async move |_| {
+        if opening.await.is_err() {
+            eprintln!("Window unavailable.");
+            std::process::exit(1);
+        }
+    })
+    .detach();
 }
 
 fn main() {

@@ -3,3 +3,4 @@ column-up	列を上へ移動（一覧では左）
 column-down	列を下へ移動（一覧では右）
 column-shrink	列を狭くする
 column-grow	列を広げる
+column-resize	列の幅を変更

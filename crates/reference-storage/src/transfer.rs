@@ -16,7 +16,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-const CONFLICT: StorageError = StorageError::InvalidField("stale import preview");
+const CONFLICT: StorageError = StorageError::InvalidField(StorageError::STALE_IMPORT);
 
 /// Conservative outcome of matching a single source row.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -65,6 +65,9 @@ pub struct PreviewRow {
     pub key: String,
     /// Unavailable or untrusted attachment paths.
     pub missing: usize,
+    // Preserve the database match before in-file duplicate and key checks.
+    matched: Status,
+    associations: Option<String>,
     origin: String,
     fingerprint: String,
 }
@@ -80,6 +83,8 @@ pub struct Preview {
     source: String,
     root: Option<PathBuf>,
     digest: String,
+    key_template: String,
+    pdf_template: String,
 }
 
 /// Counters for a completed, cancelled or interrupted batch.
@@ -158,6 +163,25 @@ pub fn preview(
     source: &str,
     root: Option<&Path>,
 ) -> Result<Preview> {
+    preview_named(db, file, format, source, root, "", "")
+}
+
+/// Plan names for missing keys and imported PDFs. Empty rules preserve the
+/// legacy import behavior. Applying the plan reuses these exact rules.
+pub fn preview_named(
+    db: &Path,
+    file: &Path,
+    format: Format,
+    source: &str,
+    root: Option<&Path>,
+    key_template: &str,
+    pdf_template: &str,
+) -> Result<Preview> {
+    if !key_template.is_empty() && !crate::naming::valid_key_template(key_template)
+        || !pdf_template.is_empty() && !crate::naming::valid_pdf_template(pdf_template)
+    {
+        return Err(StorageError::InvalidField("naming template"));
+    }
     if source.trim().is_empty() {
         return Err(StorageError::InvalidField("source"));
     }
@@ -165,12 +189,41 @@ pub fn preview(
     let records = parse(format, &bytes)
         .map_err(|_| StorageError::InvalidField("import format or encoding"))?;
     let mut conn = read_only(db)?;
-    let tx = conn.transaction()?;
-    crate::migration::check_preview(&tx)?;
     let mut seen = matching::Seen::in_file(&records);
     let mut rows = Vec::with_capacity(records.len());
-    for record in records {
-        rows.push(seen.compare(&tx, record, format, source, root)?);
+    let mut records = records.into_iter();
+    let mut checked = None;
+    // Rollback-journal readers block a writer at COMMIT. Keep filesystem
+    // checks outside each snapshot and release it between groups of records.
+    while records.len() != 0 {
+        let group = records
+            .by_ref()
+            .take(64)
+            .map(|record| {
+                let missing = record
+                    .attachments
+                    .iter()
+                    .filter(|v| {
+                        root.zip(attachment_path(v))
+                            .and_then(|(base, relative)| {
+                                crate::attachments::relative_source(base, &relative).ok()
+                            })
+                            .is_none_or(|(_, p)| !p.is_file())
+                    })
+                    .count();
+                (record, missing)
+            })
+            .collect::<Vec<_>>();
+        let tx = conn.transaction()?;
+        let epoch = version(&tx)?;
+        if checked != Some(epoch) {
+            crate::migration::check_preview(&tx)?;
+            checked = Some(epoch);
+        }
+        for (record, missing) in group {
+            rows.push(seen.compare(&tx, record, format, source, missing, key_template)?);
+        }
+        tx.commit()?;
     }
     Ok(Preview {
         db: db.to_owned(),
@@ -180,6 +233,8 @@ pub fn preview(
         source: source.into(),
         root: root.map(Path::to_owned),
         digest: digest(&bytes),
+        key_template: key_template.into(),
+        pdf_template: pdf_template.into(),
     })
 }
 
@@ -252,15 +307,26 @@ fn version(db: &Connection) -> Result<i64> {
     Ok(db.pragma_query_value(None, "data_version", |row| row.get(0))?)
 }
 
-// The same connection observes external commits, but not our own progress.
-// Check after reserving the writer so each decision is still valid at commit.
-fn reserve(db: &mut Connection, expected: i64) -> Result<rusqlite::Transaction<'_>> {
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    if version(&tx)? != expected {
-        return Err(CONFLICT);
+// Observe external commits on the connection that will save each row. A
+// change can affect any remaining decision, so keep rechecking through EOF.
+struct Confirmation {
+    version: i64,
+    recheck: bool,
+}
+
+impl Confirmation {
+    fn reserve<'a>(&mut self, db: &'a mut Connection) -> Result<rusqlite::Transaction<'a>> {
+        crate::writers::yield_to_foreground(db);
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        check_schema(&tx, false)?;
+        let current = version(&tx)?;
+        if current != self.version {
+            crate::migration::check_preview(&tx)?;
+            self.version = current;
+            self.recheck = true;
+        }
+        Ok(tx)
     }
-    check_schema(&tx, false)?;
-    Ok(tx)
 }
 
 /// Confirm the exact preview. Cancellation is checked between durable records.
@@ -280,19 +346,24 @@ pub fn apply(
         db,
         OpenFlags::SQLITE_OPEN_READ_WRITE,
     )?)?;
-    let expected_version = version(&store.db)?;
-    let current = preview(
+    let mut confirmation = Confirmation {
+        version: version(&store.db)?,
+        recheck: false,
+    };
+    let current = preview_named(
         db,
         &plan.file,
         plan.format,
         &plan.source,
         plan.root.as_deref(),
+        &plan.key_template,
+        &plan.pdf_template,
     )?;
     if current.digest != plan.digest || current.rows != plan.rows {
         return Err(CONFLICT);
     }
     drop(current);
-    let tx = reserve(&mut store.db, expected_version)?;
+    let tx = confirmation.reserve(&mut store.db)?;
     let batch = tx.query_row(
         "INSERT INTO import_runs (source,format,digest,total) VALUES(?1,?2,?3,?4) RETURNING batch",
         params![
@@ -308,7 +379,10 @@ pub fn apply(
         if cancel.load(Ordering::Relaxed) {
             break;
         }
-        let tx = reserve(&mut store.db, expected_version)?;
+        let tx = confirmation.reserve(&mut store.db)?;
+        if confirmation.recheck && action != Action::Skip {
+            matching::recheck(&tx, r, batch)?;
+        }
         let (decision, id) = save(&tx, r, action)?;
         let work_id = id.map(|id| id.0);
         let expected = if id.is_some() {
@@ -330,15 +404,24 @@ pub fn apply(
                 } else {
                     AttachmentRole::Supplement
                 };
-                if let Some(relative) = attachment_path(path)
-                    && store
-                        .import_attachment(id, root, relative, role)
-                        .is_ok_and(|item| !item.missing)
-                {
-                    attached += 1;
+                if let Some(relative) = attachment_path(path) {
+                    crate::writers::yield_to_foreground(&store.db);
+                    match store.import_attachment_named(
+                        id,
+                        root,
+                        relative,
+                        role,
+                        &plan.pdf_template,
+                    ) {
+                        Ok(item) => attached += usize::from(!item.missing),
+                        // Invalid or unavailable PDFs stay in the missing count.
+                        Err(StorageError::Attachment | StorageError::Backup(_)) => {}
+                        Err(error) => return Err(error),
+                    }
                 }
             }
             if expected > 0 {
+                crate::writers::yield_to_foreground(&store.db);
                 store.db.execute(
                     "UPDATE import_lines SET attached=?3,missing=?4 WHERE batch=?1 AND position=?2",
                     params![

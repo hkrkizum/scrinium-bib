@@ -138,7 +138,7 @@ impl Table {
 
 impl LibraryView {
     pub(super) fn fetch_visible(&mut self, cx: &mut Context<Self>) {
-        if self.search_failed {
+        if self.search_error.is_some() {
             return;
         }
         let Some(range) = self.results.request() else {
@@ -150,11 +150,12 @@ impl LibraryView {
             ids: self.results.ids[range].to_vec(),
             trash: self.in_trash(),
         };
-        if self.send(request).is_ok() {
-            self.results.pending = true;
-        } else {
-            self.search_failed = true;
+        if let Err(error) = self.send(request) {
+            self.search_error = Some(error);
+            self.results.ready = false;
             cx.notify();
+        } else {
+            self.results.pending = true;
         }
     }
 
@@ -215,7 +216,6 @@ impl LibraryView {
             return;
         }
         let ids = self.results.picks.ids.clone();
-        let formatted = formatted || ids.len() > 1;
         self.results.notice = if self
             .send(Command::Keys {
                 generation: self.query.generation,
@@ -232,12 +232,9 @@ impl LibraryView {
     }
 
     pub(super) fn write_keys(&mut self, keys: Vec<String>, formatted: bool, cx: &mut App) {
-        if let Some(key) = keys.first() {
-            let value = if formatted {
-                citation(&keys)
-            } else {
-                key.clone()
-            };
+        if let Some(value) =
+            crate::naming::copy_text(&self.prefs.library.copy_format, &keys, formatted)
+        {
             cx.write_to_clipboard(ClipboardItem::new_string(value));
             self.results.notice = Some("keys-copied");
         }

@@ -1,31 +1,20 @@
 //! Keep the horizontal and vertical scroll axes independent.
-use super::{ACCENT, CHECK, EDIT, LINE, MARKER, MUTED};
+use super::{ACCENT, LINE, MUTED};
 use crate::{LibraryView, label};
 use gpui::{
-    AnyElement, Bounds, Context, HitboxBehavior, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Orientation, Role, ScrollEvent, Window, canvas, div, fill, point, prelude::*, px,
-    rgb, size,
+    AnyElement, Bounds, Context, CursorStyle, HitboxBehavior, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Orientation, Role, ScrollEvent, Window, canvas, div, fill, point,
+    prelude::*, px, rgb, size,
 };
 use gpui_kit::component::v_flex;
 
 impl LibraryView {
-    pub(super) fn grid_prefix(&self) -> f32 {
-        MARKER + CHECK + if self.in_trash() { 0. } else { EDIT }
-    }
-
     pub(crate) fn grid_scroller(
         &self,
         list: AnyElement,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
-        let width = self.grid_prefix()
-            + self
-                .layout
-                .columns
-                .iter()
-                .filter(|column| column.visible)
-                .map(|column| f32::from(column.width))
-                .sum::<f32>();
+        let width = self.layout.grid_width();
         v_flex()
             .id("table-scroll")
             .track_focus(&self.list_focus)
@@ -62,7 +51,14 @@ impl LibraryView {
     fn grid_gestures(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         // Capture before the virtual list can convert an X-only delta to Y.
         let scroll = cx.listener(|this, event: &ScrollEvent, _, cx| {
-            let delta = event.delta.pixel_delta(px(32.));
+            if this.layout.resizing_column().is_some() {
+                cx.stop_propagation();
+                return;
+            }
+            crate::backups::activity();
+            let delta = event
+                .delta
+                .pixel_delta(px(f32::from(this.prefs.app.row_height)));
             if this
                 .results
                 .horizontal
@@ -73,7 +69,13 @@ impl LibraryView {
             }
         });
         let drag = cx.listener(|this, event: &MouseMoveEvent, _, cx| {
-            if this.results.horizontal.dragging() {
+            if this.layout.resizing_column().is_some() {
+                if !event.dragging() {
+                    this.release_column(None, cx);
+                } else if this.layout.drag_column_to(f32::from(event.position.x)) {
+                    cx.notify();
+                }
+            } else if this.results.horizontal.dragging() {
                 if event.dragging() {
                     this.results.horizontal.drag(event.position.x);
                 } else {
@@ -83,9 +85,24 @@ impl LibraryView {
                 cx.notify();
             }
         });
+        let resizing = self.layout.resizing_column().is_some();
+        let release = cx.listener(|this, event: &MouseUpEvent, _, cx| {
+            if event.button == MouseButton::Left && this.layout.resizing_column().is_some() {
+                this.release_column(Some(f32::from(event.position.x)), cx);
+            }
+        });
         canvas(
             |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
             move |_, hitbox, window, _| {
+                if resizing {
+                    window.set_window_cursor_style(CursorStyle::ResizeColumn);
+                }
+                // Capture release across the window even before the first redraw.
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                    if phase.capture() {
+                        release(event, window, cx);
+                    }
+                });
                 window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                     if phase.capture() && hitbox.should_handle_scroll(window) {
                         scroll(event, window, cx);

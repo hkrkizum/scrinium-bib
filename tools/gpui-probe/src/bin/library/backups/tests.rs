@@ -1,0 +1,141 @@
+use super::*;
+use reference_storage::BackupStats;
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+#[test]
+fn an_event_can_protect_a_same_day_edit_but_idle_does_not_duplicate_it() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let store = SqliteStore::open(&db)?;
+    let config = BackupConfig {
+        directory: dir.path().to_path_buf(),
+        ..Default::default()
+    };
+    let history = History::open(&db, &dir.path().join("history"))?;
+    let now = now();
+    let first = history
+        .automatic(&store, &config, Trigger::Idle, now)?
+        .ok_or("first")?;
+    assert!(SqliteStore::verify_backup(&first)?.automatic);
+    assert_eq!(
+        history.automatic(&store, &config, Trigger::Idle, now + 86400)?,
+        None
+    );
+    assert_eq!(
+        history.automatic(&store, &config, Trigger::Change, now)?,
+        None
+    );
+    std::fs::write(dir.path().join("library.toml"), b"version = 1")?;
+    assert_eq!(
+        history.automatic(&store, &config, Trigger::Idle, now)?,
+        None
+    );
+    let restored = history
+        .automatic(&store, &config, Trigger::Restore, now)?
+        .ok_or("restore")?;
+    assert!(first.exists());
+    assert!(restored.exists());
+    std::fs::write(dir.path().join("library.toml"), b"version = 2")?;
+    let second = history
+        .automatic(&store, &config, Trigger::Change, now)?
+        .ok_or("second")?;
+    assert_ne!(first, second);
+    assert!(second.exists());
+    assert!(!first.exists());
+    Ok(())
+}
+
+#[test]
+fn unrecorded_changed_and_manual_copies_are_never_pruned() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let store = SqliteStore::open(&db)?;
+    let config = BackupConfig {
+        directory: dir.path().to_path_buf(),
+        daily: 1,
+        weekly: 0,
+        monthly: 0,
+        ..Default::default()
+    };
+    let history = History::open(&db, &dir.path().join("history"))?;
+    let first = history
+        .automatic(&store, &config, Trigger::Idle, now())?
+        .ok_or("first")?;
+    let root = first.parent().ok_or("missing parent")?;
+    let other = root.join("auto-123");
+    store.automatic_backup(&other)?;
+    let full = root.join("auto-124");
+    store.full_backup(&full, false, |_, _| {})?;
+    std::fs::write(first.join("extra"), b"user data")?;
+    std::fs::write(dir.path().join("library.toml"), b"version = 1")?;
+    history
+        .automatic(&store, &config, Trigger::Change, now())?
+        .ok_or("second")?;
+    assert!(first.join("extra").is_file());
+    assert!(SqliteStore::verify_backup(&other)?.automatic);
+    assert!(!SqliteStore::verify_backup(&full)?.automatic);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn redirects_of_the_automatic_directory_are_refused() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let store = SqliteStore::open(&db)?;
+    let config = BackupConfig {
+        directory: dir.path().to_owned(),
+        ..Default::default()
+    };
+    let history = History::open(&db, &dir.path().join("history"))?;
+    let first = history
+        .automatic(&store, &config, Trigger::Change, now())?
+        .ok_or("first")?;
+    let root = first.parent().ok_or("missing parent")?;
+    let saved = dir.path().join("keep");
+    std::fs::rename(root, &saved)?;
+    std::os::unix::fs::symlink(&saved, root)?;
+    std::fs::write(dir.path().join("library.toml"), b"version = 1")?;
+    assert!(
+        history
+            .automatic(&store, &config, Trigger::Change, now())
+            .is_err()
+    );
+    assert!(first.join("manifest.json").is_file());
+    Ok(())
+}
+
+#[test]
+fn full_backup_reminders_use_pdf_content_including_missing_references() {
+    let prefs = BackupConfig {
+        unprotected_pdf_count: 3,
+        unprotected_size_mb: 1,
+        days_since_full_backup: 2,
+        ..Default::default()
+    };
+    let current = BackupStats {
+        works: 1,
+        managed: 3,
+        external: 1,
+        missing: 1,
+        pdf_hashes: vec!["a".into(), "b".into(), "a".into()],
+        pdf_sizes: vec![512, 600, 512],
+        ..Default::default()
+    };
+    let full = BackupStats {
+        created: 100,
+        pdf_hashes: vec!["a".into()],
+        ..Default::default()
+    };
+    let status = Coverage::between(&current, Some(&full));
+    assert_eq!((status.count, status.bytes), (2, 600));
+    assert!(!status.remind(&prefs, 100 + 86400));
+    assert!(status.remind(&prefs, 100 + 2 * 86400));
+    assert!(Coverage::between(&current, None).remind(&prefs, 100));
+    let full = BackupStats {
+        partial: true,
+        ..full
+    };
+    assert_eq!(Coverage::between(&current, Some(&full)).count, 4);
+}

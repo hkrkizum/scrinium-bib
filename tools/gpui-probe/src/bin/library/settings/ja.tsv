@@ -1,0 +1,103 @@
+prefs-heading	設定
+prefs-general	起動とライブラリ
+prefs-backups	バックアップ
+prefs-alerts	通知と確認
+prefs-files	PDF と引用
+prefs-display	表示と検索
+prefs-transfer	設定ファイル
+prefs-save	設定を保存
+prefs-reset	初期値に戻す
+prefs-manage	ライブラリを管理
+prefs-save-first	管理画面を開く前に，変更を保存するか取り消してください。
+prefs-root	新しいライブラリの保存先
+prefs-browse	参照…
+prefs-open-last	起動時に前回のライブラリを開く
+prefs-recent	履歴に残すライブラリ数
+prefs-library	現在のライブラリ
+prefs-kind	新しい文献の種類
+prefs-general-hint	保存先を変更しても，登録済みのライブラリは移動しません。
+prefs-backup-dir	自動バックアップの保存先
+prefs-backup-hint	自動保存の対象は文献と設定です。PDF は完全バックアップに含まれます。
+prefs-no-folder	保存先を指定するまで，自動バックアップは始まりません。
+prefs-auto	自動バックアップ
+prefs-idle	操作を止めてから
+prefs-minutes	分
+prefs-retain	残す世代数
+prefs-daily	日次
+prefs-weekly	週次
+prefs-monthly	月次
+prefs-before-import	大量取込の前に保存
+prefs-bulk	取込件数
+prefs-more	件以上
+prefs-before-delete	一括削除の前に保存
+prefs-zip	手動バックアップ時に ZIP も作成
+prefs-notice	取込完了やバックアップの通知を表示
+prefs-delay	取込完了の通知
+prefs-seconds	秒以上
+prefs-notice-hint	中断やエラーは通知設定にかかわらずお知らせします。
+prefs-remind	完全バックアップを促す
+prefs-remind-hint	前回の保存先が見つからない場合や，いずれかの基準に達すると通知します。
+prefs-days	前回からの経過日数
+prefs-days-unit	日
+prefs-count	未保護の PDF
+prefs-count-unit	件
+prefs-size	未保護の PDF の合計
+prefs-viewer	この端末の PDF 閲覧
+prefs-internal	内蔵ビューアー
+prefs-external	外部アプリ
+prefs-mode	添付方法
+prefs-managed	管理コピー
+prefs-link	外部リンク
+prefs-format	引用キーのコピー
+prefs-copy	key
+prefs-at	@key
+prefs-quarto	[@key]
+prefs-key	引用キーの生成規則
+prefs-pdf	PDF の表示名
+prefs-sample	例
+prefs-tokens	{author} {year} {title} {titleword} {journal} {doi} {pmid}
+prefs-tokens-pdf	PDF では {key} と {original} も使えます。既存の名前は変わりません。
+prefs-font	文字サイズ
+prefs-row	一覧の行の高さ
+prefs-list	一覧の表示
+prefs-sort	並べ替え
+prefs-search	検索対象
+prefs-initial	起動時の表示
+prefs-config	この端末の設定フォルダー
+prefs-reveal	フォルダーを開く
+prefs-exchange	設定の移行
+prefs-exchange-path	設定ファイルの絶対パス
+prefs-exchange-hint	空欄のまま操作するとファイルを選べます。書き出しには新しいファイル名を指定してください。
+prefs-exclusions	文献，PDF，保存済みの検索式，取込プロファイルは対象外です。
+prefs-import	読み込む…
+prefs-export	書き出す…
+prefs-imported	設定を読み込みました。保存前にフォルダーを確認してください。
+prefs-exported	画面の設定を書き出しました。
+prefs-defaulted	初期値に戻しました。保存すると反映されます。
+prefs-restore	変更を取り消す
+prefs-read-failed	設定を読み込めませんでした。ファイルと内容を確認してください。
+prefs-save-failed	保存できませんでした。設定と保存先を確認してください。
+prefs-load-failed	保存済みの設定を読み込めませんでした。
+prefs-export-failed	書き出せませんでした。保存先を確認してください。
+prefs-exists	同じ名前のファイルがあります。別の名前を指定してください。
+prefs-path-error	ファイルの絶対パスを入力してください。
+prefs-picker-error	選択画面を開けません。パスを直接入力してください。
+prefs-root-error	保存先にフォルダーの絶対パスを指定してください。
+prefs-recent-error	履歴は 1～50 件で指定してください。
+prefs-backup-error	バックアップ先にはフォルダーの絶対パスを指定してください。
+prefs-idle-error	操作を止めてからの時間は 1～1,440 分で指定してください。
+prefs-daily-error	日次は 1～90 世代で指定してください。
+prefs-weekly-error	週次は 0～52 世代で指定してください。
+prefs-monthly-error	月次は 0～120 世代で指定してください。
+prefs-bulk-error	取込件数は 1～1,000,000 件で指定してください。
+prefs-days-error	経過日数は 1～3,650 日で指定してください。
+prefs-count-error	PDF の件数は 1～1,000,000 件で指定してください。
+prefs-size-error	PDF の合計は 1～1,000,000 MiB で指定してください。
+prefs-delay-error	処理時間は 0～3,600 秒で指定してください。
+prefs-key-error	引用キーの規則を確認してください。上限は 128 バイトです。
+prefs-pdf-error	PDF の表示名の規則を確認してください。上限は 128 バイトです。
+prefs-font-error	文字サイズは 12～20 で指定してください。
+prefs-row-error	行の高さは 24～56 で指定してください。
+prefs-invalid	設定を確認してください。
+prefs-working	処理中…
+prefs-restored	保存済みの設定に戻しました。

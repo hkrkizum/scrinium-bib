@@ -219,7 +219,7 @@ impl LibraryView {
                     "label-conflict"
                 }
                 Failure::Conflict | Failure::NotFound => "selection-conflict",
-                _ => "action-failed",
+                _ => failure.message("action-failed"),
             }));
         if matches!(result, Ok(_) | Err(Failure::Conflict | Failure::NotFound)) {
             self.load(self.query.offset, cx);

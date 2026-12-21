@@ -249,6 +249,23 @@ mod tests {
     }
 
     #[test]
+    fn pasting_an_export_reopens_the_same_operators() -> Result<(), Box<dyn std::error::Error>> {
+        use super::super::model;
+        use crate::worker::SearchField;
+
+        let original = r#"title:/(?i)a\/b\d/ AND NOT year:"2024" AND NOT doi:"" AND pmid:"""#;
+        let rows = model::initial(SearchField::Advanced, original).ok_or("missing rows")?;
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("search.txt");
+        write_query(&path, &model::expression(rows.any, rows.terms))?;
+        let saved = std::fs::read_to_string(path)?;
+        assert_eq!(saved, original);
+        let rows = model::initial(SearchField::Advanced, &saved).ok_or("missing saved rows")?;
+        assert_eq!(model::expression(rows.any, rows.terms), original);
+        Ok(())
+    }
+
+    #[test]
     fn saves_the_exact_utf8_expression_and_preserves_an_existing_file() -> io::Result<()> {
         let directory = tempfile::tempdir()?;
         let original = "title:\"\u{65e5}\u{672c} art\"\r\nAND year:2005  ";

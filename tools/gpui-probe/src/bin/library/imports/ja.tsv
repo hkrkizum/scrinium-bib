@@ -1,0 +1,26 @@
+preset-create	名前を付けて保存
+preset-new	新しい名前
+preset-save	保存
+preset-rename	名前を変更
+preset-update	更新
+preset-delete	削除
+preset-update-confirm	上書き保存する
+preset-delete-confirm	削除する
+preset-empty	保存済みの項目はありません
+preset-select	選択して読み込む
+preset-saved	保存しました
+preset-deleted	削除しました
+preset-unavailable	設定を読み込めません。設定ファイルを確認してください。
+preset-write-error	設定を保存できません。保存先と設定内容を確認してください。
+preset-stale	別の画面で変更されています。画面を開き直してください。
+preset-duplicate	同じ名前が使われています。別の名前を入力してください。
+preset-name-error	名前は改行を含めず，1～120 文字で入力してください。
+profile-title	取込プロファイル
+profile-source-error	保存する取込元名は改行を含めず，1～512 文字で入力してください。
+profile-root-error	添付元は絶対パスで指定するか，空欄にしてください。
+profile-root-review	保存された添付元フォルダーを確認してください。
+profile-root-confirm	このフォルダーを使う
+profile-root-skip	添付なし
+profile-invalid	取込プロファイルの形式を確認してください。
+profile-backup-error	取込前のバックアップに失敗したため，取り込みませんでした。バックアップ先と設定を確認してください。
+profile-root-foreign	この端末のフォルダーを選び直してください。

@@ -14,6 +14,11 @@ target/
 *.db-shm
 *.sqlite-*
 *.sqlite3-*
+library.toml
+*.library.toml
+*.list-settings
+*.editor-settings
+**/Scrinium-*/auto-*/
 *.enl
 *.Data/
 *.pdf

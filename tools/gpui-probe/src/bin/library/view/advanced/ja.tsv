@@ -6,7 +6,19 @@ query-and	AND　すべて一致
 query-or	OR　いずれか一致
 query-add	条件を追加
 query-remove	条件を削除
-query-ignore	空欄は検索に含めません。
+query-ignore	検索語の入力欄が空の行は無視します。
+query-operator	検索条件を選択
+query-contains	含む
+query-excludes	含まない
+query-match	一致する
+query-mismatch	一致しない
+query-regex	正規表現
+query-not-regex	正規表現で除外
+query-blank	未入力
+query-filled	入力あり
+query-unattached	添付なし
+query-attached	添付あり
+query-pattern	例　(?i)^memory　/ で囲まず入力
 query-all	複数項目を横断
 query-collection	コレクション
 query-pdf	PDF 添付
@@ -17,14 +29,17 @@ query-kind	例　article-journal，book，report
 query-file	yes / no / main / supplement / managed / external / missing / other
 query-copy	検索式をコピー
 query-copied	コピーしました
-query-bad	年の範囲，PDF の指定，引用符や括弧を確認してください。
+query-bad	年，PDF，正規表現，引用符や括弧を確認してください。
 query-long	検索式は UTF-8 で 4,096 バイトまでです。
-query-raw-only	この検索式は「直接入力」で編集できます。
-query-example	例　(title:"memory" OR mesh:"Mice") AND year:2020..2024
-query-guide	空白を含む語句は " " で囲みます。AND を OR より先に評価します。括弧で順序を変えられます。
-query-extra	doi:"" は DOI 未入力，pdf:main は本文 PDF あり，pdf:no は添付なしを検索します。
+query-raw-only	この検索式は直接入力で編集できます。
+query-example	例　(title:/(?i)memory/ OR mesh:"Mice") AND NOT doi:""
+query-guide	NOT，AND，OR の順に評価します。括弧や AND と OR を組み合わせる場合は直接入力します。
+query-regex-guide	語句は " "，正規表現は / / で囲みます。(?i) で大文字と小文字を区別せず，\/ は / に一致します。
+query-extra	doi:"" は DOI 未入力，NOT doi:"" は入力ありを検索します。本文 PDF の指定は pdf:main です。
 query-empty	空欄のまま確定すると，絞り込みを解除します。
 query-reset	条件をクリア
 query-unfiltered	絞り込みを解除
 query-invalid	検索式に誤りがあります
 query-correct	「詳細検索」で検索式を確認してください。
+saved-searches	保存した検索
+saved-search-error	有効な検索式を入力してから保存してください。

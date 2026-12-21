@@ -1,0 +1,4 @@
+key-auto	空欄なら保存時に自動生成
+panel-original	元のファイル名
+panel-rule-main	ライブラリの設定に従って本文を追加します。
+panel-rule-supplement	ライブラリの設定に従って補足を追加します。

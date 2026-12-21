@@ -1,6 +1,6 @@
 use reference_application::{LabelError, LabelStore};
 use reference_domain::{Label, LabelId, LabelKind, ReferenceId};
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
+use rusqlite::{Connection, OptionalExtension, Transaction};
 
 use crate::{SqliteStore, StorageError, check_schema};
 
@@ -42,10 +42,7 @@ impl SqliteStore {
         &mut self,
         change: impl FnOnce(&Transaction<'_>) -> WriteResult<T>,
     ) -> WriteResult<T> {
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(storage)?;
+        let tx = crate::writers::foreground(&mut self.db).map_err(storage)?;
         check_schema(&tx, false).map_err(storage)?;
         let result = change(&tx)?;
         tx.commit().map_err(storage)?;

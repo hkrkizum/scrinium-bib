@@ -1,8 +1,12 @@
 //! Compact table with a stable scroll range and a separate page comparison mode.
+mod resize;
 mod scroll;
 
 use super::{ACCENT, LINE, MUTED, TINT, caption};
-use crate::{LibraryView, label, layout::Column};
+use crate::{
+    LibraryView, label,
+    layout::{Column, Layout},
+};
 use gpui::{Context, Div, FontWeight, ScrollStrategy, div, prelude::*, px, rgb};
 use gpui_kit::{
     assets::IconName,
@@ -17,18 +21,20 @@ use reference_application::{ListPdf, ListRow};
 
 const MARKER: f32 = 16.;
 const CHECK: f32 = 26.;
-const EDIT: f32 = 24.;
 
-fn cell(column: &Column, value: String) -> Div {
-    div()
-        .w(px(column.width as f32))
-        .flex_shrink_0()
-        .px_1()
-        .truncate()
-        .when(column.name == "title", |d| {
-            d.flex_1().min_w(px(column.width as f32))
-        })
-        .child(value)
+impl Layout {
+    fn grid_width(&self) -> f32 {
+        // Keep the original scroll range while shrinking a column at the far
+        // right. Otherwise GPUI moves the scroll origin underneath the pointer.
+        MARKER
+            + CHECK
+            + self
+                .columns
+                .iter()
+                .filter(|col| col.visible)
+                .map(|col| f32::from(self.column_width(col).max(col.width)))
+                .sum::<f32>()
+    }
 }
 
 impl LibraryView {
@@ -71,7 +77,7 @@ impl LibraryView {
     pub(super) fn grid_row(&self, index: usize, cx: &Context<Self>) -> gpui::AnyElement {
         let Some(row) = self.results.get(index) else {
             return div()
-                .h(px(32.))
+                .h(px(f32::from(self.prefs.app.row_height)))
                 .w_full()
                 .border_b_1()
                 .border_color(rgb(LINE))
@@ -84,8 +90,8 @@ impl LibraryView {
         h_flex()
             .id(("row", id.0 as u64))
             .w_full()
-            .h(px(32.))
-            .text_size(px(13.))
+            .h(px(f32::from(self.prefs.app.row_height)))
+            .text_size(px(f32::from(self.prefs.app.font_size)))
             .border_b_1()
             .border_color(rgb(LINE))
             .cursor_pointer()
@@ -115,30 +121,13 @@ impl LibraryView {
                         })),
                 ),
             )
-            .when(!self.in_trash(), |r| {
-                r.child(
-                    div().w(px(EDIT)).flex_shrink_0().child(
-                        Button::new("edit")
-                            .small()
-                            .ghost()
-                            .icon(IconName::Pencil)
-                            .accessibility_label(label("edit"))
-                            .tooltip(label("edit-hint"))
-                            .disabled(
-                                self.editing.is_some()
-                                    || self.editor.saving
-                                    || self.unavailable
-                                    || self.classification.busy(),
-                            )
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.begin_edit(id, window, cx);
-                            })),
-                    ),
-                )
-            })
             .children(self.layout.columns.iter().filter(|c| c.visible).map(|col| {
-                cell(col, self.field_text(row, col.name))
+                div()
+                    .w(px(f32::from(self.layout.column_width(col))))
+                    .flex_shrink_0()
+                    .px_1()
+                    .truncate()
+                    .child(self.field_text(row, col.name))
                     .when(active, |d| d.font_weight(FontWeight::SEMIBOLD))
             }))
             .on_click(
@@ -180,27 +169,26 @@ impl LibraryView {
             .border_color(rgb(LINE))
             .child(div().w(px(MARKER)).flex_shrink_0())
             .child(
-                div()
-                    .w(px(self.grid_prefix() - MARKER))
-                    .flex_shrink_0()
-                    .child(
-                        Checkbox::new("select-visible")
-                            .checked(ready && count == ids.len())
-                            .indeterminate(count > 0 && count < ids.len())
-                            .disabled(!ready)
-                            .accessibility_label(label("pick-all"))
-                            .on_change(cx.listener(move |this, checked: &bool, _, cx| {
-                                for &id in &ids {
-                                    this.classification.selection.set(id, *checked);
-                                }
-                                cx.notify();
-                            })),
-                    ),
+                div().w(px(CHECK)).flex_shrink_0().child(
+                    Checkbox::new("select-visible")
+                        .checked(ready && count == ids.len())
+                        .indeterminate(count > 0 && count < ids.len())
+                        .disabled(!ready)
+                        .accessibility_label(label("pick-all"))
+                        .on_change(cx.listener(move |this, checked: &bool, _, cx| {
+                            for &id in &ids {
+                                this.classification.selection.set(id, *checked);
+                            }
+                            cx.notify();
+                        })),
+                ),
             )
             .children(
-                self.layout.columns.iter().filter(|c| c.visible).map(|col| {
-                    cell(col, label(col.name).to_owned()).font_weight(FontWeight::SEMIBOLD)
-                }),
+                self.layout
+                    .columns
+                    .iter()
+                    .filter(|c| c.visible)
+                    .map(|col| self.column_header(col, cx)),
             )
     }
 
@@ -348,7 +336,12 @@ impl LibraryView {
                                 cx.notify();
                             }))
                     }))
-                    .child(div().w(px(40.)).text_right().child(col.width.to_string()))
+                    .child(
+                        div()
+                            .w(px(40.))
+                            .text_right()
+                            .child(self.layout.column_width(col).to_string()),
+                    )
                     .children([false, true].map(|wider| {
                         let key = if wider {
                             "column-grow"
@@ -362,16 +355,16 @@ impl LibraryView {
                             .tooltip(label(key))
                             .accessibility_label(format!("{} {}", label(col.name), label(key)))
                             .disabled(if wider {
-                                col.width >= 440
+                                col.width >= Column::MAX_WIDTH
                             } else {
-                                col.width <= 46
+                                col.width <= Column::MIN_WIDTH
                             })
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 let width = &mut this.layout.columns[index].width;
                                 *width = if wider {
-                                    (*width + 12).min(440)
+                                    (*width + 12).min(Column::MAX_WIDTH)
                                 } else {
-                                    (*width - 12).max(46)
+                                    (*width - 12).max(Column::MIN_WIDTH)
                                 };
                                 cx.notify();
                             }))

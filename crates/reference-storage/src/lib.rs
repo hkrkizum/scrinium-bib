@@ -8,20 +8,23 @@ mod index;
 mod labels;
 mod metadata;
 mod migration;
+/// Portable citation keys and attachment naming.
+pub mod naming;
 mod search;
 /// Preview, apply and audit local bibliographic file imports.
 pub mod transfer;
 mod trash;
 mod viewport;
+mod writers;
 
 pub use crate::attachments::{Attachment, AttachmentMode, AttachmentReview, AttachmentRole};
-pub use crate::backup::BackupReport;
+pub use crate::backup::{BackupReport, BackupStats, RestoreOptions};
 
 use std::path::Path;
 
 use reference_application::{EditOutcome, ReferenceEditor, ReferenceStore};
 use reference_domain::{Author, Bibliography, CitationKey, Reference, ReferenceId, ReferenceKind};
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use thiserror::Error;
 
 use crate::migration::check_schema;
@@ -52,6 +55,21 @@ pub enum StorageError {
     Sqlite(#[from] rusqlite::Error),
 }
 
+impl StorageError {
+    const STALE_IMPORT: &'static str = "stale import preview";
+
+    /// Whether SQLite reported another operation holding a required lock.
+    pub fn is_busy(&self) -> bool {
+        use rusqlite::ErrorCode::{DatabaseBusy, DatabaseLocked};
+        matches!(self, Self::Sqlite(e) if matches!(e.sqlite_error_code(), Some(DatabaseBusy | DatabaseLocked)))
+    }
+
+    /// Whether the confirmed source or a matching decision needs a new preview.
+    pub fn is_stale_import(&self) -> bool {
+        matches!(self, Self::InvalidField(Self::STALE_IMPORT))
+    }
+}
+
 type Result<T> = std::result::Result<T, StorageError>;
 
 /// SQLite connection for a single library file.
@@ -63,16 +81,32 @@ impl SqliteStore {
     /// Open or create a persistent library. Before upgrading the schema, save a
     /// recovery copy alongside the original without replacing older copies.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        Self::from_connection(Connection::open(path)?)
+        Self::connect(Connection::open(path)?, true)
     }
 
-    fn from_connection(mut db: Connection) -> Result<Self> {
+    /// Open an existing library, allowing upgrades but never initialization.
+    pub fn open_existing(path: impl AsRef<Path>) -> Result<Self> {
+        Self::from_connection(Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
+        )?)
+    }
+
+    fn from_connection(db: Connection) -> Result<Self> {
+        Self::connect(db, false)
+    }
+
+    fn connect(mut db: Connection, create: bool) -> Result<Self> {
         if db.path() == Some("") {
             return Err(StorageError::TemporaryDatabase);
         }
         db.pragma_update(None, "foreign_keys", true)?;
         index::register_functions(&db)?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = writers::foreground(&mut db)?;
+        if !create && tx.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))? == 0
+        {
+            return Err(StorageError::UnsupportedSchema(0));
+        }
         check_schema(&tx, true)?;
         attachments::recover(&tx)?;
         tx.commit()?;
@@ -84,9 +118,7 @@ impl ReferenceStore for SqliteStore {
     type Error = StorageError;
 
     fn insert(&mut self, key: &CitationKey, work: &Bibliography) -> Result<Option<ReferenceId>> {
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::writers::foreground(&mut self.db)?;
         check_schema(&tx, false)?;
         let result = insert_in(&tx, key, work)?;
         tx.commit()?;
@@ -110,9 +142,7 @@ impl ReferenceStore for SqliteStore {
 impl ReferenceEditor for SqliteStore {
     fn replace(&mut self, original: &Reference, work: &Bibliography) -> Result<EditOutcome> {
         // Reserve the writer before comparing, including the ordered authors.
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::writers::foreground(&mut self.db)?;
         check_schema(&tx, false)?;
         let result = replace_in(&tx, original, work)?;
         tx.commit()?;

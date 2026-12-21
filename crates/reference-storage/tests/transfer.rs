@@ -1,7 +1,8 @@
 use reference_application::Library;
+use reference_domain::LabelKind;
 use reference_import::Format;
 use reference_storage::{
-    SqliteStore,
+    SqliteStore, StorageError,
     transfer::{self, Action, Status},
 };
 use std::{
@@ -227,6 +228,187 @@ fn doi_collisions_and_repeated_source_ids_are_never_auto_inserted() -> TestResul
 }
 
 #[test]
+fn endnote_import_accepts_tag_and_collection_writes_between_durable_rows() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("library");
+    let file = tmp.path().join("input.xml");
+    let mut classifier = Library::new(SqliteStore::open(&db)?);
+    let rows = (1..=150)
+        .map(|n| format!("<record><ref-type>17</ref-type><title>Study {n}</title><rec-number>{n}</rec-number></record>"))
+        .collect::<String>();
+    fs::write(&file, format!("<records>{rows}</records>"))?;
+    let plan = transfer::preview(&db, &file, Format::EndNoteXml, "test", None)?;
+    let (ready, committed) = std::sync::mpsc::channel();
+    let (resume, wait) = std::sync::mpsc::channel();
+    let db_path = db.clone();
+    let import = std::thread::spawn(move || {
+        transfer::apply(
+            &db_path,
+            &plan,
+            &[Action::Insert; 150],
+            &AtomicBool::new(false),
+            |n| {
+                if n == 1 || n == 100 {
+                    assert!(ready.send(n).is_ok());
+                    assert!(wait.recv().is_ok());
+                }
+            },
+        )
+    });
+    assert_eq!(committed.recv()?, 1);
+    let first = classifier.list()?[0].id;
+    let tag = classifier.create_label(LabelKind::Tag, "Trial")?;
+    classifier.set_membership(tag.id, &[first], true)?;
+    resume.send(())?;
+    // This edit races the import loop without a paused writer.
+    classifier.rename_label(&tag, "Reviewed")?;
+    let reached_second_pause = committed.recv();
+    if reached_second_pause.is_ok() {
+        let works = classifier.list()?;
+        assert_eq!(works.len(), 100);
+        let group = classifier.create_label(LabelKind::Collection, "Study")?;
+        classifier.set_membership(group.id, &[first, works[99].id], true)?;
+        resume.send(())?;
+    }
+    let result = import.join().map_err(|_| "import thread failed")??;
+    assert_eq!(reached_second_pause?, 100);
+    assert_eq!((result.added, result.pending), (150, 0));
+    assert_eq!(classifier.list()?.len(), 150);
+    let links: i64 = rusqlite::Connection::open(&db)?.query_row(
+        "SELECT count(*) FROM work_labels",
+        [],
+        |row| row.get(0),
+    )?;
+    assert_eq!(links, 3);
+    Ok(())
+}
+
+#[test]
+fn edits_trash_or_pdf_changes_to_a_pending_match_invalidate_keep() -> TestResult {
+    use reference_storage::{AttachmentMode, AttachmentRole};
+    for change in ["edit", "trash", "pdf"] {
+        let tmp = tempfile::tempdir()?;
+        let db = tmp.path().join("library");
+        let file = tmp.path().join("input.ris");
+        let library = Library::new(SqliteStore::open(&db)?);
+        fs::write(&file, ITEMS)?;
+        let plan = preview(&db, &file)?;
+        let cancel = AtomicBool::new(false);
+        transfer::apply(&db, &plan, &[Action::Insert; 2], &cancel, |_| {})?;
+        let second = &library.list()?[1];
+        let again = preview(&db, &file)?;
+        let update = || -> TestResult {
+            // A harmless label write must not mask another change.
+            let mut library = Library::new(SqliteStore::open(&db)?);
+            library.create_label(LabelKind::Tag, "Tag")?;
+            match change {
+                "edit" => {
+                    let mut updated = second.bibliography.clone();
+                    updated.title = "Local changes".into();
+                    library.edit(second, &updated)?;
+                }
+                "trash" => {
+                    library.move_to_trash(&[second.id])?;
+                }
+                _ => {
+                    let pdf = tmp.path().join("file.pdf");
+                    fs::write(&pdf, b"%PDF-1.7\n")?;
+                    SqliteStore::open(&db)?.attach(
+                        second.id,
+                        pdf,
+                        AttachmentRole::Main,
+                        AttachmentMode::Managed,
+                    )?;
+                }
+            }
+            Ok(())
+        };
+        let result = transfer::apply(&db, &again, &[Action::Keep; 2], &cancel, |n| {
+            if n == 1 {
+                assert!(update().is_ok());
+            }
+        });
+        assert!(
+            result.is_err_and(|error| error.is_stale_import()),
+            "{change}"
+        );
+        assert_eq!(transfer::history(&db)?[0].pending, 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn explicit_separate_for_an_in_file_duplicate_survives_a_label_write() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("library");
+    let file = tmp.path().join("input.ris");
+    let library = Library::new(SqliteStore::open(&db)?);
+    fs::write(
+        &file,
+        ITEMS
+            .replace("ID  - B", "ID  - A")
+            .replace("TI  - Study two", "TI  - Study one\nDO  - 10.1000/AA"),
+    )?;
+    let plan = preview(&db, &file)?;
+    assert_eq!(plan.rows[1].status, Status::Ambiguous);
+    let summary = transfer::apply(
+        &db,
+        &plan,
+        &[Action::Insert, Action::Separate],
+        &AtomicBool::new(false),
+        |n| {
+            if n == 1 {
+                assert!(
+                    SqliteStore::open(&db)
+                        .is_ok_and(|s| Library::new(s).create_label(LabelKind::Tag, "New").is_ok())
+                );
+            }
+        },
+    )?;
+    assert_eq!(summary.added, 2);
+    assert_eq!(library.list()?.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn sqlite_contention_is_distinct_from_stale_import_decisions() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("library");
+    let file = tmp.path().join("input.ris");
+    let _store = SqliteStore::open(&db)?;
+    fs::write(&file, ITEMS)?;
+    let plan = preview(&db, &file)?;
+    let stale = transfer::apply(&db, &plan, &[], &AtomicBool::new(false), |_| {})
+        .err()
+        .ok_or("invalid plan accepted")?;
+    assert!(stale.is_stale_import());
+    assert!(!stale.is_busy());
+    let lock = rusqlite::Connection::open(&db)?;
+    lock.execute_batch("BEGIN IMMEDIATE")?;
+    let other = rusqlite::Connection::open(&db)?;
+    other.busy_timeout(std::time::Duration::ZERO)?;
+    let busy: StorageError = other
+        .execute_batch("BEGIN IMMEDIATE")
+        .err()
+        .ok_or("writer unexpectedly available")?
+        .into();
+    assert!(busy.is_busy());
+    assert!(!busy.is_stale_import());
+    lock.execute_batch("ROLLBACK")?;
+    let mut statement = other.prepare("SELECT id FROM labels UNION ALL SELECT 0")?;
+    let mut rows = statement.query([])?;
+    assert!(rows.next()?.is_some());
+    let locked: StorageError = other
+        .execute_batch("DROP TABLE labels")
+        .err()
+        .ok_or("active statement unexpectedly unlocked")?
+        .into();
+    assert!(locked.is_busy());
+    assert!(!StorageError::InvalidField("query").is_busy());
+    Ok(())
+}
+
+#[test]
 fn second_writer_between_rows_cannot_duplicate_a_work_under_a_different_key() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let db = tmp.path().join("library");
@@ -250,7 +432,7 @@ fn second_writer_between_rows_cannot_duplicate_a_work_under_a_different_key() ->
             assert!(concurrent.is_ok_and(|s| s.added == 1));
         }
     });
-    assert!(result.is_err());
+    assert!(result.is_err_and(|error| error.is_stale_import()));
     assert_eq!(library.list()?.len(), 2);
     let runs = transfer::history(&db)?;
     assert_eq!((runs[1].added, runs[1].pending), (1, 1));

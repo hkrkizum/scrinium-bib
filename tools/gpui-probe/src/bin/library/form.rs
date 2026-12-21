@@ -103,7 +103,10 @@ impl Draft {
         if self.title.trim().is_empty() {
             return Err(FormError::Title);
         }
-        CitationKey::new(&self.key).ok_or(FormError::Key)?;
+        // Only an empty field requests automatic naming on registration.
+        if !self.key.is_empty() {
+            CitationKey::new(&self.key).ok_or(FormError::Key)?;
+        }
         let optional = |value: &String| (!value.trim().is_empty()).then(|| value.clone());
         let year = optional(&self.year)
             .map(|year| year.trim().parse().map_err(|_| FormError::Year))
@@ -252,6 +255,8 @@ mod tests {
         let mut form = Draft::default();
         assert_eq!(form.parse(), Err(FormError::Title));
         form.title = "Test title".into();
+        assert_eq!(form.parse()?.0, "");
+        form.key = " ".into();
         assert_eq!(form.parse(), Err(FormError::Key));
         form.key = "study 2024".into();
         assert_eq!(form.parse(), Err(FormError::Key));

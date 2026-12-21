@@ -25,6 +25,11 @@ allow = ["application", "domain", "import", "storage"]
 dependency_mode = "opt-in"
 external_allow = [
   "async_channel",
+  "dirs",
+  "fs4",
+  "time",
+  "sha2",
+  "toml",
   "gpui",
   "gpui_kit",
   "image",
@@ -56,12 +61,15 @@ external_allow = [
   "reference_application",
   "reference_domain",
   "reference_import",
+  "regex",
   "rusqlite",
   "serde",
   "serde_json",
   "sha2",
   "tempfile",
   "thiserror",
+  "time",
+  "zip",
   "unicode_normalization",
 ]
 external_mode = "opt-in"

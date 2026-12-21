@@ -136,6 +136,12 @@ done	完了
 advanced	複合検索
 advanced-hint	例　mesh:Mice AND year:2020..2024 AND pdf:main
 import-open	取込
+database-busy	SQLite がロックされています。他の処理が終わってから再試行してください。
+database-open-busy	SQLite がロックされています。他の処理が終わってからライブラリを開き直してください。
+import-stale	取込元または対象の文献が変更されました。履歴を確認し，再度プレビューしてください。
+import-busy	SQLite がロックされ，取込を続けられませんでした。履歴を確認し，再度プレビューしてください。
+import-issues	取込が終了しました。取込履歴を確認してください。
+import-incomplete	取込を完了できませんでした。
 import-title	文献ファイルの取込
 import-guide	読取後に文献ごとの内容と処理を確認できます。確定するまでライブラリは変わりません。
 import-path-hint	文献ファイルのパスを入力してください。
@@ -241,3 +247,5 @@ list-pdf-main	本文
 list-pdf-supplement	補足
 list-pdf-other	他
 list-pdf-unresolved	未解決
+backup-failed	操作前のバックアップに失敗したため，変更を中止しました。保存先と空き容量を確認してください。
+settings-warning	設定または履歴の一部を読み書きできません。ファイルの形式と権限を確認してください。

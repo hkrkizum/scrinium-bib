@@ -1,8 +1,12 @@
 //! The inspector header stays visible while the selected work scrolls.
 
-use gpui::{Context, Div, FontWeight, div, prelude::*, px, rgb};
+use gpui::{
+    ClipboardItem, Context, Div, FontWeight, KeyDownEvent, Keystroke, Modifiers, Window, div,
+    prelude::*, px, rgb,
+};
 use gpui_kit::{
     assets::IconName,
+    base::{SelectableText, TextSelection},
     component::{
         Disableable as _, Sizable as _,
         button::{Button, ButtonVariants as _},
@@ -18,6 +22,44 @@ use crate::{
 };
 
 impl LibraryView {
+    // Library shortcuts run in the capture phase, before the GPUI Kit Copy
+    // action. A drag in a preview does not necessarily move the list focus.
+    pub(crate) fn copy_preview_selection(
+        &self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if event.prefer_character_input
+            || !matches!(self.inspector.panel, Panel::Preview(_))
+            || !self.inspector_visible(window)
+        {
+            return false;
+        }
+        let Some(text) = selected_copy(&event.keystroke, || {
+            TextSelection::selected_text(window, cx)
+        }) else {
+            return false;
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        true
+    }
+
+    fn files_button(&self, rail: bool, cx: &Context<Self>) -> Button {
+        let name = label("files-open");
+        let button = Button::new("files-open")
+            .small()
+            .icon(IconName::Paperclip)
+            .accessibility_label(name)
+            .disabled(self.editor.saving)
+            .on_click(cx.listener(|this, _, _, cx| this.open_files(cx)));
+        if rail {
+            button.ghost().tooltip(name)
+        } else {
+            button.outline().label(name)
+        }
+    }
+
     fn inspector_rail(&self, cx: &Context<Self>) -> Div {
         let (name, icon) = match &self.inspector.panel {
             Panel::Registration => ("register", IconName::Plus),
@@ -80,14 +122,15 @@ impl LibraryView {
                     }
                 },
             )
+            .child(div().flex_1())
+            .child(self.files_button(true, cx))
     }
 
     pub(super) fn right_panel(&self, window: &gpui::Window, cx: &Context<Self>) -> Div {
         if !self.inspector_visible(window) {
             return self.inspector_rail(cx);
         }
-        let panel = &self.inspector.panel;
-        let mut column = v_flex()
+        v_flex()
             .w(px(f32::from(
                 self.pane_width(crate::layout::Side::Right, window),
             )))
@@ -97,7 +140,23 @@ impl LibraryView {
             .min_w_0()
             .bg(rgb(PAPER))
             .border_l_1()
-            .border_color(rgb(LINE));
+            .border_color(rgb(LINE))
+            .child(self.inspector_content(cx))
+            .child(
+                h_flex()
+                    .flex_none()
+                    .border_t_1()
+                    .border_color(rgb(LINE))
+                    .px_4()
+                    .py_2()
+                    .justify_end()
+                    .child(self.files_button(false, cx)),
+            )
+    }
+
+    fn inspector_content(&self, cx: &Context<Self>) -> Div {
+        let panel = &self.inspector.panel;
+        let mut column = v_flex().flex_1().min_h_0().min_w_0();
         if matches!(panel, Panel::Registration) && self.editing.is_none() {
             return column.child(self.editor(cx));
         }
@@ -216,13 +275,8 @@ impl LibraryView {
             .py_3()
             .gap_3()
             .children(self.attachment_widget())
-            .children(Section::ALL.into_iter().filter_map(|group| {
-                let rows = preview
-                    .rows
-                    .iter()
-                    .filter(|row| row.section == group)
-                    .collect::<Vec<_>>();
-                let first = rows.first()?;
+            .children(ordered_sections(&preview.rows).filter_map(|(group, rows)| {
+                let (first_order, first) = rows.first()?;
                 let mut block = v_flex().flex_none().min_w_0().gap_1();
                 if group != Section::Basic {
                     let closed = preview.collapsed.contains(&group);
@@ -243,11 +297,20 @@ impl LibraryView {
                     if closed {
                         if group == Section::Authors {
                             block = block.child(
-                                div()
-                                    .truncate()
+                                h_flex()
+                                    .min_w_0()
                                     .text_size(px(13.))
                                     .text_color(rgb(MUTED))
-                                    .child(format!("{} ...", first.value)),
+                                    .child(
+                                        div().min_w_0().truncate().cursor_text().child(
+                                            SelectableText::new(
+                                                "first-author",
+                                                first.value.clone(),
+                                            )
+                                            .document_order(*first_order + 1),
+                                        ),
+                                    )
+                                    .child(" ..."),
                             );
                         }
                         return Some(block);
@@ -274,15 +337,44 @@ pub(super) fn section_button(group: Section, title: String, closed: bool) -> But
         .label(title)
 }
 
-fn preview_value(row: &Value) -> Div {
+fn selected_copy(key: &Keystroke, selected_text: impl FnOnce() -> String) -> Option<String> {
+    (key.key == "c" && key.modifiers == Modifiers::control())
+        .then(selected_text)
+        .filter(|text| !text.is_empty())
+}
+
+// Rows are stored in source order, but copied in the displayed section order.
+// Reserve two positions per field, including hidden labels, so folding a
+// section never changes the identity of another selectable run.
+fn ordered_sections(rows: &[Value]) -> impl Iterator<Item = (Section, Vec<(u64, &Value)>)> {
+    Section::ALL
+        .into_iter()
+        .enumerate()
+        .map(move |(section, group)| {
+            let fields = rows
+                .iter()
+                .enumerate()
+                .filter(|(_, row)| row.section == group)
+                .map(|(i, row)| (2 * (section * rows.len() + i) as u64, row))
+                .collect();
+            (group, fields)
+        })
+}
+
+fn preview_value((order, row): (u64, &Value)) -> Div {
+    let selectable = |position: u64, text: &str| {
+        SelectableText::new(("field", position), text.to_owned()).document_order(position)
+    };
     let value = div()
         .min_w_0()
+        .cursor_text()
         .text_color(rgb(INK))
-        .child(row.value.clone());
+        .child(selectable(order + 1, &row.value));
     let name = div()
+        .cursor_text()
         .text_color(rgb(MUTED))
         .text_size(px(13.))
-        .child(row.name.clone());
+        .child(selectable(order, &row.name));
     if row.section == Section::Basic && row.name == label("title") {
         return value
             .text_size(px(18.))
@@ -308,3 +400,6 @@ fn preview_value(row: &Value) -> Div {
         .child(name.w(px(96.)).flex_none())
         .child(value.flex_1())
 }
+
+#[cfg(test)]
+mod tests;

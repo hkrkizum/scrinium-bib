@@ -7,9 +7,7 @@ use std::{
 };
 
 use reference_domain::{CitationKey, ReferenceId};
-use rusqlite::{
-    Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
-};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 use sha2::{Digest, Sha256};
 use tempfile::{Builder, NamedTempFile, TempDir};
 
@@ -64,6 +62,8 @@ pub struct Attachment {
     pub work_id: ReferenceId,
     /// User-facing filename.
     pub name: String,
+    /// Filename at the time of attachment, before applying the naming rule.
+    pub original_name: String,
     /// Publication role.
     pub role: AttachmentRole,
     /// Ownership.
@@ -317,8 +317,9 @@ pub(super) fn recover(tx: &Transaction<'_>) -> Result<()> {
 }
 
 fn load(db: &Connection, id: i64) -> Result<Attachment> {
-    let mut query =
-        db.prepare("SELECT work_id, name, role, mode, path, sha256 FROM attachments WHERE id=?1")?;
+    let mut query = db.prepare(
+        "SELECT work_id, name, role, mode, path, sha256, origin FROM attachments WHERE id=?1",
+    )?;
     let mut rows = query.query([id])?;
     let row = rows.next()?.ok_or(Invalid)?;
     read_attachment(db, id, row)
@@ -352,10 +353,23 @@ fn read_attachment(db: &Connection, id: i64, row: &rusqlite::Row<'_>) -> Result<
     };
     let missing = path.as_os_str().is_empty()
         || !matches!(local_entry(&path),Ok(Some(meta)) if meta.is_file());
+    let name: String = row.get(1)?;
+    let origin: Option<String> = row.get("origin")?;
+    let original_name = match origin.as_deref() {
+        // Imported paths cannot contain colons. The row ID distinguishes
+        // multiple manual copies of the same original in the unique index.
+        Some(value) if value.starts_with(":manual:") => value
+            .strip_prefix(&format!(":manual:{id}:"))
+            .ok_or(Invalid)?
+            .to_owned(),
+        Some(value) => value.rsplit('/').next().ok_or(Invalid)?.to_owned(),
+        None => name.clone(),
+    };
     Ok(Attachment {
         id,
         work_id: ReferenceId(row.get(0)?),
-        name: row.get(1)?,
+        name,
+        original_name,
         role,
         mode,
         path,
@@ -371,6 +385,7 @@ struct Change<'a> {
     mode: AttachmentMode,
     origin: Option<&'a str>,
     replacing: Option<i64>,
+    template: &'a str,
 }
 
 impl SqliteStore {
@@ -385,11 +400,11 @@ impl SqliteStore {
     }
 
     /// Check availability across the library in citation-key order. Include
-    /// external targets even when present, since backups do not copy them.
+    /// external targets even when present, to preflight collection into a full archive.
     pub fn attachment_review(&self) -> Result<Vec<AttachmentReview>> {
         let mut query = self.db.prepare(
             "SELECT a.work_id, a.name, a.role, a.mode, a.path, a.sha256,
-                    a.id, w.citation_key, t.work_id IS NOT NULL
+                    a.id, w.citation_key, t.work_id IS NOT NULL, a.origin
              FROM attachments a JOIN works w ON w.id=a.work_id
              LEFT JOIN trash t ON t.work_id=w.id
              ORDER BY w.citation_key, a.id",
@@ -412,7 +427,7 @@ impl SqliteStore {
     /// List all associations, including missing files.
     pub fn attachments(&self, work: ReferenceId) -> Result<Vec<Attachment>> {
         let mut query = self.db.prepare(
-            "SELECT work_id, name, role, mode, path, sha256, id
+            "SELECT work_id, name, role, mode, path, sha256, id, origin
              FROM attachments WHERE work_id=?1 ORDER BY id",
         )?;
         let mut rows = query.query([work.0])?;
@@ -431,6 +446,19 @@ impl SqliteStore {
         role: AttachmentRole,
         mode: AttachmentMode,
     ) -> Result<Attachment> {
+        self.attach_named(work, path, role, mode, "")
+    }
+
+    /// Add a PDF with a unique display label, leaving both source and
+    /// managed filenames untouched. Empty rules keep the original name.
+    pub fn attach_named(
+        &mut self,
+        work: ReferenceId,
+        path: impl AsRef<Path>,
+        role: AttachmentRole,
+        mode: AttachmentMode,
+        template: &str,
+    ) -> Result<Attachment> {
         self.change(Change {
             work,
             source: path.as_ref(),
@@ -438,6 +466,7 @@ impl SqliteStore {
             mode,
             origin: None,
             replacing: None,
+            template,
         })
     }
 
@@ -450,6 +479,17 @@ impl SqliteStore {
         relative: impl AsRef<Path>,
         role: AttachmentRole,
     ) -> Result<Attachment> {
+        self.import_attachment_named(work, root, relative, role, "")
+    }
+
+    pub(super) fn import_attachment_named(
+        &mut self,
+        work: ReferenceId,
+        root: impl AsRef<Path>,
+        relative: impl AsRef<Path>,
+        role: AttachmentRole,
+        template: &str,
+    ) -> Result<Attachment> {
         let (origin, path) = relative_source(root.as_ref(), relative.as_ref())?;
         self.change(Change {
             work,
@@ -458,10 +498,11 @@ impl SqliteStore {
             mode: AttachmentMode::Managed,
             origin: Some(&origin),
             replacing: None,
+            template,
         })
     }
 
-    /// Associate a replacement file without changing the attachment ID or mode.
+    /// Replace the PDF while retaining its attachment ID, mode and original label.
     pub fn relink_attachment(&mut self, id: i64, path: impl AsRef<Path>) -> Result<Attachment> {
         let item = load(&self.db, id)?;
         self.change(Change {
@@ -471,14 +512,13 @@ impl SqliteStore {
             mode: item.mode,
             origin: None,
             replacing: Some(id),
+            template: "",
         })
     }
 
     /// Recompute the fingerprint after an intentional edit in another application.
     pub fn refresh_attachment(&mut self, id: i64) -> Result<Attachment> {
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::writers::foreground(&mut self.db)?;
         check_schema(&tx, false)?;
         let mut item = load(&tx, id)?;
         require_active(&tx, item.work_id)?;
@@ -496,9 +536,7 @@ impl SqliteStore {
     /// record or a move to trash invalidates the confirmation. External files
     /// remain untouched and managed copies are cleaned up only after commit.
     pub fn remove_attachment(&mut self, original: &Attachment) -> Result<()> {
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::writers::foreground(&mut self.db)?;
         check_schema(&tx, false)?;
         require_active(&tx, original.work_id)?;
         if load(&tx, original.id)? != *original {
@@ -513,9 +551,7 @@ impl SqliteStore {
     }
 
     pub(super) fn cleanup_attachments(&mut self) -> Result<()> {
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::writers::foreground(&mut self.db)?;
         check_schema(&tx, false)?;
         cleanup(&tx)?;
         tx.commit()?;
@@ -530,11 +566,10 @@ impl SqliteStore {
             mode,
             origin,
             mut replacing,
+            template,
         } = change;
         local_path(source)?;
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::writers::foreground(&mut self.db)?;
         check_schema(&tx, false)?;
         require_active(&tx, work)?;
         let missing = local_entry(source)?.is_none();
@@ -553,7 +588,12 @@ impl SqliteStore {
                 }
             }
         }
-        let name = file_name(source)?;
+        let original = file_name(source)?;
+        let name = if replacing.is_some() || template.is_empty() {
+            original.to_owned()
+        } else {
+            crate::naming::available_pdf_name(&tx, work, template, original)?
+        };
         let mut staged = None;
         let (path, sha) = if missing && origin.is_some() {
             (None, None)
@@ -580,8 +620,8 @@ impl SqliteStore {
         let id = if let Some(id) = replacing {
             queue_managed_copy(&tx, id)?;
             if tx.execute(
-                "UPDATE attachments SET name=?2,path=?3,sha256=?4 WHERE id=?1 AND work_id=?5",
-                params![id, name, path, sha, work.0],
+                "UPDATE attachments SET path=?2,sha256=?3 WHERE id=?1 AND work_id=?4",
+                params![id, path, sha, work.0],
             )? != 1
             {
                 return Err(Invalid);
@@ -595,6 +635,13 @@ impl SqliteStore {
                 |row| row.get(0),
             )?
         };
+        if origin.is_none() && replacing.is_none() && name != original {
+            // Keep the source basename, never an absolute managed source path.
+            tx.execute(
+                "UPDATE attachments SET origin=?1 WHERE id=?2",
+                params![format!(":manual:{id}:{original}"), id],
+            )?;
+        }
         if let Some(copy) = staged {
             copy.publish(tx)?;
         } else {

@@ -1,9 +1,26 @@
-//! Compile a small boolean grammar. Values travel together as one bound
-//! JSON array so the same predicate works for totals, scopes and ordered IDs.
+//! Compile a small boolean grammar. Literals travel together as one bound
+//! JSON array. Regex predicates reference precompiled patterns by slot.
+mod patterns;
+
+use self::patterns::Patterns;
 use crate::{Result, StorageError, index};
 use rusqlite::{Transaction, params_from_iter};
 
 const INVALID: StorageError = StorageError::InvalidField("query");
+
+/// One editable leaf of an advanced search expression.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Condition {
+    /// Lowercase field name, or "any" for a bare word.
+    pub field: String,
+    /// Unquoted literal or raw pattern without slash delimiters.
+    /// An empty literal requests a missing value.
+    pub value: String,
+    /// Match original text using Rust regex syntax.
+    pub regex: bool,
+    /// Apply unary NOT before combining this leaf with another condition.
+    pub negated: bool,
+}
 
 /// A single list of search conditions joined by a common operator.
 /// Formatting quotes each literal. Validate the result with [inspect] before
@@ -12,9 +29,8 @@ const INVALID: StorageError = StorageError::InvalidField("query");
 pub struct FlatQuery {
     /// True for OR, false for AND or a single condition.
     pub any: bool,
-    /// Lowercase field names and unescaped values in input order. Bare words
-    /// use the field "any". An empty value requests a missing field.
-    pub terms: Vec<(String, String)>,
+    /// Conditions in input order.
+    pub terms: Vec<Condition>,
 }
 
 impl std::fmt::Display for FlatQuery {
@@ -23,11 +39,14 @@ impl std::fmt::Display for FlatQuery {
             write!(f, "\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
         }
 
-        for (i, (field, value)) in self.terms.iter().enumerate() {
+        for (i, term) in self.terms.iter().enumerate() {
             if i > 0 {
                 f.write_str(if self.any { " OR " } else { " AND " })?;
             }
-            let field = index::trimmed(field);
+            if term.negated {
+                f.write_str("NOT ")?;
+            }
+            let field = index::trimmed(&term.field);
             if field
                 .contains(|c: char| c.is_whitespace() || matches!(c, '"' | '\\' | '(' | ')' | ':'))
             {
@@ -35,8 +54,26 @@ impl std::fmt::Display for FlatQuery {
             } else {
                 f.write_str(&field)?;
             }
-            f.write_str(":")?;
-            quoted(f, value)?;
+            if term.regex {
+                let mut encoded = String::new();
+                let mut escaped = false;
+                for c in term.value.chars() {
+                    if c == '/' && !escaped {
+                        encoded.push('\\');
+                    }
+                    encoded.push(c);
+                    escaped = !escaped && c == '\\';
+                }
+                if escaped {
+                    // An unmatched escape would absorb the closing delimiter
+                    // and reinterpret the next row. Emit an invalid empty regex.
+                    encoded.clear();
+                }
+                write!(f, ":/{encoded}/")?;
+            } else {
+                f.write_str(":")?;
+                quoted(f, &term.value)?;
+            }
         }
         Ok(())
     }
@@ -53,9 +90,39 @@ pub fn inspect(text: &str) -> Result<Option<FlatQuery>> {
 enum Token {
     And,
     Or,
+    Not,
     Open,
     Close,
-    Term(String, String),
+    Term(Condition),
+}
+
+// Only the delimiter belongs to the query grammar. Leave all other
+// escapes, whitespace and grouping for the regex parser.
+fn pattern(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Result<String> {
+    let mut value = String::new();
+    while let Some(c) = chars.next() {
+        match c {
+            '/' => {
+                if value.is_empty()
+                    || chars
+                        .peek()
+                        .is_some_and(|c| !c.is_whitespace() && *c != ')')
+                {
+                    return Err(INVALID);
+                }
+                return Ok(value);
+            }
+            '\\' => {
+                let next = chars.next().ok_or(INVALID)?;
+                if next != '/' {
+                    value.push('\\');
+                }
+                value.push(next);
+            }
+            _ => value.push(c),
+        }
+    }
+    Err(INVALID)
 }
 
 fn tokenize(text: &str) -> Result<Vec<Token>> {
@@ -64,7 +131,7 @@ fn tokenize(text: &str) -> Result<Vec<Token>> {
     }
     let mut tokens = Vec::new();
     let mut chars = text.chars().peekable();
-    while let Some(first) = chars.next() {
+    'tokens: while let Some(first) = chars.next() {
         match first {
             '(' => tokens.push(Token::Open),
             ')' => tokens.push(Token::Close),
@@ -82,6 +149,19 @@ fn tokenize(text: &str) -> Result<Vec<Token>> {
                         }
                         '\\' if quoted => word.push(chars.next().ok_or(INVALID)?),
                         ':' if !quoted && separator.is_none() => {
+                            if chars.next_if_eq(&'/').is_some() {
+                                let field = index::trimmed(&word);
+                                if field.is_empty() {
+                                    return Err(INVALID);
+                                }
+                                tokens.push(Token::Term(Condition {
+                                    field,
+                                    value: pattern(&mut chars)?,
+                                    regex: true,
+                                    negated: false,
+                                }));
+                                continue 'tokens;
+                            }
                             separator = Some(word.len());
                             word.push(':');
                             literal = false;
@@ -107,13 +187,23 @@ fn tokenize(text: &str) -> Result<Vec<Token>> {
                     if name.is_empty() {
                         return Err(INVALID);
                     }
-                    Token::Term(name, word[i + 1..].to_owned())
+                    Token::Term(Condition {
+                        field: name,
+                        value: word[i + 1..].to_owned(),
+                        ..Default::default()
+                    })
                 } else if !literal && word.eq_ignore_ascii_case("and") {
                     Token::And
                 } else if !literal && word.eq_ignore_ascii_case("or") {
                     Token::Or
+                } else if !literal && word.eq_ignore_ascii_case("not") {
+                    Token::Not
                 } else {
-                    Token::Term("any".to_owned(), word)
+                    Token::Term(Condition {
+                        field: "any".into(),
+                        value: word,
+                        ..Default::default()
+                    })
                 });
             }
         }
@@ -128,6 +218,7 @@ struct Compiled {
     sql: String,
     args: Vec<String>,
     flat: Option<FlatQuery>,
+    patterns: Patterns,
 }
 
 fn compile(text: &str) -> Result<Compiled> {
@@ -136,13 +227,18 @@ fn compile(text: &str) -> Result<Compiled> {
     let mut flat = Some(FlatQuery::default());
     let mut depth = 0;
     let mut expect_operand = true;
+    let mut negated = false;
     let mut sql = "SELECT w.id FROM works w WHERE ?1 IS NOT NULL AND (".to_owned();
     for token in tokens {
         match token {
+            // SQLite gives NOT higher precedence than AND, and AND higher
+            // precedence than OR. Each leaf and group gets its own parentheses.
+            Token::Not if expect_operand => negated = !negated,
             Token::Open if expect_operand && depth < 10 => {
                 flat = None;
                 depth += 1;
-                sql.push('(');
+                sql.push_str(if negated { "NOT (" } else { "(" });
+                negated = false;
             }
             Token::Close if !expect_operand && depth > 0 => {
                 depth -= 1;
@@ -160,13 +256,20 @@ fn compile(text: &str) -> Result<Compiled> {
                 }
                 expect_operand = true;
             }
-            Token::Term(name, value) if expect_operand => {
-                sql.push('(');
-                sql.push_str(&builder.condition(&name, &value)?);
+            Token::Term(mut term) if expect_operand => {
+                term.negated = negated;
+                sql.push_str(if negated { "NOT (" } else { "(" });
+                let condition = if term.regex {
+                    builder.regex_condition(&term.field, &term.value)?
+                } else {
+                    builder.condition(&term.field, &term.value)?
+                };
+                sql.push_str(&condition);
                 sql.push(')');
                 if let Some(query) = &mut flat {
-                    query.terms.push((name, value));
+                    query.terms.push(term);
                 }
+                negated = false;
                 expect_operand = false;
             }
             _ => return Err(INVALID),
@@ -179,12 +282,19 @@ fn compile(text: &str) -> Result<Compiled> {
     Ok(Compiled {
         sql,
         args: builder.args,
+        patterns: builder.patterns,
         flat,
     })
 }
 
 pub(super) fn candidates(tx: &Transaction<'_>, text: &str) -> Result<(String, String)> {
-    let Compiled { sql, args, .. } = compile(text)?;
+    let Compiled {
+        sql,
+        args,
+        patterns,
+        ..
+    } = compile(text)?;
+    patterns.register(tx)?;
     let slots = std::iter::repeat_n("?", args.len())
         .collect::<Vec<_>>()
         .join(",");
@@ -199,6 +309,7 @@ pub(super) fn candidates(tx: &Transaction<'_>, text: &str) -> Result<(String, St
 #[derive(Default)]
 struct Builder {
     args: Vec<String>,
+    patterns: Patterns,
 }
 impl Builder {
     fn bind(&mut self, value: String) -> String {
@@ -218,7 +329,7 @@ impl Builder {
         });
         let indexed = |column: &str, exact: bool| {
             let test = if empty {
-                format!("coalesce({column},'')=''")
+                format!("search_blank({column})")
             } else if exact {
                 format!("{column}={arg}")
             } else {
@@ -250,7 +361,7 @@ impl Builder {
                 let from:i32=from.parse().map_err(|_|INVALID)?;
                 let to:i32=to.parse().map_err(|_|INVALID)?;
                 if from>to{return Err(INVALID)}
-                format!("w.year BETWEEN {from} AND {to}")
+                format!("w.year IS NOT NULL AND w.year BETWEEN {from} AND {to}")
             }
             "tag"|"collection"=>has(format!("SELECT wl.work_id FROM work_labels wl JOIN labels l ON wl.label_id=l.id WHERE l.kind='{name}' AND instr(search_text(l.name),{arg})>0")),
             "any" if !empty=>format!("w.id IN (SELECT id FROM search_index WHERE instr(title,{arg}) OR instr(authors,{arg}) OR instr(container,{arg}) OR instr(summary,{arg}) OR doi={arg} OR pmid={arg}
@@ -260,7 +371,7 @@ impl Builder {
             "any"=>return Err(INVALID),
             _=>{
                 let test = match name {
-                    _ if empty => "value<>''".into(),
+                    _ if empty => "NOT search_blank(value)".into(),
                     "orcid"|"isbn"|"issn" => format!("search_number(value)={arg} AND {arg}<>''"),
                     "pmcid"|"pii"|"nihmsid"|"arxiv"|"nlm-id" => format!("search_text(value)={arg}"),
                     _ => format!("instr(search_text(value),{arg})>0"),

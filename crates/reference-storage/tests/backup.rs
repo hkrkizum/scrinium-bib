@@ -85,6 +85,7 @@ fn separate_restore_preserves_wal_trash_ordered_files_settings_and_missing_links
     }
     let backup = root.join("backup");
     fs::create_dir(&backup)?;
+    fs::write(root.join("data.db.library.toml"), "version = 1")?;
     let record = store.backup_to(&backup)?;
     assert_eq!(
         (
@@ -104,6 +105,10 @@ fn separate_restore_preserves_wal_trash_ordered_files_settings_and_missing_links
     fs::remove_file(paper)?;
     let dest = root.join("new");
     let restored = SqliteStore::restore_from(&backup, &dest)?;
+    assert_eq!(
+        fs::read_to_string(dest.join("library.toml"))?,
+        "version = 1"
+    );
     assert_eq!(
         (
             restored.works,

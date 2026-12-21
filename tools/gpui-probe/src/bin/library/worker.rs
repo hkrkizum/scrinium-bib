@@ -7,7 +7,7 @@ use reference_application::{
     SearchRequest, SearchSort, TrashEntry, TrashError,
 };
 use reference_domain::{Bibliography, Label, LabelId, LabelKind, Reference, ReferenceId};
-use reference_storage::SqliteStore;
+use reference_storage::{SqliteStore, StorageError};
 
 #[cfg(test)]
 use reference_application::BrowsePage;
@@ -17,6 +17,7 @@ pub(super) enum Command {
     Register {
         key: String,
         work: Bibliography,
+        key_template: String,
     },
     Edit {
         original: Box<Reference>,
@@ -128,26 +129,49 @@ pub(super) enum Failure {
     DuplicateName,
     NotFound,
     Conflict,
+    Busy,
+    Backup,
     Storage,
 }
 
-impl<E> From<LabelError<E>> for Failure {
-    fn from(error: LabelError<E>) -> Self {
+impl Failure {
+    /// Distinguish SQLite lock contention from other storage failures.
+    pub(super) fn message(self, fallback: &'static str) -> &'static str {
+        match self {
+            Self::Busy => "database-busy",
+            Self::Backup => "backup-failed",
+            _ => fallback,
+        }
+    }
+}
+
+impl From<StorageError> for Failure {
+    fn from(error: StorageError) -> Self {
+        if error.is_busy() {
+            Self::Busy
+        } else {
+            Self::Storage
+        }
+    }
+}
+
+impl From<LabelError<StorageError>> for Failure {
+    fn from(error: LabelError<StorageError>) -> Self {
         match error {
             LabelError::InvalidName => Self::InvalidName,
             LabelError::DuplicateName => Self::DuplicateName,
             LabelError::NotFound => Self::NotFound,
             LabelError::Conflict => Self::Conflict,
-            LabelError::Storage(_) => Self::Storage,
+            LabelError::Storage(error) => error.into(),
         }
     }
 }
 
-impl<E> From<TrashError<E>> for Failure {
-    fn from(error: TrashError<E>) -> Self {
+impl From<TrashError<StorageError>> for Failure {
+    fn from(error: TrashError<StorageError>) -> Self {
         match error {
             TrashError::Conflict => Self::Conflict,
-            TrashError::Storage(_) => Self::Storage,
+            TrashError::Storage(error) => error.into(),
         }
     }
 }
@@ -183,7 +207,7 @@ pub(super) enum Event {
         generation: u64,
         result: Result<BrowsePage, Failure>,
     },
-    OpenFailed,
+    OpenFailed(Failure),
 }
 
 /// Sole sender for the database thread. Dropping it closes the request queue.
@@ -200,11 +224,14 @@ impl Worker {
         let thread = thread::Builder::new()
             .name("library".into())
             .spawn(move || {
-                let Ok(store) = SqliteStore::open(path) else {
-                    drop(requests);
-                    // The window may already have closed while opening the file.
-                    let _ = events.try_send(Event::OpenFailed);
-                    return;
+                let store = match SqliteStore::open_existing(&path) {
+                    Ok(store) => store,
+                    Err(error) => {
+                        drop(requests);
+                        // The window may already have closed while opening the file.
+                        let _ = events.try_send(Event::OpenFailed(error.into()));
+                        return;
+                    }
                 };
                 let mut library = Library::new(store);
                 for command in requests {
@@ -219,7 +246,16 @@ impl Worker {
                     {
                         continue;
                     }
-                    let event = execute(&mut library, command);
+                    let event = execute(&mut library, command, || {
+                        if crate::config::app()
+                            .map_err(|_| Failure::Backup)?
+                            .backup
+                            .before_bulk_delete
+                        {
+                            crate::backups::before_change(&path).map_err(|_| Failure::Backup)?;
+                        }
+                        Ok(())
+                    });
                     // Losing the window must not cancel queued writes.
                     let _ = events.try_send(event);
                 }
@@ -241,15 +277,33 @@ impl Worker {
     }
 }
 
-fn execute(library: &mut Library<SqliteStore>, command: Command) -> Event {
+fn execute(
+    library: &mut Library<SqliteStore>,
+    command: Command,
+    before_delete: impl FnOnce() -> Result<(), Failure>,
+) -> Event {
+    // Snapshot on the worker, after older queued writes and before a purge
+    // or a bulk move. A failed preflight must not apply the command.
+    if (matches!(&command, Command::DeletePermanently(_))
+        || matches!(&command, Command::MoveToTrash(ids) if ids.len() > 1))
+        && let Err(error) = before_delete()
+    {
+        return Event::TrashChanged(Err(error));
+    }
     match command {
-        Command::Register { key, work } => {
-            Event::Registered(library.register(&key, &work).map_err(|error| match error {
-                RegistrationError::DuplicateCitationKey => Failure::DuplicateKey,
-                RegistrationError::InvalidCitationKey => Failure::InvalidKey,
-                RegistrationError::Storage(_) => Failure::Storage,
-            }))
-        }
+        Command::Register {
+            key,
+            work,
+            key_template,
+        } => Event::Registered(
+            reference_storage::naming::register(library, &key, &work, &key_template).map_err(
+                |error| match error {
+                    RegistrationError::DuplicateCitationKey => Failure::DuplicateKey,
+                    RegistrationError::InvalidCitationKey => Failure::InvalidKey,
+                    RegistrationError::Storage(error) => error.into(),
+                },
+            ),
+        ),
         Command::Edit { original, work } => Event::Edited(
             library
                 .edit(&original, &work)
@@ -258,7 +312,7 @@ fn execute(library: &mut Library<SqliteStore>, command: Command) -> Event {
                     EditError::NotFound => Failure::NotFound,
                     EditError::Conflict => Failure::Conflict,
                     EditError::InvalidTitle => Failure::InvalidTitle,
-                    EditError::Storage(_) => Failure::Storage,
+                    EditError::Storage(error) => error.into(),
                 }),
         ),
         Command::CreateLabel { kind, name } => {
@@ -297,7 +351,7 @@ fn execute(library: &mut Library<SqliteStore>, command: Command) -> Event {
                 generation: query.generation,
                 result: library
                     .list_index(query.request(), scope)
-                    .map_err(|_| Failure::Storage),
+                    .map_err(Failure::from),
             }
         }
         Command::Rows {
@@ -308,7 +362,7 @@ fn execute(library: &mut Library<SqliteStore>, command: Command) -> Event {
         } => Event::Rows {
             generation,
             start,
-            result: library.list_rows(&ids, trash).map_err(|_| Failure::Storage),
+            result: library.list_rows(&ids, trash).map_err(Failure::from),
         },
         Command::Detail { generation, id } => Event::Detail {
             generation,
@@ -316,7 +370,7 @@ fn execute(library: &mut Library<SqliteStore>, command: Command) -> Event {
             result: library
                 .detail(id)
                 .map(|item| item.map(Box::new))
-                .map_err(|_| Failure::Storage),
+                .map_err(Failure::from),
         },
         Command::Keys {
             generation,
@@ -325,7 +379,7 @@ fn execute(library: &mut Library<SqliteStore>, command: Command) -> Event {
         } => Event::Keys {
             generation,
             formatted,
-            result: library.list_keys(&ids).map_err(|_| Failure::Storage),
+            result: library.list_keys(&ids).map_err(Failure::from),
         },
         #[cfg(test)]
         Command::Search(query) => {
@@ -335,7 +389,7 @@ fn execute(library: &mut Library<SqliteStore>, command: Command) -> Event {
                 Scope::Label(id) => library.browse(request, Some(id)),
                 Scope::Trash => library.browse_trash(request),
             }
-            .map_err(|_| Failure::Storage);
+            .map_err(Failure::from);
             Event::Searched {
                 generation: query.generation,
                 result,
@@ -351,6 +405,65 @@ mod tests {
 
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
+    #[test]
+    fn opening_a_missing_library_does_not_create_it() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("missing.sqlite3");
+        let (worker, events) = Worker::start(path.clone())?;
+        worker.shutdown().map_err(|_| "worker failed")?;
+        assert!(!path.try_exists()?);
+        assert!(matches!(
+            events.recv_blocking()?,
+            Event::OpenFailed(Failure::Storage)
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn generated_keys_and_failed_backup_guards_apply_to_writes_in_order() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("library.sqlite3");
+        let mut library = Library::new(SqliteStore::open(&path)?);
+        let blocked = || Err(Failure::Backup);
+        let Event::Registered(Ok(a)) = execute(&mut library, register(""), blocked) else {
+            return Err("automatic key failed".into());
+        };
+        let Event::Registered(Ok(b)) = execute(&mut library, register(""), blocked) else {
+            return Err("key collision failed".into());
+        };
+        let items = library.list()?;
+        assert_eq!(items[0].citation_key.as_str(), "Research-Group-2024");
+        assert_eq!(items[1].citation_key.as_str(), "Research-Group-2024-2");
+        assert!(matches!(
+            execute(&mut library, Command::MoveToTrash(vec![a, b]), blocked),
+            Event::TrashChanged(Err(Failure::Backup))
+        ));
+        assert_eq!(library.list()?, items);
+        assert!(matches!(
+            execute(&mut library, Command::MoveToTrash(vec![a]), blocked),
+            Event::TrashChanged(Ok(()))
+        ));
+        let purge = || Command::DeletePermanently(vec![TrashEntry { work_id: a, id: 1 }]);
+        assert!(matches!(
+            execute(&mut library, purge(), blocked),
+            Event::TrashChanged(Err(Failure::Backup))
+        ));
+        assert!(matches!(
+            execute(&mut library, purge(), || Ok(())),
+            Event::TrashChanged(Ok(()))
+        ));
+        assert_eq!(Failure::Backup.message("action-failed"), "backup-failed");
+        Ok(())
+    }
+
+    #[test]
+    fn validation_failures_are_never_reported_as_lock_contention() {
+        let error = reference_storage::StorageError::InvalidField("query");
+        assert_eq!(Failure::from(error), Failure::Storage);
+        assert_eq!(Failure::Busy.message("action-failed"), "database-busy");
+        assert_eq!(Failure::Storage.message("action-failed"), "action-failed");
+    }
+
     fn submitter<'a>(
         worker: &'a Worker,
         events: &'a async_channel::Receiver<Event>,
@@ -361,9 +474,15 @@ mod tests {
         }
     }
 
+    fn start_new(path: PathBuf) -> TestResult<(Worker, async_channel::Receiver<Event>)> {
+        drop(SqliteStore::open(&path)?);
+        Ok(Worker::start(path)?)
+    }
+
     fn register(key: &str) -> Command {
         Command::Register {
             key: key.into(),
+            key_template: "{author}-{year}".into(),
             work: Bibliography {
                 kind: ReferenceKind::Report,
                 title: "A pilot study".into(),
@@ -438,7 +557,7 @@ mod tests {
     #[test]
     fn field_search_respects_the_selected_tag_and_trash() -> TestResult {
         let dir = tempfile::tempdir()?;
-        let (worker, events) = Worker::start(dir.path().join("library.sqlite"))?;
+        let (worker, events) = start_new(dir.path().join("library.sqlite"))?;
         let submit = submitter(&worker, &events);
         let (Event::Registered(Ok(id)), Event::Registered(Ok(_))) =
             (submit(register("alpha"))?, submit(register("beta"))?)
@@ -501,7 +620,7 @@ mod tests {
     fn failed_registrations_do_not_interrupt_search_or_restart() -> TestResult {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("library.sqlite");
-        let (worker, events) = Worker::start(path.clone())?;
+        let (worker, events) = start_new(path.clone())?;
         worker.send(register("alpha")).map_err(|_| "queue closed")?;
         let Event::Registered(Ok(id)) = events.recv_blocking()? else {
             return Err("registration failed".into());
@@ -540,7 +659,7 @@ mod tests {
     #[test]
     fn edits_keep_the_key_and_report_invalid_missing_and_stale_writes() -> TestResult {
         let dir = tempfile::tempdir()?;
-        let (worker, events) = Worker::start(dir.path().join("library.sqlite"))?;
+        let (worker, events) = start_new(dir.path().join("library.sqlite"))?;
         let submit = submitter(&worker, &events);
         let Event::Registered(Ok(id)) = submit(register("alpha"))? else {
             return Err("registration failed".into());
@@ -595,7 +714,7 @@ mod tests {
     #[test]
     fn bulk_assignment_and_removal_are_visible_in_the_renamed_collection() -> TestResult {
         let dir = tempfile::tempdir()?;
-        let (worker, events) = Worker::start(dir.path().join("library.sqlite"))?;
+        let (worker, events) = start_new(dir.path().join("library.sqlite"))?;
         let submit = submitter(&worker, &events);
         let (Event::Registered(Ok(a)), Event::Registered(Ok(b))) =
             (submit(register("alpha"))?, submit(register("beta"))?)
@@ -647,7 +766,7 @@ mod tests {
     #[test]
     fn label_failures_return_only_the_error_category() -> TestResult {
         let dir = tempfile::tempdir()?;
-        let (worker, events) = Worker::start(dir.path().join("library.sqlite"))?;
+        let (worker, events) = start_new(dir.path().join("library.sqlite"))?;
         let submit = submitter(&worker, &events);
         let create = |name: &str| {
             submit(Command::CreateLabel {
@@ -693,7 +812,7 @@ mod tests {
     fn trash_survives_restart_and_stale_entries_cannot_delete_restored_works() -> TestResult {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("library.sqlite");
-        let (worker, events) = Worker::start(path.clone())?;
+        let (worker, events) = start_new(path.clone())?;
         let submit = submitter(&worker, &events);
         let Event::Registered(Ok(id)) = submit(register("alpha"))? else {
             return Err("registration failed".into());
@@ -744,7 +863,7 @@ mod tests {
     #[test]
     fn clearing_the_key_filter_restores_the_requested_page_and_total() -> TestResult {
         let dir = tempfile::tempdir()?;
-        let (worker, events) = Worker::start(dir.path().join("library.sqlite"))?;
+        let (worker, events) = start_new(dir.path().join("library.sqlite"))?;
         for key in ["first", "second"] {
             worker.send(register(key)).map_err(|_| "queue closed")?;
             assert!(matches!(events.recv_blocking()?, Event::Registered(Ok(_))));
@@ -774,7 +893,7 @@ mod tests {
     fn shutdown_drains_accepted_writes_after_the_window_closes() -> TestResult {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("library.sqlite");
-        let (worker, events) = Worker::start(path.clone())?;
+        let (worker, events) = start_new(path.clone())?;
         drop(events);
         for key in ["alpha", "beta"] {
             worker.send(register(key)).map_err(|_| "queue closed")?;
@@ -789,7 +908,10 @@ mod tests {
     fn open_failure_reports_no_path_and_closes_the_queue() -> TestResult {
         let dir = tempfile::tempdir()?;
         let (worker, events) = Worker::start(dir.path().to_owned())?;
-        assert!(matches!(events.recv_blocking()?, Event::OpenFailed));
+        assert!(matches!(
+            events.recv_blocking()?,
+            Event::OpenFailed(Failure::Storage)
+        ));
         assert!(events.recv_blocking().is_err());
         assert_eq!(worker.send(register("alpha")), Err(Failure::Storage));
         Ok(())
