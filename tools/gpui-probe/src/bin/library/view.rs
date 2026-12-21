@@ -859,6 +859,10 @@ impl Render for LibraryView {
         self.track_resize(v_flex(), cx)
             .size_full()
             .capture_key_down(cx.listener(Self::shortcut))
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, _| {
+                crate::backups::activity()
+            })
+            .on_scroll(|_, _, _| crate::backups::activity())
             .text_color(rgb(INK))
             .text_size(px(f32::from(self.prefs.app.font_size)))
             .bg(rgb(0xf5f8fa))

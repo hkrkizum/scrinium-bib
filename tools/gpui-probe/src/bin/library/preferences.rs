@@ -7,7 +7,7 @@ use reference_application::SearchSort;
 use reference_domain::ReferenceKind;
 
 use crate::{
-    Draft, Editor, LibraryView, SearchField,
+    Draft, Editor, LibraryView, SearchField, backups,
     config::{self, AppConfig, LibraryConfig, Preferences},
     label,
 };
@@ -86,6 +86,7 @@ impl LibraryView {
         if config::remember(&self.database).is_err() || migrated.is_err() {
             warn(window, cx);
         }
+        backups::start(self.database.clone(), window, cx);
     }
 
     pub(crate) fn can_switch(&self, cx: &App) -> bool {
@@ -94,6 +95,7 @@ impl LibraryView {
             && self.editor.pristine(cx)
             && !self.classification.busy()
             && self.classification.form.is_none()
+            && !backups::busy()
     }
 
     pub(crate) fn apply_preferences(

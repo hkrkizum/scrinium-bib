@@ -130,6 +130,7 @@ pub(super) enum Failure {
     NotFound,
     Conflict,
     Busy,
+    Backup,
     Storage,
 }
 
@@ -138,6 +139,7 @@ impl Failure {
     pub(super) fn message(self, fallback: &'static str) -> &'static str {
         match self {
             Self::Busy => "database-busy",
+            Self::Backup => "backup-failed",
             _ => fallback,
         }
     }
@@ -244,7 +246,16 @@ impl Worker {
                     {
                         continue;
                     }
-                    let event = execute(&mut library, command);
+                    let event = execute(&mut library, command, || {
+                        if crate::config::app()
+                            .map_err(|_| Failure::Backup)?
+                            .backup
+                            .before_bulk_delete
+                        {
+                            crate::backups::before_change(&path).map_err(|_| Failure::Backup)?;
+                        }
+                        Ok(())
+                    });
                     // Losing the window must not cancel queued writes.
                     let _ = events.try_send(event);
                 }
@@ -266,7 +277,19 @@ impl Worker {
     }
 }
 
-fn execute(library: &mut Library<SqliteStore>, command: Command) -> Event {
+fn execute(
+    library: &mut Library<SqliteStore>,
+    command: Command,
+    before_delete: impl FnOnce() -> Result<(), Failure>,
+) -> Event {
+    // Snapshot on the worker, after older queued writes and before a purge
+    // or a bulk move. A failed preflight must not apply the command.
+    if (matches!(&command, Command::DeletePermanently(_))
+        || matches!(&command, Command::MoveToTrash(ids) if ids.len() > 1))
+        && let Err(error) = before_delete()
+    {
+        return Event::TrashChanged(Err(error));
+    }
     match command {
         Command::Register {
             key,
@@ -393,6 +416,43 @@ mod tests {
             events.recv_blocking()?,
             Event::OpenFailed(Failure::Storage)
         ));
+        Ok(())
+    }
+
+    #[test]
+    fn generated_keys_and_failed_backup_guards_apply_to_writes_in_order() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("library.sqlite3");
+        let mut library = Library::new(SqliteStore::open(&path)?);
+        let blocked = || Err(Failure::Backup);
+        let Event::Registered(Ok(a)) = execute(&mut library, register(""), blocked) else {
+            return Err("automatic key failed".into());
+        };
+        let Event::Registered(Ok(b)) = execute(&mut library, register(""), blocked) else {
+            return Err("key collision failed".into());
+        };
+        let items = library.list()?;
+        assert_eq!(items[0].citation_key.as_str(), "Research-Group-2024");
+        assert_eq!(items[1].citation_key.as_str(), "Research-Group-2024-2");
+        assert!(matches!(
+            execute(&mut library, Command::MoveToTrash(vec![a, b]), blocked),
+            Event::TrashChanged(Err(Failure::Backup))
+        ));
+        assert_eq!(library.list()?, items);
+        assert!(matches!(
+            execute(&mut library, Command::MoveToTrash(vec![a]), blocked),
+            Event::TrashChanged(Ok(()))
+        ));
+        let purge = || Command::DeletePermanently(vec![TrashEntry { work_id: a, id: 1 }]);
+        assert!(matches!(
+            execute(&mut library, purge(), blocked),
+            Event::TrashChanged(Err(Failure::Backup))
+        ));
+        assert!(matches!(
+            execute(&mut library, purge(), || Ok(())),
+            Event::TrashChanged(Ok(()))
+        ));
+        assert_eq!(Failure::Backup.message("action-failed"), "backup-failed");
         Ok(())
     }
 

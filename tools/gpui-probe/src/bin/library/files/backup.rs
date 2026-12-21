@@ -1,0 +1,484 @@
+//! A two-step wizard: verify the exact paths and options, then explicitly
+//! accept that preview. Closing or editing a field discards the preview.
+
+mod plan;
+#[cfg(test)]
+mod tests;
+
+use gpui::{
+    App, Bounds, Context, Div, Entity, FontWeight, PathPromptOptions, Window, WindowBounds,
+    WindowOptions, div, prelude::*, px, rgb, size,
+};
+use gpui_kit::component::{
+    Disableable as _, Sizable as _,
+    button::{Button, ButtonVariants as _},
+    h_flex,
+    input::{Input, InputEvent, InputState},
+    spinner::Spinner,
+    v_flex,
+};
+use reference_storage::RestoreOptions;
+use std::path::{Path, PathBuf};
+
+use self::plan::{Mode, Plan, Preview};
+use super::text;
+use crate::{backups, config};
+
+const SOURCE: usize = 0;
+const RESCUE: usize = 1;
+const TARGET: usize = 2;
+const ORIGINAL: usize = 3;
+const LABELS: [&str; 4] = ["source", "rescue", "target", "original-db"];
+const ERROR: u32 = 0x9f431c;
+const ACCENT: u32 = 0x146355;
+
+struct Wizard {
+    db: PathBuf,
+    restoring: bool,
+    paths: [Entity<InputState>; LABELS.len()],
+    relink: bool,
+    zip: bool,
+    preview: Option<Preview>,
+    busy: bool,
+    status: String,
+    message: String,
+    error: bool,
+}
+
+enum Job {
+    Check(Plan),
+    Save(Box<Preview>),
+}
+enum Reply {
+    Ready(Box<Preview>),
+    Done(String),
+}
+
+fn absolute(value: &str) -> Option<PathBuf> {
+    let path = PathBuf::from(value);
+    (path.is_absolute() && !value.chars().any(char::is_control)).then_some(path)
+}
+
+fn original_path(current: &Path, value: &str) -> Option<PathBuf> {
+    if value.is_empty() {
+        std::path::absolute(current).ok()
+    } else {
+        absolute(value)
+    }
+}
+
+pub(super) fn open(db: PathBuf, restoring: bool, cx: &mut App) {
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+            None,
+            size(px(760.), px(680.)),
+            cx,
+        ))),
+        window_min_size: Some(size(px(590.), px(475.))),
+        ..Default::default()
+    };
+    let opening = gpui_kit::open_window(options, cx, move |window, cx| {
+        window.set_window_title(text(if restoring { "restore" } else { "backup" }));
+        cx.new(|cx: &mut Context<Wizard>| {
+            let closing = cx.entity();
+            window.on_window_should_close(cx, move |_, cx| !closing.read(cx).busy);
+            let paths = LABELS.map(|label| {
+                let field = cx.new(|cx| InputState::new(window, cx).placeholder(text(label)));
+                cx.subscribe(&field, |this, _, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        this.changed(cx);
+                    }
+                })
+                .detach();
+                field
+            });
+            let mut this = Wizard {
+                db,
+                restoring,
+                paths,
+                relink: false,
+                zip: config::app().is_ok_and(|a| a.backup.zip),
+                preview: None,
+                busy: false,
+                status: String::new(),
+                message: String::new(),
+                error: false,
+            };
+            this.refresh(cx);
+            this
+        })
+    });
+    cx.spawn(async move |_| {
+        if opening.await.is_err() {
+            eprintln!("Backup window unavailable.");
+        }
+    })
+    .detach();
+}
+
+impl Wizard {
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        self.preview = None;
+        self.error = false;
+        self.message.clear();
+        cx.notify();
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.status = text("status-loading").to_owned();
+        let db = self.db.clone();
+        let task = cx.background_spawn(async move { backups::status(&db) });
+        cx.spawn(async move |view, cx| {
+            let status = task
+                .await
+                .unwrap_or_else(|_| text("status-unavailable").into());
+            // Status is advisory. A closed wizard does not need an update.
+            let _ = view.update(cx, |this, cx| {
+                this.status = status;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn pick(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let pending = cx.prompt_for_paths(PathPromptOptions {
+            files: index == ORIGINAL,
+            directories: index != ORIGINAL,
+            multiple: false,
+            prompt: Some(text(LABELS[index]).into()),
+        });
+        self.busy = true;
+        cx.notify();
+        cx.spawn_in(window, async move |view, cx| {
+            let answer = pending.await;
+            // Closing the dialog cancels the pending choice.
+            let _ = view.update_in(cx, |this, window, cx| {
+                this.busy = false;
+                match &answer {
+                    Ok(Ok(None)) => {}
+                    Ok(Ok(Some(paths)))
+                        if let Some(value) = paths.first().and_then(|p| p.to_str()) =>
+                    {
+                        this.paths[index].update(cx, |field, cx| {
+                            field.set_value(value.to_owned(), window, cx)
+                        });
+                        this.changed(cx);
+                    }
+                    _ => {
+                        this.error = true;
+                        this.message = text("directory-failed").into();
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn request(&self, cx: &App) -> Option<Plan> {
+        let path = |index: usize| {
+            let field = self.paths[index].read(cx);
+            if field.is_composing() {
+                return None;
+            }
+            let value = field.value();
+            if index == ORIGINAL {
+                original_path(&self.db, &value)
+            } else {
+                absolute(&value)
+            }
+        };
+        let mode = if self.restoring {
+            let rescue = if self.paths[RESCUE].read(cx).value().is_empty() {
+                None
+            } else {
+                Some(path(RESCUE)?)
+            };
+            Mode::Restore {
+                source: path(SOURCE)?,
+                options: RestoreOptions {
+                    library: Some(path(ORIGINAL)?),
+                    rescue,
+                    relink: self.relink,
+                    allow_partial: false,
+                },
+            }
+        } else {
+            Mode::Backup { zip: self.zip }
+        };
+        Some(Plan {
+            target: path(TARGET)?,
+            mode,
+        })
+    }
+
+    fn submit(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let job = if let Some(preview) = self.preview.take() {
+            self.message = text(if self.restoring {
+                "restoring"
+            } else {
+                "saving"
+            })
+            .into();
+            Job::Save(Box::new(preview))
+        } else if let Some(plan) = self.request(cx) {
+            self.message = text("preflight-busy").into();
+            Job::Check(plan)
+        } else {
+            self.error = true;
+            self.message = text("absolute").into();
+            cx.notify();
+            return;
+        };
+        let checking = matches!(job, Job::Check(_));
+        self.busy = true;
+        self.error = false;
+        cx.notify();
+        let db = self.db.clone();
+        let (progress, updates) = async_channel::bounded(1);
+        let task = cx.background_spawn(async move {
+            match job {
+                Job::Check(plan) => plan.check(&db).map(|p| Reply::Ready(Box::new(p))),
+                Job::Save(preview) => {
+                    let partial = preview.stats.missing > 0;
+                    preview
+                        .execute(&db, partial, move |done, total| {
+                            // A pending progress frame is sufficient. Never stall
+                            // a write while the UI catches up with a large batch.
+                            let _ = progress.try_send((done, total));
+                        })
+                        .map(|outcome| Reply::Done(outcome.message))
+                }
+            }
+        });
+        cx.spawn(async move |view, cx| {
+            while let Ok((done, total)) = updates.recv().await {
+                if view
+                    .update(cx, |this, cx| {
+                        this.message = format!("{}   PDF  {done} / {total}", text("saving"));
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    return;
+                }
+            }
+            let answer = task.await;
+            // The operating system may have closed the window during I/O.
+            let _ = view.update(cx, |this, cx| {
+                this.busy = false;
+                this.message.clear();
+                match answer {
+                    Ok(Reply::Ready(preview)) => this.preview = Some(*preview),
+                    Ok(Reply::Done(message)) => {
+                        this.message = message;
+                        this.refresh(cx);
+                    }
+                    Err(err) => {
+                        this.error = true;
+                        this.message = if err.is_busy() {
+                            crate::label("database-busy")
+                        } else if checking {
+                            text("preflight-failed")
+                        } else {
+                            text("write-failed")
+                        }
+                        .into();
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn folder(&self, index: usize, cx: &Context<Self>) -> Div {
+        h_flex()
+            .gap_2()
+            .w_full()
+            .child(div().w(px(155.)).child(text(LABELS[index])))
+            .child(
+                div().min_w_0().flex_1().child(
+                    Input::new(&self.paths[index])
+                        .aria_label(text(LABELS[index]))
+                        .disabled(self.busy),
+                ),
+            )
+            .child(
+                Button::new(LABELS[index])
+                    .outline()
+                    .small()
+                    .disabled(self.busy)
+                    .label(text("choose-dir"))
+                    .on_click(cx.listener(move |this, _, window, cx| this.pick(index, window, cx))),
+            )
+    }
+
+    fn summary(&self, preview: &Preview) -> Div {
+        let stats = &preview.stats;
+        let title = if stats.automatic {
+            "auto-source"
+        } else if self.restoring && stats.library_id.is_empty() {
+            "legacy-source"
+        } else if self.restoring {
+            "restore-summary"
+        } else {
+            "save-summary"
+        };
+        let available = preview.free >= preview.needed;
+        let counts = format!(
+            "{} {}  ({} {})     {} {}     {} {}     {} {}",
+            text("work"),
+            stats.works,
+            text("trash"),
+            stats.trashed,
+            text("managed"),
+            stats.managed,
+            text("external"),
+            stats.external,
+            text("missing"),
+            stats.missing
+        );
+        let capacity = format!(
+            "{} {}   /   {} {}",
+            text("needed"),
+            backups::size(preview.needed),
+            text("free"),
+            backups::size(preview.free)
+        );
+        v_flex()
+            .w_full()
+            .gap_1()
+            .rounded_md()
+            .p_3()
+            .bg(rgb(0xffffff))
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(text(title)))
+            .child(counts)
+            .child(
+                div()
+                    .text_color(rgb(if available { ACCENT } else { ERROR }))
+                    .child(capacity),
+            )
+            .when(!available, |panel| {
+                panel.child(div().text_color(rgb(ERROR)).child(text("space-short")))
+            })
+            .when(stats.missing > 0, |panel| {
+                panel.child(div().text_color(rgb(ERROR)).child(text(if self.restoring {
+                    "partial-restore-warning"
+                } else {
+                    "partial-save-warning"
+                })))
+            })
+    }
+}
+
+impl Render for Wizard {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let restoring = self.restoring;
+        let confirm = match &self.preview {
+            None => "preflight",
+            Some(p) if p.stats.missing > 0 && restoring => "restore-partial",
+            Some(p) if p.stats.missing > 0 => "save-partial",
+            _ if restoring => "restore-confirm",
+            _ => "save-confirm",
+        };
+        let active = if restoring { self.relink } else { self.zip };
+        let option = if restoring {
+            "restore-links"
+        } else {
+            "zip-option"
+        };
+        let title = if restoring { "restore" } else { "full-title" };
+        v_flex()
+            .size_full()
+            .p_5()
+            .gap_3()
+            .bg(rgb(0xf5f8fa))
+            .text_size(px(14.))
+            .text_color(rgb(0x1c303f))
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(20.))
+                    .child(text(title)),
+            )
+            .child(
+                v_flex()
+                    .id("backup-options")
+                    .min_h_0()
+                    .flex_1()
+                    .gap_3()
+                    .overflow_y_scroll()
+                    .child(div().text_color(rgb(0x465b68)).child(self.status.clone()))
+                    .child(text(if restoring {
+                        "restore-hint"
+                    } else {
+                        "save-hint"
+                    }))
+                    .when(restoring, |panel| {
+                        panel
+                            .child(self.folder(SOURCE, cx))
+                            .child(self.folder(RESCUE, cx))
+                    })
+                    .child(self.folder(TARGET, cx))
+                    .when(restoring, |panel| panel.child(self.folder(ORIGINAL, cx)))
+                    .child(
+                        h_flex().gap_2().child(
+                            super::choice(option, active, self.busy)
+                                .label(format!(
+                                    "{}   {}",
+                                    text(option),
+                                    if active { "ON" } else { "OFF" }
+                                ))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if restoring {
+                                        this.relink = !this.relink;
+                                    } else {
+                                        this.zip = !this.zip;
+                                    }
+                                    this.changed(cx);
+                                })),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_color(rgb(0x465b68))
+                            .child(text(if restoring { "link-hint" } else { "zip-hint" })),
+                    )
+                    .when_some(self.preview.as_ref(), |panel, p| {
+                        panel.child(self.summary(p))
+                    }),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .min_h(px(42.))
+                    .when(self.busy, |row| row.child(Spinner::new().small()))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .text_color(rgb(if self.error { ERROR } else { ACCENT }))
+                            .child(self.message.clone()),
+                    )
+                    .child(
+                        Button::new("backup-submit")
+                            .primary()
+                            .disabled(
+                                self.busy
+                                    || self.preview.as_ref().is_some_and(|p| p.needed > p.free),
+                            )
+                            .label(text(confirm))
+                            .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
+                    ),
+            )
+    }
+}

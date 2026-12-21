@@ -17,7 +17,9 @@ use gpui_kit::component::{
 use reference_domain::ReferenceId;
 use reference_storage::{Attachment, AttachmentRole};
 
-use crate::files::{Action, can_open, default_role, open_files, role_name, run, text};
+use crate::files::{
+    Action, can_open, default_role, mode_name, open_files, role_name, run_configured, text,
+};
 
 fn pasted_path(value: &str) -> Option<PathBuf> {
     let value = value.trim();
@@ -75,7 +77,16 @@ impl AttachmentPanel {
         if writing.is_some() {
             cx.emit(AttachmentsChanged::Started);
         }
-        let task = cx.background_spawn(async move { run(&db, Some(id), action) });
+        let task = cx.background_spawn(async move {
+            // A panel can outlive a settings dialog. Read the library rule at
+            // submission, including for a drop or a manually pasted path.
+            let settings = if matches!(action, Action::AttachPdf(_)) {
+                crate::config::library(&db)?
+            } else {
+                crate::config::LibraryConfig::default()
+            };
+            run_configured(&db, Some(id), action, &settings)
+        });
         cx.spawn(async move |view, cx| {
             let result = task.await;
             // Ignore completed reads for panels that have already been dismissed.
@@ -92,8 +103,12 @@ impl AttachmentPanel {
                         if let Some(items) = outcome.items {
                             this.items = items;
                         }
-                        if let Some((path, _)) = outcome.open {
-                            crate::viewer::open_pdf(path, cx);
+                        if let Some((path, external)) = outcome.open {
+                            if external {
+                                cx.open_with_system(&path);
+                            } else {
+                                crate::viewer::open_pdf(path, cx);
+                            }
                         }
                     }
                     Err(error) if error.is_busy() => {
@@ -174,6 +189,16 @@ impl AttachmentPanel {
 
     fn row(&self, file: &Attachment, cx: &Context<Self>) -> Div {
         let id = file.id;
+        let tooltip = if file.name == file.original_name {
+            file.name.clone()
+        } else {
+            format!(
+                "{}\n{} {}",
+                file.name,
+                crate::label("panel-original"),
+                file.original_name
+            )
+        };
         h_flex()
             .gap_2()
             .min_w_0()
@@ -181,6 +206,11 @@ impl AttachmentPanel {
                 div()
                     .text_color(rgb(0x566976))
                     .child(text(role_name(file.role))),
+            )
+            .child(
+                div()
+                    .text_color(rgb(0x566976))
+                    .child(text(mode_name(file.mode))),
             )
             .child(div().flex_1().min_w_0().truncate().child(file.name.clone()))
             .when(file.missing, |row| {
@@ -192,7 +222,7 @@ impl AttachmentPanel {
                         .small()
                         .outline()
                         .label(text("open"))
-                        .tooltip(file.name.clone())
+                        .tooltip(tooltip)
                         .disabled(self.busy || !can_open(file))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.start(Action::Open(id, false), cx)
@@ -205,9 +235,9 @@ impl AttachmentPanel {
 impl Render for AttachmentPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let hint = if default_role(&self.items) == AttachmentRole::Main {
-            "panel-main"
+            "panel-rule-main"
         } else {
-            "panel-supplement"
+            "panel-rule-supplement"
         };
         v_flex()
             .id("attachment-target")
@@ -250,7 +280,9 @@ impl Render for AttachmentPanel {
                                 text("panel-add")
                             })
                             .disabled(self.busy)
-                            .when(self.manual.is_none(), |button| button.tooltip(text(hint)))
+                            .when(self.manual.is_none(), |button| {
+                                button.tooltip(crate::label(hint))
+                            })
                             .on_click(cx.listener(|this, _, window, cx| {
                                 if this.manual.take().is_some() {
                                     this.error = None;
@@ -294,7 +326,7 @@ impl Render for AttachmentPanel {
                                     .small()
                                     .primary()
                                     .label(text("panel-add"))
-                                    .tooltip(text(hint))
+                                    .tooltip(crate::label(hint))
                                     .disabled(self.busy)
                                     .on_click(cx.listener(|this, _, _, cx| this.submit_path(cx))),
                             ),

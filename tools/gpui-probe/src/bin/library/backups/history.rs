@@ -1,0 +1,294 @@
+//! Local receipts for this library's backups.
+
+use std::{
+    collections::HashSet,
+    fs::{self, File},
+    io,
+    path::{Path, PathBuf},
+};
+
+use reference_storage::{BackupStats, SqliteStore, StorageError, StorageError::Snapshot};
+use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
+
+use super::rotation;
+use crate::config::BackupConfig;
+
+type Result<T> = std::result::Result<T, StorageError>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Trigger {
+    Idle,
+    Change,
+    Restore,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Receipt {
+    path: PathBuf,
+    created: i64,
+    fingerprint: String,
+}
+
+impl Receipt {
+    fn new(path: &Path, stats: &BackupStats) -> Self {
+        Self {
+            path: path.to_path_buf(),
+            created: stats.created,
+            fingerprint: stats.fingerprint.clone(),
+        }
+    }
+
+    fn matches(&self, library: &str, automatic: bool, stats: &BackupStats) -> bool {
+        !stats.partial
+            && stats.automatic == automatic
+            && stats.library_id == library
+            && stats.created == self.created
+            && stats.fingerprint == self.fingerprint
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Ledger {
+    full: Option<Receipt>,
+    automatic: Vec<Receipt>,
+}
+
+pub(super) struct History {
+    id: String,
+    file: PathBuf,
+    _guard: File,
+}
+
+fn real_dir(path: &Path) -> Result<()> {
+    if !path.is_absolute() {
+        return Err(Snapshot);
+    }
+    for part in path.ancestors() {
+        let meta = part.symlink_metadata()?;
+        if !meta.is_dir() {
+            return Err(Snapshot);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if meta.file_attributes() & 0x400 != 0 {
+                return Err(Snapshot);
+            }
+        }
+    }
+    Ok(())
+}
+
+impl History {
+    pub(super) fn open(db: &Path, directory: &Path) -> Result<Self> {
+        let id = SqliteStore::backup_identity(db)?;
+        fs::create_dir_all(directory)?;
+        let guard = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(directory.join(format!("{id}.lock")))?;
+        guard.lock()?;
+        Ok(Self {
+            file: directory.join(format!("{id}.json")),
+            id,
+            _guard: guard,
+        })
+    }
+
+    fn read(&self) -> Result<Ledger> {
+        match File::open(&self.file) {
+            Ok(file) => serde_json::from_reader(io::BufReader::new(file)).map_err(|_| Snapshot),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Ledger::default()),
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    fn save(&self, history: &Ledger) -> Result<()> {
+        let mut tmp = tempfile::NamedTempFile::new_in(self.file.parent().ok_or(Snapshot)?)?;
+        serde_json::to_writer(&mut tmp, history).map_err(|_| Snapshot)?;
+        tmp.as_file().sync_all()?;
+        tmp.persist(&self.file).map_err(|e| e.error)?;
+        Ok(())
+    }
+
+    pub(super) fn record_full(&self, target: &Path, stats: &BackupStats) -> Result<()> {
+        if stats.automatic || stats.partial || stats.missing != 0 || stats.library_id != self.id {
+            return Err(Snapshot);
+        }
+        let mut history = self.read()?;
+        history.full = Some(Receipt::new(target, stats));
+        self.save(&history)
+    }
+
+    pub(super) fn status(&self, current: &BackupStats) -> Result<Coverage> {
+        let history = self.read()?;
+        let full = history.full.as_ref().and_then(|r| {
+            // A disconnected backup drive is not proof of PDF coverage.
+            SqliteStore::backup_info(&r.path)
+                .ok()
+                .filter(|stats| r.matches(&self.id, false, stats))
+        });
+        let mut coverage = Coverage::between(current, full.as_ref());
+        coverage.last_full = history.full.map(|r| r.created);
+        coverage.last_auto = history.automatic.first().map(|r| r.created);
+        Ok(coverage)
+    }
+
+    pub(super) fn automatic(
+        &self,
+        store: &SqliteStore,
+        config: &BackupConfig,
+        trigger: Trigger,
+        now: i64,
+    ) -> Result<Option<PathBuf>> {
+        real_dir(&config.directory)?;
+        let root = config.directory.join(format!("Scrinium-{}", self.id));
+        match fs::create_dir(&root) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e.into()),
+        }
+        real_dir(&root)?;
+        let mut history = self.read()?;
+        // Never discover deletion candidates by scanning the destination. A
+        // manual copy, even with an automatic-looking name, has no receipt.
+        let mut candidates = history
+            .automatic
+            .into_iter()
+            .filter(|receipt| {
+                owns(&root, &receipt.path)
+                    && SqliteStore::verify_backup(&receipt.path)
+                        .is_ok_and(|s| receipt.matches(&self.id, true, &s))
+            })
+            .collect::<Vec<_>>();
+        candidates.sort_by_key(|r| std::cmp::Reverse(r.created));
+        let latest = candidates.first();
+        if trigger == Trigger::Idle
+            && latest.is_some_and(|r| r.created.div_euclid(86400) >= now.div_euclid(86400))
+        {
+            return Ok(None);
+        }
+        let current = store.backup_preflight()?;
+        if latest.is_some_and(|r| r.fingerprint == current.fingerprint) {
+            return Ok(None);
+        }
+        if fs4::available_space(&root)? < current.database_bytes {
+            return Err(Snapshot);
+        }
+        let target = root.join(format!(
+            "auto-{}",
+            OffsetDateTime::now_utc().unix_timestamp_nanos()
+        ));
+        if target.try_exists()? {
+            return Err(Snapshot);
+        }
+        store.automatic_backup(&target)?;
+        let result = SqliteStore::verify_backup(&target)?;
+        if result.library_id != self.id || !result.automatic || result.partial {
+            return Err(Snapshot);
+        }
+        let first = Receipt::new(&target, &result);
+        // A clock adjustment must not turn the previous newest into a stale
+        // copy. Suspend pruning until wall time catches up.
+        let backward = latest.is_some_and(|r| r.created > first.created);
+        candidates.insert(0, first);
+        let times = candidates.iter().map(|r| r.created).collect::<Vec<_>>();
+        let retain = rotation::keep(&times, [config.daily, config.weekly, config.monthly]);
+        // The next restore may be using an older generation as its source.
+        let (kept, stale): (Vec<_>, Vec<_>) = candidates
+            .into_iter()
+            .enumerate()
+            .partition(|(i, _)| backward || trigger == Trigger::Restore || retain[*i]);
+        history.automatic = kept.into_iter().map(|(_, r)| r).collect();
+        self.save(&history)?;
+        for (_, receipt) in stale {
+            self.prune(&root, &receipt)?;
+        }
+        Ok(Some(target))
+    }
+
+    fn prune(&self, root: &Path, receipt: &Receipt) -> Result<()> {
+        real_dir(root)?;
+        let path = &receipt.path;
+        if !owns(root, path)
+            || !SqliteStore::verify_backup(path)
+                .is_ok_and(|stats| receipt.matches(&self.id, true, &stats))
+        {
+            return Ok(());
+        }
+        // A verified automatic archive is flat. Never recursively remove
+        // anything or follow a path supplied by the archive.
+        for file in [
+            "library.toml",
+            "library.sqlite3.editor-settings",
+            "library.sqlite3.list-settings",
+            "README.html",
+            "library.sqlite3",
+            "manifest.json",
+        ] {
+            match fs::remove_file(path.join(file)) {
+                Ok(()) => {}
+                Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+                Err(err) => return Err(err.into()),
+            }
+        }
+        fs::remove_dir(path)?;
+        Ok(())
+    }
+}
+
+fn owns(root: &Path, path: &Path) -> bool {
+    path.parent() == Some(root)
+        && path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_prefix("auto-"))
+            .is_some_and(|stamp| !stamp.is_empty() && stamp.bytes().all(|c| c.is_ascii_digit()))
+}
+
+pub(super) struct Coverage {
+    pub(super) count: u64,
+    pub(super) bytes: u64,
+    pub(super) last_full: Option<i64>,
+    pub(super) last_auto: Option<i64>,
+    pub(super) available: bool,
+}
+
+impl Coverage {
+    pub(super) fn between(current: &BackupStats, full: Option<&BackupStats>) -> Self {
+        let full = full.filter(|s| !s.partial && !s.automatic);
+        let hashes = full
+            .into_iter()
+            .flat_map(|s| &s.pdf_hashes)
+            .collect::<HashSet<_>>();
+        let mut count = current.managed.saturating_add(current.external);
+        let mut bytes = 0u64;
+        for (hash, &size) in current.pdf_hashes.iter().zip(&current.pdf_sizes) {
+            if !hash.is_empty() && hashes.contains(hash) {
+                count = count.saturating_sub(1);
+            } else {
+                bytes = bytes.saturating_add(size);
+            }
+        }
+        Self {
+            count,
+            bytes,
+            last_full: full.map(|s| s.created),
+            last_auto: None,
+            available: full.is_some(),
+        }
+    }
+
+    pub(super) fn remind(&self, prefs: &BackupConfig, now: i64) -> bool {
+        !self.available
+            || self.count >= prefs.unprotected_pdf_count
+            || self.bytes >= prefs.unprotected_size_mb.saturating_mul(1_048_576)
+            || self.last_full.is_none_or(|t| {
+                now.saturating_sub(t) >= prefs.days_since_full_backup.saturating_mul(86400) as i64
+            })
+    }
+}

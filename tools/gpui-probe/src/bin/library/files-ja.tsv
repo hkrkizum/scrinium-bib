@@ -34,9 +34,9 @@ review-back	添付に戻る
 reviewing	全ての文献の添付を確認しています…
 review-failed	添付一覧を取得できませんでした。ライブラリの状態を確認してください。
 review-hint	引用キーを押すと文献の添付を開けます。ごみ箱の文献は復元後に開けます。
-review-empty	別途保管が必要な外部リンクや欠落ファイルはありません。
+review-empty	外部リンクや欠落ファイルはありません。
 broken-link	リンク切れ
-preserve	別途保管
+preserve	外部リンク
 trash	ごみ箱
 copy-path	パスをコピー
 backup-title	ライブラリ全体
@@ -45,7 +45,55 @@ verifying	検索索引を検証し，必要な箇所を修復しています…
 verified	検索索引の整合性を確認しました。
 repaired	検索索引を再構築し，整合性を確認しました。
 verify-failed	検索索引の検証を完了できませんでした。ライブラリの状態を確認してください。
-details	管理コピーと表示設定を含めます。外部リンク先のファイルは別途保管してください。
+details	自動保存は書誌と設定が対象です。PDF を含めるには「バックアップ」を開いてください。
+original	元の名前
+last-auto	前回の自動保存
+last-full	前回の完全保存
+unprotected	前回の完全保存に含まれない PDF
+never	未実施
+disabled	オフ
+unconfigured	保存先未設定
+offline	（保存先を確認できません）
+full-reminder	添付とバックアップから PDF を含む完全バックアップを作成してください。
+auto-failed	自動バックアップに失敗しました。保存先と空き容量を確認してください。
+full-title	完全バックアップ
+status-loading	前回の保存と PDF の状況を調べています…
+status-unavailable	保存履歴を確認できませんでした。
+save-hint	ごみ箱を含む全ての文献，設定，管理コピー，外部リンク先の PDF を保存します。専用の空フォルダーを指定してください。
+restore-hint	展開済みのバックアップと空の復元先を指定します。元の DB が空欄なら，現在のライブラリからも PDF を照合します。
+original-db	元の DB（任意）
+rescue	補完用の完全保存（任意）
+choose-dir	参照
+directory-failed	選択画面を開けません。パスを入力してください。
+absolute	保存先と必要な項目に絶対パスを入力してください。
+restore-links	元の外部リンクを優先
+link-hint	通常は PDF を管理コピーとして復元します。元のリンクを優先する場合は内容が一致するファイルだけを再リンクします。
+zip-option	ZIP も作成
+zip-hint	保存フォルダーと同じ場所に ZIP を作成します。復元する前に ZIP を展開してください。
+preflight	内容を確認
+preflight-busy	ファイルの内容と保存先を検証しています…
+preflight-failed	内容を確認できませんでした。保存先が空か，既存の ZIP と重複していないか，元のファイルを読み取れるか確認してください。
+write-failed	完了できませんでした。ファイルの変更，空き容量，自動保存先の設定を確認してください。
+auto-source	自動保存からの復元内容（PDF は元のファイルや完全保存から補完）
+legacy-source	旧版からの復元内容（外部リンクは元の場所を参照）
+restore-summary	復元する内容
+save-summary	保存する内容
+needed	必要容量の目安
+free	空き容量
+space-short	空き容量が不足しています。
+partial-restore-warning	補完できない PDF があります。続行すると，該当する添付は「ファイルなし」として復元されます。
+partial-save-warning	欠落または変更された PDF があります。再関連付けするか，該当する PDF を除いて保存してください。
+restore-partial	欠落を承知で部分復元
+save-partial	欠落を承知で部分保存
+restore-confirm	復元を実行
+save-confirm	完全保存を実行
+restoring	新しい場所へ復元しています…
+saving	バックアップを作成・検証しています…
+partial-saved	部分保存完了
+partial-restored	部分復元完了
+history-failed	。保存履歴は更新できませんでした。
+zip-saved	。ZIP 作成済み。
+zip-failed	。フォルダーは保存済みですが，ZIP は作成できませんでした。
 backup	バックアップ
 restore	別の場所に復元
 source	バックアップ元を選択

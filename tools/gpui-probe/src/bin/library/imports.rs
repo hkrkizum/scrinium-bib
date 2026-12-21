@@ -182,12 +182,19 @@ impl Request {
             } => transfer::preview(db, &file, format, &source, root.as_deref())
                 .map(|p| Reply::Preview(Arc::new(p)))
                 .map_err(|error| import_error(error, "import-read-error")),
-            Self::Apply(plan, actions) => transfer::apply(db, &plan, &actions, cancel, |count| {
-                // Intermediate counts can be dropped while the UI is busy.
-                let _ = progress.try_send(count);
-            })
-            .map(Reply::Completed)
-            .map_err(|error| import_error(error, "import-write-error")),
+            Self::Apply(plan, actions) => {
+                let count = actions
+                    .iter()
+                    .filter(|&&action| action != Action::Skip)
+                    .count();
+                crate::backups::before_import(db, count).map_err(|_| "profile-backup-error")?;
+                transfer::apply(db, &plan, &actions, cancel, |count| {
+                    // Intermediate counts can be dropped while the UI is busy.
+                    let _ = progress.try_send(count);
+                })
+                .map(Reply::Completed)
+                .map_err(|error| import_error(error, "import-write-error"))
+            }
             Self::Original(id) => transfer::original(db, id)
                 .map(|text| Reply::Original(id, text))
                 .map_err(|error| import_error(error, "import-original-error")),

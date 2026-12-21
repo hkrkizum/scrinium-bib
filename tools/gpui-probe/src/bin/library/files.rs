@@ -1,6 +1,7 @@
 //! The attachment window is pinned to its original work, even while the
 //! library selection changes. File and SQLite operations run off the UI thread.
 
+mod backup;
 mod panel;
 
 pub(super) use crate::files::panel::{AttachmentPanel, AttachmentsChanged};
@@ -25,7 +26,7 @@ use reference_storage::{
     StorageError,
 };
 
-fn text(key: &'static str) -> &'static str {
+pub(super) fn text(key: &'static str) -> &'static str {
     include_str!("files-ja.tsv")
         .lines()
         .filter_map(|line| line.split_once('\t'))
@@ -74,8 +75,6 @@ enum Action {
     Remove(Attachment),
     Refresh(i64),
     Open(i64, bool),
-    Backup(PathBuf),
-    Restore(PathBuf, PathBuf),
 }
 
 fn confirmed_removal(file: &Attachment, answer: Option<usize>) -> Option<Action> {
@@ -126,7 +125,25 @@ fn added_message(saved: usize, total: usize, busy: bool) -> String {
     message
 }
 
+#[cfg(test)]
 fn run(db: &Path, work: Option<ReferenceId>, action: Action) -> Result<Outcome, StorageError> {
+    run_configured(db, work, action, &Default::default())
+}
+
+fn preferred_mode(settings: &crate::config::LibraryConfig) -> AttachmentMode {
+    if settings.external_pdf {
+        AttachmentMode::External
+    } else {
+        AttachmentMode::Managed
+    }
+}
+
+fn run_configured(
+    db: &Path,
+    work: Option<ReferenceId>,
+    action: Action,
+    settings: &crate::config::LibraryConfig,
+) -> Result<Outcome, StorageError> {
     if let Action::Load = action {
         let id = work.ok_or(StorageError::Attachment)?;
         return Ok(Outcome {
@@ -134,13 +151,7 @@ fn run(db: &Path, work: Option<ReferenceId>, action: Action) -> Result<Outcome, 
             ..Default::default()
         });
     }
-    if let Action::Restore(source, target) = action {
-        return Ok(snapshot(
-            SqliteStore::restore_from(source, target)?,
-            "restored",
-        ));
-    }
-    let mut store = SqliteStore::open(db)?;
+    let mut store = SqliteStore::open_existing(db)?;
     if let Action::Review = action {
         return Ok(Outcome {
             review: Some(store.attachment_review()?),
@@ -154,16 +165,19 @@ fn run(db: &Path, work: Option<ReferenceId>, action: Action) -> Result<Outcome, 
             ..Default::default()
         });
     }
-    if let Action::Backup(target) = action {
-        return Ok(snapshot(store.backup_to(target)?, "saved"));
-    }
     let id = work.ok_or(StorageError::Attachment)?;
     let message = match action {
         Action::AttachPdf(path) => {
             // The full manager may have changed the work since the picker opened.
             let mut items = store.attachments(id)?;
             let role = default_role(&items);
-            items.push(store.attach(id, path, role, AttachmentMode::Managed)?);
+            items.push(store.attach_named(
+                id,
+                path,
+                role,
+                preferred_mode(settings),
+                &settings.pdf_template,
+            )?);
             return Ok(Outcome {
                 items: Some(items),
                 ..Default::default()
@@ -174,7 +188,7 @@ fn run(db: &Path, work: Option<ReferenceId>, action: Action) -> Result<Outcome, 
             let mut saved = 0;
             let mut busy = false;
             for path in paths {
-                match store.attach(id, path, role, mode) {
+                match store.attach_named(id, path, role, mode, &settings.pdf_template) {
                     Ok(_) => saved += 1,
                     Err(error) if error.is_busy() => {
                         // Avoid another SQLite timeout for every remaining file.
@@ -209,16 +223,15 @@ fn run(db: &Path, work: Option<ReferenceId>, action: Action) -> Result<Outcome, 
                 .find(|file| file.id == item && can_open(file))
                 .ok_or(StorageError::Attachment)?;
             return Ok(Outcome {
-                open: Some((file.path.clone(), system)),
+                open: Some((
+                    file.path.clone(),
+                    system || crate::config::app().is_ok_and(|app| app.external_viewer),
+                )),
                 items: Some(items),
                 ..Default::default()
             });
         }
-        Action::Load
-        | Action::Restore(..)
-        | Action::Backup(_)
-        | Action::VerifyIndex
-        | Action::Review => {
+        Action::Load | Action::VerifyIndex | Action::Review => {
             return Err(StorageError::Snapshot);
         }
     };
@@ -232,9 +245,6 @@ fn run(db: &Path, work: Option<ReferenceId>, action: Action) -> Result<Outcome, 
 enum Picker {
     Add,
     Relink(i64),
-    Backup,
-    Source,
-    Destination(PathBuf),
 }
 
 struct Files {
@@ -263,9 +273,14 @@ impl Files {
         self.message = text(progress).to_owned();
         let db = self.db.clone();
         let selected = self.selected;
-        let task = cx
-            .background_executor()
-            .spawn(async move { run(&db, selected, action) });
+        let task = cx.background_executor().spawn(async move {
+            let settings = if matches!(action, Action::Add(..) | Action::AttachPdf(_)) {
+                crate::config::library(&db)?
+            } else {
+                Default::default()
+            };
+            run_configured(&db, selected, action, &settings)
+        });
         cx.spawn_in(window, async move |view, cx| {
             let result = task.await;
             // A closed window has no recipient for the completed task.
@@ -307,13 +322,10 @@ impl Files {
         let prompt = match picker {
             Picker::Add => "add",
             Picker::Relink(_) => "relink",
-            Picker::Source => "source",
-            Picker::Backup | Picker::Destination(_) => "target",
         };
-        let files = matches!(picker, Picker::Add | Picker::Relink(_));
         let pending = cx.prompt_for_paths(PathPromptOptions {
-            files,
-            directories: !files,
+            files: true,
+            directories: false,
             multiple: matches!(picker, Picker::Add),
             prompt: Some(text(prompt).into()),
         });
@@ -341,9 +353,6 @@ impl Files {
                 let action = match picker {
                     Picker::Add => Action::Add(paths, this.role, this.mode),
                     Picker::Relink(id) => Action::Relink(id, first),
-                    Picker::Backup => Action::Backup(first),
-                    Picker::Source => return this.pick(Picker::Destination(first), window, cx),
-                    Picker::Destination(source) => Action::Restore(source, first),
                 };
                 this.start(action, window, cx);
             });
@@ -495,6 +504,9 @@ impl Files {
             text(role_name(file.role)),
             text(mode_name(file.mode))
         );
+        if file.original_name != file.name {
+            details.push_str(&format!("  /  {} {}", text("original"), file.original_name));
+        }
         if file.missing {
             details.push_str(&format!("  /  {}", text("missing")));
         }
@@ -518,6 +530,7 @@ impl Files {
                         div()
                             .text_size(px(13.))
                             .text_color(rgb(if file.missing { 0xa23423 } else { 0x566976 }))
+                            .truncate()
                             .child(details),
                     ),
             )
@@ -726,7 +739,7 @@ impl Render for Files {
                     .disabled(self.busy)
                     .label(text("backup"))
                     .on_click(
-                        cx.listener(|this, _, window, cx| this.pick(Picker::Backup, window, cx)),
+                        cx.listener(|this, _, _, cx| backup::open(this.db.clone(), false, cx)),
                     ),
             )
             .child(
@@ -735,7 +748,7 @@ impl Render for Files {
                     .disabled(self.busy)
                     .label(text("restore"))
                     .on_click(
-                        cx.listener(|this, _, window, cx| this.pick(Picker::Source, window, cx)),
+                        cx.listener(|this, _, _, cx| backup::open(this.db.clone(), true, cx)),
                     ),
             );
         v_flex()
@@ -797,13 +810,14 @@ pub(super) fn open_files(db: PathBuf, selected: Option<ReferenceId>, cx: &mut Ap
         cx.new(|cx: &mut Context<Files>| {
             let closing = cx.entity();
             window.on_window_should_close(cx, move |_, cx| !closing.read(cx).busy);
+            let mode = preferred_mode(&crate::config::library(&db).unwrap_or_default());
             let mut panel = Files {
                 db,
                 selected,
                 items: Vec::new(),
                 review: None,
                 role: AttachmentRole::Main,
-                mode: AttachmentMode::Managed,
+                mode,
                 message: String::new(),
                 busy: false,
             };
@@ -825,7 +839,7 @@ pub(super) fn open_files(db: PathBuf, selected: Option<ReferenceId>, cx: &mut Ap
 mod tests {
     use super::*;
 
-    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+    pub(super) type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
     #[test]
     fn partial_pdf_batch_keeps_counts_and_explains_a_locked_database() {
@@ -875,8 +889,8 @@ mod tests {
         let target = dir.path().join("restored");
         SqliteStore::open(&db)?;
         assert!(run(&db, None, Action::Refresh(1)).is_err());
-        run(&db, None, Action::Backup(copy.clone()))?;
-        run(&db, None, Action::Restore(copy, target.clone()))?;
+        SqliteStore::open(&db)?.full_backup(&copy, false, |_, _| {})?;
+        SqliteStore::restore_snapshot(&copy, &target, &Default::default())?;
         assert!(target.join("library.sqlite3").is_file());
         Ok(())
     }
@@ -895,7 +909,7 @@ mod tests {
         }
     }
 
-    fn seed_work(db: &Path) -> TestResult<ReferenceId> {
+    pub(super) fn seed_work(db: &Path) -> TestResult<ReferenceId> {
         use reference_application::ReferenceStore;
         use reference_domain::CitationKey;
 
@@ -910,10 +924,31 @@ mod tests {
         Ok(store.insert(&key, &work)?.ok_or("duplicate key")?)
     }
 
-    fn seed_missing(db: &Path, root: &Path) -> TestResult<Attachment> {
+    pub(super) fn seed_missing(db: &Path, root: &Path) -> TestResult<Attachment> {
         let id = seed_work(db)?;
         let mut store = SqliteStore::open(db)?;
         Ok(store.import_attachment(id, root, "missing.pdf", AttachmentRole::Main)?)
+    }
+
+    #[test]
+    fn quick_attachment_respects_the_library_mode_and_naming_rule() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("library.sqlite3");
+        let id = seed_work(&db)?;
+        let path = dir.path().join("article.pdf");
+        std::fs::write(&path, b"%PDF-1.7 paper")?;
+        let settings = crate::config::LibraryConfig {
+            external_pdf: true,
+            pdf_template: "{key}".into(),
+            ..Default::default()
+        };
+        let files = run_configured(&db, Some(id), Action::AttachPdf(path.clone()), &settings)?
+            .items
+            .ok_or("missing list")?;
+        assert_eq!(files[0].mode, AttachmentMode::External);
+        assert_eq!(files[0].original_name, "article.pdf");
+        assert_eq!(files[0].path.canonicalize()?, path.canonicalize()?);
+        Ok(())
     }
 
     #[test]

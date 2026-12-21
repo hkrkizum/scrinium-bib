@@ -1,0 +1,111 @@
+use super::*;
+use crate::files::tests::{TestResult, seed_missing};
+use reference_storage::SqliteStore;
+
+#[test]
+fn preflight_detects_missing_and_requires_specific_partial_permission() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    seed_missing(&db, dir.path())?;
+    let target = dir.path().join("copy");
+    let plan = Plan {
+        target: target.clone(),
+        mode: Mode::Backup { zip: true },
+    };
+    let preview = plan.check(&db)?;
+    assert_eq!(preview.stats.missing, 1);
+    assert!(preview.execute(&db, false, |_, _| {}).is_err());
+    assert!(!target.exists());
+    let result = preview.execute(&db, true, |_, _| {})?;
+    assert!(result.message.contains(text("partial-saved")));
+    assert!(dir.path().join("copy.zip").is_file());
+    assert!(SqliteStore::verify_backup(&target)?.partial);
+    let restored = dir.path().join("new");
+    let recovery = Plan {
+        target: restored.clone(),
+        mode: Mode::Restore {
+            source: target,
+            options: RestoreOptions::default(),
+        },
+    }
+    .check(&db)?;
+    assert_eq!(recovery.stats.missing, 1);
+    assert!(recovery.execute(&db, false, |_, _| {}).is_err());
+    assert!(!restored.exists());
+    SqliteStore::restore_snapshot(
+        &dir.path().join("copy"),
+        &restored,
+        &RestoreOptions {
+            allow_partial: true,
+            ..Default::default()
+        },
+    )?;
+    assert!(restored.join("library.sqlite3").is_file());
+    Ok(())
+}
+
+#[test]
+fn destinations_must_not_replace_existing_work_or_be_inside_the_source() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    SqliteStore::open(&db)?;
+    let target = dir.path().join("copy");
+    let plan = Plan {
+        target: target.clone(),
+        mode: Mode::Backup { zip: true },
+    };
+    std::fs::write(dir.path().join("copy.zip"), b"user data")?;
+    assert!(plan.check(&db).is_err());
+    let preview = Plan {
+        target: target.clone(),
+        mode: Mode::Backup { zip: false },
+    }
+    .check(&db)?;
+    SqliteStore::open(&db)?.full_backup(&target, false, |_, _| {})?;
+    assert!(preview.plan.check(&db).is_err());
+    let restore = Plan {
+        target: target.join("restored"),
+        mode: Mode::Restore {
+            source: target.clone(),
+            options: RestoreOptions::default(),
+        },
+    };
+    assert!(restore.check(&db).is_err());
+    assert_eq!(std::fs::read(dir.path().join("copy.zip"))?, b"user data");
+    assert!(!SqliteStore::verify_backup(&target)?.automatic);
+    Ok(())
+}
+
+#[test]
+fn restoring_uses_the_selected_original_database_as_a_pdf_source() -> TestResult {
+    use crate::files::{Action, run, tests::seed_work};
+    let dir = tempfile::tempdir()?;
+    let live = dir.path().join("original.sqlite3");
+    let current = dir.path().join("library.sqlite3");
+    SqliteStore::open(&current)?;
+    let id = seed_work(&live)?;
+    let pdf = dir.path().join("original.pdf");
+    std::fs::write(&pdf, b"%PDF-1.7 test")?;
+    run(&live, Some(id), Action::AttachPdf(pdf))?;
+    let source = dir.path().join("auto");
+    SqliteStore::open_existing(&live)?.automatic_backup(&source)?;
+    std::fs::rename(&live, dir.path().join("missing-db"))?;
+    for (selected, missing) in [("", 1), (live.to_str().ok_or("path")?, 0)] {
+        let options = RestoreOptions {
+            library: Some(original_path(&current, selected).ok_or("original")?),
+            ..Default::default()
+        };
+        let preview = Plan {
+            target: dir.path().join("restored"),
+            mode: Mode::Restore {
+                source: source.clone(),
+                options,
+            },
+        }
+        .check(&current)?;
+        assert_eq!(preview.stats.missing, missing);
+    }
+    assert!(original_path(&current, "../other.sqlite3").is_none());
+    assert!(!live.exists());
+    Ok(())
+}

@@ -55,6 +55,7 @@ impl LibraryView {
                 cx.stop_propagation();
                 return;
             }
+            crate::backups::activity();
             let delta = event
                 .delta
                 .pixel_delta(px(f32::from(this.prefs.app.row_height)));

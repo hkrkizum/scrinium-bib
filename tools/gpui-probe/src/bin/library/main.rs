@@ -2,6 +2,7 @@
 
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
+mod backups;
 mod classification;
 mod config;
 mod editor_settings;
@@ -49,6 +50,7 @@ fn label(key: &'static str) -> &'static str {
             .chain(include_str!("naming/ja.tsv").lines())
             .chain(include_str!("libraries/ja.tsv").lines())
             .chain(include_str!("settings/ja.tsv").lines())
+            .chain(include_str!("imports/ja.tsv").lines())
             .chain(include_str!("layout/ja.tsv").lines())
             .chain(include_str!("table/ja.tsv").lines())
             .chain(include_str!("view/advanced/ja.tsv").lines())
@@ -323,6 +325,7 @@ impl LibraryView {
         window.on_window_should_close(cx, move |_, cx| {
             let this = closing.read(cx);
             this.copying == 0
+                && !backups::busy()
                 && !this.editor.saving
                 && !this.classification.busy()
                 && cx.windows().len() <= 1
@@ -755,6 +758,7 @@ impl LibraryView {
                     Failure::InvalidKey => "invalid-key",
                     Failure::InvalidTitle => "invalid-title",
                     Failure::Storage
+                    | Failure::Backup
                     | Failure::Busy
                     | Failure::InvalidName
                     | Failure::DuplicateName => error.message("failed"),
