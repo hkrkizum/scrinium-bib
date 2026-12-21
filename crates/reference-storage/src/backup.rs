@@ -8,16 +8,71 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use rusqlite::{Connection, MAIN_DB, OpenFlags, TransactionBehavior, backup::NO_PROGRESS};
+use rusqlite::{Connection, MAIN_DB, OpenFlags, backup::NO_PROGRESS};
 use serde::{Deserialize, Serialize};
 use tempfile::{Builder, TempDir};
 
 use crate::attachments::{digest, library_path, local_entry, local_path, managed_path};
-use crate::{Result, SqliteStore, StorageError::Snapshot, check_schema};
+use crate::{Result, SqliteStore, StorageError::Snapshot};
+
+mod catalog;
+mod recovery;
+mod snapshot;
+pub use crate::backup::snapshot::{BackupStats, RestoreOptions};
 
 const DATABASE: &str = "library.sqlite3";
 const MANIFEST: &str = "manifest.json";
-const SETTINGS: [&str; 2] = [".editor-settings", ".list-settings"];
+fn settings(database: &Path) -> [(&'static str, PathBuf); 3] {
+    let library = if database.file_name().is_some_and(|n| n == DATABASE) {
+        database.with_file_name("library.toml")
+    } else {
+        sibling(database, ".library.toml")
+    };
+    [
+        (
+            "library.sqlite3.editor-settings",
+            sibling(database, ".editor-settings"),
+        ),
+        (
+            "library.sqlite3.list-settings",
+            sibling(database, ".list-settings"),
+        ),
+        ("library.toml", library),
+    ]
+}
+
+fn copy_settings(
+    database: &Path,
+    staged: &Path,
+    files: &mut BTreeMap<String, String>,
+) -> Result<()> {
+    for (name, source) in settings(database) {
+        if local_entry(&source)?.is_some() {
+            require_file(&source)?;
+            let hash = digest(&source)?;
+            copy_checked(&source, &staged.join(name), &hash)?;
+            files.insert(name.into(), hash);
+        }
+    }
+    Ok(())
+}
+
+// SQLite's online backup reads a coherent image, including committed WAL
+// pages. Release it before copying PDFs or inspecting external locations.
+fn copy_database(source: &Path, dest: &Path) -> Result<()> {
+    let reader = Connection::open_with_flags(source, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    reader.backup(MAIN_DB, dest, NO_PROGRESS)?;
+    drop(reader);
+    // Keep a standalone image, even when the source uses WAL.
+    let db = Connection::open_with_flags(dest, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    let mode: String = db.query_row("PRAGMA journal_mode=DELETE", [], |r| r.get(0))?;
+    if mode != "delete" {
+        return Err(Snapshot);
+    }
+    drop(db);
+    File::options().write(true).open(dest)?.sync_all()?;
+    Ok(())
+}
 
 /// Completed snapshot or restored library, including records in the trash.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -58,6 +113,16 @@ fn require_file(path: &Path) -> Result<()> {
     Ok(())
 }
 
+fn real_directory(path: &Path) -> Result<()> {
+    local_path(path)?;
+    for ancestor in std::path::absolute(path)?.ancestors() {
+        if !local_entry(ancestor)?.is_some_and(|m| m.is_dir()) {
+            return Err(Snapshot);
+        }
+    }
+    Ok(())
+}
+
 fn copy_checked(source: &Path, destination: &Path, expected: &str) -> Result<()> {
     require_file(source)?;
     // Use a newly created file rather than inheriting source permissions.
@@ -78,6 +143,7 @@ fn stage_in_parent(destination: &Path) -> Result<TempDir> {
         return Err(Snapshot);
     }
     let parent = destination.parent().ok_or(Snapshot)?;
+    real_directory(parent)?;
     Ok(Builder::new()
         .prefix(".scrinium-snapshot-")
         .tempdir_in(parent)?)
@@ -155,15 +221,7 @@ fn copy_contents(
             _ => return Err(Snapshot),
         }
     }
-    for suffix in SETTINGS {
-        let source = sibling(source_db, suffix);
-        if local_entry(&source)?.is_some() {
-            require_file(&source)?;
-            let hash = digest(&source)?;
-            copy_checked(&source, &sibling(&staged_db, suffix), &hash)?;
-            manifest.files.insert(format!("{DATABASE}{suffix}"), hash);
-        }
-    }
+    copy_settings(source_db, staged, &mut manifest.files)?;
     #[cfg(unix)]
     File::open(target_files)?.sync_all()?;
     Ok((manifest, unavailable))
@@ -185,23 +243,13 @@ impl SqliteStore {
     pub fn backup_to(&mut self, target: impl AsRef<Path>) -> Result<BackupReport> {
         let target = std::path::absolute(target)?;
         let staged = stage_in_parent(&target)?;
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        check_schema(&tx, false)?;
-        // Hold the write reservation until all managed files are verified.
-        // A separate reader includes committed WAL frames in the backup.
-        let source = library_path(&tx)?;
-        let reader = Connection::open_with_flags(source, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        let dest = staged.path().join(DATABASE);
-        reader.backup(MAIN_DB, &dest, NO_PROGRESS)?;
-        File::options().write(true).open(&dest)?.sync_all()?;
+        let source = library_path(&self.db)?;
+        copy_database(source, &staged.path().join(DATABASE))?;
         let (manifest, unavailable) = copy_contents(source, staged.path(), None)?;
         let file = File::create_new(staged.path().join(MANIFEST))?;
         serde_json::to_writer_pretty(&file, &manifest).map_err(|_| Snapshot)?;
         file.sync_all()?;
         drop(file);
-        tx.commit()?;
         publish(staged, &target)?;
         Ok(report(&target, &manifest, unavailable))
     }
@@ -212,7 +260,10 @@ impl SqliteStore {
         source: impl AsRef<Path>,
         target: impl AsRef<Path>,
     ) -> Result<BackupReport> {
-        let source = source.as_ref();
+        Self::restore_snapshot(source.as_ref(), target.as_ref(), &RestoreOptions::default())
+    }
+
+    fn restore_legacy(source: &Path, target: &Path) -> Result<BackupReport> {
         local_path(source)?;
         if !local_entry(source)?.is_some_and(|meta| meta.is_dir()) {
             return Err(Snapshot);

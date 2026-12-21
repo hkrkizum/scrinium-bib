@@ -1,0 +1,374 @@
+mod support;
+
+use std::{fs, path::Path};
+
+use reference_application::{ReferenceStore, TrashStore};
+use reference_domain::{CitationKey, ReferenceId};
+use reference_storage::{AttachmentMode as Mode, AttachmentRole as Role, SqliteStore};
+use support::{TestResult, fixtures};
+
+const FIRST: &[u8] = b"%PDF-1.7\nfirst\n%%EOF";
+const LINK: &[u8] = b"%PDF-1.6\nsecond\n%%EOF";
+
+fn library(root: &Path) -> TestResult<SqliteStore> {
+    let mut store = SqliteStore::open(root.join("library.sqlite3"))?;
+    let [sample, _, _] = fixtures()?;
+    let mut work = sample.bibliography();
+    work.title = r#"A <script>alert("oops")</script> & sample"#.into();
+    let key = CitationKey::new(sample.id).ok_or("invalid key")?;
+    let id = store.insert(&key, &work)?.ok_or("duplicate key")?;
+    fs::write(root.join("external.pdf"), LINK)?;
+    fs::write(root.join("owned.pdf"), FIRST)?;
+    store.attach(id, root.join("owned.pdf"), Role::Main, Mode::Managed)?;
+    store.attach(
+        id,
+        root.join("external.pdf"),
+        Role::Supplement,
+        Mode::External,
+    )?;
+    fs::write(root.join("library.toml"), b"version = 1")?;
+    fs::write(root.join("library.sqlite3.list-settings"), b"settings")?;
+    store.move_to_trash(&[id])?;
+    Ok(store)
+}
+
+#[test]
+fn full_snapshot_saves_external_pdfs_and_offline_catalog_including_trash() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let store = library(root)?;
+    let stats = store.backup_preflight()?;
+    assert_eq!(
+        (
+            stats.works,
+            stats.trashed,
+            stats.managed,
+            stats.external,
+            stats.missing
+        ),
+        (1, 1, 1, 1, 0)
+    );
+    assert_eq!(stats.bytes, (FIRST.len() + LINK.len()) as u64);
+    let full = root.join("snapshot");
+    let progress = std::cell::Cell::new((0, 0));
+    store.full_backup(&full, false, |n, total| progress.set((n, total)))?;
+    assert_eq!(progress.get(), (2, 2));
+    let info = SqliteStore::verify_backup(&full)?;
+    assert_eq!(stats.fingerprint, info.fingerprint);
+    assert_eq!(info, SqliteStore::backup_info(&full)?);
+    assert!(!info.partial && !info.automatic);
+    assert!(full.join("library.toml").is_file());
+    let html = fs::read_to_string(full.join("README.html"))?;
+    assert!(html.contains("study2024a") && html.contains("attachments/"));
+    assert!(!html.contains("<script>alert") && !html.contains(root.to_string_lossy().as_ref()));
+    let manifest = fs::read_to_string(full.join("manifest.json"))?;
+    assert!(manifest.contains("external.pdf"));
+    fs::remove_file(root.join("external.pdf"))?;
+    let dest = root.join("restored");
+    let report = SqliteStore::restore_snapshot(&full, &dest, &Default::default())?;
+    assert_eq!((report.managed, report.external, report.missing), (2, 0, 0));
+    let restored = SqliteStore::open(report.database)?;
+    let files = restored.attachments(ReferenceId(1))?;
+    assert!(
+        files
+            .iter()
+            .all(|f| f.mode == Mode::Managed && f.path.starts_with(&dest))
+    );
+    assert_eq!(fs::read(&files[0].path)?, FIRST);
+    assert_eq!(fs::read(&files[1].path)?, LINK);
+    assert_eq!(fs::read(dest.join("library.toml"))?, b"version = 1");
+    assert_eq!(
+        fs::read(dest.join("library.sqlite3.list-settings"))?,
+        b"settings"
+    );
+    Ok(())
+}
+
+#[test]
+fn automatic_snapshots_exclude_pdf_bytes_and_require_a_matching_rescue_source() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let store = library(root)?;
+    let auto = root.join("automatic");
+    let full = root.join("full");
+    store.automatic_backup(&auto)?;
+    assert!(!auto.join("attachments").exists() && !auto.join("library.sqlite3.files").exists());
+    let stats = SqliteStore::verify_backup(&auto)?;
+    assert!(stats.automatic && !stats.partial);
+    assert_eq!(stats.fingerprint, store.backup_preflight()?.fingerprint);
+    assert_eq!(
+        SqliteStore::restore_preflight(&auto, &Default::default())?.missing,
+        2
+    );
+    let dest = root.join("new");
+    assert!(SqliteStore::restore_snapshot(&auto, &dest, &Default::default()).is_err());
+    assert!(!dest.exists());
+    store.full_backup(&full, false, |_, _| {})?;
+    let mut options = reference_storage::RestoreOptions {
+        library: Some(root.join("library.sqlite3")),
+        ..Default::default()
+    };
+    assert_eq!(SqliteStore::restore_preflight(&auto, &options)?.missing, 0);
+    fs::remove_file(root.join("external.pdf"))?;
+    assert_eq!(SqliteStore::restore_preflight(&auto, &options)?.missing, 1);
+    options.rescue = Some(full);
+    let restored = SqliteStore::restore_snapshot(&auto, &dest, &options)?;
+    assert_eq!(restored.managed, 2);
+    assert_eq!(
+        fs::read(
+            SqliteStore::open(restored.database)?.attachments(ReferenceId(1))?[1]
+                .path
+                .clone()
+        )?,
+        LINK
+    );
+    fs::write(auto.join("extra"), b"user file")?;
+    assert!(SqliteStore::verify_backup(&auto).is_err());
+    Ok(())
+}
+
+#[test]
+fn changed_or_missing_pdfs_require_explicit_partial_consent_before_publication() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let store = library(root)?;
+    let full = root.join("full");
+    fs::write(root.join("external.pdf"), FIRST)?;
+    assert_eq!(store.full_backup_preflight()?.missing, 1);
+    assert!(store.full_backup(&full, false, |_, _| {}).is_err());
+    assert!(!full.exists());
+    fs::remove_file(root.join("external.pdf"))?;
+    assert_eq!(store.backup_preflight()?.missing, 1);
+    store.full_backup(&full, true, |_, _| {})?;
+    let stats = SqliteStore::verify_backup(&full)?;
+    assert!(stats.partial && !stats.automatic);
+    assert_eq!(stats.missing, 1);
+    let dest = root.join("restored");
+    assert!(SqliteStore::restore_snapshot(&full, &dest, &Default::default()).is_err());
+    let options = reference_storage::RestoreOptions {
+        allow_partial: true,
+        ..Default::default()
+    };
+    let report = SqliteStore::restore_snapshot(&full, &dest, &options)?;
+    assert_eq!(report.missing, 1);
+    let files = SqliteStore::open(report.database)?.attachments(ReferenceId(1))?;
+    assert!(files[1].missing);
+    Ok(())
+}
+
+#[test]
+fn snapshot_releases_the_live_writer_before_copying_and_detects_wal_and_setting_changes()
+-> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let store = library(root)?;
+    let db = root.join("library.sqlite3");
+    let writer = rusqlite::Connection::open(&db)?;
+    writer.busy_timeout(std::time::Duration::ZERO)?;
+    writer.execute_batch("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;")?;
+    let before = store.backup_preflight()?;
+    let target = root.join("wal");
+    store.full_backup(&target, false, |done, _| {
+        if done == 1 {
+            assert!(
+                writer
+                    .execute(
+                        "INSERT INTO labels(kind,name) VALUES('tag','Concurrent')",
+                        []
+                    )
+                    .is_ok()
+            );
+        }
+    })?;
+    let saved = SqliteStore::verify_backup(&target)?;
+    assert_eq!(before.fingerprint, saved.fingerprint);
+    let after = store.backup_preflight()?;
+    assert_ne!(before.fingerprint, after.fingerprint);
+    assert_eq!(after.fingerprint, store.backup_preflight()?.fingerprint);
+    fs::write(root.join("library.toml"), "version = 2")?;
+    assert_ne!(after.fingerprint, store.backup_preflight()?.fingerprint);
+    let copy = SqliteStore::restore_from(&target, root.join("new"))?;
+    let archived = rusqlite::Connection::open(copy.database)?;
+    let count: i64 = archived.query_row("SELECT count(*) FROM labels", [], |r| r.get(0))?;
+    assert_eq!(count, 0);
+    Ok(())
+}
+
+#[test]
+fn automatic_rescue_can_use_original_managed_files_after_live_database_is_lost() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let store = library(root)?;
+    let target = root.join("auto");
+    store.automatic_backup(&target)?;
+    drop(store);
+    let old = root.join("library.sqlite3");
+    fs::remove_file(&old)?;
+    let options = reference_storage::RestoreOptions {
+        library: Some(old),
+        allow_partial: true,
+        ..Default::default()
+    };
+    let restored = SqliteStore::restore_snapshot(&target, &root.join("new"), &options)?;
+    assert_eq!((restored.managed, restored.missing), (1, 1));
+    let files = SqliteStore::open(restored.database)?.attachments(ReferenceId(1))?;
+    assert_eq!(fs::read(&files[0].path)?, FIRST);
+    assert!(files[1].missing);
+    Ok(())
+}
+
+#[test]
+fn verify_rejects_modified_files_and_relink_requires_exact_original() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let store = library(root)?;
+    let target = root.join("full");
+    store.full_backup(&target, false, |_, _| {})?;
+    let options = reference_storage::RestoreOptions {
+        relink: true,
+        ..Default::default()
+    };
+    let report = SqliteStore::restore_snapshot(&target, &root.join("same"), &options)?;
+    assert_eq!((report.managed, report.external), (1, 1));
+    fs::write(root.join("external.pdf"), FIRST)?;
+    let fallback = SqliteStore::restore_snapshot(&target, &root.join("changed"), &options)?;
+    assert_eq!((fallback.managed, fallback.external), (2, 0));
+    assert_eq!(fs::read(root.join("external.pdf"))?, FIRST);
+    let dest = root.join("unused");
+    for name in [
+        "library.sqlite3",
+        "library.toml",
+        "library.sqlite3.list-settings",
+        "README.html",
+        "manifest.json",
+        "attachments/study2024a/study2024a.pdf",
+        "attachments/study2024a/study2024a_suppl_01.pdf",
+    ] {
+        let path = target.join(name);
+        let original = fs::read(&path)?;
+        fs::write(&path, b"changed")?;
+        assert!(SqliteStore::verify_backup(&target).is_err(), "{name}");
+        assert!(SqliteStore::restore_from(&target, &dest).is_err(), "{name}");
+        assert!(!dest.exists());
+        fs::write(path, original)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn zip_files_are_relative_portable_unique_and_roundtrip_without_overwrite() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let mut store = library(root)?;
+    let [fixture, _, _] = fixtures()?;
+    for key in ["../out", "CON", "STUDY2024A", "..\\out"] {
+        let id = store
+            .insert(
+                &CitationKey::new(key).ok_or("key")?,
+                &fixture.bibliography(),
+            )?
+            .ok_or("duplicate")?;
+        store.attach(id, root.join("owned.pdf"), Role::Main, Mode::Managed)?;
+    }
+    let target = root.join("full");
+    store.full_backup(&target, false, |_, _| {})?;
+    let file = root.join("full.zip");
+    SqliteStore::export_backup_zip(&target, &file)?;
+    assert!(SqliteStore::export_backup_zip(&target, &file).is_err());
+    let mut zip = zip::ZipArchive::new(fs::File::open(file)?)?;
+    let mut seen = std::collections::BTreeSet::new();
+    for name in zip.file_names() {
+        assert!(seen.insert(name.to_ascii_lowercase()));
+        assert!(
+            !name.starts_with('/')
+                && !name.contains("..")
+                && !name.contains('\\')
+                && !name.contains("/CON/")
+        );
+    }
+    let extracted = root.join("extracted");
+    zip.extract(&extracted)?;
+    assert_eq!(
+        SqliteStore::verify_backup(&target)?,
+        SqliteStore::verify_backup(&extracted)?
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn verify_rejects_symlinks_even_when_the_bytes_match() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let store = library(root)?;
+    for auto in [false, true] {
+        let target = root.join(if auto { "automatic" } else { "manual" });
+        if auto {
+            store.automatic_backup(&target)?;
+        } else {
+            store.full_backup(&target, false, |_, _| {})?;
+        }
+        let name = if auto {
+            "library.toml"
+        } else {
+            "attachments/study2024a"
+        };
+        let old = target.join(name);
+        let moved = root.join(if auto { "settings" } else { "moved" });
+        fs::rename(&old, &moved)?;
+        std::os::unix::fs::symlink(&moved, &old)?;
+        assert!(SqliteStore::verify_backup(&target).is_err());
+        assert!(SqliteStore::restore_from(&target, root.join("restore")).is_err());
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn restoration_refuses_a_linked_destination_parent() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let store = library(root)?;
+    let source = root.join("full");
+    store.full_backup(&source, false, |_, _| {})?;
+    let alias = root.join("alias");
+    std::os::unix::fs::symlink(root, &alias)?;
+    assert!(SqliteStore::restore_from(&source, alias.join("new")).is_err());
+    assert!(!root.join("new").exists());
+    Ok(())
+}
+
+#[test]
+fn safe_non_ascii_keys_remain_readable_and_missing_imports_stay_relinkable() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let mut store = SqliteStore::open(root.join("data.sqlite"))?;
+    let [fixture, _, _] = fixtures()?;
+    let name = "\u{5c71}\u{7530}2026";
+    let key = CitationKey::new(name).ok_or("bad key")?;
+    let id = store
+        .insert(&key, &fixture.bibliography())?
+        .ok_or("duplicate")?;
+    let paper = root.join("main.pdf");
+    fs::write(&paper, FIRST)?;
+    store.attach(id, &paper, Role::Main, Mode::Managed)?;
+    store.import_attachment(id, root, "absent.pdf", Role::Supplement)?;
+    let target = root.join("partial");
+    assert!(store.full_backup(&target, false, |_, _| {}).is_err());
+    store.full_backup(&target, true, |_, _| {})?;
+    assert!(
+        target
+            .join(format!("attachments/{name}/{name}.pdf"))
+            .is_file()
+    );
+    let options = reference_storage::RestoreOptions {
+        allow_partial: true,
+        ..Default::default()
+    };
+    let report = SqliteStore::restore_snapshot(&target, &root.join("new"), &options)?;
+    let mut restored = SqliteStore::open(report.database)?;
+    let missing = &restored.attachments(id)?[1];
+    assert!(missing.missing);
+    assert!(!restored.relink_attachment(missing.id, &paper)?.missing);
+    Ok(())
+}

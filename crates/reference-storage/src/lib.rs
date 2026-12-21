@@ -16,7 +16,7 @@ mod viewport;
 mod writers;
 
 pub use crate::attachments::{Attachment, AttachmentMode, AttachmentReview, AttachmentRole};
-pub use crate::backup::BackupReport;
+pub use crate::backup::{BackupReport, BackupStats, RestoreOptions};
 
 use std::path::Path;
 
@@ -101,7 +101,8 @@ impl SqliteStore {
         db.pragma_update(None, "foreign_keys", true)?;
         index::register_functions(&db)?;
         let tx = writers::foreground(&mut db)?;
-        if !create && tx.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))? == 0 {
+        if !create && tx.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))? == 0
+        {
             return Err(StorageError::UnsupportedSchema(0));
         }
         check_schema(&tx, true)?;

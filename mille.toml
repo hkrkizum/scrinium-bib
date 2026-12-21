@@ -63,6 +63,8 @@ external_allow = [
   "sha2",
   "tempfile",
   "thiserror",
+  "time",
+  "zip",
   "unicode_normalization",
 ]
 external_mode = "opt-in"

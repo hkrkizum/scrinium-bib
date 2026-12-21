@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Scrinium Bib バックアップ</title>
+<style>
+body{font:16px/1.7 system-ui,sans-serif;background:#f4f7f8;color:#243845;margin:0}
+main{max-width:1100px;margin:auto;padding:2rem}h1,h2,a{color:#115f55}
+section{background:white;border:1px solid #d3dfe1;border-radius:12px;padding:1.2rem;margin-top:1.5rem;overflow:auto}
+h2{margin:0}strong{color:#90361e}pre{overflow:auto}table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:.6rem;border-bottom:1px solid #d3dfe1;overflow-wrap:anywhere}
+input{font:inherit;padding:.4rem;max-width:95%;margin:.6rem 0}
+body:not(.automatic) .automatic,body:not(.partial) .partial,body:not(.full) .full,body.automatic #catalog{display:none}
+</style>
+</head>
+<body class="{type}"><main>
+<p>Scrinium Bib {app}　／　{date}（UTC）</p>
+<h1>ライブラリのバックアップ</h1>
+<p class="automatic"><strong>自動保存。PDF 本体は含みません。</strong> 元のライブラリの PDF や，手動バックアップを別途保管してください。</p>
+<p class="partial"><strong>一部の PDF がありません。</strong> 欠落分は元の保存先または別のバックアップから回収してください。</p>
+<p class="full">手動保存。管理コピーと外部リンク先の PDF を含みます。</p>
+<section><h2>保存内容</h2>
+<p>文献 {works} 件（うちごみ箱 {trash} 件）　管理コピー {managed} 件　外部リンク {external} 件　欠落 {missing} 件</p>
+<p>保存時に利用できた PDF の合計は {bytes} バイトです。データベースには取込原文や元のパスが含まれます。機密資料として保管してください。</p>
+</section>
+<section><h2>復元と救出</h2>
+<p>このフォルダーを変更せずに保管してください。ZIP は先に展開し，アプリの復元画面でこのフォルダーと，別の空の復元先を指定します。元のライブラリを上書きしません。</p>
+<p>アプリが使えないときは，library.sqlite3 のコピーを SQLite で読み取り専用で開きます。manifest.json にファイルの SHA-256 と PDF の対応を記録しています。設定ファイルがある場合は library.toml も保管してください。</p>
+<pre>sqlite3 -readonly library.sqlite3
+SELECT id, citation_key, title, year FROM works;
+SELECT work_id, name, mode, path, sha256 FROM attachments;</pre>
+</section>
+<section id="catalog"><h2>オフライン文献一覧</h2>
+<p>文献ごとに attachments 内の PDF を開けます。検索欄またはブラウザーのページ内検索を使ってください。</p>
+<label>絞り込み　<input id="search" type="search" placeholder="引用キー，表題，著者，年"></label>
+<script>
+document.getElementById('search').addEventListener('input',function(){
+ const q=this.value.normalize('NFKC').toLowerCase();
+ for(const row of document.querySelectorAll('tbody tr'))row.hidden=!row.textContent.normalize('NFKC').toLowerCase().includes(q);
+});
+</script>
+<table><thead><tr><th>引用キー</th><th>表題</th><th>著者</th><th>年</th><th>状態</th><th>PDF</th></tr></thead>

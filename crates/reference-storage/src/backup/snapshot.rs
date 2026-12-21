@@ -1,0 +1,409 @@
+//! Portable backups with explicit PDF coverage and recovery policy.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::backup::BackupReport;
+use crate::{Result, SqliteStore, StorageError::Snapshot};
+
+/// Counts include works in the trash. Byte sizes exclude directory overhead.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BackupStats {
+    /// Total references.
+    pub works: u64,
+    /// Subset currently in the trash.
+    pub trashed: u64,
+    /// Library-owned PDF associations.
+    pub managed: u64,
+    /// External PDF associations.
+    pub external: u64,
+    /// Unavailable PDFs, including unresolved imports.
+    pub missing: u64,
+    /// Bytes in available PDFs.
+    pub bytes: u64,
+    /// Bytes in the SQLite image.
+    pub database_bytes: u64,
+    /// The snapshot intentionally omits all PDFs.
+    pub automatic: bool,
+    /// A manual snapshot explicitly omitted one or more unavailable PDFs.
+    pub partial: bool,
+    /// Creation time in UTC seconds since the Unix epoch.
+    pub created: i64,
+    /// Hash of the canonical library location.
+    pub library_id: String,
+    /// Hash of the SQLite image and per-library settings.
+    pub fingerprint: String,
+    /// Recorded PDF digests, or verified captured digests for manual backups.
+    pub pdf_hashes: Vec<String>,
+    /// Bytes for each digest in PDF order, zero when unavailable.
+    pub pdf_sizes: Vec<u64>,
+}
+
+/// Recovery sources and explicit exceptions to complete managed recovery.
+#[derive(Clone, Debug, Default)]
+pub struct RestoreOptions {
+    /// Live library database whose PDF files may be used.
+    pub library: Option<PathBuf>,
+    /// Another full backup containing matching PDFs.
+    pub rescue: Option<PathBuf>,
+    /// Keep verified original external links instead of making managed copies.
+    pub relink: bool,
+    /// Retain unresolved attachments when their bytes cannot be recovered.
+    pub allow_partial: bool,
+}
+
+use crate::attachments::{digest, library_path, local_entry, relative_source};
+use crate::backup::{
+    DATABASE, MANIFEST,
+    catalog::{self, Catalog, Pdf},
+    copy_checked, copy_database, copy_settings, publish, require_file, settings, stage_in_parent,
+};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs::{self, File},
+    io::Write,
+};
+
+const README: &str = "README.html";
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Archive {
+    version: u32,
+    pub stats: BackupStats,
+    pub files: BTreeMap<String, String>,
+    pub attachments: Vec<Pdf>,
+}
+
+fn hash(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn fingerprint(files: &BTreeMap<String, String>) -> Result<String> {
+    let mut components = vec![files.get(DATABASE).ok_or(Snapshot)?.clone()];
+    for (name, _) in settings(Path::new(DATABASE)) {
+        components.push(files.get(name).cloned().unwrap_or_default());
+    }
+    Ok(hash(components.join("/").as_bytes()))
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Operation {
+    Estimate,
+    Check,
+    Automatic,
+    Full { allow_partial: bool },
+}
+
+fn available(pdf: &Pdf, database: &Path, check: bool) -> Result<Option<(PathBuf, u64)>> {
+    let Some(path) = pdf.original_file(database)? else {
+        return Ok(None);
+    };
+    let Some(meta) = local_entry(&path)? else {
+        return Ok(None);
+    };
+    if !meta.is_file() || (check && Some(digest(&path)?) != pdf.sha256) {
+        return Ok(None);
+    }
+    Ok(Some((path, meta.len())))
+}
+
+impl BackupStats {
+    fn add_pdf(&mut self, pdf: &Pdf, include_missing: bool) -> Result<()> {
+        if pdf.external {
+            self.external += 1;
+        } else {
+            self.managed += 1;
+        }
+        if let Some(size) = pdf.bytes {
+            self.bytes = self.bytes.checked_add(size).ok_or(Snapshot)?;
+        } else {
+            self.missing += 1;
+        }
+        if let Some(digest) = &pdf.sha256
+            && (include_missing || pdf.bytes.is_some())
+        {
+            self.pdf_hashes.push(digest.clone());
+            self.pdf_sizes.push(pdf.bytes.unwrap_or_default());
+        }
+        Ok(())
+    }
+}
+
+impl Archive {
+    fn create(
+        database: &Path,
+        staged: &Path,
+        op: Operation,
+        progress: impl Fn(u64, u64),
+    ) -> Result<Self> {
+        let image = staged.join(DATABASE);
+        copy_database(database, &image)?;
+        let full = matches!(op, Operation::Full { .. });
+        let catalog = Catalog::read(&image, full)?;
+        let mut files = BTreeMap::from([(DATABASE.into(), digest(&image)?)]);
+        copy_settings(database, staged, &mut files)?;
+        let mut stats = BackupStats {
+            works: catalog.works.len() as u64,
+            trashed: catalog.trashed(),
+            database_bytes: fs::metadata(&image)?.len(),
+            automatic: op == Operation::Automatic,
+            created: time::OffsetDateTime::now_utc().unix_timestamp(),
+            library_id: SqliteStore::backup_identity(database)?,
+            fingerprint: fingerprint(&files)?,
+            ..Default::default()
+        };
+        let Catalog { works, mut pdfs } = catalog;
+        let total = pdfs.len() as u64;
+        let partial_allowed = matches!(
+            op,
+            Operation::Full {
+                allow_partial: true
+            }
+        );
+        for (i, pdf) in pdfs.iter_mut().enumerate() {
+            // An inaccessible source counts as missing. A complete snapshot
+            // still checks every copied byte against the recorded digest.
+            let candidate =
+                available(pdf, database, op == Operation::Check || partial_allowed).unwrap_or(None);
+            if let Some((source, size)) = candidate {
+                if full {
+                    let dest = staged.join(&pdf.relative);
+                    let parent = dest.parent().ok_or(Snapshot)?;
+                    fs::create_dir_all(parent)?;
+                    let sha = pdf.sha256.as_deref().ok_or(Snapshot)?;
+                    copy_checked(&source, &dest, sha)?;
+                    files.insert(pdf.relative.clone(), sha.to_owned());
+                }
+                pdf.bytes = Some(size);
+            } else if full && !partial_allowed {
+                return Err(Snapshot);
+            }
+            stats.add_pdf(pdf, !full)?;
+            progress(i as u64 + 1, total);
+        }
+        stats.partial = full && stats.missing > 0;
+        let mut archive = Self {
+            version: 2,
+            stats,
+            files,
+            attachments: pdfs,
+        };
+        if full || op == Operation::Automatic {
+            let html = catalog::readme(&archive, &works)?;
+            let mut readme = File::create_new(staged.join(README))?;
+            readme.write_all(html.as_bytes())?;
+            readme.sync_all()?;
+            archive.files.insert(README.into(), hash(html.as_bytes()));
+            let file = File::create_new(staged.join(MANIFEST))?;
+            serde_json::to_writer_pretty(&file, &archive).map_err(|_| Snapshot)?;
+            file.sync_all()?;
+        }
+        Ok(archive)
+    }
+
+    pub fn report(&self, target: &Path) -> BackupReport {
+        let s = &self.stats;
+        BackupReport {
+            database: target.join(DATABASE),
+            works: s.works,
+            managed: s.managed,
+            external: s.external,
+            missing: s.missing,
+        }
+    }
+}
+
+// The manifest is not a source of path names. Reconstruct names from the
+// verified database and reject any extra entries, including nested links.
+fn check_layout(source: &Path, valid: &BTreeMap<String, String>) -> Result<()> {
+    let mut expected = BTreeSet::from([PathBuf::from(MANIFEST)]);
+    let mut directories = BTreeSet::from([PathBuf::new()]);
+    for name in valid.keys() {
+        let path = Path::new(name);
+        expected.insert(path.to_owned());
+        for parent in path.ancestors().skip(1) {
+            directories.insert(parent.to_owned());
+        }
+    }
+    for dir in &directories {
+        let root = source.join(dir);
+        if !local_entry(&root)?.is_some_and(|m| m.is_dir()) {
+            return Err(Snapshot);
+        }
+        for entry in fs::read_dir(root)? {
+            let entry = entry?;
+            let path = dir.join(entry.file_name());
+            let meta = local_entry(&entry.path())?.ok_or(Snapshot)?;
+            if !(meta.is_file() && expected.remove(&path)
+                || meta.is_dir() && directories.contains(&path))
+            {
+                return Err(Snapshot);
+            }
+        }
+    }
+    if !expected.is_empty() {
+        return Err(Snapshot);
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub(super) enum Header {
+    Current(Box<Archive>),
+    Legacy(super::Manifest),
+}
+
+pub(super) fn header(source: &Path) -> Result<Header> {
+    super::real_directory(source)?;
+    let file = source.join(MANIFEST);
+    require_file(&file)?;
+    let header: Header = serde_json::from_reader(File::open(file)?).map_err(|_| Snapshot)?;
+    match &header {
+        Header::Legacy(m) if m.version == 1 => Ok(header),
+        Header::Current(a) if a.version == 2 => Ok(header),
+        _ => Err(Snapshot),
+    }
+}
+
+impl Archive {
+    // Work on a private image to avoid creating SQLite sidecars in the archive
+    // or opening unverified sidecars supplied with an untrusted database.
+    pub fn verify(&self, source: &Path, staged: &Path) -> Result<()> {
+        let image = staged.join(DATABASE);
+        let hash = self.files.get(DATABASE).ok_or(Snapshot)?;
+        copy_checked(&source.join(DATABASE), &image, hash)?;
+        let catalog = Catalog::read(&image, false)?;
+        let mut files = BTreeMap::from([(DATABASE.into(), hash.clone())]);
+        copy_settings(&source.join(DATABASE), staged, &mut files)?;
+        let mut stats = BackupStats {
+            works: catalog.works.len() as u64,
+            trashed: catalog.trashed(),
+            database_bytes: fs::metadata(&image)?.len(),
+            automatic: self.stats.automatic,
+            fingerprint: fingerprint(&files)?,
+            created: self.stats.created,
+            library_id: self.stats.library_id.clone(),
+            ..Default::default()
+        };
+        if catalog.pdfs.len() != self.attachments.len() {
+            return Err(Snapshot);
+        }
+        for (mut expected, pdf) in catalog.pdfs.into_iter().zip(&self.attachments) {
+            expected.bytes = pdf.bytes;
+            if &expected != pdf || pdf.bytes.is_some() && pdf.sha256.is_none() {
+                return Err(Snapshot);
+            }
+            if !stats.automatic
+                && let Some(size) = pdf.bytes
+            {
+                let (_, path) = relative_source(source, Path::new(&expected.relative))?;
+                require_file(&path)?;
+                let sha = digest(&path)?;
+                if size != fs::metadata(&path)?.len() || Some(&sha) != pdf.sha256.as_ref() {
+                    return Err(Snapshot);
+                }
+                files.insert(expected.relative, sha);
+            }
+            stats.add_pdf(pdf, stats.automatic)?;
+        }
+        stats.partial = !stats.automatic && stats.missing > 0;
+        let readme = source.join(README);
+        require_file(&readme)?;
+        files.insert(README.into(), digest(&readme)?);
+        if stats != self.stats || files != self.files {
+            return Err(Snapshot);
+        }
+        check_layout(source, &files)
+    }
+}
+
+impl SqliteStore {
+    /// Stable location identifier for retention, without exposing the path.
+    pub fn backup_identity(path: &Path) -> Result<String> {
+        let canonical = fs::canonicalize(path)?;
+        Ok(hash(canonical.as_os_str().as_encoded_bytes()))
+    }
+
+    fn inspect_live(&self, op: Operation) -> Result<BackupStats> {
+        let tmp = tempfile::tempdir()?;
+        Ok(Archive::create(library_path(&self.db)?, tmp.path(), op, |_, _| {})?.stats)
+    }
+
+    /// Estimate space and coverage using file metadata, without reading PDFs.
+    pub fn backup_preflight(&self) -> Result<BackupStats> {
+        self.inspect_live(Operation::Estimate)
+    }
+
+    /// Verify current PDF hashes before requesting partial backup consent.
+    pub fn full_backup_preflight(&self) -> Result<BackupStats> {
+        self.inspect_live(Operation::Check)
+    }
+
+    fn snapshot(
+        &self,
+        target: &Path,
+        op: Operation,
+        progress: impl Fn(u64, u64),
+    ) -> Result<BackupReport> {
+        let target = std::path::absolute(target)?;
+        let staged = stage_in_parent(&target)?;
+        let archive = Archive::create(library_path(&self.db)?, staged.path(), op, progress)?;
+        publish(staged, &target)?;
+        Ok(archive.report(&target))
+    }
+
+    /// Save a portable SQLite image and per-library preferences without PDFs.
+    pub fn automatic_backup(&self, target: impl AsRef<Path>) -> Result<BackupReport> {
+        self.snapshot(target.as_ref(), Operation::Automatic, |_, _| {})
+    }
+
+    /// Archive both managed and external PDFs, reporting completed and total counts.
+    pub fn full_backup(
+        &self,
+        target: impl AsRef<Path>,
+        allow_partial: bool,
+        progress: impl Fn(u64, u64),
+    ) -> Result<BackupReport> {
+        self.snapshot(target.as_ref(), Operation::Full { allow_partial }, progress)
+    }
+
+    /// Read manifest statistics without verifying file contents.
+    pub fn backup_info(source: &Path) -> Result<BackupStats> {
+        match header(source)? {
+            Header::Current(a) => Ok(a.stats),
+            Header::Legacy(m) => Ok(BackupStats {
+                works: m.works,
+                managed: m.managed,
+                external: m.external,
+                missing: m.unresolved,
+                ..Default::default()
+            }),
+        }
+    }
+
+    /// Check the complete, closed set of files before relying on a snapshot.
+    pub fn verify_backup(source: &Path) -> Result<BackupStats> {
+        let tmp = tempfile::tempdir()?;
+        match header(source)? {
+            Header::Current(a) => {
+                a.verify(source, tmp.path())?;
+                Ok(a.stats)
+            }
+            Header::Legacy(_) => {
+                let report = Self::restore_legacy(source, &tmp.path().join("legacy"))?;
+                Ok(BackupStats {
+                    missing: report.missing,
+                    ..Self::backup_info(source)?
+                })
+            }
+        }
+    }
+}
