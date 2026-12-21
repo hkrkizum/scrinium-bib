@@ -604,3 +604,248 @@ fn missing_library_at_confirmation_is_not_replaced_with_an_empty_one() -> TestRe
     assert!(!db.exists());
     Ok(())
 }
+
+fn replay_separated_sources(format: Format, data: &str) -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("library");
+    let file = tmp.path().join("input");
+    let library = Library::new(SqliteStore::open(&db)?);
+    fs::write(&file, data)?;
+    let read = || transfer::preview(&db, &file, format, "same-source", None);
+    let first = read()?;
+    assert_eq!(first.rows.len(), 2);
+    let cancel = AtomicBool::new(false);
+    let saved = transfer::apply(
+        &db,
+        &first,
+        &[Action::Insert, Action::Separate],
+        &cancel,
+        |_| {},
+    )?;
+    assert_eq!(saved.added, 2);
+    let records = library.list()?;
+    let replay = read()?;
+    assert_eq!(replay.rows.len(), 2);
+    for row in &replay.rows {
+        // An ambiguous replay can be held for review. Never offer a write
+        // to a different work solely because its source ID was seen last.
+        if row.status == Status::Ambiguous {
+            continue;
+        }
+        let expected = records
+            .iter()
+            .find(|r| r.bibliography.title == row.record.work.title)
+            .ok_or("missing original")?;
+        assert_eq!(
+            row.existing.as_ref().map(|r| r.id),
+            Some(expected.id),
+            "{}",
+            row.record.work.title
+        );
+        assert_eq!(row.status, Status::Existing);
+    }
+    Ok(())
+}
+
+#[test]
+fn review041_ris_replays_each_separated_source_on_its_own_work() -> TestResult {
+    replay_separated_sources(
+        Format::Ris,
+        "TY  - JOUR\nID  - A\nTI  - Alpha\nER  -\nTY  - JOUR\nID  - A\nTI  - Beta\nER  -\n",
+    )
+}
+
+#[test]
+fn review041_endnote_replays_each_separated_source_on_its_own_work() -> TestResult {
+    let record = r#"<record><rec-number>31</rec-number>
+    <foreign-keys><key app="EN" db-id="Demo">31</key></foreign-keys>
+    <ref-type name="Journal Article">17</ref-type><titles><title>Alpha</title></titles></record>"#;
+    let second = record.replace("Alpha", "Beta");
+    replay_separated_sources(
+        Format::EndNoteXml,
+        &format!("<xml><records>{record}{second}</records></xml>"),
+    )
+}
+
+#[test]
+fn review041_bibtex_referenced_macro_change_is_visible_on_replay() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("library");
+    let file = tmp.path().join("input.bib");
+    let _store = SqliteStore::open(&db)?;
+    let data = "@string{j=\"Old\"}\n@article{k,title={Study},journal=j}\n";
+    fs::write(&file, data)?;
+    let read = || transfer::preview(&db, &file, Format::BibTex, "test", None);
+    transfer::apply(
+        &db,
+        &read()?,
+        &[Action::Insert],
+        &AtomicBool::new(false),
+        |_| {},
+    )?;
+    fs::write(&file, data.replace("Old", "New"))?;
+    let replay = read()?;
+    let row = &replay.rows[0];
+    assert_eq!(row.record.work.container_title.as_deref(), Some("New"));
+    assert_eq!(
+        row.existing
+            .as_ref()
+            .and_then(|w| w.bibliography.container_title.as_deref()),
+        Some("Old")
+    );
+    assert_eq!(row.status, Status::Changed);
+    Ok(())
+}
+
+const ALPHA: &str = "TY  - JOUR\nID  - A\nTI  - Alpha\nER  -\n";
+const BETA: &str = "TY  - JOUR\nID  - A\nTI  - Beta\nER  -\n";
+
+#[test]
+fn separated_history_survives_reorder_edits_stale_confirm_and_deletion() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library");
+    let file = dir.path().join("records.ris");
+    let mut library = Library::new(SqliteStore::open(&db)?);
+    let cancel = AtomicBool::new(false);
+    fs::write(&file, format!("{ALPHA}{BETA}"))?;
+    transfer::apply(
+        &db,
+        &preview(&db, &file)?,
+        &[Action::Insert, Action::Separate],
+        &cancel,
+        |_| {},
+    )?;
+    let saved = library.list()?;
+    let (alpha, beta) = (&saved[0], &saved[1]);
+    fs::write(&file, format!("{BETA}{ALPHA}"))?;
+    let reversed = preview(&db, &file)?;
+    for (row, expected) in reversed.rows.iter().zip([beta, alpha]) {
+        assert_eq!(row.status, Status::Existing);
+        assert_eq!(row.existing.as_ref(), Some(expected));
+        assert_eq!(row.key, expected.citation_key.as_str());
+    }
+    transfer::apply(&db, &reversed, &[Action::Keep; 2], &cancel, |_| {})?;
+    fs::write(&file, ALPHA.replace("Alpha", "Revised"))?;
+    let unknown = preview(&db, &file)?;
+    assert_eq!(unknown.rows[0].status, Status::Ambiguous);
+    assert!(unknown.rows[0].existing.is_none());
+    assert!(transfer::apply(&db, &unknown, &[Action::Update], &cancel, |_| {}).is_err());
+    assert_eq!(library.list()?, saved);
+
+    fs::write(&file, format!("{ALPHA}{BETA}"))?;
+    let stale = preview(&db, &file)?;
+    let mut local = alpha.bibliography.clone();
+    local.title = "Local".into();
+    library.edit(alpha, &local)?;
+    assert!(transfer::apply(&db, &stale, &[Action::Keep; 2], &cancel, |_| {}).is_err());
+    let fresh = preview(&db, &file)?;
+    assert_eq!(fresh.rows[0].status, Status::Existing);
+    assert_eq!(
+        fresh.rows[0].existing.as_ref().map(|r| &r.bibliography),
+        Some(&local)
+    );
+    library.move_to_trash(&[alpha.id])?;
+    assert_eq!(preview(&db, &file)?.rows[0].status, Status::Trashed);
+    let conn = rusqlite::Connection::open(&db)?;
+    library.delete_permanently(&[reference_application::TrashEntry {
+        work_id: alpha.id,
+        id: conn.query_row("SELECT id FROM trash", [], |r| r.get(0))?,
+    }])?;
+    let replay = preview(&db, &file)?;
+    assert_eq!(replay.rows[0].status, Status::Trashed);
+    assert!(replay.rows[0].existing.is_none());
+    assert_eq!(replay.rows[1].status, Status::Existing);
+    assert_eq!(replay.rows[1].existing.as_ref(), Some(beta));
+    Ok(())
+}
+
+#[test]
+fn a_repeated_source_never_offers_to_replace_the_only_prior_before_its_exact_replay() -> TestResult
+{
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library");
+    let file = dir.path().join("records.ris");
+    let _store = SqliteStore::open(&db)?;
+    fs::write(&file, ALPHA)?;
+    let cancel = AtomicBool::new(false);
+    transfer::apply(
+        &db,
+        &preview(&db, &file)?,
+        &[Action::Insert],
+        &cancel,
+        |_| {},
+    )?;
+    fs::write(&file, format!("{BETA}{ALPHA}"))?;
+    let rows = preview(&db, &file)?.rows;
+    assert_eq!(rows[0].status, Status::Ambiguous);
+    assert_eq!(rows[1].status, Status::Existing);
+    Ok(())
+}
+
+#[test]
+fn identical_separated_sources_are_not_disambiguated_by_insertion_order() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library");
+    let file = dir.path().join("records.ris");
+    let _store = SqliteStore::open(&db)?;
+    fs::write(&file, format!("{ALPHA}{ALPHA}"))?;
+    transfer::apply(
+        &db,
+        &preview(&db, &file)?,
+        &[Action::Insert, Action::Separate],
+        &AtomicBool::new(false),
+        |_| {},
+    )?;
+    fs::write(&file, ALPHA)?;
+    let replay = preview(&db, &file)?;
+    assert_eq!(replay.rows[0].status, Status::Ambiguous);
+    assert!(replay.rows[0].existing.is_none());
+    Ok(())
+}
+
+#[test]
+fn expanded_bibtex_values_drive_replay_without_changing_raw_entries_or_legacy_keys() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library");
+    let file = dir.path().join("input.bib");
+    let mut library = Library::new(SqliteStore::open(&db)?);
+    let entry = "@article{k,title={Study},journal=j,year=2020}";
+    let data = format!(
+        "@string{{p=\"Old\"}}\n@string{{j=p # \" Journal\"}}\n@string{{unused=\"One\"}}\n{entry}"
+    );
+    let read = || transfer::preview(&db, &file, Format::BibTex, "test", None);
+    let cancel = AtomicBool::new(false);
+    fs::write(&file, &data)?;
+    let first = read()?;
+    assert_eq!(first.rows[0].record.raw, entry);
+    transfer::apply(&db, &first, &[Action::Insert], &cancel, |_| {})?;
+    let item = library.list()?.remove(0);
+    let mut local = item.bibliography.clone();
+    local.title = "Private".into();
+    library.edit(&item, &local)?;
+    fs::write(&file, data.replace("One", "Two"))?;
+    let unchanged = read()?;
+    assert_eq!(unchanged.rows[0].status, Status::Existing);
+    assert_eq!(unchanged.rows[0].key, "k");
+    fs::write(&file, data.replace("Old", "New"))?;
+    assert_eq!(read()?.rows[0].status, Status::Changed);
+    // Simulate a pre-upgrade entry with a fingerprint of the raw record only.
+    let conn = rusqlite::Connection::open(&db)?;
+    use sha2::{Digest, Sha256};
+    let legacy: String = Sha256::digest(entry.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    conn.execute("UPDATE import_lines SET fingerprint=?1", [legacy])?;
+    let upgraded = read()?;
+    assert_eq!(upgraded.rows[0].status, Status::Changed);
+    assert_eq!(
+        upgraded.rows[0].existing.as_ref().map(|r| r.id),
+        Some(item.id)
+    );
+    transfer::apply(&db, &upgraded, &[Action::Keep], &cancel, |_| {})?;
+    assert_eq!(read()?.rows[0].status, Status::Existing);
+    assert_eq!(library.list()?[0].bibliography, local);
+    assert_eq!(transfer::original(&db, item.id)?.as_deref(), Some(entry));
+    Ok(())
+}
