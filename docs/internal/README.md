@@ -4,6 +4,7 @@
 
 ## v0.4.x
 
+- [v0.4.2 公開後の残課題と v0.5.0 の開発計画案](v0.4.3-v0.5.0-plan-ja.md)
 - [v0.4.1 の全体レビュー](v0.4.x-review-ja.md) と [改修計画](v0.4.x-plan-ja.md)
 - [v0.4.2 の実装結果と再レビュー](v0.4.x-results-ja.md)
 - [PDF 拡大時の描画比較](v0.4.x-pdf-review-ja.md)
