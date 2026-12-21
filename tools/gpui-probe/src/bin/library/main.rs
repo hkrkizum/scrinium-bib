@@ -38,6 +38,7 @@ use gpui::{
 use gpui_kit::component::{
     Theme, ThemeMode, WindowExt as _,
     input::{InputEvent, InputState, TextareaState},
+    notification::Notification,
 };
 
 use reference_domain::{Author, Reference, ReferenceId, ReferenceKind};
@@ -778,6 +779,13 @@ impl LibraryView {
                 if matches!(error, Failure::Conflict | Failure::NotFound) {
                     self.load(self.query.offset, cx);
                 }
+            }
+            Event::Cleanup(count) => {
+                let warning = match count {
+                    Ok(n) => files::cleanup_warning(n),
+                    Err(_) => label("cleanup-unreadable").to_owned(),
+                };
+                window.push_notification(Notification::warning(warning).autohide(false), cx);
             }
             Event::LabelSaved(result) => self.action_done(result.map(|_| ()), cx),
             // Refresh removes departed rows while preserving newer checks.

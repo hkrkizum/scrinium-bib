@@ -3,6 +3,7 @@ local	ローカルライブラリ
 organize	分類
 all-works	すべての文献
 trash	ごみ箱
+cleanup-unreadable	削除を保留した管理コピーの件数を確認できませんでした。ライブラリを開き直してください。
 move-trash	ごみ箱へ移動
 restore	元に戻す
 restore-hint	ごみ箱に移した文献は「元に戻す」で復元できます。
