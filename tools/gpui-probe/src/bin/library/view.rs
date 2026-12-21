@@ -110,6 +110,14 @@ fn header(view: &LibraryView, window: &Window, cx: &Context<LibraryView>) -> Div
                 ),
         )
         .child(
+            Button::new("styles-header")
+                .small()
+                .ghost()
+                .icon(IconName::BookMarked)
+                .label(label("styles-header"))
+                .on_click(cx.listener(|this, _, window, cx| this.open_style_manager(window, cx))),
+        )
+        .child(
             Button::new("prefs-heading")
                 .small()
                 .ghost()

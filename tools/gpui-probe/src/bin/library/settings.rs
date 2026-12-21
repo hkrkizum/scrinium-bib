@@ -189,7 +189,7 @@ impl Settings {
                     .disabled(self.busy || self.composing(cx))
                     .on_click(cx.listener(|this, _, window, cx| {
                         if let Some(view) = this.view.upgrade() {
-                            view.update(cx, |main, cx| main.open_styles(Vec::new(), window, cx));
+                            view.update(cx, |main, cx| main.open_style_manager(window, cx));
                         }
                     })),
             )
