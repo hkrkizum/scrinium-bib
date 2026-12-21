@@ -120,3 +120,29 @@ fn output_styles_open_separately_from_the_draft_pages() {
     assert_ne!(crate::label(key), key);
     assert!(!super::PAGES.iter().any(|page| page.1 == key));
 }
+
+#[test]
+fn unavailable_fonts_preview_the_default_and_survive_unrelated_settings_edits()
+-> Result<(), draft::Issue> {
+    use super::controls::font_choices;
+    use crate::fonts::{DEFAULT_FAMILY, resolve};
+    use gpui_kit::component::select::SelectItem as _;
+
+    let mut prefs = Preferences::default();
+    prefs.app.font_family = "Old UI".into();
+    let installed = vec!["Book Sans".to_string()];
+    let options = font_choices(&installed, &prefs.app.font_family);
+    assert_eq!(options[0].value(), "");
+    assert!(options.iter().any(|o| o.value() == "Old UI"));
+    assert!(options.iter().any(|o| o.matches("book sa")));
+    assert_eq!(resolve("Book Sans", &installed), "Book Sans");
+    assert_eq!(resolve("Old UI", &installed), DEFAULT_FAMILY);
+    assert_eq!(resolve("", &installed), DEFAULT_FAMILY);
+    let changed = draft::apply(&prefs, [(Field::Font, "17".into())])?;
+    assert_eq!(changed.app.font_family, "Old UI");
+    let reset = draft::replace(&changed, Preferences::default());
+    assert!(reset.app.font_family.is_empty());
+    assert_eq!(prefs.app.font_family, "Old UI");
+    assert_eq!(font_choices(&installed, "Book Sans").len(), 2);
+    Ok(())
+}

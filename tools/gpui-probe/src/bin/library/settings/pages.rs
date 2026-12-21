@@ -340,7 +340,37 @@ impl Settings {
 
     fn display(&self, body: Div, cx: &Context<Self>) -> Div {
         let app = &self.form.prefs.app;
+        let name = self
+            .form
+            .font
+            .read(cx)
+            .selected_value()
+            .unwrap_or(&app.font_family);
+        let family = crate::fonts::resolve(name, &self.form.families);
+        let size = draft::font_size(&self.form.fields[&Field::Font].read(cx).value())
+            .unwrap_or(app.font_size);
         body.child(heading("prefs-display"))
+            .child(line(
+                "prefs-family",
+                Select::new(&self.form.font)
+                    .small()
+                    .accessibility_label(label("prefs-family"))
+                    .menu_max_h(px(220.))
+                    .highlight_matches(true),
+            ))
+            .when(
+                !name.is_empty() && !self.form.families.contains(name),
+                |page| page.child(hint("prefs-font-fallback")),
+            )
+            .child(line(
+                "prefs-font-preview",
+                div()
+                    .w_full()
+                    .truncate()
+                    .font_family(family.to_owned())
+                    .text_size(px(f32::from(size)))
+                    .child(label("prefs-font-sample")),
+            ))
             .child(line(
                 "prefs-font",
                 self.number(Field::Font, "prefs-font", "px"),

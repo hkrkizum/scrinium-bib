@@ -16,10 +16,10 @@ use super::{
 use crate::label;
 
 #[derive(Clone)]
-pub(super) struct Choice(&'static str, String);
+pub(super) struct Choice(String, String);
 
 impl SelectItem for Choice {
-    type Value = &'static str;
+    type Value = String;
     fn value(&self) -> &Self::Value {
         &self.0
     }
@@ -29,9 +29,25 @@ impl SelectItem for Choice {
     }
 
     fn matches(&self, query: &str) -> bool {
-        let query = query.trim().to_ascii_lowercase();
-        self.0.contains(&query) || self.1.to_ascii_lowercase().contains(&query)
+        let query = query.trim().to_lowercase();
+        self.0.to_lowercase().contains(&query) || self.1.to_lowercase().contains(&query)
     }
+}
+
+pub(super) fn font_choices(families: &[String], saved: &str) -> Vec<Choice> {
+    let mut entries = vec![Choice(String::new(), label("prefs-default-font").into())];
+    if !saved.is_empty() && !families.iter().any(|family| family == saved) {
+        entries.push(Choice(
+            saved.into(),
+            format!("{saved} ({})", label("prefs-missing-font")),
+        ));
+    }
+    entries.extend(
+        families
+            .iter()
+            .map(|name| Choice(name.clone(), name.clone())),
+    );
+    entries
 }
 
 type Choices = SearchableVec<Choice>;
@@ -62,6 +78,8 @@ pub(super) struct Controls {
     pub(super) prefs: Preferences,
     pub(super) fields: BTreeMap<Field, Entity<InputState>>,
     pub(super) kind: Picker,
+    pub(super) families: Vec<String>,
+    pub(super) font: Picker,
     pub(super) search: Picker,
 }
 
@@ -87,7 +105,7 @@ impl Controls {
             .iter()
             .map(|kind| {
                 Choice(
-                    kind.as_str(),
+                    kind.as_str().into(),
                     format!("{} / {}", kind.name_ja(), kind.name_en()),
                 )
             })
@@ -104,8 +122,16 @@ impl Controls {
             ("key", label("key")),
             ("advanced", label("advanced")),
         ]
-        .map(|(code, name)| Choice(code, name.to_owned()));
+        .map(|(code, name)| Choice(code.into(), name.to_owned()));
+        let families = crate::fonts::installed(cx);
         Self {
+            font: picker(
+                font_choices(&families, &prefs.app.font_family),
+                &prefs.app.font_family,
+                window,
+                cx,
+            ),
+            families,
             prefs: prefs.clone(),
             fields,
             kind: picker(kinds, &prefs.library.default_kind, window, cx),
@@ -126,10 +152,13 @@ impl Controls {
             .map(|(field, input)| (*field, input.read(cx).value().to_string()));
         let mut prefs = draft::apply(&self.prefs, inputs)?;
         if let Some(kind) = self.kind.read(cx).selected_value() {
-            prefs.library.default_kind = (*kind).into();
+            prefs.library.default_kind.clone_from(kind);
         }
         if let Some(search) = self.search.read(cx).selected_value() {
-            prefs.app.search_field = (*search).into();
+            prefs.app.search_field.clone_from(search);
+        }
+        if let Some(name) = self.font.read(cx).selected_value() {
+            prefs.app.font_family.clone_from(name);
         }
         Ok(prefs)
     }

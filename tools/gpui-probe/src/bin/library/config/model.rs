@@ -26,6 +26,9 @@ pub(crate) struct AppConfig {
     pub(crate) default_directory: PathBuf,
     pub(crate) open_last_library: bool,
     pub(crate) recent_limit: usize,
+    /// Empty keeps the platform default and the previous configuration format.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub(crate) font_family: String,
     pub(crate) font_size: u16,
     pub(crate) row_height: u16,
     pub(crate) paged: bool,
@@ -46,6 +49,7 @@ impl Default for AppConfig {
             default_directory: default_root(),
             open_last_library: true,
             recent_limit: 10,
+            font_family: String::new(),
             font_size: 14,
             row_height: 32,
             paged: false,
@@ -224,6 +228,7 @@ impl AppConfig {
                 .iter()
                 .all(|id| valid_id(id) && favorites.insert(id))
             && (1..=50).contains(&self.recent_limit)
+            && crate::fonts::valid_family(&self.font_family)
             && (12..=20).contains(&self.font_size)
             && (24..=56).contains(&self.row_height)
             && self.import_threshold_seconds <= 3600
