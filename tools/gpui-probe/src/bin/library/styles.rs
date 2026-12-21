@@ -1,6 +1,8 @@
 //! One style window per library and one immutable rendering per output.
+mod batch;
 mod contract;
 mod files;
+mod journals;
 mod launcher;
 mod model;
 #[cfg(test)]
@@ -57,6 +59,7 @@ impl Session {
 
 struct Runtime {
     main: AnyWindowHandle,
+    batch: Option<String>,
     generation: u64,
     selection: model::Selection,
     revision: String,
@@ -185,6 +188,7 @@ impl Manager {
             filters: Default::default(),
             runtime: Runtime {
                 main,
+                batch: None,
                 generation: 0,
                 selection: model::Selection::default(),
                 revision: choice.revision,
@@ -211,6 +215,7 @@ impl Manager {
         &mut self,
         ids: Vec<ReferenceId>,
         selection: model::Selection,
+        batch: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -218,6 +223,7 @@ impl Manager {
             return;
         }
         self.runtime.selection = selection;
+        self.runtime.batch = batch;
         self.runtime.generation += 1;
         self.item = 0;
         self.pages.clear();
@@ -303,7 +309,7 @@ impl Manager {
         let id = self.selected.clone();
         let pinned = self.pinned.clone();
         let locale = self.locale.clone();
-        let works = self.works.clone();
+        let mut works = self.works.clone();
         let pages = self.pages.clone();
         let revision = (id == self.default_id && !self.runtime.revision.is_empty())
             .then(|| self.runtime.revision.clone());
@@ -321,10 +327,14 @@ impl Manager {
                 (catalog.resolve(&id)?, pinned.filter(|p| *p != id))
             };
             let changed = revision.is_some_and(|r| r != current.revision && current.info.id == id);
-            let primary = format(&current.xml, &locale, &works, &pages)?;
+            let notes = journals::apply(&mut works)?;
+            let mut primary = format(&current.xml, &locale, &works, &pages)?;
+            primary.warnings.extend(notes.clone());
             let extra = other.map(|other| {
                 let style = catalog.resolve(&other)?;
-                format(&style.xml, &locale, &works, &pages)
+                let mut result = format(&style.xml, &locale, &works, &pages)?;
+                result.warnings.extend(notes);
+                reference_citation::Result::Ok(result)
             });
             reference_citation::Result::Ok((primary, extra, changed))
         });
@@ -448,6 +458,7 @@ impl Manager {
                     self.reload(
                         main.results.picks.ids.clone(),
                         main.style_selection(),
+                        None,
                         window,
                         cx,
                     );
@@ -532,7 +543,9 @@ impl Manager {
                 self.choose(matches!(action, Action::Default), cx)
             }
             Action::UseOnce | Action::Default => {}
-            Action::Copy(_) | Action::Save(..) if self.stale(cx) => {
+            Action::Copy(_) | Action::Rtf(_) | Action::Print(_) | Action::Save(..)
+                if self.stale(cx) =>
+            {
                 self.status = label("styles-changed").into();
             }
             Action::Copy(which) => {
@@ -550,6 +563,7 @@ impl Manager {
                     self.recent = config::recent_styles();
                 }
             }
+            Action::Journals => self.open_journals(window, cx),
             Action::Repository => cx.open_url("https://www.zotero.org/styles"),
             Action::Import
             | Action::Confirm
@@ -558,6 +572,8 @@ impl Manager {
             | Action::Export
             | Action::Rollback
             | Action::Delete
+            | Action::Rtf(_)
+            | Action::Print(_)
             | Action::Save(_, _) => self.files(action, window, cx),
         }
     }

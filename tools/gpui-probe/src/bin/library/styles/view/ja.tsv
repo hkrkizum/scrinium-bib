@@ -101,3 +101,4 @@ Style omits page locator	このスタイルでは引用ページが省略され�
 style-reload	選択を再読込
 
 Locale data incomplete; fallback terms may apply	選択した言語の用語が不足しているため，一部は別の言語で表示される場合があります。
+style-journals	誌名辞書

@@ -54,6 +54,8 @@ pub(super) enum Action {
     Default,
     Copy(Output),
     Save(Output, bool),
+    Rtf(Output),
+    Print(Output),
     Import,
     Review(usize),
     Confirm,
@@ -62,6 +64,7 @@ pub(super) enum Action {
     Export,
     Rollback,
     Delete,
+    Journals,
     Repository,
 }
 

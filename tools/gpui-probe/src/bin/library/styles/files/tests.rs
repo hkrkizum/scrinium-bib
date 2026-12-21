@@ -82,11 +82,85 @@ fn save_enforces_requested_extension_and_never_replaces_a_file() -> TestResult {
     let rendered = format(reference_citation::BUILTINS[1], "", &samples(None)?, &[])?;
     let target = dir.path().join("output");
     let doc = document(&rendered, Output::Bibliography)?;
-    let path = output_path(target.clone(), true)?;
+    let path = Format::Html.path(target.clone())?;
     assert_eq!(path, target.with_extension("html"));
-    assert!(output_path(target.with_extension("txt"), true).is_err());
+    assert!(Format::Html.path(target.with_extension("txt")).is_err());
     doc.save(&path, true)?;
     assert!(doc.save(&path, true).is_err());
     assert!(std::fs::read_to_string(path)?.contains(&doc.html));
+    Ok(())
+}
+
+#[test]
+fn save_and_print_use_the_chosen_preview_and_only_open_new_print_pages() -> TestResult {
+    use reference_citation::Run;
+
+    let dir = tempfile::tempdir()?;
+    let mut catalog = Catalog::open(dir.path())?;
+    let preview = Rendered {
+        citations: vec![vec![Run {
+            text: "Cite".into(),
+            superscript: true,
+            ..Run::default()
+        }]],
+        bibliography: vec![vec![Run {
+            text: "Entry".into(),
+            italic: true,
+            ..Run::default()
+        }]],
+        hanging_indent: true,
+        warnings: vec![],
+    };
+    for output in [Output::Citation, Output::Bibliography] {
+        let cite = output == Output::Citation;
+        let rtf = dir.path().join(Format::Rtf.name(output));
+        let Done::Saved(_, _, None) =
+            Job::Save(rtf.clone(), output, Format::Rtf, preview.clone(), false)
+                .run(&mut catalog, "")?
+        else {
+            return Err("RTF must not auto-open".into());
+        };
+        let text = std::fs::read_to_string(&rtf)?;
+        assert_eq!(text.contains(r"\super Cite"), cite);
+        assert_eq!(text.contains(r"\i Entry"), !cite);
+        assert_eq!(text.contains(r"\fi-480"), !cite);
+        let target = dir.path().join(Format::Print.name(output));
+        let print = || {
+            Job::Save(
+                target.clone(),
+                output,
+                Format::Print,
+                preview.clone(),
+                false,
+            )
+        };
+        let Done::Saved(_, _, Some(page)) = print().run(&mut catalog, "")? else {
+            return Err("Print must open the newly saved page".into());
+        };
+        assert_eq!(target, page);
+        let html = std::fs::read_to_string(page)?;
+        assert!(html.contains("window.print()"));
+        assert_eq!(html.contains("<sup>Cite</sup>"), cite);
+        assert_eq!(html.contains("<em>Entry</em>"), !cite);
+        assert!(print().run(&mut catalog, "").is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn format_extensions_cannot_turn_print_into_an_executable() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let target = dir.path().join("-my file");
+    assert_eq!(
+        Format::Print.path(target.clone())?,
+        target.with_extension("html")
+    );
+    assert_eq!(
+        Format::Rtf.path(target.clone())?,
+        target.with_extension("rtf")
+    );
+    assert!(Format::Print.path(target.with_extension("exe")).is_err());
+    assert!(Format::Rtf.path(target.with_extension("html")).is_err());
+    assert!(Format::Rtf.path(target.with_extension("RTF")).is_ok());
     Ok(())
 }

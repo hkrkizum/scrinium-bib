@@ -1,0 +1,52 @@
+title	誌名辞書
+stored	文献優先
+nlm	NLM
+iso	ISO
+custom	独自
+variant	略誌名
+scope	この端末の全ライブラリで使用します。登録済みの書誌は変わりません。
+stored-help	文献の略誌名を優先し，空欄なら辞書の NLM を使います。
+preferred-help	辞書の指定欄を優先し，候補がなければ文献の表記を使います。
+find	誌名・略称・ISSN を検索
+new	新規
+seed	選択文献から入力
+sample	サンプルから入力
+full	正式誌名
+serials	ISSN
+aliases	別名
+separator	ISSN と別名はそれぞれ | で区切って複数入力できます。
+add	行を追加
+update	行を更新
+undo	入力を戻す
+delete	行を削除
+empty	該当する誌名がありません。
+dirty	入力を反映するか，元に戻してください。
+staged	未保存の変更があります。「保存して再表示」で確定します。
+saved	誌名辞書を保存しました。
+save	保存して再表示
+cancel	キャンセル
+transfer	TSV ファイル
+path	ファイルの絶対パス（空欄なら選択画面）
+import	読み込む
+export	書き出す
+header	先頭行の列順は title，issn，aliases，nlm，iso，custom です。
+picker	ファイル選択画面を開けません。絶対パスを入力してください。
+bad-path	ファイルの絶対パスを指定してください。
+bad-extension	拡張子 .tsv のファイルを指定してください。
+bad-header	見出しと 6 列のタブ区切りを確認してください。
+bad-file	16 MiB 以下の通常ファイルを指定してください。
+bad-config	journals.toml を確認してください。元のファイルは残っています。
+bad-row	正式誌名と少なくとも 1 種類の略誌名を入力してください。
+bad-issn	ISSN は 1234-567X の形式で入力してください。
+duplicate	正式誌名と ISSN の組み合わせが重複しています。
+exists	既存のファイルは上書きできません。別のファイル名を指定してください。
+read-error	UTF-8 でファイルを読み込めませんでした。
+write-error	保存できませんでした。保存先と空き容量を確認してください。
+stale	ほかの画面で変更がありました。辞書を開き直してください。
+ambiguous	誌名辞書の候補が複数あるか，誌名と ISSN が一致しません。文献の表記を使います。
+missing-variant	誌名辞書に指定した略称がありません。文献の表記を使います。
+added	追加予定
+replaced	更新予定
+rows	件
+exported	表示中の辞書を TSV に書き出しました。
+busy	処理しています…

@@ -157,15 +157,22 @@ impl Manager {
                 if self.sample {
                     bar.child(self.samples(cx))
                 } else {
-                    bar.child(strong(format!(
-                        "{}  {} {}",
-                        label("style-selection"),
-                        self.works.len(),
-                        label("style-count")
-                    )))
+                    bar.child(
+                        strong(format!(
+                            "{}  {} {}",
+                            self.runtime
+                                .batch
+                                .as_deref()
+                                .unwrap_or(label("style-selection")),
+                            self.works.len(),
+                            label("style-count")
+                        ))
+                        .truncate()
+                        .min_w_0(),
+                    )
                 }
             })
-            .when(self.plan.is_none(), |bar| {
+            .when(self.plan.is_none() && self.runtime.batch.is_none(), |bar| {
                 bar.child(
                     action("style-reload", Action::Reload, cx)
                         .ghost()
@@ -293,12 +300,16 @@ impl Manager {
                 "style-copy-citation",
                 "style-citation-html",
                 "style-citation-txt",
+                "csl-citation-rtf",
+                "csl-citation-print",
             ),
             (
                 Output::Bibliography,
                 "style-copy-bibliography",
                 "style-bibliography-html",
                 "style-bibliography-txt",
+                "csl-bibliography-rtf",
+                "csl-bibliography-print",
             ),
         ];
         let button = Button::new(key)
@@ -321,11 +332,13 @@ impl Manager {
         button
             .dropdown_menu(move |mut menu, _, _| {
                 menu = menu.min_w(px(212.));
-                for (output, copy, html, txt) in choices {
+                for (output, copy, html, txt, rtf, print) in choices {
                     if save {
                         menu = menu
                             .item(option(&manager, label(html), Action::Save(output, true)))
-                            .item(option(&manager, label(txt), Action::Save(output, false)));
+                            .item(option(&manager, label(txt), Action::Save(output, false)))
+                            .item(option(&manager, label(rtf), Action::Rtf(output)))
+                            .item(option(&manager, label(print), Action::Print(output)));
                     } else {
                         menu = menu.item(option(&manager, label(copy), Action::Copy(output)));
                     }

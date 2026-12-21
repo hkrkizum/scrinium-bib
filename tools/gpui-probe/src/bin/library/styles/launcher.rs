@@ -84,6 +84,9 @@ impl LibraryView {
                     },
                 ));
             }
+            if detail.is_none() {
+                menu = main.batch_menu(menu, &view, cx);
+            }
             let view = view.clone();
             if main.style_session.once.is_some() {
                 let cancel = view.clone();
@@ -122,12 +125,14 @@ impl LibraryView {
             let catalog = Catalog::open(catalog_dir()).map_err(|_| "styles-catalog")?;
             let style =
                 pinned(&catalog, &selected.id, &selected.revision).map_err(|_| "styles-missing")?;
-            let works = SqliteStore::read_selection(&db, &snapshot).map_err(|_| "styles-pick")?;
+            let mut works =
+                SqliteStore::read_selection(&db, &snapshot).map_err(|_| "styles-pick")?;
+            let notes = super::journals::apply(&mut works).map_err(|_| "styles-failed")?;
             let rendered =
                 format(&style.xml, &selected.locale, &works, &[]).map_err(|_| "styles-failed")?;
             Ok((
                 document(&rendered, which).map_err(|_| "styles-failed")?,
-                !rendered.warnings.is_empty(),
+                !notes.is_empty() || !rendered.warnings.is_empty(),
             ))
         });
         cx.spawn(async move |view, cx| {
@@ -158,6 +163,26 @@ impl LibraryView {
     }
 
     fn open_styles(&mut self, ids: Vec<ReferenceId>, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_output(ids, None, window, cx);
+    }
+
+    pub(super) fn open_batch(
+        &mut self,
+        ids: Vec<ReferenceId>,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_output(ids, Some(name), window, cx);
+    }
+
+    fn open_output(
+        &mut self,
+        ids: Vec<ReferenceId>,
+        batch: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.style_session.opening {
             return;
         }
@@ -168,7 +193,7 @@ impl LibraryView {
                 .update(cx, |_, w, cx| {
                     w.activate_window();
                     entity.update(cx, |this, cx| {
-                        this.reload(ids.clone(), selection.clone(), w, cx)
+                        this.reload(ids.clone(), selection.clone(), batch.clone(), w, cx)
                     });
                 })
                 .is_ok()
@@ -192,7 +217,7 @@ impl LibraryView {
         let opening = gpui_kit::open_window(options, cx, move |w, cx| {
             w.set_window_title(label("style-manager"));
             let view = cx.new(|cx| Manager::new(owner, main, db, choice, w, cx));
-            view.update(cx, |this, cx| this.reload(ids, selection, w, cx));
+            view.update(cx, |this, cx| this.reload(ids, selection, batch, w, cx));
             view
         });
         cx.spawn(async move |view, cx| {

@@ -10,7 +10,7 @@ use gpui_kit::component::{
 };
 use reference_citation::Result;
 
-use super::{Job, Manager, Output, invalid};
+use super::{Format, Job, Manager, Output, invalid};
 use crate::label;
 
 /// Resolve one path per line against the active library's directory.
@@ -37,16 +37,13 @@ pub(super) fn manual_paths(root: &Path, text: &str, multiple: bool) -> Result<Ve
 pub(super) enum Picker {
     Import,
     Export,
-    Save(Output, bool),
+    Save(Output, Format),
 }
 
 impl Picker {
     fn name(self) -> Option<&'static str> {
         match self {
-            Self::Save(Output::Citation, true) => Some("citation.html"),
-            Self::Save(Output::Citation, false) => Some("citation.txt"),
-            Self::Save(Output::Bibliography, true) => Some("bibliography.html"),
-            Self::Save(Output::Bibliography, false) => Some("bibliography.txt"),
+            Self::Save(output, format) => Some(format.name(output)),
             _ => None,
         }
     }
@@ -118,7 +115,7 @@ impl Manager {
         let job = match picker {
             Picker::Import => Job::Stage(paths),
             Picker::Export => Job::Export(first),
-            Picker::Save(output, html) => {
+            Picker::Save(output, format) => {
                 // The main window can change while the native picker is open.
                 if self.stale(cx) {
                     self.status = label("styles-changed").into();
@@ -127,7 +124,7 @@ impl Manager {
                 let Some(result) = self.preview.clone() else {
                     return;
                 };
-                Job::Save(first, output, html, result, !self.sample)
+                Job::Save(first, output, format, result, !self.sample)
             }
         };
         self.execute(job, window, cx);

@@ -116,6 +116,14 @@ impl Manager {
                     .min_w_0()
                     .child(default.to_owned()),
             )
+            .when(self.plan.is_none(), |bar| {
+                bar.child(
+                    action("style-journals", Action::Journals, cx)
+                        .outline()
+                        .disabled(self.busy)
+                        .label(label("style-journals")),
+                )
+            })
             .when(self.busy, |bar| {
                 bar.child(gpui_kit::component::spinner::Spinner::new())
             })
