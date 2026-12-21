@@ -184,6 +184,7 @@ fn invalid_dates_and_ranges_do_not_silently_become_full_dates() -> TestResult {
         "2024-02-30",
         "2024 Apr-May",
         "2024-04-03/2024-05-01",
+        "2024-04/05",
         "2024-00-00",
         "2024-12-01garbage",
     ] {
@@ -292,5 +293,55 @@ fn types_keep_source_specific_publication_fields_and_discard_unsafe_urls() -> Te
             .to_str(),
         "Imaginary Institute"
     );
+    Ok(())
+}
+
+#[test]
+fn every_mapped_family_reaches_its_declared_csl_branch_without_private_notes() -> TestResult {
+    use reference_citation::{Cite, engine::render};
+    let mut records = Vec::new();
+    let mut group = Vec::new();
+    let mut branches = std::collections::BTreeSet::new();
+    let mut expected = Vec::new();
+    for (index, &kind) in K::ALL.iter().enumerate() {
+        let mut r = reference(kind)?;
+        r.id = ReferenceId(index as i64 + 1);
+        r.citation_key = CitationKey::new(format!("work{index}")).ok_or("test key")?;
+        r.bibliography.abstract_text = Some("PRIVATE".into());
+        add(&mut r, "notes", "PRIVATE");
+        let branch = match classification(kind) {
+            Mapping::Direct(code) | Mapping::Approximate(code) => code,
+            Mapping::Unsupported => "document",
+        };
+        branches.insert(branch);
+        expected.push(branch);
+        group.push(Cite {
+            id: r.id,
+            page: None,
+        });
+        records.push(r);
+    }
+    let mut style = String::from(
+        r#"<style xmlns="http://purl.org/net/xbiblio/csl" version="1.0" class="in-text">
+        <info><title>Imaginary classification</title><id>urn:synthetic:branches</id></info>
+        <citation><layout delimiter=","><text variable="citation-number"/></layout></citation>
+        <bibliography><layout><choose>"#,
+    );
+    for (i, branch) in branches.into_iter().enumerate() {
+        let tag = if i == 0 { "if" } else { "else-if" };
+        style.push_str(&format!(
+            r#"<{tag} type="{branch}"><text value="{branch}"/></{tag}>"#
+        ));
+    }
+    style.push_str(
+        r#"<else><text value="unknown"/></else></choose>
+        <text variable="abstract"/><text variable="note"/></layout></bibliography></style>"#,
+    );
+    let result = render(&style, "", &records, &[group])?;
+    assert_eq!(result.bibliography.len(), records.len());
+    for (i, row) in result.bibliography.iter().enumerate() {
+        let text = row.iter().map(|r| r.text.as_str()).collect::<String>();
+        assert_eq!(text, expected[i], "{:?}", records[i].bibliography.kind);
+    }
     Ok(())
 }

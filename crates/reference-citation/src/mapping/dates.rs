@@ -37,6 +37,9 @@ pub(super) fn parse(value: &str) -> Option<Date> {
             (None, None) => format!("{year}-{month:02}"),
             _ => return None,
         }
+    } else if value.contains('/') && value.contains('-') {
+        // Mixed separators can represent a period such as 2024-04/05.
+        return None;
     } else {
         value.replace('/', "-")
     };
