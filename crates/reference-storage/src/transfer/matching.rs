@@ -9,6 +9,8 @@ use std::collections::{HashMap, HashSet};
 pub(super) struct Seen {
     origins: HashSet<String>,
     keys: HashSet<String>,
+    requested: HashSet<String>,
+    next: HashMap<String, u64>,
     identities: HashSet<String>,
 }
 
@@ -144,6 +146,10 @@ impl Seen {
         let mut pairs = HashMap::new();
         let mut source_ids = HashMap::new();
         for record in records {
+            // An earlier generated candidate must not consume a later explicit key.
+            if let Some(key) = &record.key {
+                seen.requested.insert(key.clone());
+            }
             let (doi, pmid) = identifiers(&record.work);
             if let Some(id) = record.source_id.as_deref() {
                 for (name, value) in [("doi", &doi), ("pmid", &pmid)] {
@@ -181,6 +187,7 @@ impl Seen {
         format: Format,
         source: &str,
         missing: usize,
+        template: &str,
     ) -> Result<PreviewRow> {
         let fingerprint = digest(record.raw.as_bytes());
         let identity = record
@@ -228,25 +235,42 @@ impl Seen {
         {
             status = Status::Ambiguous;
         }
-        let auto = format!("ref{}", &fingerprint[..12]);
-        let mut key = record.key.clone().unwrap_or_else(|| auto.clone());
-        let mut key_query=db.prepare_cached("SELECT 1 FROM works WHERE citation_key=?1 UNION ALL SELECT 1 FROM retired_keys WHERE citation_key=?1")?;
-        let mut suffix = 0;
-        while CitationKey::new(key.as_str()).is_none()
-            || self.keys.contains(&key)
-            || key_query.exists([&key])?
+        let mut key_query = db.prepare_cached(
+            "SELECT 1 FROM works WHERE citation_key=?1
+             UNION ALL SELECT 1 FROM retired_keys WHERE citation_key=?1",
+        )?;
+        let key = if matches!(status, Status::Existing | Status::Changed | Status::Trashed)
+            && let Some(old) = &existing
         {
+            old.citation_key.as_str().to_owned()
+        } else if let Some(requested) = &record.key
+            && CitationKey::new(requested).is_some()
+            && !self.keys.contains(requested)
+            && !key_query.exists([requested])?
+        {
+            requested.clone()
+        } else {
             if status == Status::New && record.key.is_some() {
                 status = Status::KeyConflict;
             }
-            suffix += 1;
-            key = format!("{auto}-{suffix}");
-        }
-        if matches!(status, Status::Existing | Status::Changed | Status::Trashed)
-            && let Some(old) = &existing
-        {
-            key = old.citation_key.as_str().to_owned()
-        }
+            let stem = if template.is_empty() {
+                format!("ref{}", &fingerprint[..12])
+            } else {
+                crate::naming::key_stem(template, &record.work)
+                    .ok_or(crate::StorageError::InvalidField("citation template"))?
+            };
+            let number = self.next.entry(stem.clone()).or_insert(1);
+            loop {
+                let candidate = crate::naming::candidate(&stem, *number);
+                *number += 1;
+                if !self.requested.contains(&candidate)
+                    && !self.keys.contains(&candidate)
+                    && !key_query.exists([&candidate])?
+                {
+                    break candidate;
+                }
+            }
+        };
         self.keys.insert(key.clone());
         Ok(PreviewRow {
             record,

@@ -83,6 +83,8 @@ pub struct Preview {
     source: String,
     root: Option<PathBuf>,
     digest: String,
+    key_template: String,
+    pdf_template: String,
 }
 
 /// Counters for a completed, cancelled or interrupted batch.
@@ -161,6 +163,25 @@ pub fn preview(
     source: &str,
     root: Option<&Path>,
 ) -> Result<Preview> {
+    preview_named(db, file, format, source, root, "", "")
+}
+
+/// Plan names for missing keys and imported PDFs. Empty rules preserve the
+/// legacy import behavior. Applying the plan reuses these exact rules.
+pub fn preview_named(
+    db: &Path,
+    file: &Path,
+    format: Format,
+    source: &str,
+    root: Option<&Path>,
+    key_template: &str,
+    pdf_template: &str,
+) -> Result<Preview> {
+    if !key_template.is_empty() && !crate::naming::valid_key_template(key_template)
+        || !pdf_template.is_empty() && !crate::naming::valid_pdf_template(pdf_template)
+    {
+        return Err(StorageError::InvalidField("naming template"));
+    }
     if source.trim().is_empty() {
         return Err(StorageError::InvalidField("source"));
     }
@@ -200,7 +221,7 @@ pub fn preview(
             checked = Some(epoch);
         }
         for (record, missing) in group {
-            rows.push(seen.compare(&tx, record, format, source, missing)?);
+            rows.push(seen.compare(&tx, record, format, source, missing, key_template)?);
         }
         tx.commit()?;
     }
@@ -212,6 +233,8 @@ pub fn preview(
         source: source.into(),
         root: root.map(Path::to_owned),
         digest: digest(&bytes),
+        key_template: key_template.into(),
+        pdf_template: pdf_template.into(),
     })
 }
 
@@ -327,12 +350,14 @@ pub fn apply(
         version: version(&store.db)?,
         recheck: false,
     };
-    let current = preview(
+    let current = preview_named(
         db,
         &plan.file,
         plan.format,
         &plan.source,
         plan.root.as_deref(),
+        &plan.key_template,
+        &plan.pdf_template,
     )?;
     if current.digest != plan.digest || current.rows != plan.rows {
         return Err(CONFLICT);
@@ -381,7 +406,13 @@ pub fn apply(
                 };
                 if let Some(relative) = attachment_path(path) {
                     crate::writers::yield_to_foreground(&store.db);
-                    match store.import_attachment(id, root, relative, role) {
+                    match store.import_attachment_named(
+                        id,
+                        root,
+                        relative,
+                        role,
+                        &plan.pdf_template,
+                    ) {
                         Ok(item) => attached += usize::from(!item.missing),
                         // Invalid or unavailable PDFs stay in the missing count.
                         Err(StorageError::Attachment | StorageError::Backup(_)) => {}
