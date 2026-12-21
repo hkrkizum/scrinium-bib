@@ -7,9 +7,7 @@ use std::{
 };
 
 use reference_domain::{CitationKey, ReferenceId};
-use rusqlite::{
-    Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
-};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 use sha2::{Digest, Sha256};
 use tempfile::{Builder, NamedTempFile, TempDir};
 
@@ -476,9 +474,7 @@ impl SqliteStore {
 
     /// Recompute the fingerprint after an intentional edit in another application.
     pub fn refresh_attachment(&mut self, id: i64) -> Result<Attachment> {
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::writers::foreground(&mut self.db)?;
         check_schema(&tx, false)?;
         let mut item = load(&tx, id)?;
         require_active(&tx, item.work_id)?;
@@ -496,9 +492,7 @@ impl SqliteStore {
     /// record or a move to trash invalidates the confirmation. External files
     /// remain untouched and managed copies are cleaned up only after commit.
     pub fn remove_attachment(&mut self, original: &Attachment) -> Result<()> {
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::writers::foreground(&mut self.db)?;
         check_schema(&tx, false)?;
         require_active(&tx, original.work_id)?;
         if load(&tx, original.id)? != *original {
@@ -513,9 +507,7 @@ impl SqliteStore {
     }
 
     pub(super) fn cleanup_attachments(&mut self) -> Result<()> {
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::writers::foreground(&mut self.db)?;
         check_schema(&tx, false)?;
         cleanup(&tx)?;
         tx.commit()?;
@@ -532,9 +524,7 @@ impl SqliteStore {
             mut replacing,
         } = change;
         local_path(source)?;
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::writers::foreground(&mut self.db)?;
         check_schema(&tx, false)?;
         require_active(&tx, work)?;
         let missing = local_entry(source)?.is_none();

@@ -13,6 +13,7 @@ mod search;
 pub mod transfer;
 mod trash;
 mod viewport;
+mod writers;
 
 pub use crate::attachments::{Attachment, AttachmentMode, AttachmentReview, AttachmentRole};
 pub use crate::backup::BackupReport;
@@ -21,7 +22,7 @@ use std::path::Path;
 
 use reference_application::{EditOutcome, ReferenceEditor, ReferenceStore};
 use reference_domain::{Author, Bibliography, CitationKey, Reference, ReferenceId, ReferenceKind};
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use thiserror::Error;
 
 use crate::migration::check_schema;
@@ -87,7 +88,7 @@ impl SqliteStore {
         }
         db.pragma_update(None, "foreign_keys", true)?;
         index::register_functions(&db)?;
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = writers::foreground(&mut db)?;
         check_schema(&tx, true)?;
         attachments::recover(&tx)?;
         tx.commit()?;
@@ -99,9 +100,7 @@ impl ReferenceStore for SqliteStore {
     type Error = StorageError;
 
     fn insert(&mut self, key: &CitationKey, work: &Bibliography) -> Result<Option<ReferenceId>> {
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::writers::foreground(&mut self.db)?;
         check_schema(&tx, false)?;
         let result = insert_in(&tx, key, work)?;
         tx.commit()?;
@@ -125,9 +124,7 @@ impl ReferenceStore for SqliteStore {
 impl ReferenceEditor for SqliteStore {
     fn replace(&mut self, original: &Reference, work: &Bibliography) -> Result<EditOutcome> {
         // Reserve the writer before comparing, including the ordered authors.
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let tx = crate::writers::foreground(&mut self.db)?;
         check_schema(&tx, false)?;
         let result = replace_in(&tx, original, work)?;
         tx.commit()?;

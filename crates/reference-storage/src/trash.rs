@@ -1,6 +1,6 @@
 use reference_application::{TrashEntry, TrashError, TrashStore};
 use reference_domain::ReferenceId;
-use rusqlite::{Transaction, TransactionBehavior};
+use rusqlite::Transaction;
 
 use crate::{SqliteStore, StorageError, check_schema};
 
@@ -15,10 +15,7 @@ impl SqliteStore {
         &mut self,
         change: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<bool>,
     ) -> WriteResult {
-        let tx = self
-            .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(storage)?;
+        let tx = crate::writers::foreground(&mut self.db).map_err(storage)?;
         check_schema(&tx, false).map_err(storage)?;
         if !change(&tx).map_err(storage)? {
             tx.rollback().map_err(storage)?;

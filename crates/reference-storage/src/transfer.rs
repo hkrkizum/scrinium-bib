@@ -293,7 +293,7 @@ struct Confirmation {
 
 impl Confirmation {
     fn reserve<'a>(&mut self, db: &'a mut Connection) -> Result<rusqlite::Transaction<'a>> {
-        crate::labels::yield_to_classifier();
+        crate::writers::yield_to_foreground(db);
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         check_schema(&tx, false)?;
         let current = version(&tx)?;
@@ -380,7 +380,7 @@ pub fn apply(
                     AttachmentRole::Supplement
                 };
                 if let Some(relative) = attachment_path(path) {
-                    crate::labels::yield_to_classifier();
+                    crate::writers::yield_to_foreground(&store.db);
                     match store.import_attachment(id, root, relative, role) {
                         Ok(item) => attached += usize::from(!item.missing),
                         // Invalid or unavailable PDFs stay in the missing count.
@@ -390,6 +390,7 @@ pub fn apply(
                 }
             }
             if expected > 0 {
+                crate::writers::yield_to_foreground(&store.db);
                 store.db.execute(
                     "UPDATE import_lines SET attached=?3,missing=?4 WHERE batch=?1 AND position=?2",
                     params![
