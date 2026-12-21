@@ -194,6 +194,20 @@ impl Entry {
 }
 
 impl Dictionary {
+    // Reuse the TSV identity so equivalent print/electronic sets cannot
+    // create a duplicate, even if a file listed the numbers in reverse.
+    pub(super) fn teach(&self, seed: Entry) -> (Option<usize>, Entry) {
+        let key = seed.key();
+        let Some(i) = self.entries.iter().position(|item| item.key() == key) else {
+            return (None, seed);
+        };
+        let mut row = self.entries[i].clone();
+        if row.nlm.is_empty() {
+            row.nlm = seed.nlm;
+        }
+        (Some(i), row)
+    }
+
     pub(super) fn check(&self) -> Result<()> {
         let mut keys = HashSet::new();
         for row in &self.entries {

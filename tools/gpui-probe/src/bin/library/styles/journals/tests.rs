@@ -142,6 +142,24 @@ fn selected_work_supplies_a_reviewable_entry_without_private_metadata() -> Test 
 }
 
 #[test]
+fn teaching_recognizes_equivalent_serial_sets_and_only_suggests_missing_values() {
+    let mut dictionary = dict(Variant::Custom);
+    let seed = Entry {
+        title: "Journal OF Fictional    Archives".into(),
+        issn: "23456789|1234567x".into(),
+        nlm: "J Fict Arch".into(),
+        ..Entry::default()
+    };
+    assert_eq!(dictionary.teach(seed.clone()), (Some(0), entry()));
+    dictionary.entries[0].nlm.clear();
+    let (index, proposed) = dictionary.teach(seed);
+    assert_eq!(index, Some(0));
+    assert_eq!(proposed.nlm, "J Fict Arch");
+    assert_eq!(proposed.custom, entry().custom);
+    assert!(dictionary.entries[0].nlm.is_empty());
+}
+
+#[test]
 fn save_is_durable_and_does_not_clobber_another_dialog_or_unknown_data() -> Test {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("journals.toml");

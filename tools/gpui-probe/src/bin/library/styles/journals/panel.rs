@@ -323,11 +323,8 @@ impl Panel {
                             .disabled(ime || dirty || self.seed.is_none())
                             .on_click(cx.listener(|this, _, w, cx| {
                                 if let Some(seed) = this.seed.clone() {
-                                    let index = this.draft.entries.iter().position(|e| {
-                                        e.title.eq_ignore_ascii_case(&seed.title)
-                                            && e.issn == seed.issn
-                                    });
-                                    this.edit(index, index.is_none().then_some(seed), w, cx);
+                                    let (index, row) = this.draft.teach(seed);
+                                    this.edit(index, Some(row), w, cx);
                                 }
                             })),
                     )
