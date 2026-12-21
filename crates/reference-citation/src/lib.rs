@@ -3,6 +3,7 @@ use reference_domain::ReferenceId;
 use thiserror::Error;
 
 pub mod catalog;
+pub mod editor;
 pub mod engine;
 pub mod mapping;
 pub mod output;
