@@ -94,8 +94,8 @@ fn header(view: &LibraryView, window: &Window, cx: &Context<LibraryView>) -> Div
                 .small()
                 .label(label("import-open"))
                 .disabled(view.unavailable || view.editor.saving)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    crate::imports::open_import(this.database.clone(), cx)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    crate::imports::open_import(this.database.clone(), window, cx)
                 })),
         )
         .child(
@@ -778,15 +778,22 @@ impl LibraryView {
                 .child(self.page_controls(cx));
         }
         let (title, hint) = if self.unavailable {
-            ("unavailable", None)
-        } else if self.search_failed
+            (
+                if self.search_error == Some(crate::worker::Failure::Busy) {
+                    "database-open-busy"
+                } else {
+                    "unavailable"
+                },
+                None,
+            )
+        } else if self.search_error.is_some()
             && self.query.field == SearchField::Advanced
             && !self.query.term.is_empty()
             && reference_storage::advanced::inspect(&self.query.term).is_err()
         {
             ("query-invalid", Some("query-correct"))
-        } else if self.search_failed {
-            ("search-error", None)
+        } else if let Some(error) = self.search_error {
+            (error.message("search-error"), None)
         } else if page.is_none() {
             ("searching", None)
         } else if self.query.term.is_empty() && self.in_trash() {

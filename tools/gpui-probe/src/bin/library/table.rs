@@ -138,7 +138,7 @@ impl Table {
 
 impl LibraryView {
     pub(super) fn fetch_visible(&mut self, cx: &mut Context<Self>) {
-        if self.search_failed {
+        if self.search_error.is_some() {
             return;
         }
         let Some(range) = self.results.request() else {
@@ -150,11 +150,12 @@ impl LibraryView {
             ids: self.results.ids[range].to_vec(),
             trash: self.in_trash(),
         };
-        if self.send(request).is_ok() {
-            self.results.pending = true;
-        } else {
-            self.search_failed = true;
+        if let Err(error) = self.send(request) {
+            self.search_error = Some(error);
+            self.results.ready = false;
             cx.notify();
+        } else {
+            self.results.pending = true;
         }
     }
 

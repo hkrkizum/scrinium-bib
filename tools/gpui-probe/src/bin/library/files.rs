@@ -109,6 +109,23 @@ fn snapshot(result: BackupReport, message: &'static str) -> Outcome {
     }
 }
 
+fn added_message(saved: usize, total: usize, busy: bool) -> String {
+    let mut message = format!(
+        "{} {}{}    {} {}{}",
+        text("added"),
+        saved,
+        text("unit"),
+        text("errors"),
+        total - saved,
+        text("unit")
+    );
+    if busy {
+        message.push_str("    ");
+        message.push_str(crate::label("database-busy"));
+    }
+    message
+}
+
 fn run(db: &Path, work: Option<ReferenceId>, action: Action) -> Result<Outcome, StorageError> {
     if let Action::Load = action {
         let id = work.ok_or(StorageError::Attachment)?;
@@ -154,19 +171,21 @@ fn run(db: &Path, work: Option<ReferenceId>, action: Action) -> Result<Outcome, 
         }
         Action::Add(paths, role, mode) => {
             let total = paths.len();
-            let saved = paths
-                .iter()
-                .filter(|path| store.attach(id, path, role, mode).is_ok())
-                .count();
-            format!(
-                "{} {}{}    {} {}{}",
-                text("added"),
-                saved,
-                text("unit"),
-                text("errors"),
-                total - saved,
-                text("unit")
-            )
+            let mut saved = 0;
+            let mut busy = false;
+            for path in paths {
+                match store.attach(id, path, role, mode) {
+                    Ok(_) => saved += 1,
+                    Err(error) if error.is_busy() => {
+                        // Avoid another SQLite timeout for every remaining file.
+                        busy = true;
+                        break;
+                    }
+                    // Report invalid or unreadable files in the batch counts.
+                    Err(_) => {}
+                }
+            }
+            added_message(saved, total, busy)
         }
         Action::Relink(item, path) => {
             store.relink_attachment(item, path)?;
@@ -268,6 +287,9 @@ impl Files {
                                 crate::viewer::open_pdf(path, cx);
                             }
                         }
+                    }
+                    Err(error) if error.is_busy() => {
+                        this.message = crate::label("database-busy").to_owned()
                     }
                     Err(_) => this.message = text(failure).to_owned(),
                 }
@@ -804,6 +826,24 @@ mod tests {
     use super::*;
 
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    #[test]
+    fn partial_pdf_batch_keeps_counts_and_explains_a_locked_database() {
+        let ordinary = added_message(2, 3, false);
+        assert_eq!(
+            ordinary,
+            format!(
+                "{} 2{}    {} 1{}",
+                text("added"),
+                text("unit"),
+                text("errors"),
+                text("unit")
+            )
+        );
+        let blocked = added_message(2, 3, true);
+        assert!(blocked.contains(&ordinary));
+        assert!(blocked.contains(crate::label("database-busy")));
+    }
 
     #[test]
     fn loading_a_detail_panel_does_not_recreate_a_missing_library() -> TestResult {

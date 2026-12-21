@@ -246,7 +246,7 @@ struct LibraryView {
     layout: layout::Layout,
     list_focus: gpui::FocusHandle,
     selected: Option<ReferenceId>,
-    search_failed: bool,
+    search_error: Option<Failure>,
     unavailable: bool,
 }
 
@@ -289,8 +289,11 @@ impl LibraryView {
         .detach();
         cx.spawn_in(window, async move |view, cx| {
             loop {
-                let event = events.recv().await.unwrap_or(Event::OpenFailed);
-                let disconnected = matches!(event, Event::OpenFailed);
+                let event = events
+                    .recv()
+                    .await
+                    .unwrap_or(Event::OpenFailed(Failure::Storage));
+                let disconnected = matches!(event, Event::OpenFailed(_));
                 if view
                     .update_in(cx, |this, window, cx| this.handle(event, window, cx))
                     .is_err()
@@ -316,11 +319,7 @@ impl LibraryView {
         cx.on_window_closed(move |cx, id| {
             if id != library_id {
                 // Imports and file changes use separate database connections.
-                view.update(cx, |this, cx| {
-                    this.attachments = None;
-                    this.load(this.query.offset, cx);
-                    this.sync_attachments(cx);
-                });
+                view.update(cx, Self::refresh_library);
                 return;
             }
             let worker = view.update(cx, |this, _| this.worker.take());
@@ -365,7 +364,7 @@ impl LibraryView {
             layout,
             list_focus: cx.focus_handle().tab_stop(true),
             selected: None,
-            search_failed: false,
+            search_error: None,
             unavailable: false,
         };
         // Give keyboard-only launches a focus path before the first click.
@@ -378,6 +377,12 @@ impl LibraryView {
         self.worker.as_ref().ok_or(Failure::Storage)?.send(command)
     }
 
+    fn refresh_library(&mut self, cx: &mut Context<Self>) {
+        self.attachments = None;
+        self.load(self.query.offset, cx);
+        self.sync_attachments(cx);
+    }
+
     fn load(&mut self, offset: u32, cx: &mut Context<Self>) {
         self.classification.selection.cancel_delete();
         self.query.generation += 1;
@@ -387,8 +392,8 @@ impl LibraryView {
         self.inspector.refresh(self.selected, self.edit_id());
         self.results.notice = None;
         self.results.rows.clear();
-        self.search_failed = self.send(Command::Index(self.query.clone())).is_err();
-        if self.search_failed && self.inspector.pending().is_some() {
+        self.search_error = self.send(Command::Index(self.query.clone())).err();
+        if self.search_error.is_some() && self.inspector.pending().is_some() {
             self.inspector.failed();
         }
         cx.notify();
@@ -723,7 +728,10 @@ impl LibraryView {
                     Failure::DuplicateKey => "duplicate",
                     Failure::InvalidKey => "invalid-key",
                     Failure::InvalidTitle => "invalid-title",
-                    Failure::Storage | Failure::InvalidName | Failure::DuplicateName => "failed",
+                    Failure::Storage
+                    | Failure::Busy
+                    | Failure::InvalidName
+                    | Failure::DuplicateName => error.message("failed"),
                     Failure::Conflict => "conflict",
                     Failure::NotFound => "not-found",
                 });
@@ -765,7 +773,7 @@ impl LibraryView {
                     if matches!(self.inspector.panel, Panel::Loading(..)) {
                         self.inspector.failed();
                     }
-                    self.search_failed = true;
+                    self.search_error = result.err();
                 }
             }
             Event::Rows {
@@ -793,7 +801,7 @@ impl LibraryView {
                     self.results.rows = rows;
                     self.fetch_visible(cx);
                 } else {
-                    self.search_failed = true;
+                    self.search_error = result.err();
                     self.results.ready = false;
                 }
             }
@@ -821,6 +829,9 @@ impl LibraryView {
                             self.inspector.show(Panel::Preview(Preview::new(&saved)));
                         }
                     } else {
+                        if let Err(error) = result {
+                            self.results.notice = Some(error.message("action-failed"));
+                        }
                         self.inspector.failed();
                     }
                 }
@@ -831,7 +842,7 @@ impl LibraryView {
                 result,
             } if generation == self.query.generation => match result {
                 Ok(keys) => self.write_keys(keys, formatted, cx),
-                Err(_) => self.results.notice = Some("action-failed"),
+                Err(error) => self.results.notice = Some(error.message("action-failed")),
             },
             #[cfg(test)]
             Event::Searched { .. } => return,
@@ -839,8 +850,9 @@ impl LibraryView {
             | Event::Rows { .. }
             | Event::Detail { .. }
             | Event::Keys { .. } => return,
-            Event::OpenFailed => {
+            Event::OpenFailed(error) => {
                 self.unavailable = true;
+                self.search_error = Some(error);
                 self.classification.pending = None;
                 if self.editor.saving {
                     self.editor.saving = false;

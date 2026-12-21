@@ -7,7 +7,7 @@ use reference_application::{
     SearchRequest, SearchSort, TrashEntry, TrashError,
 };
 use reference_domain::{Bibliography, Label, LabelId, LabelKind, Reference, ReferenceId};
-use reference_storage::SqliteStore;
+use reference_storage::{SqliteStore, StorageError};
 
 #[cfg(test)]
 use reference_application::BrowsePage;
@@ -128,26 +128,48 @@ pub(super) enum Failure {
     DuplicateName,
     NotFound,
     Conflict,
+    Busy,
     Storage,
 }
 
-impl<E> From<LabelError<E>> for Failure {
-    fn from(error: LabelError<E>) -> Self {
+impl Failure {
+    /// Distinguish SQLite lock contention from other storage failures.
+    pub(super) fn message(self, fallback: &'static str) -> &'static str {
+        if self == Self::Busy {
+            "database-busy"
+        } else {
+            fallback
+        }
+    }
+}
+
+impl From<StorageError> for Failure {
+    fn from(error: StorageError) -> Self {
+        if error.is_busy() {
+            Self::Busy
+        } else {
+            Self::Storage
+        }
+    }
+}
+
+impl From<LabelError<StorageError>> for Failure {
+    fn from(error: LabelError<StorageError>) -> Self {
         match error {
             LabelError::InvalidName => Self::InvalidName,
             LabelError::DuplicateName => Self::DuplicateName,
             LabelError::NotFound => Self::NotFound,
             LabelError::Conflict => Self::Conflict,
-            LabelError::Storage(_) => Self::Storage,
+            LabelError::Storage(error) => error.into(),
         }
     }
 }
 
-impl<E> From<TrashError<E>> for Failure {
-    fn from(error: TrashError<E>) -> Self {
+impl From<TrashError<StorageError>> for Failure {
+    fn from(error: TrashError<StorageError>) -> Self {
         match error {
             TrashError::Conflict => Self::Conflict,
-            TrashError::Storage(_) => Self::Storage,
+            TrashError::Storage(error) => error.into(),
         }
     }
 }
@@ -183,7 +205,7 @@ pub(super) enum Event {
         generation: u64,
         result: Result<BrowsePage, Failure>,
     },
-    OpenFailed,
+    OpenFailed(Failure),
 }
 
 /// Sole sender for the database thread. Dropping it closes the request queue.
@@ -200,11 +222,14 @@ impl Worker {
         let thread = thread::Builder::new()
             .name("library".into())
             .spawn(move || {
-                let Ok(store) = SqliteStore::open(path) else {
-                    drop(requests);
-                    // The window may already have closed while opening the file.
-                    let _ = events.try_send(Event::OpenFailed);
-                    return;
+                let store = match SqliteStore::open(path) {
+                    Ok(store) => store,
+                    Err(error) => {
+                        drop(requests);
+                        // The window may already have closed while opening the file.
+                        let _ = events.try_send(Event::OpenFailed(error.into()));
+                        return;
+                    }
                 };
                 let mut library = Library::new(store);
                 for command in requests {
@@ -247,7 +272,7 @@ fn execute(library: &mut Library<SqliteStore>, command: Command) -> Event {
             Event::Registered(library.register(&key, &work).map_err(|error| match error {
                 RegistrationError::DuplicateCitationKey => Failure::DuplicateKey,
                 RegistrationError::InvalidCitationKey => Failure::InvalidKey,
-                RegistrationError::Storage(_) => Failure::Storage,
+                RegistrationError::Storage(error) => error.into(),
             }))
         }
         Command::Edit { original, work } => Event::Edited(
@@ -258,7 +283,7 @@ fn execute(library: &mut Library<SqliteStore>, command: Command) -> Event {
                     EditError::NotFound => Failure::NotFound,
                     EditError::Conflict => Failure::Conflict,
                     EditError::InvalidTitle => Failure::InvalidTitle,
-                    EditError::Storage(_) => Failure::Storage,
+                    EditError::Storage(error) => error.into(),
                 }),
         ),
         Command::CreateLabel { kind, name } => {
@@ -297,7 +322,7 @@ fn execute(library: &mut Library<SqliteStore>, command: Command) -> Event {
                 generation: query.generation,
                 result: library
                     .list_index(query.request(), scope)
-                    .map_err(|_| Failure::Storage),
+                    .map_err(Failure::from),
             }
         }
         Command::Rows {
@@ -308,7 +333,7 @@ fn execute(library: &mut Library<SqliteStore>, command: Command) -> Event {
         } => Event::Rows {
             generation,
             start,
-            result: library.list_rows(&ids, trash).map_err(|_| Failure::Storage),
+            result: library.list_rows(&ids, trash).map_err(Failure::from),
         },
         Command::Detail { generation, id } => Event::Detail {
             generation,
@@ -316,7 +341,7 @@ fn execute(library: &mut Library<SqliteStore>, command: Command) -> Event {
             result: library
                 .detail(id)
                 .map(|item| item.map(Box::new))
-                .map_err(|_| Failure::Storage),
+                .map_err(Failure::from),
         },
         Command::Keys {
             generation,
@@ -325,7 +350,7 @@ fn execute(library: &mut Library<SqliteStore>, command: Command) -> Event {
         } => Event::Keys {
             generation,
             formatted,
-            result: library.list_keys(&ids).map_err(|_| Failure::Storage),
+            result: library.list_keys(&ids).map_err(Failure::from),
         },
         #[cfg(test)]
         Command::Search(query) => {
@@ -335,7 +360,7 @@ fn execute(library: &mut Library<SqliteStore>, command: Command) -> Event {
                 Scope::Label(id) => library.browse(request, Some(id)),
                 Scope::Trash => library.browse_trash(request),
             }
-            .map_err(|_| Failure::Storage);
+            .map_err(Failure::from);
             Event::Searched {
                 generation: query.generation,
                 result,
@@ -350,6 +375,14 @@ mod tests {
     use reference_domain::{Author, ReferenceKind};
 
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    #[test]
+    fn validation_failures_are_never_reported_as_lock_contention() {
+        let error = reference_storage::StorageError::InvalidField("query");
+        assert_eq!(Failure::from(error), Failure::Storage);
+        assert_eq!(Failure::Busy.message("action-failed"), "database-busy");
+        assert_eq!(Failure::Storage.message("action-failed"), "action-failed");
+    }
 
     fn submitter<'a>(
         worker: &'a Worker,
@@ -789,7 +822,10 @@ mod tests {
     fn open_failure_reports_no_path_and_closes_the_queue() -> TestResult {
         let dir = tempfile::tempdir()?;
         let (worker, events) = Worker::start(dir.path().to_owned())?;
-        assert!(matches!(events.recv_blocking()?, Event::OpenFailed));
+        assert!(matches!(
+            events.recv_blocking()?,
+            Event::OpenFailed(Failure::Storage)
+        ));
         assert!(events.recv_blocking().is_err());
         assert_eq!(worker.send(register("alpha")), Err(Failure::Storage));
         Ok(())

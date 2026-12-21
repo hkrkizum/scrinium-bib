@@ -96,6 +96,9 @@ impl AttachmentPanel {
                             crate::viewer::open_pdf(path, cx);
                         }
                     }
+                    Err(error) if error.is_busy() => {
+                        this.error = Some(crate::label("database-busy"))
+                    }
                     Err(_) => {
                         this.error = Some(text(if writing.is_some() {
                             "panel-add-failed"

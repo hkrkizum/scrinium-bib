@@ -1,18 +1,22 @@
 //! Preview and confirm a transfer without blocking the library window.
 use gpui::{
-    App, Bounds, Context, Div, Entity, FontWeight, PathPromptOptions, Window, WindowBounds,
-    WindowOptions, div, prelude::*, px, rgb, size, uniform_list,
+    Bounds, Context, Div, Entity, EventEmitter, FontWeight, PathPromptOptions, Window,
+    WindowBounds, WindowOptions, div, prelude::*, px, rgb, size, uniform_list,
 };
 use gpui_kit::component::{
-    Disableable as _, Sizable as _,
+    Disableable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputState},
+    notification::Notification,
     v_flex,
 };
 use reference_domain::{Author, Bibliography, ReferenceId, field_name_ja};
 use reference_import::Format;
-use reference_storage::transfer::{self, Action, Preview, PreviewRow, Status, Summary};
+use reference_storage::{
+    StorageError,
+    transfer::{self, Action, Preview, PreviewRow, Status, Summary},
+};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -20,9 +24,10 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    time::{Duration, Instant},
 };
 
-use crate::{label, view::ACCENT};
+use crate::{LibraryView, label, view::ACCENT};
 
 const LINE: u32 = 0xdce3e8;
 const MUTED: u32 = 0x566976;
@@ -34,7 +39,31 @@ const FORMATS: [(&str, Format); 4] = [
     ("BibTeX", Format::BibTex),
 ];
 
-pub(super) fn open_import(db: PathBuf, cx: &mut App) {
+struct ImportEvents;
+
+struct Applied {
+    notice: Option<(&'static str, String)>,
+}
+
+impl EventEmitter<Applied> for ImportEvents {}
+
+pub(super) fn open_import(db: PathBuf, library: &Window, cx: &mut Context<LibraryView>) {
+    let events = cx.new(|_| ImportEvents);
+    cx.subscribe_in(&events, library, |this, _, applied, window, cx| {
+        // Individual records may already be durable even after an error.
+        this.refresh_library(cx);
+        if let Some((title, message)) = &applied.notice {
+            let toast = match *title {
+                "import-done" => Notification::success(message.clone()),
+                "import-incomplete" => Notification::error(message.clone()),
+                _ => Notification::warning(message.clone()),
+            };
+            // Do not let a foreground import window hide a five-second toast.
+            let active = window.is_window_active();
+            window.push_notification(toast.title(label(title)).autohide(active), cx);
+        }
+    })
+    .detach();
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
@@ -46,9 +75,9 @@ pub(super) fn open_import(db: PathBuf, cx: &mut App) {
     };
     let task = gpui_kit::open_window(options, cx, move |window, cx| {
         window.set_window_title(label("import-title"));
-        cx.new(|cx| ImportView::new(db, window, cx))
+        cx.new(|cx| ImportView::new(db, events, window, cx))
     });
-    cx.spawn(async move |_| {
+    cx.spawn(async move |_, _| {
         if task.await.is_err() {
             eprintln!("Import window unavailable.");
         }
@@ -123,6 +152,20 @@ enum Reply {
     Original(ReferenceId, Option<String>),
 }
 
+fn import_error(error: StorageError, fallback: &'static str) -> &'static str {
+    if error.is_busy() {
+        if fallback == "import-write-error" {
+            "import-busy"
+        } else {
+            "database-busy"
+        }
+    } else if error.is_stale_import() {
+        "import-stale"
+    } else {
+        fallback
+    }
+}
+
 impl Request {
     fn run(
         self,
@@ -138,25 +181,26 @@ impl Request {
                 root,
             } => transfer::preview(db, &file, format, &source, root.as_deref())
                 .map(|p| Reply::Preview(Arc::new(p)))
-                .map_err(|_| "import-read-error"),
+                .map_err(|error| import_error(error, "import-read-error")),
             Self::Apply(plan, actions) => transfer::apply(db, &plan, &actions, cancel, |count| {
                 // Intermediate counts can be dropped while the UI is busy.
                 let _ = progress.try_send(count);
             })
             .map(Reply::Completed)
-            .map_err(|_| "import-write-error"),
+            .map_err(|error| import_error(error, "import-write-error")),
             Self::Original(id) => transfer::original(db, id)
                 .map(|text| Reply::Original(id, text))
-                .map_err(|_| "import-original-error"),
+                .map_err(|error| import_error(error, "import-original-error")),
             Self::History => transfer::history(db)
                 .map(Reply::History)
-                .map_err(|_| "import-history-error"),
+                .map_err(|error| import_error(error, "import-history-error")),
         }
     }
 }
 
 struct ImportView {
     db: PathBuf,
+    events: Entity<ImportEvents>,
     file: Entity<InputState>,
     source: Entity<InputState>,
     root: Entity<InputState>,
@@ -175,7 +219,12 @@ struct ImportView {
 }
 
 impl ImportView {
-    fn new(db: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        db: PathBuf,
+        events: Entity<ImportEvents>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let mut input = |key| cx.new(|cx| InputState::new(window, cx).placeholder(label(key)));
         let file = input("import-path-hint");
         let source = input("import-source-hint");
@@ -184,6 +233,7 @@ impl ImportView {
         window.on_window_should_close(cx, move |_, cx| closing.read(cx).applying.is_none());
         Self {
             db,
+            events,
             file,
             source,
             root,
@@ -292,7 +342,9 @@ impl ImportView {
         self.progress = 0;
         self.confirm = false;
         let cancel = Arc::new(AtomicBool::new(false));
-        if matches!(request, Request::Apply(..)) {
+        let applying = matches!(request, Request::Apply(..));
+        let started = Instant::now();
+        if applying {
             self.applying = Some(cancel.clone());
         }
         let db = self.db.clone();
@@ -329,6 +381,8 @@ impl ImportView {
                     Ok(Reply::Completed(summary)) => {
                         this.reset();
                         this.message = completion_label(summary.pending, stopped);
+                        let notice = import_notice(&summary, stopped, started.elapsed());
+                        this.events.update(cx, |_, cx| cx.emit(Applied { notice }));
                         this.history = vec![summary];
                     }
                     Ok(Reply::Original(id, text)) => {
@@ -343,12 +397,16 @@ impl ImportView {
                         }
                         this.history = history;
                     }
-                    Err("import-original-error") => {
-                        this.message = "import-original-error";
+                    Err(message) if !applying && this.plan.is_some() => {
+                        this.message = message;
                     }
                     Err(message) => {
                         this.reset();
                         this.message = message;
+                        if applying {
+                            let notice = Some(("import-incomplete", label(message).to_owned()));
+                            this.events.update(cx, |_, cx| cx.emit(Applied { notice }));
+                        }
                     }
                 }
                 cx.notify();
@@ -735,8 +793,8 @@ impl ImportView {
                         })),
                     ),
                 )
-                .when(self.message == "import-original-error", |panel| {
-                    panel.child(caption("import-original-error"))
+                .when(!self.message.is_empty(), |panel| {
+                    panel.child(caption(self.message))
                 })
                 .when_some(previous, |panel, (_, text)| {
                     panel.child(
@@ -1039,6 +1097,37 @@ fn completion_label(pending: usize, stopped: bool) -> &'static str {
     }
 }
 
+fn import_notice(
+    summary: &Summary,
+    stopped: bool,
+    elapsed: Duration,
+) -> Option<(&'static str, String)> {
+    let title = if stopped && summary.pending > 0 {
+        "import-stopped"
+    } else if summary.failed + summary.review + summary.missing > 0 {
+        "import-issues"
+    } else if elapsed >= Duration::from_secs(2) {
+        "import-done"
+    } else {
+        return None;
+    };
+    let counts = [
+        ("import-total", summary.total),
+        ("import-new", summary.added),
+        ("import-updated", summary.updated),
+        ("import-review", summary.review),
+        ("import-failed", summary.failed),
+        ("import-missing", summary.missing),
+        ("import-pending", summary.pending),
+    ]
+    .into_iter()
+    .filter(|(_, n)| *n != 0)
+    .map(|(key, n)| format!("{} {n}", label(key)))
+    .collect::<Vec<_>>()
+    .join("   ");
+    Some((title, counts))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1108,6 +1197,40 @@ mod tests {
     }
 
     #[test]
+    fn import_notifications_distinguish_fast_slow_and_incomplete_batches() {
+        use std::time::Duration;
+        let complete = Summary {
+            added: 2,
+            updated: 3,
+            total: 5,
+            matched: 3,
+            ..Default::default()
+        };
+        let fast = Duration::from_millis(1999);
+        assert!(import_notice(&complete, false, fast).is_none());
+        let notice = import_notice(&complete, false, Duration::from_secs(2));
+        assert!(notice.is_some_and(|(title, message)| title == "import-done"
+            && message.contains(&format!("{} 2", label("import-new")))
+            && message.contains(&format!("{} 3", label("import-updated")))));
+        let partial = Summary {
+            pending: 1,
+            ..Default::default()
+        };
+        assert!(
+            import_notice(&partial, true, fast).is_some_and(|(title, _)| title == "import-stopped")
+        );
+        let issues = Summary {
+            failed: 1,
+            ..Default::default()
+        };
+        assert!(
+            import_notice(&issues, false, fast)
+                .is_some_and(|(title, message)| title == "import-issues"
+                    && message.contains(&format!("{} 1", label("import-failed"))))
+        );
+    }
+
+    #[test]
     fn worker_preview_is_read_only_and_matching_row_can_show_its_saved_original()
     -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempfile::tempdir()?;
@@ -1146,6 +1269,11 @@ mod tests {
         };
         assert_eq!(saved_id, id);
         assert_eq!(text.as_deref(), Some(raw));
+        std::fs::write(&file, "@article{Study,title={Changed},year={2021}}")?;
+        assert!(matches!(
+            run(Request::Apply(again, vec![Action::Keep])),
+            Err("import-stale")
+        ));
         Ok(())
     }
 }
