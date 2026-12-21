@@ -9,7 +9,25 @@ use std::sync::{Arc, Mutex};
 use pdfium_render::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use super::tiles::Tile;
 use super::{MAX_PIXELS, RenderTarget, pixel_size, selection::Glyph};
+
+fn draw_tile(page: &PdfPage<'_>, tile: Tile) -> Result<Vec<u8>, Failure> {
+    let (w, h) = tile.size().ok_or(Failure::TooLarge)?;
+    let mut bitmap = PdfBitmap::empty(w as i32, h as i32, PdfBitmapFormat::BGRA)?;
+    // PDFium clips at the destination bitmap border. Preserve the same
+    // full-page transform for every tile, including rotation and form data.
+    let config = PdfRenderConfig::new()
+        .set_fixed_size(tile.page_width as i32, tile.page_height as i32)
+        .set_origin(-(tile.x as i32), -(tile.y as i32))
+        .set_reverse_byte_order(false);
+    page.render_into_bitmap_with_config(&mut bitmap, &config)?;
+    let pixels = bitmap.as_raw_bytes();
+    if pixels.len() != raster_bytes(w, h, &[])? {
+        return Err(Failure::Damaged);
+    }
+    Ok(pixels)
+}
 
 const MAX_FILE: u64 = 256 * 1024 * 1024;
 const MAX_CHARS: i32 = 100_000;
@@ -44,6 +62,10 @@ impl From<PdfiumError> for Failure {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) enum Request {
+    Tile {
+        index: usize,
+        tile: Tile,
+    },
     Page {
         index: usize,
         #[serde(flatten)]
@@ -57,6 +79,7 @@ pub(super) enum Request {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) enum Reply {
+    Tile(Tile),
     Ready(usize),
     Image {
         width: u32,
@@ -149,6 +172,12 @@ fn glyphs(
 
 fn process(document: &PdfDocument<'_>, request: Request) -> Result<(Reply, Vec<u8>), Failure> {
     match request {
+        Request::Tile { index, tile } => {
+            let page = document
+                .pages()
+                .get(i32::try_from(index).map_err(|_| Failure::Damaged)?)?;
+            Ok((Reply::Tile(tile), draw_tile(&page, tile)?))
+        }
         Request::Page { index, target } => {
             let page = document.pages().get(index as i32)?;
             let (w, h) = pixel_size(page.width().value, page.height().value, target)
@@ -307,22 +336,27 @@ impl Session {
     ) -> Result<(Reply, Vec<u8>), Failure> {
         send(&mut self.input, &request)?;
         let reply = receive(&mut self.output)?;
-        let mut pixels = Vec::new();
-        match reply {
-            Reply::Image {
-                width,
-                height,
-                ref glyphs,
-                ..
-            } => {
-                let bytes = raster_bytes(width, height, glyphs)?;
-                pixels = reserve(bytes)?;
-                pixels.resize(bytes, 0);
-                self.output.read_exact(&mut pixels)?;
+        let bytes = match (&request, &reply) {
+            (Request::Tile { tile, .. }, Reply::Tile(returned)) if tile == returned => {
+                let (width, height) = tile.size().ok_or(Failure::TooLarge)?;
+                raster_bytes(width, height, &[])?
             }
-            Reply::Failed(error) => return Err(error),
-            _ => {}
-        }
+            (
+                Request::Page { .. },
+                Reply::Image {
+                    width,
+                    height,
+                    glyphs,
+                    ..
+                },
+            ) => raster_bytes(*width, *height, glyphs)?,
+            (Request::Find { .. }, Reply::Found(_)) => return Ok((reply, Vec::new())),
+            (_, Reply::Failed(error)) => return Err(*error),
+            _ => return Err(Failure::Damaged),
+        };
+        let mut pixels = reserve(bytes)?;
+        pixels.resize(bytes, 0);
+        self.output.read_exact(&mut pixels)?;
         Ok((reply, pixels))
     }
 }
@@ -424,6 +458,7 @@ mod tests {
         let lib = std::env::var_os("SCRINIUM_TEST_PDFIUM").ok_or(Failure::Engine)?;
         let engine = Pdfium::new(Pdfium::bind_to_library(lib).map_err(|_| Failure::Engine)?);
         let document = engine.load_pdf_from_byte_vec(synthetic_pdf(), None)?;
+        verify_tiles(&document)?;
         assert_eq!(document.pages().len(), 4);
         for (index, expected) in ["First page", "", "\u{65e5}\u{672c}\u{8a9e}"]
             .iter()
@@ -529,6 +564,58 @@ mod tests {
                 .load_pdf_from_byte_vec(b"not a pdf".to_vec(), None)
                 .is_err()
         );
+        Ok(())
+    }
+
+    fn verify_tiles(document: &PdfDocument<'_>) -> Result<(), Failure> {
+        // A clipped render must reproduce page ink after crop and rotation.
+        let rotated = document.pages().get(3)?;
+        let tile = Tile {
+            page_width: 2100,
+            page_height: 1680,
+            x: 1000,
+            y: 0,
+        };
+        let tile_pixels = draw_tile(&rotated, tile)?;
+        assert_eq!(tile_pixels.len(), 1000 * 1000 * 4);
+        let reference = rotated
+            .render_with_config(
+                &PdfRenderConfig::new()
+                    .set_fixed_size(2100, 1680)
+                    .set_reverse_byte_order(false),
+            )?
+            .as_raw_bytes();
+        // A translated matrix can round an antialiased edge differently.
+        // Measure the difference against the ink, excluding blank margins.
+        let mut ink = 0u64;
+        let mut error = 0u64;
+        for y in 0..1000 {
+            let from = (y * 2100 + 1000) * 4;
+            for x in 0..1000 {
+                let expected = reference[from + 4 * x];
+                let actual = tile_pixels[y * 4000 + 4 * x];
+                ink += u64::from(255 - expected);
+                error += u64::from(actual.abs_diff(expected));
+            }
+        }
+        assert!(
+            ink > 0 && error * 100 < ink,
+            "ink {ink}, difference {error}"
+        );
+        // At 2x display scale this would require over 89 million pixels
+        // for the entire page. Only the visible tile should be allocated.
+        let page = document.pages().get(0)?;
+        let pixels = draw_tile(
+            &page,
+            Tile {
+                page_width: 8192,
+                page_height: 10923,
+                x: 1000,
+                y: 4000,
+            },
+        )?;
+        assert_eq!(pixels.len(), 1000 * 1000 * 4);
+        assert!(pixels.as_chunks::<4>().0.iter().any(|p| p[0] < 128));
         Ok(())
     }
 }

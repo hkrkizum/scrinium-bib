@@ -123,8 +123,16 @@ def check_bundle(root, work):
         "CLI did not report the expected usage",
     )
 
+    check_pdf_worker(gui, work)
+
+
+def check_pdf_worker(gui, work):
     pdf = one_page_pdf()
     request = frame(len(pdf)) + pdf + frame({"Page": {"index": 0, "width": 120}})
+    # The page at this zoom exceeds the preview budget. Render its lower
+    # left tile, where text is visible but the upper red square is not.
+    tile = {"page_width": 3000, "page_height": 2000, "x": 0, "y": 1000}
+    request += frame({"Tile": {"index": 0, "tile": tile}})
     # The next frame must start immediately after the raw BGRA raster.
     request += frame({"Find": {"term": "scrinium", "start": 0}})
     result = subprocess.run(
@@ -149,6 +157,13 @@ def check_bundle(root, work):
     require(
         pixels[:4] == b"\x00\x00\xff\xff" and pixels[-4:] == b"\xff" * 4,
         "Incorrect raster colors",
+    )
+    require(reply(stream) == {"Tile": tile}, "Wrong PDF zoom tile")
+    pixels = stream.read(1000 * 1000 * 4)
+    require(len(pixels) == 1000 * 1000 * 4, "Truncated PDF zoom tile")
+    require(
+        pixels[:4] == b"\xff" * 4 and b"\x00\x00\x00\xff" in pixels,
+        "Expected a clipped white margin and black text on the PDF zoom tile",
     )
     require(reply(stream) == {"Found": 0}, "Page search or raster framing failed")
 
