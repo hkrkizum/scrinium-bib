@@ -1,4 +1,6 @@
 //! Preview and confirm a transfer without blocking the library window.
+mod profiles;
+
 use gpui::{
     Bounds, Context, Div, Entity, EventEmitter, FontWeight, PathPromptOptions, Window,
     WindowBounds, WindowOptions, div, prelude::*, px, rgb, size, uniform_list,
@@ -7,7 +9,7 @@ use gpui_kit::component::{
     Disableable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
-    input::{Input, InputState},
+    input::{Input, InputEvent, InputState},
     notification::Notification,
     v_flex,
 };
@@ -27,7 +29,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{LibraryView, label, view::ACCENT};
+use crate::{LibraryView, config, label, presets::Presets, view::ACCENT};
 
 const LINE: u32 = 0xdce3e8;
 const MUTED: u32 = 0x566976;
@@ -41,8 +43,9 @@ const FORMATS: [(&str, Format); 4] = [
 
 struct ImportEvents;
 
-struct Applied {
-    notice: Option<(&'static str, String)>,
+enum Applied {
+    Complete(Summary, bool, Duration),
+    Failed(&'static str),
 }
 
 impl EventEmitter<Applied> for ImportEvents {}
@@ -52,11 +55,22 @@ pub(super) fn open_import(db: PathBuf, library: &Window, cx: &mut Context<Librar
     cx.subscribe_in(&events, library, |this, _, applied, window, cx| {
         // Individual records may already be durable even after an error.
         this.refresh_library(cx);
-        if let Some((title, message)) = &applied.notice {
-            let toast = match *title {
-                "import-done" => Notification::success(message.clone()),
-                "import-incomplete" => Notification::error(message.clone()),
-                _ => Notification::warning(message.clone()),
+        let prefs = &this.prefs.app;
+        let notice = match applied {
+            Applied::Complete(summary, stopped, elapsed) => import_notice(
+                summary,
+                *stopped,
+                *elapsed,
+                prefs.notifications,
+                prefs.import_threshold_seconds,
+            ),
+            Applied::Failed(message) => Some(("import-incomplete", label(message).to_owned())),
+        };
+        if let Some((title, message)) = notice {
+            let toast = match title {
+                "import-done" => Notification::success(message),
+                "import-incomplete" => Notification::error(message),
+                _ => Notification::warning(message),
             };
             // Do not let a foreground import window hide a five-second toast.
             let active = window.is_window_active();
@@ -179,9 +193,20 @@ impl Request {
                 format,
                 source,
                 root,
-            } => transfer::preview(db, &file, format, &source, root.as_deref())
+            } => {
+                let options = config::library(db).map_err(|_| "preset-unavailable")?;
+                transfer::preview_named(
+                    db,
+                    &file,
+                    format,
+                    &source,
+                    root.as_deref(),
+                    &options.key_template,
+                    &options.pdf_template,
+                )
                 .map(|p| Reply::Preview(Arc::new(p)))
-                .map_err(|error| import_error(error, "import-read-error")),
+                .map_err(|error| import_error(error, "import-read-error"))
+            }
             Self::Apply(plan, actions) => {
                 let count = actions
                     .iter()
@@ -208,6 +233,8 @@ impl Request {
 struct ImportView {
     db: PathBuf,
     events: Entity<ImportEvents>,
+    profiles: Presets<config::ImportProfile>,
+    review_root: bool,
     file: Entity<InputState>,
     source: Entity<InputState>,
     root: Entity<InputState>,
@@ -236,9 +263,17 @@ impl ImportView {
         let file = input("import-path-hint");
         let source = input("import-source-hint");
         let root = input("import-root-hint");
+        cx.subscribe_in(&root, window, |this, _, event: &InputEvent, _, cx| {
+            if this.review_root && matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        })
+        .detach();
         let closing = cx.entity();
         window.on_window_should_close(cx, move |_, cx| closing.read(cx).applying.is_none());
         Self {
+            profiles: Presets::new(&db, window, cx),
+            review_root: false,
             db,
             events,
             file,
@@ -280,7 +315,9 @@ impl ImportView {
                         {
                             let input = if root { &this.root } else { &this.file };
                             input.update(cx, |input, cx| input.set_value(s.to_owned(), window, cx));
-                            if !root {
+                            if root {
+                                this.review_root = false;
+                            } else {
                                 let extension = path
                                     .extension()
                                     .and_then(|s| s.to_str())
@@ -309,6 +346,9 @@ impl ImportView {
     }
 
     fn preview(&mut self, cx: &mut Context<Self>) {
+        if self.needs_root_review(cx) || self.composing(cx) || self.profiles.composing(cx) {
+            return;
+        }
         let file = PathBuf::from(self.file.read(cx).value().trim());
         if file.as_os_str().is_empty() {
             self.message = "import-path-hint";
@@ -388,8 +428,13 @@ impl ImportView {
                     Ok(Reply::Completed(summary)) => {
                         this.reset();
                         this.message = completion_label(summary.pending, stopped);
-                        let notice = import_notice(&summary, stopped, started.elapsed());
-                        this.events.update(cx, |_, cx| cx.emit(Applied { notice }));
+                        this.events.update(cx, |_, cx| {
+                            cx.emit(Applied::Complete(
+                                summary.clone(),
+                                stopped,
+                                started.elapsed(),
+                            ))
+                        });
                         this.history = vec![summary];
                     }
                     Ok(Reply::Original(id, text)) => {
@@ -411,8 +456,8 @@ impl ImportView {
                         this.reset();
                         this.message = message;
                         if applying {
-                            let notice = Some(("import-incomplete", label(message).to_owned()));
-                            this.events.update(cx, |_, cx| cx.emit(Applied { notice }));
+                            this.events
+                                .update(cx, |_, cx| cx.emit(Applied::Failed(message)));
                         }
                     }
                 }
@@ -570,6 +615,12 @@ fn comparison(row: &PreviewRow) -> Div {
 }
 
 impl ImportView {
+    fn composing(&self, cx: &gpui::App) -> bool {
+        [&self.file, &self.source, &self.root]
+            .iter()
+            .any(|state| state.read(cx).is_composing())
+    }
+
     fn settings(&self, cx: &Context<Self>) -> Div {
         let field = |key, input: &Entity<InputState>| {
             h_flex().gap_3().child(caption(key).w(px(145.))).child(
@@ -584,6 +635,7 @@ impl ImportView {
             .flex_1()
             .min_h_0()
             .child(caption("import-guide"))
+            .child(self.profiles.render(self.busy || self.composing(cx), cx))
             .child(
                 field("import-file", &self.file).child(
                     button("import-browse")
@@ -625,6 +677,46 @@ impl ImportView {
                         .on_click(cx.listener(|this, _, window, cx| this.browse(true, window, cx))),
                 ),
             )
+            .when(self.needs_root_review(cx), |panel| {
+                let local = config::absolute(Path::new(self.root.read(cx).value().trim()));
+                panel.child(
+                    h_flex()
+                        .gap_2()
+                        .ml(px(157.))
+                        .child(
+                            caption(if local {
+                                "profile-root-review"
+                            } else {
+                                "profile-root-foreign"
+                            })
+                            .text_color(rgb(WARNING)),
+                        )
+                        .child(
+                            button("profile-root-confirm")
+                                .outline()
+                                .disabled(self.busy || !local)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if config::absolute(Path::new(
+                                        this.root.read(cx).value().trim(),
+                                    )) {
+                                        this.review_root = false;
+                                        cx.notify();
+                                    }
+                                })),
+                        )
+                        .child(
+                            button("profile-root-skip")
+                                .outline()
+                                .disabled(self.busy)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.root
+                                        .update(cx, |state, cx| state.set_value("", window, cx));
+                                    this.review_root = false;
+                                    cx.notify();
+                                })),
+                        ),
+                )
+            })
             .child(
                 h_flex()
                     .gap_3()
@@ -633,7 +725,7 @@ impl ImportView {
                         Button::new("import-preview")
                             .primary()
                             .label(label("import-preview"))
-                            .disabled(self.busy)
+                            .disabled(self.busy || self.needs_root_review(cx))
                             .on_click(cx.listener(|this, _, _, cx| this.preview(cx))),
                     )
                     .child(
@@ -1104,20 +1196,27 @@ fn completion_label(pending: usize, stopped: bool) -> &'static str {
     }
 }
 
+fn show_notice(title: &str, elapsed: Duration, enabled: bool, threshold: u64) -> bool {
+    title != "import-done" || (enabled && elapsed >= Duration::from_secs(threshold))
+}
+
 fn import_notice(
     summary: &Summary,
     stopped: bool,
     elapsed: Duration,
+    enabled: bool,
+    threshold: u64,
 ) -> Option<(&'static str, String)> {
     let title = if stopped && summary.pending > 0 {
         "import-stopped"
     } else if summary.failed + summary.review + summary.missing > 0 {
         "import-issues"
-    } else if elapsed >= Duration::from_secs(2) {
-        "import-done"
     } else {
-        return None;
+        "import-done"
     };
+    if !show_notice(title, elapsed, enabled, threshold) {
+        return None;
+    }
     let counts = [
         ("import-total", summary.total),
         ("import-new", summary.added),
@@ -1204,6 +1303,18 @@ mod tests {
     }
 
     #[test]
+    fn configured_notifications_only_filter_successes() {
+        let slow = Duration::from_secs(6);
+        assert!(!show_notice("import-done", slow, false, 0));
+        assert!(!show_notice("import-done", slow, true, 7));
+        assert!(show_notice("import-done", slow, true, 6));
+        assert!(show_notice("import-done", Duration::ZERO, true, 0));
+        for title in ["import-incomplete", "import-issues", "import-stopped"] {
+            assert!(show_notice(title, Duration::ZERO, false, 10));
+        }
+    }
+
+    #[test]
     fn import_notifications_distinguish_fast_slow_and_incomplete_batches() {
         use std::time::Duration;
         let complete = Summary {
@@ -1214,8 +1325,8 @@ mod tests {
             ..Default::default()
         };
         let fast = Duration::from_millis(1999);
-        assert!(import_notice(&complete, false, fast).is_none());
-        let notice = import_notice(&complete, false, Duration::from_secs(2));
+        assert!(import_notice(&complete, false, fast, true, 2).is_none());
+        let notice = import_notice(&complete, false, Duration::from_secs(2), true, 2);
         assert!(notice.is_some_and(|(title, message)| title == "import-done"
             && message.contains(&format!("{} 2", label("import-new")))
             && message.contains(&format!("{} 3", label("import-updated")))));
@@ -1224,14 +1335,15 @@ mod tests {
             ..Default::default()
         };
         assert!(
-            import_notice(&partial, true, fast).is_some_and(|(title, _)| title == "import-stopped")
+            import_notice(&partial, true, fast, false, 2)
+                .is_some_and(|(title, _)| title == "import-stopped")
         );
         let issues = Summary {
             failed: 1,
             ..Default::default()
         };
         assert!(
-            import_notice(&issues, false, fast)
+            import_notice(&issues, false, fast, false, 2)
                 .is_some_and(|(title, message)| title == "import-issues"
                     && message.contains(&format!("{} 1", label("import-failed"))))
         );

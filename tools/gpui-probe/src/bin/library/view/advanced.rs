@@ -3,6 +3,7 @@
 mod export;
 mod model;
 mod row;
+mod saved;
 
 use std::{cell::Cell, path::PathBuf};
 
@@ -23,7 +24,7 @@ use gpui_kit::{
 
 use self::row::Row;
 use super::{ERROR, INK, LINE, MUTED, caption, choice};
-use crate::{LibraryView, label, worker::SearchField};
+use crate::{LibraryView, label, presets::Presets, worker::SearchField};
 
 impl LibraryView {
     /// Keep the original query until the visible one-line representation changes.
@@ -42,13 +43,9 @@ impl LibraryView {
         }
         let library = cx.weak_entity();
         let text = self.search_text(cx);
-        let directory = std::path::absolute(&self.database)
-            .unwrap_or_else(|_| self.database.clone())
-            .parent()
-            .map(PathBuf::from)
-            .unwrap_or_default();
+        let database = self.database.clone();
         let editor =
-            cx.new(|cx| SearchDialog::new(library, directory, self.query.field, text, window, cx));
+            cx.new(|cx| SearchDialog::new(library, database, self.query.field, text, window, cx));
         let first = Cell::new(true);
         window.open_dialog(cx, move |dialog, window, cx| {
             if first.replace(false) {
@@ -67,6 +64,7 @@ impl LibraryView {
 struct SearchDialog {
     library: WeakEntity<LibraryView>,
     directory: PathBuf,
+    presets: Presets<String>,
     rows: Vec<Row>,
     scroll: ScrollHandle,
     any: bool,
@@ -79,7 +77,7 @@ struct SearchDialog {
 impl SearchDialog {
     fn new(
         library: WeakEntity<LibraryView>,
-        directory: PathBuf,
+        database: PathBuf,
         field: SearchField,
         text: String,
         window: &mut Window,
@@ -98,7 +96,13 @@ impl SearchDialog {
             }
         })
         .detach();
+        let directory = std::path::absolute(&database)
+            .unwrap_or_else(|_| database.clone())
+            .parent()
+            .map(PathBuf::from)
+            .unwrap_or_default();
         let mut dialog = Self {
+            presets: Presets::new(&database, window, cx),
             library,
             directory,
             rows: Vec::new(),
@@ -161,7 +165,7 @@ impl SearchDialog {
     }
 
     fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.composing(cx) {
+        if self.composing(cx) || self.presets.composing(cx) {
             return;
         }
         let text = self.query.read(cx).value();
@@ -313,6 +317,7 @@ impl Render for SearchDialog {
         v_flex()
             .gap_3()
             .text_color(rgb(INK))
+            .child(self.presets.render(!ready, cx))
             .child(self.mode(raw_only, cx))
             .when(!self.direct, |panel| panel.child(self.builder(cx)))
             .child(

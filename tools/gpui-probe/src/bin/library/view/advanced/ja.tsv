@@ -41,3 +41,5 @@ query-reset	条件をクリア
 query-unfiltered	絞り込みを解除
 query-invalid	検索式に誤りがあります
 query-correct	「詳細検索」で検索式を確認してください。
+saved-searches	保存した検索
+saved-search-error	有効な検索式を入力してから保存してください。
