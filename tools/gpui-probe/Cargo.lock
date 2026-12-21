@@ -6204,6 +6204,7 @@ dependencies = [
  "async-channel",
  "clipboard-win",
  "dirs 6.0.0",
+ "embed-resource",
  "fs4",
  "gpui",
  "gpui-kit",

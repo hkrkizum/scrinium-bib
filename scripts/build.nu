@@ -80,11 +80,33 @@ def system-link-args []: nothing -> list<string> {
     ]
 }
 
+# Match top-level resource types and the first numeric ID in each name table
+# from the pinned MinGW objdump. GPUI loads RT_GROUP_ICON 1 and supplies its
+# own RT_MANIFEST 1. The RT_ICON count must match the ICO directory.
+def check-window-icon [headers: string]: nothing -> nothing {
+    let images = try {
+        open --raw assets/scrinium-bib.ico | bytes at 4..5 | into int --endian little
+    } catch {|err|
+        error make --unspanned $"Cannot read the Windows icon directory: ($err.msg)"
+    }
+    let entries = $headers
+    | parse --regex '(?m)^\w+ +Entry: ID: 0x0*(?<kind>\w+),.*\n.*Name Table:.*Num Names: 0, IDs: (?<count>\d+)\n.*Entry: ID: 0x0*(?<first>\w+),'
+    for entry in [[kind, count]; ["3", $images] [e, 1] ["18", 1]] {
+        let types = $entries | where kind == $entry.kind and first == "1"
+        if ($types | length) != 1 or ($types.0.count | into int) != $entry.count {
+            error make --unspanned $"Invalid Windows resource type 0x($entry.kind) for scrinium-bib"
+        }
+    }
+}
+
 def check-windows [binary: path, --library, --dll]: nothing -> nothing {
     let headers = x86_64-w64-mingw32-objdump -p $binary | collect
     let subsystem = if $library { "Windows GUI" } else { "Windows CUI" }
     if not $dll and ($headers | lines | where $it starts-with Subsystem | str join) !~ $subsystem {
         error make --unspanned $"Expected ($subsystem) subsystem: ($binary)"
+    }
+    if $library {
+        check-window-icon $headers
     }
     let imports = $headers
     | parse --regex 'DLL Name: (?P<dll>\S+)'

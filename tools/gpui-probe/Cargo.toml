@@ -51,6 +51,9 @@ library = [
   "dep:tempfile",
 ]
 
+[build-dependencies]
+embed-resource = "3"
+
 [dependencies]
 async-channel = { optional = true, version = "2" }
 dirs = { optional = true, version = "6" }
