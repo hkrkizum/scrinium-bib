@@ -39,6 +39,7 @@ def main []: nothing -> nothing {
             NOTICE.txt
             README.md
             pdfium
+            scrinium-bib.svg
             $"reference-cli($pair.suffix)"
             $"scrinium-bib($pair.suffix)"
         ]

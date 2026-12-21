@@ -16,6 +16,7 @@ cargo-dist-version = "0.34.0"
 checksum = "sha256"
 include = [
   "target/dist-stage/pdfium",
+  "assets/scrinium-bib.svg",
   "crates/reference-citation/assets/NOTICE.txt",
 ]
 source-tarball = false
