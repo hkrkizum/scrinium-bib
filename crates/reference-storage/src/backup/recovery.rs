@@ -21,7 +21,7 @@ use crate::backup::{
 };
 use crate::{Result, SqliteStore, StorageError::Snapshot};
 
-fn checked_pdf(path: &Path, sha: &str) -> Result<bool> {
+pub(super) fn checked_pdf(path: &Path, sha: &str) -> Result<bool> {
     require_file(path)?;
     let mut header = [0; 5];
     File::open(path)?.read_exact(&mut header)?;
