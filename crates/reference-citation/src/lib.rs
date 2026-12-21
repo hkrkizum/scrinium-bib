@@ -2,6 +2,7 @@
 use reference_domain::ReferenceId;
 use thiserror::Error;
 
+pub mod catalog;
 pub mod mapping;
 pub mod output;
 pub mod validation;
