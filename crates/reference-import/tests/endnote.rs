@@ -29,7 +29,7 @@ fn xml_preserves_source_identity_and_distinguishes_label_and_accession_number()
     assert_eq!(row.work.kind, ReferenceKind::JournalArticle);
     assert_eq!(row.work.title, "A B & C D");
     assert_eq!(row.work.year, Some(2019));
-    assert_eq!(row.work.pmid, None);
+    assert_eq!(row.work.pmid.as_deref(), Some("123"));
     assert_eq!(
         row.work.authors[1],
         Author::Organization("Test Group".into())
@@ -54,6 +54,57 @@ fn xml_preserves_source_identity_and_distinguishes_label_and_accession_number()
     }
     assert_eq!(values(row, "keyword"), ["K1", "K2"]);
     assert!(!row.warnings.is_empty());
+    Ok(())
+}
+
+#[test]
+fn numeric_accessions_supply_pmids_without_changing_source_or_original_fields()
+-> Result<(), ParseError> {
+    let rows = parse(
+        Format::EndNoteXml,
+        br#"<records>
+        <record><ref-type>17</ref-type><title>One</title><rec-number>72</rec-number>
+        <accession-num>  <style>00123</style> </accession-num>
+        <accession-num>pmid: 00123</accession-num></record>
+        <record><ref-type>17</ref-type><title>Two</title>
+        <accession-num> PMID: 00042 </accession-num></record>
+        <record><ref-type>17</ref-type><title>Three</title>
+        <accession-num>WOS:123</accession-num><accession-num>PMC123</accession-num>
+        <accession-num>PMID:</accession-num><accession-num>12-34</accession-num></record>
+        </records>"#,
+    )?;
+    assert_eq!(rows[0].work.pmid.as_deref(), Some("00123"));
+    assert_eq!(rows[0].source_id.as_deref(), Some("72"));
+    assert_eq!(
+        values(&rows[0], "accession-number"),
+        ["00123", "pmid: 00123"]
+    );
+    assert_eq!(rows[1].work.pmid.as_deref(), Some("00042"));
+    assert_eq!(values(&rows[1], "accession-number"), ["PMID: 00042"]);
+    assert_eq!(rows[2].work.pmid, None);
+    assert_eq!(
+        values(&rows[2], "accession-number"),
+        ["WOS:123", "PMC123", "PMID:", "12-34"]
+    );
+    assert!(rows.iter().all(|row| row.warnings.is_empty()));
+    Ok(())
+}
+
+#[test]
+fn conflicting_accessions_keep_explicit_pmid_in_either_order() -> Result<(), ParseError> {
+    for fields in [
+        "<accession-num>PMID: 002</accession-num><pmid>001</pmid>",
+        "<pmid>001</pmid><accession-num>PMID: 002</accession-num>",
+        "<pmid>PMID: 001</pmid><accession-num>PMID: 002</accession-num>",
+        "<accession-num>001</accession-num><accession-num>PMID: 002</accession-num>",
+    ] {
+        let xml = format!("<record><ref-type>17</ref-type><title>Test</title>{fields}</record>");
+        let rows = parse(Format::EndNoteXml, xml.as_bytes())?;
+        assert_eq!(rows[0].work.pmid.as_deref(), Some("001"));
+        assert_eq!(values(&rows[0], "pmid"), ["002"]);
+        assert!(values(&rows[0], "accession-number").contains(&"PMID: 002"));
+        assert_eq!(rows[0].warnings, ["Conflicting PMIDs"]);
+    }
     Ok(())
 }
 

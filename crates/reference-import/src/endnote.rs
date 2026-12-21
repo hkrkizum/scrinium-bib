@@ -53,6 +53,14 @@ fn contents(node: Node<'_, '_>) -> String {
         .collect()
 }
 
+fn numeric_pmid(value: &str) -> Option<&str> {
+    let digits = match value.split_once(':') {
+        Some((label, rest)) if label.trim().eq_ignore_ascii_case("pmid") => rest.trim(),
+        _ => value,
+    };
+    (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())).then_some(digits)
+}
+
 fn record(text: &str, node: Node<'_, '_>) -> ImportedRecord {
     let reference = node.children().find(|n| n.has_tag_name("ref-type"));
     let name = reference
@@ -86,6 +94,7 @@ fn record(text: &str, node: Node<'_, '_>) -> ImportedRecord {
 
     let mut library = None;
     let mut number = None;
+    let mut accession_pmids = Vec::new();
     // Recurse through known containers only. A private subtree is a single
     // field, never a new record or a source of attachment instructions.
     let mut nodes: Vec<_> = node.children().rev().filter(Node::is_element).collect();
@@ -175,7 +184,13 @@ fn record(text: &str, node: Node<'_, '_>) -> ImportedRecord {
             {
                 row.doi(v)
             }
-            "pmid" => row.pmid(v),
+            "pmid" => row.pmid(numeric_pmid(v).unwrap_or(v)),
+            "accession-num" => {
+                row.field("accession-number", v);
+                if let Some(id) = numeric_pmid(v) {
+                    accession_pmids.push(id.to_owned());
+                }
+            }
             "url" if matches!(parent, "pdf-urls" | "text-urls" | "image-urls") => {
                 row.attachments.push(v.into())
             }
@@ -191,6 +206,11 @@ fn record(text: &str, node: Node<'_, '_>) -> ImportedRecord {
             }
         }
     }
+    // Resolve accessions last so explicit PMIDs win in either XML order.
+    // The shared setter retains conflicting IDs for review before matching.
+    for id in accession_pmids {
+        row.pmid(&id);
+    }
     row.source_id = number.map(|n| match library {
         Some(id) => format!("{id}:{n}"),
         None => n,
@@ -201,7 +221,6 @@ fn record(text: &str, node: Node<'_, '_>) -> ImportedRecord {
 fn mapped(tag: &str, kind: ReferenceKind) -> Option<&str> {
     use reference_domain::ReferenceKind::*;
     Some(match tag {
-        "accession-num" => "accession-number",
         "call-num" => "call-number",
         "auth-address" | "auth-affiliation" | "auth-affiliaton" => "affiliation",
         "abstract-language" => "other-abstract-language",
