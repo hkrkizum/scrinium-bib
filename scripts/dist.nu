@@ -53,6 +53,7 @@ def verify [platform: string]: nothing -> nothing {
     let stage = "target/dist-stage" | path expand
     let checker = "scripts/pdfium.nu" | path expand
     let smoke = "tests/test_distribution.py" | path expand
+    let notice = "crates/reference-citation/assets/NOTICE.txt" | path expand
     let temp = mktemp --directory | str trim
     try {
         cd target/distrib
@@ -69,13 +70,14 @@ def verify [platform: string]: nothing -> nothing {
         }
         let ext = if $linux { "" } else { ".exe" }
         let files = [$"scrinium-bib($ext)" $"reference-cli($ext)" pdfium]
-        let expected = [...$files LICENSE README.md] | sort
+        let expected = [...$files LICENSE NOTICE.txt README.md] | sort
         if (ls --all $root | get name | path basename | sort) != $expected {
             error make --unspanned $"Unexpected contents in ($file)"
         }
         for name in $files {
             diff -qr ($stage | path join $name) ($root | path join $name)
         }
+        diff -q $notice ($root | path join NOTICE.txt)
         nu --no-config-file $checker $platform $root --archive /dev/null
         if $linux {
             python3 $smoke $root

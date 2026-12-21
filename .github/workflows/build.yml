@@ -94,6 +94,8 @@ jobs:
         with:
           name: scrinium-bib-windows-x64
       - name: Exercise the Windows CLI and PDF renderer
+        env:
+          SCRINIUM_TEST_STYLE_CLIPBOARD: "1"
         shell: bash
         run: |
           sha256sum --check ./*.zip.sha256
