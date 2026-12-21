@@ -215,7 +215,7 @@ impl SqliteStore {
             return Err(Invalid);
         }
         let root = audit.root.as_deref().ok_or(Invalid)?;
-        // Recheck bytes and uniqueness outside the writer transaction.
+        // Keep the full directory rescan outside the writer transaction.
         let matches = candidates(&self.db, root, &audit.rows)?;
         let tx = crate::writers::foreground(&mut self.db)?;
         check_schema(&tx, false)?;
@@ -230,7 +230,9 @@ impl SqliteStore {
                 return Err(Invalid);
             }
             local_tree(path.parent().ok_or(Invalid)?)?;
-            if !local_entry(path)?.is_some_and(|meta| meta.is_file())
+            // A candidate can change while waiting for the writer or while
+            // committing earlier links, even when the path is unchanged.
+            if checked_pdf(path)? != expected.sha256.as_deref().ok_or(Invalid)?
                 || tx.execute(
                     "UPDATE attachments SET path=?1 WHERE id=?2 AND mode='external'",
                     params![super::text(path)?, expected.id],
@@ -242,5 +244,60 @@ impl SqliteStore {
         }
         tx.commit()?;
         Ok(count)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{AttachmentMode, AttachmentRole, SqliteStore};
+    use reference_domain::ReferenceId;
+    use rusqlite::functions::FunctionFlags;
+    use std::fs;
+
+    #[test]
+    fn candidate_replaced_during_batch_rolls_back_every_relink()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let tmp = tempfile::tempdir()?;
+        let db = tmp.path().join("library.sqlite3");
+        let mut store = SqliteStore::open(&db)?;
+        store.db.execute(
+            "INSERT INTO works(citation_key, kind, title) VALUES('fixture', 'article', 'Paper')",
+            [],
+        )?;
+        let original = tmp.path().join("original.pdf");
+        let candidate = tmp.path().join("moved.pdf");
+        let work = ReferenceId(1);
+        fs::write(&original, b"%PDF-1.7 reviewed")?;
+        for role in [AttachmentRole::Main, AttachmentRole::Supplement] {
+            store.attach(work, &original, role, AttachmentMode::External)?;
+        }
+        fs::rename(&original, &candidate)?;
+        let audit = SqliteStore::audit_attachments(&db, Some(tmp.path()))?;
+        assert_eq!(audit.repairable(), 2);
+
+        // Deterministically replace the candidate after scanning and before
+        // the second UPDATE. Filesystem changes outlive a SQLite rollback.
+        let path = candidate.clone();
+        store
+            .db
+            .create_scalar_function("swap_pdf", 0, FunctionFlags::SQLITE_UTF8, move |_| {
+                fs::write(&path, b"%PDF-1.7 replaced")
+                    .map_err(|error| rusqlite::Error::UserFunctionError(Box::new(error)))?;
+                Ok(1)
+            })?;
+        store.db.execute_batch(
+            "CREATE TEMP TRIGGER changed AFTER UPDATE OF path ON attachments
+             WHEN NEW.id=1 BEGIN SELECT swap_pdf(); END;",
+        )?;
+        assert!(store.repair_external_links(&audit).is_err());
+        assert_eq!(fs::read(candidate)?, b"%PDF-1.7 replaced");
+        let files = store.attachments(work)?;
+        assert_eq!(files.len(), 2);
+        assert!(
+            files
+                .iter()
+                .all(|file| file.path == original && file.missing)
+        );
+        Ok(())
     }
 }
