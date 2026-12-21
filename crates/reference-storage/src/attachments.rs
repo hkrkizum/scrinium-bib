@@ -662,6 +662,7 @@ impl SqliteStore {
         }
         let mut replacing = replacing.map(|item| item.id);
         let missing = local_entry(source)?.is_none();
+        let mut recovery_hash = None;
         if let Some(key) = origin {
             replacing = tx
                 .query_row(
@@ -672,9 +673,26 @@ impl SqliteStore {
                 .optional()?;
             if let Some(id) = replacing {
                 let old = load(&tx, id)?;
-                if !old.missing || missing {
+                if !old.missing {
+                    // Different libraries can use the same relative filename.
+                    // Release the writer while checking both copies and reject
+                    // stale associations before crediting this replay.
+                    drop(tx);
+                    let expected = old.sha256.as_deref().ok_or(Invalid)?;
+                    if checked_pdf(source)? != expected || checked_pdf(&old.path)? != expected {
+                        return Err(Invalid);
+                    }
+                    let read = self.db.transaction()?;
+                    require_active(&read, work)?;
+                    if load(&read, id)? != old {
+                        return Err(Invalid);
+                    }
                     return Ok(old);
                 }
+                if missing {
+                    return Ok(old);
+                }
+                recovery_hash = old.sha256;
             }
         }
         let original = file_name(source)?;
@@ -696,6 +714,11 @@ impl SqliteStore {
                 return Err(Invalid);
             }
             let hash = checked_pdf(source)?;
+            // A lost managed copy can be recovered only from matching bytes.
+            // An unresolved first import has no recorded digest yet.
+            if recovery_hash.is_some_and(|expected| expected != hash) {
+                return Err(Invalid);
+            }
             let path = if mode == AttachmentMode::Managed {
                 let copy = Staged::copy(&tx, source, &hash)?;
                 let filename = file_name(&copy.target)?.to_owned();
