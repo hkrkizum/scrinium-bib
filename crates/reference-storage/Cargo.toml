@@ -21,4 +21,4 @@ tempfile              = { default-features = false, version = "3" }
 thiserror             = "2"
 time                  = "0.3"
 unicode-normalization = "0.1"
-zip                   = { default-features = false, version = "6" }
+zip                   = { default-features = false, version = "9.4.1" }

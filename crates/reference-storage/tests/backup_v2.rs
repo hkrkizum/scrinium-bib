@@ -276,8 +276,10 @@ fn zip_files_are_relative_portable_unique_and_roundtrip_without_overwrite() -> T
     SqliteStore::export_backup_zip(&target, &file)?;
     assert!(SqliteStore::export_backup_zip(&target, &file).is_err());
     let mut zip = zip::ZipArchive::new(fs::File::open(file)?)?;
+    zip.validate_header_consistency()?;
     let mut seen = std::collections::BTreeSet::new();
     for name in zip.file_names() {
+        let name = name?;
         assert!(seen.insert(name.to_ascii_lowercase()));
         assert!(
             !name.starts_with('/')
