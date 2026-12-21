@@ -29,9 +29,18 @@ use reference_storage::{
 pub(super) fn text(key: &'static str) -> &'static str {
     include_str!("files-ja.tsv")
         .lines()
+        .chain(include_str!("files/integrity-ja.tsv").lines())
         .filter_map(|line| line.split_once('\t'))
         .find_map(|(name, value)| (name == key).then_some(value))
         .unwrap_or(key)
+}
+
+pub(super) fn cleanup_warning(count: usize) -> String {
+    if count == 0 {
+        String::new()
+    } else {
+        format!("{} {count}{}", text("cleanup-pending"), text("unit"))
+    }
 }
 
 fn role_name(role: AttachmentRole) -> &'static str {
@@ -71,9 +80,9 @@ enum Action {
     VerifyIndex,
     Add(Vec<PathBuf>, AttachmentRole, AttachmentMode),
     AttachPdf(PathBuf),
-    Relink(i64, PathBuf),
+    Relink(Attachment, PathBuf),
     Remove(Attachment),
-    Refresh(i64),
+    Refresh(Attachment),
     Open(i64, bool),
 }
 
@@ -166,7 +175,8 @@ fn run_configured(
         });
     }
     let id = work.ok_or(StorageError::Attachment)?;
-    let message = match action {
+    let cleanup = matches!(action, Action::Relink(..) | Action::Remove(_));
+    let mut message = match action {
         Action::AttachPdf(path) => {
             // The full manager may have changed the work since the picker opened.
             let mut items = store.attachments(id)?;
@@ -201,18 +211,20 @@ fn run_configured(
             }
             added_message(saved, total, busy)
         }
+        Action::Relink(file, _) | Action::Refresh(file) | Action::Remove(file)
+            if file.work_id != id =>
+        {
+            return Err(StorageError::Attachment);
+        }
         Action::Relink(item, path) => {
-            store.relink_attachment(item, path)?;
+            store.relink_if_unchanged(&item, path)?;
             text("updated").to_owned()
         }
         Action::Refresh(item) => {
-            store.refresh_attachment(item)?;
+            store.refresh_if_unchanged(&item)?;
             text("checked").to_owned()
         }
         Action::Remove(file) => {
-            if file.work_id != id {
-                return Err(StorageError::Attachment);
-            }
             store.remove_attachment(&file)?;
             text("removed").to_owned()
         }
@@ -235,6 +247,13 @@ fn run_configured(
             return Err(StorageError::Snapshot);
         }
     };
+    if cleanup {
+        let warning = cleanup_warning(store.pending_attachment_cleanup()?);
+        if !warning.is_empty() {
+            message.push_str("    ");
+            message.push_str(&warning);
+        }
+    }
     Ok(Outcome {
         items: Some(store.attachments(id)?),
         message,
@@ -244,7 +263,7 @@ fn run_configured(
 
 enum Picker {
     Add,
-    Relink(i64),
+    Relink(Attachment),
 }
 
 struct Files {
@@ -268,6 +287,7 @@ impl Files {
             Action::Review => ("reviewing", "review-failed"),
             Action::VerifyIndex => ("verifying", "verify-failed"),
             Action::Remove(_) => ("busy", "remove-failed"),
+            Action::Relink(..) | Action::Refresh(_) => ("busy", "attachment-check-failed"),
             _ => ("busy", "failed"),
         };
         self.message = text(progress).to_owned();
@@ -352,7 +372,7 @@ impl Files {
                 };
                 let action = match picker {
                     Picker::Add => Action::Add(paths, this.role, this.mode),
-                    Picker::Relink(id) => Action::Relink(id, first),
+                    Picker::Relink(item) => Action::Relink(item, first),
                 };
                 this.start(action, window, cx);
             });
@@ -499,6 +519,8 @@ impl Files {
     fn row(&self, file: &Attachment, cx: &Context<Self>) -> Div {
         let id = file.id;
         let original = file.clone();
+        let refresh = file.clone();
+        let relink = file.clone();
         let mut details = format!(
             "{}  /  {}",
             text(role_name(file.role)),
@@ -551,7 +573,7 @@ impl Files {
                     .label(text("refresh"))
                     .disabled(self.busy || file.missing)
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.start(Action::Refresh(id), window, cx)
+                        this.start(Action::Refresh(refresh.clone()), window, cx)
                     })),
             )
             .child(
@@ -561,7 +583,7 @@ impl Files {
                     .label(text("relink"))
                     .disabled(self.busy)
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.pick(Picker::Relink(id), window, cx)
+                        this.pick(Picker::Relink(relink.clone()), window, cx)
                     })),
             )
             .child(
@@ -842,6 +864,62 @@ mod tests {
     pub(super) type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
     #[test]
+    fn picker_and_refresh_cannot_edit_a_different_or_changed_attachment() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("library.sqlite3");
+        let id = seed_work(&db)?;
+        let pdf = dir.path().join("paper.pdf");
+        std::fs::write(&pdf, b"%PDF-1.7 version")?;
+        let mut store = SqliteStore::open_existing(&db)?;
+        let item = store.attach(id, &pdf, AttachmentRole::Main, AttachmentMode::Managed)?;
+        let relink = || Action::Relink(item.clone(), pdf.clone());
+        let refresh = || Action::Refresh(item.clone());
+        let wrong = Some(ReferenceId(id.0 + 1));
+        assert!(run(&db, wrong, refresh()).is_err());
+        assert!(run(&db, wrong, relink()).is_err());
+        let changed = run(&db, Some(id), relink())?.items.ok_or("missing list")?;
+        assert!(run(&db, Some(id), relink()).is_err());
+        assert!(run(&db, Some(id), refresh()).is_err());
+        assert_eq!(store.attachments(id)?, changed);
+        Ok(())
+    }
+
+    #[test]
+    fn pending_cleanup_warning_includes_the_number_of_files() {
+        assert!(cleanup_warning(0).is_empty());
+        let warning = cleanup_warning(8);
+        assert!(warning.contains(&format!("8{}", text("unit"))));
+        assert!(!warning.contains("cleanup-pending"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pending_cleanup_reports_the_commit_and_remaining_work() -> TestResult {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("db.sqlite");
+        let id = seed_work(&db)?;
+        let pdf = dir.path().join("one.pdf");
+        std::fs::write(&pdf, b"%PDF-1.7 article")?;
+        let copy = SqliteStore::open_existing(&db)?.attach(
+            id,
+            pdf,
+            AttachmentRole::Main,
+            AttachmentMode::Managed,
+        )?;
+        let folder = copy.path.parent().ok_or("managed folder")?.to_owned();
+        let prior = std::fs::metadata(&folder)?.permissions();
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555))?;
+        let result = run(&db, Some(id), Action::Remove(copy));
+        std::fs::set_permissions(&folder, prior)?;
+        let outcome = result?;
+        assert!(outcome.message.contains(text("removed")));
+        assert!(outcome.message.contains(&cleanup_warning(1)));
+        assert!(outcome.items.is_some_and(|items| items.is_empty()));
+        Ok(())
+    }
+
+    #[test]
     fn partial_pdf_batch_keeps_counts_and_explains_a_locked_database() {
         let ordinary = added_message(2, 3, false);
         assert_eq!(
@@ -888,7 +966,7 @@ mod tests {
         let copy = dir.path().join("copy");
         let target = dir.path().join("restored");
         SqliteStore::open(&db)?;
-        assert!(run(&db, None, Action::Refresh(1)).is_err());
+        assert!(run(&db, None, Action::Refresh(missing_file())).is_err());
         SqliteStore::open(&db)?.full_backup(&copy, false, |_, _| {})?;
         SqliteStore::restore_snapshot(&copy, &target, &Default::default())?;
         assert!(target.join("library.sqlite3").is_file());
