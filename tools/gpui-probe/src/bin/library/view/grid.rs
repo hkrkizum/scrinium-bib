@@ -1,4 +1,6 @@
 //! Compact table with a stable scroll range and a separate page comparison mode.
+mod scroll;
+
 use super::{ACCENT, LINE, MUTED, TINT, caption};
 use crate::{LibraryView, label, layout::Column};
 use gpui::{Context, Div, FontWeight, ScrollStrategy, div, prelude::*, px, rgb};
@@ -12,6 +14,10 @@ use gpui_kit::{
     },
 };
 use reference_application::{ListPdf, ListRow};
+
+const MARKER: f32 = 16.;
+const CHECK: f32 = 26.;
+const EDIT: f32 = 24.;
 
 fn cell(column: &Column, value: String) -> Div {
     div()
@@ -85,15 +91,21 @@ impl LibraryView {
             .cursor_pointer()
             .hover(|s| s.bg(rgb(0xf1f7f6)))
             .when(selected || checked, |r| r.bg(rgb(TINT)))
-            .child(div().w(px(16.)).text_color(rgb(ACCENT)).child(if active {
-                ">"
-            } else if selected {
-                "*"
-            } else {
-                ""
-            }))
             .child(
-                div().w(px(26.)).child(
+                div()
+                    .w(px(MARKER))
+                    .flex_shrink_0()
+                    .text_color(rgb(ACCENT))
+                    .child(if active {
+                        ">"
+                    } else if selected {
+                        "*"
+                    } else {
+                        ""
+                    }),
+            )
+            .child(
+                div().w(px(CHECK)).flex_shrink_0().child(
                     Checkbox::new("check")
                         .checked(checked)
                         .accessibility_label(label("select-work"))
@@ -105,22 +117,24 @@ impl LibraryView {
             )
             .when(!self.in_trash(), |r| {
                 r.child(
-                    Button::new("edit")
-                        .small()
-                        .ghost()
-                        .icon(IconName::Pencil)
-                        .accessibility_label(label("edit"))
-                        .tooltip(label("edit-hint"))
-                        .disabled(
-                            self.editing.is_some()
-                                || self.editor.saving
-                                || self.unavailable
-                                || self.classification.busy(),
-                        )
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.begin_edit(id, window, cx);
-                        })),
+                    div().w(px(EDIT)).flex_shrink_0().child(
+                        Button::new("edit")
+                            .small()
+                            .ghost()
+                            .icon(IconName::Pencil)
+                            .accessibility_label(label("edit"))
+                            .tooltip(label("edit-hint"))
+                            .disabled(
+                                self.editing.is_some()
+                                    || self.editor.saving
+                                    || self.unavailable
+                                    || self.classification.busy(),
+                            )
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.begin_edit(id, window, cx);
+                            })),
+                    ),
                 )
             })
             .children(self.layout.columns.iter().filter(|c| c.visible).map(|col| {
@@ -164,21 +178,24 @@ impl LibraryView {
             .text_color(rgb(MUTED))
             .border_b_1()
             .border_color(rgb(LINE))
-            .child(div().w(px(16.)))
+            .child(div().w(px(MARKER)).flex_shrink_0())
             .child(
-                div().w(px(if self.in_trash() { 26. } else { 50. })).child(
-                    Checkbox::new("select-visible")
-                        .checked(ready && count == ids.len())
-                        .indeterminate(count > 0 && count < ids.len())
-                        .disabled(!ready)
-                        .accessibility_label(label("pick-all"))
-                        .on_change(cx.listener(move |this, checked: &bool, _, cx| {
-                            for &id in &ids {
-                                this.classification.selection.set(id, *checked);
-                            }
-                            cx.notify();
-                        })),
-                ),
+                div()
+                    .w(px(self.grid_prefix() - MARKER))
+                    .flex_shrink_0()
+                    .child(
+                        Checkbox::new("select-visible")
+                            .checked(ready && count == ids.len())
+                            .indeterminate(count > 0 && count < ids.len())
+                            .disabled(!ready)
+                            .accessibility_label(label("pick-all"))
+                            .on_change(cx.listener(move |this, checked: &bool, _, cx| {
+                                for &id in &ids {
+                                    this.classification.selection.set(id, *checked);
+                                }
+                                cx.notify();
+                            })),
+                    ),
             )
             .children(
                 self.layout.columns.iter().filter(|c| c.visible).map(|col| {
@@ -273,36 +290,25 @@ impl LibraryView {
             .overflow_y_scroll()
             .p_2()
             .gap_1()
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(caption("pane-widths"))
-                    .children([true, false].map(|left| {
-                        let width = if left {
-                            self.layout.left
-                        } else {
-                            f32::from(self.right_width(window)) as u16
-                        };
-                        h_flex()
-                            .gap_1()
-                            .children([false, true].map(|wider| {
-                                Button::new(("pane", left as usize * 2 + wider as usize))
-                                    .small()
-                                    .outline()
-                                    .label(if wider { "+" } else { "-" })
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        if left {
-                                            let size = if wider { width + 12 } else { width - 12 };
-                                            this.layout.left = size.clamp(180, 280);
-                                        } else {
-                                            this.step_right(wider, window);
-                                        }
-                                        cx.notify();
-                                    }))
-                            }))
-                            .child(width.to_string())
-                    })),
-            )
+            .child(h_flex().gap_2().child(caption("pane-widths")).children(
+                [crate::layout::Side::Left, crate::layout::Side::Right].map(|side| {
+                    let width = self.pane_width(side, window);
+                    h_flex()
+                        .gap_1()
+                        .children([false, true].map(|wider| {
+                            Button::new(("pane", side as usize * 2 + wider as usize))
+                                .small()
+                                .outline()
+                                .label(if wider { "+" } else { "-" })
+                                .disabled(width <= crate::layout::RAIL)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.step_pane(side, wider, window);
+                                    cx.notify();
+                                }))
+                        }))
+                        .child(width.to_string())
+                }),
+            ))
             .children(self.layout.columns.iter().enumerate().map(|(index, col)| {
                 h_flex()
                     .gap_1()
@@ -318,27 +324,55 @@ impl LibraryView {
                                 })),
                         ),
                     )
-                    .child(div().w(px(40.)).child(col.width.to_string()))
-                    .children(["-", "+", "<", ">"].into_iter().map(|action| {
-                        Button::new((action, index))
+                    .children([false, true].map(|down| {
+                        let (key, icon, edge) = if down {
+                            (
+                                "column-down",
+                                IconName::ChevronDown,
+                                index + 1 == self.layout.columns.len(),
+                            )
+                        } else {
+                            ("column-up", IconName::ChevronUp, index == 0)
+                        };
+                        Button::new((key, index))
                             .outline()
                             .small()
-                            .label(action)
+                            .icon(icon)
+                            .disabled(edge)
+                            .tooltip(label(key))
+                            .accessibility_label(format!("{} {}", label(col.name), label(key)))
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                let columns = &mut this.layout.columns;
-                                match action {
-                                    "-" => {
-                                        columns[index].width = (columns[index].width - 12).max(46)
-                                    }
-                                    "+" => {
-                                        columns[index].width = (columns[index].width + 12).min(440)
-                                    }
-                                    "<" if index > 0 => columns.swap(index, index - 1),
-                                    ">" if index + 1 < columns.len() => {
-                                        columns.swap(index, index + 1)
-                                    }
-                                    _ => {}
+                                if this.layout.move_column(index, down).is_err() {
+                                    this.results.notice = Some("action-failed");
                                 }
+                                cx.notify();
+                            }))
+                    }))
+                    .child(div().w(px(40.)).text_right().child(col.width.to_string()))
+                    .children([false, true].map(|wider| {
+                        let key = if wider {
+                            "column-grow"
+                        } else {
+                            "column-shrink"
+                        };
+                        Button::new((key, index))
+                            .outline()
+                            .small()
+                            .label(if wider { "+" } else { "-" })
+                            .tooltip(label(key))
+                            .accessibility_label(format!("{} {}", label(col.name), label(key)))
+                            .disabled(if wider {
+                                col.width >= 440
+                            } else {
+                                col.width <= 46
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let width = &mut this.layout.columns[index].width;
+                                *width = if wider {
+                                    (*width + 12).min(440)
+                                } else {
+                                    (*width - 12).max(46)
+                                };
                                 cx.notify();
                             }))
                     }))

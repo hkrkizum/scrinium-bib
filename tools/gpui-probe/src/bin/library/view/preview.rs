@@ -18,10 +18,79 @@ use crate::{
 };
 
 impl LibraryView {
+    fn inspector_rail(&self, cx: &Context<Self>) -> Div {
+        let (name, icon) = match &self.inspector.panel {
+            Panel::Registration => ("register", IconName::Plus),
+            Panel::Editing => ("editing", IconName::Pencil),
+            _ => ("detail", IconName::BookOpen),
+        };
+        let action = |name: &'static str, icon| {
+            Button::new(name)
+                .small()
+                .ghost()
+                .icon(icon)
+                .tooltip(label(name))
+                .accessibility_label(label(name))
+        };
+        v_flex()
+            .h_full()
+            .w(px(f32::from(crate::layout::RAIL)))
+            .flex_none()
+            .items_center()
+            .bg(rgb(PAPER))
+            .border_l_1()
+            .border_color(rgb(LINE))
+            .py_3()
+            .gap_2()
+            .child(
+                action(name, icon)
+                    .bg(rgb(TINT))
+                    .text_color(rgb(ACCENT))
+                    .on_click(cx.listener(|this, _, _, cx| this.reveal_inspector(cx))),
+            )
+            .when(
+                !matches!(self.inspector.panel, Panel::Registration | Panel::Editing),
+                |rail| {
+                    let busy = self.editor.saving || self.unavailable;
+                    if self.editing.is_some() {
+                        rail.child(
+                            action("resume-edit", IconName::Pencil)
+                                .disabled(busy)
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.resume_edit(window, cx)),
+                                ),
+                        )
+                    } else {
+                        rail.when_some(self.selected, |rail, id| {
+                            rail.child(
+                                action("edit", IconName::Pencil)
+                                    .disabled(busy || self.classification.busy())
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.begin_edit(id, window, cx)
+                                    })),
+                            )
+                        })
+                        .child(
+                            action("new-work", IconName::Plus).disabled(busy).on_click(
+                                cx.listener(|this, _, window, cx| {
+                                    this.new_registration(window, cx)
+                                }),
+                            ),
+                        )
+                    }
+                },
+            )
+    }
+
     pub(super) fn right_panel(&self, window: &gpui::Window, cx: &Context<Self>) -> Div {
+        if !self.inspector_visible(window) {
+            return self.inspector_rail(cx);
+        }
         let panel = &self.inspector.panel;
         let mut column = v_flex()
-            .w(self.right_width(window))
+            .w(px(f32::from(
+                self.pane_width(crate::layout::Side::Right, window),
+            )))
             .overflow_hidden()
             .h_full()
             .flex_shrink_0()

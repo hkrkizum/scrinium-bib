@@ -41,6 +41,8 @@ fn label(key: &'static str) -> &'static str {
         include_str!("ja.tsv")
             .lines()
             .chain(include_str!("editor-ja.tsv").lines())
+            .chain(include_str!("layout/ja.tsv").lines())
+            .chain(include_str!("table/ja.tsv").lines())
             .filter_map(|line| line.split_once('\t'))
             .collect()
     });
@@ -478,7 +480,7 @@ impl LibraryView {
             || self.page_input.read(cx).is_composing()
             || self.search.read(cx).is_composing()
             || self.editor.saving
-            || (self.classification.form.is_some() && (!narrow || !self.show_editor))
+            || (self.classification.form.is_some() && self.sidebar_visible(window))
         {
             return;
         }
@@ -496,9 +498,11 @@ impl LibraryView {
             }
         } else if key.key == "s"
             && key.modifiers == gpui::Modifiers::control()
-            && self
-                .inspector
-                .edit_visible(self.in_trash(), narrow, self.show_editor)
+            && self.inspector.edit_visible(
+                !self.inspector_visible(window),
+                narrow,
+                self.show_editor,
+            )
         {
             self.save(cx);
         } else {
@@ -563,7 +567,7 @@ impl LibraryView {
         self.inspector.show(Panel::Registration);
         self.editor.collapsed.remove(&inspector::Section::Basic);
         self.sync_attachments(cx);
-        self.show_editor = true;
+        self.reveal_inspector(cx);
         self.editor
             .title
             .input
@@ -583,7 +587,7 @@ impl LibraryView {
         } else {
             self.selected = None;
         }
-        self.show_editor = true;
+        self.reveal_inspector(cx);
         self.inspector.show(Panel::Editing);
         self.editor.collapsed.remove(&inspector::Section::Basic);
         self.sync_attachments(cx);
@@ -617,7 +621,7 @@ impl LibraryView {
         if !self.results.picks.contains(id) {
             self.results.picks.pick(&[id], 0, false, false);
         }
-        self.show_editor = true;
+        self.reveal_inspector(cx);
         self.request_detail(id, Intent::Edit);
         cx.notify();
     }
