@@ -293,7 +293,7 @@ impl Manager {
             .border_color(rgb(LINE))
             .when(!pending, |sidebar| sidebar.child(self.filters(cx)))
             .child(bar)
-            .when(count == 0, |sidebar| {
+            .when(!self.busy && count == 0, |sidebar| {
                 sidebar.child(caption(label("style-not-found")).p_3())
             })
             .child(

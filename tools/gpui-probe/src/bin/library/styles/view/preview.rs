@@ -59,6 +59,17 @@ pub(super) fn notice(count: usize) -> Option<String> {
 
 fn block(key: &'static str, paragraphs: &[RichText]) -> Div {
     let citation = key == "style-citation";
+    // Use a family with real italic faces and distinct range punctuation.
+    // The Japanese UI face has no italics and can drop an en dash at 16 px.
+    let mut face = gpui::font(if cfg!(target_os = "windows") {
+        "Times New Roman"
+    } else {
+        "Liberation Serif"
+    });
+    face.fallbacks = Some(gpui::FontFallbacks::from_fonts(vec![
+        "BIZ UDPGothic".into(),
+        "Yu Gothic".into(),
+    ]));
     v_flex()
         .flex_none()
         .w_full()
@@ -82,7 +93,8 @@ fn block(key: &'static str, paragraphs: &[RichText]) -> Div {
                         .w_full()
                         .flex_none()
                         .cursor_text()
-                        .when(citation, |item| item.text_size(px(16.)))
+                        .font(face.clone())
+                        .text_size(px(if citation { 18. } else { 16. }))
                         .child(SelectableText::new((key, index), text).highlights(spans))
                 }),
         )

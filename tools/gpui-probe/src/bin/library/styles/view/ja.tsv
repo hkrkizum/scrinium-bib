@@ -96,6 +96,8 @@ Missing author	著者が未入力です。
 Missing year	出版年が未入力です。
 Invalid conference date	会議の日付を確認してください。
 Invalid publication date	出版日を確認してください。
-Check conflicting title punctuation	表題末尾の句読点が重複していないか確認してください。
+Check conflicting title punctuation	表題末尾のピリオドが重なる場合は末尾を確認してください。略語のピリオドは残してください。
 Style omits page locator	このスタイルでは引用ページが省略されます。
 style-reload	選択を再読込
+
+Locale data incomplete; fallback terms may apply	選択した言語の用語が不足しているため，一部は別の言語で表示される場合があります。

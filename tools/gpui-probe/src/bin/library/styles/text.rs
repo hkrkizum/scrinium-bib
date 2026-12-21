@@ -36,6 +36,13 @@ mod tests {
     }
 
     #[test]
+    fn locale_and_title_diagnostics_include_japanese_guidance() {
+        let locale = "Locale data incomplete; fallback terms may apply";
+        assert_ne!(warning(locale), locale);
+        assert!(warning("Check conflicting title punctuation").contains("\u{7565}\u{8a9e}"));
+    }
+
+    #[test]
     fn every_label_has_a_distinct_key_and_a_nonempty_translation() {
         let mut keys = std::collections::HashSet::new();
         for line in include_str!("view/ja.tsv").lines() {
