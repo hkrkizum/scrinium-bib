@@ -3,15 +3,20 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 mod classification;
+mod config;
 mod editor_settings;
 mod files;
 mod form;
 mod imports;
 mod inspector;
 mod layout;
+mod libraries;
 mod metadata_editor;
+mod naming;
 mod pagination;
+mod preferences;
 mod selection;
+mod settings;
 mod table;
 mod view;
 mod viewer;
@@ -27,7 +32,7 @@ use gpui_kit::component::{
     Theme, ThemeMode, WindowExt as _,
     input::{InputEvent, InputState, TextareaState},
 };
-use reference_application::SearchSort;
+
 use reference_domain::{Author, Reference, ReferenceId, ReferenceKind};
 
 use crate::classification::Classification;
@@ -41,6 +46,9 @@ fn label(key: &'static str) -> &'static str {
         include_str!("ja.tsv")
             .lines()
             .chain(include_str!("editor-ja.tsv").lines())
+            .chain(include_str!("naming/ja.tsv").lines())
+            .chain(include_str!("libraries/ja.tsv").lines())
+            .chain(include_str!("settings/ja.tsv").lines())
             .chain(include_str!("layout/ja.tsv").lines())
             .chain(include_str!("table/ja.tsv").lines())
             .chain(include_str!("view/advanced/ja.tsv").lines())
@@ -151,7 +159,7 @@ impl Editor {
             kind,
             picker: metadata_editor::picker(kind, window, cx),
             title: TextField::new("title-hint", draft.title, window, cx),
-            key: TextField::new("key-hint", draft.key, window, cx),
+            key: TextField::new("key-auto", draft.key, window, cx),
             year: TextField::new("2024", draft.year, window, cx),
             authors,
             collapsed: Default::default(),
@@ -228,6 +236,8 @@ struct EditSession {
 }
 
 struct LibraryView {
+    prefs: config::Preferences,
+    opened: bool,
     database: PathBuf,
     worker: Option<Worker>,
     editor_settings: EditorSettings,
@@ -260,7 +270,9 @@ impl LibraryView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(label("search-title")));
+        let prefs = config::Preferences::read_or_warn(&database, window, cx);
+        let field = prefs.app.search();
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(label(field.labels().1)));
         // Enter is only a search shortcut. Registration requires the save button.
         cx.subscribe_in(&search, window, |this, input, event: &InputEvent, _, cx| {
             if input.read(cx).is_composing() {
@@ -338,9 +350,10 @@ impl LibraryView {
         })
         .detach();
         let mut this = Self {
+            opened: false,
             database,
             worker: Some(worker),
-            editor: Editor::new(Draft::default(), &editor_settings, window, cx),
+            editor: Editor::new(prefs.library.blank(), &editor_settings, window, cx),
             editor_settings,
             editing: None,
             inspector: Inspector::default(),
@@ -353,14 +366,18 @@ impl LibraryView {
             list_scroll: UniformListScrollHandle::new(),
             query: Query {
                 scope: Scope::All,
-                field: SearchField::Title,
+                field,
                 term: String::new(),
-                sort: SearchSort::Registration,
+                sort: prefs.app.sort(),
                 offset: 0,
                 limit: pagination::PAGE_SIZE,
                 generation: 0,
             },
-            results: table::Table::default(),
+            results: table::Table {
+                paged: prefs.app.paged,
+                ..Default::default()
+            },
+            prefs,
             layout,
             list_focus: cx.focus_handle().tab_stop(true),
             selected: None,
@@ -663,7 +680,12 @@ impl LibraryView {
                     .sync(&self.editor_settings.layout(editor.kind), window, cx);
                 editor
             }
-            None => Editor::new(Draft::default(), &self.editor_settings, window, cx),
+            None => Editor::new(
+                self.prefs.library.blank(),
+                &self.editor_settings,
+                window,
+                cx,
+            ),
         };
         cx.notify();
     }
@@ -693,7 +715,11 @@ impl LibraryView {
                         original: Box::new(edit.original.clone()),
                         work,
                     },
-                    None => Command::Register { key, work },
+                    None => Command::Register {
+                        key,
+                        work,
+                        key_template: self.prefs.library.key_template.clone(),
+                    },
                 };
                 if self.send(command).is_ok() {
                     self.editor.saving = true;
@@ -747,6 +773,9 @@ impl LibraryView {
 
             Event::Index { generation, result } if generation == self.query.generation => {
                 if let Ok(index) = result {
+                    if !self.opened {
+                        self.on_opened(window, cx);
+                    }
                     self.classification.labels = index.labels;
                     self.results.ids = index.ids;
                     self.results.ready = true;
@@ -874,16 +903,14 @@ fn launch() -> Result<(), &'static str> {
     {
         return Err("A Wayland or X11 session is required.");
     }
-    let path = if let Some(path) = std::env::args_os().nth(1) {
-        PathBuf::from(path)
+    let mut args = std::env::args_os().skip(1);
+    let first = args.next();
+    let existing = first.as_ref().is_some_and(|arg| arg == "--open-existing");
+    let path = if existing {
+        Some(PathBuf::from(args.next().ok_or("Missing library path.")?))
     } else {
-        std::fs::create_dir_all("local").map_err(|_| "Library directory unavailable.")?;
-        PathBuf::from("local/scrinium.sqlite3")
+        first.map(PathBuf::from)
     };
-    let editor_settings = EditorSettings::load(&path);
-    let layout = layout::Layout::load(&path);
-    let (worker, events) =
-        Worker::start(path.clone()).map_err(|_| "Library worker unavailable.")?;
     gpui_kit::application()
         .with_quit_mode(gpui::QuitMode::Explicit)
         .with_assets(gpui_kit::assets::AllAssets)
@@ -906,30 +933,42 @@ fn launch() -> Result<(), &'static str> {
                 theme.button_primary_hover = theme.primary_hover;
                 theme.button_primary_active = theme.primary_active;
             });
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                    None,
-                    size(px(1310.), px(780.)),
-                    cx,
-                ))),
-                window_min_size: Some(size(px(930.), px(640.))),
-                ..Default::default()
-            };
-            let opening = gpui_kit::open_window(options, cx, move |window, cx| {
-                window.set_window_title("Scrinium Bib");
-                cx.new(|cx| {
-                    LibraryView::new(path, worker, events, editor_settings, layout, window, cx)
-                })
-            });
-            cx.spawn(async move |_| {
-                if opening.await.is_err() {
-                    eprintln!("Window unavailable.");
-                    std::process::exit(1);
-                }
-            })
-            .detach();
+            match path {
+                Some(path) if existing => libraries::startup_existing(path, cx),
+                path => libraries::startup(path, cx),
+            }
         });
     Ok(())
+}
+
+fn open_library(path: PathBuf, cx: &mut App) {
+    let editor_settings = EditorSettings::load(&path);
+    let layout = layout::Layout::load(&path);
+    let Ok((worker, events)) = Worker::start(path.clone()) else {
+        eprintln!("Library worker unavailable.");
+        cx.quit();
+        return;
+    };
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+            None,
+            size(px(1310.), px(780.)),
+            cx,
+        ))),
+        window_min_size: Some(size(px(930.), px(640.))),
+        ..Default::default()
+    };
+    let opening = gpui_kit::open_window(options, cx, move |window, cx| {
+        window.set_window_title(&format!("Scrinium Bib - {}", path.display()));
+        cx.new(|cx| LibraryView::new(path, worker, events, editor_settings, layout, window, cx))
+    });
+    cx.spawn(async move |_| {
+        if opening.await.is_err() {
+            eprintln!("Window unavailable.");
+            std::process::exit(1);
+        }
+    })
+    .detach();
 }
 
 fn main() {

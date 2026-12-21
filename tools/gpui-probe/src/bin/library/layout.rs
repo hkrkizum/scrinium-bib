@@ -1,9 +1,9 @@
 //! Persistent, per-library table layout.
 mod divider;
+use crate::config::{self, SavedColumn, SavedList};
 
 use std::{
-    fs,
-    io::{self, Write},
+    io,
     path::{Path, PathBuf},
 };
 
@@ -88,9 +88,19 @@ const MAGIC: &str = "scrinium-list-v2";
 
 impl Layout {
     pub fn load(db: &Path) -> Self {
-        let mut name = db.as_os_str().to_owned();
-        name.push(".list-settings");
-        let path = PathBuf::from(name);
+        let saved = config::library(db).and_then(|lib| match lib.list {
+            Some(list) => Ok(Some(list)),
+            None => Self::legacy(db),
+        });
+        saved
+            .ok()
+            .flatten()
+            .and_then(|v| Self::restore(db, &v))
+            .unwrap_or_else(|| Self::defaults(db))
+    }
+
+    fn defaults(db: &Path) -> Self {
+        let path = db.to_owned();
         let columns = [
             ("pdf", 48, true),
             ("year", 54, true),
@@ -112,7 +122,7 @@ impl Layout {
             visible,
         })
         .to_vec();
-        let defaults = Self {
+        Self {
             columns,
             left: 228,
             right: 396,
@@ -122,52 +132,85 @@ impl Layout {
             path,
             left_collapsed: false,
             right_collapsed: false,
-        };
-        if let Ok(meta) = defaults.path.symlink_metadata()
-            && meta.is_file()
-            && meta.len() < 4096
-            && let Ok(text) = fs::read_to_string(&defaults.path)
-            && let Some(layout) = defaults.parse(&text)
-        {
-            return layout;
         }
-        defaults
     }
 
-    fn parse(&self, text: &str) -> Option<Self> {
+    fn legacy_path(db: &Path) -> PathBuf {
+        let mut name = db.as_os_str().to_owned();
+        name.push(".list-settings");
+        name.into()
+    }
+
+    pub(super) fn legacy(db: &Path) -> io::Result<Option<SavedList>> {
+        let Some(text) = config::legacy_text(&Self::legacy_path(db), 4096)? else {
+            return Ok(None);
+        };
+        let list = Self::parse(&text).ok_or(io::ErrorKind::InvalidData)?;
+        let layout = Self::restore(db, &list).ok_or(io::ErrorKind::InvalidData)?;
+        Ok(Some(layout.saved()))
+    }
+
+    fn parse(text: &str) -> Option<SavedList> {
         let mut words = text.split_whitespace();
         let version = words.next()?;
-        let left = words.next()?.parse::<u16>().ok()?.max(MIN_LEFT);
-        let right = words.next()?.parse::<u16>().ok()?.max(MIN_RIGHT);
+        let left = words.next()?.parse().ok()?;
+        let right = words.next()?.parse().ok()?;
         let (left_collapsed, right_collapsed) = match version {
             "scrinium-list-v1" => (false, false),
             MAGIC => (words.next()?.parse().ok()?, words.next()?.parse().ok()?),
             _ => return None,
         };
-        let mut remaining = self.columns.clone();
         let mut columns = Vec::new();
         while let Some(name) = words.next() {
-            let mut column = remaining.remove(remaining.iter().position(|col| col.name == name)?);
-            column.width = words
-                .next()?
-                .parse::<u16>()
-                .ok()?
-                .clamp(Column::MIN_WIDTH, Column::MAX_WIDTH);
-            column.visible = words.next()?.parse::<bool>().ok()? || column.name == "title";
-            columns.push(column);
+            columns.push(SavedColumn {
+                name: name.into(),
+                width: words.next()?.parse().ok()?,
+                visible: words.next()?.parse().ok()?,
+            });
         }
-        columns.extend(remaining);
-        Some(Self {
-            columns,
+        Some(SavedList {
             left,
             right,
-            open: false,
-            drag: None,
-            column_drag: None,
             left_collapsed,
             right_collapsed,
-            path: self.path.clone(),
+            columns,
         })
+    }
+
+    pub(super) fn restore(db: &Path, list: &SavedList) -> Option<Self> {
+        let mut layout = Self::defaults(db);
+        layout.left = list.left.max(MIN_LEFT);
+        layout.right = list.right.max(MIN_RIGHT);
+        layout.left_collapsed = list.left_collapsed;
+        layout.right_collapsed = list.right_collapsed;
+        let mut remaining = std::mem::take(&mut layout.columns);
+        for saved in &list.columns {
+            let mut column =
+                remaining.remove(remaining.iter().position(|col| col.name == saved.name)?);
+            column.width = saved.width.clamp(Column::MIN_WIDTH, Column::MAX_WIDTH);
+            column.visible = saved.visible || column.name == "title";
+            layout.columns.push(column);
+        }
+        layout.columns.extend(remaining);
+        Some(layout)
+    }
+
+    fn saved(&self) -> SavedList {
+        SavedList {
+            left: self.left,
+            right: self.right,
+            left_collapsed: self.left_collapsed,
+            right_collapsed: self.right_collapsed,
+            columns: self
+                .columns
+                .iter()
+                .map(|c| SavedColumn {
+                    name: c.name.into(),
+                    width: c.width,
+                    visible: c.visible,
+                })
+                .collect(),
+        }
     }
 
     /// The header, body and settings read the same live width during a drag.
@@ -318,33 +361,19 @@ impl Layout {
     }
 
     pub fn save(&self) -> io::Result<()> {
-        let mut text = format!(
-            "{MAGIC} {} {} {} {}\n",
-            self.left, self.right, self.left_collapsed, self.right_collapsed
-        );
-        for c in &self.columns {
-            text.push_str(&format!("{} {} {}\n", c.name, c.width, c.visible));
-        }
-        if self.path.try_exists()? {
-            let meta = self.path.symlink_metadata()?;
-            if !meta.is_file()
-                || meta.len() > 4096
-                || self.parse(&fs::read_to_string(&self.path)?).is_none()
-            {
-                return Err(io::ErrorKind::InvalidData.into());
+        config::update_library(&self.path, |lib| {
+            if lib.list.is_none() {
+                Self::legacy(&self.path)?;
             }
-        }
-        let mut f = tempfile::NamedTempFile::new_in(
-            self.path.parent().ok_or(io::ErrorKind::InvalidInput)?,
-        )?;
-        f.write_all(text.as_bytes())?;
-        f.persist(&self.path)?;
-        Ok(())
+            lib.list = Some(self.saved());
+            Ok(())
+        })
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn publication_and_pdf_columns_are_visible_on_first_launch() -> std::io::Result<()> {
@@ -379,7 +408,7 @@ mod tests {
         assert_eq!(loaded.left, 204);
         assert_eq!(loaded.right, 440);
         assert_eq!(loaded.columns, layout.columns);
-        std::fs::write(&layout.path, "invalid")?;
+        std::fs::write(config::library_path(&path), "invalid")?;
         let defaults = Layout::load(&path);
         assert_eq!(defaults.left, 228);
         assert!(defaults.save().is_err());
@@ -445,7 +474,7 @@ mod tests {
     fn version_one_layout_migrates_on_change_and_remembers_independent_rails() -> io::Result<()> {
         let dir = tempfile::tempdir()?;
         let db = dir.path().join("legacy");
-        let settings = Layout::load(&db).path;
+        let settings = Layout::legacy_path(&db);
         let original = "scrinium-list-v1 242 510\nyear 110 true\nkey 156 false\n";
         fs::write(&settings, original)?;
         let mut layout = Layout::load(&db);
@@ -468,7 +497,8 @@ mod tests {
         assert!(wide.sidebar && !wide.inspector);
         assert_eq!((layout.left, layout.right), (242, 510));
         assert_eq!(layout.columns[0].width, 110);
-        assert!(fs::read_to_string(&settings)?.starts_with("scrinium-list-v2 "));
+        assert_eq!(fs::read_to_string(&settings)?, original);
+        assert!(config::library_path(&db).exists());
         Ok(())
     }
 
@@ -525,7 +555,7 @@ mod tests {
         assert_eq!((smaller.left, smaller.right), (185, 416));
         layout.finish_resize(Some(228.), smaller)?;
         assert_eq!((layout.left, layout.right), (228, 800));
-        assert!(!layout.path.exists());
+        assert!(!config::library_path(&layout.path).exists());
         Ok(())
     }
 }

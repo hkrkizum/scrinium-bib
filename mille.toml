@@ -25,6 +25,11 @@ allow = ["application", "domain", "import", "storage"]
 dependency_mode = "opt-in"
 external_allow = [
   "async_channel",
+  "dirs",
+  "fs4",
+  "time",
+  "sha2",
+  "toml",
   "gpui",
   "gpui_kit",
   "image",

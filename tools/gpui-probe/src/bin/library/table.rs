@@ -216,7 +216,6 @@ impl LibraryView {
             return;
         }
         let ids = self.results.picks.ids.clone();
-        let formatted = formatted || ids.len() > 1;
         self.results.notice = if self
             .send(Command::Keys {
                 generation: self.query.generation,
@@ -233,12 +232,9 @@ impl LibraryView {
     }
 
     pub(super) fn write_keys(&mut self, keys: Vec<String>, formatted: bool, cx: &mut App) {
-        if let Some(key) = keys.first() {
-            let value = if formatted {
-                citation(&keys)
-            } else {
-                key.clone()
-            };
+        if let Some(value) =
+            crate::naming::copy_text(&self.prefs.library.copy_format, &keys, formatted)
+        {
             cx.write_to_clipboard(ClipboardItem::new_string(value));
             self.results.notice = Some("keys-copied");
         }

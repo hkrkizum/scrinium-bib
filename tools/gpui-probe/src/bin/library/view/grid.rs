@@ -77,7 +77,7 @@ impl LibraryView {
     pub(super) fn grid_row(&self, index: usize, cx: &Context<Self>) -> gpui::AnyElement {
         let Some(row) = self.results.get(index) else {
             return div()
-                .h(px(32.))
+                .h(px(f32::from(self.prefs.app.row_height)))
                 .w_full()
                 .border_b_1()
                 .border_color(rgb(LINE))
@@ -90,8 +90,8 @@ impl LibraryView {
         h_flex()
             .id(("row", id.0 as u64))
             .w_full()
-            .h(px(32.))
-            .text_size(px(13.))
+            .h(px(f32::from(self.prefs.app.row_height)))
+            .text_size(px(f32::from(self.prefs.app.font_size)))
             .border_b_1()
             .border_color(rgb(LINE))
             .cursor_pointer()

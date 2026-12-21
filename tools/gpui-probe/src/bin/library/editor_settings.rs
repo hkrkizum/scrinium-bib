@@ -1,12 +1,12 @@
 //! Per-library presentation settings. Field values never enter this file.
 
 use std::{
-    collections::HashMap,
-    fs,
-    io::{self, Write},
+    collections::{BTreeMap, HashMap},
+    io,
     path::{Path, PathBuf},
 };
 
+use crate::config::{self, SavedEditor};
 use reference_domain::ReferenceKind;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -60,17 +60,28 @@ impl Layout {
             .collect()
     }
 
-    fn parse(line: &str) -> Option<(ReferenceKind, Self)> {
-        let mut parts = line.split('\t');
-        let kind = ReferenceKind::from_code(parts.next()?)?;
+    fn saved(&self) -> SavedEditor {
+        SavedEditor {
+            collapsed: self.collapsed,
+            show_empty: self.show_empty,
+            fields: self
+                .fields
+                .iter()
+                .map(|f| format!("{}{}", if f.enabled { "" } else { "-" }, f.key))
+                .collect(),
+        }
+    }
+
+    pub(super) fn restore(kind: ReferenceKind, saved: &SavedEditor) -> Option<Self> {
         let mut layout = Layout::new(kind);
-        layout.collapsed = parts.next()?.parse().ok()?;
-        layout.show_empty = parts.next()?.parse().ok()?;
+        layout.collapsed = saved.collapsed;
+        layout.show_empty = saved.show_empty;
+        let parts = &saved.fields;
         let mut remaining = std::mem::take(&mut layout.fields);
         for token in parts {
             let (key, enabled) = token
                 .strip_prefix('-')
-                .map_or((token, true), |key| (key, false));
+                .map_or((token.as_str(), true), |key| (key, false));
             let index = remaining.iter().position(|field| field.key == key)?;
             let mut field = remaining.remove(index);
             field.enabled = enabled;
@@ -78,7 +89,7 @@ impl Layout {
         }
         // Keep new standard fields available after an application update.
         layout.fields.extend(remaining);
-        Some((kind, layout))
+        Some(layout)
     }
 }
 
@@ -90,28 +101,49 @@ pub(super) struct EditorSettings {
 
 impl EditorSettings {
     pub(super) fn load(db: &Path) -> Self {
+        Self::read(db).unwrap_or_default()
+    }
+
+    fn read(db: &Path) -> io::Result<Self> {
+        let mut editor = config::library(db)?.editor;
+        if editor.is_empty() {
+            editor = Self::legacy(db)?.unwrap_or_default();
+        }
+        let mut layouts = HashMap::new();
+        for (code, saved) in editor {
+            let kind = ReferenceKind::from_code(&code).ok_or(io::ErrorKind::InvalidData)?;
+            let layout = Layout::restore(kind, &saved).ok_or(io::ErrorKind::InvalidData)?;
+            layouts.insert(kind, layout);
+        }
+        Ok(Self {
+            path: Some(db.to_owned()),
+            layouts,
+        })
+    }
+
+    pub(super) fn legacy(db: &Path) -> io::Result<Option<BTreeMap<String, SavedEditor>>> {
         let mut name = db.as_os_str().to_owned();
         name.push(".editor-settings");
-        let path = PathBuf::from(name);
-        let mut layouts = HashMap::new();
-        match fs::read_to_string(&path) {
-            Ok(text) => {
-                for line in text.lines() {
-                    let Some((kind, layout)) = Layout::parse(line) else {
-                        return Self::default();
-                    };
-                    if layouts.insert(kind, layout).is_some() {
-                        return Self::default();
-                    }
-                }
+        let Some(text) = config::legacy_text(Path::new(&name), 1024 * 1024)? else {
+            return Ok(None);
+        };
+        let mut editor = BTreeMap::new();
+        let bad = io::ErrorKind::InvalidData;
+        for line in text.lines() {
+            let mut parts = line.split('\t');
+            let code = parts.next().ok_or(bad)?;
+            let kind = ReferenceKind::from_code(code).ok_or(bad)?;
+            let saved = SavedEditor {
+                collapsed: parts.next().ok_or(bad)?.parse().map_err(|_| bad)?,
+                show_empty: parts.next().ok_or(bad)?.parse().map_err(|_| bad)?,
+                fields: parts.map(String::from).collect(),
+            };
+            let layout = Layout::restore(kind, &saved).ok_or(bad)?;
+            if editor.insert(code.into(), layout.saved()).is_some() {
+                return Err(bad.into());
             }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(_) => return Self::default(),
         }
-        Self {
-            path: Some(path),
-            layouts,
-        }
+        Ok(Some(editor))
     }
 
     pub(super) fn layout(&self, kind: ReferenceKind) -> Layout {
@@ -133,34 +165,13 @@ impl EditorSettings {
         update(layout);
         // Even when settings cannot be written, controls work for this session.
         let path = self.path.as_ref().ok_or(io::ErrorKind::InvalidData)?;
-        let directory = path
-            .parent()
-            .filter(|dir| !dir.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
-        let mut file = tempfile::NamedTempFile::new_in(directory)?;
-        for &kind in ReferenceKind::ALL {
-            if let Some(layout) = self.layouts.get(&kind) {
-                write!(
-                    file,
-                    "{}\t{}\t{}",
-                    kind.as_str(),
-                    layout.collapsed,
-                    layout.show_empty
-                )?;
-                for field in &layout.fields {
-                    write!(
-                        file,
-                        "\t{}{}",
-                        if field.enabled { "" } else { "-" },
-                        field.key
-                    )?;
-                }
-                writeln!(file)?;
+        config::update_library(path, |lib| {
+            if lib.editor.is_empty() {
+                lib.editor = Self::legacy(path)?.unwrap_or_default();
             }
-        }
-        file.as_file().sync_all()?;
-        file.persist(path)?;
-        Ok(())
+            lib.editor.insert(kind.as_str().into(), layout.saved());
+            Ok(())
+        })
     }
 }
 

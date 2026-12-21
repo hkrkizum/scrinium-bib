@@ -886,6 +886,7 @@ mod tests {
             id: 1,
             work_id: ReferenceId(1),
             name: "main.pdf".into(),
+            original_name: "main.pdf".into(),
             path: "main.pdf".into(),
             mode: AttachmentMode::Managed,
             role: AttachmentRole::Main,

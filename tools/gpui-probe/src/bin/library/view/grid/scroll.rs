@@ -55,7 +55,9 @@ impl LibraryView {
                 cx.stop_propagation();
                 return;
             }
-            let delta = event.delta.pixel_delta(px(32.));
+            let delta = event
+                .delta
+                .pixel_delta(px(f32::from(this.prefs.app.row_height)));
             if this
                 .results
                 .horizontal

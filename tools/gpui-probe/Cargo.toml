@@ -31,6 +31,11 @@ required-features = ["library"]
 [features]
 library = [
   "dep:async-channel",
+  "dep:dirs",
+  "dep:fs4",
+  "dep:time",
+  "dep:sha2",
+  "dep:toml",
   "dep:gpui-kit",
   "dep:image",
   "dep:pdfium-render",
@@ -45,6 +50,8 @@ library = [
 
 [dependencies]
 async-channel = { optional = true, version = "2" }
+dirs = { optional = true, version = "6" }
+fs4 = { optional = true, version = "0.13" }
 gpui = "=0.3.0"
 gpui-kit = { optional = true, version = "=1.0.0" }
 gpui_platform = { features = ["wayland", "x11"], version = "=0.3.0" }
@@ -60,6 +67,10 @@ reference-storage = { optional = true, path = "../../crates/reference-storage", 
 serde = { features = ["derive"], optional = true, version = "1" }
 serde_json = { optional = true, version = "1" }
 tempfile = { optional = true, version = "3" }
+
+sha2 = { optional = true, version = "0.11" }
+time = { optional = true, version = "0.3" }
+toml = { optional = true, version = "1" }
 
 [profile.dev]
 debug       = 0

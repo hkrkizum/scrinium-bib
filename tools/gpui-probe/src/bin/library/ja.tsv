@@ -247,3 +247,5 @@ list-pdf-main	本文
 list-pdf-supplement	補足
 list-pdf-other	他
 list-pdf-unresolved	未解決
+backup-failed	操作前のバックアップに失敗したため，変更を中止しました。保存先と空き容量を確認してください。
+settings-warning	設定または履歴の一部を読み書きできません。ファイルの形式と権限を確認してください。

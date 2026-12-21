@@ -99,11 +99,23 @@ fn header(view: &LibraryView, window: &Window, cx: &Context<LibraryView>) -> Div
                 })),
         )
         .child(
-            h_flex()
-                .gap_2()
-                .text_color(rgb(MUTED))
-                .child(IconName::HardDrive)
-                .child(caption("local")),
+            Button::new("library-manager")
+                .small()
+                .ghost()
+                .icon(IconName::HardDrive)
+                .label(label("library-manager"))
+                .tooltip(view.database.to_string_lossy().into_owned())
+                .on_click(
+                    cx.listener(|_, _, _, cx| crate::libraries::manage(cx.weak_entity(), cx)),
+                ),
+        )
+        .child(
+            Button::new("prefs-heading")
+                .small()
+                .ghost()
+                .icon(IconName::Settings)
+                .label(label("prefs-heading"))
+                .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
         )
         .when(!view.in_trash(), |bar| {
             bar.child(view.pane_toggle(Side::Right, window, cx))
@@ -825,7 +837,7 @@ impl LibraryView {
 }
 
 impl SearchField {
-    fn labels(self) -> (&'static str, &'static str) {
+    pub(super) fn labels(self) -> (&'static str, &'static str) {
         match self {
             Self::Advanced => ("advanced", "advanced-hint"),
             Self::Title => ("title", "search-title"),
@@ -848,7 +860,7 @@ impl Render for LibraryView {
             .size_full()
             .capture_key_down(cx.listener(Self::shortcut))
             .text_color(rgb(INK))
-            .text_size(px(15.))
+            .text_size(px(f32::from(self.prefs.app.font_size)))
             .bg(rgb(0xf5f8fa))
             .child(header(self, window, cx))
             .child(

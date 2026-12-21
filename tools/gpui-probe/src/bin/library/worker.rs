@@ -17,6 +17,7 @@ pub(super) enum Command {
     Register {
         key: String,
         work: Bibliography,
+        key_template: String,
     },
     Edit {
         original: Box<Reference>,
@@ -135,10 +136,9 @@ pub(super) enum Failure {
 impl Failure {
     /// Distinguish SQLite lock contention from other storage failures.
     pub(super) fn message(self, fallback: &'static str) -> &'static str {
-        if self == Self::Busy {
-            "database-busy"
-        } else {
-            fallback
+        match self {
+            Self::Busy => "database-busy",
+            _ => fallback,
         }
     }
 }
@@ -222,7 +222,7 @@ impl Worker {
         let thread = thread::Builder::new()
             .name("library".into())
             .spawn(move || {
-                let store = match SqliteStore::open(path) {
+                let store = match SqliteStore::open_existing(&path) {
                     Ok(store) => store,
                     Err(error) => {
                         drop(requests);
@@ -268,13 +268,19 @@ impl Worker {
 
 fn execute(library: &mut Library<SqliteStore>, command: Command) -> Event {
     match command {
-        Command::Register { key, work } => {
-            Event::Registered(library.register(&key, &work).map_err(|error| match error {
-                RegistrationError::DuplicateCitationKey => Failure::DuplicateKey,
-                RegistrationError::InvalidCitationKey => Failure::InvalidKey,
-                RegistrationError::Storage(error) => error.into(),
-            }))
-        }
+        Command::Register {
+            key,
+            work,
+            key_template,
+        } => Event::Registered(
+            reference_storage::naming::register(library, &key, &work, &key_template).map_err(
+                |error| match error {
+                    RegistrationError::DuplicateCitationKey => Failure::DuplicateKey,
+                    RegistrationError::InvalidCitationKey => Failure::InvalidKey,
+                    RegistrationError::Storage(error) => error.into(),
+                },
+            ),
+        ),
         Command::Edit { original, work } => Event::Edited(
             library
                 .edit(&original, &work)
@@ -377,6 +383,20 @@ mod tests {
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
     #[test]
+    fn opening_a_missing_library_does_not_create_it() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("missing.sqlite3");
+        let (worker, events) = Worker::start(path.clone())?;
+        worker.shutdown().map_err(|_| "worker failed")?;
+        assert!(!path.try_exists()?);
+        assert!(matches!(
+            events.recv_blocking()?,
+            Event::OpenFailed(Failure::Storage)
+        ));
+        Ok(())
+    }
+
+    #[test]
     fn validation_failures_are_never_reported_as_lock_contention() {
         let error = reference_storage::StorageError::InvalidField("query");
         assert_eq!(Failure::from(error), Failure::Storage);
@@ -394,9 +414,15 @@ mod tests {
         }
     }
 
+    fn start_new(path: PathBuf) -> TestResult<(Worker, async_channel::Receiver<Event>)> {
+        drop(SqliteStore::open(&path)?);
+        Ok(Worker::start(path)?)
+    }
+
     fn register(key: &str) -> Command {
         Command::Register {
             key: key.into(),
+            key_template: "{author}-{year}".into(),
             work: Bibliography {
                 kind: ReferenceKind::Report,
                 title: "A pilot study".into(),
@@ -471,7 +497,7 @@ mod tests {
     #[test]
     fn field_search_respects_the_selected_tag_and_trash() -> TestResult {
         let dir = tempfile::tempdir()?;
-        let (worker, events) = Worker::start(dir.path().join("library.sqlite"))?;
+        let (worker, events) = start_new(dir.path().join("library.sqlite"))?;
         let submit = submitter(&worker, &events);
         let (Event::Registered(Ok(id)), Event::Registered(Ok(_))) =
             (submit(register("alpha"))?, submit(register("beta"))?)
@@ -534,7 +560,7 @@ mod tests {
     fn failed_registrations_do_not_interrupt_search_or_restart() -> TestResult {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("library.sqlite");
-        let (worker, events) = Worker::start(path.clone())?;
+        let (worker, events) = start_new(path.clone())?;
         worker.send(register("alpha")).map_err(|_| "queue closed")?;
         let Event::Registered(Ok(id)) = events.recv_blocking()? else {
             return Err("registration failed".into());
@@ -573,7 +599,7 @@ mod tests {
     #[test]
     fn edits_keep_the_key_and_report_invalid_missing_and_stale_writes() -> TestResult {
         let dir = tempfile::tempdir()?;
-        let (worker, events) = Worker::start(dir.path().join("library.sqlite"))?;
+        let (worker, events) = start_new(dir.path().join("library.sqlite"))?;
         let submit = submitter(&worker, &events);
         let Event::Registered(Ok(id)) = submit(register("alpha"))? else {
             return Err("registration failed".into());
@@ -628,7 +654,7 @@ mod tests {
     #[test]
     fn bulk_assignment_and_removal_are_visible_in_the_renamed_collection() -> TestResult {
         let dir = tempfile::tempdir()?;
-        let (worker, events) = Worker::start(dir.path().join("library.sqlite"))?;
+        let (worker, events) = start_new(dir.path().join("library.sqlite"))?;
         let submit = submitter(&worker, &events);
         let (Event::Registered(Ok(a)), Event::Registered(Ok(b))) =
             (submit(register("alpha"))?, submit(register("beta"))?)
@@ -680,7 +706,7 @@ mod tests {
     #[test]
     fn label_failures_return_only_the_error_category() -> TestResult {
         let dir = tempfile::tempdir()?;
-        let (worker, events) = Worker::start(dir.path().join("library.sqlite"))?;
+        let (worker, events) = start_new(dir.path().join("library.sqlite"))?;
         let submit = submitter(&worker, &events);
         let create = |name: &str| {
             submit(Command::CreateLabel {
@@ -726,7 +752,7 @@ mod tests {
     fn trash_survives_restart_and_stale_entries_cannot_delete_restored_works() -> TestResult {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("library.sqlite");
-        let (worker, events) = Worker::start(path.clone())?;
+        let (worker, events) = start_new(path.clone())?;
         let submit = submitter(&worker, &events);
         let Event::Registered(Ok(id)) = submit(register("alpha"))? else {
             return Err("registration failed".into());
@@ -777,7 +803,7 @@ mod tests {
     #[test]
     fn clearing_the_key_filter_restores_the_requested_page_and_total() -> TestResult {
         let dir = tempfile::tempdir()?;
-        let (worker, events) = Worker::start(dir.path().join("library.sqlite"))?;
+        let (worker, events) = start_new(dir.path().join("library.sqlite"))?;
         for key in ["first", "second"] {
             worker.send(register(key)).map_err(|_| "queue closed")?;
             assert!(matches!(events.recv_blocking()?, Event::Registered(Ok(_))));
@@ -807,7 +833,7 @@ mod tests {
     fn shutdown_drains_accepted_writes_after_the_window_closes() -> TestResult {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("library.sqlite");
-        let (worker, events) = Worker::start(path.clone())?;
+        let (worker, events) = start_new(path.clone())?;
         drop(events);
         for key in ["alpha", "beta"] {
             worker.send(register(key)).map_err(|_| "queue closed")?;

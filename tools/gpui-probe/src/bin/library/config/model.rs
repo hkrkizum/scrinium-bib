@@ -1,0 +1,277 @@
+//! The app file stores device preferences. The portable file stores only
+//! library policy, saved queries, import presets and presentation data.
+use super::{default_root, invalid};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    io,
+    path::{Path, PathBuf},
+};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Preferences {
+    pub(crate) app: AppConfig,
+    pub(crate) library: LibraryConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct AppConfig {
+    pub(crate) config_version: u32,
+    pub(crate) default_directory: PathBuf,
+    pub(crate) open_last_library: bool,
+    pub(crate) recent_limit: usize,
+    pub(crate) font_size: u16,
+    pub(crate) row_height: u16,
+    pub(crate) paged: bool,
+    pub(crate) default_sort: String,
+    pub(crate) search_field: String,
+    pub(crate) notifications: bool,
+    pub(crate) import_threshold_seconds: u64,
+    pub(crate) external_viewer: bool,
+    pub(crate) backup: BackupConfig,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            config_version: 1,
+            default_directory: default_root(),
+            open_last_library: true,
+            recent_limit: 10,
+            font_size: 14,
+            row_height: 32,
+            paged: false,
+            default_sort: "registration".into(),
+            search_field: "title".into(),
+            notifications: true,
+            import_threshold_seconds: 2,
+            external_viewer: false,
+            backup: BackupConfig::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct BackupConfig {
+    pub(crate) directory: PathBuf,
+    pub(crate) enabled: bool,
+    pub(crate) idle_minutes: u64,
+    pub(crate) daily: usize,
+    pub(crate) weekly: usize,
+    pub(crate) monthly: usize,
+    pub(crate) before_bulk_import: bool,
+    pub(crate) bulk_import_threshold: usize,
+    pub(crate) before_bulk_delete: bool,
+    pub(crate) reminder: bool,
+    pub(crate) days_since_full_backup: u64,
+    pub(crate) unprotected_pdf_count: u64,
+    pub(crate) unprotected_size_mb: u64,
+    pub(crate) zip: bool,
+}
+
+impl Default for BackupConfig {
+    fn default() -> Self {
+        Self {
+            directory: PathBuf::new(),
+            enabled: true,
+            idle_minutes: 10,
+            daily: 7,
+            weekly: 4,
+            monthly: 12,
+            before_bulk_import: true,
+            bulk_import_threshold: 100,
+            before_bulk_delete: true,
+            reminder: true,
+            days_since_full_backup: 30,
+            unprotected_pdf_count: 100,
+            unprotected_size_mb: 1024,
+            zip: false,
+        }
+    }
+}
+
+#[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ImportProfile {
+    pub(crate) source: String,
+    pub(crate) format: String,
+    pub(crate) root: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SavedList {
+    pub(crate) left: u16,
+    pub(crate) right: u16,
+    pub(crate) left_collapsed: bool,
+    pub(crate) right_collapsed: bool,
+    pub(crate) columns: Vec<SavedColumn>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SavedColumn {
+    pub(crate) name: String,
+    pub(crate) width: u16,
+    pub(crate) visible: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SavedEditor {
+    pub(crate) collapsed: bool,
+    pub(crate) show_empty: bool,
+    pub(crate) fields: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct LibraryConfig {
+    pub(crate) config_version: u32,
+    pub(crate) key_template: String,
+    pub(crate) pdf_template: String,
+    pub(crate) copy_format: String,
+    pub(crate) external_pdf: bool,
+    pub(crate) default_kind: String,
+    pub(crate) searches: BTreeMap<String, String>,
+    pub(crate) profiles: BTreeMap<String, ImportProfile>,
+    pub(crate) list: Option<SavedList>,
+    pub(crate) editor: BTreeMap<String, SavedEditor>,
+}
+
+impl Default for LibraryConfig {
+    fn default() -> Self {
+        Self {
+            config_version: 1,
+            key_template: "{author}{year}".into(),
+            pdf_template: "{original}".into(),
+            copy_format: "key".into(),
+            external_pdf: false,
+            default_kind: "article-journal".into(),
+            searches: BTreeMap::new(),
+            profiles: BTreeMap::new(),
+            list: None,
+            editor: BTreeMap::new(),
+        }
+    }
+}
+
+pub(crate) fn absolute(path: &Path) -> bool {
+    path.is_absolute()
+        && path.to_str().is_some_and(|s| {
+            !s.contains(char::is_control) && !s.starts_with(r"\\") && !s.starts_with("//")
+        })
+}
+
+fn valid_name(name: &str, max: usize) -> bool {
+    !name.is_empty()
+        && name.trim() == name
+        && !name.contains(char::is_control)
+        && name.chars().count() <= max
+}
+
+// A profile can have been saved on another OS. Loading its text never grants
+// access to that directory. The import dialog requires a local path and review.
+fn portable_root(path: &Path) -> bool {
+    let Some(value) = path.to_str() else {
+        return false;
+    };
+    if value.is_empty() || absolute(path) {
+        return true;
+    }
+    let bytes = value.as_bytes();
+    !value.contains(char::is_control)
+        && ((value.starts_with('/') && !value.starts_with("//"))
+            || (bytes.len() >= 3
+                && bytes[0].is_ascii_alphabetic()
+                && bytes[1] == b':'
+                && matches!(bytes[2], b'/' | b'\\')))
+}
+
+impl AppConfig {
+    pub(crate) fn validate(&self) -> io::Result<()> {
+        let b = &self.backup;
+        let valid = self.config_version == 1
+            && absolute(&self.default_directory)
+            && (1..=50).contains(&self.recent_limit)
+            && (12..=20).contains(&self.font_size)
+            && (24..=56).contains(&self.row_height)
+            && self.import_threshold_seconds <= 3600
+            && matches!(
+                self.default_sort.as_str(),
+                "registration" | "title" | "year"
+            )
+            && matches!(
+                self.search_field.as_str(),
+                "title"
+                    | "author"
+                    | "journal"
+                    | "year"
+                    | "doi"
+                    | "pmid"
+                    | "abstract"
+                    | "tag"
+                    | "key"
+                    | "advanced"
+            )
+            && (b.directory.as_os_str().is_empty() || absolute(&b.directory))
+            && (1..=1440).contains(&b.idle_minutes)
+            && (1..=90).contains(&b.daily)
+            && b.weekly <= 52
+            && b.monthly <= 120
+            && (1..=3650).contains(&b.days_since_full_backup)
+            && (1..=1_000_000).contains(&b.unprotected_size_mb)
+            && (1..=1_000_000).contains(&b.unprotected_pdf_count)
+            && (1..=1_000_000).contains(&b.bulk_import_threshold);
+        valid.then_some(()).ok_or_else(invalid)
+    }
+}
+
+impl LibraryConfig {
+    pub(crate) fn validate(&self) -> io::Result<()> {
+        let valid = self.config_version == 1
+            && self
+                .list
+                .as_ref()
+                .is_none_or(|list| crate::layout::Layout::restore(Path::new(""), list).is_some())
+            && self.editor.iter().all(|(code, layout)| {
+                reference_domain::ReferenceKind::from_code(code)
+                    .and_then(|kind| crate::editor_settings::Layout::restore(kind, layout))
+                    .is_some()
+            })
+            && matches!(self.copy_format.as_str(), "key" | "at" | "quarto")
+            && reference_domain::ReferenceKind::from_code(&self.default_kind).is_some()
+            && reference_storage::naming::valid_key_template(&self.key_template)
+            && reference_storage::naming::valid_pdf_template(&self.pdf_template)
+            && self.searches.iter().all(|(name, query)| {
+                valid_name(name, 120)
+                    && !query.is_empty()
+                    && query.len() <= 4096
+                    && !query.contains('\0')
+            })
+            && self.profiles.iter().all(|(name, p)| {
+                valid_name(name, 120)
+                    && matches!(p.format.as_str(), "endnote" | "ris" | "nbib" | "bibtex")
+                    && valid_name(&p.source, 512)
+                    && portable_root(&p.root)
+            });
+        valid.then_some(()).ok_or_else(invalid)
+    }
+
+    pub(crate) fn inherit_data(&mut self, current: Self) {
+        self.profiles = current.profiles;
+        self.searches = current.searches;
+        self.list = current.list;
+        self.editor = current.editor;
+    }
+}
+
+impl Preferences {
+    pub(crate) fn validate(&self) -> io::Result<()> {
+        self.app.validate()?;
+        self.library.validate()
+    }
+}
