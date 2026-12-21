@@ -103,6 +103,21 @@ impl LibraryView {
     }
 }
 
+impl Action {
+    fn blocked_by_locator(&self, composing: bool) -> bool {
+        composing
+            && matches!(
+                self,
+                Self::Reload
+                    | Self::UseSelection
+                    | Self::Open(_)
+                    | Self::Item(_)
+                    | Self::Move(_, _)
+                    | Self::Sample(_)
+            )
+    }
+}
+
 impl Manager {
     fn changed(&self, selection: &model::Selection, cx: &App) -> bool {
         self.owner.upgrade().is_none_or(|owner| {
@@ -250,7 +265,7 @@ impl Manager {
         // by reloading, but cannot be rendered or published as current.
         self.runtime.loaded = false;
         self.runtime.generation += 1;
-        let sample = ids.is_empty() && batch.is_none();
+        let sample = !launcher::manuscript_requested(&ids, batch.is_some());
         let source = batch.clone();
         self.busy = true;
         self.preview = None;
@@ -515,7 +530,7 @@ impl Manager {
     }
 
     fn act(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy {
+        if self.busy || action.blocked_by_locator(self.locator.read(cx).is_composing()) {
             return;
         }
         self.status.clear();
@@ -649,11 +664,7 @@ impl Manager {
 
 impl Manager {
     fn correct(&mut self, item: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if self.plan.is_some()
-            || self.editor.is_some()
-            || self.discard_stale(cx)
-            || self.locator.read(cx).is_composing()
-        {
+        if self.plan.is_some() || self.editor.is_some() || self.discard_stale(cx) {
             return;
         }
         let Some(work) = self.works.get(item).cloned() else {

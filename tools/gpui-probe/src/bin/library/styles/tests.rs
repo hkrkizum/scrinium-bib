@@ -7,6 +7,39 @@ use reference_citation::catalog::Catalog;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 #[test]
+fn reopening_the_manager_keeps_the_manuscript_unless_given_a_new_source() {
+    use super::launcher::manuscript_requested;
+    use reference_domain::ReferenceId;
+
+    // The menu, header and settings all pass no selection and no batch.
+    assert!(!manuscript_requested(&[], false));
+    assert!(manuscript_requested(&[ReferenceId(18)], false));
+    assert!(manuscript_requested(
+        &[ReferenceId(7), ReferenceId(8)],
+        true
+    ));
+    assert!(manuscript_requested(&[], true));
+}
+
+#[test]
+fn preserve_ime_composition_before_any_locator_replacement() {
+    use super::Action;
+    for action in [
+        Action::Reload,
+        Action::UseSelection,
+        Action::Open(3),
+        Action::Item(2),
+        Action::Move(2, 1),
+        Action::Sample(None),
+        Action::Sample(Some(1)),
+    ] {
+        assert!(action.blocked_by_locator(true), "{action:?}");
+        assert!(!action.blocked_by_locator(false), "{action:?}");
+    }
+    assert!(!Action::Favorite("style".into()).blocked_by_locator(true));
+}
+
+#[test]
 fn same_records_and_style_drive_preview_and_export() -> TestResult {
     let work = samples(None)?;
     assert_eq!(work.len(), 5);

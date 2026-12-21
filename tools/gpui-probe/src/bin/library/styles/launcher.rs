@@ -10,6 +10,12 @@ use gpui_kit::component::{
     menu::{DropdownMenu as _, PopupMenuItem},
 };
 
+// Management commands have no data source. Only an explicit selection or
+// batch should replace a manuscript already open in the style window.
+pub(super) fn manuscript_requested(ids: &[ReferenceId], batch: bool) -> bool {
+    !ids.is_empty() || batch
+}
+
 impl LibraryView {
     fn style_choice(&self) -> Choice {
         let prefs = &self.prefs.library;
@@ -170,7 +176,7 @@ impl LibraryView {
         .detach();
     }
 
-    /// Manage styles using sample works independently of the library selection.
+    /// Activate the existing manager, or open a new one with sample works.
     pub(crate) fn open_style_manager(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_output(Vec::new(), None, window, cx);
     }
@@ -201,9 +207,11 @@ impl LibraryView {
             && handle
                 .update(cx, |_, w, cx| {
                     w.activate_window();
-                    entity.update(cx, |this, cx| {
-                        this.reload(ids.clone(), selection.clone(), batch.clone(), w, cx)
-                    });
+                    if manuscript_requested(&ids, batch.is_some()) {
+                        entity.update(cx, |this, cx| {
+                            this.reload(ids.clone(), selection.clone(), batch.clone(), w, cx)
+                        });
+                    }
                 })
                 .is_ok()
         {
