@@ -55,15 +55,7 @@ pub fn apply(xml: &str, options: &Options) -> Result<String> {
     let doc = validation::document(xml)?;
     let root = doc.root_element();
     let (template, current) = checked(root)?;
-    let info = metadata(root)?;
-    let id = info
-        .children()
-        .find(|n| n.has_tag_name("id"))
-        .and_then(|n| n.text())
-        .ok_or_else(unsupported)?;
-    if !catalog::is_personal_id(id) {
-        return Err(Error::Invalid("Edit a personal copy of this style".into()));
-    }
+    let info = personal_metadata(root)?;
     options.check(&current)?;
     if options == &current {
         return Ok(xml.into());
@@ -87,6 +79,29 @@ fn metadata<'a, 'i>(root: Node<'a, 'i>) -> Result<Node<'a, 'i>> {
     root.first_element_child()
         .filter(|n| n.has_tag_name("info"))
         .ok_or_else(unsupported)
+}
+
+fn personal_metadata<'a, 'i>(root: Node<'a, 'i>) -> Result<Node<'a, 'i>> {
+    let info = metadata(root)?;
+    let id = info
+        .children()
+        .find(|n| n.has_tag_name("id"))
+        .and_then(|n| n.text())
+        .ok_or_else(unsupported)?;
+    if !catalog::is_personal_id(id) {
+        return Err(Error::Invalid("Edit a personal copy of this style".into()));
+    }
+    Ok(info)
+}
+
+/// Return the verified APA formatting section. Custom type layouts change
+/// the meaning of bibliography dates and must never be stripped for this check.
+pub(crate) fn personal_apa_body(xml: &str) -> Option<std::ops::Range<usize>> {
+    let doc = validation::document(xml).ok()?;
+    let root = doc.root_element();
+    let info = personal_metadata(root).ok()?;
+    let (template, _) = checked(root).ok()?;
+    (template == Template::Apa).then(|| info.range().end..root.range().end)
 }
 
 // Neither an id nor a template link proves compatibility. Reconstruct all
@@ -132,6 +147,43 @@ impl Options {
         {
             return Err(unsupported());
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::personal_apa_body;
+    use crate::{
+        catalog::Catalog,
+        layout::{self, Layouts, Slot},
+    };
+
+    #[test]
+    fn apa_suffixes_require_a_verified_personal_template() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = tempfile::tempdir()?;
+        let catalog = Catalog::open(dir.path())?;
+        let apa = catalog.draft("http://www.zotero.org/styles/apa", "Local APA")?;
+        assert!(personal_apa_body(&apa.xml).is_some());
+        let foreign = apa.xml.replace(&apa.info.id, "urn:foreign:style");
+        assert!(personal_apa_body(&foreign).is_none());
+        let unrelated = catalog.draft("http://www.zotero.org/styles/nature", "Local numeric")?;
+        assert!(personal_apa_body(&unrelated.xml).is_none());
+        let altered = apa.xml.replace(
+            r#"disambiguate-add-year-suffix="true""#,
+            r#"disambiguate-add-year-suffix="false""#,
+        );
+        assert!(personal_apa_body(&altered).is_none());
+        let layouts = Layouts::from([(
+            "article-journal".into(),
+            vec![Slot {
+                field: "title".into(),
+                ..Slot::default()
+            }],
+        )]);
+        let custom = layout::apply(&apa.xml, &layouts)?;
+        assert!(personal_apa_body(&custom).is_none());
         Ok(())
     }
 }

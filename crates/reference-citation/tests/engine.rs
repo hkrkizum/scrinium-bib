@@ -1,4 +1,6 @@
-use reference_citation::{BUILTINS, Cite, Rendered, RichText, engine::render};
+use reference_citation::{
+    BUILTINS, Cite, Rendered, RichText, catalog::Catalog, editor, engine::render,
+};
 use reference_domain::{
     Author, Bibliography, CitationKey, MetadataField, Reference, ReferenceId, ReferenceKind,
 };
@@ -244,8 +246,7 @@ fn punctuation_conflicts_are_reported_without_changing_the_stored_title() -> Tes
     Ok(())
 }
 
-#[test]
-fn each_ambiguous_group_uses_its_own_bibliography_order() -> TestResult {
+fn ambiguous_pairs() -> TestResult<[Reference; 8]> {
     let mut works = [
         article(1, "Zinc")?,
         article(2, "Amber")?,
@@ -263,6 +264,12 @@ fn each_ambiguous_group_uses_its_own_bibliography_order() -> TestResult {
             given: "Mira".into(),
         };
     }
+    Ok(works)
+}
+
+#[test]
+fn each_ambiguous_group_uses_its_own_bibliography_order() -> TestResult {
+    let works = ambiguous_pairs()?;
     let groups: Vec<_> = (1..=8).map(|id| vec![cite(id)]).collect();
     let result = render(BUILTINS[1], "", &works, &groups)?;
     for (index, text) in result.citations.iter().map(plain).enumerate() {
@@ -276,6 +283,49 @@ fn each_ambiguous_group_uses_its_own_bibliography_order() -> TestResult {
                 .map(plain)
                 .any(|entry| entry.contains(title) && entry.contains(expected)),
             "{title}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn personal_apa_copies_keep_the_original_year_suffixes_after_edits() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    let catalog = Catalog::open(temp.path())?;
+    let draft = catalog.draft(
+        "http://www.zotero.org/styles/apa",
+        "Private call-number study",
+    )?;
+    let works = ambiguous_pairs()?;
+    let groups: Vec<_> = (1..=8).map(|id| vec![cite(id)]).collect();
+    let original = render(BUILTINS[1], "", &works, &groups)?;
+    let copy = render(&draft.xml, "", &works, &groups)?;
+    assert_eq!(
+        copy.citations.iter().map(plain).collect::<Vec<_>>(),
+        original.citations.iter().map(plain).collect::<Vec<_>>()
+    );
+    assert_eq!(copy.bibliography, original.bibliography);
+    let mut options = editor::inspect(&draft.xml)?;
+    options.citation.prefix = "[".into();
+    options.citation.suffix = "]".into();
+    options.citation.et_al_min = 5;
+    options.citation.et_al_use_first = 2;
+    options.page_range = "minimal-two".into();
+    let xml = editor::apply(&draft.xml, &options)?;
+    let edited = render(&xml, "", &works, &groups)?;
+    for (text, expected) in edited.bibliography.iter().zip(&original.bibliography) {
+        let year = if plain(expected).contains("2024a") {
+            "2024a"
+        } else {
+            "2024b"
+        };
+        assert!(plain(text).contains(year));
+    }
+    assert_eq!(edited.citations.len(), original.citations.len());
+    for (text, expected) in edited.citations.iter().zip(&original.citations) {
+        assert_eq!(
+            plain(text),
+            plain(expected).replace('(', "[").replace(')', "]")
         );
     }
     Ok(())

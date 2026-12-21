@@ -1,6 +1,6 @@
 //! Compatibility with the explicit year-suffix nodes in the bundled APA style.
 
-use crate::{BUILTINS, Result};
+use crate::{BUILTINS, Result, editor};
 use hayagriva::citationberg::IndependentStyle;
 use hayagriva::types::FormatString;
 use hayagriva::{Entry, Rendered};
@@ -17,9 +17,17 @@ pub(super) fn complete_apa(
     entries: &mut HashMap<ReferenceId, Entry>,
     rendered: &Rendered,
 ) -> Result<Option<IndependentStyle>> {
-    if xml != BUILTINS[1] || entries.len() < 2 {
+    const TAG: &str = r#"<text variable="year-suffix"/>"#;
+    if entries.len() < 2 || !xml.contains(TAG) {
         return Ok(None);
     }
+    let body = if xml == BUILTINS[1] {
+        0..xml.len()
+    } else if let Some(body) = editor::personal_apa_body(xml) {
+        body
+    } else {
+        return Ok(None);
+    };
     let mut groups = HashMap::new();
     for item in &rendered.bibliography.as_ref().ok_or_else(mismatch)?.items {
         let id = ReferenceId(item.key.parse().map_err(|_| mismatch())?);
@@ -49,19 +57,19 @@ pub(super) fn complete_apa(
     if missing.is_empty() {
         return Ok(None);
     }
-    // Only the exact bundled XML qualifies. The unused call-number slot in
-    // these temporary entries carries a generated suffix, never source data.
-    // Displaying it makes these citations distinct before disambiguation.
-    let tag = r#"<text variable="year-suffix"/>"#;
-    if xml.contains("call-number") || !xml.contains(tag) {
+    // Only the template can introduce CSL variables. User titles and affixes
+    // may contain the words "call-number" without using this temporary slot.
+    if BUILTINS[1].contains("call-number") {
         return Err(mismatch());
     }
     for (id, suffix) in missing {
         let entry = entries.get_mut(&id).ok_or_else(mismatch)?;
         entry.set_call_number(FormatString::with_value(suffix));
     }
-    let addition = format!(r#"{tag}<text variable="call-number"/>"#);
-    parse(&xml.replace(tag, &addition)).map(Some)
+    let addition = format!(r#"{TAG}<text variable="call-number"/>"#);
+    let mut retry = xml.to_owned();
+    retry.replace_range(body.clone(), &xml[body].replace(TAG, &addition));
+    parse(&retry).map(Some)
 }
 
 fn letters(mut n: usize) -> String {
