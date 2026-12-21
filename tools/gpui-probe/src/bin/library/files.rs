@@ -1,6 +1,7 @@
 //! The attachment window is pinned to its original work, even while the
 //! library selection changes. File and SQLite operations run off the UI thread.
 
+mod audit;
 mod backup;
 mod panel;
 
@@ -9,9 +10,8 @@ pub(super) use crate::files::panel::{AttachmentPanel, AttachmentsChanged};
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    App, Bounds, ClipboardItem, Context, Div, ExternalPaths, FontWeight, PathPromptOptions,
-    PromptButton, PromptLevel, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size,
-    uniform_list,
+    App, Bounds, Context, Div, ExternalPaths, FontWeight, PathPromptOptions, PromptButton,
+    PromptLevel, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size, uniform_list,
 };
 use gpui_kit::component::{
     Disableable as _, Sizable as _,
@@ -77,6 +77,8 @@ fn default_role(items: &[Attachment]) -> AttachmentRole {
 enum Action {
     Load,
     Review,
+    Audit(Option<PathBuf>),
+    Repair(std::sync::Arc<reference_storage::AttachmentAudit>),
     VerifyIndex,
     Add(Vec<PathBuf>, AttachmentRole, AttachmentMode),
     AttachPdf(PathBuf),
@@ -94,6 +96,7 @@ fn confirmed_removal(file: &Attachment, answer: Option<usize>) -> Option<Action>
 struct Outcome {
     items: Option<Vec<Attachment>>,
     review: Option<Vec<AttachmentReview>>,
+    audit: Option<audit::Report>,
     message: String,
     open: Option<(PathBuf, bool)>,
 }
@@ -160,7 +163,21 @@ fn run_configured(
             ..Default::default()
         });
     }
+    if let Action::Audit(root) = action {
+        return Ok(Outcome {
+            audit: Some(audit::Report::check(db, root)?),
+            ..Default::default()
+        });
+    }
     let mut store = SqliteStore::open_existing(db)?;
+    if let Action::Repair(plan) = action {
+        let count = store.repair_external_links(&plan)?;
+        return Ok(Outcome {
+            items: work.map(|work| store.attachments(work)).transpose()?,
+            message: format!("{} {count}{}", text("audit-done"), text("unit")),
+            ..Default::default()
+        });
+    }
     if let Action::Review = action {
         return Ok(Outcome {
             review: Some(store.attachment_review()?),
@@ -243,7 +260,11 @@ fn run_configured(
                 ..Default::default()
             });
         }
-        Action::Load | Action::VerifyIndex | Action::Review => {
+        Action::Load
+        | Action::VerifyIndex
+        | Action::Review
+        | Action::Audit(_)
+        | Action::Repair(_) => {
             return Err(StorageError::Snapshot);
         }
     };
@@ -264,6 +285,7 @@ fn run_configured(
 enum Picker {
     Add,
     Relink(Attachment),
+    Folder,
 }
 
 struct Files {
@@ -271,6 +293,7 @@ struct Files {
     selected: Option<ReferenceId>,
     items: Vec<Attachment>,
     review: Option<Vec<AttachmentReview>>,
+    audit: Option<audit::Report>,
     role: AttachmentRole,
     mode: AttachmentMode,
     message: String,
@@ -283,7 +306,10 @@ impl Files {
             return;
         }
         self.busy = true;
+        let repairing = matches!(action, Action::Repair(_));
         let (progress, failure) = match action {
+            Action::Audit(_) => ("audit-checking", "audit-failed"),
+            Action::Repair(_) => ("audit-updating", "audit-stale"),
             Action::Review => ("reviewing", "review-failed"),
             Action::VerifyIndex => ("verifying", "verify-failed"),
             Action::Remove(_) => ("busy", "remove-failed"),
@@ -309,6 +335,9 @@ impl Files {
                 match result {
                     Ok(outcome) => {
                         this.message = outcome.message;
+                        if repairing || outcome.audit.is_some() {
+                            this.audit = outcome.audit;
+                        }
                         if let Some(rows) = outcome.review {
                             this.review = Some(rows);
                         }
@@ -342,10 +371,11 @@ impl Files {
         let prompt = match picker {
             Picker::Add => "add",
             Picker::Relink(_) => "relink",
+            Picker::Folder => "audit-folder",
         };
         let pending = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
+            files: !matches!(picker, Picker::Folder),
+            directories: matches!(picker, Picker::Folder),
             multiple: matches!(picker, Picker::Add),
             prompt: Some(text(prompt).into()),
         });
@@ -373,6 +403,7 @@ impl Files {
                 let action = match picker {
                     Picker::Add => Action::Add(paths, this.role, this.mode),
                     Picker::Relink(item) => Action::Relink(item, first),
+                    Picker::Folder => Action::Audit(Some(first)),
                 };
                 this.start(action, window, cx);
             });
@@ -482,7 +513,7 @@ impl Files {
                     .label(text("copy-path"))
                     .disabled(path.is_empty())
                     .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(path.clone()));
+                        crate::style_clipboard::plain(path.clone(), cx);
                     })),
             )
     }
@@ -615,6 +646,9 @@ fn choice(key: &'static str, active: bool, disabled: bool) -> Button {
 
 impl Render for Files {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(report) = &self.audit {
+            return self.audit_panel(report, cx);
+        }
         let inactive = self.busy || self.selected.is_none();
         let reviewing = self.review.is_some();
         let title = match (&self.review, self.selected) {
@@ -631,6 +665,18 @@ impl Render for Files {
                     .child(title),
             )
             .child(div().flex_1())
+            .when(!reviewing, |header| {
+                header.child(
+                    Button::new("audit")
+                        .outline()
+                        .small()
+                        .disabled(self.busy)
+                        .label(text("audit"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.start(Action::Audit(None), window, cx)
+                        })),
+                )
+            })
             .child(
                 Button::new("review")
                     .outline()
@@ -838,6 +884,7 @@ pub(super) fn open_files(db: PathBuf, selected: Option<ReferenceId>, cx: &mut Ap
                 selected,
                 items: Vec::new(),
                 review: None,
+                audit: None,
                 role: AttachmentRole::Main,
                 mode,
                 message: String::new(),

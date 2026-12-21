@@ -1,5 +1,8 @@
 mod support;
 
+#[path = "attachments/audit.rs"]
+mod audit;
+
 use std::{fs, path::Path};
 
 use reference_application::{ReferenceStore, TrashEntry, TrashStore};

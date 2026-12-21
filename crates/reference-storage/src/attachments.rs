@@ -14,6 +14,9 @@ use tempfile::{Builder, NamedTempFile, TempDir};
 use crate::StorageError::Attachment as Invalid;
 use crate::{Result, SqliteStore, StorageError, check_schema};
 
+mod audit;
+pub use self::audit::{AttachmentAudit, AttachmentHealth, AttachmentMatch};
+
 /// Purpose of a PDF within a work.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AttachmentRole {
@@ -450,6 +453,10 @@ impl SqliteStore {
     /// Check availability across the library in citation-key order. Include
     /// external targets even when present, to preflight collection into a full archive.
     pub fn attachment_review(&self) -> Result<Vec<AttachmentReview>> {
+        self.review(false)
+    }
+
+    fn review(&self, include_all: bool) -> Result<Vec<AttachmentReview>> {
         let mut query = self.db.prepare(
             "SELECT a.work_id, a.name, a.role, a.mode, a.path, a.sha256,
                     a.id, w.citation_key, t.work_id IS NOT NULL, a.origin
@@ -461,7 +468,7 @@ impl SqliteStore {
         let mut review = Vec::new();
         while let Some(row) = rows.next()? {
             let file = read_attachment(&self.db, row.get(6)?, row)?;
-            if file.missing || file.mode == AttachmentMode::External {
+            if include_all || file.missing || file.mode == AttachmentMode::External {
                 review.push(AttachmentReview {
                     citation_key: CitationKey::new(row.get::<_, String>(7)?).ok_or(Invalid)?,
                     in_trash: row.get(8)?,
