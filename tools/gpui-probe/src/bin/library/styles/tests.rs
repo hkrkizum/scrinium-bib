@@ -22,6 +22,21 @@ fn reopening_the_manager_keeps_the_manuscript_unless_given_a_new_source() {
 }
 
 #[test]
+fn blocked_source_requests_explain_why_the_previous_manuscript_is_still_active() {
+    use super::reload_warning;
+
+    assert_eq!(reload_warning(false, false, false), None);
+    for (busy, editing, composing) in [
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
+        let warning = reload_warning(busy, editing, composing);
+        assert!(warning.is_some_and(|text| text.contains("\u{51fa}\u{529b}\u{5bfe}\u{8c61}")));
+    }
+}
+
+#[test]
 fn samples_can_only_switch_to_real_works_through_an_explicit_selection() {
     use super::Action;
 

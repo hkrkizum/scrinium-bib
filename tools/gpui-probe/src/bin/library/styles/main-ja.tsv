@@ -5,6 +5,7 @@ styles-view	確認して出力…
 styles-manage	スタイルを管理…
 styles-pick	文献を読み込めません。ごみ箱や一覧の選択を確認し，必要に応じて対象を選び直してください。
 styles-changed	文献または選択が変わりました。「再読込」で出力対象を確認してください。
+styles-reload-blocked	出力対象は変わっていません。処理や編集が終わってから，もう一度選んでください。
 styles-open	スタイル画面を開けませんでした。
 styles-catalog	スタイル一覧を読み込めませんでした。設定と保存先を確認してください。
 styles-preview	スタイルを適用できませんでした。

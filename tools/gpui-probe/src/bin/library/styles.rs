@@ -126,6 +126,10 @@ impl Action {
     }
 }
 
+fn reload_warning(busy: bool, editing: bool, composing: bool) -> Option<&'static str> {
+    (busy || editing || composing).then(|| label("styles-reload-blocked"))
+}
+
 impl Manager {
     fn changed(&self, selection: &model::Selection, cx: &App) -> bool {
         self.owner.upgrade().is_none_or(|owner| {
@@ -260,13 +264,16 @@ impl Manager {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.busy
-            || self.plan.is_some()
-            || self.editor.is_some()
-            // On the initial load GPUI Kit has not installed its root yet.
-            || (self.runtime.generation > 0 && window.has_active_dialog(cx))
-            || self.locator.read(cx).is_composing()
-        {
+        if let Some(warning) = reload_warning(
+            self.busy,
+            self.plan.is_some()
+                || self.editor.is_some()
+                // On the initial load GPUI Kit has not installed its root yet.
+                || (self.runtime.generation > 0 && window.has_active_dialog(cx)),
+            self.locator.read(cx).is_composing(),
+        ) {
+            self.status = warning.into();
+            cx.notify();
             return;
         }
         // Retain the working copy after failed reads. It can still be recovered
