@@ -57,7 +57,10 @@ impl Review {
                     .keeper
                     .ok_or(StorageError::InvalidField("no survivor"))?]
                 .id;
-                backups::before_change(path)?;
+                if backups::before_change(path).is_err() {
+                    self.keeper = None;
+                    return Ok("backup-failed");
+                }
                 self.undo = Some(store.merge_duplicate(pair, id)?);
                 message = "saved";
                 self.scan = None;
@@ -89,20 +92,38 @@ impl Review {
         }
         self.pair = None;
         self.keeper = None;
+        if let Err(err) = self.refresh(path, &mut store) {
+            // A committed change must not be reported as failed if only
+            // reading the following candidate failed.
+            self.scan = None;
+            return match action {
+                Action::Merge => Ok("saved-rescan"),
+                Action::Undo => Ok("undone-rescan"),
+                Action::Exclude => Ok("excluded-rescan"),
+                _ => Err(err),
+            };
+        }
+        Ok(message)
+    }
+
+    fn refresh(
+        &mut self,
+        path: &std::path::Path,
+        store: &mut SqliteStore,
+    ) -> Result<(), StorageError> {
         let excluded = config::library(path)?.duplicate_exclusions;
         if self.scan.is_none() {
             self.scan = Some(store.duplicate_scan()?);
         }
         let empty = BTreeSet::new();
         if let Some(scan) = self.scan.as_mut() {
-            self.pair =
-                scan.next_pair(&mut store, if self.show_all { &empty } else { &excluded })?;
+            self.pair = scan.next_pair(store, if self.show_all { &empty } else { &excluded })?;
         }
         self.ignored = self
             .pair
             .as_ref()
             .is_some_and(|p| excluded.contains(&p.signature()));
-        Ok(message)
+        Ok(())
     }
 }
 struct Dialog {
@@ -305,16 +326,16 @@ impl Render for Dialog {
             panel = panel.child(text("undo-hint"));
         }
         let Some(pair) = &state.pair else {
-            return panel.child(text("empty"));
+            return panel.when(state.scan.is_some(), |p| p.child(text("empty")));
         };
         let mut actions = h_flex().gap_2();
         if let Some(index) = state.keeper {
             actions = actions
-                .child(format!(
+                .child(div().flex_1().min_w_0().truncate().child(format!(
                     "{}   {}",
                     text("keep"),
                     pair.works()[index].citation_key.as_str()
-                ))
+                )))
                 .child(self.button("confirm", Action::Merge, cx).primary())
                 .child(
                     Button::new("back")
@@ -359,5 +380,50 @@ impl Render for Dialog {
                 .overflow_y_scroll()
                 .child(comparison(pair, state.keeper)),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reference_application::ReferenceStore;
+    use reference_domain::{Bibliography, CitationKey, ReferenceKind};
+
+    #[test]
+    fn duplicate_undo_is_reported_as_committed_if_the_next_scan_fails()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let tmp = tempfile::tempdir()?;
+        let path = tmp.path().join("library.sqlite3");
+        let mut store = SqliteStore::open(&path)?;
+        let work = Bibliography {
+            kind: ReferenceKind::JournalArticle,
+            title: "Synthetic paper".into(),
+            authors: vec![],
+            year: Some(2024),
+            container_title: None,
+            doi: None,
+            pmid: None,
+            abstract_text: None,
+            metadata: vec![],
+        };
+        for key in ["one", "two"] {
+            store.insert(&CitationKey::new(key).ok_or("invalid key")?, &work)?;
+        }
+        let mut state = Review::default();
+        state.perform(&path, Action::Again)?;
+        state.perform(&path, Action::Exclude)?;
+        assert!(state.pair.is_none());
+        state.perform(&path, Action::Toggle)?;
+        assert!(state.ignored);
+        state.perform(&path, Action::Exclude)?;
+        state.perform(&path, Action::Again)?;
+        assert!(!state.ignored);
+        let pair = state.pair.as_ref().ok_or("no candidate")?;
+        state.undo = Some(store.merge_duplicate(pair, pair.works()[0].id)?);
+        std::fs::write(config::library_path(&path), "broken toml")?;
+        assert_eq!(state.perform(&path, Action::Undo)?, "undone-rescan");
+        assert!(state.undo.is_none() && state.pair.is_none());
+        assert_eq!(store.list()?.len(), 2);
+        Ok(())
     }
 }

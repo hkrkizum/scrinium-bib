@@ -27,4 +27,7 @@ classification	分類
 attachment	添付
 field	項目
 preview	統合後
-origin	元の内容
+backup-failed	変更前のバックアップに失敗したため，統合しませんでした。保存先を確認してください。
+saved-rescan	統合しました。次の候補を読み込めません。設定を確認して再検索してください。
+undone-rescan	統合を取り消しました。次の候補を読み込めません。設定を確認して再検索してください。
+excluded-rescan	除外設定を変更しました。次の候補を読み込めません。再検索してください。
