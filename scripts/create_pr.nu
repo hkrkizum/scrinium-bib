@@ -48,20 +48,35 @@ def draft [head: record, base: record]: nothing -> string {
     $"($title | str substring --grapheme-clusters 0..<70)\n\n($body)\n"
 }
 
+# Wait for Git to unregister the checkout before removing its parent. A
+# failed add may have registered the worktree before a checkout hook failed.
+def remove-checkout [tree: path]: nothing -> nothing {
+    let removal = git worktree remove --force $tree | complete
+    if $removal.exit_code == 0 { return }
+
+    let entries = git worktree list --porcelain -z | split row (char nul)
+    if $"worktree ($tree)" not-in $entries { return }
+
+    # Retry a transient failure only for our own registration. Never prune
+    # other worktrees or override a lock with a second --force.
+    sleep 100ms
+    let retry = git worktree remove --force $tree | complete
+    if $retry.exit_code != 0 {
+        error make --unspanned $"Cannot remove QA worktree ($tree): ($retry.stderr | str trim)"
+    }
+}
+
 def check-commit [sha: string]: nothing -> nothing {
 
     # The pinned mise lacks --at. Check a detached worktree, never the caller's files.
-    let root = mktemp --directory | str trim
+    let root = mktemp --directory | str trim | path expand
     let tree = $root | path join checkout
     try {
         git worktree add --quiet --detach $tree $sha
-        try {
-            hide-env --ignore-errors GH_TOKEN GITHUB_TOKEN
-            mise -C $tree run QA-full
-        } finally {
-            git worktree remove --force $tree
-        }
+        hide-env --ignore-errors GH_TOKEN GITHUB_TOKEN
+        mise -C $tree run QA-full
     } finally {
+        remove-checkout $tree
         rm --recursive $root
     }
 }
