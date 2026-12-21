@@ -329,7 +329,7 @@ impl Builder {
         });
         let indexed = |column: &str, exact: bool| {
             let test = if empty {
-                format!("coalesce({column},'')=''")
+                format!("search_blank({column})")
             } else if exact {
                 format!("{column}={arg}")
             } else {
@@ -371,7 +371,7 @@ impl Builder {
             "any"=>return Err(INVALID),
             _=>{
                 let test = match name {
-                    _ if empty => "value<>''".into(),
+                    _ if empty => "NOT search_blank(value)".into(),
                     "orcid"|"isbn"|"issn" => format!("search_number(value)={arg} AND {arg}<>''"),
                     "pmcid"|"pii"|"nihmsid"|"arxiv"|"nlm-id" => format!("search_text(value)={arg}"),
                     _ => format!("instr(search_text(value),{arg})>0"),

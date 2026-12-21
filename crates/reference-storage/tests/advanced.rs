@@ -367,6 +367,42 @@ fn not_binds_before_and_then_or_and_includes_null_years() -> TestResult {
 }
 
 #[test]
+fn empty_fields_include_whitespace_unless_any_value_has_content() -> TestResult {
+    use reference_domain::{Author, MetadataField};
+    let tmp = tempfile::tempdir()?;
+    let mut lib = Library::new(SqliteStore::open(tmp.path().join("library"))?);
+    let mut work = fixtures()?[0].bibliography();
+    work.abstract_text = Some("\t\n".into());
+    work.container_title = Some("\u{3000}".into());
+    work.authors = vec![Author::Organization(" \t".into()); 2];
+    work.metadata = vec![MetadataField {
+        name: "keyword".into(),
+        value: "\u{3000}\t\n".into(),
+        author: None,
+    }];
+    lib.register("blank", &work)?;
+    work.abstract_text = Some("\tA\n".into());
+    work.container_title = Some(" Journal ".into());
+    work.authors.push(Author::Organization("Lab".into()));
+    work.metadata.push(MetadataField {
+        name: "keyword".into(),
+        value: "Mice".into(),
+        author: None,
+    });
+    lib.register("present", &work)?;
+    for field in ["abstract", "journal", "author", "keyword"] {
+        let missing = format!(r#"{field}:"""#);
+        assert_eq!(keys(&mut lib, &missing)?, ["blank"], "{field}");
+        assert_eq!(
+            keys(&mut lib, &format!("NOT {missing}"))?,
+            ["present"],
+            "{field}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn regex_uses_original_fields_and_never_joins_values_across_rows() -> TestResult {
     use reference_domain::{Author, MetadataField};
     let tmp = tempfile::tempdir()?;
