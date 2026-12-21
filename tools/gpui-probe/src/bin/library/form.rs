@@ -3,7 +3,7 @@ use reference_domain::{
 };
 
 /// Uncommitted contents of the registration or edit panel.
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 pub(crate) struct Draft {
     pub title: String,
     pub key: String,

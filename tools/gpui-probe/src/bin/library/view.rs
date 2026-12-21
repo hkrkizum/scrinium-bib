@@ -105,9 +105,9 @@ fn header(view: &LibraryView, window: &Window, cx: &Context<LibraryView>) -> Div
                 .icon(IconName::HardDrive)
                 .label(label("library-manager"))
                 .tooltip(view.database.to_string_lossy().into_owned())
-                .on_click(
-                    cx.listener(|_, _, _, cx| crate::libraries::manage(cx.weak_entity(), cx)),
-                ),
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.request_leave(crate::unsaved::Leave::Switch, window, cx)
+                })),
         )
         .child(
             Button::new("styles-header")
@@ -321,11 +321,7 @@ impl LibraryView {
                     .label(label(if editing { "cancel" } else { "clear" }))
                     .disabled(editor.saving)
                     .on_click(cx.listener(|this, _, window, cx| {
-                        if this.editing.is_some() {
-                            this.cancel_edit(window, cx);
-                        } else {
-                            this.reset_editor(window, cx);
-                        }
+                        this.cancel_edit(window, cx);
                     })),
             )
             .child(

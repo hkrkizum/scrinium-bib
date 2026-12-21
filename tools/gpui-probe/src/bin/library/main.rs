@@ -24,6 +24,7 @@ mod style_clipboard;
 mod style_smoke;
 mod styles;
 mod table;
+mod unsaved;
 mod view;
 mod viewer;
 mod worker;
@@ -131,6 +132,7 @@ impl AuthorFields {
 }
 
 struct Editor {
+    initial_kind: ReferenceKind,
     kind: ReferenceKind,
     picker: metadata_editor::KindPicker,
     title: TextField,
@@ -165,6 +167,7 @@ impl Editor {
                 .collect()
         };
         Self {
+            initial_kind: kind,
             kind,
             picker: metadata_editor::picker(kind, window, cx),
             title: TextField::new("title-hint", draft.title, window, cx),
@@ -245,6 +248,7 @@ struct EditSession {
 }
 
 struct LibraryView {
+    after_save: Option<(unsaved::Subject, unsaved::Leave)>,
     style_session: styles::Session,
     prefs: config::Preferences,
     opened: bool,
@@ -330,13 +334,8 @@ impl LibraryView {
         // Keep the sender alive until the single library window closes.
         let view = cx.entity();
         let closing = view.clone();
-        window.on_window_should_close(cx, move |_, cx| {
-            let this = closing.read(cx);
-            this.copying == 0
-                && !backups::busy()
-                && !this.editor.saving
-                && !this.classification.busy()
-                && cx.windows().len() <= 1
+        window.on_window_should_close(cx, move |window, cx| {
+            closing.update(cx, |this, cx| this.allow_close(window, cx))
         });
         let library_id = window.window_handle().window_id();
         cx.on_window_closed(move |cx, id| {
@@ -367,6 +366,7 @@ impl LibraryView {
         })
         .detach();
         let mut this = Self {
+            after_save: None,
             style_session: styles::Session::default(),
             opened: false,
             database,
@@ -585,11 +585,7 @@ impl LibraryView {
         if let Some(edit) = &self.editing
             && self.selected != Some(edit.original.id)
             && !self.editor.composing(cx)
-            && self
-                .editor
-                .draft(cx)
-                .and_then(|d| d.parse())
-                .is_ok_and(|(_, work)| work == edit.original.bibliography)
+            && !self.editor.changed_from(&edit.original, cx)
         {
             self.reset_editor(window, cx);
         }
@@ -645,9 +641,7 @@ impl LibraryView {
     }
 
     fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.reset_editor(window, cx);
-        self.show_selection(window, cx);
-        self.list_focus.focus(window, cx);
+        self.request_leave(unsaved::Leave::Editor, window, cx);
     }
 
     fn begin_edit(&mut self, id: ReferenceId, window: &mut Window, cx: &mut Context<Self>) {
@@ -752,6 +746,7 @@ impl LibraryView {
     }
 
     fn handle(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
+        let resume = self.finished_save(&event);
         match event {
             Event::Registered(Ok(id)) | Event::Edited(Ok(id)) => {
                 let message = if self.editing.is_some() {
@@ -911,6 +906,9 @@ impl LibraryView {
         }
         self.sync_attachments(cx);
         cx.notify();
+        if let Some(intent) = resume {
+            self.request_leave(intent, window, cx);
+        }
     }
 }
 

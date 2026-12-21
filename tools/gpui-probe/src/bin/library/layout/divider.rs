@@ -63,6 +63,11 @@ impl LibraryView {
         self.set_pane(Side::Right, false, cx);
     }
 
+    pub(crate) fn reveal_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.show_editor = false;
+        self.set_pane(Side::Left, false, cx);
+    }
+
     pub(crate) fn pane_toggle(&self, side: Side, window: &Window, cx: &Context<Self>) -> Button {
         let visible = match side {
             Side::Left => self.sidebar_visible(window),

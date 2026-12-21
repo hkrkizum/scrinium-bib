@@ -89,15 +89,6 @@ impl LibraryView {
         backups::start(self.database.clone(), window, cx);
     }
 
-    pub(crate) fn can_switch(&self, cx: &App) -> bool {
-        self.copying == 0
-            && self.editing.is_none()
-            && self.editor.pristine(cx)
-            && !self.classification.busy()
-            && self.classification.form.is_none()
-            && !backups::busy()
-    }
-
     pub(crate) fn apply_preferences(
         &mut self,
         prefs: Preferences,
