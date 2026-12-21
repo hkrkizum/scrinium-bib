@@ -96,11 +96,11 @@ fn lookup(
     origin: &str,
     hash: &str,
     exclude_additions: Option<i64>,
-) -> Result<(Status, Option<Reference>)> {
+) -> Result<(Status, Option<Reference>, bool)> {
     let link = match history(db, origin, hash, exclude_additions)? {
         Source::Unseen => None,
-        Source::Deleted => return Ok((Status::Trashed, None)),
-        Source::Unresolved => return Ok((Status::Ambiguous, None)),
+        Source::Deleted => return Ok((Status::Trashed, None, false)),
+        Source::Unresolved => return Ok((Status::Ambiguous, None, false)),
         Source::Linked(id, exact) => Some((id, exact)),
     };
     let (doi, pmid) = identifiers(work);
@@ -117,6 +117,7 @@ fn lookup(
             row.get::<_, i64>(0)
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    let strong = ids.len() == 1;
     let (id, prior) = if let Some((id, exact)) = link {
         (id, Some(exact))
     } else {
@@ -133,14 +134,16 @@ fn lookup(
             )?.collect::<rusqlite::Result<Vec<_>>>()?;
         }
         let Some(&id) = ids.first() else {
-            return Ok((Status::New, None));
+            return Ok((Status::New, None, false));
         };
         (id, None)
     };
     let existing = read_records(db, "WHERE w.id=?1", "w.id", [id])?.pop();
     let Some(reference) = &existing else {
-        return Ok((Status::Trashed, None));
+        return Ok((Status::Trashed, None, false));
     };
+    let inconsistent =
+        ids.iter().any(|&other| other != id) || ambiguous_ids(work, &reference.bibliography);
     let status = if db
         .prepare_cached("SELECT 1 FROM trash WHERE work_id=?1")?
         .exists([id])?
@@ -148,7 +151,7 @@ fn lookup(
         Status::Trashed
     } else if prior == Some(true) {
         Status::Existing
-    } else if ids.iter().any(|&other| other != id) || ambiguous_ids(work, &reference.bibliography) {
+    } else if inconsistent {
         Status::Ambiguous
     } else if reference.bibliography == *work {
         Status::Existing
@@ -157,7 +160,8 @@ fn lookup(
     } else {
         Status::Ambiguous
     };
-    Ok((status, existing))
+    let verified = status != Status::Trashed && !inconsistent && (prior.is_some() || strong);
+    Ok((status, existing, verified))
 }
 
 // Compare only associations for the proposed match. The original PDF bytes
@@ -177,15 +181,20 @@ fn associations(db: &Connection, existing: &Option<Reference>) -> Result<Option<
 
 // An explicit Separate may refer to a duplicate within this very file.
 // Only for that decision, ignore additions made by this batch itself.
-pub(super) fn recheck(db: &Connection, row: &PreviewRow, batch: i64) -> Result<()> {
-    let (status, existing) = lookup(
+pub(super) fn recheck(
+    db: &Connection,
+    row: &PreviewRow,
+    exclude_additions: Option<i64>,
+) -> Result<()> {
+    let (status, existing, verified) = lookup(
         db,
         &row.record.work,
         &row.origin,
         &row.fingerprint,
-        (row.status == Status::Ambiguous).then_some(batch),
+        exclude_additions,
     )?;
-    if status != row.matched
+    if row.verified && !verified
+        || status != row.matched
         || existing != row.existing
         || associations(db, &existing)? != row.associations
     {
@@ -256,8 +265,8 @@ impl Seen {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or(&fingerprint);
         let origin = digest(format!("{}\0{source}\0{identity}", format_name(format)).as_bytes());
-        let (mut status, existing) = if record.work.title.trim().is_empty() {
-            (Status::Invalid, None)
+        let (mut status, existing, verified) = if record.work.title.trim().is_empty() {
+            (Status::Invalid, None, false)
         } else {
             lookup(db, &record.work, &origin, &fingerprint, None)?
         };
@@ -334,11 +343,15 @@ impl Seen {
         };
         self.keys.insert(key.clone());
         Ok(PreviewRow {
-            record,
             key,
             existing,
             status,
             matched,
+            verified: verified
+                && !conflicting
+                && status == matched
+                && record.work.kind != ReferenceKind::Other,
+            record,
             associations,
             missing,
             origin,

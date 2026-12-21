@@ -141,7 +141,7 @@ fn action_key(action: Action) -> &'static str {
     match action {
         Action::Skip => "import-skip",
         Action::Keep => "import-keep",
-        Action::Update => "import-update",
+        Action::Update | Action::Reconcile => "import-update",
         Action::Separate => "import-separate",
         Action::Insert => "import-insert",
     }
