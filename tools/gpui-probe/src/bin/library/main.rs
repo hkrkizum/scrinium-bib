@@ -8,6 +8,7 @@ mod config;
 mod duplicates;
 mod editor_settings;
 mod files;
+mod fonts;
 mod form;
 mod imports;
 mod inspector;
@@ -958,15 +959,13 @@ fn launch() -> Result<(), &'static str> {
             #[cfg(target_os = "windows")]
             cx.set_text_rendering_mode(gpui::TextRenderingMode::Grayscale);
             Theme::change(ThemeMode::Light, None, cx);
+            let family = fonts::for_display(&config::app().unwrap_or_default().font_family, cx);
             Theme::update(cx, |theme| {
                 // Keep keyboard focus without repainting the window indefinitely.
                 theme.cursor_blink = theme
                     .cursor_blink
                     .with_idle_timeout(std::time::Duration::from_secs(3));
-                #[cfg(target_os = "linux")]
-                {
-                    theme.font_family = "BIZ UDPGothic".into();
-                }
+                theme.font_family = family;
                 set_palette(theme);
             });
             match path {

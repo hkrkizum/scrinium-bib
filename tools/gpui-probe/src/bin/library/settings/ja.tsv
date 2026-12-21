@@ -57,6 +57,12 @@ prefs-pdf	PDF の表示名
 prefs-sample	例
 prefs-tokens	{author} {year} {title} {titleword} {journal} {doi} {pmid}
 prefs-tokens-pdf	PDF では {key} と {original} も使えます。既存の名前は変わりません。
+prefs-family	画面のフォント
+prefs-default-font	標準フォント
+prefs-missing-font	未インストール
+prefs-font-fallback	この端末には指定のフォントがありません。書体名を保持し，標準フォントで表示します。
+prefs-font-preview	表示見本
+prefs-font-sample	文献一覧と引用　Research 2026　Aa 0123
 prefs-font	文字サイズ
 prefs-row	一覧の行の高さ
 prefs-list	一覧の表示

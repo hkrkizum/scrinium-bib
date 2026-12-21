@@ -92,11 +92,18 @@
           // {
             buildInputs = buildInputs ++ desktopLibs;
             packages = tools ++ [
+              pkgs.dwm
               pkgs.fontconfig.bin
+              pkgs.imagemagick
               pkgs.mesa-demos
               pkgs.vulkan-tools
+              pkgs.xclip
+              pkgs.xdotool
+              pkgs.xprop
+              pkgs.xvfb-run
             ];
             FONTCONFIG_FILE = fonts;
+            SCRINIUM_TEST_VULKAN = lavapipe;
             SCRINIUM_PROFILE = "desktop";
             # GPUI's Linux backends load libraries by name at runtime.
             shellHook = common.shellHook + ''

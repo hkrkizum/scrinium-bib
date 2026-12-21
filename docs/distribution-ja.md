@@ -57,7 +57,7 @@ Terminal=false
 
 ## 開発環境で検証する
 
-[開発環境](../README.md#linuxwsl2-で開発を始める)に入ってから実行します。Linux 配布版の最終リンクにはホスト側の GCC と開発ライブラリが必要です。
+[開発環境](development-ja.md#linuxwsl2-で開発を始める)に入ってから実行します。Linux 配布版の最終リンクにはホスト側の GCC と開発ライブラリが必要です。
 
 ```sh
 sudo apt-get install build-essential libxcb1-dev libxkbcommon-dev \
@@ -75,7 +75,7 @@ mise run dist:linux
 
 ## リリースを公開する
 
-[Build ワークフロー](../.github/workflows/build.yml)ではブランチへの push とプルリクエストで `QA-full` と `library:check` を実行します。`main` への push と手動実行（Run workflow）では両 OS の配布物も作成し，Actions に 14 日間保存します。手動実行ではリリースを公開しません。
+[Build ワークフロー](../.github/workflows/build.yml)ではブランチへの push とプルリクエストで `QA-full`，`library:check`，`library:e2e` を実行します。[GUI の E2E 試験](development-ja.md#実際のウィンドウで一連の操作を検査する)では，Linux の仮想画面で文献の登録と検索，バックアップからの復元，フォント設定を確認します。`main` への push と手動実行（Run workflow）では両 OS の配布物も作成し，Actions に 14 日間保存します。手動実行ではリリースを公開しません。
 
 1. 開発ブランチで [dist-workspace.toml](../dist-workspace.toml) の `[package].version` を更新し，`mise run dist:plan` を実行します。配布バージョンは診断用クレートのバージョンと独立しています。
 2. `main` にマージし，Build の成功と配布物を確認します。

@@ -2,7 +2,7 @@
 use std::{io, path::Path};
 
 use gpui::{App, Context, Window};
-use gpui_kit::component::{WindowExt as _, notification::Notification};
+use gpui_kit::component::{Theme, WindowExt as _, notification::Notification};
 use reference_application::SearchSort;
 use reference_domain::ReferenceKind;
 
@@ -110,6 +110,10 @@ impl LibraryView {
             );
         }
         let current = &self.prefs.app;
+        if old.app.font_family != current.font_family {
+            let family = crate::fonts::for_display(&current.font_family, cx);
+            Theme::update(cx, |theme| theme.font_family = family);
+        }
         if old.app.search_field != current.search_field
             && self.query.term.is_empty()
             && self.search.read(cx).value().is_empty()

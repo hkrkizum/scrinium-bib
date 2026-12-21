@@ -68,6 +68,10 @@ fn number<T: FromStr + Ord>(value: &str, minimum: T, maximum: T) -> Option<T> {
     (minimum..=maximum).contains(&value).then_some(value)
 }
 
+pub(super) fn font_size(text: &str) -> Option<u16> {
+    number(text, 12, 20)
+}
+
 pub(super) fn apply(
     base: &Preferences,
     inputs: impl IntoIterator<Item = (Field, String)>,
@@ -145,7 +149,7 @@ pub(super) fn apply(
             }
             Font => {
                 app.font_size =
-                    number(&text, 12, 20).ok_or(invalid(Page::Display, "prefs-font-error"))?
+                    font_size(&text).ok_or(invalid(Page::Display, "prefs-font-error"))?
             }
             Row => {
                 app.row_height =

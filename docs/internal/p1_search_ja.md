@@ -1,6 +1,6 @@
 # P1 文献検索の試験記録
 
-[初回の実装計画](initial_implementation_plan_ja.md)の手順 3・4 を画面なしで検証した。[合成文献 A～C](../tests/fixtures/references.json)の表題を検索すると，`うつ` は A だけに，`κ`，`PHQ-9`，`HAM-D` はそれぞれ B だけに一致した。
+[初回の実装計画](initial_implementation_plan_ja.md)の手順 3・4 を画面なしで検証した。[合成文献 A～C](../../tests/fixtures/references.json)の表題を検索すると，`うつ` は A だけに，`κ`，`PHQ-9`，`HAM-D` はそれぞれ B だけに一致した。
 
 ## 画面での検索
 
@@ -22,7 +22,7 @@
 
 ## プログラムからの検索
 
-[登録に使ったライブラリ](p1_registration_ja.md)の `Library::search` に[検索条件と取得範囲](../crates/reference-application/src/search.rs)を渡す。次の例では，表題に `phq-9` を含む文献を出版年の新しい順に最大 50 件取得する。
+[登録に使ったライブラリ](p1_registration_ja.md)の `Library::search` に[検索条件と取得範囲](../../crates/reference-application/src/search.rs)を渡す。次の例では，表題に `phq-9` を含む文献を出版年の新しい順に最大 50 件取得する。
 
 ```rust
 use reference_application::{SearchFilter, SearchRequest, SearchSort};
@@ -46,19 +46,19 @@ let page = library.search(SearchRequest {
 
 [第 4 版への移行](p1_trash_ja.md#第-4-版への移行と復旧)で，PMID と抄録の保存先を追加した。どちらも省略できる。旧版から引き継いだ文献は，必要に応じて[書誌編集](p1_edit_ja.md)で追記できる。
 
-[SQLite の検索処理](../crates/reference-storage/src/search.rs)は，表題，著者，掲載誌・収録書，抄録，DOI，PMID の検索時に，[永続索引](../crates/reference-storage/src/index.rs)を使う。検索対象と検索語を Unicode NFKC で正規化し，小文字に変換する。
+[SQLite の検索処理](../../crates/reference-storage/src/search.rs)は，表題，著者，掲載誌・収録書，抄録，DOI，PMID の検索時に，[永続索引](../../crates/reference-storage/src/index.rs)を使う。検索対象と検索語を Unicode NFKC で正規化し，小文字に変換する。
 
-正規化後に 3 文字以上ある語は FTS5 の trigram で候補を絞る。候補が 2,048 件を超えると，文献ごとに候補を読み出す費用が増えるため，[一時表](../crates/reference-storage/src/search_index.sql)の正規化した列を直接照合する。1～2 文字の語とヌル文字を含む語も直接照合する。いずれの場合も同じ部分一致または完全一致の条件を適用する。
+正規化後に 3 文字以上ある語は FTS5 の trigram で候補を絞る。候補が 2,048 件を超えると，文献ごとに候補を読み出す費用が増えるため，[一時表](../../crates/reference-storage/src/search_index.sql)の正規化した列を直接照合する。1～2 文字の語とヌル文字を含む語も直接照合する。いずれの場合も同じ部分一致または完全一致の条件を適用する。
 
 出版年と引用キーは書誌の列を直接照合する。タグは最新の名前と所属から検索する。複数の著者やタグが一致しても，文献 1 件につき 1 行だけを返す。
 
-登録と編集に伴う索引更新は書誌と同じトランザクションで実行する。別の接続からの直接変更もトリガーで対象 ID を記録し，次に索引を使う時点で反映する。接続を閉じても索引は残る。`SqliteStore::verify_search_index` は保存した書誌との照合，FTS5 の検査，必要時の再構築を行う。[複合検索の条件と操作例](library-guide-ja.md)も参照。
+登録と編集に伴う索引更新は書誌と同じトランザクションで実行する。別の接続からの直接変更もトリガーで対象 ID を記録し，次に索引を使う時点で反映する。接続を閉じても索引は残る。`SqliteStore::verify_search_index` は保存した書誌との照合，FTS5 の検査，必要時の再構築を行う。[複合検索の条件と操作例](../library-guide-ja.md)も参照。
 
 ごみ箱の文献も索引に残す。`Library::search` と `Library::browse` は通常の文献だけを，`Library::browse_trash` はごみ箱の文献だけを対象にしてから，総件数と表示範囲を求める。完全削除時は同じトランザクションで対象の索引行も削除する。
 
 ## 試験結果
 
-共通の実行環境は Debian 13 x86_64，Rust 1.100.1，rusqlite 0.44.0，同梱の SQLite 3.55.0。試験ごとに空の一時ディレクトリを用意した。試験 ID は[結合テスト](../crates/reference-storage/tests/search.rs)の関数名に対応する。
+共通の実行環境は Debian 13 x86_64，Rust 1.100.1，rusqlite 0.44.0，同梱の SQLite 3.55.0。試験ごとに空の一時ディレクトリを用意した。試験 ID は[結合テスト](../../crates/reference-storage/tests/search.rs)の関数名に対応する。
 
 ```sh
 cargo nextest run --locked -p reference-storage --test search
@@ -87,8 +87,8 @@ mise run QA-full
 | FIND-01 | `identifiers_match_whole_values_and_abstracts_match_literal_text` | DOI と PMID の表記を変え，抄録を記号や短語で検索する | URL，接頭辞付き DOI，前後に改行などがある PMID で同じ 1 件。識別子の一部は 0 件。抄録の引用符も照合し原文を保持 | 合格 |
 | FIND-01・02 | `tag_search_combines_with_collection_paging_changes_and_trash` | 同名のコレクションとタグを作り，タグを改名してごみ箱へ移す | タグに一致する文献は 2 件，コレクション内は 1 件。改名後の 1 件を移すと通常 0 件，ごみ箱 1 件 | 合格 |
 | FIND-02 | `changing_only_metadata_refreshes_each_field_locally_and_on_other_connections` | 表題を変えずに 6 項目を編集し，別の接続と再構築後も照合する | すべての項目で編集後は A だけが一致。元に戻すと 0 件 | 合格 |
-| LIB-01，DATA-03 | [FIND-05](../crates/reference-storage/tests/registration.rs)，[FIND-06](../crates/reference-storage/tests/edit.rs) | 先頭のゼロと改行を保存し，片方を消す。保存失敗と同時編集を試す | 旧版の編集内容による上書きを拒否。保存失敗時に書誌と著者をまとめて復旧 | 合格 |
-| FIND-01・02 | [FIND-07](../tools/gpui-probe/src/bin/library/form.rs)，[FIND-08](../tools/gpui-probe/src/bin/library/worker.rs) | 9 項目の切替と解除，分類内とごみ箱での絞り込みを確認する | 検索語を消しても選択中のタグ内は 1 件。移動後の抄録検索はタグ内 0 件，ごみ箱 1 件 | 合格 |
+| LIB-01，DATA-03 | [FIND-05](../../crates/reference-storage/tests/registration.rs)，[FIND-06](../../crates/reference-storage/tests/edit.rs) | 先頭のゼロと改行を保存し，片方を消す。保存失敗と同時編集を試す | 旧版の編集内容による上書きを拒否。保存失敗時に書誌と著者をまとめて復旧 | 合格 |
+| FIND-01・02 | [FIND-07](../../tools/gpui-probe/src/bin/library/form.rs)，[FIND-08](../../tools/gpui-probe/src/bin/library/worker.rs) | 9 項目の切替と解除，分類内とごみ箱での絞り込みを確認する | 検索語を消しても選択中のタグ内は 1 件。移動後の抄録検索はタグ内 0 件，ごみ箱 1 件 | 合格 |
 
 ### Linux でのオフライン画面試験
 

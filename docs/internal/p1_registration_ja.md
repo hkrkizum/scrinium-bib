@@ -4,13 +4,13 @@
 
 ## 使い方と再現手順
 
-[保存先](../crates/reference-storage/src/lib.rs)を `SqliteStore::open(path)` で開き，[アプリケーション層](../crates/reference-application/src/lib.rs)の `Library::new(store)` に渡す。`register(key, &work)` は登録した文献の内部 ID を返す。`list()` は登録順に文献を返す。
+[保存先](../../crates/reference-storage/src/lib.rs)を `SqliteStore::open(path)` で開き，[アプリケーション層](../../crates/reference-application/src/lib.rs)の `Library::new(store)` に渡す。`register(key, &work)` は登録した文献の内部 ID を返す。`list()` は登録順に文献を返す。
 
 現段階では登録時に引用キーを指定する。英字の大小を区別し，空文字列，空白や制御文字を含むキー，登録済みのキーを拒否する。[ごみ箱](p1_trash_ja.md)の文献と完全削除した文献のキーも使用済みとして扱う。入力した原題と著者名は書き換えない。
 
 [第 4 版](p1_trash_ja.md#第-4-版への移行と復旧)では PMID と抄録を任意で登録できる。どちらも省略する場合は `Bibliography` の `pmid` と `abstract_text` に `None` を指定する。旧版から移行した文献では両項目とも未設定になる。検索方法と試験結果は[文献検索の記録](p1_search_ja.md)にまとめた。
 
-標準の開発シェルで次のコマンドを実行する。各試験で一時ディレクトリを用意する。合成文献を使う試験だけが[共通データ](../tests/fixtures/references.json)を読み込む。再度開く際にはデータを投入しない。
+標準の開発シェルで次のコマンドを実行する。各試験で一時ディレクトリを用意する。合成文献を使う試験だけが[共通データ](../../tests/fixtures/references.json)を読み込む。再度開く際にはデータを投入しない。
 
 ```sh
 cargo nextest run --locked -p reference-storage --test registration
@@ -19,7 +19,7 @@ mise run check
 
 ## 試験結果
 
-共通の実行環境は Debian 13 x86_64，Rust 1.100.1，rusqlite 0.44.0，同梱の SQLite 3.55.0。表の試験 ID は[結合テスト](../crates/reference-storage/tests/registration.rs)の関数名で，証跡となる検査を追跡できる。
+共通の実行環境は Debian 13 x86_64，Rust 1.100.1，rusqlite 0.44.0，同梱の SQLite 3.55.0。表の試験 ID は[結合テスト](../../crates/reference-storage/tests/registration.rs)の関数名で，証跡となる検査を追跡できる。
 
 | 要件 ID | 試験 ID | 操作と期待値 | 実測値 | 判定 |
 | --- | --- | --- | --- | --- |

@@ -255,3 +255,40 @@ fn style_history_is_unique_bounded_and_separate_from_library_history() -> io::Re
     assert_eq!(fs::read_to_string(state)?, future);
     Ok(())
 }
+
+#[test]
+fn font_family_is_device_only_and_round_trips_without_changing_legacy_defaults() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let draft = tmp.path().join("preferences.toml");
+    let exported = tmp.path().join("export.toml");
+    fs::write(&draft, "[app]\nfont_size = 16\n[library]\n")?;
+    let old = import(&draft)?;
+    assert_eq!(old.app.font_size, 16);
+    assert!(
+        !toml::to_string(&old)
+            .map_err(io::Error::other)?
+            .contains("font_family")
+    );
+    let family = "\u{6e38}\u{30b4}\u{30b7}\u{30c3}\u{30af} UI";
+    fs::write(
+        &draft,
+        format!("[app]\nfont_family = '{family}'\n[library]\n"),
+    )?;
+    let prefs = import(&draft)?;
+    export(&exported, &prefs)?;
+    assert_eq!(import(&exported)?, prefs);
+    assert!(fs::read_to_string(&exported)?.contains(family));
+    assert!(
+        !toml::to_string(&prefs.library)
+            .map_err(io::Error::other)?
+            .contains(family)
+    );
+    for invalid in ["    ", "a\\nb", &"x".repeat(257)] {
+        fs::write(
+            &draft,
+            format!("[app]\nfont_family = \"{invalid}\"\n[library]\n"),
+        )?;
+        assert!(import(&draft).is_err());
+    }
+    Ok(())
+}

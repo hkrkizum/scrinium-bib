@@ -1,0 +1,242 @@
+"""Exercise the native library window on a private X server. Run via library:e2e."""
+
+import argparse
+import os
+import sqlite3
+import subprocess
+import sys
+import time
+from contextlib import closing, contextmanager
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+
+def register(desktop, title, key):
+    # Wait for the primary button and then the active preview tab after saving.
+    desktop.wait(
+        "registration button", lambda: min(desktop.pixels(1330, 810, 40, 8)) < 100
+    )
+    desktop.click(1270, 261)
+    desktop.type(title)
+    desktop.click(1270, 327)
+    desktop.type(key)
+    desktop.click(1444, 817)
+
+    with closing(sqlite3.connect(desktop.db.as_uri() + "?mode=ro", uri=True)) as db:
+        sql = "SELECT citation_key FROM works WHERE title = ?"
+        desktop.wait(
+            f"saved {title}", lambda: db.execute(sql, (title,)).fetchall() == [(key,)]
+        )
+    desktop.wait("detail preview", lambda: min(desktop.pixels(1228, 118, 60, 8)) < 100)
+    print(f"Registration passed: {title}")
+
+
+def search_and_copy(desktop, title, key):
+    desktop.copy("pending")
+    desktop.key("ctrl+f")
+    desktop.type(title)
+    desktop.key("Return")
+
+    def copy_result():
+        # The search worker may still be loading. Always select from the top.
+        desktop.key("ctrl+f", "Down", "ctrl+c")
+        return desktop.clipboard() == key
+
+    desktop.wait(f"copied citation key {key} after restart", copy_result)
+    print(f"Search and copy passed: {title} -> {key}")
+
+
+def exercise(desktop):
+    first, second = ("alpine", "ridge"), ("boreal", "forest")
+    with desktop.start():
+        register(desktop, *first)
+        desktop.click(1535, 91)  # New reference
+        register(desktop, *second)
+
+    with desktop.start(path=desktop.db):
+        # Two distinct queries and keys prevent a stale clipboard from passing.
+        search_and_copy(desktop, *first)
+        search_and_copy(desktop, *second)
+
+
+@contextmanager
+def running(*command):
+    with subprocess.Popen(command, cwd=Path.home()) as process:
+        try:
+            yield process
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+
+
+def output(*command, check=True):
+    return subprocess.run(
+        command, stdout=subprocess.PIPE, timeout=5, check=check
+    ).stdout
+
+
+def xdo(*args):
+    return output("xdotool", *args).decode().strip()
+
+
+class Desktop:
+    def __init__(self, binary):
+        self.binary = binary
+        self.db = Path.home() / "library.sqlite3"
+        self.config = Path(os.environ["SCRINIUM_CONFIG_DIR"]) / "config.toml"
+        self.app = None
+
+    def wait(self, description, condition):
+        deadline = time.monotonic() + 25
+        while time.monotonic() < deadline:
+            if self.app and self.app.poll() is not None:
+                raise AssertionError(f"App exited while waiting for {description}")
+            if condition():
+                return
+            time.sleep(0.1)
+        raise AssertionError(f"Timed out waiting for {description}")
+
+    @contextmanager
+    def start(self, path=None):
+        args = [self.db] if path is None else ["--open-existing", path]
+        with running(self.binary, *args) as self.app:
+            self.wait(
+                "visible library window",
+                lambda: output(
+                    "xdotool",
+                    "search",
+                    "--onlyvisible",
+                    "--name",
+                    "^Scrinium Bib - ",
+                    check=False,
+                ),
+            )
+            self.wait(
+                "rendered header",
+                lambda: len(set(self.pixels(90, 18, 112, 28))) > 16,
+            )
+            yield
+            # Ask dwm to send WM_DELETE_WINDOW. A crash or unsaved dialog must fail.
+            self.key("alt+shift+c")
+            if self.app.wait(timeout=15) != 0:
+                raise AssertionError("Library window did not close cleanly")
+        self.app = None
+
+    def window(self):
+        return xdo("getactivewindow")
+
+    def pixels(self, x, y, width, height):
+        data = output(
+            "magick",
+            "import",
+            "-window",
+            self.window(),
+            "-crop",
+            f"{width}x{height}+{x}+{y}",
+            "-depth",
+            "8",
+            "rgb:-",
+        )
+        if len(data) != width * height * 3:
+            raise AssertionError("Unexpected active window geometry")
+        return data
+
+    def key(self, *keys):
+        xdo("key", "--delay", "70", *keys)
+
+    def click(self, x, y):
+        xdo("mousemove", "--window", self.window(), str(x), str(y), "click", "1")
+
+    def type(self, text):
+        xdo("type", "--delay", "30", text)
+
+    def copy(self, text):
+        subprocess.run(
+            ["xclip", "-selection", "clipboard", "-in"],
+            input=text.encode(),
+            timeout=5,
+            check=True,
+        )
+
+    def clipboard(self):
+        return output(
+            "xclip",
+            "-selection",
+            "clipboard",
+            "-out",
+            "-target",
+            "UTF8_STRING",
+            check=False,
+        ).decode()
+
+
+def run():
+    from test_font_e2e import exercise_font
+    from test_recovery_e2e import exercise_recovery
+
+    desktop = Desktop(sys.argv[1])
+    if b"window id" in output("xprop", "-root", "_NET_SUPPORTING_WM_CHECK"):
+        raise AssertionError("Refusing to use an existing window manager")
+    with running("dwm") as manager:
+        desktop.wait(
+            "window manager",
+            lambda: (
+                b"window id" in output("xprop", "-root", "_NET_SUPPORTING_WM_CHECK")
+            ),
+        )
+        if manager.poll() is not None:
+            raise AssertionError("Failed to launch an isolated window manager")
+        desktop.key("alt+m")  # Give the app and each dialog the full 1600x890.
+        exercise(desktop)
+        exercise_recovery(desktop)
+        exercise_font(desktop)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    args = parser.parse_args()
+    with TemporaryDirectory() as tmp:
+        # Neither a developer's library nor their display or clipboard is accessible
+        # via the inherited session. Only forward the Nix runtime dependencies.
+        env = {
+            key: os.environ[key]
+            for key in ("PATH", "LD_LIBRARY_PATH", "FONTCONFIG_FILE")
+        }
+        env.update(
+            HOME=tmp,
+            SCRINIUM_CONFIG_DIR=f"{tmp}/scrinium",
+            XDG_CONFIG_HOME=f"{tmp}/config",
+            XDG_CACHE_HOME=f"{tmp}/cache",
+            XDG_DATA_HOME=f"{tmp}/data",
+            XDG_STATE_HOME=f"{tmp}/state",
+            XDG_RUNTIME_DIR=tmp,
+            XDG_SESSION_TYPE="x11",
+            VK_DRIVER_FILES=os.environ["SCRINIUM_TEST_VULKAN"],
+            PYTHONDONTWRITEBYTECODE="1",
+            LC_ALL="C.UTF-8",
+        )
+        result = subprocess.run(
+            [
+                "xvfb-run",
+                "--auto-display",
+                "-s",
+                "-screen 0 1602x911x24 -nolisten tcp -noreset",
+                sys.executable,
+                "-c",
+                "from test_library_e2e import run; run()",
+                args.binary.resolve(strict=True),
+            ],
+            cwd=Path(__file__).resolve().parent,
+            env=env,
+            check=False,
+        )
+        return result.returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,6 +1,6 @@
 # 10 万件のライブラリでの文献の整形時間とメモリ使用量
 
-[出力スタイル管理の実装計画](scrinium-style-plan-ja.md)の手順 05 に沿って，[計測用プログラム](../tools/gpui-probe/examples/citation_performance.rs)で文献の読み取りと整形にかかる時間を測った。別の試験で，出力スタイルの画面を繰り返し開閉した後のメモリ使用量を調べた。
+[出力スタイル管理の実装計画](scrinium-style-plan-ja.md)の手順 05 に沿って，[計測用プログラム](../../tools/gpui-probe/examples/citation_performance.rs)で文献の読み取りと整形にかかる時間を測った。別の試験で，出力スタイルの画面を繰り返し開閉した後のメモリ使用量を調べた。
 
 ## 計測条件
 

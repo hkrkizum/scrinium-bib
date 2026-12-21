@@ -14,9 +14,9 @@
 
 ## 第 4 版への移行と復旧
 
-ここでは第 4 版当時の操作と試験を記録する。現行版は第 1～7 版から第 8 版に移行する。添付を含む保全手順は[移行・検索と PDF 管理](library-guide-ja.md)を参照。
+ここでは第 4 版当時の操作と試験を記録する。現行版は第 1～7 版から第 8 版に移行する。添付を含む保全手順は[移行・検索と PDF 管理](../library-guide-ja.md)を参照。
 
-第 1～3 版のライブラリを当時のアプリで初めて開く前に，コピーと移行に必要な空き容量を確保しておく。[移行処理](../crates/reference-storage/src/migration.rs)は元のファイルを検査し，同じフォルダーに復旧用コピーを 1 つ保存してから，1 回のトランザクションで第 4 版へ移行する。新規作成時と第 4 版を開き直したときはコピーを作らない。
+第 1～3 版のライブラリを当時のアプリで初めて開く前に，コピーと移行に必要な空き容量を確保しておく。[移行処理](../../crates/reference-storage/src/migration.rs)は元のファイルを検査し，同じフォルダーに復旧用コピーを 1 つ保存してから，1 回のトランザクションで第 4 版へ移行する。新規作成時と第 4 版を開き直したときはコピーを作らない。
 
 | 元ファイルの版 | 既定の保存先での復旧用コピー |
 | --- | --- |
@@ -30,11 +30,11 @@
 
 ### 第 4 版の移行試験
 
-Linux で[移行テスト](../crates/reference-storage/tests/migration.rs) 16 件が合格した。第 3 版の復旧用コピーからも，ごみ箱への移動時に発行した番号，使用済み引用キー，タグとコレクションの所属を復元できた。移行に失敗した後も，元のデータと最初のコピーを保ったまま再試行できた。
+Linux で[移行テスト](../../crates/reference-storage/tests/migration.rs) 16 件が合格した。第 3 版の復旧用コピーからも，ごみ箱への移動時に発行した番号，使用済み引用キー，タグとコレクションの所属を復元できた。移行に失敗した後も，元のデータと最初のコピーを保ったまま再試行できた。
 
 移行テストだけを再現するには `cargo nextest run --locked -p reference-storage --test migration` を実行する。
 
-第 4 版で追加した[PMID と抄録の保存処理](../crates/reference-storage/src/work_details.sql)では，文献を完全に削除したときに両項目も消えることを確認した。検索方法と試験結果は[文献検索の記録](p1_search_ja.md)にまとめた。
+第 4 版で追加した[PMID と抄録の保存処理](../../crates/reference-storage/src/work_details.sql)では，文献を完全に削除したときに両項目も消えることを確認した。検索方法と試験結果は[文献検索の記録](p1_search_ja.md)にまとめた。
 
 ## 第 3 版での自動試験
 
@@ -45,18 +45,18 @@ cargo nextest run --locked -p reference-storage --lib --test trash --test migrat
 mise run QA-full
 ```
 
-[ごみ箱 API](../crates/reference-application/src/trash.rs) では，文献の ID と，ごみ箱へ移すたびに発行する番号を組にして復元と完全削除を受け付ける。別の接続で復元・再移動した場合は古い番号による操作を拒否する。一括処理は，1 件でも対象が変わっていれば全件を取り消す。
+[ごみ箱 API](../../crates/reference-application/src/trash.rs) では，文献の ID と，ごみ箱へ移すたびに発行する番号を組にして復元と完全削除を受け付ける。別の接続で復元・再移動した場合は古い番号による操作を拒否する。一括処理は，1 件でも対象が変わっていれば全件を取り消す。
 
 | 要件 ID | 試験 ID と証跡 | 操作と期待値 | 実測値 | 判定 |
 | --- | --- | --- | --- | --- |
-| LIB-03，QRT-01 の一部 | [TRASH-01](../crates/reference-storage/tests/trash.rs) | 再起動後に復元し，完全削除後はキーを予約する。競合，重複，途中失敗，未知のスキーマを拒否する | 6 件合格。著者と分類を保持し，古い番号や処理途中の失敗で一部だけ変更されることはなかった | 合格 |
-| FIND-01・02 | [TRASH-02](../crates/reference-storage/tests/search.rs)，[TRASH-03](../crates/reference-storage/src/trash.rs) | 異なる接続と索引再構築の前後で短語，表題，引用キー，分類，ページ数を照合する | 追加の 3 件合格。通常の検索とごみ箱を分離し，完全削除した文献だけを一時索引から除いた | 合格 |
-| DATA-03 | [TRASH-04](../crates/reference-storage/tests/migration.rs) | 旧版から直接移行し，復旧用コピーを検査する。失敗時に元の状態を保つ | Linux で 12 件合格。第 2 版の分類を保持し，移行の再試行でも既存のコピーを保持した | 合格 |
-| LIB-03 | [TRASH-05](../tools/gpui-probe/src/bin/library/selection.rs)，[TRASH-06](../tools/gpui-probe/src/bin/library/worker.rs) | 確認後に選択や表示対象を変える。別の接続で復元・再移動した文献を古い情報で削除する | 追加の 3 件合格。確認の使い回しを拒否し，変更済みの対象に競合を通知した | 合格 |
+| LIB-03，QRT-01 の一部 | [TRASH-01](../../crates/reference-storage/tests/trash.rs) | 再起動後に復元し，完全削除後はキーを予約する。競合，重複，途中失敗，未知のスキーマを拒否する | 6 件合格。著者と分類を保持し，古い番号や処理途中の失敗で一部だけ変更されることはなかった | 合格 |
+| FIND-01・02 | [TRASH-02](../../crates/reference-storage/tests/search.rs)，[TRASH-03](../../crates/reference-storage/src/trash.rs) | 異なる接続と索引再構築の前後で短語，表題，引用キー，分類，ページ数を照合する | 追加の 3 件合格。通常の検索とごみ箱を分離し，完全削除した文献だけを一時索引から除いた | 合格 |
+| DATA-03 | [TRASH-04](../../crates/reference-storage/tests/migration.rs) | 旧版から直接移行し，復旧用コピーを検査する。失敗時に元の状態を保つ | Linux で 12 件合格。第 2 版の分類を保持し，移行の再試行でも既存のコピーを保持した | 合格 |
+| LIB-03 | [TRASH-05](../../tools/gpui-probe/src/bin/library/selection.rs)，[TRASH-06](../../tools/gpui-probe/src/bin/library/worker.rs) | 確認後に選択や表示対象を変える。別の接続で復元・再移動した文献を古い情報で削除する | 追加の 3 件合格。確認の使い回しを拒否し，変更済みの対象に競合を通知した | 合格 |
 
 ## 第 3 版でのオフライン画面試験
 
-外部ネットワークを遮断した Linux の Xvfb と llvmpipe で開発用ビルドを起動した。第 2 版の[合成文献 A～C](../tests/fixtures/references.json)と[分類の試験](p1_labels_ja.md)で作った所属を複製した。画面は 1310 × 780 と 960 × 680。データの照合には読み取り専用の SQLite 接続を使った。
+外部ネットワークを遮断した Linux の Xvfb と llvmpipe で開発用ビルドを起動した。第 2 版の[合成文献 A～C](../../tests/fixtures/references.json)と[分類の試験](p1_labels_ja.md)で作った所属を複製した。画面は 1310 × 780 と 960 × 680。データの照合には読み取り専用の SQLite 接続を使った。
 
 | 要件 ID | 試験 ID | 操作と期待値 | 実測値と証跡 | 判定 |
 | --- | --- | --- | --- | --- |
