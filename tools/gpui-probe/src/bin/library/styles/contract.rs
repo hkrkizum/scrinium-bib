@@ -42,6 +42,8 @@ pub(super) enum Action {
     Filter(Filters),
     Reset,
     Reload,
+    UseSelection,
+    Preflight(bool),
     Select(String),
     Favorite(String),
     Pin,

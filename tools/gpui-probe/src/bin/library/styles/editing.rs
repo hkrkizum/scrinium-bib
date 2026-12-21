@@ -142,7 +142,12 @@ impl Manager {
                         this.plan = Some(plan);
                         this.refresh(cx);
                     }
-                    Err(error) => this.status = format!("{} {error}", label("style-preview")),
+                    Err(error) => {
+                        this.status = super::editor::example_error(error);
+                        if this.comparison.is_none() {
+                            this.refresh(cx);
+                        }
+                    }
                 }
                 this.edit = Some(session);
                 cx.notify();

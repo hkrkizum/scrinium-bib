@@ -114,6 +114,7 @@ impl LibraryView {
             return;
         }
         self.style_session.copying = true;
+        let ticket = crate::style_clipboard::copies(cx).start();
         self.results.notice = Some("styles-copying");
         cx.notify();
         let generation = self.query.generation;
@@ -140,6 +141,13 @@ impl LibraryView {
             // If the library has closed we must not overwrite the clipboard.
             let _ = view.update(cx, move |this, cx| {
                 this.style_session.copying = false;
+                if !crate::style_clipboard::copies(cx).current(ticket) {
+                    if this.results.notice == Some("styles-copying") {
+                        this.results.notice = None;
+                    }
+                    cx.notify();
+                    return;
+                }
                 this.results.notice = Some(
                     if this.query.generation != generation
                         || this.style_ids(detail) != ids
@@ -170,17 +178,17 @@ impl LibraryView {
     pub(super) fn open_batch(
         &mut self,
         ids: Vec<ReferenceId>,
-        name: String,
+        source: super::batch::Source,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_output(ids, Some(name), window, cx);
+        self.open_output(ids, Some(source), window, cx);
     }
 
     fn open_output(
         &mut self,
         ids: Vec<ReferenceId>,
-        batch: Option<String>,
+        batch: Option<super::batch::Source>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

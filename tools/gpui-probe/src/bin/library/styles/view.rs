@@ -1,6 +1,7 @@
 //! Standalone style manager. Rendering consumes only the latest accepted output.
 
 mod catalog;
+mod check;
 mod controls;
 mod presentation;
 mod preview;

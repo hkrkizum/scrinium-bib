@@ -24,7 +24,7 @@ use crate::{
 
 const LIMIT: u32 = 1_000;
 
-fn text(key: &'static str) -> &'static str {
+pub(super) fn text(key: &'static str) -> &'static str {
     static TEXT: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| {
         include_str!("batch/ja.tsv")
             .lines()
@@ -38,6 +38,44 @@ fn text(key: &'static str) -> &'static str {
 enum Target {
     Collection(Label),
     Saved(String, String),
+}
+
+// The originating query is independent of later selections in the main window.
+#[derive(Clone)]
+pub(super) struct Source {
+    target: Target,
+    query: Query,
+    scope: Option<Label>,
+}
+
+impl Source {
+    pub(super) fn name(&self) -> &str {
+        self.target.name()
+    }
+
+    pub(super) fn load(
+        &self,
+        path: &Path,
+        initial: &[ReferenceId],
+    ) -> Result<Vec<reference_domain::Reference>, &'static str> {
+        let ids = self
+            .target
+            .read(path, &self.query, self.scope.as_ref(), LIMIT)?;
+        if !initial.is_empty() && initial != ids {
+            return Err("batch-changed");
+        }
+        let loaded = SqliteStore::read_selection(path, &ids).map_err(|_| "batch-read")?;
+        // A concurrent write or settings change must not silently substitute
+        // a different membership between the index and bibliography reads.
+        if self
+            .target
+            .read(path, &self.query, self.scope.as_ref(), LIMIT)?
+            != ids
+        {
+            return Err("batch-changed");
+        }
+        Ok(loaded)
+    }
 }
 
 impl Target {
@@ -151,7 +189,11 @@ impl Picker {
         self.busy = true;
         self.failure = None;
         cx.notify();
-        let name = target.name().to_owned();
+        let source = Source {
+            target: target.clone(),
+            query: self.query.clone(),
+            scope: self.scope.clone(),
+        };
         let (db, query, scope) = (self.db.clone(), self.query.clone(), self.scope.clone());
         let task =
             cx.background_spawn(async move { target.read(&db, &query, scope.as_ref(), LIMIT) });
@@ -172,7 +214,7 @@ impl Picker {
                                 return false;
                             }
                             window.close_dialog(cx);
-                            main.open_batch(ids, name, window, cx);
+                            main.open_batch(ids, source, window, cx);
                             true
                         });
                         if !matches!(opened, Ok(true)) {

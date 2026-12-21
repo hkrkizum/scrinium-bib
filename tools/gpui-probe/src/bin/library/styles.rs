@@ -7,7 +7,9 @@ mod feed;
 mod files;
 mod journals;
 mod launcher;
+mod manuscript;
 mod model;
+mod preflight;
 mod recommend;
 mod repository;
 #[cfg(test)]
@@ -16,7 +18,10 @@ mod text;
 mod view;
 
 use gpui::{AnyWindowHandle, App, Context, WeakEntity, Window, prelude::*};
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::{
+    WindowExt as _,
+    input::{InputEvent, InputState},
+};
 use reference_citation::{
     catalog::{Catalog, StyleInfo},
     output::Document,
@@ -64,7 +69,8 @@ impl Session {
 
 struct Runtime {
     main: AnyWindowHandle,
-    batch: Option<String>,
+    batch: Option<batch::Source>,
+    loaded: bool,
     generation: u64,
     selection: model::Selection,
     revision: String,
@@ -98,18 +104,22 @@ impl LibraryView {
 }
 
 impl Manager {
+    fn changed(&self, selection: &model::Selection, cx: &App) -> bool {
+        self.owner.upgrade().is_none_or(|owner| {
+            let main = owner.read(cx);
+            main.database != self.db
+                || !main.results.ready
+                || main.in_trash()
+                || !selection.matches(
+                    main.query.generation,
+                    &main.results.picks.ids,
+                    main.selected,
+                )
+        })
+    }
+
     fn stale(&self, cx: &App) -> bool {
-        !self.sample
-            && self.owner.upgrade().is_none_or(|owner| {
-                let main = owner.read(cx);
-                !main.results.ready
-                    || main.in_trash()
-                    || !self.runtime.selection.matches(
-                        main.query.generation,
-                        &main.results.picks.ids,
-                        main.selected,
-                    )
-            })
+        !self.runtime.loaded || (!self.sample && self.changed(&self.runtime.selection, cx))
     }
 
     fn discard_stale(&mut self, cx: &App) -> bool {
@@ -196,6 +206,7 @@ impl Manager {
             runtime: Runtime {
                 main,
                 batch: None,
+                loaded: false,
                 generation: 0,
                 selection: model::Selection::default(),
                 revision: choice.revision,
@@ -222,23 +233,25 @@ impl Manager {
         &mut self,
         ids: Vec<ReferenceId>,
         selection: model::Selection,
-        batch: Option<String>,
+        batch: Option<batch::Source>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.busy || self.plan.is_some() || self.editor.is_some() {
+        if self.busy
+            || self.plan.is_some()
+            || self.editor.is_some()
+            // On the initial load GPUI Kit has not installed its root yet.
+            || (self.runtime.generation > 0 && window.has_active_dialog(cx))
+            || self.locator.read(cx).is_composing()
+        {
             return;
         }
-        self.runtime.selection = selection;
-        self.runtime.batch = batch;
+        // Retain the working copy after failed reads. It can still be recovered
+        // by reloading, but cannot be rendered or published as current.
+        self.runtime.loaded = false;
         self.runtime.generation += 1;
-        self.item = 0;
-        self.pages.clear();
-        self.works.clear();
-        self.locator
-            .update(cx, |input, cx| input.set_value("", window, cx));
-        self.sample = ids.is_empty();
-        self.sample_kind = None;
+        let sample = ids.is_empty() && batch.is_none();
+        let source = batch.clone();
         self.busy = true;
         self.preview = None;
         self.comparison = None;
@@ -246,10 +259,12 @@ impl Manager {
         let db = self.db.clone();
         let request = self.runtime.generation;
         let load = cx.background_spawn(async move {
-            let works = if ids.is_empty() {
-                samples(None).map_err(|_| "styles-pick")
+            let works = if let Some(source) = source {
+                source.load(&db, &ids).map_err(batch::text)
+            } else if sample {
+                samples(None).map_err(|_| label("styles-pick"))
             } else {
-                SqliteStore::read_selection(&db, &ids).map_err(|_| "styles-pick")
+                SqliteStore::read_selection(&db, &ids).map_err(|_| label("styles-pick"))
             };
             let catalog = Catalog::open(catalog_dir());
             (
@@ -260,10 +275,10 @@ impl Manager {
                 config::recent_styles(),
             )
         });
-        cx.spawn(async move |view, cx| {
+        cx.spawn_in(window, async move |view, cx| {
             let (works, catalog, app, library, recent) = load.await;
             // No transfer to a newly opened window.
-            let _ = view.update(cx, move |this, cx| {
+            let _ = view.update_in(cx, move |this, window, cx| {
                 if request != this.runtime.generation {
                     return;
                 }
@@ -282,17 +297,48 @@ impl Manager {
                 } else {
                     this.status = label("styles-config").into();
                 }
-                if this.discard_stale(cx) {
+                if !sample && this.changed(&selection, cx) {
+                    this.status = label("styles-changed").into();
                     return;
                 }
-                match works {
-                    Err(key) => this.status = label(key).into(),
-                    Ok(works) => {
-                        this.pages = vec![String::new(); works.len()];
-                        this.works = works;
-                        this.refresh(cx);
+                let loaded = works.and_then(|fresh| {
+                    if sample || this.sample {
+                        manuscript::reconcile(&[], &[], 0, fresh)
+                    } else {
+                        manuscript::reconcile(&this.works, &this.pages, this.item, fresh)
+                    }
+                    .map_err(label)
+                });
+                let selected = match loaded {
+                    Err(message) => {
+                        this.status = message.into();
+                        return;
+                    }
+                    Ok(rows) => rows,
+                };
+                this.runtime.loaded = true;
+                this.runtime.selection = selection;
+                this.runtime.batch = batch;
+                this.sample = sample;
+                this.sample_kind = None;
+                this.pages = selected.pages;
+                this.works = selected.works;
+                this.activate_item(selected.item, window, cx);
+                for (name, keys) in [
+                    ("style-added", selected.added),
+                    ("style-removed", selected.removed),
+                ] {
+                    if !keys.is_empty() {
+                        this.status.push_str(&format!(
+                            "  {} {} {}  {}",
+                            label(name),
+                            keys.len(),
+                            label("style-count"),
+                            keys.join(", ")
+                        ));
                     }
                 }
+                this.refresh(cx);
             });
         })
         .detach();
@@ -308,10 +354,11 @@ impl Manager {
         let Some(catalog) = self.catalog.clone() else {
             return;
         };
-        if self.works.is_empty() {
+        if !self.runtime.loaded || self.works.is_empty() {
             return;
         }
         let editing = self.editor.is_some();
+        let example = self.editor.as_ref().and_then(|draft| draft.example());
         let plan = self.plan.clone();
         let review = self.review;
         let id = self.selected.clone();
@@ -336,16 +383,31 @@ impl Manager {
                     },
                 )
             } else {
-                (catalog.resolve(&id)?, pinned.filter(|p| *p != id))
+                (
+                    catalog.resolve(&id)?,
+                    pinned.filter(|p| !editing && *p != id),
+                )
             };
             let changed = revision.is_some_and(|r| r != current.revision && current.info.id == id);
-            let notes = journals::apply(&mut works)?;
+            let pages = if let Some(sample) = example {
+                works = vec![sample.reference()?];
+                Vec::new()
+            } else {
+                pages
+            };
+            let notes = if example.is_some() {
+                Vec::new()
+            } else {
+                journals::apply(&mut works)?
+            };
             let mut primary = format(&current.xml, &locale, &works, &pages)?;
             primary.warnings.extend(notes.clone());
+            preflight::prepare(&mut primary, &works);
             let extra = other.map(|other| {
                 let style = catalog.resolve(&other)?;
                 let mut result = format(&style.xml, &locale, &works, &pages)?;
                 result.warnings.extend(notes);
+                preflight::prepare(&mut result, &works);
                 reference_citation::Result::Ok(result)
             });
             reference_citation::Result::Ok((primary, extra, changed))
@@ -364,6 +426,10 @@ impl Manager {
                 }
                 match result {
                     Ok((primary, other, changed)) => {
+                        if editing && this.plan.is_none() {
+                            this.comparison = Some(primary);
+                            return;
+                        }
                         this.preview = Some(primary);
                         match other {
                             Some(Ok(output)) => this.comparison = Some(output),
@@ -374,6 +440,7 @@ impl Manager {
                             this.status = label("styles-missing").into();
                         }
                     }
+                    Err(error) if example.is_some() => this.status = editor::example_error(error),
                     Err(error) => this.status = format!("{} {error}", label("styles-preview")),
                 }
                 cx.notify();
@@ -460,20 +527,28 @@ impl Manager {
                 self.search
                     .update(cx, |input, cx| input.set_value("", window, cx));
             }
-            Action::Reload => {
+            Action::Reload | Action::UseSelection => {
                 if let Some(owner) = self.owner.upgrade() {
                     let main = owner.read(cx);
-                    if !main.results.ready || main.in_trash() {
+                    if main.database != self.db || !main.results.ready || main.in_trash() {
                         self.status = label("styles-pick").into();
                         return;
                     }
-                    self.reload(
-                        main.results.picks.ids.clone(),
-                        main.style_selection(),
-                        None,
-                        window,
-                        cx,
-                    );
+                    let selection = main.style_selection();
+                    // Saving an edit selects that one work in the library. Only
+                    // the explicit selection command changes the manuscript.
+                    let (ids, batch) = if self.sample || matches!(action, Action::UseSelection) {
+                        if !self.sample && main.results.picks.ids.is_empty() {
+                            self.status = label("styles-pick").into();
+                            return;
+                        }
+                        (main.results.picks.ids.clone(), None)
+                    } else if let Some(source) = &self.runtime.batch {
+                        (Vec::new(), Some(source.clone()))
+                    } else {
+                        (self.works.iter().map(|w| w.id).collect(), None)
+                    };
+                    self.reload(ids, selection, batch, window, cx);
                 }
             }
             Action::Favorite(id) => {
@@ -522,34 +597,7 @@ impl Manager {
                     self.refresh(cx);
                 }
             }
-            Action::Open(i) if !self.sample => {
-                let Some(work) = self.works.get(i) else {
-                    return;
-                };
-                let id = work.id;
-                let owner = self.owner.clone();
-                let opened = self.runtime.main.update(cx, move |_, main, cx| {
-                    owner
-                        .update(cx, |this, cx| {
-                            if this
-                                .editing
-                                .as_ref()
-                                .is_some_and(|edit| edit.original.id != id)
-                                || this.results.rank(id).is_none()
-                                || this.in_trash()
-                            {
-                                return false;
-                            }
-                            main.activate_window();
-                            this.begin_edit(id, main, cx);
-                            true
-                        })
-                        .unwrap_or(false)
-                });
-                if !matches!(opened, Ok(true)) {
-                    self.status = label("styles-edited").into();
-                }
-            }
+            Action::Open(i) if !self.sample => self.correct(i, window, cx),
             Action::Sample(_) | Action::Open(_) => {}
             Action::UseOnce | Action::Default if self.preview.is_some() => {
                 self.choose(matches!(action, Action::Default), cx)
@@ -583,6 +631,7 @@ impl Manager {
             Action::Browse => self.open_repository(window, cx),
             Action::FindExample => self.open_example(window, cx),
             Action::Journals => self.open_journals(window, cx),
+            Action::Preflight(other) => self.check_submission(other, window, cx),
             Action::Repository => cx.open_url("https://www.zotero.org/styles"),
             Action::Import
             | Action::Confirm
@@ -595,5 +644,87 @@ impl Manager {
             | Action::Print(_)
             | Action::Save(_, _) => self.files(action, window, cx),
         }
+    }
+}
+
+impl Manager {
+    fn correct(&mut self, item: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.plan.is_some()
+            || self.editor.is_some()
+            || self.discard_stale(cx)
+            || self.locator.read(cx).is_composing()
+        {
+            return;
+        }
+        let Some(work) = self.works.get(item).cloned() else {
+            return;
+        };
+        self.activate_item(item, window, cx);
+        self.busy = true;
+        self.runtime.generation += 1;
+        let generation = self.runtime.generation;
+        let db = self.db.clone();
+        let job =
+            cx.background_spawn(async move { manuscript::current(&db, &work).then_some(work) });
+        cx.spawn(async move |view, cx| {
+            let fresh = job.await;
+            // A closed window or superseded preview cannot start a new edit.
+            let _ = view.update(cx, move |manager, cx| {
+                if manager.runtime.generation != generation {
+                    return;
+                }
+                manager.busy = false;
+                cx.notify();
+                if manager.discard_stale(cx) {
+                    return;
+                }
+                let Some(work) = fresh else {
+                    manager.runtime.loaded = false;
+                    manager.discard_stale(cx);
+                    return;
+                };
+                let owner = manager.owner.clone();
+                let opened = manager.runtime.main.update(cx, move |_, main, cx| {
+                    if main.has_active_dialog(cx) {
+                        return false;
+                    }
+                    owner
+                        .update(cx, |library, cx| {
+                            if library.in_trash()
+                                || !library.results.ready
+                                || library.unavailable
+                                || library.editor.saving
+                                || library.editor.composing(cx)
+                                || library.classification.busy()
+                                || library.inspector.pending().is_some()
+                                || library
+                                    .editing
+                                    .as_ref()
+                                    .is_some_and(|edit| edit.original.id != work.id)
+                            {
+                                return false;
+                            }
+                            main.activate_window();
+                            // A collection or saved search may contain a work outside
+                            // the visible query. Leave filters and drafts intact.
+                            if library.editing.is_none() {
+                                library.open_detail(work, main, cx);
+                            }
+                            library.resume_edit(main, cx);
+                            true
+                        })
+                        .unwrap_or(false)
+                });
+                if matches!(opened, Ok(true)) {
+                    manager.runtime.loaded = false;
+                    manager.preview = None;
+                    manager.comparison = None;
+                    manager.status = label("styles-correcting").into();
+                } else {
+                    manager.status = label("styles-edited").into();
+                }
+            });
+        })
+        .detach();
     }
 }

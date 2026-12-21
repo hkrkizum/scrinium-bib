@@ -40,7 +40,8 @@ show-doi	DOI を表示
 show-url	URL を表示
 type	文献の種類
 field	編集する項目
-custom-help	指定した種類の参考文献だけ，元の項目配置を次の順で置き換えます。
+example-sparse	見本を著者，出版年，表題だけにする
+custom-help	選んだ種類の架空の文献を表示します。ここでの配置はこの種類だけに適用されます。
 original	元の配置を使用中です。
 standard	元の配置に戻す
 add	項目を追加
@@ -82,7 +83,7 @@ container-title	掲載誌・収録書
 volume	巻
 issue	号
 page	ページ
-publisher	出版社
+publisher	出版社・大学名
 publisher-place	出版地
 DOI	DOI
 URL	URL
@@ -92,3 +93,5 @@ ISBN	ISBN
 ISSN	ISSN
 number	番号
 genre	ジャンル
+example-empty	見本の文献に出力できる項目がありません。表題などが入るように配置を調整してください。
+example-disabled	配置した項目がすべて非表示です。参考文献で表示を有効にするか，他の項目を追加してください。

@@ -127,16 +127,27 @@ fn details(info: &StyleInfo) -> String {
 
 impl Manager {
     fn warning_row(&self, index: usize, warning: &Warning, cx: &Context<Self>) -> Div {
+        let example = self
+            .editor
+            .as_ref()
+            .and_then(|draft| draft.example())
+            .is_some();
         let work = self
             .works
             .iter()
             .enumerate()
-            .find(|(_, item)| item.id == warning.id);
+            .find(|(_, item)| !example && item.id == warning.id);
         let key = work
             .map(|(_, item)| item.citation_key.as_str())
-            .unwrap_or_default();
+            .unwrap_or_else(|| label("style-examples"));
         let message = super::super::text::warning(&warning.message);
-        let title = format!("{}  {}", key, message);
+        let page = work.and_then(|(i, _)| self.pages.get(i)).filter(|p| {
+            !p.trim().is_empty() && warning.message == crate::styles::preflight::LOCATOR
+        });
+        let title = match page {
+            Some(page) => format!("{}  {} {}  {}", key, label("style-locator"), page, message),
+            None => format!("{}  {}", key, message),
+        };
         h_flex()
             .h(px(29.))
             .gap_1()
@@ -151,7 +162,7 @@ impl Manager {
                     .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx)),
             )
             .when_some(
-                work.filter(|_| !self.sample && self.plan.is_none()),
+                work.filter(|_| !self.sample && self.plan.is_none() && self.editor.is_none()),
                 |row, (item, _)| {
                     row.child(
                         Button::new(("style-edit", index))
@@ -238,6 +249,18 @@ impl Manager {
                             .gap_1()
                             .items_start()
                             .child(strong(title).min_w_0().flex_1().text_size(px(16.)))
+                            .when(
+                                self.plan.is_none() && self.editor.is_none() && output.is_some(),
+                                |row| {
+                                    row.child(
+                                        action("check-title", Action::Preflight(other), cx)
+                                            .outline()
+                                            .disabled(self.busy)
+                                            .label(label("check-title"))
+                                            .tooltip(label("check-help")),
+                                    )
+                                },
+                            )
                             .child(
                                 Button::new("style-details")
                                     .small()

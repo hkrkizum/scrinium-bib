@@ -52,6 +52,7 @@ pub(super) enum Field {
 pub(super) enum Edit {
     Tab(Tab),
     Kind(&'static str),
+    Sparse,
     Select(usize),
     Text(Field, String),
     Raise,
@@ -271,6 +272,7 @@ impl State {
 pub(super) struct History {
     opened: Data,
     pub(super) current: State,
+    sparse: bool,
     undo: VecDeque<State>,
     pub(super) typing: Option<Field>,
 }
@@ -301,6 +303,7 @@ impl History {
                 index: 0,
             },
             opened,
+            sparse: false,
             undo: VecDeque::new(),
             typing: None,
         }
@@ -313,7 +316,15 @@ impl History {
         self.current.data != self.opened
     }
 
-    // Navigation keeps the current preview. Only an actual edit invalidates it.
+    pub(super) fn example(&self) -> Option<super::Example> {
+        let state = &self.current;
+        (state.tab == Tab::Custom).then_some(super::Example {
+            kind: state.kind,
+            sparse: self.sparse,
+        })
+    }
+
+    // Only a change to the style itself belongs on the undo stack.
     pub(super) fn edit(&mut self, edit: Edit) -> bool {
         if let Edit::Text(field, value) = &edit
             && self.current.text(*field) == Some(value)
@@ -334,6 +345,7 @@ impl History {
         }
         match edit {
             Edit::Tab(tab) => self.current.tab = tab,
+            Edit::Sparse if self.current.tab == Tab::Custom => self.sparse = !self.sparse,
             Edit::Reset => {
                 self.current.index = 0;
                 self.current.data = self.opened.clone();
