@@ -100,6 +100,9 @@ fn full_snapshot_saves_external_pdfs_and_offline_catalog_including_trash() -> Te
     let html = fs::read_to_string(full.join("README.html"))?;
     assert!(html.contains("study2024a") && html.contains("attachments/"));
     assert!(!html.contains("<script>alert") && !html.contains(root.to_string_lossy().as_ref()));
+    assert!(html.contains(r#"<link rel="icon" href="data:image/svg+xml,"#));
+    assert!(html.contains("img-src data:") && html.contains("default-src 'none'"));
+    assert!(html.contains("%2300468B") && !html.contains("{icon}"));
     let manifest = fs::read_to_string(full.join("manifest.json"))?;
     assert!(manifest.contains("external.pdf"));
     fs::remove_file(root.join("external.pdf"))?;
