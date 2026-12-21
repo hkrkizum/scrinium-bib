@@ -1,10 +1,12 @@
 //! Render an ordered citation session and its bibliography together.
 
+mod fields;
+mod locator;
 mod runs;
 mod suffix;
 
 use crate::{Cite, Error, LOCALES, Rendered, Result, Warning, mapping, validation};
-use hayagriva::citationberg::taxonomy::{Locator, NumberVariable, Variable};
+use hayagriva::citationberg::taxonomy::Locator;
 use hayagriva::citationberg::{
     Collapse, IndependentStyle, LayoutRenderingElement, Locale, LocaleCode, LocaleFile, NamesChild,
 };
@@ -13,7 +15,7 @@ use hayagriva::{
     SpecificLocator,
 };
 use reference_domain::{Reference, ReferenceId};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::OnceLock;
 use std::thread;
 
@@ -90,10 +92,19 @@ fn session(
         return Err(Error::Invalid("Conflicting reference IDs".into()));
     }
     let mut entries = HashMap::new();
+    let mut metadata = Vec::new();
     for cite in clusters.iter().flatten() {
         if let std::collections::hash_map::Entry::Vacant(slot) = entries.entry(cite.id) {
             let work = sources.get(&cite.id).ok_or_else(mismatch)?;
-            slot.insert(mapping::entry(work, &mut warnings)?);
+            let entry = slot.insert(mapping::entry(work, &mut metadata)?);
+            // The mapper reports absent metadata without knowing the style.
+            // Only raise this advisory if its abbreviation will be used.
+            warnings.extend(
+                metadata
+                    .drain(..)
+                    .filter(|w| w.message != "Missing journal abbreviation"),
+            );
+            fields::check(&style, locale.as_ref(), cite.id, entry, &mut warnings)?;
         }
     }
     if let Some(lang) = locale.as_ref().or(style.default_locale.as_ref())
@@ -104,11 +115,24 @@ fn session(
             message: "Locale data incomplete; fallback terms may apply".into(),
         });
     }
-    let before = warnings.len();
-    let mut result = process(&style, locale.clone(), &entries, clusters, &mut warnings)?;
-    if let Some(compat) = suffix::complete_apa(xml, &mut entries, &result)? {
-        warnings.truncate(before);
-        result = process(&compat, locale, &entries, clusters, &mut warnings)?;
+    let with_pages = clusters.iter().flatten().any(|item| page(item).is_some());
+    let mut probe = with_pages.then(|| locator::probe(&style)).flatten();
+    let mut result = process(&style, locale.clone(), &entries, clusters, probe.is_some())?;
+    if style.citation.disambiguate_add_year_suffix
+        && let Some(compat) =
+            suffix::complete_apa(xml, &mut entries, &sources, &result, &mut warnings)?
+    {
+        if probe.is_some() {
+            probe = locator::probe(&compat);
+        }
+        result = process(&compat, locale.clone(), &entries, clusters, probe.is_some())?;
+    }
+    if with_pages {
+        let audit = probe
+            .as_ref()
+            .map(|probe| process(probe, locale, &entries, clusters, true))
+            .transpose()?;
+        locator::check(clusters, &result, audit.as_ref(), &mut warnings);
     }
     let bibliography = result.bibliography.ok_or_else(mismatch)?;
     if bibliography.items.len() != entries.len() || result.citations.len() != clusters.len() {
@@ -140,6 +164,7 @@ fn session(
                 message: "Check conflicting title punctuation".into(),
             });
         }
+        output.bibliography_ids.push(id);
         output.bibliography.push(text);
     }
     Ok(output)
@@ -153,28 +178,40 @@ fn mismatch() -> Error {
 // containing authors when cs:names has only cs:label or cs:substitute.
 // Expand that default only in memory; a bare substitute inherits its parent.
 fn expand_names(elements: &mut [LayoutRenderingElement]) {
+    visit(elements, &mut |element| {
+        if let LayoutRenderingElement::Names(names) = element
+            && names.name().is_none()
+            && !names.children.is_empty()
+        {
+            names
+                .children
+                .insert(0, NamesChild::Name(Default::default()));
+        }
+    });
+}
+
+fn visit(
+    elements: &mut [LayoutRenderingElement],
+    action: &mut impl FnMut(&mut LayoutRenderingElement),
+) {
     for element in elements {
+        action(element);
         match element {
             LayoutRenderingElement::Names(names) => {
-                if names.name().is_none() && !names.children.is_empty() {
-                    names
-                        .children
-                        .insert(0, NamesChild::Name(Default::default()));
-                }
                 for child in &mut names.children {
                     if let NamesChild::Substitute(s) = child {
-                        expand_names(&mut s.children);
+                        visit(&mut s.children, action);
                     }
                 }
             }
-            LayoutRenderingElement::Group(group) => expand_names(&mut group.children),
+            LayoutRenderingElement::Group(group) => visit(&mut group.children, action),
             LayoutRenderingElement::Choose(choice) => {
-                expand_names(&mut choice.if_.children);
+                visit(&mut choice.if_.children, action);
                 for branch in &mut choice.else_if {
-                    expand_names(&mut branch.children);
+                    visit(&mut branch.children, action);
                 }
                 if let Some(branch) = &mut choice.otherwise {
-                    expand_names(&mut branch.children);
+                    visit(&mut branch.children, action);
                 }
             }
             _ => {}
@@ -194,16 +231,10 @@ fn process(
     locale: Option<LocaleCode>,
     entries: &HashMap<ReferenceId, Entry>,
     clusters: &[Vec<Cite>],
-    warnings: &mut Vec<Warning>,
+    has_locator: bool,
 ) -> Result<hayagriva::Rendered> {
     let files = locales()?;
     let mut driver = BibliographyDriver::new();
-    let has_locator = style
-        .citation
-        .layout
-        .find_variable_element(Variable::Number(NumberVariable::Locator), &style.macros)
-        .is_some();
-    let mut warned = HashSet::new();
     let uncollapsed = std::cell::OnceCell::new();
     for cluster in clusters {
         let mut items = Vec::with_capacity(cluster.len());
@@ -211,12 +242,6 @@ fn process(
             let entry = entries.get(&cite.id).ok_or_else(mismatch)?;
             let locator =
                 page(cite).map(|text| SpecificLocator(Locator::Page, LocatorPayload::Str(text)));
-            if locator.is_some() && !has_locator && warned.insert(cite.id) {
-                warnings.push(Warning {
-                    id: cite.id,
-                    message: "Style omits page locator".into(),
-                });
-            }
             items.push(CitationItem::with_locator(entry, locator));
         }
         // Range collapse would discard a locator on a middle number.

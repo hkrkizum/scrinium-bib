@@ -93,7 +93,7 @@ pub fn validate(layouts: &Layouts) -> Result<()> {
     Ok(())
 }
 
-fn element(slot: &Slot, short_journal: bool) -> String {
+fn element(slot: &Slot, short_journal: bool, explicit_year: bool) -> String {
     let field = &slot.field;
     let escape = |value: &str| {
         value
@@ -102,20 +102,26 @@ fn element(slot: &Slot, short_journal: bool) -> String {
             .replace('<', "&lt;")
             .replace('>', "&gt;")
     };
-    let attrs = format!(
-        r#"variable="{field}" prefix="{}" suffix="{}""#,
+    let affixes = format!(
+        r#"prefix="{}" suffix="{}""#,
         escape(&slot.prefix),
         escape(&slot.suffix)
     );
+    let attrs = format!(r#"variable="{field}" {affixes}"#);
     match field.as_str() {
         "author" | "editor" | "translator" => format!(r#"<names {attrs}><name/></names>"#),
+        // Only a temporary rendering copy needs an explicit suffix. Keep
+        // saved layouts byte-compatible with the original editor format.
+        "issued" if explicit_year => format!(
+            r#"<group {affixes}><date variable="issued"><date-part name="year"/></date><text variable="year-suffix"/></group>"#
+        ),
         "issued" | "accessed" => format!(r#"<date {attrs}><date-part name="year"/></date>"#),
         "container-title" if short_journal => format!(r#"<text {attrs} form="short"/>"#),
         _ => format!("<text {attrs}/>"),
     }
 }
 
-fn opening(layouts: &Layouts, base: &str) -> Result<String> {
+fn opening(layouts: &Layouts, base: &str, explicit_year: bool) -> Result<String> {
     validate(layouts)?;
     let options = editor::inspect(base)?;
     // Keep disabled slots in the annotation so restoring a switch also
@@ -142,6 +148,7 @@ fn opening(layouts: &Layouts, base: &str) -> Result<String> {
             xml.push_str(&element(
                 slot,
                 kind == "article-journal" && options.journal_short,
+                explicit_year,
             ));
         }
         if xml.len() == start {
@@ -210,7 +217,7 @@ pub fn split(xml: &str) -> Result<(String, Layouts)> {
     }
     let mut base = xml.to_owned();
     base.replace_range(span, original);
-    if prefix != opening(&layouts, &base)? {
+    if prefix != opening(&layouts, &base, false)? {
         return Err(invalid());
     }
     Ok((base, layouts))
@@ -218,14 +225,19 @@ pub fn split(xml: &str) -> Result<(String, Layouts)> {
 
 /// Wrap only the original bibliography children. All other XML survives byte-for-byte.
 pub fn apply(xml: &str, layouts: &Layouts) -> Result<String> {
-    let (mut base, _) = split(xml)?;
+    let (base, _) = split(xml)?;
+    wrap(base, layouts, false)
+}
+
+/// Wrap a verified base style, optionally marking where APA suffixes belong.
+pub(crate) fn wrap(mut base: String, layouts: &Layouts, explicit_year: bool) -> Result<String> {
     if layouts.is_empty() {
         return Ok(base);
     }
     let span = body(&base)?;
     let replacement = format!(
         "{}<else>{}{END}",
-        opening(layouts, &base)?,
+        opening(layouts, &base, explicit_year)?,
         &base[span.clone()]
     );
     base.replace_range(span, &replacement);

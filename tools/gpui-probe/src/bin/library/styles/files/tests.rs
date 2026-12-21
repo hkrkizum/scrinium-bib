@@ -110,6 +110,7 @@ fn save_and_print_use_the_chosen_preview_and_only_open_new_print_pages() -> Test
         }]],
         hanging_indent: true,
         warnings: vec![],
+        bibliography_ids: vec![reference_domain::ReferenceId(1)],
     };
     for output in [Output::Citation, Output::Bibliography] {
         let cite = output == Output::Citation;
