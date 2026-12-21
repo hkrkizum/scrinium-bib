@@ -58,10 +58,7 @@ struct Projection {
 
 fn corresponding(from: &[Author], to: &[Author], i: usize) -> Option<usize> {
     let author = from.get(i)?;
-    if from == to {
-        return Some(i);
-    }
-    // Positional links cannot disambiguate a repeated name after reordering.
+    // Name equality alone cannot disambiguate two authors with the same name.
     if from.iter().filter(|a| *a == author).count() != 1 {
         return None;
     }
@@ -70,7 +67,7 @@ fn corresponding(from: &[Author], to: &[Author], i: usize) -> Option<usize> {
     positions.next().is_none().then_some(index)
 }
 
-// Only-known singletons can replace values. Unknown fields, private notes,
+// Only known singletons can replace values. Unknown fields, private notes,
 // author details and repeated values are always additive.
 fn singleton(name: &str) -> bool {
     matches!(
@@ -144,15 +141,15 @@ fn project(old: &Bibliography, new: &Bibliography, selected: Option<&Selection>)
             local.clone_from(source);
         }
     }
-    if !new.authors.is_empty()
+    let adopt_authors = !new.authors.is_empty()
         && new.authors != old.authors
         && old
             .metadata
             .iter()
             .filter_map(|m| m.author)
             .all(|i| corresponding(&old.authors, &new.authors, i).is_some())
-        && take(Field::Authors, effect(old.authors.is_empty()))
-    {
+        && take(Field::Authors, effect(old.authors.is_empty()));
+    if adopt_authors {
         for metadata in &mut result.metadata {
             if let Some(i) = metadata.author {
                 metadata.author = corresponding(&old.authors, &new.authors, i);
@@ -192,7 +189,13 @@ fn project(old: &Bibliography, new: &Bibliography, selected: Option<&Selection>)
             continue;
         }
         let author = if let Some(i) = m.author {
-            let Some(position) = corresponding(&new.authors, &result.authors, i) else {
+            let mapped = if adopt_authors {
+                // Positions belong to the exact ordered list taken from this source.
+                new.authors.get(i).map(|_| i)
+            } else {
+                corresponding(&new.authors, &result.authors, i)
+            };
+            let Some(position) = mapped else {
                 continue;
             };
             Some(position)

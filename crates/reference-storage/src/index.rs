@@ -1,5 +1,6 @@
 //! Persistent, rebuildable search data. Originals stay untouched.
 
+use reference_domain::Bibliography;
 use rusqlite::{Connection, Transaction, functions::FunctionFlags};
 use unicode_normalization::UnicodeNormalization;
 
@@ -32,6 +33,24 @@ pub(super) fn doi(text: &str) -> String {
     .unwrap_or(value)
     .trim()
     .to_owned()
+}
+
+/// Return the same normalized identifiers used by exact search.
+pub(crate) fn identifiers(work: &Bibliography) -> (String, String) {
+    (
+        doi(work.doi.as_deref().unwrap_or_default()),
+        trimmed(work.pmid.as_deref().unwrap_or_default()),
+    )
+}
+
+/// Any retained secondary identifier that contradicts its primary requires review.
+pub(crate) fn contradictory(work: &Bibliography) -> bool {
+    let (primary_doi, pmid) = identifiers(work);
+    work.metadata.iter().any(|field| match field.name.as_str() {
+        "doi" => doi(&field.value) != primary_doi,
+        "pmid" => trimmed(&field.value) != pmid,
+        _ => false,
+    })
 }
 
 // The index separates individual authors with line breaks. Collapse whitespace

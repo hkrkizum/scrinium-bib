@@ -1,4 +1,5 @@
 use super::{CONFLICT, PreviewRow, Status, digest, format_name};
+use crate::index::{contradictory, identifiers};
 use crate::{Result, index, read_records};
 use reference_domain::{Bibliography, CitationKey, Reference, ReferenceKind};
 use reference_import::{Format, ImportedRecord};
@@ -13,13 +14,6 @@ pub(super) struct Seen {
     requested: HashSet<String>,
     next: HashMap<String, u64>,
     identities: HashSet<String>,
-}
-
-fn identifiers(work: &Bibliography) -> (String, String) {
-    (
-        index::doi(work.doi.as_deref().unwrap_or_default()),
-        index::trimmed(work.pmid.as_deref().unwrap_or_default()),
-    )
 }
 
 fn ambiguous_ids(work: &Bibliography, other: &Bibliography) -> bool {
@@ -142,8 +136,9 @@ fn lookup(
     let Some(reference) = &existing else {
         return Ok((Status::Trashed, None, false));
     };
-    let inconsistent =
-        ids.iter().any(|&other| other != id) || ambiguous_ids(work, &reference.bibliography);
+    let inconsistent = ids.iter().any(|&other| other != id)
+        || ambiguous_ids(work, &reference.bibliography)
+        || contradictory(&reference.bibliography);
     let status = if db
         .prepare_cached("SELECT 1 FROM trash WHERE work_id=?1")?
         .exists([id])?
@@ -273,15 +268,7 @@ impl Seen {
         let matched = status;
         let associations = associations(db, &existing)?;
         let (doi, pmid) = identifiers(&record.work);
-        let conflicting = record
-            .work
-            .metadata
-            .iter()
-            .any(|field| match field.name.as_str() {
-                "doi" => index::doi(&field.value) != doi,
-                "pmid" => index::trimmed(&field.value) != pmid,
-                _ => false,
-            });
+        let conflicting = contradictory(&record.work);
         let mut duplicate = !self.origins.insert(identity.to_owned())
             || (status == Status::Changed && self.repeated.contains(identity));
         for (k, value) in [

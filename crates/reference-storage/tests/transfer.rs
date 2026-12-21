@@ -1124,3 +1124,61 @@ fn reconciliation_rejects_weak_or_conflicting_matches_stale_decisions_and_forged
     assert_eq!(transfer::history(&db)?.len(), 1);
     Ok(())
 }
+
+#[test]
+fn a_local_conflicting_identifier_cannot_be_enriched_by_only_its_first_doi() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library");
+    let file = dir.path().join("source");
+    let library = Library::new(SqliteStore::open(&db)?);
+    let cancel = AtomicBool::new(false);
+    fs::write(
+        &file,
+        "TY  - JOUR\nTI  - First\nDO  - 10.0000/one\nDO  - 10.0000/two\nER  -\n",
+    )?;
+    transfer::apply(
+        &db,
+        &preview(&db, &file)?,
+        &[Action::Separate],
+        &cancel,
+        |_| {},
+    )?;
+    let before = library.list()?;
+    fs::write(
+        &file,
+        "PMID- 456\nTI  - Incoming\nAID - 10.0000/one [doi]\n",
+    )?;
+    let plan = transfer::preview(&db, &file, Format::Nbib, "incoming", None)?;
+    assert_eq!(plan.rows[0].status, Status::Ambiguous);
+    assert!(plan.rows[0].fill_blanks().is_empty());
+    assert!(plan.rows[0].changes(&Selection::new()).is_empty());
+    assert!(
+        transfer::apply_with_fields(
+            &db,
+            &plan,
+            &[Action::Reconcile],
+            &Selections::from([(0, Selection::from([Field::Pmid]))]),
+            &cancel,
+            |_| {}
+        )
+        .is_err()
+    );
+    assert_eq!(library.list()?, before);
+    Ok(())
+}
+
+#[test]
+fn same_name_authors_keep_source_positions_only_when_adopting_the_complete_list() -> TestResult {
+    let incoming = reference_import::parse(
+        Format::Nbib,
+        b"PMID- 90\nTI  - Example\nFAU - Kim, Jun\nAD  - Lab A\nFAU - Kim, Jun\nAD  - Lab B\n",
+    )?
+    .remove(0)
+    .work;
+    let mut current = incoming.clone();
+    current.metadata.clear();
+    assert_eq!(transfer::fill_missing(&current, &incoming), current);
+    current.authors.clear();
+    assert_eq!(transfer::fill_missing(&current, &incoming), incoming);
+    Ok(())
+}

@@ -1,5 +1,6 @@
 //! Explicit duplicate review. Only the current pair loads full bibliographies.
 //! No files are moved, opened or deleted when consolidating attachments.
+use crate::index::{contradictory, identifiers};
 use crate::{
     EditOutcome, Result, SqliteStore, StorageError, check_schema, index, read_records, replace_in,
     transfer, writers,
@@ -22,20 +23,6 @@ pub struct Evidence {
     pub title_year: bool,
     /// A known pair of identifiers disagrees. Consolidation is not allowed.
     pub conflict: bool,
-}
-fn identifiers(work: &Bibliography) -> (String, String) {
-    (
-        index::doi(work.doi.as_deref().unwrap_or_default()),
-        index::trimmed(work.pmid.as_deref().unwrap_or_default()),
-    )
-}
-fn contradictory(work: &Bibliography) -> bool {
-    let (doi, pmid) = identifiers(work);
-    work.metadata.iter().any(|field| match field.name.as_str() {
-        "doi" => index::doi(&field.value) != doi,
-        "pmid" => index::trimmed(&field.value) != pmid,
-        _ => false,
-    })
 }
 fn evidence(a: &Bibliography, b: &Bibliography) -> Evidence {
     let (d1, p1) = identifiers(a);
