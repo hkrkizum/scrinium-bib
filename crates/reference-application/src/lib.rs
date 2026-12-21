@@ -10,7 +10,7 @@ pub use crate::search::{
     BrowsePage, ReferenceSearch, SearchFilter, SearchPage, SearchRequest, SearchResults, SearchSort,
 };
 pub use crate::trash::{TrashEntry, TrashError, TrashStore};
-pub use crate::viewport::{ListIndex, ListPdf, ListRow, ListScope, ListStore};
+pub use crate::viewport::{ListIndex, ListPdf, ListRow, ListScope, ListStore, PdfFilter};
 
 use reference_domain::{Bibliography, CitationKey, Reference, ReferenceId};
 use thiserror::Error;

@@ -33,6 +33,45 @@ fn library(root: &Path) -> TestResult<SqliteStore> {
 }
 
 #[test]
+fn reminder_reads_coverage_without_snapshot_settings_or_a_writer_lock() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let db = root.join("library.sqlite3");
+    assert!(SqliteStore::backup_reminder(&db).is_err());
+    assert!(!db.exists());
+    let mut store = library(root)?;
+    let [_, sample, _] = fixtures()?;
+    let work = sample.bibliography();
+    let key = CitationKey::new(sample.id).ok_or("invalid key")?;
+    let id = store.insert(&key, &work)?.ok_or("duplicate")?;
+    store.import_attachment(id, root, "absent.pdf", Role::Main)?;
+    let copy = store.attach(id, root.join("owned.pdf"), Role::Other, Mode::Managed)?;
+    fs::remove_file(copy.path)?;
+    let preflight = store.backup_preflight()?;
+    // Reminder coverage uses neither settings nor any new snapshot image.
+    fs::remove_file(root.join("library.toml"))?;
+    fs::create_dir(root.join("library.toml"))?;
+    assert!(store.backup_preflight().is_err());
+    let writer = rusqlite::Connection::open(&db)?;
+    writer.execute_batch("BEGIN IMMEDIATE; DELETE FROM trash;")?;
+    let stats = SqliteStore::backup_reminder(&db)?;
+    assert_eq!((stats.works, stats.trashed), (2, 1));
+    assert_eq!((stats.managed, stats.external, stats.missing), (3, 1, 2));
+    assert_eq!(stats.bytes, preflight.bytes);
+    assert_eq!(stats.pdf_hashes, preflight.pdf_hashes);
+    assert_eq!(stats.pdf_sizes, preflight.pdf_sizes);
+    assert_eq!(stats.database_bytes, 0);
+    assert!(stats.fingerprint.is_empty());
+    fs::remove_file(root.join("external.pdf"))?;
+    let offline = SqliteStore::backup_reminder(&db)?;
+    assert_eq!((offline.external, offline.missing), (1, 3));
+    assert_eq!(offline.pdf_hashes, stats.pdf_hashes);
+    assert_eq!(offline.bytes, FIRST.len() as u64);
+    assert_eq!(offline.pdf_sizes, [FIRST.len() as u64, 0, 0]);
+    Ok(())
+}
+
+#[test]
 fn full_snapshot_saves_external_pdfs_and_offline_catalog_including_trash() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let root = tmp.path();

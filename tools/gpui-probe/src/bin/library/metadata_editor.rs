@@ -110,6 +110,7 @@ impl Row {
 pub(super) struct Fields {
     pub(super) rows: Vec<Row>,
     pub(super) configuring: bool,
+    pub(super) mounted: bool,
 }
 
 impl Fields {
@@ -120,6 +121,7 @@ impl Fields {
         cx: &mut App,
     ) -> Self {
         let mut this = Self {
+            mounted: !fields.is_empty(),
             rows: fields
                 .into_iter()
                 .map(|field| Row::new(field, false, window, cx))

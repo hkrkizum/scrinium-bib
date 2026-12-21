@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use pdfium_render::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::{MAX_PIXELS, pixel_size, selection::Glyph};
+use super::{MAX_PIXELS, RenderTarget, pixel_size, selection::Glyph};
 
 const MAX_FILE: u64 = 256 * 1024 * 1024;
 const MAX_CHARS: i32 = 100_000;
@@ -44,8 +44,15 @@ impl From<PdfiumError> for Failure {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) enum Request {
-    Page { index: usize, width: u32 },
-    Find { term: String, start: usize },
+    Page {
+        index: usize,
+        #[serde(flatten)]
+        target: RenderTarget,
+    },
+    Find {
+        term: String,
+        start: usize,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -142,9 +149,9 @@ fn glyphs(
 
 fn process(document: &PdfDocument<'_>, request: Request) -> Result<(Reply, Vec<u8>), Failure> {
     match request {
-        Request::Page { index, width } => {
+        Request::Page { index, target } => {
             let page = document.pages().get(index as i32)?;
-            let (w, h) = pixel_size(page.width().value, page.height().value, width)
+            let (w, h) = pixel_size(page.width().value, page.height().value, target)
                 .ok_or(Failure::TooLarge)?;
             let config = PdfRenderConfig::new()
                 .set_fixed_size(w as i32, h as i32)
@@ -293,7 +300,11 @@ impl Session {
         }
     }
 
-    pub(super) fn request(&mut self, request: Request) -> Result<(Reply, Vec<u8>), Failure> {
+    pub(super) fn request(
+        &mut self,
+        request: Request,
+        reserve: impl FnOnce(usize) -> super::PixelBuffer,
+    ) -> Result<(Reply, Vec<u8>), Failure> {
         send(&mut self.input, &request)?;
         let reply = receive(&mut self.output)?;
         let mut pixels = Vec::new();
@@ -304,7 +315,9 @@ impl Session {
                 ref glyphs,
                 ..
             } => {
-                pixels.resize(raster_bytes(width, height, glyphs)?, 0);
+                let bytes = raster_bytes(width, height, glyphs)?;
+                pixels = reserve(bytes)?;
+                pixels.resize(bytes, 0);
                 self.output.read_exact(&mut pixels)?;
             }
             Reply::Failed(error) => return Err(error),
@@ -357,6 +370,31 @@ mod tests {
     }
 
     #[test]
+    fn page_requests_keep_width_only_clients_and_round_trip_height() -> Result<(), Failure> {
+        let legacy = serde_json::from_str::<Request>(r#"{"Page":{"index":0,"width":120}}"#)
+            .map_err(|_| Failure::Damaged)?;
+        assert!(matches!(
+            legacy,
+            Request::Page {
+                index: 0,
+                target: RenderTarget {
+                    width: 120,
+                    max_height: None
+                }
+            }
+        ));
+        let target = RenderTarget {
+            width: 1500,
+            max_height: Some(900),
+        };
+        let mut bytes = Vec::new();
+        send(&mut bytes, &Request::Page { index: 2, target })?;
+        let request = receive::<Request>(&mut bytes.as_slice())?;
+        assert!(matches!(request, Request::Page { index: 2, target: value } if value == target));
+        Ok(())
+    }
+
+    #[test]
     fn malformed_frames_and_excessive_lengths_are_rejected_before_allocating() {
         assert_eq!(
             receive::<usize>(&mut u32::MAX.to_le_bytes().as_slice()),
@@ -391,7 +429,16 @@ mod tests {
             .iter()
             .enumerate()
         {
-            let (reply, pixels) = process(&document, Request::Page { index, width: 600 })?;
+            let (reply, pixels) = process(
+                &document,
+                Request::Page {
+                    index,
+                    target: RenderTarget {
+                        width: 600,
+                        max_height: None,
+                    },
+                },
+            )?;
             let Reply::Image {
                 width,
                 height,
@@ -414,13 +461,42 @@ mod tests {
                 assert!(pixels.contains(&0));
             }
         }
+        let (fitted, pixels) = process(
+            &document,
+            Request::Page {
+                index: 0,
+                target: RenderTarget {
+                    width: 1000,
+                    max_height: Some(400),
+                },
+            },
+        )?;
+        let Reply::Image {
+            width,
+            height,
+            glyphs,
+            ..
+        } = fitted
+        else {
+            return Err(Failure::Damaged);
+        };
+        assert_eq!((width, height), (300, 400));
+        assert_eq!(raster_bytes(width, height, &glyphs)?, pixels.len());
+        let Glyph('F', [left, top, right, bottom]) = glyphs[0] else {
+            return Err(Failure::Damaged);
+        };
+        assert!(left <= 39 && right > 39 && top <= 146 && bottom > 146);
+
         // A rotated and cropped copy of page one. Verify that the first
         // glyph overlays the visible ink after the page-to-device transform.
         let (reply, pixels) = process(
             &document,
             Request::Page {
                 index: 3,
-                width: 700,
+                target: RenderTarget {
+                    width: 700,
+                    max_height: None,
+                },
             },
         )?;
         let Reply::Image {

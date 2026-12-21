@@ -10,17 +10,25 @@ pub(crate) fn render_worker() {
 
 const MAX_PIXELS: u32 = 4_000_000;
 
-fn pixel_size(width: f32, height: f32, target: u32) -> Option<(u32, u32)> {
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct RenderTarget {
+    width: u32,
+    max_height: Option<u32>,
+}
+
+fn pixel_size(width: f32, height: f32, target: RenderTarget) -> Option<(u32, u32)> {
     if !width.is_finite() || !height.is_finite() || width <= 0. || height <= 0. {
         return None;
     }
     let ratio = height as f64 / width as f64;
-    let w = (target.min(4096) as f64)
+    let max_height = target.max_height.unwrap_or(4096).clamp(1, 4096) as f64;
+    let w = (target.width.min(4096) as f64)
         .min((MAX_PIXELS as f64 / ratio).sqrt())
-        .min(4096. / ratio)
+        .min(max_height / ratio)
         .max(1.);
-    let h = (w * ratio).clamp(1., 4096.);
-    Some((w as u32, h as u32))
+    let h = (w * ratio).round().clamp(1., max_height) as u32;
+    let w = w.round() as u32;
+    Some((w, h.min(MAX_PIXELS / w)))
 }
 
 fn page_index(input: &str, total: usize) -> Option<usize> {
@@ -67,30 +75,56 @@ use gpui_kit::component::{
     v_flex,
 };
 
-type Response = (usize, u32, Reply, Vec<u8>);
+type Response = (usize, RenderTarget, Reply, Vec<u8>);
+type PixelBuffer = Result<Vec<u8>, Failure>;
+
+enum ReaderEvent {
+    Reserve(usize),
+    Reply(Response),
+}
+
+// The reader handles one page at a time. The reply sender belongs only to
+// the UI task, so closing the window cancels even a queued reservation.
+fn reserve_pixels(
+    events: &async_channel::Sender<ReaderEvent>,
+    buffers: &std::sync::mpsc::Receiver<PixelBuffer>,
+    bytes: usize,
+) -> PixelBuffer {
+    events
+        .send_blocking(ReaderEvent::Reserve(bytes))
+        .map_err(|_| Failure::Stopped)?;
+    buffers.recv().map_err(|_| Failure::Stopped)?
+}
 
 fn serve_requests(
     path: PathBuf,
     process: &Process,
     requests: async_channel::Receiver<(Request, std::sync::Weak<()>)>,
-    events: &async_channel::Sender<Response>,
+    events: &async_channel::Sender<ReaderEvent>,
+    buffers: std::sync::mpsc::Receiver<PixelBuffer>,
 ) -> Result<(), Failure> {
     let mut session = Session::start(&path, process)?;
     events
-        .send_blocking((0, 0, Reply::Ready(session.count), Vec::new()))
+        .send_blocking(ReaderEvent::Reply((
+            0,
+            RenderTarget::default(),
+            Reply::Ready(session.count),
+            Vec::new(),
+        )))
         .map_err(|_| Failure::Stopped)?;
     while let Ok((request, token)) = requests.recv_blocking() {
         if token.strong_count() == 0 {
             continue;
         }
-        let (index, width) = match &request {
-            Request::Page { index, width } => (*index, *width),
-            Request::Find { .. } => (0, 0),
+        let (index, target) = match &request {
+            Request::Page { index, target } => (*index, *target),
+            Request::Find { .. } => (0, RenderTarget::default()),
         };
-        let (result, pixels) = session.request(request)?;
+        let (result, pixels) =
+            session.request(request, |bytes| reserve_pixels(events, &buffers, bytes))?;
         if token.strong_count() > 0
             && events
-                .send_blocking((index, width, result, pixels))
+                .send_blocking(ReaderEvent::Reply((index, target, result, pixels)))
                 .is_err()
         {
             break;
@@ -114,6 +148,15 @@ enum Scale {
 }
 
 impl Scale {
+    fn target(self, width: f32, height: f32, scale: f32) -> RenderTarget {
+        // Page fit is constrained by both dimensions. The worker knows each
+        // page's aspect ratio, including mixed portrait/landscape documents.
+        RenderTarget {
+            width: (width * scale).ceil() as u32,
+            max_height: (self == Self::Page).then(|| (height * scale).ceil() as u32),
+        }
+    }
+
     fn display_width(self, width: f32, height: f32, ratio: f32) -> f32 {
         if self == Self::Page {
             width.min(height / ratio)
@@ -143,7 +186,7 @@ struct Reader {
     pages: Pages,
     count: usize,
     current: usize,
-    target: u32,
+    target: RenderTarget,
     scale: Scale,
     list: ListState,
     document_focus: gpui::FocusHandle,
@@ -238,7 +281,7 @@ impl Reader {
             pages: Pages::default(),
             count: 0,
             current,
-            target: 0,
+            target: RenderTarget::default(),
             scale: Scale::Page,
             // Measure the adjacent page even when a fitted page fills the viewport.
             list: ListState::new(0, ListAlignment::Top, px(900.)),
@@ -261,21 +304,27 @@ impl Reader {
         self.clear(window, cx);
         self.error = None;
         self.count = 0;
-        self.target = 0;
+        self.target = RenderTarget::default();
         self.term.clear();
         self.finding = None;
         self.status = None;
         let (tx, rx) = async_channel::unbounded();
         self.commands = tx;
         let (events, receiver) = async_channel::bounded(1);
+        let (reserved, buffers) = std::sync::mpsc::channel();
         let path = self.path.clone();
         let process = self.process.clone();
         if std::thread::Builder::new()
             .name("pdf".into())
             .spawn(move || {
-                if let Err(error) = serve_requests(path, &process, rx, &events) {
+                if let Err(error) = serve_requests(path, &process, rx, &events, buffers) {
                     // Closing the reading window drops the receiver.
-                    let _ = events.send_blocking((0, 0, Reply::Failed(error), Vec::new()));
+                    let _ = events.send_blocking(ReaderEvent::Reply((
+                        0,
+                        RenderTarget::default(),
+                        Reply::Failed(error),
+                        Vec::new(),
+                    )));
                 }
                 process.stop();
             })
@@ -285,6 +334,22 @@ impl Reader {
         }
         self.task = Some(cx.spawn_in(window, async move |view, cx| {
             while let Ok(event) = receiver.recv().await {
+                let event = match event {
+                    ReaderEvent::Reply(reply) => reply,
+                    ReaderEvent::Reserve(bytes) => {
+                        // Reuse the long-lived display thread's allocator arena.
+                        // The PDF thread still validates, fills and reads all bytes.
+                        let mut pixels = Vec::new();
+                        let result = pixels
+                            .try_reserve_exact(bytes)
+                            .map(|()| pixels)
+                            .map_err(|_| Failure::TooLarge);
+                        if reserved.send(result).is_err() {
+                            break;
+                        }
+                        continue;
+                    }
+                };
                 if view
                     .update_in(cx, |this, window, cx| this.receive(event, window, cx))
                     .is_err()
@@ -461,7 +526,7 @@ impl Reader {
                 .try_send((
                     Request::Page {
                         index,
-                        width: self.target,
+                        target: self.target,
                     },
                     Arc::downgrade(&token),
                 ))
@@ -708,7 +773,7 @@ impl Render for Reader {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let width = self.logical_width(window);
         let height = content_height(window);
-        let target = (width * window.scale_factor()).ceil() as u32;
+        let target = self.scale.target(width, height, window.scale_factor());
         if self.count > 0 && self.error.is_none() {
             let index = self.list.logical_scroll_top().item_ix.min(self.count - 1);
             if index != self.current {
@@ -825,12 +890,46 @@ mod tests {
     }
 
     #[test]
+    fn closing_a_reader_cancels_pending_pixel_reservations() -> Result<(), Failure> {
+        let (tx, rx) = async_channel::bounded(1);
+        let (reserved, buffers) = std::sync::mpsc::channel::<PixelBuffer>();
+        let reader = std::thread::spawn(move || reserve_pixels(&tx, &buffers, 4096));
+        let event = rx.recv_blocking().map_err(|_| Failure::Stopped)?;
+        assert!(matches!(event, ReaderEvent::Reserve(4096)));
+        drop(reserved);
+        assert_eq!(
+            reader.join().map_err(|_| Failure::Stopped)?,
+            Err(Failure::Stopped)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn page_fit_uses_the_physical_viewport_and_includes_height_in_the_cache_key() {
+        let page = Scale::Page.target(1572., 782., 1.);
+        assert_eq!(pixel_size(500., 700., page), Some((559, 782)));
+        assert_eq!(pixel_size(700., 200., page), Some((1572, 449)));
+        assert_ne!(page, Scale::Page.target(1572., 600., 1.));
+        let hidpi = Scale::Page.target(1100., 600., 1.5);
+        assert_eq!(pixel_size(600., 900., hidpi), Some((600, 900)));
+        for scale in [Scale::Width, Scale::Zoom(800.)] {
+            let target = scale.target(800., 600., 1.5);
+            assert_eq!(target, scale.target(800., 750., 1.5));
+            assert_eq!(pixel_size(600., 900., target), Some((1200, 1800)));
+        }
+    }
+
+    #[test]
     fn opening_and_zooming_fit_even_very_large_pages_in_the_pixel_budget() {
-        assert_eq!(pixel_size(600., 800., 900), Some((900, 1200)));
-        assert_eq!(pixel_size(0., 800., 900), None);
-        assert_eq!(pixel_size(f32::INFINITY, 800., 900), None);
-        assert_eq!(pixel_size(1., f32::NAN, 900), None);
-        assert!(pixel_size(60., 9_000., 4_000).is_some_and(|(w, h)| w * h <= MAX_PIXELS));
+        let target = Scale::Width.target(900., 800., 1.);
+        assert_eq!(pixel_size(600., 800., target), Some((900, 1200)));
+        assert_eq!(pixel_size(0., 800., target), None);
+        assert_eq!(pixel_size(f32::INFINITY, 800., target), None);
+        assert_eq!(pixel_size(1., f32::NAN, target), None);
+        assert!(
+            pixel_size(60., 9_000., Scale::Width.target(4_000., 800., 1.))
+                .is_some_and(|(w, h)| w * h <= MAX_PIXELS)
+        );
     }
 
     #[test]

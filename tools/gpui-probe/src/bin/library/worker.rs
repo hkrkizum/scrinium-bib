@@ -3,8 +3,8 @@ use std::sync::mpsc::{SyncSender, sync_channel};
 use std::thread::{self, JoinHandle};
 
 use reference_application::{
-    EditError, LabelError, Library, ListIndex, ListRow, ListScope, RegistrationError, SearchFilter,
-    SearchRequest, SearchSort, TrashEntry, TrashError,
+    EditError, LabelError, Library, ListIndex, ListRow, ListScope, PdfFilter, RegistrationError,
+    SearchFilter, SearchRequest, SearchSort, TrashEntry, TrashError,
 };
 use reference_domain::{Bibliography, Label, LabelId, LabelKind, Reference, ReferenceId};
 use reference_storage::{SqliteStore, StorageError};
@@ -88,6 +88,7 @@ pub(super) struct Query {
     pub field: SearchField,
     pub term: String,
     pub scope: Scope,
+    pub pdf: PdfFilter,
     pub sort: SearchSort,
     pub offset: u32,
     pub limit: u32,
@@ -350,7 +351,7 @@ fn execute(
             Event::Index {
                 generation: query.generation,
                 result: library
-                    .list_index(query.request(), scope)
+                    .filtered_list_index(query.request(), scope, query.pdf)
                     .map_err(Failure::from),
             }
         }
@@ -502,6 +503,7 @@ mod tests {
             field,
             term: term.into(),
             scope: Scope::All,
+            pdf: PdfFilter::All,
             sort: SearchSort::Registration,
             offset: 0,
             limit: 1,
@@ -552,6 +554,50 @@ mod tests {
                 SearchFilter::TitleContains("")
             );
         }
+    }
+
+    #[test]
+    fn pdf_filter_reloads_after_an_attachment_change_without_rewriting_the_query() -> TestResult {
+        use reference_storage::{AttachmentMode, AttachmentRole};
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("library.sqlite");
+        let (worker, events) = start_new(path.clone())?;
+        let submit = submitter(&worker, &events);
+        let Event::Registered(Ok(id)) = submit(register("alpha"))? else {
+            return Err("registration failed".into());
+        };
+        let mut request = query(SearchField::Author, "group");
+        request.pdf = PdfFilter::Without;
+        let ids = |q: &Query| -> TestResult<Vec<ReferenceId>> {
+            let Event::Index {
+                generation,
+                result: Ok(index),
+            } = submit(Command::Index(q.clone()))?
+            else {
+                return Err("index failed".into());
+            };
+            assert_eq!(generation, q.generation);
+            Ok(index.ids)
+        };
+        assert_eq!(ids(&request)?, [id]);
+        let pdf = dir.path().join("study.pdf");
+        std::fs::write(&pdf, b"%PDF-1.7\n")?;
+        SqliteStore::open(&path)?.attach(
+            id,
+            pdf,
+            AttachmentRole::Main,
+            AttachmentMode::External,
+        )?;
+        request.generation += 1;
+        assert!(ids(&request)?.is_empty());
+        request.pdf = PdfFilter::With;
+        assert_eq!(ids(&request)?, [id]);
+        request.term = "different".into();
+        assert!(ids(&request)?.is_empty());
+        request.term.clear();
+        assert_eq!(ids(&request)?, [id]);
+        worker.shutdown().map_err(|_| "shutdown failed")?;
+        Ok(())
     }
 
     #[test]

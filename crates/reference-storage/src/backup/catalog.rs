@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, Row};
 use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
@@ -30,19 +30,59 @@ pub(super) struct Pdf {
 
 impl Pdf {
     pub fn original_file(&self, db: &Path) -> Result<Option<PathBuf>> {
-        let Some(name) = self.original.as_deref() else {
-            return Ok(None);
-        };
-        if self.external {
-            let path = Path::new(name);
-            local_path(path)?;
-            if !path.is_absolute() {
-                return Err(Snapshot);
-            }
-            Ok(Some(path.into()))
-        } else {
-            Ok(Some(managed_path(&sibling(db, ".files"), name)?))
+        original_file(db, self.external, self.original.as_deref())
+    }
+}
+
+pub(super) fn original_file(
+    db: &Path,
+    external: bool,
+    name: Option<&str>,
+) -> Result<Option<PathBuf>> {
+    let Some(name) = name else {
+        return Ok(None);
+    };
+    if external {
+        let path = Path::new(name);
+        local_path(path)?;
+        if !path.is_absolute() {
+            return Err(Snapshot);
         }
+        Ok(Some(path.into()))
+    } else {
+        Ok(Some(managed_path(&sibling(db, ".files"), name)?))
+    }
+}
+
+// Only these three columns are needed for a coverage reminder.
+pub(super) struct Source {
+    pub external: bool,
+    pub original: Option<String>,
+    pub sha256: Option<String>,
+}
+
+impl Source {
+    pub fn read(row: &Row<'_>, offset: usize) -> Result<Self> {
+        let external = match row.get_ref(offset)?.as_str().map_err(|_| Snapshot)? {
+            "managed" => false,
+            "external" => true,
+            _ => return Err(Snapshot),
+        };
+        let original: Option<String> = row.get(offset + 1)?;
+        let sha256: Option<String> = row.get(offset + 2)?;
+        if original.is_some() != sha256.is_some()
+            || external && original.is_none()
+            || sha256
+                .as_deref()
+                .is_some_and(|s| s.len() != 64 || !s.bytes().all(|c| c.is_ascii_hexdigit()))
+        {
+            return Err(Snapshot);
+        }
+        Ok(Self {
+            external,
+            original,
+            sha256,
+        })
     }
 }
 
@@ -140,21 +180,11 @@ impl Catalog {
                 "other" => format!("_other_{number:02}"),
                 _ => return Err(Snapshot),
             };
-            let external = match row.get::<_, String>(4)?.as_str() {
-                "managed" => false,
-                "external" => true,
-                _ => return Err(Snapshot),
-            };
-            let original: Option<String> = row.get(5)?;
-            let sha256: Option<String> = row.get(6)?;
-            if original.is_some() != sha256.is_some()
-                || external && original.is_none()
-                || sha256
-                    .as_deref()
-                    .is_some_and(|s| s.len() != 64 || !s.bytes().all(|c| c.is_ascii_hexdigit()))
-            {
-                return Err(Snapshot);
-            }
+            let Source {
+                external,
+                original,
+                sha256,
+            } = Source::read(row, 4)?;
             if !external && let Some(name) = original.as_deref() {
                 managed_path(&sibling(path, ".files"), name)?;
             }

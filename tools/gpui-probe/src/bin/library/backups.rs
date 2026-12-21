@@ -166,12 +166,12 @@ fn idle(db: &Path, prefs: &BackupConfig, reminder: bool) -> Result<Option<String
         return Ok(None);
     }
     let log = history(db)?;
-    let store = SqliteStore::open_existing(db)?;
     if configured(prefs) {
+        let store = SqliteStore::open_existing(db)?;
         log.automatic(&store, prefs, Trigger::Idle, now())?;
     }
     if reminder {
-        let current = store.backup_preflight()?;
+        let current = SqliteStore::backup_reminder(db)?;
         let status = log.status(&current)?;
         if current.works > 0 && status.remind(prefs, now()) {
             return Ok(Some(format!(

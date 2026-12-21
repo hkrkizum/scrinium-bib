@@ -19,7 +19,7 @@ use gpui_kit::{
         v_flex,
     },
 };
-use reference_application::SearchSort;
+use reference_application::{PdfFilter, SearchSort};
 
 use crate::{
     AuthorFields, Editor, LibraryView, TextField,
@@ -490,6 +490,49 @@ impl LibraryView {
             })
     }
 
+    fn pdf_menu(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let selected = self.query.pdf;
+        let name = |filter| {
+            label(match filter {
+                PdfFilter::All => "pdf-all",
+                PdfFilter::With => "pdf-with",
+                PdfFilter::Without => "pdf-without",
+            })
+        };
+        let view = cx.entity();
+        Button::new("pdf-filter")
+            .small()
+            .map(|button| {
+                if selected == PdfFilter::All {
+                    button.outline()
+                } else {
+                    button.primary()
+                }
+            })
+            .label(name(selected))
+            .accessibility_label(label("pdf-filter"))
+            .dropdown_caret(true)
+            .dropdown_menu(move |mut menu, _, _| {
+                menu = menu.min_w(px(152.)).label(label("pdf-filter"));
+                for filter in [PdfFilter::All, PdfFilter::With, PdfFilter::Without] {
+                    let view = view.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(name(filter))
+                            .checked(filter == selected)
+                            .on_click(move |_, _, cx| {
+                                view.update(cx, |this, cx| {
+                                    if this.query.pdf != filter {
+                                        this.query.pdf = filter;
+                                        this.load(0, cx);
+                                    }
+                                })
+                            }),
+                    );
+                }
+                menu
+            })
+    }
+
     fn tools(&self, cx: &Context<Self>) -> Div {
         let scope = self
             .classification
@@ -515,7 +558,8 @@ impl LibraryView {
             .gap_5()
             .child(
                 h_flex()
-                    .gap_3()
+                    .gap_2()
+                    .flex_wrap()
                     .child(
                         div()
                             .min_w_0()
@@ -539,6 +583,7 @@ impl LibraryView {
                         )
                     })
                     .child(div().flex_1())
+                    .child(self.pdf_menu(cx))
                     .child(sort),
             )
             .child(
@@ -808,6 +853,8 @@ impl LibraryView {
             (error.message("search-error"), None)
         } else if page.is_none() {
             ("searching", None)
+        } else if self.query.pdf != PdfFilter::All {
+            ("none", Some("pdf-filter-empty"))
         } else if self.query.term.is_empty() && self.in_trash() {
             ("empty-trash", None)
         } else if self.query.term.is_empty() && matches!(self.query.scope, Scope::Label(_)) {

@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 
 use crate::backup::BackupReport;
@@ -57,7 +58,7 @@ pub struct RestoreOptions {
 use crate::attachments::{digest, library_path, local_entry, relative_source};
 use crate::backup::{
     DATABASE, MANIFEST,
-    catalog::{self, Catalog, Pdf},
+    catalog::{self, Catalog, Pdf, Source},
     copy_checked, copy_database, copy_settings, publish, require_file, settings, stage_in_parent,
 };
 use sha2::{Digest, Sha256};
@@ -101,14 +102,24 @@ enum Operation {
     Full { allow_partial: bool },
 }
 
-fn available(pdf: &Pdf, database: &Path, check: bool) -> Result<Option<(PathBuf, u64)>> {
-    let Some(path) = pdf.original_file(database)? else {
+fn available(
+    database: &Path,
+    external: bool,
+    original: Option<&str>,
+    expected: Option<&str>,
+) -> Result<Option<(PathBuf, u64)>> {
+    let Some(path) = catalog::original_file(database, external, original)? else {
         return Ok(None);
     };
     let Some(meta) = local_entry(&path)? else {
         return Ok(None);
     };
-    if !meta.is_file() || (check && Some(digest(&path)?) != pdf.sha256) {
+    if !meta.is_file() {
+        return Ok(None);
+    }
+    if let Some(expected) = expected
+        && digest(&path)? != expected
+    {
         return Ok(None);
     }
     Ok(Some((path, meta.len())))
@@ -116,21 +127,27 @@ fn available(pdf: &Pdf, database: &Path, check: bool) -> Result<Option<(PathBuf,
 
 impl BackupStats {
     fn add_pdf(&mut self, pdf: &Pdf, include_missing: bool) -> Result<()> {
-        if pdf.external {
+        let hash = pdf
+            .sha256
+            .as_ref()
+            .filter(|_| include_missing || pdf.bytes.is_some());
+        self.record(pdf.external, pdf.bytes, hash.cloned())
+    }
+
+    fn record(&mut self, external: bool, bytes: Option<u64>, hash: Option<String>) -> Result<()> {
+        if external {
             self.external += 1;
         } else {
             self.managed += 1;
         }
-        if let Some(size) = pdf.bytes {
+        if let Some(size) = bytes {
             self.bytes = self.bytes.checked_add(size).ok_or(Snapshot)?;
         } else {
             self.missing += 1;
         }
-        if let Some(digest) = &pdf.sha256
-            && (include_missing || pdf.bytes.is_some())
-        {
-            self.pdf_hashes.push(digest.clone());
-            self.pdf_sizes.push(pdf.bytes.unwrap_or_default());
+        if let Some(digest) = hash {
+            self.pdf_hashes.push(digest);
+            self.pdf_sizes.push(bytes.unwrap_or_default());
         }
         Ok(())
     }
@@ -170,8 +187,12 @@ impl Archive {
         for (i, pdf) in pdfs.iter_mut().enumerate() {
             // An inaccessible source counts as missing. A complete snapshot
             // still checks every copied byte against the recorded digest.
-            let candidate =
-                available(pdf, database, op == Operation::Check || partial_allowed).unwrap_or(None);
+            let expected = pdf
+                .sha256
+                .as_deref()
+                .filter(|_| op == Operation::Check || partial_allowed);
+            let candidate = available(database, pdf.external, pdf.original.as_deref(), expected)
+                .unwrap_or(None);
             if let Some((source, size)) = candidate {
                 if full {
                     let dest = staged.join(&pdf.relative);
@@ -340,6 +361,43 @@ impl SqliteStore {
     /// Estimate space and coverage using file metadata, without reading PDFs.
     pub fn backup_preflight(&self) -> Result<BackupStats> {
         self.inspect_live(Operation::Estimate)
+    }
+
+    /// Estimate reminder coverage without creating an image or reading settings
+    /// and PDF contents. Image size, fingerprint, identity and creation time
+    /// are unset. Never use this estimate to approve or prune a backup.
+    pub fn backup_reminder(path: &Path) -> Result<BackupStats> {
+        let (database, mut stats, sources) = {
+            let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            db.pragma_update(None, "trusted_schema", false)?;
+            let database = library_path(&db)?.to_owned();
+            let tx = db.transaction()?;
+            crate::migration::check_preview(&tx)?;
+            let stats = BackupStats {
+                works: tx.query_row("SELECT count(*) FROM works", [], |r| r.get::<_, i64>(0))?
+                    as u64,
+                trashed: tx.query_row("SELECT count(*) FROM trash", [], |r| r.get::<_, i64>(0))?
+                    as u64,
+                ..Default::default()
+            };
+            let mut query =
+                tx.prepare("SELECT mode,path,sha256 FROM attachments ORDER BY work_id,id")?;
+            let mut rows = query.query([])?;
+            let mut sources = Vec::new();
+            while let Some(row) = rows.next()? {
+                sources.push(Source::read(row, 0)?);
+            }
+            (database, stats, sources)
+        };
+        // Drop the reader before checking potentially slow or offline paths.
+        for source in sources {
+            // Match preflight: inaccessible files count as missing.
+            let size = available(&database, source.external, source.original.as_deref(), None)
+                .unwrap_or(None)
+                .map(|(_, bytes)| bytes);
+            stats.record(source.external, size, source.sha256)?;
+        }
+        Ok(stats)
     }
 
     /// Verify current PDF hashes before requesting partial backup consent.

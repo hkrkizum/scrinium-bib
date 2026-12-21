@@ -340,8 +340,8 @@ impl Builder {
         let has = |sql: String| format!("w.id {} IN ({sql})", if empty { "NOT" } else { "" });
         let predicate = match name {
             "pdf"=> match normalized.as_str(){
-                "yes"=>"w.id IN (SELECT work_id FROM attachments WHERE path IS NOT NULL)".into(),
-                "no"|""=>"w.id NOT IN (SELECT work_id FROM attachments WHERE path IS NOT NULL)".into(),
+                "yes"=>crate::search::HAS_PDF.into(),
+                "no"|""=>format!("NOT {}",crate::search::HAS_PDF),
                 "missing"=>"w.id IN (SELECT work_id FROM attachments WHERE path IS NULL)".into(),
                 "main"|"supplement"|"other"=>format!("w.id IN (SELECT work_id FROM attachments WHERE role={arg} AND path IS NOT NULL)"),
                 "managed"|"external"=>format!("w.id IN (SELECT work_id FROM attachments WHERE mode={arg} AND path IS NOT NULL)"),
