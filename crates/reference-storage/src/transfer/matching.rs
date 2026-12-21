@@ -1,12 +1,9 @@
-use super::{PreviewRow, Status, attachment_path, digest, format_name};
-use crate::{Result, attachments, index, read_records};
+use super::{CONFLICT, PreviewRow, Status, digest, format_name};
+use crate::{Result, index, read_records};
 use reference_domain::{Bibliography, CitationKey, Reference, ReferenceKind};
 use reference_import::{Format, ImportedRecord};
 use rusqlite::{Connection, OptionalExtension, params};
-use std::{
-    collections::{HashMap, HashSet},
-    path::Path,
-};
+use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
 pub(super) struct Seen {
@@ -33,29 +30,49 @@ fn lookup(
     work: &Bibliography,
     origin: &str,
     hash: &str,
+    exclude_additions: Option<i64>,
 ) -> Result<(Status, Option<Reference>)> {
-    let link:Option<(Option<i64>,String)>=db.query_row(
-        "SELECT work_id,fingerprint FROM import_lines WHERE origin=?1 AND decision IN ('add','update','keep')
-         ORDER BY batch DESC,position DESC LIMIT 1",[origin],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+    let link: Option<(Option<i64>, String)> = db
+        .prepare_cached(
+            "SELECT work_id,fingerprint FROM import_lines
+         WHERE origin=?1 AND decision IN ('add','update','keep') AND batch IS NOT ?2
+         ORDER BY batch DESC,position DESC LIMIT 1",
+        )?
+        .query_row(params![origin, exclude_additions], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .optional()?;
     if matches!(link, Some((None, _))) {
         return Ok((Status::Trashed, None));
     }
     let (doi, pmid) = identifiers(work);
     let mut ids = db
         .prepare_cached(
-            "SELECT id FROM search_index WHERE doi=?1 AND doi<>''
-            UNION SELECT id FROM search_index WHERE pmid=?2 AND pmid<>'' LIMIT 2",
+            "SELECT id FROM (
+                SELECT id FROM search_index WHERE doi=?1 AND doi<>''
+                UNION SELECT id FROM search_index WHERE pmid=?2 AND pmid<>''
+             ) AS hit WHERE ?3 IS NULL OR NOT EXISTS (
+                SELECT 1 FROM import_lines WHERE batch=?3 AND work_id=hit.id AND decision='add'
+             ) LIMIT 2",
         )?
-        .query_map(params![doi, pmid], |row| row.get::<_, i64>(0))?
+        .query_map(params![doi, pmid, exclude_additions], |row| {
+            row.get::<_, i64>(0)
+        })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let (id, prior) = if let Some((Some(id), fingerprint)) = link {
         (id, Some(fingerprint))
     } else {
         if ids.is_empty() {
-            ids=db.prepare_cached("SELECT w.id FROM works w WHERE w.id IN
-              (SELECT id FROM search_index WHERE title=?1) AND (w.year IS ?2 OR w.year IS NULL OR ?2 IS NULL) LIMIT 2")?
-              .query_map(params![index::normalized(&work.title),work.year],|r|r.get(0))?
-              .collect::<rusqlite::Result<Vec<_>>>()?;
+            ids = db.prepare_cached(
+                "SELECT w.id FROM works w WHERE w.id IN (SELECT id FROM search_index WHERE title=?1)
+                 AND (w.year IS ?2 OR w.year IS NULL OR ?2 IS NULL)
+                 AND (?3 IS NULL OR NOT EXISTS (
+                   SELECT 1 FROM import_lines WHERE batch=?3 AND work_id=w.id AND decision='add'
+                 )) LIMIT 2",
+            )?.query_map(
+                params![index::normalized(&work.title), work.year, exclude_additions],
+                |r| r.get(0)
+            )?.collect::<rusqlite::Result<Vec<_>>>()?;
         }
         let Some(&id) = ids.first() else {
             return Ok((Status::New, None));
@@ -83,6 +100,40 @@ fn lookup(
         Status::Ambiguous
     };
     Ok((status, existing))
+}
+
+// Compare only associations for the proposed match. The original PDF bytes
+// are checked separately when importing, without scanning unrelated files.
+fn associations(db: &Connection, existing: &Option<Reference>) -> Result<Option<String>> {
+    let Some(work) = existing else {
+        return Ok(None);
+    };
+    let state = db
+        .prepare_cached(
+            "SELECT json_group_array(json_array(id,role,mode,name,path,sha256,origin) ORDER BY id)
+         FROM attachments WHERE work_id=?1",
+        )?
+        .query_row([work.id.0], |r| r.get::<_, String>(0))?;
+    Ok(Some(digest(state.as_bytes())))
+}
+
+// An explicit Separate may refer to a duplicate within this very file.
+// Only for that decision, ignore additions made by this batch itself.
+pub(super) fn recheck(db: &Connection, row: &PreviewRow, batch: i64) -> Result<()> {
+    let (status, existing) = lookup(
+        db,
+        &row.record.work,
+        &row.origin,
+        &row.fingerprint,
+        (row.status == Status::Ambiguous).then_some(batch),
+    )?;
+    if status != row.matched
+        || existing != row.existing
+        || associations(db, &existing)? != row.associations
+    {
+        return Err(CONFLICT);
+    }
+    Ok(())
 }
 
 impl Seen {
@@ -129,7 +180,7 @@ impl Seen {
         record: ImportedRecord,
         format: Format,
         source: &str,
-        root: Option<&Path>,
+        missing: usize,
     ) -> Result<PreviewRow> {
         let fingerprint = digest(record.raw.as_bytes());
         let identity = record
@@ -141,8 +192,10 @@ impl Seen {
         let (mut status, existing) = if record.work.title.trim().is_empty() {
             (Status::Invalid, None)
         } else {
-            lookup(db, &record.work, &origin, &fingerprint)?
+            lookup(db, &record.work, &origin, &fingerprint, None)?
         };
+        let matched = status;
+        let associations = associations(db, &existing)?;
         let (doi, pmid) = identifiers(&record.work);
         let conflicting = record
             .work
@@ -195,20 +248,13 @@ impl Seen {
             key = old.citation_key.as_str().to_owned()
         }
         self.keys.insert(key.clone());
-        let missing = record
-            .attachments
-            .iter()
-            .filter(|v| {
-                root.zip(attachment_path(v))
-                    .and_then(|(base, relative)| attachments::relative_source(base, &relative).ok())
-                    .is_none_or(|(_, p)| !p.is_file())
-            })
-            .count();
         Ok(PreviewRow {
             record,
             key,
             existing,
             status,
+            matched,
+            associations,
             missing,
             origin,
             fingerprint,

@@ -1,10 +1,21 @@
 use reference_application::{LabelError, LabelStore};
 use reference_domain::{Label, LabelId, LabelKind, ReferenceId};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::{SqliteStore, StorageError, check_schema};
 
 type WriteResult<T> = Result<T, LabelError<StorageError>>;
+
+// SQLite retries a waiting writer with backoff. Without a gap, a long import
+// can repeatedly reacquire the reservation while the foreground worker sleeps.
+static WAITING: AtomicUsize = AtomicUsize::new(0);
+
+pub(super) fn yield_to_classifier() {
+    if WAITING.load(Ordering::Relaxed) > 0 {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
 
 fn storage(error: impl Into<StorageError>) -> LabelError<StorageError> {
     LabelError::Storage(error.into())
@@ -42,10 +53,12 @@ impl SqliteStore {
         &mut self,
         change: impl FnOnce(&Transaction<'_>) -> WriteResult<T>,
     ) -> WriteResult<T> {
-        let tx = self
+        WAITING.fetch_add(1, Ordering::Relaxed);
+        let reservation = self
             .db
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(storage)?;
+            .transaction_with_behavior(TransactionBehavior::Immediate);
+        WAITING.fetch_sub(1, Ordering::Relaxed);
+        let tx = reservation.map_err(storage)?;
         check_schema(&tx, false).map_err(storage)?;
         let result = change(&tx)?;
         tx.commit().map_err(storage)?;

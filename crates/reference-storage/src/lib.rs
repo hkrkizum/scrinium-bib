@@ -52,6 +52,21 @@ pub enum StorageError {
     Sqlite(#[from] rusqlite::Error),
 }
 
+impl StorageError {
+    const STALE_IMPORT: &'static str = "stale import preview";
+
+    /// Whether SQLite reported another operation holding a required lock.
+    pub fn is_busy(&self) -> bool {
+        use rusqlite::ErrorCode::{DatabaseBusy, DatabaseLocked};
+        matches!(self, Self::Sqlite(e) if matches!(e.sqlite_error_code(), Some(DatabaseBusy | DatabaseLocked)))
+    }
+
+    /// Whether the confirmed source or a matching decision needs a new preview.
+    pub fn is_stale_import(&self) -> bool {
+        matches!(self, Self::InvalidField(Self::STALE_IMPORT))
+    }
+}
+
 type Result<T> = std::result::Result<T, StorageError>;
 
 /// SQLite connection for a single library file.
