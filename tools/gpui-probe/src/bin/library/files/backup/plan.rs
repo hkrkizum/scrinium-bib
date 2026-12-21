@@ -5,7 +5,7 @@ use std::{
 };
 
 use reference_storage::{
-    BackupStats, RestoreOptions, SqliteStore, StorageError, StorageError::Snapshot,
+    BackupReview, MissingPdf, RestoreOptions, SqliteStore, StorageError, StorageError::Snapshot,
 };
 
 use crate::{
@@ -13,7 +13,7 @@ use crate::{
     files::{Outcome, snapshot, text},
 };
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Mode {
     Backup {
         zip: bool,
@@ -24,16 +24,16 @@ pub(super) enum Mode {
     },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Plan {
     pub(super) target: PathBuf,
     pub(super) mode: Mode,
 }
 
-#[derive(Clone)]
 pub(super) struct Preview {
     pub(super) plan: Plan,
-    pub(super) stats: BackupStats,
+    pub(super) review: BackupReview,
+    pub(super) changes: String,
     pub(super) needed: u64,
     pub(super) free: u64,
 }
@@ -55,12 +55,12 @@ impl Plan {
             return Err(Snapshot);
         }
         let free = fs4::available_space(&parent)?;
-        let stats = match &self.mode {
+        let review = match &self.mode {
             Mode::Backup { zip } => {
                 if *zip && target.with_added_extension("zip").try_exists()? {
                     return Err(Snapshot);
                 }
-                SqliteStore::open_existing(db)?.full_backup_preflight()?
+                SqliteStore::open_existing(db)?.review_backup()?
             }
             Mode::Restore { source, options } => {
                 for resource in std::iter::once(source).chain(options.rescue.iter()) {
@@ -68,7 +68,7 @@ impl Plan {
                         return Err(Snapshot);
                     }
                 }
-                SqliteStore::restore_preflight(source, options)?
+                SqliteStore::review_restore(source, options)?
             }
         };
         let copies = if matches!(self.mode, Mode::Backup { zip: true }) {
@@ -76,42 +76,98 @@ impl Plan {
         } else {
             1
         };
+        let stats = review.stats();
         let needed = stats
             .database_bytes
             .saturating_add(stats.bytes)
             .saturating_mul(copies);
         Ok(Preview {
             plan: self.clone(),
-            stats,
+            review,
+            changes: String::new(),
             needed,
             free,
         })
     }
 }
 
+pub(super) fn describe(pdf: &MissingPdf) -> String {
+    let hash = pdf
+        .sha256
+        .as_deref()
+        .unwrap_or_else(|| backups::word("unknown"));
+    let name: String = pdf
+        .name
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(100)
+        .collect();
+    format!("#{}   #{}   {:.12}   {}", pdf.work_id, pdf.id, hash, name)
+}
+
+fn difference(items: &[MissingPdf], other: &[MissingPdf], key: &'static str) -> Option<String> {
+    let mut changed = items.iter().filter(|item| {
+        other
+            .binary_search_by_key(&(item.work_id, item.id), |p| (p.work_id, p.id))
+            .ok()
+            .is_none_or(|index| &other[index] != *item)
+    });
+    let first = describe(changed.next()?);
+    let remaining = changed.count();
+    let mut message = format!("{}   {first}", backups::word(key));
+    if remaining > 0 {
+        message.push_str(&format!(
+            "  {} {remaining}{}",
+            backups::word("missing-rest"),
+            text("unit")
+        ));
+    }
+    Some(message)
+}
+
 impl Preview {
+    /// Never retry a write. Show an updated preflight for a separate confirmation.
+    pub(super) fn recheck(&self, db: &Path) -> Option<Self> {
+        let mut next = self.plan.check(db).ok()?;
+        if self.review == next.review {
+            return None;
+        }
+        let before = self.review.missing();
+        let after = next.review.missing();
+        next.changes = [
+            difference(after, before, "missing-more"),
+            difference(before, after, "missing-less"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("\n");
+        if next.changes.is_empty() {
+            next.changes = backups::word("missing-change").into();
+        }
+        Some(next)
+    }
+
     pub(super) fn execute(
         &self,
         db: &Path,
         allow_partial: bool,
         progress: impl Fn(u64, u64),
     ) -> Result<Outcome, StorageError> {
-        if (self.stats.missing > 0) != allow_partial || self.needed > self.free {
+        if (self.review.stats().missing > 0) != allow_partial || self.needed > self.free {
             return Err(Snapshot);
         }
         let target = &self.plan.target;
-        // Do not carry partial consent over to a different missing set.
-        if allow_partial {
-            let mut checked = self.plan.check(db)?.stats;
-            checked.created = self.stats.created;
-            if checked != self.stats {
-                return Err(Snapshot);
-            }
-        }
         match &self.plan.mode {
             Mode::Backup { zip } => {
-                let report =
-                    SqliteStore::open_existing(db)?.full_backup(target, allow_partial, progress)?;
+                let report = SqliteStore::open_existing(db)?.full_backup_reviewed(
+                    target,
+                    &self.review,
+                    progress,
+                )?;
                 let saved = SqliteStore::verify_backup(target)?;
                 let mut done = snapshot(
                     report,
@@ -139,7 +195,7 @@ impl Preview {
             Mode::Restore { source, options } => {
                 let mut options = options.clone();
                 options.allow_partial = allow_partial;
-                let report = backups::restore(db, source, target, &options)?;
+                let report = backups::restore(db, source, target, &options, &self.review)?;
                 let message = if report.missing > 0 {
                     "partial-restored"
                 } else {

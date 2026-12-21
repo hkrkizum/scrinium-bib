@@ -4,9 +4,9 @@
 use std::sync::Arc;
 
 use gpui::{
-    Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, HitboxBehavior, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Window, canvas, fill,
-    point, prelude::*, px, rgba, size,
+    Bounds, Context, CursorStyle, DispatchPhase, HitboxBehavior, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Window, canvas, fill, point,
+    prelude::*, px, rgba, size,
 };
 use serde::{Deserialize, Serialize};
 
@@ -164,7 +164,7 @@ impl Reader {
             && let Some(page) = self.cache.get(&selection.page)
             && let Some(text) = selection.text(selection.page, &page.layer)
         {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            crate::style_clipboard::plain(text, cx);
         }
     }
 

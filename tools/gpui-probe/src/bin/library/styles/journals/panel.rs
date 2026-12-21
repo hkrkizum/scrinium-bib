@@ -261,7 +261,9 @@ impl Panel {
                                         .px_2()
                                         .justify_center()
                                         .rounded_md()
-                                        .when(this.selected == Some(i), |row| row.bg(rgb(0xe2f3ee)))
+                                        .when(this.selected == Some(i), |row| {
+                                            row.bg(rgb(crate::view::TINT))
+                                        })
                                         .child(div().truncate().child(entry.title.clone()))
                                         .child(
                                             div()
@@ -376,7 +378,7 @@ impl Panel {
                     .flex_1()
                     .min_w_0()
                     .text_size(px(13.))
-                    .text_color(rgb(if error { 0xb43527 } else { ACCENT }))
+                    .text_color(rgb(if error { crate::view::ERROR } else { ACCENT }))
                     .child(text),
             )
             .child(

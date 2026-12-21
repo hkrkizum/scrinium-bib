@@ -107,7 +107,7 @@ impl Browser {
                 .px_2()
                 .border_b_1()
                 .border_color(rgb(LINE))
-                .when(checked, |row| row.bg(rgb(0xe2f3ee)))
+                .when(checked, |row| row.bg(rgb(crate::view::TINT)))
                 .child(
                     div()
                         .w(px(24.))

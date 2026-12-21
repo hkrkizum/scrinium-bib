@@ -33,11 +33,11 @@ fn keys(page: &SearchPage) -> Vec<&str> {
 }
 
 #[test]
-fn crossing_the_fts_candidate_limit_keeps_exact_matches_and_sort_order() -> TestResult {
+fn identifiers_do_not_match_longer_identifiers_sharing_a_prefix() -> TestResult {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("library.sqlite");
     let mut library = Library::new(SqliteStore::open(&path)?);
-    // One more phrase candidate than the cutoff. Only two are exact identifiers.
+    // Only two records have an exact identifier.
     rusqlite::Connection::open(&path)?.execute_batch(
         "WITH RECURSIVE seq(n) AS (
             SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 2049
@@ -65,6 +65,42 @@ fn crossing_the_fts_candidate_limit_keeps_exact_matches_and_sort_order() -> Test
     })?;
     assert_eq!(page.total, 2);
     assert_eq!(keys(&page), ["k1"]);
+    Ok(())
+}
+
+#[test]
+fn the_bounded_phrase_probe_does_not_truncate_dense_queries() -> TestResult {
+    use reference_application::{ListScope, PdfFilter};
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite");
+    let mut library = Library::new(SqliteStore::open(&path)?);
+    rusqlite::Connection::open(&path)?.execute_batch(
+        "WITH RECURSIVE seq(n) AS (
+            SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 2050
+         )
+         INSERT INTO works(citation_key,kind,title,year)
+         SELECT 'k' || n,'report',
+           CASE WHEN n<=2048 THEN 'Unique group common'
+                WHEN n=2049 THEN 'Group common' ELSE 'Common' END,n FROM seq",
+    )?;
+    for (term, total) in [("unique", 2048), ("group", 2049), ("common", 2050)] {
+        let query = SearchRequest {
+            sort: SearchSort::YearDescending,
+            offset: 1,
+            limit: 2,
+            ..request(SearchFilter::TitleContains(term))
+        };
+        let page = library.search(query)?;
+        assert_eq!(page.total, total);
+        assert_eq!(
+            keys(&page),
+            [format!("k{}", total - 1), format!("k{}", total - 2)]
+        );
+        let ids = library.list_index(query, ListScope::Active(None))?.ids;
+        assert_eq!(ids.len() as u64, total);
+        assert!(ids.iter().map(|id| id.0).eq((1..=total as i64).rev()));
+        assert!(SqliteStore::read_batch_index(&path, query, None, PdfFilter::All)?.is_none());
+    }
     Ok(())
 }
 

@@ -1,6 +1,9 @@
 //! Settings for the style being compared. Nothing is written from this panel.
 
 mod controls;
+mod examples;
+#[cfg(test)]
+mod examples_test;
 mod model;
 mod types;
 
@@ -30,8 +33,31 @@ use crate::view::ACCENT;
 
 const LINE: u32 = 0xdce3e8;
 const MUTED: u32 = 0x566976;
-const ERROR: u32 = 0xa03726;
+const ERROR: u32 = crate::view::ERROR;
 type Inputs = BTreeMap<Field, Entity<InputState>>;
+
+pub(super) fn example_error(error: reference_citation::Error) -> String {
+    match error {
+        reference_citation::Error::Invalid(message)
+            if message == "Style produced empty text"
+                || message.ends_with("(Style produced empty text)") =>
+        {
+            label("example-empty").into()
+        }
+        reference_citation::Error::Invalid(message)
+            if message.starts_with("Only disabled fields in layout for ") =>
+        {
+            label("example-disabled").into()
+        }
+        error => format!("{} {error}", label("compare")),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Example {
+    kind: &'static str,
+    sparse: bool,
+}
 
 pub(super) struct Draft {
     history: History,
@@ -85,6 +111,10 @@ fn controls(state: &State, window: &mut Window, cx: &mut Context<Manager>) -> In
 }
 
 impl Draft {
+    pub(super) fn example(&self) -> Option<Example> {
+        self.history.example()
+    }
+
     pub(super) fn new(
         options: Options,
         layouts: Layouts,
@@ -147,6 +177,7 @@ impl Manager {
         if self.busy || draft.composing(cx) {
             return;
         }
+        let previous = draft.example();
         if draft.history.edit(edit) {
             self.preview = None;
             self.status.clear();
@@ -157,6 +188,18 @@ impl Manager {
         let state = &draft.history.current;
         if state.tab == Tab::Custom && !state.slots().is_empty() {
             draft.fields_scroll.scroll_to_item(state.index);
+        }
+        if draft.example() != previous {
+            // A comparison for another type must never enable Save here.
+            self.preview = None;
+            self.comparison = None;
+            self.plan = None;
+            self.status.clear();
+            if draft.history.changed() && draft.values(cx).is_ok() {
+                self.compare(cx);
+            } else {
+                self.refresh(cx);
+            }
         }
         cx.notify();
     }

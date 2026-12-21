@@ -4,6 +4,7 @@
 pub mod advanced;
 mod attachments;
 mod backup;
+pub mod duplicates;
 mod index;
 mod labels;
 mod metadata;
@@ -18,7 +19,8 @@ mod viewport;
 mod writers;
 
 pub use crate::attachments::{Attachment, AttachmentMode, AttachmentReview, AttachmentRole};
-pub use crate::backup::{BackupReport, BackupStats, RestoreOptions};
+pub use crate::attachments::{AttachmentAudit, AttachmentHealth, AttachmentMatch};
+pub use crate::backup::{BackupReport, BackupReview, BackupStats, MissingPdf, RestoreOptions};
 
 use std::path::Path;
 

@@ -69,6 +69,8 @@ pub struct Rendered {
     pub citations: Vec<RichText>,
     /// Unique works in bibliography order, including labels.
     pub bibliography: Vec<RichText>,
+    /// Source IDs in exactly the same order as the rendered bibliography.
+    pub bibliography_ids: Vec<ReferenceId>,
     /// Metadata or formatting issues to review.
     pub warnings: Vec<Warning>,
     /// Whether to indent continuation lines.

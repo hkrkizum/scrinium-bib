@@ -604,3 +604,581 @@ fn missing_library_at_confirmation_is_not_replaced_with_an_empty_one() -> TestRe
     assert!(!db.exists());
     Ok(())
 }
+
+fn replay_separated_sources(format: Format, data: &str) -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("library");
+    let file = tmp.path().join("input");
+    let library = Library::new(SqliteStore::open(&db)?);
+    fs::write(&file, data)?;
+    let read = || transfer::preview(&db, &file, format, "same-source", None);
+    let first = read()?;
+    assert_eq!(first.rows.len(), 2);
+    let cancel = AtomicBool::new(false);
+    let saved = transfer::apply(
+        &db,
+        &first,
+        &[Action::Insert, Action::Separate],
+        &cancel,
+        |_| {},
+    )?;
+    assert_eq!(saved.added, 2);
+    let records = library.list()?;
+    let replay = read()?;
+    assert_eq!(replay.rows.len(), 2);
+    for row in &replay.rows {
+        // An ambiguous replay can be held for review. Never offer a write
+        // to a different work solely because its source ID was seen last.
+        if row.status == Status::Ambiguous {
+            continue;
+        }
+        let expected = records
+            .iter()
+            .find(|r| r.bibliography.title == row.record.work.title)
+            .ok_or("missing original")?;
+        assert_eq!(
+            row.existing.as_ref().map(|r| r.id),
+            Some(expected.id),
+            "{}",
+            row.record.work.title
+        );
+        assert_eq!(row.status, Status::Existing);
+    }
+    Ok(())
+}
+
+#[test]
+fn review041_ris_replays_each_separated_source_on_its_own_work() -> TestResult {
+    replay_separated_sources(
+        Format::Ris,
+        "TY  - JOUR\nID  - A\nTI  - Alpha\nER  -\nTY  - JOUR\nID  - A\nTI  - Beta\nER  -\n",
+    )
+}
+
+#[test]
+fn review041_endnote_replays_each_separated_source_on_its_own_work() -> TestResult {
+    let record = r#"<record><rec-number>31</rec-number>
+    <foreign-keys><key app="EN" db-id="Demo">31</key></foreign-keys>
+    <ref-type name="Journal Article">17</ref-type><titles><title>Alpha</title></titles></record>"#;
+    let second = record.replace("Alpha", "Beta");
+    replay_separated_sources(
+        Format::EndNoteXml,
+        &format!("<xml><records>{record}{second}</records></xml>"),
+    )
+}
+
+#[test]
+fn review041_bibtex_referenced_macro_change_is_visible_on_replay() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("library");
+    let file = tmp.path().join("input.bib");
+    let _store = SqliteStore::open(&db)?;
+    let data = "@string{j=\"Old\"}\n@article{k,title={Study},journal=j}\n";
+    fs::write(&file, data)?;
+    let read = || transfer::preview(&db, &file, Format::BibTex, "test", None);
+    transfer::apply(
+        &db,
+        &read()?,
+        &[Action::Insert],
+        &AtomicBool::new(false),
+        |_| {},
+    )?;
+    fs::write(&file, data.replace("Old", "New"))?;
+    let replay = read()?;
+    let row = &replay.rows[0];
+    assert_eq!(row.record.work.container_title.as_deref(), Some("New"));
+    assert_eq!(
+        row.existing
+            .as_ref()
+            .and_then(|w| w.bibliography.container_title.as_deref()),
+        Some("Old")
+    );
+    assert_eq!(row.status, Status::Changed);
+    Ok(())
+}
+
+const ALPHA: &str = "TY  - JOUR\nID  - A\nTI  - Alpha\nER  -\n";
+const BETA: &str = "TY  - JOUR\nID  - A\nTI  - Beta\nER  -\n";
+
+#[test]
+fn separated_history_survives_reorder_edits_stale_confirm_and_deletion() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library");
+    let file = dir.path().join("records.ris");
+    let mut library = Library::new(SqliteStore::open(&db)?);
+    let cancel = AtomicBool::new(false);
+    fs::write(&file, format!("{ALPHA}{BETA}"))?;
+    transfer::apply(
+        &db,
+        &preview(&db, &file)?,
+        &[Action::Insert, Action::Separate],
+        &cancel,
+        |_| {},
+    )?;
+    let saved = library.list()?;
+    let (alpha, beta) = (&saved[0], &saved[1]);
+    fs::write(&file, format!("{BETA}{ALPHA}"))?;
+    let reversed = preview(&db, &file)?;
+    for (row, expected) in reversed.rows.iter().zip([beta, alpha]) {
+        assert_eq!(row.status, Status::Existing);
+        assert_eq!(row.existing.as_ref(), Some(expected));
+        assert_eq!(row.key, expected.citation_key.as_str());
+    }
+    transfer::apply(&db, &reversed, &[Action::Keep; 2], &cancel, |_| {})?;
+    fs::write(&file, ALPHA.replace("Alpha", "Revised"))?;
+    let unknown = preview(&db, &file)?;
+    assert_eq!(unknown.rows[0].status, Status::Ambiguous);
+    assert!(unknown.rows[0].existing.is_none());
+    assert!(transfer::apply(&db, &unknown, &[Action::Update], &cancel, |_| {}).is_err());
+    assert_eq!(library.list()?, saved);
+
+    fs::write(&file, format!("{ALPHA}{BETA}"))?;
+    let stale = preview(&db, &file)?;
+    let mut local = alpha.bibliography.clone();
+    local.title = "Local".into();
+    library.edit(alpha, &local)?;
+    assert!(transfer::apply(&db, &stale, &[Action::Keep; 2], &cancel, |_| {}).is_err());
+    let fresh = preview(&db, &file)?;
+    assert_eq!(fresh.rows[0].status, Status::Existing);
+    assert_eq!(
+        fresh.rows[0].existing.as_ref().map(|r| &r.bibliography),
+        Some(&local)
+    );
+    library.move_to_trash(&[alpha.id])?;
+    assert_eq!(preview(&db, &file)?.rows[0].status, Status::Trashed);
+    let conn = rusqlite::Connection::open(&db)?;
+    library.delete_permanently(&[reference_application::TrashEntry {
+        work_id: alpha.id,
+        id: conn.query_row("SELECT id FROM trash", [], |r| r.get(0))?,
+    }])?;
+    let replay = preview(&db, &file)?;
+    assert_eq!(replay.rows[0].status, Status::Trashed);
+    assert!(replay.rows[0].existing.is_none());
+    assert_eq!(replay.rows[1].status, Status::Existing);
+    assert_eq!(replay.rows[1].existing.as_ref(), Some(beta));
+    Ok(())
+}
+
+#[test]
+fn a_repeated_source_never_offers_to_replace_the_only_prior_before_its_exact_replay() -> TestResult
+{
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library");
+    let file = dir.path().join("records.ris");
+    let _store = SqliteStore::open(&db)?;
+    fs::write(&file, ALPHA)?;
+    let cancel = AtomicBool::new(false);
+    transfer::apply(
+        &db,
+        &preview(&db, &file)?,
+        &[Action::Insert],
+        &cancel,
+        |_| {},
+    )?;
+    fs::write(&file, format!("{BETA}{ALPHA}"))?;
+    let rows = preview(&db, &file)?.rows;
+    assert_eq!(rows[0].status, Status::Ambiguous);
+    assert_eq!(rows[1].status, Status::Existing);
+    Ok(())
+}
+
+#[test]
+fn identical_separated_sources_are_not_disambiguated_by_insertion_order() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library");
+    let file = dir.path().join("records.ris");
+    let _store = SqliteStore::open(&db)?;
+    fs::write(&file, format!("{ALPHA}{ALPHA}"))?;
+    transfer::apply(
+        &db,
+        &preview(&db, &file)?,
+        &[Action::Insert, Action::Separate],
+        &AtomicBool::new(false),
+        |_| {},
+    )?;
+    fs::write(&file, ALPHA)?;
+    let replay = preview(&db, &file)?;
+    assert_eq!(replay.rows[0].status, Status::Ambiguous);
+    assert!(replay.rows[0].existing.is_none());
+    Ok(())
+}
+
+#[test]
+fn expanded_bibtex_values_drive_replay_without_changing_raw_entries_or_legacy_keys() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library");
+    let file = dir.path().join("input.bib");
+    let mut library = Library::new(SqliteStore::open(&db)?);
+    let entry = "@article{k,title={Study},journal=j,year=2020}";
+    let data = format!(
+        "@string{{p=\"Old\"}}\n@string{{j=p # \" Journal\"}}\n@string{{unused=\"One\"}}\n{entry}"
+    );
+    let read = || transfer::preview(&db, &file, Format::BibTex, "test", None);
+    let cancel = AtomicBool::new(false);
+    fs::write(&file, &data)?;
+    let first = read()?;
+    assert_eq!(first.rows[0].record.raw, entry);
+    transfer::apply(&db, &first, &[Action::Insert], &cancel, |_| {})?;
+    let item = library.list()?.remove(0);
+    let mut local = item.bibliography.clone();
+    local.title = "Private".into();
+    library.edit(&item, &local)?;
+    fs::write(&file, data.replace("One", "Two"))?;
+    let unchanged = read()?;
+    assert_eq!(unchanged.rows[0].status, Status::Existing);
+    assert_eq!(unchanged.rows[0].key, "k");
+    fs::write(&file, data.replace("Old", "New"))?;
+    assert_eq!(read()?.rows[0].status, Status::Changed);
+    // Simulate a pre-upgrade entry with a fingerprint of the raw record only.
+    let conn = rusqlite::Connection::open(&db)?;
+    use sha2::{Digest, Sha256};
+    let legacy: String = Sha256::digest(entry.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    conn.execute("UPDATE import_lines SET fingerprint=?1", [legacy])?;
+    let upgraded = read()?;
+    assert_eq!(upgraded.rows[0].status, Status::Changed);
+    assert_eq!(
+        upgraded.rows[0].existing.as_ref().map(|r| r.id),
+        Some(item.id)
+    );
+    transfer::apply(&db, &upgraded, &[Action::Keep], &cancel, |_| {})?;
+    assert_eq!(read()?.rows[0].status, Status::Existing);
+    assert_eq!(library.list()?[0].bibliography, local);
+    assert_eq!(transfer::original(&db, item.id)?.as_deref(), Some(entry));
+    Ok(())
+}
+
+#[test]
+fn conflicting_writes_to_the_same_target_stop_before_batch_or_attachment_writes() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library");
+    let file = dir.path().join("input.ris");
+    let library = Library::new(SqliteStore::open(&db)?);
+    let cancel = AtomicBool::new(false);
+    let alias = ALPHA.replace("ID  - A", "ID  - B");
+    for (input, action) in [(ALPHA, Action::Insert), (alias.as_str(), Action::Keep)] {
+        fs::write(&file, input)?;
+        transfer::apply(&db, &preview(&db, &file)?, &[action], &cancel, |_| {})?;
+    }
+    let saved = library.list()?;
+    let history = transfer::history(&db)?;
+    fs::write(&file, format!("{BETA}{alias}"))?;
+    let plan = preview(&db, &file)?;
+    assert_eq!(plan.rows[0].status, Status::Changed);
+    assert_eq!(plan.rows[1].status, Status::Existing);
+    assert!(transfer::apply(&db, &plan, &[Action::Update, Action::Keep], &cancel, |_| {}).is_err());
+    assert_eq!(transfer::history(&db)?, history);
+    assert_eq!(library.list()?, saved);
+    Ok(())
+}
+
+use transfer::{Field, Selection, Selections};
+
+fn selected_metadata(row: &transfer::PreviewRow, name: &str, value: &str) -> TestResult<Field> {
+    Ok(Field::Metadata(
+        row.record
+            .work
+            .metadata
+            .iter()
+            .position(|m| m.name == name && m.value == value)
+            .ok_or("missing source field")?,
+    ))
+}
+
+#[test]
+fn reconcile_preserves_private_fields_and_allows_individual_keyword_and_title_choices() -> TestResult
+{
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library");
+    let file = dir.path().join("records.ris");
+    let library = Library::new(SqliteStore::open(&db)?);
+    let cancel = AtomicBool::new(false);
+    fs::write(
+        &file,
+        ALPHA.replace("ER  -", "N1  - Private\nKW  - Local\nVL  - 3\nER  -"),
+    )?;
+    transfer::apply(
+        &db,
+        &preview(&db, &file)?,
+        &[Action::Insert],
+        &cancel,
+        |_| {},
+    )?;
+    let saved = library.list()?.remove(0);
+    fs::write(&file, BETA.replace("ER  -","KW  - Local\nKW  - First\nKW  - Second\nN1  - Incoming\nVL  - 4\nAB  - New abstract\nER  -"))?;
+    let plan = preview(&db, &file)?;
+    let row = &plan.rows[0];
+    let mut selected = row.fill_blanks();
+    assert_eq!(selected, Selection::from([Field::Abstract]));
+    selected.extend([
+        Field::Title,
+        selected_metadata(row, "keyword", "Second")?,
+        selected_metadata(row, "volume", "4")?,
+    ]);
+    let result = row.reconciled(&selected)?;
+    assert_eq!(result.title, "Beta");
+    assert_eq!(result.abstract_text.as_deref(), Some("New abstract"));
+    let values = |name: &str| {
+        result
+            .metadata
+            .iter()
+            .filter(|f| f.name == name)
+            .map(|f| f.value.as_str())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(values("keyword"), ["Local", "Second"]);
+    assert_eq!(values("notes"), ["Private"]);
+    assert_eq!(values("volume"), ["4"]);
+    assert_eq!(library.list()?, std::slice::from_ref(&saved));
+    let changes = Selections::from([(0, selected)]);
+    let summary =
+        transfer::apply_with_fields(&db, &plan, &[Action::Reconcile], &changes, &cancel, |_| {})?;
+    assert_eq!((summary.matched, summary.updated, summary.added), (1, 1, 0));
+    let after = library.list()?.remove(0);
+    assert_eq!(after.bibliography, result);
+    assert_eq!(
+        (after.id, after.citation_key),
+        (saved.id, saved.citation_key)
+    );
+    let replay = preview(&db, &file)?;
+    assert_eq!(replay.rows[0].status, Status::Existing);
+    assert!(replay.rows[0].fill_blanks().is_empty());
+    assert!(
+        replay.rows[0]
+            .reconciled(&Selection::from([selected_metadata(
+                row, "keyword", "Second"
+            )?]))
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn cross_format_enrichment_uses_unambiguous_ids_and_relinks_affiliations() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library");
+    let file = dir.path().join("records");
+    let mut library = Library::new(SqliteStore::open(&db)?);
+    let cancel = AtomicBool::new(false);
+    let source = "TY  - JOUR\nID  - X\nTI  - Local\nDO  - https://doi.org/10.1000/Alpha\nAU  - Li, Jin\nAU  - Mori, Rei\nER  -\n";
+    fs::write(&file, source)?;
+    transfer::apply(
+        &db,
+        &preview(&db, &file)?,
+        &[Action::Insert],
+        &cancel,
+        |_| {},
+    )?;
+    let before = library.list()?.remove(0);
+    let mut work = before.bibliography.clone();
+    work.metadata.push(reference_domain::MetadataField {
+        name: "affiliation".into(),
+        value: "Local lab".into(),
+        author: Some(0),
+    });
+    library.edit(&before, &work)?;
+    let incoming = "PMID- 42\nTI  - Alpha\nFAU - Mori, Rei\nAD  - Overseas\nFAU - Li, Jin\nAD  - New lab\nAID - 10.1000/alpha [doi]\n";
+    fs::write(&file, incoming)?;
+    let read = || transfer::preview(&db, &file, Format::Nbib, "pubmed", None);
+    let plan = read()?;
+    let row = &plan.rows[0];
+    assert_eq!(row.status, Status::Ambiguous);
+    let mut choices = row.fill_blanks();
+    assert_eq!(
+        choices,
+        Selection::from([
+            Field::Pmid,
+            selected_metadata(row, "affiliation", "Overseas")?
+        ])
+    );
+    let filled = row.reconciled(&choices)?;
+    assert_eq!(filled.title, "Local");
+    assert_eq!(filled.authors, work.authors);
+    assert_eq!(
+        filled.metadata.last().ok_or("new affiliation")?.author,
+        Some(1)
+    );
+    choices.extend([
+        Field::Authors,
+        selected_metadata(row, "affiliation", "New lab")?,
+    ]);
+    let merged = row.reconciled(&choices)?;
+    assert_eq!(merged.authors, row.record.work.authors);
+    assert_eq!(merged.doi, work.doi);
+    assert_eq!(
+        merged
+            .metadata
+            .iter()
+            .filter(|m| m.name == "affiliation")
+            .map(|m| (m.author, m.value.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (Some(1), "Local lab"),
+            (Some(0), "Overseas"),
+            (Some(1), "New lab")
+        ]
+    );
+    let changes = Selections::from([(0, choices)]);
+    transfer::apply_with_fields(&db, &plan, &[Action::Reconcile], &changes, &cancel, |_| {})?;
+    assert_eq!(library.list()?.len(), 1);
+    assert_eq!(library.list()?[0].bibliography, merged);
+    assert_eq!(read()?.rows[0].status, Status::Existing);
+    assert_eq!(
+        transfer::original(&db, before.id)?.as_deref(),
+        Some(incoming)
+    );
+    for invalid in [
+        incoming.replace("FAU - Li, Jin\n", ""),
+        incoming.replace("FAU - Li, Jin", "FAU - Li, Jin\nFAU - Li, Jin"),
+    ] {
+        fs::write(&file, invalid)?;
+        let replay = read()?;
+        assert!(
+            replay.rows[0]
+                .reconciled(&Selection::from([Field::Authors]))
+                .is_err()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn reconciliation_rejects_weak_or_conflicting_matches_stale_decisions_and_forged_fields()
+-> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library");
+    let file = dir.path().join("records");
+    let mut library = Library::new(SqliteStore::open(&db)?);
+    let cancel = AtomicBool::new(false);
+    let bib = "@article{k,title={Article},pmid={42},doi={10.1000/a}}";
+    fs::write(&file, bib)?;
+    let plan = transfer::preview(&db, &file, Format::BibTex, "source", None)?;
+    transfer::apply(&db, &plan, &[Action::Insert], &cancel, |_| {})?;
+    let read = || transfer::preview(&db, &file, Format::Ris, "another-source", None);
+    let selections = Selections::from([(0, Selection::from([Field::Abstract]))]);
+    for id in [
+        "",
+        "DO  - 10.1000/b\n",
+        "DO  - 10.1000/a\nDO  - 10.1000/b\n",
+    ] {
+        fs::write(
+            &file,
+            format!("TY  - JOUR\nTI  - Article\n{id}AB  - Incoming\nER  -\n"),
+        )?;
+        let plan = read()?;
+        assert!(plan.rows[0].fill_blanks().is_empty());
+        assert!(
+            transfer::apply_with_fields(
+                &db,
+                &plan,
+                &[Action::Reconcile],
+                &selections,
+                &cancel,
+                |_| {}
+            )
+            .is_err()
+        );
+    }
+    fs::write(
+        &file,
+        "TY  - JOUR\nTI  - Article\nDO  - 10.1000/a\nAB  - Incoming\nER  -\n",
+    )?;
+    let plan = read()?;
+    assert!(plan.rows[0].fill_blanks().contains(&Field::Abstract));
+    for fields in [
+        Selection::new(),
+        Selection::from([Field::Metadata(999)]),
+        Selection::from([Field::Doi]),
+    ] {
+        assert!(
+            transfer::apply_with_fields(
+                &db,
+                &plan,
+                &[Action::Reconcile],
+                &Selections::from([(0, fields)]),
+                &cancel,
+                |_| {}
+            )
+            .is_err()
+        );
+    }
+    assert!(transfer::apply(&db, &plan, &[Action::Reconcile], &cancel, |_| {}).is_err());
+    let item = library.list()?.remove(0);
+    let mut changed = item.bibliography.clone();
+    changed.title = "Changed elsewhere".into();
+    library.edit(&item, &changed)?;
+    assert!(
+        transfer::apply_with_fields(
+            &db,
+            &plan,
+            &[Action::Reconcile],
+            &selections,
+            &cancel,
+            |_| {}
+        )
+        .is_err()
+    );
+    assert_eq!(library.list()?[0].bibliography, changed);
+    assert_eq!(transfer::history(&db)?.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_local_conflicting_identifier_cannot_be_enriched_by_only_its_first_doi() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library");
+    let file = dir.path().join("source");
+    let library = Library::new(SqliteStore::open(&db)?);
+    let cancel = AtomicBool::new(false);
+    fs::write(
+        &file,
+        "TY  - JOUR\nTI  - First\nDO  - 10.0000/one\nDO  - 10.0000/two\nER  -\n",
+    )?;
+    transfer::apply(
+        &db,
+        &preview(&db, &file)?,
+        &[Action::Separate],
+        &cancel,
+        |_| {},
+    )?;
+    let before = library.list()?;
+    fs::write(
+        &file,
+        "PMID- 456\nTI  - Incoming\nAID - 10.0000/one [doi]\n",
+    )?;
+    let plan = transfer::preview(&db, &file, Format::Nbib, "incoming", None)?;
+    assert_eq!(plan.rows[0].status, Status::Ambiguous);
+    assert!(plan.rows[0].fill_blanks().is_empty());
+    assert!(plan.rows[0].changes(&Selection::new()).is_empty());
+    assert!(
+        transfer::apply_with_fields(
+            &db,
+            &plan,
+            &[Action::Reconcile],
+            &Selections::from([(0, Selection::from([Field::Pmid]))]),
+            &cancel,
+            |_| {}
+        )
+        .is_err()
+    );
+    assert_eq!(library.list()?, before);
+    Ok(())
+}
+
+#[test]
+fn same_name_authors_keep_source_positions_only_when_adopting_the_complete_list() -> TestResult {
+    let incoming = reference_import::parse(
+        Format::Nbib,
+        b"PMID- 90\nTI  - Example\nFAU - Kim, Jun\nAD  - Lab A\nFAU - Kim, Jun\nAD  - Lab B\n",
+    )?
+    .remove(0)
+    .work;
+    let mut current = incoming.clone();
+    current.metadata.clear();
+    assert_eq!(transfer::fill_missing(&current, &incoming), current);
+    current.authors.clear();
+    assert_eq!(transfer::fill_missing(&current, &incoming), incoming);
+    Ok(())
+}

@@ -1,5 +1,6 @@
 //! Preview and confirm a transfer without blocking the library window.
 mod profiles;
+mod reconcile;
 
 use gpui::{
     Bounds, Context, Div, Entity, EventEmitter, FontWeight, PathPromptOptions, Window,
@@ -17,7 +18,7 @@ use reference_domain::{Author, Bibliography, ReferenceId, field_name_ja};
 use reference_import::Format;
 use reference_storage::{
     StorageError,
-    transfer::{self, Action, Preview, PreviewRow, Status, Summary},
+    transfer::{self, Action, Preview, PreviewRow, Selections, Status, Summary},
 };
 use std::{
     collections::BTreeMap,
@@ -33,7 +34,7 @@ use crate::{LibraryView, config, label, presets::Presets, view::ACCENT};
 
 const LINE: u32 = 0xdce3e8;
 const MUTED: u32 = 0x566976;
-const WARNING: u32 = 0x9f431c;
+const WARNING: u32 = crate::view::ERROR;
 const FORMATS: [(&str, Format); 4] = [
     ("NBIB", Format::Nbib),
     ("EndNote XML", Format::EndNoteXml),
@@ -85,7 +86,7 @@ pub(super) fn open_import(db: PathBuf, library: &Window, cx: &mut Context<Librar
             cx,
         ))),
         window_min_size: Some(size(px(880.), px(580.))),
-        ..Default::default()
+        ..crate::window_options()
     };
     let task = gpui_kit::open_window(options, cx, move |window, cx| {
         window.set_window_title(label("import-title"));
@@ -122,7 +123,13 @@ fn source_id(file: &Path, name: &str) -> String {
 }
 
 fn may_apply(actions: &[Action], confirmed: bool) -> bool {
-    actions.iter().any(|a| *a != Action::Skip) && (confirmed || !actions.contains(&Action::Update))
+    actions.iter().any(|a| *a != Action::Skip) && (confirmed || !changes_existing(actions))
+}
+
+fn changes_existing(actions: &[Action]) -> bool {
+    actions
+        .iter()
+        .any(|a| matches!(a, Action::Update | Action::Reconcile))
 }
 
 fn status_text(status: Status) -> &'static str {
@@ -137,14 +144,15 @@ fn status_text(status: Status) -> &'static str {
     })
 }
 
-fn action_key(action: Action) -> &'static str {
-    match action {
+fn action_text(action: Action) -> &'static str {
+    label(match action {
         Action::Skip => "import-skip",
         Action::Keep => "import-keep",
         Action::Update => "import-update",
+        Action::Reconcile => return reconcile::text("action"),
         Action::Separate => "import-separate",
         Action::Insert => "import-insert",
-    }
+    })
 }
 
 enum Request {
@@ -154,7 +162,7 @@ enum Request {
         source: String,
         root: Option<PathBuf>,
     },
-    Apply(Arc<Preview>, Vec<Action>),
+    Apply(Arc<Preview>, Vec<Action>, Selections),
     History,
     Original(ReferenceId),
 }
@@ -207,13 +215,13 @@ impl Request {
                 .map(|p| Reply::Preview(Arc::new(p)))
                 .map_err(|error| import_error(error, "import-read-error"))
             }
-            Self::Apply(plan, actions) => {
+            Self::Apply(plan, actions, fields) => {
                 let count = actions
                     .iter()
                     .filter(|&&action| action != Action::Skip)
                     .count();
                 crate::backups::before_import(db, count).map_err(|_| "profile-backup-error")?;
-                transfer::apply(db, &plan, &actions, cancel, |count| {
+                transfer::apply_with_fields(db, &plan, &actions, &fields, cancel, |count| {
                     // Intermediate counts can be dropped while the UI is busy.
                     let _ = progress.try_send(count);
                 })
@@ -241,6 +249,7 @@ struct ImportView {
     format: Format,
     plan: Option<Arc<Preview>>,
     actions: Vec<Action>,
+    fields: Selections,
     selected: usize,
     previous: Option<(ReferenceId, String)>,
     counts: Counts,
@@ -282,6 +291,7 @@ impl ImportView {
             format: Format::Nbib,
             plan: None,
             actions: Vec::new(),
+            fields: Selections::new(),
             selected: 0,
             previous: None,
             history: Vec::new(),
@@ -372,12 +382,18 @@ impl ImportView {
         let Some(plan) = &self.plan else {
             return;
         };
+        if plan.conflicting_targets(&self.actions).is_some() {
+            return;
+        }
         if !may_apply(&self.actions, self.confirm) {
-            self.confirm = self.actions.contains(&Action::Update);
+            self.confirm = changes_existing(&self.actions);
             cx.notify();
             return;
         }
-        self.start(Request::Apply(plan.clone(), self.actions.clone()), cx);
+        self.start(
+            Request::Apply(plan.clone(), self.actions.clone(), self.fields.clone()),
+            cx,
+        );
     }
 
     fn start(&mut self, request: Request, cx: &mut Context<Self>) {
@@ -420,6 +436,7 @@ impl ImportView {
                 match result {
                     Ok(Reply::Preview(plan)) => {
                         this.actions = plan.rows.iter().map(|r| choices(r.status)[0]).collect();
+                        this.fields.clear();
                         this.counts =
                             Counts::from_rows(plan.rows.iter().map(|r| (r.status, r.missing)));
                         this.plan = Some(plan);
@@ -473,6 +490,7 @@ impl ImportView {
         self.previous = None;
         self.selected = 0;
         self.actions.clear();
+        self.fields.clear();
         self.confirm = false;
         self.message = "";
     }
@@ -522,7 +540,8 @@ fn summary(row: &Summary) -> Div {
         .children(stats.map(|(key, count)| div().child(format!("{} {}", label(key), count))))
 }
 
-fn fields(work: &Bibliography) -> BTreeMap<String, String> {
+/// Readable field names and grouped repeated values for side-by-side review.
+pub(super) fn fields(work: &Bibliography) -> BTreeMap<String, String> {
     let mut values = BTreeMap::new();
     values.insert(label("type").into(), work.kind.name_ja().into());
     values.insert(label("title").into(), work.title.clone());
@@ -560,8 +579,8 @@ fn fields(work: &Bibliography) -> BTreeMap<String, String> {
     values
 }
 
-fn comparison(row: &PreviewRow) -> Div {
-    let incoming = fields(&row.record.work);
+fn comparison(row: &PreviewRow, proposed: Option<&Bibliography>) -> Div {
+    let incoming = fields(proposed.unwrap_or(&row.record.work));
     let mut current = row
         .existing
         .as_ref()
@@ -604,7 +623,11 @@ fn comparison(row: &PreviewRow) -> Div {
             let text = if changed {
                 format!(
                     "{}  {}",
-                    label("import-after"),
+                    if proposed.is_some() {
+                        reconcile::text("compare")
+                    } else {
+                        label("import-after")
+                    },
                     if value.is_empty() { "-" } else { &value }
                 )
             } else {
@@ -780,8 +803,8 @@ impl ImportView {
             .cursor_pointer()
             .border_b_1()
             .border_color(rgb(LINE))
-            .hover(|s| s.bg(rgb(0xf1f7f6)))
-            .when(self.selected == index, |s| s.bg(rgb(0xe2f3ee)))
+            .hover(|s| s.bg(rgb(crate::view::HOVER)))
+            .when(self.selected == index, |s| s.bg(rgb(crate::view::TINT)))
             .child(
                 div()
                     .text_color(rgb(if review { WARNING } else { MUTED }))
@@ -806,7 +829,7 @@ impl ImportView {
                     } else {
                         ACCENT
                     }))
-                    .child(label(action_key(action))),
+                    .child(action_text(action)),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.selected = index;
@@ -819,19 +842,30 @@ impl ImportView {
     fn details(&self, row: &PreviewRow, cx: &Context<Self>) -> Div {
         let item = &row.record;
         let selected = self.selected;
-        let options = choices(row.status).iter().copied().map(|action| {
-            let active = self.actions.get(selected) == Some(&action);
-            button(action_key(action))
-                .map(|b| if active { b.primary() } else { b.outline() })
-                .disabled(self.busy)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(choice) = this.actions.get_mut(selected) {
-                        *choice = action;
-                    }
-                    this.confirm = false;
-                    cx.notify();
-                }))
-        });
+        let projected = self
+            .fields
+            .get(&selected)
+            .map(|selection| row.reconciled(selection));
+        let options = choices(row.status)
+            .iter()
+            .copied()
+            .enumerate()
+            .map(|(index, action)| {
+                let active = self.actions.get(selected) == Some(&action);
+                Button::new(("import-choice", index))
+                    .small()
+                    .label(action_text(action))
+                    .map(|b| if active { b.primary() } else { b.outline() })
+                    .disabled(self.busy)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(choice) = this.actions.get_mut(selected) {
+                            *choice = action;
+                            this.fields.remove(&selected);
+                        }
+                        this.confirm = false;
+                        cx.notify();
+                    }))
+            });
         let mut details = v_flex()
             .gap_2()
             .flex_shrink_0()
@@ -843,7 +877,14 @@ impl ImportView {
             .child(format!(
                 "{}  {}     {}  {}",
                 label("key"),
-                row.key,
+                if self.actions.get(selected) == Some(&Action::Reconcile) {
+                    row.existing
+                        .as_ref()
+                        .map(|r| r.citation_key.as_str())
+                        .unwrap_or(&row.key)
+                } else {
+                    &row.key
+                },
                 label("import-record"),
                 item.source_id.as_deref().unwrap_or("-")
             ))
@@ -927,7 +968,12 @@ impl ImportView {
                     .gap_2()
                     .pr_3()
                     .child(details)
-                    .child(comparison(row))
+                    .children(self.reconciler(row, cx))
+                    .child(match projected.as_ref() {
+                        Some(Ok(work)) => comparison(row, Some(work)),
+                        Some(Err(_)) => div().text_color(rgb(WARNING)).child(label("import-stale")),
+                        None => comparison(row, None),
+                    })
                     .child(caption("import-raw").flex_shrink_0())
                     .child(
                         div()
@@ -958,10 +1004,11 @@ impl ImportView {
         .flex_1()
         .min_h_0();
         let selected = self.actions.iter().filter(|a| **a != Action::Skip).count();
+        let conflict = plan.conflicting_targets(&self.actions);
         let updates = self
             .actions
             .iter()
-            .filter(|a| **a == Action::Update)
+            .filter(|a| matches!(a, Action::Update | Action::Reconcile))
             .count();
         let file = self.file.read(cx).value();
         let source = source_id(Path::new(file.trim()), &self.source.read(cx).value());
@@ -1005,7 +1052,7 @@ impl ImportView {
                     "{}{}    {} {}",
                     selected,
                     label("selected"),
-                    label("import-update"),
+                    label("import-updated"),
                     updates
                 ))
                 .child(
@@ -1016,12 +1063,14 @@ impl ImportView {
                 .child(
                     Button::new("import-apply")
                         .primary()
-                        .label(label(if self.confirm {
-                            "import-confirm"
+                        .label(if self.confirm && !self.fields.is_empty() {
+                            reconcile::text("confirm")
+                        } else if self.confirm {
+                            label("import-confirm")
                         } else {
-                            "import-apply"
-                        }))
-                        .disabled(self.busy || selected == 0)
+                            label("import-apply")
+                        })
+                        .disabled(self.busy || selected == 0 || conflict.is_some())
                         .on_click(cx.listener(|this, _, _, cx| this.apply(cx))),
                 );
         }
@@ -1062,6 +1111,7 @@ impl ImportView {
                                             .disabled(self.busy)
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 if let Some(plan) = &this.plan {
+                                                    this.fields.clear();
                                                     this.actions = plan
                                                         .rows
                                                         .iter()
@@ -1078,6 +1128,7 @@ impl ImportView {
                                             .disabled(self.busy)
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.actions.fill(Action::Skip);
+                                                this.fields.clear();
                                                 this.confirm = false;
                                                 cx.notify();
                                             })),
@@ -1089,13 +1140,30 @@ impl ImportView {
                         panel.child(self.details(row, cx))
                     }),
             )
-            .when(self.confirm, |panel| {
+            .when_some(conflict, |panel, index| {
+                panel.child(div().text_color(rgb(WARNING)).child(format!(
+                    "{} {}",
+                    index + 1,
+                    reconcile::text("conflict")
+                )))
+            })
+            .when(self.confirm && !self.fields.is_empty(), |panel| {
                 panel.child(
                     div()
                         .text_color(rgb(WARNING))
-                        .child(label("import-overwrite-warning")),
+                        .child(reconcile::text("warning")),
                 )
             })
+            .when(
+                self.confirm && self.actions.contains(&Action::Update),
+                |panel| {
+                    panel.child(
+                        div()
+                            .text_color(rgb(WARNING))
+                            .child(label("import-overwrite-warning")),
+                    )
+                },
+            )
             .child(controls)
     }
 }
@@ -1261,6 +1329,8 @@ mod tests {
         assert!(may_apply(&[Action::Skip, Action::Insert], false));
         assert!(!may_apply(&[Action::Keep, Action::Update], false));
         assert!(may_apply(&[Action::Keep, Action::Update], true));
+        assert!(!may_apply(&[Action::Reconcile], false));
+        assert!(may_apply(&[Action::Reconcile], true));
     }
 
     #[test]
@@ -1375,7 +1445,12 @@ mod tests {
             return Err("history missing".into());
         };
         assert!(batches.is_empty());
-        let Reply::Completed(summary) = run(Request::Apply(plan, vec![Action::Insert]))? else {
+        let Reply::Completed(summary) = run(Request::Apply(
+            plan,
+            vec![Action::Insert],
+            Selections::new(),
+        ))?
+        else {
             return Err("apply failed".into());
         };
         assert_eq!(summary.added, 1);
@@ -1390,7 +1465,7 @@ mod tests {
         assert_eq!(text.as_deref(), Some(raw));
         std::fs::write(&file, "@article{Study,title={Changed},year={2021}}")?;
         assert!(matches!(
-            run(Request::Apply(again, vec![Action::Keep])),
+            run(Request::Apply(again, vec![Action::Keep], Selections::new())),
             Err("import-stale")
         ));
         Ok(())

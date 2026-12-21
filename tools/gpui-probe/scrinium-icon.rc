@@ -1,0 +1,2 @@
+// GPUI loads icon group 1. Its own resource script supplies the manifest.
+1 ICON "../../assets/scrinium-bib.ico"

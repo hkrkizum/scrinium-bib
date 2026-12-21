@@ -10,6 +10,12 @@ use gpui_kit::component::{
     menu::{DropdownMenu as _, PopupMenuItem},
 };
 
+// Management commands have no data source. Only an explicit selection or
+// batch should replace a manuscript already open in the style window.
+pub(super) fn manuscript_requested(ids: &[ReferenceId], batch: bool) -> bool {
+    !ids.is_empty() || batch
+}
+
 impl LibraryView {
     fn style_choice(&self) -> Choice {
         let prefs = &self.prefs.library;
@@ -114,6 +120,7 @@ impl LibraryView {
             return;
         }
         self.style_session.copying = true;
+        let ticket = crate::style_clipboard::copies(cx).start();
         self.results.notice = Some("styles-copying");
         cx.notify();
         let generation = self.query.generation;
@@ -140,6 +147,13 @@ impl LibraryView {
             // If the library has closed we must not overwrite the clipboard.
             let _ = view.update(cx, move |this, cx| {
                 this.style_session.copying = false;
+                if !crate::style_clipboard::copies(cx).current(ticket) {
+                    if this.results.notice == Some("styles-copying") {
+                        this.results.notice = None;
+                    }
+                    cx.notify();
+                    return;
+                }
                 this.results.notice = Some(
                     if this.query.generation != generation
                         || this.style_ids(detail) != ids
@@ -162,7 +176,7 @@ impl LibraryView {
         .detach();
     }
 
-    /// Manage styles using sample works independently of the library selection.
+    /// Activate the existing manager, or open a new one with sample works.
     pub(crate) fn open_style_manager(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_output(Vec::new(), None, window, cx);
     }
@@ -170,17 +184,17 @@ impl LibraryView {
     pub(super) fn open_batch(
         &mut self,
         ids: Vec<ReferenceId>,
-        name: String,
+        source: super::batch::Source,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_output(ids, Some(name), window, cx);
+        self.open_output(ids, Some(source), window, cx);
     }
 
     fn open_output(
         &mut self,
         ids: Vec<ReferenceId>,
-        batch: Option<String>,
+        batch: Option<super::batch::Source>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -193,9 +207,11 @@ impl LibraryView {
             && handle
                 .update(cx, |_, w, cx| {
                     w.activate_window();
-                    entity.update(cx, |this, cx| {
-                        this.reload(ids.clone(), selection.clone(), batch.clone(), w, cx)
-                    });
+                    if manuscript_requested(&ids, batch.is_some()) {
+                        entity.update(cx, |this, cx| {
+                            this.reload(ids.clone(), selection.clone(), batch.clone(), w, cx)
+                        });
+                    }
                 })
                 .is_ok()
         {
@@ -213,7 +229,7 @@ impl LibraryView {
                 cx,
             ))),
             window_min_size: Some(size(px(840.), px(600.))),
-            ..Default::default()
+            ..crate::window_options()
         };
         let opening = gpui_kit::open_window(options, cx, move |w, cx| {
             w.set_window_title(label("style-manager"));

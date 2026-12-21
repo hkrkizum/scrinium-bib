@@ -79,7 +79,10 @@ impl<'a> Reader<'a> {
         Err(Malformed)
     }
 
-    pub fn value(&mut self) -> Result<String, ParseError> {
+    pub fn value(
+        &mut self,
+        mut bindings: Option<&mut Vec<(String, String)>>,
+    ) -> Result<String, ParseError> {
         self.require('=')?;
         let mut value = String::new();
         loop {
@@ -89,11 +92,12 @@ impl<'a> Reader<'a> {
                 value.push_str(self.delimited('"')?);
             } else {
                 let key = self.word()?;
-                let expanded = self
-                    .strings
-                    .get(&key.to_ascii_lowercase())
-                    .map_or(key, String::as_str);
+                let definition = self.strings.get(&key.to_ascii_lowercase());
+                let expanded = definition.map_or(key, String::as_str);
                 self.budget = self.budget.checked_sub(expanded.len()).ok_or(Malformed)?;
+                if let (Some(bindings), Some(text)) = (&mut bindings, definition) {
+                    bindings.push((key.to_owned(), text.clone()));
+                }
                 value.push_str(expanded);
             }
             if !self.take('#') {

@@ -222,7 +222,7 @@ impl LibraryView {
                 _ => failure.message("action-failed"),
             }));
         if matches!(result, Ok(_) | Err(Failure::Conflict | Failure::NotFound)) {
-            self.load(self.query.offset, cx);
+            self.reload_in_place(cx);
         }
         cx.notify();
     }

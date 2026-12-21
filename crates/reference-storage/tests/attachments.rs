@@ -1,5 +1,8 @@
 mod support;
 
+#[path = "attachments/audit.rs"]
+mod audit;
+
 use std::{fs, path::Path};
 
 use reference_application::{ReferenceStore, TrashEntry, TrashStore};
@@ -71,6 +74,34 @@ fn removal_checks_the_confirmed_version_and_only_deletes_managed_copies() -> Tes
     assert!(!revised.path.exists());
     assert_eq!(fs::read(source)?, PDF);
     assert!(SqliteStore::open(path)?.attachments(work)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn stale_relink_or_refresh_does_not_replace_another_editors_managed_pdf() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db.sqlite");
+    let (mut store, work) = seeded(&path)?;
+    let source = dir.path().join("one.pdf");
+    fs::write(&source, PDF)?;
+    let first = store.attach(work, &source, Role::Main, Mode::Managed)?;
+    let mut other = SqliteStore::open_existing(&path)?;
+    // Even a replacement with identical bytes changes the managed path.
+    let second = other.relink_if_unchanged(&first, &source)?;
+    assert_ne!(second.path, first.path);
+    fs::write(&source, b"%PDF-1.6 replacement")?;
+    assert!(store.relink_if_unchanged(&first, &source).is_err());
+    fs::write(&second.path, b"%PDF-1.5 edited")?;
+    assert!(store.refresh_if_unchanged(&first).is_err());
+    assert_eq!(store.attachments(work)?, std::slice::from_ref(&second));
+    let refreshed = other.refresh_if_unchanged(&second)?;
+    assert_ne!(second.sha256, refreshed.sha256);
+    assert!(store.relink_if_unchanged(&second, &source).is_err());
+    assert!(store.refresh_if_unchanged(&second).is_err());
+    assert_eq!(store.attachments(work)?, [refreshed]);
+    assert_eq!(store.pending_attachment_cleanup()?, 0);
+    assert_eq!(fs::read(second.path)?, b"%PDF-1.5 edited");
+    assert_eq!(fs::read(source)?, b"%PDF-1.6 replacement");
     Ok(())
 }
 
@@ -286,6 +317,110 @@ fn refresh_after_external_edit_checks_pdf_before_changing_hash() -> TestResult {
     let revised = store.refresh_attachment(main.id)?;
     assert_ne!(revised.sha256, main.sha256);
     assert_eq!(revised.path, main.path);
+    assert_eq!(fs::read(source)?, PDF);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn review041_pending_cleanup_does_not_block_the_next_library_open() -> TestResult {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db.sqlite");
+    let (mut store, work) = seeded(&path)?;
+    let source = dir.path().join("source.pdf");
+    fs::write(&source, PDF)?;
+    let copy = store.attach(work, &source, Role::Main, Mode::Managed)?;
+    let parent = copy.path.parent().ok_or("managed directory")?;
+    let prior = fs::metadata(parent)?.permissions();
+    fs::set_permissions(parent, fs::Permissions::from_mode(0o555))?;
+    // The association can be committed before file deletion reports an error.
+    let removal = store.remove_attachment(&copy);
+    drop(store);
+    let pending = copy.path.exists();
+    let reopened = SqliteStore::open_existing(&path);
+    fs::set_permissions(parent, prior)?;
+    assert!(pending, "run as an unprivileged user: {removal:?}");
+    removal?;
+    let reopened = reopened?;
+    assert!(reopened.attachments(work)?.is_empty());
+    assert_eq!(reopened.pending_attachment_cleanup()?, 1);
+    assert_eq!(SqliteStore::read_pending_attachment_cleanup(&path)?, 1);
+    let retry = SqliteStore::open_existing(&path)?;
+    assert_eq!(retry.pending_attachment_cleanup()?, 0);
+    assert!(!copy.path.exists());
+    assert_eq!(fs::read(source)?, PDF);
+    Ok(())
+}
+
+#[test]
+fn cleanup_does_not_discard_unsafe_jobs_or_remove_active_files() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db.sqlite");
+    assert!(SqliteStore::read_pending_attachment_cleanup(&path).is_err());
+    assert!(!path.exists());
+    let (mut store, work) = seeded(&path)?;
+    let source = dir.path().join("source.pdf");
+    fs::write(&source, PDF)?;
+    let copy = store.attach(work, &source, Role::Main, Mode::Managed)?;
+    let db = Connection::open(&path)?;
+    db.execute(
+        "INSERT INTO attachment_cleanup SELECT path FROM attachments",
+        [],
+    )?;
+    assert_eq!(
+        SqliteStore::open_existing(&path)?.pending_attachment_cleanup()?,
+        0
+    );
+    assert_eq!(fs::read(&copy.path)?, PDF);
+    db.execute("INSERT INTO attachment_cleanup VALUES('../source.pdf')", [])?;
+    assert!(SqliteStore::open_existing(&path).is_err());
+    assert_eq!(store.pending_attachment_cleanup()?, 1);
+    let token = "pdf-abcdefghijklmnopqrstuvwx.pdf";
+    db.execute("UPDATE attachment_cleanup SET path=?1", [token])?;
+    let obstacle = dir.path().join("db.sqlite.files").join(token);
+    fs::create_dir(&obstacle)?;
+    assert!(SqliteStore::open_existing(&path).is_err());
+    assert!(obstacle.is_dir());
+    #[cfg(unix)]
+    {
+        fs::remove_dir(&obstacle)?;
+        std::os::unix::fs::symlink(&source, &obstacle)?;
+        assert!(SqliteStore::open_existing(&path).is_err());
+        assert!(obstacle.is_symlink());
+    }
+    assert_eq!(fs::read(source)?, PDF);
+    Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn file_open_without_delete_sharing_does_not_block_cleanup_of_another_copy() -> TestResult {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db.sqlite");
+    let (mut store, work) = seeded(&path)?;
+    let source = dir.path().join("source.pdf");
+    fs::write(&source, PDF)?;
+    let first = store.attach(work, &source, Role::Main, Mode::Managed)?;
+    let second = store.attach(work, &source, Role::Other, Mode::Managed)?;
+    let handle = fs::File::options()
+        .read(true)
+        .share_mode(1)
+        .open(&first.path)?;
+    store.remove_attachment(&first)?;
+    store.remove_attachment(&second)?;
+    assert!(first.path.exists() && !second.path.exists());
+    assert_eq!(
+        SqliteStore::open_existing(&path)?.pending_attachment_cleanup()?,
+        1
+    );
+    drop(handle);
+    assert_eq!(
+        SqliteStore::open_existing(&path)?.pending_attachment_cleanup()?,
+        0
+    );
+    assert!(!first.path.exists());
     assert_eq!(fs::read(source)?, PDF);
     Ok(())
 }

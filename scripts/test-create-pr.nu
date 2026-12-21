@@ -1,7 +1,19 @@
 # Use SHA-256 like the project. Only file transport is allowed in this test.
 def exercise [scenario: string, failure?: string]: nothing -> nothing {
     $env.PR_CASE = $scenario
+    let before = git worktree list --porcelain | lines | where $it starts-with "worktree "
     let run = nu --no-config-file submit.nu | complete
+    if $scenario == locked {
+        # Only the fixture may release the lock it created during QA.
+        let tree = open --raw $env.PR_LOCKED
+        if not ($tree | path exists) { error make --unspanned "Deleted a locked checkout" }
+        git worktree unlock $tree
+        git worktree remove --force $tree
+    }
+    let after = git worktree list --porcelain | lines | where $it starts-with "worktree "
+    if $after != $before {
+        error make --unspanned $"($scenario): Temporary worktree not removed: ($after | str join ', '). ($run.stderr)"
+    }
     if $failure == null {
         if $run.exit_code != 0 { error make --unspanned $"($scenario): ($run.stderr)" }
     } else if $run.exit_code == 0 or ($env.PR_OUTPUT | path exists) or $run.stderr !~ $failure {
@@ -13,7 +25,10 @@ def main []: nothing -> nothing {
     let original = $env.PWD
     let tmp = mktemp --directory | str trim
     let checkout = $tmp | path join local
+    $env.TMPDIR = $tmp
     $env.PR_REMOTE = $tmp | path join origin.git
+    $env.PR_RETRY = $tmp | path join retry
+    $env.PR_LOCKED = $tmp | path join locked
     $env.PR_OUTPUT = $tmp | path join request.json
     $env.PR_CHECK = $tmp | path join checked
     $env.GIT_CONFIG_GLOBAL = "/dev/null"
@@ -41,6 +56,10 @@ def main []: nothing -> nothing {
         '[tasks.QA-full]
 run = "nu --no-config-file check.nu"' | save mise.toml
         'git rev-parse HEAD | str trim | save --force $env.PR_CHECK
+if $env.PR_CASE == locked {
+    git worktree lock $env.PWD
+    $env.PWD | save $env.PR_LOCKED
+}
 if (open --raw data) != "committed" or $env.PR_CASE == fail { exit 1 }' | save check.nu
         "base" | save data
         git add .
@@ -53,6 +72,18 @@ if (open --raw data) != "committed" or $env.PR_CASE == fail { exit 1 }' | save c
         git commit -qam "Add a reference"
         $env.PR_HEAD = (git rev-parse HEAD | str trim)
         "dirty" | save --force data
+
+        exercise retry "Cancelled"
+        if not ($env.PR_RETRY | path exists) { error make --unspanned "Missing worktree removal retry" }
+        exercise locked "Cannot remove QA worktree"
+
+        # A failed post-checkout hook leaves a registered Git worktree.
+        let hook = ".git/hooks/post-checkout"
+        mkdir .git/hooks
+        "#!/usr/bin/env -S nu --no-config-file\nprint --stderr 'Checkout rejected'\nexit 1" | save $hook
+        chmod +x $hook
+        exercise checkout "Checkout rejected"
+        rm $hook
 
         exercise fail "QA-full"
         exercise cancel "Cancelled"
@@ -96,9 +127,6 @@ if (open --raw data) != "committed" or $env.PR_CASE == fail { exit 1 }' | save c
         exercise race "Branch changed on origin"
         if (git --git-dir $env.PR_REMOTE rev-parse topic | str trim) != $env.PR_HEAD {
             error make --unspanned "Unexpected update to origin/topic"
-        }
-        if (git worktree list --porcelain | lines | where $it starts-with "worktree " | length) != 1 {
-            error make --unspanned "Temporary worktree not removed"
         }
         print "Offline pull request checks passed"
     } finally {

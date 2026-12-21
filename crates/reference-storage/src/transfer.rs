@@ -1,12 +1,14 @@
 //! File previews use a read-only connection. Each accepted bibliography and
 //! its import provenance are committed together before copying attachments.
+mod fields;
 mod matching;
+pub use self::fields::{Choice, Effect, Field, Selection, Selections, fill_missing};
 
 use crate::{
     AttachmentRole, EditOutcome, Result, SqliteStore, StorageError, check_schema, insert_in,
     replace_in,
 };
-use reference_domain::{CitationKey, Reference, ReferenceId};
+use reference_domain::{Bibliography, CitationKey, Reference, ReferenceId};
 use reference_import::{Format, ImportedRecord, parse};
 use rusqlite::{Connection, OpenFlags, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
@@ -46,6 +48,8 @@ pub enum Action {
     Insert,
     /// Replace the displayed original, preserving the key.
     Update,
+    /// Apply only explicitly selected fields on a verified match.
+    Reconcile,
     /// Keep local edits and reconcile previously missing files.
     Keep,
     /// Explicitly register a separate publication using the proposed key.
@@ -67,6 +71,7 @@ pub struct PreviewRow {
     pub missing: usize,
     // Preserve the database match before in-file duplicate and key checks.
     matched: Status,
+    verified: bool,
     associations: Option<String>,
     origin: String,
     fingerprint: String,
@@ -275,6 +280,7 @@ fn save(
     tx: &rusqlite::Transaction<'_>,
     r: &PreviewRow,
     action: Action,
+    partial: Option<&Bibliography>,
 ) -> Result<(&'static str, Option<ReferenceId>)> {
     match (r.status, action) {
         (Status::Invalid, Action::Skip) => Ok(("fail", None)),
@@ -292,9 +298,14 @@ fn save(
         (Status::Changed | Status::Existing, Action::Keep) => {
             Ok(("keep", Some(r.existing.as_ref().ok_or(CONFLICT)?.id)))
         }
-        (Status::Changed, Action::Update) => {
+        (Status::Changed, Action::Update) | (_, Action::Reconcile) => {
             let old = r.existing.as_ref().ok_or(CONFLICT)?;
-            if !matches!(replace_in(tx, old, &r.record.work)?, EditOutcome::Updated) {
+            let work = if action == Action::Reconcile {
+                partial.ok_or(CONFLICT)?
+            } else {
+                &r.record.work
+            };
+            if !matches!(replace_in(tx, old, work)?, EditOutcome::Updated) {
                 return Err(CONFLICT);
             }
             Ok(("update", Some(old.id)))
@@ -338,8 +349,51 @@ pub fn apply(
     cancel: &AtomicBool,
     progress: impl Fn(usize),
 ) -> Result<Summary> {
-    if db != plan.db || actions.len() != plan.rows.len() {
+    apply_with_fields(db, plan, actions, &Selections::new(), cancel, progress)
+}
+
+impl Preview {
+    /// Find another decision that could address a work already being updated.
+    pub fn conflicting_targets(&self, actions: &[Action]) -> Option<usize> {
+        let mut targets = std::collections::HashMap::new();
+        for (index, (row, action)) in self.rows.iter().zip(actions).enumerate() {
+            let writing = matches!(action, Action::Reconcile | Action::Update);
+            if (writing || *action == Action::Keep)
+                && let Some(existing) = &row.existing
+                && let Some(other_writing) = targets.insert(existing.id, writing)
+                && (other_writing || writing)
+            {
+                return Some(index);
+            }
+        }
+        None
+    }
+}
+
+/// Validate field choices and overlapping writes before publishing a batch.
+/// Only `Action::Reconcile` accepts entries in `fields`.
+pub fn apply_with_fields(
+    db: &Path,
+    plan: &Preview,
+    actions: &[Action],
+    fields: &Selections,
+    cancel: &AtomicBool,
+    progress: impl Fn(usize),
+) -> Result<Summary> {
+    if db != plan.db
+        || actions.len() != plan.rows.len()
+        || plan.conflicting_targets(actions).is_some()
+        || fields.len() != actions.iter().filter(|a| **a == Action::Reconcile).count()
+    {
         return Err(CONFLICT);
+    }
+    let mut partials = std::collections::BTreeMap::new();
+    for (&index, fields) in fields {
+        if actions.get(index) != Some(&Action::Reconcile) {
+            return Err(CONFLICT);
+        }
+        let result = plan.rows.get(index).ok_or(CONFLICT)?.reconciled(fields)?;
+        partials.insert(index, result);
     }
     // The preview was for an existing library. Never recreate a moved target.
     let mut store = SqliteStore::from_connection(Connection::open_with_flags(
@@ -380,10 +434,10 @@ pub fn apply(
             break;
         }
         let tx = confirmation.reserve(&mut store.db)?;
-        if confirmation.recheck && action != Action::Skip {
-            matching::recheck(&tx, r, batch)?;
+        if (confirmation.recheck && action != Action::Skip) || action == Action::Reconcile {
+            matching::recheck(&tx, r, (action == Action::Separate).then_some(batch))?;
         }
-        let (decision, id) = save(&tx, r, action)?;
+        let (decision, id) = save(&tx, r, action, partials.get(&n))?;
         let work_id = id.map(|id| id.0);
         let expected = if id.is_some() {
             r.record.attachments.len()
@@ -396,6 +450,11 @@ pub fn apply(
         ) THEN ?6 END,?7,?8)",
             params![batch,n as i64,work_id,r.origin,r.fingerprint,id.map(|_|&r.record.raw),decision,expected as i64])?;
         tx.commit()?;
+        // data_version does not detect our own writes. A replacement can
+        // create new matches, even a title/year pair absent from the input.
+        if matches!(action, Action::Reconcile | Action::Update) {
+            confirmation.recheck = true;
+        }
         if let (Some(id), Some(root)) = (id, plan.root.as_ref()) {
             let mut attached = 0usize;
             for (i, path) in r.record.attachments.iter().enumerate() {

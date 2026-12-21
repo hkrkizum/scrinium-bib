@@ -30,7 +30,7 @@ pub(super) fn parse(text: &str) -> Result<Vec<ImportedRecord>, ParseError> {
             }
             "string" => {
                 let key = reader.word()?.to_ascii_lowercase();
-                let value = reader.value()?;
+                let value = reader.value(None)?;
                 reader.take(',');
                 reader.require(close)?;
                 reader.strings.insert(key, value);
@@ -52,7 +52,7 @@ pub(super) fn parse(text: &str) -> Result<Vec<ImportedRecord>, ParseError> {
                 break;
             }
             let field = reader.word()?;
-            let value = reader.value()?;
+            let value = reader.value(Some(&mut row.string_bindings))?;
             assign(&mut row, field, value.trim());
         }
         row.raw = start[..start.len() - reader.rest.len()].into();

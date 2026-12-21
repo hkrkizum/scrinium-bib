@@ -59,7 +59,7 @@ impl Panel {
 
     fn status(&self, long: bool) -> Div {
         if let Some(key) = self.error.or(long.then_some("long")) {
-            return caption(label(key)).text_color(rgb(0xb43527));
+            return caption(label(key)).text_color(rgb(crate::view::ERROR));
         }
         if self.busy {
             return caption(label("busy"));

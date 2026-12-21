@@ -1,8 +1,57 @@
 //! The Windows clipboard holds a safe HTML fragment and Unicode text together.
-use gpui::{App, ClipboardItem};
+mod requests;
+
+use self::requests::Copies;
+pub(crate) use self::requests::KeyCopy;
+use gpui::{App, ClipboardItem, Context, Div, Empty, Stateful, Window, prelude::*};
+use gpui_kit::{
+    base::{Root, RootPlugin},
+    component::input::{Copy, Cut},
+};
+
+impl gpui::Global for Copies {}
+
+/// Observe built-in clipboard actions in every window, including dialog inputs.
+pub(crate) fn init(cx: &mut App) {
+    Root::register_plugin(cx, |_, _| ClipboardActions);
+}
+
+struct ClipboardActions;
+
+impl Render for ClipboardActions {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
+}
+
+impl RootPlugin for ClipboardActions {
+    fn style(&self, surface: &mut Stateful<Div>, _: &mut Window, _: &mut App) {
+        // Keyboard and context-menu actions share this dispatch path. Let GPUI
+        // handle the selection and any cut without reading the clipboard.
+        let events = surface.interactivity();
+        events.capture_action(|_: &Copy, _, cx| copies(cx).invalidate());
+        events.capture_action(|_: &Cut, _, cx| copies(cx).invalidate());
+    }
+
+    fn has_open_layers(&self, _: &App) -> bool {
+        false
+    }
+}
+
+/// Track the latest library copy across all application windows.
+pub(crate) fn copies(cx: &mut App) -> &mut Copies {
+    cx.default_global::<Copies>()
+}
+
+/// A synchronous copy takes precedence over queued work.
+pub(crate) fn plain(text: String, cx: &mut App) {
+    copies(cx).invalidate();
+    cx.write_to_clipboard(ClipboardItem::new_string(text));
+}
 
 /// Copy renderer output. True means both rich and plain formats were written.
 pub(crate) fn copy(plain: String, html: String, cx: &mut App) -> bool {
+    copies(cx).invalidate();
     send(plain, &html, write_rich, |text| {
         cx.write_to_clipboard(ClipboardItem::new_string(text))
     })

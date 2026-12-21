@@ -18,6 +18,8 @@ Rust で開発するローカル文献管理アプリです。[要求仕様書](
 
 [統合試験と 10 万件の実測結果](docs/library-results-ja.md)に，旧版との比較と Linux での画面試験を掲載しています。
 
+[v0.4.1 の全体レビュー](docs/v0.4.x-review-ja.md)と [v0.4.x の実装計画](docs/v0.4.x-plan-ja.md)に，回帰試験と優先順位をまとめました。[実装結果と再レビュー](docs/v0.4.x-results-ja.md)から，10 万件での再計測と [PDF の拡大表示の比較](docs/v0.4.x-pdf-review-ja.md)を確認できます。
+
 ## Linux・WSL2 で開発を始める
 
 x86_64 Linux で Nix の `nix-command` と `flakes` を有効にします。起動スクリプトを実行するには、開発シェルに入る前から Nushell（`nu`）が使える必要があります。

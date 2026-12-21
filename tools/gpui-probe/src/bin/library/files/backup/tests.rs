@@ -3,6 +3,41 @@ use crate::files::tests::{TestResult, seed_missing};
 use reference_storage::SqliteStore;
 
 #[test]
+fn stale_consent_shows_the_changed_ids_and_requires_fresh_confirmation() -> TestResult {
+    use crate::files::tests::seed_work;
+    use reference_storage::{AttachmentMode, AttachmentRole};
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let db = root.join("library.sqlite3");
+    let id = seed_work(&db)?;
+    let a = root.join("a.pdf");
+    let b = root.join("b.pdf");
+    std::fs::write(&a, b"%PDF-1.7 twins")?;
+    std::fs::write(&b, b"%PDF-1.7 twins")?;
+    let mut store = SqliteStore::open_existing(&db)?;
+    store.attach(id, &a, AttachmentRole::Main, AttachmentMode::External)?;
+    store.attach(id, &b, AttachmentRole::Other, AttachmentMode::External)?;
+    std::fs::remove_file(&a)?;
+    let target = root.join("full");
+    let before = Plan {
+        target: target.clone(),
+        mode: Mode::Backup { zip: true },
+    }
+    .check(&db)?;
+    std::fs::rename(&b, &a)?;
+    assert!(before.execute(&db, true, |_, _| {}).is_err());
+    assert!(!target.exists() && !target.with_added_extension("zip").exists());
+    let fresh = before.recheck(&db).ok_or("changed review")?;
+    assert!(fresh.changes.contains("a.pdf"));
+    assert!(fresh.changes.contains("b.pdf"));
+    assert!(!fresh.changes.contains(root.to_string_lossy().as_ref()));
+    assert!(fresh.recheck(&db).is_none());
+    let result = fresh.execute(&db, true, |_, _| {})?;
+    assert!(result.message.contains(text("partial-saved")));
+    Ok(())
+}
+
+#[test]
 fn preflight_detects_missing_and_requires_specific_partial_permission() -> TestResult {
     let dir = tempfile::tempdir()?;
     let db = dir.path().join("library.sqlite3");
@@ -13,7 +48,7 @@ fn preflight_detects_missing_and_requires_specific_partial_permission() -> TestR
         mode: Mode::Backup { zip: true },
     };
     let preview = plan.check(&db)?;
-    assert_eq!(preview.stats.missing, 1);
+    assert_eq!(preview.review.stats().missing, 1);
     assert!(preview.execute(&db, false, |_, _| {}).is_err());
     assert!(!target.exists());
     let result = preview.execute(&db, true, |_, _| {})?;
@@ -29,7 +64,7 @@ fn preflight_detects_missing_and_requires_specific_partial_permission() -> TestR
         },
     }
     .check(&db)?;
-    assert_eq!(recovery.stats.missing, 1);
+    assert_eq!(recovery.review.stats().missing, 1);
     assert!(recovery.execute(&db, false, |_, _| {}).is_err());
     assert!(!restored.exists());
     SqliteStore::restore_snapshot(
@@ -103,7 +138,7 @@ fn restoring_uses_the_selected_original_database_as_a_pdf_source() -> TestResult
             },
         }
         .check(&current)?;
-        assert_eq!(preview.stats.missing, missing);
+        assert_eq!(preview.review.stats().missing, missing);
     }
     assert!(original_path(&current, "../other.sqlite3").is_none());
     assert!(!live.exists());

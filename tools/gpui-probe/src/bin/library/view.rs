@@ -28,13 +28,16 @@ use crate::{
     worker::{Scope, SearchField},
 };
 
-pub(super) const ACCENT: u32 = 0x14796a;
+pub(super) const ACCENT: u32 = 0x00468b;
 const INK: u32 = 0x1c303f;
 const MUTED: u32 = 0x566976;
 const LINE: u32 = 0xdce3e8;
-const TINT: u32 = 0xe2f3ee;
+pub(super) const TINT: u32 = 0xe5f0fc;
+pub(super) const HOVER: u32 = 0xf1f6fd;
+pub(super) const HANDLE: u32 = 0xbad4f1;
+pub(super) const DANGER: u32 = 0xed0000;
+pub(super) const ERROR: u32 = 0xad002a;
 const PAPER: u32 = 0xffffff;
-const ERROR: u32 = 0xb43527;
 
 fn heading(text: &'static str) -> Div {
     div()
@@ -72,14 +75,9 @@ fn header(view: &LibraryView, window: &Window, cx: &Context<LibraryView>) -> Div
         .border_color(rgb(LINE))
         .child(view.pane_toggle(Side::Left, window, cx))
         .child(
-            h_flex()
-                .justify_center()
+            gpui::img(crate::brand_image())
                 .size(px(34.))
-                .rounded_lg()
-                .bg(rgb(ACCENT))
-                .text_color(rgb(PAPER))
-                .text_size(px(21.))
-                .child(IconName::LibraryBig),
+                .flex_shrink_0(),
         )
         .child(
             div()
@@ -99,15 +97,25 @@ fn header(view: &LibraryView, window: &Window, cx: &Context<LibraryView>) -> Div
                 })),
         )
         .child(
+            Button::new("duplicates")
+                .small()
+                .ghost()
+                .icon(IconName::CopyCheck)
+                .accessibility_label(label("duplicates"))
+                .tooltip(label("duplicates"))
+                .disabled(view.unavailable || view.editor.saving || view.classification.busy())
+                .on_click(cx.listener(|this, _, window, cx| this.open_duplicates(window, cx))),
+        )
+        .child(
             Button::new("library-manager")
                 .small()
                 .ghost()
                 .icon(IconName::HardDrive)
                 .label(label("library-manager"))
                 .tooltip(view.database.to_string_lossy().into_owned())
-                .on_click(
-                    cx.listener(|_, _, _, cx| crate::libraries::manage(cx.weak_entity(), cx)),
-                ),
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.request_leave(crate::unsaved::Leave::Switch, window, cx)
+                })),
         )
         .child(
             Button::new("styles-header")
@@ -321,11 +329,7 @@ impl LibraryView {
                     .label(label(if editing { "cancel" } else { "clear" }))
                     .disabled(editor.saving)
                     .on_click(cx.listener(|this, _, window, cx| {
-                        if this.editing.is_some() {
-                            this.cancel_edit(window, cx);
-                        } else {
-                            this.reset_editor(window, cx);
-                        }
+                        this.cancel_edit(window, cx);
                     })),
             )
             .child(
@@ -749,7 +753,7 @@ impl LibraryView {
                 div().w(px(88.)).child(
                     Input::new(&self.page_input)
                         .small()
-                        .aria_label(label(if paged { "page-number" } else { "rank" })),
+                        .aria_label(label(crate::table::jump_hint(paged))),
                 ),
             )
             .child(
@@ -809,17 +813,12 @@ impl LibraryView {
                 length,
                 cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
                     // GPUI also asks for item zero for measurement before painting the viewport.
-                    if range.len() > 1 || length == 1 {
+                    if range.start > 0 || range.len() > 1 || length == 1 {
                         let visible = (range.start + base)..(range.end + base);
-                        if this.results.visible != visible {
-                            if !this.results.paged {
-                                let check = &mut this.classification.selection;
-                                let shown =
-                                    this.results.ids.get(visible.clone()).unwrap_or_default();
-                                check.checked.retain(|id| shown.contains(id));
-                                check.cancel_delete();
-                            }
-                            this.results.visible = visible;
+                        if this
+                            .results
+                            .move_viewport(visible, &mut this.classification.selection)
+                        {
                             this.fetch_visible(cx);
                             // The footer has already been rendered for this
                             // frame. A short list may have no more row replies.

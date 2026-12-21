@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 
-use crate::backup::BackupReport;
+use crate::backup::{BackupReport, BackupReview};
 use crate::{Result, SqliteStore, StorageError::Snapshot};
 
 /// Counts include works in the trash. Byte sizes exclude directory overhead.
@@ -43,7 +43,7 @@ pub struct BackupStats {
 }
 
 /// Recovery sources and explicit exceptions to complete managed recovery.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RestoreOptions {
     /// Live library database whose PDF files may be used.
     pub library: Option<PathBuf>,
@@ -86,7 +86,7 @@ fn hash(bytes: &[u8]) -> String {
         .collect()
 }
 
-fn fingerprint(files: &BTreeMap<String, String>) -> Result<String> {
+pub(super) fn fingerprint(files: &BTreeMap<String, String>) -> Result<String> {
     let mut components = vec![files.get(DATABASE).ok_or(Snapshot)?.clone()];
     for (name, _) in settings(Path::new(DATABASE)) {
         components.push(files.get(name).cloned().unwrap_or_default());
@@ -95,11 +95,11 @@ fn fingerprint(files: &BTreeMap<String, String>) -> Result<String> {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Operation {
+enum Operation<'a> {
     Estimate,
     Check,
     Automatic,
-    Full { allow_partial: bool },
+    Full(Option<&'a BackupReview>),
 }
 
 fn available(
@@ -157,12 +157,12 @@ impl Archive {
     fn create(
         database: &Path,
         staged: &Path,
-        op: Operation,
+        op: Operation<'_>,
         progress: impl Fn(u64, u64),
     ) -> Result<Self> {
         let image = staged.join(DATABASE);
         copy_database(database, &image)?;
-        let full = matches!(op, Operation::Full { .. });
+        let full = matches!(op, Operation::Full(_));
         let catalog = Catalog::read(&image, full)?;
         let mut files = BTreeMap::from([(DATABASE.into(), digest(&image)?)]);
         copy_settings(database, staged, &mut files)?;
@@ -178,12 +178,8 @@ impl Archive {
         };
         let Catalog { works, mut pdfs } = catalog;
         let total = pdfs.len() as u64;
-        let partial_allowed = matches!(
-            op,
-            Operation::Full {
-                allow_partial: true
-            }
-        );
+        let partial_allowed =
+            matches!(op, Operation::Full(Some(review)) if !review.missing().is_empty());
         for (i, pdf) in pdfs.iter_mut().enumerate() {
             // An inaccessible source counts as missing. A complete snapshot
             // still checks every copied byte against the recorded digest.
@@ -206,10 +202,13 @@ impl Archive {
             } else if full && !partial_allowed {
                 return Err(Snapshot);
             }
-            stats.add_pdf(pdf, !full)?;
+            stats.add_pdf(
+                pdf,
+                matches!(op, Operation::Automatic | Operation::Estimate),
+            )?;
             progress(i as u64 + 1, total);
         }
-        stats.partial = full && stats.missing > 0;
+        stats.partial = (full || op == Operation::Check) && stats.missing > 0;
         let mut archive = Self {
             version: 2,
             stats,
@@ -353,7 +352,7 @@ impl SqliteStore {
         Ok(hash(canonical.as_os_str().as_encoded_bytes()))
     }
 
-    fn inspect_live(&self, op: Operation) -> Result<BackupStats> {
+    fn inspect_live(&self, op: Operation<'_>) -> Result<BackupStats> {
         let tmp = tempfile::tempdir()?;
         Ok(Archive::create(library_path(&self.db)?, tmp.path(), op, |_, _| {})?.stats)
     }
@@ -405,15 +404,30 @@ impl SqliteStore {
         self.inspect_live(Operation::Check)
     }
 
+    /// Verify PDF contents and capture the exact set to show for confirmation.
+    pub fn review_backup(&self) -> Result<BackupReview> {
+        let tmp = tempfile::tempdir()?;
+        let archive = Archive::create(
+            library_path(&self.db)?,
+            tmp.path(),
+            Operation::Check,
+            |_, _| {},
+        )?;
+        Ok(BackupReview::backup(&archive))
+    }
+
     fn snapshot(
         &self,
         target: &Path,
-        op: Operation,
+        op: Operation<'_>,
         progress: impl Fn(u64, u64),
     ) -> Result<BackupReport> {
         let target = std::path::absolute(target)?;
         let staged = stage_in_parent(&target)?;
         let archive = Archive::create(library_path(&self.db)?, staged.path(), op, progress)?;
+        if let Operation::Full(Some(review)) = op {
+            review.confirm(&BackupReview::backup(&archive))?;
+        }
         publish(staged, &target)?;
         Ok(archive.report(&target))
     }
@@ -423,14 +437,26 @@ impl SqliteStore {
         self.snapshot(target.as_ref(), Operation::Automatic, |_, _| {})
     }
 
-    /// Archive both managed and external PDFs, reporting completed and total counts.
+    /// For non-interactive backups, bind any omissions to a check at call time.
+    /// Interactive clients should pass the user's review to `full_backup_reviewed`.
     pub fn full_backup(
         &self,
         target: impl AsRef<Path>,
         allow_partial: bool,
         progress: impl Fn(u64, u64),
     ) -> Result<BackupReport> {
-        self.snapshot(target.as_ref(), Operation::Full { allow_partial }, progress)
+        let review = allow_partial.then(|| self.review_backup()).transpose()?;
+        self.snapshot(target.as_ref(), Operation::Full(review.as_ref()), progress)
+    }
+
+    /// Publish only if the staged backup matches the confirmed preflight.
+    pub fn full_backup_reviewed(
+        &self,
+        target: impl AsRef<Path>,
+        review: &BackupReview,
+        progress: impl Fn(u64, u64),
+    ) -> Result<BackupReport> {
+        self.snapshot(target.as_ref(), Operation::Full(Some(review)), progress)
     }
 
     /// Read manifest statistics without verifying file contents.
@@ -455,12 +481,12 @@ impl SqliteStore {
                 a.verify(source, tmp.path())?;
                 Ok(a.stats)
             }
-            Header::Legacy(_) => {
-                let report = Self::restore_legacy(source, &tmp.path().join("legacy"))?;
-                Ok(BackupStats {
-                    missing: report.missing,
-                    ..Self::backup_info(source)?
-                })
+            Header::Legacy(m) => {
+                Ok(
+                    Self::stage_legacy(source, tmp.path(), &m, &RestoreOptions::default())?
+                        .stats()
+                        .clone(),
+                )
             }
         }
     }

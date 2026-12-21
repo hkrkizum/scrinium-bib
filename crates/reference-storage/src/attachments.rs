@@ -14,6 +14,9 @@ use tempfile::{Builder, NamedTempFile, TempDir};
 use crate::StorageError::Attachment as Invalid;
 use crate::{Result, SqliteStore, StorageError, check_schema};
 
+mod audit;
+pub use self::audit::{AttachmentAudit, AttachmentHealth, AttachmentMatch};
+
 /// Purpose of a PDF within a work.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AttachmentRole {
@@ -267,16 +270,38 @@ impl Staged {
     }
 }
 
-fn remove_unused(tx: &Transaction<'_>, filename: &str) -> Result<()> {
+fn retryable(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::PermissionDenied
+            | io::ErrorKind::ReadOnlyFilesystem
+            | io::ErrorKind::ResourceBusy
+            | io::ErrorKind::WouldBlock
+    ) || cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33))
+}
+
+// Only the unlink of a validated, unreferenced regular file can be deferred.
+// Reject malformed paths, links and unexpected directories even on retry.
+fn remove_unused(tx: &Transaction<'_>, filename: &str) -> Result<bool> {
     let file = managed_path(&managed_dir(tx)?, filename)?;
-    if !tx
+    if tx
         .prepare("SELECT 1 FROM attachments WHERE path=?1 AND mode='managed'")?
         .exists([filename])?
-        && local_entry(&file)?.is_some_and(|meta| meta.is_file())
     {
-        fs::remove_file(file)?;
+        return Ok(true);
     }
-    Ok(())
+    let Some(meta) = local_entry(&file)? else {
+        return Ok(true);
+    };
+    if !meta.is_file() {
+        return Err(Invalid);
+    }
+    match fs::remove_file(file) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(true),
+        Err(e) if retryable(&e) => Ok(false),
+        Err(e) => Err(e.into()),
+    }
 }
 
 fn queue_managed_copy(tx: &Transaction<'_>, id: i64) -> Result<()> {
@@ -294,8 +319,9 @@ fn cleanup(tx: &Transaction<'_>) -> Result<()> {
         .query_map([], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for name in names {
-        remove_unused(tx, &name)?;
-        tx.execute("DELETE FROM attachment_cleanup WHERE path=?1", [name])?;
+        if remove_unused(tx, &name)? {
+            tx.execute("DELETE FROM attachment_cleanup WHERE path=?1", [name])?;
+        }
     }
     Ok(())
 }
@@ -308,7 +334,15 @@ pub(super) fn recover(tx: &Transaction<'_>) -> Result<()> {
             let marker = entry?.path();
             let token = file_name(&marker)?;
             if valid_token(token) && local_entry(&marker)?.is_some_and(|meta| meta.is_dir()) {
-                remove_unused(tx, &format!("{token}.pdf"))?;
+                let name = format!("{token}.pdf");
+                if !remove_unused(tx, &name)? {
+                    tx.execute(
+                        "INSERT INTO attachment_cleanup VALUES(?1) ON CONFLICT DO NOTHING",
+                        [name],
+                    )?;
+                    // Keep the marker too, in case the open transaction rolls back.
+                    continue;
+                }
                 fs::remove_dir_all(marker)?;
             }
         }
@@ -384,11 +418,28 @@ struct Change<'a> {
     role: AttachmentRole,
     mode: AttachmentMode,
     origin: Option<&'a str>,
-    replacing: Option<i64>,
+    replacing: Option<&'a Attachment>,
     template: &'a str,
 }
 
 impl SqliteStore {
+    /// Count managed files still queued for deletion after a committed change.
+    /// Each subsequent library open retries validated entries.
+    pub fn pending_attachment_cleanup(&self) -> Result<usize> {
+        let count = self
+            .db
+            .query_row("SELECT count(*) FROM attachment_cleanup", [], |row| {
+                row.get::<_, i64>(0)
+            })?;
+        usize::try_from(count).map_err(|_| Invalid)
+    }
+
+    /// Read the pending count without creating a database or retrying deletion.
+    pub fn read_pending_attachment_cleanup(path: &Path) -> Result<usize> {
+        let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        Self { db }.pending_attachment_cleanup()
+    }
+
     /// Read one work from a library already opened by the application.
     /// Selection changes must not create, upgrade, or recover library files.
     pub fn preview_attachments(
@@ -402,6 +453,10 @@ impl SqliteStore {
     /// Check availability across the library in citation-key order. Include
     /// external targets even when present, to preflight collection into a full archive.
     pub fn attachment_review(&self) -> Result<Vec<AttachmentReview>> {
+        self.review(false)
+    }
+
+    fn review(&self, include_all: bool) -> Result<Vec<AttachmentReview>> {
         let mut query = self.db.prepare(
             "SELECT a.work_id, a.name, a.role, a.mode, a.path, a.sha256,
                     a.id, w.citation_key, t.work_id IS NOT NULL, a.origin
@@ -413,7 +468,7 @@ impl SqliteStore {
         let mut review = Vec::new();
         while let Some(row) = rows.next()? {
             let file = read_attachment(&self.db, row.get(6)?, row)?;
-            if file.missing || file.mode == AttachmentMode::External {
+            if include_all || file.missing || file.mode == AttachmentMode::External {
                 review.push(AttachmentReview {
                     citation_key: CitationKey::new(row.get::<_, String>(7)?).ok_or(Invalid)?,
                     in_trash: row.get(8)?,
@@ -505,22 +560,42 @@ impl SqliteStore {
     /// Replace the PDF while retaining its attachment ID, mode and original label.
     pub fn relink_attachment(&mut self, id: i64, path: impl AsRef<Path>) -> Result<Attachment> {
         let item = load(&self.db, id)?;
+        self.relink_if_unchanged(&item, path)
+    }
+
+    /// Replace only the displayed association. Another editor's replacement,
+    /// hash refresh or deletion invalidates this request.
+    pub fn relink_if_unchanged(
+        &mut self,
+        item: &Attachment,
+        path: impl AsRef<Path>,
+    ) -> Result<Attachment> {
         self.change(Change {
             work: item.work_id,
             source: path.as_ref(),
             role: item.role,
             mode: item.mode,
             origin: None,
-            replacing: Some(id),
+            replacing: Some(item),
             template: "",
         })
     }
 
     /// Recompute the fingerprint after an intentional edit in another application.
     pub fn refresh_attachment(&mut self, id: i64) -> Result<Attachment> {
+        let item = load(&self.db, id)?;
+        self.refresh_if_unchanged(&item)
+    }
+
+    /// Record an intentional external edit only for the displayed association.
+    pub fn refresh_if_unchanged(&mut self, original: &Attachment) -> Result<Attachment> {
+        let id = original.id;
         let tx = crate::writers::foreground(&mut self.db)?;
         check_schema(&tx, false)?;
         let mut item = load(&tx, id)?;
+        if item != *original {
+            return Err(Invalid);
+        }
         require_active(&tx, item.work_id)?;
         let sha = checked_pdf(&item.path)?;
         tx.execute(
@@ -551,11 +626,19 @@ impl SqliteStore {
     }
 
     pub(super) fn cleanup_attachments(&mut self) -> Result<()> {
-        let tx = crate::writers::foreground(&mut self.db)?;
-        check_schema(&tx, false)?;
-        cleanup(&tx)?;
-        tx.commit()?;
-        Ok(())
+        let mut attempt = || -> Result<()> {
+            let tx = crate::writers::foreground(&mut self.db)?;
+            check_schema(&tx, false)?;
+            cleanup(&tx)?;
+            tx.commit()?;
+            Ok(())
+        };
+        // The association change has already committed. If the cleanup
+        // transaction loses the writer race its durable jobs remain queued.
+        match attempt() {
+            Err(e) if e.is_busy() => Ok(()),
+            result => result,
+        }
     }
 
     fn change(&mut self, change: Change<'_>) -> Result<Attachment> {
@@ -565,14 +648,21 @@ impl SqliteStore {
             role,
             mode,
             origin,
-            mut replacing,
+            replacing,
             template,
         } = change;
         local_path(source)?;
         let tx = crate::writers::foreground(&mut self.db)?;
         check_schema(&tx, false)?;
         require_active(&tx, work)?;
+        if let Some(item) = replacing
+            && load(&tx, item.id)? != *item
+        {
+            return Err(Invalid);
+        }
+        let mut replacing = replacing.map(|item| item.id);
         let missing = local_entry(source)?.is_none();
+        let mut recovery_hash = None;
         if let Some(key) = origin {
             replacing = tx
                 .query_row(
@@ -583,9 +673,26 @@ impl SqliteStore {
                 .optional()?;
             if let Some(id) = replacing {
                 let old = load(&tx, id)?;
-                if !old.missing || missing {
+                if !old.missing {
+                    // Different libraries can use the same relative filename.
+                    // Release the writer while checking both copies and reject
+                    // stale associations before crediting this replay.
+                    drop(tx);
+                    let expected = old.sha256.as_deref().ok_or(Invalid)?;
+                    if checked_pdf(source)? != expected || checked_pdf(&old.path)? != expected {
+                        return Err(Invalid);
+                    }
+                    let read = self.db.transaction()?;
+                    require_active(&read, work)?;
+                    if load(&read, id)? != old {
+                        return Err(Invalid);
+                    }
                     return Ok(old);
                 }
+                if missing {
+                    return Ok(old);
+                }
+                recovery_hash = old.sha256;
             }
         }
         let original = file_name(source)?;
@@ -607,6 +714,11 @@ impl SqliteStore {
                 return Err(Invalid);
             }
             let hash = checked_pdf(source)?;
+            // A lost managed copy can be recovered only from matching bytes.
+            // An unresolved first import has no recorded digest yet.
+            if recovery_hash.is_some_and(|expected| expected != hash) {
+                return Err(Invalid);
+            }
             let path = if mode == AttachmentMode::Managed {
                 let copy = Staged::copy(&tx, source, &hash)?;
                 let filename = file_name(&copy.target)?.to_owned();

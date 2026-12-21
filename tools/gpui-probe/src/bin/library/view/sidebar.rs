@@ -172,10 +172,8 @@ impl LibraryView {
                                 .ghost()
                                 .label(label("cancel"))
                                 .disabled(panel.busy())
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.classification.form = None;
-                                    this.classification.feedback = None;
-                                    cx.notify();
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.request_leave(crate::unsaved::Leave::Label, window, cx);
                                 })),
                         )
                         .child(

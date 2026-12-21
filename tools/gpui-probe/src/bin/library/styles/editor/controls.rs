@@ -38,7 +38,7 @@ pub(super) fn picker(
         .into_any_element()
 }
 
-fn toggle(
+pub(super) fn toggle(
     key: &'static str,
     value: bool,
     edit: Edit,

@@ -1,5 +1,5 @@
 //! Fields form one ordered bibliography branch per CSL type.
-use super::controls::picker;
+use super::controls::{picker, toggle};
 use super::*;
 
 fn arrow(
@@ -40,11 +40,11 @@ impl Draft {
                     .flex_none()
                     .w_full()
                     .when(i == index, |row| {
-                        row.bg(rgb(0xe2f3ee)).text_color(rgb(ACCENT))
+                        row.bg(rgb(crate::view::TINT)).text_color(rgb(ACCENT))
                     })
                     .when(!busy, |row| {
                         row.cursor_pointer()
-                            .hover(|s| s.bg(rgb(0xeef6f5)))
+                            .hover(|s| s.bg(rgb(crate::view::HOVER)))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.update_draft(Edit::Select(i), window, cx)
                             }))
@@ -139,6 +139,13 @@ impl Draft {
                     .child(heading("type").flex_1())
                     .child(picker("type", label(state.kind), busy, kinds, cx)),
             )
+            .child(toggle(
+                "example-sparse",
+                self.example().is_some_and(|e| e.sparse),
+                Edit::Sparse,
+                busy,
+                cx,
+            ))
             .child(note(label("custom-help")))
             .child(
                 h_flex()

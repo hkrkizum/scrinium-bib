@@ -28,6 +28,21 @@ struct Receipt {
     path: PathBuf,
     created: i64,
     fingerprint: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    check: Option<Verification>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub(super) enum Integrity {
+    Verified,
+    Invalid,
+    Unavailable,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+pub(super) struct Verification {
+    pub(super) checked: i64,
+    pub(super) result: Integrity,
 }
 
 impl Receipt {
@@ -36,6 +51,7 @@ impl Receipt {
             path: path.to_path_buf(),
             created: stats.created,
             fingerprint: stats.fingerprint.clone(),
+            check: None,
         }
     }
 
@@ -124,15 +140,40 @@ impl History {
         self.save(&history)
     }
 
+    pub(super) fn verify_latest(&self, checked: i64) -> Result<Option<Verification>> {
+        let mut history = self.read()?;
+        let Some(receipt) = history.full.as_mut() else {
+            return Ok(None);
+        };
+        let result = if !receipt.path.is_dir() {
+            Integrity::Unavailable
+        } else if SqliteStore::verify_backup(&receipt.path)
+            .is_ok_and(|s| receipt.matches(&self.id, false, &s))
+        {
+            Integrity::Verified
+        } else {
+            Integrity::Invalid
+        };
+        let verification = Verification { checked, result };
+        receipt.check = Some(verification);
+        self.save(&history)?;
+        Ok(Some(verification))
+    }
+
     pub(super) fn status(&self, current: &BackupStats) -> Result<Coverage> {
         let history = self.read()?;
         let full = history.full.as_ref().and_then(|r| {
+            // Reading a valid manifest cannot undo a failed file check.
+            if r.check.is_some_and(|v| v.result != Integrity::Verified) {
+                return None;
+            }
             // A disconnected backup drive is not proof of PDF coverage.
             SqliteStore::backup_info(&r.path)
                 .ok()
                 .filter(|stats| r.matches(&self.id, false, stats))
         });
         let mut coverage = Coverage::between(current, full.as_ref());
+        coverage.last_check = history.full.as_ref().and_then(|r| r.check);
         coverage.last_full = history.full.map(|r| r.created);
         coverage.last_auto = history.automatic.first().map(|r| r.created);
         Ok(coverage)
@@ -255,6 +296,7 @@ pub(super) struct Coverage {
     pub(super) bytes: u64,
     pub(super) last_full: Option<i64>,
     pub(super) last_auto: Option<i64>,
+    pub(super) last_check: Option<Verification>,
     pub(super) available: bool,
 }
 
@@ -279,6 +321,7 @@ impl Coverage {
             bytes,
             last_full: full.map(|s| s.created),
             last_auto: None,
+            last_check: None,
             available: full.is_some(),
         }
     }

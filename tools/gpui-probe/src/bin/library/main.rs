@@ -5,6 +5,7 @@
 mod backups;
 mod classification;
 mod config;
+mod duplicates;
 mod editor_settings;
 mod files;
 mod form;
@@ -24,6 +25,7 @@ mod style_clipboard;
 mod style_smoke;
 mod styles;
 mod table;
+mod unsaved;
 mod view;
 mod viewer;
 mod worker;
@@ -37,6 +39,7 @@ use gpui::{
 use gpui_kit::component::{
     Theme, ThemeMode, WindowExt as _,
     input::{InputEvent, InputState, TextareaState},
+    notification::Notification,
 };
 
 use reference_domain::{Author, Reference, ReferenceId, ReferenceKind};
@@ -131,6 +134,7 @@ impl AuthorFields {
 }
 
 struct Editor {
+    initial_kind: ReferenceKind,
     kind: ReferenceKind,
     picker: metadata_editor::KindPicker,
     title: TextField,
@@ -165,6 +169,7 @@ impl Editor {
                 .collect()
         };
         Self {
+            initial_kind: kind,
             kind,
             picker: metadata_editor::picker(kind, window, cx),
             title: TextField::new("title-hint", draft.title, window, cx),
@@ -245,6 +250,7 @@ struct EditSession {
 }
 
 struct LibraryView {
+    after_save: Option<(unsaved::Subject, unsaved::Leave)>,
     style_session: styles::Session,
     prefs: config::Preferences,
     opened: bool,
@@ -295,7 +301,9 @@ impl LibraryView {
             }
         })
         .detach();
-        let page_input = cx.new(|cx| InputState::new(window, cx).placeholder(label("rank")));
+        let page_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(label(table::jump_hint(prefs.app.paged)))
+        });
         cx.subscribe_in(
             &page_input,
             window,
@@ -330,13 +338,8 @@ impl LibraryView {
         // Keep the sender alive until the single library window closes.
         let view = cx.entity();
         let closing = view.clone();
-        window.on_window_should_close(cx, move |_, cx| {
-            let this = closing.read(cx);
-            this.copying == 0
-                && !backups::busy()
-                && !this.editor.saving
-                && !this.classification.busy()
-                && cx.windows().len() <= 1
+        window.on_window_should_close(cx, move |window, cx| {
+            closing.update(cx, |this, cx| this.allow_close(window, cx))
         });
         let library_id = window.window_handle().window_id();
         cx.on_window_closed(move |cx, id| {
@@ -367,6 +370,7 @@ impl LibraryView {
         })
         .detach();
         let mut this = Self {
+            after_save: None,
             style_session: styles::Session::default(),
             opened: false,
             database,
@@ -415,7 +419,7 @@ impl LibraryView {
 
     fn refresh_library(&mut self, cx: &mut Context<Self>) {
         self.attachments = None;
-        self.load(self.query.offset, cx);
+        self.reload_in_place(cx);
         self.sync_attachments(cx);
     }
 
@@ -423,6 +427,7 @@ impl LibraryView {
         self.classification.selection.cancel_delete();
         self.query.generation += 1;
         self.query.offset = offset;
+        self.results.anchor = None;
         self.results.ready = false;
         self.results.pending = false;
         self.inspector.refresh(self.selected, self.edit_id());
@@ -458,7 +463,7 @@ impl LibraryView {
                 files::AttachmentsChanged::Finished(saved) => {
                     this.copying = this.copying.saturating_sub(1);
                     if *saved {
-                        this.load(this.query.offset, cx);
+                        this.reload_in_place(cx);
                     } else {
                         this.results.notice = Some("attachment-failure");
                         cx.notify();
@@ -492,11 +497,7 @@ impl LibraryView {
         if input.is_composing() {
             return None;
         }
-        if page.paged {
-            pagination::offset_for_page(&input.value(), page.total())
-        } else {
-            pagination::offset_for_rank(&input.value(), page.total())
-        }
+        table::jump_target(page.paged, &input.value(), page.total())
     }
 
     fn jump_to_page(&mut self, cx: &mut Context<Self>) {
@@ -585,11 +586,7 @@ impl LibraryView {
         if let Some(edit) = &self.editing
             && self.selected != Some(edit.original.id)
             && !self.editor.composing(cx)
-            && self
-                .editor
-                .draft(cx)
-                .and_then(|d| d.parse())
-                .is_ok_and(|(_, work)| work == edit.original.bibliography)
+            && !self.editor.changed_from(&edit.original, cx)
         {
             self.reset_editor(window, cx);
         }
@@ -645,9 +642,7 @@ impl LibraryView {
     }
 
     fn cancel_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.reset_editor(window, cx);
-        self.show_selection(window, cx);
-        self.list_focus.focus(window, cx);
+        self.request_leave(unsaved::Leave::Editor, window, cx);
     }
 
     fn begin_edit(&mut self, id: ReferenceId, window: &mut Window, cx: &mut Context<Self>) {
@@ -752,6 +747,7 @@ impl LibraryView {
     }
 
     fn handle(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
+        let resume = self.finished_save(&event);
         match event {
             Event::Registered(Ok(id)) | Event::Edited(Ok(id)) => {
                 let message = if self.editing.is_some() {
@@ -785,6 +781,13 @@ impl LibraryView {
                     self.load(self.query.offset, cx);
                 }
             }
+            Event::Cleanup(count) => {
+                let warning = match count {
+                    Ok(n) => files::cleanup_warning(n),
+                    Err(_) => label("cleanup-unreadable").to_owned(),
+                };
+                window.push_notification(Notification::warning(warning).autohide(false), cx);
+            }
             Event::LabelSaved(result) => self.action_done(result.map(|_| ()), cx),
             // Refresh removes departed rows while preserving newer checks.
             Event::MembershipSet(result) | Event::TrashChanged(result) => {
@@ -804,14 +807,20 @@ impl LibraryView {
                     if rank.is_none() {
                         self.selected = None;
                     }
-                    let start = rank.unwrap_or_else(|| {
-                        pagination::clamp_offset(self.query.offset, self.results.total()) as usize
-                    });
+                    let (start, strategy) = if let Some(anchor) = self.results.anchor.take() {
+                        (anchor.resolve(&self.results.ids), ScrollStrategy::Top)
+                    } else {
+                        let start = rank.unwrap_or_else(|| {
+                            pagination::clamp_offset(self.query.offset, self.results.total())
+                                as usize
+                        });
+                        (start, ScrollStrategy::Center)
+                    };
                     self.list_scroll = UniformListScrollHandle::new();
                     self.classification.selection.clear();
                     self.page_input
                         .update(cx, |input, cx| input.set_value("", window, cx));
-                    self.reveal(start, ScrollStrategy::Center, cx);
+                    self.reveal(start, strategy, cx);
                     if !self.in_trash() {
                         self.inspector.refresh(self.selected, self.edit_id());
                         if let Some((id, intent)) = self.inspector.pending() {
@@ -885,14 +894,19 @@ impl LibraryView {
                     }
                 }
             },
-            Event::Keys {
-                generation,
-                formatted,
-                result,
-            } if generation == self.query.generation => match result {
-                Ok(keys) => self.write_keys(keys, formatted, cx),
-                Err(error) => self.results.notice = Some(error.message("action-failed")),
-            },
+            Event::Keys { request, result }
+                if self.results.ready
+                    && request.matches(
+                        style_clipboard::copies(cx),
+                        self.query.generation,
+                        &self.results.picks.ids,
+                    ) =>
+            {
+                match result {
+                    Ok(keys) => self.write_keys(keys, request, cx),
+                    Err(error) => self.results.notice = Some(error.message("action-failed")),
+                }
+            }
             #[cfg(test)]
             Event::Searched { .. } => return,
             Event::Index { .. }
@@ -911,6 +925,9 @@ impl LibraryView {
         }
         self.sync_attachments(cx);
         cx.notify();
+        if let Some(intent) = resume {
+            self.request_leave(intent, window, cx);
+        }
     }
 }
 
@@ -936,6 +953,7 @@ fn launch() -> Result<(), &'static str> {
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            style_clipboard::init(cx);
             // Use the monochrome glyph pass on Windows to avoid invisible subpixel text.
             #[cfg(target_os = "windows")]
             cx.set_text_rendering_mode(gpui::TextRenderingMode::Grayscale);
@@ -949,13 +967,7 @@ fn launch() -> Result<(), &'static str> {
                 {
                     theme.font_family = "BIZ UDPGothic".into();
                 }
-                theme.primary = rgb(view::ACCENT).into();
-                theme.primary_hover = rgb(0x11665b).into();
-                theme.primary_active = rgb(0x0c564e).into();
-                theme.ring = theme.primary;
-                theme.button_primary = theme.primary;
-                theme.button_primary_hover = theme.primary_hover;
-                theme.button_primary_active = theme.primary_active;
+                set_palette(theme);
             });
             match path {
                 Some(path) if existing => libraries::startup_existing(path, cx),
@@ -980,7 +992,7 @@ fn open_library(path: PathBuf, cx: &mut App) {
             cx,
         ))),
         window_min_size: Some(size(px(930.), px(640.))),
-        ..Default::default()
+        ..crate::window_options()
     };
     let opening = gpui_kit::open_window(options, cx, move |window, cx| {
         window.set_window_title(&format!("Scrinium Bib - {}", path.display()));
@@ -1017,4 +1029,106 @@ fn main() {
         eprintln!("{message}");
         std::process::exit(1);
     }
+}
+
+fn set_palette(theme: &mut Theme) {
+    theme.primary = rgb(view::ACCENT).into();
+    theme.primary_hover = rgb(0x003c78).into();
+    theme.primary_active = rgb(0x002f5e).into();
+    theme.primary_foreground = rgb(0xffffff).into();
+    theme.button_primary_foreground = theme.primary_foreground;
+    theme.danger = rgb(view::DANGER).into();
+    theme.danger_hover = rgb(0xce0017).into();
+    theme.danger_active = rgb(view::ERROR).into();
+    theme.danger_foreground = theme.primary_foreground;
+    theme.button_danger = theme.danger;
+    theme.button_danger_hover = theme.danger_hover;
+    theme.button_danger_active = theme.danger_active;
+    theme.button_danger_foreground = theme.danger_foreground;
+    theme.ring = theme.primary;
+    theme.button_primary = theme.primary;
+    theme.button_primary_hover = theme.primary_hover;
+    theme.button_primary_active = theme.primary_active;
+}
+
+#[test]
+fn lancet_buttons_and_focus_use_the_same_palette_across_dialogs() {
+    let mut theme = Theme::default();
+    set_palette(&mut theme);
+    assert_eq!(theme.primary, rgb(0x00468b).into());
+    assert_eq!(theme.primary, theme.button_primary);
+    assert_eq!(theme.primary, theme.ring);
+    assert_eq!(theme.danger, rgb(0xed0000).into());
+    assert_eq!(theme.danger, theme.button_danger);
+    for (normal, hover, active, foreground) in [
+        (
+            theme.primary,
+            theme.button_primary_hover,
+            theme.button_primary_active,
+            theme.button_primary_foreground,
+        ),
+        (
+            theme.danger,
+            theme.button_danger_hover,
+            theme.button_danger_active,
+            theme.button_danger_foreground,
+        ),
+    ] {
+        assert_eq!(foreground, rgb(0xffffff).into());
+        assert!(normal.l > hover.l && hover.l > active.l);
+    }
+}
+
+fn brand_image() -> std::sync::Arc<gpui::Image> {
+    use std::sync::{Arc, OnceLock};
+    static IMAGE: OnceLock<Arc<gpui::Image>> = OnceLock::new();
+    IMAGE
+        .get_or_init(|| {
+            let png = include_bytes!("../../../../../assets/scrinium-bib.png");
+            Arc::new(gpui::Image::from_bytes(
+                gpui::ImageFormat::Png,
+                png.to_vec(),
+            ))
+        })
+        .clone()
+}
+
+fn window_options() -> WindowOptions {
+    WindowOptions {
+        app_id: Some("scrinium-bib".into()),
+        #[cfg(target_os = "linux")]
+        icon: application_icon(),
+        ..WindowOptions::default()
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn application_icon() -> Option<std::sync::Arc<image::RgbaImage>> {
+    use std::sync::{Arc, OnceLock};
+    static ICON: OnceLock<Option<Arc<image::RgbaImage>>> = OnceLock::new();
+    ICON.get_or_init(|| {
+        match image::load_from_memory_with_format(&brand_image().bytes, image::ImageFormat::Png) {
+            Ok(img) => Some(Arc::new(img.into_rgba8())),
+            Err(error) => {
+                eprintln!("Application icon unavailable: {error}");
+                None
+            }
+        }
+    })
+    .clone()
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn application_icon_is_shared_between_x11_windows() -> Result<(), &'static str> {
+    let one = window_options();
+    let icon = one.icon.ok_or("missing window icon")?;
+    assert_eq!(one.app_id.as_deref(), Some("scrinium-bib"));
+    assert_eq!(icon.dimensions(), (128, 128));
+    assert_eq!(icon.get_pixel(0, 0).0[3], 0);
+    assert!(std::sync::Arc::ptr_eq(
+        &icon,
+        &window_options().icon.ok_or("missing second icon")?
+    ));
+    Ok(())
 }

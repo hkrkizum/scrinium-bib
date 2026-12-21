@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::thread::{self, JoinHandle};
 
+use crate::style_clipboard::KeyCopy;
 use reference_application::{
     EditError, LabelError, Library, ListIndex, ListRow, ListScope, PdfFilter, RegistrationError,
     SearchFilter, SearchRequest, SearchSort, TrashEntry, TrashError,
@@ -50,11 +51,7 @@ pub(super) enum Command {
         generation: u64,
         id: ReferenceId,
     },
-    Keys {
-        generation: u64,
-        ids: Vec<ReferenceId>,
-        formatted: bool,
-    },
+    Keys(KeyCopy),
     #[cfg(test)]
     Search(Query),
 }
@@ -184,6 +181,7 @@ pub(super) enum Event {
     LabelSaved(Result<Label, Failure>),
     MembershipSet(Result<(), Failure>),
     TrashChanged(Result<(), Failure>),
+    Cleanup(Result<usize, Failure>),
     Index {
         generation: u64,
         result: Result<ListIndex, Failure>,
@@ -199,8 +197,7 @@ pub(super) enum Event {
         result: Result<Option<Box<Reference>>, Failure>,
     },
     Keys {
-        generation: u64,
-        formatted: bool,
+        request: KeyCopy,
         result: Result<Vec<String>, Failure>,
     },
     #[cfg(test)]
@@ -215,6 +212,13 @@ pub(super) enum Event {
 pub(super) struct Worker {
     commands: SyncSender<Command>,
     thread: JoinHandle<()>,
+}
+
+fn report_cleanup(events: &async_channel::Sender<Event>, count: Result<usize, StorageError>) {
+    if !matches!(count, Ok(0)) {
+        // A closed window cannot receive warnings. Its accepted writes still drain.
+        let _ = events.try_send(Event::Cleanup(count.map_err(Failure::from)));
+    }
 }
 
 impl Worker {
@@ -234,6 +238,7 @@ impl Worker {
                         return;
                     }
                 };
+                report_cleanup(&events, store.pending_attachment_cleanup());
                 let mut library = Library::new(store);
                 for command in requests {
                     if events.is_closed()
@@ -242,11 +247,12 @@ impl Worker {
                             Command::Index(_)
                                 | Command::Rows { .. }
                                 | Command::Detail { .. }
-                                | Command::Keys { .. }
+                                | Command::Keys(_)
                         )
                     {
                         continue;
                     }
+                    let purge = matches!(command, Command::DeletePermanently(_));
                     let event = execute(&mut library, command, || {
                         if crate::config::app()
                             .map_err(|_| Failure::Backup)?
@@ -257,8 +263,15 @@ impl Worker {
                         }
                         Ok(())
                     });
+                    let committed = purge && matches!(event, Event::TrashChanged(Ok(())));
                     // Losing the window must not cancel queued writes.
                     let _ = events.try_send(event);
+                    if committed && !events.is_closed() {
+                        report_cleanup(
+                            &events,
+                            SqliteStore::read_pending_attachment_cleanup(&path),
+                        );
+                    }
                 }
             })?;
         Ok((Self { commands, thread }, receiver))
@@ -373,14 +386,9 @@ fn execute(
                 .map(|item| item.map(Box::new))
                 .map_err(Failure::from),
         },
-        Command::Keys {
-            generation,
-            ids,
-            formatted,
-        } => Event::Keys {
-            generation,
-            formatted,
-            result: library.list_keys(&ids).map_err(Failure::from),
+        Command::Keys(request) => Event::Keys {
+            result: library.list_keys(&request.ids).map_err(Failure::from),
+            request,
         },
         #[cfg(test)]
         Command::Search(query) => {
@@ -659,6 +667,55 @@ mod tests {
         assert_eq!(matches(tagged, SearchField::Abstract, "improve")?, 0);
         assert_eq!(matches(Scope::Trash, SearchField::Abstract, "improve")?, 1);
         worker.shutdown().map_err(|_| "shutdown failed")?;
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pending_cleanup_warns_after_committed_purge_and_again_until_retried() -> TestResult {
+        use reference_storage::{AttachmentMode, AttachmentRole};
+        use std::{fs, os::unix::fs::PermissionsExt};
+
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("library.sqlite");
+        let (worker, events) = start_new(path.clone())?;
+        let submit = submitter(&worker, &events);
+        let Event::Registered(Ok(id)) = submit(register("alpha"))? else {
+            return Err("registration failed".into());
+        };
+        let pdf = dir.path().join("paper.pdf");
+        fs::write(&pdf, b"%PDF-1.7\n")?;
+        let copy = SqliteStore::open_existing(&path)?.attach(
+            id,
+            pdf,
+            AttachmentRole::Main,
+            AttachmentMode::Managed,
+        )?;
+        assert!(matches!(
+            submit(Command::MoveToTrash(vec![id]))?,
+            Event::TrashChanged(Ok(()))
+        ));
+        let entries = browse(submit, Scope::Trash)?.trash_entries;
+        let folder = copy.path.parent().ok_or("missing folder")?;
+        let writable = fs::metadata(folder)?.permissions();
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o555))?;
+        let result = (|| -> TestResult<_> {
+            let purge = submitter(&worker, &events)(Command::DeletePermanently(entries))?;
+            worker.shutdown().map_err(|_| "shutdown failed")?;
+            let (retry, warnings) = Worker::start(path.clone())?;
+            retry.shutdown().map_err(|_| "shutdown failed")?;
+            Ok((purge, warnings))
+        })();
+        fs::set_permissions(folder, writable)?;
+        let (purge, warnings) = result?;
+        assert!(matches!(purge, Event::TrashChanged(Ok(()))));
+        assert!(copy.path.try_exists()?);
+        assert!(matches!(events.try_recv(), Ok(Event::Cleanup(Ok(1)))));
+        assert!(matches!(warnings.try_recv(), Ok(Event::Cleanup(Ok(1)))));
+        let (clean, events) = Worker::start(path)?;
+        clean.shutdown().map_err(|_| "shutdown failed")?;
+        assert!(events.is_empty());
+        assert!(!copy.path.try_exists()?);
         Ok(())
     }
 

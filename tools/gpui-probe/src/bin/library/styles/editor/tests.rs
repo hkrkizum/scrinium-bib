@@ -10,6 +10,40 @@ fn journal() -> History {
 }
 
 #[test]
+fn sample_navigation_does_not_change_layout_or_consume_undo() -> Result<(), String> {
+    let mut draft = journal();
+    let original = draft.current.values()?;
+    assert_eq!(draft.example(), None);
+    assert!(!draft.edit(Edit::Tab(Tab::Custom)));
+    assert!(!draft.edit(Edit::Kind("thesis")));
+    assert_eq!(
+        draft.example().map(|e| (e.kind, e.sparse)),
+        Some(("thesis", false))
+    );
+    assert!(!draft.edit(Edit::Sparse));
+    assert_eq!(
+        draft.example().map(|e| (e.kind, e.sparse)),
+        Some(("thesis", true))
+    );
+    assert!(!draft.can_undo() && !draft.changed());
+    assert!(draft.edit(Edit::Add("publisher")));
+    assert!(!draft.edit(Edit::Kind("webpage")));
+    assert_eq!(
+        draft.example().map(|e| (e.kind, e.sparse)),
+        Some(("webpage", true))
+    );
+    assert!(draft.edit(Edit::Undo));
+    assert_eq!(
+        draft.example().map(|e| (e.kind, e.sparse)),
+        Some(("thesis", true))
+    );
+    assert!(!draft.edit(Edit::Tab(Tab::List)));
+    assert_eq!(draft.example(), None);
+    assert_eq!(draft.current.values()?, original);
+    Ok(())
+}
+
+#[test]
 fn punctuation_and_output_controls_affect_only_the_active_target() -> Result<(), String> {
     let mut draft = journal();
     assert!(!draft.edit(Edit::Text(Field::Minimum, "3".into())));

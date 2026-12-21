@@ -185,9 +185,12 @@ impl Settings {
         if !self.busy
             && !self.composing(cx)
             && self.form.values(cx).as_ref().ok() == Some(&self.original)
+            && let Some(view) = self.view.upgrade()
         {
             window.close_dialog(cx);
-            crate::libraries::manage(self.view.clone(), cx);
+            view.update(cx, |main, cx| {
+                main.request_leave(crate::unsaved::Leave::Switch, window, cx)
+            });
         }
     }
 

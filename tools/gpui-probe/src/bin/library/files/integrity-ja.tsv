@@ -1,0 +1,21 @@
+cleanup-pending	管理コピーの削除を保留しました。ライブラリを開き直すと再試行します。残り
+attachment-check-failed	添付を更新できませんでした。再読込して現在の関連付けと PDF の内容を確認してください。
+audit	添付を点検
+audit-time	点検日時
+audit-verified	正常
+audit-unavailable	アクセス不可
+audit-unresolved	取込時から未解決
+audit-changed	内容変更
+audit-folder	移動先のフォルダーを選択
+audit-drop	フォルダーをここにドロップしても候補を探せます。
+audit-exact	SHA-256 一致
+audit-none	一致なし。引用キーから個別に確認してください。
+audit-ambiguous	複数候補あり。引用キーから個別に確認してください。
+audit-checking	PDF の内容を点検しています…
+audit-failed	点検できませんでした。指定したフォルダーとアクセス権を確認してください。
+audit-updating	修復候補を照合しています…
+audit-repair	外部リンクを一括修復
+audit-question	の外部リンクを修復しますか？
+audit-scope	リンク切れの文献のうち，SHA-256 が一致する PDF が 1 つだけのものを修復します。ごみ箱と管理コピーは対象外です。
+audit-stale	修復できませんでした。再読込して添付と候補を確認してください。
+audit-done	外部リンクを修復しました。

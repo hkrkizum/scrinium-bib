@@ -31,7 +31,7 @@ use crate::{
 
 const BORDER: u32 = 0xdce3e8;
 const MUTED: u32 = 0x566976;
-const ERROR: u32 = 0xb43527;
+const ERROR: u32 = crate::view::ERROR;
 const PAGES: [(Page, &str, IconName); 6] = [
     (Page::General, "prefs-general", IconName::BookOpen),
     (Page::Backup, "prefs-backups", IconName::HardDrive),

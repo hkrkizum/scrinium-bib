@@ -7,6 +7,66 @@ use reference_citation::catalog::Catalog;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 #[test]
+fn reopening_the_manager_keeps_the_manuscript_unless_given_a_new_source() {
+    use super::launcher::manuscript_requested;
+    use reference_domain::ReferenceId;
+
+    // The menu, header and settings all pass no selection and no batch.
+    assert!(!manuscript_requested(&[], false));
+    assert!(manuscript_requested(&[ReferenceId(18)], false));
+    assert!(manuscript_requested(
+        &[ReferenceId(7), ReferenceId(8)],
+        true
+    ));
+    assert!(manuscript_requested(&[], true));
+}
+
+#[test]
+fn blocked_source_requests_explain_why_the_previous_manuscript_is_still_active() {
+    use super::reload_warning;
+
+    assert_eq!(reload_warning(false, false, false), None);
+    for (busy, editing, composing) in [
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+    ] {
+        let warning = reload_warning(busy, editing, composing);
+        assert!(warning.is_some_and(|text| text.contains("\u{51fa}\u{529b}\u{5bfe}\u{8c61}")));
+    }
+}
+
+#[test]
+fn samples_can_only_switch_to_real_works_through_an_explicit_selection() {
+    use super::Action;
+
+    assert!(!Action::Reload.available_for_source(true, false));
+    assert!(Action::UseSelection.available_for_source(true, false));
+    assert!(Action::Reload.available_for_source(false, false));
+    assert!(Action::UseSelection.available_for_source(false, false));
+    assert!(Action::Reload.available_for_source(false, true));
+    assert!(!Action::UseSelection.available_for_source(false, true));
+}
+
+#[test]
+fn preserve_ime_composition_before_any_locator_replacement() {
+    use super::Action;
+    for action in [
+        Action::Reload,
+        Action::UseSelection,
+        Action::Open(3),
+        Action::Item(2),
+        Action::Move(2, 1),
+        Action::Sample(None),
+        Action::Sample(Some(1)),
+    ] {
+        assert!(action.blocked_by_locator(true), "{action:?}");
+        assert!(!action.blocked_by_locator(false), "{action:?}");
+    }
+    assert!(!Action::Favorite("style".into()).blocked_by_locator(true));
+}
+
+#[test]
 fn same_records_and_style_drive_preview_and_export() -> TestResult {
     let work = samples(None)?;
     assert_eq!(work.len(), 5);

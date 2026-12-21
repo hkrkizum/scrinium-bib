@@ -70,6 +70,50 @@ fn sample(index: usize) -> TestResult<Rendered> {
 }
 
 #[test]
+fn journal_advisories_follow_bibliography_branches() -> TestResult {
+    let mut work = article(1, "A synthetic journal test")?;
+    work.bibliography
+        .metadata
+        .retain(|f| f.name != "journal-abbreviation");
+    work.bibliography.doi = None;
+    let mut short = BUILTINS[2].to_owned();
+    let layout = short.find("<bibliography").ok_or("bibliography")?;
+    short.truncate(layout);
+    let render_branch = |body: &str| -> TestResult<Rendered> {
+        let xml = format!(
+            r#"{short}<bibliography><layout><text variable="title"/>{body}</layout></bibliography></style>"#
+        );
+        Ok(render(
+            &xml,
+            "",
+            std::slice::from_ref(&work),
+            &[cluster(&[1])],
+        )?)
+    };
+    let absent = render_branch(
+        r#"<text variable="container-title"/><choose><if type="book"><text variable="DOI"/><text variable="container-title" form="short"/></if></choose>"#,
+    )?;
+    let present = render_branch(
+        r#"<choose><if variable="DOI"><text variable="DOI"/></if></choose><text variable="container-title" form="short"/>"#,
+    )?;
+    for code in ["Missing DOI", "Missing journal abbreviation"] {
+        assert!(!absent.warnings.iter().any(|w| w.message == code), "{code}");
+        assert!(
+            present
+                .warnings
+                .iter()
+                .any(|w| w.id == work.id && w.message == code),
+            "{code}"
+        );
+    }
+    assert_eq!(
+        plain(&present.bibliography[0]),
+        format!("A synthetic journal test{JOURNAL}")
+    );
+    Ok(())
+}
+
+#[test]
 fn six_styles_apply_their_labels_names_and_journal_forms() -> TestResult {
     let cases = [
         ("(1)", "1.", 6, SHORT),
@@ -445,6 +489,10 @@ fn removing_b_reuses_a_and_moves_c_to_two_without_mutating_the_library() -> Test
         ["(1,2)", "(3)", "(1)"]
     );
     assert_eq!(before.bibliography.len(), 3);
+    assert_eq!(
+        before.bibliography_ids,
+        [ReferenceId(1), ReferenceId(2), ReferenceId(3)]
+    );
 
     let edited = [cluster(&[1]), cluster(&[3]), cluster(&[1])];
     let after = render(BUILTINS[0], "", &works, &edited)?;
@@ -453,10 +501,195 @@ fn removing_b_reuses_a_and_moves_c_to_two_without_mutating_the_library() -> Test
         ["(1)", "(2)", "(1)"]
     );
     let entries = after.bibliography.iter().map(plain).collect::<Vec<_>>();
+    assert_eq!(after.bibliography_ids, [ReferenceId(1), ReferenceId(3)]);
     assert_eq!(entries.len(), 2);
     assert!(entries[0].starts_with("1. ") && entries[0].contains("Amber"));
     assert!(entries[1].starts_with("2. ") && entries[1].contains("Zinc"));
     assert!(!entries.join(" ").contains("Bronze"));
     assert_eq!(works, original);
+    Ok(())
+}
+
+#[test]
+fn review041_conditional_page_omission_warns_for_the_affected_article() -> TestResult {
+    let works = [article(1, "A")?, article(2, "B")?, article(3, "C")?];
+    let mut group = cluster(&[1, 2, 3]);
+    group[1].page = Some("145".into());
+    let locator = r#"<group prefix="(" suffix=")">
+        <label form="short" strip-periods="true" variable="locator"/>
+        <text variable="locator"/>
+      </group>"#;
+    let style = BUILTINS[2].replace(
+        locator,
+        &format!(r#"<choose><if type="book">{locator}</if></choose>"#),
+    );
+    assert_ne!(style, BUILTINS[2]);
+    let result = render(&style, "", &works, &[group])?;
+    let citation = plain(&result.citations[0]);
+    assert!(!citation.contains("145"), "{citation}");
+    assert!(
+        result
+            .warnings
+            .iter()
+            .any(|warning| warning.id == ReferenceId(2) && warning.message.contains("locator")),
+        "Missing omission warning for article 2 in {citation}"
+    );
+    Ok(())
+}
+
+#[test]
+fn review041_apa_book_layout_keeps_year_suffixes_on_unaffected_articles() -> TestResult {
+    use reference_citation::layout::{self, Layouts, Slot};
+
+    let temp = tempfile::tempdir()?;
+    let catalog = Catalog::open(temp.path())?;
+    let draft = catalog.draft("http://www.zotero.org/styles/apa", "Book override")?;
+    let works = ambiguous_pairs()?;
+    let groups: Vec<_> = (1..=8).map(|id| vec![cite(id)]).collect();
+    let original = render(&draft.xml, "", &works, &groups)?;
+    let title = Slot {
+        field: "title".into(),
+        suffix: ".".into(),
+        ..Slot::default()
+    };
+    let fields = Layouts::from([("book".into(), vec![title])]);
+    let xml = layout::apply(&draft.xml, &fields)?;
+    let custom = render(&xml, "", &works, &groups)?;
+    assert_eq!(
+        custom.citations.iter().map(plain).collect::<Vec<_>>(),
+        original.citations.iter().map(plain).collect::<Vec<_>>()
+    );
+    assert_eq!(custom.bibliography, original.bibliography);
+    assert!(custom.warnings.is_empty());
+    Ok(())
+}
+
+#[test]
+fn personal_apa_keeps_suffixes_inside_the_custom_issued_affixes() -> TestResult {
+    use reference_citation::layout::{self, Layouts, Slot};
+
+    let temp = tempfile::tempdir()?;
+    let catalog = Catalog::open(temp.path())?;
+    let draft = catalog.draft("http://www.zotero.org/styles/apa", "Year slot")?;
+    let works = ambiguous_pairs()?;
+    let groups: Vec<_> = (1..=8).map(|id| vec![cite(id)]).collect();
+    let slots = vec![
+        Slot {
+            field: "title".into(),
+            ..Slot::default()
+        },
+        Slot {
+            field: "issued".into(),
+            prefix: " [".into(),
+            suffix: "]".into(),
+        },
+    ];
+    let fields = Layouts::from([("article-journal".into(), slots)]);
+    let xml = layout::apply(&draft.xml, &fields)?;
+    let custom = render(&xml, "", &works, &groups)?;
+    assert!(custom.warnings.is_empty(), "{:?}", custom.warnings);
+    for (i, row) in custom.citations.iter().enumerate() {
+        let year = if i % 2 == 0 { "2024b" } else { "2024a" };
+        assert!(plain(row).ends_with(&format!("{year})")), "{}", plain(row));
+        let title = &works[i].bibliography.title;
+        assert!(
+            custom
+                .bibliography
+                .iter()
+                .any(|row| plain(row).contains(&format!("{title} [{year}]"))),
+            "{:?}",
+            custom.bibliography.iter().map(plain).collect::<Vec<_>>()
+        );
+    }
+    assert_eq!(layout::split(&xml)?.1, fields);
+    Ok(())
+}
+
+#[test]
+fn ambiguous_custom_layout_without_year_warns_without_inventing_a_date() -> TestResult {
+    use reference_citation::layout::{self, Layouts, Slot};
+
+    let temp = tempfile::tempdir()?;
+    let catalog = Catalog::open(temp.path())?;
+    let draft = catalog.draft("http://www.zotero.org/styles/apa", "No year")?;
+    let works = ambiguous_pairs()?;
+    let groups = [cluster(&[1]), cluster(&[2]), cluster(&[3])];
+    let slots = vec![Slot {
+        field: "title".into(),
+        ..Slot::default()
+    }];
+    let xml = layout::apply(
+        &draft.xml,
+        &Layouts::from([("article-journal".into(), slots)]),
+    )?;
+    let custom = render(&xml, "", &works, &groups)?;
+    assert!(
+        custom
+            .bibliography
+            .iter()
+            .all(|r| !plain(r).contains("2024"))
+    );
+    let mut ids = custom
+        .warnings
+        .iter()
+        .filter(|w| w.message == "Check author-year disambiguation")
+        .map(|w| w.id.0)
+        .collect::<Vec<_>>();
+    ids.sort_unstable();
+    assert_eq!(ids, [1, 2]);
+    assert!(plain(&custom.citations[0]).contains("2024b"));
+    assert!(plain(&custom.citations[1]).contains("2024a"));
+    Ok(())
+}
+
+#[test]
+fn conditional_locators_in_else_keep_pages_and_warn_only_for_omissions() -> TestResult {
+    let mut works = [article(1, "A")?, article(2, "B")?, article(3, "C")?];
+    works[0].bibliography.kind = ReferenceKind::Book;
+    let mut group = cluster(&[1, 2, 3]);
+    // The first page must not be confused with citation number 1.
+    group[0].page = Some("1".into());
+    group[1].page = Some("145".into());
+    let style = BUILTINS[2].replace(
+        r#"<text variable="locator"/>"#,
+        r#"<choose><if type="book"/><else><number variable="locator"/></else></choose>"#,
+    );
+    let result = render(&style, "", &works, &[group])?;
+    let citation = plain(&result.citations[0]);
+    assert!(citation.contains("145"), "{citation}");
+    assert_eq!(
+        result
+            .warnings
+            .iter()
+            .filter(|warning| warning.message.contains("locator"))
+            .map(|w| w.id)
+            .collect::<Vec<_>>(),
+        [ReferenceId(1)]
+    );
+    Ok(())
+}
+
+#[test]
+fn numeric_locator_conditions_are_checked_per_citation_and_in_sorted_order() -> TestResult {
+    let works = [article(1, "A")?, article(2, "B")?, article(3, "C")?];
+    let style = BUILTINS[2].replace(
+        r#"<text variable="locator"/>"#,
+        r#"<choose><if is-numeric="locator"><text variable="locator"/></if></choose>"#,
+    );
+    let mut group = cluster(&[3, 1, 2]);
+    group[0].page = Some("appendix".into());
+    group[1].page = Some("145".into());
+    let result = render(&style, "", &works, &[cluster(&[1, 2, 3]), group])?;
+    let citation = plain(&result.citations[1]);
+    assert!(citation.contains("145"), "{citation}");
+    assert_eq!(
+        result
+            .warnings
+            .iter()
+            .filter(|warning| warning.message.contains("locator"))
+            .map(|w| w.id)
+            .collect::<Vec<_>>(),
+        [ReferenceId(3)]
+    );
     Ok(())
 }

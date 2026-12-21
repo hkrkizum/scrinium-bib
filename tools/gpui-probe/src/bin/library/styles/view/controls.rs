@@ -143,6 +143,10 @@ impl Manager {
     }
 
     pub(super) fn preview_controls(&self, cx: &Context<Self>) -> Div {
+        let available = |action: Action| {
+            self.plan.is_none()
+                && action.available_for_source(self.sample, self.runtime.batch.is_some())
+        };
         let pinned = self.pinned.is_some();
         let (key, icon) = if pinned {
             ("style-unpin", IconName::PinOff)
@@ -162,7 +166,8 @@ impl Manager {
                             "{}  {} {}",
                             self.runtime
                                 .batch
-                                .as_deref()
+                                .as_ref()
+                                .map(|source| source.name())
                                 .unwrap_or(label("style-selection")),
                             self.works.len(),
                             label("style-count")
@@ -172,12 +177,26 @@ impl Manager {
                     )
                 }
             })
-            .when(self.plan.is_none() && self.runtime.batch.is_none(), |bar| {
+            .when(available(Action::Reload), |bar| {
                 bar.child(
                     action("style-reload", Action::Reload, cx)
                         .ghost()
                         .icon(IconName::RotateCcw)
-                        .tooltip(label("style-reload"))
+                        .label(label("style-reload"))
+                        .tooltip(label(if self.runtime.batch.is_some() {
+                            "style-rerun"
+                        } else {
+                            "style-reload-help"
+                        }))
+                        .disabled(self.busy),
+                )
+            })
+            .when(available(Action::UseSelection), |bar| {
+                bar.child(
+                    action("style-reflect", Action::UseSelection, cx)
+                        .outline()
+                        .label(label("style-reflect"))
+                        .tooltip(label("style-reflect-help"))
                         .disabled(self.busy),
                 )
             })

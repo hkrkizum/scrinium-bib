@@ -1,24 +1,19 @@
 use super::{CONFLICT, PreviewRow, Status, digest, format_name};
+use crate::index::{contradictory, identifiers};
 use crate::{Result, index, read_records};
 use reference_domain::{Bibliography, CitationKey, Reference, ReferenceKind};
 use reference_import::{Format, ImportedRecord};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, params};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Default)]
 pub(super) struct Seen {
     origins: HashSet<String>,
+    repeated: HashSet<String>,
     keys: HashSet<String>,
     requested: HashSet<String>,
     next: HashMap<String, u64>,
     identities: HashSet<String>,
-}
-
-fn identifiers(work: &Bibliography) -> (String, String) {
-    (
-        index::doi(work.doi.as_deref().unwrap_or_default()),
-        index::trimmed(work.pmid.as_deref().unwrap_or_default()),
-    )
 }
 
 fn ambiguous_ids(work: &Bibliography, other: &Bibliography) -> bool {
@@ -27,26 +22,81 @@ fn ambiguous_ids(work: &Bibliography, other: &Bibliography) -> bool {
     (!a.is_empty() && !c.is_empty() && a != c) || (!b.is_empty() && !d.is_empty() && b != d)
 }
 
+// NUL cannot occur in parsed input. Keep the historical digest for records
+// that do not refer to BibTeX declarations, including all other formats.
+fn fingerprint(record: &ImportedRecord) -> String {
+    if record.string_bindings.is_empty() {
+        return digest(record.raw.as_bytes());
+    }
+    let mut content = record.raw.clone();
+    for (key, value) in &record.string_bindings {
+        content.push('\0');
+        content.push_str(key);
+        content.push('\0');
+        content.push_str(value);
+    }
+    digest(content.as_bytes())
+}
+
+#[derive(Default)]
+struct History {
+    latest_matches: bool,
+    ever_matched: bool,
+}
+
+enum Source {
+    Unseen,
+    Linked(i64, bool),
+    Deleted,
+    Unresolved,
+}
+
+// A reused source number is not an identity. Once the user has separated
+// records, replay only an unambiguous exact match to a current source version.
+// Include tombstones and earlier versions when checking for an ambiguous match.
+fn history(db: &Connection, origin: &str, hash: &str, exclude: Option<i64>) -> Result<Source> {
+    let mut statement = db.prepare_cached(
+        "SELECT work_id,fingerprint=?2 FROM import_lines
+         WHERE origin=?1 AND decision IN ('add','update','keep') AND batch IS NOT ?3
+         ORDER BY batch DESC,position DESC",
+    )?;
+    let mut works = HashMap::new();
+    for row in statement.query_map(params![origin, hash, exclude], |r| {
+        Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, bool>(1)?))
+    })? {
+        let (id, same) = row?;
+        let state = works.entry(id).or_insert(History {
+            latest_matches: same,
+            ..History::default()
+        });
+        state.ever_matched |= same;
+    }
+    if works.len() > 1 {
+        works.retain(|_, state| state.ever_matched);
+        if works.len() != 1 || works.values().any(|state| !state.latest_matches) {
+            return Ok(Source::Unresolved);
+        }
+    }
+    Ok(match works.into_iter().next() {
+        Some((Some(id), state)) => Source::Linked(id, state.latest_matches),
+        Some((None, _)) => Source::Deleted,
+        None => Source::Unseen,
+    })
+}
+
 fn lookup(
     db: &Connection,
     work: &Bibliography,
     origin: &str,
     hash: &str,
     exclude_additions: Option<i64>,
-) -> Result<(Status, Option<Reference>)> {
-    let link: Option<(Option<i64>, String)> = db
-        .prepare_cached(
-            "SELECT work_id,fingerprint FROM import_lines
-         WHERE origin=?1 AND decision IN ('add','update','keep') AND batch IS NOT ?2
-         ORDER BY batch DESC,position DESC LIMIT 1",
-        )?
-        .query_row(params![origin, exclude_additions], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })
-        .optional()?;
-    if matches!(link, Some((None, _))) {
-        return Ok((Status::Trashed, None));
-    }
+) -> Result<(Status, Option<Reference>, bool)> {
+    let link = match history(db, origin, hash, exclude_additions)? {
+        Source::Unseen => None,
+        Source::Deleted => return Ok((Status::Trashed, None, false)),
+        Source::Unresolved => return Ok((Status::Ambiguous, None, false)),
+        Source::Linked(id, exact) => Some((id, exact)),
+    };
     let (doi, pmid) = identifiers(work);
     let mut ids = db
         .prepare_cached(
@@ -61,8 +111,9 @@ fn lookup(
             row.get::<_, i64>(0)
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let (id, prior) = if let Some((Some(id), fingerprint)) = link {
-        (id, Some(fingerprint))
+    let strong = ids.len() == 1;
+    let (id, prior) = if let Some((id, exact)) = link {
+        (id, Some(exact))
     } else {
         if ids.is_empty() {
             ids = db.prepare_cached(
@@ -77,22 +128,25 @@ fn lookup(
             )?.collect::<rusqlite::Result<Vec<_>>>()?;
         }
         let Some(&id) = ids.first() else {
-            return Ok((Status::New, None));
+            return Ok((Status::New, None, false));
         };
         (id, None)
     };
     let existing = read_records(db, "WHERE w.id=?1", "w.id", [id])?.pop();
     let Some(reference) = &existing else {
-        return Ok((Status::Trashed, None));
+        return Ok((Status::Trashed, None, false));
     };
+    let inconsistent = ids.iter().any(|&other| other != id)
+        || ambiguous_ids(work, &reference.bibliography)
+        || contradictory(&reference.bibliography);
     let status = if db
         .prepare_cached("SELECT 1 FROM trash WHERE work_id=?1")?
         .exists([id])?
     {
         Status::Trashed
-    } else if prior.as_deref() == Some(hash) {
+    } else if prior == Some(true) {
         Status::Existing
-    } else if ids.iter().any(|&other| other != id) || ambiguous_ids(work, &reference.bibliography) {
+    } else if inconsistent {
         Status::Ambiguous
     } else if reference.bibliography == *work {
         Status::Existing
@@ -101,7 +155,8 @@ fn lookup(
     } else {
         Status::Ambiguous
     };
-    Ok((status, existing))
+    let verified = status != Status::Trashed && !inconsistent && (prior.is_some() || strong);
+    Ok((status, existing, verified))
 }
 
 // Compare only associations for the proposed match. The original PDF bytes
@@ -121,15 +176,20 @@ fn associations(db: &Connection, existing: &Option<Reference>) -> Result<Option<
 
 // An explicit Separate may refer to a duplicate within this very file.
 // Only for that decision, ignore additions made by this batch itself.
-pub(super) fn recheck(db: &Connection, row: &PreviewRow, batch: i64) -> Result<()> {
-    let (status, existing) = lookup(
+pub(super) fn recheck(
+    db: &Connection,
+    row: &PreviewRow,
+    exclude_additions: Option<i64>,
+) -> Result<()> {
+    let (status, existing, verified) = lookup(
         db,
         &row.record.work,
         &row.origin,
         &row.fingerprint,
-        (row.status == Status::Ambiguous).then_some(batch),
+        exclude_additions,
     )?;
-    if status != row.matched
+    if row.verified && !verified
+        || status != row.matched
         || existing != row.existing
         || associations(db, &existing)? != row.associations
     {
@@ -144,6 +204,7 @@ impl Seen {
     pub(super) fn in_file(records: &[ImportedRecord]) -> Self {
         let mut seen = Self::default();
         let mut pairs = HashMap::new();
+        let mut supplied = HashSet::new();
         let mut source_ids = HashMap::new();
         for record in records {
             // An earlier generated candidate must not consume a later explicit key.
@@ -152,6 +213,9 @@ impl Seen {
             }
             let (doi, pmid) = identifiers(&record.work);
             if let Some(id) = record.source_id.as_deref() {
+                if !supplied.insert(id) {
+                    seen.repeated.insert(id.to_owned());
+                }
                 for (name, value) in [("doi", &doi), ("pmid", &pmid)] {
                     if !value.is_empty()
                         && source_ids
@@ -189,31 +253,24 @@ impl Seen {
         missing: usize,
         template: &str,
     ) -> Result<PreviewRow> {
-        let fingerprint = digest(record.raw.as_bytes());
+        let fingerprint = fingerprint(&record);
         let identity = record
             .source_id
             .as_deref()
             .filter(|s| !s.trim().is_empty())
             .unwrap_or(&fingerprint);
         let origin = digest(format!("{}\0{source}\0{identity}", format_name(format)).as_bytes());
-        let (mut status, existing) = if record.work.title.trim().is_empty() {
-            (Status::Invalid, None)
+        let (mut status, existing, verified) = if record.work.title.trim().is_empty() {
+            (Status::Invalid, None, false)
         } else {
             lookup(db, &record.work, &origin, &fingerprint, None)?
         };
         let matched = status;
         let associations = associations(db, &existing)?;
         let (doi, pmid) = identifiers(&record.work);
-        let conflicting = record
-            .work
-            .metadata
-            .iter()
-            .any(|field| match field.name.as_str() {
-                "doi" => index::doi(&field.value) != doi,
-                "pmid" => index::trimmed(&field.value) != pmid,
-                _ => false,
-            });
-        let mut duplicate = !self.origins.insert(identity.to_owned());
+        let conflicting = contradictory(&record.work);
+        let mut duplicate = !self.origins.insert(identity.to_owned())
+            || (status == Status::Changed && self.repeated.contains(identity));
         for (k, value) in [
             ("doi", doi),
             ("pmid", pmid),
@@ -273,11 +330,15 @@ impl Seen {
         };
         self.keys.insert(key.clone());
         Ok(PreviewRow {
-            record,
             key,
             existing,
             status,
             matched,
+            verified: verified
+                && !conflicting
+                && status == matched
+                && record.work.kind != ReferenceKind::Other,
+            record,
             associations,
             missing,
             origin,

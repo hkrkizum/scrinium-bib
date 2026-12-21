@@ -93,3 +93,47 @@ fn saved_expression_replaces_text_keeps_scope_and_rejects_changes_or_bad_filters
     );
     Ok(())
 }
+
+#[test]
+fn frozen_batch_survives_sort_and_membership_changes_without_using_current_picks() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite3");
+    let mut library = Library::new(SqliteStore::open(&path)?);
+    let mut work = samples(Some(0))?.remove(0).bibliography;
+    work.title = "Orbit A".into();
+    let a = library.register("A", &work)?;
+    work.title = "Orbit B".into();
+    let b = library.register("B", &work)?;
+    work.title = "Orbit C".into();
+    let c = library.register("C", &work)?;
+    work.title = "Other".into();
+    let other = library.register("NotInBatch", &work)?;
+    let group = library.create_label(LabelKind::Collection, "Manuscript")?;
+    library.set_membership(group.id, &[a, b, other], true)?;
+    let mut current = active();
+    let source = Source {
+        target: Target::Collection(group.clone()),
+        query: current.clone(),
+        scope: None,
+    };
+    let original = source.load(&path, &[a, b])?;
+    let previous = [original[1].clone(), original[0].clone()];
+    current.term = "Other".into();
+    library.set_membership(group.id, &[c], true)?;
+    library.set_membership(group.id, &[b], false)?;
+    // An initial picker selection may not change under the user's feet.
+    assert_eq!(source.load(&path, &[a, b]), Err("batch-changed"));
+    let updated = source.load(&path, &[])?;
+    let manuscript =
+        crate::styles::manuscript::reconcile(&previous, &["".into(), "145".into()], 1, updated)?;
+    assert_eq!(
+        manuscript.works.iter().map(|w| w.id).collect::<Vec<_>>(),
+        [a, c]
+    );
+    assert_eq!(manuscript.pages, ["145", ""]);
+    assert_eq!(manuscript.added, ["C"]);
+    assert_eq!(manuscript.removed, ["B"]);
+    library.rename_label(&group, "Changed")?;
+    assert_eq!(source.load(&path, &[]), Err("batch-changed"));
+    Ok(())
+}

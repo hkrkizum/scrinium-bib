@@ -1,6 +1,7 @@
 //! The attachment window is pinned to its original work, even while the
 //! library selection changes. File and SQLite operations run off the UI thread.
 
+mod audit;
 mod backup;
 mod panel;
 
@@ -9,9 +10,8 @@ pub(super) use crate::files::panel::{AttachmentPanel, AttachmentsChanged};
 use std::path::{Path, PathBuf};
 
 use gpui::{
-    App, Bounds, ClipboardItem, Context, Div, ExternalPaths, FontWeight, PathPromptOptions,
-    PromptButton, PromptLevel, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size,
-    uniform_list,
+    App, Bounds, Context, Div, ExternalPaths, FontWeight, PathPromptOptions, PromptButton,
+    PromptLevel, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size, uniform_list,
 };
 use gpui_kit::component::{
     Disableable as _, Sizable as _,
@@ -29,9 +29,18 @@ use reference_storage::{
 pub(super) fn text(key: &'static str) -> &'static str {
     include_str!("files-ja.tsv")
         .lines()
+        .chain(include_str!("files/integrity-ja.tsv").lines())
         .filter_map(|line| line.split_once('\t'))
         .find_map(|(name, value)| (name == key).then_some(value))
         .unwrap_or(key)
+}
+
+pub(super) fn cleanup_warning(count: usize) -> String {
+    if count == 0 {
+        String::new()
+    } else {
+        format!("{} {count}{}", text("cleanup-pending"), text("unit"))
+    }
 }
 
 fn role_name(role: AttachmentRole) -> &'static str {
@@ -68,12 +77,14 @@ fn default_role(items: &[Attachment]) -> AttachmentRole {
 enum Action {
     Load,
     Review,
+    Audit(Option<PathBuf>),
+    Repair(std::sync::Arc<reference_storage::AttachmentAudit>),
     VerifyIndex,
     Add(Vec<PathBuf>, AttachmentRole, AttachmentMode),
     AttachPdf(PathBuf),
-    Relink(i64, PathBuf),
+    Relink(Attachment, PathBuf),
     Remove(Attachment),
-    Refresh(i64),
+    Refresh(Attachment),
     Open(i64, bool),
 }
 
@@ -85,6 +96,7 @@ fn confirmed_removal(file: &Attachment, answer: Option<usize>) -> Option<Action>
 struct Outcome {
     items: Option<Vec<Attachment>>,
     review: Option<Vec<AttachmentReview>>,
+    audit: Option<audit::Report>,
     message: String,
     open: Option<(PathBuf, bool)>,
 }
@@ -151,7 +163,21 @@ fn run_configured(
             ..Default::default()
         });
     }
+    if let Action::Audit(root) = action {
+        return Ok(Outcome {
+            audit: Some(audit::Report::check(db, root)?),
+            ..Default::default()
+        });
+    }
     let mut store = SqliteStore::open_existing(db)?;
+    if let Action::Repair(plan) = action {
+        let count = store.repair_external_links(&plan)?;
+        return Ok(Outcome {
+            items: work.map(|work| store.attachments(work)).transpose()?,
+            message: format!("{} {count}{}", text("audit-done"), text("unit")),
+            ..Default::default()
+        });
+    }
     if let Action::Review = action {
         return Ok(Outcome {
             review: Some(store.attachment_review()?),
@@ -166,7 +192,8 @@ fn run_configured(
         });
     }
     let id = work.ok_or(StorageError::Attachment)?;
-    let message = match action {
+    let cleanup = matches!(action, Action::Relink(..) | Action::Remove(_));
+    let mut message = match action {
         Action::AttachPdf(path) => {
             // The full manager may have changed the work since the picker opened.
             let mut items = store.attachments(id)?;
@@ -201,18 +228,20 @@ fn run_configured(
             }
             added_message(saved, total, busy)
         }
+        Action::Relink(file, _) | Action::Refresh(file) | Action::Remove(file)
+            if file.work_id != id =>
+        {
+            return Err(StorageError::Attachment);
+        }
         Action::Relink(item, path) => {
-            store.relink_attachment(item, path)?;
+            store.relink_if_unchanged(&item, path)?;
             text("updated").to_owned()
         }
         Action::Refresh(item) => {
-            store.refresh_attachment(item)?;
+            store.refresh_if_unchanged(&item)?;
             text("checked").to_owned()
         }
         Action::Remove(file) => {
-            if file.work_id != id {
-                return Err(StorageError::Attachment);
-            }
             store.remove_attachment(&file)?;
             text("removed").to_owned()
         }
@@ -231,10 +260,21 @@ fn run_configured(
                 ..Default::default()
             });
         }
-        Action::Load | Action::VerifyIndex | Action::Review => {
+        Action::Load
+        | Action::VerifyIndex
+        | Action::Review
+        | Action::Audit(_)
+        | Action::Repair(_) => {
             return Err(StorageError::Snapshot);
         }
     };
+    if cleanup {
+        let warning = cleanup_warning(store.pending_attachment_cleanup()?);
+        if !warning.is_empty() {
+            message.push_str("    ");
+            message.push_str(&warning);
+        }
+    }
     Ok(Outcome {
         items: Some(store.attachments(id)?),
         message,
@@ -244,7 +284,8 @@ fn run_configured(
 
 enum Picker {
     Add,
-    Relink(i64),
+    Relink(Attachment),
+    Folder,
 }
 
 struct Files {
@@ -252,6 +293,7 @@ struct Files {
     selected: Option<ReferenceId>,
     items: Vec<Attachment>,
     review: Option<Vec<AttachmentReview>>,
+    audit: Option<audit::Report>,
     role: AttachmentRole,
     mode: AttachmentMode,
     message: String,
@@ -264,10 +306,14 @@ impl Files {
             return;
         }
         self.busy = true;
+        let repairing = matches!(action, Action::Repair(_));
         let (progress, failure) = match action {
+            Action::Audit(_) => ("audit-checking", "audit-failed"),
+            Action::Repair(_) => ("audit-updating", "audit-stale"),
             Action::Review => ("reviewing", "review-failed"),
             Action::VerifyIndex => ("verifying", "verify-failed"),
             Action::Remove(_) => ("busy", "remove-failed"),
+            Action::Relink(..) | Action::Refresh(_) => ("busy", "attachment-check-failed"),
             _ => ("busy", "failed"),
         };
         self.message = text(progress).to_owned();
@@ -289,6 +335,9 @@ impl Files {
                 match result {
                     Ok(outcome) => {
                         this.message = outcome.message;
+                        if repairing || outcome.audit.is_some() {
+                            this.audit = outcome.audit;
+                        }
                         if let Some(rows) = outcome.review {
                             this.review = Some(rows);
                         }
@@ -322,10 +371,11 @@ impl Files {
         let prompt = match picker {
             Picker::Add => "add",
             Picker::Relink(_) => "relink",
+            Picker::Folder => "audit-folder",
         };
         let pending = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
+            files: !matches!(picker, Picker::Folder),
+            directories: matches!(picker, Picker::Folder),
             multiple: matches!(picker, Picker::Add),
             prompt: Some(text(prompt).into()),
         });
@@ -352,7 +402,8 @@ impl Files {
                 };
                 let action = match picker {
                     Picker::Add => Action::Add(paths, this.role, this.mode),
-                    Picker::Relink(id) => Action::Relink(id, first),
+                    Picker::Relink(item) => Action::Relink(item, first),
+                    Picker::Folder => Action::Audit(Some(first)),
                 };
                 this.start(action, window, cx);
             });
@@ -451,7 +502,11 @@ impl Files {
                     .flex_none()
                     .w(px(76.))
                     .text_size(px(13.))
-                    .text_color(rgb(if file.missing { 0xa23423 } else { 0x146355 }))
+                    .text_color(rgb(if file.missing {
+                        crate::view::ERROR
+                    } else {
+                        crate::view::ACCENT
+                    }))
                     .child(text(status))
                     .when(row.in_trash, |label| label.child(text("trash"))),
             )
@@ -462,7 +517,7 @@ impl Files {
                     .label(text("copy-path"))
                     .disabled(path.is_empty())
                     .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(path.clone()));
+                        crate::style_clipboard::plain(path.clone(), cx);
                     })),
             )
     }
@@ -499,6 +554,8 @@ impl Files {
     fn row(&self, file: &Attachment, cx: &Context<Self>) -> Div {
         let id = file.id;
         let original = file.clone();
+        let refresh = file.clone();
+        let relink = file.clone();
         let mut details = format!(
             "{}  /  {}",
             text(role_name(file.role)),
@@ -529,7 +586,11 @@ impl Files {
                     .child(
                         div()
                             .text_size(px(13.))
-                            .text_color(rgb(if file.missing { 0xa23423 } else { 0x566976 }))
+                            .text_color(rgb(if file.missing {
+                                crate::view::ERROR
+                            } else {
+                                0x566976
+                            }))
                             .truncate()
                             .child(details),
                     ),
@@ -551,7 +612,7 @@ impl Files {
                     .label(text("refresh"))
                     .disabled(self.busy || file.missing)
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.start(Action::Refresh(id), window, cx)
+                        this.start(Action::Refresh(refresh.clone()), window, cx)
                     })),
             )
             .child(
@@ -561,7 +622,7 @@ impl Files {
                     .label(text("relink"))
                     .disabled(self.busy)
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.pick(Picker::Relink(id), window, cx)
+                        this.pick(Picker::Relink(relink.clone()), window, cx)
                     })),
             )
             .child(
@@ -593,6 +654,9 @@ fn choice(key: &'static str, active: bool, disabled: bool) -> Button {
 
 impl Render for Files {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(report) = &self.audit {
+            return self.audit_panel(report, cx);
+        }
         let inactive = self.busy || self.selected.is_none();
         let reviewing = self.review.is_some();
         let title = match (&self.review, self.selected) {
@@ -609,6 +673,18 @@ impl Render for Files {
                     .child(title),
             )
             .child(div().flex_1())
+            .when(!reviewing, |header| {
+                header.child(
+                    Button::new("audit")
+                        .outline()
+                        .small()
+                        .disabled(self.busy)
+                        .label(text("audit"))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.start(Action::Audit(None), window, cx)
+                        })),
+                )
+            })
             .child(
                 Button::new("review")
                     .outline()
@@ -686,10 +762,10 @@ impl Render for Files {
             .justify_center()
             .py_4()
             .rounded_lg()
-            .bg(rgb(0xe2f3ee))
+            .bg(rgb(crate::view::TINT))
             .border_1()
-            .border_color(rgb(0xb8dcd4))
-            .text_color(rgb(0x146355))
+            .border_color(rgb(crate::view::HANDLE))
+            .text_color(rgb(crate::view::ACCENT))
             .child(text(if self.selected.is_some() {
                 "drop"
             } else {
@@ -787,7 +863,7 @@ impl Render for Files {
                 h_flex()
                     .min_h(px(22.))
                     .gap_2()
-                    .text_color(rgb(0x146355))
+                    .text_color(rgb(crate::view::ACCENT))
                     .when(self.busy, |status| status.child(Spinner::new().small()))
                     .child(self.message.clone()),
             )
@@ -803,7 +879,7 @@ pub(super) fn open_files(db: PathBuf, selected: Option<ReferenceId>, cx: &mut Ap
             cx,
         ))),
         window_min_size: Some(size(px(720.), px(455.))),
-        ..Default::default()
+        ..crate::window_options()
     };
     let opening = gpui_kit::open_window(options, cx, move |window, cx| {
         window.set_window_title(text("window"));
@@ -816,6 +892,7 @@ pub(super) fn open_files(db: PathBuf, selected: Option<ReferenceId>, cx: &mut Ap
                 selected,
                 items: Vec::new(),
                 review: None,
+                audit: None,
                 role: AttachmentRole::Main,
                 mode,
                 message: String::new(),
@@ -840,6 +917,62 @@ mod tests {
     use super::*;
 
     pub(super) type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    #[test]
+    fn picker_and_refresh_cannot_edit_a_different_or_changed_attachment() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("library.sqlite3");
+        let id = seed_work(&db)?;
+        let pdf = dir.path().join("paper.pdf");
+        std::fs::write(&pdf, b"%PDF-1.7 version")?;
+        let mut store = SqliteStore::open_existing(&db)?;
+        let item = store.attach(id, &pdf, AttachmentRole::Main, AttachmentMode::Managed)?;
+        let relink = || Action::Relink(item.clone(), pdf.clone());
+        let refresh = || Action::Refresh(item.clone());
+        let wrong = Some(ReferenceId(id.0 + 1));
+        assert!(run(&db, wrong, refresh()).is_err());
+        assert!(run(&db, wrong, relink()).is_err());
+        let changed = run(&db, Some(id), relink())?.items.ok_or("missing list")?;
+        assert!(run(&db, Some(id), relink()).is_err());
+        assert!(run(&db, Some(id), refresh()).is_err());
+        assert_eq!(store.attachments(id)?, changed);
+        Ok(())
+    }
+
+    #[test]
+    fn pending_cleanup_warning_includes_the_number_of_files() {
+        assert!(cleanup_warning(0).is_empty());
+        let warning = cleanup_warning(8);
+        assert!(warning.contains(&format!("8{}", text("unit"))));
+        assert!(!warning.contains("cleanup-pending"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pending_cleanup_reports_the_commit_and_remaining_work() -> TestResult {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("db.sqlite");
+        let id = seed_work(&db)?;
+        let pdf = dir.path().join("one.pdf");
+        std::fs::write(&pdf, b"%PDF-1.7 article")?;
+        let copy = SqliteStore::open_existing(&db)?.attach(
+            id,
+            pdf,
+            AttachmentRole::Main,
+            AttachmentMode::Managed,
+        )?;
+        let folder = copy.path.parent().ok_or("managed folder")?.to_owned();
+        let prior = std::fs::metadata(&folder)?.permissions();
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555))?;
+        let result = run(&db, Some(id), Action::Remove(copy));
+        std::fs::set_permissions(&folder, prior)?;
+        let outcome = result?;
+        assert!(outcome.message.contains(text("removed")));
+        assert!(outcome.message.contains(&cleanup_warning(1)));
+        assert!(outcome.items.is_some_and(|items| items.is_empty()));
+        Ok(())
+    }
 
     #[test]
     fn partial_pdf_batch_keeps_counts_and_explains_a_locked_database() {
@@ -888,7 +1021,7 @@ mod tests {
         let copy = dir.path().join("copy");
         let target = dir.path().join("restored");
         SqliteStore::open(&db)?;
-        assert!(run(&db, None, Action::Refresh(1)).is_err());
+        assert!(run(&db, None, Action::Refresh(missing_file())).is_err());
         SqliteStore::open(&db)?.full_backup(&copy, false, |_, _| {})?;
         SqliteStore::restore_snapshot(&copy, &target, &Default::default())?;
         assert!(target.join("library.sqlite3").is_file());

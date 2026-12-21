@@ -219,7 +219,18 @@ fn escape(value: &str) -> String {
 
 pub(super) fn readme(archive: &Archive, works: &[Work]) -> Result<String> {
     let s = &archive.stats;
+    // Inline the shared favicon so the catalog works offline without another
+    // file in the archive. Only this fixed asset goes into the data URL.
+    let icon = include_str!("../../../../assets/favicon.svg")
+        .trim()
+        .replace('%', "%25")
+        .replace('#', "%23")
+        .replace('"', "%22")
+        .replace('<', "%3C")
+        .replace('>', "%3E")
+        .replace(' ', "%20");
     let mut html = include_str!("readme.html")
+        .replace("{icon}", &icon)
         .replace(
             "{date}",
             &time::OffsetDateTime::from_unix_timestamp(s.created)

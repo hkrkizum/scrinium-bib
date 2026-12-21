@@ -3,8 +3,9 @@ styles-header	スタイルの管理
 styles-quick	今回の選択内で採番
 styles-view	確認して出力…
 styles-manage	スタイルを管理…
-styles-pick	選択文献を読み込めません。選択を再読込してください。
-styles-changed	文献または選択が変わりました。選択を再読込してください。
+styles-pick	文献を読み込めません。ごみ箱や一覧の選択を確認し，必要に応じて対象を選び直してください。
+styles-changed	文献または選択が変わりました。「再読込」で出力対象を確認してください。
+styles-reload-blocked	出力対象は変わっていません。処理や編集が終わってから，もう一度選んでください。
 styles-open	スタイル画面を開けませんでした。
 styles-catalog	スタイル一覧を読み込めませんでした。設定と保存先を確認してください。
 styles-preview	スタイルを適用できませんでした。
@@ -20,6 +21,7 @@ styles-failed	コピーできません。スタイル画面で確認してくだ
 styles-copying	整形しています…
 styles-copying-file	出力しています…
 styles-edited	編集中の文献を保存または取り消してから開いてください。
+styles-correcting	書誌を保存またはキャンセルしたあと，この画面で「再読込」を押してください。引用順と引用ページは残ります。
 styles-compare-failed	比較するスタイルを読み込めませんでした。
 styles-restore	内容を確認し，必要に応じて既定を設定し直してください。
 styles-cancel-once	今回だけの指定を取り消す

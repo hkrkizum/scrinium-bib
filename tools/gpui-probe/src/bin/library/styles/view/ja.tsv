@@ -98,7 +98,25 @@ Invalid conference date	会議の日付を確認してください。
 Invalid publication date	出版日を確認してください。
 Check conflicting title punctuation	表題末尾のピリオドが重なる場合は末尾を確認してください。略語のピリオドは残してください。
 Style omits page locator	このスタイルでは引用ページが省略されます。
-style-reload	選択を再読込
+style-reload	再読込
+style-rerun	元の一括出力の条件で検索し，残った文献の引用順と引用ページを引き継ぎます。
+style-reload-help	出力中の文献を再取得します。引用順と引用ページを引き継ぎます。
+style-reflect	一覧を反映
+style-reflect-help	一覧で選択した文献に入れ替えます。残った文献の引用順と引用ページを引き継ぎます。
+style-added	追加
+style-removed	除外
+Check author-year disambiguation	同じ著者・年の枝番を本文と参考文献で照合してください。
+Missing DOI	この書式で使う DOI が未入力です。
+Duplicate DOI	ほかの文献と DOI が重複しています。
+Duplicate PMID	ほかの文献と PMID が重複しています。
+check-title	投稿前の確認
+check-help	プレビューに表示されていない文献も含め，出力対象をすべて確認します。
+check-search	引用キーまたは表題で絞り込む
+check-all	すべての文献
+check-none	確認事項はありません。
+check-not-found	条件に合う文献がありません。
+check-jump	引用ページへ
+check-flagged	要確認
 
 Locale data incomplete; fallback terms may apply	選択した言語の用語が不足しているため，一部は別の言語で表示される場合があります。
 style-journals	誌名辞書

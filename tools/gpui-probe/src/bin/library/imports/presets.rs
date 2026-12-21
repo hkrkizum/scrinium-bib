@@ -283,7 +283,7 @@ impl<T: Clone + Eq + 'static> Presets<T> {
     pub(crate) fn render<O: Owner<Value = T>>(&self, disabled: bool, cx: &Context<O>) -> Div {
         if self.unavailable {
             return div()
-                .text_color(rgb(0x9f431c))
+                .text_color(rgb(crate::view::ERROR))
                 .child(label("preset-unavailable"));
         }
         v_flex()
@@ -298,7 +298,11 @@ impl<T: Clone + Eq + 'static> Presets<T> {
                 panel.child(
                     div()
                         .text_size(px(13.))
-                        .text_color(rgb(if ok { 0x107567 } else { 0x9f431c }))
+                        .text_color(rgb(if ok {
+                            crate::view::ACCENT
+                        } else {
+                            crate::view::ERROR
+                        }))
                         .child(label(message)),
                 )
             })

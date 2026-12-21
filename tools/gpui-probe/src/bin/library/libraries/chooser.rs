@@ -61,7 +61,7 @@ pub(super) fn show(
             cx,
         ))),
         window_min_size: Some(size(px(570.), px(425.))),
-        ..Default::default()
+        ..crate::window_options()
     };
     let opening = gpui_kit::open_window(options, cx, move |window, cx| {
         window.set_window_title(title(startup));

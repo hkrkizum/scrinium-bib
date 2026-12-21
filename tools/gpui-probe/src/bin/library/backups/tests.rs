@@ -4,6 +4,52 @@ use reference_storage::BackupStats;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 #[test]
+fn explicit_verification_remembers_corruption_and_requires_a_new_check() -> TestResult {
+    use self::history::Integrity;
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let store = SqliteStore::open(&db)?;
+    let receipts = dir.path().join("history");
+    let full = dir.path().join("manual");
+    let log = History::open(&db, &receipts)?;
+    assert!(log.verify_latest(100)?.is_none());
+    store.full_backup(&full, false, |_, _| {})?;
+    let stats = SqliteStore::verify_backup(&full)?;
+    log.record_full(&full, &stats)?;
+    assert_eq!(
+        log.verify_latest(110)?.map(|v| v.result),
+        Some(Integrity::Verified)
+    );
+    let file = full.join("README.html");
+    let original = std::fs::read(&file)?;
+    std::fs::write(&file, b"damaged")?;
+    assert_eq!(
+        log.verify_latest(120)?.map(|v| v.result),
+        Some(Integrity::Invalid)
+    );
+    drop(log);
+    let log = History::open(&db, &receipts)?;
+    let status = log.status(&stats)?;
+    assert!(!status.available);
+    assert_eq!(status.last_check.map(|v| v.checked), Some(120));
+    assert_eq!(status.last_full, Some(stats.created));
+    std::fs::write(file, original)?;
+    assert!(!log.status(&stats)?.available);
+    assert_eq!(
+        log.verify_latest(130)?.map(|v| v.result),
+        Some(Integrity::Verified)
+    );
+    assert!(log.status(&stats)?.available);
+    std::fs::rename(&full, dir.path().join("offline"))?;
+    assert_eq!(
+        log.verify_latest(140)?.map(|v| v.result),
+        Some(Integrity::Unavailable)
+    );
+    assert!(!log.status(&stats)?.available);
+    Ok(())
+}
+
+#[test]
 fn an_event_can_protect_a_same_day_edit_but_idle_does_not_duplicate_it() -> TestResult {
     let dir = tempfile::tempdir()?;
     let db = dir.path().join("library.sqlite3");

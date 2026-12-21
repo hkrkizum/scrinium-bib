@@ -100,6 +100,9 @@ fn full_snapshot_saves_external_pdfs_and_offline_catalog_including_trash() -> Te
     let html = fs::read_to_string(full.join("README.html"))?;
     assert!(html.contains("study2024a") && html.contains("attachments/"));
     assert!(!html.contains("<script>alert") && !html.contains(root.to_string_lossy().as_ref()));
+    assert!(html.contains(r#"<link rel="icon" href="data:image/svg+xml,"#));
+    assert!(html.contains("img-src data:") && html.contains("default-src 'none'"));
+    assert!(html.contains("%2300468B") && !html.contains("{icon}"));
     let manifest = fs::read_to_string(full.join("manifest.json"))?;
     assert!(manifest.contains("external.pdf"));
     fs::remove_file(root.join("external.pdf"))?;
@@ -411,5 +414,218 @@ fn safe_non_ascii_keys_remain_readable_and_missing_imports_stay_relinkable() -> 
     let missing = &restored.attachments(id)?[1];
     assert!(missing.missing);
     assert!(!restored.relink_attachment(missing.id, &paper)?.missing);
+    Ok(())
+}
+
+#[test]
+fn review041_partial_consent_does_not_cover_a_later_disconnection() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let store = library(root)?;
+    let managed = store
+        .attachments(ReferenceId(1))?
+        .into_iter()
+        .find(|a| a.mode == Mode::Managed)
+        .ok_or("missing managed attachment")?;
+    fs::rename(&managed.path, root.join("offline.pdf"))?;
+    assert_eq!(store.full_backup_preflight()?.missing, 1);
+    let target = root.join("snapshot");
+    let result = store.full_backup(&target, true, |done, _| {
+        if done == 1 {
+            assert!(fs::rename(root.join("external.pdf"), root.join("removed.pdf")).is_ok());
+        }
+    });
+    assert!(
+        result.is_err(),
+        "additional missing attachment was not approved"
+    );
+    assert!(!target.exists());
+    Ok(())
+}
+
+#[test]
+fn reviewed_missing_set_tracks_ids_even_when_counts_sizes_and_digests_match() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let mut store = SqliteStore::open(root.join("library.sqlite3"))?;
+    let [fixture, _, _] = fixtures()?;
+    let key = CitationKey::new("twins").ok_or("key")?;
+    let id = store.insert(&key, &fixture.bibliography())?.ok_or("key")?;
+    let first = root.join("first.pdf");
+    let next = root.join("next.pdf");
+    fs::write(&first, FIRST)?;
+    fs::write(&next, FIRST)?;
+    let a = store.attach(id, &first, Role::Main, Mode::External)?;
+    let b = store.attach(id, &next, Role::Other, Mode::External)?;
+    let auto = root.join("automatic");
+    store.automatic_backup(&auto)?;
+    let options = reference_storage::RestoreOptions {
+        relink: true,
+        allow_partial: true,
+        ..Default::default()
+    };
+    fs::remove_file(&first)?;
+    let backup = store.review_backup()?;
+    let restore = SqliteStore::review_restore(&auto, &options)?;
+    for review in [&backup, &restore] {
+        assert_eq!(review.missing().len(), 1);
+        let missing = &review.missing()[0];
+        assert_eq!((missing.work_id, missing.id), (id.0, a.id));
+        assert_eq!(missing.sha256, a.sha256);
+        assert_eq!(missing.name, "first.pdf");
+    }
+    fs::rename(&next, &first)?;
+    let changed = store.review_backup()?;
+    assert_eq!(changed.stats(), backup.stats());
+    assert_eq!(changed.missing()[0].id, b.id);
+    assert_eq!(
+        SqliteStore::review_restore(&auto, &options)?.stats(),
+        restore.stats()
+    );
+    let full = root.join("manual");
+    let dest = root.join("restored");
+    fs::create_dir(&dest)?;
+    assert!(
+        store
+            .full_backup_reviewed(&full, &backup, |_, _| {})
+            .is_err()
+    );
+    assert!(SqliteStore::restore_reviewed(&auto, &dest, &options, &restore).is_err());
+    assert!(!full.exists());
+    assert_eq!(fs::read_dir(&dest)?.count(), 0);
+    assert_eq!(
+        store
+            .full_backup_reviewed(&full, &changed, |_, _| {})?
+            .missing,
+        1
+    );
+    let reviewed = SqliteStore::review_restore(&auto, &options)?;
+    let saved = SqliteStore::restore_reviewed(&auto, &dest, &options, &reviewed)?;
+    let restored = SqliteStore::open_existing(saved.database)?;
+    let files = restored.attachments(id)?;
+    assert!(!files[0].missing && files[1].missing);
+    Ok(())
+}
+
+#[test]
+fn reviewed_output_requires_the_same_database_settings_and_archive() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let store = library(root)?;
+    let dest = root.join("output");
+    fs::remove_file(root.join("external.pdf"))?;
+    let backup = store.review_backup()?;
+    fs::write(root.join("library.toml"), b"version = 2")?;
+    assert!(
+        store
+            .full_backup_reviewed(&dest, &backup, |_, _| {})
+            .is_err()
+    );
+    assert!(!dest.exists());
+
+    let auto = root.join("auto");
+    let replacement = root.join("second");
+    let options = reference_storage::RestoreOptions {
+        allow_partial: true,
+        ..Default::default()
+    };
+    store.automatic_backup(&auto)?;
+    let review = SqliteStore::review_restore(&auto, &options)?;
+    store.automatic_backup(&replacement)?;
+    assert!(SqliteStore::restore_reviewed(&replacement, &dest, &options, &review).is_err());
+    fs::rename(&auto, root.join("original"))?;
+    fs::write(root.join("library.toml"), b"version = 3")?;
+    store.automatic_backup(&auto)?;
+    assert!(SqliteStore::restore_reviewed(&auto, &dest, &options, &review).is_err());
+    assert!(!dest.exists());
+    Ok(())
+}
+
+#[test]
+fn reviewed_legacy_restore_stops_if_an_external_link_disappears() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let mut store = library(root)?;
+    let legacy = root.join("legacy");
+    store.backup_to(&legacy)?;
+    let destination = root.join("restored");
+    let options = reference_storage::RestoreOptions::default();
+    let reviewed = SqliteStore::review_restore(&legacy, &options)?;
+    fs::remove_file(root.join("external.pdf"))?;
+    assert!(SqliteStore::restore_reviewed(&legacy, &destination, &options, &reviewed).is_err());
+    assert!(!destination.exists());
+    Ok(())
+}
+
+#[test]
+fn legacy_restore_rejects_other_pdf_at_verified_external_path() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let mut store = library(root)?;
+    let legacy = root.join("legacy");
+    store.backup_to(&legacy)?;
+    let destination = root.join("restored");
+    let options = reference_storage::RestoreOptions::default();
+    let reviewed = SqliteStore::review_restore(&legacy, &options)?;
+    let external = root.join("external.pdf");
+    fs::write(&external, FIRST)?;
+    assert!(SqliteStore::restore_reviewed(&legacy, &destination, &options, &reviewed).is_err());
+    assert!(SqliteStore::review_restore(&legacy, &options).is_err());
+    assert!(SqliteStore::restore_from(&legacy, &destination).is_err());
+    assert!(!destination.exists());
+    assert_eq!(fs::read(&external)?, FIRST);
+    fs::write(&external, LINK)?;
+    let restored = SqliteStore::restore_reviewed(&legacy, &destination, &options, &reviewed)?;
+    assert_eq!((restored.external, restored.missing), (1, 0));
+    Ok(())
+}
+
+#[test]
+fn legacy_restore_counts_managed_copies_including_trashed_papers() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let mut store = library(root)?;
+    let [_, sample, _] = fixtures()?;
+    let key = CitationKey::new(sample.id.clone()).ok_or("invalid key")?;
+    let id = store
+        .insert(&key, &sample.bibliography())?
+        .ok_or("duplicate")?;
+    store.attach(id, root.join("owned.pdf"), Role::Other, Mode::Managed)?;
+    let legacy = root.join("legacy");
+    store.backup_to(&legacy)?;
+    let stats = SqliteStore::restore_preflight(&legacy, &Default::default())?;
+    assert_eq!(stats.bytes, 2 * FIRST.len() as u64);
+    assert_eq!((stats.works, stats.trashed), (2, 1));
+    assert_eq!((stats.managed, stats.external, stats.missing), (2, 1, 0));
+    assert_eq!(
+        stats.database_bytes,
+        fs::metadata(legacy.join("library.sqlite3"))?.len()
+    );
+    Ok(())
+}
+
+#[test]
+fn legacy_restore_requires_a_pdf_even_if_the_stored_digest_matches() -> TestResult {
+    use sha2::{Digest, Sha256};
+
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let mut store = library(root)?;
+    let legacy = root.join("legacy");
+    let bytes = b"plain text";
+    fs::write(root.join("external.pdf"), bytes)?;
+    let hash: String = Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    rusqlite::Connection::open(root.join("library.sqlite3"))?.execute(
+        "UPDATE attachments SET sha256=?1 WHERE mode='external'",
+        [hash],
+    )?;
+    store.backup_to(&legacy)?;
+    assert!(SqliteStore::review_restore(&legacy, &Default::default()).is_err());
+    let destination = root.join("restored");
+    assert!(SqliteStore::restore_from(&legacy, &destination).is_err());
+    assert!(!destination.exists());
     Ok(())
 }

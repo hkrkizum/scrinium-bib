@@ -12,6 +12,31 @@ use reference_application::{ListScope as Scope, PdfFilter};
 pub(super) const HAS_PDF: &str =
     "EXISTS (SELECT 1 FROM attachments a WHERE a.work_id=w.id AND a.path IS NOT NULL)";
 
+// A common phrase can match every record. Detect overflow before verifying
+// literals: dropping a false positive can never turn a truncated set into a page.
+const MAX_PROBE: usize = 2048;
+
+fn phrase_ids(tx: &Transaction<'_>, column: &str, term: &str) -> Result<Option<String>> {
+    if term.chars().nth(2).is_none() || term.contains('\0') {
+        return Ok(None);
+    }
+    // Bound and verify the probe once on this read snapshot. Bind the small
+    // result as a single JSON parameter for both count and ordered page queries.
+    // An empty array is a completed search. NULL requests a full literal scan.
+    let sql = format!(
+        r#"WITH hits(id) AS MATERIALIZED (
+               SELECT rowid FROM search_fts
+               WHERE {column} MATCH ('"' || replace(?1, '"', '""') || '"')
+               LIMIT {MAX_PROBE} + 1
+           )
+           SELECT CASE WHEN (SELECT count(*) FROM hits) <= {MAX_PROBE} THEN (
+               SELECT json_group_array(id) FROM search_index
+               WHERE id IN (SELECT id FROM hits) AND instr({column}, ?1) > 0
+           ) END"#
+    );
+    Ok(tx.query_row(&sql, [term], |r| r.get(0))?)
+}
+
 // Only fixed column names from the enum enter SQL. A bound FTS phrase
 // narrows the candidates, then a literal comparison verifies the full term.
 fn candidates(tx: &Transaction<'_>, filter: SearchFilter<'_>) -> Result<(String, String)> {
@@ -56,28 +81,20 @@ fn candidates(tx: &Transaction<'_>, filter: SearchFilter<'_>) -> Result<(String,
         return Ok(("SELECT id FROM works WHERE ?1 <> ''".into(), term));
     }
     index::sync(tx)?;
-    let check = if matches!(filter, SearchFilter::Doi(_) | SearchFilter::Pmid(_)) {
-        format!("{column} = ?1")
-    } else {
-        format!("instr({column}, ?1) > 0")
-    };
-
-    let scan = format!("SELECT id FROM search_index WHERE {check}");
-    if term.chars().nth(2).is_none() || term.contains('\0') {
-        return Ok((scan, term));
+    // Identifiers have their own covering indexes for normalized equality.
+    if matches!(filter, SearchFilter::Doi(_) | SearchFilter::Pmid(_)) {
+        return Ok((
+            format!("SELECT id FROM search_index WHERE {column} = ?1"),
+            term,
+        ));
     }
-    // A broad phrase can match the entire library. Bound the probe so that
-    // SQLite never materializes a large posting list for individual lookups.
-    let hits = format!(
-        r#"SELECT rowid FROM search_fts WHERE {column} MATCH ('"' || replace(?1, '"', '""') || '"')"#
-    );
-    if tx
-        .prepare(&format!("{hits} LIMIT 1 OFFSET 2048"))?
-        .exists([&term])?
-    {
-        return Ok((scan, term));
+    if let Some(ids) = phrase_ids(tx, column, &term)? {
+        return Ok(("SELECT value AS id FROM json_each(?1)".into(), ids));
     }
-    Ok((format!("{scan} AND id IN ({hits})"), term))
+    Ok((
+        format!("SELECT id FROM search_index WHERE instr({column}, ?1) > 0"),
+        term,
+    ))
 }
 
 pub(super) struct Matched {
@@ -283,6 +300,89 @@ fn browse_page(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn count_and_page_reuse_the_verified_phrase_probe() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut store = SqliteStore::open(dir.path().join("library"))?;
+        let tx = store.db.transaction()?;
+        tx.execute_batch(
+            "INSERT INTO works(citation_key,kind,title,year)
+                VALUES('a','report','Sparse result',2024), ('b','report','Other',2023);
+             INSERT INTO work_details(work_id,abstract_text) VALUES(2,'Read carefully');",
+        )?;
+        for (filter, expected) in [
+            (SearchFilter::TitleContains("SPARSE"), vec![1]),
+            (SearchFilter::AbstractContains("fully"), vec![2]),
+            (SearchFilter::ContainerContains("absent"), vec![]),
+        ] {
+            let (sql, values) = candidates(&tx, filter)?;
+            let plan = tx
+                .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?
+                .query_map([&values], |r| r.get::<_, String>(3))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            assert!(
+                plan.iter()
+                    .all(|line| !line.contains("search_fts") && !line.contains("search_index")),
+                "{plan:?}"
+            );
+            let ids = tx
+                .prepare(&sql)?
+                .query_map([&values], |r| r.get::<_, i64>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            assert_eq!(ids, expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn identifiers_use_the_exact_index_without_a_phrase_probe() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut store = SqliteStore::open(dir.path().join("library"))?;
+        let tx = store.db.transaction()?;
+        for (filter, index) in [
+            (
+                SearchFilter::Doi("https://doi.org/10.1234/test"),
+                "search_doi_idx",
+            ),
+            (SearchFilter::Pmid("123456"), "search_pmid_idx"),
+        ] {
+            let (sql, term) = candidates(&tx, filter)?;
+            let plan = tx
+                .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?
+                .query_map([term], |row| row.get::<_, String>(3))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            assert!(
+                plan.iter().all(|line| !line.contains("search_fts")),
+                "{plan:?}"
+            );
+            assert!(plan.iter().any(|line| line.contains(index)), "{plan:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn range_scoped_alternatives_use_the_covering_year_index() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut store = SqliteStore::open(dir.path().join("library"))?;
+        let tx = store.db.transaction()?;
+        for text in [
+            "year:2000..2005 AND (title:study OR tag:sample)",
+            "(author:example OR collection:recent) AND year:2024",
+        ] {
+            let (sql, term) = candidates(&tx, SearchFilter::Advanced(text))?;
+            let plan = tx
+                .prepare(&format!("EXPLAIN QUERY PLAN {sql} ORDER BY w.id"))?
+                .query_map([term], |row| row.get::<_, String>(3))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            assert!(
+                plan.iter()
+                    .any(|line| line.contains("COVERING INDEX search_sort_year")),
+                "{plan:?}"
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn grid_order_and_pdf_filter_do_not_materialize_or_sort_the_library() -> Result<()> {

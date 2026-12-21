@@ -221,15 +221,46 @@ struct Compiled {
     patterns: Patterns,
 }
 
+// Under a mandatory indexed constraint, keep grouped alternatives as filters.
+// Otherwise SQLite may walk every posting of every OR branch and look up
+// each work separately, even when one covering index supplies the whole range.
+// Return only the closing tokens of positive top-level disjunctions.
+fn scoped_groups(tokens: &[Token]) -> Vec<usize> {
+    let mut depth = 0usize;
+    let mut scoped = false;
+    let mut alternatives = false;
+    let mut groups = Vec::new();
+    for (i, token) in tokens.iter().enumerate() {
+        match token {
+            Token::Not | Token::Or if depth == 0 => return Vec::new(),
+            Token::Term(term) if depth == 0 && !term.regex => {
+                scoped |= matches!(term.field.as_str(), "year" | "key");
+            }
+            Token::Open => depth += 1,
+            Token::Or if depth == 1 => alternatives = true,
+            Token::Close => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 && alternatives {
+                    groups.push(i);
+                    alternatives = false;
+                }
+            }
+            _ => {}
+        }
+    }
+    if scoped { groups } else { Vec::new() }
+}
+
 fn compile(text: &str) -> Result<Compiled> {
     let mut builder = Builder::default();
     let tokens = tokenize(text)?;
+    let filters = scoped_groups(&tokens);
     let mut flat = Some(FlatQuery::default());
     let mut depth = 0;
     let mut expect_operand = true;
     let mut negated = false;
     let mut sql = "SELECT w.id FROM works w WHERE ?1 IS NOT NULL AND (".to_owned();
-    for token in tokens {
+    for (i, token) in tokens.into_iter().enumerate() {
         match token {
             // SQLite gives NOT higher precedence than AND, and AND higher
             // precedence than OR. Each leaf and group gets its own parentheses.
@@ -243,6 +274,9 @@ fn compile(text: &str) -> Result<Compiled> {
             Token::Close if !expect_operand && depth > 0 => {
                 depth -= 1;
                 sql.push(')');
+                if filters.contains(&i) {
+                    sql.push_str(" IS TRUE");
+                }
             }
             Token::And | Token::Or if !expect_operand => {
                 let any = token == Token::Or;
@@ -382,4 +416,9 @@ impl Builder {
         };
         Ok(predicate)
     }
+}
+
+/// Normalize a DOI with the same Unicode, resolver and case rules as search.
+pub fn normalized_doi(text: &str) -> String {
+    index::doi(text)
 }

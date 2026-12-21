@@ -1,5 +1,14 @@
-# Run the real Git and mise commands, intercepting only the prompts and GitHub.
+# Exercise a transient cleanup failure without touching another worktree.
+export def --wrapped "git worktree remove" [...args] {
+    if $env.PR_CASE == retry and not ($env.PR_RETRY | path exists) {
+        "retry" | save $env.PR_RETRY
+        ^git worktree remove --force ($env.PR_REMOTE | path join absent)
+    } else {
+        ^git worktree remove ...$args
+    }
+}
 
+# Run the real Git and mise commands, intercepting the prompts and GitHub.
 export def --wrapped "input list" [...args]: table -> record {
     let options = $in
     if ($args | last) == "Source branch" {
@@ -17,7 +26,7 @@ export def input [question: string]: nothing -> string {
         if $env.PR_CASE in [edit blank] { return "y" }
         return "n"
     }
-    if $env.PR_CASE == cancel { return "n" }
+    if $env.PR_CASE in [cancel retry] { return "n" }
     if $env.PR_CASE == race {
         git --git-dir $env.PR_REMOTE update-ref refs/heads/main $env.PR_HEAD
     }

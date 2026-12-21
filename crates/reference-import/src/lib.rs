@@ -35,6 +35,9 @@ pub struct ImportedRecord {
     pub attachments: Vec<String>,
     /// Original record, including unrecognized fields and internal line endings.
     pub raw: String,
+    /// Effective BibTeX string bindings used by this entry, in use order.
+    /// Definitions are external to the verbatim text in `raw`.
+    pub string_bindings: Vec<(String, String)>,
     /// Review messages without private source data.
     pub warnings: Vec<String>,
 }
@@ -98,6 +101,7 @@ impl ImportedRecord {
             source_id: None,
             attachments: Vec::new(),
             raw: raw.to_owned(),
+            string_bindings: Vec::new(),
             warnings: Vec::new(),
         }
     }

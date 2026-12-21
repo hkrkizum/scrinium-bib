@@ -2,6 +2,7 @@
 
 mod renderer;
 mod selection;
+mod tiles;
 
 /// Run just the isolated decoder before starting GPUI.
 pub(crate) fn render_worker() {
@@ -118,6 +119,7 @@ fn serve_requests(
         }
         let (index, target) = match &request {
             Request::Page { index, target } => (*index, *target),
+            Request::Tile { index, .. } => (*index, RenderTarget::default()),
             Request::Find { .. } => (0, RenderTarget::default()),
         };
         let (result, pixels) =
@@ -135,6 +137,7 @@ fn serve_requests(
 
 struct Raster {
     image: Arc<RenderImage>,
+    tiles: tiles::Tiles,
     ratio: f32,
     text: String,
     layer: Arc<Layer>,
@@ -216,7 +219,7 @@ pub(crate) fn open_pdf(path: PathBuf, cx: &mut App) {
             cx,
         ))),
         window_min_size: Some(size(px(740.), px(520.))),
-        ..Default::default()
+        ..crate::window_options()
     };
     let open = gpui_kit::open_window(options, cx, move |window, cx| {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -365,7 +368,8 @@ impl Reader {
         self.selection = None;
         self.pages = Pages::default();
         self.pending.clear();
-        for (_, page) in std::mem::take(&mut self.cache) {
+        for (_, mut page) in std::mem::take(&mut self.cache) {
+            page.tiles.release(window, cx);
             cx.drop_image(page.image, Some(window));
         }
         self.sync_text(window, cx);
@@ -403,6 +407,16 @@ impl Reader {
                     self.status = Some("pdf-no-match");
                 }
             }
+            Reply::Tile(tile) => {
+                let Some(page) = self.cache.get_mut(&index) else {
+                    return;
+                };
+                match page.tiles.complete(tile, pixels) {
+                    Ok(true) => {}
+                    Ok(false) => return,
+                    Err(error) => self.error = Some(error),
+                }
+            }
             Reply::Image {
                 width,
                 height,
@@ -424,6 +438,7 @@ impl Reader {
                     index,
                     Raster {
                         image,
+                        tiles: tiles::Tiles::default(),
                         ratio: height as f32 / width as f32,
                         text,
                         layer: Arc::new(Layer {
@@ -512,6 +527,7 @@ impl Reader {
         let wanted = self.pages.request(self.current..end);
         self.cache.retain(|i, raster| {
             if !self.pages.wanted(*i) {
+                raster.tiles.release(window, cx);
                 cx.drop_image(raster.image.clone(), Some(window));
                 false
             } else {
@@ -756,6 +772,7 @@ impl Reader {
                         .h(px(width * raster.ratio))
                         .shadow_md()
                         .child(img(raster.image.clone()).size_full())
+                        .child(raster.tiles.canvas(index, raster.layer.clone(), cx))
                         .child(self.overlay(index, raster.layer.clone(), cx)),
                 )
         } else {

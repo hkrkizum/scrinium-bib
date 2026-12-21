@@ -1,9 +1,12 @@
 //! Ordered IDs are lightweight. Only the viewport and adjacent rows carry display data.
 mod columns;
 mod horizontal;
+mod position;
 
-use crate::{LibraryView, pagination::PAGE_SIZE, worker::Command};
-use gpui::{App, ClipboardItem, Context, Focusable, KeyDownEvent, ScrollStrategy, Window};
+pub(super) use self::position::{Anchor, jump_hint, jump_target};
+
+use crate::{LibraryView, pagination::PAGE_SIZE, style_clipboard, worker::Command};
+use gpui::{App, Context, Focusable, KeyDownEvent, ScrollStrategy, Window};
 use reference_application::ListRow;
 use reference_domain::ReferenceId;
 use std::{collections::HashSet, ops::Range};
@@ -92,6 +95,7 @@ impl Picks {
 
 #[derive(Default)]
 pub(super) struct Table {
+    pub anchor: Option<Anchor>,
     pub ids: Vec<ReferenceId>,
     pub horizontal: horizontal::Horizontal,
     pub rows: Vec<ListRow>,
@@ -137,6 +141,28 @@ impl Table {
 }
 
 impl LibraryView {
+    pub(super) fn set_paged(&mut self, paged: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.results.paged != paged {
+            self.classification.selection.clear();
+        }
+        self.results.paged = paged;
+        self.page_input.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+            input.set_placeholder(crate::label(jump_hint(paged)), window, cx);
+        });
+    }
+
+    pub(super) fn reload_in_place(&mut self, cx: &mut Context<Self>) {
+        // A second child-window event may supersede a refresh already in flight.
+        let anchor = if self.results.ready {
+            Anchor::capture(&self.results.ids, self.results.visible.start)
+        } else {
+            self.results.anchor
+        };
+        self.load(self.query.offset, cx);
+        self.results.anchor = anchor;
+    }
+
     pub(super) fn fetch_visible(&mut self, cx: &mut Context<Self>) {
         if self.search_error.is_some() {
             return;
@@ -177,8 +203,8 @@ impl LibraryView {
         } else {
             self.list_scroll.scroll_to_item(local, strategy);
         }
-        self.results.visible =
-            index..(index + self.results.visible.len().max(1)).min(self.results.ids.len());
+        self.results
+            .jump(index, strategy, &mut self.classification.selection);
         self.fetch_visible(cx);
         cx.notify();
     }
@@ -215,15 +241,14 @@ impl LibraryView {
         if self.in_trash() || !self.results.ready || self.results.picks.ids.is_empty() {
             return;
         }
-        let ids = self.results.picks.ids.clone();
-        self.results.notice = if self
-            .send(Command::Keys {
-                generation: self.query.generation,
-                ids,
-                formatted,
-            })
-            .is_ok()
-        {
+        let request = style_clipboard::KeyCopy {
+            generation: self.query.generation,
+            ids: self.results.picks.ids.clone(),
+            format: self.prefs.library.copy_format.clone(),
+            formatted,
+            ticket: style_clipboard::copies(cx).start(),
+        };
+        self.results.notice = if self.send(Command::Keys(request)).is_ok() {
             None
         } else {
             Some("action-failed")
@@ -231,11 +256,14 @@ impl LibraryView {
         cx.notify();
     }
 
-    pub(super) fn write_keys(&mut self, keys: Vec<String>, formatted: bool, cx: &mut App) {
-        if let Some(value) =
-            crate::naming::copy_text(&self.prefs.library.copy_format, &keys, formatted)
-        {
-            cx.write_to_clipboard(ClipboardItem::new_string(value));
+    pub(super) fn write_keys(
+        &mut self,
+        keys: Vec<String>,
+        request: style_clipboard::KeyCopy,
+        cx: &mut App,
+    ) {
+        if let Some(value) = crate::naming::copy_text(&request.format, &keys, request.formatted) {
+            style_clipboard::plain(value, cx);
             self.results.notice = Some("keys-copied");
         }
     }
@@ -327,8 +355,7 @@ impl LibraryView {
             return true;
         }
         if key.key == "space" && !event.is_held {
-            if let Some(row) = self.results.get(current) {
-                let id = row.id;
+            if let Some(id) = self.results.space_target(current) {
                 let selection = &mut self.classification.selection;
                 selection.set(id, !selection.checked.contains(&id));
                 cx.notify();

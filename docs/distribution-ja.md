@@ -39,6 +39,22 @@ sha256sum --check scrinium-bib-x86_64-unknown-linux-gnu.tar.gz.sha256 &&
   ./scrinium-bib-x86_64-unknown-linux-gnu/scrinium-bib
 ```
 
+### アイコンを使う
+
+Windows では GUI の実行ファイルに 16〜256 px のアイコンを埋め込んでいます。X11 ではウィンドウに画像を設定します。配布フォルダーの `scrinium-bib.svg` はショートカットにも使えます。
+
+Wayland のランチャーに登録する場合は，次の例の 2 つのパスを展開先の絶対パスに変更して，`~/.local/share/applications/scrinium-bib.desktop` に保存します。ファイル名をウィンドウのアプリ ID に合わせます。
+
+```ini
+[Desktop Entry]
+Type=Application
+Name=Scrinium Bib
+Exec=/opt/scrinium-bib/scrinium-bib
+Icon=/opt/scrinium-bib/scrinium-bib.svg
+Categories=Office;Science;
+Terminal=false
+```
+
 ## 開発環境で検証する
 
 [開発環境](../README.md#linuxwsl2-で開発を始める)に入ってから実行します。Linux 配布版の最終リンクにはホスト側の GCC と開発ライブラリが必要です。
