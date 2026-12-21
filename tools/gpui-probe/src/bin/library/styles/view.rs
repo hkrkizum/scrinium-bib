@@ -118,6 +118,12 @@ impl Manager {
             )
             .when(self.plan.is_none() && self.editor.is_none(), |bar| {
                 bar.child(
+                    action("style-browse", Action::Browse, cx)
+                        .outline()
+                        .disabled(self.busy || self.catalog.is_none())
+                        .label(label("style-browse")),
+                )
+                .child(
                     action("style-edit-template", Action::EditStyle, cx)
                         .primary()
                         .disabled(self.busy || self.preview.is_none())

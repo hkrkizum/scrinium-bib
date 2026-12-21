@@ -68,6 +68,7 @@ pub(super) enum Action {
     Compare,
     CommitEdit,
     CancelEdit,
+    Browse,
     Journals,
     Repository,
 }

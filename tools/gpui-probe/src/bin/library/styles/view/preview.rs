@@ -275,6 +275,8 @@ impl Manager {
     fn unavailable_preview(&self) -> Div {
         caption(label(if self.busy {
             "style-pending"
+        } else if self.editor.is_some() && self.plan.is_none() {
+            "style-edit-pending"
         } else {
             "style-no-preview"
         }))
