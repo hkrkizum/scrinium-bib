@@ -2,7 +2,7 @@
 
 mod kind;
 
-pub use crate::kind::{ReferenceKind, field_name_ja};
+pub use crate::kind::{ReferenceKind, field_name_ja, metadata_keys};
 
 /// A permanent identifier within one library, independent of citation keys.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]

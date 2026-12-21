@@ -3,6 +3,7 @@ mod support;
 use reference_application::{Library, SearchFilter, SearchRequest, SearchSort};
 use reference_domain::LabelKind;
 use reference_storage::SqliteStore;
+use reference_storage::advanced::{FlatQuery, inspect};
 use support::{TestResult, fixtures};
 
 fn keys(lib: &mut Library<SqliteStore>, text: &str) -> TestResult<Vec<String>> {
@@ -18,6 +19,128 @@ fn keys(lib: &mut Library<SqliteStore>, text: &str) -> TestResult<Vec<String>> {
         .into_iter()
         .map(|r| r.citation_key.as_str().to_owned())
         .collect())
+}
+
+#[test]
+fn inspection_recovers_normalized_fields_and_exact_literals() -> TestResult {
+    let text = r#"PHQ-9 or TiTlE:"a, b: \"OR\" (c)\\data" Or DOI:"" OR AbC-23:"a:b""#;
+    let flat = inspect(text)?.ok_or("flat expression required")?;
+    assert_eq!(
+        flat,
+        FlatQuery {
+            any: true,
+            terms: vec![
+                ("any".into(), "PHQ-9".into()),
+                ("title".into(), r#"a, b: "OR" (c)\data"#.into()),
+                ("doi".into(), String::new()),
+                ("abc-23".into(), "a:b".into()),
+            ],
+        }
+    );
+    assert_eq!(
+        flat.to_string(),
+        r#"any:"PHQ-9" OR title:"a, b: \"OR\" (c)\\data" OR doi:"" OR abc-23:"a:b""#
+    );
+    assert_eq!(inspect(&flat.to_string())?, Some(flat));
+    assert_eq!(
+        inspect("Key:CaseSensitive")?
+            .ok_or("single term")?
+            .to_string(),
+        r#"key:"CaseSensitive""#
+    );
+    Ok(())
+}
+
+#[test]
+fn quoted_whole_terms_keep_legacy_field_matching() -> TestResult {
+    let flat = inspect(r#""year:2024" AND any:"user:literal" AND "And""#)?
+        .ok_or("flat expression required")?;
+    assert_eq!(
+        flat.to_string(),
+        r#"year:"2024" AND any:"user:literal" AND any:"And""#
+    );
+    assert!(inspect(r#""year:not-an-integer""#).is_err());
+    assert_eq!(inspect(&flat.to_string())?, Some(flat));
+    Ok(())
+}
+
+#[test]
+fn only_valid_grouped_or_mixed_expressions_stay_in_text_mode() -> TestResult {
+    for text in [
+        "(title:test)",
+        "alpha OR beta AND gamma",
+        "(alpha OR beta) AND doi:abc",
+    ] {
+        assert_eq!(inspect(text)?, None);
+    }
+    let tmp = tempfile::tempdir()?;
+    let mut lib = Library::new(SqliteStore::open(tmp.path().join("sample"))?);
+    for bad in [
+        "",
+        "  ",
+        "(",
+        ")",
+        "()",
+        "a OR",
+        "AND a",
+        "a b",
+        "a AND OR b",
+        ":x",
+        r#"" ":x"#,
+        "title:",
+        r#""title":"#,
+        r#"title:"x"#,
+        "any:\"\"",
+        "a AND (b OR year:abc)",
+        "a OR b AND pdf:invalid",
+        "year:2025..2020",
+        "year:2147483648",
+        "a\0b",
+        "(((((((((((a)))))))))))",
+        &"x".repeat(4097),
+        &format!("{}x", "x AND ".repeat(40)),
+    ] {
+        assert!(inspect(bad).is_err(), "{bad:?}");
+        assert!(keys(&mut lib, bad).is_err(), "{bad:?}");
+    }
+    assert!(inspect(&"x".repeat(4096))?.is_some());
+    assert!(inspect(&format!("{}x", "x AND ".repeat(39)))?.is_some());
+    Ok(())
+}
+
+#[test]
+fn escaped_fields_and_values_cannot_introduce_another_condition() -> TestResult {
+    use reference_domain::MetadataField;
+    let tmp = tempfile::tempdir()?;
+    let mut lib = Library::new(SqliteStore::open(tmp.path().join("sample"))?);
+    let mut work = fixtures()?[0].bibliography();
+    lib.register("unrelated", &work)?;
+    let field = r#"raw:field, "q" (a\b) or key:unrelated"#;
+    let value = r#"a, b:" OR key:unrelated OR "x\"#;
+    work.metadata.push(MetadataField {
+        name: field.into(),
+        value: value.into(),
+        author: None,
+    });
+    lib.register("target", &work)?;
+    let query = FlatQuery {
+        any: false,
+        terms: vec![
+            (field.into(), value.into()),
+            ("year".into(), "2020..2024".into()),
+        ],
+    };
+    let rendered = query.to_string();
+    assert_eq!(inspect(&rendered)?, Some(query));
+    assert_eq!(keys(&mut lib, &rendered)?, ["target"]);
+    for text in [
+        r#"key:"target" OR year:2000"#,
+        r#"year:2024 AND pdf:no AND doi:"""#,
+    ] {
+        let rendered = inspect(text)?.ok_or("flat query")?.to_string();
+        assert_eq!(keys(&mut lib, text)?, keys(&mut lib, &rendered)?);
+    }
+    Ok(())
 }
 
 #[test]
