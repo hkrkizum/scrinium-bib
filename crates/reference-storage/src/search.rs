@@ -6,7 +6,11 @@ use rusqlite::{Transaction, params, params_from_iter};
 
 use crate::{Result, SqliteStore, index, read_records};
 
-use reference_application::ListScope as Scope;
+use reference_application::{ListScope as Scope, PdfFilter};
+
+// The work_id index allows an early exit on the first resolved reference.
+pub(super) const HAS_PDF: &str =
+    "EXISTS (SELECT 1 FROM attachments a WHERE a.work_id=w.id AND a.path IS NOT NULL)";
 
 // Only fixed column names from the enum enter SQL. A bound FTS phrase
 // narrows the candidates, then a literal comparison verifies the full term.
@@ -88,6 +92,7 @@ pub(super) fn matched(
     tx: &Transaction<'_>,
     request: SearchRequest<'_>,
     scope: Scope,
+    pdf: PdfFilter,
 ) -> Result<Matched> {
     let (candidates, term) = candidates(tx, request.filter)?;
     let order = match request.sort {
@@ -109,7 +114,7 @@ pub(super) fn matched(
         Scope::Trash => ("w.id IN (SELECT work_id FROM trash)", None),
     };
     let unfiltered = request.filter == SearchFilter::TitleContains("");
-    let matches = match (label_id, unfiltered) {
+    let mut matches = match (label_id, unfiltered) {
         // The label index already contains unique, ordered work IDs.
         (Some(_), true) => format!(
             "FROM (SELECT work_id AS id FROM work_labels WHERE label_id = ?2) w WHERE {visibility}"
@@ -121,6 +126,15 @@ pub(super) fn matched(
         (None, true) => format!("FROM works w WHERE {visibility} AND ?1 = '' AND ?2 IS NULL"),
         (None, false) => format!("FROM ({candidates}) w WHERE {visibility} AND ?2 IS NULL"),
     };
+
+    if pdf != PdfFilter::All {
+        matches.push_str(if pdf == PdfFilter::With {
+            " AND "
+        } else {
+            " AND NOT "
+        });
+        matches.push_str(HAS_PDF);
+    }
 
     // For a whole-library sort, walk the covering index in display order.
     // A filtered result may provide only IDs, so join back for its sort key.
@@ -155,7 +169,7 @@ impl SqliteStore {
             matches,
             term,
             label_id,
-        } = matched(&tx, request, scope)?;
+        } = matched(&tx, request, scope, PdfFilter::All)?;
         let unfiltered = request.filter == SearchFilter::TitleContains("");
         let total: i64 = if unfiltered && label_id.is_none() {
             let count = match scope {
@@ -271,11 +285,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unfiltered_grid_order_does_not_materialize_or_sort_the_library() -> Result<()> {
+    fn grid_order_and_pdf_filter_do_not_materialize_or_sort_the_library() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let mut store = SqliteStore::open(dir.path().join("library"))?;
         let tx = store.db.transaction()?;
-        for sort in [SearchSort::YearDescending, SearchSort::Title] {
+        for (sort, pdf) in [
+            (SearchSort::YearDescending, PdfFilter::All),
+            (SearchSort::Title, PdfFilter::All),
+            (SearchSort::YearDescending, PdfFilter::With),
+            (SearchSort::Title, PdfFilter::Without),
+        ] {
             let request = SearchRequest {
                 sort,
                 filter: SearchFilter::TitleContains(""),
@@ -283,7 +302,7 @@ mod tests {
                 offset: 0,
                 limit: 50,
             };
-            let plan = matched(&tx, request, Scope::Active(None))?;
+            let plan = matched(&tx, request, Scope::Active(None), pdf)?;
             let ordered = plan.ordered;
             let sql = format!("EXPLAIN QUERY PLAN {ordered} ORDER BY {}", plan.order);
             let operations = tx
@@ -304,6 +323,14 @@ mod tests {
                     .any(|step| step.contains("COVERING INDEX")),
                 "{operations:?}"
             );
+            if pdf != PdfFilter::All {
+                assert!(
+                    operations.iter().any(|step| step.starts_with("SEARCH a ")
+                        && step.contains("INDEX")
+                        && step.contains("work_id=")),
+                    "{operations:?}"
+                );
+            }
         }
         Ok(())
     }

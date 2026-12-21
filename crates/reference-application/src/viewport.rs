@@ -11,6 +11,18 @@ pub enum ListScope {
     Trash,
 }
 
+/// Filter on registered PDF paths without accessing the file system.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum PdfFilter {
+    /// Ignore PDF associations.
+    #[default]
+    All,
+    /// At least one managed copy or external link.
+    With,
+    /// No PDF path, including unresolved import references only.
+    Without,
+}
+
 /// Sorted identities without bibliographic text.
 pub struct ListIndex {
     /// Matching IDs in display order.
@@ -75,6 +87,15 @@ pub trait ListStore: ReferenceStore {
         &mut self,
         request: SearchRequest<'_>,
         scope: ListScope,
+    ) -> Result<ListIndex, Self::Error> {
+        self.filtered_list_index(request, scope, PdfFilter::All)
+    }
+    /// Intersect the search and scope with the selected PDF association state.
+    fn filtered_list_index(
+        &mut self,
+        request: SearchRequest<'_>,
+        scope: ListScope,
+        pdf: PdfFilter,
     ) -> Result<ListIndex, Self::Error>;
     /// Fetch one viewport in requested order.
     fn list_rows(&mut self, ids: &[ReferenceId], trash: bool) -> Result<Vec<ListRow>, Self::Error>;
@@ -92,6 +113,15 @@ impl<S: ListStore> Library<S> {
         scope: ListScope,
     ) -> Result<ListIndex, S::Error> {
         self.0.list_index(request, scope)
+    }
+    /// Filter by PDF association before computing the virtual list and page bounds.
+    pub fn filtered_list_index(
+        &mut self,
+        request: SearchRequest<'_>,
+        scope: ListScope,
+        pdf: PdfFilter,
+    ) -> Result<ListIndex, S::Error> {
+        self.0.filtered_list_index(request, scope, pdf)
     }
     /// Read compact fields for the visible range and its neighbors.
     pub fn list_rows(

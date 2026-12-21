@@ -290,6 +290,107 @@ fn combine_author_affiliation_mesh_year_range_and_main_pdf() -> TestResult {
 }
 
 #[test]
+fn pdf_filter_intersects_scope_and_search_before_paging() -> TestResult {
+    use reference_application::{ListScope, PdfFilter};
+    use reference_storage::{AttachmentMode, AttachmentRole};
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library");
+    let mut lib = Library::new(SqliteStore::open(&db)?);
+    let mut store = SqliteStore::open(&db)?;
+    let mut bib = fixtures()?[0].bibliography();
+    bib.title = "B match".into();
+    let linked = lib.register("linked", &bib)?;
+    bib.title = "A match".into();
+    let unresolved = lib.register("pending", &bib)?;
+    let both = lib.register("both", &bib)?;
+    bib.title = "C different".into();
+    let none = lib.register("none", &bib)?;
+    let pdf = dir.path().join("paper.pdf");
+    std::fs::write(&pdf, b"%PDF-1.7\n")?;
+    let link = store.attach(
+        linked,
+        &pdf,
+        AttachmentRole::Other,
+        AttachmentMode::External,
+    )?;
+    store.import_attachment(unresolved, dir.path(), "missing.pdf", AttachmentRole::Main)?;
+    store.attach(
+        both,
+        &pdf,
+        AttachmentRole::Supplement,
+        AttachmentMode::Managed,
+    )?;
+    store.attach(both, &pdf, AttachmentRole::Main, AttachmentMode::External)?;
+    let tag = lib.create_label(LabelKind::Tag, "Tagged")?;
+    lib.set_membership(tag.id, &[linked, unresolved], true)?;
+    let active = ListScope::Active(None);
+    let tagged = ListScope::Active(Some(tag.id));
+    let request = SearchRequest {
+        filter: SearchFilter::TitleContains(""),
+        sort: SearchSort::Title,
+        generation: 1,
+        offset: 0,
+        limit: 1,
+    };
+    let mut ids = |scope, filter, pdf| {
+        lib.filtered_list_index(SearchRequest { filter, ..request }, scope, pdf)
+            .map(|index| index.ids)
+    };
+    let all = request.filter;
+    assert_eq!(
+        ids(active, all, PdfFilter::All)?,
+        [unresolved, both, linked, none]
+    );
+    for (pdf, query, expected) in [
+        (PdfFilter::With, "pdf:yes", [both, linked]),
+        (PdfFilter::Without, "pdf:no", [unresolved, none]),
+    ] {
+        assert_eq!(ids(active, all, pdf)?, expected);
+        assert_eq!(
+            ids(active, SearchFilter::Advanced(query), PdfFilter::All)?,
+            expected
+        );
+    }
+    assert_eq!(ids(tagged, all, PdfFilter::With)?, [linked]);
+    assert_eq!(
+        ids(
+            active,
+            SearchFilter::TitleContains("match"),
+            PdfFilter::Without
+        )?,
+        [unresolved]
+    );
+    assert_eq!(
+        ids(
+            tagged,
+            SearchFilter::Advanced("key:both OR key:linked"),
+            PdfFilter::With
+        )?,
+        [linked]
+    );
+    assert!(ids(active, SearchFilter::Advanced("pdf:no"), PdfFilter::With)?.is_empty());
+    store.remove_attachment(&link)?;
+    assert_eq!(ids(tagged, all, PdfFilter::Without)?, [unresolved, linked]);
+    lib.move_to_trash(&[both, none])?;
+    assert_eq!(
+        lib.filtered_list_index(request, ListScope::Trash, PdfFilter::With)?
+            .ids,
+        [both]
+    );
+    assert_eq!(
+        lib.filtered_list_index(request, ListScope::Trash, PdfFilter::Without)?
+            .ids,
+        [none]
+    );
+    assert!(
+        lib.filtered_list_index(request, active, PdfFilter::With)?
+            .ids
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[test]
 fn identifier_search_matches_print_and_electronic_issn_but_never_a_partial_number() -> TestResult {
     use reference_domain::MetadataField;
     let tmp = tempfile::tempdir()?;

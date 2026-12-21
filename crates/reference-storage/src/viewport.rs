@@ -1,6 +1,6 @@
 //! Select compact rows by ID without joining the abstract or all authors.
 use reference_application::{
-    ListIndex, ListPdf, ListRow, ListScope, ListStore, SearchRequest, TrashEntry,
+    ListIndex, ListPdf, ListRow, ListScope, ListStore, PdfFilter, SearchRequest, TrashEntry,
 };
 use reference_domain::{LabelId, Reference, ReferenceId, ReferenceKind};
 use rusqlite::params;
@@ -8,9 +8,14 @@ use rusqlite::params;
 use crate::{Result, SqliteStore, StorageError, labels, read_records, search};
 
 impl ListStore for SqliteStore {
-    fn list_index(&mut self, request: SearchRequest<'_>, scope: ListScope) -> Result<ListIndex> {
+    fn filtered_list_index(
+        &mut self,
+        request: SearchRequest<'_>,
+        scope: ListScope,
+        pdf: PdfFilter,
+    ) -> Result<ListIndex> {
         let tx = self.db.transaction()?;
-        let plan = search::matched(&tx, request, scope)?;
+        let plan = search::matched(&tx, request, scope, pdf)?;
         let ordered = plan.ordered;
         let ids = tx
             .prepare(&format!("{ordered} ORDER BY {}", plan.order))?

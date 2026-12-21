@@ -95,6 +95,11 @@ search-doi	DOI を完全一致で検索
 search-pmid	PMID を完全一致で検索
 search-key	引用キーを完全一致で検索
 search	検索
+pdf-filter	PDF 添付で絞り込み
+pdf-all	PDF すべて
+pdf-with	PDF あり
+pdf-without	PDF なし
+pdf-filter-empty	「PDF すべて」に戻すか，検索条件を変更してください。
 searching	検索中…
 registered-order	登録順
 year-order	出版年順

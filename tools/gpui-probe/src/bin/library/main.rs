@@ -371,6 +371,7 @@ impl LibraryView {
             list_scroll: UniformListScrollHandle::new(),
             query: Query {
                 scope: Scope::All,
+                pdf: reference_application::PdfFilter::All,
                 field,
                 term: String::new(),
                 sort: prefs.app.sort(),
