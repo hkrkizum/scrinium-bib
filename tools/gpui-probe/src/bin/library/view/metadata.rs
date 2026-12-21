@@ -1,6 +1,6 @@
 //! Per-type field ordering and live metadata controls.
 
-use gpui::{Context, Div, Window, div, prelude::*, px, rgb};
+use gpui::{Bounds, Context, Div, Pixels, Window, div, prelude::*, px, rgb};
 use gpui_kit::{
     assets::IconName,
     component::{
@@ -40,6 +40,12 @@ fn neighbors(indices: &[usize], position: usize) -> [Option<usize>; 2] {
             .copied(),
         indices.get(position + 1).copied(),
     ]
+}
+
+fn header_visible(children: &[Bounds<Pixels>], viewport: &Bounds<Pixels>) -> bool {
+    children
+        .first()
+        .is_some_and(|header| header.intersects(viewport))
 }
 
 fn action(key: &'static str, icon: IconName) -> Button {
@@ -134,6 +140,19 @@ impl LibraryView {
         }
         if layout.collapsed {
             return panel;
+        }
+        // GPUI keeps peak frame allocations. Wait until the section reaches
+        // the viewport before building dozens of empty registration controls.
+        // Once mounted, keep their geometry, keyboard order and focus stable.
+        if self.editing.is_none() && !editor.metadata.mounted && !editor.metadata.rows.is_empty() {
+            return panel.on_children_prepainted(cx.processor(
+                |this, bounds: Vec<Bounds<Pixels>>, window, cx| {
+                    if header_visible(&bounds, &window.content_mask().bounds) {
+                        this.editor.metadata.mounted = true;
+                        cx.on_next_frame(window, |_, _, cx| cx.notify());
+                    }
+                },
+            ));
         }
         let rows = &editor.metadata.rows;
         panel
@@ -370,6 +389,17 @@ impl LibraryView {
 mod tests {
     use super::*;
     use reference_domain::ReferenceKind;
+
+    #[test]
+    fn registration_waits_for_the_extra_field_header_to_reach_the_form_viewport() {
+        use gpui::{Bounds, point, size};
+        let viewport = Bounds::new(point(px(910.), px(80.)), size(px(370.), px(540.)));
+        let header = |y| Bounds::new(point(px(930.), px(y)), size(px(330.), px(25.)));
+        assert!(!header_visible(&[], &viewport));
+        assert!(!header_visible(&[header(665.)], &viewport));
+        assert!(header_visible(&[header(616.)], &viewport));
+        assert!(header_visible(&[header(200.)], &viewport));
+    }
 
     #[test]
     fn grouping_keeps_author_metadata_separate_and_reorders_only_visible_siblings() {

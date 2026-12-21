@@ -928,6 +928,10 @@ fn launch() -> Result<(), &'static str> {
             cx.set_text_rendering_mode(gpui::TextRenderingMode::Grayscale);
             Theme::change(ThemeMode::Light, None, cx);
             Theme::update(cx, |theme| {
+                // Keep keyboard focus without repainting the window indefinitely.
+                theme.cursor_blink = theme
+                    .cursor_blink
+                    .with_idle_timeout(std::time::Duration::from_secs(3));
                 #[cfg(target_os = "linux")]
                 {
                     theme.font_family = "BIZ UDPGothic".into();
