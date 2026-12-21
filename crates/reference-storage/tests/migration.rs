@@ -582,3 +582,17 @@ fn intermediate_library_versions_retain_ordered_metadata_and_external_files() ->
     }
     Ok(())
 }
+
+#[test]
+fn selection_never_initializes_a_missing_or_empty_database() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("selected.sqlite3");
+    assert!(SqliteStore::open_existing(&path).is_err());
+    assert!(!path.exists());
+    std::fs::write(&path, [])?;
+    assert!(SqliteStore::open_existing(&path).is_err());
+    assert_eq!(std::fs::metadata(&path)?.len(), 0);
+    drop(SqliteStore::open(&path)?);
+    drop(SqliteStore::open_existing(&path)?);
+    Ok(())
+}
