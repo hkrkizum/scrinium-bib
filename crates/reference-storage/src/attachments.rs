@@ -502,7 +502,7 @@ impl SqliteStore {
         })
     }
 
-    /// Associate a replacement file without changing the attachment ID or mode.
+    /// Replace the PDF while retaining its attachment ID, mode and original label.
     pub fn relink_attachment(&mut self, id: i64, path: impl AsRef<Path>) -> Result<Attachment> {
         let item = load(&self.db, id)?;
         self.change(Change {
@@ -573,13 +573,6 @@ impl SqliteStore {
         check_schema(&tx, false)?;
         require_active(&tx, work)?;
         let missing = local_entry(source)?.is_none();
-        let mut prior_name = None;
-        if let Some(id) = replacing {
-            let previous = load(&tx, id)?;
-            if previous.name != previous.original_name {
-                prior_name = Some(previous.name);
-            }
-        }
         if let Some(key) = origin {
             replacing = tx
                 .query_row(
@@ -593,13 +586,10 @@ impl SqliteStore {
                 if !old.missing || missing {
                     return Ok(old);
                 }
-                prior_name = Some(old.name);
             }
         }
         let original = file_name(source)?;
-        let name = if let Some(name) = prior_name {
-            name
-        } else if template.is_empty() {
+        let name = if replacing.is_some() || template.is_empty() {
             original.to_owned()
         } else {
             crate::naming::available_pdf_name(&tx, work, template, original)?
@@ -630,8 +620,8 @@ impl SqliteStore {
         let id = if let Some(id) = replacing {
             queue_managed_copy(&tx, id)?;
             if tx.execute(
-                "UPDATE attachments SET name=?2,path=?3,sha256=?4 WHERE id=?1 AND work_id=?5",
-                params![id, name, path, sha, work.0],
+                "UPDATE attachments SET path=?2,sha256=?3 WHERE id=?1 AND work_id=?4",
+                params![id, path, sha, work.0],
             )? != 1
             {
                 return Err(Invalid);

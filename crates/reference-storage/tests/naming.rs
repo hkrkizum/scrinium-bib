@@ -213,6 +213,29 @@ fn unicode_names_ignore_case_and_never_split_multibyte_characters() -> TestResul
 }
 
 #[test]
+fn relinking_a_pdf_preserves_even_an_unchanged_original_label() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut store = SqliteStore::open(dir.path().join("library"))?;
+    let [a, ..] = fixtures()?;
+    let id = store
+        .insert(
+            &CitationKey::new(&a.id).ok_or("bad key")?,
+            &a.bibliography(),
+        )?
+        .ok_or("duplicate")?;
+    let path = dir.path().join("paper.pdf");
+    let moved = dir.path().join("replacement.pdf");
+    fs::write(&path, b"%PDF-1.5\n")?;
+    let original = store.attach_named(id, &path, Role::Main, Mode::External, "{original}")?;
+    fs::rename(path, &moved)?;
+    let relinked = store.relink_attachment(original.id, &moved)?;
+    assert_eq!(relinked.path, moved);
+    assert_eq!(relinked.name, "paper.pdf");
+    assert_eq!(relinked.original_name, "paper.pdf");
+    Ok(())
+}
+
+#[test]
 fn imported_pdf_retry_preserves_names_and_raw_basenames_after_template_change() -> TestResult {
     let dir = tempfile::tempdir()?;
     let db = dir.path().join("library");
