@@ -11,6 +11,8 @@
 
 **展開後は実行ファイルと同じ階層に `pdfium/` を残してください。** このフォルダーには PDF の描画・検索に必要なライブラリとライセンスが入っています。`reference-cli` は合成データの計測に使うツールです。通常は `scrinium-bib` を起動します。
 
+同梱の出力スタイルと言語データはアプリに組み込まれています。初回からオフラインで使えます。配布時は `NOTICE.txt` を残してください。CSL の配布元，作者，翻訳者，ライセンスと，利用するライブラリの権利表示を収録しています。
+
 ### Windows
 
 保存先で PowerShell を開いて実行します。チェックサムの不一致を検出すると展開前に停止します。署名証明書は使用していません。
@@ -51,7 +53,9 @@ mise run dist:linux
 
 [配布設定](../dist-workspace.toml)は，独立した二つの Cargo ワークスペースを一つの製品として扱います。Nix が提供する cargo-dist の `dist` コマンドから[既存のビルド処理](../scripts/build.nu)を呼び出し，GUI，CLI，PDFium をまとめます。同じ作業ツリーでは順番に実行してください。
 
-[パッケージ検査](../scripts/dist.nu)では `target/distrib/` のアーカイブを一時ディレクトリに展開し，SHA-256，実行ファイル，依存ライブラリ，PDFium のライセンスを確認します。Linux の GUI はシステムのローダーで動作し，CLI は musl を静的リンクした実行ファイルです。Linux では展開直後に，Windows では Actions の Windows ランナーで，[合成 PDF による動作確認](../tests/test_distribution.py)を実行します。チェック対象は CLI の引数処理，PDF の描画，文字抽出，文字位置と検索です。
+[パッケージ検査](../scripts/dist.nu)では `target/distrib/` のアーカイブを一時ディレクトリに展開し，SHA-256，実行ファイル，依存ライブラリ，PDFium のライセンスを確認します。Linux の GUI はシステムのローダーで動作し，CLI は musl を静的リンクした実行ファイルです。Linux では展開直後に，Windows では Actions の Windows ランナーで，[合成 PDF による動作確認](../tests/test_distribution.py)を実行します。CLI の引数処理，PDF の描画，文字抽出，文字位置と検索を確認します。
+
+出力スタイルの検査では，配布物の `NOTICE.txt` を原本と照合します。さらに `scrinium-bib --check-citation-styles` で，一時フォルダーを使って 6 系統の本文引用と参考文献を生成します。個人の設定やデータベースには触れません。GitHub が提供する Windows ランナーでは専用の検査を有効にして，日本語を含む標準テキストと，斜体・上付きの HTML を同時にクリップボードへ書き込み，両形式を読み戻します。
 
 ## リリースを公開する
 

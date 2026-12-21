@@ -1,0 +1,384 @@
+//! Commands for the active selection and the active (unpinned) style.
+
+use super::*;
+
+const SAMPLES: [&str; 5] = [
+    "style-article",
+    "style-book",
+    "style-chapter",
+    "style-japanese",
+    "style-group",
+];
+
+pub(super) fn selection_locked(busy: bool, reviewing: bool) -> bool {
+    busy || reviewing
+}
+
+impl Manager {
+    fn locked(&self) -> bool {
+        selection_locked(self.busy, self.plan.is_some())
+    }
+
+    fn samples(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let selected = self.sample_kind;
+        let mut choices = vec![(
+            label("style-examples-all").into(),
+            Action::Sample(None),
+            selected.is_none(),
+        )];
+        choices.extend(SAMPLES.iter().enumerate().map(|(index, name)| {
+            (
+                label(name).into(),
+                Action::Sample(Some(index)),
+                selected == Some(index),
+            )
+        }));
+        let name = selected
+            .and_then(|i| SAMPLES.get(i))
+            .copied()
+            .unwrap_or("style-examples-all");
+        let button = Button::new("style-examples")
+            .small()
+            .outline()
+            .label(format!("{}  {}", label("style-examples"), label(name)));
+        if self.locked() {
+            return button.disabled(true).into_any_element();
+        }
+        picker(button, choices, cx).into_any_element()
+    }
+
+    fn language(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let mut choices = Vec::new();
+        let mut current = label("style-auto");
+        for (locale, name) in [
+            ("", "style-auto"),
+            ("ja-JP", "style-ja"),
+            ("en-US", "style-english-us"),
+            ("en-GB", "style-english-gb"),
+        ] {
+            if self.locale == locale {
+                current = label(name);
+            }
+            choices.push((
+                label(name).into(),
+                Action::Locale(locale.into()),
+                self.locale == locale,
+            ));
+        }
+        let button = Button::new("style-locale")
+            .small()
+            .outline()
+            .icon(IconName::Languages)
+            .accessibility_label(label("style-locale"))
+            .tooltip(label("style-locale"))
+            .label(current);
+        if self.locked() {
+            return button.disabled(true).into_any_element();
+        }
+        picker(button, choices, cx).into_any_element()
+    }
+
+    fn order(&self, cx: &Context<Self>) -> Div {
+        let index = self.item;
+        let count = self.works.len();
+        let entity = cx.entity();
+        let picker = Button::new("style-order")
+            .small()
+            .outline()
+            .label(format!(
+                "{}  {} / {}",
+                label("style-order"),
+                index + 1,
+                count
+            ))
+            .dropdown_caret(true);
+        let picker = if self.locked() {
+            picker.disabled(true).into_any_element()
+        } else {
+            picker
+                .dropdown_menu(move |mut menu, _, cx| {
+                    let this = entity.read(cx);
+                    menu = menu.min_w(px(300.)).max_h(px(290.)).scrollable(true);
+                    for (i, work) in this.works.iter().enumerate() {
+                        let title = format!("{}   {}", i + 1, short(&work.bibliography.title, 43));
+                        menu = menu
+                            .item(option(&entity, title, Action::Item(i)).checked(i == this.item));
+                    }
+                    menu
+                })
+                .into_any_element()
+        };
+        let mut row = h_flex().gap_1().flex_none().w_full().child(picker);
+        for (key, icon, to) in [
+            ("style-up", IconName::ChevronUp, index.checked_sub(1)),
+            (
+                "style-down",
+                IconName::ChevronDown,
+                (index + 1 < count).then_some(index + 1),
+            ),
+        ] {
+            row = row.child(
+                action(key, Action::Move(index, to.unwrap_or(index)), cx)
+                    .ghost()
+                    .icon(icon)
+                    .tooltip(label(key))
+                    .disabled(to.is_none() || self.locked()),
+            );
+        }
+        let title = self
+            .works
+            .get(index)
+            .map(|item| item.bibliography.title.clone())
+            .unwrap_or_default();
+        row.child(div().min_w_0().flex_1().truncate().child(title))
+            .child(caption(label("style-locator")).flex_none())
+            .child(
+                div().w(px(85.)).flex_none().child(
+                    Input::new(&self.locator)
+                        .small()
+                        .aria_label(label("style-locator-help"))
+                        .disabled(self.locked()),
+                ),
+            )
+    }
+
+    pub(super) fn preview_controls(&self, cx: &Context<Self>) -> Div {
+        let pinned = self.pinned.is_some();
+        let (key, icon) = if pinned {
+            ("style-unpin", IconName::PinOff)
+        } else {
+            ("style-pin", IconName::Pin)
+        };
+        let options = h_flex()
+            .flex_none()
+            .gap_2()
+            .w_full()
+            .map(|bar| {
+                if self.sample {
+                    bar.child(self.samples(cx))
+                } else {
+                    bar.child(strong(format!(
+                        "{}  {} {}",
+                        label("style-selection"),
+                        self.works.len(),
+                        label("style-count")
+                    )))
+                }
+            })
+            .when(self.plan.is_none(), |bar| {
+                bar.child(
+                    action("style-reload", Action::Reload, cx)
+                        .ghost()
+                        .icon(IconName::RotateCcw)
+                        .tooltip(label("style-reload"))
+                        .disabled(self.busy),
+                )
+            })
+            .child(div().flex_1())
+            .child(self.language(cx))
+            .when(self.plan.is_none(), |bar| {
+                bar.child(
+                    action(key, Action::Pin, cx)
+                        .outline()
+                        .icon(icon)
+                        .label(label(key))
+                        .disabled(self.busy || (!pinned && self.preview.is_none())),
+                )
+            });
+        v_flex()
+            .flex_none()
+            .gap_2()
+            .child(options)
+            .when(!self.works.is_empty(), |panel| panel.child(self.order(cx)))
+    }
+
+    fn manage(&self, duplicate: Entity<bool>, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let manager = cx.entity();
+        let style = self.info(&self.selected);
+        let protected = style.is_none_or(|item| item.builtin);
+        let missing = style.is_none();
+        let button = Button::new("style-manage")
+            .small()
+            .outline()
+            .label(label("style-manage"))
+            .dropdown_caret(true);
+        if self.busy {
+            return button.disabled(true).into_any_element();
+        }
+        button
+            .dropdown_menu(move |menu, _, _| {
+                let duplicate = duplicate.clone();
+                menu.min_w(px(216.))
+                    .item(
+                        option(&manager, label("style-import"), Action::Import)
+                            .icon(IconName::Plus),
+                    )
+                    .item(
+                        option(&manager, label("style-repository"), Action::Repository)
+                            .icon(IconName::ExternalLink),
+                    )
+                    .separator()
+                    .item(
+                        PopupMenuItem::new(label("style-duplicate"))
+                            .icon(IconName::Files)
+                            .disabled(missing)
+                            .on_click(move |_, _, cx| {
+                                duplicate.update(cx, |visible, cx| {
+                                    *visible = true;
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                    .item(
+                        option(&manager, label("style-export"), Action::Export)
+                            .icon(IconName::Download)
+                            .disabled(missing),
+                    )
+                    .item(
+                        option(&manager, label("style-rollback"), Action::Rollback)
+                            .icon(IconName::RotateCcw)
+                            .disabled(protected),
+                    )
+                    .separator()
+                    .item(
+                        option(&manager, label("style-delete"), Action::Delete)
+                            .danger()
+                            .disabled(protected),
+                    )
+            })
+            .into_any_element()
+    }
+
+    pub(super) fn duplicate_bar(&self, open: &Entity<bool>, cx: &Context<Self>) -> Div {
+        let open = open.clone();
+        h_flex()
+            .gap_2()
+            .flex_none()
+            .w_full()
+            .child(strong(label("style-duplicate")))
+            .child(
+                div().min_w_0().flex_1().child(
+                    Input::new(&self.title)
+                        .small()
+                        .aria_label(label("style-title")),
+                ),
+            )
+            .child(
+                action("style-create", Action::Duplicate, cx)
+                    .primary()
+                    .label(label("style-create"))
+                    .disabled(self.busy),
+            )
+            .child(
+                Button::new("style-cancel")
+                    .small()
+                    .ghost()
+                    .label(label("style-cancel"))
+                    .on_click(move |_, _, cx| {
+                        open.update(cx, |visible, cx| {
+                            *visible = false;
+                            cx.notify();
+                        })
+                    }),
+            )
+    }
+
+    fn output_menu(&self, save: bool, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let key = if save { "style-save" } else { "style-copy" };
+        let manager = cx.entity();
+        let disabled = self.busy || self.preview.is_none();
+        let choices = [
+            (
+                Output::Citation,
+                "style-copy-citation",
+                "style-citation-html",
+                "style-citation-txt",
+            ),
+            (
+                Output::Bibliography,
+                "style-copy-bibliography",
+                "style-bibliography-html",
+                "style-bibliography-txt",
+            ),
+        ];
+        let button = Button::new(key)
+            .small()
+            .label(label(key))
+            .icon(if save { IconName::Save } else { IconName::Copy })
+            .disabled(disabled)
+            .tooltip(label("style-format-loss"))
+            .map(|button| {
+                if save {
+                    button.outline()
+                } else {
+                    button.primary()
+                }
+            })
+            .dropdown_caret(true);
+        if disabled {
+            return button.into_any_element();
+        }
+        button
+            .dropdown_menu(move |mut menu, _, _| {
+                menu = menu.min_w(px(212.));
+                for (output, copy, html, txt) in choices {
+                    if save {
+                        menu = menu
+                            .item(option(&manager, label(html), Action::Save(output, true)))
+                            .item(option(&manager, label(txt), Action::Save(output, false)));
+                    } else {
+                        menu = menu.item(option(&manager, label(copy), Action::Copy(output)));
+                    }
+                }
+                menu
+            })
+            .into_any_element()
+    }
+
+    pub(super) fn footer(&self, duplicate: Entity<bool>, cx: &Context<Self>) -> Div {
+        let bar = h_flex()
+            .h(px(54.))
+            .w_full()
+            .flex_none()
+            .px_4()
+            .gap_2()
+            .border_t_1()
+            .border_color(rgb(LINE))
+            .bg(rgb(PAPER));
+        let disabled = self.busy || self.preview.is_none();
+        if self.plan.is_some() {
+            return bar
+                .child(strong(label("style-importing")))
+                .child(div().flex_1())
+                .child(
+                    action("style-cancel", Action::Cancel, cx)
+                        .ghost()
+                        .disabled(self.busy)
+                        .label(label("style-cancel")),
+                )
+                .child(
+                    action("style-confirm", Action::Confirm, cx)
+                        .primary()
+                        .disabled(disabled)
+                        .label(label("style-confirm")),
+                );
+        }
+        bar.child(self.manage(duplicate, cx))
+            .child(div().flex_1())
+            .child(
+                action("style-use", Action::UseOnce, cx)
+                    .outline()
+                    .disabled(disabled)
+                    .label(label("style-use")),
+            )
+            .child(
+                action("style-make-default", Action::Default, cx)
+                    .outline()
+                    .disabled(disabled)
+                    .label(label("style-make-default")),
+            )
+            .child(div().w(px(1.)).h(px(20.)).bg(rgb(LINE)).mx_1())
+            .child(self.output_menu(false, cx))
+            .child(self.output_menu(true, cx))
+    }
+}

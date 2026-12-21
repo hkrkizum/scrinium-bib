@@ -1,12 +1,13 @@
 # Exercise the real cargo-dist planner without compiling either target.
 def main []: nothing -> nothing {
     let inputs = try {
+        python3 tests/test_distribution.py --attribution-only crates/reference-citation/assets
         {
             plan: (dist plan --output-format=json | from json)
             config: (open dist-workspace.toml)
         }
     } catch {|err|
-        error make --unspanned $"Cannot read release plan: ($err.msg)"
+        error make --unspanned $"Cannot verify notices or release plan: ($err.msg)"
     }
     let plan = $inputs.plan
     let config = $inputs.config
@@ -24,6 +25,7 @@ def main []: nothing -> nothing {
         }
         let expected = [
             LICENSE
+            NOTICE.txt
             README.md
             pdfium
             $"reference-cli($pair.suffix)"

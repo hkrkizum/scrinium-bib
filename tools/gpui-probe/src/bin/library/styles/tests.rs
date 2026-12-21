@@ -1,0 +1,88 @@
+use super::{
+    contract::{Filters, Output, Source},
+    model::*,
+};
+use reference_citation::catalog::Catalog;
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+#[test]
+fn same_records_and_style_drive_preview_and_export() -> TestResult {
+    let work = samples(None)?;
+    assert_eq!(work.len(), 5);
+    let rendered = format(reference_citation::BUILTINS[0], "", &work, &[])?;
+    let text = document(&rendered, Output::Bibliography)?;
+    assert_eq!(text.plain.lines().count(), 5);
+    assert!(text.plain.contains("J Fict Arch"));
+    let citation = document(&rendered, Output::Citation)?;
+    assert!(citation.plain.starts_with("(1"));
+    assert!(format(reference_citation::BUILTINS[1], "", &work, &["1".into()]).is_err());
+    Ok(())
+}
+
+#[test]
+fn locators_move_with_works_not_rows() -> TestResult {
+    let mut work = samples(None)?;
+    let id = work[1].id;
+    let mut pages = vec!["".into(); work.len()];
+    pages[1] = "27".into();
+    assert!(reorder(&mut work, &mut pages, 1, 0));
+    assert_eq!(work[0].id, id);
+    assert_eq!(pages[0], "27");
+    assert!(!reorder(&mut work, &mut pages, 0, 20));
+    let instance = format(reference_citation::BUILTINS[1], "", &work, &pages)?;
+    assert!(document(&instance, Output::Citation)?.plain.contains("27"));
+    Ok(())
+}
+
+#[test]
+fn style_filters_intersect_and_recents_keep_usage_order() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let catalog = Catalog::open(dir.path())?;
+    let id = |name: &str| format!("http://www.zotero.org/styles/{name}");
+    let recent = [id("nature"), id("apa")];
+    let mut f = Filters {
+        source: Source::Recent,
+        ..Default::default()
+    };
+    let results = filtered(&catalog, &f, "", &[], &recent);
+    assert_eq!(
+        results.iter().map(|x| x.id.clone()).collect::<Vec<_>>(),
+        recent
+    );
+    f.format = Some("author-date".into());
+    assert_eq!(filtered(&catalog, &f, "APA", &[], &recent).len(), 1);
+    f.subject = Some("no-such-field".into());
+    assert!(filtered(&catalog, &f, "", &[], &recent).is_empty());
+    f = Filters {
+        source: Source::Favorites,
+        ..Default::default()
+    };
+    assert!(filtered(&catalog, &f, "APA", &[], &recent).is_empty());
+    Ok(())
+}
+
+#[test]
+fn stale_or_missing_default_never_switches_to_an_unrelated_style() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let catalog = Catalog::open(dir.path())?;
+    let name = &catalog.styles()[0].id;
+    let valid = catalog.resolve(name)?;
+    assert_eq!(pinned(&catalog, name, "")?.revision, valid.revision);
+    assert!(pinned(&catalog, name, "different").is_err());
+    assert!(pinned(&catalog, "unknown", "").is_err());
+    Ok(())
+}
+
+#[test]
+fn a_preview_expires_on_reselection_even_with_the_same_query_generation() {
+    use reference_domain::ReferenceId;
+    let first = ReferenceId(11);
+    let next = ReferenceId(22);
+    let selection = Selection::new(4, &[first, next], Some(next));
+    assert!(selection.matches(4, &[first, next], Some(next)));
+    assert!(!selection.matches(4, &[next, first], Some(next)));
+    assert!(!selection.matches(4, &[first], Some(first)));
+    assert!(!selection.matches(4, &[first, next], Some(first)));
+    assert!(!selection.matches(5, &[first, next], Some(next)));
+}

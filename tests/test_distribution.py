@@ -8,6 +8,7 @@ import subprocess
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from xml.etree import ElementTree
 
 
 def one_page_pdf():
@@ -53,12 +54,67 @@ def require(condition, message):
         raise SystemExit(message)
 
 
+def check_attribution(root):
+    notice = root / "NOTICE.txt"
+    require(notice.is_file(), "Missing citation style notice")
+    text = notice.read_text(encoding="utf-8")
+    for item in (
+        "https://citationstyles.org/",
+        "https://github.com/citation-style-language/styles",
+        "https://github.com/citation-style-language/locales",
+        "https://creativecommons.org/licenses/by-sa/3.0/",
+        "CC BY-SA 3.0",
+        "hayagriva-0.10.1 - MIT",
+        "citationberg-0.7.0 - MIT",
+        "clipboard-win 5.5.0",
+        "error-code 3.4.0",
+        "Boost Software License - Version 1.0",
+    ):
+        require(item in text, f"Missing citation style attribution: {item}")
+
+    # Only the build checks need source XML. The app embeds the offline catalog.
+    assets = Path(__file__).resolve().parents[1] / "crates/reference-citation/assets"
+    styles = list(assets.glob("*.csl"))
+    locales = list(assets.glob("locales-*.xml"))
+    require(len(styles) == 7 and len(locales) == 3, "Unexpected citation assets")
+    for source in styles + locales:
+        xml = ElementTree.parse(source)
+        credits = [source.name]
+        for role in ("author", "contributor", "translator"):
+            for name in xml.iterfind(f"./{{*}}info/{{*}}{role}/{{*}}name"):
+                credits.append(f"  {role}: {name.text}")
+        require(
+            "\n".join(credits) in text.split("\n\n"),
+            f"Incomplete credits for {source.name}",
+        )
+
+
+def check_citation_styles(gui, work):
+    result = subprocess.run(
+        [gui, "--check-citation-styles"],
+        check=False,
+        cwd=work,
+        input=b"",
+        capture_output=True,
+        timeout=20,
+    )
+    require(result.returncode == 0, "Offline citation style checks failed")
+    # The Windows GUI subsystem does not guarantee a console.
+    if os.name != "nt":
+        require(
+            result.stdout.strip() == b"Citation style checks passed: 6",
+            "Did not check all six citation styles",
+        )
+
+
 def check_bundle(root, work):
     suffix = ".exe" if os.name == "nt" else ""
     cli = root / ("reference-cli" + suffix)
     gui = root / ("scrinium-bib" + suffix)
     for binary in (cli, gui):
         require(binary.is_file(), f"Missing {binary.name} in package root")
+    check_attribution(root)
+    check_citation_styles(gui, work)
     usage = subprocess.run(
         [cli], check=False, cwd=work, input=b"", capture_output=True, timeout=10
     )
@@ -100,7 +156,13 @@ def check_bundle(root, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("package_root", type=Path)
-    root = parser.parse_args().package_root.resolve()
-    with TemporaryDirectory() as work:
-        check_bundle(root, work)
-    print("CLI usage and PDF worker checks passed")
+    parser.add_argument("--attribution-only", action="store_true")
+    args = parser.parse_args()
+    root = args.package_root.resolve()
+    if args.attribution_only:
+        check_attribution(root)
+        print("Citation attribution checks passed")
+    else:
+        with TemporaryDirectory() as work:
+            check_bundle(root, work)
+        print("CLI usage, citation styles, attribution and PDF worker checks passed")

@@ -13,9 +13,12 @@ version       = "0.3.1"
 
 [dist]
 cargo-dist-version = "0.34.0"
-checksum           = "sha256"
-include            = ["target/dist-stage/pdfium"]
-source-tarball     = false
-targets            = ["x86_64-pc-windows-gnu", "x86_64-unknown-linux-gnu"]
-unix-archive       = ".tar.gz"
-windows-archive    = ".zip"
+checksum = "sha256"
+include = [
+  "target/dist-stage/pdfium",
+  "crates/reference-citation/assets/NOTICE.txt",
+]
+source-tarball = false
+targets = ["x86_64-pc-windows-gnu", "x86_64-unknown-linux-gnu"]
+unix-archive = ".tar.gz"
+windows-archive = ".zip"

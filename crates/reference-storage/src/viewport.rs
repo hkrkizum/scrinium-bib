@@ -3,9 +3,53 @@ use reference_application::{
     ListIndex, ListPdf, ListRow, ListScope, ListStore, PdfFilter, SearchRequest, TrashEntry,
 };
 use reference_domain::{LabelId, Reference, ReferenceId, ReferenceKind};
-use rusqlite::params;
+use rusqlite::{Connection, OpenFlags, params, params_from_iter};
+use std::{collections::HashMap, path::Path};
 
 use crate::{Result, SqliteStore, StorageError, labels, read_records, search};
+
+impl SqliteStore {
+    /// Read selected records from an already-open library without reserving
+    /// the writer, running migrations or holding a connection during rendering.
+    pub fn read_selection(path: &Path, ids: &[ReferenceId]) -> Result<Vec<Reference>> {
+        let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        db.pragma_update(None, "trusted_schema", false)?;
+        Self { db }.selected_references(ids)
+    }
+
+    /// Read complete active references from one snapshot in selection order.
+    /// Repeated IDs preserve their positions. Missing or trashed IDs fail the
+    /// whole request so callers never format an incomplete citation.
+    pub fn selected_references(&self, ids: &[ReferenceId]) -> Result<Vec<Reference>> {
+        let tx = self.db.unchecked_transaction()?;
+        let mut selected = Vec::with_capacity(ids.len());
+        for page in ids.chunks(500) {
+            let slots = std::iter::repeat_n("?", page.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let records = read_records(
+                &tx,
+                &format!(
+                    "WHERE w.id IN ({slots}) AND NOT EXISTS (SELECT 1 FROM trash WHERE work_id=w.id)"
+                ),
+                "w.id",
+                params_from_iter(page.iter().map(|id| id.0)),
+            )?;
+            let repeated = records.len() != page.len();
+            let mut by_id: HashMap<_, _> = records.into_iter().map(|r| (r.id, r)).collect();
+            for id in page {
+                let record = if repeated {
+                    by_id.get(id).cloned()
+                } else {
+                    by_id.remove(id)
+                };
+                selected.push(record.ok_or(rusqlite::Error::QueryReturnedNoRows)?);
+            }
+        }
+        tx.commit()?;
+        Ok(selected)
+    }
+}
 
 impl ListStore for SqliteStore {
     fn filtered_list_index(

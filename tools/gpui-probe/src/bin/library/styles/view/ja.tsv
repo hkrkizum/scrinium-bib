@@ -1,0 +1,103 @@
+style-manager	出力スタイル
+style-search	スタイル名，雑誌名，略称，ISSN
+style-installed	導入済み
+style-count	件
+style-reset	条件を解除
+style-not-found	該当するスタイルがありません。
+style-favorites	お気に入り
+style-recent	最近使ったもの
+style-all	すべて
+style-builtin	組み込み
+style-personal	追加したもの
+style-unknown	不明
+style-format	引用方式
+style-language	言語
+style-locale	出力言語
+style-auto	スタイルに従う
+style-subject	分野
+style-source	表示対象
+style-number	番号順
+style-author-date	著者年
+style-author	著者名
+style-note	脚注
+style-add-star	お気に入りに追加
+style-remove-star	お気に入りを解除
+style-default	既定
+style-owner	親
+style-updated	更新
+style-tested	検証対象
+style-untested	未検証
+style-details	スタイル情報
+style-pin	比較用に固定
+style-pinned	固定中
+style-unpin	固定を解除
+style-pinned-hint	一覧から比較したいスタイルを選んでください。
+style-candidate	選択中
+style-examples	サンプル
+style-examples-all	全種類
+style-article	論文
+style-book	書籍
+style-chapter	章
+style-japanese	和文
+style-group	団体著者
+style-selection	選択文献
+style-order	引用順
+style-up	前へ移動
+style-down	後ろへ移動
+style-locator	引用ページ
+style-locator-help	今回引用するページを入力します。文献の掲載ページは変わりません。
+style-edit	書誌を編集
+style-citation	本文引用
+style-bibliography	参考文献
+style-warnings	確認事項
+style-limit	先頭
+style-limit-end	件を表示。コピーと保存は全件が対象です。
+style-pending	プレビューを作成しています…
+style-no-preview	プレビューを表示できません。
+style-static	番号と同年の枝番は今回の選択内で決まり，貼り付け後は自動更新されません。
+style-format-loss	テキストでは上付きや斜体が失われます。書式を保つには HTML で保存してください。
+style-manage	管理
+style-import	CSL を追加・更新
+style-duplicate	個人用に複製
+style-title	複製するスタイルの名前
+style-create	複製
+style-export	CSL を書き出す
+style-rollback	前の版に戻す
+style-delete	削除
+style-repository	Zotero のスタイルを探す
+style-use	今回だけ使用
+style-make-default	ライブラリの既定に設定
+style-copy	コピー
+style-copy-citation	本文引用をコピー
+style-copy-bibliography	参考文献をコピー
+style-save	ファイルに保存
+style-citation-html	本文引用（HTML）
+style-citation-txt	本文引用（TXT）
+style-bibliography-html	参考文献（HTML）
+style-bibliography-txt	参考文献（TXT）
+style-importing	導入前の確認
+style-previous	現在の版
+style-next	新しい版
+style-children	影響するスタイル
+style-cancel	キャンセル
+style-confirm	変更を適用
+style-close	閉じる
+style-english-us	英語（米国）
+style-english-gb	英語（英国）
+style-ja	日本語
+style-approximate	近い文献タイプで出力します
+Missing journal abbreviation	略誌名がないため正式名を使用します。
+Ambiguous journal abbreviation	略誌名の候補が複数あります。
+Missing container	掲載誌・収録書が未入力です。
+Invalid access date	閲覧日を確認してください。
+Unsafe or invalid URL	URL の形式またはリンク先を確認してください。
+Unsupported type	未対応の文献タイプです。
+Missing author	著者が未入力です。
+Missing year	出版年が未入力です。
+Invalid conference date	会議の日付を確認してください。
+Invalid publication date	出版日を確認してください。
+Check conflicting title punctuation	表題末尾のピリオドが重なる場合は末尾を確認してください。略語のピリオドは残してください。
+Style omits page locator	このスタイルでは引用ページが省略されます。
+style-reload	選択を再読込
+
+Locale data incomplete; fallback terms may apply	選択した言語の用語が不足しているため，一部は別の言語で表示される場合があります。

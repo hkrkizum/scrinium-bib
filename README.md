@@ -8,6 +8,10 @@ Rust で開発するローカル文献管理アプリです。[要求仕様書](
 
 [文献の移行・検索と PDF 管理](docs/library-guide-ja.md)に，4 形式の取込，標準 71 種の編集，複合検索，引用キーのコピー，PDF の閲覧，バックアップと別の場所への復元手順をまとめました。
 
+文献一覧の「引用・文献表」から，本文引用と参考文献をコピーし，TXT や HTML に保存できます。[出力スタイルの使い方](docs/output-styles-ja.md)に，書式の比較，CSL の追加と書き出し，既定の設定をまとめました。
+
+[競合調査と出力スタイルの実装計画](docs/scrinium-style-plan-ja.md)と[10 万件から選んだ文献の整形時間](docs/style-performance-ja.md)も参照してください。計測はデスクトップ開発環境で `mise run perf:styles` を実行すると再現できます。
+
 [文献管理機能の実装計画](docs/scrinium-plan-ja.md)と[書誌項目・文献タイプの比較](docs/scrinium-metadata-ja.md)に，P1 の拡張と P2 の受入条件をまとめています。
 
 [統合試験と 10 万件の実測結果](docs/library-results-ja.md)に，旧版との比較と Linux での画面試験を掲載しています。
