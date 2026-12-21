@@ -17,7 +17,9 @@ use crate::{Result, SqliteStore, StorageError::Snapshot};
 
 mod catalog;
 mod recovery;
+mod review;
 mod snapshot;
+pub use crate::backup::review::{BackupReview, MissingPdf};
 pub use crate::backup::snapshot::{BackupStats, RestoreOptions};
 
 const DATABASE: &str = "library.sqlite3";
@@ -168,7 +170,7 @@ fn copy_contents(
     source_db: &Path,
     staged: &Path,
     expected: Option<&Manifest>,
-) -> Result<(Manifest, u64)> {
+) -> Result<(Manifest, Vec<MissingPdf>)> {
     let staged_db = staged.join(DATABASE);
     let hash = digest(&staged_db)?;
     if let Some(manifest) = expected
@@ -191,20 +193,22 @@ fn copy_contents(
     let source_files = sibling(source_db, ".files");
     let target_files = sibling(&staged_db, ".files");
     fs::create_dir(&target_files)?;
-    let mut unavailable = 0;
-    let mut query = tx.prepare("SELECT mode,path,sha256 FROM attachments")?;
+    let mut missing = Vec::new();
+    let mut query =
+        tx.prepare("SELECT mode,path,sha256,id,work_id,name FROM attachments ORDER BY work_id,id")?;
     let mut rows = query.query([])?;
     while let Some(row) = rows.next()? {
         let path: Option<String> = row.get(1)?;
         let hash: Option<String> = row.get(2)?;
-        match (row.get::<_, String>(0)?.as_str(), path, hash) {
+        match (row.get::<_, String>(0)?.as_str(), path, hash.as_ref()) {
             ("managed", Some(name), Some(hash)) => {
                 let file = managed_path(&source_files, &name)?;
-                copy_checked(&file, &target_files.join(&name), &hash)?;
+                copy_checked(&file, &target_files.join(&name), hash)?;
                 manifest
                     .files
-                    .insert(format!("{DATABASE}.files/{name}"), hash);
+                    .insert(format!("{DATABASE}.files/{name}"), hash.clone());
                 manifest.managed += 1;
+                continue;
             }
             ("managed", None, None) => manifest.unresolved += 1,
             ("external", Some(name), _) => {
@@ -214,26 +218,32 @@ fn copy_contents(
                     return Err(Snapshot);
                 }
                 manifest.external += 1;
-                if !matches!(local_entry(file), Ok(Some(meta)) if meta.is_file()) {
-                    unavailable += 1;
+                if matches!(local_entry(file), Ok(Some(meta)) if meta.is_file()) {
+                    continue;
                 }
             }
             _ => return Err(Snapshot),
         }
+        missing.push(MissingPdf {
+            id: row.get(3)?,
+            work_id: row.get(4)?,
+            name: row.get(5)?,
+            sha256: hash,
+        });
     }
     copy_settings(source_db, staged, &mut manifest.files)?;
     #[cfg(unix)]
     File::open(target_files)?.sync_all()?;
-    Ok((manifest, unavailable))
+    Ok((manifest, missing))
 }
 
-fn report(folder: &Path, manifest: &Manifest, unavailable: u64) -> BackupReport {
+fn report(folder: &Path, manifest: &Manifest, missing: u64) -> BackupReport {
     BackupReport {
         database: folder.join(DATABASE),
         works: manifest.works,
         managed: manifest.managed,
         external: manifest.external,
-        missing: manifest.unresolved + unavailable,
+        missing,
     }
 }
 
@@ -245,13 +255,13 @@ impl SqliteStore {
         let staged = stage_in_parent(&target)?;
         let source = library_path(&self.db)?;
         copy_database(source, &staged.path().join(DATABASE))?;
-        let (manifest, unavailable) = copy_contents(source, staged.path(), None)?;
+        let (manifest, missing) = copy_contents(source, staged.path(), None)?;
         let file = File::create_new(staged.path().join(MANIFEST))?;
         serde_json::to_writer_pretty(&file, &manifest).map_err(|_| Snapshot)?;
         file.sync_all()?;
         drop(file);
         publish(staged, &target)?;
-        Ok(report(&target, &manifest, unavailable))
+        Ok(report(&target, &manifest, missing.len() as u64))
     }
 
     /// Verify a snapshot and publish the restored library into a separate
@@ -263,28 +273,31 @@ impl SqliteStore {
         Self::restore_snapshot(source.as_ref(), target.as_ref(), &RestoreOptions::default())
     }
 
-    fn restore_legacy(source: &Path, target: &Path) -> Result<BackupReport> {
-        local_path(source)?;
-        if !local_entry(source)?.is_some_and(|meta| meta.is_dir()) {
-            return Err(Snapshot);
-        }
-        let target = std::path::absolute(target)?;
-        let staged = stage_in_parent(&target)?;
-        let file = source.join(MANIFEST);
-        require_file(&file)?;
-        let expected: Manifest =
-            serde_json::from_reader(File::open(file)?).map_err(|_| Snapshot)?;
+    fn stage_legacy(
+        source: &Path,
+        staged: &Path,
+        expected: &Manifest,
+        options: &RestoreOptions,
+    ) -> Result<BackupReview> {
         let db = source.join(DATABASE);
         copy_checked(
             &db,
-            &staged.path().join(DATABASE),
+            &staged.join(DATABASE),
             expected.files.get(DATABASE).ok_or(Snapshot)?,
         )?;
-        let (actual, unavailable) = copy_contents(&db, staged.path(), Some(&expected))?;
-        if expected != actual {
+        let (actual, missing) = copy_contents(&db, staged, Some(expected))?;
+        if expected != &actual {
             return Err(Snapshot);
         }
-        publish(staged, &target)?;
-        Ok(report(&target, &actual, unavailable))
+        let stats = BackupStats {
+            works: actual.works,
+            managed: actual.managed,
+            external: actual.external,
+            missing: missing.len() as u64,
+            fingerprint: snapshot::fingerprint(&actual.files)?,
+            database_bytes: fs::metadata(staged.join(DATABASE))?.len(),
+            ..Default::default()
+        };
+        BackupReview::restore(source, options, stats, missing, Vec::new())
     }
 }

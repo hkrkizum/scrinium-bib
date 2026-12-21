@@ -18,7 +18,7 @@ mod viewport;
 mod writers;
 
 pub use crate::attachments::{Attachment, AttachmentMode, AttachmentReview, AttachmentRole};
-pub use crate::backup::{BackupReport, BackupStats, RestoreOptions};
+pub use crate::backup::{BackupReport, BackupReview, BackupStats, MissingPdf, RestoreOptions};
 
 use std::path::Path;
 

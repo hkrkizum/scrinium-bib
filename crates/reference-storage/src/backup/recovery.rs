@@ -13,7 +13,7 @@ use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 use crate::attachments::{digest, local_path, relative_source};
 use crate::backup::{
-    BackupReport, BackupStats, DATABASE, MANIFEST, RestoreOptions,
+    BackupReport, BackupReview, BackupStats, DATABASE, MANIFEST, MissingPdf, RestoreOptions,
     catalog::{Catalog, Pdf},
     copy_checked, publish, require_file, sibling,
     snapshot::{Archive, Header, header},
@@ -123,11 +123,13 @@ impl Archive {
         staged: &Path,
         options: &RestoreOptions,
         commit: bool,
-    ) -> Result<BackupStats> {
+    ) -> Result<BackupReview> {
         self.verify(source, staged)?;
         let sources = Sources::new(options, self)?;
         let database = staged.join(DATABASE);
         let managed = sibling(&database, ".files");
+        let mut missing = Vec::new();
+        let mut linked = Vec::new();
         let mut stats = BackupStats {
             managed: 0,
             external: 0,
@@ -149,6 +151,7 @@ impl Archive {
         for pdf in &self.attachments {
             let Some((file, link)) = sources.resolve(source, pdf, self.stats.automatic)? else {
                 stats.missing += 1;
+                missing.push(MissingPdf::from(pdf));
                 if commit {
                     if !options.allow_partial {
                         return Err(Snapshot);
@@ -169,6 +172,7 @@ impl Archive {
             stats.pdf_sizes.push(size);
             if link {
                 stats.external += 1;
+                linked.push(pdf.id);
                 continue;
             }
             stats.managed += 1;
@@ -194,19 +198,22 @@ impl Archive {
             #[cfg(unix)]
             File::open(&managed)?.sync_all()?;
         }
-        Ok(stats)
+        BackupReview::restore(source, options, stats, missing, linked)
     }
 }
 
 impl SqliteStore {
     /// Verify selected resources and estimate unresolved PDFs without publishing.
     pub fn restore_preflight(source: &Path, options: &RestoreOptions) -> Result<BackupStats> {
+        Ok(Self::review_restore(source, options)?.stats().clone())
+    }
+
+    /// Capture the verified archive, recovery sources and unresolved PDF identities.
+    pub fn review_restore(source: &Path, options: &RestoreOptions) -> Result<BackupReview> {
+        let scratch = tempfile::tempdir()?;
         match header(source)? {
-            Header::Legacy(_) => Self::verify_backup(source),
-            Header::Current(archive) => {
-                let scratch = tempfile::tempdir()?;
-                archive.recover(source, scratch.path(), options, false)
-            }
+            Header::Legacy(m) => Self::stage_legacy(source, scratch.path(), &m, options),
+            Header::Current(archive) => archive.recover(source, scratch.path(), options, false),
         }
     }
 
@@ -217,12 +224,43 @@ impl SqliteStore {
         target: &Path,
         options: &RestoreOptions,
     ) -> Result<BackupReport> {
-        let Header::Current(archive) = header(source)? else {
-            return Self::restore_legacy(source, target);
-        };
+        let review = options
+            .allow_partial
+            .then(|| Self::review_restore(source, options))
+            .transpose()?;
+        Self::restore_to(source, target, options, review.as_ref())
+    }
+
+    /// Publish a restore only when its staged contents match the user's review.
+    pub fn restore_reviewed(
+        source: &Path,
+        target: &Path,
+        options: &RestoreOptions,
+        review: &BackupReview,
+    ) -> Result<BackupReport> {
+        if !options.allow_partial && !review.missing().is_empty() {
+            return Err(Snapshot);
+        }
+        Self::restore_to(source, target, options, Some(review))
+    }
+
+    fn restore_to(
+        source: &Path,
+        target: &Path,
+        options: &RestoreOptions,
+        review: Option<&BackupReview>,
+    ) -> Result<BackupReport> {
+        let archive = header(source)?;
         let target = std::path::absolute(target)?;
         let staged = stage_in_parent(&target)?;
-        let stats = archive.recover(source, staged.path(), options, true)?;
+        let actual = match archive {
+            Header::Legacy(m) => Self::stage_legacy(source, staged.path(), &m, options)?,
+            Header::Current(a) => a.recover(source, staged.path(), options, true)?,
+        };
+        if let Some(review) = review {
+            review.confirm(&actual)?;
+        }
+        let stats = actual.stats();
         publish(staged, &target)?;
         Ok(BackupReport {
             database: target.join(DATABASE),
