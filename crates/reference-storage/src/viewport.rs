@@ -3,12 +3,20 @@ use reference_application::{
     ListIndex, ListPdf, ListRow, ListScope, ListStore, PdfFilter, SearchRequest, TrashEntry,
 };
 use reference_domain::{LabelId, Reference, ReferenceId, ReferenceKind};
-use rusqlite::{params, params_from_iter};
-use std::collections::HashMap;
+use rusqlite::{Connection, OpenFlags, params, params_from_iter};
+use std::{collections::HashMap, path::Path};
 
 use crate::{Result, SqliteStore, StorageError, labels, read_records, search};
 
 impl SqliteStore {
+    /// Read selected records from an already-open library without reserving
+    /// the writer, running migrations or holding a connection during rendering.
+    pub fn read_selection(path: &Path, ids: &[ReferenceId]) -> Result<Vec<Reference>> {
+        let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        db.pragma_update(None, "trusted_schema", false)?;
+        Self { db }.selected_references(ids)
+    }
+
     /// Read complete active references from one snapshot in selection order.
     /// Repeated IDs preserve their positions. Missing or trashed IDs fail the
     /// whole request so callers never format an incomplete citation.

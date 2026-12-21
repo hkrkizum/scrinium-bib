@@ -9,6 +9,8 @@ use support::{TestResult, fixtures};
 fn selection_reads_complete_active_records_in_order_from_one_snapshot() -> TestResult {
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("selection.sqlite3");
+    assert!(SqliteStore::read_selection(&path, &[]).is_err());
+    assert!(!path.exists());
     let mut db = SqliteStore::open(&path)?;
     let [first, second, _] = fixtures()?;
     let mut work = first.bibliography();
@@ -34,6 +36,7 @@ fn selection_reads_complete_active_records_in_order_from_one_snapshot() -> TestR
     let writer = rusqlite::Connection::open(&path)?;
     writer.execute_batch("BEGIN IMMEDIATE; UPDATE works SET title='Uncommitted';")?;
     let selected = db.selected_references(&[b, a, b, a])?;
+    assert_eq!(SqliteStore::read_selection(&path, &[b, a, b, a])?, selected);
     assert_eq!(selected.len(), 4);
     assert_eq!(selected[0].bibliography, second.bibliography());
     assert_eq!(selected[1].bibliography, work);
@@ -43,6 +46,7 @@ fn selection_reads_complete_active_records_in_order_from_one_snapshot() -> TestR
     writer.execute_batch("ROLLBACK")?;
     db.move_to_trash(&[b])?;
     assert!(db.selected_references(&[a, b]).is_err());
+    assert!(SqliteStore::read_selection(&path, &[a, b]).is_err());
     Ok(())
 }
 
