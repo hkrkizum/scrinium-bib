@@ -1079,6 +1079,20 @@ fn lancet_buttons_and_focus_use_the_same_palette_across_dialogs() {
     }
 }
 
+fn brand_image() -> std::sync::Arc<gpui::Image> {
+    use std::sync::{Arc, OnceLock};
+    static IMAGE: OnceLock<Arc<gpui::Image>> = OnceLock::new();
+    IMAGE
+        .get_or_init(|| {
+            let png = include_bytes!("../../../../../assets/scrinium-bib.png");
+            Arc::new(gpui::Image::from_bytes(
+                gpui::ImageFormat::Png,
+                png.to_vec(),
+            ))
+        })
+        .clone()
+}
+
 fn window_options() -> WindowOptions {
     WindowOptions {
         app_id: Some("scrinium-bib".into()),
@@ -1093,8 +1107,7 @@ fn application_icon() -> Option<std::sync::Arc<image::RgbaImage>> {
     use std::sync::{Arc, OnceLock};
     static ICON: OnceLock<Option<Arc<image::RgbaImage>>> = OnceLock::new();
     ICON.get_or_init(|| {
-        let png = include_bytes!("../../../../../assets/scrinium-bib.png");
-        match image::load_from_memory_with_format(png, image::ImageFormat::Png) {
+        match image::load_from_memory_with_format(&brand_image().bytes, image::ImageFormat::Png) {
             Ok(img) => Some(Arc::new(img.into_rgba8())),
             Err(error) => {
                 eprintln!("Application icon unavailable: {error}");

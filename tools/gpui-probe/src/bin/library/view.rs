@@ -75,14 +75,9 @@ fn header(view: &LibraryView, window: &Window, cx: &Context<LibraryView>) -> Div
         .border_color(rgb(LINE))
         .child(view.pane_toggle(Side::Left, window, cx))
         .child(
-            h_flex()
-                .justify_center()
+            gpui::img(crate::brand_image())
                 .size(px(34.))
-                .rounded_lg()
-                .bg(rgb(ACCENT))
-                .text_color(rgb(PAPER))
-                .text_size(px(21.))
-                .child(IconName::LibraryBig),
+                .flex_shrink_0(),
         )
         .child(
             div()
