@@ -21,3 +21,4 @@ styles-copying-file	出力しています…
 styles-edited	編集中の文献を保存または取り消してから開いてください。
 styles-compare-failed	比較するスタイルを読み込めませんでした。
 styles-restore	内容を確認し，必要に応じて既定を設定し直してください。
+styles-cancel-once	今回だけの指定を取り消す

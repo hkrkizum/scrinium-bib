@@ -153,9 +153,16 @@ fn legacy_libraries_migrate_without_pinning_or_crossing_style_defaults() -> io::
     );
     assert!(before.style_revision.is_empty() && before.style_locale.is_empty());
     let revision = "ac".repeat(32);
-    set_default_style(&db, "urn:local:journal", &revision, "zh-Hant-TW")?;
+    set_default_style(
+        &db,
+        "urn:local:journal",
+        &revision,
+        "zh-Hant-TW",
+        "My journal",
+    )?;
     let saved = library(&db)?;
     assert_eq!(saved.style_id, "urn:local:journal");
+    assert_eq!(saved.style_title, "My journal");
     assert_eq!(saved.style_revision, revision);
     assert_eq!(saved.style_locale, "zh-Hant-TW");
     assert_eq!(saved.searches, before.searches);
@@ -168,7 +175,7 @@ fn legacy_libraries_migrate_without_pinning_or_crossing_style_defaults() -> io::
         ("urn:ok", "", "ja_XX"),
         ("urn:ok", "", "en--US"),
     ] {
-        assert!(set_default_style(&db, id, revision, locale).is_err());
+        assert!(set_default_style(&db, id, revision, locale, "Title").is_err());
     }
     assert_eq!(library(&db)?, saved);
     Ok(())
@@ -193,13 +200,14 @@ fn device_favorites_and_library_styles_survive_stale_settings_dialogs() -> io::R
     assert_eq!(device.style_favorites, ["B"]);
     assert_eq!(device.font_size, 19);
     assert!(favorite_in(root, "bad\nid", true).is_err());
-    set_default_style(&db, "B", "", "ja-JP")?;
+    set_default_style(&db, "B", "", "ja-JP", "Saved title")?;
     draft.app.font_size = 16;
     draft.library.copy_format = "quarto".into();
     let merged = save_in(root, &db, draft)?;
     assert_eq!(merged.app.style_favorites, ["B"]);
     assert_eq!(merged.app.font_size, 16);
     assert_eq!(merged.library.style_locale, "ja-JP");
+    assert_eq!(merged.library.style_title, "Saved title");
     assert_eq!(merged.library.copy_format, "quarto");
     assert_eq!(read::<AppConfig>(&config)?, merged.app);
     assert_eq!(library(&db)?, merged.library);

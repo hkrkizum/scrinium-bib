@@ -143,6 +143,8 @@ pub(crate) struct LibraryConfig {
     pub(crate) copy_format: String,
     /// Citation style chosen for this library, independent of key copying.
     pub(crate) style_id: String,
+    /// A label for the quick menu. Resolution always checks the ID and revision.
+    pub(crate) style_title: String,
     /// Empty follows the bundled style. Otherwise pin the resolved revision.
     pub(crate) style_revision: String,
     /// Empty selects the locale automatically.
@@ -163,6 +165,7 @@ impl Default for LibraryConfig {
             pdf_template: "{original}".into(),
             copy_format: "key".into(),
             style_id: "http://www.zotero.org/styles/nlm-citation-sequence".into(),
+            style_title: String::new(),
             style_revision: String::new(),
             style_locale: String::new(),
             external_pdf: false,
@@ -265,6 +268,7 @@ impl LibraryConfig {
             })
             && matches!(self.copy_format.as_str(), "key" | "at" | "quarto")
             && valid_id(&self.style_id)
+            && (self.style_title.is_empty() || valid_name(&self.style_title, 2048))
             && (self.style_revision.is_empty() || valid_revision(&self.style_revision))
             && (self.style_locale.is_empty() || valid_locale(&self.style_locale))
             && reference_domain::ReferenceKind::from_code(&self.default_kind).is_some()
@@ -287,6 +291,7 @@ impl LibraryConfig {
 
     pub(crate) fn inherit_data(&mut self, current: Self) {
         self.style_id = current.style_id;
+        self.style_title = current.style_title;
         self.style_revision = current.style_revision;
         self.style_locale = current.style_locale;
         self.profiles = current.profiles;

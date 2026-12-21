@@ -15,6 +15,7 @@ impl LibraryView {
         let prefs = &self.prefs.library;
         self.style_session.once.clone().unwrap_or_else(|| Choice {
             id: prefs.style_id.clone(),
+            title: prefs.style_title.clone(),
             revision: prefs.style_revision.clone(),
             locale: prefs.style_locale.clone(),
         })
@@ -37,14 +38,15 @@ impl LibraryView {
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let view = cx.entity();
-        let session = &self.style_session;
         let choice = self.style_choice();
-        let name = if session.once.is_some() {
-            None
+        let title = if !choice.title.is_empty() {
+            &choice.title
+        } else if choice.id == "http://www.zotero.org/styles/nlm-citation-sequence" {
+            "NLM/Vancouver"
         } else {
-            session.name.clone()
-        }
-        .unwrap_or_else(|| choice.id.rsplit('/').next().unwrap_or_default().to_owned());
+            choice.id.rsplit('/').next().unwrap_or_default()
+        };
+        let name: String = title.chars().take(48).collect();
         Button::new(if detail.is_some() {
             "styles-from-detail"
         } else {
@@ -83,6 +85,17 @@ impl LibraryView {
                 ));
             }
             let view = view.clone();
+            if main.style_session.once.is_some() {
+                let cancel = view.clone();
+                menu = menu.item(PopupMenuItem::new(label("styles-cancel-once")).on_click(
+                    move |_, _, cx| {
+                        cancel.update(cx, |this, cx| {
+                            this.style_session.once = None;
+                            cx.notify();
+                        });
+                    },
+                ));
+            }
             menu.separator()
                 .item(
                     PopupMenuItem::new(label("styles-manage")).on_click(move |_, window, cx| {

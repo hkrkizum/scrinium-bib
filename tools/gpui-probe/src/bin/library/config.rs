@@ -115,11 +115,13 @@ pub(crate) fn set_default_style(
     id: &str,
     revision: &str,
     locale: &str,
+    title: &str,
 ) -> io::Result<()> {
     update_library(db, |library| {
         library.style_id = id.into();
         library.style_revision = revision.into();
         library.style_locale = locale.into();
+        library.style_title = title.into();
         Ok(())
     })
 }

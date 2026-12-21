@@ -27,6 +27,7 @@ use crate::{LibraryView, config, style_clipboard};
 
 #[derive(Clone, PartialEq, Eq)]
 struct Choice {
+    title: String,
     id: String,
     revision: String,
     locale: String,
@@ -36,7 +37,6 @@ struct Choice {
 pub(super) struct Session {
     active: Option<(AnyWindowHandle, WeakEntity<Manager>)>,
     once: Option<Choice>,
-    name: Option<String>,
     opening: bool,
     copying: bool,
 }
@@ -365,13 +365,30 @@ impl Manager {
             return;
         };
         let choice = Choice {
+            title: style
+                .info
+                .title
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(2048)
+                .collect::<String>()
+                .trim_end()
+                .to_owned(),
             id: self.selected.clone(),
             revision: style.revision,
             locale: self.locale.clone(),
         };
         if make_default {
-            if config::set_default_style(&self.db, &choice.id, &choice.revision, &choice.locale)
-                .is_err()
+            if config::set_default_style(
+                &self.db,
+                &choice.id,
+                &choice.revision,
+                &choice.locale,
+                &choice.title,
+            )
+            .is_err()
             {
                 self.status = label("styles-config").into();
                 return;
@@ -385,7 +402,7 @@ impl Manager {
                 prefs.style_id.clone_from(&choice.id);
                 prefs.style_revision.clone_from(&choice.revision);
                 prefs.style_locale.clone_from(&choice.locale);
-                main.style_session.name = Some(style.info.title);
+                prefs.style_title.clone_from(&choice.title);
             }
             main.style_session.once = (!make_default).then_some(choice);
             cx.notify();
