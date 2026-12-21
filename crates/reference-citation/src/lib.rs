@@ -3,9 +3,13 @@ use reference_domain::ReferenceId;
 use thiserror::Error;
 
 pub mod catalog;
+pub mod editor;
 pub mod engine;
+pub mod layout;
 pub mod mapping;
 pub mod output;
+pub mod public;
+pub mod similarity;
 pub mod validation;
 
 /// Style files included with the application, independent styles followed by aliases.

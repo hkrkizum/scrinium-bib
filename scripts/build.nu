@@ -1,3 +1,5 @@
+use windows-imports.nu unexpected-dlls
+
 # Match the entry points and shader profiles used by gpui_renderer_d3d11's build.rs.
 def compile-shaders [metadata: record]: nothing -> string {
     let renderer = $metadata.packages | where name == gpui_renderer_d3d11 | first
@@ -79,38 +81,6 @@ def system-link-args []: nothing -> list<string> {
 }
 
 def check-windows [binary: path, --library, --dll]: nothing -> nothing {
-
-    # Keep the import list explicit so a new redistributable cannot slip into a release.
-    let system = [
-        advapi32.dll
-        bcryptprimitives.dll
-        combase.dll
-        comctl32.dll
-        d2d1.dll
-        d3d11.dll
-        dcomp.dll
-        dwmapi.dll
-        dwrite.dll
-        dxgi.dll
-        gdi32.dll
-        gdiplus.dll
-        icuuc.dll
-        imm32.dll
-        kernel32.dll
-        ktmw32.dll
-        msvcrt.dll
-        ntdll.dll
-        ole32.dll
-        oleaut32.dll
-        propsys.dll
-        rpcrt4.dll
-        shell32.dll
-        uiautomationcore.dll
-        user32.dll
-        userenv.dll
-        winmm.dll
-        ws2_32.dll
-    ]
     let headers = x86_64-w64-mingw32-objdump -p $binary | collect
     let subsystem = if $library { "Windows GUI" } else { "Windows CUI" }
     if not $dll and ($headers | lines | where $it starts-with Subsystem | str join) !~ $subsystem {
@@ -124,7 +94,7 @@ def check-windows [binary: path, --library, --dll]: nothing -> nothing {
     if ($imports | is-empty) {
         error make --unspanned $"No DLL imports found in ($binary)"
     }
-    let unknown = $imports | where $it not-in $system and $it !~ '^api-ms-win-.*\.dll$'
+    let unknown = $imports | unexpected-dlls --library=($library and not $dll)
     if ($unknown | is-not-empty) {
         error make --unspanned $"Unexpected Windows DLLs: ($unknown | str join ', ')"
     }

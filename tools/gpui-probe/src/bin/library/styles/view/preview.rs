@@ -275,6 +275,8 @@ impl Manager {
     fn unavailable_preview(&self) -> Div {
         caption(label(if self.busy {
             "style-pending"
+        } else if self.editor.is_some() && self.plan.is_none() {
+            "style-edit-pending"
         } else {
             "style-no-preview"
         }))
@@ -289,6 +291,19 @@ impl Manager {
             .flex_1()
             .w_full()
             .when(!layout.side_by_side, |view| view.flex_col());
+        if self.editor.is_some()
+            && let Some(original) = self.info(&self.selected)
+        {
+            let next = self
+                .plan
+                .as_ref()
+                .and_then(|plan| plan.changes.first())
+                .map(|c| &c.next)
+                .unwrap_or(original);
+            return cards
+                .child(self.card("style-previous", original, true, cx))
+                .child(self.card("style-next", next, false, cx));
+        }
         if let Some(change) = self
             .plan
             .as_ref()

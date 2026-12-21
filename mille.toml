@@ -26,6 +26,7 @@ dependency_mode = "opt-in"
 external_allow = [
   "async_channel",
   "clipboard_win",
+  "reqwest",
   "reference_citation",
   "dirs",
   "fs4",
@@ -110,6 +111,7 @@ dependency_mode = "opt-in"
 external_allow = [
   "reference_domain",
   "hayagriva",
+  "time",
   "roxmltree",
   "serde",
   "serde_json",

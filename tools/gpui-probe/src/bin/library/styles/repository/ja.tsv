@@ -1,0 +1,32 @@
+title	公開スタイルを探す
+refresh	公開一覧を更新
+privacy	検索は端末内で行います。Zotero への接続は一覧の更新と選択したスタイルの取得時だけです。
+dependencies	必要な親スタイルも取得し，変更をプレビューで確認できます。文献情報や検索語は送信しません。
+search	スタイル名，雑誌名，分野，ID，導入済みの ISSN で検索
+all	すべて
+installed	導入済み
+updates	更新候補
+selected	選択中
+clear	選択を解除
+builtin	組み込み
+local	端末のみ
+available	未導入
+dependent	親あり
+empty	条件に合うスタイルがありません。
+loading	端末に保存した一覧を読み込んでいます…
+refreshing	Zotero から公開一覧を取得しています…
+offline	公開一覧は未取得です。「公開一覧を更新」で取得できます。
+cache-error	保存した一覧を読み込めません。「公開一覧を更新」で再取得してください。
+refresh-error	公開一覧を取得できませんでした。表示中の一覧は引き続き利用できます。
+removed	件が公開一覧から削除されたため，選択を解除しました。
+cached	保存済みの公開一覧
+updated	公開一覧を更新しました。
+count	件
+results	検索結果
+published	公開版
+working	スタイルの取得と書式の検証を行っています…
+failed	取得または検証に失敗しました。変更はありません。
+close	閉じる
+use	導入版を表示
+review	選択したスタイルを取得して確認
+limit	一度に選択できるのは 128 件までです。

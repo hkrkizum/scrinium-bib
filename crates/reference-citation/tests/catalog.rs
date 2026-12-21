@@ -285,3 +285,110 @@ fn a_child_of_a_locale_neutral_builtin_overrides_locale_on_clone() -> TestResult
     );
     Ok(())
 }
+
+#[test]
+fn personal_draft_from_a_dependent_style_is_independent_and_unsaved() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let catalog = install(root.path())?;
+    let before = catalog.styles().to_vec();
+    let source = catalog.resolve(CHILD)?;
+    let draft = catalog.draft(CHILD, "Personal & Fictional")?;
+    assert!(reference_citation::catalog::is_personal_id(&draft.info.id));
+    assert_eq!(draft.info.title, "Personal & Fictional");
+    assert!(!draft.info.builtin && draft.info.parent.is_none());
+    assert_eq!(draft.info.locale.as_deref(), Some("ja-JP"));
+    assert_eq!(draft.revision, draft.info.revision);
+    for credit in [CHILD, PARENT, "A Fictional Editor", "Attribution required"] {
+        assert!(draft.xml.contains(credit));
+    }
+    let preview = catalog.stage_edit(&draft.xml)?;
+    assert_eq!(preview.resolve(&draft.info.id)?, draft);
+    drop(preview);
+    assert_eq!(catalog.resolve(CHILD)?, source);
+    assert_eq!(catalog.styles(), before);
+    assert_eq!(Catalog::open(root.path().join("store"))?.styles(), before);
+    Ok(())
+}
+
+#[test]
+fn personal_edit_can_be_cancelled_confirmed_and_rolled_back() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let mut catalog = install(root.path())?;
+    let draft = catalog.draft(PARENT, "My Style")?;
+    let id = &draft.info.id;
+    let edited = draft
+        .xml
+        .replace("<layout>", "<layout prefix='(' suffix=')'>");
+    let new = catalog.stage_edit(&edited)?;
+    assert!(new.changes[0].previous.is_none());
+    assert_eq!(new.resolve(id)?.xml, edited);
+    catalog.apply(new, false)?;
+    assert!(catalog.stage_edit(&edited)?.changes.is_empty());
+    let current = catalog.resolve(id)?;
+    let second = catalog.stage_edit(&draft.xml)?;
+    assert_eq!(second.changes[0].previous.as_ref(), Some(&current.info));
+    assert!(!second.resolve(id)?.xml.contains("prefix='('"));
+    assert!(catalog.apply(second.clone(), false).is_err());
+    assert_eq!(catalog.resolve(id)?, current);
+    let stale = second.clone();
+    catalog.apply(second, true)?;
+    assert!(catalog.apply(stale, true).is_err());
+    assert_eq!(catalog.resolve(id)?, draft);
+    catalog.rollback(id, &current.revision)?;
+    assert_eq!(catalog.resolve(id)?, current);
+    assert_eq!(catalog.resolve(PARENT)?.xml, parent("Version 1"));
+    Ok(())
+}
+
+#[test]
+fn personal_edits_and_public_downloads_have_distinct_identity_rules() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let catalog = Catalog::open(root.path().join("unsaved"))?;
+    let original = catalog.styles().first().ok_or("built-in")?;
+    let draft = catalog.draft(&original.id, "New personal style")?;
+    assert!(catalog.stage_edit(BUILTINS[0]).is_err());
+    assert!(catalog.stage_edit(&parent("Public")).is_err());
+    assert!(
+        catalog
+            .stage_edit(&child(&draft.info.id, &original.id))
+            .is_err()
+    );
+    assert!(catalog.stage_xml(&[draft.xml]).is_err());
+    assert!(
+        catalog
+            .stage_xml(&[BUILTINS[0].replace("<title>", "<title>Edited")])
+            .is_err()
+    );
+    assert!(catalog.stage_xml(&[]).is_err());
+    assert!(catalog.stage_xml(&vec![parent("Version"); 129]).is_err());
+    assert!(
+        catalog
+            .stage_xml(&[parent("Version"), "<style/>".into()])
+            .is_err()
+    );
+    assert!(!root.path().join("unsaved").exists());
+    Ok(())
+}
+
+#[test]
+fn public_xml_batches_share_file_import_review_and_version_rules() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut catalog = Catalog::open(dir.path())?;
+    let batch = [
+        child(CHILD, PARENT),
+        parent("Downloaded"),
+        parent("Downloaded"),
+    ];
+    let staged = catalog.stage_xml(&batch)?;
+    assert_eq!(staged.changes.len(), 2);
+    assert!(staged.resolve(CHILD)?.xml.contains("Downloaded"));
+    assert!(catalog.get(CHILD).is_none());
+    catalog.apply(staged, false)?;
+    assert!(catalog.stage_xml(&batch)?.changes.is_empty());
+    let changed = catalog.stage_xml(&[parent("Updated")])?;
+    assert_eq!(changed.changes[0].children, [CHILD]);
+    assert!(catalog.apply(changed.clone(), false).is_err());
+    catalog.apply(changed, true)?;
+    assert!(catalog.resolve(CHILD)?.xml.contains("Updated"));
+    Ok(())
+}

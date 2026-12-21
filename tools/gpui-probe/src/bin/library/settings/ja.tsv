@@ -101,3 +101,5 @@ prefs-row-error	行の高さは 24～56 で指定してください。
 prefs-invalid	設定を確認してください。
 prefs-working	処理中…
 prefs-restored	保存済みの設定に戻しました。
+prefs-styles	出力スタイル
+prefs-styles-tip	別のウィンドウで書式と誌名辞書を管理します。ここで編集中の設定はそのまま残ります。

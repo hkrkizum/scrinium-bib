@@ -177,6 +177,22 @@ impl Settings {
                         this.changed(cx);
                     }))
             }))
+            .child(div().h(px(1.)).my_1().bg(rgb(BORDER)))
+            .child(
+                Button::new("prefs-styles")
+                    .w_full()
+                    .justify_start()
+                    .outline()
+                    .icon(IconName::BookMarked)
+                    .label(label("prefs-styles"))
+                    .tooltip(label("prefs-styles-tip"))
+                    .disabled(self.busy || self.composing(cx))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if let Some(view) = this.view.upgrade() {
+                            view.update(cx, |main, cx| main.open_styles(Vec::new(), window, cx));
+                        }
+                    })),
+            )
     }
 
     fn footer(&self, cx: &Context<Self>) -> Div {

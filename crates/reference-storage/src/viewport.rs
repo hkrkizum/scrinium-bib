@@ -3,12 +3,63 @@ use reference_application::{
     ListIndex, ListPdf, ListRow, ListScope, ListStore, PdfFilter, SearchRequest, TrashEntry,
 };
 use reference_domain::{LabelId, Reference, ReferenceId, ReferenceKind};
-use rusqlite::{Connection, OpenFlags, params, params_from_iter};
+use rusqlite::{Connection, OpenFlags, Transaction, params, params_from_iter};
 use std::{collections::HashMap, path::Path};
 
-use crate::{Result, SqliteStore, StorageError, labels, read_records, search};
+use crate::{Result, SqliteStore, StorageError, index, labels, migration, read_records, search};
+
+fn ordered_ids(
+    tx: &Transaction<'_>,
+    request: SearchRequest<'_>,
+    scope: ListScope,
+    pdf: PdfFilter,
+    limit: i64,
+) -> Result<Vec<ReferenceId>> {
+    let plan = search::matched(tx, request, scope, pdf)?;
+    let sql = format!("{} ORDER BY {} LIMIT ?3", plan.ordered, plan.order);
+    Ok(tx
+        .prepare(&sql)?
+        .query_map(params![plan.term, plan.label_id, limit], |r| {
+            Ok(ReferenceId(r.get(0)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?)
+}
 
 impl SqliteStore {
+    /// Search active works on a read-only snapshot for an all-or-nothing batch.
+    /// Ignore pagination offset and return `None` if more than `request.limit`
+    /// match. A stale search index must be refreshed by the library first.
+    pub fn read_batch_index(
+        path: &Path,
+        request: SearchRequest<'_>,
+        label: Option<LabelId>,
+        pdf: PdfFilter,
+    ) -> Result<Option<ListIndex>> {
+        let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        db.pragma_update(None, "trusted_schema", false)?;
+        index::register_functions(&db)?;
+        let tx = db.transaction()?;
+        migration::check_preview(&tx)?;
+        index::remember_schema(&tx)?;
+        let ids = ordered_ids(
+            &tx,
+            request,
+            ListScope::Active(label),
+            pdf,
+            i64::from(request.limit) + 1,
+        )?;
+        let result = if ids.len() > request.limit as usize {
+            None
+        } else {
+            Some(ListIndex {
+                ids,
+                labels: labels::read_labels(&tx)?,
+            })
+        };
+        tx.commit()?;
+        Ok(result)
+    }
+
     /// Read selected records from an already-open library without reserving
     /// the writer, running migrations or holding a connection during rendering.
     pub fn read_selection(path: &Path, ids: &[ReferenceId]) -> Result<Vec<Reference>> {
@@ -59,14 +110,7 @@ impl ListStore for SqliteStore {
         pdf: PdfFilter,
     ) -> Result<ListIndex> {
         let tx = self.db.transaction()?;
-        let plan = search::matched(&tx, request, scope, pdf)?;
-        let ordered = plan.ordered;
-        let ids = tx
-            .prepare(&format!("{ordered} ORDER BY {}", plan.order))?
-            .query_map(params![plan.term, plan.label_id], |r| {
-                Ok(ReferenceId(r.get(0)?))
-            })?
-            .collect::<rusqlite::Result<_>>()?;
+        let ids = ordered_ids(&tx, request, scope, pdf, -1)?;
         let labels = labels::read_labels(&tx)?;
         tx.commit()?;
         Ok(ListIndex { ids, labels })

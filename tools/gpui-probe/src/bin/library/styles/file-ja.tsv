@@ -5,7 +5,15 @@ csl-processing	ファイルとスタイルを確認しています…
 csl-duplicate-prompt	複製用に別のスタイル名を入力してください。
 csl-duplicate-ok	独立した個人用スタイルを追加しました。
 csl-save-ok	プレビューの内容を保存しました。
-csl-save-lossy	テキストで保存しました。斜体や上付きなどの書式は HTML で保持できます。
+csl-save-lossy	テキストで保存しました。斜体や上付きなどの書式は HTML または RTF で保持できます。
+csl-citation-rtf	本文引用を RTF で保存
+csl-bibliography-rtf	参考文献を RTF で保存
+csl-citation-print	本文引用を印刷…
+csl-bibliography-print	参考文献を印刷…
+csl-print-title	印刷用の HTML ファイルを保存しますか？
+csl-print-info	選択した保存先にファイルを作成し，ブラウザーで印刷画面を開きます。ファイルは印刷後も残ります。不要になったら削除してください。
+csl-print-choose	保存先を選択
+csl-print-saved	印刷用ファイルを保存しました。印刷画面が開かない場合はブラウザーで開き，Ctrl+P を押してください。
 csl-save-extension	指定した出力形式に対応する拡張子を選んでください。
 csl-save-existing	同名ファイルがあります。別の名前を指定してください。
 csl-picker-failed	ファイル選択画面を開けませんでした。

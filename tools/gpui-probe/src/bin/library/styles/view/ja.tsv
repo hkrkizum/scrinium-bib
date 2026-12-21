@@ -55,7 +55,7 @@ style-limit-end	件を表示。コピーと保存は全件が対象です。
 style-pending	プレビューを作成しています…
 style-no-preview	プレビューを表示できません。
 style-static	番号と同年の枝番は今回の選択内で決まり，貼り付け後は自動更新されません。
-style-format-loss	テキストでは上付きや斜体が失われます。書式を保つには HTML で保存してください。
+style-format-loss	テキストでは上付きや斜体が失われます。書式を保つには HTML または RTF で保存してください。
 style-manage	管理
 style-import	CSL を追加・更新
 style-duplicate	個人用に複製
@@ -101,3 +101,12 @@ Style omits page locator	このスタイルでは引用ページが省略され�
 style-reload	選択を再読込
 
 Locale data incomplete; fallback terms may apply	選択した言語の用語が不足しているため，一部は別の言語で表示される場合があります。
+style-journals	誌名辞書
+style-edition	個人版
+style-edit-template	書式を編集
+style-readonly	この書式は読み取り専用です。対応テンプレート以外のマクロや構造は変更できません。
+style-commit	比較した版を保存
+style-browse	公開カタログ
+style-example	見本から探す
+style-preview	書式を比較できません。
+style-edit-pending	「変更前後を比較」で編集後の見本を表示します。

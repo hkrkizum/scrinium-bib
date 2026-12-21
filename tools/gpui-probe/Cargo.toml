@@ -43,6 +43,7 @@ library = [
   "dep:serde_json",
   "dep:reference-application",
   "dep:reference-citation",
+  "dep:reqwest",
   "dep:clipboard-win",
   "dep:reference-domain",
   "dep:reference-import",
@@ -67,6 +68,10 @@ reference-citation = { optional = true, path = "../../crates/reference-citation"
 reference-domain = { optional = true, path = "../../crates/reference-domain", version = "0.1.0" }
 reference-import = { optional = true, path = "../../crates/reference-import", version = "0.1.0" }
 reference-storage = { optional = true, path = "../../crates/reference-storage", version = "0.1.0" }
+reqwest = { default-features = false, features = [
+  "blocking",
+  "rustls-tls-native-roots",
+], optional = true, version = "=0.12.28" }
 serde = { features = ["derive"], optional = true, version = "1" }
 serde_json = { optional = true, version = "1" }
 tempfile = { optional = true, version = "3" }

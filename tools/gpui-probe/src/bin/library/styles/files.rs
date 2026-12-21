@@ -1,10 +1,11 @@
 //! Staged manager operations and file chooser callbacks.
 
 mod picker;
+mod save;
 #[cfg(test)]
 mod tests;
 
-use self::picker::Picker;
+use self::{picker::Picker, save::Format};
 
 use std::{collections::BTreeSet, path::PathBuf};
 
@@ -25,21 +26,8 @@ fn invalid(key: &'static str) -> Error {
     Error::Invalid(label(key).to_owned())
 }
 
-fn output_path(mut path: PathBuf, html: bool) -> Result<PathBuf> {
-    let ext = if html { "html" } else { "txt" };
-    match path.extension() {
-        None => {
-            path.set_extension(ext);
-        }
-        Some(current) if current.eq_ignore_ascii_case(ext) => (),
-        _ => return Err(invalid("csl-save-extension")),
-    }
-    Ok(path)
-}
-
-// A successful comparison of a single row must never authorize installation
-// of an unrenderable sibling or a broken pre-existing dependent style.
-fn trial(plan: &ImportPlan) -> Result<()> {
+/// Test every staged style and affected child, including non-selected siblings.
+pub(super) fn trial(plan: &ImportPlan) -> Result<()> {
     let records = samples(None)?;
     let mut tested = BTreeSet::new();
     for change in &plan.changes {
@@ -109,14 +97,14 @@ enum Job {
     Duplicate(String),
     Delete(PathBuf, String),
     Export(PathBuf),
-    Save(PathBuf, Output, bool, Rendered, bool),
+    Save(PathBuf, Output, Format, Rendered, bool),
 }
 
 enum Done {
     Review(Box<ImportPlan>),
     Select(String, &'static str),
     Message(String),
-    Saved(String, Vec<String>),
+    Saved(String, Vec<String>, Option<PathBuf>),
 }
 
 impl Job {
@@ -153,26 +141,8 @@ impl Job {
                     file.display()
                 )));
             }
-            Self::Save(path, output, html, result, remember) => {
-                let path = output_path(path, html)?;
-                let doc = document(&result, output)?;
-                doc.save(&path, html).map_err(|err| match err {
-                    Error::Io(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                        invalid("csl-save-existing")
-                    }
-                    err => err,
-                })?;
-                let key = if remember && config::remember_style(id).is_err() {
-                    "csl-recent-failed"
-                } else if !html && doc.lossy {
-                    "csl-save-lossy"
-                } else {
-                    "csl-save-ok"
-                };
-                return Ok(Done::Saved(
-                    format!("{} {}", label(key), path.display()),
-                    config::recent_styles(),
-                ));
+            Self::Save(path, output, format, result, remember) => {
+                return format.save(path, output, &result, remember.then_some(id));
             }
         };
         if staged.changes.is_empty() {
@@ -204,7 +174,14 @@ impl Manager {
             Action::Import => self.pick(Picker::Import, window, cx),
             Action::Export => self.pick(Picker::Export, window, cx),
             Action::Save(output, html) if self.preview.is_some() => {
-                self.pick(Picker::Save(output, html), window, cx)
+                let format = if html { Format::Html } else { Format::Text };
+                self.pick(Picker::Save(output, format), window, cx)
+            }
+            Action::Rtf(output) if self.preview.is_some() => {
+                self.pick(Picker::Save(output, Format::Rtf), window, cx)
+            }
+            Action::Print(output) if self.preview.is_some() => {
+                self.prompt_print(output, window, cx)
             }
             Action::Rollback => self.revisions(window, cx),
             Action::Duplicate => {
@@ -368,6 +345,8 @@ impl Manager {
                     Ok((catalog, Done::Select(id, key))) => {
                         this.catalog = Some(catalog);
                         this.selected = id;
+                        this.editor = None;
+                        this.edit = None;
                         this.plan = None;
                         this.review = 0;
                         if this.pinned.as_ref().is_some_and(|id| {
@@ -383,9 +362,12 @@ impl Manager {
                         this.refresh(cx);
                     }
                     Ok((_, Done::Message(message))) => this.status = message,
-                    Ok((_, Done::Saved(message, recent))) => {
+                    Ok((_, Done::Saved(message, recent, print))) => {
                         this.status = message;
                         this.recent = recent;
+                        if let Some(path) = print {
+                            cx.open_with_system(&path);
+                        }
                     }
                     Err(err) => this.status = feedback(err),
                 }
