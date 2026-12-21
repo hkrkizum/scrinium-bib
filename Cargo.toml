@@ -22,3 +22,7 @@ expect_used = "forbid"
 panic       = "forbid"
 unreachable = "forbid"
 unwrap_used = "forbid"
+
+# Upstream fix for RUSTSEC-2026-0194 and -0195 until the next crates.io release.
+[patch.crates-io]
+citationberg = { git = "https://github.com/typst/citationberg", rev = "06a591e2f237d25e1dfdedac3f3d1494c496c52d" }
