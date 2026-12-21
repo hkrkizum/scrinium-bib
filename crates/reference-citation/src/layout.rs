@@ -1,6 +1,6 @@
 //! Type-specific reference lists expressed as standard CSL choose branches.
 //! A reversible annotation allows re-editing without serializing other macros.
-use crate::{Error, Result, catalog::is_personal_id, validation};
+use crate::{Error, Result, catalog::is_personal_id, editor, validation};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
@@ -93,7 +93,7 @@ pub fn validate(layouts: &Layouts) -> Result<()> {
     Ok(())
 }
 
-fn element(slot: &Slot) -> String {
+fn element(slot: &Slot, short_journal: bool) -> String {
     let field = &slot.field;
     let escape = |value: &str| {
         value
@@ -110,12 +110,16 @@ fn element(slot: &Slot) -> String {
     match field.as_str() {
         "author" | "editor" | "translator" => format!(r#"<names {attrs}><name/></names>"#),
         "issued" | "accessed" => format!(r#"<date {attrs}><date-part name="year"/></date>"#),
+        "container-title" if short_journal => format!(r#"<text {attrs} form="short"/>"#),
         _ => format!("<text {attrs}/>"),
     }
 }
 
-fn opening(layouts: &Layouts) -> Result<String> {
+fn opening(layouts: &Layouts, base: &str) -> Result<String> {
     validate(layouts)?;
+    let options = editor::inspect(base)?;
+    // Keep disabled slots in the annotation so restoring a switch also
+    // restores the original field position and its conditional punctuation.
     let bytes = serde_json::to_vec(layouts).map_err(|_| invalid())?;
     // Hex preserves literal '--', '<' and Unicode in an XML comment.
     let mut data = String::with_capacity(bytes.len() * 2);
@@ -128,12 +132,25 @@ fn opening(layouts: &Layouts) -> Result<String> {
     for (i, (kind, slots)) in layouts.iter().enumerate() {
         let tag = if i == 0 { "if" } else { "else-if" };
         xml.push_str(&format!(r#"<{tag} type="{kind}">"#));
+        let start = xml.len();
         for slot in slots {
-            xml.push_str(&element(slot));
+            match slot.field.as_str() {
+                "DOI" if options.doi == Some(false) => continue,
+                "URL" if options.url == Some(false) => continue,
+                _ => (),
+            }
+            xml.push_str(&element(
+                slot,
+                kind == "article-journal" && options.journal_short,
+            ));
+        }
+        if xml.len() == start {
+            return Err(Error::Invalid(format!(
+                "Only disabled fields in layout for {kind}"
+            )));
         }
         xml.push_str(&format!("</{tag}>"));
     }
-    xml.push_str("<else>");
     Ok(xml)
 }
 
@@ -182,16 +199,20 @@ pub fn split(xml: &str) -> Result<(String, Layouts)> {
         .map(|i| u8::from_str_radix(&encoded[i..i + 2], 16).map_err(|_| invalid()))
         .collect::<Result<_>>()?;
     let layouts: Layouts = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
-    let original = content
-        .strip_prefix(&opening(&layouts)?)
-        .and_then(|s| s.strip_suffix(END))
+    // Only the fallback wraps the original CSL. Generated slots are leaves
+    // with escaped affixes, so the first literal <else> marks this boundary.
+    let (prefix, original) = content
+        .strip_suffix(END)
+        .and_then(|s| s.split_once("<else>"))
         .ok_or_else(invalid)?;
     if original.contains(MARK) || layouts.is_empty() {
         return Err(invalid());
     }
     let mut base = xml.to_owned();
     base.replace_range(span, original);
-    validation::validate(&base)?;
+    if prefix != opening(&layouts, &base)? {
+        return Err(invalid());
+    }
     Ok((base, layouts))
 }
 
@@ -202,7 +223,11 @@ pub fn apply(xml: &str, layouts: &Layouts) -> Result<String> {
         return Ok(base);
     }
     let span = body(&base)?;
-    let replacement = format!("{}{}{END}", opening(layouts)?, &base[span.clone()]);
+    let replacement = format!(
+        "{}<else>{}{END}",
+        opening(layouts, &base)?,
+        &base[span.clone()]
+    );
     base.replace_range(span, &replacement);
     validation::validate(&base)?;
     Ok(base)

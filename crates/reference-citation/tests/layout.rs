@@ -1,12 +1,13 @@
 use reference_citation::{
     Cite,
     catalog::Catalog,
+    editor,
     engine::render,
     layout::{self, Layouts, Slot},
     output::Document,
 };
 use reference_domain::{
-    Author, Bibliography, CitationKey, Reference, ReferenceId, ReferenceKind as K,
+    Author, Bibliography, CitationKey, MetadataField, Reference, ReferenceId, ReferenceKind as K,
 };
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -36,6 +37,114 @@ fn layouts() -> Layouts {
             slot("issued", " [", "]"),
         ],
     )])
+}
+
+fn journal_entry(xml: &str) -> TestResult<String> {
+    let work = Reference {
+        id: ReferenceId(1),
+        citation_key: CitationKey::new("example").ok_or("invalid key")?,
+        bibliography: Bibliography {
+            kind: K::JournalArticle,
+            title: "Fictional study".into(),
+            authors: vec![Author::Organization("Imaginary group".into())],
+            year: Some(2024),
+            container_title: Some("Journal of Fictional Archives".into()),
+            doi: Some("10.0000/synthetic".into()),
+            abstract_text: None,
+            pmid: None,
+            metadata: [
+                ("journal-abbreviation", "J Fict Arch"),
+                ("url", "https://example.org/record"),
+            ]
+            .into_iter()
+            .map(|(key, value)| MetadataField {
+                name: key.into(),
+                value: value.into(),
+                author: None,
+            })
+            .collect(),
+        },
+    };
+    let group = vec![Cite {
+        id: work.id,
+        page: None,
+    }];
+    let out = render(xml, "", &[work], &[group])?;
+    Ok(Document::new(&out.bibliography, false)?.plain)
+}
+
+#[test]
+fn type_specific_fields_follow_general_switches_and_keep_their_order_on_restore() -> TestResult {
+    let base = example()?;
+    let defaults = editor::inspect(&base)?;
+    let fields = Layouts::from([
+        (
+            "article-journal".into(),
+            vec![
+                slot("container-title", "Journal: ", ""),
+                slot("URL", " URL[", "]"),
+                slot("DOI", " DOI[", "]"),
+            ],
+        ),
+        (
+            "chapter".into(),
+            vec![slot("container-title", "Book: ", "")],
+        ),
+    ]);
+    let initial = layout::apply(&base, &fields)?;
+    let mut current = initial.clone();
+    for (short, doi, url) in [
+        (false, false, false),
+        (true, true, false),
+        (false, false, true),
+        (true, true, true),
+    ] {
+        let (original, saved) = layout::split(&current)?;
+        assert_eq!(saved, fields);
+        let settings = editor::Options {
+            doi: Some(doi),
+            url: Some(url),
+            journal_short: short,
+            ..defaults.clone()
+        };
+        let edited = editor::apply(&original, &settings)?;
+        current = layout::apply(&edited, &saved)?;
+        let (restored, unpacked) = layout::split(&current)?;
+        assert_eq!(restored, edited);
+        assert_eq!(unpacked, fields);
+        let text = journal_entry(&current)?;
+        assert_eq!(text.contains("URL["), url, "{text}");
+        assert_eq!(text.contains("example.org/record"), url, "{text}");
+        assert_eq!(text.contains("DOI["), doi, "{text}");
+        assert_eq!(text.contains("10.0000/synthetic"), doi, "{text}");
+        assert_eq!(text.contains("J Fict Arch"), short, "{text}");
+        assert_eq!(
+            text.contains("Journal of Fictional Archives"),
+            !short,
+            "{text}"
+        );
+        let doc = roxmltree::Document::parse(&current)?;
+        let container = doc
+            .descendants()
+            .find(|node| node.attribute("prefix") == Some("Book: "))
+            .ok_or("chapter title slot")?;
+        assert_ne!(container.attribute("form"), Some("short"));
+    }
+    assert_eq!(current, initial);
+    let tampered = current.replace("Journal: ", "Modified: ");
+    assert!(layout::split(&tampered).is_err());
+    Ok(())
+}
+
+#[test]
+fn reject_a_layout_that_could_only_print_disabled_links() -> TestResult {
+    let base = example()?;
+    let mut settings = editor::inspect(&base)?;
+    settings.doi = Some(false);
+    let disabled = editor::apply(&base, &settings)?;
+    let fields = Layouts::from([("article-journal".into(), vec![slot("DOI", "DOI ", "")])]);
+    assert!(layout::apply(&disabled, &fields).is_err());
+    Ok(())
 }
 
 #[test]
