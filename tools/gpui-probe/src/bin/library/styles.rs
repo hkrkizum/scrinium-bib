@@ -1,6 +1,8 @@
 //! One style window per library and one immutable rendering per output.
 mod batch;
 mod contract;
+mod editing;
+mod editor;
 mod files;
 mod journals;
 mod launcher;
@@ -183,6 +185,8 @@ impl Manager {
             comparison: None,
             busy: false,
             status: String::new(),
+            editor: None,
+            edit: None,
             plan: None,
             review: 0,
             filters: Default::default(),
@@ -219,7 +223,7 @@ impl Manager {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.busy || self.plan.is_some() {
+        if self.busy || self.plan.is_some() || self.editor.is_some() {
             return;
         }
         self.runtime.selection = selection;
@@ -304,6 +308,7 @@ impl Manager {
         if self.works.is_empty() {
             return;
         }
+        let editing = self.editor.is_some();
         let plan = self.plan.clone();
         let review = self.review;
         let id = self.selected.clone();
@@ -321,7 +326,11 @@ impl Manager {
                 })?;
                 (
                     plan.resolve(&change.next.id)?,
-                    change.previous.as_ref().map(|old| old.id.clone()),
+                    if editing {
+                        Some(id.clone())
+                    } else {
+                        change.previous.as_ref().map(|old| old.id.clone())
+                    },
                 )
             } else {
                 (catalog.resolve(&id)?, pinned.filter(|p| *p != id))
@@ -562,6 +571,11 @@ impl Manager {
                     .into();
                     self.recent = config::recent_styles();
                 }
+            }
+            Action::EditStyle => self.start_edit(window, cx),
+            Action::Compare => self.compare(cx),
+            Action::CommitEdit | Action::CancelEdit => {
+                self.finish_edit(matches!(action, Action::CommitEdit), window, cx)
             }
             Action::Journals => self.open_journals(window, cx),
             Action::Repository => cx.open_url("https://www.zotero.org/styles"),

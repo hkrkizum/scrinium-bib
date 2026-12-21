@@ -162,7 +162,13 @@ impl LibraryView {
         .detach();
     }
 
-    fn open_styles(&mut self, ids: Vec<ReferenceId>, window: &mut Window, cx: &mut Context<Self>) {
+    /// Open a separate manager with the selection or a set of sample works.
+    pub(crate) fn open_styles(
+        &mut self,
+        ids: Vec<ReferenceId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.open_output(ids, None, window, cx);
     }
 

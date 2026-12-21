@@ -1,0 +1,94 @@
+edit	書式を編集
+citation	本文引用
+list	参考文献
+custom	種類別
+undo	元に戻す
+reset	リセット
+reset-tip	すべての設定を編集開始時に戻す
+compare	変更前後を比較
+pending	「変更前後を比較」で見本を更新します。
+baseline	保存する前に見本で確認できます。
+verified	表示中の見本に変更を反映しました。
+pen	括弧と区切り
+prefix	前に付ける文字
+suffix	後に付ける文字
+delimiter	区切り文字
+separator-cite	複数の引用の間
+separator-list	文献内の主要項目の間
+space	空白もそのまま出力します。
+raise	上付きにする
+authors	著者の省略
+author-min	省略を始める人数
+author-first	先頭から残す人数
+author-none	番号による引用のため，著者名を表示しません。
+author-all	全員表示
+author-all-tip	どちらも 0 にすると全員を表示します。
+journal	誌名とリンク
+short	略誌名を使う
+range	ページ範囲
+range-auto	スタイルの既定
+range-full	省略なし（142–149）
+range-short	最短（142–9）
+range-two	末尾 2 桁以上（142–49）
+range-15	Chicago 第 15 版
+range-16	Chicago 第 16 版
+link-default	この書式の条件に従って表示します。
+unavailable	この書式では設定できません。
+no-doi	DOI（設定不可）
+no-url	URL（設定不可）
+show-doi	DOI を表示
+show-url	URL を表示
+type	文献の種類
+field	編集する項目
+custom-help	指定した種類の参考文献だけ，元の項目配置を次の順で置き換えます。
+original	元の配置を使用中です。
+standard	元の配置に戻す
+add	項目を追加
+move-up	前へ移動
+move-down	後ろへ移動
+delete	選択項目を削除
+conditional	値がある場合だけ，前後の文字も出力します。
+conditional-example	例　号の前に「 (」，後に「)」を指定
+bad-text	前後と区切りの文字は各 64 字までです。改行は使えません。
+bad-names	開始は 2～9999 人，表示はそれ未満の 1 人以上です。全員表示は両方 0 にします。
+bad-custom	種類別の前後の文字を確認してください。改行なしで各 64 字までです。
+composing	文字の変換を確定してください。
+article-journal	雑誌論文
+article-newspaper	新聞記事
+book	書籍
+chapter	書籍の章
+paper-conference	会議論文
+thesis	学位論文
+report	報告書
+webpage	Web ページ
+article	記事
+manuscript	未刊行原稿
+software	ソフトウェア
+patent	特許
+legal_case	判例
+entry-encyclopedia	百科事典の項目
+post-weblog	ブログ記事
+post	投稿
+motion_picture	映像
+graphic	図版
+document	文書
+song	楽曲
+author	著者
+editor	編者
+translator	訳者
+issued	出版年
+title	表題
+container-title	掲載誌・収録書
+volume	巻
+issue	号
+page	ページ
+publisher	出版社
+publisher-place	出版地
+DOI	DOI
+URL	URL
+accessed	参照年
+edition	版
+ISBN	ISBN
+ISSN	ISSN
+number	番号
+genre	ジャンル

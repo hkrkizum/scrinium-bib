@@ -116,8 +116,14 @@ impl Manager {
                     .min_w_0()
                     .child(default.to_owned()),
             )
-            .when(self.plan.is_none(), |bar| {
+            .when(self.plan.is_none() && self.editor.is_none(), |bar| {
                 bar.child(
+                    action("style-edit-template", Action::EditStyle, cx)
+                        .primary()
+                        .disabled(self.busy || self.preview.is_none())
+                        .label(label("style-edit-template")),
+                )
+                .child(
                     action("style-journals", Action::Journals, cx)
                         .outline()
                         .disabled(self.busy)
@@ -147,7 +153,7 @@ impl Render for Manager {
             window.use_keyed_state(format!("style-duplicate-{}", self.selected), cx, |_, _| {
                 false
             });
-        let duplicate = *duplicating.read(cx) && self.plan.is_none();
+        let duplicate = *duplicating.read(cx) && self.plan.is_none() && self.editor.is_none();
         v_flex()
             .size_full()
             .bg(rgb(CANVAS))
@@ -160,7 +166,11 @@ impl Render for Manager {
                     .min_h_0()
                     .flex_1()
                     .items_stretch()
-                    .child(self.sidebar(layout, cx))
+                    .child(if self.editor.is_some() {
+                        self.editor_panel(cx)
+                    } else {
+                        self.sidebar(layout, cx)
+                    })
                     .child(
                         v_flex()
                             .flex_1()
@@ -171,7 +181,9 @@ impl Render for Manager {
                             .when(duplicate, |body| {
                                 body.child(self.duplicate_bar(&duplicating, cx))
                             })
-                            .child(self.preview_controls(cx))
+                            .when(self.editor.is_none(), |body| {
+                                body.child(self.preview_controls(cx))
+                            })
                             .child(self.previews(layout, cx))
                             .child(caption(label("style-static")).flex_none()),
                     ),

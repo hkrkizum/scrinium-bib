@@ -345,6 +345,8 @@ impl Manager {
                     Ok((catalog, Done::Select(id, key))) => {
                         this.catalog = Some(catalog);
                         this.selected = id;
+                        this.editor = None;
+                        this.edit = None;
                         this.plan = None;
                         this.review = 0;
                         if this.pinned.as_ref().is_some_and(|id| {

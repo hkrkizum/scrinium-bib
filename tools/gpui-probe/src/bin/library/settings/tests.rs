@@ -113,3 +113,10 @@ fn previews_follow_the_edited_key_without_exposing_library_data() {
     assert!(draft::preview("{bad}", "{key}").is_none());
     assert!(draft::preview("{title}", "../{original}").is_none());
 }
+
+#[test]
+fn output_styles_open_separately_from_the_draft_pages() {
+    let key = "prefs-styles";
+    assert_ne!(crate::label(key), key);
+    assert!(!super::PAGES.iter().any(|page| page.1 == key));
+}
