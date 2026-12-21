@@ -1,6 +1,6 @@
 # P1 書誌編集の試験記録
 
-[初回の実装計画](initial_implementation_plan_ja.md)の手順 5 に続き，登録済みの文献を訂正できるようにした。表題，著者，年を変更しても内部 ID と引用キーは維持する。編集機能の追加時点ではスキーマ変更は不要だった。現在は[第 8 版](library-guide-ja.md)を使う。
+[初回の実装計画](initial_implementation_plan_ja.md)の手順 5 に続き，登録済みの文献を訂正できるようにした。表題，著者，年を変更しても内部 ID と引用キーは維持する。編集機能の追加時点ではスキーマ変更は不要だった。現在は[第 8 版](../library-guide-ja.md)を使う。
 
 ## 編集とキャンセル
 
@@ -14,11 +14,11 @@
 
 ## 保存と検索
 
-[編集 API](../crates/reference-application/src/lib.rs) の `Library::edit(&original, &work)` は，編集開始時の文献と訂正後の書誌を受け取る。[SQLite の保存処理](../crates/reference-storage/src/lib.rs)は書き込み用トランザクションでスキーマと元の文献を照合し，PMID と抄録を含む書誌と著者をまとめて更新する。引用キーは更新項目に含めない。変更を[検索索引に反映する手順](p1_search_ja.md)は接続ごとに異なる。
+[編集 API](../../crates/reference-application/src/lib.rs) の `Library::edit(&original, &work)` は，編集開始時の文献と訂正後の書誌を受け取る。[SQLite の保存処理](../../crates/reference-storage/src/lib.rs)は書き込み用トランザクションでスキーマと元の文献を照合し，PMID と抄録を含む書誌と著者をまとめて更新する。引用キーは更新項目に含めない。変更を[検索索引に反映する手順](p1_search_ja.md)は接続ごとに異なる。
 
 ## 自動試験
 
-Debian 13 x86_64，Rust 1.100.1，rusqlite 0.44.0，GPUI 0.3.0，GPUI Kit 1.0.0 で実行した。保存と検索の試験には一時ファイルと[合成文献](../tests/fixtures/references.json)を使った。
+Debian 13 x86_64，Rust 1.100.1，rusqlite 0.44.0，GPUI 0.3.0，GPUI Kit 1.0.0 で実行した。保存と検索の試験には一時ファイルと[合成文献](../../tests/fixtures/references.json)を使った。
 
 ```sh
 cargo nextest run --locked -p reference-storage --test edit --test search
@@ -29,10 +29,10 @@ mise run QA-full
 
 | 要件 ID | 試験 ID と証跡 | 操作と期待値 | 実測値 | 判定 |
 | --- | --- | --- | --- | --- |
-| LIB-01，QRT-01 の一部 | [EDIT-01](../crates/reference-storage/tests/edit.rs) | A を章に変更し，複数著者の順序と未設定の年を再起動後に照合する | ID，キー，著者順が一致し，B と C は不変。著者全削除と DOI の消去も反映 | 合格 |
-| LIB-01，DATA-03 | [EDIT-02～05](../crates/reference-storage/tests/edit.rs) | 空の表題，対象不在，別接続の訂正，著者挿入失敗，未知のスキーマで保存させない | 不正入力と競合を拒否。2 番目の著者の挿入が失敗すると元の書誌と全著者に戻った | 合格 |
-| FIND-01・02 | [EDIT-06・07](../crates/reference-storage/tests/search.rs) | 索引作成後に B を訂正し，旧語と新語を 2 接続，索引再構築後，再起動後に照合する | 旧語は 0 件，新語は B だけ。索引に未反映の文献を先に編集しても他の登録を取りこぼさない | 合格 |
-| LIB-01 | [EDIT-08](../tools/gpui-probe/src/bin/library/form.rs)，[EDIT-09](../tools/gpui-probe/src/bin/library/worker.rs) | 複数著者の復元，空欄の検証，変更の保存と失敗の通知を確認する | フォーム 6 件，専用スレッド 5 件が合格。保存後も同じ ID とキーを取得 | 合格 |
+| LIB-01，QRT-01 の一部 | [EDIT-01](../../crates/reference-storage/tests/edit.rs) | A を章に変更し，複数著者の順序と未設定の年を再起動後に照合する | ID，キー，著者順が一致し，B と C は不変。著者全削除と DOI の消去も反映 | 合格 |
+| LIB-01，DATA-03 | [EDIT-02～05](../../crates/reference-storage/tests/edit.rs) | 空の表題，対象不在，別接続の訂正，著者挿入失敗，未知のスキーマで保存させない | 不正入力と競合を拒否。2 番目の著者の挿入が失敗すると元の書誌と全著者に戻った | 合格 |
+| FIND-01・02 | [EDIT-06・07](../../crates/reference-storage/tests/search.rs) | 索引作成後に B を訂正し，旧語と新語を 2 接続，索引再構築後，再起動後に照合する | 旧語は 0 件，新語は B だけ。索引に未反映の文献を先に編集しても他の登録を取りこぼさない | 合格 |
+| LIB-01 | [EDIT-08](../../tools/gpui-probe/src/bin/library/form.rs)，[EDIT-09](../../tools/gpui-probe/src/bin/library/worker.rs) | 複数著者の復元，空欄の検証，変更の保存と失敗の通知を確認する | フォーム 6 件，専用スレッド 5 件が合格。保存後も同じ ID とキーを取得 | 合格 |
 
 ## オフラインでの画面試験
 

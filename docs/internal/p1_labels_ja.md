@@ -4,7 +4,7 @@
 
 ## 移行と復旧
 
-現行アプリは既存のタグとコレクション，各文献の所属を引き継いで第 8 版に移行する。保管するコピーは直接開かず，[移行と復旧の手順](library-guide-ja.md)に従う。
+現行アプリは既存のタグとコレクション，各文献の所属を引き継いで第 8 版に移行する。保管するコピーは直接開かず，[移行と復旧の手順](../library-guide-ja.md)に従う。
 
 ### 第 2 版での試験記録
 
@@ -27,7 +27,7 @@
 
 ## 実装と自動試験
 
-[分類 API](../crates/reference-application/src/labels.rs) はタグとコレクションの ID を名前と別に扱う。[SQLite の保存処理](../crates/reference-storage/src/labels.rs)は文献 ID と分類 ID の組を一括で更新する。すでに付与済みの分類を追加しても重複しない。対象が 1 件でも見つからなければ更新全体を取り消す。[一覧の取得](../crates/reference-storage/src/search.rs)では，絞り込み後の総件数，指定ページの文献とその所属，分類の一覧を同じトランザクションで読む。
+[分類 API](../../crates/reference-application/src/labels.rs) はタグとコレクションの ID を名前と別に扱う。[SQLite の保存処理](../../crates/reference-storage/src/labels.rs)は文献 ID と分類 ID の組を一括で更新する。すでに付与済みの分類を追加しても重複しない。対象が 1 件でも見つからなければ更新全体を取り消す。[一覧の取得](../../crates/reference-storage/src/search.rs)では，絞り込み後の総件数，指定ページの文献とその所属，分類の一覧を同じトランザクションで読む。
 
 Debian 13 x86_64，Rust 1.100.1，rusqlite 0.44.0，同梱 SQLite 3.55.0，GPUI 0.3.0，GPUI Kit 1.0.0 で実行した。標準の開発シェルで以下を実行し，デスクトップ用シェルで `mise run library:check` を実行する。
 
@@ -38,14 +38,14 @@ mise run QA-full
 
 | 要件 ID | 試験 ID と証跡 | 操作と期待値 | 実測値 | 判定 |
 | --- | --- | --- | --- | --- |
-| LIB-02 | [LABEL-01](../crates/reference-storage/tests/labels.rs) | 複数所属，改名，重複名，別接続の変更，対象の欠落，未対応のスキーマを検査する | 5 件合格。所属解除後も他の所属と書誌を保持し，改名の競合と一部だけの保存を防いだ | 合格 |
-| DATA-03 | [LABEL-02](../crates/reference-storage/tests/migration.rs) | 新規作成，移行と復旧，書き込み失敗，同時起動，未知の版，補助ファイルとの衝突を試す | Linux で 9 件合格。WAL にある確定済みの変更を復旧でき，移行失敗後に元のファイルで再試行できた | 合格 |
-| LIB-02，FIND-01・02 | [LABEL-03](../crates/reference-storage/tests/search.rs) | 同名のコレクションとタグを区別し，改名後に短語，部分一致，引用キーで検索する | 追加した 2 件合格。絞り込み後にページを分割し，そのページの所属だけを取得した | 合格 |
-| LIB-02 | [LABEL-04](../tools/gpui-probe/src/bin/library/worker.rs)，[LABEL-05](../tools/gpui-probe/src/bin/library/selection.rs) | 一括更新後の再取得，エラー通知，選択対象の変化を検査する | 追加した 4 件合格。表示から外れた文献を除き，付与済みと未付与が混在する場合は選択した全 ID を送った | 合格 |
+| LIB-02 | [LABEL-01](../../crates/reference-storage/tests/labels.rs) | 複数所属，改名，重複名，別接続の変更，対象の欠落，未対応のスキーマを検査する | 5 件合格。所属解除後も他の所属と書誌を保持し，改名の競合と一部だけの保存を防いだ | 合格 |
+| DATA-03 | [LABEL-02](../../crates/reference-storage/tests/migration.rs) | 新規作成，移行と復旧，書き込み失敗，同時起動，未知の版，補助ファイルとの衝突を試す | Linux で 9 件合格。WAL にある確定済みの変更を復旧でき，移行失敗後に元のファイルで再試行できた | 合格 |
+| LIB-02，FIND-01・02 | [LABEL-03](../../crates/reference-storage/tests/search.rs) | 同名のコレクションとタグを区別し，改名後に短語，部分一致，引用キーで検索する | 追加した 2 件合格。絞り込み後にページを分割し，そのページの所属だけを取得した | 合格 |
+| LIB-02 | [LABEL-04](../../tools/gpui-probe/src/bin/library/worker.rs)，[LABEL-05](../../tools/gpui-probe/src/bin/library/selection.rs) | 一括更新後の再取得，エラー通知，選択対象の変化を検査する | 追加した 4 件合格。表示から外れた文献を除き，付与済みと未付与が混在する場合は選択した全 ID を送った | 合格 |
 
 ## オフラインでの画面試験
 
-外部ネットワークを遮断した Linux の Xvfb と llvmpipe で，開発用ビルドを起動した。第 1 版の[合成文献 A～C](../tests/fixtures/references.json)を含むファイルの複製を使った。ウィンドウは 1310 × 780 と 960 × 680。アプリの標準出力と標準エラーは合計 0 バイトだった。
+外部ネットワークを遮断した Linux の Xvfb と llvmpipe で，開発用ビルドを起動した。第 1 版の[合成文献 A～C](../../tests/fixtures/references.json)を含むファイルの複製を使った。ウィンドウは 1310 × 780 と 960 × 680。アプリの標準出力と標準エラーは合計 0 バイトだった。
 
 | 要件 ID | 試験 ID | 操作と期待値 | 実測値と証跡 | 判定 |
 | --- | --- | --- | --- | --- |

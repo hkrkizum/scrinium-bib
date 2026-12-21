@@ -1,0 +1,24 @@
+# Scrinium Bib マニュアル
+
+初めて使う場合は，[配布版を入手して起動](distribution-ja.md)し，[文献を 1 件登録して引用](../README.md#最初の文献を登録して引用する)するところから始めてください。
+
+## ユーザー向け
+
+| やりたいこと | 手順 |
+| --- | --- |
+| ライブラリを作成する，保存場所を変える | [初期設定と移動](settings-ja.md) |
+| EndNote，PubMed などから文献を移す | [取込とプレビュー](library-guide-ja.md) · [重複の確認](library-guide-ja.md#登録済みの重複文献を確認する) |
+| 文献を整理する | [登録と分類](library-guide-ja.md#文献を登録して分類する) · [ごみ箱から戻す](library-guide-ja.md#ごみ箱から文献を戻す) |
+| 表示や検索を調整する | [一覧の列とパネル](library-guide-ja.md#表示項目とパネルの幅) · [検索式の入力例](library-guide-ja.md#検索式を直接入力する) |
+| PDF を読む，リンクを修復する | [PDF の添付と閲覧](library-guide-ja.md#pdf-を添付して読む) · [添付の点検](library-guide-ja.md#添付の点検と外部リンクの一括修復) |
+| 原稿に引用を入れる | [引用と参考文献](output-styles-ja.md) · [投稿前の確認](output-styles-ja.md#投稿前に全件を確認する) |
+| 投稿先の指定に合わせる | [書式の検索と編集](style-editing-ja.md) · [誌名辞書](style-editing-ja.md#誌名辞書で略称を使い分ける) |
+| データを保護する | [自動保存と完全バックアップ](settings-ja.md#自動保存と完全バックアップ) · [別の場所への復元](settings-ja.md#別の場所へ復元する) |
+
+## 開発者向け
+
+- [開発環境の準備，ビルドとテスト](development-ja.md)
+- [変更の提出とプルリクエスト](development-ja.md#変更を提出する)
+- [配布物の検査とリリース](distribution-ja.md#開発環境で検証する)
+
+設計の経緯や過去の試験結果を調べる場合は，[内部資料の一覧](internal/README.md) を参照してください。

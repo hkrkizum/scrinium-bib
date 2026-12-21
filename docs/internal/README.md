@@ -1,0 +1,22 @@
+# 設計，実装計画と検証記録
+
+このディレクトリには，検討時点の仕様や試験結果を残しています。現行版の操作と開発手順は [マニュアル](../README.md) を参照してください。
+
+## v0.4.x
+
+- [v0.4.1 の全体レビュー](v0.4.x-review-ja.md) と [改修計画](v0.4.x-plan-ja.md)
+- [v0.4.2 の実装結果と再レビュー](v0.4.x-results-ja.md)
+- [PDF 拡大時の描画比較](v0.4.x-pdf-review-ja.md)
+
+## 機能別の調査と計測
+
+| 機能 | 設計と評価 |
+| --- | --- |
+| 文献管理 | [書誌項目と文献タイプの比較](scrinium-metadata-ja.md) · [実装計画](scrinium-plan-ja.md) · [統合試験と 10 万件の計測](library-results-ja.md) |
+| 出力スタイル | [競合調査と実装計画](scrinium-style-plan-ja.md)（[HTML 版](scrinium-style-plan-ja.html)） · [整形時間とメモリの計測](style-performance-ja.md) |
+
+## 初期の要求と試験記録
+
+- [要求仕様書](rust_reference_manager_requirements_ja.md) · [初回の実装計画](initial_implementation_plan_ja.md) · [開発環境の検証記録](environment.md)
+- P1 の [文献登録](p1_registration_ja.md) · [文献検索](p1_search_ja.md) · [登録画面](p1_library_ja.md) · [書誌編集](p1_edit_ja.md)
+- P1 の [分類](p1_labels_ja.md) · [ごみ箱と復元](p1_trash_ja.md) · [10 万件の検索とページ移動](p1_performance_ja.md)

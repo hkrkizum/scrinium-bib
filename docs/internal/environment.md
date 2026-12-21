@@ -1,6 +1,6 @@
 # 開発環境の検証記録
 
-2026-12-20 に x86_64 の Ubuntu（WSL2、Linux 6.6.87.2）で実施しました。Rust 1.100.0、SQLite 3.54.0、Mesa 26.3.1、GPUI 0.3.0 を使用しています。再現手順は [README](../README.md) にあります。
+2026-12-20 に x86_64 の Ubuntu（WSL2、Linux 6.6.87.2）で実施しました。Rust 1.100.0、SQLite 3.54.0、Mesa 26.3.1、GPUI 0.3.0 を使用しています。再現手順は [開発者マニュアル](../development-ja.md) にあります。
 
 | 要件・試験範囲 | 操作と期待値 | 観測結果 | 判定 |
 | --- | --- | --- | --- |
@@ -17,7 +17,7 @@ WSLg の X11 では EGL が DRI3 の警告を出しました。Vulkan の Dozen 
 
 ## GPUI の依存関係
 
-診断用の [Cargo.lock](../tools/gpui-probe/Cargo.lock) には RustSec が保守終了を通知した間接依存が 4 件あります。
+診断用の [Cargo.lock](../../tools/gpui-probe/Cargo.lock) には RustSec が保守終了を通知した間接依存が 4 件あります。
 [ttf-parser](https://rustsec.org/advisories/RUSTSEC-2026-0192.html)、[zvariant](https://rustsec.org/advisories/RUSTSEC-2026-0370.html)、[zbus_names](https://rustsec.org/advisories/RUSTSEC-2026-0371.html)、[zvariant_derive](https://rustsec.org/advisories/RUSTSEC-2026-0372.html) です。
 
 標準の監査設定ではこの 4 件で失敗します。開発専用の `gpu:check` に限り、保守終了の通知を警告として表示します。本体の依存には含めていません。GPUI Kit との組み合わせを選ぶときに再監査し、本体への採用可否を判断します。

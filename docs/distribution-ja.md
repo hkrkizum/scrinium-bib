@@ -57,7 +57,7 @@ Terminal=false
 
 ## 開発環境で検証する
 
-[開発環境](../README.md#linuxwsl2-で開発を始める)に入ってから実行します。Linux 配布版の最終リンクにはホスト側の GCC と開発ライブラリが必要です。
+[開発環境](development-ja.md#linuxwsl2-で開発を始める)に入ってから実行します。Linux 配布版の最終リンクにはホスト側の GCC と開発ライブラリが必要です。
 
 ```sh
 sudo apt-get install build-essential libxcb1-dev libxkbcommon-dev \

@@ -1,6 +1,6 @@
 # P1 文献登録画面の試験記録
 
-[初回の実装計画](initial_implementation_plan_ja.md)の手順 5 では，[文献登録](p1_registration_ja.md)と[検索](p1_search_ja.md)を GPUI の画面から呼び出す。試験には[合成文献 A～C](../tests/fixtures/references.json)と新しい SQLite ファイルを使う。
+[初回の実装計画](initial_implementation_plan_ja.md)の手順 5 では，[文献登録](p1_registration_ja.md)と[検索](p1_search_ja.md)を GPUI の画面から呼び出す。試験には[合成文献 A～C](../../tests/fixtures/references.json)と新しい SQLite ファイルを使う。
 
 ## 起動と保存先
 
@@ -12,9 +12,9 @@ mise run library:check
 mise run library
 ```
 
-`mise run library` は通常，前回のライブラリを開く。初回は旧版の `local/scrinium.sqlite3` があれば引き継ぎ，なければ選択画面で開くか新規作成する。[保存場所や起動方法の設定](settings-ja.md)も参照。起動時に試験データは投入しない。描画診断だけを行う `mise run gpu:gpui` は従来どおり約 1 秒で終了する。
+`mise run library` は通常，前回のライブラリを開く。初回は旧版の `local/scrinium.sqlite3` があれば引き継ぎ，なければ選択画面で開くか新規作成する。[保存場所や起動方法の設定](../settings-ja.md)も参照。起動時に試験データは投入しない。描画診断だけを行う `mise run gpu:gpui` は従来どおり約 1 秒で終了する。
 
-第 1～7 版のファイルを初めて開くと，復旧用コピーを保存してから第 8 版に移行する。詳細は[移行・検索と PDF 管理](library-guide-ja.md)にまとめた。
+第 1～7 版のファイルを初めて開くと，復旧用コピーを保存してから第 8 版に移行する。詳細は[移行・検索と PDF 管理](../library-guide-ja.md)にまとめた。
 
 別のファイルを使う場合は，次のように保存先を指定する。試験用には未使用のファイル名を選ぶ。ビルド後は外部ネットワークを遮断してから実行できる。
 
@@ -35,11 +35,11 @@ tools/gpui-probe/target/debug/scrinium-bib ./p1-test.sqlite3
 
 登録した文献は一覧で選び，「文献詳細」の「編集」から入力欄を開ける。操作方法と試験結果は[書誌編集](p1_edit_ja.md)，[タグ・コレクション](p1_labels_ja.md)，[ごみ箱と復元](p1_trash_ja.md)にまとめた。
 
-[画面](../tools/gpui-probe/src/bin/library/main.rs)は入力を検証し，[専用スレッド](../tools/gpui-probe/src/bin/library/worker.rs)に処理を依頼する。取込と添付操作は個別の接続を使う。[一覧](../tools/gpui-probe/src/bin/library/view.rs)は検索結果の ID と可視範囲の行を分けて取得する。保存中は二重登録を防ぎ，検索中の入力は保存完了後も保持する。
+[画面](../../tools/gpui-probe/src/bin/library/main.rs)は入力を検証し，[専用スレッド](../../tools/gpui-probe/src/bin/library/worker.rs)に処理を依頼する。取込と添付操作は個別の接続を使う。[一覧](../../tools/gpui-probe/src/bin/library/view.rs)は検索結果の ID と可視範囲の行を分けて取得する。保存中は二重登録を防ぎ，検索中の入力は保存完了後も保持する。
 
 ## 試験環境
 
-Debian 13 x86_64，Rust 1.100.1，GPUI 0.3.0，GPUI Kit 1.0.0，rusqlite 0.44.0。バージョンは[専用のロックファイル](../tools/gpui-probe/Cargo.lock)に固定した。
+Debian 13 x86_64，Rust 1.100.1，GPUI 0.3.0，GPUI Kit 1.0.0，rusqlite 0.44.0。バージョンは[専用のロックファイル](../../tools/gpui-probe/Cargo.lock)に固定した。
 
 ## 自動テスト
 
@@ -47,10 +47,10 @@ Debian 13 x86_64，Rust 1.100.1，GPUI 0.3.0，GPUI Kit 1.0.0，rusqlite 0.44.0�
 
 | 要件 ID | 試験 ID と証跡 | 操作と期待値 | 実測値 | 判定 |
 | --- | --- | --- | --- | --- |
-| LIB-01 | [FORM-01・02](../tools/gpui-probe/src/bin/library/form.rs) | 未入力や不正な年を拒否し，個人と団体を区別する | 2 件合格。年の省略，原題，掲載誌，DOI も照合 | 合格 |
-| LIB-01，DATA-01 | [WORKER-01・02](../tools/gpui-probe/src/bin/library/worker.rs) | 重複・不正キーの後も検索でき，終了時の登録が残る | 再起動後も同じ ID を取得。画面を閉じた場合も受け付けた 2 件を保存 | 合格 |
-| FIND-01・02 | [WORKER-03](../tools/gpui-probe/src/bin/library/worker.rs) | キー欄を空にして 2 件目だけを取得する | 2 件目のキーは `second`，総件数は 2 件 | 合格 |
-| PRIV-01 | [WORKER-04](../tools/gpui-probe/src/bin/library/worker.rs) | ディレクトリを保存先に指定し，パスを返さずに失敗を通知する | `OpenFailed` を受信。以降の登録を拒否 | 合格 |
+| LIB-01 | [FORM-01・02](../../tools/gpui-probe/src/bin/library/form.rs) | 未入力や不正な年を拒否し，個人と団体を区別する | 2 件合格。年の省略，原題，掲載誌，DOI も照合 | 合格 |
+| LIB-01，DATA-01 | [WORKER-01・02](../../tools/gpui-probe/src/bin/library/worker.rs) | 重複・不正キーの後も検索でき，終了時の登録が残る | 再起動後も同じ ID を取得。画面を閉じた場合も受け付けた 2 件を保存 | 合格 |
+| FIND-01・02 | [WORKER-03](../../tools/gpui-probe/src/bin/library/worker.rs) | キー欄を空にして 2 件目だけを取得する | 2 件目のキーは `second`，総件数は 2 件 | 合格 |
+| PRIV-01 | [WORKER-04](../../tools/gpui-probe/src/bin/library/worker.rs) | ディレクトリを保存先に指定し，パスを返さずに失敗を通知する | `OpenFailed` を受信。以降の登録を拒否 | 合格 |
 
 依存監査では，描画診断と同じく保守終了を警告として扱った。間接依存の `paste`，`ttf-parser`，`zvariant`，`zbus_names`，`zvariant_derive` に警告が残る。GPUI と GPUI Kit を更新する際に改めて確認する。
 
@@ -80,7 +80,7 @@ ORDER BY w.id, a.position;
 
 ## Windows 11 x64 での再現手順
 
-[Windows の開発環境](../README.md#windows-11-x64-で確認する)に `cargo-nextest` を用意し，Developer PowerShell で次を実行する。
+[Windows の開発環境](../development-ja.md#windows-11-x64-で確認する)に `cargo-nextest` を用意し，Developer PowerShell で次を実行する。
 
 ```powershell
 cargo nextest --version
