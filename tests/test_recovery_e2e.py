@@ -38,10 +38,23 @@ def exercise_recovery(desktop):
         desktop.key("alt+shift+c")
         desktop.wait("parent window", lambda: desktop.window() == parent)
 
+    def submit_enabled():
+        # The right edge of the primary button is solid navy when enabled.
+        return min(desktop.pixels(1568, 845, 5, 5)) < 40
+
     def enter_path(y, path):
-        desktop.click(300, y)
-        desktop.copy(str(path))
-        desktop.key("ctrl+a", "ctrl+v")
+        def entered():
+            if not submit_enabled():
+                return False
+            desktop.click(300, y)
+            desktop.copy(str(path))
+            desktop.key("ctrl+a", "ctrl+v", "ctrl+a")
+            # Read the field back, not the clipboard used for the paste.
+            desktop.copy("pending")
+            desktop.key("ctrl+c")
+            return desktop.clipboard() == str(path)
+
+        desktop.wait("backup wizard path input", entered)
 
     def rejected():
         # The progress message and final error occupy the same status line.
@@ -50,7 +63,10 @@ def exercise_recovery(desktop):
 
     def confirm(preview_y, result):
         desktop.click(1530, 848)
-        desktop.wait("preflight summary", lambda: text_at(32, preview_y, 280, 65))
+        desktop.wait(
+            "preflight summary",
+            lambda: text_at(32, preview_y, 280, 65) and submit_enabled(),
+        )
         if result.exists():
             raise AssertionError("Preflight wrote output without confirmation")
         desktop.click(1530, 848)
@@ -61,7 +77,7 @@ def exercise_recovery(desktop):
             lambda: (
                 result.is_file()
                 and text_at(20, 834, 225, 30)
-                and min(desktop.pixels(1568, 845, 5, 5)) < 40
+                and submit_enabled()
                 and not rejected()
             ),
         )
