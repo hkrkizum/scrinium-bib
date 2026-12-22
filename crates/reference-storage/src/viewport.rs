@@ -63,15 +63,33 @@ impl SqliteStore {
     /// Read selected records from an already-open library without reserving
     /// the writer, running migrations or holding a connection during rendering.
     pub fn read_selection(path: &Path, ids: &[ReferenceId]) -> Result<Vec<Reference>> {
+        Self::selection_reader(path)?.selected_references(ids)
+    }
+
+    /// Read active records for manuscript reconciliation, skipping missing or
+    /// trashed IDs. For direct output use the strict `read_selection` instead.
+    pub fn read_available(path: &Path, ids: &[ReferenceId]) -> Result<Vec<Reference>> {
+        Self::selection_reader(path)?.available_references(ids)
+    }
+
+    fn selection_reader(path: &Path) -> Result<Self> {
         let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         db.pragma_update(None, "trusted_schema", false)?;
-        Self { db }.selected_references(ids)
+        Ok(Self { db })
     }
 
     /// Read complete active references from one snapshot in selection order.
     /// Repeated IDs preserve their positions. Missing or trashed IDs fail the
     /// whole request so callers never format an incomplete citation.
     pub fn selected_references(&self, ids: &[ReferenceId]) -> Result<Vec<Reference>> {
+        let selected = self.available_references(ids)?;
+        if selected.len() != ids.len() {
+            return Err(rusqlite::Error::QueryReturnedNoRows.into());
+        }
+        Ok(selected)
+    }
+
+    fn available_references(&self, ids: &[ReferenceId]) -> Result<Vec<Reference>> {
         let tx = self.db.unchecked_transaction()?;
         let mut selected = Vec::with_capacity(ids.len());
         for page in ids.chunks(500) {
@@ -94,7 +112,7 @@ impl SqliteStore {
                 } else {
                     by_id.remove(id)
                 };
-                selected.push(record.ok_or(rusqlite::Error::QueryReturnedNoRows)?);
+                selected.extend(record);
             }
         }
         tx.commit()?;

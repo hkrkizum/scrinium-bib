@@ -10,6 +10,7 @@ fn selection_reads_complete_active_records_in_order_from_one_snapshot() -> TestR
     let temp = tempfile::tempdir()?;
     let path = temp.path().join("selection.sqlite3");
     assert!(SqliteStore::read_selection(&path, &[]).is_err());
+    assert!(SqliteStore::read_available(&path, &[]).is_err());
     assert!(!path.exists());
     let mut db = SqliteStore::open(&path)?;
     let [first, second, _] = fixtures()?;
@@ -37,6 +38,10 @@ fn selection_reads_complete_active_records_in_order_from_one_snapshot() -> TestR
     writer.execute_batch("BEGIN IMMEDIATE; UPDATE works SET title='Uncommitted';")?;
     let selected = db.selected_references(&[b, a, b, a])?;
     assert_eq!(SqliteStore::read_selection(&path, &[b, a, b, a])?, selected);
+    assert_eq!(
+        SqliteStore::read_available(&path, &[b, a, ReferenceId(100), b, a])?,
+        selected
+    );
     assert_eq!(selected.len(), 4);
     assert_eq!(selected[0].bibliography, second.bibliography());
     assert_eq!(selected[1].bibliography, work);
@@ -47,6 +52,10 @@ fn selection_reads_complete_active_records_in_order_from_one_snapshot() -> TestR
     db.move_to_trash(&[b])?;
     assert!(db.selected_references(&[a, b]).is_err());
     assert!(SqliteStore::read_selection(&path, &[a, b]).is_err());
+    assert_eq!(
+        SqliteStore::read_available(&path, &[b, a, b])?,
+        selected[1..2]
+    );
     Ok(())
 }
 
@@ -66,5 +75,8 @@ fn large_selections_preserve_order_and_reject_a_stale_tail() -> TestResult {
     assert!(records.iter().map(|r| r.id).eq(ids.iter().copied()));
     ids.push(ReferenceId(1002));
     assert!(db.selected_references(&ids).is_err());
+    ids.insert(0, ReferenceId(1003));
+    ids.insert(500, ReferenceId(1004));
+    assert_eq!(SqliteStore::read_available(&path, &ids)?, records);
     Ok(())
 }
