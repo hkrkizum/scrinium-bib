@@ -111,6 +111,36 @@ fn typed<T: FromStr>(value: &str) -> MaybeTyped<T> {
         .unwrap_or_else(|_| MaybeTyped::String(value.to_owned()))
 }
 
+/// Extract a DOI from a resolver URL or a prefixed identifier.
+pub(crate) fn bare_doi(value: &str) -> &str {
+    [
+        "https://doi.org/",
+        "http://doi.org/",
+        "https://dx.doi.org/",
+        "http://dx.doi.org/",
+        "doi:",
+    ]
+    .iter()
+    .find_map(|prefix| {
+        value
+            .get(..prefix.len())
+            .filter(|s| s.eq_ignore_ascii_case(prefix))
+            .map(|_| value[prefix.len()..].trim())
+    })
+    .unwrap_or(value)
+}
+
+/// Choose the most precise reliable publication date and identify its source.
+/// An absent key denotes the publication year on the work itself.
+pub(crate) fn publication_date(
+    work: &Bibliography,
+    warn: &mut impl FnMut(&str),
+) -> Option<(hayagriva::types::Date, Option<&'static str>)> {
+    dates::issued(&Fields(work), warn)
+}
+
+pub(crate) use self::dates::{ISSUE_DATES, parse as parse_date};
+
 fn publication(item: &mut Entry, fields: &Fields<'_>, warn: &mut impl FnMut(&str)) {
     let work = fields.0;
     let publisher = fields.first("publisher").or_else(|| match work.kind {
@@ -165,21 +195,7 @@ fn publication(item: &mut Entry, fields: &Fields<'_>, warn: &mut impl FnMut(&str
         item.set_pmid(value.into());
     }
     if let Some(value) = work.doi.as_deref().and_then(nonempty) {
-        let bare = [
-            "https://doi.org/",
-            "http://doi.org/",
-            "https://dx.doi.org/",
-            "http://dx.doi.org/",
-            "doi:",
-        ]
-        .iter()
-        .find_map(|prefix| {
-            value
-                .get(..prefix.len())
-                .filter(|s| s.eq_ignore_ascii_case(prefix))
-                .map(|_| value[prefix.len()..].trim())
-        })
-        .unwrap_or(value);
+        let bare = bare_doi(value);
         item.set_doi(bare.into());
     }
     if let Some(value) = fields.first("language") {
@@ -258,7 +274,7 @@ pub fn entry(reference: &Reference, warnings: &mut Vec<Warning>) -> Result<Entry
             PersonRole::Translator,
         )]);
     }
-    if let Some(date) = dates::issued(&fields, &mut warn) {
+    if let Some((date, _)) = publication_date(work, &mut warn) {
         item.set_date(date);
     } else {
         warn("Missing year");

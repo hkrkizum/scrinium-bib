@@ -1,0 +1,335 @@
+//! Public CSL JSON keeps the source spelling and omits local data.
+use reference_citation::quarto::{prepare, valid_key};
+use reference_domain::{
+    Author, Bibliography, CitationKey, MetadataField, Reference, ReferenceId, ReferenceKind as K,
+};
+use serde_json::{Value, json};
+use std::{fs, thread};
+
+type Test<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+fn work(id: i64, key: &str) -> Test<Reference> {
+    Ok(Reference {
+        id: ReferenceId(id),
+        citation_key: CitationKey::new(key).ok_or("test key")?,
+        bibliography: Bibliography {
+            kind: K::JournalArticle,
+            title: "PHQ-9, HAM-D and \u{3ba}".into(),
+            authors: vec![
+                Author::Person {
+                    family: "\u{5c71}\u{7530}".into(),
+                    given: "\u{592a}\u{90ce}".into(),
+                },
+                Author::Organization("Acme Group, Inc.".into()),
+            ],
+            year: Some(2024),
+            container_title: Some("Journal of Fiction".into()),
+            doi: None,
+            pmid: None,
+            abstract_text: None,
+            metadata: Vec::new(),
+        },
+    })
+}
+
+fn add(r: &mut Reference, name: &str, value: &str) {
+    r.bibliography.metadata.push(MetadataField {
+        name: name.into(),
+        value: value.into(),
+        author: None,
+    });
+}
+
+#[test]
+fn csl_public_fields_and_dates_are_preserved_without_locators_or_local_data() -> Test {
+    let mut r = work(48, "study2024b")?;
+    r.bibliography.doi = Some("HTTPS://DOI.org/10.1234/A23.Z".into());
+    r.bibliography.pmid = Some("00123".into());
+    r.bibliography.abstract_text = Some("PRIVATE".into());
+    for (k, v) in [
+        ("publication-date", "2024 Feb 29"),
+        ("journal-abbreviation", "J Fict"),
+        ("language", "jpn"),
+        ("pages", "100-103"),
+        ("volume", "12"),
+        ("issue", "2"),
+        ("issn", "1234-5678"),
+        ("url", "https://example.org/doc"),
+        ("access-date", "20250324"),
+        ("PMID", "PRIVATE"),
+        ("doi", "PRIVATE"),
+        ("research-notes", "PRIVATE"),
+        ("notes", "PRIVATE"),
+        ("keyword", "PRIVATE"),
+        ("tag", "PRIVATE"),
+        ("file-attachments", "PRIVATE"),
+        ("locator", "PRIVATE"),
+        ("citation", "PRIVATE"),
+        ("manuscript", "PRIVATE"),
+        ("PRIVATE", "PRIVATE"),
+    ] {
+        add(&mut r, k, v);
+    }
+    r.bibliography.metadata.push(MetadataField {
+        name: "editor".into(),
+        value: "PRIVATE".into(),
+        author: Some(0),
+    });
+    let export = prepare(&[r])?;
+    assert!(export.errors().is_empty());
+    assert!(export.warnings().iter().any(|w| {
+        w.id == ReferenceId(48)
+            && w.message.starts_with("Omitted fields: ")
+            && w.message.contains("research-notes")
+            && w.message.contains("abstract")
+    }));
+    assert!(!format!("{export:?}").contains("PRIVATE"));
+    let data: Value = serde_json::from_str(export.json())?;
+    assert_eq!(
+        data,
+        json!([{
+            "id": "study2024b",
+            "type": "article-journal",
+            "title": "PHQ-9, HAM-D and \u{3ba}",
+            "author": [{"family":"\u{5c71}\u{7530}", "given":"\u{592a}\u{90ce}"}, {"literal":"Acme Group, Inc."}],
+            "issued":{"date-parts":[[2024,2,29]]},
+            "container-title":"Journal of Fiction",
+            "container-title-short":"J Fict",
+            "language":"ja",
+            "page":"100-103",
+            "volume":"12",
+            "issue":"2",
+            "ISSN":"1234-5678",
+            "DOI":"10.1234/A23.Z",
+            "PMID":"00123",
+            "URL":"https://example.org/doc",
+            "accessed":{"date-parts":[[2025,3,24]]},
+        }])
+    );
+    Ok(())
+}
+
+#[test]
+fn key_rules_match_plain_citation_copy_without_silent_rewrites() -> Test {
+    for key in [
+        "a",
+        "A.b_c-1",
+        "\u{5c71}\u{7530}2024",
+        "study:1",
+        "test/one",
+        "_ref",
+    ] {
+        assert!(valid_key(key), "{key}");
+    }
+    for bad in [
+        "", "a b", "a\n", "a--b", "end.", "fig-1", "tbl-test", "eq-x", "sec-1", "@name", "a{b}",
+        ";abc", "a,b", "a;b", "a]", "-foo", "a@b",
+    ] {
+        assert!(!valid_key(bad), "{bad}");
+    }
+    let mut blank = work(2, "good")?;
+    blank.bibliography.title = "   ".into();
+    let export = prepare(&[
+        work(1, "key")?,
+        blank,
+        work(3, "key")?,
+        work(4, "broken;")?,
+        work(4, "ok")?,
+    ])?;
+    let errors = export.errors();
+    for (id, msg) in [
+        (1, "Duplicate Quarto key"),
+        (2, "Missing title"),
+        (3, "Duplicate Quarto key"),
+        (4, "Invalid Quarto key"),
+        (4, "Duplicate reference"),
+    ] {
+        assert!(
+            errors
+                .iter()
+                .any(|w| w.id == ReferenceId(id) && w.message == msg)
+        );
+    }
+    let tmp = tempfile::tempdir()?;
+    assert!(export.save(&tmp.path().join("references.json")).is_err());
+    assert_eq!(fs::read_dir(tmp.path())?.count(), 0);
+    assert!(prepare(&[]).is_err());
+    Ok(())
+}
+
+#[test]
+fn all_kinds_serialize_and_inexact_types_are_reviewable() -> Test {
+    let mut works = Vec::new();
+    for (i, &kind) in K::ALL.iter().enumerate() {
+        let mut r = work(i as i64 + 1, &format!("source{i}"))?;
+        r.bibliography.kind = kind;
+        works.push(r);
+    }
+    let export = prepare(&works)?;
+    assert!(export.errors().is_empty());
+    let data: Vec<Value> = serde_json::from_str(export.json())?;
+    assert_eq!(data.len(), works.len());
+    for (row, r) in data.iter().zip(&works) {
+        assert_eq!(row["id"], r.citation_key.as_str());
+        let shape = row["type"].as_str().ok_or("missing type")?;
+        match r.bibliography.kind {
+            K::Dataset => assert_eq!(shape, "dataset"),
+            K::ComputerProgram => assert_eq!(shape, "software"),
+            K::Chapter => assert_eq!(shape, "chapter"),
+            K::MagazineArticle => assert_eq!(shape, "article-magazine"),
+            K::Book => assert_eq!(shape, "book"),
+            K::ConferencePaper => assert_eq!(shape, "paper-conference"),
+            K::DictionaryEntry => assert_eq!(shape, "entry-dictionary"),
+            K::Other => assert!(
+                export
+                    .warnings()
+                    .iter()
+                    .any(|w| w.id == r.id && w.message == "Approximate type: document")
+            ),
+            _ => assert!(!shape.is_empty()),
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn editors_keep_order_and_titles_and_dates_have_deterministic_precedence() -> Test {
+    let mut chapter = work(1, "sourceA")?;
+    chapter.bibliography.kind = K::Chapter;
+    chapter.bibliography.container_title = None;
+    chapter.bibliography.doi = Some("file:///PRIVATE".into());
+    for (k, v) in [
+        ("editor", "Family, Given"),
+        ("editor", "Acme, Inc.,"),
+        ("translator", "Institution"),
+        ("book-title", "Imaginary Book"),
+        ("isbn", "9780000000000"),
+        ("publisher", "Publisher"),
+        ("publisher", "Alternative"),
+        ("place", "Place"),
+        ("print-date", "2025-04"),
+        ("publication-date", "2024-01-02"),
+        ("url", "https://name:PRIVATE@example.org/doc"),
+    ] {
+        add(&mut chapter, k, v);
+    }
+    let mut b = work(2, "sourceB")?;
+    add(&mut b, "publication-date", "2024-02-30");
+    add(&mut b, "url", "file:///PRIVATE");
+    let export = prepare(&[chapter, b])?;
+    let rows: Vec<Value> = serde_json::from_str(export.json())?;
+    let a = &rows[0];
+    assert_eq!(
+        a["editor"],
+        json!([{"family":"Family","given":"Given"},{"literal":"Acme, Inc."}])
+    );
+    assert_eq!(a["translator"], json!([{"literal":"Institution"}]));
+    assert_eq!(a["container-title"], "Imaginary Book");
+    assert_eq!(a["publisher"], "Publisher");
+    assert_eq!(a["publisher-place"], "Place");
+    assert_eq!(a["issued"], json!({"date-parts":[[2025,4]]}));
+    assert_eq!(rows[1]["issued"], json!({"date-parts":[[2024]]}));
+    assert!(!format!("{export:?}").contains("PRIVATE"));
+    for (id, msg) in [
+        (1, "Invalid DOI"),
+        (1, "Multiple values: publisher"),
+        (2, "Unsafe or invalid URL"),
+        (2, "Invalid publication date"),
+    ] {
+        assert!(
+            export
+                .warnings()
+                .iter()
+                .any(|w| w.id == ReferenceId(id) && w.message == msg),
+            "{msg}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn export_is_an_immutable_snapshot_that_refuses_overwrite_and_concurrent_replacement() -> Test {
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("references.json");
+    let mut data = [work(1, "one")?];
+    let first = prepare(&data)?;
+    data[0].bibliography.title = "Corrected".into();
+    let second = prepare(&data)?;
+    assert_ne!(first.json(), second.json());
+    assert!(!path.exists());
+    assert!(first.save(&tmp.path().join("smoke.qmd")).is_err());
+    assert!(first.save(&tmp.path().join("absent/missing.json")).is_err());
+    assert_eq!(fs::read_dir(tmp.path())?.count(), 0);
+    let saved = thread::scope(|s| {
+        let a = s.spawn(|| first.save(&path));
+        let b = s.spawn(|| second.save(&path));
+        let a = a.join().map_err(|_| "first writer failed")?;
+        let b = b.join().map_err(|_| "second writer failed")?;
+        assert_ne!(a.is_ok(), b.is_ok());
+        Ok::<_, &str>(if a.is_ok() {
+            first.json()
+        } else {
+            second.json()
+        })
+    })?;
+    assert_eq!(fs::read_to_string(&path)?, saved);
+    assert!(first.save(&path).is_err());
+    assert_eq!(fs::read_to_string(&path)?, saved);
+    assert_eq!(fs::read_dir(tmp.path())?.count(), 1);
+    Ok(())
+}
+
+#[test]
+fn source_field_policy_covers_raw_dates_names_urls_and_scalar_fields() {
+    use reference_citation::quarto::public_field;
+    for name in [
+        "editor",
+        "series-editor",
+        "publisher",
+        "book-title",
+        "conference-date",
+        "url",
+        "access-date",
+        "print-date",
+        "publication-date",
+        "epub-date",
+        "language",
+        "pmcid",
+        "journal-abbreviation",
+        "pages",
+    ] {
+        assert!(public_field(name), "{name}");
+    }
+    for name in [
+        "",
+        "Editor",
+        "keyword",
+        "attachment",
+        "file-attachments",
+        "notes",
+        "research-notes",
+        "abstract",
+        "affiliation",
+        "record-number",
+        "locator",
+        "custom-private-field",
+    ] {
+        assert!(!public_field(name), "{name}");
+    }
+}
+
+#[test]
+fn plain_keys_do_not_collide_with_quarto_cross_references() {
+    for prefix in [
+        "FIG", "Tbl", "lst", "sec", "eq", "nte", "wrn", "cau", "tip", "imp", "prf", "rem", "sol",
+        "thm", "lem", "cor", "prp", "cnj", "def", "exm", "exr", "alg",
+    ] {
+        assert!(!valid_key(&format!("{prefix}-A")), "{prefix}");
+        assert!(valid_key(&format!("{prefix}_A")), "{prefix}");
+        assert!(valid_key(&format!("{prefix}1")), "{prefix}");
+    }
+    for ch in ":.#$%&-+?<>~/".chars() {
+        assert!(valid_key(&format!("study{ch}2024")));
+        assert!(!valid_key(&format!("study{ch}{ch}2024")));
+    }
+}

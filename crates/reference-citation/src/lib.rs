@@ -9,6 +9,7 @@ pub mod layout;
 pub mod mapping;
 pub mod output;
 pub mod public;
+pub mod quarto;
 pub mod similarity;
 pub mod validation;
 
