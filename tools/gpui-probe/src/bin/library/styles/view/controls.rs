@@ -435,6 +435,13 @@ impl Manager {
                     .label(label("style-make-default")),
             )
             .child(div().w(px(1.)).h(px(20.)).bg(rgb(LINE)).mx_1())
+            .child(
+                action("quarto-open", Action::Quarto, cx)
+                    .outline()
+                    .label(label("quarto-open"))
+                    .tooltip(label("quarto-heading"))
+                    .disabled(self.busy || self.sample || self.works.is_empty() || self.stale(cx)),
+            )
             .child(self.output_menu(false, cx))
             .child(self.output_menu(true, cx))
     }

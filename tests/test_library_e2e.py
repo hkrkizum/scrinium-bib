@@ -183,6 +183,7 @@ class Desktop:
 def run():
     from test_font_e2e import exercise_font
     from test_recovery_e2e import exercise_recovery
+    from test_writing_e2e import exercise_writing
 
     desktop = Desktop(sys.argv[1])
     if b"window id" in output("xprop", "-root", "_NET_SUPPORTING_WM_CHECK"):
@@ -198,6 +199,7 @@ def run():
             raise AssertionError("Failed to launch an isolated window manager")
         desktop.key("alt+m")  # Give the app and each dialog the full 1600x890.
         exercise(desktop)
+        exercise_writing(desktop)
         exercise_recovery(desktop)
         exercise_font(desktop)
 

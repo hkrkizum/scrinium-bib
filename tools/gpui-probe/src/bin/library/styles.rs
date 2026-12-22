@@ -10,6 +10,7 @@ mod launcher;
 mod manuscript;
 mod model;
 mod preflight;
+mod quarto;
 mod recommend;
 mod repository;
 #[cfg(test)]
@@ -121,6 +122,7 @@ impl Action {
                 self,
                 Self::Reload
                     | Self::Papers
+                    | Self::Quarto
                     | Self::UseSelection
                     | Self::Open(_)
                     | Self::Item(_)
@@ -567,6 +569,7 @@ impl Manager {
         cx.notify();
         match action {
             Action::Papers => self.papers(window, cx),
+            Action::Quarto => self.bibliography(window, cx),
             Action::Filter(f) => self.filters = f,
             Action::Reset => {
                 self.filters = Default::default();

@@ -55,6 +55,7 @@ fn preserve_ime_composition_before_any_locator_replacement() {
         Action::Reload,
         Action::UseSelection,
         Action::Papers,
+        Action::Quarto,
         Action::Open(3),
         Action::Item(2),
         Action::Move(2, 1),
