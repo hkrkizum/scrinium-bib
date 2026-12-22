@@ -54,8 +54,16 @@ def exercise_recovery(desktop):
         if result.exists():
             raise AssertionError("Preflight wrote output without confirmation")
         desktop.click(1530, 848)
+        # The file can appear while the progress message is still visible.
+        # The wizard ignores close requests until it enables Submit again.
         desktop.wait(
-            "saved result", lambda: result.is_file() and text_at(20, 834, 225, 30)
+            "completed backup or restore",
+            lambda: (
+                result.is_file()
+                and text_at(20, 834, 225, 30)
+                and min(desktop.pixels(1568, 845, 5, 5)) < 40
+                and not rejected()
+            ),
         )
 
     with desktop.start(path=desktop.db):
