@@ -51,7 +51,7 @@ impl LibraryView {
         let mut original = self.prefs.clone();
         let message = match config::library(&self.database) {
             Ok(fresh) => {
-                original.library = fresh;
+                original.library = fresh.for_window();
                 None
             }
             Err(_) => Some(("prefs-load-failed", ERROR)),

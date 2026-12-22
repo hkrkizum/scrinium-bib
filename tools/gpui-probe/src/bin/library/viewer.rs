@@ -32,13 +32,14 @@ fn pixel_size(width: f32, height: f32, target: RenderTarget) -> Option<(u32, u32
     Some((w, h.min(MAX_PIXELS / w)))
 }
 
-// When the page already exceeds the raster budget, detail tiles provide the
-// readable pixels. Keep the underlying preview at half resolution per axis.
+// Use full-resolution tiles for large width/zoom targets and for pages
+// exceeding the raster budget. Page fit keeps its full uncapped preview.
 fn preview_size(width: u32, height: u32, target: RenderTarget) -> (u32, u32) {
-    if width * height > 1_000_000
-        && target.width > width + 1
-        && target.max_height.is_none_or(|limit| limit > height + 1)
-    {
+    let pixels = width * height;
+    let wide = target.max_height.is_none() && pixels > 2_400_000;
+    let capped =
+        target.width > width + 1 && target.max_height.is_none_or(|limit| limit > height + 1);
+    if wide || (pixels > 1_000_000 && capped) {
         (width.div_ceil(2), height.div_ceil(2))
     } else {
         (width, height)
@@ -997,13 +998,15 @@ mod tests {
     }
 
     #[test]
-    fn only_shrink_the_fallback_when_full_resolution_tiles_are_needed() -> Result<(), &'static str>
-    {
+    fn shrink_the_fallback_for_wide_and_high_zoom_pages() -> Result<(), &'static str> {
         let zoom = Scale::Zoom(4096.).target(4096., 780., 1.);
         let (w, h) = pixel_size(600., 800., zoom).ok_or("invalid size")?;
         assert_eq!(preview_size(w, h, zoom), (w.div_ceil(2), h.div_ceil(2)));
         let width = Scale::Width.target(1572., 780., 1.);
-        assert_eq!(preview_size(1572, 2096, width), (1572, 2096));
+        assert_eq!(preview_size(1572, 2096, width), (786, 1048));
+        let small = Scale::Width.target(1200., 780., 1.);
+        assert_eq!(preview_size(1200, 2000, small), (1200, 2000));
+        assert_eq!(preview_size(1200, 2001, small), (600, 1001));
         let page = Scale::Page.target(2800., 2048., 1.);
         assert_eq!(preview_size(1536, 2048, page), (1536, 2048));
         assert_eq!(preview_size(1, 4096, zoom), (1, 4096));

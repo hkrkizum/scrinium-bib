@@ -294,6 +294,44 @@ fn font_family_is_device_only_and_round_trips_without_changing_legacy_defaults()
 }
 
 #[test]
+fn window_preferences_release_saved_sets_without_removing_them_on_disk() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    update_library(&db, |settings| {
+        settings
+            .views
+            .insert("Reading".into(), crate::saved_views::test_view());
+        settings
+            .papers
+            .insert("Draft".into(), crate::papers::sample_paper());
+        settings.style_title = "Original".into();
+        settings.copy_format = "at".into();
+        Ok(())
+    })?;
+    let mut prefs = Preferences {
+        library: library(&db)?.for_window(),
+        ..Default::default()
+    };
+    assert!(prefs.library.views.is_empty());
+    assert!(prefs.library.papers.is_empty());
+    assert_eq!(prefs.library.style_title, "Original");
+    assert_eq!(prefs.library.copy_format, "at");
+    prefs.library.copy_format = "quarto".into();
+    update_library(&db, |settings| {
+        settings
+            .papers
+            .insert("New".into(), crate::papers::sample_paper());
+        Ok(())
+    })?;
+    save_in(dir.path(), &db, prefs)?;
+    let fresh = library(&db)?;
+    assert_eq!(fresh.papers.len(), 2);
+    assert_eq!(fresh.views.len(), 1);
+    assert_eq!(fresh.copy_format, "quarto");
+    Ok(())
+}
+
+#[test]
 fn new_writing_data_keeps_the_legacy_file_and_survives_every_snapshot()
 -> Result<(), Box<dyn std::error::Error>> {
     use reference_storage::SqliteStore;
