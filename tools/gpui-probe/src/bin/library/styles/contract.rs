@@ -44,6 +44,8 @@ pub(super) enum Action {
     Reload,
     UseSelection,
     Preflight(bool),
+    Papers,
+    Quarto,
     Select(String),
     Favorite(String),
     Pin,

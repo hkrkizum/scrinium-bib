@@ -292,3 +292,135 @@ fn font_family_is_device_only_and_round_trips_without_changing_legacy_defaults()
     }
     Ok(())
 }
+
+#[test]
+fn window_preferences_release_saved_sets_without_removing_them_on_disk() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    update_library(&db, |settings| {
+        settings
+            .views
+            .insert("Reading".into(), crate::saved_views::test_view());
+        settings
+            .papers
+            .insert("Draft".into(), crate::papers::sample_paper());
+        settings.style_title = "Original".into();
+        settings.copy_format = "at".into();
+        Ok(())
+    })?;
+    let mut prefs = Preferences {
+        library: library(&db)?.for_window(),
+        ..Default::default()
+    };
+    assert!(prefs.library.views.is_empty());
+    assert!(prefs.library.papers.is_empty());
+    assert_eq!(prefs.library.style_title, "Original");
+    assert_eq!(prefs.library.copy_format, "at");
+    prefs.library.copy_format = "quarto".into();
+    update_library(&db, |settings| {
+        settings
+            .papers
+            .insert("New".into(), crate::papers::sample_paper());
+        Ok(())
+    })?;
+    save_in(dir.path(), &db, prefs)?;
+    let fresh = library(&db)?;
+    assert_eq!(fresh.papers.len(), 2);
+    assert_eq!(fresh.views.len(), 1);
+    assert_eq!(fresh.copy_format, "quarto");
+    Ok(())
+}
+
+#[test]
+fn new_writing_data_keeps_the_legacy_file_and_survives_every_snapshot()
+-> Result<(), Box<dyn std::error::Error>> {
+    use reference_storage::SqliteStore;
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let store = SqliteStore::open(&db)?;
+    let path = library_path(&db);
+    let original = "# Keep this comment\ncopy_format = 'quarto'\n[searches]\nTrial = 'year:2020'\n";
+    fs::write(&path, original)?;
+    let legacy = library(&db)?;
+    assert!(legacy.views.is_empty() && legacy.papers.is_empty());
+    let old_toml = toml::to_string(&legacy)?;
+    assert!(!old_toml.contains("[views") && !old_toml.contains("[papers"));
+    let name = "Study";
+    update_library(&db, |settings| {
+        settings
+            .views
+            .insert(name.into(), crate::saved_views::test_view());
+        Ok(())
+    })?;
+    let previous = dir.path().join("library.toml.before-writing");
+    assert_eq!(fs::read_to_string(&previous)?, original);
+    update_library(&db, |settings| {
+        settings
+            .papers
+            .insert(name.into(), crate::papers::sample_paper());
+        Ok(())
+    })?;
+    assert_eq!(fs::read_to_string(&previous)?, original);
+    let expected = library(&db)?;
+    assert_eq!(expected.searches, legacy.searches);
+    assert_eq!(expected.papers.len(), 1);
+    assert_eq!(expected.views.len(), 1);
+    let mut prefs = Preferences {
+        library: expected.clone(),
+        ..Default::default()
+    };
+    let destination = dir.path().join("prefs-export.toml");
+    export(&destination, &prefs)?;
+    assert!(import(&destination)?.library.papers.is_empty());
+    assert!(import(&destination)?.library.views.is_empty());
+    prefs.library = legacy;
+    assert_eq!(save_in(dir.path(), &db, prefs)?.library, expected);
+    for mode in ["full", "auto"] {
+        let backup = dir.path().join(mode);
+        if mode == "auto" {
+            store.automatic_backup(&backup)?;
+        } else {
+            store.full_backup(&backup, false, |_, _| {})?;
+        }
+        let restored = dir.path().join(format!("restore-{mode}"));
+        SqliteStore::restore_snapshot(&backup, &restored, &Default::default())?;
+        assert_eq!(library(&restored.join("library.sqlite3"))?, expected);
+    }
+    Ok(())
+}
+
+#[test]
+fn writing_migration_does_not_replace_a_previous_copy_or_commit_invalid_records() -> io::Result<()>
+{
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("other.sqlite3");
+    let path = library_path(&db);
+    let copy = dir.path().join("other.sqlite3.library.toml.before-writing");
+    fs::write(&path, "config_version = 1")?;
+    fs::write(&copy, "Do not overwrite")?;
+    assert!(
+        update_library(&db, |settings| {
+            settings
+                .papers
+                .insert(" ".into(), crate::papers::sample_paper());
+            Ok(())
+        })
+        .is_err()
+    );
+    assert_eq!(fs::read_to_string(&path)?, "config_version = 1");
+    update_library(&db, |settings| {
+        settings
+            .papers
+            .insert("Paper".into(), crate::papers::sample_paper());
+        Ok(())
+    })?;
+    assert_eq!(fs::read_to_string(copy)?, "Do not overwrite");
+    assert_eq!(
+        fs::read_to_string(
+            dir.path()
+                .join("other.sqlite3.library.toml.before-writing.1")
+        )?,
+        "config_version = 1"
+    );
+    Ok(())
+}

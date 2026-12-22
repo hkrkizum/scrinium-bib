@@ -1,0 +1,165 @@
+use super::*;
+use crate::{config, layout::Layout};
+use reference_domain::{Label, LabelId, LabelKind};
+
+type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+fn group() -> Label {
+    Label {
+        id: LabelId(41),
+        kind: LabelKind::Tag,
+        name: "Field".into(),
+    }
+}
+
+fn applied() -> Query {
+    Query {
+        field: SearchField::Advanced,
+        term: "(title:Bird OR title:Tree)\nAND NOT tag:Test".into(),
+        pdf: PdfFilter::Without,
+        sort: SearchSort::YearDescending,
+        scope: Scope::Label(group().id),
+        offset: 154,
+        limit: 300,
+        generation: 555,
+    }
+}
+
+#[test]
+fn reopen_named_view_restores_filters_and_order_without_pane_or_page_state() -> TestResult {
+    let folder = tempfile::tempdir()?;
+    let db = folder.path().join("library.sqlite3");
+    let original = applied();
+    let mut layout = Layout::load(&db);
+    layout.columns.swap(1, 3);
+    layout.columns[1].width = 342;
+    layout.columns[0].visible = false;
+    let saved = SavedView::capture(&original, &[group()], &layout)?;
+    config::update_library(&db, |cfg| {
+        cfg.searches.insert("Bird".into(), "title:Bird".into());
+        cfg.views.insert("Bird".into(), saved);
+        Ok(())
+    })?;
+    let mut other = Layout::load(&db);
+    other.right = 442;
+    other.columns.reverse();
+    other.save()?;
+    let cfg = config::library(&db)?;
+    let saved = &cfg.views["Bird"];
+    let renamed = Label {
+        name: "Research".into(),
+        ..group()
+    };
+    let query = saved.query(&[renamed])?;
+    assert_eq!(query.scope, original.scope);
+    assert_eq!(query.field, original.field);
+    assert_eq!(query.term, original.term);
+    assert_eq!(query.pdf, original.pdf);
+    assert_eq!(query.sort, original.sort);
+    assert_eq!(query.offset, 0);
+    assert_eq!(query.limit, crate::pagination::PAGE_SIZE);
+    assert_eq!(query.generation, 0);
+    let restored = saved.restore_layout(&db, &other, "Bird")?;
+    assert_eq!(restored.columns, layout.columns);
+    assert_eq!(restored.right, other.right);
+    assert_eq!(Layout::load(&db).columns, layout.columns);
+    assert_eq!(cfg.searches["Bird"], "title:Bird");
+    assert!(
+        config::library(&folder.path().join("other.sqlite3"))?
+            .views
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[test]
+fn a_missing_scope_or_changed_source_never_opens_all_works() -> TestResult {
+    let folder = tempfile::tempdir()?;
+    let db = folder.path().join("library.sqlite3");
+    let layout = Layout::load(&db);
+    let mut view = SavedView::capture(&applied(), &[group()], &layout)?;
+    assert!(view.query(&[]).is_err());
+    assert!(
+        view.query(&[Label {
+            id: LabelId(42),
+            ..group()
+        }])
+        .is_err()
+    );
+    assert!(
+        view.query(&[Label {
+            kind: LabelKind::Collection,
+            ..group()
+        }])
+        .is_err()
+    );
+    assert!(SavedView::capture(&applied(), &[], &layout).is_err());
+    config::update_library(&db, |cfg| {
+        cfg.views.insert("Changed".into(), test_view());
+        Ok(())
+    })?;
+    assert!(view.restore_layout(&db, &layout, "Changed").is_err());
+    assert!(config::library(&db)?.list.is_none());
+    view.filters.term = "title:/[/".into();
+    assert!(view.query(&[group()]).is_err());
+    view.columns[1] = view.columns[0].clone();
+    assert!(!view.valid());
+    Ok(())
+}
+
+#[test]
+fn all_literal_search_modes_and_scope_types_round_trip_exactly() -> TestResult {
+    let mut query = applied();
+    for (scope, pdf) in [
+        (Scope::All, PdfFilter::All),
+        (Scope::Trash, PdfFilter::With),
+        (Scope::Label(group().id), PdfFilter::Without),
+    ] {
+        query.scope = scope;
+        query.pdf = pdf;
+        for field in [
+            SearchField::Title,
+            SearchField::Author,
+            SearchField::Container,
+            SearchField::Year,
+            SearchField::Doi,
+            SearchField::Pmid,
+            SearchField::Abstract,
+            SearchField::Tag,
+            SearchField::CitationKey,
+        ] {
+            query.field = field;
+            query.term = "  A OR B  ".into();
+            let saved = Filters::capture(&query, Some(&group()))?;
+            let loaded: Filters = toml::from_str(&toml::to_string(&saved)?)?;
+            let restored = loaded.query();
+            assert_eq!(restored.term, query.term);
+            assert_eq!(restored.scope, scope);
+            assert_eq!(restored.pdf, pdf);
+            assert_eq!(restored.field, field);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn invalid_layout_or_ambiguous_text_cannot_be_saved() {
+    let view = test_view();
+    let mut broken = view.clone();
+    broken.columns.retain(|col| col.name != "title");
+    assert!(!broken.valid());
+    let mut broken = view.clone();
+    broken.columns[0].width = 0;
+    assert!(!broken.valid());
+    let mut broken = view.clone();
+    broken.columns[0].name = "unknown".into();
+    assert!(!broken.valid());
+    for text in ["bad\ntext", "bad\ttext", "bad\0text"] {
+        let mut broken = view.clone();
+        broken.filters.term = text.into();
+        assert!(!broken.valid());
+    }
+    assert!(!Origin::View(" name ".into()).valid());
+    assert!(!Origin::View("a".repeat(121)).valid());
+    assert!(view.valid());
+}

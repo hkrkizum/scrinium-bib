@@ -80,16 +80,41 @@ impl Picks {
                 self.ids.retain(|id| *id != target);
             }
         }
+        self.compact();
     }
 
     pub fn retain(&mut self, ids: &[ReferenceId]) {
         if self.ids.is_empty() {
             return;
         }
-        let visible: HashSet<_> = ids.iter().copied().collect();
-        self.ids.retain(|id| visible.contains(id));
-        self.members.retain(|id| visible.contains(id));
-        self.anchor = self.anchor.filter(|id| visible.contains(id));
+        // The common single-row case needs no allocation. For a range, hash
+        // only matching picks instead of duplicating the entire result set.
+        if self.ids.len() == 1 {
+            self.members.retain(|id| ids.contains(id));
+        } else {
+            self.members = ids
+                .iter()
+                .copied()
+                .filter(|id| self.members.contains(id))
+                .collect();
+        }
+        self.ids.retain(|id| self.members.contains(id));
+        // A toggled-off anchor can still start the next Shift selection.
+        self.anchor = self
+            .anchor
+            .filter(|id| self.members.contains(id) || ids.contains(id));
+        self.compact();
+    }
+
+    fn compact(&mut self) {
+        // Keep headroom for nearby Shift selections, but release large ranges.
+        let limit = self.ids.len().max(64).saturating_mul(4);
+        if self.ids.capacity() > limit {
+            self.ids.shrink_to_fit();
+        }
+        if self.members.capacity() > limit {
+            self.members.shrink_to_fit();
+        }
     }
 }
 
@@ -420,6 +445,45 @@ mod tests {
         assert_eq!(move_to("home", 99_999, 100_000, 17), Some(0));
         assert_eq!(move_to("up", 0, 0, 17), None);
     }
+    #[test]
+    fn reducing_a_large_selection_releases_order_and_membership_capacity() {
+        let ids: Vec<_> = (1..=100_000).map(ReferenceId).collect();
+        for by_filter in [true, false] {
+            let mut picks = Picks::default();
+            picks.pick(&ids, 0, false, false);
+            picks.pick(&ids, 99_999, true, false);
+            assert_eq!(picks.ids.len(), 100_000);
+            if by_filter {
+                picks.retain(&ids[..1]);
+            } else {
+                picks.pick(&ids, 0, false, false);
+            }
+            assert_eq!(picks.ids, [ids[0]]);
+            assert!(picks.contains(ids[0]));
+            assert!(!picks.contains(ids[1]));
+            assert!(picks.ids.capacity() <= 256);
+            assert!(picks.members.capacity() <= 256);
+        }
+    }
+
+    #[test]
+    fn filtering_preserves_a_visible_toggled_anchor_and_drops_a_hidden_one() {
+        let ids = [ReferenceId(3), ReferenceId(1), ReferenceId(2)];
+        let mut picks = Picks::default();
+        picks.pick(&ids, 0, false, false);
+        picks.pick(&ids, 1, false, true);
+        picks.pick(&ids, 1, false, true);
+        picks.retain(&ids);
+        assert_eq!(picks.ids, [ids[0]]);
+        picks.pick(&ids, 2, true, false);
+        assert_eq!(picks.ids, [ids[1], ids[2]]);
+        picks.retain(&ids[2..]);
+        assert_eq!(picks.anchor, None);
+        picks.retain(&ids[..2]);
+        assert!(picks.ids.is_empty());
+        assert!(!picks.contains(ids[2]));
+    }
+
     #[test]
     fn citations_keep_individual_and_reverse_range_selection_order() {
         let ids = [ReferenceId(3), ReferenceId(1), ReferenceId(2)];

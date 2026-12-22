@@ -37,6 +37,15 @@ impl AppConfig {
 }
 
 impl LibraryConfig {
+    /// Shelf and view dialogs read their own fresh settings on demand. Do not
+    /// keep every manuscript in memory or clone it into each settings draft.
+    /// Saving preferences merges the latest on-disk data under the write lock.
+    pub(super) fn for_window(mut self) -> Self {
+        self.papers.clear();
+        self.views.clear();
+        self
+    }
+
     pub(super) fn blank(&self) -> Draft {
         Draft {
             kind: ReferenceKind::from_code(&self.default_kind),
@@ -56,7 +65,7 @@ impl Preferences {
         }
         Self {
             app: app.unwrap_or_default(),
-            library: library.unwrap_or_default(),
+            library: library.unwrap_or_default().for_window(),
         }
     }
 }
@@ -95,7 +104,8 @@ impl LibraryView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> io::Result<()> {
-        let next = config::save(&self.database, prefs)?;
+        let mut next = config::save(&self.database, prefs)?;
+        next.library = next.library.for_window();
         let old = std::mem::replace(&mut self.prefs, next);
         if old.library.default_kind != self.prefs.library.default_kind
             && self.editing.is_none()

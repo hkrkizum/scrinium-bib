@@ -354,3 +354,11 @@ run         = "nu --no-config-file scripts/create_pr.nu"
 description = "Test pull requests offline with a temporary Git remote"
 hide        = true
 run         = "nu --no-config-file scripts/test-create-pr.nu"
+
+[tasks."test:quarto"]
+description = "Render an offline Quarto manuscript and check HTML and DOCX citations"
+run = '''
+cargo build --locked -p reference-citation --example quarto_fixture
+let dir = cargo metadata --locked --no-deps --format-version 1 | from json | get target_directory
+python3 tests/test_quarto.py ($dir | path join debug examples quarto_fixture)
+'''

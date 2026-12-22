@@ -32,6 +32,20 @@ fn pixel_size(width: f32, height: f32, target: RenderTarget) -> Option<(u32, u32
     Some((w, h.min(MAX_PIXELS / w)))
 }
 
+// Use full-resolution tiles for large width/zoom targets and for pages
+// exceeding the raster budget. Page fit keeps its full uncapped preview.
+fn preview_size(width: u32, height: u32, target: RenderTarget) -> (u32, u32) {
+    let pixels = width * height;
+    let wide = target.max_height.is_none() && pixels > 2_400_000;
+    let capped =
+        target.width > width + 1 && target.max_height.is_none_or(|limit| limit > height + 1);
+    if wide || (pixels > 1_000_000 && capped) {
+        (width.div_ceil(2), height.div_ceil(2))
+    } else {
+        (width, height)
+    }
+}
+
 fn page_index(input: &str, total: usize) -> Option<usize> {
     input
         .trim()
@@ -137,6 +151,7 @@ fn serve_requests(
 
 struct Raster {
     image: Arc<RenderImage>,
+    preview_size: (u32, u32),
     tiles: tiles::Tiles,
     ratio: f32,
     text: String,
@@ -173,6 +188,18 @@ impl Scale {
 // preceding one while an image is pending or shorter than the viewport.
 fn slot_height(height: f32, image: Option<f32>) -> f32 {
     height.max(image.unwrap_or_default()) + 12.
+}
+
+fn page_range(
+    current: usize,
+    count: usize,
+    height: f32,
+    offset: f32,
+    image: Option<f32>,
+) -> std::ops::Range<usize> {
+    // Wait for actual page geometry, then prefetch one viewport ahead.
+    let near_end = image.is_some() && slot_height(height, image) <= offset + 2. * height;
+    current..(current + 1 + usize::from(near_end)).min(count)
 }
 
 #[derive(Default)]
@@ -420,6 +447,7 @@ impl Reader {
             Reply::Image {
                 width,
                 height,
+                glyph_size,
                 text,
                 glyphs,
             } => {
@@ -434,10 +462,13 @@ impl Reader {
                 };
                 // GPUI RenderImage expects BGRA. PDFium byte reversal is disabled.
                 let image = Arc::new(RenderImage::new([image::Frame::new(data)]));
+                let preview_size = (width, height);
+                let (width, height) = glyph_size.unwrap_or(preview_size);
                 self.cache.insert(
                     index,
                     Raster {
                         image,
+                        preview_size,
                         tiles: tiles::Tiles::default(),
                         ratio: height as f32 / width as f32,
                         text,
@@ -523,8 +554,20 @@ impl Reader {
     }
 
     fn fetch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let end = (self.current + 2).min(self.count);
-        let wanted = self.pages.request(self.current..end);
+        let height = content_height(window);
+        let image = self.cache.get(&self.current).map(|raster| {
+            self.scale
+                .display_width(self.logical_width(window), height, raster.ratio)
+                * raster.ratio
+        });
+        let offset = self.list.logical_scroll_top().offset_in_item;
+        let wanted = self.pages.request(page_range(
+            self.current,
+            self.count,
+            height,
+            f32::from(offset),
+            image,
+        ));
         self.cache.retain(|i, raster| {
             if !self.pages.wanted(*i) {
                 raster.tiles.release(window, cx);
@@ -772,7 +815,12 @@ impl Reader {
                         .h(px(width * raster.ratio))
                         .shadow_md()
                         .child(img(raster.image.clone()).size_full())
-                        .child(raster.tiles.canvas(index, raster.layer.clone(), cx))
+                        .child(raster.tiles.canvas(
+                            index,
+                            raster.layer.clone(),
+                            raster.preview_size,
+                            cx,
+                        ))
                         .child(self.overlay(index, raster.layer.clone(), cx)),
                 )
         } else {
@@ -947,6 +995,31 @@ mod tests {
             pixel_size(60., 9_000., Scale::Width.target(4_000., 800., 1.))
                 .is_some_and(|(w, h)| w * h <= MAX_PIXELS)
         );
+    }
+
+    #[test]
+    fn shrink_the_fallback_for_wide_and_high_zoom_pages() -> Result<(), &'static str> {
+        let zoom = Scale::Zoom(4096.).target(4096., 780., 1.);
+        let (w, h) = pixel_size(600., 800., zoom).ok_or("invalid size")?;
+        assert_eq!(preview_size(w, h, zoom), (w.div_ceil(2), h.div_ceil(2)));
+        let width = Scale::Width.target(1572., 780., 1.);
+        assert_eq!(preview_size(1572, 2096, width), (786, 1048));
+        let small = Scale::Width.target(1200., 780., 1.);
+        assert_eq!(preview_size(1200, 2000, small), (1200, 2000));
+        assert_eq!(preview_size(1200, 2001, small), (600, 1001));
+        let page = Scale::Page.target(2800., 2048., 1.);
+        assert_eq!(preview_size(1536, 2048, page), (1536, 2048));
+        assert_eq!(preview_size(1, 4096, zoom), (1, 4096));
+        Ok(())
+    }
+
+    #[test]
+    fn prefetch_only_as_the_next_page_approaches_the_viewport() {
+        assert_eq!(page_range(3, 6, 780., 0., None), 3..4);
+        assert_eq!(page_range(3, 6, 780., 0., Some(780.)), 3..5);
+        assert_eq!(page_range(3, 6, 780., 0., Some(5373.)), 3..4);
+        assert_eq!(page_range(3, 6, 780., 3900., Some(5373.)), 3..5);
+        assert_eq!(page_range(5, 6, 780., 0., Some(780.)), 5..6);
     }
 
     #[test]

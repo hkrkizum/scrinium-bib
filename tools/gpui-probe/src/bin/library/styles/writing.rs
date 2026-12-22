@@ -1,0 +1,173 @@
+//! Library-local, named citation sets. Live sources suggest changes only.
+mod dialog;
+#[cfg(test)]
+mod tests;
+
+use super::{Catalog, Manager, SqliteStore, batch, config, label};
+use crate::papers::{Paper, Review};
+use reference_domain::Reference;
+use std::{collections::BTreeMap, io, path::Path};
+
+/// An external selection starts a new work session. In-window refresh and
+/// explicit selection corrections instead preserve the manuscript binding.
+pub(super) enum Reload {
+    Launch,
+    Reconcile,
+}
+
+impl Reload {
+    /// Compute before reconciliation, but only detach after a successful read.
+    pub(super) fn retains_paper(&self, sample: bool, batch: bool) -> bool {
+        matches!(self, Self::Reconcile) && !sample && !batch
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct Active {
+    pub(super) name: String,
+    paper: Paper,
+}
+
+impl Active {
+    fn current(&self, saved: &BTreeMap<String, Paper>) -> bool {
+        saved.get(&self.name) == Some(&self.paper)
+    }
+}
+
+fn write(
+    db: &Path,
+    name: &str,
+    expected: Option<&Paper>,
+    replacement: Option<&Paper>,
+) -> io::Result<()> {
+    config::update_library(db, |library| {
+        if library.papers.get(name) != expected {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        if let Some(paper) = replacement {
+            library.papers.insert(name.into(), paper.clone());
+        } else {
+            library.papers.remove(name);
+        }
+        Ok(())
+    })
+}
+
+pub(super) fn unchanged(db: &Path, works: &[Reference]) -> bool {
+    let ids = works.iter().map(|r| r.id).collect::<Vec<_>>();
+    !ids.is_empty() && SqliteStore::read_selection(db, &ids).is_ok_and(|rows| rows == works)
+}
+
+// Compare the actual target revisions: a second change while reviewing must
+// not be accepted just because the replacement is also newer than the pin.
+#[derive(Debug, PartialEq, Eq)]
+enum StyleState {
+    Ready,
+    Changed(String),
+    Fallback { id: String, revision: String },
+    Unavailable,
+}
+
+impl StyleState {
+    fn style_id<'a>(&'a self, paper: &'a Paper) -> Option<&'a str> {
+        match self {
+            Self::Ready | Self::Changed(_) => Some(&paper.style),
+            Self::Fallback { id, .. } => Some(id),
+            Self::Unavailable => None,
+        }
+    }
+}
+
+fn availability(catalog: &Catalog, paper: &Paper, fallback: &str) -> StyleState {
+    match catalog.resolve(&paper.style) {
+        Ok(current) if current.revision == paper.revision => StyleState::Ready,
+        Ok(current) => StyleState::Changed(current.revision),
+        Err(_) => match catalog.resolve(fallback) {
+            Ok(current) => StyleState::Fallback {
+                id: fallback.into(),
+                revision: current.revision,
+            },
+            Err(_) => StyleState::Unavailable,
+        },
+    }
+}
+
+#[derive(PartialEq)]
+struct Comparison {
+    review: Review,
+    source_error: Option<&'static str>,
+    style: StyleState,
+}
+
+fn compare(
+    db: &Path,
+    paper: &Paper,
+    catalog: &Catalog,
+    fallback: &str,
+) -> Result<Comparison, &'static str> {
+    let source = paper
+        .origin
+        .as_ref()
+        .map(|origin| batch::live_ids(db, origin))
+        .transpose();
+    let (ids, source_error) = match source {
+        Ok(ids) => (ids, None),
+        Err(message) => (None, Some(message)),
+    };
+    Ok(Comparison {
+        review: paper
+            .review(db, ids.as_deref())
+            .map_err(|_| "paper-read-error")?,
+        style: availability(catalog, paper, fallback),
+        source_error,
+    })
+}
+
+fn empty_notice(review: &Review) -> Option<&'static str> {
+    if !review.works.is_empty() {
+        None
+    } else if review.added.is_empty() {
+        Some("paper-no-items")
+    } else {
+        Some("paper-only-new")
+    }
+}
+
+// Refuse before overwriting the working copy when the main window could no
+// longer render the approved manuscript.
+fn activation_error(db: &Path, active_db: &Path, ready: bool, trash: bool) -> Option<&'static str> {
+    if db != active_db || !ready {
+        Some("paper-stale")
+    } else {
+        trash.then_some("paper-trash")
+    }
+}
+
+fn resolve_members(mut review: Review, include_new: bool) -> Option<(Vec<Reference>, Vec<String>)> {
+    if include_new {
+        review.works.append(&mut review.added);
+        review.pages.resize(review.works.len(), String::new());
+    }
+    (1..=1_000)
+        .contains(&review.works.len())
+        .then_some((review.works, review.pages))
+}
+
+impl Manager {
+    fn capture(&self) -> Option<Paper> {
+        let origin = self
+            .runtime
+            .paper
+            .as_ref()
+            .and_then(|active| active.paper.origin.clone())
+            .or_else(|| self.runtime.batch.as_ref().and_then(batch::Source::origin));
+        Paper::capture(
+            &self.works,
+            &self.pages,
+            &self.selected,
+            &self.runtime.rendered_revision,
+            &self.locale,
+            origin,
+        )
+    }
+}

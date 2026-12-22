@@ -71,6 +71,58 @@ fn new_library_is_exclusive_and_open_cannot_initialize_a_foreign_file() -> TestR
 }
 
 #[test]
+fn relocated_manuscript_retains_the_original_reference_and_view() -> TestResult {
+    let root = tempfile::tempdir()?;
+    let db = root.path().join("writing.sqlite3");
+    let mut store = SqliteStore::open(&db)?;
+    let key = CitationKey::new("study").ok_or("invalid key")?;
+    let id = store
+        .insert(
+            &key,
+            &Bibliography {
+                kind: ReferenceKind::JournalArticle,
+                title: "Orbit".into(),
+                authors: vec![],
+                year: Some(2025),
+                doi: None,
+                pmid: None,
+                abstract_text: None,
+                container_title: None,
+                metadata: vec![],
+            },
+        )?
+        .ok_or("key already used")?;
+    let works = store.list()?;
+    let name = "Reading";
+    let paper = crate::papers::Paper::capture(
+        &works,
+        &["45".into()],
+        "style-id",
+        &"c".repeat(64),
+        "",
+        Some(crate::saved_views::Origin::View(name.into())),
+    )
+    .ok_or("invalid paper")?;
+    crate::config::update_library(&db, |cfg| {
+        cfg.papers.insert("Article".into(), paper.clone());
+        cfg.views
+            .insert(name.into(), crate::saved_views::test_view());
+        Ok(())
+    })?;
+    let dest = root.path().join("new-library");
+    fs::create_dir(&dest)?;
+    let path = relocate(&db, &dest)?.database;
+    let saved = crate::config::library(&path)?;
+    assert_eq!(saved.views[name], crate::saved_views::test_view());
+    assert_eq!(saved.papers["Article"], paper);
+    let review = saved.papers["Article"].review(&path, Some(&[id]))?;
+    assert_eq!(review.works, works);
+    assert_eq!(review.pages, ["45"]);
+    assert!(review.changed.is_empty());
+    Ok(())
+}
+
+#[test]
 fn relocate_verifies_copies_and_preserves_the_original_database() -> TestResult {
     let root = tempfile::tempdir()?;
     let db = root.path().join("original.sqlite3");

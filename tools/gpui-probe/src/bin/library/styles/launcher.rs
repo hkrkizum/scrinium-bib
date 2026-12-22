@@ -1,7 +1,7 @@
 //! Open the manager or format a snapshot directly from the library.
 use super::{
     Catalog, Choice, LibraryView, Manager, Output, ReferenceId, SqliteStore, catalog_dir, copy,
-    document, format, label, model::pinned,
+    document, format, label, model::pinned, writing::Reload,
 };
 use gpui::{Bounds, Context, Window, WindowBounds, WindowOptions, prelude::*, px, size};
 use gpui_kit::component::{
@@ -209,7 +209,14 @@ impl LibraryView {
                     w.activate_window();
                     if manuscript_requested(&ids, batch.is_some()) {
                         entity.update(cx, |this, cx| {
-                            this.reload(ids.clone(), selection.clone(), batch.clone(), w, cx)
+                            this.reload(
+                                ids.clone(),
+                                selection.clone(),
+                                batch.clone(),
+                                Reload::Launch,
+                                w,
+                                cx,
+                            )
                         });
                     }
                 })
@@ -234,7 +241,9 @@ impl LibraryView {
         let opening = gpui_kit::open_window(options, cx, move |w, cx| {
             w.set_window_title(label("style-manager"));
             let view = cx.new(|cx| Manager::new(owner, main, db, choice, w, cx));
-            view.update(cx, |this, cx| this.reload(ids, selection, batch, w, cx));
+            view.update(cx, |this, cx| {
+                this.reload(ids, selection, batch, Reload::Launch, w, cx)
+            });
             view
         });
         cx.spawn(async move |view, cx| {

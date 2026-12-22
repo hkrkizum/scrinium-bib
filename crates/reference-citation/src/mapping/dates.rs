@@ -18,7 +18,8 @@ const MONTHS: [&str; 12] = [
     "December",
 ];
 
-pub(super) fn parse(value: &str) -> Option<Date> {
+/// Parse a single bibliographic date, including common PubMed formats.
+pub(crate) fn parse(value: &str) -> Option<Date> {
     let year = value.get(..4)?;
     if !year.bytes().all(|b| b.is_ascii_digit()) || year == "0000" {
         return None;
@@ -46,10 +47,16 @@ pub(super) fn parse(value: &str) -> Option<Date> {
     text.parse().ok()
 }
 
-pub(super) fn issued(fields: &Fields<'_>, warn: &mut impl FnMut(&str)) -> Option<Date> {
+/// Precedence for work-level publication dates.
+pub(crate) const ISSUE_DATES: [&str; 3] = ["print-date", "publication-date", "epub-date"];
+
+pub(super) fn issued(
+    fields: &Fields<'_>,
+    warn: &mut impl FnMut(&str),
+) -> Option<(Date, Option<&'static str>)> {
     let year = fields.0.year.filter(|year| (1..=9999).contains(year));
     let mut date = None;
-    for key in ["print-date", "publication-date", "epub-date"] {
+    for key in ISSUE_DATES {
         if key == "epub-date" && year.is_some() {
             break;
         }
@@ -74,9 +81,9 @@ pub(super) fn issued(fields: &Fields<'_>, warn: &mut impl FnMut(&str)) -> Option
                 Some(_) => {}
             }
         }
-        if date.is_some() {
-            break;
+        if let Some(date) = date {
+            return Some((date, Some(key)));
         }
     }
-    date.or_else(|| year.map(Date::from_year))
+    year.map(|year| (Date::from_year(year), None))
 }

@@ -1,0 +1,119 @@
+"""Persist a page locator, restart and publish the same paper for Quarto."""
+
+import json
+import tomllib
+
+
+def dark(desktop, x, y, width, height):
+    return min(desktop.pixels(x, y, width, height)) < 80
+
+
+def preview_enabled(desktop):
+    # Check the solid fill of the primary Copy button. While the background
+    # renderer is working the locator may already show text but is disabled.
+    return min(desktop.pixels(1351, 856, 8, 10)) < 40
+
+
+def copied_page(desktop):
+    # A paint can precede focus transfer from the modal. Retry the read
+    # without typing into the input or using the previous clipboard value.
+    if not preview_enabled(desktop) or not dark(desktop, 1510, 97, 60, 24):
+        return False
+    desktop.click(1545, 109)
+    desktop.key("ctrl+a", "ctrl+c")
+    return desktop.clipboard() == "145" and preview_enabled(desktop)
+
+
+def close_manager(desktop, main):
+    desktop.click(1568, 26)
+    desktop.wait("return to library", lambda: desktop.window() == main)
+
+
+def manager(desktop, main):
+    desktop.wait(
+        "output style window",
+        lambda: desktop.window() != main and dark(desktop, 94, 857, 54, 13),
+    )
+    desktop.wait("formatted preview", lambda: preview_enabled(desktop))
+
+
+def save(desktop):
+    path = desktop.db.with_name("library.toml")
+
+    def entry():
+        if not path.is_file():
+            return None
+        papers = tomllib.loads(path.read_text(encoding="utf-8")).get("papers", {})
+        if "Article" in papers:
+            return papers["Article"]["entries"][0]
+        return None
+
+    main = desktop.window()
+    desktop.copy("waiting")
+    desktop.wait("initial first row", lambda: dark(desktop, 500, 255, 42, 17))
+    desktop.click(540, 265)
+    desktop.key("ctrl+c")
+    desktop.wait("initial selection", lambda: desktop.clipboard() == "ridge")
+    desktop.click(645, 205)
+    desktop.wait("preview menu", lambda: dark(desktop, 600, 334, 95, 20))
+    desktop.click(650, 345)
+    manager(desktop, main)
+    desktop.click(1540, 108)
+    desktop.type("145")
+    # The first dark pixel could be the caret or a partially typed locator.
+    # Observe the complete value before opening the save dialog.
+    desktop.wait("render after typing", lambda: copied_page(desktop))
+    desktop.click(123, 863)
+    desktop.wait("paper name", lambda: dark(desktop, 1085, 346, 60, 16))
+    desktop.click(520, 355)
+    desktop.type("Article")
+    desktop.click(1110, 354)
+    desktop.wait("persisted manuscript", entry)
+    if entry()["page"] != "145" or entry()["key"] != "ridge":
+        raise AssertionError("Incorrect locator or key in the saved paper")
+    desktop.wait("dialog closed", lambda: preview_enabled(desktop))
+    close_manager(desktop, main)
+
+
+def reopen(desktop):
+    desktop.copy("waiting")
+    main = desktop.window()
+    desktop.click(1420, 31)
+    manager(desktop, main)
+    desktop.click(123, 863)
+    desktop.wait("saved paper", lambda: dark(desktop, 1019, 378, 83, 19))
+    desktop.click(1052, 387)
+    desktop.wait("review paper", lambda: dark(desktop, 1078, 590, 62, 15))
+    desktop.click(1108, 597)
+
+    desktop.wait("page after restart", lambda: copied_page(desktop))
+
+    dest = desktop.db.with_name("references.json")
+    desktop.click(1282, 863)
+    desktop.wait("CSL JSON review", lambda: dark(desktop, 1065, 584, 70, 14))
+    desktop.click(508, 593)
+    desktop.wait("Quarto citation", lambda: desktop.clipboard() == "[@ridge]")
+    desktop.click(1083, 594)
+    desktop.wait("published bibliography", dest.is_file)
+    expected = [{"id": "ridge", "type": "article-journal", "title": "alpine"}]
+    before = dest.read_bytes()
+    if json.loads(before) != expected:
+        raise AssertionError("Incorrect bibliography or leaked locator")
+
+    desktop.wait("closed export", lambda: preview_enabled(desktop))
+    desktop.click(1282, 863)
+    desktop.wait("second export", lambda: dark(desktop, 1065, 584, 70, 14))
+    desktop.click(1083, 594)
+    desktop.wait("existing file warning", lambda: dark(desktop, 456, 569, 200, 12))
+    if dest.read_bytes() != before:
+        raise AssertionError("Overwrote an existing bibliography")
+    desktop.key("Escape")
+    close_manager(desktop, main)
+    print("Manuscript, saved page and Quarto export passed")
+
+
+def exercise_writing(desktop):
+    with desktop.start(path=desktop.db):
+        save(desktop)
+    with desktop.start(path=desktop.db):
+        reopen(desktop)

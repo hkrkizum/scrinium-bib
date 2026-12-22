@@ -1,0 +1,67 @@
+"""Save and reopen a dynamic named view in the native library."""
+
+import tomllib
+
+
+def open_panel(desktop):
+    desktop.click(89, 181)
+    desktop.wait(
+        "saved views panel", lambda: min(desktop.pixels(446, 318, 75, 25)) < 100
+    )
+
+
+def pdf_active(desktop):
+    return min(desktop.pixels(915, 94, 5, 2)) < 40
+
+
+def save_view(desktop, title):
+    path = desktop.db.with_name("library.toml")
+
+    def saved():
+        if not path.is_file():
+            return False
+        return (
+            tomllib.loads(path.read_text(encoding="utf-8"))
+            .get("views", {})
+            .get("Draft")
+        )
+
+    desktop.click(920, 103)
+    desktop.wait("PDF choices", lambda: min(desktop.pixels(883, 210, 60, 12)) < 100)
+    desktop.click(920, 216)  # Without a PDF
+    desktop.wait("PDF filter active", lambda: pdf_active(desktop))
+    desktop.wait("matching title", lambda: min(desktop.pixels(500, 255, 42, 17)) < 100)
+    open_panel(desktop)
+    desktop.click(887, 510)
+    desktop.wait("name input", lambda: min(desktop.pixels(1023, 502, 6, 5)) < 40)
+    desktop.type("Draft")
+    desktop.click(1043, 510)
+    desktop.wait("persisted view", saved)
+    filters = saved()["filters"]
+    if (
+        filters["term"] != title
+        or filters["field"] != "title"
+        or filters["pdf"] != "without"
+    ):
+        raise AssertionError("Unexpected saved view filters")
+    desktop.key("Escape")
+
+
+def reopen_view(desktop, first, expected):
+    def copy_top():
+        desktop.key("ctrl+f", "Down", "ctrl+c")
+        return desktop.clipboard()
+
+    desktop.copy("unselected")
+    desktop.wait("unfiltered library", lambda: copy_top() == first)
+    if pdf_active(desktop):
+        raise AssertionError("The saved view should not be active yet")
+    open_panel(desktop)
+    desktop.click(494, 510)
+    desktop.wait("saved name menu", lambda: min(desktop.pixels(459, 534, 68, 20)) < 100)
+    desktop.click(490, 545)
+    desktop.wait("selected view", lambda: min(desktop.pixels(1045, 596, 8, 5)) < 40)
+    desktop.click(1084, 605)
+    desktop.wait("restored PDF filter", lambda: pdf_active(desktop))
+    desktop.wait("restored view after restart", lambda: copy_top() == expected)
+    print("Saved view, restart and filtered first result passed")

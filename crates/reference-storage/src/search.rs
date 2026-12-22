@@ -16,7 +16,19 @@ pub(super) const HAS_PDF: &str =
 // literals: dropping a false positive can never turn a truncated set into a page.
 const MAX_PROBE: usize = 2048;
 
-fn phrase_ids(tx: &Transaction<'_>, column: &str, term: &str) -> Result<Option<String>> {
+// Two overlapping trigrams avoid intersecting posting lists for an entire
+// sentence. Endings often distinguish records sharing a common prefix.
+fn probe_suffix(term: &str) -> &str {
+    if term.chars().nth(6).is_none() {
+        return term;
+    }
+    term.char_indices()
+        .rev()
+        .nth(3)
+        .map_or(term, |(i, _)| &term[i..])
+}
+
+pub(super) fn phrase_ids(tx: &Transaction<'_>, column: &str, term: &str) -> Result<Option<String>> {
     if term.chars().nth(2).is_none() || term.contains('\0') {
         return Ok(None);
     }
@@ -26,7 +38,7 @@ fn phrase_ids(tx: &Transaction<'_>, column: &str, term: &str) -> Result<Option<S
     let sql = format!(
         r#"WITH hits(id) AS MATERIALIZED (
                SELECT rowid FROM search_fts
-               WHERE {column} MATCH ('"' || replace(?1, '"', '""') || '"')
+               WHERE {column} MATCH ('"' || replace(?2, '"', '""') || '"')
                LIMIT {MAX_PROBE} + 1
            )
            SELECT CASE WHEN (SELECT count(*) FROM hits) <= {MAX_PROBE} THEN (
@@ -34,7 +46,14 @@ fn phrase_ids(tx: &Transaction<'_>, column: &str, term: &str) -> Result<Option<S
                WHERE id IN (SELECT id FROM hits) AND instr({column}, ?1) > 0
            ) END"#
     );
-    Ok(tx.query_row(&sql, [term], |r| r.get(0))?)
+    let mut query = tx.prepare_cached(&sql)?;
+    let suffix = probe_suffix(term);
+    let ids: Option<String> = query.query_row([term, suffix], |r| r.get(0))?;
+    if ids.is_none() && suffix.len() != term.len() {
+        // A common ending can still belong to a highly selective phrase.
+        return Ok(query.query_row([term, term], |r| r.get(0))?);
+    }
+    Ok(ids)
 }
 
 // Only fixed column names from the enum enter SQL. A bound FTS phrase
@@ -103,6 +122,24 @@ pub(super) struct Matched {
     pub ordered: String,
     pub term: String,
     pub label_id: Option<i64>,
+}
+
+impl Matched {
+    // ORDER BY rowid can force a scan of all abstracts instead of search_titles
+    // or a temporary sort of a year range. The grid and all-or-nothing batches
+    // can reorder IDs in place. Pages still need ORDER BY before OFFSET.
+    pub(super) fn list_sql(&self, request: SearchRequest<'_>) -> (String, bool) {
+        if request.sort == SearchSort::Registration
+            && matches!(request.filter, SearchFilter::TitleContains(s) | SearchFilter::Advanced(s) if !s.is_empty())
+        {
+            (format!("{} LIMIT ?3", self.ordered), true)
+        } else {
+            (
+                format!("{} ORDER BY {} LIMIT ?3", self.ordered, self.order),
+                false,
+            )
+        }
+    }
 }
 
 pub(super) fn matched(
@@ -302,6 +339,47 @@ mod tests {
     use super::*;
 
     #[test]
+    fn phrase_probe_uses_a_short_unicode_suffix() {
+        assert_eq!(probe_suffix("abc"), "abc");
+        assert_eq!(probe_suffix("record 000003"), "0003");
+        assert_eq!(probe_suffix("phq-9"), "phq-9");
+        assert_eq!(
+            probe_suffix("title \u{65e5}\u{672c}\u{8a9e}\""),
+            "\u{65e5}\u{672c}\u{8a9e}\""
+        );
+    }
+
+    #[test]
+    fn selective_advanced_terms_reuse_verified_ids_after_a_dense_suffix() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut store = SqliteStore::open(dir.path().join("library"))?;
+        let tx = store.db.transaction()?;
+        tx.execute_batch(
+            "WITH RECURSIVE seq(n) AS (
+                SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<2050
+             )
+             INSERT INTO works(citation_key,kind,title)
+                SELECT 'k'||n, 'report', CASE WHEN n=2050 THEN 'Rare suffix'
+                                       ELSE 'Other suffix' END FROM seq;
+             INSERT INTO work_details(work_id,abstract_text) VALUES(1,'Other record 0003');",
+        )?;
+        let (sql, args) = candidates(
+            &tx,
+            SearchFilter::Advanced(r#"title:"rare suffix" OR abstract:"missing record 0003""#),
+        )?;
+        let ids = tx
+            .prepare(&sql)?
+            .query_map([&args], |r| r.get::<_, i64>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        assert_eq!(ids, [2050]);
+        assert!(
+            !sql.contains("search_index") && !sql.contains("search_fts"),
+            "{sql}"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn count_and_page_reuse_the_verified_phrase_probe() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let mut store = SqliteStore::open(dir.path().join("library"))?;
@@ -379,6 +457,48 @@ mod tests {
                 plan.iter()
                     .any(|line| line.contains("COVERING INDEX search_sort_year")),
                 "{plan:?}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn title_and_combined_lists_read_covering_indexes_without_temporary_sorts() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut store = SqliteStore::open(dir.path().join("library"))?;
+        let tx = store.db.transaction()?;
+        for (filter, index) in [
+            (
+                SearchFilter::TitleContains("ab"),
+                "COVERING INDEX search_titles",
+            ),
+            (
+                SearchFilter::Advanced("year:2000..2005 AND (title:study OR tag:sample)"),
+                "COVERING INDEX search_sort_year",
+            ),
+        ] {
+            let request = SearchRequest {
+                sort: SearchSort::Registration,
+                filter,
+                generation: 1,
+                offset: 0,
+                limit: 50,
+            };
+            let plan = matched(&tx, request, Scope::Active(None), PdfFilter::All)?;
+            let (sql, _) = plan.list_sql(request);
+            let operations = tx
+                .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?
+                .query_map(params![plan.term, plan.label_id, -1], |row| {
+                    row.get::<_, String>(3)
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            assert!(
+                operations.iter().any(|op| op.contains(index)),
+                "{operations:?}"
+            );
+            assert!(
+                operations.iter().all(|op| !op.contains("TEMP B-TREE")),
+                "{operations:?}"
             );
         }
         Ok(())

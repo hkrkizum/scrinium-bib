@@ -1,4 +1,4 @@
-//! Present the two independent ways to construct an output batch.
+//! Present the independent ways to construct an output batch.
 use std::ops::Range;
 
 use gpui::{Context, Div, FontWeight, Window, div, prelude::*, px, rgb, uniform_list};
@@ -10,7 +10,7 @@ use gpui_kit::component::{
 use reference_application::{PdfFilter, SearchSort};
 use reference_domain::LabelKind;
 
-use super::{Picker, Target, text};
+use super::{Picker, Section, Target, text};
 use crate::{form::single_line, label, view::ACCENT};
 
 const MUTED: u32 = 0x566976;
@@ -24,8 +24,10 @@ fn caption(value: impl Into<gpui::SharedString>) -> Div {
 }
 
 impl Picker {
-    fn inherited(&self, saved: bool) -> String {
-        if saved {
+    fn inherited(&self, source: Section) -> String {
+        if matches!(source, Section::Views) {
+            text("batch-view-scope").into()
+        } else if matches!(source, Section::Searches) {
             self.scope.as_ref().map_or_else(
                 || label("all-works").into(),
                 |scope| {
@@ -47,10 +49,14 @@ impl Picker {
         }
     }
 
-    fn row(&self, saved: bool, index: usize, cx: &Context<Self>) -> Option<Div> {
-        let target = self.targets(saved).get(index)?;
+    fn row(&self, source: Section, index: usize, cx: &Context<Self>) -> Option<Div> {
+        let target = self.targets(source).get(index)?;
         let (id, hint) = match target {
             Target::Saved(name, expr) => ("batch-query", format!("{name}\n{expr}")),
+            Target::View(name, view) => (
+                "batch-view",
+                format!("{name}\n{}", view.filters.query().term),
+            ),
             Target::Collection(item) => ("batch-collection", item.name.clone()),
         };
         Some(
@@ -59,35 +65,45 @@ impl Picker {
                     .small()
                     .ghost()
                     .w_full()
-                    .justify_start()
-                    .child(div().min_w_0().truncate().child(target.name().to_owned()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(target.name().to_owned()),
+                    )
                     .accessibility_label(target.name().to_owned())
                     .tooltip(hint)
                     .disabled(self.busy)
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.choose(saved, index, window, cx)
+                        this.choose(source, index, window, cx)
                     })),
             ),
         )
     }
 
-    fn column(&self, saved: bool, cx: &Context<Self>) -> Div {
-        let (id, section, hint, empty) = if saved {
-            (
+    fn column(&self, source: Section, cx: &Context<Self>) -> Div {
+        let (id, section, hint, empty) = match source {
+            Section::Searches => (
                 "batch-saved",
                 "saved-searches",
                 "batch-scope",
-                self.saved_status,
-            )
-        } else {
-            (
+                self.saved_status.unwrap_or("batch-no-searches"),
+            ),
+            Section::Views => (
+                "batch-views",
+                "saved-views",
+                "batch-view-hint",
+                self.saved_status.unwrap_or("batch-no-views"),
+            ),
+            Section::Collections => (
                 "batch-groups",
                 "collections",
                 "batch-text",
                 "batch-no-collections",
-            )
+            ),
         };
-        let count = self.targets(saved).len();
+        let count = self.targets(source).len();
         v_flex()
             .flex_1()
             .min_w_0()
@@ -99,7 +115,7 @@ impl Picker {
             )
             .child(caption(text(hint)))
             .child(
-                caption(self.inherited(saved))
+                caption(self.inherited(source))
                     .truncate()
                     .text_color(rgb(ACCENT)),
             )
@@ -118,7 +134,7 @@ impl Picker {
                                 count,
                                 cx.processor(move |this, range: Range<usize>, _, cx| {
                                     range
-                                        .filter_map(|index| this.row(saved, index, cx))
+                                        .filter_map(|index| this.row(source, index, cx))
                                         .collect::<Vec<_>>()
                                 }),
                             )
@@ -159,8 +175,9 @@ impl Render for Picker {
                 h_flex()
                     .items_start()
                     .gap_4()
-                    .child(self.column(false, cx))
-                    .child(self.column(true, cx)),
+                    .child(self.column(Section::Collections, cx))
+                    .child(self.column(Section::Searches, cx))
+                    .child(self.column(Section::Views, cx)),
             )
             .child(
                 h_flex()

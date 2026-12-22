@@ -1,0 +1,10 @@
+saved-views	保存ビュー
+view-help	検索範囲，検索条件，PDF の有無，並び順，表示列とその幅を保存します。
+view-current	現在の表示
+view-selected	保存した表示
+view-no-filter	検索条件なし
+view-apply	この表示を開く
+view-missing	元のコレクションまたはタグが見つかりません。一覧で範囲を選び直し，「更新」で置き換えてください。
+view-invalid	検索条件を読み取れません。一覧で条件を直し，「更新」で置き換えてください。
+view-submit	未確定の検索語があります。保存するには先に検索してください。別の表示を開くと入力が置き換わります。
+view-not-ready	検索結果を表示してから保存してください。

@@ -21,6 +21,11 @@ pub(super) fn warning(text: &str) -> String {
     if let Some(kind) = text.strip_prefix("Approximate type: ") {
         return format!("{} {}", label("style-approximate"), kind);
     }
+    for key in ["Multiple values", "Omitted fields"] {
+        if let Some(fields) = text.strip_prefix(key).and_then(|s| s.strip_prefix(": ")) {
+            return format!("{} {}", label(key), fields);
+        }
+    }
     lookup(text).unwrap_or(text).to_owned()
 }
 

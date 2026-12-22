@@ -47,6 +47,8 @@ def search_and_copy(desktop, title, key):
 
 
 def exercise(desktop):
+    from test_views_e2e import reopen_view, save_view
+
     first, second = ("alpine", "ridge"), ("boreal", "forest")
     with desktop.start():
         register(desktop, *first)
@@ -57,6 +59,10 @@ def exercise(desktop):
         # Two distinct queries and keys prevent a stale clipboard from passing.
         search_and_copy(desktop, *first)
         search_and_copy(desktop, *second)
+        save_view(desktop, second[0])
+
+    with desktop.start(path=desktop.db):
+        reopen_view(desktop, first[1], second[1])
 
 
 @contextmanager
@@ -177,6 +183,7 @@ class Desktop:
 def run():
     from test_font_e2e import exercise_font
     from test_recovery_e2e import exercise_recovery
+    from test_writing_e2e import exercise_writing
 
     desktop = Desktop(sys.argv[1])
     if b"window id" in output("xprop", "-root", "_NET_SUPPORTING_WM_CHECK"):
@@ -192,6 +199,7 @@ def run():
             raise AssertionError("Failed to launch an isolated window manager")
         desktop.key("alt+m")  # Give the app and each dialog the full 1600x890.
         exercise(desktop)
+        exercise_writing(desktop)
         exercise_recovery(desktop)
         exercise_font(desktop)
 

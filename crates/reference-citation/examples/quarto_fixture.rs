@@ -1,0 +1,39 @@
+//! Generate the acceptance-test bibliography via the desktop exporter.
+
+#[path = "../../../tests/fixtures/references.rs"]
+mod references;
+
+use reference_citation::quarto;
+use reference_domain::{CitationKey, MetadataField, Reference, ReferenceId};
+use references::{TestResult, fixtures};
+use std::path::PathBuf;
+
+fn main() -> TestResult {
+    let mut args = std::env::args_os().skip(1);
+    let path = PathBuf::from(args.next().ok_or("Missing destination")?);
+    let corrected = match args.next().as_deref().and_then(|arg| arg.to_str()) {
+        Some("original") => false,
+        Some("corrected") => true,
+        _ => return Err("Expected original or corrected".into()),
+    };
+
+    let mut works = Vec::new();
+    for (index, fixture) in fixtures()?.into_iter().enumerate() {
+        let mut bibliography = fixture.bibliography();
+        if corrected && fixture.id == "study2024a" {
+            bibliography.title.push_str(" (Revised)");
+        }
+        bibliography.metadata.push(MetadataField {
+            name: "research-notes".into(),
+            value: "PRIVATE-RESEARCH-NOTE".into(),
+            author: None,
+        });
+        works.push(Reference {
+            id: ReferenceId(i64::try_from(index)? + 1),
+            citation_key: CitationKey::new(fixture.id).ok_or("Invalid key")?,
+            bibliography,
+        });
+    }
+    quarto::prepare(&works)?.save(&path)?;
+    Ok(())
+}

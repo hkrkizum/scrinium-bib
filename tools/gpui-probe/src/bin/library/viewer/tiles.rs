@@ -139,6 +139,7 @@ impl Tiles {
         &self,
         index: usize,
         layer: Arc<Layer>,
+        preview_size: (u32, u32),
         cx: &Context<Reader>,
     ) -> impl IntoElement + use<> {
         let view = cx.weak_entity();
@@ -162,7 +163,7 @@ impl Tiles {
                     page,
                     window.content_mask().bounds,
                     window.scale_factor(),
-                    (layer.width, layer.height),
+                    preview_size,
                 );
                 for (tile, image) in &snapshot {
                     if wanted.contains(tile)
