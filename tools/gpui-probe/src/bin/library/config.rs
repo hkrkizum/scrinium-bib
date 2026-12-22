@@ -96,6 +96,34 @@ pub(crate) fn library(db: &Path) -> io::Result<LibraryConfig> {
     Ok(lib)
 }
 
+// Old releases reject unfamiliar tables. Preserve the unmodified source,
+// including user comments, before the first write using these tables.
+fn preserve_settings(path: &Path) -> io::Result<()> {
+    let Some(source) = legacy_text(path, MAX_BYTES)? else {
+        return Ok(());
+    };
+    let parent = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut copy = tempfile::NamedTempFile::new_in(parent)?;
+    copy.write_all(source.as_bytes())?;
+    copy.as_file().sync_all()?;
+    for index in 0..1000 {
+        let mut dest = path.as_os_str().to_owned();
+        dest.push(".before-writing");
+        if index != 0 {
+            dest.push(format!(".{index}"));
+        }
+        match copy.persist_noclobber(dest) {
+            Ok(_) => return Ok(()),
+            Err(err) if err.error.kind() == io::ErrorKind::AlreadyExists => copy = err.file,
+            Err(err) => return Err(err.error),
+        }
+    }
+    Err(io::ErrorKind::AlreadyExists.into())
+}
+
 pub(crate) fn update_library(
     db: &Path,
     change: impl FnOnce(&mut LibraryConfig) -> io::Result<()>,
@@ -103,9 +131,14 @@ pub(crate) fn update_library(
     let _guard = SAVING.lock().map_err(|_| invalid())?;
     let path = library_path(db);
     let mut value = library(db)?;
+    let legacy = value.views.is_empty();
     change(&mut value)?;
     value.validate()?;
-    stage(&path, &value)?.persist(path)?;
+    let staged = stage(&path, &value)?;
+    if legacy && !value.views.is_empty() {
+        preserve_settings(&path)?;
+    }
+    staged.persist(path)?;
     Ok(())
 }
 

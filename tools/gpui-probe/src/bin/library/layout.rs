@@ -99,9 +99,9 @@ impl Layout {
             .unwrap_or_else(|| Self::defaults(db))
     }
 
-    fn defaults(db: &Path) -> Self {
-        let path = db.to_owned();
-        let columns = [
+    /// Canonical column names are also the keys for saved views and captions.
+    pub(super) fn default_columns() -> impl ExactSizeIterator<Item = Column> {
+        [
             ("pdf", 48, true),
             ("year", 54, true),
             ("lead", 90, true),
@@ -116,14 +116,19 @@ impl Layout {
             ("DOI", 148, false),
             ("PMID", 88, false),
         ]
+        .into_iter()
         .map(|(name, width, visible)| Column {
             name,
             width,
             visible,
         })
-        .to_vec();
+    }
+
+    /// New layouts use the canonical columns and the standard pane widths.
+    pub(super) fn defaults(db: &Path) -> Self {
+        let path = db.to_owned();
         Self {
-            columns,
+            columns: Self::default_columns().collect(),
             left: 228,
             right: 396,
             open: false,
@@ -195,7 +200,8 @@ impl Layout {
         Some(layout)
     }
 
-    fn saved(&self) -> SavedList {
+    /// Snapshot the committed layout, excluding any in-progress resize.
+    pub(super) fn saved(&self) -> SavedList {
         SavedList {
             left: self.left,
             right: self.right,

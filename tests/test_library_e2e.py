@@ -47,6 +47,8 @@ def search_and_copy(desktop, title, key):
 
 
 def exercise(desktop):
+    from test_views_e2e import reopen_view, save_view
+
     first, second = ("alpine", "ridge"), ("boreal", "forest")
     with desktop.start():
         register(desktop, *first)
@@ -57,6 +59,10 @@ def exercise(desktop):
         # Two distinct queries and keys prevent a stale clipboard from passing.
         search_and_copy(desktop, *first)
         search_and_copy(desktop, *second)
+        save_view(desktop, second[0])
+
+    with desktop.start(path=desktop.db):
+        reopen_view(desktop, first[1], second[1])
 
 
 @contextmanager

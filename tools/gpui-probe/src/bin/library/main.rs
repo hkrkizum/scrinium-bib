@@ -20,6 +20,7 @@ mod pagination;
 mod preferences;
 #[path = "imports/presets.rs"]
 mod presets;
+mod saved_views;
 mod selection;
 mod settings;
 mod style_clipboard;
@@ -59,6 +60,7 @@ fn label(key: &'static str) -> &'static str {
             .chain(include_str!("naming/ja.tsv").lines())
             .chain(include_str!("libraries/ja.tsv").lines())
             .chain(include_str!("settings/ja.tsv").lines())
+            .chain(include_str!("saved_views/ja.tsv").lines())
             .chain(include_str!("styles/main-ja.tsv").lines())
             .chain(include_str!("styles/file-ja.tsv").lines())
             .chain(include_str!("imports/ja.tsv").lines())

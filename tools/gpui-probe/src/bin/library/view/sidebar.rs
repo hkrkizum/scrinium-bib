@@ -288,6 +288,11 @@ impl LibraryView {
                         .on_click(cx.listener(move |this, _, _, cx| this.switch_scope(scope, cx)))
                 }),
             )
+            .child(
+                action("saved-views", IconName::BookMarked)
+                    .disabled(self.unavailable)
+                    .on_click(cx.listener(|this, _, window, cx| this.open_saved_views(window, cx))),
+            )
             .child(div().h(px(1.)).w(px(24.)).bg(rgb(LINE)))
             .child(
                 v_flex()
@@ -350,7 +355,21 @@ impl LibraryView {
                             .flex_shrink_0()
                             .gap_1()
                             .child(self.navigation(Scope::All, "all-works", IconName::Library, cx))
-                            .child(self.navigation(Scope::Trash, "trash", IconName::Trash, cx)),
+                            .child(self.navigation(Scope::Trash, "trash", IconName::Trash, cx))
+                            .child(
+                                Button::new("saved-views")
+                                    .ghost()
+                                    .w_full()
+                                    .px_2()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .icon(IconName::BookMarked)
+                                    .label(label("saved-views"))
+                                    .child(div().flex_1())
+                                    .disabled(self.unavailable)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_saved_views(window, cx)
+                                    })),
+                            ),
                     )
                     .child(self.label_section(LabelKind::Collection, cx))
                     .child(self.label_section(LabelKind::Tag, cx)),

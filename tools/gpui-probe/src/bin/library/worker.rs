@@ -65,7 +65,8 @@ pub(super) enum Scope {
 }
 
 /// Field selected in the library search bar.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(super) enum SearchField {
     Advanced,
     Title,

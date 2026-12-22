@@ -112,6 +112,15 @@ impl<T: Clone + Eq + 'static> Presets<T> {
         }
     }
 
+    /// A selection is actionable only after any named edit has finished.
+    pub(crate) fn selected_entry(&self) -> Option<(&str, &T)> {
+        if self.operation.is_some() {
+            return None;
+        }
+        let name = self.selected.as_deref()?;
+        Some((name, self.shown.get(name)?))
+    }
+
     pub(crate) fn composing(&self, cx: &App) -> bool {
         self.operation.is_some_and(Task::uses_name) && self.input.read(cx).is_composing()
     }
