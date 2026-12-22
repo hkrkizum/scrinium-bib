@@ -8,6 +8,12 @@ def dark(desktop, x, y, width, height):
     return min(desktop.pixels(x, y, width, height)) < 80
 
 
+def preview_enabled(desktop):
+    # Check the solid fill of the primary Copy button. While the background
+    # renderer is working the locator may already show text but is disabled.
+    return min(desktop.pixels(1351, 856, 8, 10)) < 40
+
+
 def close_manager(desktop, main):
     desktop.click(1568, 26)
     desktop.wait("return to library", lambda: desktop.window() == main)
@@ -18,7 +24,7 @@ def manager(desktop, main):
         "output style window",
         lambda: desktop.window() != main and dark(desktop, 94, 857, 54, 13),
     )
-    desktop.wait("formatted preview", lambda: dark(desktop, 1351, 856, 8, 10))
+    desktop.wait("formatted preview", lambda: preview_enabled(desktop))
 
 
 def save(desktop):
@@ -44,7 +50,7 @@ def save(desktop):
     desktop.type("145")
     desktop.wait(
         "render after typing",
-        lambda: dark(desktop, 1510, 98, 56, 22) and dark(desktop, 1351, 856, 8, 10),
+        lambda: dark(desktop, 1510, 98, 56, 22) and preview_enabled(desktop),
     )
     desktop.click(123, 863)
     desktop.wait("paper name", lambda: dark(desktop, 1085, 346, 60, 16))
@@ -54,11 +60,12 @@ def save(desktop):
     desktop.wait("persisted manuscript", entry)
     if entry()["page"] != "145" or entry()["key"] != "ridge":
         raise AssertionError("Incorrect locator or key in the saved paper")
-    desktop.wait("dialog closed", lambda: dark(desktop, 1351, 856, 8, 10))
+    desktop.wait("dialog closed", lambda: preview_enabled(desktop))
     close_manager(desktop, main)
 
 
 def reopen(desktop):
+    desktop.copy("waiting")
     main = desktop.window()
     desktop.click(1420, 31)
     manager(desktop, main)
@@ -67,10 +74,17 @@ def reopen(desktop):
     desktop.click(1052, 387)
     desktop.wait("review paper", lambda: dark(desktop, 1078, 590, 62, 15))
     desktop.click(1108, 597)
-    desktop.wait("reopen paper", lambda: dark(desktop, 1510, 97, 60, 24))
-    desktop.click(1545, 109)
-    desktop.key("ctrl+a", "ctrl+c")
-    desktop.wait("page after restart", lambda: desktop.clipboard() == "145")
+
+    # A paint can precede focus transfer from the modal. Reissue the read
+    # until the actual page has been copied, without typing into the input.
+    def copied_page():
+        if not preview_enabled(desktop) or not dark(desktop, 1510, 97, 60, 24):
+            return False
+        desktop.click(1545, 109)
+        desktop.key("ctrl+a", "ctrl+c")
+        return desktop.clipboard() == "145"
+
+    desktop.wait("page after restart", copied_page)
 
     dest = desktop.db.with_name("references.json")
     desktop.click(1282, 863)
@@ -84,7 +98,7 @@ def reopen(desktop):
     if json.loads(before) != expected:
         raise AssertionError("Incorrect bibliography or leaked locator")
 
-    desktop.wait("closed export", lambda: dark(desktop, 1351, 856, 8, 10))
+    desktop.wait("closed export", lambda: preview_enabled(desktop))
     desktop.click(1282, 863)
     desktop.wait("second export", lambda: dark(desktop, 1065, 584, 70, 14))
     desktop.click(1083, 594)
