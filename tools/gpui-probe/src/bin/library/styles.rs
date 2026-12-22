@@ -16,6 +16,7 @@ mod repository;
 mod tests;
 mod text;
 mod view;
+mod writing;
 
 use gpui::{AnyWindowHandle, App, Context, WeakEntity, Window, prelude::*};
 use gpui_kit::component::{
@@ -70,6 +71,8 @@ impl Session {
 struct Runtime {
     main: AnyWindowHandle,
     batch: Option<batch::Source>,
+    paper: Option<writing::Active>,
+    rendered_revision: String,
     loaded: bool,
     generation: u64,
     selection: model::Selection,
@@ -117,6 +120,7 @@ impl Action {
             && matches!(
                 self,
                 Self::Reload
+                    | Self::Papers
                     | Self::UseSelection
                     | Self::Open(_)
                     | Self::Item(_)
@@ -233,6 +237,8 @@ impl Manager {
             runtime: Runtime {
                 main,
                 batch: None,
+                paper: None,
+                rendered_revision: String::new(),
                 loaded: false,
                 generation: 0,
                 selection: model::Selection::default(),
@@ -261,6 +267,7 @@ impl Manager {
         ids: Vec<ReferenceId>,
         selection: model::Selection,
         batch: Option<batch::Source>,
+        intent: writing::Reload,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -331,8 +338,9 @@ impl Manager {
                     this.status = label("styles-changed").into();
                     return;
                 }
+                let keep = intent.retains_paper(sample, batch.is_some());
                 let loaded = works.and_then(|fresh| {
-                    if sample || this.sample {
+                    if sample || this.sample || (!keep && this.runtime.paper.is_some()) {
                         manuscript::reconcile(&[], &[], 0, fresh)
                     } else {
                         manuscript::reconcile(&this.works, &this.pages, this.item, fresh)
@@ -348,6 +356,9 @@ impl Manager {
                 };
                 this.runtime.loaded = true;
                 this.runtime.selection = selection;
+                if !keep {
+                    this.runtime.paper = None;
+                }
                 this.runtime.batch = batch;
                 this.sample = sample;
                 this.sample_kind = None;
@@ -440,7 +451,7 @@ impl Manager {
                 preflight::prepare(&mut result, &works);
                 reference_citation::Result::Ok(result)
             });
-            reference_citation::Result::Ok((primary, extra, changed))
+            reference_citation::Result::Ok((primary, extra, changed, current.revision))
         });
         cx.spawn(async move |view, cx| {
             let result = job.await;
@@ -455,7 +466,8 @@ impl Manager {
                     return;
                 }
                 match result {
-                    Ok((primary, other, changed)) => {
+                    Ok((primary, other, changed, revision)) => {
+                        this.runtime.rendered_revision = revision;
                         if editing && this.plan.is_none() {
                             this.comparison = Some(primary);
                             return;
@@ -554,6 +566,7 @@ impl Manager {
         self.status.clear();
         cx.notify();
         match action {
+            Action::Papers => self.papers(window, cx),
             Action::Filter(f) => self.filters = f,
             Action::Reset => {
                 self.filters = Default::default();
@@ -581,7 +594,14 @@ impl Manager {
                     } else {
                         (self.works.iter().map(|w| w.id).collect(), None)
                     };
-                    self.reload(ids, selection, batch, window, cx);
+                    self.reload(
+                        ids,
+                        selection,
+                        batch,
+                        writing::Reload::Reconcile,
+                        window,
+                        cx,
+                    );
                 }
             }
             Action::Favorite(id) => {

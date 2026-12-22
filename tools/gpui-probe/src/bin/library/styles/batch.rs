@@ -19,6 +19,7 @@ use reference_domain::{Label, LabelKind};
 use super::{LibraryView, ReferenceId, SqliteStore};
 use crate::{
     config,
+    saved_views::{Filters, Origin, SavedView},
     worker::{Query, Scope, SearchField},
 };
 
@@ -38,6 +39,7 @@ pub(super) fn text(key: &'static str) -> &'static str {
 enum Target {
     Collection(Label),
     Saved(String, String),
+    View(String, SavedView),
 }
 
 // The originating query is independent of later selections in the main window.
@@ -51,6 +53,27 @@ pub(super) struct Source {
 impl Source {
     pub(super) fn name(&self) -> &str {
         self.target.name()
+    }
+
+    /// Record source identity independently of the current library selection.
+    pub(super) fn origin(&self) -> Option<Origin> {
+        let name = self.name().to_owned();
+        Some(match &self.target {
+            Target::Collection(label) => Origin::Collection {
+                name,
+                filters: collection_filters(&self.query, label).ok()?,
+            },
+            Target::Saved(_, _) => {
+                let mut query = self.query.clone();
+                query.field = SearchField::Advanced;
+                query.term.clear();
+                Origin::Search {
+                    name,
+                    filters: Filters::capture(&query, self.scope.as_ref()).ok()?,
+                }
+            }
+            Target::View(..) => Origin::View(name),
+        })
     }
 
     pub(super) fn load(
@@ -78,13 +101,84 @@ impl Source {
     }
 }
 
+fn collection_filters(applied: &Query, label: &Label) -> Result<Filters, &'static str> {
+    let mut query = applied.clone();
+    query.scope = Scope::Label(label.id);
+    Filters::capture(&query, Some(label)).map_err(|_| "batch-invalid")
+}
+
+fn search_query(applied: &Query, expression: &str) -> Result<Query, &'static str> {
+    if expression.trim().is_empty() || reference_storage::advanced::inspect(expression).is_err() {
+        return Err("batch-invalid");
+    }
+    let mut query = applied.clone();
+    query.field = SearchField::Advanced;
+    expression.clone_into(&mut query.term);
+    Ok(query)
+}
+
+fn read_ids(
+    path: &Path,
+    mut query: Query,
+    expected: Option<&Label>,
+    filters: Option<&Filters>,
+    limit: u32,
+) -> Result<Vec<ReferenceId>, &'static str> {
+    let id = match query.scope {
+        Scope::All => None,
+        Scope::Label(id) => Some(id),
+        Scope::Trash => return Err("batch-changed"),
+    };
+    query.limit = limit;
+    query.offset = 0;
+    let index = SqliteStore::read_batch_index(path, query.request(), id, query.pdf)
+        .map_err(|_| "batch-read")?
+        .ok_or("batch-limit")?;
+    if expected.is_some_and(|label| !index.labels.contains(label))
+        || filters.is_some_and(|filter| !filter.matches_scope(&index.labels))
+    {
+        return Err("batch-changed");
+    }
+    Ok(index.ids)
+}
+
+/// Re-evaluate the original scope and current named definition. An empty result
+/// means all members left. A missing definition must not imply that outcome.
+pub(super) fn live_ids(path: &Path, origin: &Origin) -> Result<Vec<ReferenceId>, &'static str> {
+    if !origin.valid() {
+        return Err("batch-invalid");
+    }
+    let filters = match origin {
+        Origin::Collection { filters, .. } => filters.clone(),
+        Origin::Search { name, filters } => {
+            let cfg = config::library(path).map_err(|_| "batch-settings")?;
+            let expression = cfg.searches.get(name).ok_or("batch-changed")?;
+            let query = search_query(&filters.query(), expression)?;
+            return read_ids(path, query, None, Some(filters), LIMIT);
+        }
+        Origin::View(name) => {
+            config::library(path)
+                .map_err(|_| "batch-settings")?
+                .views
+                .remove(name)
+                .ok_or("batch-changed")?
+                .filters
+        }
+    };
+    if !filters.searchable() {
+        return Err("batch-invalid");
+    }
+    read_ids(path, filters.query(), None, Some(&filters), LIMIT)
+}
+
 impl Target {
     fn name(&self) -> &str {
         match self {
             Self::Collection(label) => &label.name,
-            Self::Saved(name, _) => name,
+            Self::Saved(name, _) | Self::View(name, _) => name,
         }
     }
+
     fn read(
         &self,
         path: &Path,
@@ -92,47 +186,52 @@ impl Target {
         scope: Option<&Label>,
         limit: u32,
     ) -> Result<Vec<ReferenceId>, &'static str> {
-        let mut query = applied.clone();
-        if query.scope == Scope::Trash {
+        if applied.scope == Scope::Trash {
             return Err("batch-changed");
         }
-        let label = match self {
-            Self::Collection(item) => Some(item),
+        let ids = match self {
+            Self::Collection(item) => {
+                let filters = collection_filters(applied, item)?;
+                read_ids(path, filters.query(), Some(item), None, limit)?
+            }
             Self::Saved(name, expression) => {
                 let settings = config::library(path).map_err(|_| "batch-settings")?;
                 if settings.searches.get(name) != Some(expression)
-                    || query.scope != scope.map_or(Scope::All, |item| Scope::Label(item.id))
+                    || applied.scope != scope.map_or(Scope::All, |item| Scope::Label(item.id))
                 {
                     return Err("batch-changed");
                 }
-                if expression.trim().is_empty()
-                    || reference_storage::advanced::inspect(expression).is_err()
-                {
+                read_ids(path, search_query(applied, expression)?, scope, None, limit)?
+            }
+            Self::View(name, definition) => {
+                let settings = config::library(path).map_err(|_| "batch-settings")?;
+                if settings.views.get(name) != Some(definition) {
+                    return Err("batch-changed");
+                }
+                if !definition.filters.searchable() {
                     return Err("batch-invalid");
                 }
-                query.field = SearchField::Advanced;
-                query.term.clone_from(expression);
-                scope
+                read_ids(
+                    path,
+                    definition.filters.query(),
+                    None,
+                    Some(&definition.filters),
+                    limit,
+                )?
             }
         };
-        query.limit = limit;
-        query.offset = 0;
-        let index = SqliteStore::read_batch_index(
-            path,
-            query.request(),
-            label.map(|item| item.id),
-            query.pdf,
-        )
-        .map_err(|_| "batch-read")?
-        .ok_or("batch-limit")?;
-        if label.is_some_and(|shown| !index.labels.contains(shown)) {
-            return Err("batch-changed");
-        }
-        if index.ids.is_empty() {
+        if ids.is_empty() {
             return Err("batch-empty");
         }
-        Ok(index.ids)
+        Ok(ids)
     }
+}
+
+#[derive(Clone, Copy)]
+enum Section {
+    Collections,
+    Searches,
+    Views,
 }
 
 struct Picker {
@@ -142,24 +241,37 @@ struct Picker {
     scope: Option<Label>,
     groups: Vec<Target>,
     searches: Vec<Target>,
-    saved_status: &'static str,
+    views: Vec<Target>,
+    saved_status: Option<&'static str>,
     busy: bool,
     failure: Option<&'static str>,
 }
 
 impl Picker {
-    fn targets(&self, saved: bool) -> &[Target] {
-        if saved { &self.searches } else { &self.groups }
+    fn targets(&self, section: Section) -> &[Target] {
+        match section {
+            Section::Collections => &self.groups,
+            Section::Searches => &self.searches,
+            Section::Views => &self.views,
+        }
     }
 
     fn load_searches(&mut self, cx: &mut Context<Self>) {
         let path = self.db.clone();
         let settings = cx.background_spawn(async move {
             config::library(&path).map(|cfg| {
-                cfg.searches
+                let searches = cfg
+                    .searches
                     .into_iter()
                     .map(|(name, expr)| Target::Saved(name, expr))
-                    .collect()
+                    .collect();
+                let views = cfg
+                    .views
+                    .into_iter()
+                    .filter(|(_, view)| view.filters.active())
+                    .map(|(name, view)| Target::View(name, view))
+                    .collect();
+                (searches, views)
             })
         });
         cx.spawn(async move |view, cx| {
@@ -167,11 +279,12 @@ impl Picker {
             // Closing this dialog discards any pending read.
             let _ = view.update(cx, |this, cx| {
                 this.saved_status = match entries {
-                    Ok(items) => {
-                        this.searches = items;
-                        "batch-no-searches"
+                    Ok((searches, views)) => {
+                        this.searches = searches;
+                        this.views = views;
+                        None
                     }
-                    Err(_) => "batch-settings",
+                    Err(_) => Some("batch-settings"),
                 };
                 cx.notify();
             });
@@ -179,11 +292,17 @@ impl Picker {
         .detach();
     }
 
-    fn choose(&mut self, saved: bool, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+    fn choose(
+        &mut self,
+        section: Section,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.busy {
             return;
         }
-        let Some(target) = self.targets(saved).get(index).cloned() else {
+        let Some(target) = self.targets(section).get(index).cloned() else {
             return;
         };
         self.busy = true;
@@ -270,7 +389,8 @@ impl LibraryView {
                     .map(Target::Collection)
                     .collect(),
                 searches: Vec::new(),
-                saved_status: "batch-loading",
+                views: Vec::new(),
+                saved_status: Some("batch-loading"),
                 busy: false,
                 failure: None,
             };
@@ -281,7 +401,7 @@ impl LibraryView {
             dialog
                 .title(text("batch-title"))
                 .centered()
-                .w(px(672.))
+                .w(px(820.))
                 .child(picker.clone())
         });
     }

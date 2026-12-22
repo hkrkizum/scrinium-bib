@@ -1,18 +1,21 @@
 batch-open	一括出力…
 batch-title	一括出力する文献を選ぶ
 batch-hint	名前を選ぶと，該当する文献をまとめてプレビューします。一覧の選択は変わりません。
-batch-order	PDF の条件と並び順
+batch-order	コレクションと保存した検索に適用
 batch-bound	一度に 1,000 件まで
 batch-text	一覧の検索条件を使います。
-batch-scope	一覧の範囲で保存した検索を実行します。
+batch-scope	一覧の範囲で検索します。
 batch-unfiltered	検索条件なし
 batch-no-collections	左の一覧からコレクションを作成してください。
 batch-no-searches	「詳細検索」で検索条件を保存してください。
 batch-read	文献を読み取れません。ライブラリを開き直してください。
-batch-settings	保存した検索を読み取れません。ライブラリの設定を確認してください。
+batch-settings	保存した検索とビューを読み取れません。ライブラリの設定を確認してください。
 batch-invalid	検索式に誤りがあります。「詳細検索」で修正してください。
 batch-limit	1,000 件を超えました。条件を絞ってからやり直してください。
 batch-empty	該当する文献がありません。範囲や検索条件，PDF の条件を確認してください。
 batch-changed	一覧または出力条件が変わりました。「一括出力」を開き直してください。
-batch-loading	保存した検索を読み込んでいます…
+batch-loading	保存した検索とビューを読み込んでいます…
 batch-searching	該当する文献を検索しています…
+batch-view-hint	ビューの条件と順序を使います。
+batch-view-scope	ごみ箱のビューは対象外です。
+batch-no-views	「保存ビュー」で現在の表示を保存してください。

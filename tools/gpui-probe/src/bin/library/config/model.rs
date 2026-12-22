@@ -160,6 +160,8 @@ pub(crate) struct LibraryConfig {
     pub(crate) searches: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) views: BTreeMap<String, crate::saved_views::SavedView>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) papers: BTreeMap<String, crate::papers::Paper>,
     pub(crate) profiles: BTreeMap<String, ImportProfile>,
     pub(crate) list: Option<SavedList>,
     pub(crate) editor: BTreeMap<String, SavedEditor>,
@@ -181,6 +183,7 @@ impl Default for LibraryConfig {
             duplicate_exclusions: BTreeSet::new(),
             searches: BTreeMap::new(),
             views: BTreeMap::new(),
+            papers: BTreeMap::new(),
             profiles: BTreeMap::new(),
             list: None,
             editor: BTreeMap::new(),
@@ -293,6 +296,10 @@ impl LibraryConfig {
                 .views
                 .iter()
                 .all(|(name, view)| valid_name(name, 120) && view.valid())
+            && self
+                .papers
+                .iter()
+                .all(|(name, paper)| valid_name(name, 120) && paper.valid())
             && self.searches.iter().all(|(name, query)| {
                 valid_name(name, 120)
                     && !query.is_empty()
@@ -317,6 +324,7 @@ impl LibraryConfig {
         self.duplicate_exclusions = current.duplicate_exclusions;
         self.searches = current.searches;
         self.views = current.views;
+        self.papers = current.papers;
         self.list = current.list;
         self.editor = current.editor;
     }

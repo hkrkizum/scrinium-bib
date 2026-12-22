@@ -304,9 +304,9 @@ fn new_writing_data_keeps_the_legacy_file_and_survives_every_snapshot()
     let original = "# Keep this comment\ncopy_format = 'quarto'\n[searches]\nTrial = 'year:2020'\n";
     fs::write(&path, original)?;
     let legacy = library(&db)?;
-    assert!(legacy.views.is_empty());
+    assert!(legacy.views.is_empty() && legacy.papers.is_empty());
     let old_toml = toml::to_string(&legacy)?;
-    assert!(!old_toml.contains("[views"));
+    assert!(!old_toml.contains("[views") && !old_toml.contains("[papers"));
     let name = "Study";
     update_library(&db, |settings| {
         settings
@@ -316,8 +316,16 @@ fn new_writing_data_keeps_the_legacy_file_and_survives_every_snapshot()
     })?;
     let previous = dir.path().join("library.toml.before-writing");
     assert_eq!(fs::read_to_string(&previous)?, original);
+    update_library(&db, |settings| {
+        settings
+            .papers
+            .insert(name.into(), crate::papers::sample_paper());
+        Ok(())
+    })?;
+    assert_eq!(fs::read_to_string(&previous)?, original);
     let expected = library(&db)?;
     assert_eq!(expected.searches, legacy.searches);
+    assert_eq!(expected.papers.len(), 1);
     assert_eq!(expected.views.len(), 1);
     let mut prefs = Preferences {
         library: expected.clone(),
@@ -325,6 +333,7 @@ fn new_writing_data_keeps_the_legacy_file_and_survives_every_snapshot()
     };
     let destination = dir.path().join("prefs-export.toml");
     export(&destination, &prefs)?;
+    assert!(import(&destination)?.library.papers.is_empty());
     assert!(import(&destination)?.library.views.is_empty());
     prefs.library = legacy;
     assert_eq!(save_in(dir.path(), &db, prefs)?.library, expected);
@@ -354,8 +363,8 @@ fn writing_migration_does_not_replace_a_previous_copy_or_commit_invalid_records(
     assert!(
         update_library(&db, |settings| {
             settings
-                .views
-                .insert(" ".into(), crate::saved_views::test_view());
+                .papers
+                .insert(" ".into(), crate::papers::sample_paper());
             Ok(())
         })
         .is_err()
@@ -363,8 +372,8 @@ fn writing_migration_does_not_replace_a_previous_copy_or_commit_invalid_records(
     assert_eq!(fs::read_to_string(&path)?, "config_version = 1");
     update_library(&db, |settings| {
         settings
-            .views
-            .insert("Paper".into(), crate::saved_views::test_view());
+            .papers
+            .insert("Paper".into(), crate::papers::sample_paper());
         Ok(())
     })?;
     assert_eq!(fs::read_to_string(copy)?, "Do not overwrite");

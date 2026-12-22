@@ -1,0 +1,151 @@
+use super::*;
+use crate::{papers::sample_paper, styles::model::samples};
+
+type Test = Result<(), Box<dyn std::error::Error>>;
+
+#[test]
+fn a_new_name_cannot_overwrite_and_stale_managers_cannot_delete_or_replace() -> Test {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let before = sample_paper();
+    let active = Active {
+        name: "Article".into(),
+        paper: before.clone(),
+    };
+    let mut after = before.clone();
+    after.entries[0].page = "15".into();
+    write(&db, "Article", None, Some(&before))?;
+    assert!(active.current(&config::library(&db)?.papers));
+    assert!(write(&db, "Article", None, Some(&after)).is_err());
+    assert!(write(&db, "Article", Some(&after), None).is_err());
+    write(&db, "Article", Some(&before), Some(&after))?;
+    assert!(!active.current(&config::library(&db)?.papers));
+    assert!(write(&db, "Article", Some(&before), Some(&before)).is_err());
+    assert_eq!(config::library(&db)?.papers["Article"], after);
+    write(&db, "Article", Some(&after), None)?;
+    assert!(!active.current(&config::library(&db)?.papers));
+    assert!(config::library(&db)?.papers.is_empty());
+    Ok(())
+}
+
+#[test]
+fn opening_from_the_library_detaches_an_active_paper_but_refreshing_keeps_it() {
+    assert!(!Reload::Launch.retains_paper(false, false));
+    assert!(Reload::Reconcile.retains_paper(false, false));
+    assert!(!Reload::Reconcile.retains_paper(true, false));
+    assert!(!Reload::Reconcile.retains_paper(false, true));
+}
+
+#[test]
+fn changing_to_trash_or_another_library_requires_a_new_preview() {
+    let db = Path::new("library.sqlite3");
+    assert_eq!(activation_error(db, db, true, false), None);
+    assert_eq!(activation_error(db, db, true, true), Some("paper-trash"));
+    assert_eq!(activation_error(db, db, false, false), Some("paper-stale"));
+    assert_eq!(
+        activation_error(db, Path::new("different.sqlite3"), true, false),
+        Some("paper-stale")
+    );
+}
+
+#[test]
+fn only_new_candidates_may_open_when_all_saved_records_are_missing() -> Test {
+    let mut review = Review {
+        missing: vec!["old".into()],
+        ..Default::default()
+    };
+    assert_eq!(empty_notice(&review), Some("paper-no-items"));
+    review.added = samples(None)?;
+    assert_eq!(empty_notice(&review), Some("paper-only-new"));
+    assert!(resolve_members(review.clone(), false).is_none());
+    let (added, pages) = resolve_members(review.clone(), true).ok_or("no candidates")?;
+    assert_eq!(added, review.added);
+    assert_eq!(pages, vec![String::new(); added.len()]);
+    review.works = added;
+    assert_eq!(empty_notice(&review), None);
+    Ok(())
+}
+
+#[test]
+fn opening_a_paper_never_auto_adds_live_matches_or_assigns_their_pages() -> Test {
+    let rows = samples(None)?;
+    let first = rows[1].clone();
+    let next = rows[0].clone();
+    let review = Review {
+        works: vec![first.clone()],
+        pages: vec!["145".into()],
+        missing: vec!["absent".into()],
+        changed: vec![],
+        renamed: vec![],
+        departed: vec![],
+        added: vec![next.clone()],
+    };
+    let fixed = resolve_members(review.clone(), false).ok_or("no fixed selection")?;
+    assert_eq!(fixed, (vec![first.clone()], vec!["145".into()]));
+    let expanded = resolve_members(review.clone(), true).ok_or("no expanded selection")?;
+    assert_eq!(
+        expanded,
+        (vec![first, next], vec!["145".into(), String::new()])
+    );
+    let mut excessive = review;
+    excessive.added = vec![rows[0].clone(); 1_000];
+    assert!(resolve_members(excessive.clone(), true).is_none());
+    assert!(resolve_members(excessive, false).is_some());
+    Ok(())
+}
+
+#[test]
+fn a_missing_style_or_an_updated_revision_needs_explicit_review() -> Test {
+    let dir = tempfile::tempdir()?;
+    let catalog = Catalog::open(dir.path())?;
+    let mut paper = sample_paper();
+    paper.revision = catalog.resolve(&paper.style)?.revision;
+    let fallback = paper.style.clone();
+    assert_eq!(availability(&catalog, &paper, &fallback), StyleState::Ready);
+    let revision = paper.revision.clone();
+    paper.revision = "0".repeat(64);
+    let change = availability(&catalog, &paper, &fallback);
+    assert_eq!(change, StyleState::Changed(revision.clone()));
+    assert_ne!(change, StyleState::Changed("1".repeat(64)));
+    paper.style = "urn:unknown:edition".into();
+    let missing = availability(&catalog, &paper, &fallback);
+    assert_eq!(missing.style_id(&paper), Some(fallback.as_str()));
+    assert_eq!(
+        missing,
+        StyleState::Fallback {
+            id: fallback,
+            revision
+        }
+    );
+    assert_ne!(
+        missing,
+        availability(
+            &catalog,
+            &paper,
+            "http://www.zotero.org/styles/nlm-citation-sequence"
+        )
+    );
+    let broken = availability(&catalog, &paper, "urn:unknown:other");
+    assert_eq!(broken, StyleState::Unavailable);
+    assert_eq!(broken.style_id(&paper), None);
+    Ok(())
+}
+
+#[test]
+fn saved_outputs_reject_a_changed_database_even_if_the_library_selection_is_unchanged() -> Test {
+    use reference_application::Library;
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let mut library = Library::new(SqliteStore::open(&db)?);
+    let sample = samples(Some(0))?.remove(0);
+    let id = library.register("Study", &sample.bibliography)?;
+    let records = SqliteStore::read_selection(&db, &[id])?;
+    assert!(unchanged(&db, &records));
+    let mut altered = records.clone();
+    altered[0].bibliography.title = "Changed".into();
+    assert!(!unchanged(&db, &altered));
+    library.move_to_trash(&[id])?;
+    assert!(!unchanged(&db, &records));
+    assert!(!unchanged(&db, &[]));
+    Ok(())
+}

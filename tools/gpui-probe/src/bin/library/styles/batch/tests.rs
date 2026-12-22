@@ -137,3 +137,96 @@ fn frozen_batch_survives_sort_and_membership_changes_without_using_current_picks
     assert_eq!(source.load(&path, &[]), Err("batch-changed"));
     Ok(())
 }
+
+#[test]
+fn a_view_batch_uses_its_own_filters_and_live_ids_follow_new_members_and_renames() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite3");
+    let mut library = Library::new(SqliteStore::open(&path)?);
+    let mut work = samples(None)?.remove(0).bibliography;
+    work.title = "Orbit Z".into();
+    let first = library.register("First", &work)?;
+    let other = library.register("Other", &work)?;
+    let group = library.create_label(LabelKind::Collection, "Project")?;
+    library.set_membership(group.id, &[first], true)?;
+    let mut original = active();
+    original.scope = Scope::Label(group.id);
+    let saved = SavedView::capture(
+        &original,
+        std::slice::from_ref(&group),
+        &crate::layout::Layout::load(&path),
+    )?;
+    config::update_library(&path, |cfg| {
+        cfg.views.insert("One".into(), saved.clone());
+        Ok(())
+    })?;
+    let mut changed = active();
+    changed.pdf = PdfFilter::With;
+    changed.term = "Different".into();
+    let source = Source {
+        target: Target::View("One".into(), saved),
+        query: changed,
+        scope: None,
+    };
+    assert_eq!(source.load(&path, &[first])?[0].id, first);
+    let origin = source.origin().ok_or("origin")?;
+    let reopened: Origin = toml::from_str(&toml::to_string(&origin)?)?;
+    assert_eq!(reopened.name(), "One");
+    library.rename_label(&group, "Renamed")?;
+    work.title = "Orbit A".into();
+    let second = library.register("Second", &work)?;
+    library.set_membership(group.id, &[second], true)?;
+    assert_eq!(live_ids(&path, &reopened)?, [second, first]);
+    assert!(source.load(&path, &[first]).is_err());
+    library.set_membership(group.id, &[first, second], false)?;
+    assert!(live_ids(&path, &reopened)?.is_empty());
+    config::update_library(&path, |cfg| {
+        cfg.views.remove("One");
+        Ok(())
+    })?;
+    assert_eq!(live_ids(&path, &reopened), Err("batch-changed"));
+    assert!(source.load(&path, &[other]).is_err());
+    Ok(())
+}
+
+#[test]
+fn manuscript_origins_preserve_collection_query_and_search_scope() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite3");
+    let mut library = Library::new(SqliteStore::open(&path)?);
+    let mut work = samples(None)?.remove(0).bibliography;
+    work.title = "Orbit Z".into();
+    let first = library.register("First", &work)?;
+    work.title = "Moon".into();
+    let second = library.register("Second", &work)?;
+    library.register("Outside", &work)?;
+    let group = library.create_label(LabelKind::Collection, "Project")?;
+    library.set_membership(group.id, &[first, second], true)?;
+    let collection = Source {
+        target: Target::Collection(group.clone()),
+        query: active(),
+        scope: None,
+    };
+    let origin = collection.origin().ok_or("missing origin")?;
+    let origin: Origin = toml::from_str(&toml::to_string(&origin)?)?;
+    assert!(origin.valid());
+    assert_eq!(origin.name(), "Project");
+    library.rename_label(&group, "Renamed")?;
+    assert_eq!(live_ids(&path, &origin)?, [first]);
+    let mut query = active();
+    query.scope = Scope::Label(group.id);
+    let search = Source {
+        target: Target::Saved("Light".into(), "title:Orbit".into()),
+        query,
+        scope: Some(group),
+    };
+    let origin = search.origin().ok_or("missing origin")?;
+    let origin: Origin = toml::from_str(&toml::to_string(&origin)?)?;
+    assert!(origin.valid());
+    config::update_library(&path, |cfg| {
+        cfg.searches.insert("Light".into(), "title:Moon".into());
+        Ok(())
+    })?;
+    assert_eq!(live_ids(&path, &origin)?, [second]);
+    Ok(())
+}

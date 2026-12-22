@@ -17,6 +17,7 @@ mod libraries;
 mod metadata_editor;
 mod naming;
 mod pagination;
+mod papers;
 mod preferences;
 #[path = "imports/presets.rs"]
 mod presets;

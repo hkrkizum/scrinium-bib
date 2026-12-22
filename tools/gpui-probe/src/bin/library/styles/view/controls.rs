@@ -165,9 +165,10 @@ impl Manager {
                         strong(format!(
                             "{}  {} {}",
                             self.runtime
-                                .batch
+                                .paper
                                 .as_ref()
-                                .map(|source| source.name())
+                                .map(|p| p.name.as_str())
+                                .or_else(|| self.runtime.batch.as_ref().map(|source| source.name()))
                                 .unwrap_or(label("style-selection")),
                             self.works.len(),
                             label("style-count")
@@ -412,6 +413,14 @@ impl Manager {
                 );
         }
         bar.child(self.manage(duplicate, cx))
+            .child(
+                action("paper-open", Action::Papers, cx)
+                    .outline()
+                    .icon(IconName::BookOpen)
+                    .label(label("paper-open"))
+                    .tooltip(label("paper-heading"))
+                    .disabled(self.busy || self.catalog.is_none()),
+            )
             .child(div().flex_1())
             .child(
                 action("style-use", Action::UseOnce, cx)

@@ -118,6 +118,11 @@ impl Filters {
         self.area.matches(labels)
     }
 
+    /// Bulk output excludes the trash even when saved as a regular view.
+    pub(crate) fn active(&self) -> bool {
+        self.area != Area::Trash
+    }
+
     /// Start a new search at page one. The caller supplies a fresh generation.
     pub(crate) fn query(&self) -> Query {
         Query {
@@ -130,6 +135,46 @@ impl Filters {
             limit: PAGE_SIZE,
             generation: 0,
         }
+    }
+}
+
+/// A manuscript's original source for detecting additions after a restart.
+/// This never replaces the manuscript's frozen selection or citation order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum Origin {
+    Collection { name: String, filters: Filters },
+    Search { name: String, filters: Filters },
+    View(String),
+}
+
+impl Origin {
+    /// The name at selection time. Collections are tracked by ID after renames.
+    pub(crate) fn name(&self) -> &str {
+        match self {
+            Self::Collection { name, .. } | Self::Search { name, .. } | Self::View(name) => name,
+        }
+    }
+
+    /// Reject invalid source metadata before committing or reading a manuscript.
+    pub(crate) fn valid(&self) -> bool {
+        let name = self.name();
+        let valid_name =
+            !name.is_empty() && name.trim() == name && !name.contains(char::is_control);
+        valid_name
+            && match self {
+                Self::Collection { filters, .. } => {
+                    matches!(filters.area, Area::Collection(_)) && filters.valid()
+                }
+                Self::Search { filters, .. } => {
+                    name.chars().count() <= 120
+                        && filters.valid()
+                        && filters.active()
+                        && filters.field == SearchField::Advanced
+                        && filters.term.is_empty()
+                }
+                Self::View(_) => name.chars().count() <= 120,
+            }
     }
 }
 

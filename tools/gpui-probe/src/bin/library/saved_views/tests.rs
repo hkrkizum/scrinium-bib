@@ -159,5 +159,7 @@ fn invalid_layout_or_ambiguous_text_cannot_be_saved() {
         broken.filters.term = text.into();
         assert!(!broken.valid());
     }
+    assert!(!Origin::View(" name ".into()).valid());
+    assert!(!Origin::View("a".repeat(121)).valid());
     assert!(view.valid());
 }

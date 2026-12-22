@@ -131,11 +131,11 @@ pub(crate) fn update_library(
     let _guard = SAVING.lock().map_err(|_| invalid())?;
     let path = library_path(db);
     let mut value = library(db)?;
-    let legacy = value.views.is_empty();
+    let legacy = value.views.is_empty() && value.papers.is_empty();
     change(&mut value)?;
     value.validate()?;
     let staged = stage(&path, &value)?;
-    if legacy && !value.views.is_empty() {
+    if legacy && (!value.views.is_empty() || !value.papers.is_empty()) {
         preserve_settings(&path)?;
     }
     staged.persist(path)?;
