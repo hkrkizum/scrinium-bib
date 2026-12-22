@@ -178,6 +178,18 @@ fn projection_rejects_incomplete_detail_and_an_incorrect_combined_match_set() ->
     let mut library = Library::new(SqliteStore::open(path)?);
     viewport::measure(&mut library, 200, 1, true)?;
 
+    // ID 3 matches only the abstract branch of the selective OR.
+    let third = library.detail(ReferenceId(3))?.ok_or("missing detail")?;
+    let mut changed = third.bibliography.clone();
+    changed.abstract_text = Some("Other abstract".into());
+    library.edit(&third, &changed)?;
+    let err = viewport::measure(&mut library, 200, 1, true)
+        .err()
+        .ok_or("lost abstract match accepted")?;
+    assert_eq!(err.to_string(), "unexpected IDs for advanced_sparse");
+    let edited = library.detail(third.id)?.ok_or("missing detail")?;
+    library.edit(&edited, &third.bibliography)?;
+
     // The middle row keeps the same compact fields but loses its metadata.
     let middle = library.detail(ReferenceId(101))?.ok_or("missing detail")?;
     let mut changed = middle.bibliography.clone();

@@ -16,13 +16,17 @@ fn ordered_ids(
     limit: i64,
 ) -> Result<Vec<ReferenceId>> {
     let plan = search::matched(tx, request, scope, pdf)?;
-    let sql = format!("{} ORDER BY {} LIMIT ?3", plan.ordered, plan.order);
-    Ok(tx
+    let (sql, sort_ids) = plan.list_sql(request);
+    let mut ids = tx
         .prepare(&sql)?
         .query_map(params![plan.term, plan.label_id, limit], |r| {
             Ok(ReferenceId(r.get(0)?))
         })?
-        .collect::<rusqlite::Result<_>>()?)
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if sort_ids {
+        ids.sort_unstable_by_key(|id| id.0);
+    }
+    Ok(ids)
 }
 
 impl SqliteStore {

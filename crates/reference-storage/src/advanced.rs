@@ -83,7 +83,7 @@ impl std::fmt::Display for FlatQuery {
 /// Mixed operators and parenthesized expressions return `Ok(None)` so
 /// an editor can preserve their original text instead of losing grouping.
 pub fn inspect(text: &str) -> Result<Option<FlatQuery>> {
-    Ok(compile(text)?.flat)
+    Ok(compile(text, None)?.flat)
 }
 
 #[derive(PartialEq)]
@@ -251,7 +251,7 @@ fn scoped_groups(tokens: &[Token]) -> Vec<usize> {
     if scoped { groups } else { Vec::new() }
 }
 
-fn compile(text: &str) -> Result<Compiled> {
+fn compile(text: &str, tx: Option<&Transaction<'_>>) -> Result<Compiled> {
     let mut builder = Builder::default();
     let tokens = tokenize(text)?;
     let filters = scoped_groups(&tokens);
@@ -296,7 +296,7 @@ fn compile(text: &str) -> Result<Compiled> {
                 let condition = if term.regex {
                     builder.regex_condition(&term.field, &term.value)?
                 } else {
-                    builder.condition(&term.field, &term.value)?
+                    builder.condition(&term.field, &term.value, tx)?
                 };
                 sql.push_str(&condition);
                 sql.push(')');
@@ -327,7 +327,7 @@ pub(super) fn candidates(tx: &Transaction<'_>, text: &str) -> Result<(String, St
         args,
         patterns,
         ..
-    } = compile(text)?;
+    } = compile(text, Some(tx))?;
     patterns.register(tx)?;
     let slots = std::iter::repeat_n("?", args.len())
         .collect::<Vec<_>>()
@@ -351,23 +351,56 @@ impl Builder {
         self.args.push(value);
         format!("(?1 ->> {i})")
     }
-    fn condition(&mut self, name: &str, value: &str) -> Result<String> {
+    fn condition(
+        &mut self,
+        name: &str,
+        value: &str,
+        tx: Option<&Transaction<'_>>,
+    ) -> Result<String> {
         let normalized = index::trimmed(value);
         let empty = normalized.is_empty();
+        let column = match name {
+            "title" => Some("title"),
+            "author" => Some("authors"),
+            "journal" | "container" => Some("container"),
+            "abstract" => Some("summary"),
+            _ => None,
+        };
+        if let Some(column) = column {
+            let term = if name == "author" {
+                index::author(value)
+            } else {
+                normalized
+            };
+            // Keep each leaf local to its AND/OR/NOT group. Empty predicates
+            // include NULL fields and cannot be reduced to a phrase search.
+            if empty {
+                return Ok(format!(
+                    "w.id IN (SELECT id FROM search_index WHERE search_blank({column}))"
+                ));
+            }
+            if let Some(tx) = tx
+                && let Some(ids) = crate::search::phrase_ids(tx, column, &term)?
+            {
+                let arg = self.bind(ids);
+                return Ok(format!("w.id IN (SELECT value FROM json_each({arg}))"));
+            }
+            let arg = self.bind(term);
+            return Ok(format!(
+                "w.id IN (SELECT id FROM search_index WHERE instr({column},{arg})>0)"
+            ));
+        }
         let arg = self.bind(match name {
             "doi" => index::doi(value),
             "issn" | "orcid" | "isbn" => index::number(value),
             "key" => value.to_owned(),
-            "author" => index::author(value),
             _ => normalized.clone(),
         });
-        let indexed = |column: &str, exact: bool| {
+        let exact = |column: &str| {
             let test = if empty {
                 format!("search_blank({column})")
-            } else if exact {
-                format!("{column}={arg}")
             } else {
-                format!("instr({column},{arg})>0")
+                format!("{column}={arg}")
             };
             format!("w.id IN (SELECT id FROM search_index WHERE {test})")
         };
@@ -381,12 +414,8 @@ impl Builder {
                 "managed"|"external"=>format!("w.id IN (SELECT work_id FROM attachments WHERE mode={arg} AND path IS NOT NULL)"),
                 _=>return Err(INVALID),
             },
-            "title"=>indexed("title",false),
-            "author"=>indexed("authors",false),
-            "journal"|"container"=>indexed("container",false),
-            "abstract"=>indexed("summary",false),
-            "doi"=>indexed("doi",true),
-            "pmid"=>indexed("pmid",true),
+            "doi"=>exact("doi"),
+            "pmid"=>exact("pmid"),
             "key"=>format!("w.citation_key={arg}"),
             "kind"|"type"=>format!("w.kind={arg}"),
             "year" if empty=>"w.year IS NULL".into(),

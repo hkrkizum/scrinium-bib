@@ -100,6 +100,15 @@ fn the_bounded_phrase_probe_does_not_truncate_dense_queries() -> TestResult {
         assert_eq!(ids.len() as u64, total);
         assert!(ids.iter().map(|id| id.0).eq((1..=total as i64).rev()));
         assert!(SqliteStore::read_batch_index(&path, query, None, PdfFilter::All)?.is_none());
+        let query = SearchRequest {
+            sort: SearchSort::Registration,
+            limit: total as u32,
+            ..query
+        };
+        let ids = library.list_index(query, ListScope::Active(None))?.ids;
+        assert!(ids.iter().map(|id| id.0).eq(1..=total as i64));
+        let batch = SqliteStore::read_batch_index(&path, query, None, PdfFilter::All)?;
+        assert_eq!(batch.map(|index| index.ids), Some(ids));
     }
     Ok(())
 }

@@ -13,6 +13,7 @@ use reference_storage::SqliteStore;
 use crate::{PAGE, Result, SEED, fixture::bibliography, ms, p95, request, slot};
 
 const QUERY: &str = r#"year:2018..2023 AND (title:PHQ-9 OR tag:"Topic 1")"#;
+const SPARSE: &str = r#"title:"study 000" OR abstract:"record 000003""#;
 
 // Mirror the GPUI worker's 50-row block plus the two adjacent blocks.
 pub(super) fn prefetch(position: usize, count: usize) -> Range<usize> {
@@ -80,6 +81,14 @@ pub(super) fn measure(
     let year = |slot: usize| 1986 + slot / 20 % 40;
     let mut sorted = all.clone();
     sorted.sort_by_key(|id| Reverse(year(slot(id.0 as u32))));
+    let phq: Vec<_> = (1..=count)
+        .filter(|&n| slot(n).is_multiple_of(10))
+        .map(|n| ReferenceId(i64::from(n)))
+        .collect();
+    let sparse: Vec<_> = (1..=count)
+        .filter(|&n| slot(n) < 100 || (rich && n == 3))
+        .map(|n| ReferenceId(i64::from(n)))
+        .collect();
     let matches: Vec<_> = (1..=count)
         .filter(|&n| {
             let s = slot(n);
@@ -93,10 +102,22 @@ pub(super) fn measure(
     for (name, filter, sort, expected) in [
         ("all", clear, SearchSort::Registration, &all),
         (
+            "phq",
+            SearchFilter::TitleContains("phq-9"),
+            SearchSort::Registration,
+            &phq,
+        ),
+        (
             "advanced",
             SearchFilter::Advanced(QUERY),
             SearchSort::Registration,
             &matches,
+        ),
+        (
+            "advanced_sparse",
+            SearchFilter::Advanced(SPARSE),
+            SearchSort::Registration,
+            &sparse,
         ),
         ("year", clear, SearchSort::YearDescending, &sorted),
     ] {
