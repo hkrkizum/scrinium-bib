@@ -1,0 +1,13 @@
+---
+title: "引用の動作確認"
+bibliography: references.json
+---
+
+2報の試験用論文を参照する [@study2024a; @study2024b]。
+団体著者の報告書も参照する [@group2025]。
+最初の文献を再度引用する [@study2024a]。
+
+## 参考文献
+
+::: {#refs}
+:::
