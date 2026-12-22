@@ -10,7 +10,7 @@ use pdfium_render::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::tiles::Tile;
-use super::{MAX_PIXELS, RenderTarget, pixel_size, selection::Glyph};
+use super::{MAX_PIXELS, RenderTarget, pixel_size, preview_size, selection::Glyph};
 
 fn draw_tile(page: &PdfPage<'_>, tile: Tile) -> Result<Vec<u8>, Failure> {
     let (w, h) = tile.size().ok_or(Failure::TooLarge)?;
@@ -84,6 +84,8 @@ pub(super) enum Reply {
     Image {
         width: u32,
         height: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        glyph_size: Option<(u32, u32)>,
         text: String,
         glyphs: Vec<Glyph>,
     },
@@ -180,8 +182,9 @@ fn process(document: &PdfDocument<'_>, request: Request) -> Result<(Reply, Vec<u
         }
         Request::Page { index, target } => {
             let page = document.pages().get(index as i32)?;
-            let (w, h) = pixel_size(page.width().value, page.height().value, target)
+            let (gw, gh) = pixel_size(page.width().value, page.height().value, target)
                 .ok_or(Failure::TooLarge)?;
+            let (w, h) = preview_size(gw, gh, target);
             let config = PdfRenderConfig::new()
                 .set_fixed_size(w as i32, h as i32)
                 .set_reverse_byte_order(false);
@@ -191,12 +194,16 @@ fn process(document: &PdfDocument<'_>, request: Request) -> Result<(Reply, Vec<u
                 return Err(Failure::Damaged);
             }
             let text = page_text(&page)?;
+            // Retain the original page geometry for hit testing and selection.
+            // A second config maps glyphs without rendering another bitmap.
+            let geometry = config.set_fixed_size(gw as i32, gh as i32);
             Ok((
                 Reply::Image {
                     width: w,
                     height: h,
+                    glyph_size: ((gw, gh) != (w, h)).then_some((gw, gh)),
                     text: text.all(),
-                    glyphs: glyphs(&page, &text, &config, w, h),
+                    glyphs: glyphs(&page, &text, &geometry, gw, gh),
                 },
                 pixels,
             ))
@@ -342,14 +349,25 @@ impl Session {
                 raster_bytes(width, height, &[])?
             }
             (
-                Request::Page { .. },
+                Request::Page { target, .. },
                 Reply::Image {
                     width,
                     height,
+                    glyph_size,
                     glyphs,
                     ..
                 },
-            ) => raster_bytes(*width, *height, glyphs)?,
+            ) => {
+                if let Some((gw, gh)) = *glyph_size {
+                    raster_bytes(gw, gh, glyphs)?;
+                    if preview_size(gw, gh, *target) != (*width, *height) {
+                        return Err(Failure::Damaged);
+                    }
+                    raster_bytes(*width, *height, &[])?
+                } else {
+                    raster_bytes(*width, *height, glyphs)?
+                }
+            }
             (Request::Find { .. }, Reply::Found(_)) => return Ok((reply, Vec::new())),
             (_, Reply::Failed(error)) => return Err(*error),
             _ => return Err(Failure::Damaged),
@@ -477,6 +495,7 @@ mod tests {
             let Reply::Image {
                 width,
                 height,
+                glyph_size: None,
                 text,
                 glyphs,
             } = reply
@@ -568,6 +587,32 @@ mod tests {
     }
 
     fn verify_tiles(document: &PdfDocument<'_>) -> Result<(), Failure> {
+        let target = RenderTarget {
+            width: 4096,
+            max_height: None,
+        };
+        let (reply, preview) = process(document, Request::Page { index: 0, target })?;
+        let Reply::Image {
+            width,
+            height,
+            glyph_size: Some((gw, gh)),
+            glyphs,
+            ..
+        } = reply
+        else {
+            return Err(Failure::Damaged);
+        };
+        assert_eq!((width, height), (gw.div_ceil(2), gh.div_ceil(2)));
+        assert_eq!(preview.len(), raster_bytes(width, height, &[])?);
+        assert!(raster_bytes(gw, gh, &glyphs)? > 3 * preview.len());
+        let Glyph('F', [left, top, right, bottom]) = glyphs[0] else {
+            return Err(Failure::Damaged);
+        };
+        // Selection stays at the original resolution, even with a smaller preview.
+        let x = (78 * gw / 600) as u16;
+        let y = (291 * gh / 800) as u16;
+        assert!(left <= x && x < right && top <= y && y < bottom);
+
         // A clipped render must reproduce page ink after crop and rotation.
         let rotated = document.pages().get(3)?;
         let tile = Tile {
