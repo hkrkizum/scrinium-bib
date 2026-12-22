@@ -14,6 +14,16 @@ def preview_enabled(desktop):
     return min(desktop.pixels(1351, 856, 8, 10)) < 40
 
 
+def copied_page(desktop):
+    # A paint can precede focus transfer from the modal. Retry the read
+    # without typing into the input or using the previous clipboard value.
+    if not preview_enabled(desktop) or not dark(desktop, 1510, 97, 60, 24):
+        return False
+    desktop.click(1545, 109)
+    desktop.key("ctrl+a", "ctrl+c")
+    return desktop.clipboard() == "145" and preview_enabled(desktop)
+
+
 def close_manager(desktop, main):
     desktop.click(1568, 26)
     desktop.wait("return to library", lambda: desktop.window() == main)
@@ -31,6 +41,8 @@ def save(desktop):
     path = desktop.db.with_name("library.toml")
 
     def entry():
+        if not path.is_file():
+            return None
         papers = tomllib.loads(path.read_text(encoding="utf-8")).get("papers", {})
         if "Article" in papers:
             return papers["Article"]["entries"][0]
@@ -48,10 +60,9 @@ def save(desktop):
     manager(desktop, main)
     desktop.click(1540, 108)
     desktop.type("145")
-    desktop.wait(
-        "render after typing",
-        lambda: dark(desktop, 1510, 98, 56, 22) and preview_enabled(desktop),
-    )
+    # The first dark pixel could be the caret or a partially typed locator.
+    # Observe the complete value before opening the save dialog.
+    desktop.wait("render after typing", lambda: copied_page(desktop))
     desktop.click(123, 863)
     desktop.wait("paper name", lambda: dark(desktop, 1085, 346, 60, 16))
     desktop.click(520, 355)
@@ -75,16 +86,7 @@ def reopen(desktop):
     desktop.wait("review paper", lambda: dark(desktop, 1078, 590, 62, 15))
     desktop.click(1108, 597)
 
-    # A paint can precede focus transfer from the modal. Reissue the read
-    # until the actual page has been copied, without typing into the input.
-    def copied_page():
-        if not preview_enabled(desktop) or not dark(desktop, 1510, 97, 60, 24):
-            return False
-        desktop.click(1545, 109)
-        desktop.key("ctrl+a", "ctrl+c")
-        return desktop.clipboard() == "145"
-
-    desktop.wait("page after restart", copied_page)
+    desktop.wait("page after restart", lambda: copied_page(desktop))
 
     dest = desktop.db.with_name("references.json")
     desktop.click(1282, 863)
