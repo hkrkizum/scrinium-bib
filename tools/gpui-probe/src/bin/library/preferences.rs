@@ -28,11 +28,7 @@ impl AppConfig {
         }
     }
     pub(super) fn sort(&self) -> SearchSort {
-        match self.default_sort.as_str() {
-            "year" => SearchSort::YearDescending,
-            "title" => SearchSort::Title,
-            _ => SearchSort::Registration,
-        }
+        crate::config::order::startup(&self.default_sort).unwrap_or(SearchSort::Registration)
     }
 }
 

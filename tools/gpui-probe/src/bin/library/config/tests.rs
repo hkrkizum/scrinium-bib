@@ -452,3 +452,28 @@ fn another_process_holding_the_library_lock_blocks_both_saves() -> io::Result<()
     assert_eq!(library(&db)?.searches["new"], "title:test");
     Ok(())
 }
+
+#[test]
+fn new_sort_preferences_preserve_legacy_settings_and_unknown_orders_are_rejected() -> io::Result<()>
+{
+    use reference_application::{SearchSort, SortColumn, SortDirection};
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let path = dir.path().join("config.toml");
+    let old = "# Original\ndefault_sort = 'year'\n";
+    fs::write(&path, old)?;
+    let mut prefs = Preferences::default();
+    prefs.app.default_sort = "column_lead_ascending".into();
+    save_in(dir.path(), &db, prefs.clone())?;
+    assert_eq!(
+        read::<AppConfig>(&path)?.sort(),
+        SearchSort::Column(SortColumn::Lead, SortDirection::Ascending)
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("config.toml.before-column-sort"))?,
+        old
+    );
+    prefs.app.default_sort = "column_fake_descending".into();
+    assert!(save_in(dir.path(), &db, prefs).is_err());
+    Ok(())
+}

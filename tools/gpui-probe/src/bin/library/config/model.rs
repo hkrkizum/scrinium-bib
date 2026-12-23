@@ -238,10 +238,7 @@ impl AppConfig {
             && (12..=20).contains(&self.font_size)
             && (24..=56).contains(&self.row_height)
             && self.import_threshold_seconds <= 3600
-            && matches!(
-                self.default_sort.as_str(),
-                "registration" | "title" | "year"
-            )
+            && super::order::startup(&self.default_sort).is_some()
             && matches!(
                 self.search_field.as_str(),
                 "title"

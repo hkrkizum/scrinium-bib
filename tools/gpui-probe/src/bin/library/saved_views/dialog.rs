@@ -8,7 +8,7 @@ use gpui_kit::component::{
     h_flex, v_flex,
 };
 
-use super::{Area, Label, Layout, PdfFilter, SavedView, SearchSort};
+use super::{Area, Label, Layout, PdfFilter, SavedView};
 use crate::{
     LibraryView,
     config::LibraryConfig,
@@ -174,11 +174,7 @@ impl ViewDialog {
             PdfFilter::With => "pdf-with",
             PdfFilter::Without => "pdf-without",
         });
-        let order = label(match filters.sort {
-            SearchSort::Registration => "registered-order",
-            SearchSort::Title => "title-order",
-            SearchSort::YearDescending => "year-order",
-        });
+        let order = crate::view::sort::caption(filters.sort);
         let query = if filters.term.is_empty() {
             label("view-no-filter").into()
         } else {

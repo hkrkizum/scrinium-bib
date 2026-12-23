@@ -1,5 +1,6 @@
 //! Portable per-library settings are independent of machine preferences.
 mod model;
+pub(crate) mod order;
 #[cfg(test)]
 mod tests;
 
@@ -98,7 +99,7 @@ pub(crate) fn library(db: &Path) -> io::Result<LibraryConfig> {
 
 // Old releases reject unfamiliar tables. Preserve the unmodified source,
 // including user comments, before the first write using these tables.
-fn preserve_settings(path: &Path) -> io::Result<()> {
+fn preserve_settings(path: &Path, suffix: &str) -> io::Result<()> {
     let Some(source) = legacy_text(path, MAX_BYTES)? else {
         return Ok(());
     };
@@ -111,7 +112,7 @@ fn preserve_settings(path: &Path) -> io::Result<()> {
     copy.as_file().sync_all()?;
     for index in 0..1000 {
         let mut dest = path.as_os_str().to_owned();
-        dest.push(".before-writing");
+        dest.push(suffix);
         if index != 0 {
             dest.push(format!(".{index}"));
         }
@@ -153,11 +154,14 @@ pub(crate) fn update_library(
     let path = library_path(db);
     let mut value = library(db)?;
     let legacy = value.views.is_empty() && value.papers.is_empty();
+    let sorted = value.has_column_order();
     change(&mut value)?;
     value.validate()?;
     let staged = stage(&path, &value)?;
     if legacy && (!value.views.is_empty() || !value.papers.is_empty()) {
-        preserve_settings(&path)?;
+        preserve_settings(&path, ".before-writing")?;
+    } else if !sorted && value.has_column_order() {
+        preserve_settings(&path, ".before-column-sort")?;
     }
     staged.persist(path)?;
     Ok(())
@@ -258,6 +262,9 @@ fn save_in(dir: &Path, db: &Path, mut next: Preferences) -> io::Result<Preferenc
         .try_exists()?
         .then(|| stage(&app_file, &old))
         .transpose()?;
+    if !old.default_sort.starts_with("column_") && next.app.default_sort.starts_with("column_") {
+        preserve_settings(&app_file, ".before-column-sort")?;
+    }
     app.persist(&app_file)?;
     if let Err(error) = scoped.persist(&library_file) {
         if let Some(backup) = previous {

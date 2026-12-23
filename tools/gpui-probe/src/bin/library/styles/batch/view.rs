@@ -7,7 +7,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
-use reference_application::{PdfFilter, SearchSort};
+use reference_application::PdfFilter;
 use reference_domain::LabelKind;
 
 use super::{Picker, Section, Target, text};
@@ -152,11 +152,7 @@ impl Render for Picker {
             PdfFilter::With => "pdf-with",
             PdfFilter::Without => "pdf-without",
         });
-        let sort = label(match self.query.sort {
-            SearchSort::Registration => "registered-order",
-            SearchSort::Title => "title-order",
-            SearchSort::YearDescending => "year-order",
-        });
+        let sort = crate::view::sort::caption(self.query.sort);
         v_flex()
             .w_full()
             .gap_3()

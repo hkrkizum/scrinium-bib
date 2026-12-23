@@ -1,28 +1,57 @@
 //! Dragging a column edge is relative to the press position in window space.
 use super::{ACCENT, Column};
-use crate::{LibraryView, label};
+use crate::{LibraryView, label, view::sort};
 use gpui::{
     Context, Div, FontWeight, MouseButton, MouseDownEvent, Orientation, Role, div, prelude::*, px,
     rgb,
 };
 use gpui_kit::component::h_flex;
+use reference_application::SortColumn;
 
 impl LibraryView {
     pub(super) fn column_header(&self, column: &Column, cx: &Context<Self>) -> Div {
         let name = column.name;
         let width = self.layout.column_width(column);
+        let field = SortColumn::from_field(name);
+        let direction = self
+            .query
+            .sort
+            .heading()
+            .filter(|(col, _)| Some(*col) == field)
+            .map(|(_, dir)| dir);
+        let accessible = if direction.is_some() {
+            sort::accessible(self.query.sort)
+        } else {
+            format!("{} {}", label("prefs-sort"), label(name))
+        };
         let active = self.layout.resizing_column() == Some(name);
         h_flex()
             .w(px(f32::from(width)))
             .h_full()
             .flex_shrink_0()
             .child(
-                div()
-                    .w_full()
-                    .px_1()
-                    .truncate()
+                h_flex()
+                    .id(gpui::SharedString::from(format!("sort-{name}")))
+                    .role(Role::Button)
+                    .aria_label(accessible)
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .pl_1()
+                    .mr(px(6.))
+                    .cursor_pointer()
+                    .hover(|d| d.bg(rgb(crate::view::HOVER)))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(label(name)),
+                    .child(div().min_w_0().flex_1().truncate().child(label(name)))
+                    .when_some(direction, |d, dir| {
+                        d.text_color(rgb(ACCENT))
+                            .child(div().flex_shrink_0().child(sort::arrow(dir)))
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(field) = field {
+                            this.sort_by(this.query.sort.toggle(field), cx);
+                        }
+                    })),
             )
             .child(
                 div()

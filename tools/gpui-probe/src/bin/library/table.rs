@@ -318,6 +318,10 @@ impl LibraryView {
         {
             return false;
         }
+        if key.key == "0" && key.modifiers == gpui::Modifiers::control() && !event.is_held {
+            self.sort_by(reference_application::SearchSort::Registration, cx);
+            return true;
+        }
         if key.key == "f"
             && key.modifiers.control
             && key.modifiers.shift

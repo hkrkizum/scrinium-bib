@@ -163,3 +163,48 @@ fn invalid_layout_or_ambiguous_text_cannot_be_saved() {
     assert!(!Origin::View("a".repeat(121)).valid());
     assert!(view.valid());
 }
+
+#[test]
+fn all_headings_and_legacy_orders_round_trip_without_rewriting_on_read() -> TestResult {
+    use reference_application::{SortColumn, SortDirection};
+    use std::fs;
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let path = config::library_path(&db);
+    let layout = Layout::load(&db);
+    let mut query = applied();
+    let saved = SavedView::capture(&query, &[group()], &layout)?;
+    config::update_library(&db, |cfg| {
+        cfg.views.insert("Original".into(), saved);
+        Ok(())
+    })?;
+    let old = fs::read_to_string(&path)?;
+    assert!(old.contains("year_descending"));
+    assert_eq!(
+        config::library(&db)?.views["Original"].filters.sort,
+        SearchSort::YearDescending
+    );
+    assert_eq!(fs::read_to_string(&path)?, old);
+    for column in SortColumn::ALL {
+        for direction in [SortDirection::Ascending, SortDirection::Descending] {
+            query.sort = SearchSort::Column(column, direction);
+            let saved = SavedView::capture(&query, &[group()], &layout)?;
+            config::update_library(&db, |cfg| {
+                cfg.views.insert("New".into(), saved);
+                Ok(())
+            })?;
+            let cfg = config::library(&db)?;
+            assert_eq!(cfg.views["New"].query(&[group()])?.sort, query.sort);
+        }
+    }
+    assert_eq!(
+        fs::read_to_string(dir.path().join("library.toml.before-column-sort"))?,
+        old
+    );
+    assert!(
+        !dir.path()
+            .join("library.toml.before-column-sort.1")
+            .exists()
+    );
+    Ok(())
+}

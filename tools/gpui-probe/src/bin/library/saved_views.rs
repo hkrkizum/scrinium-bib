@@ -25,12 +25,17 @@ enum Pdf {
     Without,
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(remote = "SearchSort", rename_all = "snake_case")]
-enum Sort {
-    Registration,
-    Title,
-    YearDescending,
+impl config::LibraryConfig {
+    pub(crate) fn has_column_order(&self) -> bool {
+        let sorted = |filters: &Filters| matches!(filters.sort, SearchSort::Column(..));
+        self.views.values().any(|v| sorted(&v.filters))
+            || self.papers.values().any(|p| match &p.origin {
+                Some(Origin::Search { filters, .. } | Origin::Collection { filters, .. }) => {
+                    sorted(filters)
+                }
+                _ => false,
+            })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,7 +78,7 @@ pub(crate) struct Filters {
     term: String,
     #[serde(with = "Pdf")]
     pdf: PdfFilter,
-    #[serde(with = "Sort")]
+    #[serde(with = "config::order")]
     sort: SearchSort,
 }
 
