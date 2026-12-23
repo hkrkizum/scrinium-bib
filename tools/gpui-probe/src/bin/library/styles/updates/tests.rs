@@ -6,6 +6,44 @@ use reference_citation::quarto::Format;
 type Test = Result<(), Box<dyn std::error::Error>>;
 
 #[test]
+fn replacing_the_database_at_the_same_path_never_inherits_export_consent() -> Test {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let path = dir.path().join("original.json");
+    let mut library = Library::new(SqliteStore::open(&db)?);
+    let mut b = samples(None)?[0].bibliography.clone();
+    let first = library.register("alpha", &b)?;
+    drop(library);
+    let works = SqliteStore::read_selection(&db, &[first])?;
+    let export = quarto::prepare(&works)?;
+    export.save(&path)?;
+    let set = Registry::at(dir.path(), &db)?;
+    let link = set.track(&path, Source::Fixed(vec![first.0]), &works, &export)?;
+    assert_eq!(SqliteStore::enable_tracked_exports(&db)?, link.instance);
+    let backup = dir.path().join("backup");
+    SqliteStore::open_existing(&db)?.backup_to(&backup)?;
+    assert_eq!(SqliteStore::export_identity(&db)?, link.instance);
+    fs::rename(&db, dir.path().join("old.sqlite3"))?;
+    let mut other = Library::new(SqliteStore::open(&db)?);
+    b.title = "Other library with the same key".into();
+    assert_eq!(other.register("alpha", &b)?, first);
+    drop(other);
+    let reopened = Registry::at(dir.path(), &db)?;
+    assert_eq!(reopened.run(&link, None), Err(LIBRARY));
+    assert_ne!(SqliteStore::enable_tracked_exports(&db)?, link.instance);
+    assert_eq!(reopened.run(&link, None), Err(LIBRARY));
+    assert_eq!(fs::read_to_string(&path)?, export.content());
+
+    let restored = SqliteStore::restore_from(&backup, dir.path().join("recovered"))?;
+    fs::copy(restored.database, &db)?;
+    Library::new(SqliteStore::open_existing(&db)?).edit(&works[0], &b)?;
+    assert_eq!(reopened.run(&link, None), Err(LIBRARY));
+    assert_eq!(fs::read_to_string(&path)?, export.content());
+    reopened.stop(&link)?;
+    Ok(())
+}
+
+#[test]
 fn updates_require_registration_and_never_resume_after_stop() -> Test {
     let dir = tempfile::tempdir()?;
     let db = dir.path().join("library.sqlite3");

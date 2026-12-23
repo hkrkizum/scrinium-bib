@@ -126,6 +126,13 @@ def exercise_recovery(desktop):
 
     if records(desktop.db) != expected or records(recovered) != expected:
         raise AssertionError("Source or recovered references differ from the original")
+    for path in [desktop.db, snapshot / "library.sqlite3", recovered]:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+            marker = db.execute(
+                "SELECT 1 FROM sqlite_schema WHERE name='scrinium_export_instance'"
+            ).fetchone()
+        if bool(marker) != (path == desktop.db):
+            raise AssertionError("Export registration must stay in the live library")
     with desktop.start(path=recovered):
         # Clear the clipboard so an old key cannot satisfy this assertion.
         desktop.copy("unselected")

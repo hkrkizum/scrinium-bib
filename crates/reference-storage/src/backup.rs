@@ -71,6 +71,7 @@ fn copy_database(source: &Path, dest: &Path) -> Result<()> {
     if mode != "delete" {
         return Err(Snapshot);
     }
+    crate::exports::detach_snapshot(&db)?;
     drop(db);
     File::options().write(true).open(dest)?.sync_all()?;
     Ok(())

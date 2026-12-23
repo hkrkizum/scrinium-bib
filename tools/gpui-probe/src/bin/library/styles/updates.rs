@@ -23,6 +23,7 @@ const LOCAL: &str = "sync-settings";
 const SOURCE: &str = "sync-source";
 const WRITE: &str = "quarto-write";
 const EXTERNAL: &str = "sync-external";
+const LIBRARY: &str = "sync-library";
 const LIMIT: u64 = 8 * 1024 * 1024;
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
@@ -63,6 +64,8 @@ impl Source {
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Link {
+    #[serde(default)]
+    instance: String,
     path: PathBuf,
     source: Source,
     format: Format,
@@ -216,10 +219,11 @@ impl Registry {
         let mut actual = works.iter().map(|work| work.id).collect::<Vec<_>>();
         ids.sort_unstable_by_key(|id| id.0);
         actual.sort_unstable_by_key(|id| id.0);
-        if ids != actual {
+        if ids != actual || !super::writing::unchanged(&self.db, works) {
             return Err(SOURCE);
         }
         let link = Link {
+            instance: SqliteStore::enable_tracked_exports(&self.db).map_err(|_| LIBRARY)?,
             path,
             source,
             format: export.format(),
@@ -244,10 +248,18 @@ impl Registry {
         })
     }
 
+    fn verify_library(&self, link: &Link) -> Outcome<()> {
+        if SqliteStore::export_identity(&self.db).map_err(|_| LIBRARY)? != link.instance {
+            return Err(LIBRARY);
+        }
+        Ok(())
+    }
+
     fn run(&self, link: &Link, approval: Option<&str>) -> Outcome<Status> {
         if !self.list()?.contains(link) {
             return Err(LOCAL);
         }
+        self.verify_library(link)?;
         unchanged(&link.path, &link.digest)?;
         let ids = link.source.ids(&self.db)?;
         let works = SqliteStore::read_selection(&self.db, &ids).map_err(|_| SOURCE)?;
@@ -276,6 +288,7 @@ impl Registry {
             {
                 return Err(SOURCE);
             }
+            self.verify_library(current)?;
             replace(&current.path, &current.digest, |file| file.write_all(data))?;
             current.digest = digest;
             current.keys = next_keys;

@@ -5,6 +5,7 @@ pub mod advanced;
 mod attachments;
 mod backup;
 pub mod duplicates;
+mod exports;
 mod index;
 mod labels;
 mod metadata;
