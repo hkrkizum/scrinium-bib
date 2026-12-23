@@ -7,9 +7,10 @@ use reference_application::SearchSort;
 use reference_domain::ReferenceKind;
 
 use crate::{
-    Draft, Editor, LibraryView, SearchField, backups,
+    Draft, Editor, EditorSettings, LibraryView, SearchField, backups,
     config::{self, AppConfig, LibraryConfig, Preferences},
     label,
+    layout::Layout,
 };
 
 impl AppConfig {
@@ -33,14 +34,32 @@ impl AppConfig {
 }
 
 impl LibraryConfig {
-    /// Shelf and view dialogs read their own fresh settings on demand. Do not
-    /// keep every manuscript in memory or clone it into each settings draft.
-    /// Saving preferences merges the latest on-disk data under the write lock.
-    pub(super) fn for_window(mut self) -> Self {
-        self.papers.clear();
-        self.views.clear();
-        self.view_ids.clear();
-        self
+    /// Keep only the policy used by the library and preferences windows.
+    /// Dialogs read named data on demand. Saving preferences inherits the
+    /// latest on-disk tables under the settings lock.
+    pub(super) fn for_window(self) -> Self {
+        Self {
+            config_version: self.config_version,
+            key_template: self.key_template,
+            pdf_template: self.pdf_template,
+            copy_format: self.copy_format,
+            style_id: self.style_id,
+            style_title: self.style_title,
+            style_revision: self.style_revision,
+            style_locale: self.style_locale,
+            external_pdf: self.external_pdf,
+            default_kind: self.default_kind,
+            ..Self::default()
+        }
+    }
+
+    /// All three consumers share one validated snapshot. The large maps can
+    /// be released before the first frame and are never cloned into a draft.
+    pub(super) fn split_for_window(mut self, db: &Path) -> (Self, EditorSettings, Layout) {
+        let editor =
+            EditorSettings::from_editor(db, std::mem::take(&mut self.editor)).unwrap_or_default();
+        let layout = Layout::from_list(db, self.list.take());
+        (self.for_window(), editor, layout)
     }
 
     pub(super) fn blank(&self) -> Draft {
@@ -55,15 +74,31 @@ fn warn(window: &mut Window, cx: &mut App) {
     window.push_notification(Notification::warning(label("settings-warning")), cx);
 }
 impl Preferences {
-    pub(super) fn read_or_warn(db: &Path, window: &mut Window, cx: &mut App) -> Self {
+    pub(super) fn read_or_warn(
+        db: &Path,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (Self, EditorSettings, Layout) {
         let (app, library) = (config::app(), config::library(db));
         if app.is_err() || library.is_err() {
             warn(window, cx);
         }
-        Self {
-            app: app.unwrap_or_default(),
-            library: library.unwrap_or_default().for_window(),
-        }
+        let (library, editor, layout) = match library {
+            Ok(data) => data.split_for_window(db),
+            Err(_) => (
+                LibraryConfig::default(),
+                EditorSettings::default(),
+                Layout::defaults(db),
+            ),
+        };
+        (
+            Self {
+                app: app.unwrap_or_default(),
+                library,
+            },
+            editor,
+            layout,
+        )
     }
 }
 

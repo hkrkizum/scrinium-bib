@@ -285,12 +285,11 @@ impl LibraryView {
         database: PathBuf,
         worker: Worker,
         events: async_channel::Receiver<Event>,
-        editor_settings: EditorSettings,
-        layout: layout::Layout,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let prefs = config::Preferences::read_or_warn(&database, window, cx);
+        let (prefs, editor_settings, layout) =
+            config::Preferences::read_or_warn(&database, window, cx);
         let field = prefs.app.search();
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(label(field.labels().1)));
         // Enter is only a search shortcut. Registration requires the save button.
@@ -991,8 +990,6 @@ fn launch() -> Result<(), &'static str> {
 }
 
 fn open_library(path: PathBuf, cx: &mut App) {
-    let editor_settings = EditorSettings::load(&path);
-    let layout = layout::Layout::load(&path);
     let Ok((worker, events)) = Worker::start(path.clone()) else {
         eprintln!("Library worker unavailable.");
         cx.quit();
@@ -1009,7 +1006,7 @@ fn open_library(path: PathBuf, cx: &mut App) {
     };
     let opening = gpui_kit::open_window(options, cx, move |window, cx| {
         window.set_window_title(&format!("Scrinium Bib - {}", path.display()));
-        cx.new(|cx| LibraryView::new(path, worker, events, editor_settings, layout, window, cx))
+        cx.new(|cx| LibraryView::new(path, worker, events, window, cx))
     });
     cx.spawn(async move |_| {
         if opening.await.is_err() {

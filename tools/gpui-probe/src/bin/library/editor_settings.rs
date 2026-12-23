@@ -100,12 +100,17 @@ pub(super) struct EditorSettings {
 }
 
 impl EditorSettings {
+    #[cfg(test)]
     pub(super) fn load(db: &Path) -> Self {
-        Self::read(db).unwrap_or_default()
+        config::library(db)
+            .and_then(|lib| Self::from_editor(db, lib.editor))
+            .unwrap_or_default()
     }
 
-    fn read(db: &Path) -> io::Result<Self> {
-        let mut editor = config::library(db)?.editor;
+    pub(super) fn from_editor(
+        db: &Path,
+        mut editor: BTreeMap<String, SavedEditor>,
+    ) -> io::Result<Self> {
         if editor.is_empty() {
             editor = Self::legacy(db)?.unwrap_or_default();
         }
@@ -121,10 +126,14 @@ impl EditorSettings {
         })
     }
 
-    pub(super) fn legacy(db: &Path) -> io::Result<Option<BTreeMap<String, SavedEditor>>> {
+    pub(super) fn legacy_path(db: &Path) -> PathBuf {
         let mut name = db.as_os_str().to_owned();
         name.push(".editor-settings");
-        let Some(text) = config::legacy_text(Path::new(&name), 1024 * 1024)? else {
+        name.into()
+    }
+
+    pub(super) fn legacy(db: &Path) -> io::Result<Option<BTreeMap<String, SavedEditor>>> {
+        let Some(text) = config::legacy_text(&Self::legacy_path(db), 1024 * 1024)? else {
             return Ok(None);
         };
         let mut editor = BTreeMap::new();
@@ -205,7 +214,10 @@ mod tests {
             Layout::new(ReferenceKind::Thesis)
         );
         assert!(!db.exists());
-        assert_eq!(std::fs::read_dir(dir.path())?.count(), 1);
+        let path = config::library_path(&db);
+        assert!(path.is_file());
+        assert!(path.with_extension("toml.lock").is_file());
+        assert_eq!(std::fs::read_dir(dir.path())?.count(), 2);
         Ok(())
     }
 

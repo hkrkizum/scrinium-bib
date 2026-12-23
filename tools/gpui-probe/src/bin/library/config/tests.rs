@@ -512,3 +512,57 @@ fn identity_maps_are_validated_and_preserved_across_settings_changes() -> io::Re
     );
     Ok(())
 }
+
+#[test]
+fn window_does_not_hold_private_lists_or_bulk_presets_between_dialogs() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    update_library(&db, |cfg| {
+        cfg.searches
+            .insert("Large".into(), format!("title:{}", "a".repeat(3980)));
+        cfg.profiles.insert(
+            "Import".into(),
+            ImportProfile {
+                format: "ris".into(),
+                source: "Study".into(),
+                root: PathBuf::new(),
+            },
+        );
+        cfg.duplicate_exclusions.insert("a".repeat(64));
+        cfg.list = Some(crate::layout::Layout::defaults(&db).saved());
+        cfg.editor.insert(
+            "book".into(),
+            SavedEditor {
+                collapsed: true,
+                show_empty: false,
+                fields: vec!["url".into()],
+            },
+        );
+        cfg.style_title = "Default".into();
+        Ok(())
+    })?;
+    let before = library(&db)?;
+    let (resident, editor, layout) = before.clone().split_for_window(&db);
+    assert!(
+        editor
+            .layout(reference_domain::ReferenceKind::Book)
+            .collapsed
+    );
+    assert_eq!(Some(layout.saved()), before.list);
+    assert!(resident.searches.is_empty());
+    assert!(resident.profiles.is_empty());
+    assert!(resident.duplicate_exclusions.is_empty());
+    assert!(resident.editor.is_empty());
+    assert!(resident.list.is_none());
+    assert_eq!(resident.style_title, before.style_title);
+    save_in(
+        dir.path(),
+        &db,
+        Preferences {
+            app: AppConfig::default(),
+            library: resident,
+        },
+    )?;
+    assert_eq!(library(&db)?, before);
+    Ok(())
+}

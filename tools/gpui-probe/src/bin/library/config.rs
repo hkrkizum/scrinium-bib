@@ -218,6 +218,13 @@ fn favorite_in(dir: &Path, id: &str, favorite: bool) -> io::Result<()> {
 // Only migrate readable settings. The original files remain available to
 // earlier releases, and future formats are never overwritten.
 pub(crate) fn migrate(db: &Path) -> io::Result<()> {
+    // Modern libraries have no legacy files. Avoid parsing the entire
+    // portable settings file a second time just to learn that fact.
+    if !crate::layout::Layout::legacy_path(db).try_exists()?
+        && !crate::editor_settings::EditorSettings::legacy_path(db).try_exists()?
+    {
+        return Ok(());
+    }
     let old = library(db)?;
     let list = if old.list.is_none() {
         crate::layout::Layout::legacy(db)?

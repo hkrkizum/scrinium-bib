@@ -235,6 +235,19 @@ fn idle(db: &Path, prefs: &BackupConfig, reminder: bool) -> Result<Option<String
     Ok(None)
 }
 
+// The timer also runs while the user is active. Avoid copying style
+// favorites and other application settings into each background task.
+fn idle_request(
+    app: &crate::config::AppConfig,
+    elapsed: Duration,
+    reminded: bool,
+) -> Option<(BackupConfig, bool)> {
+    let prefs = &app.backup;
+    let reminder = app.notifications && prefs.reminder && !reminded;
+    (elapsed >= Duration::from_secs(prefs.idle_minutes * 60) && (configured(prefs) || reminder))
+        .then(|| (prefs.clone(), reminder))
+}
+
 pub(super) fn start(db: PathBuf, window: &Window, cx: &mut Context<LibraryView>) {
     activity();
     cx.observe_keystrokes(|_, _, _, _| activity()).detach();
@@ -245,8 +258,13 @@ pub(super) fn start(db: PathBuf, window: &Window, cx: &mut Context<LibraryView>)
             cx.background_executor()
                 .timer(Duration::from_secs(30))
                 .await;
+            let Some(input) = LAST_INPUT.lock().ok().map(|last| *last) else {
+                return;
+            };
+            let day = now().div_euclid(86400);
             let Ok(prefs) = view.update(cx, |this, cx| {
-                if this.unavailable
+                if checked == Some((day, input))
+                    || this.unavailable
                     || this.editor.saving
                     || this.classification.busy()
                     || this.copying > 0
@@ -254,27 +272,21 @@ pub(super) fn start(db: PathBuf, window: &Window, cx: &mut Context<LibraryView>)
                 {
                     return None;
                 }
-                Some(this.prefs.app.clone())
+                idle_request(&this.prefs.app, input.elapsed(), reminded == Some(day))
             }) else {
                 return;
             };
-            let Some(prefs) = prefs else { continue };
-            let Some(input) = LAST_INPUT.lock().ok().map(|last| *last) else {
-                return;
+            let Some((prefs, reminder)) = prefs else {
+                continue;
             };
-            let day = now().div_euclid(86400);
-            if input.elapsed() < Duration::from_secs(prefs.backup.idle_minutes * 60)
-                || checked == Some((day, input))
-                || ACTIVE.swap(true, Ordering::AcqRel)
-            {
+            if ACTIVE.swap(true, Ordering::AcqRel) {
                 continue;
             }
             checked = Some((day, input));
-            let reminder = prefs.notifications && prefs.backup.reminder && reminded != Some(day);
             let database = db.clone();
             let result = cx
                 .background_executor()
-                .spawn(async move { idle(&database, &prefs.backup, reminder) })
+                .spawn(async move { idle(&database, &prefs, reminder) })
                 .await;
             ACTIVE.store(false, Ordering::Release);
             let notice = match result {
