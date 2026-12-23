@@ -199,3 +199,7 @@ paper-open-new	新着候補だけで開く
 paper-trash	ごみ箱から文献一覧に戻ってから，原稿を開いてください。
 paper-no-style	保存時のスタイルと現在選択中のスタイルが見つかりません。利用可能なスタイルを選び直してください。
 paper-no-preview	プレビューが更新されていません。ダイアログを閉じてプレビューを確認してから保存してください。
+paper-unsaved	原稿に未保存の変更があります
+paper-unsaved-text	引用順，引用ページ，スタイルなどの変更を保存しますか？
+paper-discard	破棄して続ける
+paper-save-continue	保存して続ける

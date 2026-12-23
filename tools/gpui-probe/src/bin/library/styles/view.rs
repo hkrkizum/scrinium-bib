@@ -150,7 +150,11 @@ impl Manager {
                 Button::new("style-close")
                     .small()
                     .accessibility_label(label("style-close"))
-                    .on_click(cx.listener(|_, _, window, _| window.remove_window()))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if this.allow_close(window, cx) {
+                            window.remove_window();
+                        }
+                    }))
                     .ghost()
                     .icon(IconName::X)
                     .tooltip(label("style-close"))

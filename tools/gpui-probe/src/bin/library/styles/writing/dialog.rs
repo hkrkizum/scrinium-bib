@@ -1,7 +1,7 @@
 //! A manuscript is opened only after the user has seen its current membership.
 use super::*;
 use crate::view::{ACCENT, ERROR};
-use gpui::{App, Context, Div, Entity, WeakEntity, Window, div, prelude::*, px, rgb};
+use gpui::{Context, Div, Entity, WeakEntity, Window, div, prelude::*, px, rgb};
 use gpui_kit::component::{
     Disableable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
@@ -98,17 +98,6 @@ impl Shelf {
         cx.notify();
     }
 
-    fn input(&self, cx: &App) -> Option<String> {
-        let field = self.name.read(cx);
-        let value = field.value();
-        let name = value.trim();
-        (!field.is_composing()
-            && !name.is_empty()
-            && !name.contains(char::is_control)
-            && name.chars().count() <= 120)
-            .then(|| name.to_owned())
-    }
-
     fn persist(
         &mut self,
         target: Option<String>,
@@ -133,7 +122,7 @@ impl Shelf {
             }
             (name, Some(saved))
         } else {
-            let Some(name) = self.input(cx) else {
+            let Some(name) = guard::valid_name(self.name.read(cx)) else {
                 return self.fail("paper-invalid-name", cx);
             };
             if self.saved.contains_key(&name) {
@@ -183,8 +172,7 @@ impl Shelf {
                 };
                 let _ = this.owner.update(cx, |manager, cx| {
                     if let Some(paper) = next {
-                        manager.runtime.paper = Some(Active { name, paper });
-                        manager.runtime.batch = None;
+                        manager.bind(Active { name, paper });
                         manager.status = label("paper-saved").into();
                     } else {
                         if manager
@@ -194,6 +182,7 @@ impl Shelf {
                             .is_some_and(|p| p.name == name)
                         {
                             manager.runtime.paper = None;
+                            manager.checkpoint();
                         }
                         manager.status = label("paper-deleted").into();
                     }
@@ -215,6 +204,42 @@ impl Shelf {
         if self.busy {
             return;
         }
+        if commit.is_some()
+            && let Some(owner) = self.owner.upgrade()
+            && owner.read(cx).dirty()
+        {
+            let shelf = cx.weak_entity();
+            owner.update(cx, |manager, cx| {
+                manager.protect(window, cx, move |window, cx, saved| {
+                    if let Some(shelf) = shelf.upgrade() {
+                        shelf.update(cx, |this, cx| {
+                            if let Some(active) = saved {
+                                let same = active.name == name;
+                                this.saved.insert(active.name.clone(), active.paper.clone());
+                                this.active = Some(active);
+                                if same {
+                                    // Saving the current paper superseded the reviewed version.
+                                    window.close_dialog(cx);
+                                    return;
+                                }
+                            }
+                            this.inspect_approved(name, commit, window, cx);
+                        });
+                    }
+                });
+            });
+            return;
+        }
+        self.inspect_approved(name, commit, window, cx);
+    }
+
+    fn inspect_approved(
+        &mut self,
+        name: String,
+        commit: Option<bool>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(paper) = self.saved.get(&name).cloned() else {
             return self.fail("paper-stale", cx);
         };
@@ -327,8 +352,7 @@ impl Shelf {
                 manager.sample_kind = None;
                 manager.runtime.loaded = true;
                 manager.runtime.selection = selection;
-                manager.runtime.batch = None;
-                manager.runtime.paper = Some(Active { name, paper });
+                manager.bind(Active { name, paper });
                 manager.works = works;
                 manager.pages = pages;
                 manager.status.clear();

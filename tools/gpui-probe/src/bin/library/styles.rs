@@ -73,6 +73,7 @@ struct Runtime {
     main: AnyWindowHandle,
     batch: Option<batch::Source>,
     paper: Option<writing::Active>,
+    checkpoint: Option<writing::Checkpoint>,
     rendered_revision: String,
     loaded: bool,
     generation: u64,
@@ -240,6 +241,7 @@ impl Manager {
                 main,
                 batch: None,
                 paper: None,
+                checkpoint: None,
                 rendered_revision: String::new(),
                 loaded: false,
                 generation: 0,
@@ -285,6 +287,29 @@ impl Manager {
             cx.notify();
             return;
         }
+        if self.dirty() && intent.replaces(&self.works, &ids, batch.is_some()) {
+            let owner = cx.weak_entity();
+            self.protect(window, cx, move |window, cx, _| {
+                if let Some(owner) = owner.upgrade() {
+                    owner.update(cx, |manager, cx| {
+                        manager.reload_approved(ids, selection, batch, intent, window, cx);
+                    });
+                }
+            });
+            return;
+        }
+        self.reload_approved(ids, selection, batch, intent, window, cx);
+    }
+
+    fn reload_approved(
+        &mut self,
+        ids: Vec<ReferenceId>,
+        selection: model::Selection,
+        batch: Option<batch::Source>,
+        intent: writing::Reload,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // Retain the working copy after failed reads. It can still be recovered
         // by reloading, but cannot be rendered or published as current.
         self.runtime.loaded = false;
@@ -342,7 +367,7 @@ impl Manager {
                 }
                 let keep = intent.retains_paper(sample, batch.is_some());
                 let loaded = works.and_then(|fresh| {
-                    if sample || this.sample || (!keep && this.runtime.paper.is_some()) {
+                    if sample || this.sample || !keep {
                         manuscript::reconcile(&[], &[], 0, fresh)
                     } else {
                         manuscript::reconcile(&this.works, &this.pages, this.item, fresh)
@@ -366,6 +391,9 @@ impl Manager {
                 this.sample_kind = None;
                 this.pages = selected.pages;
                 this.works = selected.works;
+                if !keep || this.runtime.checkpoint.is_none() {
+                    this.checkpoint();
+                }
                 this.activate_item(selected.item, window, cx);
                 for (name, keys) in [
                     ("style-added", selected.added),

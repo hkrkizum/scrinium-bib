@@ -14,14 +14,28 @@ def preview_enabled(desktop):
     return min(desktop.pixels(1351, 856, 8, 10)) < 40
 
 
-def copied_page(desktop):
+def copied_page(desktop, page="145"):
     # A paint can precede focus transfer from the modal. Retry the read
     # without typing into the input or using the previous clipboard value.
     if not preview_enabled(desktop) or not dark(desktop, 1510, 97, 60, 24):
         return False
     desktop.click(1545, 109)
     desktop.key("ctrl+a", "ctrl+c")
-    return desktop.clipboard() == "145" and preview_enabled(desktop)
+    return desktop.clipboard() == page and preview_enabled(desktop)
+
+
+def guard(desktop, main, *, native=False):
+    if native:
+        desktop.key("alt+shift+c")
+    else:
+        desktop.click(1568, 26)
+
+    def confirmation():
+        if desktop.window() == main:
+            raise AssertionError("Closed without protecting an unsaved manuscript")
+        return max(desktop.pixels(946, 490, 4, 6)) < 180
+
+    desktop.wait("manuscript save, discard or stay", confirmation)
 
 
 def close_manager(desktop, main):
@@ -59,20 +73,44 @@ def save(desktop):
     desktop.click(650, 345)
     manager(desktop, main)
     desktop.click(1540, 108)
-    desktop.type("145")
+    desktop.type("144")
     # The first dark pixel could be the caret or a partially typed locator.
     # Observe the complete value before opening the save dialog.
-    desktop.wait("render after typing", lambda: copied_page(desktop))
+    desktop.wait("render after typing", lambda: copied_page(desktop, "144"))
+    guard(desktop, main)
+    desktop.click(785, 498)  # Stay
+    desktop.copy("waiting")
+    desktop.wait("draft after cancel", lambda: copied_page(desktop, "144"))
+    guard(desktop, main)
+    desktop.click(996, 498)  # Save with an empty name must keep the prompt open.
+
+    def rejected():
+        rgb = desktop.pixels(535, 458, 355, 38)
+        return any(red > blue + 75 for red, blue in zip(rgb[::3], rgb[2::3]))
+
+    desktop.wait("empty name rejected", rejected)
+    desktop.key("Escape")
+    desktop.copy("waiting")
+    desktop.wait("draft after failed save", lambda: copied_page(desktop, "144"))
     desktop.click(123, 863)
     desktop.wait("paper name", lambda: dark(desktop, 1085, 346, 60, 16))
     desktop.click(520, 355)
     desktop.type("Article")
     desktop.click(1110, 354)
     desktop.wait("persisted manuscript", entry)
-    if entry()["page"] != "145" or entry()["key"] != "ridge":
+    if entry()["page"] != "144" or entry()["key"] != "ridge":
         raise AssertionError("Incorrect locator or key in the saved paper")
-    desktop.wait("dialog closed", lambda: preview_enabled(desktop))
-    close_manager(desktop, main)
+    desktop.copy("waiting")
+    desktop.wait("dialog closed", lambda: copied_page(desktop, "144"))
+    desktop.click(1540, 108)
+    desktop.key("ctrl+a")
+    desktop.type("145")
+    desktop.wait("new locator", lambda: copied_page(desktop))
+    guard(desktop, main, native=True)
+    desktop.click(998, 497)  # Save, then close
+    desktop.wait("saved and closed", lambda: desktop.window() == main)
+    if entry()["page"] != "145":
+        raise AssertionError("Native close lost the last page edit")
 
 
 def reopen(desktop):
@@ -108,7 +146,19 @@ def reopen(desktop):
     if dest.read_bytes() != before:
         raise AssertionError("Overwrote an existing bibliography")
     desktop.key("Escape")
-    close_manager(desktop, main)
+    desktop.wait("return from export", lambda: copied_page(desktop))
+    desktop.click(1540, 108)
+    desktop.key("ctrl+a")
+    desktop.type("147")
+    desktop.wait("unsaved edit", lambda: copied_page(desktop, "147"))
+    guard(desktop, main)
+    desktop.click(877, 497)  # Discard
+    desktop.wait("discarded and closed", lambda: desktop.window() == main)
+    config = tomllib.loads(
+        desktop.db.with_name("library.toml").read_text(encoding="utf-8")
+    )
+    if config["papers"]["Article"]["entries"][0]["page"] != "145":
+        raise AssertionError("Discard changed the saved manuscript")
     print("Manuscript, saved page and Quarto export passed")
 
 

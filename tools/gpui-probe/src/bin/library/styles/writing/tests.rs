@@ -149,3 +149,58 @@ fn saved_outputs_reject_a_changed_database_even_if_the_library_selection_is_unch
     assert!(!unchanged(&db, &[]));
     Ok(())
 }
+
+#[test]
+fn draft_checks_citation_order_locators_style_and_locale_but_not_metadata() -> Test {
+    let mut works = samples(None)?;
+    let mut pages = vec![String::new(); works.len()];
+    let saved = Checkpoint::new(&works, &pages, "style", "en-US");
+    let dirty =
+        |works: &[Reference], pages: &[String]| saved.changed(works, pages, "style", "en-US");
+    assert!(!dirty(&works, &pages));
+    works[0].bibliography.title = "Corrected title".into();
+    assert!(!dirty(&works, &pages));
+    works.swap(0, 1);
+    assert!(dirty(&works, &pages));
+    works.swap(0, 1);
+    pages[0] = "145".into();
+    assert!(dirty(&works, &pages));
+    pages[0].clear();
+    assert!(!dirty(&works, &pages));
+    assert!(dirty(&works[1..], &pages[1..]));
+    assert!(saved.changed(&works, &pages, "other", "en-US"));
+    assert!(saved.changed(&works, &pages, "style", "ja-JP"));
+    Ok(())
+}
+
+#[test]
+fn dirty_manuscript_requires_consent_for_replacement_but_not_a_lossless_refresh() -> Test {
+    let works = samples(None)?;
+    let mut ids = works.iter().map(|work| work.id).collect::<Vec<_>>();
+    assert!(Reload::Launch.replaces(&works, &ids, false));
+    ids.reverse();
+    assert!(!Reload::Reconcile.replaces(&works, &ids, false));
+    assert!(Reload::Reconcile.replaces(&works, &ids[1..], false));
+    assert!(Reload::Reconcile.replaces(&works, &[], true));
+    Ok(())
+}
+
+#[test]
+fn accepting_a_different_membership_or_style_is_an_unsaved_change() -> Test {
+    let works = samples(None)?;
+    let pages = vec![String::new(); works.len()];
+    let paper = Paper::capture(
+        &works,
+        &pages,
+        &sample_paper().style,
+        &"1".repeat(64),
+        "en-US",
+        None,
+    )
+    .ok_or("invalid manuscript")?;
+    let checkpoint = Checkpoint::saved(&paper);
+    assert!(!checkpoint.changed(&works, &pages, &paper.style, &paper.locale));
+    assert!(checkpoint.changed(&works[1..], &pages[1..], &paper.style, &paper.locale));
+    assert!(checkpoint.changed(&works, &pages, "fallback", &paper.locale));
+    Ok(())
+}

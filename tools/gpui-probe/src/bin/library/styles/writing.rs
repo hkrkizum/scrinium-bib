@@ -1,11 +1,12 @@
 //! Library-local, named citation sets. Live sources suggest changes only.
 mod dialog;
+mod guard;
 #[cfg(test)]
 mod tests;
 
 use super::{Catalog, Manager, SqliteStore, batch, config, label};
 use crate::papers::{Paper, Review};
-use reference_domain::Reference;
+use reference_domain::{Reference, ReferenceId};
 use std::{collections::BTreeMap, io, path::Path};
 
 /// An external selection starts a new work session. In-window refresh and
@@ -16,9 +17,54 @@ pub(super) enum Reload {
 }
 
 impl Reload {
+    /// Live batches can lose works, while re-reading the same IDs is lossless.
+    pub(super) fn replaces(&self, works: &[Reference], ids: &[ReferenceId], batch: bool) -> bool {
+        if matches!(self, Self::Launch) || batch {
+            return true;
+        }
+        let retained: std::collections::HashSet<_> = ids.iter().copied().collect();
+        works.iter().any(|work| !retained.contains(&work.id))
+    }
+
     /// Compute before reconciliation, but only detach after a successful read.
     pub(super) fn retains_paper(&self, sample: bool, batch: bool) -> bool {
         matches!(self, Self::Reconcile) && !sample && !batch
+    }
+}
+
+/// Only user-editable state participates in the unsaved-changes prompt.
+/// Bibliographic corrections are reviewed separately when reloading.
+pub(super) struct Checkpoint {
+    ids: Vec<ReferenceId>,
+    pages: Vec<String>,
+    style: String,
+    locale: String,
+}
+
+impl Checkpoint {
+    fn new(works: &[Reference], pages: &[String], style: &str, locale: &str) -> Self {
+        Self {
+            ids: works.iter().map(|work| work.id).collect(),
+            pages: pages.to_vec(),
+            style: style.into(),
+            locale: locale.into(),
+        }
+    }
+
+    fn saved(paper: &Paper) -> Self {
+        Self {
+            ids: paper.entries.iter().map(|e| ReferenceId(e.id)).collect(),
+            pages: paper.entries.iter().map(|e| e.page.clone()).collect(),
+            style: paper.style.clone(),
+            locale: paper.locale.clone(),
+        }
+    }
+
+    fn changed(&self, works: &[Reference], pages: &[String], style: &str, locale: &str) -> bool {
+        self.style != style
+            || self.locale != locale
+            || self.pages != pages
+            || !self.ids.iter().copied().eq(works.iter().map(|w| w.id))
     }
 }
 
@@ -154,6 +200,25 @@ fn resolve_members(mut review: Review, include_new: bool) -> Option<(Vec<Referen
 }
 
 impl Manager {
+    /// Start a new anonymous draft only after a successful read or deletion.
+    pub(super) fn checkpoint(&mut self) {
+        self.runtime.checkpoint = (!self.sample)
+            .then(|| Checkpoint::new(&self.works, &self.pages, &self.selected, &self.locale));
+    }
+
+    fn bind(&mut self, active: Active) {
+        self.runtime.checkpoint = Some(Checkpoint::saved(&active.paper));
+        self.runtime.paper = Some(active);
+        self.runtime.batch = None;
+    }
+
+    pub(super) fn dirty(&self) -> bool {
+        !self.sample
+            && self.runtime.checkpoint.as_ref().is_some_and(|saved| {
+                saved.changed(&self.works, &self.pages, &self.selected, &self.locale)
+            })
+    }
+
     fn capture(&self) -> Option<Paper> {
         let origin = self
             .runtime
