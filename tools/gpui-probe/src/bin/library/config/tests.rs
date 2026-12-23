@@ -424,3 +424,31 @@ fn writing_migration_does_not_replace_a_previous_copy_or_commit_invalid_records(
     );
     Ok(())
 }
+
+#[test]
+fn another_process_holding_the_library_lock_blocks_both_saves() -> io::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("library.sqlite3");
+    let app = tmp.path().join("app");
+    let marker = fs::File::create(tmp.path().join("library.toml.lock"))?;
+    marker.try_lock()?;
+    for failure in [
+        update_library(&db, |_| Ok(())),
+        save_in(&app, &db, Preferences::default()).map(|_| ()),
+    ] {
+        assert_eq!(
+            failure.err().map(|error| error.kind()),
+            Some(io::ErrorKind::WouldBlock)
+        );
+    }
+    assert!(!library_path(&db).exists());
+    assert!(!app.exists());
+    drop(marker);
+    update_library(&db, |settings| {
+        settings.searches.insert("new".into(), "title:test".into());
+        Ok(())
+    })?;
+    save_in(&app, &db, Preferences::default())?;
+    assert_eq!(library(&db)?.searches["new"], "title:test");
+    Ok(())
+}

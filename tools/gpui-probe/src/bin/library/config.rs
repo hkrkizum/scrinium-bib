@@ -124,11 +124,32 @@ fn preserve_settings(path: &Path) -> io::Result<()> {
     Err(io::ErrorKind::AlreadyExists.into())
 }
 
+// The settings file itself is replaced atomically. Lock a stable sibling
+// through read, validation and both renames, including any rollback.
+// Leave the file in place so another process cannot lock a different inode.
+fn lock_library(db: &Path) -> io::Result<fs::File> {
+    let mut path = library_path(db).into_os_string();
+    path.push(".lock");
+    match fs::symlink_metadata(&path) {
+        Ok(info) if !info.is_file() => return Err(invalid()),
+        Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
+        _ => {}
+    }
+    let lock = fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)?;
+    lock.try_lock()?;
+    Ok(lock)
+}
+
 pub(crate) fn update_library(
     db: &Path,
     change: impl FnOnce(&mut LibraryConfig) -> io::Result<()>,
 ) -> io::Result<()> {
     let _guard = SAVING.lock().map_err(|_| invalid())?;
+    let _file = lock_library(db)?;
     let path = library_path(db);
     let mut value = library(db)?;
     let legacy = value.views.is_empty() && value.papers.is_empty();
@@ -221,6 +242,7 @@ pub(crate) fn save(db: &Path, next: Preferences) -> io::Result<Preferences> {
 
 fn save_in(dir: &Path, db: &Path, mut next: Preferences) -> io::Result<Preferences> {
     let _guard = SAVING.lock().map_err(|_| invalid())?;
+    let _file = lock_library(db)?;
     next.library.inherit_data(library(db)?);
     let app_file = dir.join("config.toml");
     let library_file = library_path(db);
