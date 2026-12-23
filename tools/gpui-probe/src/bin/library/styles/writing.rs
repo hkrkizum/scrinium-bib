@@ -80,6 +80,16 @@ impl Active {
     }
 }
 
+// Saving under a new name creates an independent manuscript. Legacy papers
+// acquire an ID only on an explicit save, never from a read or preview.
+fn with_identity(mut next: Paper, expected: Option<&Paper>) -> io::Result<Paper> {
+    next.identity = Some(match expected.and_then(|paper| paper.identity.clone()) {
+        Some(id) => id,
+        None => crate::papers::new_identity()?,
+    });
+    Ok(next)
+}
+
 fn write(
     db: &Path,
     name: &str,

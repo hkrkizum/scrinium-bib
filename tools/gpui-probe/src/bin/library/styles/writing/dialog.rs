@@ -144,6 +144,9 @@ impl Shelf {
             let Some(next) = manager.capture() else {
                 return self.fail("paper-limit", cx);
             };
+            let Ok(next) = with_identity(next, expected.as_ref()) else {
+                return self.fail("paper-save-error", cx);
+            };
             (Some(next), manager.works.clone())
         };
         self.busy = true;

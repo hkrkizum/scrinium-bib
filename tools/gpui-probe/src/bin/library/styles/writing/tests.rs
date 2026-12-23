@@ -204,3 +204,26 @@ fn accepting_a_different_membership_or_style_is_an_unsaved_change() -> Test {
     assert!(checkpoint.changed(&works, &pages, "fallback", &paper.locale));
     Ok(())
 }
+
+#[test]
+fn identity_tracks_one_manuscript_across_edits_but_not_save_as() -> Test {
+    let old = sample_paper();
+    let saved = with_identity(old.clone(), Some(&old))?;
+    let id = saved.identity.as_ref().ok_or("missing identity")?;
+    assert_eq!(id.len(), 32);
+    assert!(saved.valid());
+    let mut draft = old.clone();
+    draft.entries[0].page = "20".into();
+    let updated = with_identity(draft, Some(&saved))?;
+    assert_eq!(updated.identity, saved.identity);
+    let copied = with_identity(saved.clone(), None)?;
+    assert_ne!(copied.identity, saved.identity);
+    let encoded = toml::to_string(&old)?;
+    assert!(!encoded.contains("identity"));
+    let legacy: Paper = toml::from_str(&encoded)?;
+    assert_eq!(old, legacy);
+    let mut bad = saved;
+    bad.identity = Some("not an identity".into());
+    assert!(!bad.valid());
+    Ok(())
+}

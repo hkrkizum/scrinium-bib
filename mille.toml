@@ -30,6 +30,7 @@ external_allow = [
   "reference_citation",
   "dirs",
   "fs4",
+  "getrandom",
   "time",
   "sha2",
   "toml",

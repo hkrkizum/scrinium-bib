@@ -116,6 +116,9 @@ impl Prompt {
         let Some(paper) = manager.capture() else {
             return self.fail("paper-limit", cx);
         };
+        let Ok(paper) = super::with_identity(paper, expected.as_ref()) else {
+            return self.fail("paper-save-error", cx);
+        };
         let db = manager.db.clone();
         let works = manager.works.clone();
         self.busy = true;

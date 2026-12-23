@@ -20,10 +20,19 @@ use crate::saved_views::Origin;
 
 const MAX_WORKS: usize = 1000;
 
+/// Generate a library-local identifier independent of a display name.
+pub(crate) fn new_identity() -> io::Result<String> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(|error| io::Error::other(error.to_string()))?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
 /// Pin the order, locators and style revision without copying library records.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Paper {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) identity: Option<String>,
     pub(crate) entries: Vec<Entry>,
     pub(crate) style: String,
     pub(crate) revision: String,
@@ -60,6 +69,12 @@ impl Paper {
         let mut ids = HashSet::new();
         let mut keys = HashSet::new();
         (1..=MAX_WORKS).contains(&self.entries.len())
+            && self.identity.as_deref().is_none_or(|id| {
+                id.len() == 32
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            })
             && valid_id(&self.style)
             && valid_revision(&self.revision)
             && (self.locale.is_empty() || valid_locale(&self.locale))
@@ -97,6 +112,7 @@ impl Paper {
             })
             .collect();
         let paper = Self {
+            identity: None,
             entries,
             style: style.into(),
             revision: revision.into(),
@@ -205,6 +221,7 @@ fn fingerprint(data: &Bibliography) -> String {
 /// A valid library setting with no live source or identifying data.
 pub(crate) fn sample_paper() -> Paper {
     Paper {
+        identity: None,
         entries: vec![Entry {
             id: 1,
             key: "example".into(),
