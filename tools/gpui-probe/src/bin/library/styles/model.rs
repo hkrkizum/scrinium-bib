@@ -66,22 +66,41 @@ pub(super) fn format(
     works: &[Reference],
     pages: &[String],
 ) -> Result<Rendered> {
+    format_sites(xml, locale, works, pages, &Default::default())
+}
+
+pub(super) fn format_sites(
+    xml: &str,
+    locale: &str,
+    works: &[Reference],
+    pages: &[String],
+    sites: &crate::papers::Sites,
+) -> Result<Rendered> {
     if !pages.is_empty() && pages.len() != works.len() {
         return Err(Error::Invalid("Missing locator rows".into()));
     }
-    let cluster = works
-        .iter()
-        .enumerate()
-        .map(|(i, r)| Cite {
-            id: r.id,
+    if !super::manuscript::valid_sites(works, sites) {
+        return Err(Error::Invalid("Invalid citation site".into()));
+    }
+    let distinct = super::manuscript::distinct(works)
+        .ok_or_else(|| Error::Invalid("Inconsistent reference versions".into()))?;
+    let mut cluster = Vec::new();
+    let mut groups = Vec::with_capacity(sites.len() + 1);
+    for (i, work) in works.iter().enumerate() {
+        if sites.contains(&i) {
+            groups.push(std::mem::take(&mut cluster));
+        }
+        cluster.push(Cite {
+            id: work.id,
             page: pages
                 .get(i)
                 .map(|p| p.trim())
                 .filter(|p| !p.is_empty())
                 .map(str::to_owned),
-        })
-        .collect();
-    engine::render(xml, locale, works, &[cluster])
+        });
+    }
+    groups.push(cluster);
+    engine::render(xml, locale, &distinct, &groups)
 }
 
 pub(super) fn document(output: &Rendered, which: Output) -> Result<Document> {

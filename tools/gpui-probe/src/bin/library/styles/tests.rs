@@ -59,6 +59,7 @@ fn preserve_ime_composition_before_any_locator_replacement() {
         Action::Open(3),
         Action::Item(2),
         Action::Move(2, 1),
+        Action::Site(super::manuscript::SiteEdit::Repeat),
         Action::Sample(None),
         Action::Sample(Some(1)),
     ] {
@@ -164,4 +165,41 @@ fn resort_expires_row_requests_without_invalidating_the_citation_source() {
     assert!(selection.matches(results.source_revision, &ids, Some(ids[1])));
     results.restart(&mut generation, false);
     assert!(!selection.matches(results.source_revision, &ids, Some(ids[1])));
+}
+
+#[test]
+fn four_citations_at_three_sites_render_each_locator_and_one_bibliography() -> TestResult {
+    let records = samples(None)?;
+    let works = [0, 1, 2, 0].map(|i| records[i].clone());
+    let pages = ["41", "42", "67", "145"].map(str::to_owned);
+    let sites = [2, 3].into();
+    let xml = reference_citation::BUILTINS[1];
+    let mut output = format_sites(xml, "en-US", &works, &pages, &sites)?;
+    assert_eq!(output.citations.len(), 3);
+    assert_eq!(output.bibliography_ids.len(), 3);
+    let citations = document(&output, Output::Citation)?.plain;
+    let lines = citations.lines().collect::<Vec<_>>();
+    assert_eq!(lines.len(), 3);
+    assert!(lines[0].contains("41") && lines[0].contains("42"));
+    assert!(lines[1].contains("67"));
+    assert!(lines[2].contains("145"));
+    assert_eq!(
+        document(&output, Output::Bibliography)?
+            .plain
+            .lines()
+            .count(),
+        3
+    );
+    super::preflight::prepare(&mut output, &works);
+    assert!(!output.warnings.iter().any(|w| w.message == "Duplicate DOI"));
+    let rows = super::preflight::rows(&works, &pages, &output);
+    let last = rows
+        .iter()
+        .find(|r| r.item == 3)
+        .ok_or("missing citation")?;
+    assert!(!last.printed.is_empty());
+    assert_eq!(last.locator, "145");
+    assert!(format_sites(xml, "en-US", &works, &pages, &Default::default()).is_err());
+    assert!(format_sites(xml, "en-US", &works, &pages, &[0, 3].into()).is_err());
+    Ok(())
 }

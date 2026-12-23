@@ -5,7 +5,7 @@ mod guard;
 mod tests;
 
 use super::{Catalog, Manager, SqliteStore, batch, config, label};
-use crate::papers::{Paper, Review};
+use crate::papers::{Paper, Review, Sites};
 use reference_domain::{Reference, ReferenceId};
 use std::{collections::BTreeMap, io, path::Path};
 
@@ -37,15 +37,23 @@ impl Reload {
 pub(super) struct Checkpoint {
     ids: Vec<ReferenceId>,
     pages: Vec<String>,
+    sites: Sites,
     style: String,
     locale: String,
 }
 
 impl Checkpoint {
-    fn new(works: &[Reference], pages: &[String], style: &str, locale: &str) -> Self {
+    fn new(
+        works: &[Reference],
+        pages: &[String],
+        sites: &Sites,
+        style: &str,
+        locale: &str,
+    ) -> Self {
         Self {
             ids: works.iter().map(|work| work.id).collect(),
             pages: pages.to_vec(),
+            sites: sites.clone(),
             style: style.into(),
             locale: locale.into(),
         }
@@ -55,15 +63,29 @@ impl Checkpoint {
         Self {
             ids: paper.entries.iter().map(|e| ReferenceId(e.id)).collect(),
             pages: paper.entries.iter().map(|e| e.page.clone()).collect(),
+            sites: paper
+                .entries
+                .iter()
+                .enumerate()
+                .filter_map(|(i, e)| e.new_site.then_some(i))
+                .collect(),
             style: paper.style.clone(),
             locale: paper.locale.clone(),
         }
     }
 
-    fn changed(&self, works: &[Reference], pages: &[String], style: &str, locale: &str) -> bool {
+    fn changed(
+        &self,
+        works: &[Reference],
+        pages: &[String],
+        sites: &Sites,
+        style: &str,
+        locale: &str,
+    ) -> bool {
         self.style != style
             || self.locale != locale
             || self.pages != pages
+            || &self.sites != sites
             || !self.ids.iter().copied().eq(works.iter().map(|w| w.id))
     }
 }
@@ -110,8 +132,12 @@ fn write(
 }
 
 pub(super) fn unchanged(db: &Path, works: &[Reference]) -> bool {
+    let Some(works) = super::manuscript::distinct(works) else {
+        return false;
+    };
     let ids = works.iter().map(|r| r.id).collect::<Vec<_>>();
-    !ids.is_empty() && SqliteStore::read_selection(db, &ids).is_ok_and(|rows| rows == works)
+    !ids.is_empty()
+        && SqliteStore::read_selection(db, &ids).is_ok_and(|rows| rows.as_slice() == works.as_ref())
 }
 
 // Compare the actual target revisions: a second change while reviewing must
@@ -219,8 +245,15 @@ fn resolve_members(mut review: Review, include_new: bool) -> Option<(Vec<Referen
 impl Manager {
     /// Start a new anonymous draft only after a successful read or deletion.
     pub(super) fn checkpoint(&mut self) {
-        self.runtime.checkpoint = (!self.sample)
-            .then(|| Checkpoint::new(&self.works, &self.pages, &self.selected, &self.locale));
+        self.runtime.checkpoint = (!self.sample).then(|| {
+            Checkpoint::new(
+                &self.works,
+                &self.pages,
+                &self.sites,
+                &self.selected,
+                &self.locale,
+            )
+        });
     }
 
     fn bind(&mut self, active: Active) {
@@ -232,7 +265,13 @@ impl Manager {
     pub(super) fn dirty(&self) -> bool {
         !self.sample
             && self.runtime.checkpoint.as_ref().is_some_and(|saved| {
-                saved.changed(&self.works, &self.pages, &self.selected, &self.locale)
+                saved.changed(
+                    &self.works,
+                    &self.pages,
+                    &self.sites,
+                    &self.selected,
+                    &self.locale,
+                )
             })
     }
 
@@ -246,6 +285,7 @@ impl Manager {
         Paper::capture(
             &self.works,
             &self.pages,
+            &self.sites,
             &self.selected,
             &self.runtime.rendered_revision,
             &self.locale,

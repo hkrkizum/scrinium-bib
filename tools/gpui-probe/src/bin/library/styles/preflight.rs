@@ -26,6 +26,9 @@ pub(super) fn prepare(output: &mut Rendered, works: &[Reference]) {
     let mut grouped = HashMap::new();
     let mut order = HashMap::new();
     for (item, work) in works.iter().enumerate() {
+        if order.contains_key(&work.id) {
+            continue;
+        }
         order.insert(work.id, item);
         let bib = &work.bibliography;
         let doi = bib
@@ -76,7 +79,7 @@ impl Row {
 }
 
 pub(super) fn rows(works: &[Reference], pages: &[String], output: &Rendered) -> Vec<Row> {
-    let mut printed: HashMap<_, _> = output
+    let printed: HashMap<_, _> = output
         .bibliography_ids
         .iter()
         .zip(&output.bibliography)
@@ -102,8 +105,8 @@ pub(super) fn rows(works: &[Reference], pages: &[String], output: &Rendered) -> 
             key: work.citation_key.as_str().into(),
             title: work.bibliography.title.clone(),
             locator: pages.get(item).cloned().unwrap_or_default(),
-            printed: printed.remove(&work.id).unwrap_or_default(),
-            issues: issues.remove(&work.id).unwrap_or_default(),
+            printed: printed.get(&work.id).cloned().unwrap_or_default(),
+            issues: issues.get(&work.id).cloned().unwrap_or_default(),
         })
         .collect();
     rows.sort_by_key(|r| r.issues.first().map_or(u8::MAX, |issue| priority(issue)));

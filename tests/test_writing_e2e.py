@@ -38,9 +38,10 @@ def guard(desktop, main, *, native=False):
     desktop.wait("manuscript save, discard or stay", confirmation)
 
 
-def close_manager(desktop, main):
-    desktop.click(1568, 26)
-    desktop.wait("return to library", lambda: desktop.window() == main)
+def site_action(desktop, y):
+    desktop.click(606, 108)
+    desktop.wait("citation site menu", lambda: dark(desktop, 560, 135, 220, 15))
+    desktop.click(642, y)
 
 
 def manager(desktop, main):
@@ -126,6 +127,15 @@ def reopen(desktop):
 
     desktop.wait("page after restart", lambda: copied_page(desktop))
 
+    site_action(desktop, 141)  # Repeat at a new citation site.
+    desktop.wait(
+        "second citation starts with an empty locator",
+        lambda: preview_enabled(desktop) and not dark(desktop, 1520, 101, 60, 14),
+    )
+    desktop.click(1540, 108)
+    desktop.type("177")
+    desktop.wait("independent page", lambda: copied_page(desktop, "177"))
+
     dest = desktop.db.with_name("references.json")
     desktop.click(1282, 863)
     desktop.wait("CSL JSON review", lambda: dark(desktop, 1065, 584, 70, 14))
@@ -146,7 +156,9 @@ def reopen(desktop):
     if dest.read_bytes() != before:
         raise AssertionError("Overwrote an existing bibliography")
     desktop.key("Escape")
-    desktop.wait("return from export", lambda: copied_page(desktop))
+    desktop.wait("return from export", lambda: copied_page(desktop, "177"))
+    site_action(desktop, 225)  # Remove the second occurrence only.
+    desktop.wait("original page", lambda: copied_page(desktop))
     desktop.click(1540, 108)
     desktop.key("ctrl+a")
     desktop.type("147")

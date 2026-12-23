@@ -97,6 +97,7 @@ fn relocated_manuscript_retains_the_original_reference_and_view() -> TestResult 
     let paper = crate::papers::Paper::capture(
         &works,
         &["45".into()],
+        &Default::default(),
         "style-id",
         &"c".repeat(64),
         "",

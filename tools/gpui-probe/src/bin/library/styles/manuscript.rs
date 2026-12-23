@@ -1,6 +1,8 @@
 //! Preserve per-work manuscript choices across a fresh library read.
 
+use crate::papers::{MAX_WORKS, Sites};
 use reference_domain::Reference;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 pub(super) fn current(path: &std::path::Path, work: &Reference) -> bool {
@@ -11,9 +13,108 @@ pub(super) fn current(path: &std::path::Path, work: &Reference) -> bool {
 pub(super) struct Manuscript {
     pub(super) works: Vec<Reference>,
     pub(super) pages: Vec<String>,
+    pub(super) sites: Sites,
     pub(super) item: usize,
     pub(super) added: Vec<String>,
     pub(super) removed: Vec<String>,
+}
+
+/// Preserve first occurrence order when the persistence and rendering APIs
+/// need one record per ID. Conflicting copies must never be silently combined.
+pub(super) fn distinct(works: &[Reference]) -> Option<Cow<'_, [Reference]>> {
+    let mut first = HashMap::new();
+    for work in works {
+        if first.insert(work.id, work).is_some_and(|old| old != work) {
+            return None;
+        }
+    }
+    if first.len() == works.len() {
+        return Some(Cow::Borrowed(works));
+    }
+    Some(Cow::Owned(
+        works
+            .iter()
+            .filter(|work| first.remove(&work.id).is_some())
+            .cloned()
+            .collect(),
+    ))
+}
+
+/// A reference can only occur once per citation site.
+pub(super) fn valid_sites(works: &[Reference], sites: &Sites) -> bool {
+    if sites.contains(&0) || sites.last().is_some_and(|i| *i >= works.len()) {
+        return false;
+    }
+    let mut group = HashSet::new();
+    works.iter().enumerate().all(|(i, work)| {
+        if sites.contains(&i) {
+            group.clear();
+        }
+        group.insert(work.id)
+    })
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum SiteEdit {
+    Repeat,
+    Split,
+    Join,
+    Remove,
+}
+
+impl SiteEdit {
+    pub(super) fn available(self, works: &[Reference], sites: &Sites, i: usize) -> bool {
+        if i >= works.len() {
+            return false;
+        }
+        match self {
+            Self::Repeat => works.len() < MAX_WORKS,
+            Self::Remove => works.len() > 1,
+            Self::Split => i > 0 && !sites.contains(&i),
+            Self::Join => {
+                let mut joined = sites.clone();
+                joined.remove(&i) && valid_sites(works, &joined)
+            }
+        }
+    }
+
+    pub(super) fn apply(
+        self,
+        works: &mut Vec<Reference>,
+        pages: &mut Vec<String>,
+        sites: &mut Sites,
+        i: usize,
+    ) -> Option<usize> {
+        if works.len() != pages.len() || !self.available(works, sites, i) {
+            return None;
+        }
+        match self {
+            Self::Repeat => {
+                sites.insert(works.len());
+                works.push(works[i].clone());
+                pages.push(String::new());
+                return Some(works.len() - 1);
+            }
+            Self::Split => {
+                sites.insert(i);
+            }
+            Self::Join => {
+                sites.remove(&i);
+            }
+            Self::Remove => {
+                works.remove(i);
+                pages.remove(i);
+                // A removed first member hands the site to its successor.
+                // Consecutive boundaries coalesce when a site becomes empty.
+                *sites = sites
+                    .iter()
+                    .map(|&start| if start > i { start - 1 } else { start })
+                    .filter(|&start| start > 0 && start < works.len())
+                    .collect();
+            }
+        }
+        Some(i.min(works.len() - 1))
+    }
 }
 
 pub(super) fn reconcile(
@@ -22,11 +123,21 @@ pub(super) fn reconcile(
     item: usize,
     incoming: Vec<Reference>,
 ) -> Result<Manuscript, &'static str> {
+    reconcile_sites(previous, pages, &Sites::new(), item, incoming)
+}
+
+pub(super) fn reconcile_sites(
+    previous: &[Reference],
+    pages: &[String],
+    starts: &Sites,
+    item: usize,
+    incoming: Vec<Reference>,
+) -> Result<Manuscript, &'static str> {
     let invalid = "styles-pick";
-    let active = previous.get(item).map(|r| r.id);
     if incoming.is_empty()
         || previous.len() != pages.len()
-        || (!previous.is_empty() && active.is_none())
+        || (!previous.is_empty() && item >= previous.len())
+        || !valid_sites(previous, starts)
     {
         return Err(invalid);
     }
@@ -38,25 +149,36 @@ pub(super) fn reconcile(
     let mut seen = HashSet::new();
     let mut works = Vec::with_capacity(order.len());
     let mut locators = Vec::with_capacity(order.len());
+    let mut sites = Sites::new();
     let mut added = Vec::new();
     let mut removed = Vec::new();
-    for (old, page) in previous.iter().zip(pages) {
-        if !seen.insert(old.id) {
-            return Err(invalid);
-        }
-        if let Some(record) = fresh.remove(&old.id) {
+    let mut active = 0;
+    let mut boundary = false;
+    for (i, (old, page)) in previous.iter().zip(pages).enumerate() {
+        boundary |= starts.contains(&i);
+        let first = seen.insert(old.id);
+        if let Some(record) = fresh.get(&old.id) {
             // A different citation key for this ID can mean a replaced database.
             if old.citation_key != record.citation_key {
                 return Err(invalid);
             }
-            works.push(record);
+            if i == item {
+                active = works.len();
+            }
+            if boundary && !works.is_empty() {
+                sites.insert(works.len());
+            }
+            boundary = false;
+            works.push(record.clone());
             locators.push(page.clone());
-        } else {
+        } else if first {
             removed.push(old.citation_key.as_str().to_owned());
         }
     }
     for id in order {
-        if let Some(record) = fresh.remove(&id) {
+        if !seen.contains(&id)
+            && let Some(record) = fresh.remove(&id)
+        {
             if !previous.is_empty() {
                 added.push(record.citation_key.as_str().to_owned());
             }
@@ -64,14 +186,14 @@ pub(super) fn reconcile(
             locators.push(String::new());
         }
     }
-    let item = works
-        .iter()
-        .position(|row| Some(row.id) == active)
-        .unwrap_or(0);
+    if works.len() > MAX_WORKS {
+        return Err("paper-limit");
+    }
     Ok(Manuscript {
         works,
         pages: locators,
-        item,
+        sites,
+        item: active,
         added,
         removed,
     })
@@ -153,6 +275,60 @@ mod tests {
         assert_eq!(first.works, rows);
         assert!(first.pages.iter().all(String::is_empty));
         assert!(first.added.is_empty() && first.removed.is_empty());
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod site_tests {
+    use super::*;
+    use crate::styles::model::samples;
+    type Test = Result<(), Box<dyn std::error::Error>>;
+
+    #[test]
+    fn edit_boundaries_and_repeated_citations_without_moving_locators_to_another_work() -> Test {
+        let mut works = samples(None)?;
+        works.truncate(3);
+        let mut pages = ["145", "42", "78"].map(str::to_owned).to_vec();
+        let mut sites = Default::default();
+        let mut edit =
+            |action: SiteEdit, index| action.apply(&mut works, &mut pages, &mut sites, index);
+        assert_eq!(edit(SiteEdit::Repeat, 0), Some(3));
+        assert_eq!(edit(SiteEdit::Join, 3), None);
+        assert_eq!(edit(SiteEdit::Split, 2), Some(2));
+        assert_eq!(edit(SiteEdit::Join, 3), Some(3));
+        assert_eq!(edit(SiteEdit::Split, 3), Some(3));
+        assert_eq!(sites, [2, 3].into());
+        assert_eq!(works[0], works[3]);
+        assert_eq!(pages, ["145", "42", "78", ""]);
+        pages[3] = "177".into();
+        let mut fresh = works[..3].to_vec();
+        fresh.reverse();
+        let read = reconcile_sites(&works, &pages, &sites, 3, fresh)?;
+        assert_eq!(read.item, 3);
+        assert_eq!(read.pages, pages);
+        assert_eq!(read.sites, sites);
+        assert_eq!(
+            SiteEdit::Remove.apply(&mut works, &mut pages, &mut sites, 2),
+            Some(2)
+        );
+        assert_eq!(sites, [2].into());
+        assert_eq!(pages, ["145", "42", "177"]);
+        assert_eq!(
+            SiteEdit::Remove.apply(&mut works, &mut pages, &mut sites, 0),
+            Some(0)
+        );
+        assert_eq!(sites, [1].into());
+        assert_eq!(pages, ["42", "177"]);
+        assert_eq!(
+            SiteEdit::Remove.apply(&mut works, &mut pages, &mut sites, 0),
+            Some(0)
+        );
+        assert!(sites.is_empty());
+        assert_eq!(
+            SiteEdit::Remove.apply(&mut works, &mut pages, &mut sites, 0),
+            None
+        );
         Ok(())
     }
 }

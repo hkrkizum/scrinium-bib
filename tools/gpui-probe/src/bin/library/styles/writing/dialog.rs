@@ -349,6 +349,7 @@ impl Shelf {
             .style_id(&paper)
             .ok_or("paper-no-style")?
             .to_owned();
+        let sites = comparison.review.sites.clone();
         let (works, pages) =
             resolve_members(comparison.review, include_new).ok_or("paper-limit")?;
         self.owner
@@ -378,6 +379,7 @@ impl Shelf {
                 manager.bind(Active { name, paper });
                 manager.works = works;
                 manager.pages = pages;
+                manager.sites = sites;
                 manager.status.clear();
                 manager.activate_item(0, window, cx);
                 manager.refresh(cx);
@@ -785,13 +787,20 @@ fn details(paper: &Paper, comparison: &Comparison) -> Div {
         lines.push(label("paper-same").to_owned());
     }
     lines.push(label("paper-label").to_owned());
-    lines.extend(
-        paper
-            .entries
-            .iter()
-            .enumerate()
-            .map(|(i, e)| format!("{}.  @{}   {}", i + 1, e.key, e.page)),
-    );
+    let mut site = 1;
+    lines.extend(paper.entries.iter().enumerate().map(|(i, e)| {
+        if e.new_site {
+            site += 1;
+        }
+        format!(
+            "{}.   {} {}   @{}   {}",
+            i + 1,
+            label("site-position"),
+            site,
+            e.key,
+            e.page
+        )
+    }));
     div().child(lines.join("\n"))
 }
 

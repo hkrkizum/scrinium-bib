@@ -74,6 +74,7 @@ fn opening_a_paper_never_auto_adds_live_matches_or_assigns_their_pages() -> Test
     let review = Review {
         works: vec![first.clone()],
         pages: vec!["145".into()],
+        sites: Sites::new(),
         missing: vec!["absent".into()],
         changed: vec![],
         renamed: vec![],
@@ -154,9 +155,10 @@ fn saved_outputs_reject_a_changed_database_even_if_the_library_selection_is_unch
 fn draft_checks_citation_order_locators_style_and_locale_but_not_metadata() -> Test {
     let mut works = samples(None)?;
     let mut pages = vec![String::new(); works.len()];
-    let saved = Checkpoint::new(&works, &pages, "style", "en-US");
-    let dirty =
-        |works: &[Reference], pages: &[String]| saved.changed(works, pages, "style", "en-US");
+    let saved = Checkpoint::new(&works, &pages, &Sites::new(), "style", "en-US");
+    let dirty = |works: &[Reference], pages: &[String]| {
+        saved.changed(works, pages, &Sites::new(), "style", "en-US")
+    };
     assert!(!dirty(&works, &pages));
     works[0].bibliography.title = "Corrected title".into();
     assert!(!dirty(&works, &pages));
@@ -168,8 +170,9 @@ fn draft_checks_citation_order_locators_style_and_locale_but_not_metadata() -> T
     pages[0].clear();
     assert!(!dirty(&works, &pages));
     assert!(dirty(&works[1..], &pages[1..]));
-    assert!(saved.changed(&works, &pages, "other", "en-US"));
-    assert!(saved.changed(&works, &pages, "style", "ja-JP"));
+    assert!(saved.changed(&works, &pages, &[1].into(), "style", "en-US"));
+    assert!(saved.changed(&works, &pages, &Sites::new(), "other", "en-US"));
+    assert!(saved.changed(&works, &pages, &Sites::new(), "style", "ja-JP"));
     Ok(())
 }
 
@@ -192,6 +195,7 @@ fn accepting_a_different_membership_or_style_is_an_unsaved_change() -> Test {
     let paper = Paper::capture(
         &works,
         &pages,
+        &Sites::new(),
         &sample_paper().style,
         &"1".repeat(64),
         "en-US",
@@ -199,9 +203,15 @@ fn accepting_a_different_membership_or_style_is_an_unsaved_change() -> Test {
     )
     .ok_or("invalid manuscript")?;
     let checkpoint = Checkpoint::saved(&paper);
-    assert!(!checkpoint.changed(&works, &pages, &paper.style, &paper.locale));
-    assert!(checkpoint.changed(&works[1..], &pages[1..], &paper.style, &paper.locale));
-    assert!(checkpoint.changed(&works, &pages, "fallback", &paper.locale));
+    assert!(!checkpoint.changed(&works, &pages, &Sites::new(), &paper.style, &paper.locale));
+    assert!(checkpoint.changed(
+        &works[1..],
+        &pages[1..],
+        &Sites::new(),
+        &paper.style,
+        &paper.locale
+    ));
+    assert!(checkpoint.changed(&works, &pages, &Sites::new(), "fallback", &paper.locale));
     Ok(())
 }
 
@@ -225,5 +235,55 @@ fn identity_tracks_one_manuscript_across_edits_but_not_save_as() -> Test {
     let mut bad = saved;
     bad.identity = Some("not an identity".into());
     assert!(!bad.valid());
+    Ok(())
+}
+
+#[test]
+fn every_occurrence_survives_a_round_trip_and_removed_works_never_steal_sites() -> Test {
+    use reference_application::Library;
+    let temp = tempfile::tempdir()?;
+    let db = temp.path().join("sites.sqlite3");
+    let mut library = Library::new(SqliteStore::open(&db)?);
+    let samples = samples(None)?;
+    let ids = ["Alpha", "Beta", "Gamma", "New"]
+        .into_iter()
+        .zip(samples)
+        .map(|(key, record)| library.register(key, &record.bibliography))
+        .collect::<Result<Vec<_>, _>>()?;
+    let rows = SqliteStore::read_selection(&db, &ids)?;
+    let works = [0, 1, 2, 0].map(|i| rows[i].clone());
+    let pages = ["14", "16", "21", "35"].map(str::to_owned);
+    let sites = [2, 3].into();
+    assert!(unchanged(&db, &works));
+    let paper = Paper::capture(
+        &works,
+        &pages,
+        &sites,
+        &sample_paper().style,
+        &"1".repeat(64),
+        "en-US",
+        None,
+    )
+    .ok_or("capture repeated work")?;
+    let saved: Paper = toml::from_str(&toml::to_string(&paper)?)?;
+    let review = saved.review(&db, Some(&ids))?;
+    assert_eq!(review.works, works);
+    assert_eq!(review.pages, pages);
+    assert_eq!(review.sites, sites);
+    assert_eq!(review.added, [rows[3].clone()]);
+    let mut invalid = saved.clone();
+    invalid.entries[3].key = "another".into();
+    assert!(!invalid.valid());
+    invalid.entries[3] = invalid.entries[0].clone();
+    invalid.entries[2].new_site = false;
+    assert!(!invalid.valid());
+    let mut altered = works.clone();
+    altered[3].bibliography.title = "Conflict".into();
+    assert!(!unchanged(&db, &altered));
+    library.move_to_trash(&[ids[0]])?;
+    let review = saved.review(&db, None)?;
+    assert_eq!(review.missing, ["Alpha"]);
+    assert_eq!(review.pages, ["16", "21"]);
+    assert_eq!(review.sites, [1].into());
     Ok(())
 }

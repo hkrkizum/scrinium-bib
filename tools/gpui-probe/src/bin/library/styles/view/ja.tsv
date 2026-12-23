@@ -153,7 +153,7 @@ paper-departed	選択元の対象外（原稿には残す）
 paper-same	保存時から変更はありません。
 paper-style-missing	保存時のスタイルがありません。開くと現在選択中のスタイルを使います。
 paper-style-changed	保存時とスタイルの版が異なります。開くと現在の版を使います。
-paper-limit	1 原稿に保存できるのは 1～1,000 件です。引用ページと重複も確認してください。
+paper-limit	1 原稿に保存できる引用は延べ 1～1,000 件です。引用ページと同じ位置での重複も確認してください。
 paper-no-items	開ける文献がありません。元のライブラリまたはごみ箱を確認してください。
 paper-stale	確認中に文献または原稿が変更されました。もう一度開いて内容を確認してください。
 paper-name-used	同名の原稿があります。別の名前を指定してください。
@@ -209,3 +209,10 @@ paper-save-continue	保存して続ける
 paper-relink	選択元を再指定
 paper-relink-confirm	候補を調べる選択元だけを変更します。原稿に保存した文献，引用順，引用ページはそのまま残ります。
 paper-relink-save	選択元を変更
+site-position	引用位置
+site-actions	引用位置を分ける・まとめる・再引用・削除
+site-repeat	この文献を末尾の新しい位置で再引用
+site-split	ここから別の引用位置に分ける
+site-join	前の引用位置とまとめる
+site-remove	この引用だけを削除
+site-duplicate	同じ位置で同じ文献を 2 回引用できません。引用位置を分けてください。
