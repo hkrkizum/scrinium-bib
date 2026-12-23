@@ -2,13 +2,15 @@
 
 mod labels;
 mod search;
+mod sort;
 mod trash;
 mod viewport;
 
 pub use crate::labels::{LabelError, LabelStore};
 pub use crate::search::{
-    BrowsePage, ReferenceSearch, SearchFilter, SearchPage, SearchRequest, SearchResults, SearchSort,
+    BrowsePage, ReferenceSearch, SearchFilter, SearchPage, SearchRequest, SearchResults,
 };
+pub use crate::sort::{SearchSort, SortColumn, SortDirection};
 pub use crate::trash::{TrashEntry, TrashError, TrashStore};
 pub use crate::viewport::{ListIndex, ListPdf, ListRow, ListScope, ListStore, PdfFilter};
 

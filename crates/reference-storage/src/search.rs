@@ -117,7 +117,7 @@ fn candidates(tx: &Transaction<'_>, filter: SearchFilter<'_>) -> Result<(String,
 }
 
 pub(super) struct Matched {
-    pub order: &'static str,
+    pub order: String,
     pub matches: String,
     pub ordered: String,
     pub term: String,
@@ -149,11 +149,8 @@ pub(super) fn matched(
     pdf: PdfFilter,
 ) -> Result<Matched> {
     let (candidates, term) = candidates(tx, request.filter)?;
-    let order = match request.sort {
-        SearchSort::Registration => "w.id",
-        SearchSort::Title => "w.title, w.id",
-        SearchSort::YearDescending => "w.year DESC NULLS LAST, w.id",
-    };
+    let source = crate::sort::source(tx, request.sort)?;
+    let order = crate::sort::order(request.sort, false);
     // The search index covers both scopes. A move only changes membership,
     // so restoration never needs to reinsert an older ID into the index.
     let (visibility, label_id) = match scope {
@@ -177,7 +174,7 @@ pub(super) fn matched(
             "FROM ({candidates}) w WHERE {visibility}
                  AND w.id IN (SELECT work_id FROM work_labels WHERE label_id = ?2)"
         ),
-        (None, true) => format!("FROM works w WHERE {visibility} AND ?1 = '' AND ?2 IS NULL"),
+        (None, true) => format!("FROM {source} w WHERE {visibility} AND ?1 = '' AND ?2 IS NULL"),
         (None, false) => format!("FROM ({candidates}) w WHERE {visibility} AND ?2 IS NULL"),
     };
 
@@ -197,7 +194,7 @@ pub(super) fn matched(
     {
         ids
     } else {
-        format!("SELECT w.id FROM works w WHERE w.id IN ({ids})")
+        format!("SELECT w.id FROM {source} w WHERE w.id IN ({ids})")
     };
     Ok(Matched {
         ordered,
@@ -247,7 +244,7 @@ impl SqliteStore {
             read_records(
                 &tx,
                 &format!("WHERE w.id IN ({ordered} ORDER BY {order} LIMIT ?3 OFFSET ?4)"),
-                order,
+                &crate::sort::order(request.sort, true),
                 params![term, label_id, request.limit, request.offset],
             )?
         };

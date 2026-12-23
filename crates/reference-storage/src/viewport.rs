@@ -140,14 +140,12 @@ impl ListStore for SqliteStore {
 
     fn list_rows(&mut self, ids: &[ReferenceId], trash: bool) -> Result<Vec<ListRow>> {
         let tx = self.db.transaction()?;
-        let mut rows = tx.prepare(
+        let pdf = crate::sort::PDF;
+        let mut rows = tx.prepare(&format!(
             "SELECT w.citation_key, w.kind, w.title, coalesce(w.year || '', ''),
                 coalesce(a.organization, trim(a.family || ' ' || a.given_name), ''),
                 coalesce(w.container_title,''),coalesce(w.doi,''),coalesce(d.pmid,''),t.id,
-                coalesce((SELECT max(CASE WHEN path IS NULL THEN 1
-                                         WHEN role='main' THEN 4
-                                         WHEN role='supplement' THEN 3 ELSE 2 END)
-                          FROM attachments WHERE work_id=w.id),0),
+                coalesce({pdf},0),
                 coalesce((SELECT value FROM work_metadata WHERE work_id=w.id
                           AND author IS NULL AND name='volume' ORDER BY position LIMIT 1),''),
                 coalesce((SELECT value FROM work_metadata WHERE work_id=w.id
@@ -158,7 +156,7 @@ impl ListStore for SqliteStore {
              LEFT JOIN authors a ON a.work_id=w.id AND a.position=0
              LEFT JOIN trash t ON t.work_id=w.id
              WHERE w.id=?1 AND (t.id IS NOT NULL)=?2",
-        )?;
+        ))?;
         let mut links =
             tx.prepare("SELECT label_id FROM work_labels WHERE work_id=?1 ORDER BY label_id")?;
         ids.iter()
