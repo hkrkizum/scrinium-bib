@@ -75,7 +75,9 @@ mise run dist:linux
 
 ## リリースを公開する
 
-[Build ワークフロー](../.github/workflows/build.yml)ではブランチへの push とプルリクエストで `QA-full`，`library:check`，`library:e2e` を実行します。[GUI の E2E 試験](development-ja.md#実際のウィンドウで一連の操作を検査する)では，Linux の仮想画面で文献の登録と検索，バックアップからの復元，フォント設定，保存ビューと原稿の再開，CSL JSON の書き出しを確認します。`main` への push と手動実行（Run workflow）では両 OS の配布物も作成し，Actions に 14 日間保存します。手動実行ではリリースを公開しません。
+[Build ワークフロー](../.github/workflows/build.yml)ではブランチへの push とプルリクエストで `QA-full`，`library:check`，`library:e2e` を実行します。[GUI の E2E 試験](development-ja.md#実際のウィンドウで一連の操作を検査する)では，Linux の仮想画面で文献の登録と検索，列幅の変更と並べ替え，フォント設定，保存ビューと原稿の再開，CSL JSON の書き出しを確認します。バックアップからの復元後は，元の書誌ファイルへの自動更新が復元先に引き継がれないことも検査します。
+
+`main` への push と手動実行（Run workflow）では両 OS の配布物も作成し，Actions に 14 日間保存します。手動実行ではリリースを公開しません。
 
 1. 開発ブランチで [dist-workspace.toml](../dist-workspace.toml) の `[package].version` を更新し，`mise run dist:plan` を実行します。配布バージョンは診断用クレートのバージョンと独立しています。
 2. `main` にマージし，Build の成功と配布物を確認します。
