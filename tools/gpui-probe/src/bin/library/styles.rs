@@ -291,7 +291,11 @@ impl Manager {
         }
         if self.dirty() && intent.replaces(&self.works, &ids, batch.is_some()) {
             let owner = cx.weak_entity();
-            self.protect(window, cx, move |window, cx, _| {
+            self.protect(window, cx, move |window, cx, saved| {
+                let intent = match (intent, saved) {
+                    (writing::Reload::Reconcile, None) => writing::Reload::Discard,
+                    (intent, _) => intent,
+                };
                 if let Some(owner) = owner.upgrade() {
                     owner.update(cx, |manager, cx| {
                         manager.reload_approved(ids, selection, batch, intent, window, cx);
@@ -368,8 +372,15 @@ impl Manager {
                     return;
                 }
                 let keep = intent.retains_paper(sample, batch.is_some());
+                let discard = this
+                    .runtime
+                    .checkpoint
+                    .as_ref()
+                    .filter(|_| matches!(intent, writing::Reload::Discard));
                 let loaded = works.and_then(|fresh| {
-                    if sample || this.sample || !keep {
+                    if let Some(saved) = discard {
+                        saved.reconcile(fresh)
+                    } else if sample || this.sample || !keep {
                         manuscript::reconcile(&[], &[], 0, fresh)
                     } else {
                         manuscript::reconcile_sites(
@@ -389,6 +400,9 @@ impl Manager {
                     }
                     Ok(rows) => rows,
                 };
+                if let Some(saved) = discard {
+                    saved.restore_style(&mut this.selected, &mut this.locale);
+                }
                 this.runtime.loaded = true;
                 this.runtime.selection = selection;
                 if !keep {

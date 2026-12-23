@@ -1,7 +1,7 @@
 //! Preserve per-work manuscript choices across a fresh library read.
 
 use crate::papers::{MAX_WORKS, Sites};
-use reference_domain::Reference;
+use reference_domain::{Reference, ReferenceId};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
@@ -133,11 +133,33 @@ pub(super) fn reconcile_sites(
     item: usize,
     incoming: Vec<Reference>,
 ) -> Result<Manuscript, &'static str> {
+    if !valid_sites(previous, starts) {
+        return Err("styles-pick");
+    }
+    reconcile_rows(
+        previous
+            .iter()
+            .map(|row| (row.id, row.citation_key.as_str())),
+        pages,
+        starts,
+        item,
+        incoming,
+    )
+}
+
+/// A discarded draft uses only the IDs and keys in its checkpoint. Keep
+/// bibliographic corrections from the fresh database snapshot.
+pub(super) fn reconcile_rows<'a>(
+    previous: impl ExactSizeIterator<Item = (ReferenceId, &'a str)>,
+    pages: &[String],
+    starts: &Sites,
+    item: usize,
+    incoming: Vec<Reference>,
+) -> Result<Manuscript, &'static str> {
     let invalid = "styles-pick";
     if incoming.is_empty()
         || previous.len() != pages.len()
-        || (!previous.is_empty() && item >= previous.len())
-        || !valid_sites(previous, starts)
+        || (!pages.is_empty() && item >= pages.len())
     {
         return Err(invalid);
     }
@@ -154,12 +176,12 @@ pub(super) fn reconcile_sites(
     let mut removed = Vec::new();
     let mut active = 0;
     let mut boundary = false;
-    for (i, (old, page)) in previous.iter().zip(pages).enumerate() {
+    for (i, ((id, key), page)) in previous.zip(pages).enumerate() {
         boundary |= starts.contains(&i);
-        let first = seen.insert(old.id);
-        if let Some(record) = fresh.get(&old.id) {
+        let first = seen.insert(id);
+        if let Some(record) = fresh.get(&id) {
             // A different citation key for this ID can mean a replaced database.
-            if old.citation_key != record.citation_key {
+            if key != record.citation_key.as_str() {
                 return Err(invalid);
             }
             if i == item {
@@ -172,14 +194,14 @@ pub(super) fn reconcile_sites(
             works.push(record.clone());
             locators.push(page.clone());
         } else if first {
-            removed.push(old.citation_key.as_str().to_owned());
+            removed.push(key.to_owned());
         }
     }
     for id in order {
         if !seen.contains(&id)
             && let Some(record) = fresh.remove(&id)
         {
-            if !previous.is_empty() {
+            if !pages.is_empty() {
                 added.push(record.citation_key.as_str().to_owned());
             }
             works.push(record);

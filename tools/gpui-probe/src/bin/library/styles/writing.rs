@@ -14,6 +14,7 @@ use std::{collections::BTreeMap, io, path::Path};
 pub(super) enum Reload {
     Launch,
     Reconcile,
+    Discard,
 }
 
 impl Reload {
@@ -23,19 +24,20 @@ impl Reload {
             return true;
         }
         let retained: std::collections::HashSet<_> = ids.iter().copied().collect();
-        works.iter().any(|work| !retained.contains(&work.id))
+        let current: std::collections::HashSet<_> = works.iter().map(|work| work.id).collect();
+        retained != current
     }
 
     /// Compute before reconciliation, but only detach after a successful read.
     pub(super) fn retains_paper(&self, sample: bool, batch: bool) -> bool {
-        matches!(self, Self::Reconcile) && !sample && !batch
+        matches!(self, Self::Reconcile | Self::Discard) && !sample && !batch
     }
 }
 
 /// Only user-editable state participates in the unsaved-changes prompt.
 /// Bibliographic corrections are reviewed separately when reloading.
 pub(super) struct Checkpoint {
-    ids: Vec<ReferenceId>,
+    rows: Vec<(ReferenceId, String)>,
     pages: Vec<String>,
     sites: Sites,
     style: String,
@@ -51,7 +53,10 @@ impl Checkpoint {
         locale: &str,
     ) -> Self {
         Self {
-            ids: works.iter().map(|work| work.id).collect(),
+            rows: works
+                .iter()
+                .map(|work| (work.id, work.citation_key.as_str().to_owned()))
+                .collect(),
             pages: pages.to_vec(),
             sites: sites.clone(),
             style: style.into(),
@@ -61,7 +66,11 @@ impl Checkpoint {
 
     fn saved(paper: &Paper) -> Self {
         Self {
-            ids: paper.entries.iter().map(|e| ReferenceId(e.id)).collect(),
+            rows: paper
+                .entries
+                .iter()
+                .map(|e| (ReferenceId(e.id), e.key.clone()))
+                .collect(),
             pages: paper.entries.iter().map(|e| e.page.clone()).collect(),
             sites: paper
                 .entries
@@ -72,6 +81,24 @@ impl Checkpoint {
             style: paper.style.clone(),
             locale: paper.locale.clone(),
         }
+    }
+
+    pub(super) fn reconcile(
+        &self,
+        fresh: Vec<Reference>,
+    ) -> Result<super::manuscript::Manuscript, &'static str> {
+        super::manuscript::reconcile_rows(
+            self.rows.iter().map(|(id, key)| (*id, key.as_str())),
+            &self.pages,
+            &self.sites,
+            0,
+            fresh,
+        )
+    }
+
+    pub(super) fn restore_style(&self, style: &mut String, locale: &mut String) {
+        style.clone_from(&self.style);
+        locale.clone_from(&self.locale);
     }
 
     fn changed(
@@ -86,7 +113,11 @@ impl Checkpoint {
             || self.locale != locale
             || self.pages != pages
             || &self.sites != sites
-            || !self.ids.iter().copied().eq(works.iter().map(|w| w.id))
+            || !self
+                .rows
+                .iter()
+                .map(|(id, _)| *id)
+                .eq(works.iter().map(|w| w.id))
     }
 }
 

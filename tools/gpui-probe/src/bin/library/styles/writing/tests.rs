@@ -287,3 +287,23 @@ fn every_occurrence_survives_a_round_trip_and_removed_works_never_steal_sites() 
     assert_eq!(review.sites, [1].into());
     Ok(())
 }
+
+#[test]
+fn discard_then_apply_selection_reuses_the_saved_order_sites_and_locators() -> Test {
+    let rows = samples(None)?;
+    let works = [1, 0, 2, 0].map(|i| rows[i].clone());
+    let pages = ["7", "145", "27", "167"].map(str::to_owned);
+    let saved = Checkpoint::new(&works, &pages, &[2, 3].into(), "old-style", "ja-JP");
+    let fresh = [3, 0, 1].map(|i| rows[i].clone()).to_vec();
+    let next = saved.reconcile(fresh)?;
+    assert_eq!(next.works, [1, 0, 0, 3].map(|i| rows[i].clone()));
+    assert_eq!(next.pages, ["7", "145", "167", ""]);
+    assert_eq!(next.sites, [2].into());
+    assert_eq!(next.removed, [rows[2].citation_key.as_str()]);
+    assert_eq!(next.added, [rows[3].citation_key.as_str()]);
+    let mut conflicting = rows[..2].to_vec();
+    conflicting[0].citation_key = rows[4].citation_key.clone();
+    assert!(saved.reconcile(conflicting).is_err());
+    assert!(Reload::Reconcile.replaces(&rows[..1], &[rows[0].id, rows[1].id], false));
+    Ok(())
+}
