@@ -137,6 +137,13 @@ impl Active {
     }
 }
 
+fn detach_deleted(active: &mut Option<Active>, checkpoint: &mut Option<Checkpoint>, name: &str) {
+    if let Some(deleted) = active.take_if(|paper| paper.name == name) {
+        // Deletion releases the name, but the working copy is still unsaved.
+        checkpoint.get_or_insert_with(|| Checkpoint::saved(&deleted.paper));
+    }
+}
+
 // Saving under a new name creates an independent manuscript. Legacy papers
 // acquire an ID only on an explicit save, never from a read or preview.
 fn with_identity(mut next: Paper, expected: Option<&Paper>) -> io::Result<Paper> {
@@ -278,7 +285,7 @@ fn resolve_members(mut review: Review, include_new: bool) -> Option<(Vec<Referen
 }
 
 impl Manager {
-    /// Start a new anonymous draft only after a successful read or deletion.
+    /// Start a new anonymous draft only after a successful read.
     pub(super) fn checkpoint(&mut self) {
         self.runtime.checkpoint = (!self.sample).then(|| {
             Checkpoint::new(

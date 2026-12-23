@@ -183,15 +183,11 @@ impl Shelf {
                         manager.bind(Active { name, paper });
                         manager.status = label("paper-saved").into();
                     } else {
-                        if manager
-                            .runtime
-                            .paper
-                            .as_ref()
-                            .is_some_and(|p| p.name == name)
-                        {
-                            manager.runtime.paper = None;
-                            manager.checkpoint();
-                        }
+                        detach_deleted(
+                            &mut manager.runtime.paper,
+                            &mut manager.runtime.checkpoint,
+                            &name,
+                        );
                         manager.status = label("paper-deleted").into();
                     }
                     cx.notify();

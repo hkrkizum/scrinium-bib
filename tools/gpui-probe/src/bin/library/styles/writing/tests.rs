@@ -307,3 +307,25 @@ fn discard_then_apply_selection_reuses_the_saved_order_sites_and_locators() -> T
     assert!(Reload::Reconcile.replaces(&rows[..1], &[rows[0].id, rows[1].id], false));
     Ok(())
 }
+
+#[test]
+fn deleting_the_active_paper_preserves_the_unsaved_draft_and_detaches_its_name() -> Test {
+    let works = samples(Some(0))?;
+    let paper = sample_paper();
+    let sites = Sites::new();
+    let edited = ["233".into()];
+    let original = [paper.entries[0].page.clone()];
+    let mut active = Some(Active {
+        name: "Article".into(),
+        paper: paper.clone(),
+    });
+    let mut checkpoint = Some(Checkpoint::saved(&paper));
+    detach_deleted(&mut active, &mut checkpoint, "Other");
+    assert!(active.is_some());
+    detach_deleted(&mut active, &mut checkpoint, "Article");
+    assert!(active.is_none());
+    let saved = checkpoint.ok_or("lost draft comparison")?;
+    assert!(saved.changed(&works, &edited, &sites, &paper.style, &paper.locale));
+    assert!(!saved.changed(&works, &original, &sites, &paper.style, &paper.locale));
+    Ok(())
+}
