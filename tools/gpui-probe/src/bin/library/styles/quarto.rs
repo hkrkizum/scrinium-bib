@@ -2,7 +2,7 @@
 #[cfg(test)]
 mod tests;
 use super::{Manager, label, text, writing};
-use reference_citation::quarto;
+use reference_citation::quarto::{self, Format};
 use reference_domain::Reference;
 use std::path::{Path, PathBuf};
 
@@ -14,15 +14,45 @@ use gpui_kit::component::{
     input::{Input, InputState},
     v_flex,
 };
-use std::{collections::HashMap, io, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    io,
+    sync::Arc,
+};
 
-fn destination(path: &Path) -> Result<PathBuf, &'static str> {
+// Repeated manuscript citations share one bibliography record in order of first use.
+fn unique_sources(mut works: Vec<Reference>) -> Vec<Reference> {
+    let mut seen = HashSet::new();
+    works.retain(|work| seen.insert(work.id));
+    works
+}
+
+fn path_label(format: Format) -> &'static str {
+    match format {
+        Format::CslJson => "quarto-path",
+        Format::BibLaTex | Format::BibTex => "quarto-bib-path",
+    }
+}
+
+fn suggest_path(path: &Path, old: Format, new: Format) -> PathBuf {
+    if old.extension() != new.extension()
+        && path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case(old.extension()))
+    {
+        path.with_extension(new.extension())
+    } else {
+        path.to_owned()
+    }
+}
+
+fn destination(path: &Path, format: Format) -> Result<PathBuf, &'static str> {
     if !path.is_absolute()
         || !path
             .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+            .is_some_and(|ext| ext.eq_ignore_ascii_case(format.extension()))
     {
-        return Err("quarto-path");
+        return Err(path_label(format));
     }
     match path.symlink_metadata() {
         Ok(_) => Err("quarto-exists"),
@@ -73,7 +103,7 @@ struct Review {
     export: Arc<quarto::Export>,
     summary: gpui::SharedString,
     keys: String,
-    count: usize,
+    works: Arc<Vec<Reference>>,
     busy: bool,
     error: Option<&'static str>,
 }
@@ -95,6 +125,7 @@ impl Manager {
         let generation = self.runtime.generation;
         let works = self.works.clone();
         let task = cx.background_spawn(async move {
+            let works = unique_sources(works);
             let export = quarto::prepare(&works)?;
             let summary = report(&works, &export);
             let keys = works
@@ -102,7 +133,7 @@ impl Manager {
                 .map(|work| format!("@{}", work.citation_key.as_str()))
                 .collect::<Vec<_>>()
                 .join("; ");
-            reference_citation::Result::Ok((export, summary, format!("[{keys}]")))
+            reference_citation::Result::Ok((works, export, summary, format!("[{keys}]")))
         });
         cx.spawn_in(window, async move |view, cx| {
             let result = task.await;
@@ -117,7 +148,7 @@ impl Manager {
                 if this.discard_stale(cx) {
                     return;
                 }
-                let Ok((export, summary, keys)) = result else {
+                let Ok((works, export, summary, keys)) = result else {
                     this.status = label("quarto-read").into();
                     return;
                 };
@@ -135,7 +166,7 @@ impl Manager {
                     export: Arc::new(export),
                     summary: summary.into(),
                     keys,
-                    count: this.works.len(),
+                    works: Arc::new(works),
                     busy: false,
                     error: None,
                 });
@@ -157,14 +188,54 @@ impl Manager {
 }
 
 impl Review {
+    fn select(&mut self, format: Format, window: &mut Window, cx: &mut Context<Self>) {
+        let old = self.export.format();
+        if self.busy || old == format || self.path.read(cx).is_composing() {
+            return;
+        }
+        self.busy = true;
+        self.error = None;
+        cx.notify();
+        // Reuse the reviewed snapshot and keep only the requested dialect.
+        let works = self.works.clone();
+        let task = cx.background_spawn(async move {
+            let export = quarto::prepare_as(&works, format)?;
+            let summary = report(&works, &export);
+            reference_citation::Result::Ok((export, summary))
+        });
+        cx.spawn_in(window, async move |view, cx| {
+            let result = task.await;
+            // Closing the style window also discards the preview.
+            let _ = view.update_in(cx, |this, window, cx| {
+                this.busy = false;
+                match result {
+                    Ok((export, summary)) => {
+                        this.export = Arc::new(export);
+                        this.summary = summary.into();
+                        this.path.update(cx, |input, cx| {
+                            let current = input.value();
+                            let path = suggest_path(Path::new(current.as_str()), old, format);
+                            if let Some(value) = path.to_str()
+                                && value != current.as_str()
+                            {
+                                input.set_value(value.to_owned(), window, cx);
+                            }
+                        });
+                    }
+                    Err(_) => this.error = Some("quarto-read"),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
-        let pick = cx.prompt_for_new_path(
-            self.db.parent().unwrap_or(Path::new(".")),
-            Some("references.json"),
-        );
+        let name = format!("references.{}", self.export.format().extension());
+        let pick = cx.prompt_for_new_path(self.db.parent().unwrap_or(Path::new(".")), Some(&name));
         self.busy = true;
         self.error = None;
         cx.notify();
@@ -180,7 +251,7 @@ impl Review {
                                 input.set_value(path.to_owned(), window, cx)
                             });
                         } else {
-                            this.error = Some("quarto-path");
+                            this.error = Some(path_label(this.export.format()));
                         }
                     }
                     Ok(Ok(None)) => {}
@@ -205,7 +276,7 @@ impl Review {
             cx.notify();
             return;
         }
-        let works = manager.works.clone();
+        let works = self.works.clone();
         let export = self.export.clone();
         let db = self.db.clone();
         let path = PathBuf::from(self.path.read(cx).value().as_str());
@@ -213,7 +284,7 @@ impl Review {
         self.error = None;
         cx.notify();
         let task = cx.background_spawn(async move {
-            let dest = destination(&path)?;
+            let dest = destination(&path, export.format())?;
             if !writing::unchanged(&db, &works) {
                 return Err("paper-stale");
             }
@@ -257,19 +328,42 @@ impl Render for Review {
             .w_full()
             .text_size(px(14.))
             .gap_2()
-            .child(format!(
-                "{} {}     {} {}     {} {}",
-                self.count,
-                label("style-count"),
-                label("quarto-error"),
-                self.export.errors().len(),
-                label("quarto-warning"),
-                self.export.warnings().len()
-            ))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .children(
+                        [Format::CslJson, Format::BibLaTex, Format::BibTex]
+                            .into_iter()
+                            .map(|format| {
+                                let button = Button::new(format.label())
+                                    .small()
+                                    .label(format.label())
+                                    .disabled(self.busy)
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.select(format, window, cx)
+                                    }));
+                                if self.export.format() == format {
+                                    button.primary()
+                                } else {
+                                    button.outline()
+                                }
+                            }),
+                    )
+                    .child(div().flex_1())
+                    .child(format!(
+                        "{} {}     {} {}     {} {}",
+                        self.works.len(),
+                        label("style-count"),
+                        label("quarto-error"),
+                        self.export.errors().len(),
+                        label("quarto-warning"),
+                        self.export.warnings().len()
+                    )),
+            )
             .child(label("quarto-help"))
             .child(
                 div()
-                    .h(px(165.))
+                    .h(px(161.))
                     .id("quarto-report")
                     .overflow_y_scroll()
                     .child(self.summary.clone()),
@@ -281,7 +375,7 @@ impl Render for Review {
                         div().flex_1().min_w_0().child(
                             Input::new(&self.path)
                                 .small()
-                                .aria_label(label("quarto-path"))
+                                .aria_label(label(path_label(self.export.format())))
                                 .disabled(self.busy),
                         ),
                     )

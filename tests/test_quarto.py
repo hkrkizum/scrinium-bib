@@ -80,29 +80,29 @@ def verify(citations, entries, titles):
         raise AssertionError(f"Wrong citation clusters: {citations}")
     if len(entries) != len(titles) or dict(entries).keys() != titles.keys():
         raise AssertionError("Expected exactly three unique references")
+    # An HTML writer may wrap words at a space inside a no-case title span.
+    entries = [(key, " ".join(text.split())) for key, text in entries]
     bibliography = "\n".join(text for _, text in entries)
     for key, text in entries:
         if titles[key] not in text or bibliography.count(titles[key]) != 1:
             raise AssertionError(f"Incorrect bibliography for {key}")
 
 
-def render(quarto, directory, env, records):
-    shutil.copyfile(FIXTURES / "smoke.qmd", directory / "smoke.qmd")
+def render(renderer, use_pandoc, directory, env, records, bibliography):
+    source = (FIXTURES / "smoke.qmd").read_text(encoding="utf-8")
+    (directory / "smoke.qmd").write_text(
+        source.replace("references.json", bibliography.name), encoding="utf-8"
+    )
     titles = {entry["id"]: entry["title"] for entry in records}
     for fmt in ("html", "docx"):
         # Enable links so both formats expose the keys actually resolved by citeproc.
+        args = (
+            ["--from", "markdown", "--citeproc", "smoke.qmd", "-o", f"smoke.{fmt}"]
+            if use_pandoc
+            else ["render", "smoke.qmd", "--to", fmt, "--quiet"]
+        )
         subprocess.run(
-            [
-                quarto,
-                "render",
-                "smoke.qmd",
-                "--to",
-                fmt,
-                "-M",
-                "link-citations:true",
-                "--quiet",
-                "--fail-if-warnings",
-            ],
+            [renderer, *args, "-M", "link-citations:true", "--fail-if-warnings"],
             cwd=directory,
             env=env,
             timeout=120,
@@ -115,16 +115,23 @@ def render(quarto, directory, env, records):
             verify(page.citations, page.entries, titles)
         else:
             verify(*docx_citations(directory / "smoke.docx"), titles)
-        print(f"{directory.name}/{fmt}: 3 clusters, 4 citations, 3 references")
+        print(
+            f"{directory.parent.name}/{directory.name}/{fmt}: 3 clusters, 4 citations, 3 references"
+        )
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exporter", type=Path)
-    exporter = parser.parse_args().exporter.resolve(strict=True)
-    quarto = shutil.which(os.environ.get("QUARTO_BIN", "quarto"))
-    if not quarto:
-        parser.error("Install Quarto or set QUARTO_BIN to the Quarto executable")
+    parser.add_argument(
+        "--pandoc", action="store_true", help="Test citeproc directly without Quarto"
+    )
+    args = parser.parse_args()
+    exporter = args.exporter.resolve(strict=True)
+    executable = "pandoc" if args.pandoc else os.environ.get("QUARTO_BIN", "quarto")
+    renderer = shutil.which(executable)
+    if not renderer:
+        parser.error(f"Install {executable} or provide a valid path")
     expected = json.loads((FIXTURES / "references.json").read_text(encoding="utf-8"))
     with TemporaryDirectory() as tmp:
         env = dict(
@@ -135,24 +142,39 @@ def main():
             XDG_DATA_HOME=tmp,
         )
         for edition in ("original", "corrected"):
-            directory = Path(tmp) / edition
-            directory.mkdir()
-            path = directory / "references.json"
-            # Wait for the exporter to exit before starting either render.
-            subprocess.run(
-                [exporter, path, edition],
-                cwd=directory,
-                env=env,
-                timeout=30,
-                check=True,
-            )
             if edition == "corrected":
                 expected[0]["title"] += " (Revised)"
-            if json.loads(path.read_text(encoding="utf-8")) != expected:
-                raise AssertionError(
-                    "Unexpected fields, missing data or changed citation keys"
+            for dialect, suffix in (
+                ("csl_json", "json"),
+                ("bib_latex", "bib"),
+                ("bib_tex", "bib"),
+            ):
+                directory = Path(tmp) / edition / dialect
+                directory.mkdir(parents=True)
+                path = directory / f"references.{suffix}"
+                # Wait for the exporter to exit before starting either render.
+                subprocess.run(
+                    [exporter, path, edition, dialect],
+                    cwd=directory,
+                    env=env,
+                    timeout=30,
+                    check=True,
                 )
-            render(Path(quarto).resolve(), directory, env, expected)
+                data = path.read_text(encoding="utf-8")
+                if "PRIVATE" in data:
+                    raise AssertionError("Private data exported")
+                if suffix == "json" and json.loads(data) != expected:
+                    raise AssertionError(
+                        "Unexpected fields, missing data or changed citation keys"
+                    )
+                render(
+                    Path(renderer).resolve(),
+                    args.pandoc,
+                    directory,
+                    env,
+                    expected,
+                    path,
+                )
 
 
 if __name__ == "__main__":

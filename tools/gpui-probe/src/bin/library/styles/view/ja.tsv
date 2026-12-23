@@ -170,7 +170,7 @@ paper-version	版
 paper-unavailable	選択元の確認ができません。保存時の文献を使います。
 paper-active	作業中の原稿
 paper-overwrite	同名の原稿に保存した引用順，引用ページ，スタイルを現在の内容で置き換えます。
-quarto-open	CSL JSON
+quarto-open	書誌出力
 quarto-heading	Quarto 用の文献データを書き出す
 quarto-checking	引用キーと書誌を確認しています…
 quarto-help	引用キーと公開用の書誌項目を保存します。原稿名，引用ページ，研究メモ，添付先は含みません。
@@ -182,11 +182,14 @@ quarto-cancel	キャンセル
 quarto-save	新規ファイルに保存
 quarto-browse	参照…
 quarto-path	新しい .json ファイルの絶対パスを指定してください。
+quarto-bib-path	新しい .bib ファイルの絶対パスを指定してください。
 quarto-exists	同名のファイルがあります。上書きせず，別のファイル名で保存してください。
 quarto-read	文献を変換できません。選択と書誌を確認してください。
 quarto-write	保存できません。出力先，書込権限，空き容量を確認してください。
 quarto-manual	ファイル選択画面を開けません。保存先を直接入力してください。
-quarto-saved	CSL JSON を保存しました。
+quarto-saved	書誌を保存しました。
+Invalid BibTeX key	.bib で安全に扱えない記号が引用キーに含まれます。文献詳細で修正してください。
+Reduced publication date precision	BibTeX では発行日の年と月までを保存します。
 Invalid Quarto key	Quarto でそのまま使えない引用キーです。文献詳細で修正してください。
 Duplicate Quarto key	引用キーが重複しています。
 Duplicate reference	同じ文献が複数選ばれています。

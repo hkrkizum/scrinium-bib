@@ -1,6 +1,7 @@
 //! A public, read-only bibliography snapshot for Pandoc and Quarto.
 //! Citation order and locators belong to the manuscript, not to CSL records.
 
+mod bib;
 mod record;
 pub use self::record::public_field;
 #[cfg(test)]
@@ -41,18 +42,72 @@ pub fn valid_key(key: &str) -> bool {
     word
 }
 
+/// UTF-8 bibliography formats accepted by Quarto.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum Format {
+    /// Pandoc's Citation Style Language JSON.
+    #[default]
+    #[serde(rename = "csl_json")]
+    CslJson,
+    /// Modern .bib dialect, including ISO publication dates.
+    #[serde(rename = "bib_latex")]
+    BibLaTex,
+    /// Traditional .bib entries for legacy BibTeX tools.
+    #[serde(rename = "bib_tex")]
+    BibTex,
+}
+
+impl Format {
+    /// File suffix without a leading dot.
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::CslJson => "json",
+            Self::BibLaTex | Self::BibTex => "bib",
+        }
+    }
+
+    /// Display name for the selected bibliography dialect.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::CslJson => "CSL JSON",
+            Self::BibLaTex => "BibLaTeX",
+            Self::BibTex => "BibTeX",
+        }
+    }
+
+    fn comparable_key(self, key: &str) -> std::borrow::Cow<'_, str> {
+        if self == Self::BibTex {
+            key.to_ascii_lowercase().into()
+        } else {
+            key.into()
+        }
+    }
+}
+
 /// An immutable preview of the exact UTF-8 data to be saved.
 #[derive(Clone, Debug)]
 pub struct Export {
-    json: String,
+    format: Format,
+    content: String,
     warnings: Vec<Warning>,
     errors: Vec<Warning>,
 }
 
 impl Export {
-    /// Inspect a draft, including records requiring corrections.
+    /// Backwards-compatible accessor for the CSL JSON returned by [prepare].
+    /// For [prepare_as], use [Self::content] to read the selected format.
     pub fn json(&self) -> &str {
-        &self.json
+        self.content()
+    }
+
+    /// Exact output dialect, even when two dialects share the same suffix.
+    pub fn format(&self) -> Format {
+        self.format
+    }
+
+    /// Inspect the draft, including records requiring corrections.
+    pub fn content(&self) -> &str {
+        &self.content
     }
 
     /// Review omissions and differences before publishing.
@@ -65,18 +120,20 @@ impl Export {
         &self.errors
     }
 
-    /// Save the reviewed snapshot to a new JSON file in an existing directory.
+    /// Save the reviewed snapshot to a new file in an existing directory.
     pub fn save(&self, path: &Path) -> Result<()> {
         if !self.errors.is_empty() {
             return Err(Error::Invalid("Unresolved bibliography errors".into()));
         }
         if !path
             .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+            .is_some_and(|ext| ext.eq_ignore_ascii_case(self.format.extension()))
         {
-            return Err(Error::Invalid("Expected a JSON file".into()));
+            return Err(Error::Invalid(
+                "Incorrect bibliography file extension".into(),
+            ));
         }
-        let bytes = self.json.as_bytes();
+        let bytes = self.content.as_bytes();
         publish(path, bytes, |file| file.write_all(bytes))?;
         Ok(())
     }
@@ -85,23 +142,38 @@ impl Export {
 /// Prepare one record per selected work, in the supplied order. Preparation is
 /// side-effect free, so dismissing the preview never creates an output file.
 pub fn prepare(works: &[Reference]) -> Result<Export> {
+    prepare_as(works, Format::CslJson)
+}
+
+/// Prepare one record per selected work using the same public field policy.
+pub fn prepare_as(works: &[Reference], format: Format) -> Result<Export> {
     if works.is_empty() {
         return Err(Error::Invalid("No selected references".into()));
     }
     let mut keys = HashMap::new();
     let mut ids = HashMap::new();
     for work in works {
-        *keys.entry(work.citation_key.as_str()).or_insert(0) += 1;
+        *keys
+            .entry(format.comparable_key(work.citation_key.as_str()))
+            .or_insert(0) += 1;
         *ids.entry(work.id).or_insert(0) += 1;
     }
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
-    let mut rows = Vec::with_capacity(works.len());
+    let mut rows = Vec::new();
+    let mut content = String::new();
     for work in works {
         let key = work.citation_key.as_str();
         for (failed, message) in [
             (!valid_key(key), "Invalid Quarto key"),
-            (keys[key] > 1, "Duplicate Quarto key"),
+            (
+                format != Format::CslJson && key.contains(['#', '%', '$', '&', '~']),
+                "Invalid BibTeX key",
+            ),
+            (
+                keys[&format.comparable_key(key)] > 1,
+                "Duplicate Quarto key",
+            ),
             (ids[&work.id] > 1, "Duplicate reference"),
             (work.bibliography.title.trim().is_empty(), "Missing title"),
         ] {
@@ -112,12 +184,20 @@ pub fn prepare(works: &[Reference]) -> Result<Export> {
                 });
             }
         }
-        rows.push(record::convert(work, &mut warnings));
+        let row = record::convert(work, &mut warnings, format == Format::CslJson);
+        if format == Format::CslJson {
+            rows.push(row);
+        } else {
+            bib::append(&mut content, format, work, row, &mut warnings);
+        }
     }
-    let mut json = serde_json::to_string_pretty(&rows).map_err(io::Error::other)?;
-    json.push('\n');
+    if format == Format::CslJson {
+        content = serde_json::to_string_pretty(&rows).map_err(io::Error::other)?;
+        content.push('\n');
+    }
     Ok(Export {
-        json,
+        format,
+        content,
         warnings,
         errors,
     })
