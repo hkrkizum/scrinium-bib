@@ -24,3 +24,17 @@ profile-root-skip	添付なし
 profile-invalid	取込プロファイルの形式を確認してください。
 profile-backup-error	取込前のバックアップに失敗したため，取り込みませんでした。バックアップ先と設定を確認してください。
 profile-root-foreign	この端末のフォルダーを選び直してください。
+lookup-open	DOI・PMID から取得
+lookup-guide	DOI または PMID を 1 件入力すると，送信先と送信する識別子が表示されます。
+lookup-hint	DOI，PMID，doi.org または PubMed の文献 URL
+lookup-host	送信先
+lookup-value	送信する値
+lookup-bad-id	DOI または PMID を確認してください。複数の識別子や検索条件は指定できません。
+lookup-privacy	「送信してプレビュー」を押したときだけ識別子を送ります。文献の内容や添付ファイルは送信しません。登録前に差分を確認できます。
+lookup-back	ファイル取込に戻る
+lookup-fetch	送信してプレビュー
+lookup-busy	書誌を取得しています…
+lookup-error	書誌を取得できません。通信環境を確認してから再試行してください。
+lookup-not-found	該当する文献が見つかりません。識別子と送信先を確認してください。
+lookup-later	送信先が利用を制限しています。しばらく待ってから再試行してください。
+lookup-invalid	取得した書誌の形式，サイズ，件数，または識別子を確認できませんでした。登録は行っていません。
