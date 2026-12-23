@@ -100,7 +100,7 @@ fn copy(doc: Document, id: &str, sample: bool, warnings: bool, cx: &mut App) -> 
 impl LibraryView {
     fn style_selection(&self) -> model::Selection {
         model::Selection::new(
-            self.query.generation,
+            self.results.source_revision,
             &self.results.picks.ids,
             self.selected,
         )
@@ -144,7 +144,7 @@ impl Manager {
                 || !main.results.ready
                 || main.in_trash()
                 || !selection.matches(
-                    main.query.generation,
+                    main.results.source_revision,
                     &main.results.picks.ids,
                     main.selected,
                 )

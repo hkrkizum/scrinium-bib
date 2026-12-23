@@ -120,6 +120,7 @@ impl Picks {
 
 #[derive(Default)]
 pub(super) struct Table {
+    pub source_revision: u64,
     pub anchor: Option<Anchor>,
     pub ids: Vec<ReferenceId>,
     pub horizontal: horizontal::Horizontal,
@@ -134,6 +135,12 @@ pub(super) struct Table {
 }
 
 impl Table {
+    pub(super) fn restart(&mut self, generation: &mut u64, reordered: bool) {
+        *generation += 1;
+        if !reordered {
+            self.source_revision = *generation;
+        }
+    }
     pub fn current(&self) -> Option<&Self> {
         self.ready.then_some(self)
     }

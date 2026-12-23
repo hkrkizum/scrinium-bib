@@ -143,7 +143,7 @@ impl LibraryView {
             self.set_paged(current.paged, window, cx);
         }
         if resort {
-            self.load(0, cx);
+            self.resort(cx);
         } else if resize {
             self.reload_in_place(cx);
         }

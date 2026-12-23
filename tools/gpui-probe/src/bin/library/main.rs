@@ -428,8 +428,16 @@ impl LibraryView {
     }
 
     fn load(&mut self, offset: u32, cx: &mut Context<Self>) {
+        self.request_index(offset, false, cx);
+    }
+
+    fn resort(&mut self, cx: &mut Context<Self>) {
+        self.request_index(0, true, cx);
+    }
+
+    fn request_index(&mut self, offset: u32, reordered: bool, cx: &mut Context<Self>) {
         self.classification.selection.cancel_delete();
-        self.query.generation += 1;
+        self.results.restart(&mut self.query.generation, reordered);
         self.query.offset = offset;
         self.results.anchor = None;
         self.results.ready = false;

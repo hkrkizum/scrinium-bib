@@ -148,3 +148,20 @@ fn a_preview_expires_on_reselection_even_with_the_same_query_generation() {
     assert!(!selection.matches(4, &[first, next], Some(first)));
     assert!(!selection.matches(5, &[first, next], Some(next)));
 }
+
+#[test]
+fn resort_expires_row_requests_without_invalidating_the_citation_source() {
+    let mut results = crate::table::Table::default();
+    let mut generation = 0;
+    results.restart(&mut generation, false);
+    let ids = [
+        reference_domain::ReferenceId(14),
+        reference_domain::ReferenceId(2),
+    ];
+    let selection = Selection::new(results.source_revision, &ids, Some(ids[1]));
+    results.restart(&mut generation, true);
+    assert_eq!(generation, 2);
+    assert!(selection.matches(results.source_revision, &ids, Some(ids[1])));
+    results.restart(&mut generation, false);
+    assert!(!selection.matches(results.source_revision, &ids, Some(ids[1])));
+}
