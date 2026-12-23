@@ -172,7 +172,7 @@ impl Archive {
             stats.pdf_sizes.push(size);
             if link {
                 stats.external += 1;
-                linked.push(pdf.id);
+                linked.push((pdf.id, size));
                 continue;
             }
             stats.managed += 1;

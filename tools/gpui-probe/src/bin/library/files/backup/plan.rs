@@ -79,7 +79,7 @@ impl Plan {
         let stats = review.stats();
         let needed = stats
             .database_bytes
-            .saturating_add(stats.bytes)
+            .saturating_add(review.copy_bytes())
             .saturating_mul(copies);
         Ok(Preview {
             plan: self.clone(),
