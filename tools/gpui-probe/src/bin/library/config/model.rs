@@ -349,6 +349,16 @@ impl LibraryConfig {
         valid.then_some(()).ok_or_else(invalid)
     }
 
+    // Compare only fields that inherit_data does not refresh from disk.
+    pub(super) fn same_policy(&self, other: &Self) -> bool {
+        self.config_version == other.config_version
+            && self.key_template == other.key_template
+            && self.pdf_template == other.pdf_template
+            && self.copy_format == other.copy_format
+            && self.external_pdf == other.external_pdf
+            && self.default_kind == other.default_kind
+    }
+
     pub(crate) fn inherit_data(&mut self, current: Self) {
         self.style_id = current.style_id;
         self.style_title = current.style_title;

@@ -83,6 +83,7 @@ prefs-defaulted	初期値に戻しました。保存すると反映されます�
 prefs-restore	変更を取り消す
 prefs-read-failed	設定を読み込めませんでした。ファイルと内容を確認してください。
 prefs-save-failed	保存できませんでした。設定と保存先を確認してください。
+prefs-stale	別の画面で設定が変更されました。設定を開き直してください。
 prefs-load-failed	保存済みの設定を読み込めませんでした。
 prefs-export-failed	書き出せませんでした。保存先を確認してください。
 prefs-exists	同じ名前のファイルがあります。別の名前を指定してください。

@@ -48,14 +48,9 @@ impl LibraryView {
             return;
         }
         let view = cx.weak_entity();
-        let mut original = self.prefs.clone();
-        let message = match config::library(&self.database) {
-            Ok(fresh) => {
-                original.library = fresh.for_window();
-                None
-            }
-            Err(_) => Some(("prefs-load-failed", ERROR)),
-        };
+        let fresh = config::settings(&self.database);
+        let loaded = fresh.is_ok();
+        let original = fresh.unwrap_or_else(|_| self.prefs.clone());
         let panel = cx.new(|cx| Settings {
             view,
             database: self.database.clone(),
@@ -65,7 +60,8 @@ impl LibraryView {
             original,
             file: cx
                 .new(|cx| InputState::new(window, cx).placeholder(label("prefs-exchange-path"))),
-            message,
+            message: None,
+            loaded,
             busy: false,
         });
         window.open_dialog(cx, move |dialog, _, cx| {
@@ -91,6 +87,7 @@ struct Settings {
     scroll: ScrollHandle,
     file: Entity<InputState>,
     message: Option<(&'static str, u32)>,
+    loaded: bool,
     busy: bool,
 }
 
@@ -139,14 +136,20 @@ impl Settings {
     }
 
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.loaded {
+            return;
+        }
         let Some(prefs) = self.checked(cx) else {
             return;
         };
-        match self
-            .view
-            .update(cx, |view, cx| view.apply_preferences(prefs, window, cx))
-        {
+        match self.view.update(cx, |view, cx| {
+            view.apply_preferences(&self.original, prefs, window, cx)
+        }) {
             Ok(Ok(())) => window.close_dialog(cx),
+            Ok(Err(error)) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                self.message = Some(("prefs-stale", ERROR));
+                cx.notify();
+            }
             _ => {
                 self.message = Some(("prefs-save-failed", ERROR));
                 cx.notify();
@@ -197,7 +200,11 @@ impl Settings {
 
     fn footer(&self, cx: &Context<Self>) -> Div {
         let locked = self.busy || self.composing(cx);
-        let (message, color) = self.message.unwrap_or(("", MUTED));
+        let (message, color) = if self.loaded {
+            self.message.unwrap_or(("", MUTED))
+        } else {
+            ("prefs-load-failed", ERROR)
+        };
         h_flex()
             .w_full()
             .gap_2()
@@ -234,7 +241,7 @@ impl Settings {
                 Button::new("prefs-save")
                     .primary()
                     .label(label("prefs-save"))
-                    .disabled(locked)
+                    .disabled(locked || !self.loaded)
                     .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
             )
     }

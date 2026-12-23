@@ -133,11 +133,12 @@ impl LibraryView {
 
     pub(crate) fn apply_preferences(
         &mut self,
+        shown: &Preferences,
         prefs: Preferences,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> io::Result<()> {
-        let mut next = config::save(&self.database, prefs)?;
+        let mut next = config::save(&self.database, shown, prefs)?;
         next.library = next.library.for_window();
         let old = std::mem::replace(&mut self.prefs, next);
         if old.library.default_kind != self.prefs.library.default_kind

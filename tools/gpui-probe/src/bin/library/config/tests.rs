@@ -192,6 +192,7 @@ fn device_favorites_and_library_styles_survive_stale_settings_dialogs() -> io::R
         app: read(&config)?,
         ..Preferences::default()
     };
+    let shown = draft.clone();
     assert!(draft.app.style_favorites.is_empty());
     for (id, selected) in [("A", true), ("B", true), ("B", true), ("A", false)] {
         favorite_in(root, id, selected)?;
@@ -203,7 +204,7 @@ fn device_favorites_and_library_styles_survive_stale_settings_dialogs() -> io::R
     set_default_style(&db, "B", "", "ja-JP", "Saved title")?;
     draft.app.font_size = 16;
     draft.library.copy_format = "quarto".into();
-    let merged = save_in(root, &db, draft)?;
+    let merged = save_in(root, &db, &shown, draft)?;
     assert_eq!(merged.app.style_favorites, ["B"]);
     assert_eq!(merged.app.font_size, 16);
     assert_eq!(merged.library.style_locale, "ja-JP");
@@ -316,6 +317,7 @@ fn window_preferences_release_saved_sets_without_removing_them_on_disk() -> io::
     assert!(prefs.library.papers.is_empty());
     assert_eq!(prefs.library.style_title, "Original");
     assert_eq!(prefs.library.copy_format, "at");
+    let shown = prefs.clone();
     prefs.library.copy_format = "quarto".into();
     update_library(&db, |settings| {
         settings
@@ -323,7 +325,7 @@ fn window_preferences_release_saved_sets_without_removing_them_on_disk() -> io::
             .insert("New".into(), crate::papers::sample_paper());
         Ok(())
     })?;
-    save_in(dir.path(), &db, prefs)?;
+    save_in(dir.path(), &db, &shown, prefs)?;
     let fresh = library(&db)?;
     assert_eq!(fresh.papers.len(), 2);
     assert_eq!(fresh.views.len(), 1);
@@ -374,7 +376,10 @@ fn new_writing_data_keeps_the_legacy_file_and_survives_every_snapshot()
     assert!(import(&destination)?.library.papers.is_empty());
     assert!(import(&destination)?.library.views.is_empty());
     prefs.library = legacy;
-    assert_eq!(save_in(dir.path(), &db, prefs)?.library, expected);
+    assert_eq!(
+        save_in(dir.path(), &db, &prefs, prefs.clone())?.library,
+        expected
+    );
     for mode in ["full", "auto"] {
         let backup = dir.path().join(mode);
         if mode == "auto" {
@@ -434,7 +439,7 @@ fn another_process_holding_the_library_lock_blocks_both_saves() -> io::Result<()
     marker.try_lock()?;
     for failure in [
         update_library(&db, |_| Ok(())),
-        save_in(&app, &db, Preferences::default()).map(|_| ()),
+        save_in(&app, &db, &Preferences::default(), Preferences::default()).map(|_| ()),
     ] {
         assert_eq!(
             failure.err().map(|error| error.kind()),
@@ -448,7 +453,7 @@ fn another_process_holding_the_library_lock_blocks_both_saves() -> io::Result<()
         settings.searches.insert("new".into(), "title:test".into());
         Ok(())
     })?;
-    save_in(&app, &db, Preferences::default())?;
+    save_in(&app, &db, &Preferences::default(), Preferences::default())?;
     assert_eq!(library(&db)?.searches["new"], "title:test");
     Ok(())
 }
@@ -464,7 +469,12 @@ fn new_sort_preferences_preserve_legacy_settings_and_unknown_orders_are_rejected
     fs::write(&path, old)?;
     let mut prefs = Preferences::default();
     prefs.app.default_sort = "column_lead_ascending".into();
-    save_in(dir.path(), &db, prefs.clone())?;
+    save_in(
+        dir.path(),
+        &db,
+        &settings_in(dir.path(), &db)?,
+        prefs.clone(),
+    )?;
     assert_eq!(
         read::<AppConfig>(&path)?.sort(),
         SearchSort::Column(SortColumn::Lead, SortDirection::Ascending)
@@ -474,7 +484,7 @@ fn new_sort_preferences_preserve_legacy_settings_and_unknown_orders_are_rejected
         old
     );
     prefs.app.default_sort = "column_fake_descending".into();
-    assert!(save_in(dir.path(), &db, prefs).is_err());
+    assert!(save_in(dir.path(), &db, &settings_in(dir.path(), &db)?, prefs).is_err());
     Ok(())
 }
 
@@ -558,11 +568,83 @@ fn window_does_not_hold_private_lists_or_bulk_presets_between_dialogs() -> io::R
     save_in(
         dir.path(),
         &db,
+        &settings_in(dir.path(), &db)?,
         Preferences {
             app: AppConfig::default(),
             library: resident,
         },
     )?;
     assert_eq!(library(&db)?, before);
+    Ok(())
+}
+
+#[test]
+fn another_instance_cannot_update_favorites_or_settings_under_the_device_lock() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let db = root.join("library.sqlite3");
+    let marker = fs::File::create(root.join("config.toml.lock"))?;
+    marker.try_lock()?;
+    let draft = Preferences::default();
+    for outcome in [
+        favorite_in(root, "A", true),
+        save_in(root, &db, &draft, draft.clone()).map(drop),
+    ] {
+        assert_eq!(
+            outcome.err().map(|err| err.kind()),
+            Some(io::ErrorKind::WouldBlock)
+        );
+    }
+    assert!(!root.join("config.toml").exists());
+    assert!(!library_path(&db).exists());
+    drop(marker);
+    favorite_in(root, "A", true)?;
+    let saved = save_in(root, &db, &draft, draft.clone())?;
+    assert_eq!(saved.app.style_favorites, ["A"]);
+    Ok(())
+}
+
+#[test]
+fn stale_device_or_library_policy_is_rejected_before_either_file_changes() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let db = root.join("library.sqlite3");
+    let app_file = root.join("config.toml");
+    let portable = library_path(&db);
+    let first = Preferences::default();
+    let mut modified = first.clone();
+    modified.app.backup.daily = 21;
+    let second = save_in(root, &db, &first, modified)?;
+    let mut stale = first.clone();
+    stale.app.font_size = 18;
+    let before = (fs::read(&app_file)?, fs::read(&portable)?);
+    assert_eq!(
+        save_in(root, &db, &first, stale)
+            .err()
+            .map(|err| err.kind()),
+        Some(io::ErrorKind::AlreadyExists)
+    );
+    assert_eq!(before, (fs::read(&app_file)?, fs::read(&portable)?));
+    update_library(&db, |cfg| {
+        cfg.external_pdf = true;
+        Ok(())
+    })?;
+    let mut draft = second.clone();
+    draft.app.font_size = 19;
+    let before = (fs::read(&app_file)?, fs::read(&portable)?);
+    assert_eq!(
+        save_in(root, &db, &second, draft)
+            .err()
+            .map(|err| err.kind()),
+        Some(io::ErrorKind::AlreadyExists)
+    );
+    assert_eq!(before, (fs::read(&app_file)?, fs::read(&portable)?));
+    let fresh = settings_in(root, &db)?;
+    let mut edited = fresh.clone();
+    edited.app.font_size = 19;
+    let saved = save_in(root, &db, &fresh, edited)?;
+    assert!(saved.library.external_pdf);
+    assert_eq!(saved.app.backup.daily, 21);
+    assert_eq!(saved.app.font_size, 19);
     Ok(())
 }
