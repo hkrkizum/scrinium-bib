@@ -440,12 +440,14 @@ impl LibraryView {
         self.results.restart(&mut self.query.generation, reordered);
         self.query.offset = offset;
         self.results.anchor = None;
-        self.results.ready = false;
         self.results.pending = false;
         self.inspector.refresh(self.selected, self.edit_id());
         self.results.notice = None;
         self.results.rows.clear();
         self.search_error = self.send(Command::Index(self.query.clone())).err();
+        if self.search_error.is_some() {
+            self.results.reordering = false;
+        }
         if self.search_error.is_some() && self.inspector.pending().is_some() {
             self.inspector.failed();
         }
@@ -809,6 +811,7 @@ impl LibraryView {
             }
 
             Event::Index { generation, result } if generation == self.query.generation => {
+                self.results.reordering = false;
                 if let Ok(index) = result {
                     if !self.opened {
                         self.on_opened(window, cx);

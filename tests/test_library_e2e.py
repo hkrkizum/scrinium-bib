@@ -158,6 +158,15 @@ class Desktop:
     def click(self, x, y):
         xdo("mousemove", "--window", self.window(), str(x), str(y), "click", "1")
 
+    def drag(self, start_x, end_x, y):
+        window = self.window()
+        xdo("mousemove", "--window", window, str(start_x), str(y))
+        xdo("mousedown", "1")
+        try:
+            xdo("mousemove", "--window", window, str(end_x), str(y))
+        finally:
+            xdo("mouseup", "1")
+
     def type(self, text):
         xdo("type", "--delay", "30", text)
 

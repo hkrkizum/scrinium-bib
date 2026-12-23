@@ -145,7 +145,7 @@ impl Manager {
         self.owner.upgrade().is_none_or(|owner| {
             let main = owner.read(cx);
             main.database != self.db
-                || !main.results.ready
+                || !main.results.citation_ready()
                 || main.in_trash()
                 || !selection.matches(
                     main.results.source_revision,

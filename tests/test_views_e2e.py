@@ -23,6 +23,19 @@ def sort_titles(desktop):
 
     desktop.wait("registration order", lambda: first("ridge"))
     initial = desktop.pixels(985, 94, 125, 19)
+
+    def title_width():
+        path = desktop.db.with_name("library.toml")
+        if not path.exists():
+            return 0
+        settings = tomllib.loads(path.read_text(encoding="utf-8"))
+        columns = settings.get("list", {}).get("columns", [])
+        return next((c["width"] for c in columns if c["name"] == "title"), 0)
+
+    desktop.drag(649, 684, 232)
+    desktop.wait("title width without sorting", lambda: title_width() == 189)
+    if desktop.pixels(985, 94, 125, 19) != initial:
+        raise AssertionError("Resizing a heading changed the active sort")
     desktop.click(528, 233)
     desktop.wait("title order", lambda: desktop.pixels(985, 94, 125, 19) != initial)
     desktop.click(528, 233)

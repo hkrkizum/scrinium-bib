@@ -121,6 +121,7 @@ impl Picks {
 #[derive(Default)]
 pub(super) struct Table {
     pub source_revision: u64,
+    pub reordering: bool,
     pub anchor: Option<Anchor>,
     pub ids: Vec<ReferenceId>,
     pub horizontal: horizontal::Horizontal,
@@ -137,9 +138,14 @@ pub(super) struct Table {
 impl Table {
     pub(super) fn restart(&mut self, generation: &mut u64, reordered: bool) {
         *generation += 1;
+        self.reordering = reordered && self.citation_ready();
+        self.ready = false;
         if !reordered {
             self.source_revision = *generation;
         }
+    }
+    pub(super) fn citation_ready(&self) -> bool {
+        self.ready || self.reordering
     }
     pub fn current(&self) -> Option<&Self> {
         self.ready.then_some(self)

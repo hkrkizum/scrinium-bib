@@ -78,6 +78,19 @@ def save(desktop):
     # The first dark pixel could be the caret or a partially typed locator.
     # Observe the complete value before opening the save dialog.
     desktop.wait("render after typing", lambda: copied_page(desktop, "144"))
+    style = desktop.window()
+    desktop.key("alt+j")
+    desktop.wait("main window with open draft", lambda: desktop.window() == main)
+    initial = desktop.pixels(985, 94, 125, 19)
+    desktop.click(528, 233)
+    desktop.wait(
+        "sort behind draft", lambda: desktop.pixels(985, 94, 125, 19) != initial
+    )
+    desktop.click(528, 233)
+    desktop.key("alt+j")
+    desktop.wait("return to draft", lambda: desktop.window() == style)
+    desktop.copy("waiting")
+    desktop.wait("page after sorting", lambda: copied_page(desktop, "144"))
     guard(desktop, main)
     desktop.click(785, 498)  # Stay
     desktop.copy("waiting")
