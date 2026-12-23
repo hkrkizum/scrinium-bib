@@ -52,8 +52,8 @@ impl Picker {
     fn row(&self, source: Section, index: usize, cx: &Context<Self>) -> Option<Div> {
         let target = self.targets(source).get(index)?;
         let (id, hint) = match target {
-            Target::Saved(name, expr) => ("batch-query", format!("{name}\n{expr}")),
-            Target::View(name, view) => (
+            Target::Saved(name, expr, _) => ("batch-query", format!("{name}\n{expr}")),
+            Target::View(name, view, _) => (
                 "batch-view",
                 format!("{name}\n{}", view.filters.query().term),
             ),

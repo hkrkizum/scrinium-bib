@@ -155,6 +155,7 @@ pub(crate) fn update_library(
     let mut value = library(db)?;
     let legacy = value.views.is_empty() && value.papers.is_empty();
     let sorted = value.has_column_order();
+    let bound = value.has_source_ids();
     change(&mut value)?;
     value.validate()?;
     let staged = stage(&path, &value)?;
@@ -162,6 +163,8 @@ pub(crate) fn update_library(
         preserve_settings(&path, ".before-writing")?;
     } else if !sorted && value.has_column_order() {
         preserve_settings(&path, ".before-column-sort")?;
+    } else if !bound && value.has_source_ids() {
+        preserve_settings(&path, ".before-source-ids")?;
     }
     staged.persist(path)?;
     Ok(())

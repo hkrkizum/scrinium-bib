@@ -30,9 +30,11 @@ impl config::LibraryConfig {
         let sorted = |filters: &Filters| matches!(filters.sort, SearchSort::Column(..));
         self.views.values().any(|v| sorted(&v.filters))
             || self.papers.values().any(|p| match &p.origin {
-                Some(Origin::Search { filters, .. } | Origin::Collection { filters, .. }) => {
-                    sorted(filters)
-                }
+                Some(
+                    Origin::Search { filters, .. }
+                    | Origin::NamedSearch { filters, .. }
+                    | Origin::Collection { filters, .. },
+                ) => sorted(filters),
                 _ => false,
             })
     }
@@ -148,17 +150,48 @@ impl Filters {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Origin {
-    Collection { name: String, filters: Filters },
-    Search { name: String, filters: Filters },
+    Collection {
+        name: String,
+        filters: Filters,
+    },
+    Search {
+        name: String,
+        filters: Filters,
+    },
     View(String),
+    NamedView {
+        name: String,
+        id: String,
+    },
+    NamedSearch {
+        name: String,
+        id: String,
+        filters: Filters,
+    },
 }
 
 impl Origin {
     /// The name at selection time. Collections are tracked by ID after renames.
     pub(crate) fn name(&self) -> &str {
         match self {
-            Self::Collection { name, .. } | Self::Search { name, .. } | Self::View(name) => name,
+            Self::Collection { name, .. }
+            | Self::Search { name, .. }
+            | Self::View(name)
+            | Self::NamedView { name, .. }
+            | Self::NamedSearch { name, .. } => name,
         }
+    }
+
+    /// The current definition is resolved only by stable identity.
+    pub(crate) fn current_name<'a>(&self, cfg: &'a config::LibraryConfig) -> Option<&'a str> {
+        let (ids, id) = match self {
+            Self::NamedView { id, .. } => (&cfg.view_ids, id),
+            Self::NamedSearch { id, .. } => (&cfg.search_ids, id),
+            _ => return None,
+        };
+        ids.iter()
+            .find(|(_, value)| *value == id)
+            .map(|(name, _)| name.as_str())
     }
 
     /// Reject invalid source metadata before committing or reading a manuscript.
@@ -166,19 +199,24 @@ impl Origin {
         let name = self.name();
         let valid_name =
             !name.is_empty() && name.trim() == name && !name.contains(char::is_control);
+        let valid_id = match self {
+            Self::NamedView { id, .. } | Self::NamedSearch { id, .. } => config::valid_identity(id),
+            _ => true,
+        };
         valid_name
+            && valid_id
             && match self {
                 Self::Collection { filters, .. } => {
                     matches!(filters.area, Area::Collection(_)) && filters.valid()
                 }
-                Self::Search { filters, .. } => {
+                Self::Search { filters, .. } | Self::NamedSearch { filters, .. } => {
                     name.chars().count() <= 120
                         && filters.valid()
                         && filters.active()
                         && filters.field == SearchField::Advanced
                         && filters.term.is_empty()
                 }
-                Self::View(_) => name.chars().count() <= 120,
+                Self::View(_) | Self::NamedView { .. } => name.chars().count() <= 120,
             }
     }
 }

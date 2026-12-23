@@ -152,11 +152,13 @@ fn availability(catalog: &Catalog, paper: &Paper, fallback: &str) -> StyleState 
 struct Comparison {
     review: Review,
     source_error: Option<&'static str>,
+    source_name: Option<String>,
     style: StyleState,
 }
 
 fn compare(
     db: &Path,
+    settings: &config::LibraryConfig,
     paper: &Paper,
     catalog: &Catalog,
     fallback: &str,
@@ -176,6 +178,11 @@ fn compare(
             .map_err(|_| "paper-read-error")?,
         style: availability(catalog, paper, fallback),
         source_error,
+        source_name: paper
+            .origin
+            .as_ref()
+            .and_then(|origin| origin.current_name(settings))
+            .map(str::to_owned),
     })
 }
 

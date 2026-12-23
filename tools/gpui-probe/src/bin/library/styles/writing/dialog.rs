@@ -7,6 +7,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputState},
+    menu::{DropdownMenu as _, PopupMenuItem},
     v_flex,
 };
 use std::path::PathBuf;
@@ -17,6 +18,7 @@ struct Shelf {
     generation: u64,
     name: Entity<InputState>,
     saved: BTreeMap<String, Paper>,
+    alternatives: Vec<batch::Target>,
     active: Option<Active>,
     can_save: bool,
     busy: bool,
@@ -28,12 +30,14 @@ enum Confirm {
     Update(String),
     Delete(String),
     Open(String, Box<Comparison>),
+    Rebind(String, Box<batch::Target>),
 }
 
 struct Inspection {
     name: String,
     paper: Paper,
     comparison: Comparison,
+    alternatives: Vec<batch::Target>,
     catalog: Catalog,
 }
 
@@ -72,6 +76,7 @@ impl Manager {
                 active: self.runtime.paper.clone(),
                 can_save,
                 saved: BTreeMap::new(),
+                alternatives: Vec::new(),
                 busy: true,
                 error: None,
                 confirm: None,
@@ -267,8 +272,21 @@ impl Shelf {
             }
             let catalog =
                 Catalog::open(super::super::catalog_dir()).map_err(|_| "styles-catalog")?;
-            let comparison = compare(&db, &paper, &catalog, &fallback)?;
+            let comparison = compare(&db, &settings, &paper, &catalog, &fallback)?;
+            let alternatives = if comparison.source_error.is_some()
+                && let Some(origin) = &paper.origin
+            {
+                let (searches, views) = batch::targets(&settings);
+                searches
+                    .into_iter()
+                    .chain(views)
+                    .filter(|target| target.compatible(origin))
+                    .collect()
+            } else {
+                Vec::new()
+            };
             Ok(Inspection {
+                alternatives,
                 name,
                 paper,
                 comparison,
@@ -291,6 +309,7 @@ impl Shelf {
                         if *name == inspection.name && **shown == inspection.comparison
                 );
                 if !same || commit.is_none() {
+                    this.alternatives = inspection.alternatives;
                     this.confirm = Some(Confirm::Open(
                         inspection.name,
                         Box::new(inspection.comparison),
@@ -323,6 +342,7 @@ impl Shelf {
             paper,
             comparison,
             catalog,
+            ..
         } = inspection;
         let style = comparison
             .style
@@ -480,6 +500,93 @@ impl Shelf {
         list.child(rows)
     }
 
+    fn relink_menu(&self, name: &str, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let owner = cx.entity();
+        let name = name.to_owned();
+        let names = self
+            .alternatives
+            .iter()
+            .map(|v| v.name().to_owned())
+            .collect::<Vec<_>>();
+        command("paper-relink", self.busy)
+            .dropdown_caret(true)
+            .dropdown_menu(move |mut menu, _, _| {
+                menu = menu.min_w(px(200.)).max_h(px(290.)).scrollable(true);
+                for (index, caption) in names.iter().enumerate() {
+                    let name = name.clone();
+                    let owner = owner.clone();
+                    menu = menu.item(PopupMenuItem::new(caption.clone()).on_click(
+                        move |_, _, cx| {
+                            owner.update(cx, |this, cx| {
+                                if let Some(target) = this.alternatives.get(index) {
+                                    this.confirm = Some(Confirm::Rebind(
+                                        name.clone(),
+                                        Box::new(target.clone()),
+                                    ));
+                                    cx.notify();
+                                }
+                            })
+                        },
+                    ));
+                }
+                menu
+            })
+    }
+
+    fn relink(
+        &mut self,
+        name: String,
+        target: batch::Target,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy {
+            return;
+        }
+        let Some(expected) = self.saved.get(&name).cloned() else {
+            return self.fail("paper-stale", cx);
+        };
+        let path = self.db.clone();
+        self.busy = true;
+        self.error = None;
+        cx.notify();
+        let task = cx.background_spawn(async move {
+            batch::rebind(&path, &name, &expected, &target).map(|updated| (name, expected, updated))
+        });
+        cx.spawn_in(window, async move |view, cx| {
+            let outcome = task.await;
+            // A closed shelf must not activate a different manuscript.
+            let _ = view.update_in(cx, |this, window, cx| {
+                this.busy = false;
+                let (name, expected, next) = match outcome {
+                    Ok(values) => values,
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                        return this.fail("paper-stale", cx);
+                    }
+                    Err(_) => return this.fail("paper-save-error", cx),
+                };
+                let update = |current: &mut Option<Active>| {
+                    if let Some(active) = current
+                        && active.name == name
+                        && active.paper == expected
+                    {
+                        active.paper.origin.clone_from(&next.origin);
+                    }
+                };
+                update(&mut this.active);
+                // Preserve unsaved order and pages if this is the working paper.
+                let _ = this.owner.update(cx, |manager, cx| {
+                    update(&mut manager.runtime.paper);
+                    cx.notify();
+                });
+                this.saved.insert(name.clone(), next);
+                this.confirm = None;
+                this.inspect(name, None, window, cx);
+            });
+        })
+        .detach();
+    }
+
     fn confirmation(&self, action: &Confirm, cx: &Context<Self>) -> Div {
         let mut panel = v_flex().gap_2();
         let mut buttons = h_flex()
@@ -520,7 +627,29 @@ impl Shelf {
                     button.primary()
                 });
             }
+            Confirm::Rebind(name, target) => {
+                let name = name.clone();
+                let target = target.clone();
+                panel = panel
+                    .child(div().truncate().child(name.clone()))
+                    .child(label("paper-relink-confirm"))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_color(rgb(ACCENT))
+                            .child(target.name().to_owned()),
+                    );
+                buttons =
+                    buttons.child(command("paper-relink-save", self.busy).primary().on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            this.relink(name.clone(), *target.clone(), window, cx)
+                        }),
+                    ));
+            }
             Confirm::Open(name, comparison) => {
+                if !self.alternatives.is_empty() {
+                    buttons = buttons.child(self.relink_menu(name, cx));
+                }
                 let review = &comparison.review;
                 if let Some(paper) = self.saved.get(name) {
                     let content = details(paper, comparison);
@@ -593,7 +722,11 @@ fn details(paper: &Paper, comparison: &Comparison) -> Div {
         locale
     )];
     if let Some(source) = &paper.origin {
-        lines.push(format!("{}   {}", label("paper-source"), source.name()));
+        let current = comparison
+            .source_name
+            .as_deref()
+            .unwrap_or_else(|| source.name());
+        lines.push(format!("{}   {}", label("paper-source"), current));
     }
     let count = lines.len();
     match &comparison.style {

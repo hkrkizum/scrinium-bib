@@ -206,3 +206,6 @@ paper-unsaved	原稿に未保存の変更があります
 paper-unsaved-text	引用順，引用ページ，スタイルなどの変更を保存しますか？
 paper-discard	破棄して続ける
 paper-save-continue	保存して続ける
+paper-relink	選択元を再指定
+paper-relink-confirm	候補を調べる選択元だけを変更します。原稿に保存した文献，引用順，引用ページはそのまま残ります。
+paper-relink-save	選択元を変更

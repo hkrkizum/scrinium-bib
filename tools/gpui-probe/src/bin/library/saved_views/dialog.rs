@@ -100,6 +100,7 @@ impl LibraryView {
 
 impl Owner for ViewDialog {
     type Value = SavedView;
+    const IDENTITIES: Option<crate::presets::IdentityMap> = Some(|cfg| &mut cfg.view_ids);
     const TITLE: &'static str = "saved-views";
 
     fn entries(settings: &mut LibraryConfig) -> &mut BTreeMap<String, SavedView> {

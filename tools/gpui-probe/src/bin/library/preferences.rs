@@ -39,6 +39,7 @@ impl LibraryConfig {
     pub(super) fn for_window(mut self) -> Self {
         self.papers.clear();
         self.views.clear();
+        self.view_ids.clear();
         self
     }
 

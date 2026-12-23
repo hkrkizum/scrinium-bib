@@ -477,3 +477,38 @@ fn new_sort_preferences_preserve_legacy_settings_and_unknown_orders_are_rejected
     assert!(save_in(dir.path(), &db, prefs).is_err());
     Ok(())
 }
+
+#[test]
+fn identity_maps_are_validated_and_preserved_across_settings_changes() -> io::Result<()> {
+    let mut cfg = LibraryConfig::default();
+    let id = "b".repeat(32);
+    cfg.search_ids.insert("A".into(), id.clone());
+    assert!(cfg.validate().is_err());
+    cfg.searches.insert("A".into(), "year:2021".into());
+    cfg.views
+        .insert("A".into(), crate::saved_views::test_view());
+    cfg.view_ids.insert("A".into(), id);
+    assert!(cfg.validate().is_err());
+    cfg.view_ids.insert("A".into(), "bad".into());
+    assert!(cfg.validate().is_err());
+    cfg.view_ids.insert("A".into(), "a".repeat(32));
+    cfg.validate()?;
+    let mut current = LibraryConfig::default();
+    current.inherit_data(cfg.clone());
+    assert_eq!(current.search_ids, cfg.search_ids);
+    assert_eq!(current.view_ids, cfg.view_ids);
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite3");
+    let old = "config_version = 1\n[searches]\nA = 'year:2021'\n";
+    fs::write(library_path(&path), old)?;
+    assert!(library(&path)?.search_ids.is_empty());
+    update_library(&path, |stored| {
+        stored.search_ids = cfg.search_ids;
+        Ok(())
+    })?;
+    assert_eq!(
+        fs::read_to_string(dir.path().join("library.toml.before-source-ids"))?,
+        old
+    );
+    Ok(())
+}
