@@ -149,8 +149,20 @@ pub(super) fn matched(
     pdf: PdfFilter,
 ) -> Result<Matched> {
     let (candidates, term) = candidates(tx, request.filter)?;
-    let source = crate::sort::source(tx, request.sort)?;
-    let order = crate::sort::order(request.sort, false);
+    let unfiltered = request.filter == SearchFilter::TitleContains("");
+    let projection = if unfiltered && matches!(scope, Scope::Active(None)) && pdf == PdfFilter::All
+    {
+        crate::sort::projection(tx, request.sort)?
+    } else {
+        None
+    };
+    let (source, order) = match projection {
+        Some(plan) => plan,
+        None => (
+            crate::sort::source(tx, request.sort)?,
+            crate::sort::order(request.sort, false),
+        ),
+    };
     // The search index covers both scopes. A move only changes membership,
     // so restoration never needs to reinsert an older ID into the index.
     let (visibility, label_id) = match scope {
@@ -164,7 +176,6 @@ pub(super) fn matched(
         }
         Scope::Trash => ("w.id IN (SELECT work_id FROM trash)", None),
     };
-    let unfiltered = request.filter == SearchFilter::TitleContains("");
     let mut matches = match (label_id, unfiltered) {
         // The label index already contains unique, ordered work IDs.
         (Some(_), true) => format!(

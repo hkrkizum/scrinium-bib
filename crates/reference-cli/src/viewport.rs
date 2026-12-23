@@ -252,6 +252,7 @@ fn columns(library: &mut Library<SqliteStore>, all: &[ReferenceId], repeats: u32
                 }
                 verify_rows(&index, ids, &rows)?;
             }
+            println!("first_order_{name}_ms={:.3}", ms(indices[0]));
             report(&format!("order_{name}"), all.len(), indices);
             report(
                 &format!("rows_{name}"),
