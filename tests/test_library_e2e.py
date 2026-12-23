@@ -183,7 +183,7 @@ class Desktop:
 
 def run():
     from test_font_e2e import exercise_font
-    from test_recovery_e2e import exercise_recovery
+    from test_recovery_e2e import exercise_recovery, exercise_updates
     from test_writing_e2e import exercise_writing
 
     desktop = Desktop(sys.argv[1])
@@ -203,6 +203,7 @@ def run():
         exercise_writing(desktop)
         exercise_recovery(desktop)
         exercise_font(desktop)
+        exercise_updates(desktop)
 
 
 def main():

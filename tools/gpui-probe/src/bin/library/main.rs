@@ -422,6 +422,7 @@ impl LibraryView {
     }
 
     fn refresh_library(&mut self, cx: &mut Context<Self>) {
+        config::changes::changed(&self.database);
         self.attachments = None;
         self.reload_in_place(cx);
         self.sync_attachments(cx);
@@ -475,6 +476,7 @@ impl LibraryView {
                 files::AttachmentsChanged::Finished(saved) => {
                     this.copying = this.copying.saturating_sub(1);
                     if *saved {
+                        config::changes::changed(&this.database);
                         this.reload_in_place(cx);
                     } else {
                         this.results.notice = Some("attachment-failure");
@@ -762,6 +764,7 @@ impl LibraryView {
         let resume = self.finished_save(&event);
         match event {
             Event::Registered(Ok(id)) | Event::Edited(Ok(id)) => {
+                config::changes::changed(&self.database);
                 let message = if self.editing.is_some() {
                     "edited"
                 } else {

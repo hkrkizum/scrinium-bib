@@ -162,3 +162,26 @@ def exercise_recovery(desktop):
             if moved.exists():
                 moved.rename(path)
     print("Full backup, PDF, restored view and manuscript export passed")
+
+
+def exercise_updates(desktop):
+    # Restoring a library must never authorize writes to the previous machine's
+    # destinations. Only the original library opted in.
+    registry = list((desktop.config.parent / "exports").glob("*.json"))
+    if len(registry) != 1:
+        raise AssertionError("Restoration created an automatic export")
+    data = desktop.db.with_name("references.json")
+    restored = desktop.db.parent / "restored" / "references.json"
+    before = restored.read_bytes()
+    if data.read_bytes() != before:
+        raise AssertionError("Unexpected changes before test")
+    with closing(sqlite3.connect(desktop.db)) as db, db:
+        db.execute("UPDATE works SET title='revised' WHERE citation_key='ridge'")
+    with desktop.start(path=desktop.db):
+        desktop.wait(
+            "tracked paper refreshed on restart",
+            lambda: json.loads(data.read_bytes())[0]["title"] == "revised",
+        )
+    if restored.read_bytes() != before:
+        raise AssertionError("Updated an unregistered file")
+    print("Tracked export updated only its registered file")

@@ -119,6 +119,16 @@ impl Manager {
             )
             .when(self.plan.is_none() && self.editor.is_none(), |bar| {
                 bar.child(
+                    Button::new("sync-title")
+                        .small()
+                        .outline()
+                        .label(label("sync-title"))
+                        .disabled(self.busy)
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.manage_updates(window, cx)),
+                        ),
+                )
+                .child(
                     action("style-browse", Action::Browse, cx)
                         .outline()
                         .disabled(self.busy || self.catalog.is_none())

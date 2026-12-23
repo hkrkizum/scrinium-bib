@@ -95,7 +95,11 @@ fn report(works: &[Reference], export: &quarto::Export) -> String {
     lines.join("\n")
 }
 
+use super::updates::{Registry, Source};
+
 struct Review {
+    track: bool,
+    source: Source,
     owner: WeakEntity<Manager>,
     generation: u64,
     db: PathBuf,
@@ -158,7 +162,26 @@ impl Manager {
                         .default_value(default.to_str().unwrap_or("").to_owned())
                 });
                 let owner = cx.weak_entity();
+                let source = if let Some(id) = this
+                    .runtime
+                    .paper
+                    .as_ref()
+                    .and_then(writing::Active::identity)
+                {
+                    Source::Paper(id.to_owned())
+                } else if let Some(origin) = this
+                    .runtime
+                    .batch
+                    .as_ref()
+                    .and_then(super::batch::Source::origin)
+                {
+                    Source::Live(origin)
+                } else {
+                    Source::Fixed(works.iter().map(|work| work.id.0).collect())
+                };
                 let review = cx.new(|_| Review {
+                    source,
+                    track: false,
                     owner,
                     generation,
                     db: this.db.clone(),
@@ -278,6 +301,7 @@ impl Review {
         }
         let works = self.works.clone();
         let export = self.export.clone();
+        let source = self.track.then(|| self.source.clone());
         let db = self.db.clone();
         let path = PathBuf::from(self.path.read(cx).value().as_str());
         self.busy = true;
@@ -296,7 +320,15 @@ impl Review {
                 }
                 _ => "quarto-write",
             })?;
-            Ok(dest)
+            let status = if let Some(source) = source {
+                Registry::local(&db)
+                    .and_then(|registry| registry.track(&dest, source, &works, &export))
+                    .map_err(|_| "sync-track-failed")?;
+                "sync-tracked"
+            } else {
+                "quarto-saved"
+            };
+            Ok((dest, status))
         });
         cx.spawn_in(window, async move |view, cx| {
             let result = task.await;
@@ -304,10 +336,9 @@ impl Review {
             let _ = view.update_in(cx, |this, window, cx| {
                 this.busy = false;
                 match result {
-                    Ok(path) => {
+                    Ok((path, status)) => {
                         let _ = this.owner.update(cx, |manager, cx| {
-                            manager.status =
-                                format!("{}  {}", label("quarto-saved"), path.display());
+                            manager.status = format!("{}  {}", label(status), path.display());
                             cx.notify();
                         });
                         window.close_dialog(cx);
@@ -404,6 +435,27 @@ impl Render for Review {
                                 cx.write_to_clipboard(ClipboardItem::new_string(this.keys.clone()))
                             })),
                     )
+                    .child({
+                        let mode = match self.source {
+                            Source::Fixed(_) => "sync-fixed",
+                            Source::Live(_) => "sync-live",
+                            Source::Paper(_) => "sync-paper",
+                        };
+                        let button = Button::new("sync-register")
+                            .small()
+                            .label(label(if self.track { mode } else { "sync-off" }))
+                            .tooltip(format!("{}  {}", label(mode), label("sync-help")))
+                            .disabled(blocked)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.track = !this.track;
+                                cx.notify();
+                            }));
+                        if self.track {
+                            button.primary()
+                        } else {
+                            button.outline()
+                        }
+                    })
                     .child(div().flex_1())
                     .child(
                         Button::new("quarto-cancel")

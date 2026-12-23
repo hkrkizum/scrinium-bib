@@ -93,6 +93,7 @@ impl LibraryView {
             warn(window, cx);
         }
         backups::start(self.database.clone(), window, cx);
+        self.start_exports(window, cx);
     }
 
     pub(crate) fn apply_preferences(

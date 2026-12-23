@@ -16,6 +16,7 @@ mod repository;
 #[cfg(test)]
 mod tests;
 mod text;
+mod updates;
 mod view;
 mod writing;
 
@@ -49,6 +50,7 @@ struct Choice {
 
 #[derive(Default)]
 pub(super) struct Session {
+    updates: Option<gpui::Task<()>>,
     active: Option<(AnyWindowHandle, WeakEntity<Manager>)>,
     once: Option<Choice>,
     opening: bool,

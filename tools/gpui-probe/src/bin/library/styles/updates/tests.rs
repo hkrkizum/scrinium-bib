@@ -1,0 +1,183 @@
+use super::*;
+use crate::styles::model::samples;
+use reference_application::Library;
+use reference_citation::quarto::Format;
+
+type Test = Result<(), Box<dyn std::error::Error>>;
+
+#[test]
+fn updates_require_registration_and_never_resume_after_stop() -> Test {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let path = dir.path().join("paper.bib");
+    let mut library = Library::new(SqliteStore::open(&db)?);
+    let set = Registry::at(dir.path(), &db)?;
+    let first = library.register("alpha", &samples(None)?[0].bibliography)?;
+    let works = SqliteStore::read_selection(&db, &[first])?;
+    let export = quarto::prepare_as(&works, Format::BibLaTex)?;
+    export.save(&path)?;
+    assert!(set.list()?.is_empty());
+    let link = set.track(&path, Source::Fixed(vec![first.0]), &works, &export)?;
+    assert_eq!(set.list()?.as_slice(), std::slice::from_ref(&link));
+    assert!(
+        set.track(&path, Source::Fixed(vec![first.0]), &works, &export)
+            .is_err()
+    );
+    let mut b = works[0].bibliography.clone();
+    b.title = "Important correction".into();
+    library.edit(&works[0], &b)?;
+    assert_eq!(set.run(&link, None)?, Status::Updated);
+    assert!(fs::read_to_string(&path)?.contains("Important correction"));
+    let current = set.list()?.remove(0);
+    assert_eq!(set.run(&current, None)?, Status::Same);
+    assert!(set.stop(&link).is_err());
+    set.stop(&current)?;
+    assert!(set.list()?.is_empty());
+    assert!(set.run(&current, None).is_err());
+    assert!(path.is_file());
+    Ok(())
+}
+
+#[test]
+fn deletion_needs_confirmation_for_the_exact_reviewed_snapshot() -> Test {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let path = dir.path().join("paper.json");
+    let mut library = Library::new(SqliteStore::open(&db)?);
+    let set = Registry::at(dir.path(), &db)?;
+    let b = samples(None)?[0].bibliography.clone();
+    let a = library.register("alpha", &b)?;
+    let z = library.register("beta", &b)?;
+    let rows = SqliteStore::read_selection(&db, &[a, z])?;
+    let export = quarto::prepare(&rows)?;
+    export.save(&path)?;
+    let mut paper = crate::papers::sample_paper();
+    let id = crate::papers::new_identity()?;
+    paper.identity = Some(id.clone());
+    paper.entries[0].id = a.0;
+    paper.entries[0].key = "alpha".into();
+    let mut more = paper.entries[0].clone();
+    more.id = z.0;
+    more.key = "beta".into();
+    paper.entries.push(more);
+    config::update_library(&db, |s| {
+        s.papers.insert("A".into(), paper.clone());
+        Ok(())
+    })?;
+    let link = set.track(&path, Source::Paper(id), &rows, &export)?;
+    paper.entries.pop();
+    config::update_library(&db, |s| {
+        s.papers.insert("A".into(), paper.clone());
+        Ok(())
+    })?;
+    let Status::Review { digest, removed } = set.run(&link, None)? else {
+        return Err("no review".into());
+    };
+    assert_eq!(removed, ["beta"]);
+    assert_eq!(fs::read_to_string(&path)?, export.content());
+    let mut changed = b;
+    changed.title = "New revision".into();
+    library.edit(&rows[0], &changed)?;
+    let Status::Review { digest, .. } = set.run(&link, Some(&digest))? else {
+        return Err("stale review accepted".into());
+    };
+    assert_eq!(set.run(&link, Some(&digest))?, Status::Updated);
+    let latest = set.list()?.remove(0);
+    paper.identity = Some(crate::papers::new_identity()?);
+    config::update_library(&db, |s| {
+        s.papers.insert("A".into(), paper);
+        Ok(())
+    })?;
+    assert!(set.run(&latest, None).is_err());
+    assert!(!fs::read_to_string(&path)?.contains("beta"));
+    Ok(())
+}
+
+#[test]
+fn modified_missing_or_failed_destinations_preserve_the_previous_file() -> Test {
+    let dir = tempfile::tempdir()?;
+    let dest = dir.path().join("refs.json");
+    let expected = digest(b"before");
+    fs::write(&dest, "before")?;
+    let failed = replace(&dest, &expected, |temp| {
+        temp.write_all(b"partial")?;
+        Err(io::ErrorKind::StorageFull.into())
+    });
+    assert!(failed.is_err());
+    assert_eq!(fs::read(&dest)?, b"before");
+    assert_eq!(
+        replace(&dest, &expected, |temp| {
+            temp.write_all(b"next")?;
+            fs::write(&dest, "concurrent editor")
+        }),
+        Err("sync-external")
+    );
+    assert_eq!(fs::read(&dest)?, b"concurrent editor");
+    fs::remove_file(&dest)?;
+    assert_eq!(replace(&dest, &expected, |_| Ok(())), Err("sync-external"));
+    assert!(!dest.exists());
+    Ok(())
+}
+
+#[test]
+fn tracked_search_follows_rename_and_additions_but_refuses_a_recreated_name() -> Test {
+    use crate::{
+        saved_views::Filters,
+        worker::{Query, Scope, SearchField},
+    };
+    use reference_application::{PdfFilter, SearchSort};
+
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("library.sqlite3");
+    let dest = tmp.path().join("sources.json");
+    let mut app = Library::new(SqliteStore::open(&db)?);
+    let registry = Registry::at(tmp.path(), &db)?;
+    let mut b = samples(None)?[0].bibliography.clone();
+    b.title = "Review one".into();
+    let first = app.register("alpha", &b)?;
+    let rows = SqliteStore::read_selection(&db, &[first])?;
+    let export = quarto::prepare(&rows)?;
+    let id = crate::papers::new_identity()?;
+    config::update_library(&db, |cfg| {
+        cfg.searches.insert("A".into(), "title:review".into());
+        cfg.search_ids.insert("A".into(), id.clone());
+        Ok(())
+    })?;
+    let query = Query {
+        field: SearchField::Advanced,
+        term: String::new(),
+        scope: Scope::All,
+        sort: SearchSort::Registration,
+        pdf: PdfFilter::All,
+        limit: 50,
+        offset: 0,
+        generation: 0,
+    };
+    let origin = Origin::NamedSearch {
+        id: id.clone(),
+        name: "A".into(),
+        filters: Filters::capture(&query, None)?,
+    };
+    export.save(&dest)?;
+    let link = registry.track(&dest, Source::Live(origin), &rows, &export)?;
+    config::update_library(&db, |cfg| {
+        cfg.searches.insert("B".into(), "title:review".into());
+        cfg.search_ids.remove("A");
+        cfg.search_ids.insert("B".into(), id);
+        cfg.search_ids
+            .insert("A".into(), crate::papers::new_identity()?);
+        cfg.searches.insert("A".into(), "title:other".into());
+        Ok(())
+    })?;
+    b.title = "Review two".into();
+    app.register("beta", &b)?;
+    assert_eq!(registry.run(&link, None)?, Status::Updated);
+    assert_eq!(registry.list()?[0].keys, ["alpha", "beta"]);
+    config::update_library(&db, |cfg| {
+        cfg.search_ids
+            .insert("B".into(), crate::papers::new_identity()?);
+        Ok(())
+    })?;
+    assert_eq!(registry.run(&registry.list()?[0], None), Err(SOURCE));
+    Ok(())
+}

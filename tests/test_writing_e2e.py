@@ -114,7 +114,7 @@ def save(desktop):
         raise AssertionError("Native close lost the last page edit")
 
 
-def reopen(desktop):
+def reopen(desktop, *, track=False):
     desktop.copy("waiting")
     main = desktop.window()
     desktop.click(1420, 31)
@@ -141,8 +141,15 @@ def reopen(desktop):
     desktop.wait("CSL JSON review", lambda: dark(desktop, 1065, 584, 70, 14))
     desktop.click(508, 593)
     desktop.wait("Quarto citation", lambda: desktop.clipboard() == "[@ridge]")
+    if track:
+        desktop.click(658, 594)  # Opt into following the saved manuscript.
     desktop.click(1083, 594)
     desktop.wait("published bibliography", dest.is_file)
+    if track:
+        desktop.wait(
+            "local export registration",
+            lambda: list((desktop.config.parent / "exports").glob("*.json")),
+        )
     expected = [{"id": "ridge", "type": "article-journal", "title": "alpine"}]
     before = dest.read_bytes()
     if json.loads(before) != expected:
@@ -178,4 +185,4 @@ def exercise_writing(desktop):
     with desktop.start(path=desktop.db):
         save(desktop)
     with desktop.start(path=desktop.db):
-        reopen(desktop)
+        reopen(desktop, track=True)

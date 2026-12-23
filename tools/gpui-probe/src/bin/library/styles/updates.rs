@@ -1,0 +1,285 @@
+//! Explicit output links, with external edit detection and scoped consent.
+mod events;
+mod panel;
+use super::{batch, config};
+use crate::saved_views::Origin;
+use reference_citation::quarto::{self, Format};
+use reference_domain::{Reference, ReferenceId};
+use reference_storage::SqliteStore;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+};
+#[cfg(test)]
+mod tests;
+
+// Only the local application profile can authorize writes. Never accept paths
+// from imported preferences or a restored library.toml.
+type Outcome<T> = Result<T, &'static str>;
+const LOCAL: &str = "sync-settings";
+const SOURCE: &str = "sync-source";
+const WRITE: &str = "quarto-write";
+const EXTERNAL: &str = "sync-external";
+const LIMIT: u64 = 8 * 1024 * 1024;
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+pub(super) enum Source {
+    Fixed(Vec<i64>),
+    Paper(String),
+    Live(Origin),
+}
+
+impl Source {
+    fn ids(&self, db: &Path) -> Outcome<Vec<ReferenceId>> {
+        let mut ids = match self {
+            Self::Fixed(ids) => ids.iter().copied().map(ReferenceId).collect(),
+            Self::Live(origin) => batch::live_ids(db, origin).map_err(|_| SOURCE)?,
+            Self::Paper(id) => {
+                let cfg = config::library(db).map_err(|_| SOURCE)?;
+                let paper = cfg
+                    .papers
+                    .values()
+                    .find(|p| p.identity.as_ref() == Some(id))
+                    .ok_or(SOURCE)?;
+                paper
+                    .entries
+                    .iter()
+                    .map(|entry| ReferenceId(entry.id))
+                    .collect()
+            }
+        };
+        let mut seen = std::collections::HashSet::new();
+        ids.retain(|id| seen.insert(*id));
+        if !(1..=1000).contains(&ids.len()) {
+            return Err(SOURCE);
+        }
+        Ok(ids)
+    }
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Link {
+    path: PathBuf,
+    source: Source,
+    format: Format,
+    digest: String,
+    keys: Vec<String>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Status {
+    Updated,
+    Same,
+    Review {
+        digest: String,
+        removed: Vec<String>,
+    },
+}
+
+fn keys(works: &[Reference]) -> Vec<String> {
+    works
+        .iter()
+        .map(|work| work.citation_key.as_str().to_owned())
+        .collect()
+}
+
+fn digest(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn unchanged(path: &Path, expected: &str) -> Outcome<()> {
+    let meta = path.symlink_metadata().map_err(|_| EXTERNAL)?;
+    if !meta.is_file() || path.canonicalize().map_err(|_| EXTERNAL)? != path {
+        return Err(EXTERNAL);
+    }
+    let mut hash = Sha256::new();
+    let mut file = fs::File::open(path).map_err(|_| EXTERNAL)?;
+    let mut buffer = [0; 16384];
+    loop {
+        let n = file.read(&mut buffer).map_err(|_| EXTERNAL)?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buffer[..n]);
+    }
+    let current: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    if current != expected {
+        return Err(EXTERNAL);
+    }
+    Ok(())
+}
+
+// Do not truncate the target. Verify the old contents again immediately
+// before switching the directory entry. Abandoned stages clean themselves up.
+fn replace(
+    path: &Path,
+    expected: &str,
+    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> Outcome<()> {
+    unchanged(path, expected)?;
+    if path
+        .metadata()
+        .map_err(|_| EXTERNAL)?
+        .permissions()
+        .readonly()
+    {
+        return Err(WRITE);
+    }
+    let mut stage =
+        tempfile::NamedTempFile::new_in(path.parent().ok_or(WRITE)?).map_err(|_| WRITE)?;
+    write(stage.as_file_mut()).map_err(|_| WRITE)?;
+    stage.as_file().sync_all().map_err(|_| WRITE)?;
+    unchanged(path, expected)?;
+    stage.persist(path).map_err(|_| WRITE)?;
+    Ok(())
+}
+
+pub(super) struct Registry {
+    db: PathBuf,
+    file: PathBuf,
+}
+
+impl Registry {
+    pub(super) fn local(db: &Path) -> Outcome<Self> {
+        Self::at(&config::config_dir(), db)
+    }
+
+    fn at(root: &Path, db: &Path) -> Outcome<Self> {
+        let db = db.canonicalize().map_err(|_| LOCAL)?;
+        let id = digest(db.as_os_str().as_encoded_bytes());
+        Ok(Self {
+            db,
+            file: root.join("exports").join(format!("{id}.json")),
+        })
+    }
+
+    fn list(&self) -> Outcome<Vec<Link>> {
+        let Some(json) = config::legacy_text(&self.file, LIMIT).map_err(|_| LOCAL)? else {
+            return Ok(Vec::new());
+        };
+        let links: Vec<Link> = serde_json::from_str(&json).map_err(|_| LOCAL)?;
+        for link in &links {
+            if !link.path.is_absolute()
+                || !link
+                    .path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case(link.format.extension()))
+            {
+                return Err(LOCAL);
+            }
+        }
+        Ok(links)
+    }
+
+    fn edit<T>(&self, change: impl FnOnce(&mut Vec<Link>) -> Outcome<T>) -> Outcome<T> {
+        let parent = self.file.parent().ok_or(LOCAL)?;
+        fs::create_dir_all(parent).map_err(|_| LOCAL)?;
+        let lock = fs::File::options()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.file.with_extension("lock"))
+            .map_err(|_| LOCAL)?;
+        lock.try_lock().map_err(|_| LOCAL)?;
+        let mut links = self.list()?;
+        let result = change(&mut links)?;
+        let data = serde_json::to_vec(&links).map_err(|_| LOCAL)?;
+        if data.len() as u64 > LIMIT {
+            return Err(LOCAL);
+        }
+        let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|_| LOCAL)?;
+        temp.write_all(&data).map_err(|_| LOCAL)?;
+        temp.as_file().sync_all().map_err(|_| LOCAL)?;
+        temp.persist(&self.file).map_err(|_| LOCAL)?;
+        Ok(result)
+    }
+
+    pub(super) fn track(
+        &self,
+        path: &Path,
+        source: Source,
+        works: &[Reference],
+        export: &quarto::Export,
+    ) -> Outcome<Link> {
+        if !export.errors().is_empty() || !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
+            return Err(LOCAL);
+        }
+        let path = path.canonicalize().map_err(|_| LOCAL)?;
+        let mut ids = source.ids(&self.db)?;
+        let mut actual = works.iter().map(|work| work.id).collect::<Vec<_>>();
+        ids.sort_unstable_by_key(|id| id.0);
+        actual.sort_unstable_by_key(|id| id.0);
+        if ids != actual {
+            return Err(SOURCE);
+        }
+        let link = Link {
+            path,
+            source,
+            format: export.format(),
+            digest: digest(export.content().as_bytes()),
+            keys: keys(works),
+        };
+        self.edit(|links| {
+            if links.iter().any(|old| old.path == link.path) {
+                return Err(LOCAL);
+            }
+            unchanged(&link.path, &link.digest)?;
+            links.push(link.clone());
+            Ok(link)
+        })
+    }
+
+    fn stop(&self, link: &Link) -> Outcome<()> {
+        self.edit(|links| {
+            let pos = links.iter().position(|old| old == link).ok_or(LOCAL)?;
+            links.remove(pos);
+            Ok(())
+        })
+    }
+
+    fn run(&self, link: &Link, approval: Option<&str>) -> Outcome<Status> {
+        if !self.list()?.contains(link) {
+            return Err(LOCAL);
+        }
+        unchanged(&link.path, &link.digest)?;
+        let ids = link.source.ids(&self.db)?;
+        let works = SqliteStore::read_selection(&self.db, &ids).map_err(|_| SOURCE)?;
+        let export = quarto::prepare_as(&works, link.format).map_err(|_| SOURCE)?;
+        if !export.errors().is_empty() {
+            return Err(SOURCE);
+        }
+        let data = export.content().as_bytes();
+        let digest = digest(data);
+        if digest == link.digest {
+            return Ok(Status::Same);
+        }
+        let next_keys = keys(&works);
+        let removed: Vec<_> = link
+            .keys
+            .iter()
+            .filter(|key| !next_keys.contains(key))
+            .cloned()
+            .collect();
+        if !removed.is_empty() && approval != Some(&digest) {
+            return Ok(Status::Review { digest, removed });
+        }
+        self.edit(|links| {
+            let current = links.iter_mut().find(|old| *old == link).ok_or(LOCAL)?;
+            if ids != current.source.ids(&self.db)? || !super::writing::unchanged(&self.db, &works)
+            {
+                return Err(SOURCE);
+            }
+            replace(&current.path, &current.digest, |file| file.write_all(data))?;
+            current.digest = digest;
+            current.keys = next_keys;
+            Ok(Status::Updated)
+        })
+    }
+}

@@ -1,4 +1,5 @@
 //! Portable per-library settings are independent of machine preferences.
+pub(crate) mod changes;
 mod model;
 pub(crate) mod order;
 #[cfg(test)]
@@ -167,6 +168,7 @@ pub(crate) fn update_library(
         preserve_settings(&path, ".before-source-ids")?;
     }
     staged.persist(path)?;
+    changes::changed(db);
     Ok(())
 }
 

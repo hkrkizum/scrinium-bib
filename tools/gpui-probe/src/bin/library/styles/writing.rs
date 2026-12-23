@@ -128,6 +128,10 @@ pub(super) struct Active {
 }
 
 impl Active {
+    pub(super) fn identity(&self) -> Option<&str> {
+        self.paper.identity.as_deref()
+    }
+
     fn current(&self, saved: &BTreeMap<String, Paper>) -> bool {
         saved.get(&self.name) == Some(&self.paper)
     }
