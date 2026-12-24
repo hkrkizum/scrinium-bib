@@ -218,15 +218,15 @@ fn slow_reorder_keeps_the_output_source_until_the_result_arrives() {
     let mut table = crate::table::Table::default();
     let mut generation = 0;
     table.restart(&mut generation, false);
-    assert!(!table.citation_ready());
+    assert!(!table.scope_ready());
     table.ready = true;
     for _ in 0..2 {
         table.restart(&mut generation, true);
         assert!(table.current().is_none());
-        assert!(table.citation_ready());
+        assert!(table.scope_ready());
     }
     table.restart(&mut generation, false);
-    assert!(!table.citation_ready());
+    assert!(!table.scope_ready());
     table.restart(&mut generation, true);
-    assert!(!table.citation_ready());
+    assert!(!table.scope_ready());
 }

@@ -129,7 +129,7 @@ impl LibraryView {
 
     fn detail_request(&self) -> Option<Request> {
         let detail = &self.style_session.detail;
-        if !detail.active || self.unavailable || self.in_trash() || !self.results.citation_ready() {
+        if !detail.active || self.unavailable || self.in_trash() || !self.results.scope_ready() {
             return None;
         }
         Some(Request {

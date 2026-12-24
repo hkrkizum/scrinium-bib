@@ -51,6 +51,10 @@ def exercise(desktop):
 
     first, second = ("alpine", "ridge"), ("boreal", "forest")
     with desktop.start():
+        desktop.wait(
+            "sort control in empty library",
+            lambda: min(desktop.pixels(362, 194, 65, 12)) < 100,
+        )
         register(desktop, *first)
         desktop.click(1535, 91)  # New reference
         register(desktop, *second)

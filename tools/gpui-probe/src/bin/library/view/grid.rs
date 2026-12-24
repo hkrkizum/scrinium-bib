@@ -13,8 +13,8 @@ use gpui::{Context, Div, FontWeight, ScrollStrategy, div, prelude::*, px};
 use gpui_kit::{
     assets::IconName,
     component::{
-        Disableable as _, Sizable as _,
-        button::{Button, ButtonVariants as _},
+        Disableable as _, Selectable as _, Sizable as _,
+        button::{Button, ButtonGroup, ButtonVariants as _},
         checkbox::Checkbox,
         h_flex,
         menu::ContextMenuExt as _,
@@ -168,7 +168,7 @@ impl LibraryView {
             .iter()
             .filter(|id| self.classification.selection.checked.contains(id))
             .count();
-        let ready = !ids.is_empty() && !self.results.pending;
+        let ready = self.results.current().is_some() && !ids.is_empty() && !self.results.pending;
         let ids = ids.to_vec();
         h_flex()
             .h(px(32.))
@@ -212,62 +212,54 @@ impl LibraryView {
         cx.notify();
     }
 
-    pub(super) fn modes(&self, cx: &Context<Self>) -> Div {
+    pub(super) fn modes(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let paged = self.results.paged;
-        let count = self.results.picks.ids.len();
+        let mode = |key, active| {
+            Button::new(key)
+                .label(label(key))
+                .selected(active)
+                .map(|b| if active { b.primary() } else { b.outline() })
+        };
         h_flex()
-            .gap_1()
-            .flex_wrap()
+            .id("table-toolbar")
+            .role(gpui::Role::Toolbar)
+            .aria_label(label("toolbar-table"))
+            .gap_2()
+            .px_2()
+            .py_1()
+            .flex_shrink_0()
             .child(
                 Button::new("columns")
                     .small()
-                    .outline()
+                    .ghost()
+                    .icon(IconName::Settings)
                     .label(label(if self.layout.open { "done" } else { "columns" }))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_column_settings(cx))),
             )
+            .child(super::sort::menu(self.query.sort, cx, Self::sort_by))
+            .child(div().flex_1().min_w_0())
             .child(
-                Button::new("mode")
+                ButtonGroup::new("list-mode")
                     .small()
-                    .ghost()
-                    .label(label(if paged { "continuous" } else { "paged" }))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        let index = this
-                            .selected
-                            .and_then(|id| this.results.rank(id))
-                            .unwrap_or(this.results.visible.start);
-                        this.set_paged(!this.results.paged, window, cx);
-                        this.list_scroll = gpui::UniformListScrollHandle::new();
-                        this.reveal(index, ScrollStrategy::Top, cx);
+                    .child(mode("continuous", !paged))
+                    .child(mode("paged", paged))
+                    .on_click(cx.listener(|this, buttons: &Vec<usize>, window, cx| {
+                        let next = buttons.contains(&1);
+                        if next != this.results.paged {
+                            let index = this
+                                .selected
+                                .and_then(|id| this.results.rank(id))
+                                .unwrap_or(this.results.visible.start);
+                            this.set_paged(next, window, cx);
+                            this.list_scroll = gpui::UniformListScrollHandle::new();
+                            if this.results.current().is_some_and(|p| !p.ids.is_empty()) {
+                                this.reveal(index, ScrollStrategy::Top, cx);
+                            } else {
+                                cx.notify();
+                            }
+                        }
                     })),
             )
-            .when(!self.in_trash(), |d| {
-                d.child(
-                    Button::new("copy-key")
-                        .small()
-                        .ghost()
-                        .label(label("copy-key"))
-                        .disabled(count != 1)
-                        .on_click(cx.listener(|this, _, _, cx| this.copy_keys(false, cx))),
-                )
-                .child(
-                    Button::new("copy-citation")
-                        .small()
-                        .ghost()
-                        .label(label("copy-citation"))
-                        .disabled(count == 0)
-                        .on_click(cx.listener(|this, _, _, cx| this.copy_keys(true, cx))),
-                )
-                .child(self.style_menu(None, cx))
-            })
-            .when(count > 0, |d| {
-                d.child(
-                    div()
-                        .text_color(rgb(ACCENT))
-                        .text_size(px(12.))
-                        .child(format!("{count} {}", label("selected"))),
-                )
-            })
-            .when_some(self.results.notice, |d, msg| d.child(caption(msg)))
     }
     pub(super) fn settings(
         &self,

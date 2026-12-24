@@ -1,5 +1,8 @@
 library	文献一覧
 local	ローカルライブラリ
+toolbar-main	ライブラリと文献出力
+toolbar-library	ライブラリ
+toolbar-table	一覧の表示設定
 organize	分類
 all-works	すべての文献
 trash	ごみ箱
@@ -115,6 +118,7 @@ pdf-with	PDF あり
 pdf-without	PDF なし
 pdf-filter-empty	「PDF すべて」に戻すか，検索条件を変更してください。
 searching	検索中…
+sorting	並べ替え中…
 registered-order	登録順
 sort-ascending	昇順
 sort-descending	降順

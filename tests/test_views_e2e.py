@@ -11,7 +11,7 @@ def open_panel(desktop):
 
 
 def pdf_active(desktop):
-    return min(desktop.pixels(915, 94, 5, 2)) < 40
+    return min(desktop.pixels(1113, 94, 5, 2)) < 40
 
 
 def sort_titles(desktop):
@@ -22,6 +22,12 @@ def sort_titles(desktop):
         return desktop.clipboard() == key
 
     desktop.wait("registration order", lambda: first("ridge"))
+    desktop.click(1260, 31)
+    desktop.wait(
+        "toolbar key actions", lambda: min(desktop.pixels(1242, 325, 75, 12)) < 100
+    )
+    desktop.click(1260, 331)
+    desktop.wait("toolbar Quarto citation", lambda: desktop.clipboard() == "[@ridge]")
     desktop.right_click(540, 297)
     desktop.wait("row menu", lambda: min(desktop.pixels(551, 402, 68, 10)) < 100)
     desktop.click(610, 406)
@@ -46,7 +52,7 @@ def sort_titles(desktop):
     desktop.wait("selection menu", lambda: min(desktop.pixels(1250, 340, 98, 10)) < 100)
     desktop.click(1322, 310)
     desktop.wait("selection only", lambda: desktop.clipboard() == selected)
-    initial = desktop.pixels(985, 94, 125, 19)
+    initial = desktop.pixels(355, 192, 125, 19)
 
     def title_width():
         path = desktop.db.with_name("library.toml")
@@ -58,10 +64,10 @@ def sort_titles(desktop):
 
     desktop.drag(649, 684, 232)
     desktop.wait("title width without sorting", lambda: title_width() == 189)
-    if desktop.pixels(985, 94, 125, 19) != initial:
+    if desktop.pixels(355, 192, 125, 19) != initial:
         raise AssertionError("Resizing a heading changed the active sort")
     desktop.click(528, 233)
-    desktop.wait("title order", lambda: desktop.pixels(985, 94, 125, 19) != initial)
+    desktop.wait("title order", lambda: desktop.pixels(355, 192, 125, 19) != initial)
     desktop.click(528, 233)
     desktop.wait("descending title", lambda: first("forest"))
     desktop.key("ctrl+0")
@@ -82,7 +88,7 @@ def sort_titles(desktop):
     desktop.wait("promoted ascending title", lambda: first("ridge"))
     desktop.key("ctrl+0")
     desktop.wait(
-        "registration menu", lambda: desktop.pixels(985, 94, 125, 19) == initial
+        "registration menu", lambda: desktop.pixels(355, 192, 125, 19) == initial
     )
     print("Row copy, heading menu, priority change and keyboard reset passed")
 
@@ -99,9 +105,9 @@ def save_view(desktop, title):
             .get("Draft")
         )
 
-    desktop.click(920, 103)
-    desktop.wait("PDF choices", lambda: min(desktop.pixels(883, 210, 60, 12)) < 100)
-    desktop.click(920, 216)  # Without a PDF
+    desktop.click(1118, 103)
+    desktop.wait("PDF choices", lambda: min(desktop.pixels(1081, 210, 60, 12)) < 100)
+    desktop.click(1118, 216)  # Without a PDF
     desktop.wait("PDF filter active", lambda: pdf_active(desktop))
     desktop.wait("matching title", lambda: min(desktop.pixels(500, 255, 42, 17)) < 100)
     desktop.click(377, 233)

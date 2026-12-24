@@ -37,7 +37,7 @@ impl LibraryView {
         let library = cx.weak_entity();
         let current = if self.search_text(cx) != self.query.term {
             Err("view-submit")
-        } else if !self.results.ready {
+        } else if !self.results.scope_ready() {
             Err("view-not-ready")
         } else {
             SavedView::capture(&self.query, &self.classification.labels, &self.layout)
