@@ -20,7 +20,12 @@ def exercise_sidebar(desktop):
 
     def edit_first_from_rail():
         desktop.click(21, 29)
-        desktop.wait("tag icon on rail", lambda: dark(12, 186, 18, 14))
+        # The expanded Saved Views icon overlaps the top of the first rail
+        # tag. Wait for its text to disappear and the tag itself to paint.
+        desktop.wait(
+            "tag icon on rail",
+            lambda: not dark(48, 177, 56, 12) and dark(14, 191, 17, 10),
+        )
         desktop.right_click(24, 198)
         desktop.wait("rename on rail menu", lambda: dark(38, 256, 66, 12))
         desktop.click(67, 262)
