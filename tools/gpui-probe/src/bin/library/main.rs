@@ -818,6 +818,7 @@ impl LibraryView {
                         self.on_opened(window, cx);
                     }
                     self.classification.labels = index.labels;
+                    self.layout.order_labels(&mut self.classification.labels);
                     self.results.ids = index.ids;
                     self.results.ready = true;
                     self.results.picks.retain(&self.results.ids);

@@ -73,6 +73,25 @@ fn reopen_named_view_restores_filters_and_order_without_pane_or_page_state() -> 
 }
 
 #[test]
+fn reopening_a_saved_view_does_not_revert_sidebar_changes_from_another_window() -> TestResult {
+    let folder = tempfile::tempdir()?;
+    let db = folder.path().join("library.sqlite3");
+    let current = Layout::load(&db);
+    let view = SavedView::capture(&applied(), &[group()], &current)?;
+    config::update_library(&db, |cfg| {
+        let mut newer = current.saved();
+        newer.tag_order = vec![42, 41];
+        cfg.list = Some(newer);
+        cfg.views.insert("Bird".into(), view.clone());
+        Ok(())
+    })?;
+    let restored = view.restore_layout(&db, &current, "Bird")?;
+    assert_eq!(Layout::load(&db).saved().tag_order, [42, 41]);
+    assert_eq!(restored.saved().tag_order, [42, 41]);
+    Ok(())
+}
+
+#[test]
 fn a_missing_scope_or_changed_source_never_opens_all_works() -> TestResult {
     let folder = tempfile::tempdir()?;
     let db = folder.path().join("library.sqlite3");

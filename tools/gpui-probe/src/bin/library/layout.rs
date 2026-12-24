@@ -1,5 +1,7 @@
 //! Persistent, per-library table layout.
 mod divider;
+mod label_order;
+pub(crate) use self::label_order::LabelMove;
 use crate::config::{self, SavedColumn, SavedList};
 
 use std::{
@@ -36,6 +38,8 @@ pub(super) struct Layout {
     column_drag: Option<ColumnResize>,
     left_collapsed: bool,
     right_collapsed: bool,
+    collection_order: Vec<i64>,
+    tag_order: Vec<i64>,
 }
 
 // The saved width is a preference, independent of temporary window constraints.
@@ -139,6 +143,8 @@ impl Layout {
             path,
             left_collapsed: false,
             right_collapsed: false,
+            collection_order: Vec::new(),
+            tag_order: Vec::new(),
         }
     }
 
@@ -180,6 +186,8 @@ impl Layout {
             right,
             left_collapsed,
             right_collapsed,
+            collection_order: Vec::new(),
+            tag_order: Vec::new(),
             columns,
         })
     }
@@ -190,6 +198,8 @@ impl Layout {
         layout.right = list.right.max(MIN_RIGHT);
         layout.left_collapsed = list.left_collapsed;
         layout.right_collapsed = list.right_collapsed;
+        layout.collection_order.clone_from(&list.collection_order);
+        layout.tag_order.clone_from(&list.tag_order);
         let mut remaining = std::mem::take(&mut layout.columns);
         for saved in &list.columns {
             let mut column =
@@ -209,6 +219,8 @@ impl Layout {
             right: self.right,
             left_collapsed: self.left_collapsed,
             right_collapsed: self.right_collapsed,
+            collection_order: self.collection_order.clone(),
+            tag_order: self.tag_order.clone(),
             columns: self
                 .columns
                 .iter()
@@ -370,10 +382,18 @@ impl Layout {
 
     pub fn save(&self) -> io::Result<()> {
         config::update_library(&self.path, |lib| {
-            if lib.list.is_none() {
+            let mut next = self.saved();
+            // A pane or column edit must not revert an order committed by
+            // another window. Only move_label writes these two preferences.
+            if let Some(latest) = lib.list.take() {
+                next.collection_order = latest.collection_order;
+                next.tag_order = latest.tag_order;
+            } else {
                 Self::legacy(&self.path)?;
+                next.collection_order.clear();
+                next.tag_order.clear();
             }
-            lib.list = Some(self.saved());
+            lib.list = Some(next);
             Ok(())
         })
     }

@@ -1,6 +1,7 @@
 //! Right clicks on the expanded sidebar and its rail share the same commands.
 use super::{Label, LabelKind, LibraryView, Scope, label};
 use crate::classification::Classification;
+use crate::layout::LabelMove;
 use gpui::{Context, Window, px};
 use gpui_kit::component::{
     WindowExt as _,
@@ -21,6 +22,7 @@ enum Action {
     Open(Scope),
     New(LabelKind),
     Rename(Label),
+    Move(Label, LabelMove),
     Links(Label, bool, Vec<ReferenceId>),
     Restore(Vec<TrashEntry>),
     Views,
@@ -37,7 +39,9 @@ impl Action {
             Self::Open(Scope::Label(id)) => panel.labels.iter().any(|item| item.id == *id),
             Self::Open(_) | Self::Views | Self::Search => true,
             Self::New(_) => scope != Scope::Trash,
-            Self::Rename(item) => scope != Scope::Trash && panel.labels.contains(item),
+            Self::Rename(item) | Self::Move(item, _) => {
+                scope != Scope::Trash && panel.labels.contains(item)
+            }
             Self::Links(item, assign, ids) => {
                 scope != Scope::Trash
                     && ready
@@ -62,6 +66,13 @@ impl Action {
                 view.query.scope,
                 view.results.ready && !view.results.pending,
             )
+            && match self {
+                Self::Move(item, direction) => {
+                    view.layout
+                        .can_move_label(&view.classification.labels, item, *direction)
+                }
+                _ => true,
+            }
     }
 
     fn caption(&self) -> String {
@@ -72,6 +83,14 @@ impl Action {
             Self::New(LabelKind::Tag) => "add-tag",
             Self::New(LabelKind::Collection) => "add-collection",
             Self::Rename(_) => "rename",
+            Self::Move(_, LabelMove::First) => "side-first",
+            Self::Move(_, LabelMove::Up) => "side-up",
+            Self::Move(_, LabelMove::Down) => "side-down",
+            Self::Move(_, LabelMove::Last) => "side-last",
+            Self::Move(item, LabelMove::Reset) => match item.kind {
+                LabelKind::Tag => "side-reset-tags",
+                LabelKind::Collection => "side-reset-collections",
+            },
             Self::Links(_, true, _) => "side-add",
             Self::Links(_, false, _) => "side-remove",
             Self::Restore(_) => "side-restore",
@@ -102,6 +121,16 @@ impl Action {
                 view.open_label_form(item.kind, Some(item.clone()), window, cx);
             }
             Self::Links(item, assign, _) => view.change_links(item.id, *assign, cx),
+            Self::Move(item, direction) => {
+                if view
+                    .layout
+                    .move_label(&mut view.classification.labels, item, *direction)
+                    .is_err()
+                {
+                    view.results.notice = Some("action-failed");
+                }
+                cx.notify();
+            }
             Self::Restore(_) => view.restore_checked(cx),
             Self::Views => view.open_saved_views(window, cx),
             Self::Search => view.open_search(window, cx),
@@ -168,11 +197,22 @@ impl Entry {
                         return menu;
                     }
                     let targets: Vec<_> = panel.selection.checked.iter().copied().collect();
-                    menu.item(button(Action::Rename(item.clone())))
+                    let menu = menu
+                        .item(button(Action::Rename(item.clone())))
                         .item(button(Action::New(item.kind)))
                         .separator()
                         .item(button(Action::Links(item.clone(), true, targets.clone())))
-                        .item(button(Action::Links(item.clone(), false, targets)))
+                        .item(button(Action::Links(item.clone(), false, targets)));
+                    let moves = [
+                        LabelMove::First,
+                        LabelMove::Up,
+                        LabelMove::Down,
+                        LabelMove::Last,
+                        LabelMove::Reset,
+                    ];
+                    moves.into_iter().fold(menu.separator(), |menu, direction| {
+                        menu.item(button(Action::Move(item.clone(), direction)))
+                    })
                 }
             }
         }
@@ -183,6 +223,25 @@ impl Entry {
 mod tests {
     use super::*;
     use reference_domain::LabelId;
+
+    #[test]
+    fn sidebar_move_targets_the_original_label_without_needing_a_checked_work() {
+        let tag = Label {
+            id: LabelId(3),
+            kind: LabelKind::Tag,
+            name: "Focus".into(),
+        };
+        let action = Action::Move(tag.clone(), LabelMove::First);
+        let mut panel = Classification::default();
+        panel.labels.push(tag);
+        assert!(action.enabled(&panel, Scope::All, true));
+        assert!(!action.enabled(&panel, Scope::Trash, true));
+        panel.pending = Some("membership-saved");
+        assert!(!action.enabled(&panel, Scope::All, true));
+        panel.pending = None;
+        panel.labels[0].name = "Changed".into();
+        assert!(!action.enabled(&panel, Scope::All, true));
+    }
 
     #[test]
     fn membership_changes_follow_the_clicked_label_and_the_original_checked_works() {

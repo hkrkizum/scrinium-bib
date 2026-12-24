@@ -161,6 +161,7 @@ pub(crate) fn update_library(
     let legacy = value.views.is_empty() && value.papers.is_empty();
     let sorted = value.uses_order(order::column);
     let multiple = value.uses_order(order::multiple);
+    let sidebar = value.list.as_ref().is_some_and(SavedList::custom_sidebar);
     let bound = value.has_source_ids();
     change(&mut value)?;
     value.validate()?;
@@ -173,6 +174,8 @@ pub(crate) fn update_library(
         preserve_settings(&path, ".before-column-sort")?;
     } else if !bound && value.has_source_ids() {
         preserve_settings(&path, ".before-source-ids")?;
+    } else if !sidebar && value.list.as_ref().is_some_and(SavedList::custom_sidebar) {
+        preserve_settings(&path, ".before-sidebar-order")?;
     }
     staged.persist(path)?;
     changes::changed(db);
