@@ -65,41 +65,63 @@ pub(super) fn ensure_indexes(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
-fn indexed(sort: SearchSort) -> Option<&'static str> {
-    match sort {
-        SearchSort::Column(SortColumn::Lead, _) => Some(LEAD),
-        SearchSort::Column(SortColumn::Publication, _) => Some(PUBLICATION),
-        SearchSort::Column(SortColumn::Title, _) => Some(TITLE),
-        _ => None,
-    }
-}
-
 pub(super) fn source(tx: &Transaction<'_>, sort: SearchSort) -> Result<&'static str> {
-    if indexed(sort).is_some() {
-        index::sync(tx)?;
-        Ok("search_index")
-    } else {
-        Ok("works")
+    use reference_application::SortColumn::*;
+    if !matches!(sort, SearchSort::Column(..) | SearchSort::Multiple(_)) {
+        return Ok("works");
     }
+    let rules = sort.rules();
+    if !rules
+        .iter()
+        .any(|(column, _)| matches!(column, Lead | Publication | Title))
+    {
+        return Ok("works");
+    }
+    index::sync(tx)?;
+    if !rules
+        .iter()
+        .any(|(column, _)| matches!(column, Year | Key | Type | Doi))
+    {
+        return Ok("search_index");
+    }
+    // Fetch all normalized fields with one join. Keep the original DOI from
+    // works, not the stripped and lowercased identifier used by exact search.
+    Ok(
+        "(SELECT r.id, r.year, r.kind, r.citation_key, r.doi, s.title, s.authors, s.container
+         FROM works r JOIN search_index s ON s.id=r.id)",
+    )
 }
 
 pub(super) fn order(sort: SearchSort, outer: bool) -> String {
-    use reference_application::SortColumn::*;
-    let (column, direction) = match sort {
+    match sort {
         SearchSort::Registration => return "w.id".into(),
         SearchSort::Title => return "w.title, w.id".into(),
         SearchSort::YearDescending => return "w.year DESC NULLS LAST, w.id".into(),
-        SearchSort::Column(column, direction) => (column, direction),
-    };
-    let key = match column {
-        Lead | Publication | Title => {
-            let key = indexed(sort).unwrap_or(TITLE);
-            if outer {
-                format!("(SELECT {key} FROM search_index WHERE id=w.id)")
-            } else {
-                key.to_owned()
-            }
+        SearchSort::Column(..) | SearchSort::Multiple(_) => {}
+    }
+    let mut sql = String::new();
+    for (column, direction) in sort.rules() {
+        sql.push_str(&directed(&expression(column, outer), direction));
+        sql.push_str(", ");
+    }
+    sql.push_str("w.id");
+    sql
+}
+
+fn expression(column: SortColumn, outer: bool) -> String {
+    use reference_application::SortColumn::*;
+    // Full records come from works after the page range has been applied.
+    let indexed = |key: &str| {
+        if outer {
+            format!("(SELECT {key} FROM search_index WHERE id=w.id)")
+        } else {
+            key.to_owned()
         }
+    };
+    match column {
+        Lead => indexed(LEAD),
+        Publication => indexed(PUBLICATION),
+        Title => indexed(TITLE),
         Pdf => PDF.into(),
         Year => "w.year".into(),
         Type => "sort_kind(w.kind)".into(),
@@ -115,8 +137,7 @@ pub(super) fn order(sort: SearchSort, outer: bool) -> String {
         Key => "w.citation_key".into(),
         Doi => DOI.into(),
         Pmid => "(SELECT sort_number(pmid) FROM work_details WHERE work_id=w.id)".into(),
-    };
-    directed(&key, direction)
+    }
 }
 
 fn directed(key: &str, direction: SortDirection) -> String {
@@ -124,7 +145,7 @@ fn directed(key: &str, direction: SortDirection) -> String {
         SortDirection::Ascending => "ASC",
         SortDirection::Descending => "DESC",
     };
-    format!("{key} {direction} NULLS LAST, w.id")
+    format!("{key} {direction} NULLS LAST")
 }
 
 // Only whole-library scans can amortize preparation. Never put sort_number or
@@ -226,7 +247,10 @@ pub(super) fn projection(
             rusqlite::params![column.field(), version],
         )?;
     }
-    Ok(Some(("temp.grid_sort_keys", directed("w.k", direction))))
+    Ok(Some((
+        "temp.grid_sort_keys",
+        format!("{}, w.id", directed("w.k", direction)),
+    )))
 }
 
 #[cfg(test)]

@@ -159,14 +159,17 @@ pub(crate) fn update_library(
     let _file = lock_settings(&path)?;
     let mut value = library(db)?;
     let legacy = value.views.is_empty() && value.papers.is_empty();
-    let sorted = value.has_column_order();
+    let sorted = value.uses_order(order::column);
+    let multiple = value.uses_order(order::multiple);
     let bound = value.has_source_ids();
     change(&mut value)?;
     value.validate()?;
     let staged = stage(&path, &value)?;
-    if legacy && (!value.views.is_empty() || !value.papers.is_empty()) {
+    if !multiple && value.uses_order(order::multiple) {
+        preserve_settings(&path, ".before-multi-sort")?;
+    } else if legacy && (!value.views.is_empty() || !value.papers.is_empty()) {
         preserve_settings(&path, ".before-writing")?;
-    } else if !sorted && value.has_column_order() {
+    } else if !sorted && value.uses_order(order::column) {
         preserve_settings(&path, ".before-column-sort")?;
     } else if !bound && value.has_source_ids() {
         preserve_settings(&path, ".before-source-ids")?;
@@ -303,7 +306,9 @@ fn save_in(
         .try_exists()?
         .then(|| stage(&app_file, &old))
         .transpose()?;
-    if !old.default_sort.starts_with("column_") && next.app.default_sort.starts_with("column_") {
+    if !order::multiple(old.sort()) && order::multiple(next.app.sort()) {
+        preserve_settings(&app_file, ".before-multi-sort")?;
+    } else if !order::column(old.sort()) && order::column(next.app.sort()) {
         preserve_settings(&app_file, ".before-column-sort")?;
     }
     app.persist(&app_file)?;

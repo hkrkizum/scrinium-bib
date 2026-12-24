@@ -3,19 +3,32 @@
 use reference_application::{SearchSort, SortColumn, SortDirection};
 use serde::{Deserialize, Deserializer, Serializer, de::Error};
 
+pub(super) fn column(sort: SearchSort) -> bool {
+    matches!(sort, SearchSort::Column(..) | SearchSort::Multiple(_))
+}
+
+pub(super) fn multiple(sort: SearchSort) -> bool {
+    matches!(sort, SearchSort::Multiple(_))
+}
+
 pub(crate) fn code(sort: SearchSort) -> String {
     match sort {
         SearchSort::Registration => "registration".into(),
         SearchSort::Title => "title".into(),
         SearchSort::YearDescending => "year_descending".into(),
-        SearchSort::Column(column, direction) => {
-            let field = column.field().to_ascii_lowercase();
-            let suffix = match direction {
-                SortDirection::Ascending => "ascending",
-                SortDirection::Descending => "descending",
-            };
-            format!("column_{field}_{suffix}")
-        }
+        SearchSort::Column(..) | SearchSort::Multiple(_) => sort
+            .rules()
+            .into_iter()
+            .map(|(column, direction)| {
+                let field = column.field().to_ascii_lowercase();
+                let suffix = match direction {
+                    SortDirection::Ascending => "ascending",
+                    SortDirection::Descending => "descending",
+                };
+                format!("column_{field}_{suffix}")
+            })
+            .collect::<Vec<_>>()
+            .join(","),
     }
 }
 
@@ -25,16 +38,23 @@ pub(crate) fn parse(value: &str) -> Option<SearchSort> {
         "title" => Some(SearchSort::Title),
         "year_descending" => Some(SearchSort::YearDescending),
         _ => {
-            let (name, dir) = value.strip_prefix("column_")?.split_once('_')?;
-            let column = SortColumn::ALL
-                .into_iter()
-                .find(|c| c.field().to_ascii_lowercase() == name)?;
-            let direction = match dir {
-                "ascending" => SortDirection::Ascending,
-                "descending" => SortDirection::Descending,
-                _ => return None,
-            };
-            Some(SearchSort::Column(column, direction))
+            let mut rules = Vec::new();
+            for part in value.split(',') {
+                if rules.len() == SortColumn::ALL.len() {
+                    return None;
+                }
+                let (name, dir) = part.strip_prefix("column_")?.split_once('_')?;
+                let column = SortColumn::ALL
+                    .into_iter()
+                    .find(|c| c.field().to_ascii_lowercase() == name)?;
+                let direction = match dir {
+                    "ascending" => SortDirection::Ascending,
+                    "descending" => SortDirection::Descending,
+                    _ => return None,
+                };
+                rules.push((column, direction));
+            }
+            SearchSort::from_rules(&rules)
         }
     }
 }

@@ -648,3 +648,42 @@ fn stale_device_or_library_policy_is_rejected_before_either_file_changes() -> io
     assert_eq!(saved.app.font_size, 19);
     Ok(())
 }
+
+#[test]
+fn multi_sort_restores_startup_priority_and_protects_the_last_single_rule() -> io::Result<()> {
+    use reference_application::{SearchSort, SortColumn::*, SortDirection::*};
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let db = root.join("library.sqlite3");
+    let old = "# Original\ndefault_sort = 'column_year_descending'\n";
+    fs::write(root.join("config.toml"), old)?;
+    let shown = settings_in(root, &db)?;
+    let mut next = shown.clone();
+    let encoded = "column_year_descending,column_lead_ascending,column_pmid_descending";
+    let expected =
+        SearchSort::from_rules(&[(Year, Descending), (Lead, Ascending), (Pmid, Descending)])
+            .ok_or_else(invalid)?;
+    assert_eq!(order::startup(encoded), Some(expected));
+    assert_eq!(order::code(expected), encoded);
+    next.app.default_sort = encoded.into();
+    let saved = save_in(root, &db, &shown, next)?;
+    assert_eq!(app_in(root)?.sort(), expected);
+    assert_eq!(
+        fs::read_to_string(root.join("config.toml.before-multi-sort"))?,
+        old
+    );
+    let path = root.join("preferences.toml");
+    export(&path, &saved)?;
+    assert_eq!(import(&path)?.app.sort(), expected);
+    for malformed in [
+        "column_title_ascending,column_title_descending",
+        "year,column_lead_descending",
+        "registration,column_year_ascending",
+        "column_year_ascending,",
+        ",column_year_ascending",
+        "column_year_ascending,column_unknown_descending",
+    ] {
+        assert_eq!(order::startup(malformed), None);
+    }
+    Ok(())
+}

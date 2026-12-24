@@ -287,3 +287,155 @@ fn pdf_status_uses_best_attachment_and_preserves_unresolved_when_filtering() -> 
     );
     Ok(())
 }
+
+#[test]
+fn multiple_rules_break_ties_across_pages_scopes_batches_and_external_edits() -> TestResult {
+    use SortColumn::*;
+    use SortDirection::*;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library");
+    let mut library = Library::new(SqliteStore::open(&path)?);
+    let mut work = fixtures()?[0].bibliography();
+    work.metadata.clear();
+    let mut ids = Vec::new();
+    let group = library.create_label(LabelKind::Collection, "Chosen")?;
+    for (key, year, lead, title) in [
+        ("A", Some(2024), Some("Alpha"), "Apple"),
+        ("B", Some(2024), Some("ALPHA"), "Zulu"),
+        ("C", Some(2024), Some("Beta"), "Zulu"),
+        ("D", Some(2025), None, "Older"),
+        ("E", None, Some("Alpha"), "Zulu"),
+        ("F", Some(2024), None, "Last"),
+        ("G", Some(2024), Some("alpha"), "ZULU"),
+        ("H", None, Some("Alpha"), "Apple"),
+    ] {
+        work.title = format!("Study {title}");
+        work.authors = lead
+            .into_iter()
+            .map(|n| Author::Organization(n.into()))
+            .collect();
+        work.year = year;
+        ids.push(library.register(key, &work)?);
+    }
+    let [a, b, c, d, e, f, g, h] = ids.as_slice() else {
+        return Err("setup".into());
+    };
+    let order =
+        SearchSort::from_rules(&[(Year, Descending), (Lead, Ascending), (Title, Descending)])
+            .ok_or("invalid rules")?;
+    let mut req = request(order);
+    let expected = [*d, *b, *g, *a, *c, *f, *e, *h];
+    let scope = ListScope::Active(None);
+    assert_eq!(library.list_index(req, scope)?.ids, expected);
+    let mut page = Vec::new();
+    req.limit = 2;
+    for offset in [0, 2, 4, 6] {
+        req.offset = offset;
+        page.extend(library.search(req)?.records.iter().map(|r| r.id));
+    }
+    assert_eq!(page, expected);
+    library.set_membership(group.id, &ids[..7], true)?;
+    req = request(order);
+    req.filter = SearchFilter::Advanced("title:study");
+    let group_scope = ListScope::Active(Some(group.id));
+    assert_eq!(
+        library
+            .filtered_list_index(req, group_scope, PdfFilter::Without)?
+            .ids,
+        expected[..7]
+    );
+    assert_eq!(
+        SqliteStore::read_batch_index(&path, req, Some(group.id), PdfFilter::Without)?
+            .ok_or("too many")?
+            .ids,
+        expected[..7]
+    );
+    req.limit = 2;
+    req.offset = 2;
+    assert_eq!(
+        library
+            .browse(req, Some(group.id))?
+            .page
+            .records
+            .iter()
+            .map(|r| r.id)
+            .collect::<Vec<_>>(),
+        [*g, *a]
+    );
+
+    // The first rule does not use the search index. Secondary keys still need
+    // to synchronize an edit made outside the app before sorting.
+    rusqlite::Connection::open(&path)?.execute(
+        "UPDATE authors SET organization='Aardvark' WHERE work_id=?1",
+        [c.0],
+    )?;
+    req = request(order);
+    assert_eq!(
+        library.list_index(req, scope)?.ids,
+        [*d, *c, *b, *g, *a, *f, *e, *h]
+    );
+    req.sort = SearchSort::from_rules(&[(Lead, Ascending), (Year, Descending), (Title, Ascending)])
+        .ok_or("invalid rules")?;
+    assert_eq!(
+        library.list_index(req, scope)?.ids,
+        [*c, *a, *b, *g, *h, *e, *d, *f]
+    );
+    library.move_to_trash(&ids)?;
+    req.sort = order;
+    let trash = library.browse_trash(req)?;
+    assert_eq!(
+        trash.page.records.iter().map(|r| r.id).collect::<Vec<_>>(),
+        [*d, *c, *b, *g, *a, *f, *e, *h]
+    );
+    assert_eq!(
+        library.list_index(req, ListScope::Trash)?.ids,
+        [*d, *c, *b, *g, *a, *f, *e, *h]
+    );
+    Ok(())
+}
+
+#[test]
+fn all_thirteen_columns_can_be_combined_including_a_natural_number_and_a_missing_primary()
+-> TestResult {
+    use SortColumn::*;
+    use SortDirection::*;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library");
+    let mut library = Library::new(SqliteStore::open(&path)?);
+    let mut work = fixtures()?[0].bibliography();
+    let mut add = |key: &str, volume: &str| {
+        work.metadata = vec![MetadataField {
+            name: "volume".into(),
+            value: volume.into(),
+            author: None,
+        }];
+        library.register(key, &work)
+    };
+    let ten = add("Ten", "S10")?;
+    let two = add("A", "S02")?;
+    let other = add("B", "S2")?;
+    let mut rules = SortColumn::ALL.map(|col| (col, Ascending));
+    rules.iter_mut().find(|rule| rule.0 == Key).ok_or("key")?.1 = Descending;
+    let req = request(SearchSort::from_rules(&rules).ok_or("all columns")?);
+    let expected = [other, two, ten];
+    assert_eq!(
+        library.list_index(req, ListScope::Active(None))?.ids,
+        expected
+    );
+    assert_eq!(
+        library
+            .search(req)?
+            .records
+            .iter()
+            .map(|r| r.id)
+            .collect::<Vec<_>>(),
+        expected
+    );
+    assert_eq!(
+        SqliteStore::read_batch_index(&path, req, None, PdfFilter::All)?
+            .ok_or("too many")?
+            .ids,
+        expected
+    );
+    Ok(())
+}

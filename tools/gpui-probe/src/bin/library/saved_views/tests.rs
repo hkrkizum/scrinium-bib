@@ -208,3 +208,34 @@ fn all_headings_and_legacy_orders_round_trip_without_rewriting_on_read() -> Test
     );
     Ok(())
 }
+
+#[test]
+fn multi_sort_survives_view_reopen_and_saves_the_single_order_once() -> TestResult {
+    use reference_application::{SortColumn::*, SortDirection::*};
+    use std::fs;
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let original = SavedView::capture(&applied(), &[group()], &Layout::load(&db))?;
+    config::update_library(&db, |cfg| {
+        cfg.views.insert("Before".into(), original.clone());
+        Ok(())
+    })?;
+    let old = fs::read(config::library_path(&db))?;
+    let mut combined = original;
+    let rules = [(Year, Descending), (Lead, Ascending), (Title, Descending)];
+    combined.filters.sort = SearchSort::from_rules(&rules).ok_or("order")?;
+    for name in ["First", "Second"] {
+        config::update_library(&db, |cfg| {
+            cfg.views.insert(name.into(), combined.clone());
+            Ok(())
+        })?;
+        let reloaded = config::library(&db)?;
+        assert_eq!(reloaded.views[name].query(&[group()])?.sort.rules(), rules);
+    }
+    assert_eq!(
+        fs::read(dir.path().join("library.toml.before-multi-sort"))?,
+        old
+    );
+    assert!(!dir.path().join("library.toml.before-multi-sort.1").exists());
+    Ok(())
+}

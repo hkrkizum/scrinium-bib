@@ -26,8 +26,8 @@ enum Pdf {
 }
 
 impl config::LibraryConfig {
-    pub(crate) fn has_column_order(&self) -> bool {
-        let sorted = |filters: &Filters| matches!(filters.sort, SearchSort::Column(..));
+    pub(crate) fn uses_order(&self, matches: fn(SearchSort) -> bool) -> bool {
+        let sorted = |filters: &Filters| matches(filters.sort);
         self.views.values().any(|v| sorted(&v.filters))
             || self.papers.values().any(|p| match &p.origin {
                 Some(
