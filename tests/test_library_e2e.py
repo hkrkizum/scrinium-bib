@@ -158,6 +158,16 @@ class Desktop:
     def click(self, x, y):
         xdo("mousemove", "--window", self.window(), str(x), str(y), "click", "1")
 
+    def right_click(self, x, y):
+        xdo("mousemove", "--window", self.window(), str(x), str(y), "click", "3")
+
+    def shift_click(self, x, y):
+        xdo("keydown", "Shift_L")
+        try:
+            self.click(x, y)
+        finally:
+            xdo("keyup", "Shift_L")
+
     def drag(self, start_x, end_x, y):
         window = self.window()
         xdo("mousemove", "--window", window, str(start_x), str(y))
@@ -193,6 +203,7 @@ class Desktop:
 def run():
     from test_font_e2e import exercise_font
     from test_recovery_e2e import exercise_recovery, exercise_updates
+    from test_sidebar_e2e import exercise_sidebar
     from test_writing_e2e import exercise_writing
 
     desktop = Desktop(sys.argv[1])
@@ -209,6 +220,7 @@ def run():
             raise AssertionError("Failed to launch an isolated window manager")
         desktop.key("alt+m")  # Give the app and each dialog the full 1600x890.
         exercise(desktop)
+        exercise_sidebar(desktop)
         exercise_writing(desktop)
         exercise_recovery(desktop)
         exercise_font(desktop)
