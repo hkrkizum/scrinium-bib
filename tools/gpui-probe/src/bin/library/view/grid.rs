@@ -1,5 +1,6 @@
 //! Compact table with a stable scroll range and a separate page comparison mode.
 mod resize;
+mod row_menu;
 mod scroll;
 
 use super::{ACCENT, LINE, MUTED, TINT, caption};
@@ -14,7 +15,9 @@ use gpui_kit::{
         Disableable as _, Sizable as _,
         button::{Button, ButtonVariants as _},
         checkbox::Checkbox,
-        h_flex, v_flex,
+        h_flex,
+        menu::ContextMenuExt as _,
+        v_flex,
     },
 };
 use reference_application::{ListPdf, ListRow};
@@ -91,6 +94,8 @@ impl LibraryView {
         let active = self.selected == Some(id);
         let checked = self.classification.selection.checked.contains(&id);
         let selected = self.results.picks.contains(id);
+        let target = row_menu::Target::new(self.query.generation, index, row);
+        let owner = cx.entity();
         h_flex()
             .id(("row", id.0 as u64))
             .w_full()
@@ -146,6 +151,8 @@ impl LibraryView {
                     this.select_row(index, modifiers.shift, modifiers.control, window, cx);
                 }),
             )
+            .context_menu(move |menu, _, cx| target.menu(&owner, menu, cx))
+            .occlude(true)
             .into_any_element()
     }
 

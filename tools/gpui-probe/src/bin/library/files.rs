@@ -66,6 +66,37 @@ fn can_open(file: &Attachment) -> bool {
             .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
 }
 
+// A single non-main attachment is unambiguous. Otherwise let the user
+// choose the file in the manager unless there is exactly one main PDF.
+fn preferred_pdf(items: &[Attachment]) -> Option<&Attachment> {
+    let item = match items {
+        [only] => only,
+        _ => {
+            let mut mains = items
+                .iter()
+                .filter(|item| item.role == AttachmentRole::Main);
+            let main = mains.next()?;
+            if mains.next().is_some() {
+                return None;
+            }
+            main
+        }
+    };
+    can_open(item).then_some(item)
+}
+
+fn pdf_target(file: &Attachment, system: bool) -> (PathBuf, bool) {
+    let external = system || crate::config::app().is_ok_and(|app| app.external_viewer);
+    (file.path.clone(), external)
+}
+
+/// Resolve a row shortcut off the UI thread using the normal attachment checks.
+pub(super) fn row_pdf(db: &Path, id: ReferenceId) -> Option<(PathBuf, bool)> {
+    // Fall back to the manager on lookup failure. It reports the precise load error.
+    let items = SqliteStore::preview_attachments(db, id).ok()?;
+    Some(pdf_target(preferred_pdf(&items)?, false))
+}
+
 fn default_role(items: &[Attachment]) -> AttachmentRole {
     if items.iter().any(|file| file.role == AttachmentRole::Main) {
         AttachmentRole::Supplement
@@ -252,10 +283,7 @@ fn run_configured(
                 .find(|file| file.id == item && can_open(file))
                 .ok_or(StorageError::Attachment)?;
             return Ok(Outcome {
-                open: Some((
-                    file.path.clone(),
-                    system || crate::config::app().is_ok_and(|app| app.external_viewer),
-                )),
+                open: Some(pdf_target(file, system)),
                 items: Some(items),
                 ..Default::default()
             });
@@ -1028,6 +1056,35 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn row_menu_opens_the_main_or_unambiguous_pdf_only() {
+        let main = Attachment {
+            missing: false,
+            ..missing_file()
+        };
+        let supplement = Attachment {
+            id: 2,
+            role: AttachmentRole::Supplement,
+            ..main.clone()
+        };
+        assert_eq!(
+            preferred_pdf(&[supplement.clone(), main.clone()]),
+            Some(&main)
+        );
+        assert_eq!(
+            preferred_pdf(std::slice::from_ref(&supplement)),
+            Some(&supplement)
+        );
+        let another_main = Attachment {
+            id: 3,
+            ..main.clone()
+        };
+        assert_eq!(preferred_pdf(&[main, another_main]), None);
+        assert_eq!(preferred_pdf(&[supplement.clone(), supplement]), None);
+        assert_eq!(preferred_pdf(&[missing_file()]), None);
+        assert_eq!(preferred_pdf(&[]), None);
+    }
+
     fn missing_file() -> Attachment {
         Attachment {
             id: 1,
@@ -1108,6 +1165,8 @@ mod tests {
         assert_eq!(updated[1].role, AttachmentRole::Supplement);
         assert_eq!(updated[1].mode, AttachmentMode::Managed);
         std::fs::remove_file(extra)?;
+        assert_eq!(row_pdf(&db, id), Some((updated[0].path.clone(), false)));
+        assert_eq!(row_pdf(&db, ReferenceId(id.0 + 1)), None);
         let open = run(&db, Some(id), Action::Open(updated[1].id, false))?;
         assert_eq!(open.open, Some((updated[1].path.clone(), false)));
         assert_eq!(open.items.as_ref(), Some(&updated));

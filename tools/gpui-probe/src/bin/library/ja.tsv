@@ -271,3 +271,11 @@ list-pdf-other	他
 list-pdf-unresolved	未解決
 backup-failed	操作前のバックアップに失敗したため，変更を中止しました。保存先と空き容量を確認してください。
 settings-warning	設定または履歴の一部を読み書きできません。ファイルの形式と権限を確認してください。
+row-copy-title	表題をコピー
+row-copy-doi	DOI をコピー
+row-copy-pmid	PMID をコピー
+row-open-pdf	PDF を開く
+row-attachments	PDF の追加・管理…
+row-trash	この文献をごみ箱へ移動しますか？
+row-check	この文献にチェックを付ける
+row-uncheck	この文献のチェックを外す
