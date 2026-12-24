@@ -1,4 +1,4 @@
-//! File previews use a read-only connection. Each accepted bibliography and
+//! Import previews use a read-only connection. Each accepted bibliography and
 //! its import provenance are committed together before copying attachments.
 mod fields;
 mod matching;
@@ -15,7 +15,10 @@ use sha2::{Digest, Sha256};
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 const CONFLICT: StorageError = StorageError::InvalidField(StorageError::STALE_IMPORT);
@@ -77,13 +80,21 @@ pub struct PreviewRow {
     fingerprint: String,
 }
 
-/// A file and its target snapshot. Changes invalidate confirmation.
+// Keep downloaded bytes immutable for the local confirmation pass. Applying
+// an import must neither fetch again nor depend on a temporary file.
+#[derive(Clone, Debug)]
+enum Input {
+    File(PathBuf),
+    Download(Arc<[u8]>),
+}
+
+/// A source and its target snapshot. Changes invalidate confirmation.
 #[derive(Clone, Debug)]
 pub struct Preview {
     /// Records in input order.
     pub rows: Vec<PreviewRow>,
     db: PathBuf,
-    file: PathBuf,
+    input: Input,
     format: Format,
     source: String,
     root: Option<PathBuf>,
@@ -182,6 +193,46 @@ pub fn preview_named(
     key_template: &str,
     pdf_template: &str,
 ) -> Result<Preview> {
+    preview_input(
+        db,
+        Input::File(file.to_owned()),
+        format,
+        source,
+        root,
+        key_template,
+        pdf_template,
+    )
+}
+
+/// Compare one downloaded RIS or NBIB record. Only its bibliographic data is
+/// eligible for import. External attachment locations stay in the raw record.
+pub fn preview_download(
+    db: &Path,
+    bytes: Vec<u8>,
+    format: Format,
+    source: &str,
+    key_template: &str,
+) -> Result<Preview> {
+    preview_input(
+        db,
+        Input::Download(bytes.into()),
+        format,
+        source,
+        None,
+        key_template,
+        "",
+    )
+}
+
+fn preview_input(
+    db: &Path,
+    input: Input,
+    format: Format,
+    source: &str,
+    root: Option<&Path>,
+    key_template: &str,
+    pdf_template: &str,
+) -> Result<Preview> {
     if !key_template.is_empty() && !crate::naming::valid_key_template(key_template)
         || !pdf_template.is_empty() && !crate::naming::valid_pdf_template(pdf_template)
     {
@@ -190,9 +241,33 @@ pub fn preview_named(
     if source.trim().is_empty() {
         return Err(StorageError::InvalidField("source"));
     }
-    let bytes = fs::read(file)?;
-    let records = parse(format, &bytes)
+    let contents;
+    let bytes: &[u8] = match &input {
+        Input::File(path) => {
+            contents = fs::read(path)?;
+            &contents
+        }
+        Input::Download(bytes) => bytes,
+    };
+    let mut records = parse(format, bytes)
         .map_err(|_| StorageError::InvalidField("import format or encoding"))?;
+    if matches!(input, Input::Download(_)) {
+        let error = StorageError::InvalidField("downloaded record");
+        let [record] = records.as_mut_slice() else {
+            return Err(error);
+        };
+        // Do not trust a provider-specific RIS ID to identify a different DOI.
+        record.source_id = match format {
+            Format::Ris => record.work.doi.as_deref().map(crate::index::doi),
+            Format::Nbib => record.work.pmid.clone(),
+            _ => None,
+        };
+        if record.source_id.as_deref().is_none_or(str::is_empty) {
+            return Err(error);
+        }
+        record.attachments.clear();
+    }
+    let fingerprint = digest(bytes);
     let mut conn = read_only(db)?;
     let mut seen = matching::Seen::in_file(&records);
     let mut rows = Vec::with_capacity(records.len());
@@ -232,12 +307,12 @@ pub fn preview_named(
     }
     Ok(Preview {
         db: db.to_owned(),
-        file: file.to_owned(),
+        input,
         rows,
         format,
         source: source.into(),
         root: root.map(Path::to_owned),
-        digest: digest(&bytes),
+        digest: fingerprint,
         key_template: key_template.into(),
         pdf_template: pdf_template.into(),
     })
@@ -404,9 +479,9 @@ pub fn apply_with_fields(
         version: version(&store.db)?,
         recheck: false,
     };
-    let current = preview_named(
+    let current = preview_input(
         db,
-        &plan.file,
+        plan.input.clone(),
         plan.format,
         &plan.source,
         plan.root.as_deref(),

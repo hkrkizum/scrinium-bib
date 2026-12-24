@@ -1,7 +1,9 @@
 //! Preview and confirm a transfer without blocking the library window.
+mod lookup;
 mod profiles;
 mod reconcile;
 
+use self::lookup::Lookup;
 use gpui::{
     Bounds, Context, Div, Entity, EventEmitter, FontWeight, PathPromptOptions, Window,
     WindowBounds, WindowOptions, div, prelude::*, px, rgb, size, uniform_list,
@@ -156,6 +158,7 @@ fn action_text(action: Action) -> &'static str {
 }
 
 enum Request {
+    Lookup(Lookup),
     Preview {
         file: PathBuf,
         format: Format,
@@ -196,6 +199,12 @@ impl Request {
         progress: async_channel::Sender<usize>,
     ) -> Result<Reply, &'static str> {
         match self {
+            Self::Lookup(query) => {
+                let options = config::library(db).map_err(|_| "preset-unavailable")?;
+                query
+                    .fetch(db, &options.key_template)
+                    .map(|p| Reply::Preview(Arc::new(p)))
+            }
             Self::Preview {
                 file,
                 format,
@@ -244,6 +253,8 @@ struct ImportView {
     profiles: Presets<config::ImportProfile>,
     review_root: bool,
     file: Entity<InputState>,
+    lookup_mode: bool,
+    identifier: Entity<InputState>,
     source: Entity<InputState>,
     root: Entity<InputState>,
     format: Format,
@@ -272,6 +283,14 @@ impl ImportView {
         let file = input("import-path-hint");
         let source = input("import-source-hint");
         let root = input("import-root-hint");
+        let identifier = input("lookup-hint");
+        cx.subscribe_in(&identifier, window, |this, _, event: &InputEvent, _, cx| {
+            if this.lookup_mode && matches!(event, InputEvent::Change) {
+                this.message = "";
+                cx.notify();
+            }
+        })
+        .detach();
         cx.subscribe_in(&root, window, |this, _, event: &InputEvent, _, cx| {
             if this.review_root && matches!(event, InputEvent::Change) {
                 cx.notify();
@@ -283,6 +302,8 @@ impl ImportView {
         Self {
             profiles: Presets::new(&db, window, cx),
             review_root: false,
+            lookup_mode: false,
+            identifier,
             db,
             events,
             file,
@@ -644,6 +665,81 @@ impl ImportView {
             .any(|state| state.read(cx).is_composing())
     }
 
+    fn lookup_settings(&self, cx: &Context<Self>) -> Div {
+        let input = self.identifier.read(cx);
+        let query = Lookup::parse(&input.value());
+        let busy = self.busy || input.is_composing();
+        v_flex()
+            .gap_3()
+            .child(caption("lookup-guide"))
+            .child(
+                Input::new(&self.identifier)
+                    .aria_label(label("lookup-hint"))
+                    .disabled(self.busy),
+            )
+            .when_some(query.as_ref(), |panel, request| {
+                panel
+                    .child(
+                        h_flex()
+                            .gap_3()
+                            .child(caption("lookup-host").w(px(90.)))
+                            .child(format!("{}  ({})", request.source(), request.host())),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_3()
+                            .child(caption("lookup-value").w(px(90.)))
+                            .child(div().flex_1().min_w_0().child(request.value().to_owned())),
+                    )
+            })
+            .when(query.is_none() && !input.value().is_empty(), |panel| {
+                panel.child(caption("lookup-bad-id").text_color(rgb(WARNING)))
+            })
+            .child(caption("lookup-privacy"))
+            .child(
+                h_flex()
+                    .gap_3()
+                    .child(
+                        button("lookup-back")
+                            .outline()
+                            .disabled(self.busy)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.lookup_mode = false;
+                                this.message = "";
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        button("lookup-fetch")
+                            .primary()
+                            .disabled(busy || query.is_none())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                // Never send a value that changed after the last rendered confirmation.
+                                let input = this.identifier.read(cx);
+                                if let Some(reviewed) = &query
+                                    && this.lookup_mode
+                                    && !input.is_composing()
+                                    && Lookup::parse(&input.value()).as_ref() == Some(reviewed)
+                                {
+                                    this.start(Request::Lookup(reviewed.clone()), cx);
+                                }
+                            })),
+                    )
+                    .when(self.busy, |bar| bar.child(caption("lookup-busy"))),
+            )
+            .when(!self.message.is_empty(), |panel| {
+                panel.child(
+                    div()
+                        .text_color(rgb(if self.message == "import-done" {
+                            ACCENT
+                        } else {
+                            WARNING
+                        }))
+                        .child(label(self.message)),
+                )
+            })
+    }
+
     fn settings(&self, cx: &Context<Self>) -> Div {
         let field = |key, input: &Entity<InputState>| {
             h_flex().gap_3().child(caption(key).w(px(145.))).child(
@@ -758,6 +854,18 @@ impl ImportView {
                             .on_click(
                                 cx.listener(|this, _, _, cx| this.start(Request::History, cx)),
                             ),
+                    )
+                    .child(
+                        button("lookup-open")
+                            .outline()
+                            .disabled(self.busy)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.lookup_mode = true;
+                                this.message = "";
+                                this.identifier
+                                    .update(cx, |input, cx| input.focus(window, cx));
+                                cx.notify();
+                            })),
                     )
                     .child(div().flex_1())
                     .child(
@@ -1011,7 +1119,29 @@ impl ImportView {
             .filter(|a| matches!(a, Action::Update | Action::Reconcile))
             .count();
         let file = self.file.read(cx).value();
-        let source = source_id(Path::new(file.trim()), &self.source.read(cx).value());
+        let summary = if self.lookup_mode {
+            Lookup::parse(&self.identifier.read(cx).value())
+                .map(|query| {
+                    format!(
+                        "{}   {}   {}   {}   UTF-8",
+                        query.source(),
+                        query.host(),
+                        query.value(),
+                        format_name(query.format())
+                    )
+                })
+                .unwrap_or_default()
+        } else {
+            let source = source_id(Path::new(file.trim()), &self.source.read(cx).value());
+            format!(
+                "{}   {} {}   {}   {}   UTF-8",
+                format_name(self.format),
+                plan.rows.len(),
+                label("count"),
+                source,
+                file
+            )
+        };
         let mut controls = h_flex()
             .gap_3()
             .flex_shrink_0()
@@ -1078,14 +1208,7 @@ impl ImportView {
             .flex_1()
             .min_h_0()
             .gap_3()
-            .child(div().text_color(rgb(MUTED)).truncate().child(format!(
-                "{}   {} {}   {}   {}   UTF-8",
-                format_name(self.format),
-                plan.rows.len(),
-                label("count"),
-                source,
-                file
-            )))
+            .child(div().text_color(rgb(MUTED)).truncate().child(summary))
             .child(self.counts.summary())
             .child(
                 h_flex()
@@ -1183,12 +1306,15 @@ impl Render for ImportView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(label(if self.plan.is_some() {
                         "import-preview"
+                    } else if self.lookup_mode {
+                        "lookup-open"
                     } else {
                         "import-title"
                     })),
             )
             .child(match &self.plan {
                 Some(plan) => self.review(plan, cx),
+                None if self.lookup_mode => self.lookup_settings(cx),
                 None => self.settings(cx),
             })
     }

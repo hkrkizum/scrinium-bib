@@ -158,6 +158,12 @@ pub(crate) struct LibraryConfig {
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub(crate) duplicate_exclusions: BTreeSet<String>,
     pub(crate) searches: BTreeMap<String, String>,
+    // Keep the original definition tables readable. Absent IDs denote
+    // pre-identity definitions until the user explicitly selects or edits one.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) search_ids: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) view_ids: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) views: BTreeMap<String, crate::saved_views::SavedView>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -182,6 +188,8 @@ impl Default for LibraryConfig {
             default_kind: "article-journal".into(),
             duplicate_exclusions: BTreeSet::new(),
             searches: BTreeMap::new(),
+            search_ids: BTreeMap::new(),
+            view_ids: BTreeMap::new(),
             views: BTreeMap::new(),
             papers: BTreeMap::new(),
             profiles: BTreeMap::new(),
@@ -238,10 +246,7 @@ impl AppConfig {
             && (12..=20).contains(&self.font_size)
             && (24..=56).contains(&self.row_height)
             && self.import_threshold_seconds <= 3600
-            && matches!(
-                self.default_sort.as_str(),
-                "registration" | "title" | "year"
-            )
+            && super::order::startup(&self.default_sort).is_some()
             && matches!(
                 self.search_field.as_str(),
                 "title"
@@ -268,7 +273,35 @@ impl AppConfig {
     }
 }
 
+pub(crate) fn valid_identity(id: &str) -> bool {
+    id.len() == 32
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
 impl LibraryConfig {
+    pub(crate) fn has_source_ids(&self) -> bool {
+        !self.view_ids.is_empty()
+            || !self.search_ids.is_empty()
+            || self.papers.values().any(|paper| paper.identity.is_some())
+    }
+
+    fn identities_valid(&self) -> bool {
+        let mut seen = HashSet::new();
+        self.search_ids
+            .keys()
+            .all(|k| self.searches.contains_key(k))
+            && self.view_ids.keys().all(|k| self.views.contains_key(k))
+            && self
+                .view_ids
+                .values()
+                .chain(self.search_ids.values())
+                .map(String::as_str)
+                .chain(self.papers.values().filter_map(|p| p.identity.as_deref()))
+                .all(|id| valid_identity(id) && seen.insert(id))
+    }
+
     pub(crate) fn validate(&self) -> io::Result<()> {
         let valid = self.config_version == 1
             && self
@@ -292,6 +325,7 @@ impl LibraryConfig {
                 .duplicate_exclusions
                 .iter()
                 .all(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+            && self.identities_valid()
             && self
                 .views
                 .iter()
@@ -315,6 +349,16 @@ impl LibraryConfig {
         valid.then_some(()).ok_or_else(invalid)
     }
 
+    // Compare only fields that inherit_data does not refresh from disk.
+    pub(super) fn same_policy(&self, other: &Self) -> bool {
+        self.config_version == other.config_version
+            && self.key_template == other.key_template
+            && self.pdf_template == other.pdf_template
+            && self.copy_format == other.copy_format
+            && self.external_pdf == other.external_pdf
+            && self.default_kind == other.default_kind
+    }
+
     pub(crate) fn inherit_data(&mut self, current: Self) {
         self.style_id = current.style_id;
         self.style_title = current.style_title;
@@ -323,6 +367,8 @@ impl LibraryConfig {
         self.profiles = current.profiles;
         self.duplicate_exclusions = current.duplicate_exclusions;
         self.searches = current.searches;
+        self.search_ids = current.search_ids;
+        self.view_ids = current.view_ids;
         self.views = current.views;
         self.papers = current.papers;
         self.list = current.list;

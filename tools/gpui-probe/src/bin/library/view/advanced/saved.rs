@@ -19,6 +19,7 @@ fn saved_query(text: &str) -> Result<String, &'static str> {
 
 impl Owner for SearchDialog {
     type Value = String;
+    const IDENTITIES: Option<crate::presets::IdentityMap> = Some(|cfg| &mut cfg.search_ids);
     const TITLE: &'static str = "saved-searches";
 
     fn entries(settings: &mut LibraryConfig) -> &mut BTreeMap<String, String> {

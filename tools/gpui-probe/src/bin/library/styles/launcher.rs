@@ -241,6 +241,12 @@ impl LibraryView {
         let opening = gpui_kit::open_window(options, cx, move |w, cx| {
             w.set_window_title(label("style-manager"));
             let view = cx.new(|cx| Manager::new(owner, main, db, choice, w, cx));
+            let closing = view.downgrade();
+            w.on_window_should_close(cx, move |window, cx| {
+                closing
+                    .upgrade()
+                    .is_none_or(|view| view.update(cx, |this, cx| this.allow_close(window, cx)))
+            });
             view.update(cx, |this, cx| {
                 this.reload(ids, selection, batch, Reload::Launch, w, cx)
             });

@@ -1,12 +1,13 @@
 //! A manuscript is opened only after the user has seen its current membership.
 use super::*;
 use crate::view::{ACCENT, ERROR};
-use gpui::{App, Context, Div, Entity, WeakEntity, Window, div, prelude::*, px, rgb};
+use gpui::{Context, Div, Entity, WeakEntity, Window, div, prelude::*, px, rgb};
 use gpui_kit::component::{
     Disableable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputState},
+    menu::{DropdownMenu as _, PopupMenuItem},
     v_flex,
 };
 use std::path::PathBuf;
@@ -17,6 +18,7 @@ struct Shelf {
     generation: u64,
     name: Entity<InputState>,
     saved: BTreeMap<String, Paper>,
+    alternatives: Vec<batch::Target>,
     active: Option<Active>,
     can_save: bool,
     busy: bool,
@@ -28,12 +30,14 @@ enum Confirm {
     Update(String),
     Delete(String),
     Open(String, Box<Comparison>),
+    Rebind(String, Box<batch::Target>),
 }
 
 struct Inspection {
     name: String,
     paper: Paper,
     comparison: Comparison,
+    alternatives: Vec<batch::Target>,
     catalog: Catalog,
 }
 
@@ -72,6 +76,7 @@ impl Manager {
                 active: self.runtime.paper.clone(),
                 can_save,
                 saved: BTreeMap::new(),
+                alternatives: Vec::new(),
                 busy: true,
                 error: None,
                 confirm: None,
@@ -98,17 +103,6 @@ impl Shelf {
         cx.notify();
     }
 
-    fn input(&self, cx: &App) -> Option<String> {
-        let field = self.name.read(cx);
-        let value = field.value();
-        let name = value.trim();
-        (!field.is_composing()
-            && !name.is_empty()
-            && !name.contains(char::is_control)
-            && name.chars().count() <= 120)
-            .then(|| name.to_owned())
-    }
-
     fn persist(
         &mut self,
         target: Option<String>,
@@ -133,7 +127,7 @@ impl Shelf {
             }
             (name, Some(saved))
         } else {
-            let Some(name) = self.input(cx) else {
+            let Some(name) = guard::valid_name(self.name.read(cx)) else {
                 return self.fail("paper-invalid-name", cx);
             };
             if self.saved.contains_key(&name) {
@@ -154,6 +148,9 @@ impl Shelf {
             }
             let Some(next) = manager.capture() else {
                 return self.fail("paper-limit", cx);
+            };
+            let Ok(next) = with_identity(next, expected.as_ref()) else {
+                return self.fail("paper-save-error", cx);
             };
             (Some(next), manager.works.clone())
         };
@@ -183,18 +180,14 @@ impl Shelf {
                 };
                 let _ = this.owner.update(cx, |manager, cx| {
                     if let Some(paper) = next {
-                        manager.runtime.paper = Some(Active { name, paper });
-                        manager.runtime.batch = None;
+                        manager.bind(Active { name, paper });
                         manager.status = label("paper-saved").into();
                     } else {
-                        if manager
-                            .runtime
-                            .paper
-                            .as_ref()
-                            .is_some_and(|p| p.name == name)
-                        {
-                            manager.runtime.paper = None;
-                        }
+                        detach_deleted(
+                            &mut manager.runtime.paper,
+                            &mut manager.runtime.checkpoint,
+                            &name,
+                        );
                         manager.status = label("paper-deleted").into();
                     }
                     cx.notify();
@@ -215,6 +208,42 @@ impl Shelf {
         if self.busy {
             return;
         }
+        if commit.is_some()
+            && let Some(owner) = self.owner.upgrade()
+            && owner.read(cx).dirty()
+        {
+            let shelf = cx.weak_entity();
+            owner.update(cx, |manager, cx| {
+                manager.protect(window, cx, move |window, cx, saved| {
+                    if let Some(shelf) = shelf.upgrade() {
+                        shelf.update(cx, |this, cx| {
+                            if let Some(active) = saved {
+                                let same = active.name == name;
+                                this.saved.insert(active.name.clone(), active.paper.clone());
+                                this.active = Some(active);
+                                if same {
+                                    // Saving the current paper superseded the reviewed version.
+                                    window.close_dialog(cx);
+                                    return;
+                                }
+                            }
+                            this.inspect_approved(name, commit, window, cx);
+                        });
+                    }
+                });
+            });
+            return;
+        }
+        self.inspect_approved(name, commit, window, cx);
+    }
+
+    fn inspect_approved(
+        &mut self,
+        name: String,
+        commit: Option<bool>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(paper) = self.saved.get(&name).cloned() else {
             return self.fail("paper-stale", cx);
         };
@@ -239,8 +268,21 @@ impl Shelf {
             }
             let catalog =
                 Catalog::open(super::super::catalog_dir()).map_err(|_| "styles-catalog")?;
-            let comparison = compare(&db, &paper, &catalog, &fallback)?;
+            let comparison = compare(&db, &settings, &paper, &catalog, &fallback)?;
+            let alternatives = if comparison.source_error.is_some()
+                && let Some(origin) = &paper.origin
+            {
+                let (searches, views) = batch::targets(&settings);
+                searches
+                    .into_iter()
+                    .chain(views)
+                    .filter(|target| target.compatible(origin))
+                    .collect()
+            } else {
+                Vec::new()
+            };
             Ok(Inspection {
+                alternatives,
                 name,
                 paper,
                 comparison,
@@ -263,6 +305,7 @@ impl Shelf {
                         if *name == inspection.name && **shown == inspection.comparison
                 );
                 if !same || commit.is_none() {
+                    this.alternatives = inspection.alternatives;
                     this.confirm = Some(Confirm::Open(
                         inspection.name,
                         Box::new(inspection.comparison),
@@ -295,12 +338,14 @@ impl Shelf {
             paper,
             comparison,
             catalog,
+            ..
         } = inspection;
         let style = comparison
             .style
             .style_id(&paper)
             .ok_or("paper-no-style")?
             .to_owned();
+        let sites = comparison.review.sites.clone();
         let (works, pages) =
             resolve_members(comparison.review, include_new).ok_or("paper-limit")?;
         self.owner
@@ -327,10 +372,10 @@ impl Shelf {
                 manager.sample_kind = None;
                 manager.runtime.loaded = true;
                 manager.runtime.selection = selection;
-                manager.runtime.batch = None;
-                manager.runtime.paper = Some(Active { name, paper });
+                manager.bind(Active { name, paper });
                 manager.works = works;
                 manager.pages = pages;
+                manager.sites = sites;
                 manager.status.clear();
                 manager.activate_item(0, window, cx);
                 manager.refresh(cx);
@@ -453,6 +498,93 @@ impl Shelf {
         list.child(rows)
     }
 
+    fn relink_menu(&self, name: &str, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let owner = cx.entity();
+        let name = name.to_owned();
+        let names = self
+            .alternatives
+            .iter()
+            .map(|v| v.name().to_owned())
+            .collect::<Vec<_>>();
+        command("paper-relink", self.busy)
+            .dropdown_caret(true)
+            .dropdown_menu(move |mut menu, _, _| {
+                menu = menu.min_w(px(200.)).max_h(px(290.)).scrollable(true);
+                for (index, caption) in names.iter().enumerate() {
+                    let name = name.clone();
+                    let owner = owner.clone();
+                    menu = menu.item(PopupMenuItem::new(caption.clone()).on_click(
+                        move |_, _, cx| {
+                            owner.update(cx, |this, cx| {
+                                if let Some(target) = this.alternatives.get(index) {
+                                    this.confirm = Some(Confirm::Rebind(
+                                        name.clone(),
+                                        Box::new(target.clone()),
+                                    ));
+                                    cx.notify();
+                                }
+                            })
+                        },
+                    ));
+                }
+                menu
+            })
+    }
+
+    fn relink(
+        &mut self,
+        name: String,
+        target: batch::Target,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.busy {
+            return;
+        }
+        let Some(expected) = self.saved.get(&name).cloned() else {
+            return self.fail("paper-stale", cx);
+        };
+        let path = self.db.clone();
+        self.busy = true;
+        self.error = None;
+        cx.notify();
+        let task = cx.background_spawn(async move {
+            batch::rebind(&path, &name, &expected, &target).map(|updated| (name, expected, updated))
+        });
+        cx.spawn_in(window, async move |view, cx| {
+            let outcome = task.await;
+            // A closed shelf must not activate a different manuscript.
+            let _ = view.update_in(cx, |this, window, cx| {
+                this.busy = false;
+                let (name, expected, next) = match outcome {
+                    Ok(values) => values,
+                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                        return this.fail("paper-stale", cx);
+                    }
+                    Err(_) => return this.fail("paper-save-error", cx),
+                };
+                let update = |current: &mut Option<Active>| {
+                    if let Some(active) = current
+                        && active.name == name
+                        && active.paper == expected
+                    {
+                        active.paper.origin.clone_from(&next.origin);
+                    }
+                };
+                update(&mut this.active);
+                // Preserve unsaved order and pages if this is the working paper.
+                let _ = this.owner.update(cx, |manager, cx| {
+                    update(&mut manager.runtime.paper);
+                    cx.notify();
+                });
+                this.saved.insert(name.clone(), next);
+                this.confirm = None;
+                this.inspect(name, None, window, cx);
+            });
+        })
+        .detach();
+    }
+
     fn confirmation(&self, action: &Confirm, cx: &Context<Self>) -> Div {
         let mut panel = v_flex().gap_2();
         let mut buttons = h_flex()
@@ -493,7 +625,29 @@ impl Shelf {
                     button.primary()
                 });
             }
+            Confirm::Rebind(name, target) => {
+                let name = name.clone();
+                let target = target.clone();
+                panel = panel
+                    .child(div().truncate().child(name.clone()))
+                    .child(label("paper-relink-confirm"))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_color(rgb(ACCENT))
+                            .child(target.name().to_owned()),
+                    );
+                buttons =
+                    buttons.child(command("paper-relink-save", self.busy).primary().on_click(
+                        cx.listener(move |this, _, window, cx| {
+                            this.relink(name.clone(), *target.clone(), window, cx)
+                        }),
+                    ));
+            }
             Confirm::Open(name, comparison) => {
+                if !self.alternatives.is_empty() {
+                    buttons = buttons.child(self.relink_menu(name, cx));
+                }
                 let review = &comparison.review;
                 if let Some(paper) = self.saved.get(name) {
                     let content = details(paper, comparison);
@@ -566,7 +720,11 @@ fn details(paper: &Paper, comparison: &Comparison) -> Div {
         locale
     )];
     if let Some(source) = &paper.origin {
-        lines.push(format!("{}   {}", label("paper-source"), source.name()));
+        let current = comparison
+            .source_name
+            .as_deref()
+            .unwrap_or_else(|| source.name());
+        lines.push(format!("{}   {}", label("paper-source"), current));
     }
     let count = lines.len();
     match &comparison.style {
@@ -625,13 +783,20 @@ fn details(paper: &Paper, comparison: &Comparison) -> Div {
         lines.push(label("paper-same").to_owned());
     }
     lines.push(label("paper-label").to_owned());
-    lines.extend(
-        paper
-            .entries
-            .iter()
-            .enumerate()
-            .map(|(i, e)| format!("{}.  @{}   {}", i + 1, e.key, e.page)),
-    );
+    let mut site = 1;
+    lines.extend(paper.entries.iter().enumerate().map(|(i, e)| {
+        if e.new_site {
+            site += 1;
+        }
+        format!(
+            "{}.   {} {}   @{}   {}",
+            i + 1,
+            label("site-position"),
+            site,
+            e.key,
+            e.page
+        )
+    }));
     div().child(lines.join("\n"))
 }
 

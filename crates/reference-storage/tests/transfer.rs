@@ -1182,3 +1182,54 @@ fn same_name_authors_keep_source_positions_only_when_adopting_the_complete_list(
     assert_eq!(transfer::fill_missing(&current, &incoming), incoming);
     Ok(())
 }
+
+#[test]
+fn one_downloaded_record_uses_the_normal_preview_without_writing_a_source_file() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("library");
+    let mut library = Library::new(SqliteStore::open(&db)?);
+    let read = |data: &str| {
+        transfer::preview_download(&db, data.as_bytes().to_vec(), Format::Ris, "Crossref", "")
+    };
+    let bytes = "TY  - JOUR\nTI  - Original\nDO  - 10.1234/sample\nL1  - local.pdf\nER  -\n";
+    let before = fs::read(&db)?;
+    assert!(read(&bytes.repeat(2)).is_err());
+    assert!(read("bad response").is_err());
+    let preview = read(bytes)?;
+    assert_eq!(preview.rows[0].status, Status::New);
+    assert!(preview.rows[0].record.attachments.is_empty());
+    assert_eq!(before, fs::read(&db)?);
+    assert_eq!(fs::read_dir(tmp.path())?.count(), 1);
+    let cancel = AtomicBool::new(false);
+    let mut tampered = preview.clone();
+    tampered.rows[0].record.work.title = "Unexpected".into();
+    assert!(transfer::apply(&db, &tampered, &[Action::Insert], &cancel, |_| {}).is_err());
+    assert!(library.list()?.is_empty());
+    assert_eq!(
+        transfer::apply(&db, &preview, &[Action::Insert], &cancel, |_| {})?.added,
+        1
+    );
+    assert!(transfer::apply(&db, &preview, &[Action::Insert], &cancel, |_| {}).is_err());
+    let again = read(bytes)?;
+    assert_eq!(again.rows[0].status, Status::Existing);
+    let saved = &library.list()?[0];
+    assert_eq!(transfer::original(&db, saved.id)?.as_deref(), Some(bytes));
+    let revised = read(&bytes.replace("Original", "Revised"))?;
+    assert_eq!(
+        revised.rows[0].existing.as_ref().map(|r| r.id),
+        Some(saved.id)
+    );
+    assert_eq!(revised.rows[0].status, Status::Changed);
+    assert!(
+        !revised.rows[0]
+            .changes(&transfer::Selection::new())
+            .is_empty()
+    );
+    let mut local = saved.bibliography.clone();
+    local.title = "Local".into();
+    library.edit(saved, &local)?;
+    assert!(transfer::apply(&db, &again, &[Action::Keep], &cancel, |_| {}).is_err());
+    assert_eq!(transfer::history(&db)?.len(), 1);
+    assert_eq!(library.list()?[0].bibliography, local);
+    Ok(())
+}

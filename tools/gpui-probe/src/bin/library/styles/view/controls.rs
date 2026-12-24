@@ -78,6 +78,41 @@ impl Manager {
         picker(button, choices, cx).into_any_element()
     }
 
+    fn site_menu(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        use crate::styles::manuscript::SiteEdit;
+        let position = self.sites.range(..=self.item).count() + 1;
+        let button = Button::new("site-position")
+            .small()
+            .outline()
+            .label(format!("{} {}", label("site-position"), position))
+            .accessibility_label(label("site-actions"))
+            .tooltip(label("site-actions"))
+            .dropdown_caret(true);
+        if self.locked() {
+            return button.disabled(true).into_any_element();
+        }
+        let owner = cx.entity();
+        button
+            .dropdown_menu(move |mut menu, _, cx| {
+                let this = owner.read(cx);
+                menu = menu.min_w(px(240.));
+                for (key, edit) in [
+                    ("site-repeat", SiteEdit::Repeat),
+                    ("site-split", SiteEdit::Split),
+                    ("site-join", SiteEdit::Join),
+                    ("site-remove", SiteEdit::Remove),
+                ] {
+                    menu =
+                        menu.item(
+                            option(&owner, label(key), Action::Site(edit))
+                                .disabled(!edit.available(&this.works, &this.sites, this.item)),
+                        );
+                }
+                menu
+            })
+            .into_any_element()
+    }
+
     fn order(&self, cx: &Context<Self>) -> Div {
         let index = self.item;
         let count = self.works.len();
@@ -99,8 +134,20 @@ impl Manager {
                 .dropdown_menu(move |mut menu, _, cx| {
                     let this = entity.read(cx);
                     menu = menu.min_w(px(300.)).max_h(px(290.)).scrollable(true);
+                    let mut site = 1;
                     for (i, work) in this.works.iter().enumerate() {
-                        let title = format!("{}   {}", i + 1, short(&work.bibliography.title, 43));
+                        if this.sites.contains(&i) {
+                            site += 1;
+                        }
+                        let page = this.pages.get(i).map(String::as_str).unwrap_or_default();
+                        let title = format!(
+                            "{}   {} {}   {}   {}",
+                            i + 1,
+                            label("site-position"),
+                            site,
+                            short(page, 12),
+                            short(&work.bibliography.title, 43)
+                        );
                         menu = menu
                             .item(option(&entity, title, Action::Item(i)).checked(i == this.item));
                     }
@@ -124,6 +171,9 @@ impl Manager {
                     .tooltip(label(key))
                     .disabled(to.is_none() || self.locked()),
             );
+        }
+        if !self.sample {
+            row = row.child(self.site_menu(cx));
         }
         let title = self
             .works

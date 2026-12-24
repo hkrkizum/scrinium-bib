@@ -629,3 +629,31 @@ fn legacy_restore_requires_a_pdf_even_if_the_stored_digest_matches() -> TestResu
     assert!(!destination.exists());
     Ok(())
 }
+
+#[test]
+fn restore_space_excludes_verified_links_but_includes_fallback_copies() -> TestResult {
+    use reference_storage::RestoreOptions;
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let store = library(root)?;
+    let both = (FIRST.len() + LINK.len()) as u64;
+    let full = root.join("full");
+    assert_eq!(store.review_backup()?.copy_bytes(), both);
+    store.full_backup(&full, false, |_, _| {})?;
+    let copies = SqliteStore::review_restore(&full, &RestoreOptions::default())?;
+    assert_eq!(copies.copy_bytes(), both);
+    let options = RestoreOptions {
+        relink: true,
+        ..Default::default()
+    };
+    let linked = SqliteStore::review_restore(&full, &options)?;
+    assert_eq!(linked.stats().bytes, both);
+    assert_eq!(linked.copy_bytes(), FIRST.len() as u64);
+    fs::write(root.join("external.pdf"), FIRST)?;
+    let target = root.join("new");
+    assert!(SqliteStore::restore_reviewed(&full, &target, &options, &linked).is_err());
+    assert!(!target.exists());
+    let changed = SqliteStore::review_restore(&full, &options)?;
+    assert_eq!(changed.copy_bytes(), both);
+    Ok(())
+}

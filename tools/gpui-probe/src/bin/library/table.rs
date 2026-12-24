@@ -120,6 +120,8 @@ impl Picks {
 
 #[derive(Default)]
 pub(super) struct Table {
+    pub source_revision: u64,
+    pub reordering: bool,
     pub anchor: Option<Anchor>,
     pub ids: Vec<ReferenceId>,
     pub horizontal: horizontal::Horizontal,
@@ -134,6 +136,17 @@ pub(super) struct Table {
 }
 
 impl Table {
+    pub(super) fn restart(&mut self, generation: &mut u64, reordered: bool) {
+        *generation += 1;
+        self.reordering = reordered && self.citation_ready();
+        self.ready = false;
+        if !reordered {
+            self.source_revision = *generation;
+        }
+    }
+    pub(super) fn citation_ready(&self) -> bool {
+        self.ready || self.reordering
+    }
     pub fn current(&self) -> Option<&Self> {
         self.ready.then_some(self)
     }
@@ -310,6 +323,10 @@ impl LibraryView {
                 .is_some_and(|form| form.input.read(cx).is_composing())
         {
             return false;
+        }
+        if key.key == "0" && key.modifiers == gpui::Modifiers::control() && !event.is_held {
+            self.sort_by(reference_application::SearchSort::Registration, cx);
+            return true;
         }
         if key.key == "f"
             && key.modifiers.control

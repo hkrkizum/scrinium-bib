@@ -5,6 +5,7 @@ mod grid;
 mod metadata;
 mod preview;
 mod sidebar;
+pub(crate) mod sort;
 
 use gpui::{Context, Div, FontWeight, Window, div, prelude::*, px, rgb, uniform_list};
 use gpui_kit::{
@@ -19,7 +20,7 @@ use gpui_kit::{
         v_flex,
     },
 };
-use reference_application::{PdfFilter, SearchSort};
+use reference_application::PdfFilter;
 
 use crate::{
     AuthorFields, Editor, LibraryView, TextField,
@@ -551,21 +552,7 @@ impl LibraryView {
             .labels
             .iter()
             .find(|item| Scope::Label(item.id) == self.query.scope);
-        let sort = h_flex().gap_1().children(
-            [
-                ("registered-order", SearchSort::Registration),
-                ("year-order", SearchSort::YearDescending),
-                ("title-order", SearchSort::Title),
-            ]
-            .map(|(name, sort)| {
-                choice(name, self.query.sort == sort).on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        this.query.sort = sort;
-                        this.load(0, cx);
-                    },
-                ))
-            }),
-        );
+        let sort = sort::menu(self.query.sort, cx, Self::sort_by);
         v_flex()
             .gap_5()
             .child(

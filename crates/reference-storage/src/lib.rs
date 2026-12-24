@@ -5,6 +5,7 @@ pub mod advanced;
 mod attachments;
 mod backup;
 pub mod duplicates;
+mod exports;
 mod index;
 mod labels;
 mod metadata;
@@ -12,6 +13,7 @@ mod migration;
 /// Portable citation keys and attachment naming.
 pub mod naming;
 mod search;
+mod sort;
 /// Preview, apply and audit local bibliographic file imports.
 pub mod transfer;
 mod trash;

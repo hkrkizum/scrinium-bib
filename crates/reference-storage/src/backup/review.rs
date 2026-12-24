@@ -36,7 +36,7 @@ enum Origin {
     Restore {
         archive: String,
         options: RestoreOptions,
-        linked: Vec<i64>,
+        linked: Vec<(i64, u64)>,
     },
 }
 
@@ -52,6 +52,16 @@ impl BackupReview {
     /// Counts and space estimate shown before confirmation.
     pub fn stats(&self) -> &BackupStats {
         &self.stats
+    }
+
+    /// Bytes needed for PDF copies at the destination.
+    pub fn copy_bytes(&self) -> u64 {
+        match &self.origin {
+            Origin::Backup => self.stats.bytes,
+            Origin::Restore { linked, .. } => linked
+                .iter()
+                .fold(self.stats.bytes, |n, (_, size)| n.saturating_sub(*size)),
+        }
     }
 
     /// All omitted attachments in work and attachment ID order.
@@ -82,7 +92,7 @@ impl BackupReview {
         options: &RestoreOptions,
         stats: BackupStats,
         missing: Vec<MissingPdf>,
-        linked: Vec<i64>,
+        linked: Vec<(i64, u64)>,
     ) -> Result<Self> {
         let mut options = options.clone();
         // This flag grants permission to use the reviewed set; it cannot

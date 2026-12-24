@@ -333,3 +333,166 @@ fn plain_keys_do_not_collide_with_quarto_cross_references() {
         assert!(!valid_key(&format!("study{ch}{ch}2024")));
     }
 }
+
+use reference_citation::quarto::{Format, prepare_as};
+
+#[test]
+fn bib_formats_match_the_csl_key_set_and_public_record_order() -> Test {
+    let mut r = work(48, "study2024b")?;
+    r.bibliography.doi = Some("https://doi.org/10.1234/A_B".into());
+    r.bibliography.abstract_text = Some("PRIVATE".into());
+    for (key, value) in [
+        ("publication-date", "2024 Feb 29"),
+        ("research-notes", "PRIVATE"),
+        ("file-attachments", "PRIVATE"),
+        ("keyword", "PRIVATE"),
+        ("url", "https://example.org/a_b?q=2&n=3#top"),
+        ("pages", "12-19"),
+        ("issue", "7"),
+    ] {
+        add(&mut r, key, value);
+    }
+    let mut chapter = work(49, "chapter:1")?;
+    chapter.bibliography.kind = K::Chapter;
+    chapter.bibliography.container_title = Some("Imaginary Book".into());
+    add(&mut chapter, "editor", "Team A and B,");
+    add(&mut chapter, "place", "Place");
+    let works = [r, chapter];
+    let csl = prepare_as(&works, Format::CslJson)?;
+    assert_eq!(prepare(&works)?.json(), csl.content());
+    let rows: Vec<Value> = serde_json::from_str(csl.content())?;
+    for fmt in [Format::BibLaTex, Format::BibTex] {
+        let export = prepare_as(&works, fmt)?;
+        assert_eq!(export.format(), fmt);
+        assert_eq!(fmt.extension(), "bib");
+        assert!(export.errors().is_empty());
+        assert!(!format!("{export:?}").contains("PRIVATE"));
+        assert!(
+            export
+                .warnings()
+                .iter()
+                .any(|w| w.message.contains("research-notes"))
+        );
+        let bib = export.content();
+        let records = reference_import::parse(reference_import::Format::BibTex, bib.as_bytes())?;
+        assert_eq!(records.len(), rows.len());
+        for ((entry, row), work) in records.iter().zip(&rows).zip(&works) {
+            assert_eq!(entry.key.as_deref(), row["id"].as_str());
+            assert_eq!(entry.work.title, work.bibliography.title);
+            assert_eq!(entry.work.authors, work.bibliography.authors);
+            assert_eq!(entry.work.year, work.bibliography.year);
+            assert_eq!(
+                entry.work.container_title,
+                work.bibliography.container_title
+            );
+            assert_eq!(entry.work.doi.as_deref(), row["DOI"].as_str());
+        }
+        for needle in [
+            "@article{study2024b,",
+            "title = {{PHQ-9, HAM-D and \u{3ba}}}",
+            "doi = {10.1234/A_B}",
+            "url = {https://example.org/a_b?q=2&n=3#top}",
+            "number = {7}",
+            "@incollection{chapter:1,",
+            "booktitle = {{Imaginary Book}}",
+            "editor = {{Team A and B}}",
+        ] {
+            assert!(bib.contains(needle), "{needle} in {bib}");
+        }
+        if fmt == Format::BibLaTex {
+            assert!(bib.contains("date = {2024-02-29}"));
+            assert!(bib.contains("journaltitle = {{Journal of Fiction}}"));
+            assert!(bib.contains("location = {Place}"));
+        } else {
+            assert!(bib.contains("year = {2024}"));
+            assert!(bib.contains("journal = {{Journal of Fiction}}"));
+            assert!(bib.contains("address = {Place}"));
+            assert!(
+                export
+                    .warnings()
+                    .iter()
+                    .any(|w| w.message.contains("date precision"))
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn bib_tokens_cannot_inject_new_entries_or_commands() -> Test {
+    let mut r = work(2, "article")?;
+    r.bibliography.title = "A \\\\input{bad} & 50% $ ~ ^ # _ }\n@misc{extra".into();
+    r.bibliography.doi = Some(r"10.1234/x}\input{PRIVATE}".into());
+    add(&mut r, "url", "https://example.org/}PRIVATE");
+    for fmt in [Format::BibLaTex, Format::BibTex] {
+        let export = prepare_as(std::slice::from_ref(&r), fmt)?;
+        let bib = export.content();
+        assert!(!bib.contains("PRIVATE"));
+        assert!(!bib.contains(r"\input"));
+        assert!(!bib.contains("\n@misc"));
+        assert!(bib.contains(r"\textbackslash{}input\{bad\} \& 50\% \$ \textasciitilde{} \textasciicircum{} \# \_ \} @misc\{extra"));
+        for field in ["DOI", "URL"] {
+            assert!(export.warnings().iter().any(|w| w.message.contains(field)));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn bib_formats_require_safe_unique_keys_and_fresh_bib_paths() -> Test {
+    let works = [work(1, "Key")?, work(2, "key")?];
+    assert!(prepare(&works)?.errors().is_empty());
+    assert_eq!(prepare_as(&works, Format::BibTex)?.errors().len(), 2);
+    for fmt in [Format::BibLaTex, Format::BibTex] {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("references.BIB");
+        let invalid = prepare_as(&[work(3, "key%1")?], fmt)?;
+        assert!(!invalid.errors().is_empty());
+        assert!(invalid.save(&path).is_err());
+        let good = prepare_as(&works[..1], fmt)?;
+        assert!(good.save(&dir.path().join("references.json")).is_err());
+        assert!(!path.exists());
+        good.save(&path)?;
+        assert!(good.save(&path).is_err());
+        assert_eq!(fs::read_to_string(&path)?, good.content());
+        assert_eq!(fs::read_dir(dir.path())?.count(), 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn bib_type_fallbacks_and_dropped_fields_are_reported() -> Test {
+    let mut works = Vec::new();
+    for (i, &kind) in K::ALL.iter().enumerate() {
+        let mut r = work(i as i64 + 1, &format!("source{i}"))?;
+        r.bibliography.kind = kind;
+        add(&mut r, "jurisdiction", "Example");
+        works.push(r);
+    }
+    for fmt in [Format::BibLaTex, Format::BibTex] {
+        let export = prepare_as(&works, fmt)?;
+        let bib = export.content();
+        assert_eq!(bib.matches("\n}").count(), works.len());
+        assert!(export.errors().is_empty());
+        assert!(bib.contains("@inproceedings{"));
+        assert!(bib.contains("@proceedings{"));
+        assert!(bib.contains(if fmt == Format::BibLaTex {
+            "@report{"
+        } else {
+            "@techreport{"
+        }));
+        for work in &works {
+            let warned = |text: &str| {
+                export
+                    .warnings()
+                    .iter()
+                    .any(|w| w.id == work.id && w.message.contains(text))
+            };
+            assert!(warned("jurisdiction"));
+            if bib.contains(&format!("@misc{{{},", work.citation_key.as_str())) {
+                assert!(warned("Approximate type: misc"));
+            }
+        }
+    }
+    Ok(())
+}

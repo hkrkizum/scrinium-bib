@@ -14,6 +14,37 @@ def pdf_active(desktop):
     return min(desktop.pixels(915, 94, 5, 2)) < 40
 
 
+def sort_titles(desktop):
+    def first(key):
+        desktop.copy("pending")
+        desktop.click(540, 265)
+        desktop.key("ctrl+c")
+        return desktop.clipboard() == key
+
+    desktop.wait("registration order", lambda: first("ridge"))
+    initial = desktop.pixels(985, 94, 125, 19)
+
+    def title_width():
+        path = desktop.db.with_name("library.toml")
+        if not path.exists():
+            return 0
+        settings = tomllib.loads(path.read_text(encoding="utf-8"))
+        columns = settings.get("list", {}).get("columns", [])
+        return next((c["width"] for c in columns if c["name"] == "title"), 0)
+
+    desktop.drag(649, 684, 232)
+    desktop.wait("title width without sorting", lambda: title_width() == 189)
+    if desktop.pixels(985, 94, 125, 19) != initial:
+        raise AssertionError("Resizing a heading changed the active sort")
+    desktop.click(528, 233)
+    desktop.wait("title order", lambda: desktop.pixels(985, 94, 125, 19) != initial)
+    desktop.click(528, 233)
+    desktop.wait("descending title", lambda: first("forest"))
+    desktop.key("ctrl+0")
+    desktop.wait("reset order", lambda: first("ridge"))
+    print("Heading sort, reverse and keyboard reset passed")
+
+
 def save_view(desktop, title):
     path = desktop.db.with_name("library.toml")
 
@@ -31,6 +62,8 @@ def save_view(desktop, title):
     desktop.click(920, 216)  # Without a PDF
     desktop.wait("PDF filter active", lambda: pdf_active(desktop))
     desktop.wait("matching title", lambda: min(desktop.pixels(500, 255, 42, 17)) < 100)
+    desktop.click(528, 233)
+    desktop.click(528, 233)
     open_panel(desktop)
     desktop.click(887, 510)
     desktop.wait("name input", lambda: min(desktop.pixels(1023, 502, 6, 5)) < 40)
@@ -42,6 +75,7 @@ def save_view(desktop, title):
         filters["term"] != title
         or filters["field"] != "title"
         or filters["pdf"] != "without"
+        or filters["sort"] != "column_title_descending"
     ):
         raise AssertionError("Unexpected saved view filters")
     desktop.key("Escape")

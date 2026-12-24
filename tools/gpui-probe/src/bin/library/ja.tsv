@@ -116,8 +116,10 @@ pdf-without	PDF なし
 pdf-filter-empty	「PDF すべて」に戻すか，検索条件を変更してください。
 searching	検索中…
 registered-order	登録順
-year-order	出版年順
-title-order	表題順
+sort-ascending	昇順
+sort-descending	降順
+sort-reverse	順序を反転
+sort-original-title	表題（原文順）
 save	登録する
 saving	保存中…
 saved	登録しました

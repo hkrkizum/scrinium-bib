@@ -1,7 +1,9 @@
 //! Build a complete output batch without navigating the library.
+mod identity;
 #[cfg(test)]
 mod tests;
 mod view;
+pub(super) use self::identity::{rebind, targets};
 
 use std::{
     collections::HashMap,
@@ -36,10 +38,10 @@ pub(super) fn text(key: &'static str) -> &'static str {
 }
 
 #[derive(Clone)]
-enum Target {
+pub(super) enum Target {
     Collection(Label),
-    Saved(String, String),
-    View(String, SavedView),
+    Saved(String, String, Option<String>),
+    View(String, SavedView, Option<String>),
 }
 
 // The originating query is independent of later selections in the main window.
@@ -63,16 +65,20 @@ impl Source {
                 name,
                 filters: collection_filters(&self.query, label).ok()?,
             },
-            Target::Saved(_, _) => {
+            Target::Saved(_, _, id) => {
                 let mut query = self.query.clone();
                 query.field = SearchField::Advanced;
                 query.term.clear();
-                Origin::Search {
+                Origin::NamedSearch {
+                    id: id.clone()?,
                     name,
                     filters: Filters::capture(&query, self.scope.as_ref()).ok()?,
                 }
             }
-            Target::View(..) => Origin::View(name),
+            Target::View(_, _, id) => Origin::NamedView {
+                name,
+                id: id.clone()?,
+            },
         })
     }
 
@@ -150,19 +156,18 @@ pub(super) fn live_ids(path: &Path, origin: &Origin) -> Result<Vec<ReferenceId>,
     }
     let filters = match origin {
         Origin::Collection { filters, .. } => filters.clone(),
-        Origin::Search { name, filters } => {
+        Origin::Search { .. } | Origin::View(_) => return Err("batch-unbound"),
+        Origin::NamedSearch { filters, .. } => {
             let cfg = config::library(path).map_err(|_| "batch-settings")?;
+            let name = origin.current_name(&cfg).ok_or("batch-changed")?;
             let expression = cfg.searches.get(name).ok_or("batch-changed")?;
             let query = search_query(&filters.query(), expression)?;
             return read_ids(path, query, None, Some(filters), LIMIT);
         }
-        Origin::View(name) => {
-            config::library(path)
-                .map_err(|_| "batch-settings")?
-                .views
-                .remove(name)
-                .ok_or("batch-changed")?
-                .filters
+        Origin::NamedView { .. } => {
+            let cfg = config::library(path).map_err(|_| "batch-settings")?;
+            let name = origin.current_name(&cfg).ok_or("batch-changed")?;
+            cfg.views.get(name).ok_or("batch-changed")?.filters.clone()
         }
     };
     if !filters.searchable() {
@@ -172,10 +177,10 @@ pub(super) fn live_ids(path: &Path, origin: &Origin) -> Result<Vec<ReferenceId>,
 }
 
 impl Target {
-    fn name(&self) -> &str {
+    pub(super) fn name(&self) -> &str {
         match self {
             Self::Collection(label) => &label.name,
-            Self::Saved(name, _) | Self::View(name, _) => name,
+            Self::Saved(name, ..) | Self::View(name, ..) => name,
         }
     }
 
@@ -194,18 +199,18 @@ impl Target {
                 let filters = collection_filters(applied, item)?;
                 read_ids(path, filters.query(), Some(item), None, limit)?
             }
-            Self::Saved(name, expression) => {
+            Self::Saved(_, expression, _) => {
                 let settings = config::library(path).map_err(|_| "batch-settings")?;
-                if settings.searches.get(name) != Some(expression)
+                if !self.matches(&settings)
                     || applied.scope != scope.map_or(Scope::All, |item| Scope::Label(item.id))
                 {
                     return Err("batch-changed");
                 }
                 read_ids(path, search_query(applied, expression)?, scope, None, limit)?
             }
-            Self::View(name, definition) => {
+            Self::View(_, definition, _) => {
                 let settings = config::library(path).map_err(|_| "batch-settings")?;
-                if settings.views.get(name) != Some(definition) {
+                if !self.matches(&settings) {
                     return Err("batch-changed");
                 }
                 if !definition.filters.searchable() {
@@ -258,22 +263,8 @@ impl Picker {
 
     fn load_searches(&mut self, cx: &mut Context<Self>) {
         let path = self.db.clone();
-        let settings = cx.background_spawn(async move {
-            config::library(&path).map(|cfg| {
-                let searches = cfg
-                    .searches
-                    .into_iter()
-                    .map(|(name, expr)| Target::Saved(name, expr))
-                    .collect();
-                let views = cfg
-                    .views
-                    .into_iter()
-                    .filter(|(_, view)| view.filters.active())
-                    .map(|(name, view)| Target::View(name, view))
-                    .collect();
-                (searches, views)
-            })
-        });
+        let settings =
+            cx.background_spawn(async move { config::library(&path).map(|cfg| targets(&cfg)) });
         cx.spawn(async move |view, cx| {
             let entries = settings.await;
             // Closing this dialog discards any pending read.
@@ -308,14 +299,19 @@ impl Picker {
         self.busy = true;
         self.failure = None;
         cx.notify();
-        let source = Source {
-            target: target.clone(),
+        let db = self.db.clone();
+        let mut source = Source {
+            target,
             query: self.query.clone(),
             scope: self.scope.clone(),
         };
-        let (db, query, scope) = (self.db.clone(), self.query.clone(), self.scope.clone());
-        let task =
-            cx.background_spawn(async move { target.read(&db, &query, scope.as_ref(), LIMIT) });
+        let task = cx.background_spawn(async move {
+            let ids = source
+                .target
+                .read(&db, &source.query, source.scope.as_ref(), LIMIT)?;
+            source.target.bind(&db)?;
+            Ok((ids, source))
+        });
         cx.spawn_in(window, async move |view, cx| {
             let result = task.await;
             // Never open a new window after cancellation or a library switch.
@@ -323,7 +319,7 @@ impl Picker {
                 this.busy = false;
                 match result {
                     Err(key) => this.failure = Some(key),
-                    Ok(ids) => {
+                    Ok((ids, source)) => {
                         let opened = this.owner.update(cx, |main, cx| {
                             if !window.has_active_dialog(cx)
                                 || !main.can_batch()

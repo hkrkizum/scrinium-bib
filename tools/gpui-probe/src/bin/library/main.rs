@@ -285,12 +285,11 @@ impl LibraryView {
         database: PathBuf,
         worker: Worker,
         events: async_channel::Receiver<Event>,
-        editor_settings: EditorSettings,
-        layout: layout::Layout,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let prefs = config::Preferences::read_or_warn(&database, window, cx);
+        let (prefs, editor_settings, layout) =
+            config::Preferences::read_or_warn(&database, window, cx);
         let field = prefs.app.search();
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(label(field.labels().1)));
         // Enter is only a search shortcut. Registration requires the save button.
@@ -422,22 +421,33 @@ impl LibraryView {
     }
 
     fn refresh_library(&mut self, cx: &mut Context<Self>) {
+        config::changes::changed(&self.database);
         self.attachments = None;
         self.reload_in_place(cx);
         self.sync_attachments(cx);
     }
 
     fn load(&mut self, offset: u32, cx: &mut Context<Self>) {
+        self.request_index(offset, false, cx);
+    }
+
+    fn resort(&mut self, cx: &mut Context<Self>) {
+        self.request_index(0, true, cx);
+    }
+
+    fn request_index(&mut self, offset: u32, reordered: bool, cx: &mut Context<Self>) {
         self.classification.selection.cancel_delete();
-        self.query.generation += 1;
+        self.results.restart(&mut self.query.generation, reordered);
         self.query.offset = offset;
         self.results.anchor = None;
-        self.results.ready = false;
         self.results.pending = false;
         self.inspector.refresh(self.selected, self.edit_id());
         self.results.notice = None;
         self.results.rows.clear();
         self.search_error = self.send(Command::Index(self.query.clone())).err();
+        if self.search_error.is_some() {
+            self.results.reordering = false;
+        }
         if self.search_error.is_some() && self.inspector.pending().is_some() {
             self.inspector.failed();
         }
@@ -467,6 +477,7 @@ impl LibraryView {
                 files::AttachmentsChanged::Finished(saved) => {
                     this.copying = this.copying.saturating_sub(1);
                     if *saved {
+                        config::changes::changed(&this.database);
                         this.reload_in_place(cx);
                     } else {
                         this.results.notice = Some("attachment-failure");
@@ -754,6 +765,7 @@ impl LibraryView {
         let resume = self.finished_save(&event);
         match event {
             Event::Registered(Ok(id)) | Event::Edited(Ok(id)) => {
+                config::changes::changed(&self.database);
                 let message = if self.editing.is_some() {
                     "edited"
                 } else {
@@ -799,6 +811,7 @@ impl LibraryView {
             }
 
             Event::Index { generation, result } if generation == self.query.generation => {
+                self.results.reordering = false;
                 if let Ok(index) = result {
                     if !self.opened {
                         self.on_opened(window, cx);
@@ -980,8 +993,6 @@ fn launch() -> Result<(), &'static str> {
 }
 
 fn open_library(path: PathBuf, cx: &mut App) {
-    let editor_settings = EditorSettings::load(&path);
-    let layout = layout::Layout::load(&path);
     let Ok((worker, events)) = Worker::start(path.clone()) else {
         eprintln!("Library worker unavailable.");
         cx.quit();
@@ -998,7 +1009,7 @@ fn open_library(path: PathBuf, cx: &mut App) {
     };
     let opening = gpui_kit::open_window(options, cx, move |window, cx| {
         window.set_window_title(&format!("Scrinium Bib - {}", path.display()));
-        cx.new(|cx| LibraryView::new(path, worker, events, editor_settings, layout, window, cx))
+        cx.new(|cx| LibraryView::new(path, worker, events, window, cx))
     });
     cx.spawn(async move |_| {
         if opening.await.is_err() {

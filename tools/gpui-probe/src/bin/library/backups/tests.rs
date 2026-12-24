@@ -185,3 +185,23 @@ fn full_backup_reminders_use_pdf_content_including_missing_references() {
     };
     assert_eq!(Coverage::between(&current, Some(&full)).count, 4);
 }
+
+#[test]
+fn idle_timer_skips_work_without_missing_the_next_reminder_or_auto_backup() {
+    let mut app = crate::config::AppConfig::default();
+    app.backup.idle_minutes = 1;
+    let due = Duration::from_secs(60);
+    assert!(idle_request(&app, Duration::from_secs(59), false).is_none());
+    assert_eq!(
+        idle_request(&app, due, false),
+        Some((app.backup.clone(), true))
+    );
+    assert!(idle_request(&app, due, true).is_none());
+    app.notifications = false;
+    assert!(idle_request(&app, due, false).is_none());
+    app.backup.directory = PathBuf::from("backups");
+    assert_eq!(
+        idle_request(&app, due, true),
+        Some((app.backup.clone(), false))
+    );
+}

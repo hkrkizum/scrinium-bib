@@ -1,7 +1,7 @@
 //! Frozen manuscript order and page locators, independent of a live query.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     io,
     path::Path,
 };
@@ -18,12 +18,25 @@ use sha2::{Digest, Sha256};
 
 use crate::saved_views::Origin;
 
-const MAX_WORKS: usize = 1000;
+/// Includes repeated citations. This is also the upper bound for a single site.
+pub(crate) const MAX_WORKS: usize = 1000;
+
+/// Indices where a new citation site starts. The first site is implicit.
+pub(crate) type Sites = BTreeSet<usize>;
+
+/// Generate a library-local identifier independent of a display name.
+pub(crate) fn new_identity() -> io::Result<String> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(|error| io::Error::other(error.to_string()))?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
 
 /// Pin the order, locators and style revision without copying library records.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Paper {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) identity: Option<String>,
     pub(crate) entries: Vec<Entry>,
     pub(crate) style: String,
     pub(crate) revision: String,
@@ -38,6 +51,9 @@ pub(crate) struct Entry {
     pub(crate) id: i64,
     pub(crate) key: String,
     pub(crate) page: String,
+    /// Absent on older manuscripts: all citations belong to one group.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) new_site: bool,
     fingerprint: String,
 }
 
@@ -47,6 +63,7 @@ pub(crate) struct Entry {
 pub(crate) struct Review {
     pub(crate) works: Vec<Reference>,
     pub(crate) pages: Vec<String>,
+    pub(crate) sites: Sites,
     pub(crate) missing: Vec<String>,
     pub(crate) changed: Vec<String>,
     pub(crate) renamed: Vec<(String, String)>,
@@ -57,39 +74,63 @@ pub(crate) struct Review {
 impl Paper {
     /// Validate the entire selection before reading or replacing a manuscript.
     pub(crate) fn valid(&self) -> bool {
-        let mut ids = HashSet::new();
+        let mut ids = HashMap::new();
+        let mut group = HashSet::new();
         let mut keys = HashSet::new();
         (1..=MAX_WORKS).contains(&self.entries.len())
+            && self.identity.as_deref().is_none_or(|id| {
+                id.len() == 32
+                    && id
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            })
             && valid_id(&self.style)
             && valid_revision(&self.revision)
             && (self.locale.is_empty() || valid_locale(&self.locale))
             && self.origin.as_ref().is_none_or(Origin::valid)
-            && self.entries.iter().all(|entry| {
-                entry.id > 0
-                    && ids.insert(entry.id)
+            && self.entries.iter().enumerate().all(|(i, entry)| {
+                if entry.new_site {
+                    if i == 0 {
+                        return false;
+                    }
+                    group.clear();
+                }
+                let identity = (&entry.key, &entry.fingerprint);
+                let consistent = match ids.insert(entry.id, identity) {
+                    Some(earlier) => earlier == identity,
+                    None => keys.insert(&entry.key),
+                };
+                consistent
+                    && entry.id > 0
+                    && group.insert(entry.id)
                     && CitationKey::new(&entry.key).is_some()
-                    && keys.insert(&entry.key)
                     && !entry.page.contains(char::is_control)
                     && valid_revision(&entry.fingerprint)
             })
     }
 
-    /// Save one page locator (possibly empty) per selected work, in order.
+    /// Save each occurrence in order with its own optional page locator.
     pub(crate) fn capture(
         works: &[Reference],
         pages: &[String],
+        sites: &Sites,
         style: &str,
         revision: &str,
         locale: &str,
         origin: Option<Origin>,
     ) -> Option<Self> {
-        if works.len() != pages.len() || works.len() > MAX_WORKS {
+        if works.len() != pages.len()
+            || works.len() > MAX_WORKS
+            || sites.last().is_some_and(|i| *i >= works.len())
+        {
             return None;
         }
         let entries = works
             .iter()
             .zip(pages)
-            .map(|(work, page)| Entry {
+            .enumerate()
+            .map(|(i, (work, page))| Entry {
+                new_site: sites.contains(&i),
                 id: work.id.0,
                 key: work.citation_key.as_str().into(),
                 page: page.clone(),
@@ -97,6 +138,7 @@ impl Paper {
             })
             .collect();
         let paper = Self {
+            identity: None,
             entries,
             style: style.into(),
             revision: revision.into(),
@@ -113,8 +155,13 @@ impl Paper {
         if !self.valid() || live.is_some_and(|ids| ids.len() > MAX_WORKS) {
             return Err(invalid());
         }
-        let mut ids: Vec<_> = self.entries.iter().map(|e| ReferenceId(e.id)).collect();
-        let saved: HashSet<_> = ids.iter().copied().collect();
+        let mut saved = HashSet::new();
+        let mut ids: Vec<_> = self
+            .entries
+            .iter()
+            .map(|e| ReferenceId(e.id))
+            .filter(|id| saved.insert(*id))
+            .collect();
         let mut current = HashSet::new();
         for &id in live.unwrap_or_default() {
             if id.0 <= 0 || !current.insert(id) {
@@ -130,29 +177,41 @@ impl Paper {
             .map(|work| (work.id, work))
             .collect();
         let mut review = Review::default();
+        let mut seen = HashSet::new();
+        let mut boundary = false;
         for entry in &self.entries {
+            boundary |= entry.new_site;
             let id = ReferenceId(entry.id);
-            let Some(work) = active.remove(&id) else {
+            let first = seen.insert(id);
+            let Some(work) = active.get(&id) else {
                 if current.contains(&id) {
                     return Err(invalid());
                 }
-                review.missing.push(entry.key.clone());
+                if first {
+                    review.missing.push(entry.key.clone());
+                }
                 continue;
             };
-            let key = work.citation_key.as_str();
-            if key != entry.key {
-                review.renamed.push((entry.key.clone(), key.into()));
+            if first {
+                let key = work.citation_key.as_str();
+                if key != entry.key {
+                    review.renamed.push((entry.key.clone(), key.into()));
+                }
+                if entry.fingerprint != fingerprint(&work.bibliography) {
+                    review.changed.push(key.into());
+                }
+                if live.is_some() && !current.contains(&id) {
+                    review.departed.push(key.into());
+                }
             }
-            if entry.fingerprint != fingerprint(&work.bibliography) {
-                review.changed.push(key.into());
+            if boundary && !review.works.is_empty() {
+                review.sites.insert(review.works.len());
             }
-            if live.is_some() && !current.contains(&id) {
-                review.departed.push(key.into());
-            }
-            review.works.push(work);
+            boundary = false;
+            review.works.push(work.clone());
             review.pages.push(entry.page.clone());
         }
-        for id in &ids[self.entries.len()..] {
+        for id in &ids[saved.len()..] {
             review.added.push(active.remove(id).ok_or_else(invalid)?);
         }
         Ok(review)
@@ -205,10 +264,12 @@ fn fingerprint(data: &Bibliography) -> String {
 /// A valid library setting with no live source or identifying data.
 pub(crate) fn sample_paper() -> Paper {
     Paper {
+        identity: None,
         entries: vec![Entry {
             id: 1,
             key: "example".into(),
             page: "145".into(),
+            new_site: false,
             fingerprint: "1".repeat(64),
         }],
         style: "http://www.zotero.org/styles/apa".into(),
@@ -248,7 +309,15 @@ mod tests {
     }
 
     fn capture(works: &[Reference], pages: &[String]) -> Option<Paper> {
-        Paper::capture(works, pages, "style-id", &"b".repeat(64), "ja-JP", None)
+        Paper::capture(
+            works,
+            pages,
+            &Sites::new(),
+            "style-id",
+            &"b".repeat(64),
+            "ja-JP",
+            None,
+        )
     }
 
     #[test]

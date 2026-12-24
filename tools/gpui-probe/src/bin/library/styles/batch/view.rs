@@ -7,7 +7,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex, v_flex,
 };
-use reference_application::{PdfFilter, SearchSort};
+use reference_application::PdfFilter;
 use reference_domain::LabelKind;
 
 use super::{Picker, Section, Target, text};
@@ -52,8 +52,8 @@ impl Picker {
     fn row(&self, source: Section, index: usize, cx: &Context<Self>) -> Option<Div> {
         let target = self.targets(source).get(index)?;
         let (id, hint) = match target {
-            Target::Saved(name, expr) => ("batch-query", format!("{name}\n{expr}")),
-            Target::View(name, view) => (
+            Target::Saved(name, expr, _) => ("batch-query", format!("{name}\n{expr}")),
+            Target::View(name, view, _) => (
                 "batch-view",
                 format!("{name}\n{}", view.filters.query().term),
             ),
@@ -152,11 +152,7 @@ impl Render for Picker {
             PdfFilter::With => "pdf-with",
             PdfFilter::Without => "pdf-without",
         });
-        let sort = label(match self.query.sort {
-            SearchSort::Registration => "registered-order",
-            SearchSort::Title => "title-order",
-            SearchSort::YearDescending => "year-order",
-        });
+        let sort = crate::view::sort::caption(self.query.sort);
         v_flex()
             .w_full()
             .gap_3()

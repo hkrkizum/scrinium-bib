@@ -33,6 +33,7 @@ pub(super) fn check_schema(tx: &Transaction<'_>, initialize: bool) -> Result<()>
                 if missing || !index::aligned(tx)? {
                     index::rebuild(tx)?;
                 } else {
+                    crate::sort::ensure_indexes(tx)?;
                     index::remember_schema(tx)?;
                 }
             }
@@ -58,6 +59,7 @@ pub(super) fn check_schema(tx: &Transaction<'_>, initialize: bool) -> Result<()>
             tx.execute_batch(step)?;
         }
     }
+    crate::sort::ensure_indexes(tx)?;
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     index::remember_schema(tx)?;
     Ok(())

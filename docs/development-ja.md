@@ -159,9 +159,9 @@ cargo nextest run --locked --manifest-path tools/gpui-probe/Cargo.toml --feature
 | シナリオ | 確認すること |
 | --- | --- |
 | [登録と検索](../tests/test_library_e2e.py) | 架空の文献を 2 件登録し，アプリを終了します。再起動後にそれぞれの表題で検索し，コピーした引用キーと照合します。 |
-| [保存ビュー](../tests/test_views_e2e.py) | 表題と PDF 条件を保存し，再起動後に検索し直した結果を確かめます。 |
-| [原稿と書き出し](../tests/test_writing_e2e.py) | 原稿と引用ページを保存して再開し，コピーしたキーと CSL JSON の一致，上書きの拒否を確認します。 |
-| [バックアップと復元](../tests/test_recovery_e2e.py) | 完全バックアップを作り，空でない復元先の拒否と別フォルダーへの復元を確認します。両方の DB の整合性と文献を照合し，復元先を開いて引用キーをコピーします。 |
+| [保存ビュー](../tests/test_views_e2e.py) | 表題列の幅変更と並べ替えを区別し，逆順と Ctrl+0 を試します。PDF 条件と並び順を保存して再起動後の結果を確かめます。 |
+| [原稿と書き出し](../tests/test_writing_e2e.py) | 未保存の原稿を開いたまま一覧で並べ替え，再引用と引用位置ごとのページを確かめます。コピーしたキーと CSL JSON の一致，上書きの拒否を確認します。 |
+| [バックアップと復元](../tests/test_recovery_e2e.py) | 完全バックアップを作り，空でない復元先の拒否と別フォルダーへの復元を確認します。元の DB，設定，PDF を退避した上で，復元したビューと原稿を開き，添付と再生成した書誌をバイト単位で照合します。登録した元の出力先だけが書誌訂正に追随することも確かめます。 |
 | [画面のフォント](../tests/test_font_e2e.py) | 書体を検索して見本を確認し，取消と保存を試します。見出しの描画を変更前後と再起動後で比較し，未導入の書体を指定したときの表示も確認します。 |
 
 ウィンドウの操作には描画領域 1,600 × 890 px とデスクトップ用シェルのフォントを使います。画面構成を変更したときは，失敗した操作に対応する位置と待機条件を確認してください。Windows の日本語入力，表示倍率や GPU の違いは対象の実機で確認します。
@@ -170,7 +170,19 @@ cargo nextest run --locked --manifest-path tools/gpui-probe/Cargo.toml --feature
 
 [Quarto CLI](https://quarto.org/docs/get-started/) を用意し，`mise run test:quarto` を実行します。PATH にない場合は `QUARTO_BIN` に実行ファイルの絶対パスを指定してください。通常のビルドや書誌ファイルの保存に Quarto は不要です。
 
-[検証用の原稿](../tests/fixtures/smoke.qmd)と Rust のエクスポーターが生成した JSON を使います。書誌の訂正前後で HTML と DOCX を生成し，本文 3 か所の延べ 4 引用と，文献表 3 件の対応を調べます。試験に使うのは架空の文献です。
+[検証用の原稿](../tests/fixtures/smoke.qmd)と Rust が生成した CSL JSON，BibLaTeX，BibTeX を使います。書誌の訂正前後で HTML と DOCX を生成し，本文 3 か所の延べ 4 引用と，文献表 3 件の対応を調べます。試験に使うのは架空の文献です。
+
+Pandoc の citeproc を直接試す場合は，`cargo build --locked -p reference-citation --example quarto_fixture` の後に `python3 tests/test_quarto.py target/debug/examples/quarto_fixture --pandoc` を実行します。
+
+### 識別子の問い合わせを確認する
+
+通常のテストは固定した応答で，識別子の不一致，応答サイズ，重複の検出，確認前の DB への書込がないことを検査します。公開された識別子で Crossref と PubMed への実際の通信を試すには，デスクトップ用シェルで次を実行します。
+
+```nu
+with-env {SCRINIUM_TEST_LOOKUP: "1"} {
+    cargo nextest run --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib opt_in_live_lookup
+}
+```
 
 ## Linux と Windows の x64 版をビルドする
 

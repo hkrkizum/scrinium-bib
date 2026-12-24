@@ -392,16 +392,10 @@ impl Settings {
             ))
             .child(line(
                 "prefs-sort",
-                choices(
-                    cx,
-                    app.default_sort.as_str(),
-                    [
-                        ("registered-order", "registration"),
-                        ("year-order", "year"),
-                        ("title-order", "title"),
-                    ],
-                    |p, v| p.app.default_sort = v.into(),
-                ),
+                crate::view::sort::menu(app.sort(), cx, |this, sort, cx| {
+                    this.form.prefs.app.default_sort = crate::config::order::code(sort);
+                    this.changed(cx);
+                }),
             ))
             .child(line(
                 "prefs-search",

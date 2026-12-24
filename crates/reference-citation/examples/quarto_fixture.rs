@@ -17,6 +17,13 @@ fn main() -> TestResult {
         _ => return Err("Expected original or corrected".into()),
     };
 
+    let format = match args.next() {
+        Some(arg) => serde_json::from_value(serde_json::Value::String(
+            arg.into_string().map_err(|_| "Invalid format")?,
+        ))?,
+        None => quarto::Format::CslJson,
+    };
+
     let mut works = Vec::new();
     for (index, fixture) in fixtures()?.into_iter().enumerate() {
         let mut bibliography = fixture.bibliography();
@@ -34,6 +41,6 @@ fn main() -> TestResult {
             bibliography,
         });
     }
-    quarto::prepare(&works)?.save(&path)?;
+    quarto::prepare_as(&works, format)?.save(&path)?;
     Ok(())
 }

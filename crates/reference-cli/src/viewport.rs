@@ -5,7 +5,8 @@ use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use reference_application::{
-    Library, ListIndex, ListPdf, ListRow, ListScope, SearchFilter, SearchSort,
+    Library, ListIndex, ListPdf, ListRow, ListScope, SearchFilter, SearchSort, SortColumn,
+    SortDirection,
 };
 use reference_domain::ReferenceId;
 use reference_storage::SqliteStore;
@@ -150,6 +151,7 @@ pub(super) fn measure(
         return Err("unexpected IDs before scrolling".into());
     }
     scroll(library, &index, repeats)?;
+    columns(library, &all, repeats)?;
     let mut details = Vec::new();
     for i in 0..repeats {
         let id = all[(all.len() / 2 + i as usize) % all.len()];
@@ -194,6 +196,99 @@ fn scroll(library: &mut Library<SqliteStore>, index: &ListIndex, repeats: u32) -
             verify_rows(index, ids, &rows)?;
         }
         report(&format!("list_rows_{name}"), size, samples);
+    }
+    Ok(())
+}
+// Fixture-only keys, independent of the SQL ordering implementation. Stable
+// sorting keeps IDs ascending when the key is repeated or absent.
+fn column_key(column: SortColumn, id: ReferenceId) -> String {
+    let n = id.0 as u32;
+    let s = slot(n);
+    match column {
+        SortColumn::Title => bibliography(n, false).title.to_lowercase(),
+        SortColumn::Year => (1986 + s / 20 % 40).to_string(),
+        SortColumn::Lead => format!("a{}", s % 100),
+        SortColumn::Publication => format!("journal {}", s % 23),
+        SortColumn::Tag => format!("{}{}", s / 10 % 2, s % 10),
+        SortColumn::Key | SortColumn::Pmid => format!("{n:08}"),
+        SortColumn::Doi => n.to_string(),
+        SortColumn::Type
+        | SortColumn::Volume
+        | SortColumn::Issue
+        | SortColumn::Pages
+        | SortColumn::Pdf => String::new(),
+    }
+}
+
+fn columns(library: &mut Library<SqliteStore>, all: &[ReferenceId], repeats: u32) -> Result {
+    let clear = SearchFilter::TitleContains("");
+    let filtered = SearchFilter::TitleContains("phq-9");
+    for column in SortColumn::ALL {
+        for (direction, suffix) in [
+            (SortDirection::Ascending, "asc"),
+            (SortDirection::Descending, "desc"),
+        ] {
+            let name = format!("{}_{}", column.field(), suffix);
+            let mut expected = all.to_vec();
+            if direction == SortDirection::Ascending {
+                expected.sort_by_cached_key(|id| column_key(column, *id));
+            } else {
+                expected.sort_by_cached_key(|id| Reverse(column_key(column, *id)));
+            }
+            let mut query = request(clear, 0, 0);
+            query.sort = SearchSort::Column(column, direction);
+            let mut indices = Vec::new();
+            let mut combined = Vec::new();
+            for generation in 1..=repeats {
+                query.generation = u64::from(generation);
+                let start = Instant::now();
+                let index = library.list_index(query, ListScope::Active(None))?;
+                indices.push(start.elapsed());
+                let ids = &index.ids[prefetch(0, index.ids.len())];
+                let rows = library.list_rows(ids, false)?;
+                combined.push(start.elapsed());
+                if index.ids != expected {
+                    return Err(format!("unexpected ordering for {name}").into());
+                }
+                verify_rows(&index, ids, &rows)?;
+            }
+            println!("first_order_{name}_ms={:.3}", ms(indices[0]));
+            report(&format!("order_{name}"), all.len(), indices);
+            report(
+                &format!("rows_{name}"),
+                prefetch(0, all.len()).len(),
+                combined,
+            );
+            let mut pages = Vec::new();
+            for offset in [0, all.len() / 2] {
+                query.offset = offset as u32;
+                let start = Instant::now();
+                let result = library.browse(query, None)?;
+                pages.push(start.elapsed());
+                let end = (offset + PAGE as usize).min(all.len());
+                crate::verify(
+                    &result,
+                    all.len() as u32,
+                    &expected[offset..end],
+                    query.generation,
+                )?;
+            }
+            query.offset = 0;
+            query.filter = filtered;
+            expected.retain(|id| slot(id.0 as u32).is_multiple_of(10));
+            let start = Instant::now();
+            let actual = library.list_index(query, ListScope::Active(None))?;
+            let elapsed = start.elapsed();
+            if actual.ids != expected {
+                return Err(format!("wrong filtered order for {name}").into());
+            }
+            println!(
+                "check_{name} first_ms={:.3} middle_ms={:.3} phq_ms={:.3}",
+                ms(pages[0]),
+                ms(pages[1]),
+                ms(elapsed)
+            );
+        }
     }
     Ok(())
 }

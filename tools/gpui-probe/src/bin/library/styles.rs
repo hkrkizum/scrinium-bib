@@ -16,6 +16,7 @@ mod repository;
 #[cfg(test)]
 mod tests;
 mod text;
+mod updates;
 mod view;
 mod writing;
 
@@ -49,6 +50,7 @@ struct Choice {
 
 #[derive(Default)]
 pub(super) struct Session {
+    updates: Option<gpui::Task<()>>,
     active: Option<(AnyWindowHandle, WeakEntity<Manager>)>,
     once: Option<Choice>,
     opening: bool,
@@ -73,6 +75,7 @@ struct Runtime {
     main: AnyWindowHandle,
     batch: Option<batch::Source>,
     paper: Option<writing::Active>,
+    checkpoint: Option<writing::Checkpoint>,
     rendered_revision: String,
     loaded: bool,
     generation: u64,
@@ -100,7 +103,7 @@ fn copy(doc: Document, id: &str, sample: bool, warnings: bool, cx: &mut App) -> 
 impl LibraryView {
     fn style_selection(&self) -> model::Selection {
         model::Selection::new(
-            self.query.generation,
+            self.results.source_revision,
             &self.results.picks.ids,
             self.selected,
         )
@@ -127,6 +130,7 @@ impl Action {
                     | Self::Open(_)
                     | Self::Item(_)
                     | Self::Move(_, _)
+                    | Self::Site(_)
                     | Self::Sample(_)
             )
     }
@@ -141,10 +145,10 @@ impl Manager {
         self.owner.upgrade().is_none_or(|owner| {
             let main = owner.read(cx);
             main.database != self.db
-                || !main.results.ready
+                || !main.results.citation_ready()
                 || main.in_trash()
                 || !selection.matches(
-                    main.query.generation,
+                    main.results.source_revision,
                     &main.results.picks.ids,
                     main.selected,
                 )
@@ -218,6 +222,7 @@ impl Manager {
             item: 0,
             works: vec![],
             pages: vec![],
+            sites: Default::default(),
             sample: true,
             sample_kind: None,
             catalog: None,
@@ -240,6 +245,7 @@ impl Manager {
                 main,
                 batch: None,
                 paper: None,
+                checkpoint: None,
                 rendered_revision: String::new(),
                 loaded: false,
                 generation: 0,
@@ -285,6 +291,33 @@ impl Manager {
             cx.notify();
             return;
         }
+        if self.dirty() && intent.replaces(&self.works, &ids, batch.is_some()) {
+            let owner = cx.weak_entity();
+            self.protect(window, cx, move |window, cx, saved| {
+                let intent = match (intent, saved) {
+                    (writing::Reload::Reconcile, None) => writing::Reload::Discard,
+                    (intent, _) => intent,
+                };
+                if let Some(owner) = owner.upgrade() {
+                    owner.update(cx, |manager, cx| {
+                        manager.reload_approved(ids, selection, batch, intent, window, cx);
+                    });
+                }
+            });
+            return;
+        }
+        self.reload_approved(ids, selection, batch, intent, window, cx);
+    }
+
+    fn reload_approved(
+        &mut self,
+        ids: Vec<ReferenceId>,
+        selection: model::Selection,
+        batch: Option<batch::Source>,
+        intent: writing::Reload,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // Retain the working copy after failed reads. It can still be recovered
         // by reloading, but cannot be rendered or published as current.
         self.runtime.loaded = false;
@@ -341,11 +374,24 @@ impl Manager {
                     return;
                 }
                 let keep = intent.retains_paper(sample, batch.is_some());
+                let discard = this
+                    .runtime
+                    .checkpoint
+                    .as_ref()
+                    .filter(|_| matches!(intent, writing::Reload::Discard));
                 let loaded = works.and_then(|fresh| {
-                    if sample || this.sample || (!keep && this.runtime.paper.is_some()) {
+                    if let Some(saved) = discard {
+                        saved.reconcile(fresh)
+                    } else if sample || this.sample || !keep {
                         manuscript::reconcile(&[], &[], 0, fresh)
                     } else {
-                        manuscript::reconcile(&this.works, &this.pages, this.item, fresh)
+                        manuscript::reconcile_sites(
+                            &this.works,
+                            &this.pages,
+                            &this.sites,
+                            this.item,
+                            fresh,
+                        )
                     }
                     .map_err(label)
                 });
@@ -356,6 +402,9 @@ impl Manager {
                     }
                     Ok(rows) => rows,
                 };
+                if let Some(saved) = discard {
+                    saved.restore_style(&mut this.selected, &mut this.locale);
+                }
                 this.runtime.loaded = true;
                 this.runtime.selection = selection;
                 if !keep {
@@ -365,7 +414,11 @@ impl Manager {
                 this.sample = sample;
                 this.sample_kind = None;
                 this.pages = selected.pages;
+                this.sites = selected.sites;
                 this.works = selected.works;
+                if !keep || this.runtime.checkpoint.is_none() {
+                    this.checkpoint();
+                }
                 this.activate_item(selected.item, window, cx);
                 for (name, keys) in [
                     ("style-added", selected.added),
@@ -409,6 +462,7 @@ impl Manager {
         let locale = self.locale.clone();
         let mut works = self.works.clone();
         let pages = self.pages.clone();
+        let mut sites = self.sites.clone();
         let revision = (id == self.default_id && !self.runtime.revision.is_empty())
             .then(|| self.runtime.revision.clone());
         self.busy = true;
@@ -434,6 +488,7 @@ impl Manager {
             let changed = revision.is_some_and(|r| r != current.revision && current.info.id == id);
             let pages = if let Some(sample) = example {
                 works = vec![sample.reference()?];
+                sites.clear();
                 Vec::new()
             } else {
                 pages
@@ -443,12 +498,12 @@ impl Manager {
             } else {
                 journals::apply(&mut works)?
             };
-            let mut primary = format(&current.xml, &locale, &works, &pages)?;
+            let mut primary = model::format_sites(&current.xml, &locale, &works, &pages, &sites)?;
             primary.warnings.extend(notes.clone());
             preflight::prepare(&mut primary, &works);
             let extra = other.map(|other| {
                 let style = catalog.resolve(&other)?;
-                let mut result = format(&style.xml, &locale, &works, &pages)?;
+                let mut result = model::format_sites(&style.xml, &locale, &works, &pages, &sites)?;
                 result.warnings.extend(notes);
                 preflight::prepare(&mut result, &works);
                 reference_citation::Result::Ok(result)
@@ -595,7 +650,15 @@ impl Manager {
                     } else if let Some(source) = &self.runtime.batch {
                         (Vec::new(), Some(source.clone()))
                     } else {
-                        (self.works.iter().map(|w| w.id).collect(), None)
+                        let mut seen = std::collections::HashSet::new();
+                        (
+                            self.works
+                                .iter()
+                                .map(|w| w.id)
+                                .filter(|id| seen.insert(*id))
+                                .collect(),
+                            None,
+                        )
                     };
                     self.reload(
                         ids,
@@ -642,13 +705,30 @@ impl Manager {
                     self.works = records;
                     self.sample_kind = one;
                     self.pages = vec![String::new(); self.works.len()];
+                    self.sites.clear();
                     self.activate_item(0, window, cx);
                     self.refresh(cx);
                 }
             }
             Action::Item(i) => self.activate_item(i, window, cx),
+            Action::Site(edit) => {
+                if !self.sample
+                    && self.plan.is_none()
+                    && self.editor.is_none()
+                    && let Some(item) =
+                        edit.apply(&mut self.works, &mut self.pages, &mut self.sites, self.item)
+                {
+                    self.activate_item(item, window, cx);
+                    self.refresh(cx);
+                }
+            }
             Action::Move(from, to) => {
                 if reorder(&mut self.works, &mut self.pages, from, to) {
+                    if !manuscript::valid_sites(&self.works, &self.sites) {
+                        reorder(&mut self.works, &mut self.pages, to, from);
+                        self.status = label("site-duplicate").into();
+                        return;
+                    }
                     self.activate_item(to, window, cx);
                     self.refresh(cx);
                 }

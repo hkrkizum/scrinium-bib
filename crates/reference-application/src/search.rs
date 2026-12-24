@@ -1,6 +1,6 @@
 use reference_domain::{Label, LabelId, Reference, ReferenceId};
 
-use crate::{Library, ReferenceStore, TrashEntry};
+use crate::{Library, ReferenceStore, SearchSort, TrashEntry};
 
 /// Select works by one public field.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -25,17 +25,6 @@ pub enum SearchFilter<'a> {
     TagContains(&'a str),
     /// Exact, case-sensitive spelling of a citation key.
     CitationKey(&'a str),
-}
-
-/// Ordering of works, with ties resolved by ascending library ID.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum SearchSort {
-    /// Oldest registration first.
-    Registration,
-    /// Original titles in ascending binary order.
-    Title,
-    /// Newest publication first, with unknown years last.
-    YearDescending,
 }
 
 /// A page requested for one committed input generation.

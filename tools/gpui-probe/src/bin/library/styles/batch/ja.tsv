@@ -19,3 +19,4 @@ batch-searching	該当する文献を検索しています…
 batch-view-hint	ビューの条件と順序を使います。
 batch-view-scope	ごみ箱のビューは対象外です。
 batch-no-views	「保存ビュー」で現在の表示を保存してください。
+batch-unbound	旧版の選択元を名前だけでは確認できません。保存した検索またはビューを指定し直してください。

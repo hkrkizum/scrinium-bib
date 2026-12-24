@@ -1,5 +1,7 @@
 //! Portable per-library settings are independent of machine preferences.
+pub(crate) mod changes;
 mod model;
+pub(crate) mod order;
 #[cfg(test)]
 mod tests;
 
@@ -85,7 +87,11 @@ fn stage(path: &Path, value: &impl Serialize) -> io::Result<tempfile::NamedTempF
 }
 
 pub(crate) fn app() -> io::Result<AppConfig> {
-    let app: AppConfig = load(&config_dir().join("config.toml"))?;
+    app_in(&config_dir())
+}
+
+fn app_in(dir: &Path) -> io::Result<AppConfig> {
+    let app: AppConfig = load(&dir.join("config.toml"))?;
     app.validate()?;
     Ok(app)
 }
@@ -98,7 +104,7 @@ pub(crate) fn library(db: &Path) -> io::Result<LibraryConfig> {
 
 // Old releases reject unfamiliar tables. Preserve the unmodified source,
 // including user comments, before the first write using these tables.
-fn preserve_settings(path: &Path) -> io::Result<()> {
+fn preserve_settings(path: &Path, suffix: &str) -> io::Result<()> {
     let Some(source) = legacy_text(path, MAX_BYTES)? else {
         return Ok(());
     };
@@ -111,7 +117,7 @@ fn preserve_settings(path: &Path) -> io::Result<()> {
     copy.as_file().sync_all()?;
     for index in 0..1000 {
         let mut dest = path.as_os_str().to_owned();
-        dest.push(".before-writing");
+        dest.push(suffix);
         if index != 0 {
             dest.push(format!(".{index}"));
         }
@@ -124,21 +130,49 @@ fn preserve_settings(path: &Path) -> io::Result<()> {
     Err(io::ErrorKind::AlreadyExists.into())
 }
 
+// The settings file itself is replaced atomically. Lock a stable sibling
+// through read, validation and both renames, including any rollback.
+// Leave the file in place so another process cannot lock a different inode.
+fn lock_settings(path: &Path) -> io::Result<fs::File> {
+    let mut path = path.as_os_str().to_owned();
+    path.push(".lock");
+    match fs::symlink_metadata(&path) {
+        Ok(info) if !info.is_file() => return Err(invalid()),
+        Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
+        _ => {}
+    }
+    let lock = fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)?;
+    lock.try_lock()?;
+    Ok(lock)
+}
+
 pub(crate) fn update_library(
     db: &Path,
     change: impl FnOnce(&mut LibraryConfig) -> io::Result<()>,
 ) -> io::Result<()> {
     let _guard = SAVING.lock().map_err(|_| invalid())?;
     let path = library_path(db);
+    let _file = lock_settings(&path)?;
     let mut value = library(db)?;
     let legacy = value.views.is_empty() && value.papers.is_empty();
+    let sorted = value.has_column_order();
+    let bound = value.has_source_ids();
     change(&mut value)?;
     value.validate()?;
     let staged = stage(&path, &value)?;
     if legacy && (!value.views.is_empty() || !value.papers.is_empty()) {
-        preserve_settings(&path)?;
+        preserve_settings(&path, ".before-writing")?;
+    } else if !sorted && value.has_column_order() {
+        preserve_settings(&path, ".before-column-sort")?;
+    } else if !bound && value.has_source_ids() {
+        preserve_settings(&path, ".before-source-ids")?;
     }
     staged.persist(path)?;
+    changes::changed(db);
     Ok(())
 }
 
@@ -169,9 +203,10 @@ fn favorite_in(dir: &Path, id: &str, favorite: bool) -> io::Result<()> {
         return Err(invalid());
     }
     let _guard = SAVING.lock().map_err(|_| invalid())?;
+    fs::create_dir_all(dir)?;
     let path = dir.join("config.toml");
-    let mut value: AppConfig = load(&path)?;
-    value.validate()?;
+    let _file = lock_settings(&path)?;
+    let mut value = app_in(dir)?;
     if value.style_favorites.iter().any(|item| item == id) == favorite {
         return Ok(());
     }
@@ -180,7 +215,6 @@ fn favorite_in(dir: &Path, id: &str, favorite: bool) -> io::Result<()> {
     } else {
         value.style_favorites.retain(|item| item != id);
     }
-    fs::create_dir_all(dir)?;
     stage(&path, &value)?.persist(path)?;
     Ok(())
 }
@@ -188,6 +222,13 @@ fn favorite_in(dir: &Path, id: &str, favorite: bool) -> io::Result<()> {
 // Only migrate readable settings. The original files remain available to
 // earlier releases, and future formats are never overwritten.
 pub(crate) fn migrate(db: &Path) -> io::Result<()> {
+    // Modern libraries have no legacy files. Avoid parsing the entire
+    // portable settings file a second time just to learn that fact.
+    if !crate::layout::Layout::legacy_path(db).try_exists()?
+        && !crate::editor_settings::EditorSettings::legacy_path(db).try_exists()?
+    {
+        return Ok(());
+    }
     let old = library(db)?;
     let list = if old.list.is_none() {
         crate::layout::Layout::legacy(db)?
@@ -215,27 +256,56 @@ pub(crate) fn migrate(db: &Path) -> io::Result<()> {
     })
 }
 
-pub(crate) fn save(db: &Path, next: Preferences) -> io::Result<Preferences> {
-    save_in(&config_dir(), db, next)
+/// Refresh the settings dialog from disk, including application preferences
+/// shared with other windows and libraries. Keep bulky named data out of drafts.
+pub(crate) fn settings(db: &Path) -> io::Result<Preferences> {
+    settings_in(&config_dir(), db)
 }
 
-fn save_in(dir: &Path, db: &Path, mut next: Preferences) -> io::Result<Preferences> {
+fn settings_in(dir: &Path, db: &Path) -> io::Result<Preferences> {
+    Ok(Preferences {
+        app: app_in(dir)?,
+        library: library(db)?.for_window(),
+    })
+}
+
+pub(crate) fn save(db: &Path, shown: &Preferences, next: Preferences) -> io::Result<Preferences> {
+    save_in(&config_dir(), db, shown, next)
+}
+
+fn save_in(
+    dir: &Path,
+    db: &Path,
+    shown: &Preferences,
+    mut next: Preferences,
+) -> io::Result<Preferences> {
     let _guard = SAVING.lock().map_err(|_| invalid())?;
-    next.library.inherit_data(library(db)?);
-    let app_file = dir.join("config.toml");
     let library_file = library_path(db);
-    let old: AppConfig = load(&app_file)?;
-    old.validate()?;
-    // The style manager can change favorites while Settings is still open.
-    next.app.style_favorites.clone_from(&old.style_favorites);
-    next.validate()?;
+    let _library = lock_settings(&library_file)?;
     fs::create_dir_all(dir)?;
+    let app_file = dir.join("config.toml");
+    let _app = lock_settings(&app_file)?;
+    let old = app_in(dir)?;
+    let current = library(db)?;
+    // Only the policy edited by this dialog can become stale. Favorites,
+    // style choices, named data and layouts have independent writers.
+    let mut expected = shown.app.clone();
+    expected.style_favorites.clone_from(&old.style_favorites);
+    if old != expected || !current.same_policy(&shown.library) {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    next.app.style_favorites.clone_from(&old.style_favorites);
+    next.library.inherit_data(current);
+    next.validate()?;
     let app = stage(&app_file, &next.app)?;
     let scoped = stage(&library_file, &next.library)?;
     let previous = app_file
         .try_exists()?
         .then(|| stage(&app_file, &old))
         .transpose()?;
+    if !old.default_sort.starts_with("column_") && next.app.default_sort.starts_with("column_") {
+        preserve_settings(&app_file, ".before-column-sort")?;
+    }
     app.persist(&app_file)?;
     if let Err(error) = scoped.persist(&library_file) {
         if let Some(backup) = previous {

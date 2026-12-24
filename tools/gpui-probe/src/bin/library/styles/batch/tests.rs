@@ -74,11 +74,11 @@ fn saved_expression_replaces_text_keeps_scope_and_rejects_changes_or_bad_filters
     })?;
     let mut query = active();
     query.scope = Scope::Label(tag.id);
-    let saved = Target::Saved("Lights".into(), expression.into());
+    let saved = Target::Saved("Lights".into(), expression.into(), None);
     assert_eq!(saved.read(&db, &query, Some(&tag), LIMIT)?, [a]);
     assert_eq!(saved.read(&db, &query, None, LIMIT), Err("batch-changed"));
     assert_eq!(query.term, "orbit");
-    let invalid = Target::Saved("Bad".into(), "year:never".into());
+    let invalid = Target::Saved("Bad".into(), "year:never".into(), None);
     assert_eq!(
         invalid.read(&db, &query, Some(&tag), LIMIT),
         Err("batch-invalid")
@@ -163,8 +163,10 @@ fn a_view_batch_uses_its_own_filters_and_live_ids_follow_new_members_and_renames
     let mut changed = active();
     changed.pdf = PdfFilter::With;
     changed.term = "Different".into();
+    let mut bound = Target::View("One".into(), saved, None);
+    bound.bind(&path)?;
     let source = Source {
-        target: Target::View("One".into(), saved),
+        target: bound,
         query: changed,
         scope: None,
     };
@@ -182,6 +184,7 @@ fn a_view_batch_uses_its_own_filters_and_live_ids_follow_new_members_and_renames
     assert!(live_ids(&path, &reopened)?.is_empty());
     config::update_library(&path, |cfg| {
         cfg.views.remove("One");
+        cfg.view_ids.remove("One");
         Ok(())
     })?;
     assert_eq!(live_ids(&path, &reopened), Err("batch-changed"));
@@ -215,8 +218,14 @@ fn manuscript_origins_preserve_collection_query_and_search_scope() -> TestResult
     assert_eq!(live_ids(&path, &origin)?, [first]);
     let mut query = active();
     query.scope = Scope::Label(group.id);
+    config::update_library(&path, |cfg| {
+        cfg.searches.insert("Light".into(), "title:Orbit".into());
+        Ok(())
+    })?;
+    let mut bound = Target::Saved("Light".into(), "title:Orbit".into(), None);
+    bound.bind(&path)?;
     let search = Source {
-        target: Target::Saved("Light".into(), "title:Orbit".into()),
+        target: bound,
         query,
         scope: Some(group),
     };
@@ -228,5 +237,104 @@ fn manuscript_origins_preserve_collection_query_and_search_scope() -> TestResult
         Ok(())
     })?;
     assert_eq!(live_ids(&path, &origin)?, [second]);
+    Ok(())
+}
+
+#[test]
+fn renamed_search_or_view_does_not_follow_the_old_name_or_a_same_value_replacement() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite3");
+    let mut library = Library::new(SqliteStore::open(&path)?);
+    let mut work = samples(None)?.remove(0).bibliography;
+    work.title = "Orbit".into();
+    let first = library.register("First", &work)?;
+    work.title = "Moon".into();
+    let second = library.register("Second", &work)?;
+    let view = crate::saved_views::test_view();
+    config::update_library(&path, |cfg| {
+        cfg.views.insert("A".into(), view.clone());
+        cfg.searches.insert("A".into(), "title:Orbit".into());
+        Ok(())
+    })?;
+    let mut origins = Vec::new();
+    let (searches, views) = targets(&config::library(&path)?);
+    for mut target in searches.into_iter().chain(views) {
+        target.bind(&path)?;
+        let source = Source {
+            target,
+            query: active(),
+            scope: None,
+        };
+        let origin = source.origin().ok_or("unbound")?;
+        assert_eq!(live_ids(&path, &origin)?, [first]);
+        origins.push(toml::from_str::<Origin>(&toml::to_string(&origin)?)?);
+    }
+    config::update_library(&path, |cfg| {
+        for map in [&mut cfg.search_ids, &mut cfg.view_ids] {
+            let id = map.remove("A").ok_or(std::io::ErrorKind::NotFound)?;
+            map.insert("B".into(), id);
+            map.insert("A".into(), crate::papers::new_identity()?);
+        }
+        cfg.searches.insert("B".into(), "title:Moon".into());
+        let mut query = active();
+        query.term = "Moon".into();
+        let changed = SavedView::capture(&query, &[], &crate::layout::Layout::defaults(&path))
+            .map_err(std::io::Error::other)?;
+        cfg.views.insert("B".into(), changed);
+        Ok(())
+    })?;
+    for origin in &origins {
+        assert_eq!(live_ids(&path, origin)?, [second]);
+        assert_eq!(origin.current_name(&config::library(&path)?), Some("B"));
+    }
+    config::update_library(&path, |cfg| {
+        cfg.search_ids
+            .insert("B".into(), crate::papers::new_identity()?);
+        cfg.view_ids
+            .insert("B".into(), crate::papers::new_identity()?);
+        Ok(())
+    })?;
+    for origin in &origins {
+        assert_eq!(live_ids(&path, origin), Err("batch-changed"));
+    }
+    let legacy = Origin::View("A".into());
+    assert_eq!(live_ids(&path, &legacy), Err("batch-unbound"));
+    let legacy = Origin::Search {
+        name: "A".into(),
+        filters: match &origins[0] {
+            Origin::NamedSearch { filters, .. } => filters.clone(),
+            _ => return Err("wrong origin".into()),
+        },
+    };
+    assert!(legacy.valid());
+    assert_eq!(live_ids(&path, &legacy), Err("batch-unbound"));
+    Ok(())
+}
+
+#[test]
+fn reattachment_needs_a_current_definition_and_preserves_the_frozen_manuscript() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite3");
+    let mut before = crate::papers::sample_paper();
+    before.origin = Some(Origin::View("Legacy".into()));
+    config::update_library(&path, |cfg| {
+        cfg.papers.insert("Draft".into(), before.clone());
+        cfg.views
+            .insert("New".into(), crate::saved_views::test_view());
+        Ok(())
+    })?;
+    let stale = targets(&config::library(&path)?).1.remove(0);
+    config::update_library(&path, |cfg| {
+        cfg.view_ids
+            .insert("New".into(), crate::papers::new_identity()?);
+        Ok(())
+    })?;
+    assert!(rebind(&path, "Draft", &before, &stale).is_err());
+    let target = targets(&config::library(&path)?).1.remove(0);
+    let after = rebind(&path, "Draft", &before, &target)?;
+    assert_ne!(before.origin, after.origin);
+    assert!(rebind(&path, "Draft", &before, &target).is_err());
+    before.origin = after.origin;
+    assert_eq!(config::library(&path)?.papers["Draft"], before);
     Ok(())
 }

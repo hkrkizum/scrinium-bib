@@ -1,11 +1,12 @@
 //! Library-local, named citation sets. Live sources suggest changes only.
 mod dialog;
+mod guard;
 #[cfg(test)]
 mod tests;
 
 use super::{Catalog, Manager, SqliteStore, batch, config, label};
-use crate::papers::{Paper, Review};
-use reference_domain::Reference;
+use crate::papers::{Paper, Review, Sites};
+use reference_domain::{Reference, ReferenceId};
 use std::{collections::BTreeMap, io, path::Path};
 
 /// An external selection starts a new work session. In-window refresh and
@@ -13,12 +14,110 @@ use std::{collections::BTreeMap, io, path::Path};
 pub(super) enum Reload {
     Launch,
     Reconcile,
+    Discard,
 }
 
 impl Reload {
+    /// Live batches can lose works, while re-reading the same IDs is lossless.
+    pub(super) fn replaces(&self, works: &[Reference], ids: &[ReferenceId], batch: bool) -> bool {
+        if matches!(self, Self::Launch) || batch {
+            return true;
+        }
+        let retained: std::collections::HashSet<_> = ids.iter().copied().collect();
+        let current: std::collections::HashSet<_> = works.iter().map(|work| work.id).collect();
+        retained != current
+    }
+
     /// Compute before reconciliation, but only detach after a successful read.
     pub(super) fn retains_paper(&self, sample: bool, batch: bool) -> bool {
-        matches!(self, Self::Reconcile) && !sample && !batch
+        matches!(self, Self::Reconcile | Self::Discard) && !sample && !batch
+    }
+}
+
+/// Only user-editable state participates in the unsaved-changes prompt.
+/// Bibliographic corrections are reviewed separately when reloading.
+pub(super) struct Checkpoint {
+    rows: Vec<(ReferenceId, String)>,
+    pages: Vec<String>,
+    sites: Sites,
+    style: String,
+    locale: String,
+}
+
+impl Checkpoint {
+    fn new(
+        works: &[Reference],
+        pages: &[String],
+        sites: &Sites,
+        style: &str,
+        locale: &str,
+    ) -> Self {
+        Self {
+            rows: works
+                .iter()
+                .map(|work| (work.id, work.citation_key.as_str().to_owned()))
+                .collect(),
+            pages: pages.to_vec(),
+            sites: sites.clone(),
+            style: style.into(),
+            locale: locale.into(),
+        }
+    }
+
+    fn saved(paper: &Paper) -> Self {
+        Self {
+            rows: paper
+                .entries
+                .iter()
+                .map(|e| (ReferenceId(e.id), e.key.clone()))
+                .collect(),
+            pages: paper.entries.iter().map(|e| e.page.clone()).collect(),
+            sites: paper
+                .entries
+                .iter()
+                .enumerate()
+                .filter_map(|(i, e)| e.new_site.then_some(i))
+                .collect(),
+            style: paper.style.clone(),
+            locale: paper.locale.clone(),
+        }
+    }
+
+    pub(super) fn reconcile(
+        &self,
+        fresh: Vec<Reference>,
+    ) -> Result<super::manuscript::Manuscript, &'static str> {
+        super::manuscript::reconcile_rows(
+            self.rows.iter().map(|(id, key)| (*id, key.as_str())),
+            &self.pages,
+            &self.sites,
+            0,
+            fresh,
+        )
+    }
+
+    pub(super) fn restore_style(&self, style: &mut String, locale: &mut String) {
+        style.clone_from(&self.style);
+        locale.clone_from(&self.locale);
+    }
+
+    fn changed(
+        &self,
+        works: &[Reference],
+        pages: &[String],
+        sites: &Sites,
+        style: &str,
+        locale: &str,
+    ) -> bool {
+        self.style != style
+            || self.locale != locale
+            || self.pages != pages
+            || &self.sites != sites
+            || !self
+                .rows
+                .iter()
+                .map(|(id, _)| *id)
+                .eq(works.iter().map(|w| w.id))
     }
 }
 
@@ -29,9 +128,30 @@ pub(super) struct Active {
 }
 
 impl Active {
+    pub(super) fn identity(&self) -> Option<&str> {
+        self.paper.identity.as_deref()
+    }
+
     fn current(&self, saved: &BTreeMap<String, Paper>) -> bool {
         saved.get(&self.name) == Some(&self.paper)
     }
+}
+
+fn detach_deleted(active: &mut Option<Active>, checkpoint: &mut Option<Checkpoint>, name: &str) {
+    if let Some(deleted) = active.take_if(|paper| paper.name == name) {
+        // Deletion releases the name, but the working copy is still unsaved.
+        checkpoint.get_or_insert_with(|| Checkpoint::saved(&deleted.paper));
+    }
+}
+
+// Saving under a new name creates an independent manuscript. Legacy papers
+// acquire an ID only on an explicit save, never from a read or preview.
+fn with_identity(mut next: Paper, expected: Option<&Paper>) -> io::Result<Paper> {
+    next.identity = Some(match expected.and_then(|paper| paper.identity.clone()) {
+        Some(id) => id,
+        None => crate::papers::new_identity()?,
+    });
+    Ok(next)
 }
 
 fn write(
@@ -54,8 +174,12 @@ fn write(
 }
 
 pub(super) fn unchanged(db: &Path, works: &[Reference]) -> bool {
+    let Some(works) = super::manuscript::distinct(works) else {
+        return false;
+    };
     let ids = works.iter().map(|r| r.id).collect::<Vec<_>>();
-    !ids.is_empty() && SqliteStore::read_selection(db, &ids).is_ok_and(|rows| rows == works)
+    !ids.is_empty()
+        && SqliteStore::read_selection(db, &ids).is_ok_and(|rows| rows.as_slice() == works.as_ref())
 }
 
 // Compare the actual target revisions: a second change while reviewing must
@@ -96,11 +220,13 @@ fn availability(catalog: &Catalog, paper: &Paper, fallback: &str) -> StyleState 
 struct Comparison {
     review: Review,
     source_error: Option<&'static str>,
+    source_name: Option<String>,
     style: StyleState,
 }
 
 fn compare(
     db: &Path,
+    settings: &config::LibraryConfig,
     paper: &Paper,
     catalog: &Catalog,
     fallback: &str,
@@ -120,6 +246,11 @@ fn compare(
             .map_err(|_| "paper-read-error")?,
         style: availability(catalog, paper, fallback),
         source_error,
+        source_name: paper
+            .origin
+            .as_ref()
+            .and_then(|origin| origin.current_name(settings))
+            .map(str::to_owned),
     })
 }
 
@@ -154,6 +285,38 @@ fn resolve_members(mut review: Review, include_new: bool) -> Option<(Vec<Referen
 }
 
 impl Manager {
+    /// Start a new anonymous draft only after a successful read.
+    pub(super) fn checkpoint(&mut self) {
+        self.runtime.checkpoint = (!self.sample).then(|| {
+            Checkpoint::new(
+                &self.works,
+                &self.pages,
+                &self.sites,
+                &self.selected,
+                &self.locale,
+            )
+        });
+    }
+
+    fn bind(&mut self, active: Active) {
+        self.runtime.checkpoint = Some(Checkpoint::saved(&active.paper));
+        self.runtime.paper = Some(active);
+        self.runtime.batch = None;
+    }
+
+    pub(super) fn dirty(&self) -> bool {
+        !self.sample
+            && self.runtime.checkpoint.as_ref().is_some_and(|saved| {
+                saved.changed(
+                    &self.works,
+                    &self.pages,
+                    &self.sites,
+                    &self.selected,
+                    &self.locale,
+                )
+            })
+    }
+
     fn capture(&self) -> Option<Paper> {
         let origin = self
             .runtime
@@ -164,6 +327,7 @@ impl Manager {
         Paper::capture(
             &self.works,
             &self.pages,
+            &self.sites,
             &self.selected,
             &self.runtime.rendered_revision,
             &self.locale,

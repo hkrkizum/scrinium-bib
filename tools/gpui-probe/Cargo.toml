@@ -33,6 +33,7 @@ library = [
   "dep:async-channel",
   "dep:dirs",
   "dep:fs4",
+  "dep:getrandom",
   "dep:time",
   "dep:sha2",
   "dep:toml",
@@ -58,6 +59,7 @@ embed-resource = "3"
 async-channel = { optional = true, version = "2" }
 dirs = { optional = true, version = "6" }
 fs4 = { optional = true, version = "0.13" }
+getrandom = { optional = true, version = "0.4" }
 gpui = "=0.3.0"
 gpui-kit = { optional = true, version = "=1.0.0" }
 gpui_platform = { features = ["wayland", "x11"], version = "=0.3.0" }

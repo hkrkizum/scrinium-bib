@@ -92,6 +92,9 @@ fn block(key: &'static str, paragraphs: &[RichText]) -> Div {
                     div()
                         .w_full()
                         .flex_none()
+                        .when(citation && paragraphs.len() > 1, |row| {
+                            row.child(caption(format!("{} {}", label("site-position"), index + 1)))
+                        })
                         .cursor_text()
                         .font(face.clone())
                         .text_size(px(if citation { 18. } else { 16. }))
@@ -141,12 +144,21 @@ impl Manager {
             .map(|(_, item)| item.citation_key.as_str())
             .unwrap_or_else(|| label("style-examples"));
         let message = super::super::text::warning(&warning.message);
-        let page = work.and_then(|(i, _)| self.pages.get(i)).filter(|p| {
-            !p.trim().is_empty() && warning.message == crate::styles::preflight::LOCATOR
-        });
-        let title = match page {
-            Some(page) => format!("{}  {} {}  {}", key, label("style-locator"), page, message),
-            None => format!("{}  {}", key, message),
+        let pages = if !example && warning.message == crate::styles::preflight::LOCATOR {
+            self.works
+                .iter()
+                .zip(&self.pages)
+                .filter(|(record, page)| record.id == warning.id && !page.trim().is_empty())
+                .map(|(_, page)| page.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        } else {
+            String::new()
+        };
+        let title = if pages.is_empty() {
+            format!("{}  {}", key, message)
+        } else {
+            format!("{}  {} {}  {}", key, label("style-locator"), pages, message)
         };
         h_flex()
             .h(px(29.))

@@ -313,7 +313,7 @@ const PUBLIC_FIELDS: &[(&str, &[&str])] = &[
     ("PMCID", &["pmcid"]),
 ];
 
-pub(super) fn convert(work: &Reference, warnings: &mut Vec<Warning>) -> Value {
+pub(super) fn convert(work: &Reference, warnings: &mut Vec<Warning>, csl: bool) -> Row {
     let mut warn = |message: &str| {
         warnings.push(Warning {
             id: work.id,
@@ -323,7 +323,9 @@ pub(super) fn convert(work: &Reference, warnings: &mut Vec<Warning>) -> Value {
     let b = &work.bibliography;
     let mut row = Row::new();
     row.insert("id".into(), work.citation_key.as_str().into());
-    row.insert("type".into(), kind(b.kind, &mut warn).into());
+    if csl {
+        row.insert("type".into(), kind(b.kind, &mut warn).into());
+    }
     row.insert("title".into(), b.title.as_str().into());
     if b.authors.is_empty() {
         warn("Missing author");
@@ -339,5 +341,5 @@ pub(super) fn convert(work: &Reference, warnings: &mut Vec<Warning>) -> Value {
     fields.dates(b, &mut row, &mut warn);
     fields.fields(b, &mut row, &mut warn);
     fields.report(&mut warn);
-    Value::Object(row)
+    row
 }

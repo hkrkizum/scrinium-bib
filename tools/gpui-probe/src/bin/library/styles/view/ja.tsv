@@ -153,7 +153,7 @@ paper-departed	選択元の対象外（原稿には残す）
 paper-same	保存時から変更はありません。
 paper-style-missing	保存時のスタイルがありません。開くと現在選択中のスタイルを使います。
 paper-style-changed	保存時とスタイルの版が異なります。開くと現在の版を使います。
-paper-limit	1 原稿に保存できるのは 1～1,000 件です。引用ページと重複も確認してください。
+paper-limit	1 原稿に保存できる引用は延べ 1～1,000 件です。引用ページと同じ位置での重複も確認してください。
 paper-no-items	開ける文献がありません。元のライブラリまたはごみ箱を確認してください。
 paper-stale	確認中に文献または原稿が変更されました。もう一度開いて内容を確認してください。
 paper-name-used	同名の原稿があります。別の名前を指定してください。
@@ -170,7 +170,7 @@ paper-version	版
 paper-unavailable	選択元の確認ができません。保存時の文献を使います。
 paper-active	作業中の原稿
 paper-overwrite	同名の原稿に保存した引用順，引用ページ，スタイルを現在の内容で置き換えます。
-quarto-open	CSL JSON
+quarto-open	書誌出力
 quarto-heading	Quarto 用の文献データを書き出す
 quarto-checking	引用キーと書誌を確認しています…
 quarto-help	引用キーと公開用の書誌項目を保存します。原稿名，引用ページ，研究メモ，添付先は含みません。
@@ -182,11 +182,14 @@ quarto-cancel	キャンセル
 quarto-save	新規ファイルに保存
 quarto-browse	参照…
 quarto-path	新しい .json ファイルの絶対パスを指定してください。
+quarto-bib-path	新しい .bib ファイルの絶対パスを指定してください。
 quarto-exists	同名のファイルがあります。上書きせず，別のファイル名で保存してください。
 quarto-read	文献を変換できません。選択と書誌を確認してください。
 quarto-write	保存できません。出力先，書込権限，空き容量を確認してください。
 quarto-manual	ファイル選択画面を開けません。保存先を直接入力してください。
-quarto-saved	CSL JSON を保存しました。
+quarto-saved	書誌を保存しました。
+Invalid BibTeX key	.bib で安全に扱えない記号が引用キーに含まれます。文献詳細で修正してください。
+Reduced publication date precision	BibTeX では発行日の年と月までを保存します。
 Invalid Quarto key	Quarto でそのまま使えない引用キーです。文献詳細で修正してください。
 Duplicate Quarto key	引用キーが重複しています。
 Duplicate reference	同じ文献が複数選ばれています。
@@ -199,3 +202,39 @@ paper-open-new	新着候補だけで開く
 paper-trash	ごみ箱から文献一覧に戻ってから，原稿を開いてください。
 paper-no-style	保存時のスタイルと現在選択中のスタイルが見つかりません。利用可能なスタイルを選び直してください。
 paper-no-preview	プレビューが更新されていません。ダイアログを閉じてプレビューを確認してから保存してください。
+paper-unsaved	原稿に未保存の変更があります
+paper-unsaved-text	引用順，引用ページ，スタイルなどの変更を保存しますか？
+paper-discard	破棄して続ける
+paper-save-continue	保存して続ける
+paper-relink	選択元を再指定
+paper-relink-confirm	候補を調べる選択元だけを変更します。原稿に保存した文献，引用順，引用ページはそのまま残ります。
+paper-relink-save	選択元を変更
+site-position	引用位置
+site-actions	引用位置を分ける・まとめる・再引用・削除
+site-repeat	この文献を末尾の新しい位置で再引用
+site-split	ここから別の引用位置に分ける
+site-join	前の引用位置とまとめる
+site-remove	この引用だけを削除
+site-duplicate	同じ位置で同じ文献を 2 回引用できません。引用位置を分けてください。
+sync-title	書誌の自動更新
+sync-fixed	選択した文献を追跡
+sync-paper	保存した原稿を追跡
+sync-live	選択元を追跡
+sync-off	自動更新なし
+sync-help	この端末で登録したファイルを保存後に更新します。外部で変更された場合や引用キーが減る場合は保留します。停止してもファイルは残ります。
+sync-empty	登録はありません。書誌出力で自動更新を選んで新しいファイルを保存してください。
+sync-run	今すぐ更新
+sync-stop	停止
+sync-reload	一覧を再読込
+sync-confirm	削除を確認して更新
+sync-removed	次の引用キーが出力から外れます。確認してから同じ行で更新してください。
+sync-stopped	自動更新を停止しました。
+sync-same	ファイルは最新です。
+sync-updated	書誌ファイルを更新しました。
+sync-external	ファイルの移動，削除，外部編集を検出しました。更新を停止し，新しいファイル名で登録し直してください。
+sync-settings	自動更新の設定を読み書きできません。ほかのウィンドウの操作が終わったら一覧を再読込してください。
+sync-source	選択元または文献を確認できません。原稿，保存ビュー，検索条件，引用キーを確認してください。
+sync-library	登録時と同じライブラリであることを確認できません。ライブラリを入れ替えた場合は，更新を停止し，出力先を再登録してください。
+sync-held	書誌の更新を保留しました。「スタイルの管理」から「書誌の自動更新」を確認してください。
+sync-track-failed	ファイルは保存しましたが自動更新を登録できませんでした。選択元と保存先を確認してください。
+sync-tracked	保存して自動更新を登録しました。

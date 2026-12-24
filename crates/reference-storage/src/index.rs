@@ -81,6 +81,7 @@ pub(super) fn register_functions(db: &Connection) -> Result<()> {
     let flags = FunctionFlags::SQLITE_UTF8
         | FunctionFlags::SQLITE_DETERMINISTIC
         | FunctionFlags::SQLITE_DIRECTONLY;
+    crate::sort::register(db, flags)?;
     // SQLite's default trim only strips ASCII spaces. Keep blank checks
     // consistent with form input without changing stored/indexed text.
     db.create_scalar_function("search_blank", 1, flags, |ctx| {
@@ -126,6 +127,7 @@ pub(super) fn flush(tx: &Transaction<'_>) -> rusqlite::Result<()> {
 
 pub(super) fn create(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(SCHEMA)?;
+    crate::sort::ensure_indexes(tx)?;
     tx.execute(
         &format!("INSERT INTO search_index {SOURCE} ORDER BY w.id"),
         [],

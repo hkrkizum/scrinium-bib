@@ -87,15 +87,17 @@ struct Resize {
 const MAGIC: &str = "scrinium-list-v2";
 
 impl Layout {
+    #[cfg(test)]
     pub fn load(db: &Path) -> Self {
-        let saved = config::library(db).and_then(|lib| match lib.list {
-            Some(list) => Ok(Some(list)),
-            None => Self::legacy(db),
-        });
+        config::library(db)
+            .map(|lib| Self::from_list(db, lib.list))
+            .unwrap_or_else(|_| Self::defaults(db))
+    }
+
+    pub(super) fn from_list(db: &Path, saved: Option<SavedList>) -> Self {
         saved
-            .ok()
-            .flatten()
-            .and_then(|v| Self::restore(db, &v))
+            .or_else(|| Self::legacy(db).ok().flatten())
+            .and_then(|list| Self::restore(db, &list))
             .unwrap_or_else(|| Self::defaults(db))
     }
 
@@ -140,7 +142,7 @@ impl Layout {
         }
     }
 
-    fn legacy_path(db: &Path) -> PathBuf {
+    pub(super) fn legacy_path(db: &Path) -> PathBuf {
         let mut name = db.as_os_str().to_owned();
         name.push(".list-settings");
         name.into()

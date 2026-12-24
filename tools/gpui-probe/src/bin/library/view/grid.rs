@@ -18,6 +18,21 @@ use gpui_kit::{
     },
 };
 use reference_application::{ListPdf, ListRow};
+use reference_domain::{Label, LabelId, LabelKind};
+
+fn tag_text(labels: &[Label], ids: &[LabelId]) -> String {
+    let mut names = ids
+        .iter()
+        .filter_map(|id| {
+            labels
+                .iter()
+                .find(|l| l.id == *id && l.kind == LabelKind::Tag)
+        })
+        .map(|l| l.name.as_str())
+        .collect::<Vec<_>>();
+    names.sort_unstable();
+    names.join(", ")
+}
 
 const MARKER: f32 = 16.;
 const CHECK: f32 = 26.;
@@ -58,18 +73,7 @@ impl LibraryView {
                 ListPdf::Unresolved => label("list-pdf-unresolved").into(),
                 ListPdf::None => String::new(),
             },
-            "tag" => row
-                .labels
-                .iter()
-                .filter_map(|id| {
-                    self.classification
-                        .labels
-                        .iter()
-                        .find(|label| label.id == *id)
-                })
-                .map(|label| label.name.as_str())
-                .collect::<Vec<_>>()
-                .join(", "),
+            "tag" => tag_text(&self.classification.labels, &row.labels),
             _ => String::new(),
         }
     }
@@ -359,5 +363,30 @@ impl LibraryView {
                             }))
                     }))
             }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use reference_domain::{Label, LabelId, LabelKind};
+
+    #[test]
+    fn displayed_tags_follow_name_order_and_exclude_collections() {
+        let labels = [
+            ("Z", LabelKind::Tag),
+            ("A", LabelKind::Collection),
+            ("B", LabelKind::Tag),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(i, (name, kind))| Label {
+            id: LabelId(i as i64),
+            name: name.into(),
+            kind,
+        })
+        .collect::<Vec<_>>();
+        let ids = [LabelId(0), LabelId(1), LabelId(2)];
+        assert_eq!(super::tag_text(&labels, &ids), "B, Z");
+        assert_eq!(super::tag_text(&labels, &ids[1..2]), "");
     }
 }
