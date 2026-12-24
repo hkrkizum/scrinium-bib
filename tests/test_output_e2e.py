@@ -1,5 +1,7 @@
 """Preview and copy the current saved reference, independent of the manuscript."""
 
+from test_writing_e2e import manager, preview_enabled
+
 
 def exercise_output(desktop):
     def dark(x, y, width, height):
@@ -38,6 +40,38 @@ def exercise_output(desktop):
         desktop.wait("output menu item", lambda: dark(554, 365, 82, 12))
         desktop.click(610, 370)
         desktop.wait("output from menu", lambda: copied(393, "boreal. (n.d.)."))
+        # Leave the manager open after duplicating NLM. The selected row
+        # and its APA trial must survive the change to the list of styles.
+        main = desktop.window()
+        desktop.click(1410, 31)
+        manager(desktop, main)
+        desktop.click(55, 861)
+        desktop.wait("manage styles", lambda: dark(49, 769, 65, 11))
+        desktop.click(98, 774)
+        desktop.wait("duplicate style", lambda: dark(1460, 70, 10, 12))
+        desktop.click(525, 76)
+        desktop.type("My house format")
+        desktop.click(1475, 76)
+        catalog = desktop.config.parent / "styles" / "catalog.json"
+        desktop.wait(
+            "new style saved",
+            lambda: (
+                catalog.is_file()
+                and b"My house format" in catalog.read_bytes()
+                and preview_enabled(desktop)
+            ),
+        )
+        desktop.key("alt+j")
+        desktop.wait("back to library", lambda: desktop.window() == main)
+        desktop.wait("retained trial", lambda: copied(295, "(Boreal, n.d.)"))
+        desktop.click(1378, 216)
+        desktop.wait("new style in output tab", lambda: dark(1160, 476, 38, 12))
+        desktop.click(1200, 482)
+        desktop.wait("new style applied", lambda: copied(295, "(1)"))
+        desktop.key("alt+j")
+        desktop.wait("same manager", lambda: desktop.window() != main)
+        desktop.key("alt+shift+c")
+        desktop.wait("closed manager", lambda: desktop.window() == main)
         desktop.click(1260, 127)
         desktop.wait("back to metadata", lambda: dark(1230, 118, 52, 3))
         print("NLM and APA preview, formatted copy and rapid navigation passed")

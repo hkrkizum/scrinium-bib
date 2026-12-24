@@ -444,6 +444,17 @@ impl Manager {
         cx.notify();
     }
 
+    // A saved CSL or journal dictionary change affects both windows even
+    // when the manager stays open. Keep the library's local style trial.
+    fn refresh_after_save(&mut self, cx: &mut Context<Self>) {
+        // A closed library has no detail preview to refresh.
+        let _ = self.owner.update(cx, |main, cx| {
+            main.style_session.detail.invalidate();
+            cx.notify();
+        });
+        self.refresh(cx);
+    }
+
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.runtime.generation += 1;
         let request = self.runtime.generation;

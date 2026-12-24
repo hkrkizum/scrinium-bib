@@ -170,7 +170,7 @@ impl Panel {
                 // A closed parent has no pending preview to refresh.
                 let _ = this.owner.update(cx, |manager, cx| {
                     manager.status = label("saved").into();
-                    manager.refresh(cx);
+                    manager.refresh_after_save(cx);
                 });
             });
         })
