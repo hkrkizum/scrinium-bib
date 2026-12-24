@@ -3,3 +3,9 @@ collapse-sidebar	左パネルを折りたたむ
 expand-sidebar	左パネルを開く
 collapse-inspector	右パネルを折りたたむ
 expand-inspector	右パネルを開く
+side-open	この分類を開く
+side-add	チェックした文献に付与
+side-remove	チェックした文献から解除
+side-restore	チェックした文献を復元
+side-views	保存ビューを管理…
+side-search	詳細検索・保存した検索…
