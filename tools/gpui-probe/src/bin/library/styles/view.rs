@@ -8,7 +8,8 @@ mod preview;
 #[cfg(test)]
 mod tests;
 
-use gpui::{Context, Div, Entity, FontWeight, SharedString, Window, div, prelude::*, px, rgb};
+use crate::theme::rgb;
+use gpui::{Context, Div, Entity, FontWeight, SharedString, Window, div, prelude::*, px};
 use gpui_kit::{
     assets::IconName,
     component::{

@@ -1,7 +1,8 @@
 //! Compare the current table with a named view before applying it.
 use std::{collections::BTreeMap, path::PathBuf};
 
-use gpui::{App, Context, Div, FontWeight, WeakEntity, Window, div, prelude::*, px, rgb};
+use crate::theme::rgb;
+use gpui::{App, Context, Div, FontWeight, WeakEntity, Window, div, prelude::*, px};
 use gpui_kit::component::{
     Disableable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},

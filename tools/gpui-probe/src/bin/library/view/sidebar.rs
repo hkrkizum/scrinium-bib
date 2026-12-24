@@ -1,7 +1,8 @@
 //! Label navigation and bulk classification.
 mod menu;
 use self::menu::Entry;
-use gpui::{Context, Div, FontWeight, div, prelude::*, px, rgb};
+use crate::theme::rgb;
+use gpui::{Context, Div, FontWeight, div, prelude::*, px};
 use gpui_kit::{
     assets::IconName,
     component::{

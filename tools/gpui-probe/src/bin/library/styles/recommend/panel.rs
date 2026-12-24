@@ -1,7 +1,8 @@
 //! The dialog never changes the style selection until an explicit preview.
 use super::*;
+use crate::theme::rgb;
 use crate::view::ACCENT;
-use gpui::{Div, div, rgb, uniform_list};
+use gpui::{Div, div, uniform_list};
 use gpui_kit::component::{
     Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},

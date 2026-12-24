@@ -7,7 +7,8 @@ mod preview;
 mod sidebar;
 pub(crate) mod sort;
 
-use gpui::{Context, Div, FontWeight, Window, div, prelude::*, px, rgb, uniform_list};
+use crate::theme::rgb;
+use gpui::{Context, Div, FontWeight, Window, div, prelude::*, px, uniform_list};
 use gpui_kit::{
     assets::IconName,
     component::{

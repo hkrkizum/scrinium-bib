@@ -1,9 +1,9 @@
 //! Dragging a column edge is relative to the press position in window space.
 use super::{ACCENT, Column};
+use crate::theme::rgb;
 use crate::{LibraryView, label, view::sort};
 use gpui::{
     Context, Div, FontWeight, MouseButton, MouseDownEvent, Orientation, Role, div, prelude::*, px,
-    rgb,
 };
 use gpui_kit::component::{h_flex, menu::ContextMenuExt as _};
 use reference_application::SortColumn;

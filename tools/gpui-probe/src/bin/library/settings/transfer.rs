@@ -1,6 +1,7 @@
 //! Keep path prompts and settings file transfers separate from persistence on Save.
 
-use gpui::{Context, Div, PathPromptOptions, Window, div, prelude::*, px, rgb};
+use crate::theme::rgb;
+use gpui::{Context, Div, PathPromptOptions, Window, div, prelude::*, px};
 use gpui_kit::component::{Sizable as _, button::Button, h_flex, input::Input};
 use std::{io, path::PathBuf};
 

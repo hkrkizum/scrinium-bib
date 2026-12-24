@@ -4,9 +4,10 @@ mod profiles;
 mod reconcile;
 
 use self::lookup::Lookup;
+use crate::theme::rgb;
 use gpui::{
     Bounds, Context, Div, Entity, EventEmitter, FontWeight, PathPromptOptions, Window,
-    WindowBounds, WindowOptions, div, prelude::*, px, rgb, size, uniform_list,
+    WindowBounds, WindowOptions, div, prelude::*, px, size, uniform_list,
 };
 use gpui_kit::component::{
     Disableable as _, Sizable as _, WindowExt as _,

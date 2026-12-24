@@ -7,9 +7,9 @@ mod saved;
 
 use std::{cell::Cell, path::PathBuf};
 
+use crate::theme::rgb;
 use gpui::{
     App, Context, Div, Entity, FontWeight, ScrollHandle, WeakEntity, Window, div, prelude::*, px,
-    rgb,
 };
 use gpui_kit::{
     assets::IconName,

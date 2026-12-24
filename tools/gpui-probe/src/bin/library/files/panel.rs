@@ -2,9 +2,10 @@
 
 use std::path::PathBuf;
 
+use crate::theme::rgb;
 use gpui::{
     Context, Div, Entity, EventEmitter, ExternalPaths, FontWeight, PathPromptOptions, Window, div,
-    prelude::*, px, rgb,
+    prelude::*, px,
 };
 use gpui_kit::component::{
     Disableable as _, Sizable as _,

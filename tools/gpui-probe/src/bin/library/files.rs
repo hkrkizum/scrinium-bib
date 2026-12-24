@@ -9,9 +9,10 @@ pub(super) use crate::files::panel::{AttachmentPanel, AttachmentsChanged};
 
 use std::path::{Path, PathBuf};
 
+use crate::theme::rgb;
 use gpui::{
     App, Bounds, Context, Div, ExternalPaths, FontWeight, PathPromptOptions, PromptButton,
-    PromptLevel, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size, uniform_list,
+    PromptLevel, Window, WindowBounds, WindowOptions, div, prelude::*, px, size, uniform_list,
 };
 use gpui_kit::component::{
     Disableable as _, Sizable as _,

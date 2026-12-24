@@ -77,10 +77,11 @@ use std::sync::Arc;
 
 use self::selection::{Layer, Selection};
 use crate::label;
+use crate::theme::rgb;
 use crate::viewer::renderer::{Failure, Process, Reply, Request, Session};
 use gpui::{
     App, Bounds, Context, Div, Entity, ListAlignment, ListOffset, ListState, RenderImage, Task,
-    Window, WindowBounds, WindowOptions, div, img, list, prelude::*, px, rgb, size,
+    Window, WindowBounds, WindowOptions, div, img, list, prelude::*, px, size,
 };
 use gpui_kit::component::{
     Disableable as _, Sizable as _,

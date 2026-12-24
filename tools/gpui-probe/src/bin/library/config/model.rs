@@ -29,6 +29,9 @@ pub(crate) struct AppConfig {
     /// Empty keeps the platform default and the previous configuration format.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) font_family: String,
+    /// Omit the original light theme to keep older settings readable.
+    #[serde(skip_serializing_if = "crate::theme::Mode::is_light")]
+    pub(crate) theme: crate::theme::Mode,
     pub(crate) font_size: u16,
     pub(crate) row_height: u16,
     pub(crate) paged: bool,
@@ -50,6 +53,7 @@ impl Default for AppConfig {
             open_last_library: true,
             recent_limit: 10,
             font_family: String::new(),
+            theme: crate::theme::Mode::default(),
             font_size: 14,
             row_height: 32,
             paged: false,

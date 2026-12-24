@@ -4,11 +4,12 @@ mod row_menu;
 mod scroll;
 
 use super::{ACCENT, LINE, MUTED, TINT, caption};
+use crate::theme::rgb;
 use crate::{
     LibraryView, label,
     layout::{Column, Layout},
 };
-use gpui::{Context, Div, FontWeight, ScrollStrategy, div, prelude::*, px, rgb};
+use gpui::{Context, Div, FontWeight, ScrollStrategy, div, prelude::*, px};
 use gpui_kit::{
     assets::IconName,
     component::{

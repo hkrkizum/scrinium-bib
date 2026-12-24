@@ -9,7 +9,8 @@ mod types;
 
 use std::collections::BTreeMap;
 
-use gpui::{App, Context, Div, Entity, FontWeight, Window, div, prelude::*, px, rgb};
+use crate::theme::rgb;
+use gpui::{App, Context, Div, Entity, FontWeight, Window, div, prelude::*, px};
 use gpui_kit::{
     assets::IconName,
     component::{

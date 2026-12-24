@@ -5,9 +5,10 @@ use std::{
     process::Command,
 };
 
+use crate::theme::rgb;
 use gpui::{
     AnyWindowHandle, App, Bounds, Context, Entity, PathPromptOptions, WeakEntity, Window,
-    WindowBounds, WindowOptions, div, prelude::*, px, rgb, size,
+    WindowBounds, WindowOptions, div, prelude::*, px, size,
 };
 use gpui_kit::component::{
     WindowExt as _,

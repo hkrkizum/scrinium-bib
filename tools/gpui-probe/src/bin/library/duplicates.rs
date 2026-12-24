@@ -1,8 +1,9 @@
 //! Compare and consolidate two records without loading the entire library.
+use crate::theme::rgb;
 use crate::{LibraryView, backups, config, imports};
 use gpui::{
     Bounds, Context, Div, WeakEntity, Window, WindowBounds, WindowOptions, div, prelude::*, px,
-    rgb, size,
+    size,
 };
 use gpui_kit::component::{
     Disableable as _, Sizable as _,

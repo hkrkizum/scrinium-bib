@@ -1,9 +1,10 @@
 //! Show the immutable audit that the user is about to confirm.
 
 use super::{Action, Files, Picker, mode_name, open_files, text};
+use crate::theme::rgb;
 use gpui::{
     Context, Div, ExternalPaths, FontWeight, PromptButton, PromptLevel, Window, div, prelude::*,
-    px, rgb, uniform_list,
+    px, uniform_list,
 };
 use gpui_kit::component::{
     Disableable as _, Sizable as _,

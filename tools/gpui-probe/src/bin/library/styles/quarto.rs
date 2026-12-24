@@ -6,7 +6,8 @@ use reference_citation::quarto::{self, Format};
 use reference_domain::Reference;
 use std::path::{Path, PathBuf};
 
-use gpui::{ClipboardItem, Context, Entity, WeakEntity, Window, div, prelude::*, px, rgb};
+use crate::theme::rgb;
+use gpui::{ClipboardItem, Context, Entity, WeakEntity, Window, div, prelude::*, px};
 use gpui_kit::component::{
     Disableable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},

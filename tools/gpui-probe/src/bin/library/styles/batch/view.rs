@@ -1,7 +1,8 @@
 //! Present the independent ways to construct an output batch.
 use std::ops::Range;
 
-use gpui::{Context, Div, FontWeight, Window, div, prelude::*, px, rgb, uniform_list};
+use crate::theme::rgb;
+use gpui::{Context, Div, FontWeight, Window, div, prelude::*, px, uniform_list};
 use gpui_kit::component::{
     Disableable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},

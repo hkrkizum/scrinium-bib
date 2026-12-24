@@ -5,7 +5,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use gpui::{Context, Div, Entity, Window, div, prelude::*, px, rgb};
+use crate::theme::rgb;
+use gpui::{Context, Div, Entity, Window, div, prelude::*, px};
 use gpui_kit::component::{
     Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},

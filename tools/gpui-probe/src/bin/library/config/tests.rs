@@ -650,6 +650,36 @@ fn stale_device_or_library_policy_is_rejected_before_either_file_changes() -> io
 }
 
 #[test]
+fn theme_is_device_scoped_and_light_preserves_legacy_settings() -> io::Result<()> {
+    use crate::theme::Mode;
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let db = root.join("library.sqlite3");
+    let path = root.join("config.toml");
+    let old = "# Legacy\nfont_size = 15\n";
+    fs::write(&path, old)?;
+    let shown = settings_in(root, &db)?;
+    assert_eq!(shown.app.theme, Mode::Light);
+    let mut draft = shown.clone();
+    draft.app.theme = Mode::Dark;
+    let dark = save_in(root, &db, &shown, draft)?;
+    assert_eq!(app_in(root)?.theme, Mode::Dark);
+    assert_eq!(
+        fs::read_to_string(root.join("config.toml.before-theme"))?,
+        old
+    );
+    assert!(!fs::read_to_string(library_path(&db))?.contains("theme"));
+    let transfer = root.join("preferences.toml");
+    export(&transfer, &dark)?;
+    assert_eq!(import(&transfer)?.app.theme, Mode::Dark);
+    save_in(root, &db, &dark, shown)?;
+    assert!(!fs::read_to_string(&path)?.contains("theme"));
+    fs::write(&path, "theme = 'unknown'\n")?;
+    assert!(app_in(root).is_err());
+    Ok(())
+}
+
+#[test]
 fn multi_sort_restores_startup_priority_and_protects_the_last_single_rule() -> io::Result<()> {
     use reference_application::{SearchSort, SortColumn::*, SortDirection::*};
     let dir = tempfile::tempdir()?;

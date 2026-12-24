@@ -4,6 +4,9 @@ prefs-backups	バックアップ
 prefs-alerts	通知と確認
 prefs-files	PDF と引用
 prefs-display	表示と検索
+prefs-theme	カラーテーマ
+prefs-light	ライト
+prefs-dark	ダーク
 prefs-transfer	設定ファイル
 prefs-save	設定を保存
 prefs-reset	初期値に戻す

@@ -310,6 +310,8 @@ fn save_in(
         preserve_settings(&app_file, ".before-multi-sort")?;
     } else if !order::column(old.sort()) && order::column(next.app.sort()) {
         preserve_settings(&app_file, ".before-column-sort")?;
+    } else if old.theme.is_light() && !next.app.theme.is_light() {
+        preserve_settings(&app_file, ".before-theme")?;
     }
     app.persist(&app_file)?;
     if let Err(error) = scoped.persist(&library_file) {

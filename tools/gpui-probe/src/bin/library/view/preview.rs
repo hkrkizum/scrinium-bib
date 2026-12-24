@@ -1,8 +1,9 @@
 //! The inspector header stays visible while the selected work scrolls.
 
+use crate::theme::rgb;
 use gpui::{
     Context, Div, FontWeight, KeyDownEvent, Keystroke, Modifiers, SharedString, Window, div,
-    prelude::*, px, rgb,
+    prelude::*, px,
 };
 use gpui_kit::{
     assets::IconName,

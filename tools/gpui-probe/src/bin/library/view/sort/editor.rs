@@ -3,8 +3,9 @@
 use super::{
     Edit, SearchSort, SortColumn, SortDirection, arrow, direction_name, edit, extend, label,
 };
+use crate::theme::rgb;
 use crate::view::{ACCENT, LINE, MUTED, TINT};
-use gpui::{App, Context, Div, WeakEntity, Window, div, prelude::*, px, rgb};
+use gpui::{App, Context, Div, WeakEntity, Window, div, prelude::*, px};
 use gpui_kit::{
     assets::IconName,
     component::{

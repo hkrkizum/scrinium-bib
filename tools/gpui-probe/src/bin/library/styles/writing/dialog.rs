@@ -1,7 +1,8 @@
 //! A manuscript is opened only after the user has seen its current membership.
 use super::*;
+use crate::theme::rgb;
 use crate::view::{ACCENT, ERROR};
-use gpui::{Context, Div, Entity, WeakEntity, Window, div, prelude::*, px, rgb};
+use gpui::{Context, Div, Entity, WeakEntity, Window, div, prelude::*, px};
 use gpui_kit::component::{
     Disableable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},

@@ -1,10 +1,11 @@
 //! Keep the horizontal and vertical scroll axes independent.
 use super::{ACCENT, LINE, MUTED};
+use crate::theme::rgb;
 use crate::{LibraryView, label};
 use gpui::{
     AnyElement, Bounds, Context, CursorStyle, HitboxBehavior, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Orientation, Role, ScrollEvent, Window, canvas, div, fill, point,
-    prelude::*, px, rgb, size,
+    prelude::*, px, size,
 };
 use gpui_kit::component::v_flex;
 
