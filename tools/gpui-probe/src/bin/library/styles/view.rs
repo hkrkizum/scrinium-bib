@@ -4,7 +4,7 @@ mod catalog;
 mod check;
 mod controls;
 mod presentation;
-mod preview;
+pub(super) mod preview;
 #[cfg(test)]
 mod tests;
 
@@ -23,7 +23,8 @@ use gpui_kit::{
 };
 use reference_citation::catalog::StyleInfo;
 
-use self::presentation::{Layout, short};
+use self::presentation::Layout;
+pub(super) use self::presentation::short;
 use super::{
     contract::{Action, Filters, Manager, Output, Source},
     text::label,

@@ -18,7 +18,7 @@ impl Layout {
 
 // Reserve roughly two Latin glyphs per full-width character in narrow menus.
 // Full titles are kept in tooltips and menu choices.
-pub(super) fn short(text: &str, limit: usize) -> String {
+pub(in crate::styles) fn short(text: &str, limit: usize) -> String {
     let mut width = 0;
     let mut prefix = 0;
     for (start, ch) in text.char_indices() {

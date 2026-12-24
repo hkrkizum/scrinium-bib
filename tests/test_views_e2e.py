@@ -23,8 +23,8 @@ def sort_titles(desktop):
 
     desktop.wait("registration order", lambda: first("ridge"))
     desktop.right_click(540, 297)
-    desktop.wait("row menu", lambda: min(desktop.pixels(551, 374, 68, 10)) < 100)
-    desktop.click(610, 378)
+    desktop.wait("row menu", lambda: min(desktop.pixels(551, 402, 68, 10)) < 100)
+    desktop.click(610, 406)
     desktop.wait("right-clicked key", lambda: desktop.clipboard() == "forest")
     desktop.key("ctrl+c")
     desktop.wait("selected key unchanged", lambda: desktop.clipboard() == "ridge")

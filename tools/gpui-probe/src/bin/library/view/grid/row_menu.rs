@@ -13,7 +13,7 @@ use std::rc::Rc;
 mod tests;
 
 enum Action {
-    Preview,
+    Preview { output: bool },
     Edit,
     CopyKeys(Rc<[ReferenceId]>, bool),
     Copy(String),
@@ -148,8 +148,9 @@ impl Target {
             "edit"
         };
         let ids = Rc::<[ReferenceId]>::from(self.citations(&view.results));
-        menu.item(item("detail", Action::Preview))
+        menu.item(item("detail", Action::Preview { output: false }))
             .item(item(edit, Action::Edit))
+            .item(item("detail-output-open", Action::Preview { output: true }))
             .separator()
             .item(item("copy-key", Action::CopyKeys(ids.clone(), false)))
             .item(item("copy-citation", Action::CopyKeys(ids, true)))
@@ -182,7 +183,8 @@ impl Target {
             return;
         };
         match action {
-            Action::Preview => {
+            Action::Preview { output } => {
+                view.set_detail_output(*output);
                 view.reveal_inspector(cx);
                 if view.results.picks.contains(self.id) {
                     view.selected = Some(self.id);

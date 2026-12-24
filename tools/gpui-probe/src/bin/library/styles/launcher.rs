@@ -1,7 +1,7 @@
 //! Open the manager or format a snapshot directly from the library.
 use super::{
-    Catalog, Choice, LibraryView, Manager, Output, ReferenceId, SqliteStore, catalog_dir, copy,
-    document, format, label, model::pinned, writing::Reload,
+    Catalog, Choice, LibraryView, Manager, Output, ReferenceId, catalog_dir, copy,
+    detail::render_selection, document, label, writing::Reload,
 };
 use gpui::{Bounds, Context, Window, WindowBounds, WindowOptions, prelude::*, px, size};
 use gpui_kit::component::{
@@ -16,8 +16,12 @@ pub(super) fn manuscript_requested(ids: &[ReferenceId], batch: bool) -> bool {
     !ids.is_empty() || batch
 }
 
+pub(super) fn key_copy_enabled(count: usize, formatted: bool) -> bool {
+    count == 1 || (formatted && count > 1)
+}
+
 impl LibraryView {
-    fn style_choice(&self) -> Choice {
+    pub(super) fn style_choice(&self) -> Choice {
         let prefs = &self.prefs.library;
         self.style_session.once.clone().unwrap_or_else(|| Choice {
             id: prefs.style_id.clone(),
@@ -105,12 +109,34 @@ impl LibraryView {
                     },
                 ));
             }
-            menu.separator()
+            let manager = view.clone();
+            menu = menu
+                .separator()
                 .item(
                     PopupMenuItem::new(label("styles-manage")).on_click(move |_, window, cx| {
-                        view.update(cx, |this, cx| this.open_style_manager(window, cx));
+                        manager.update(cx, |this, cx| this.open_style_manager(window, cx));
                     }),
-                )
+                );
+            if detail.is_none() {
+                let ids = std::rc::Rc::new(main.style_ids(None));
+                menu = menu.separator().label(label("styles-keys"));
+                for (key, formatted) in [("copy-key", false), ("copy-citation", true)] {
+                    let view = view.clone();
+                    let ids = ids.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(label(key))
+                            .disabled(!key_copy_enabled(ids.len(), formatted))
+                            .on_click(move |_, _, cx| {
+                                view.update(cx, |this, cx| {
+                                    if this.results.picks.ids == *ids {
+                                        this.copy_keys(formatted, cx);
+                                    }
+                                });
+                            }),
+                    );
+                }
+            }
+            menu
         })
     }
 
@@ -130,16 +156,10 @@ impl LibraryView {
         let selected = choice.clone();
         let job = cx.background_spawn(async move {
             let catalog = Catalog::open(catalog_dir()).map_err(|_| "styles-catalog")?;
-            let style =
-                pinned(&catalog, &selected.id, &selected.revision).map_err(|_| "styles-missing")?;
-            let mut works =
-                SqliteStore::read_selection(&db, &snapshot).map_err(|_| "styles-pick")?;
-            let notes = super::journals::apply(&mut works).map_err(|_| "styles-failed")?;
-            let rendered =
-                format(&style.xml, &selected.locale, &works, &[]).map_err(|_| "styles-failed")?;
+            let rendered = render_selection(&catalog, &db, &snapshot, &selected)?;
             Ok((
                 document(&rendered, which).map_err(|_| "styles-failed")?,
-                !notes.is_empty() || !rendered.warnings.is_empty(),
+                !rendered.warnings.is_empty(),
             ))
         });
         cx.spawn(async move |view, cx| {

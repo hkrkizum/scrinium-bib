@@ -129,7 +129,8 @@ impl LibraryView {
             .child(self.files_button(true, cx))
     }
 
-    pub(super) fn right_panel(&self, window: &gpui::Window, cx: &Context<Self>) -> Div {
+    pub(super) fn right_panel(&mut self, window: &gpui::Window, cx: &mut Context<Self>) -> Div {
+        self.sync_detail_output(self.inspector_visible(window), cx);
         if !self.inspector_visible(window) {
             return self.inspector_rail(cx);
         }
@@ -157,6 +158,16 @@ impl LibraryView {
             )
     }
 
+    fn open_saved_tab(&mut self, output: bool, cx: &mut Context<Self>) {
+        self.set_detail_output(output);
+        if self.inspector.editing()
+            && let Some(id) = self.edit_id()
+        {
+            self.request_detail(id, Intent::Preview);
+        }
+        cx.notify();
+    }
+
     fn inspector_content(&self, cx: &Context<Self>) -> Div {
         let panel = &self.inspector.panel;
         let mut column = v_flex().flex_1().min_h_0().min_w_0();
@@ -164,6 +175,7 @@ impl LibraryView {
             return column.child(self.editor(cx));
         }
         let editing = self.inspector.editing();
+        let output = self.detail_output_active();
         let busy = self.editor.saving || self.unavailable;
         let header = h_flex().justify_between().child(heading("detail")).child(
             Button::new("new-work")
@@ -176,17 +188,11 @@ impl LibraryView {
         );
         let bar = h_flex()
             .gap_1()
+            .flex_wrap()
             .child(
-                choice("preview", !editing)
+                choice("preview", !editing && !output)
                     .disabled(busy)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if this.inspector.editing()
-                            && let Some(id) = this.edit_id()
-                        {
-                            this.request_detail(id, Intent::Preview);
-                            cx.notify();
-                        }
-                    })),
+                    .on_click(cx.listener(|this, _, _, cx| this.open_saved_tab(false, cx))),
             )
             .child(
                 choice(
@@ -208,8 +214,15 @@ impl LibraryView {
                         this.begin_edit(preview.id, window, cx);
                     }
                 })),
+            )
+            .child(
+                choice("detail-output", output)
+                    .disabled(busy || (!editing && !matches!(panel, Panel::Preview(_))))
+                    .tooltip(label("detail-output-scope"))
+                    .on_click(cx.listener(|this, _, _, cx| this.open_saved_tab(true, cx))),
             );
         let bar = if let Panel::Preview(saved) = panel
+            && !output
             && saved.rows.iter().any(|row| row.section != Section::Basic)
         {
             bar.child(div().flex_1()).child(
@@ -253,6 +266,7 @@ impl LibraryView {
         );
         match panel {
             Panel::Editing => column.child(self.editor(cx)),
+            Panel::Preview(_) if output => column.child(self.detail_output(cx)),
             Panel::Preview(preview) => column.child(self.preview(preview, cx)),
             Panel::Failed => column.child(caption("detail-failed").p_4()),
             _ => column.child(caption("detail-loading").p_4()),

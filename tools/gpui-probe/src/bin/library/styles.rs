@@ -1,6 +1,7 @@
 //! One style window per library and one immutable rendering per output.
 mod batch;
 mod contract;
+mod detail;
 mod editing;
 mod editor;
 mod feed;
@@ -50,6 +51,7 @@ struct Choice {
 
 #[derive(Default)]
 pub(super) struct Session {
+    detail: detail::Detail,
     updates: Option<gpui::Task<()>>,
     active: Option<(AnyWindowHandle, WeakEntity<Manager>)>,
     once: Option<Choice>,
@@ -65,6 +67,7 @@ impl Session {
             .is_some_and(|(handle, _)| handle.window_id() == id)
         {
             self.active = None;
+            self.detail.invalidate();
             return true;
         }
         false
@@ -593,6 +596,7 @@ impl Manager {
                 prefs.style_title.clone_from(&choice.title);
             }
             main.style_session.once = (!make_default).then_some(choice);
+            main.style_session.detail.follow_manager();
             cx.notify();
         });
         self.status = label(if result.is_err() {

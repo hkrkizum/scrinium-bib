@@ -7,6 +7,15 @@ use reference_citation::catalog::Catalog;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 #[test]
+fn key_actions_follow_the_selected_count() {
+    use super::launcher::key_copy_enabled;
+    for (count, key, citation) in [(0, false, false), (1, true, true), (2, false, true)] {
+        assert_eq!(key_copy_enabled(count, false), key);
+        assert_eq!(key_copy_enabled(count, true), citation);
+    }
+}
+
+#[test]
 fn reopening_the_manager_keeps_the_manuscript_unless_given_a_new_source() {
     use super::launcher::manuscript_requested;
     use reference_domain::ReferenceId;

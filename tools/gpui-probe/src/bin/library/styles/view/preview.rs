@@ -58,6 +58,14 @@ pub(super) fn notice(count: usize) -> Option<String> {
 }
 
 fn block(key: &'static str, paragraphs: &[RichText]) -> Div {
+    output_block(key, paragraphs, None)
+}
+
+pub(in crate::styles) fn output_block(
+    key: &'static str,
+    paragraphs: &[RichText],
+    copy: Option<Button>,
+) -> Div {
     let citation = key == "style-citation";
     // Use a family with real italic faces and distinct range punctuation.
     // The Japanese UI face has no italics and can drop an en dash at 16 px.
@@ -75,9 +83,14 @@ fn block(key: &'static str, paragraphs: &[RichText]) -> Div {
         .w_full()
         .gap_2()
         .child(
-            caption(label(key))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(ACCENT)),
+            h_flex()
+                .justify_between()
+                .child(
+                    caption(label(key))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(ACCENT)),
+                )
+                .children(copy),
         )
         .when_some(notice(paragraphs.len()), |column, text| {
             column.child(caption(text))
