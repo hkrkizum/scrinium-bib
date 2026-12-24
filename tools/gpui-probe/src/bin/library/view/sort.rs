@@ -1,43 +1,109 @@
 //! The toolbar, Settings and the grid share a single ordering model.
+mod editor;
+mod header;
+mod model;
+#[cfg(test)]
+mod tests;
+
+use self::model::{Edit, edit};
+pub(super) use self::model::{extend, marker};
 use super::{Button, Context, PopupMenuItem, px};
 use crate::{LibraryView, label};
-use gpui::prelude::*;
-use gpui_kit::component::{Sizable as _, menu::DropdownMenu as _};
+use gpui::{WeakEntity, div, prelude::*};
+use gpui_kit::component::{Sizable as _, menu::DropdownMenu as _, tooltip::Tooltip};
 use reference_application::{SearchSort, SortColumn, SortDirection};
 
-pub(crate) fn arrow(direction: SortDirection) -> &'static str {
+fn arrow(direction: SortDirection) -> &'static str {
     match direction {
         SortDirection::Ascending => "\u{2191}",
         SortDirection::Descending => "\u{2193}",
     }
 }
 
-pub(crate) fn caption(sort: SearchSort) -> String {
-    match sort.heading() {
-        Some((column, direction)) => {
+fn direction_name(direction: SortDirection) -> &'static str {
+    label(match direction {
+        SortDirection::Ascending => "sort-ascending",
+        SortDirection::Descending => "sort-descending",
+    })
+}
+
+fn describe(
+    sort: SearchSort,
+    direction: fn(SortDirection) -> &'static str,
+    per_line: usize,
+) -> String {
+    if sort == SearchSort::Registration {
+        return label("registered-order").into();
+    }
+    sort.rules()
+        .into_iter()
+        .map(|(column, dir)| {
             let field = if sort == SearchSort::Title {
                 label("sort-original-title")
             } else {
                 label(column.field())
             };
-            format!("{field} {}", arrow(direction))
-        }
-        None => label("registered-order").into(),
+            format!("{field} {}", direction(dir))
+        })
+        .collect::<Vec<_>>()
+        .chunks(per_line)
+        .map(|line| line.join("  /  "))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn caption(sort: SearchSort) -> String {
+    describe(sort, arrow, SortColumn::ALL.len())
+}
+
+fn tooltip(sort: SearchSort) -> String {
+    describe(sort, arrow, 3)
+}
+
+pub(crate) fn preview(id: &'static str, sort: SearchSort) -> impl IntoElement {
+    div()
+        .id(gpui::SharedString::from(format!("order-preview-{id}")))
+        .max_w(px(280.))
+        .min_w_0()
+        .truncate()
+        .child(caption(sort))
+        .tooltip(move |window, cx| Tooltip::new(tooltip(sort)).build(window, cx))
+}
+
+pub(super) fn header_name(name: &'static str, width: u16, active: bool) -> &'static str {
+    label(match (name, width, active) {
+        ("year", 0..72, true) => "sort-short-year",
+        ("type", 0..100, true) => "sort-short-type",
+        _ => name,
+    })
+}
+
+pub(super) fn accessible(sort: SearchSort) -> String {
+    describe(sort, direction_name, SortColumn::ALL.len())
+}
+
+fn compact(sort: SearchSort) -> String {
+    if let SearchSort::Multiple(_) = sort
+        && let Some((col, dir)) = sort.heading()
+    {
+        format!(
+            "{} {}  +{}",
+            label(col.field()),
+            arrow(dir),
+            sort.rules().len() - 1
+        )
+    } else {
+        caption(sort)
     }
 }
 
-pub(crate) fn accessible(sort: SearchSort) -> String {
-    match sort.heading() {
-        Some((column, direction)) => format!(
-            "{} {}",
-            label(column.field()),
-            label(match direction {
-                SortDirection::Ascending => "sort-ascending",
-                SortDirection::Descending => "sort-descending",
-            })
-        ),
-        None => label("registered-order").into(),
-    }
+fn editor_item<T: 'static>(
+    selected: SearchSort,
+    owner: WeakEntity<T>,
+    change: fn(&mut T, SearchSort, &mut Context<T>),
+) -> PopupMenuItem {
+    PopupMenuItem::new(format!("{}\u{2026}", label("sort-editor")))
+        .on_click(move |_, window, cx| editor::open(selected, owner.clone(), change, window, cx))
 }
 
 pub(crate) fn menu<T: 'static>(
@@ -50,7 +116,8 @@ pub(crate) fn menu<T: 'static>(
         .small()
         .outline()
         .w(px(190.))
-        .label(caption(selected))
+        .label(compact(selected))
+        .tooltip(format!("{}\n{}", tooltip(selected), label("sort-shortcut")))
         .accessibility_label(format!("{} {}", label("prefs-sort"), accessible(selected)))
         .dropdown_caret(true)
         .dropdown_menu(move |mut menu, _, _| {
@@ -61,21 +128,29 @@ pub(crate) fn menu<T: 'static>(
                     .on_click(move |_, _, cx| view.update(cx, |this, cx| change(this, sort, cx)))
             };
             menu = menu
-                .min_w(px(194.))
-                .max_h(px(380.))
+                .min_w(px(220.))
+                .max_h(px(405.))
                 .scrollable(true)
-                .label(label("prefs-sort"))
+                .item(editor_item(selected, view.downgrade(), change))
                 .item(item(
                     SearchSort::Registration,
                     caption(SearchSort::Registration),
                     selected == SearchSort::Registration,
                 ));
-            if let Some((active, _)) = selected.heading() {
-                menu = menu.item(item(
-                    selected.toggle(active),
-                    label("sort-reverse").into(),
-                    false,
-                ));
+            if selected != SearchSort::Registration {
+                let reversed: Vec<_> = selected
+                    .rules()
+                    .into_iter()
+                    .map(|(col, dir)| (col, dir.reversed()))
+                    .collect();
+                let key = if reversed.len() > 1 {
+                    "sort-reverse-all"
+                } else {
+                    "sort-reverse"
+                };
+                if let Some(next) = SearchSort::from_rules(&reversed) {
+                    menu = menu.item(item(next, label(key).into(), false));
+                }
             }
             menu = menu.separator();
             for column in SortColumn::ALL {
@@ -91,33 +166,6 @@ impl LibraryView {
         if self.query.sort != sort {
             self.query.sort = sort;
             self.resort(cx);
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::layout::Layout;
-
-    #[test]
-    fn click_changes_direction_and_every_header_including_hidden_has_an_order() {
-        let fields = Layout::default_columns()
-            .map(|column| column.name)
-            .collect::<Vec<_>>();
-        assert_eq!(fields, SortColumn::ALL.map(SortColumn::field));
-        for column in SortColumn::ALL {
-            let first = SearchSort::Registration.toggle(column);
-            let second = first.toggle(column);
-            assert_eq!(second.toggle(column), first);
-            assert_ne!(caption(first), caption(second));
-            assert_ne!(accessible(first), accessible(second));
-            let expected = if matches!(column, SortColumn::Year | SortColumn::Pdf) {
-                SortDirection::Descending
-            } else {
-                SortDirection::Ascending
-            };
-            assert_eq!(first.heading(), Some((column, expected)));
         }
     }
 }

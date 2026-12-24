@@ -175,7 +175,7 @@ impl ViewDialog {
             PdfFilter::With => "pdf-with",
             PdfFilter::Without => "pdf-without",
         });
-        let order = crate::view::sort::caption(filters.sort);
+        let order = crate::view::sort::preview(caption, filters.sort);
         let query = if filters.term.is_empty() {
             label("view-no-filter").into()
         } else {

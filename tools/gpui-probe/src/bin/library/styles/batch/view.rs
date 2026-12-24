@@ -152,7 +152,7 @@ impl Render for Picker {
             PdfFilter::With => "pdf-with",
             PdfFilter::Without => "pdf-without",
         });
-        let sort = crate::view::sort::caption(self.query.sort);
+        let sort = crate::view::sort::preview("batch", self.query.sort);
         v_flex()
             .w_full()
             .gap_3()

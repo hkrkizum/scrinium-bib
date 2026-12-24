@@ -203,6 +203,14 @@ impl LibraryView {
             )
     }
 
+    pub(in crate::view) fn toggle_column_settings(&mut self, cx: &mut Context<Self>) {
+        self.layout.open = !self.layout.open;
+        if !self.layout.open && self.layout.save().is_err() {
+            self.results.notice = Some("action-failed");
+        }
+        cx.notify();
+    }
+
     pub(super) fn modes(&self, cx: &Context<Self>) -> Div {
         let paged = self.results.paged;
         let count = self.results.picks.ids.len();
@@ -214,13 +222,7 @@ impl LibraryView {
                     .small()
                     .outline()
                     .label(label(if self.layout.open { "done" } else { "columns" }))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.layout.open = !this.layout.open;
-                        if !this.layout.open && this.layout.save().is_err() {
-                            this.results.notice = Some("action-failed");
-                        }
-                        cx.notify();
-                    })),
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_column_settings(cx))),
             )
             .child(
                 Button::new("mode")

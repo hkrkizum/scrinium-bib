@@ -5,7 +5,7 @@ use gpui::{
     Context, Div, FontWeight, MouseButton, MouseDownEvent, Orientation, Role, div, prelude::*, px,
     rgb,
 };
-use gpui_kit::component::h_flex;
+use gpui_kit::component::{h_flex, menu::ContextMenuExt as _};
 use reference_application::SortColumn;
 
 impl LibraryView {
@@ -13,14 +13,9 @@ impl LibraryView {
         let name = column.name;
         let width = self.layout.column_width(column);
         let field = SortColumn::from_field(name);
-        let direction = self
-            .query
-            .sort
-            .heading()
-            .filter(|(col, _)| Some(*col) == field)
-            .map(|(_, dir)| dir);
-        let accessible = if direction.is_some() {
-            sort::accessible(self.query.sort)
+        let marker = field.and_then(|col| sort::marker(self.query.sort, col));
+        let accessible = if marker.is_some() {
+            format!("{}  {}", label(name), sort::accessible(self.query.sort))
         } else {
             format!("{} {}", label("prefs-sort"), label(name))
         };
@@ -42,16 +37,34 @@ impl LibraryView {
                     .cursor_pointer()
                     .hover(|d| d.bg(rgb(crate::view::HOVER)))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(div().min_w_0().flex_1().truncate().child(label(name)))
-                    .when_some(direction, |d, dir| {
-                        d.text_color(rgb(ACCENT))
-                            .child(div().flex_shrink_0().child(sort::arrow(dir)))
+                    .when(width < 50 && marker.is_some(), |d| {
+                        d.text_size(px(10.)).pl(px(2.))
                     })
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .child(div().min_w_0().flex_1().truncate().child(sort::header_name(
+                        name,
+                        width,
+                        marker.is_some(),
+                    )))
+                    .when_some(marker, |d, mark| {
+                        d.text_color(rgb(ACCENT)).child(
+                            div()
+                                .flex_shrink_0()
+                                .text_size(px(if width < 50 { 9. } else { 11. }))
+                                .child(mark),
+                        )
+                    })
+                    .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
                         if let Some(field) = field {
-                            this.sort_by(this.query.sort.toggle(field), cx);
+                            let next = if event.modifiers().shift {
+                                sort::extend(this.query.sort, field)
+                            } else {
+                                this.query.sort.toggle(field)
+                            };
+                            this.sort_by(next, cx);
                         }
-                    })),
+                    }))
+                    .context_menu(Self::header_menu(field, cx))
+                    .occlude(true),
             )
             .child(
                 div()
