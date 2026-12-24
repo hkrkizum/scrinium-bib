@@ -28,6 +28,24 @@ def sort_titles(desktop):
     desktop.wait("right-clicked key", lambda: desktop.clipboard() == "forest")
     desktop.key("ctrl+c")
     desktop.wait("selected key unchanged", lambda: desktop.clipboard() == "ridge")
+    desktop.wait("preview title", lambda: min(desktop.pixels(1222, 287, 46, 12)) < 100)
+    desktop.right_click(1248, 292)
+    desktop.wait("field menu", lambda: min(desktop.pixels(1261, 304, 102, 12)) < 100)
+    desktop.click(1330, 310)
+    desktop.wait("field value", lambda: desktop.clipboard() == "alpine")
+    desktop.drag(1221, 1253, 292)
+    # Glyph widths vary with the installed font. Compare both copy paths
+    # with the same partial selection, not a fixed number of letters.
+    desktop.key("ctrl+c")
+    desktop.wait("partial title", lambda: desktop.clipboard() != "alpine")
+    selected = desktop.clipboard()
+    if not selected or selected not in "alpine":
+        raise AssertionError("Expected a selection inside the title")
+    desktop.copy("pending")
+    desktop.right_click(1239, 292)
+    desktop.wait("selection menu", lambda: min(desktop.pixels(1250, 340, 98, 10)) < 100)
+    desktop.click(1322, 310)
+    desktop.wait("selection only", lambda: desktop.clipboard() == selected)
     initial = desktop.pixels(985, 94, 125, 19)
 
     def title_width():

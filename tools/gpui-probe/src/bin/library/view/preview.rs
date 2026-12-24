@@ -1,7 +1,8 @@
 //! The inspector header stays visible while the selected work scrolls.
 
 use gpui::{
-    Context, Div, FontWeight, KeyDownEvent, Keystroke, Modifiers, Window, div, prelude::*, px, rgb,
+    Context, Div, FontWeight, KeyDownEvent, Keystroke, Modifiers, SharedString, Window, div,
+    prelude::*, px, rgb,
 };
 use gpui_kit::{
     assets::IconName,
@@ -9,7 +10,9 @@ use gpui_kit::{
     component::{
         Disableable as _, Sizable as _,
         button::{Button, ButtonVariants as _},
-        h_flex, v_flex,
+        h_flex,
+        menu::{ContextMenuExt as _, PopupMenuItem},
+        v_flex,
     },
 };
 
@@ -301,22 +304,19 @@ impl LibraryView {
                                     .min_w_0()
                                     .text_size(px(13.))
                                     .text_color(rgb(MUTED))
-                                    .child(
-                                        div().min_w_0().truncate().cursor_text().child(
-                                            SelectableText::new(
-                                                "first-author",
-                                                first.value.clone(),
-                                            )
-                                            .document_order(*first_order + 1),
-                                        ),
-                                    )
+                                    .child(preview_field(*first_order, first, true))
                                     .child(" ..."),
                             );
                         }
                         return Some(block);
                     }
                 }
-                Some(block.children(rows.into_iter().map(preview_value)))
+                Some(
+                    block.children(
+                        rows.into_iter()
+                            .map(|(i, row)| preview_field(i, row, false)),
+                    ),
+                )
             }))
     }
 }
@@ -361,20 +361,57 @@ fn ordered_sections(rows: &[Value]) -> impl Iterator<Item = (Section, Vec<(u64, 
         })
 }
 
-fn preview_value((order, row): (u64, &Value)) -> Div {
-    let selectable = |position: u64, text: &str| {
-        SelectableText::new(("field", position), text.to_owned()).document_order(position)
+fn preview_field(order: u64, row: &Value, folded: bool) -> impl IntoElement + use<> {
+    // Share the displayed value, especially for long abstracts. Capture a
+    // selection when the menu opens, before clicking an item clears it.
+    let text = SharedString::from(row.value.clone());
+    let name = row.name.clone();
+    let selectable =
+        SelectableText::new(("field", order + 1), text.clone()).document_order(order + 1);
+    let field = if folded {
+        div().min_w_0().truncate().cursor_text().child(selectable)
+    } else {
+        preview_value(order, row, selectable)
     };
+    field
+        .id(("preview-field", order))
+        .context_menu(move |menu, window, cx| {
+            let selected = TextSelection::selected_text(window, cx);
+            let mut menu = menu.min_w(px(194.));
+            if !selected.is_empty() {
+                menu =
+                    menu.item(PopupMenuItem::new(label("copy-selection")).on_click(
+                        move |_, _, cx| crate::style_clipboard::plain(selected.clone(), cx),
+                    ))
+                    .separator();
+            }
+            let value = text.clone();
+            let name = name.clone();
+            let text = text.clone();
+            menu.item(
+                PopupMenuItem::new(label("preview-copy-value"))
+                    .on_click(move |_, _, cx| crate::style_clipboard::plain(value.to_string(), cx)),
+            )
+            .item(
+                PopupMenuItem::new(label("preview-copy-pair")).on_click(move |_, _, cx| {
+                    crate::style_clipboard::plain(format!("{name}\t{text}"), cx)
+                }),
+            )
+        })
+        .occlude(true)
+}
+
+fn preview_value(order: u64, row: &Value, selectable: SelectableText) -> Div {
     let value = div()
         .min_w_0()
         .cursor_text()
         .text_color(rgb(INK))
-        .child(selectable(order + 1, &row.value));
+        .child(selectable);
     let name = div()
         .cursor_text()
         .text_color(rgb(MUTED))
         .text_size(px(13.))
-        .child(selectable(order, &row.name));
+        .child(SelectableText::new(("field", order), row.name.clone()).document_order(order));
     if row.section == Section::Basic && row.name == label("title") {
         return value
             .text_size(px(18.))

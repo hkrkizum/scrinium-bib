@@ -768,7 +768,7 @@ impl Reader {
                 Button::new("pdf-copy-selection")
                     .small()
                     .outline()
-                    .label(label("pdf-copy-selection"))
+                    .label(label("copy-selection"))
                     .tooltip(label("pdf-copy-shortcut"))
                     .disabled(!self.can_copy())
                     .on_click(cx.listener(|this, _, _, cx| this.copy_selection(cx))),
