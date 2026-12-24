@@ -138,13 +138,15 @@ pub(super) struct Table {
 impl Table {
     pub(super) fn restart(&mut self, generation: &mut u64, reordered: bool) {
         *generation += 1;
-        self.reordering = reordered && self.citation_ready();
+        self.reordering = reordered && self.scope_ready();
         self.ready = false;
         if !reordered {
             self.source_revision = *generation;
         }
     }
-    pub(super) fn citation_ready(&self) -> bool {
+    /// Reordering keeps the filters, labels and source valid for a saved view
+    /// or citation. Row positions still require a completed index.
+    pub(super) fn scope_ready(&self) -> bool {
         self.ready || self.reordering
     }
     pub fn current(&self) -> Option<&Self> {

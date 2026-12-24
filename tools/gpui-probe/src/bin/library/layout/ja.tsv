@@ -3,3 +3,15 @@ collapse-sidebar	左パネルを折りたたむ
 expand-sidebar	左パネルを開く
 collapse-inspector	右パネルを折りたたむ
 expand-inspector	右パネルを開く
+side-open	この分類を開く
+side-add	チェックした文献に付与
+side-remove	チェックした文献から解除
+side-restore	チェックした文献を復元
+side-views	保存ビューを管理…
+side-search	詳細検索・保存した検索…
+side-first	先頭へ移動
+side-up	1 つ上へ移動
+side-down	1 つ下へ移動
+side-last	末尾へ移動
+side-reset-tags	タグを名前順に戻す
+side-reset-collections	コレクションを名前順に戻す

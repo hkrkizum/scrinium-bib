@@ -29,6 +29,9 @@ pub(crate) struct AppConfig {
     /// Empty keeps the platform default and the previous configuration format.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub(crate) font_family: String,
+    /// Omit the original light theme to keep older settings readable.
+    #[serde(skip_serializing_if = "crate::theme::Mode::is_light")]
+    pub(crate) theme: crate::theme::Mode,
     pub(crate) font_size: u16,
     pub(crate) row_height: u16,
     pub(crate) paged: bool,
@@ -50,6 +53,7 @@ impl Default for AppConfig {
             open_last_library: true,
             recent_limit: 10,
             font_family: String::new(),
+            theme: crate::theme::Mode::default(),
             font_size: 14,
             row_height: 32,
             paged: false,
@@ -119,7 +123,18 @@ pub(crate) struct SavedList {
     pub(crate) right: u16,
     pub(crate) left_collapsed: bool,
     pub(crate) right_collapsed: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) collection_order: Vec<i64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) tag_order: Vec<i64>,
     pub(crate) columns: Vec<SavedColumn>,
+}
+
+impl SavedList {
+    /// Earlier readers reject these optional order fields when present.
+    pub(super) fn custom_sidebar(&self) -> bool {
+        !self.collection_order.is_empty() || !self.tag_order.is_empty()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

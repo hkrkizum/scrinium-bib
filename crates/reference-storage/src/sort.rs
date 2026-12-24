@@ -65,41 +65,63 @@ pub(super) fn ensure_indexes(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
-fn indexed(sort: SearchSort) -> Option<&'static str> {
-    match sort {
-        SearchSort::Column(SortColumn::Lead, _) => Some(LEAD),
-        SearchSort::Column(SortColumn::Publication, _) => Some(PUBLICATION),
-        SearchSort::Column(SortColumn::Title, _) => Some(TITLE),
-        _ => None,
-    }
-}
-
 pub(super) fn source(tx: &Transaction<'_>, sort: SearchSort) -> Result<&'static str> {
-    if indexed(sort).is_some() {
-        index::sync(tx)?;
-        Ok("search_index")
-    } else {
-        Ok("works")
+    use reference_application::SortColumn::*;
+    if !matches!(sort, SearchSort::Column(..) | SearchSort::Multiple(_)) {
+        return Ok("works");
     }
+    let rules = sort.rules();
+    if !rules
+        .iter()
+        .any(|(column, _)| matches!(column, Lead | Publication | Title))
+    {
+        return Ok("works");
+    }
+    index::sync(tx)?;
+    if !rules
+        .iter()
+        .any(|(column, _)| matches!(column, Year | Key | Type | Doi))
+    {
+        return Ok("search_index");
+    }
+    // Fetch all normalized fields with one join. Keep the original DOI from
+    // works, not the stripped and lowercased identifier used by exact search.
+    Ok(
+        "(SELECT r.id, r.year, r.kind, r.citation_key, r.doi, s.title, s.authors, s.container
+         FROM works r JOIN search_index s ON s.id=r.id)",
+    )
 }
 
 pub(super) fn order(sort: SearchSort, outer: bool) -> String {
-    use reference_application::SortColumn::*;
-    let (column, direction) = match sort {
+    match sort {
         SearchSort::Registration => return "w.id".into(),
         SearchSort::Title => return "w.title, w.id".into(),
         SearchSort::YearDescending => return "w.year DESC NULLS LAST, w.id".into(),
-        SearchSort::Column(column, direction) => (column, direction),
-    };
-    let key = match column {
-        Lead | Publication | Title => {
-            let key = indexed(sort).unwrap_or(TITLE);
-            if outer {
-                format!("(SELECT {key} FROM search_index WHERE id=w.id)")
-            } else {
-                key.to_owned()
-            }
+        SearchSort::Column(..) | SearchSort::Multiple(_) => {}
+    }
+    let mut sql = String::new();
+    for (column, direction) in sort.rules() {
+        sql.push_str(&directed(&expression(column, outer), direction));
+        sql.push_str(", ");
+    }
+    sql.push_str("w.id");
+    sql
+}
+
+fn expression(column: SortColumn, outer: bool) -> String {
+    use reference_application::SortColumn::*;
+    // Full records come from works after the page range has been applied.
+    let indexed = |key: &str| {
+        if outer {
+            format!("(SELECT {key} FROM search_index WHERE id=w.id)")
+        } else {
+            key.to_owned()
         }
+    };
+    match column {
+        Lead => indexed(LEAD),
+        Publication => indexed(PUBLICATION),
+        Title => indexed(TITLE),
         Pdf => PDF.into(),
         Year => "w.year".into(),
         Type => "sort_kind(w.kind)".into(),
@@ -115,8 +137,7 @@ pub(super) fn order(sort: SearchSort, outer: bool) -> String {
         Key => "w.citation_key".into(),
         Doi => DOI.into(),
         Pmid => "(SELECT sort_number(pmid) FROM work_details WHERE work_id=w.id)".into(),
-    };
-    directed(&key, direction)
+    }
 }
 
 fn directed(key: &str, direction: SortDirection) -> String {
@@ -124,7 +145,46 @@ fn directed(key: &str, direction: SortDirection) -> String {
         SortDirection::Ascending => "ASC",
         SortDirection::Descending => "DESC",
     };
-    format!("{key} {direction} NULLS LAST, w.id")
+    format!("{key} {direction} NULLS LAST")
+}
+
+// Read-only exports use a single query. Small lists cost less to sort
+// directly; the threshold probe stops after the first 2048 entries.
+fn cacheable(tx: &Transaction<'_>) -> Result<bool> {
+    Ok(!tx.is_readonly(rusqlite::MAIN_DB)?
+        && tx
+            .prepare("SELECT 1 FROM works LIMIT 1 OFFSET 2047")?
+            .exists([])?)
+}
+
+// A connection can retain only one expensive column or one combined order.
+// The transaction has already acquired a main-database read snapshot.
+// data_version covers other connections, total_changes covers this one.
+fn refresh_version(tx: &Transaction<'_>, key: &str) -> Result<Option<i64>> {
+    tx.execute_batch(
+        "CREATE TEMP TABLE IF NOT EXISTS grid_sort_epoch (
+            field TEXT, version INTEGER, writes INTEGER
+        )",
+    )?;
+    let version: i64 = tx.pragma_query_value(Some("main"), "data_version", |r| r.get(0))?;
+    let current = tx
+        .prepare(
+            "SELECT 1 FROM temp.grid_sort_epoch
+             WHERE field=?1 AND version=?2 AND writes=total_changes()",
+        )?
+        .exists(rusqlite::params![key, version])?;
+    Ok((!current).then_some(version))
+}
+
+fn remember(tx: &Transaction<'_>, key: &str, version: i64) -> Result<()> {
+    tx.execute("DELETE FROM temp.grid_sort_epoch", [])?;
+    // Account for this last insert itself. A later rollback can at worst
+    // expire the projection, since total_changes never runs backwards.
+    tx.execute(
+        "INSERT INTO temp.grid_sort_epoch VALUES(?1,?2,total_changes()+1)",
+        rusqlite::params![key, version],
+    )?;
+    Ok(())
 }
 
 // Only whole-library scans can amortize preparation. Never put sort_number or
@@ -134,6 +194,22 @@ pub(super) fn projection(
     sort: SearchSort,
 ) -> Result<Option<(&'static str, String)>> {
     use reference_application::SortColumn::*;
+    if matches!(sort, SearchSort::Multiple(_)) && cacheable(tx)? {
+        // Sync normalized fields before checking the epoch. An exact match
+        // includes all directions, priority and the final ID tie breaker.
+        let from = source(tx, sort)?;
+        let by = order(sort, false);
+        if let Some(version) = refresh_version(tx, &by)? {
+            // CREATE TABLE AS assigns rowids in SELECT order. Cache only that
+            // rank and the ID, not copies of titles, authors or tag lists.
+            tx.execute_batch(&format!(
+                "DROP TABLE IF EXISTS temp.grid_sort_keys;
+                 CREATE TEMP TABLE grid_sort_keys AS SELECT w.id FROM {from} w ORDER BY {by};"
+            ))?;
+            remember(tx, &by, version)?;
+        }
+        return Ok(Some(("temp.grid_sort_keys", "w.rowid".into())));
+    }
     let SearchSort::Column(column, direction) = sort else {
         return Ok(None);
     };
@@ -171,31 +247,10 @@ pub(super) fn projection(
         ),
         _ => return Ok(None),
     };
-    // Read-only exports use a single query. Small lists cost less to sort
-    // directly; the threshold probe stops after the first 2048 entries.
-    if tx.is_readonly(rusqlite::MAIN_DB)?
-        || !tx
-            .prepare("SELECT 1 FROM works LIMIT 1 OFFSET 2047")?
-            .exists([])?
-    {
+    if !cacheable(tx)? {
         return Ok(None);
     }
-    // A connection can retain only its last nonempty, expensive column.
-    // The transaction has already acquired a main-database read snapshot.
-    // data_version covers other connections, total_changes covers this one.
-    tx.execute_batch(
-        "CREATE TEMP TABLE IF NOT EXISTS grid_sort_epoch (
-        field TEXT, version INTEGER, writes INTEGER
-    )",
-    )?;
-    let version: i64 = tx.pragma_query_value(Some("main"), "data_version", |r| r.get(0))?;
-    let current = tx
-        .prepare(
-            "SELECT 1 FROM temp.grid_sort_epoch
-         WHERE field=?1 AND version=?2 AND writes=total_changes()",
-        )?
-        .exists(rusqlite::params![column.field(), version])?;
-    if !current {
+    if let Some(version) = refresh_version(tx, column.field())? {
         let args: &[&dyn rusqlite::ToSql] = if matches!(column, Volume | Issue | Pages) {
             &[&column.field()]
         } else {
@@ -206,8 +261,7 @@ pub(super) fn projection(
         }
         tx.execute_batch(
             "DROP TABLE IF EXISTS temp.grid_sort_keys;
-             CREATE TEMP TABLE grid_sort_keys (id INTEGER PRIMARY KEY,k);
-             DELETE FROM temp.grid_sort_epoch;",
+             CREATE TEMP TABLE grid_sort_keys (id INTEGER PRIMARY KEY,k);",
         )?;
         tx.execute(&format!("INSERT INTO temp.grid_sort_keys {values}"), args)?;
         // Reconcile the sparse keys against works, including missing values
@@ -219,14 +273,12 @@ pub(super) fn projection(
              CREATE INDEX temp.grid_sort_asc ON grid_sort_keys(k,id);
              CREATE INDEX temp.grid_sort_desc ON grid_sort_keys(k DESC,id);",
         )?;
-        // Account for this last insert itself. A later rollback can at worst
-        // expire the projection, since total_changes never runs backwards.
-        tx.execute(
-            "INSERT INTO temp.grid_sort_epoch VALUES(?1,?2,total_changes()+1)",
-            rusqlite::params![column.field(), version],
-        )?;
+        remember(tx, column.field(), version)?;
     }
-    Ok(Some(("temp.grid_sort_keys", directed("w.k", direction))))
+    Ok(Some((
+        "temp.grid_sort_keys",
+        format!("{}, w.id", directed("w.k", direction)),
+    )))
 }
 
 #[cfg(test)]

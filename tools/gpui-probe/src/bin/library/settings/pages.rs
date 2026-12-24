@@ -1,6 +1,7 @@
 //! Navigation, input controls and labels for the settings pages.
 
-use gpui::{Context, Div, FontWeight, Window, div, prelude::*, px, rgb};
+use crate::theme::rgb;
+use gpui::{Context, Div, FontWeight, Window, div, prelude::*, px};
 use gpui_kit::component::{
     Disableable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
@@ -339,6 +340,7 @@ impl Settings {
     }
 
     fn display(&self, body: Div, cx: &Context<Self>) -> Div {
+        use crate::theme::Mode;
         let app = &self.form.prefs.app;
         let name = self
             .form
@@ -378,6 +380,15 @@ impl Settings {
             .child(line(
                 "prefs-row",
                 self.number(Field::Row, "prefs-row", "px"),
+            ))
+            .child(line(
+                "prefs-theme",
+                choices(
+                    cx,
+                    app.theme,
+                    [("prefs-light", Mode::Light), ("prefs-dark", Mode::Dark)],
+                    |p, v| p.app.theme = v,
+                ),
             ))
             .child(rule())
             .child(heading("prefs-initial"))

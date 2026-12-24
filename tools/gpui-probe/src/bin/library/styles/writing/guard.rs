@@ -1,7 +1,8 @@
 //! Interrupt only operations that could discard manuscript edits.
 use super::{Active, Catalog, Manager, label, unchanged, write};
+use crate::theme::rgb;
 use crate::view::ERROR;
-use gpui::{App, Context, Entity, WeakEntity, Window, div, prelude::*, px, rgb};
+use gpui::{App, Context, Entity, WeakEntity, Window, div, prelude::*, px};
 use gpui_kit::component::{
     Disableable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},

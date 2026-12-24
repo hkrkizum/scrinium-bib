@@ -7,7 +7,8 @@ mod preview;
 mod sidebar;
 pub(crate) mod sort;
 
-use gpui::{Context, Div, FontWeight, Window, div, prelude::*, px, rgb, uniform_list};
+use crate::theme::rgb;
+use gpui::{Context, Div, FontWeight, Window, div, prelude::*, px, uniform_list};
 use gpui_kit::{
     assets::IconName,
     component::{
@@ -17,6 +18,7 @@ use gpui_kit::{
         input::{Input, Textarea},
         menu::{DropdownMenu as _, PopupMenuItem},
         select::Select,
+        tooltip::Tooltip,
         v_flex,
     },
 };
@@ -64,9 +66,17 @@ fn choice(name: &'static str, active: bool) -> Button {
     })
 }
 
-fn header(view: &LibraryView, window: &Window, cx: &Context<LibraryView>) -> Div {
+fn header(
+    view: &LibraryView,
+    window: &Window,
+    cx: &Context<LibraryView>,
+) -> impl IntoElement + use<> {
     use crate::layout::Side;
+    let separator = || div().w(px(1.)).h(px(22.)).flex_shrink_0().bg(rgb(LINE));
     h_flex()
+        .id("main-toolbar")
+        .role(gpui::Role::Toolbar)
+        .aria_label(label("toolbar-main"))
         .h(px(64.))
         .flex_shrink_0()
         .px_2()
@@ -86,46 +96,37 @@ fn header(view: &LibraryView, window: &Window, cx: &Context<LibraryView>) -> Div
                 .text_size(px(21.))
                 .child("Scrinium"),
         )
-        .child(div().flex_1())
+        .child(separator())
         .child(
-            Button::new("import-open")
-                .outline()
-                .small()
-                .label(label("import-open"))
-                .disabled(view.unavailable || view.editor.saving)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    crate::imports::open_import(this.database.clone(), window, cx)
-                })),
+            h_flex().gap_1().child(view.library_menu(cx)).child(
+                Button::new("import-open")
+                    .ghost()
+                    .small()
+                    .icon(IconName::FolderOpen)
+                    .label(label("import-open"))
+                    .disabled(view.unavailable || view.editor.saving)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        crate::imports::open_import(this.database.clone(), window, cx)
+                    })),
+            ),
         )
+        .child(div().flex_1().min_w_0())
         .child(
-            Button::new("duplicates")
-                .small()
-                .ghost()
-                .icon(IconName::CopyCheck)
-                .accessibility_label(label("duplicates"))
-                .tooltip(label("duplicates"))
-                .disabled(view.unavailable || view.editor.saving || view.classification.busy())
-                .on_click(cx.listener(|this, _, window, cx| this.open_duplicates(window, cx))),
+            h_flex()
+                .gap_1()
+                .when(!view.in_trash(), |bar| bar.child(view.style_menu(None, cx)))
+                .child(
+                    Button::new("styles-header")
+                        .small()
+                        .ghost()
+                        .icon(IconName::BookMarked)
+                        .label(label("styles-header"))
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.open_style_manager(window, cx)),
+                        ),
+                ),
         )
-        .child(
-            Button::new("library-manager")
-                .small()
-                .ghost()
-                .icon(IconName::HardDrive)
-                .label(label("library-manager"))
-                .tooltip(view.database.to_string_lossy().into_owned())
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.request_leave(crate::unsaved::Leave::Switch, window, cx)
-                })),
-        )
-        .child(
-            Button::new("styles-header")
-                .small()
-                .ghost()
-                .icon(IconName::BookMarked)
-                .label(label("styles-header"))
-                .on_click(cx.listener(|this, _, window, cx| this.open_style_manager(window, cx))),
-        )
+        .child(separator())
         .child(
             Button::new("prefs-heading")
                 .small()
@@ -137,6 +138,53 @@ fn header(view: &LibraryView, window: &Window, cx: &Context<LibraryView>) -> Div
         .when(!view.in_trash(), |bar| {
             bar.child(view.pane_toggle(Side::Right, window, cx))
         })
+}
+
+impl LibraryView {
+    fn library_menu(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let owner = cx.entity();
+        Button::new("library-tools")
+            .small()
+            .ghost()
+            .icon(IconName::Library)
+            .label(label("toolbar-library"))
+            .tooltip(self.database.to_string_lossy().into_owned())
+            .dropdown_caret(true)
+            .dropdown_menu(move |menu, _, cx| {
+                let view = owner.read(cx);
+                let manager = owner.clone();
+                let duplicates = owner.clone();
+                menu.min_w(px(194.))
+                    .item(
+                        PopupMenuItem::new(label("library-manager"))
+                            .icon(IconName::HardDrive)
+                            .on_click(move |_, window, cx| {
+                                manager.update(cx, |this, cx| {
+                                    this.request_leave(crate::unsaved::Leave::Switch, window, cx);
+                                });
+                            }),
+                    )
+                    .item(
+                        PopupMenuItem::new(label("duplicates"))
+                            .icon(IconName::CopyCheck)
+                            .disabled(
+                                view.unavailable
+                                    || view.editor.saving
+                                    || view.classification.busy(),
+                            )
+                            .on_click(move |_, window, cx| {
+                                duplicates.update(cx, |this, cx| {
+                                    if !this.unavailable
+                                        && !this.editor.saving
+                                        && !this.classification.busy()
+                                    {
+                                        this.open_duplicates(window, cx);
+                                    }
+                                });
+                            }),
+                    )
+            })
+    }
 }
 
 impl Editor {
@@ -552,13 +600,12 @@ impl LibraryView {
             .labels
             .iter()
             .find(|item| Scope::Label(item.id) == self.query.scope);
-        let sort = sort::menu(self.query.sort, cx, Self::sort_by);
+        let count = self.results.picks.ids.len();
         v_flex()
             .gap_5()
             .child(
                 h_flex()
                     .gap_2()
-                    .flex_wrap()
                     .child(
                         div()
                             .min_w_0()
@@ -581,9 +628,35 @@ impl LibraryView {
                                 .child(format!("{} {}", page.total(), label("count"))),
                         )
                     })
-                    .child(div().flex_1())
-                    .child(self.pdf_menu(cx))
-                    .child(sort),
+                    .when(self.results.reordering, |row| row.child(caption("sorting")))
+                    .when(count > 0, |bar| {
+                        bar.child(
+                            div()
+                                .flex_shrink_0()
+                                .text_size(px(12.))
+                                .text_color(rgb(ACCENT))
+                                .child(format!("{count} {}", label("selected"))),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .when_some(self.results.notice, |d, msg| {
+                                d.child(
+                                    div()
+                                        .id("list-notice")
+                                        .truncate()
+                                        .text_size(px(12.))
+                                        .text_color(rgb(MUTED))
+                                        .child(label(msg))
+                                        .tooltip(move |window, cx| {
+                                            Tooltip::new(label(msg)).build(window, cx)
+                                        }),
+                                )
+                            }),
+                    )
+                    .child(self.pdf_menu(cx)),
             )
             .child(
                 h_flex()
@@ -782,6 +855,16 @@ impl LibraryView {
             .rounded_lg()
             .overflow_hidden();
         let page = self.results.current();
+        let sorting = self.results.reordering && !self.results.ids.is_empty();
+        let panel = panel
+            .when(
+                self.in_trash() && (sorting || page.is_some_and(|p| !p.ids.is_empty())),
+                |p| p.child(self.trash_actions(cx)),
+            )
+            .when(!self.unavailable, |p| {
+                p.child(self.modes(cx))
+                    .when(self.layout.open, |p| p.child(self.settings(window, cx)))
+            });
         if let Some(page) = page
             && !page.ids.is_empty()
         {
@@ -822,11 +905,13 @@ impl LibraryView {
             .w_full()
             .min_h_0();
             return panel
-                .when(self.in_trash(), |p| p.child(self.trash_actions(cx)))
-                .child(self.modes(cx))
-                .when(self.layout.open, |p| p.child(self.settings(window, cx)))
                 .child(self.grid_scroller(list.into_any_element(), cx))
                 .child(self.page_controls(cx));
+        }
+        // Keep heading hit targets in place for successive Shift-clicks while
+        // the index is being reordered. Do not expose rows from the old order.
+        if sorting {
+            return panel.child(self.grid_scroller(div().flex_1().into_any_element(), cx));
         }
         let (title, hint) = if self.unavailable {
             (
@@ -858,7 +943,8 @@ impl LibraryView {
         } else {
             ("none", Some("retry"))
         };
-        panel
+        let message = v_flex()
+            .flex_1()
             .items_center()
             .justify_center()
             .gap_3()
@@ -873,7 +959,8 @@ impl LibraryView {
                     }),
             )
             .child(div().font_weight(FontWeight::SEMIBOLD).child(label(title)))
-            .when_some(hint, |panel, hint| panel.child(caption(hint)))
+            .when_some(hint, |panel, hint| panel.child(caption(hint)));
+        panel.child(message)
     }
 }
 
@@ -923,7 +1010,7 @@ impl Render for LibraryView {
                             .min_w_0()
                             .h_full()
                             .p_6()
-                            .gap_5()
+                            .gap_3()
                             .child(self.tools(cx))
                             .child(self.list(window, cx)),
                     )

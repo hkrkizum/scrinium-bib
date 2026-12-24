@@ -26,8 +26,8 @@ enum Pdf {
 }
 
 impl config::LibraryConfig {
-    pub(crate) fn has_column_order(&self) -> bool {
-        let sorted = |filters: &Filters| matches!(filters.sort, SearchSort::Column(..));
+    pub(crate) fn uses_order(&self, matches: fn(SearchSort) -> bool) -> bool {
+        let sorted = |filters: &Filters| matches(filters.sort);
         self.views.values().any(|v| sorted(&v.filters))
             || self.papers.values().any(|p| match &p.origin {
                 Some(
@@ -281,20 +281,26 @@ impl SavedView {
         current: &Layout,
         name: &str,
     ) -> Result<Layout, &'static str> {
-        let mut next = current.saved();
-        next.columns.clone_from(&self.columns);
-        let layout = Layout::restore(db, &next).ok_or("view-invalid")?;
+        let mut layout = None;
         let mut error = "preset-write-error";
         config::update_library(db, |cfg| {
             if cfg.views.get(name) != Some(self) {
                 error = "preset-stale";
                 return Err(io::Error::other(error));
             }
-            cfg.list = Some(next);
+            // Views own the table columns. Keep the latest pane widths and
+            // sidebar ordering even if another window changed them.
+            let list = cfg.list.get_or_insert_with(|| current.saved());
+            list.columns.clone_from(&self.columns);
+            layout = Layout::restore(db, list);
+            if layout.is_none() {
+                error = "view-invalid";
+                return Err(io::Error::other(error));
+            }
             Ok(())
         })
         .map_err(|_| error)?;
-        Ok(layout)
+        layout.ok_or("view-invalid")
     }
 }
 

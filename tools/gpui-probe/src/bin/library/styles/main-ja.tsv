@@ -1,4 +1,13 @@
 styles-menu	引用・文献表
+styles-keys	引用キー（Quarto など）
+detail-output	出力
+detail-output-open	引用・文献表をプレビュー
+detail-output-scope	この文献だけを引用した場合の見本です。
+detail-output-local	このタブでのみ使用中
+detail-output-follow	現在の出力設定に戻す
+detail-output-once	次のコピーのみ
+detail-output-change	このタブのスタイルを変更
+detail-output-retry	再試行
 styles-header	スタイルの管理
 styles-quick	今回の選択内で採番
 styles-view	確認して出力…

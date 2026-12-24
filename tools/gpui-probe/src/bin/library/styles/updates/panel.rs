@@ -1,7 +1,8 @@
 //! Review, retry and stop local links without reopening the original paper.
 use super::{Link, Outcome, Registry, Source, Status};
 use crate::styles::{Manager, label};
-use gpui::{Context, Window, div, prelude::*, px, rgb};
+use crate::theme::rgb;
+use gpui::{Context, Window, div, prelude::*, px};
 use gpui_kit::component::{
     Disableable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},

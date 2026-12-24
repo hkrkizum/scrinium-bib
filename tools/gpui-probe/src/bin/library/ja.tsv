@@ -1,5 +1,8 @@
 library	文献一覧
 local	ローカルライブラリ
+toolbar-main	ライブラリと文献出力
+toolbar-library	ライブラリ
+toolbar-table	一覧の表示設定
 organize	分類
 all-works	すべての文献
 trash	ごみ箱
@@ -115,6 +118,7 @@ pdf-with	PDF あり
 pdf-without	PDF なし
 pdf-filter-empty	「PDF すべて」に戻すか，検索条件を変更してください。
 searching	検索中…
+sorting	並べ替え中…
 registered-order	登録順
 sort-ascending	昇順
 sort-descending	降順
@@ -250,7 +254,9 @@ pdf-external	既定のアプリで開く
 pdf-text	テキストを表示
 pdf-hide	テキストを閉じる
 pdf-copy	選択して Ctrl+C でコピー
-pdf-copy-selection	選択範囲をコピー
+copy-selection	選択範囲をコピー
+preview-copy-value	この項目の値をコピー
+preview-copy-pair	項目名と値をコピー
 pdf-copy-shortcut	PDF 上で文字をドラッグして選択し，Ctrl+C または Cmd+C でコピー
 pdf-no-text	このページには抽出できる文字がありません。
 pdf-loading	ページを読み込んでいます…
@@ -271,3 +277,11 @@ list-pdf-other	他
 list-pdf-unresolved	未解決
 backup-failed	操作前のバックアップに失敗したため，変更を中止しました。保存先と空き容量を確認してください。
 settings-warning	設定または履歴の一部を読み書きできません。ファイルの形式と権限を確認してください。
+row-copy-title	表題をコピー
+row-copy-doi	DOI をコピー
+row-copy-pmid	PMID をコピー
+row-open-pdf	PDF を開く
+row-attachments	PDF の追加・管理…
+row-trash	この文献をごみ箱へ移動しますか？
+row-check	この文献にチェックを付ける
+row-uncheck	この文献のチェックを外す

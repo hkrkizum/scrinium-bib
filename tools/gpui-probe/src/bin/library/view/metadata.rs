@@ -1,6 +1,7 @@
 //! Per-type field ordering and live metadata controls.
 
-use gpui::{Bounds, Context, Div, Pixels, Window, div, prelude::*, px, rgb};
+use crate::theme::rgb;
+use gpui::{Bounds, Context, Div, Pixels, Window, div, prelude::*, px};
 use gpui_kit::{
     assets::IconName,
     component::{

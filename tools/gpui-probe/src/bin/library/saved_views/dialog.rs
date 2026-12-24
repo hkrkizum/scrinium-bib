@@ -1,7 +1,8 @@
 //! Compare the current table with a named view before applying it.
 use std::{collections::BTreeMap, path::PathBuf};
 
-use gpui::{App, Context, Div, FontWeight, WeakEntity, Window, div, prelude::*, px, rgb};
+use crate::theme::rgb;
+use gpui::{App, Context, Div, FontWeight, WeakEntity, Window, div, prelude::*, px};
 use gpui_kit::component::{
     Disableable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
@@ -36,7 +37,7 @@ impl LibraryView {
         let library = cx.weak_entity();
         let current = if self.search_text(cx) != self.query.term {
             Err("view-submit")
-        } else if !self.results.ready {
+        } else if !self.results.scope_ready() {
             Err("view-not-ready")
         } else {
             SavedView::capture(&self.query, &self.classification.labels, &self.layout)
@@ -175,7 +176,7 @@ impl ViewDialog {
             PdfFilter::With => "pdf-with",
             PdfFilter::Without => "pdf-without",
         });
-        let order = crate::view::sort::caption(filters.sort);
+        let order = crate::view::sort::preview(caption, filters.sort);
         let query = if filters.term.is_empty() {
             label("view-no-filter").into()
         } else {

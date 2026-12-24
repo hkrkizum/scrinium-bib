@@ -73,6 +73,25 @@ fn reopen_named_view_restores_filters_and_order_without_pane_or_page_state() -> 
 }
 
 #[test]
+fn reopening_a_saved_view_does_not_revert_sidebar_changes_from_another_window() -> TestResult {
+    let folder = tempfile::tempdir()?;
+    let db = folder.path().join("library.sqlite3");
+    let current = Layout::load(&db);
+    let view = SavedView::capture(&applied(), &[group()], &current)?;
+    config::update_library(&db, |cfg| {
+        let mut newer = current.saved();
+        newer.tag_order = vec![42, 41];
+        cfg.list = Some(newer);
+        cfg.views.insert("Bird".into(), view.clone());
+        Ok(())
+    })?;
+    let restored = view.restore_layout(&db, &current, "Bird")?;
+    assert_eq!(Layout::load(&db).saved().tag_order, [42, 41]);
+    assert_eq!(restored.saved().tag_order, [42, 41]);
+    Ok(())
+}
+
+#[test]
 fn a_missing_scope_or_changed_source_never_opens_all_works() -> TestResult {
     let folder = tempfile::tempdir()?;
     let db = folder.path().join("library.sqlite3");
@@ -206,5 +225,36 @@ fn all_headings_and_legacy_orders_round_trip_without_rewriting_on_read() -> Test
             .join("library.toml.before-column-sort.1")
             .exists()
     );
+    Ok(())
+}
+
+#[test]
+fn multi_sort_survives_view_reopen_and_saves_the_single_order_once() -> TestResult {
+    use reference_application::{SortColumn::*, SortDirection::*};
+    use std::fs;
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let original = SavedView::capture(&applied(), &[group()], &Layout::load(&db))?;
+    config::update_library(&db, |cfg| {
+        cfg.views.insert("Before".into(), original.clone());
+        Ok(())
+    })?;
+    let old = fs::read(config::library_path(&db))?;
+    let mut combined = original;
+    let rules = [(Year, Descending), (Lead, Ascending), (Title, Descending)];
+    combined.filters.sort = SearchSort::from_rules(&rules).ok_or("order")?;
+    for name in ["First", "Second"] {
+        config::update_library(&db, |cfg| {
+            cfg.views.insert(name.into(), combined.clone());
+            Ok(())
+        })?;
+        let reloaded = config::library(&db)?;
+        assert_eq!(reloaded.views[name].query(&[group()])?.sort.rules(), rules);
+    }
+    assert_eq!(
+        fs::read(dir.path().join("library.toml.before-multi-sort"))?,
+        old
+    );
+    assert!(!dir.path().join("library.toml.before-multi-sort.1").exists());
     Ok(())
 }

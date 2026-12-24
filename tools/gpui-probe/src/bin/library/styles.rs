@@ -1,6 +1,7 @@
 //! One style window per library and one immutable rendering per output.
 mod batch;
 mod contract;
+mod detail;
 mod editing;
 mod editor;
 mod feed;
@@ -50,6 +51,7 @@ struct Choice {
 
 #[derive(Default)]
 pub(super) struct Session {
+    detail: detail::Detail,
     updates: Option<gpui::Task<()>>,
     active: Option<(AnyWindowHandle, WeakEntity<Manager>)>,
     once: Option<Choice>,
@@ -65,6 +67,7 @@ impl Session {
             .is_some_and(|(handle, _)| handle.window_id() == id)
         {
             self.active = None;
+            self.detail.invalidate();
             return true;
         }
         false
@@ -145,7 +148,7 @@ impl Manager {
         self.owner.upgrade().is_none_or(|owner| {
             let main = owner.read(cx);
             main.database != self.db
-                || !main.results.citation_ready()
+                || !main.results.scope_ready()
                 || main.in_trash()
                 || !selection.matches(
                     main.results.source_revision,
@@ -441,6 +444,17 @@ impl Manager {
         cx.notify();
     }
 
+    // A saved CSL or journal dictionary change affects both windows even
+    // when the manager stays open. Keep the library's local style trial.
+    fn refresh_after_save(&mut self, cx: &mut Context<Self>) {
+        // A closed library has no detail preview to refresh.
+        let _ = self.owner.update(cx, |main, cx| {
+            main.style_session.detail.invalidate();
+            cx.notify();
+        });
+        self.refresh(cx);
+    }
+
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.runtime.generation += 1;
         let request = self.runtime.generation;
@@ -593,6 +607,7 @@ impl Manager {
                 prefs.style_title.clone_from(&choice.title);
             }
             main.style_session.once = (!make_default).then_some(choice);
+            main.style_session.detail.follow_manager();
             cx.notify();
         });
         self.status = label(if result.is_err() {

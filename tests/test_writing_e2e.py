@@ -69,9 +69,9 @@ def save(desktop):
     desktop.click(540, 265)
     desktop.key("ctrl+c")
     desktop.wait("initial selection", lambda: desktop.clipboard() == "ridge")
-    desktop.click(645, 205)
-    desktop.wait("preview menu", lambda: dark(desktop, 600, 334, 95, 20))
-    desktop.click(650, 345)
+    desktop.click(1260, 31)
+    desktop.wait("output toolbar", lambda: dark(desktop, 1248, 166, 95, 20))
+    desktop.click(1260, 171)
     manager(desktop, main)
     desktop.click(1540, 108)
     desktop.type("144")
@@ -81,10 +81,10 @@ def save(desktop):
     style = desktop.window()
     desktop.key("alt+j")
     desktop.wait("main window with open draft", lambda: desktop.window() == main)
-    initial = desktop.pixels(985, 94, 125, 19)
+    initial = desktop.pixels(355, 192, 125, 19)
     desktop.click(528, 233)
     desktop.wait(
-        "sort behind draft", lambda: desktop.pixels(985, 94, 125, 19) != initial
+        "sort behind draft", lambda: desktop.pixels(355, 192, 125, 19) != initial
     )
     desktop.click(528, 233)
     desktop.key("alt+j")

@@ -1,5 +1,6 @@
 //! Virtualized search results; visible controls never own a network request.
-use gpui::{Div, div, rgb, uniform_list};
+use crate::theme::rgb;
+use gpui::{Div, div, uniform_list};
 use gpui_kit::component::{
     Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},

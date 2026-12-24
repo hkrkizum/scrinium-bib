@@ -359,7 +359,7 @@ impl Manager {
                                 .update(cx, |state, cx| state.set_value("", window, cx));
                         }
                         this.status = label(key).into();
-                        this.refresh(cx);
+                        this.refresh_after_save(cx);
                     }
                     Ok((_, Done::Message(message))) => this.status = message,
                     Ok((_, Done::Saved(message, recent, print))) => {

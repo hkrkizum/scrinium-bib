@@ -1,5 +1,8 @@
 //! Label navigation and bulk classification.
-use gpui::{Context, Div, FontWeight, div, prelude::*, px, rgb};
+mod menu;
+use self::menu::Entry;
+use crate::theme::rgb;
+use gpui::{Context, Div, FontWeight, div, prelude::*, px};
 use gpui_kit::{
     assets::IconName,
     component::{
@@ -7,6 +10,7 @@ use gpui_kit::{
         button::{Button, ButtonVariants as _},
         h_flex,
         input::Input,
+        menu::ContextMenuExt as _,
         v_flex,
     },
 };
@@ -93,6 +97,8 @@ impl LibraryView {
                     )
                 }
             })
+            .context_menu(Entry::Scope(Scope::Label(id)).popup(cx))
+            .occlude(true)
     }
 
     fn label_section(&self, kind: LabelKind, cx: &Context<Self>) -> Div {
@@ -111,6 +117,7 @@ impl LibraryView {
             .flex_none()
             .child(
                 h_flex()
+                    .id(title)
                     .justify_between()
                     .px_1()
                     .child(caption(title).font_weight(FontWeight::SEMIBOLD))
@@ -122,7 +129,9 @@ impl LibraryView {
                                     this.open_label_form(kind, None, window, cx)
                                 })),
                         )
-                    }),
+                    })
+                    .context_menu(Entry::Section(kind).popup(cx))
+                    .occlude(true),
             )
             .when(entries.peek().is_none(), |section| {
                 section.child(caption(empty).pl_2().py_2())
@@ -261,6 +270,8 @@ impl LibraryView {
             .child(icon)
             .child(label(name))
             .on_click(cx.listener(move |this, _, _, cx| this.switch_scope(scope, cx)))
+            .context_menu(Entry::Scope(scope).popup(cx))
+            .occlude(true)
     }
 
     fn sidebar_rail(&self, cx: &Context<Self>) -> Div {
@@ -286,12 +297,16 @@ impl LibraryView {
                             button.bg(rgb(TINT)).text_color(rgb(ACCENT))
                         })
                         .on_click(cx.listener(move |this, _, _, cx| this.switch_scope(scope, cx)))
+                        .context_menu(Entry::Scope(scope).popup(cx))
+                        .occlude(true)
                 }),
             )
             .child(
                 action("saved-views", IconName::BookMarked)
                     .disabled(self.unavailable)
-                    .on_click(cx.listener(|this, _, window, cx| this.open_saved_views(window, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.open_saved_views(window, cx)))
+                    .context_menu(Entry::Views.popup(cx))
+                    .occlude(true),
             )
             .child(div().h(px(1.)).w(px(24.)).bg(rgb(LINE)))
             .child(
@@ -322,6 +337,8 @@ impl LibraryView {
                             .on_click(
                                 cx.listener(move |this, _, _, cx| this.switch_scope(scope, cx)),
                             )
+                            .context_menu(Entry::Scope(scope).popup(cx))
+                            .occlude(true)
                     })),
             )
     }
@@ -368,7 +385,9 @@ impl LibraryView {
                                     .disabled(self.unavailable)
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.open_saved_views(window, cx)
-                                    })),
+                                    }))
+                                    .context_menu(Entry::Views.popup(cx))
+                                    .occlude(true),
                             ),
                     )
                     .child(self.label_section(LabelKind::Collection, cx))

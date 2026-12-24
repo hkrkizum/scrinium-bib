@@ -5,9 +5,10 @@ mod plan;
 #[cfg(test)]
 mod tests;
 
+use crate::theme::rgb;
 use gpui::{
     App, Bounds, Context, Div, Entity, FontWeight, PathPromptOptions, Window, WindowBounds,
-    WindowOptions, div, prelude::*, px, rgb, size, uniform_list,
+    WindowOptions, div, prelude::*, px, size, uniform_list,
 };
 use gpui_kit::component::{
     Disableable as _, Sizable as _,

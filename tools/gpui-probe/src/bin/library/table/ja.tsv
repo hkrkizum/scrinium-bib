@@ -4,3 +4,21 @@ column-down	列を下へ移動（一覧では右）
 column-shrink	列を狭くする
 column-grow	列を広げる
 column-resize	列の幅を変更
+sort-editor	複数列で並べ替え
+sort-editor-help	上から順に比較し，同じ値なら次の列を使います。空欄は末尾です。
+sort-shortcut	一覧では Shift＋列名のクリックで条件を追加・反転できます。
+sort-add	条件を追加
+sort-change	昇順と降順を切り替える
+sort-up	優先順位を上げる
+sort-down	優先順位を下げる
+sort-remove	条件から外す
+sort-reset	登録順に戻す
+sort-apply	適用
+sort-only-up	この列だけで昇順
+sort-only-down	この列だけで降順
+sort-add-up	昇順で末尾に追加
+sort-add-down	降順で末尾に追加
+sort-level	優先順位
+sort-reverse-all	すべての条件を反転
+sort-short-year	年
+sort-short-type	種類

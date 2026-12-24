@@ -7,6 +7,15 @@ use reference_citation::catalog::Catalog;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 #[test]
+fn key_actions_follow_the_selected_count() {
+    use super::launcher::key_copy_enabled;
+    for (count, key, citation) in [(0, false, false), (1, true, true), (2, false, true)] {
+        assert_eq!(key_copy_enabled(count, false), key);
+        assert_eq!(key_copy_enabled(count, true), citation);
+    }
+}
+
+#[test]
 fn reopening_the_manager_keeps_the_manuscript_unless_given_a_new_source() {
     use super::launcher::manuscript_requested;
     use reference_domain::ReferenceId;
@@ -209,15 +218,15 @@ fn slow_reorder_keeps_the_output_source_until_the_result_arrives() {
     let mut table = crate::table::Table::default();
     let mut generation = 0;
     table.restart(&mut generation, false);
-    assert!(!table.citation_ready());
+    assert!(!table.scope_ready());
     table.ready = true;
     for _ in 0..2 {
         table.restart(&mut generation, true);
         assert!(table.current().is_none());
-        assert!(table.citation_ready());
+        assert!(table.scope_ready());
     }
     table.restart(&mut generation, false);
-    assert!(!table.citation_ready());
+    assert!(!table.scope_ready());
     table.restart(&mut generation, true);
-    assert!(!table.citation_ready());
+    assert!(!table.scope_ready());
 }

@@ -4,11 +4,12 @@ mod catalog;
 mod check;
 mod controls;
 mod presentation;
-mod preview;
+pub(super) mod preview;
 #[cfg(test)]
 mod tests;
 
-use gpui::{Context, Div, Entity, FontWeight, SharedString, Window, div, prelude::*, px, rgb};
+use crate::theme::rgb;
+use gpui::{Context, Div, Entity, FontWeight, SharedString, Window, div, prelude::*, px};
 use gpui_kit::{
     assets::IconName,
     component::{
@@ -22,7 +23,8 @@ use gpui_kit::{
 };
 use reference_citation::catalog::StyleInfo;
 
-use self::presentation::{Layout, short};
+use self::presentation::Layout;
+pub(super) use self::presentation::short;
 use super::{
     contract::{Action, Filters, Manager, Output, Source},
     text::label,

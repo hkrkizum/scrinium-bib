@@ -5,7 +5,8 @@ mod changes;
 
 use std::{collections::BTreeMap, io, path::Path};
 
-use gpui::{App, Context, Div, Entity, Window, div, prelude::*, px, rgb};
+use crate::theme::rgb;
+use gpui::{App, Context, Div, Entity, Window, div, prelude::*, px};
 use gpui_kit::component::{
     Disableable as _, Sizable as _,
     button::{Button, ButtonVariants as _},

@@ -190,7 +190,13 @@ impl LibraryView {
         }
     }
 
-    fn send_action(&mut self, command: Command, message: &'static str, cx: &mut Context<Self>) {
+    /// Queue a validated row or sidebar action through the same busy and feedback state.
+    pub(super) fn send_action(
+        &mut self,
+        command: Command,
+        message: &'static str,
+        cx: &mut Context<Self>,
+    ) {
         if self.classification.busy() || self.unavailable {
             return;
         }

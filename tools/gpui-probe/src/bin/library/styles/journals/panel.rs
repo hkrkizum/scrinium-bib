@@ -2,7 +2,8 @@
 //! drop pending edits nor transfer the previous input's undo history.
 mod transfer;
 
-use gpui::{App, Context, Div, Entity, WeakEntity, Window, div, prelude::*, px, rgb, uniform_list};
+use crate::theme::rgb;
+use gpui::{App, Context, Div, Entity, WeakEntity, Window, div, prelude::*, px, uniform_list};
 use gpui_kit::component::{
     Disableable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
@@ -169,7 +170,7 @@ impl Panel {
                 // A closed parent has no pending preview to refresh.
                 let _ = this.owner.update(cx, |manager, cx| {
                     manager.status = label("saved").into();
-                    manager.refresh(cx);
+                    manager.refresh_after_save(cx);
                 });
             });
         })

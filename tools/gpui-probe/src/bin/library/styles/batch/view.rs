@@ -1,7 +1,8 @@
 //! Present the independent ways to construct an output batch.
 use std::ops::Range;
 
-use gpui::{Context, Div, FontWeight, Window, div, prelude::*, px, rgb, uniform_list};
+use crate::theme::rgb;
+use gpui::{Context, Div, FontWeight, Window, div, prelude::*, px, uniform_list};
 use gpui_kit::component::{
     Disableable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
@@ -152,7 +153,7 @@ impl Render for Picker {
             PdfFilter::With => "pdf-with",
             PdfFilter::Without => "pdf-without",
         });
-        let sort = crate::view::sort::caption(self.query.sort);
+        let sort = crate::view::sort::preview("batch", self.query.sort);
         v_flex()
             .w_full()
             .gap_3()

@@ -9,7 +9,8 @@ mod transfer;
 
 use std::path::PathBuf;
 
-use gpui::{App, Context, Div, Entity, ScrollHandle, WeakEntity, Window, div, prelude::*, px, rgb};
+use crate::theme::rgb;
+use gpui::{App, Context, Div, Entity, ScrollHandle, WeakEntity, Window, div, prelude::*, px};
 use gpui_kit::{
     assets::IconName,
     component::{

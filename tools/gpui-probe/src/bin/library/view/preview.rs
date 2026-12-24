@@ -1,7 +1,9 @@
 //! The inspector header stays visible while the selected work scrolls.
 
+use crate::theme::rgb;
 use gpui::{
-    Context, Div, FontWeight, KeyDownEvent, Keystroke, Modifiers, Window, div, prelude::*, px, rgb,
+    Context, Div, FontWeight, KeyDownEvent, Keystroke, Modifiers, SharedString, Window, div,
+    prelude::*, px,
 };
 use gpui_kit::{
     assets::IconName,
@@ -9,7 +11,9 @@ use gpui_kit::{
     component::{
         Disableable as _, Sizable as _,
         button::{Button, ButtonVariants as _},
-        h_flex, v_flex,
+        h_flex,
+        menu::{ContextMenuExt as _, PopupMenuItem},
+        v_flex,
     },
 };
 
@@ -125,7 +129,8 @@ impl LibraryView {
             .child(self.files_button(true, cx))
     }
 
-    pub(super) fn right_panel(&self, window: &gpui::Window, cx: &Context<Self>) -> Div {
+    pub(super) fn right_panel(&mut self, window: &gpui::Window, cx: &mut Context<Self>) -> Div {
+        self.sync_detail_output(self.inspector_visible(window), cx);
         if !self.inspector_visible(window) {
             return self.inspector_rail(cx);
         }
@@ -153,6 +158,16 @@ impl LibraryView {
             )
     }
 
+    fn open_saved_tab(&mut self, output: bool, cx: &mut Context<Self>) {
+        self.set_detail_output(output);
+        if self.inspector.editing()
+            && let Some(id) = self.edit_id()
+        {
+            self.request_detail(id, Intent::Preview);
+        }
+        cx.notify();
+    }
+
     fn inspector_content(&self, cx: &Context<Self>) -> Div {
         let panel = &self.inspector.panel;
         let mut column = v_flex().flex_1().min_h_0().min_w_0();
@@ -160,6 +175,7 @@ impl LibraryView {
             return column.child(self.editor(cx));
         }
         let editing = self.inspector.editing();
+        let output = self.detail_output_active();
         let busy = self.editor.saving || self.unavailable;
         let header = h_flex().justify_between().child(heading("detail")).child(
             Button::new("new-work")
@@ -172,17 +188,11 @@ impl LibraryView {
         );
         let bar = h_flex()
             .gap_1()
+            .flex_wrap()
             .child(
-                choice("preview", !editing)
+                choice("preview", !editing && !output)
                     .disabled(busy)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if this.inspector.editing()
-                            && let Some(id) = this.edit_id()
-                        {
-                            this.request_detail(id, Intent::Preview);
-                            cx.notify();
-                        }
-                    })),
+                    .on_click(cx.listener(|this, _, _, cx| this.open_saved_tab(false, cx))),
             )
             .child(
                 choice(
@@ -204,8 +214,15 @@ impl LibraryView {
                         this.begin_edit(preview.id, window, cx);
                     }
                 })),
+            )
+            .child(
+                choice("detail-output", output)
+                    .disabled(busy || (!editing && !matches!(panel, Panel::Preview(_))))
+                    .tooltip(label("detail-output-scope"))
+                    .on_click(cx.listener(|this, _, _, cx| this.open_saved_tab(true, cx))),
             );
         let bar = if let Panel::Preview(saved) = panel
+            && !output
             && saved.rows.iter().any(|row| row.section != Section::Basic)
         {
             bar.child(div().flex_1()).child(
@@ -249,6 +266,7 @@ impl LibraryView {
         );
         match panel {
             Panel::Editing => column.child(self.editor(cx)),
+            Panel::Preview(_) if output => column.child(self.detail_output(cx)),
             Panel::Preview(preview) => column.child(self.preview(preview, cx)),
             Panel::Failed => column.child(caption("detail-failed").p_4()),
             _ => column.child(caption("detail-loading").p_4()),
@@ -301,22 +319,19 @@ impl LibraryView {
                                     .min_w_0()
                                     .text_size(px(13.))
                                     .text_color(rgb(MUTED))
-                                    .child(
-                                        div().min_w_0().truncate().cursor_text().child(
-                                            SelectableText::new(
-                                                "first-author",
-                                                first.value.clone(),
-                                            )
-                                            .document_order(*first_order + 1),
-                                        ),
-                                    )
+                                    .child(preview_field(*first_order, first, true))
                                     .child(" ..."),
                             );
                         }
                         return Some(block);
                     }
                 }
-                Some(block.children(rows.into_iter().map(preview_value)))
+                Some(
+                    block.children(
+                        rows.into_iter()
+                            .map(|(i, row)| preview_field(i, row, false)),
+                    ),
+                )
             }))
     }
 }
@@ -361,20 +376,57 @@ fn ordered_sections(rows: &[Value]) -> impl Iterator<Item = (Section, Vec<(u64, 
         })
 }
 
-fn preview_value((order, row): (u64, &Value)) -> Div {
-    let selectable = |position: u64, text: &str| {
-        SelectableText::new(("field", position), text.to_owned()).document_order(position)
+fn preview_field(order: u64, row: &Value, folded: bool) -> impl IntoElement + use<> {
+    // Share the displayed value, especially for long abstracts. Capture a
+    // selection when the menu opens, before clicking an item clears it.
+    let text = SharedString::from(row.value.clone());
+    let name = row.name.clone();
+    let selectable =
+        SelectableText::new(("field", order + 1), text.clone()).document_order(order + 1);
+    let field = if folded {
+        div().min_w_0().truncate().cursor_text().child(selectable)
+    } else {
+        preview_value(order, row, selectable)
     };
+    field
+        .id(("preview-field", order))
+        .context_menu(move |menu, window, cx| {
+            let selected = TextSelection::selected_text(window, cx);
+            let mut menu = menu.min_w(px(194.));
+            if !selected.is_empty() {
+                menu =
+                    menu.item(PopupMenuItem::new(label("copy-selection")).on_click(
+                        move |_, _, cx| crate::style_clipboard::plain(selected.clone(), cx),
+                    ))
+                    .separator();
+            }
+            let value = text.clone();
+            let name = name.clone();
+            let text = text.clone();
+            menu.item(
+                PopupMenuItem::new(label("preview-copy-value"))
+                    .on_click(move |_, _, cx| crate::style_clipboard::plain(value.to_string(), cx)),
+            )
+            .item(
+                PopupMenuItem::new(label("preview-copy-pair")).on_click(move |_, _, cx| {
+                    crate::style_clipboard::plain(format!("{name}\t{text}"), cx)
+                }),
+            )
+        })
+        .occlude(true)
+}
+
+fn preview_value(order: u64, row: &Value, selectable: SelectableText) -> Div {
     let value = div()
         .min_w_0()
         .cursor_text()
         .text_color(rgb(INK))
-        .child(selectable(order + 1, &row.value));
+        .child(selectable);
     let name = div()
         .cursor_text()
         .text_color(rgb(MUTED))
         .text_size(px(13.))
-        .child(selectable(order, &row.name));
+        .child(SelectableText::new(("field", order), row.name.clone()).document_order(order));
     if row.section == Section::Basic && row.name == label("title") {
         return value
             .text_size(px(18.))

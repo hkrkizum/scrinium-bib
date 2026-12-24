@@ -1,0 +1,77 @@
+"""Preview and copy the current saved reference, independent of the manuscript."""
+
+from test_writing_e2e import manager, preview_enabled
+
+
+def exercise_output(desktop):
+    def dark(x, y, width, height):
+        return min(desktop.pixels(x, y, width, height)) < 100
+
+    def copied(y, expected):
+        # The selected style is loaded asynchronously and may still be pending.
+        if not dark(1510, y - 5, 65, 10):
+            return False
+        desktop.copy("pending")
+        desktop.click(1532, y)
+        return desktop.clipboard() == expected
+
+    with desktop.start(path=desktop.db):
+        desktop.wait("first title", lambda: dark(500, 255, 42, 17))
+        desktop.click(540, 265)
+        desktop.wait("saved preview", lambda: dark(1222, 287, 46, 12))
+        desktop.click(1376, 127)
+        desktop.wait("NLM citation", lambda: copied(295, "(1)"))
+        desktop.wait("NLM bibliography", lambda: copied(393, "1. alpine."))
+        desktop.click(1380, 216)
+        desktop.wait("APA option", lambda: dark(1200, 272, 102, 11))
+        desktop.click(1265, 277)
+        desktop.wait("APA citation", lambda: copied(295, "(Alpine, n.d.)"))
+        desktop.click(540, 297)
+        desktop.click(540, 265)
+        desktop.click(540, 297)
+        desktop.wait("last saved reference", lambda: copied(393, "boreal. (n.d.)."))
+        # Plain row clicks follow the current tab. Explicit menu actions
+        # must open the named tab even when a different one is active.
+        desktop.right_click(540, 265)
+        desktop.wait("row menu", lambda: dark(554, 277, 54, 12))
+        desktop.click(586, 282)
+        desktop.wait("metadata tab", lambda: dark(1230, 118, 52, 3))
+        desktop.right_click(540, 297)
+        desktop.wait("output menu item", lambda: dark(554, 365, 82, 12))
+        desktop.click(610, 370)
+        desktop.wait("output from menu", lambda: copied(393, "boreal. (n.d.)."))
+        # Leave the manager open after duplicating NLM. The selected row
+        # and its APA trial must survive the change to the list of styles.
+        main = desktop.window()
+        desktop.click(1410, 31)
+        manager(desktop, main)
+        desktop.click(55, 861)
+        desktop.wait("manage styles", lambda: dark(49, 769, 65, 11))
+        desktop.click(98, 774)
+        desktop.wait("duplicate style", lambda: dark(1460, 70, 10, 12))
+        desktop.click(525, 76)
+        desktop.type("My house format")
+        desktop.click(1475, 76)
+        catalog = desktop.config.parent / "styles" / "catalog.json"
+        desktop.wait(
+            "new style saved",
+            lambda: (
+                catalog.is_file()
+                and b"My house format" in catalog.read_bytes()
+                and preview_enabled(desktop)
+            ),
+        )
+        desktop.key("alt+j")
+        desktop.wait("back to library", lambda: desktop.window() == main)
+        desktop.wait("retained trial", lambda: copied(295, "(Boreal, n.d.)"))
+        desktop.click(1378, 216)
+        desktop.wait("new style in output tab", lambda: dark(1160, 476, 38, 12))
+        desktop.click(1200, 482)
+        desktop.wait("new style applied", lambda: copied(295, "(1)"))
+        desktop.key("alt+j")
+        desktop.wait("same manager", lambda: desktop.window() != main)
+        desktop.key("alt+shift+c")
+        desktop.wait("closed manager", lambda: desktop.window() == main)
+        desktop.click(1260, 127)
+        desktop.wait("back to metadata", lambda: dark(1230, 118, 52, 3))
+        print("NLM and APA preview, formatted copy and rapid navigation passed")

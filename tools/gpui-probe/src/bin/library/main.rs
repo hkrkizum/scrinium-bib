@@ -28,6 +28,7 @@ mod style_clipboard;
 mod style_smoke;
 mod styles;
 mod table;
+mod theme;
 mod unsaved;
 mod view;
 mod viewer;
@@ -37,10 +38,10 @@ use std::{collections::HashMap, path::PathBuf, sync::LazyLock};
 
 use gpui::{
     App, Bounds, Context, Entity, KeyDownEvent, ScrollStrategy, UniformListScrollHandle, Window,
-    WindowBounds, WindowOptions, prelude::*, px, rgb, size,
+    WindowBounds, WindowOptions, prelude::*, px, size,
 };
 use gpui_kit::component::{
-    Theme, ThemeMode, WindowExt as _,
+    WindowExt as _,
     input::{InputEvent, InputState, TextareaState},
     notification::Notification,
 };
@@ -350,6 +351,7 @@ impl LibraryView {
                 view.update(cx, |this, cx| {
                     // The style manager never writes references or changes a search.
                     if this.style_session.closed(id) {
+                        cx.notify();
                         return;
                     }
                     // Imports and file changes use separate database connections.
@@ -817,6 +819,7 @@ impl LibraryView {
                         self.on_opened(window, cx);
                     }
                     self.classification.labels = index.labels;
+                    self.layout.order_labels(&mut self.classification.labels);
                     self.results.ids = index.ids;
                     self.results.ready = true;
                     self.results.picks.retain(&self.results.ids);
@@ -974,16 +977,7 @@ fn launch() -> Result<(), &'static str> {
             // Use the monochrome glyph pass on Windows to avoid invisible subpixel text.
             #[cfg(target_os = "windows")]
             cx.set_text_rendering_mode(gpui::TextRenderingMode::Grayscale);
-            Theme::change(ThemeMode::Light, None, cx);
-            let family = fonts::for_display(&config::app().unwrap_or_default().font_family, cx);
-            Theme::update(cx, |theme| {
-                // Keep keyboard focus without repainting the window indefinitely.
-                theme.cursor_blink = theme
-                    .cursor_blink
-                    .with_idle_timeout(std::time::Duration::from_secs(3));
-                theme.font_family = family;
-                set_palette(theme);
-            });
+            theme::install(&config::app().unwrap_or_default(), cx);
             match path {
                 Some(path) if existing => libraries::startup_existing(path, cx),
                 path => libraries::startup(path, cx),
@@ -1041,54 +1035,6 @@ fn main() {
     if let Err(message) = launch() {
         eprintln!("{message}");
         std::process::exit(1);
-    }
-}
-
-fn set_palette(theme: &mut Theme) {
-    theme.primary = rgb(view::ACCENT).into();
-    theme.primary_hover = rgb(0x003c78).into();
-    theme.primary_active = rgb(0x002f5e).into();
-    theme.primary_foreground = rgb(0xffffff).into();
-    theme.button_primary_foreground = theme.primary_foreground;
-    theme.danger = rgb(view::DANGER).into();
-    theme.danger_hover = rgb(0xce0017).into();
-    theme.danger_active = rgb(view::ERROR).into();
-    theme.danger_foreground = theme.primary_foreground;
-    theme.button_danger = theme.danger;
-    theme.button_danger_hover = theme.danger_hover;
-    theme.button_danger_active = theme.danger_active;
-    theme.button_danger_foreground = theme.danger_foreground;
-    theme.ring = theme.primary;
-    theme.button_primary = theme.primary;
-    theme.button_primary_hover = theme.primary_hover;
-    theme.button_primary_active = theme.primary_active;
-}
-
-#[test]
-fn lancet_buttons_and_focus_use_the_same_palette_across_dialogs() {
-    let mut theme = Theme::default();
-    set_palette(&mut theme);
-    assert_eq!(theme.primary, rgb(0x00468b).into());
-    assert_eq!(theme.primary, theme.button_primary);
-    assert_eq!(theme.primary, theme.ring);
-    assert_eq!(theme.danger, rgb(0xed0000).into());
-    assert_eq!(theme.danger, theme.button_danger);
-    for (normal, hover, active, foreground) in [
-        (
-            theme.primary,
-            theme.button_primary_hover,
-            theme.button_primary_active,
-            theme.button_primary_foreground,
-        ),
-        (
-            theme.danger,
-            theme.button_danger_hover,
-            theme.button_danger_active,
-            theme.button_danger_foreground,
-        ),
-    ] {
-        assert_eq!(foreground, rgb(0xffffff).into());
-        assert!(normal.l > hover.l && hover.l > active.l);
     }
 }
 

@@ -60,7 +60,41 @@ columns! {
     Pmid => "PMID", "PubMed identifier in natural order.";
 }
 
+/// Validated, priority-ordered rules. Only `SearchSort::from_rules` creates
+/// this representation so no column can occur twice.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SortRules([Option<(SortColumn, SortDirection)>; SortColumn::ALL.len()]);
+
 impl SearchSort {
+    /// Build an ordering from highest to lowest priority. No rules restores
+    /// registration order, and repeated columns are invalid in either direction.
+    pub fn from_rules(rules: &[(SortColumn, SortDirection)]) -> Option<Self> {
+        match rules {
+            [] => Some(Self::Registration),
+            &[(column, direction)] => Some(Self::Column(column, direction)),
+            _ if rules.len() > SortColumn::ALL.len() => None,
+            _ => {
+                let mut slots = SortRules([None; SortColumn::ALL.len()]);
+                for (index, &rule) in rules.iter().enumerate() {
+                    if rules[..index].iter().any(|other| other.0 == rule.0) {
+                        return None;
+                    }
+                    slots.0[index] = Some(rule);
+                }
+                Some(Self::Multiple(slots))
+            }
+        }
+    }
+
+    /// List editable headings in priority order. A legacy order maps to its
+    /// visible heading when the user edits the list of rules.
+    pub fn rules(self) -> Vec<(SortColumn, SortDirection)> {
+        match self {
+            Self::Multiple(rules) => rules.0.into_iter().flatten().collect(),
+            _ => self.heading().into_iter().collect(),
+        }
+    }
+
     /// Identify the visible heading and direction, including legacy preferences.
     pub fn heading(self) -> Option<(SortColumn, SortDirection)> {
         match self {
@@ -68,6 +102,7 @@ impl SearchSort {
             Self::Title => Some((SortColumn::Title, SortDirection::Ascending)),
             Self::YearDescending => Some((SortColumn::Year, SortDirection::Descending)),
             Self::Column(column, direction) => Some((column, direction)),
+            Self::Multiple(rules) => rules.0[0],
         }
     }
 
@@ -94,4 +129,41 @@ pub enum SearchSort {
     YearDescending,
     /// A standard heading in either direction.
     Column(SortColumn, SortDirection),
+    /// Two or more distinct columns with independent directions.
+    Multiple(SortRules),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        SearchSort,
+        SortColumn::{self, *},
+        SortDirection::*,
+    };
+
+    #[test]
+    fn combined_rules_keep_priority_and_reject_repeated_columns() -> Result<(), &'static str> {
+        assert_eq!(SearchSort::from_rules(&[]), Some(SearchSort::Registration));
+        assert!(SearchSort::Registration.rules().is_empty());
+        assert_eq!(SearchSort::YearDescending.rules(), [(Year, Descending)]);
+        assert_eq!(SearchSort::Title.rules(), [(Title, Ascending)]);
+        let rules = SortColumn::ALL.map(|column| (column, Ascending));
+        assert_eq!(
+            SearchSort::from_rules(&rules[..1]),
+            Some(SearchSort::Column(Pdf, Ascending))
+        );
+        let combined = SearchSort::from_rules(&rules).ok_or("invalid order")?;
+        assert_eq!(combined.rules(), rules);
+        assert_eq!(combined.heading(), Some((Pdf, Ascending)));
+        assert_eq!(combined.toggle(Pdf), SearchSort::Column(Pdf, Descending));
+        assert_eq!(combined.toggle(Title), SearchSort::Column(Title, Ascending));
+        assert!(
+            SearchSort::from_rules(&[(Year, Descending), (Lead, Ascending), (Year, Ascending)])
+                .is_none()
+        );
+        let mut too_many = rules.to_vec();
+        too_many.push((Lead, Descending));
+        assert!(SearchSort::from_rules(&too_many).is_none());
+        Ok(())
+    }
 }

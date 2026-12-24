@@ -11,7 +11,7 @@ def open_panel(desktop):
 
 
 def pdf_active(desktop):
-    return min(desktop.pixels(915, 94, 5, 2)) < 40
+    return min(desktop.pixels(1113, 94, 5, 2)) < 40
 
 
 def sort_titles(desktop):
@@ -22,7 +22,37 @@ def sort_titles(desktop):
         return desktop.clipboard() == key
 
     desktop.wait("registration order", lambda: first("ridge"))
-    initial = desktop.pixels(985, 94, 125, 19)
+    desktop.click(1260, 31)
+    desktop.wait(
+        "toolbar key actions", lambda: min(desktop.pixels(1242, 325, 75, 12)) < 100
+    )
+    desktop.click(1260, 331)
+    desktop.wait("toolbar Quarto citation", lambda: desktop.clipboard() == "[@ridge]")
+    desktop.right_click(540, 297)
+    desktop.wait("row menu", lambda: min(desktop.pixels(551, 402, 68, 10)) < 100)
+    desktop.click(610, 406)
+    desktop.wait("right-clicked key", lambda: desktop.clipboard() == "forest")
+    desktop.key("ctrl+c")
+    desktop.wait("selected key unchanged", lambda: desktop.clipboard() == "ridge")
+    desktop.wait("preview title", lambda: min(desktop.pixels(1222, 287, 46, 12)) < 100)
+    desktop.right_click(1248, 292)
+    desktop.wait("field menu", lambda: min(desktop.pixels(1261, 304, 102, 12)) < 100)
+    desktop.click(1330, 310)
+    desktop.wait("field value", lambda: desktop.clipboard() == "alpine")
+    desktop.drag(1221, 1253, 292)
+    # Glyph widths vary with the installed font. Compare both copy paths
+    # with the same partial selection, not a fixed number of letters.
+    desktop.key("ctrl+c")
+    desktop.wait("partial title", lambda: desktop.clipboard() != "alpine")
+    selected = desktop.clipboard()
+    if not selected or selected not in "alpine":
+        raise AssertionError("Expected a selection inside the title")
+    desktop.copy("pending")
+    desktop.right_click(1239, 292)
+    desktop.wait("selection menu", lambda: min(desktop.pixels(1250, 340, 98, 10)) < 100)
+    desktop.click(1322, 310)
+    desktop.wait("selection only", lambda: desktop.clipboard() == selected)
+    initial = desktop.pixels(355, 192, 125, 19)
 
     def title_width():
         path = desktop.db.with_name("library.toml")
@@ -34,15 +64,33 @@ def sort_titles(desktop):
 
     desktop.drag(649, 684, 232)
     desktop.wait("title width without sorting", lambda: title_width() == 189)
-    if desktop.pixels(985, 94, 125, 19) != initial:
+    if desktop.pixels(355, 192, 125, 19) != initial:
         raise AssertionError("Resizing a heading changed the active sort")
     desktop.click(528, 233)
-    desktop.wait("title order", lambda: desktop.pixels(985, 94, 125, 19) != initial)
+    desktop.wait("title order", lambda: desktop.pixels(355, 192, 125, 19) != initial)
     desktop.click(528, 233)
     desktop.wait("descending title", lambda: first("forest"))
     desktop.key("ctrl+0")
     desktop.wait("reset order", lambda: first("ridge"))
-    print("Heading sort, reverse and keyboard reset passed")
+
+    # Both works have no year. The second rule must decide the tie.
+    desktop.click(377, 233)
+    desktop.shift_click(528, 233)
+    desktop.shift_click(528, 233)
+    desktop.wait("secondary descending title", lambda: first("forest"))
+    desktop.right_click(528, 233)
+    desktop.wait("heading menu", lambda: min(desktop.pixels(542, 452, 90, 10)) < 100)
+    desktop.click(610, 457)
+    desktop.wait("order editor", lambda: min(desktop.pixels(1038, 553, 5, 10)) < 40)
+    desktop.click(973, 442)  # Promote title above year
+    desktop.click(806, 400)  # Reverse the first rule
+    desktop.click(1026, 558)
+    desktop.wait("promoted ascending title", lambda: first("ridge"))
+    desktop.key("ctrl+0")
+    desktop.wait(
+        "registration menu", lambda: desktop.pixels(355, 192, 125, 19) == initial
+    )
+    print("Row copy, heading menu, priority change and keyboard reset passed")
 
 
 def save_view(desktop, title):
@@ -57,13 +105,14 @@ def save_view(desktop, title):
             .get("Draft")
         )
 
-    desktop.click(920, 103)
-    desktop.wait("PDF choices", lambda: min(desktop.pixels(883, 210, 60, 12)) < 100)
-    desktop.click(920, 216)  # Without a PDF
+    desktop.click(1118, 103)
+    desktop.wait("PDF choices", lambda: min(desktop.pixels(1081, 210, 60, 12)) < 100)
+    desktop.click(1118, 216)  # Without a PDF
     desktop.wait("PDF filter active", lambda: pdf_active(desktop))
     desktop.wait("matching title", lambda: min(desktop.pixels(500, 255, 42, 17)) < 100)
-    desktop.click(528, 233)
-    desktop.click(528, 233)
+    desktop.click(377, 233)
+    desktop.shift_click(528, 233)
+    desktop.shift_click(528, 233)
     open_panel(desktop)
     desktop.click(887, 510)
     desktop.wait("name input", lambda: min(desktop.pixels(1023, 502, 6, 5)) < 40)
@@ -75,7 +124,7 @@ def save_view(desktop, title):
         filters["term"] != title
         or filters["field"] != "title"
         or filters["pdf"] != "without"
-        or filters["sort"] != "column_title_descending"
+        or filters["sort"] != "column_year_descending,column_title_descending"
     ):
         raise AssertionError("Unexpected saved view filters")
     desktop.key("Escape")

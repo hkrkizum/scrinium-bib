@@ -1,8 +1,9 @@
 //! A divider occupies its own flex slot. During a drag, listen on the
 //! window so crossing an editor or scrolling table cannot lose the pointer.
+use crate::theme::rgb;
 use gpui::{
     Context, CursorStyle, Div, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Orientation, Role, Window, canvas, div, prelude::*, px, rgb,
+    Orientation, Role, Window, canvas, div, prelude::*, px,
 };
 
 use super::{DIVIDER, Panes, Side};
