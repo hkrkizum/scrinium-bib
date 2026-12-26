@@ -102,6 +102,18 @@ def bundled():
         yield "PDFium - " + name, text
 
 
+def document():
+    header = (
+        "Scrinium Bib - redistribution notices\n"
+        "For additional Rust dependencies see the in-app OSS licenses or run "
+        "scrinium-bib --licenses-json.\n"
+        "Documentation: https://github.com/hkrkizum/scrinium-bib/tree/main/docs\n"
+    )
+    return (
+        header + "".join(f"\n=== {title} ===\n\n{text}\n" for title, text in bundled())
+    ).encode()
+
+
 def entries(graph):
     yield from bundled()
     for pkg in sorted(dependencies(graph), key=lambda p: (p["name"], p["version"])):
@@ -144,7 +156,9 @@ def generate():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["--verify-pdfium"]:
+    if sys.argv[1:2] == ["--document"]:
+        Path(sys.argv[2]).write_bytes(document())
+    elif sys.argv[1:2] == ["--verify-pdfium"]:
         if pdfium(Path(sys.argv[2])) != pinned():
             sys.exit("Embedded PDFium licenses do not match the verified archive")
     elif sys.argv[1:2] == ["--pin-pdfium"]:

@@ -5,6 +5,7 @@ import json
 import os
 import struct
 import subprocess
+import sys
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -107,13 +108,44 @@ def check_citation_styles(gui, work):
         )
 
 
+def check_notices(gui, work):
+    source = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(source / "tools/gpui-probe"))
+    import notices
+
+    check_attribution(source / "crates/reference-citation/assets")
+    raw = subprocess.check_output(
+        [gui, "--licenses-json"], input=b"", cwd=work, timeout=20
+    )
+    entries = json.loads(raw)
+    catalog = {row["title"]: row["text"] for row in entries}
+    require(len(catalog) == len(entries), "Duplicate license names")
+    require(all(text.strip() for text in catalog.values()), "Empty license text")
+    for title, original in notices.bundled():
+        require(catalog.get(title) == original, f"Missing or changed notice: {title}")
+    for crate in ["gpui", "pdfium-render", "libsqlite3-sys"]:
+        require(any(key.startswith(crate + " ") for key in catalog), f"Missing {crate}")
+    require(
+        any(key.startswith("clipboard-win ") for key in catalog) == (os.name == "nt"),
+        "Catalog target mismatch",
+    )
+    document = gui.parent / "LICENSES.txt"
+    require(document.read_bytes() == notices.document(), "Incomplete license document")
+
+
 def check_bundle(root, work):
     suffix = ".exe" if os.name == "nt" else ""
     cli = root / ("reference-cli" + suffix)
     gui = root / ("scrinium-bib" + suffix)
     for binary in (cli, gui):
         require(binary.is_file(), f"Missing {binary.name} in package root")
-    check_attribution(root)
+    runtime = "pdfium.dll" if os.name == "nt" else "libpdfium.so"
+    require(
+        {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
+        == {gui.name, cli.name, "LICENSES.txt", f"pdfium/{runtime}"},
+        "Unexpected files in release",
+    )
+    check_notices(gui, work)
     check_citation_styles(gui, work)
     usage = subprocess.run(
         [cli], check=False, cwd=work, input=b"", capture_output=True, timeout=10

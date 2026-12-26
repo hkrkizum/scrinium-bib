@@ -9,9 +9,18 @@
 | Windows 11 x64 | `scrinium-bib-windows-x64` | `scrinium-bib-x86_64-pc-windows-gnu.zip` |
 | Ubuntu 24.04 x64 | `scrinium-bib-linux-x64` | `scrinium-bib-x86_64-unknown-linux-gnu.tar.gz` |
 
-**展開後は実行ファイルと同じ階層に `pdfium/` を残してください。** このフォルダーには PDF の描画・検索に必要なライブラリとライセンスが入っています。`reference-cli` は合成データの計測に使うツールです。通常は `scrinium-bib` を起動します。
+**展開したフォルダーごと移動し，通常は `scrinium-bib` を起動してください。** PDF を表示するには，本体と同じ階層に `pdfium/` フォルダーが必要です。出力スタイルと言語データはアプリに組み込まれ，初回からオフラインで使えます。
 
-同梱の出力スタイルと言語データはアプリに組み込まれています。初回からオフラインで使えます。配布時は `NOTICE.txt` を残してください。CSL の配布元，作者，翻訳者，ライセンスと，利用するライブラリの権利表示を収録しています。
+開発版の配布物は次の 4 ファイルです。v0.5.2 までに同梱していた複数のライセンス文書は，旧版を再配布する際にはそのまま残してください。
+
+| Windows | Linux | 用途 |
+| --- | --- | --- |
+| `scrinium-bib.exe` | `scrinium-bib` | アプリ本体 |
+| `pdfium/pdfium.dll` | `pdfium/libpdfium.so` | PDF の描画，文字選択と検索 |
+| `reference-cli.exe` | `reference-cli` | 合成データで性能を測るツール |
+| `LICENSES.txt` | `LICENSES.txt` | アプリ本体，CSL，PDFium とその第三者ソフトウェアの権利表示 |
+
+再配布する場合は `LICENSES.txt` を含めてください。「ライブラリ」→「OSSライセンス」でも同じ本文を読めます。アプリ内では，さらに Rust の依存ライブラリを名前で検索できます。
 
 ### v0.5.1 からの更新
 
@@ -47,7 +56,7 @@ sha256sum --check scrinium-bib-x86_64-unknown-linux-gnu.tar.gz.sha256 &&
 
 ### アイコンを使う
 
-Windows では GUI の実行ファイルに 16〜256 px のアイコンを埋め込んでいます。X11 ではウィンドウに画像を設定します。配布フォルダーの `scrinium-bib.svg` はショートカットにも使えます。
+Windows では GUI の実行ファイルに 16〜256 px のアイコンを埋め込んでいます。X11 ではウィンドウに画像を設定します。ショートカット用の [scrinium-bib.svg](../assets/scrinium-bib.svg) は必要に応じて実行ファイルの隣に保存してください。
 
 Wayland のランチャーに登録する場合は，次の例の 2 つのパスを展開先の絶対パスに変更して，`~/.local/share/applications/scrinium-bib.desktop` に保存します。ファイル名をウィンドウのアプリ ID に合わせます。
 
@@ -77,7 +86,7 @@ mise run dist:linux
 
 [パッケージ検査](../scripts/dist.nu)では `target/distrib/` のアーカイブを一時ディレクトリに展開し，SHA-256，実行ファイル，依存ライブラリ，PDFium のライセンスを確認します。Linux の GUI はシステムのローダーで動作し，CLI は musl を静的リンクした実行ファイルです。Linux では展開直後に，Windows では Actions の Windows ランナーで，[合成 PDF による動作確認](../tests/test_distribution.py)を実行します。CLI の引数処理，PDF の描画，文字抽出，文字位置と検索を確認します。
 
-出力スタイルの検査では，配布物の `NOTICE.txt` を原本と照合します。さらに `scrinium-bib --check-citation-styles` で，一時フォルダーを使って 6 系統の本文引用と参考文献を生成します。個人の設定やデータベースには触れません。GitHub が提供する Windows ランナーでは専用の検査を有効にして，日本語を含む標準テキストと，斜体・上付きの HTML を同時にクリップボードへ書き込み，両形式を読み戻します。
+権利表示の検査では，`LICENSES.txt` と実行ファイルから取り出した本文を配布元の原文と照合します。さらに `scrinium-bib --check-citation-styles` で，一時フォルダーを使って 6 系統の本文引用と参考文献を生成します。個人の設定やデータベースには触れません。GitHub が提供する Windows ランナーでは専用の検査を有効にして，日本語を含む標準テキストと，斜体・上付きの HTML を同時にクリップボードへ書き込み，両形式を読み戻します。
 
 ## リリースを公開する
 

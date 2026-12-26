@@ -198,7 +198,7 @@ Linux または WSL2 の標準シェルで次のタスクを実行すると，Ni
 | `mise run library:build:linux` | `tools/gpui-probe/target/x86_64-unknown-linux-gnu/release/scrinium-bib` |
 | `mise run library:build:windows` | `tools/gpui-probe/target/x86_64-pc-windows-gnu/release/scrinium-bib.exe` |
 
-**デスクトップ版の配布時は実行ファイルと同じ場所に `pdfium/` フォルダーを丸ごと置いてください。** GUI のビルドでは [PDFium 8179](https://github.com/bblanchon/pdfium-binaries/releases/tag/chromium%2F8179) のライブラリと再配布用のライセンスを同梱します。
+**配布には [cargo-dist による検証済みアーカイブ](distribution-ja.md#開発環境で検証する) を使ってください。** 開発用の GUI ビルドでは [PDFium 8179](https://github.com/bblanchon/pdfium-binaries/releases/tag/chromium%2F8179) のライブラリと再配布用のライセンスを `pdfium/` に展開します。配布アーカイブではライブラリだけをこのフォルダーに残し，権利表示は本体と `LICENSES.txt` にまとめます。
 
 [取得スクリプト](../scripts/pdfium.nu)はアーカイブ，本体，ライセンスなどのハッシュを検証します。あらかじめ `pdfium-linux-x64.tgz` と `pdfium-win-x64.tgz` を入れたディレクトリを環境変数 `SCRINIUM_PDFIUM_ARCHIVE_DIR` に指定すると，PDFium をオフラインで配置できます。起動後の閲覧にダウンロードは不要です。
 

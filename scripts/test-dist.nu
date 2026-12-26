@@ -36,11 +36,8 @@ def main []: nothing -> nothing {
             error make --unspanned $"Missing archive in release plan: ($pair.file)"
         }
         let expected = [
-            LICENSE
-            NOTICE.txt
-            README.md
+            LICENSES.txt
             pdfium
-            scrinium-bib.svg
             $"reference-cli($pair.suffix)"
             $"scrinium-bib($pair.suffix)"
         ]

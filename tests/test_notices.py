@@ -20,6 +20,15 @@ class Notices(unittest.TestCase):
         self.assertIn("FreeType Project", data["licenses/freetype.txt"])
         self.assertIn("Independent JPEG Group", data["licenses/libjpeg_turbo.ijg"])
 
+    def test_distribution_document(self):
+        text = notices.document().decode()
+        for name, body in notices.bundled():
+            self.assertIn(body, text, name)
+        self.assertIn(
+            "This software is based in part on the work of the Independent JPEG Group.",
+            text,
+        )
+
     def test_compressed_credits_and_duplicates(self):
         data = [("sample", 'a\n"\\\u00a9')]
         self.assertEqual(
