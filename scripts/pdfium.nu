@@ -22,6 +22,7 @@ def verify-package [folder: path, package: record]: nothing -> nothing {
     if $checks != [$package.binary $package.notices] {
         error make --unspanned "Unexpected PDFium library or incomplete redistribution notices"
     }
+    python3 tools/gpui-probe/notices.py --verify-pdfium $folder
 }
 
 # Stage a pinned, non-V8, non-XFA package with all redistribution notices.

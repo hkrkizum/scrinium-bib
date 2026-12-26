@@ -45,4 +45,4 @@ PDF を表示するには，実行ファイルと同じ場所に同梱の `pdfiu
 
 ## ライセンス
 
-アプリ本体は [MIT ライセンス](LICENSE) です。同梱の [CSL スタイルと言語データ](crates/reference-citation/assets/NOTICE.txt) には CC BY-SA 3.0 が適用されます。PDFium のライセンスは配布版の `pdfium/` に同梱しています。
+アプリ本体は [MIT ライセンス](LICENSE) です。同梱の [CSL スタイルと言語データ](crates/reference-citation/assets/NOTICE.txt) には CC BY-SA 3.0 が適用されます。本体，PDFium，CSL と依存ライブラリの権利表示は「ライブラリ」→「OSSライセンス」で検索・コピーできます。

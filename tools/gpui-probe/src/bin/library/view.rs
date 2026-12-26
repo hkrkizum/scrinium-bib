@@ -183,6 +183,12 @@ impl LibraryView {
                                 });
                             }),
                     )
+                    .separator()
+                    .item(
+                        PopupMenuItem::new(label("licenses"))
+                            .icon(IconName::BookOpen)
+                            .on_click(|_, window, cx| crate::licenses::open(window, cx)),
+                    )
             })
     }
 }

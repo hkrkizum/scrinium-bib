@@ -32,6 +32,7 @@ required-features = ["library"]
 library = [
   "dep:async-channel",
   "dep:dirs",
+  "dep:flate2",
   "dep:fs4",
   "dep:getrandom",
   "dep:time",
@@ -58,6 +59,7 @@ embed-resource = "3"
 [dependencies]
 async-channel = { optional = true, version = "2" }
 dirs = { optional = true, version = "6" }
+flate2 = { optional = true, version = "1" }
 fs4 = { optional = true, version = "0.13" }
 getrandom = { optional = true, version = "0.4" }
 gpui = "=0.3.0"

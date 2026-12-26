@@ -14,6 +14,7 @@ mod imports;
 mod inspector;
 mod layout;
 mod libraries;
+mod licenses;
 mod metadata_editor;
 mod naming;
 mod pagination;
@@ -1015,6 +1016,16 @@ fn open_library(path: PathBuf, cx: &mut App) {
 }
 
 fn main() {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--licenses-json")
+    {
+        if let Err(error) = licenses::export() {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if std::env::args_os()
         .nth(1)
         .is_some_and(|arg| arg == "--check-citation-styles")

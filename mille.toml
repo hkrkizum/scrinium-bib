@@ -29,6 +29,7 @@ external_allow = [
   "reqwest",
   "reference_citation",
   "dirs",
+  "flate2",
   "fs4",
   "getrandom",
   "time",

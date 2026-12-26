@@ -248,3 +248,11 @@ cargo run --locked --manifest-path tools/gpui-probe/Cargo.toml
 ```
 
 Windows ネイティブでの GPU・IME・Word COM・EndNote の確認は別途行います。WSL2 での描画結果と未検証項目は[開発環境の検証記録](internal/environment.md)にまとめています。
+
+## OSS ライセンスの更新
+
+GUI のビルド時に [notices.py](../tools/gpui-probe/notices.py) が，対象 OS の Cargo 依存関係をオフラインで読み，本文を圧縮して実行ファイルに組み込む。画面を閉じると展開した一覧は解放される。GUI を起動せずに `scrinium-bib --licenses-json` の標準出力からも取得できる。
+
+- 本体の LICENSE，CSL の NOTICE.txt，PDFium の権利表示を含む。PDFium 更新時は先に配布元のアーカイブとハッシュを確認し，`python3 tools/gpui-probe/notices.py --pin-pdfium <展開先のpdfiumディレクトリ>` で原文の控えを更新する。Linux と Windows の両方で配布元の原文と照合する。
+- Rust の通常依存をたどり，ビルド専用と手続きマクロを除く。各クレートのルートにあるライセンス，権利表示，manifest で指定したファイルを収録する。本文が見つからない場合は [supplemental.json](../tools/gpui-probe/supplemental.json) の同名・同版の記録を使う。登録がなければビルドが失敗するので，公開元の該当版の原文と URL を確認して追加する。
+- `mac 0.1.1` と `seahash 4.1.0` には個別の本文が含まれない。Cargo の著者情報と SPDX の標準文であることを明記した。依存の更新時は個別の著作権表示，内部に同梱された別のソフトウェア，フォント等の追加条件も確認する。

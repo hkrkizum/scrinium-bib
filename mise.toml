@@ -335,15 +335,15 @@ run         = "nu --no-config-file scripts/dist.nu linux"
 
 [tasks."fmt:python"]
 hide = true
-run  = "ruff format --no-cache --check tests"
+run  = "ruff format --no-cache --check tests tools/gpui-probe/notices.py tools/pdf-compare"
 
 [tasks."fmt-write:python"]
 hide = true
-run  = "ruff format --no-cache tests"
+run  = "ruff format --no-cache tests tools/gpui-probe/notices.py tools/pdf-compare"
 
 [tasks."lint:python"]
 hide = true
-run  = "ruff check --no-cache tests"
+run  = "ruff check --no-cache tests tools/gpui-probe/notices.py tools/pdf-compare"
 
 [tasks.PR]
 description = "Check a branch and open a GitHub pull request"

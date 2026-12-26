@@ -12,6 +12,7 @@ def main []: nothing -> nothing {
         error make --unspanned "Unexpected CLI or PDFium certificate store dependency"
     }
     let inputs = try {
+        python3 -B tests/test_notices.py
         python3 tests/test_distribution.py --attribution-only crates/reference-citation/assets
         {
             plan: (dist plan --output-format=json | from json)

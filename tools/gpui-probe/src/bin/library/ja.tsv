@@ -3,6 +3,15 @@ local	ローカルライブラリ
 toolbar-main	ライブラリと文献出力
 toolbar-library	ライブラリ
 toolbar-table	一覧の表示設定
+licenses	OSSライセンス
+license-filter	ソフトウェア名で絞り込む
+license-info	同梱ソフトウェアの著作権表示とライセンス
+license-text	ライセンス本文
+license-failure	ライセンスの読み込みに失敗しました。
+license-empty	該当する項目がありません。
+license-copy	全文をコピー
+license-copied	コピーしました
+license-close	閉じる
 organize	分類
 all-works	すべての文献
 trash	ごみ箱
