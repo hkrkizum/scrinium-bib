@@ -647,8 +647,10 @@ name = "reference-word"
 version = "0.1.0"
 dependencies = [
  "reference-domain",
+ "roxmltree",
  "serde",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]

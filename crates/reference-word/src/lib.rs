@@ -3,6 +3,7 @@
 //! Never execute a plan twice, even if a call returns an ambiguous result.
 
 pub mod protocol;
+pub mod xml;
 
 use reference_domain::ReferenceId;
 use std::collections::{HashMap, HashSet};
