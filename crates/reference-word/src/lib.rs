@@ -2,6 +2,8 @@
 //! The adapter owns source XML, document-local bindings and all COM calls.
 //! Never execute a plan twice, even if a call returns an ambiguous result.
 
+pub mod protocol;
+
 use reference_domain::ReferenceId;
 use std::collections::{HashMap, HashSet};
 

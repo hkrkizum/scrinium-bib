@@ -647,6 +647,8 @@ name = "reference-word"
 version = "0.1.0"
 dependencies = [
  "reference-domain",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
