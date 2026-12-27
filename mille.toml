@@ -21,7 +21,16 @@ name            = "gpui-probe"
 paths           = ["tools/gpui-probe/src/main.rs"]
 
 [[layers]]
-allow = ["application", "domain", "import", "storage", "citation", "pdf"]
+allow = [
+  "application",
+  "domain",
+  "import",
+  "storage",
+  "citation",
+  "pdf",
+  "word",
+  "word-ffi",
+]
 dependency_mode = "opt-in"
 external_allow = [
   "async_channel",
@@ -39,6 +48,8 @@ external_allow = [
   "gpui_kit",
   "image",
   "reference_pdf",
+  "reference_word",
+  "scrinium_word",
   "serde",
   "serde_json",
   "reference_application",

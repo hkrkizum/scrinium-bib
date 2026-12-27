@@ -389,6 +389,10 @@ run  = "cargo clippy --locked --manifest-path crates/reference-word-ffi/Cargo.to
 hide = true
 run  = "cargo nextest run --locked --manifest-path crates/reference-word-ffi/Cargo.toml"
 
+[tasks."word:desktop"]
+description = "Build a separate Windows preview with the Word add-in embedded"
+run         = "nu --no-config-file scripts/build.nu windows --library --word"
+
 [tasks."word:windows"]
 description = "Build the x64 Word COM diagnostic and native test harness without installation"
 run = '''

@@ -125,9 +125,13 @@ def check-windows [binary: path, --library]: nothing -> nothing {
 
 def main [
     platform: string # Target operating system (linux or windows).
+    --word # Embed the experimental x64 add-in in a separate preview build.
     --library # Build the desktop app instead of the CLI.
     --system-linux # Link the Linux desktop app against the host distribution.
 ]: nothing -> nothing {
+    if $word and (not $library or $platform != windows) {
+        error make --unspanned "--word requires windows --library"
+    }
     if $system_linux and (not $library or $platform != linux) {
         error make --unspanned "--system-linux requires linux --library"
     }
@@ -138,12 +142,24 @@ def main [
         _ => { error make --unspanned "Expected linux or windows" }
     }
     if $env.SCRINIUM_PROFILE? != cross {
-        let flags = if $system_linux { ["--library" "--system-linux"] } else if $library { ["--library"] } else { [] }
+        let flags = if $word { ["--library" "--word"] } else if $system_linux { ["--library" "--system-linux"] } else if $library { ["--library"] } else { [] }
         exec ./scripts/dev.nu cross -c nu --no-config-file scripts/build.nu $platform ...$flags
     }
 
+    let profile = if $word { "word-preview" } else { "release" }
+    let feature = if $word { "word" } else { "library" }
+    if $word {
+        let ffi = [--manifest-path crates/reference-word-ffi/Cargo.toml --locked]
+        let dir = try {
+            cargo build ...$ffi --lib --release --target $target
+            cargo metadata ...$ffi --format-version 1 --no-deps | from json | get target_directory
+        } catch {|err|
+            error make --unspanned $"Cannot build Word add-in: ($err.msg)"
+        }
+        $env.SCRINIUM_WORD_DLL = $dir | path join $target release scrinium_word.dll
+    }
     let manifest = if $library {
-        ["--manifest-path" tools/gpui-probe/Cargo.toml "--features" library]
+        ["--manifest-path" tools/gpui-probe/Cargo.toml "--features" $feature]
     } else {
         []
     }
@@ -162,7 +178,7 @@ def main [
     let scope = if $library { ["--bin" $name] } else { ["--workspace"] }
     let args = [
         "--locked"
-        "--release"
+        "--profile" $profile
         "--target" $target
         ...$manifest
         ...$scope
@@ -176,7 +192,7 @@ def main [
     } catch {|err|
         error make --unspanned $"Cannot build ($name) for ($target): ($err.msg)"
     }
-    let output = $metadata.target_directory | path join $target release
+    let output = $metadata.target_directory | path join $target $profile
     $env.LC_ALL = "C"
     if $platform == windows {
         check-windows ($output | path join $"($name).exe") --library=$library

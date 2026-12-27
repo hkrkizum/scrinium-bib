@@ -149,9 +149,13 @@ def bundled():
     )
 
 
-def entries(graph):
+def combined(*graphs):
+    return {pkg["id"]: pkg for graph in graphs for pkg in dependencies(graph)}.values()
+
+
+def entries(*graphs):
     yield from bundled()
-    for pkg in sorted(dependencies(graph), key=lambda p: (p["name"], p["version"])):
+    for pkg in sorted(combined(*graphs), key=lambda p: (p["name"], p["version"])):
         yield (
             f"{pkg['name']} {pkg['version']} - {pkg['license'] or 'see license'}",
             crate_text(pkg),
@@ -171,8 +175,8 @@ def encode(items):
     return zlib.compress(json.dumps(rows, ensure_ascii=False).encode("utf-8"), 9)
 
 
-def generate():
-    graph = json.loads(
+def metadata(*args):
+    return json.loads(
         subprocess.check_output(
             [
                 os.environ["CARGO"],
@@ -180,16 +184,24 @@ def generate():
                 "--locked",
                 "--offline",
                 "--format-version=1",
-                "--features",
-                "library",
+                *args,
                 "--filter-platform",
                 os.environ["TARGET"],
             ],
             cwd=HERE,
         )
     )
+
+
+def generate():
+    word = "CARGO_FEATURE_WORD" in os.environ and "windows" in os.environ["TARGET"]
+    graphs = [metadata("--features", "word" if word else "library")]
+    if word:
+        graphs.append(
+            metadata("--manifest-path", "../../crates/reference-word-ffi/Cargo.toml")
+        )
     output = Path(os.environ["OUT_DIR"]) / "licenses.z"
-    output.write_bytes(encode(entries(graph)))
+    output.write_bytes(encode(entries(*graphs)))
 
 
 if __name__ == "__main__":

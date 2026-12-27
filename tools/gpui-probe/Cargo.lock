@@ -5995,6 +5995,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "reference-word"
+version = "0.1.0"
+dependencies = [
+ "reference-domain",
+ "roxmltree",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "reference-word-ffi"
+version = "0.1.0"
+dependencies = [
+ "reference-word",
+ "sha2",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
+ "windows-sys 0.61.2",
+ "winreg",
+]
+
+[[package]]
 name = "regex"
 version = "1.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6421,6 +6444,8 @@ dependencies = [
  "reference-import",
  "reference-pdf",
  "reference-storage",
+ "reference-word",
+ "reference-word-ffi",
  "reqwest",
  "serde",
  "serde_json",

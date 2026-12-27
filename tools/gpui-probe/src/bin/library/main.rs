@@ -33,7 +33,13 @@ mod theme;
 mod unsaved;
 mod view;
 mod viewer;
-#[cfg(any(debug_assertions, windows, test))]
+#[cfg(all(windows, target_arch = "x86_64", feature = "word"))]
+mod word;
+#[cfg(any(
+    debug_assertions,
+    all(windows, target_arch = "x86_64", feature = "word"),
+    test
+))]
 mod word_picker;
 mod worker;
 
@@ -1018,6 +1024,17 @@ fn open_library(path: PathBuf, cx: &mut App) {
 }
 
 fn main() {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--word-pick")
+    {
+        #[cfg(all(windows, target_arch = "x86_64", feature = "word"))]
+        if word::pick().is_ok() {
+            return;
+        }
+        // Reject bad endpoints without starting the library or logging paths.
+        std::process::exit(2);
+    }
     #[cfg(debug_assertions)]
     if std::env::args_os()
         .nth(1)

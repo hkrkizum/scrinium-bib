@@ -28,6 +28,9 @@ name              = "scrinium-bib"
 path              = "src/bin/library/main.rs"
 required-features = ["library"]
 
+[profile.word-preview]
+inherits = "release"
+
 [features]
 library = [
   "dep:async-channel",
@@ -52,6 +55,7 @@ library = [
   "dep:reference-storage",
   "dep:tempfile",
 ]
+word = ["library", "dep:reference-word", "dep:reference-word-ffi"]
 
 [build-dependencies]
 embed-resource = "3"
@@ -89,7 +93,9 @@ debug       = 0
 incremental = false
 
 [target.'cfg(windows)'.dependencies]
-clipboard-win = { optional = true, version = "=5.5.0" }
+clipboard-win      = { optional = true, version = "=5.5.0" }
+reference-word     = { optional = true, path = "../../crates/reference-word", version = "0.1.0" }
+reference-word-ffi = { optional = true, path = "../../crates/reference-word-ffi", version = "0.1.0" }
 
 # Upstream fix for RUSTSEC-2026-0194 and -0195 until the next crates.io release.
 [patch.crates-io]
