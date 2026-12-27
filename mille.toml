@@ -153,6 +153,7 @@ allow = []
 dependency_mode = "opt-in"
 external_allow = [
   "scrinium_word",
+  "sha2",
   "windows",
   "windows_core",
   "winreg",

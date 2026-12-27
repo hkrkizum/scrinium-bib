@@ -40,3 +40,6 @@ mod pipe_frame;
 
 #[cfg(windows)]
 pub use crate::abi::pipe::{Reply, exchange, receive};
+
+#[cfg(any(test, all(windows, target_arch = "x86_64")))]
+pub mod registration;
