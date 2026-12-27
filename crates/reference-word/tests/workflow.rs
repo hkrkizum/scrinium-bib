@@ -256,3 +256,22 @@ fn malformed_doi_values_never_become_public_links_or_standard_numbers() -> Resul
     }
     Ok(())
 }
+
+#[test]
+fn correction_distinguishes_author_components_and_roles() -> Result<(), &'static str> {
+    let xml = work()?.source_xml("SCR17", None).map_err(|_| "source")?;
+    for changed in [
+        Author::Organization("River Ana".into()),
+        Author::Person {
+            family: "River Ana".into(),
+            given: String::new(),
+        },
+    ] {
+        let mut reference = sample()?;
+        reference.bibliography.authors = vec![changed];
+        let new = Work::new(&"a".repeat(32), &reference)?;
+        let diff = new.differences(&xml).map_err(|_| "diff")?;
+        assert!(diff.contains("Author"), "{diff}");
+    }
+    Ok(())
+}

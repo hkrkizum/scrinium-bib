@@ -29,11 +29,11 @@ fn hex(bytes: &[u8]) -> String {
 
 fn names(people: &[(String, String)], group: Option<&str>) -> String {
     if let Some(name) = group {
-        return name.to_owned();
+        return format!("Corporate={name:?}");
     }
     people
         .iter()
-        .map(|(surname, given)| format!("{surname} {given}").trim().to_string())
+        .map(|(surname, given)| format!("Last={surname:?} First={given:?}"))
         .collect::<Vec<_>>()
         .join(", ")
 }
