@@ -3,10 +3,13 @@
 use super::inspect::Object;
 use crate::{InspectionError as Failure, document::Automation};
 use reference_word::Blocked;
+use std::cell::Cell;
 use windows::Win32::{
-    Foundation::{S_FALSE, S_OK, SysAllocStringLen},
+    Foundation::{RPC_E_DISCONNECTED, S_FALSE, S_OK, SysAllocStringLen},
     System::{
-        Com::{DISPATCH_METHOD, DISPATCH_PROPERTYGET, DISPATCH_PROPERTYPUT, IDispatch},
+        Com::{
+            DISPATCH_FLAGS, DISPATCH_METHOD, DISPATCH_PROPERTYGET, DISPATCH_PROPERTYPUT, IDispatch,
+        },
         Ole::{DISPID_NEWENUM, IEnumVARIANT},
         Variant::{VARIANT, VT_BOOL, VT_DISPATCH},
     },
@@ -40,6 +43,28 @@ fn boolean(value: VARIANT) -> Result<bool, Failure> {
         return Err(Failure::InvalidValue);
     }
     Ok(bool::try_from(&value)?)
+}
+
+impl Object {
+    fn write(
+        &self,
+        live: &Cell<bool>,
+        key: &'static str,
+        flags: DISPATCH_FLAGS,
+        args: &mut [VARIANT],
+    ) -> Result<VARIANT, Failure> {
+        let id = self.member(key)?;
+        // GetIDsOfNames can pump the STA and disconnect this add-in.
+        // No further host call is permitted before invoking the resolved ID.
+        if !live.get() {
+            return Err(Failure::Automation(RPC_E_DISCONNECTED.0));
+        }
+        let result = self.invoke(id, flags, args)?;
+        if !live.get() {
+            return Err(Failure::Automation(RPC_E_DISCONNECTED.0));
+        }
+        Ok(result)
+    }
 }
 
 impl Automation for Object {
@@ -98,14 +123,21 @@ impl Automation for Object {
         )?)
     }
 
-    fn add_source(&self, xml: &str) -> Result<(), Failure> {
-        self.invoke(self.member("Add")?, DISPATCH_METHOD, &mut [string(xml)?])?;
+    fn add_source(&self, xml: &str, live: &Cell<bool>) -> Result<(), Failure> {
+        self.write(live, "Add", DISPATCH_METHOD, &mut [string(xml)?])?;
         Ok(())
     }
 
-    fn add_field(&self, range: &Self, kind: i32, text: &str) -> Result<Self, Failure> {
-        let value = self.invoke(
-            self.member("Add")?,
+    fn add_field(
+        &self,
+        range: &Self,
+        kind: i32,
+        text: &str,
+        live: &Cell<bool>,
+    ) -> Result<Self, Failure> {
+        let value = self.write(
+            live,
+            "Add",
             DISPATCH_METHOD,
             &mut [
                 range.0.clone().into(),
@@ -117,19 +149,15 @@ impl Automation for Object {
         Ok(Self(IDispatch::try_from(&value)?))
     }
 
-    fn update(&self) -> Result<(), Failure> {
-        if !boolean(self.invoke(self.member("Update")?, DISPATCH_METHOD, &mut [])?)? {
+    fn update(&self, live: &Cell<bool>) -> Result<(), Failure> {
+        if !boolean(self.write(live, "Update", DISPATCH_METHOD, &mut [])?)? {
             return Err(Failure::InvalidValue);
         }
         Ok(())
     }
 
-    fn set_text(&self, text: &str) -> Result<(), Failure> {
-        self.invoke(
-            self.member("Text")?,
-            DISPATCH_PROPERTYPUT,
-            &mut [string(text)?],
-        )?;
+    fn set_text(&self, text: &str, live: &Cell<bool>) -> Result<(), Failure> {
+        self.write(live, "Text", DISPATCH_PROPERTYPUT, &mut [string(text)?])?;
         Ok(())
     }
 }

@@ -53,7 +53,7 @@ pub(super) struct Bridge(RefCell<Option<Rc<Link>>>);
 
 struct Link {
     application: IDispatch,
-    live: Cell<bool>,
+    live: Rc<Cell<bool>>,
     busy: Cell<bool>,
     sequence: Cell<u64>,
     session: RefCell<Session>,
@@ -84,7 +84,7 @@ impl Bridge {
         self.disconnect();
         self.0.replace(Some(Rc::new(Link {
             application,
-            live: Cell::new(true),
+            live: Rc::new(Cell::new(true)),
             busy: Cell::default(),
             sequence: Cell::default(),
             session: RefCell::default(),
@@ -143,7 +143,10 @@ impl Link {
             if command != probe::REFRESH {
                 return Err(Blocked::Reconcile(id));
             }
-            let snapshot = target.snapshot()?;
+            let snapshot = match target.recovery_snapshot() {
+                Ok(snapshot) => snapshot,
+                Err(_) => return Err(Blocked::Reconcile(id)),
+            };
             snapshot.check_access()?;
             let text = format!(
                 "{}\n{}\n{}  {} / {} / {}",
@@ -156,7 +159,7 @@ impl Link {
             );
             if dialog(&text, true) {
                 self.check()?;
-                if target.snapshot()? != snapshot {
+                if target.recovery_snapshot()? != snapshot {
                     return Err(Blocked::DocumentChanged);
                 }
                 self.session.borrow_mut().confirm(id)?;
@@ -166,7 +169,7 @@ impl Link {
         }
         let id = self.sequence.get().checked_add(1).ok_or(Blocked::Replay)?;
         self.sequence.set(id);
-        let target = Rc::new(Target::capture(&self.application)?);
+        let target = Rc::new(Target::capture(&self.application)?.with_liveness(self.live.clone()));
         let snapshot = target.snapshot()?;
         snapshot.check_access()?;
         self.check()?;

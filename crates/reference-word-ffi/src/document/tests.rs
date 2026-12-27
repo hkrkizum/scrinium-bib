@@ -58,6 +58,7 @@ fn foreign_or_unclassified_fields_are_not_updated() {
 // No unlisted read or write is accepted.
 #[derive(Default)]
 struct Sheet {
+    live: std::rc::Rc<Cell<bool>>,
     reason: Cell<&'static str>,
     sources: std::cell::RefCell<Vec<String>>,
     fields: std::cell::RefCell<Vec<String>>,
@@ -75,7 +76,10 @@ impl Fake {
     fn app() -> Self {
         Self {
             kind: "app",
-            sheet: Default::default(),
+            sheet: std::rc::Rc::new(Sheet {
+                live: std::rc::Rc::new(Cell::new(true)),
+                ..Sheet::default()
+            }),
             index: 0,
         }
     }
@@ -88,6 +92,11 @@ impl Fake {
 }
 impl Properties for Fake {
     fn child(&self, key: &'static str) -> Result<Self, Failure> {
+        match (self.kind, key, self.sheet.reason.get()) {
+            ("ActiveDocument", "Fields", "disconnect-during-fields")
+            | ("code", "Document", "disconnect-before-update") => self.sheet.live.set(false),
+            _ => (),
+        }
         Ok(self.at(match (self.kind, key) {
             (
                 "app",
@@ -223,12 +232,23 @@ impl Automation for Fake {
     fn inside(&self, info: i32) -> Result<bool, Failure> {
         Ok(info == 43 && self.sheet.reason.get() == "inside")
     }
-    fn add_source(&self, xml: &str) -> Result<(), Failure> {
+    fn add_source(&self, xml: &str, live: &Cell<bool>) -> Result<(), Failure> {
+        assert!(live.get());
         assert_eq!(self.kind, "Sources");
         self.sheet.sources.borrow_mut().push(xml.to_string());
+        if self.sheet.reason.get() == "disconnect-during-add" {
+            self.sheet.live.set(false);
+        }
         Ok(())
     }
-    fn add_field(&self, range: &Self, kind: i32, text: &str) -> Result<Self, Failure> {
+    fn add_field(
+        &self,
+        range: &Self,
+        kind: i32,
+        text: &str,
+        live: &Cell<bool>,
+    ) -> Result<Self, Failure> {
+        assert!(live.get());
         assert_eq!((self.kind, range.kind), ("Fields", "cursor"));
         let code = match kind {
             CITATION => format!(r" CITATION {text} \l 1041 "),
@@ -247,7 +267,8 @@ impl Automation for Fake {
             ..self.clone()
         })
     }
-    fn update(&self) -> Result<(), Failure> {
+    fn update(&self, live: &Cell<bool>) -> Result<(), Failure> {
+        assert!(live.get());
         assert_eq!(self.kind, "field");
         self.sheet.updates.borrow_mut().push(self.index);
         match self.sheet.reason.get() {
@@ -261,9 +282,13 @@ impl Automation for Fake {
         }
         Ok(())
     }
-    fn set_text(&self, text: &str) -> Result<(), Failure> {
+    fn set_text(&self, text: &str, live: &Cell<bool>) -> Result<(), Failure> {
+        assert!(live.get());
         assert_eq!(self.kind, "code");
         self.sheet.fields.borrow_mut()[self.index] = text.into();
+        if self.sheet.reason.get() == "disconnect-after-code" {
+            self.sheet.live.set(false);
+        }
         Ok(())
     }
 }
@@ -680,5 +705,127 @@ fn a_native_field_alone_does_not_prove_a_content_control_is_owned() -> Result<()
         Err(Blocked::UnsupportedFields)
     );
     assert!(app.sheet.updates.borrow().is_empty());
+    Ok(())
+}
+
+#[test]
+fn reentrant_disconnect_during_insert_cannot_continue_with_another_write() -> Result<(), Interrupted>
+{
+    for trigger in ["disconnect-during-add", "disconnect-during-fields"] {
+        let app = Fake::app();
+        let target = Target::open(app.clone())?.with_liveness(app.sheet.live.clone());
+        let mut session = Session::default();
+        let before = target.snapshot()?;
+        app.sheet.reason.set(trigger);
+        let failure = commit(
+            &mut session,
+            1,
+            &target,
+            &before,
+            Action::Insert(work(1, "A")?),
+        );
+        assert_eq!(
+            failure.err().map(|e| e.cause),
+            Some(Blocked::Disconnected),
+            "{trigger}"
+        );
+        assert_eq!(app.sheet.sources.borrow().len(), 1);
+        assert!(app.sheet.fields.borrow().is_empty());
+        assert_eq!(target.recovery_snapshot(), Err(Blocked::Disconnected));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_disconnect_during_last_field_check_suppresses_the_update() -> Result<(), Interrupted> {
+    let app = Fake::app();
+    let target = Target::open(app.clone())?.with_liveness(app.sheet.live.clone());
+    let mut session = Session::default();
+    commit(
+        &mut session,
+        1,
+        &target,
+        &target.snapshot()?,
+        Action::Bibliography,
+    )?;
+    let before = target.snapshot()?;
+    app.sheet.reason.set("disconnect-before-update");
+    assert_eq!(
+        commit(&mut session, 2, &target, &before, Action::Refresh),
+        Err(Interrupted {
+            cause: Blocked::Disconnected,
+            progress: Some((0, 1))
+        })
+    );
+    assert!(app.sheet.updates.borrow().is_empty());
+    Ok(())
+}
+
+#[test]
+fn an_interrupted_retarget_has_read_only_recovery_counts() -> Result<(), Interrupted> {
+    let app = Fake::app();
+    let target = Target::open(app.clone())?.with_liveness(app.sheet.live.clone());
+    let mut session = Session::default();
+    for id in 1..=2 {
+        commit(
+            &mut session,
+            id,
+            &target,
+            &target.snapshot()?,
+            Action::Insert(work(1, "A")?),
+        )?;
+    }
+    let before = target.snapshot()?;
+    app.sheet.reason.set("disconnect-after-code");
+    assert_eq!(
+        commit(
+            &mut session,
+            3,
+            &target,
+            &before,
+            Action::Correct(work(1, "Changed")?)
+        ),
+        Err(Interrupted {
+            cause: Blocked::Disconnected,
+            progress: Some((1, 2))
+        })
+    );
+    assert!(app.sheet.updates.borrow().is_empty());
+    assert_eq!(target.recovery_snapshot(), Err(Blocked::Disconnected));
+
+    // A new connection can inspect the partially relinked document only.
+    app.sheet.reason.set("");
+    let next = Target::open(app.clone())?;
+    assert_eq!(next.snapshot(), Err(Blocked::SourceChanged));
+    let partial = next.recovery_snapshot()?;
+    assert_eq!(
+        (
+            partial.sources.len(),
+            partial.citations.len(),
+            partial.bibliographies
+        ),
+        (2, 2, 0)
+    );
+    assert_eq!(partial.citations[0], before.citations[0]);
+    assert_ne!(partial.citations[1], before.citations[1]);
+    assert_eq!(
+        next.apply(&Step::AddBibliography { at: partial.start }, None),
+        Err(Blocked::DocumentChanged)
+    );
+    app.sheet.reason.set("switched");
+    assert_eq!(next.recovery_snapshot(), Err(Blocked::DocumentChanged));
+    Ok(())
+}
+
+#[test]
+fn recovery_read_disarms_a_previously_checked_write() -> Result<(), Blocked> {
+    let app = Fake::app();
+    let target = Target::open(app)?;
+    let model = target.snapshot()?;
+    assert_eq!(target.recovery_snapshot()?, model);
+    assert_eq!(
+        target.apply(&Step::AddBibliography { at: model.start }, None),
+        Err(Blocked::DocumentChanged)
+    );
     Ok(())
 }

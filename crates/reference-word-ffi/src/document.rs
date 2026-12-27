@@ -7,6 +7,7 @@ use std::{
     cell::Cell,
     collections::{HashSet, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
+    rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -129,10 +130,16 @@ pub(crate) trait Automation: Properties + Clone {
     fn stories(&self) -> Result<Vec<Self>, Failure>;
     fn next_story(&self) -> Result<Option<Self>, Failure>;
     fn inside(&self, info: i32) -> Result<bool, Failure>;
-    fn add_source(&self, xml: &str) -> Result<(), Failure>;
-    fn add_field(&self, range: &Self, kind: i32, text: &str) -> Result<Self, Failure>;
-    fn update(&self) -> Result<(), Failure>;
-    fn set_text(&self, text: &str) -> Result<(), Failure>;
+    fn add_source(&self, xml: &str, live: &Cell<bool>) -> Result<(), Failure>;
+    fn add_field(
+        &self,
+        range: &Self,
+        kind: i32,
+        text: &str,
+        live: &Cell<bool>,
+    ) -> Result<Self, Failure>;
+    fn update(&self, live: &Cell<bool>) -> Result<(), Failure>;
+    fn set_text(&self, text: &str, live: &Cell<bool>) -> Result<(), Failure>;
 }
 
 struct Scan<T> {
@@ -234,6 +241,7 @@ pub(crate) struct Target<T> {
     id: String,
     last: Cell<Option<Snapshot>>,
     added: Cell<Option<String>>,
+    active: Rc<Cell<bool>>,
 }
 
 impl<T: Automation> Target<T> {
@@ -262,9 +270,26 @@ impl<T: Automation> Target<T> {
             id: NEXT.fetch_add(1, Ordering::Relaxed).to_string(),
             last: Cell::default(),
             added: Cell::default(),
+            active: Rc::new(Cell::new(true)),
         };
         target.selection()?;
         Ok(target)
+    }
+
+    /// Bind to this connection before showing the picker. A reconnect must
+    /// use a new token so it cannot revive an older pending operation.
+    pub(crate) fn with_liveness(mut self, active: Rc<Cell<bool>>) -> Self {
+        self.active = active;
+        self
+    }
+
+    // Evaluate this after the final property read, immediately before writes.
+    // The ABI checks the same token again after resolving the member ID.
+    fn live(&self) -> Result<&Cell<bool>, Blocked> {
+        self.active
+            .get()
+            .then_some(self.active.as_ref())
+            .ok_or(Blocked::Disconnected)
     }
 
     pub(crate) fn name(&self) -> &str {
@@ -272,6 +297,7 @@ impl<T: Automation> Target<T> {
     }
 
     fn selection(&self) -> Result<T, Blocked> {
+        self.live()?;
         Self::check_host(&self.app)?;
         self.doc.same_instance(&self.app.child("ActiveDocument")?)?;
         self.window
@@ -294,6 +320,7 @@ impl<T: Automation> Target<T> {
                 return Err(Blocked::UnsupportedFields);
             }
         }
+        self.live()?;
         Ok(selection)
     }
 
@@ -377,13 +404,24 @@ impl<T: Automation> Target<T> {
         {
             return Err(Blocked::CursorMoved);
         }
+        self.live()?;
         Ok(result)
     }
 
-    pub(crate) fn snapshot(&self) -> Result<Snapshot, Blocked> {
+    fn inspect(&self) -> Result<Scan<T>, Blocked> {
         self.last.set(None);
         self.added.set(None);
-        let scan = self.scan()?;
+        self.scan()
+    }
+
+    /// Read counts after a partial correction without resolving source
+    /// history. This never arms a write or resumes an interrupted edit.
+    pub(crate) fn recovery_snapshot(&self) -> Result<Snapshot, Blocked> {
+        Ok(self.inspect()?.data)
+    }
+
+    pub(crate) fn snapshot(&self) -> Result<Snapshot, Blocked> {
+        let scan = self.inspect()?;
         let model = scan.resolve()?;
         self.last.set(Some(scan.data));
         Ok(model)
@@ -420,7 +458,11 @@ impl<T: Automation> Target<T> {
         {
             return Err(Blocked::CursorMoved);
         }
-        let added = self.doc.child("Fields")?.add_field(&range, kind, tag)?;
+        let added = self
+            .doc
+            .child("Fields")?
+            .add_field(&range, kind, tag, self.live()?)?;
+        self.live()?;
         let text = added.child("Code")?.text("Text")?;
         let actual = classify(added.integer("Type")?, &text, true)?;
         let expected = if kind == CITATION {
@@ -481,7 +523,7 @@ impl<T: Automation> Target<T> {
                     return Err(Blocked::AmbiguousSource);
                 }
                 scan.preflight(&current, &parsed, raw)?;
-                self.sources()?.add_source(raw)?;
+                self.sources()?.add_source(raw, self.live()?)?;
                 // A newly superseding source is not yet eligible for history
                 // resolution until the old citations have been retargeted.
                 let post = self.scan()?.data;
@@ -518,7 +560,7 @@ impl<T: Automation> Target<T> {
             Step::UpdateBibliography => {
                 let (field, code, start) = scan.bibliography.ok_or(Blocked::MissingBibliography)?;
                 self.verify_field(&field, &code, start, BIBLIOGRAPHY)?;
-                field.update()?;
+                field.update(self.live()?)?;
                 // A successful HRESULT does not exclude a reentrant document
                 // switch or replacement. Only the rendered result may grow.
                 let after = self.scan()?;
@@ -533,7 +575,7 @@ impl<T: Automation> Target<T> {
                 {
                     if citation_tag(&code)? == tag {
                         self.verify_field(&field, &code, start, CITATION)?;
-                        field.update()?;
+                        field.update(self.live()?)?;
                     }
                 }
                 self.last.set(Some(self.scan()?.data));
@@ -555,6 +597,7 @@ impl<T: Automation> Target<T> {
             return Err(Blocked::DocumentChanged);
         }
         self.doc.same_instance(&range.child("Document")?)?;
+        self.live()?;
         Ok(range)
     }
 
@@ -591,9 +634,9 @@ impl<T: Automation> Target<T> {
             if citation_tag(code)? == old {
                 let replacement = replace_tag(code, old, new)?;
                 self.verify_field(field, code, *start, CITATION)?
-                    .set_text(&replacement)?;
+                    .set_text(&replacement, self.live()?)?;
                 self.verify_field(field, &replacement, *start, CITATION)?;
-                field.update()?;
+                field.update(self.live()?)?;
             }
         }
         let post = self.snapshot()?;
