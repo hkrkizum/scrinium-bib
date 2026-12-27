@@ -223,6 +223,7 @@ struct Reader {
     list: ListState,
     document_focus: gpui::FocusHandle,
     selection: Option<Selection>,
+    search_hit: Option<Selection>,
     number: Entity<InputState>,
     search: Entity<InputState>,
     text: Entity<TextareaState>,
@@ -288,6 +289,7 @@ impl Reader {
             } else if matches!(event, InputEvent::Change) {
                 this.finding = None;
                 this.term.clear();
+                this.search_hit = None;
                 this.status = None;
                 cx.notify();
             }
@@ -319,6 +321,7 @@ impl Reader {
             list: ListState::new(0, ListAlignment::Top, px(900.)),
             document_focus: cx.focus_handle(),
             selection: None,
+            search_hit: None,
             show_text: false,
             finding: None,
             term: String::new(),
@@ -421,6 +424,7 @@ impl Reader {
             }
             Reply::Failed(error) => {
                 self.selection = None;
+                self.search_hit = None;
                 self.error = Some(error);
                 self.finding = None;
             }
@@ -496,9 +500,13 @@ impl Reader {
             .get(&self.current)
             .map(|p| p.text.as_str())
             .unwrap_or("");
+        let hit = matched_text(text, &self.term);
+        self.search_hit = hit
+            .as_ref()
+            .and_then(|range| Selection::from_match(self.current, text, range));
         self.text.update(cx, |field, cx| {
             field.set_value(text.to_string(), window, cx);
-            if let Some(range) = matched_text(text, &self.term) {
+            if let Some(range) = hit {
                 field.set_selected_range_with_direction(range, false, cx);
             }
         });
