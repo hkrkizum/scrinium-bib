@@ -12,6 +12,7 @@ use windows_core::{BSTR, HRESULT, implement, interface};
 mod dispatch;
 mod factory;
 pub(crate) mod inspect;
+pub(crate) mod pipe;
 
 #[cfg(test)]
 mod tests;

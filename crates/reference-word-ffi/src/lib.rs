@@ -34,3 +34,9 @@ pub enum InspectionError {
     /// Another COM failure with the original HRESULT.
     Automation(i32),
 }
+
+#[cfg(any(test, windows))]
+mod pipe_frame;
+
+#[cfg(windows)]
+pub use crate::abi::pipe::{Reply, exchange, receive};
