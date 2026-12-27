@@ -1,0 +1,21 @@
+title	Word に引用を挿入
+library	ライブラリ
+position	本文の位置
+hint	題名・著者・年・掲載誌・DOI・PMID・引用キーで検索
+searching	候補を検索中…
+empty	該当する文献がありません。別の語で検索してください。
+narrow	検索語を追加して候補を絞り込んでください。
+long	検索語を短くしてください。
+checking	選択した文献を確認中…
+busy	ライブラリを更新中です。少し待ってから再検索してください。
+unavailable	ライブラリを読み込めません。本体で開き，状態を確認してください。
+changed	文献が変更されたか，読み込めません。再検索してください。
+results	件
+shown	件を表示
+preview	選択中の文献
+cancel	キャンセル
+insert	引用を挿入
+keys	↑ ↓ 選択　Enter 挿入　Esc キャンセル
+correct-title	Word の登録済み書誌を訂正
+correct-insert	差分を確認
+correct-keys	↑ ↓ 選択　Enter 比較　Esc キャンセル

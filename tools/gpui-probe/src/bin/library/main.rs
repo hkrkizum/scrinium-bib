@@ -33,6 +33,8 @@ mod theme;
 mod unsaved;
 mod view;
 mod viewer;
+#[cfg(any(debug_assertions, windows, test))]
+mod word_picker;
 mod worker;
 
 use std::{collections::HashMap, path::PathBuf, sync::LazyLock};
@@ -1016,6 +1018,18 @@ fn open_library(path: PathBuf, cx: &mut App) {
 }
 
 fn main() {
+    #[cfg(debug_assertions)]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == "--word-picker-preview")
+    {
+        if let Some(path) = std::env::args_os().nth(2) {
+            word_picker::run(path.into(), "Example.docx".into(), 42, false, |result| {
+                println!("word-selection={}", result.map_or(0, |r| r.id.0));
+            });
+        }
+        return;
+    }
     if std::env::args_os()
         .nth(1)
         .is_some_and(|arg| arg == "--licenses-json")
