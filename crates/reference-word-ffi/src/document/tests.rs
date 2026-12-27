@@ -67,6 +67,7 @@ fn foreign_or_unclassified_fields_are_not_updated() {
 struct Sheet {
     reported_cited: Cell<Option<bool>>,
     controls: Cell<bool>,
+    implicit: Cell<bool>,
     shift: Cell<i32>,
     position: Cell<Option<i32>>,
     live: std::rc::Rc<Cell<bool>>,
@@ -120,6 +121,7 @@ impl Properties for Fake {
             ) => key,
             ("Selection" | "ActiveWindow", "Document") => "ActiveDocument",
             ("Selection", "Range") => "cursor",
+            ("ActiveDocument", "Content") => "body",
             ("control", "Range") => "control-range",
             ("control-range", "Fields") => "control-fields",
             (
@@ -139,10 +141,11 @@ impl Properties for Fake {
                 }
             }
             ("field", "Code") => "code",
+            ("returned-field", "Code") => "returned-code",
             ("phantom", "Code") => "phantom-code",
             ("field", "Result") => "result",
             ("code" | "result", "Fields") => "nested",
-            ("code" | "result", "Document") => "ActiveDocument",
+            ("code" | "result" | "returned-code", "Document") => "ActiveDocument",
             _ => return Err(Failure::InvalidValue),
         }))
     }
@@ -165,6 +168,13 @@ impl Properties for Fake {
             ("control-range", "StoryType") => 1,
             ("other_fields" | "nested" | "Revisions", "Count") => 0,
             ("code", "Start") => 6 + self.index as i32 * 10 + self.sheet.shift.get(),
+            ("returned-code", "Start") => {
+                if self.sheet.reason.get() == "returned-other-position" {
+                    26
+                } else {
+                    6
+                }
+            }
             ("code", "End") => 9 + self.index as i32 * 10,
             ("result", "Start") => {
                 if self.sheet.reason.get() == "ambiguous" {
@@ -180,7 +190,7 @@ impl Properties for Fake {
                     14 + self.index as i32 * 10
                 }
             }
-            ("code" | "result", "StoryType") => 1,
+            ("code" | "result" | "returned-code", "StoryType") => 1,
             ("tail_changes", "Count") => i32::from(self.sheet.reason.get() == "revision"),
             ("body" | "Selection" | "cursor", "StoryType") => 1,
             ("header" | "next", "StoryType") => 7,
@@ -198,7 +208,7 @@ impl Properties for Fake {
             ("Selection", "Type") => 1,
             ("ActiveDocument", "ProtectionType") => -1,
             ("phantom", "Type") => BIBLIOGRAPHY,
-            ("field", "Type") => {
+            ("field" | "returned-field", "Type") => {
                 if self.sheet.fields.borrow()[self.index].contains("CITATION") {
                     CITATION
                 } else {
@@ -257,6 +267,10 @@ impl Automation for Fake {
             ("body", "WordOpenXML") => {
                 let mut body = String::new();
                 for (i, code) in self.sheet.fields.borrow().iter().enumerate() {
+                    if !self.sheet.controls.get() && !self.sheet.implicit.get() {
+                        body.push_str(&format!(r#"<w:fldSimple w:instr="{code}"/>"#));
+                        continue;
+                    }
                     let kind = if self.sheet.reason.get() == "wrapped" {
                         "richText"
                     } else if code.contains("CITATION") {
@@ -279,6 +293,7 @@ impl Automation for Fake {
             .into()),
             ("phantom-code", "Text") => Ok(" BIBLIOGRAPHY ".into()),
             ("code", "Text") => Ok(self.sheet.fields.borrow()[self.index].clone()),
+            ("returned-code", "Text") => Ok(" CITATION SCR1 ".into()),
             ("Bibliography", "BibliographyStyle") => Ok(if self.sheet.reason.get() == "style" {
                 "APA"
             } else {
@@ -321,7 +336,7 @@ impl Automation for Fake {
             43 => true,
             44 => (6..10).contains(&(position % 10)),
             45 => (0..5).contains(&(position % 10)),
-            46 => self.sheet.controls.get(),
+            46 => self.sheet.controls.get() || self.sheet.implicit.get(),
             _ => false,
         })
     }
@@ -366,7 +381,11 @@ impl Automation for Fake {
             return Ok(self.at("phantom"));
         }
         Ok(Self {
-            kind: "field",
+            kind: if self.sheet.reason.get().starts_with("returned-") {
+                "returned-field"
+            } else {
+                "field"
+            },
             index: fields.len() - 1,
             ..self.clone()
         })
@@ -1163,6 +1182,62 @@ fn at05_native_wrappers_allow_zero_of_one_case_without_duplicating_a() -> Result
             work(1, "A")?.record()
         );
         assert!(Target::open(app.clone())?.snapshot().is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn implicit_wrapper_must_match_main_story_before_accepting_one_extra_position()
+-> Result<(), Interrupted> {
+    let app = Fake::app();
+    app.sheet.implicit.set(true);
+    app.sheet.shift.set(1);
+    app.sheet.reported_cited.set(Some(false));
+    let mut session = Session::default();
+    for (id, source) in [(1, 1), (2, 2), (3, 1)] {
+        let target = Target::open(app.clone())?;
+        commit(
+            &mut session,
+            id,
+            &target,
+            &target.snapshot()?,
+            Action::Insert(work(source, "Article")?),
+        )?;
+    }
+    let checked = Target::open(app.clone())?.snapshot()?;
+    assert_eq!(checked.sources.len(), 2);
+    assert_eq!(checked.citations.len(), 3);
+    app.sheet.position.set(Some(12));
+    let edit = Target::open(app.clone())?.at_citation();
+    assert_eq!(
+        edit.cluster(&edit.snapshot()?)?.works[0].record(),
+        work(1, "Article")?.record()
+    );
+    app.sheet.reason.set("wrapped");
+    assert!(edit.snapshot().is_err());
+    Ok(())
+}
+
+#[test]
+fn insertion_matches_returned_range_but_allows_word_to_fill_locale() -> Result<(), Interrupted> {
+    for (reason, success) in [
+        ("returned-no-locale", true),
+        ("returned-other-position", false),
+    ] {
+        let app = Fake::app();
+        app.sheet.reason.set(reason);
+        app.sheet.reported_cited.set(Some(false));
+        let target = Target::open(app.clone())?;
+        let outcome = commit(
+            &mut Session::default(),
+            1,
+            &target,
+            &target.snapshot()?,
+            Action::Insert(work(1, "A")?),
+        );
+        assert_eq!(outcome.is_ok(), success);
+        assert!(!target.awaiting_readback());
+        assert_eq!(app.sheet.fields.borrow().len(), 1);
     }
     Ok(())
 }

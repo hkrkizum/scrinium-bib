@@ -1,7 +1,7 @@
 //! Match native Word citation wrappers against independent COM field reads.
 
 use roxmltree::{Document, Node, ParsingOptions};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const PKG: &str = "http://schemas.microsoft.com/office/2006/xmlPackage";
@@ -9,15 +9,92 @@ const PKG: &str = "http://schemas.microsoft.com/office/2006/xmlPackage";
 /// Check the main story's complete set of native control IDs and field codes.
 /// The caller separately verifies the corresponding live COM fields and ranges.
 pub fn verify(xml: &str, controls: &[(String, String)]) -> bool {
-    if xml.len() > 32 * 1024 * 1024 || xml.contains("<!DOCTYPE") {
+    let mut expected = HashMap::new();
+    for (id, code) in controls {
+        if !id.bytes().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+        let Ok(id) = id.parse::<u32>() else {
+            return false;
+        };
+        if expected.insert(id, code.as_str()).is_some() {
+            return false;
+        }
+    }
+    matches_story(xml, false, |id| expected.remove(&id)).is_some() && expected.is_empty()
+}
+
+/// Require a complete match when Word omits its own controls from enumeration.
+/// Supply all native field codes in main-story order, including the bibliography.
+pub fn verify_implicit(xml: &str, codes: &[&str]) -> bool {
+    if codes.is_empty() {
         return false;
+    }
+    let mut ids = HashSet::new();
+    let mut expected = codes.iter().copied();
+    matches_story(xml, true, |id| {
+        if !ids.insert(id) {
+            return None;
+        }
+        expected.next()
+    })
+    .is_some()
+        && expected.next().is_none()
+}
+
+fn matches_story<'a>(
+    xml: &str,
+    implicit: bool,
+    mut expected: impl FnMut(u32) -> Option<&'a str>,
+) -> Option<()> {
+    if xml.len() > 32 * 1024 * 1024 || xml.contains("<!DOCTYPE") {
+        return None;
     }
     let options = ParsingOptions {
         nodes_limit: 500_000,
         ..Default::default()
     };
-    Document::parse_with_options(xml, options)
-        .is_ok_and(|doc| matches_story(doc.root_element(), controls).is_some())
+    let doc = Document::parse_with_options(xml, options).ok()?;
+    let body = body(doc.root_element())?;
+    let mut list = false;
+    for n in body.descendants().filter(Node::is_element) {
+        match kind(n) {
+            "sdt" => (),
+            "fldSimple" | "fldChar" | "instrText" | "delInstrText"
+                if implicit && !n.ancestors().any(|p| kind(p) == "sdt") =>
+            {
+                return None;
+            }
+            _ => continue,
+        }
+        if n.ancestors()
+            .skip(1)
+            .take_while(|&n| n != body)
+            .any(|n| !matches!(kind(n), "p" | "tbl" | "tr" | "tc"))
+        {
+            return None;
+        }
+        let (id, marker, code) = control(n)?;
+        if implicit && marker == "bibliography" {
+            if list {
+                return None;
+            }
+            list = true;
+        }
+        let live = expected(id)?.trim();
+        let code = code.trim();
+        let keyword = code.split_whitespace().next()?;
+        if !keyword.eq_ignore_ascii_case(marker)
+            || !live
+                .split_whitespace()
+                .next()?
+                .eq_ignore_ascii_case(keyword)
+            || live.get(keyword.len()..)? != &code[keyword.len()..]
+        {
+            return None;
+        }
+    }
+    Some(())
 }
 
 fn one<T>(mut items: impl Iterator<Item = T>) -> Option<T> {
@@ -33,7 +110,7 @@ fn kind<'a>(node: Node<'a, '_>) -> &'a str {
     }
 }
 
-fn matches_story(mut root: Node<'_, '_>, controls: &[(String, String)]) -> Option<()> {
+fn body<'a, 'b>(mut root: Node<'a, 'b>) -> Option<Node<'a, 'b>> {
     if root.has_tag_name((PKG, "package")) {
         let part = one(root.children().filter(|n| {
             n.has_tag_name((PKG, "part"))
@@ -45,44 +122,10 @@ fn matches_story(mut root: Node<'_, '_>, controls: &[(String, String)]) -> Optio
         }
         root = one(data.children().filter(Node::is_element))?;
     }
-    let body = one(root.children().filter(|&n| kind(n) == "body"))?;
     if kind(root) != "document" {
         return None;
     }
-    let mut expected = HashMap::new();
-    for (id, code) in controls {
-        if !id.bytes().all(|b| b.is_ascii_digit())
-            || expected
-                .insert(id.parse::<u32>().ok()?, code.trim())
-                .is_some()
-        {
-            return None;
-        }
-    }
-    for sdt in body.descendants().filter(|&n| kind(n) == "sdt") {
-        if sdt
-            .ancestors()
-            .skip(1)
-            .take_while(|&n| n != body)
-            .any(|n| !matches!(kind(n), "p" | "tbl" | "tr" | "tc"))
-        {
-            return None;
-        }
-        let (id, marker, code) = control(sdt)?;
-        let live = expected.remove(&id)?;
-        let code = code.trim();
-        let keyword = code.split_whitespace().next()?;
-        if !keyword.eq_ignore_ascii_case(marker)
-            || !live
-                .split_whitespace()
-                .next()?
-                .eq_ignore_ascii_case(keyword)
-            || live.get(keyword.len()..)? != &code[keyword.len()..]
-        {
-            return None;
-        }
-    }
-    expected.is_empty().then_some(())
+    one(root.children().filter(|&n| kind(n) == "body"))
 }
 
 fn blank(node: Node<'_, '_>) -> bool {
@@ -228,6 +271,58 @@ mod tests {
     }
 
     #[test]
+    fn implicit_controls_require_the_complete_ordered_story() {
+        let a = wrapper("-2", "citation", CITATION);
+        let b = wrapper("5", "citation", &CITATION.replace("SCR1", "SCR2"));
+        let again = wrapper("6", "citation", CITATION);
+        let list = wrapper("7", "bibliography", LIST);
+        let doc = document(&format!("<w:p>{a}{b}{again}</w:p>{list}"));
+        let other = r"CITATION SCR2 \l 1041";
+        let codes = [CODE, other, CODE, "BIBLIOGRAPHY"];
+        assert!(verify_implicit(&doc, &codes));
+        assert!(!verify_implicit(&doc, &[other, CODE, CODE, "BIBLIOGRAPHY"]));
+        assert!(!verify_implicit(&doc, &codes[..3]));
+        assert!(!verify_implicit(
+            &doc,
+            &[CODE, other, CODE, CODE, "BIBLIOGRAPHY"]
+        ));
+        assert!(!verify_implicit(
+            &doc.replace("val=\"5\"", "val=\"4294967294\""),
+            &codes
+        ));
+        assert!(!verify_implicit(&document(""), &[]));
+        assert!(!verify_implicit(&sample(CITATION), &[""]));
+        assert!(!verify_implicit(
+            &document(&list.repeat(2).replacen("val=\"7\"", "val=\"8\"", 1)),
+            &["BIBLIOGRAPHY"; 2]
+        ));
+    }
+
+    #[test]
+    fn implicit_controls_refuse_bare_fields_and_non_native_wrappers() {
+        let a = wrapper("-2", "citation", CITATION);
+        assert!(verify_implicit(&document(&a), &[CODE]));
+        for extra in [CITATION, LIST, "<w:r><w:instrText>PAGE</w:instrText></w:r>"] {
+            assert!(!verify_implicit(&document(&format!("{extra}{a}")), &[CODE]));
+            assert!(!verify_implicit(&document(&format!("{a}{extra}")), &[CODE]));
+        }
+        for marker in [
+            "<w:text/>",
+            "<w:citation/><w:dataBinding/>",
+            "<w:citation/><w:lock/>",
+        ] {
+            assert!(!verify_implicit(
+                &document(&a.replace("<w:citation/>", marker)),
+                &[CODE]
+            ));
+        }
+        assert!(!verify_implicit(
+            &document(&wrapper("5", "citation", &a)),
+            &[CODE]
+        ));
+    }
+
+    #[test]
     fn main_story_matches_native_markers_ids_and_code_across_runs() {
         let doc = document(&format!(
             "<w:p>{}</w:p>{}",
@@ -242,6 +337,10 @@ mod tests {
         let package =
             |inside: &str| format!(r#"<pkg:package xmlns:pkg="{PKG}">{inside}</pkg:package>"#);
         let ignored = part.replace("document.xml", "header1.xml");
+        assert!(verify_implicit(
+            &package(&format!("{ignored}{part}")),
+            &[CODE, "BIBLIOGRAPHY"]
+        ));
         assert!(verify(&package(&format!("{ignored}{part}")), &controls));
         assert!(!verify(&package(&ignored), &controls));
         assert!(!verify(&package(&part.repeat(2)), &controls));

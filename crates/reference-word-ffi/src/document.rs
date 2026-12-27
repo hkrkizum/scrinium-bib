@@ -479,7 +479,7 @@ impl<T: Automation> Target<T> {
             }
         }
         let index = selected.ok_or(Blocked::UnsupportedFields)?;
-        if selection.inside(46)? && !scan.wrapped.contains(&scan.fields[index].start) {
+        if selection.inside(46)? && !self.verified_wrapper(scan, scan.fields[index].start)? {
             return Err(Blocked::UnsupportedFields);
         }
         let field = &scan.fields[index].field;
@@ -492,6 +492,30 @@ impl<T: Automation> Target<T> {
 
     fn sources(&self) -> Result<T, Blocked> {
         Ok(self.doc.child("Bibliography")?.child("Sources")?)
+    }
+
+    fn verified_wrapper(&self, scan: &Scan<T>, start: u32) -> Result<bool, Blocked> {
+        if !scan.wrapped.is_empty() || scan.data.unsupported_fields {
+            return Ok(scan.wrapped.contains(&start));
+        }
+        // Some native wrappers may not appear in ContentControls. Never
+        // infer a wrapper just from an offset or from wdInContentControl.
+        let mut codes: Vec<_> = scan.fields.iter().map(|f| f.code.as_str()).collect();
+        if let Some((_, code, at)) = &scan.bibliography {
+            let index = scan.fields.partition_point(|f| f.start < *at);
+            codes.insert(index, code);
+        }
+        let xml = self.doc.child("Content")?.text("WordOpenXML")?;
+        let current = self.current_selection(Context::Readback)?;
+        if current.position("Start")? != scan.data.start
+            || current.position("End")? != scan.data.end
+        {
+            return Err(Blocked::CursorMoved);
+        }
+        self.live()?;
+        Ok(reference_word::native_controls::verify_implicit(
+            &xml, &codes,
+        ))
     }
 
     // Source.Cited can stay false after Word has already inserted a live
@@ -791,7 +815,8 @@ impl<T: Automation> Target<T> {
         } = attempt;
         let at = *at;
         self.current_selection(Context::Readback)?;
-        let text = added.child("Code")?.text("Text")?;
+        let range = added.child("Code")?;
+        let text = range.text("Text")?;
         let actual = classify(added.integer("Type")?, &text, true)
             .inspect_err(|_| self.issue.set(Some("FieldCode")))?;
         match (citation, &actual) {
@@ -800,15 +825,31 @@ impl<T: Automation> Target<T> {
             (None, Field::Bibliography) => (),
             _ => return Err(Blocked::DocumentChanged),
         }
+        let returned_start = if citation.is_some() {
+            self.doc.same_instance(&range.child("Document")?)?;
+            if range.integer("StoryType")? != MAIN {
+                return Err(Blocked::OutsideBody);
+            }
+            range.position("Start")?.checked_sub(1)
+        } else {
+            None
+        };
         let mut after = self.readback()?;
-        if citation.is_some() {
+        if let Some(expected) = citation {
             let position = before.fields.partition_point(|f| f.start < at);
-            let inserted = after.fields.get(position).ok_or(Blocked::DocumentChanged)?;
+            let inserted = after.fields.get(position).ok_or_else(|| {
+                self.issue.set(Some("InsertedField"));
+                Blocked::DocumentChanged
+            })?;
             // A native wrapper can occupy the character before the field.
-            let at_wrapper = after.wrapped.contains(&inserted.start)
-                && at.checked_add(1) == Some(inserted.start);
-            if (inserted.start != at && !at_wrapper)
-                || actual != Field::Citation(inserted.citation.clone())
+            let at_wrapper = at.checked_add(1) == Some(inserted.start)
+                && self.verified_wrapper(&after, inserted.start)?;
+            // Word may supply locale or formatting switches during layout.
+            // Both reads must still match all user-selected tags and options.
+            if returned_start != Some(inserted.start)
+                || (inserted.start != at && !at_wrapper)
+                || inserted.citation.tags != expected.tags
+                || inserted.citation.options != expected.options
             {
                 self.issue.set(Some("InsertedField"));
                 return Err(Blocked::DocumentChanged);
