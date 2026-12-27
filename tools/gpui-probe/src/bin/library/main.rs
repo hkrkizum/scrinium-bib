@@ -35,6 +35,10 @@ mod view;
 mod viewer;
 #[cfg(all(windows, target_arch = "x86_64", feature = "word"))]
 mod word;
+#[cfg(any(debug_assertions, feature = "word", test))]
+mod word_documents;
+#[cfg(any(debug_assertions, feature = "word", test))]
+mod word_panel;
 #[cfg(any(test, all(windows, target_arch = "x86_64", feature = "word")))]
 mod word_pdf;
 #[cfg(any(
@@ -1035,6 +1039,22 @@ fn main() {
             return;
         }
         // Reject bad endpoints without starting the library or logging paths.
+        std::process::exit(2);
+    }
+    #[cfg(debug_assertions)]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == "--word-docx-check")
+    {
+        let paths = std::env::args_os()
+            .skip(2)
+            .map(PathBuf::from)
+            .collect::<Vec<_>>();
+        if let [path, dir] = paths.as_slice()
+            && word_documents::exercise(path, dir).is_ok()
+        {
+            return;
+        }
         std::process::exit(2);
     }
     #[cfg(debug_assertions)]

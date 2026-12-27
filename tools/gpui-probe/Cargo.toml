@@ -54,6 +54,7 @@ library = [
   "dep:reference-import",
   "dep:reference-storage",
   "dep:reference-word",
+  "dep:reference-word-docx",
   "dep:tempfile",
 ]
 word = ["library", "dep:reference-word-ffi"]
@@ -78,6 +79,7 @@ reference-import = { optional = true, path = "../../crates/reference-import", ve
 reference-pdf = { optional = true, path = "../../crates/reference-pdf", version = "0.1.0" }
 reference-storage = { optional = true, path = "../../crates/reference-storage", version = "0.1.0" }
 reference-word = { optional = true, path = "../../crates/reference-word", version = "0.1.0" }
+reference-word-docx = { optional = true, path = "../../crates/reference-word-docx", version = "0.1.0" }
 reqwest = { default-features = false, features = [
   "blocking",
   "rustls-tls-native-roots",

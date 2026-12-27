@@ -30,6 +30,7 @@ allow = [
   "pdf",
   "word",
   "word-ffi",
+  "word-docx",
 ]
 dependency_mode = "opt-in"
 external_allow = [
@@ -49,6 +50,7 @@ external_allow = [
   "image",
   "reference_pdf",
   "reference_word",
+  "reference_word_docx",
   "scrinium_word",
   "serde",
   "serde_json",

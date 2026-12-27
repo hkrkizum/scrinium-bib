@@ -86,7 +86,7 @@ struct Runtime {
     revision: String,
 }
 
-fn catalog_dir() -> PathBuf {
+pub(crate) fn catalog_dir() -> PathBuf {
     config::config_dir().join("styles")
 }
 

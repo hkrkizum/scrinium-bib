@@ -6006,6 +6006,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "reference-word-docx"
+version = "0.1.0"
+dependencies = [
+ "reference-citation",
+ "reference-domain",
+ "reference-word",
+ "roxmltree",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "zip",
+]
+
+[[package]]
 name = "reference-word-ffi"
 version = "0.1.0"
 dependencies = [
@@ -6445,6 +6461,7 @@ dependencies = [
  "reference-pdf",
  "reference-storage",
  "reference-word",
+ "reference-word-docx",
  "reference-word-ffi",
  "reqwest",
  "serde",
@@ -9388,6 +9405,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "23f17fbc870bfac28c6228aed7d6e6df352e26bf7015c4313727e16a7a01ce5e"
 dependencies = [
  "crc32fast",
+ "flate2",
  "getrandom 0.4.4",
  "indexmap",
  "libc",

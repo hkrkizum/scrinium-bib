@@ -118,6 +118,19 @@ impl LibraryView {
                     }),
                 );
             if detail.is_none() {
+                #[cfg(any(debug_assertions, feature = "word", test))]
+                {
+                    let library = view.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(crate::word_panel::label("heading")).on_click(
+                            move |_, _, cx| {
+                                library.update(cx, |this, cx| {
+                                    crate::word_panel::open(&this.prefs.library, cx)
+                                });
+                            },
+                        ),
+                    );
+                }
                 let ids = std::rc::Rc::new(main.style_ids(None));
                 menu = menu.separator().label(label("styles-keys"));
                 for (key, formatted) in [("copy-key", false), ("copy-citation", true)] {
