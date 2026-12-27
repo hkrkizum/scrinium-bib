@@ -20,7 +20,8 @@ ControlStory	[W05] 本文以外にコンテンツコントロールがありま�
 NestedField	[W06] コードまたは結果の中に別のフィールドがあります。
 FieldLocked	[W07] 引用または文献一覧のフィールドがロックされています。
 FieldCode	[W08] フィールドの種類，位置またはコードを確認できません。
-CitedMismatch	[W09] Word の資料の引用状態と本文中の引用が一致しません。
+CitedMismatch	[W09] Word では引用済みの資料ですが，対応する引用フィールドが本文に見つかりません。
+UnverifiedCitation	[W12] 本文に引用がありますが，Word では未引用です。資料のタグの重複や表記，書誌の変更を確認してください。
 CaretInField	[W10] 引用や文献一覧，入力欄などの外にカーソルを置いてください。
 InsertedField	[W11] 挿入された引用の位置または内容を確認できません。
 MissingBibliography	先に本文の任意の位置に文献一覧を挿入してください。

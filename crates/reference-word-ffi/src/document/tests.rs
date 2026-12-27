@@ -65,6 +65,7 @@ fn foreign_or_unclassified_fields_are_not_updated() {
 // No unlisted read or write is accepted.
 #[derive(Default)]
 struct Sheet {
+    reported_cited: Cell<Option<bool>>,
     controls: Cell<bool>,
     shift: Cell<i32>,
     position: Cell<Option<i32>>,
@@ -152,6 +153,7 @@ impl Properties for Fake {
             }
             ("Documents", "Count") => 1,
             ("StoryRanges", "Count") => 2,
+            ("Fields", "Count") if self.sheet.reason.get() == "delayed-fields" => 0,
             ("Fields", "Count") => self.sheet.fields.borrow().len() as i32,
             ("Sources", "Count") => self.sheet.sources.borrow().len() as i32,
             ("ContentControls", "Count") if self.sheet.controls.get() => {
@@ -217,8 +219,8 @@ impl Properties for Fake {
                 (0, "locked-citation") | (1, "locked-bibliography") | (_, "locked-all")
             )),
             ("source", "Cited") => {
-                if self.sheet.reason.get() == "not-yet-cited" {
-                    return Ok(false);
+                if let Some(value) = self.sheet.reported_cited.get() {
+                    return Ok(value);
                 }
                 let source = xml::parse_source(&self.sheet.sources.borrow()[self.index])
                     .map_err(|_| Failure::InvalidValue)?;
@@ -891,18 +893,17 @@ fn a_window_or_field_change_during_refresh_requires_reconciliation() -> Result<(
 }
 
 #[test]
-fn delayed_cited_flag_can_only_trigger_one_read_and_never_a_second_write() -> Result<(), Interrupted>
-{
+fn delayed_field_listing_can_only_trigger_one_read_and_never_a_second_write()
+-> Result<(), Interrupted> {
     for (next, expected) in [
         ("", Ok(())),
-        ("not-yet-cited", Err(Blocked::UnsupportedFields)),
+        ("delayed-fields", Err(Blocked::UnsupportedFields)),
         ("switched", Err(Blocked::DocumentChanged)),
         ("protected-view", Err(Blocked::Protected)),
         ("wrong-tag", Err(Blocked::DocumentChanged)),
     ] {
         let app = Fake::app();
-        app.sheet.controls.set(true);
-        app.sheet.reason.set("not-yet-cited");
+        app.sheet.reason.set("delayed-fields");
         let a = work(1, "A")?;
         app.sheet
             .sources
@@ -941,6 +942,141 @@ fn delayed_cited_flag_can_only_trigger_one_read_and_never_a_second_write() -> Re
             assert_eq!(target.snapshot()?.citations.len(), 1);
         }
     }
+    Ok(())
+}
+
+#[test]
+fn at05_persistent_false_cited_accepts_verified_aba_after_first_source_add()
+-> Result<(), Interrupted> {
+    for controls in [false, true] {
+        let app = Fake::app();
+        app.sheet.controls.set(controls);
+        app.sheet.reported_cited.set(Some(false));
+        let mut session = Session::default();
+        let a = work(1, "A")?;
+        let b = work(2, "B")?;
+        for (id, action) in [
+            (
+                1,
+                Action::Cite(Cluster {
+                    works: vec![a.clone()],
+                    options: Options::default(),
+                }),
+            ),
+            (2, Action::Insert(b.clone())),
+            (3, Action::Insert(a.clone())),
+            (4, Action::Bibliography),
+            (5, Action::Refresh),
+            (6, Action::Refresh),
+        ] {
+            let target = Target::open(app.clone())?;
+            let before = target.snapshot()?;
+            commit(&mut session, id, &target, &before, action)?;
+            assert!(!target.awaiting_readback());
+            let counts = target.recovery_snapshot()?;
+            counts.check_readback()?;
+            assert_eq!(counts.citations.len(), (id as usize).min(3));
+            assert_eq!(counts.sources.len(), (id as usize).min(2));
+            assert_eq!(counts.bibliographies, u32::from(id >= 4));
+        }
+        let reopened = Target::open(app.clone())?;
+        let before = reopened.snapshot()?;
+        before.check_access()?;
+        assert_eq!(
+            before.citations,
+            [(5, "SCR1".into()), (15, "SCR2".into()), (25, "SCR1".into())]
+        );
+        app.sheet.reported_cited.set(None);
+        assert_eq!(reopened.snapshot()?, before);
+        app.sheet.reported_cited.set(Some(false));
+        app.sheet.position.set(Some(12));
+        let pdf = Target::open(app.clone())?.for_pdf();
+        assert_eq!(pdf.cluster(&pdf.snapshot()?)?.works[0].record(), a.record());
+        app.sheet.position.set(None);
+        app.sheet.fields.borrow_mut().remove(1);
+        commit(
+            &mut session,
+            7,
+            &reopened,
+            &reopened.snapshot()?,
+            Action::Refresh,
+        )?;
+        assert_eq!(reopened.snapshot()?.sources.len(), 2);
+        commit(
+            &mut session,
+            8,
+            &reopened,
+            &reopened.snapshot()?,
+            Action::Insert(b),
+        )?;
+        commit(
+            &mut session,
+            9,
+            &reopened,
+            &reopened.snapshot()?,
+            Action::Correct(work(1, "Updated")?),
+        )?;
+        let corrected = reopened.snapshot()?;
+        assert_eq!(corrected.citations.len(), 3);
+        assert_eq!(corrected.citations[0].1, "SCR1_2");
+        assert_eq!(corrected.citations[1].1, "SCR1_2");
+        assert_eq!(corrected.citations[2].1, "SCR2");
+    }
+    Ok(())
+}
+
+#[test]
+fn stale_cited_never_claims_manual_changed_or_ambiguous_sources() -> Result<(), Interrupted> {
+    let original = work(1, "Original")?.source_xml("SCR1", None)?;
+    let manual = original.replace("Scrinium:1:", "Manual:1:");
+    for (sources, codes) in [
+        (vec![manual], vec!["SCR1"]),
+        (vec![original.replace("Original", "Changed")], vec!["SCR1"]),
+        (vec![original.clone()], vec!["scr1"]),
+        (vec![original.clone()], vec!["SCR1", "scr1"]),
+        (
+            vec![original.clone(), work(2, "B")?.source_xml("scr1", None)?],
+            vec!["SCR1"],
+        ),
+    ] {
+        let app = Fake::app();
+        app.sheet.reported_cited.set(Some(false));
+        app.sheet.sources.replace(sources);
+        app.sheet
+            .fields
+            .replace(codes.iter().map(|s| format!(" CITATION {s} ")).collect());
+        let target = Target::open(app.clone())?;
+        assert_eq!(
+            target.recovery_snapshot()?.check_readback(),
+            Err(Blocked::UnsupportedFields)
+        );
+        assert_eq!(target.diagnostic(), Some("UnverifiedCitation"));
+        assert_eq!(
+            target.snapshot()?.check_access(),
+            Err(Blocked::UnsupportedFields)
+        );
+        assert!(!target.awaiting_readback());
+        assert!(app.sheet.updates.borrow().is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn cited_true_without_a_matching_body_field_remains_blocked() -> Result<(), Blocked> {
+    let app = Fake::app();
+    app.sheet.reported_cited.set(Some(true));
+    app.sheet
+        .sources
+        .borrow_mut()
+        .push(work(1, "A")?.source_xml("SCR1", None)?);
+    let target = Target::open(app.clone())?;
+    assert_eq!(
+        target.snapshot()?.check_access(),
+        Err(Blocked::UnsupportedFields)
+    );
+    assert_eq!(target.diagnostic(), Some("CitedMismatch"));
+    assert!(!target.awaiting_readback());
+    assert!(app.sheet.fields.borrow().is_empty());
     Ok(())
 }
 

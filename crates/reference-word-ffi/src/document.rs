@@ -5,7 +5,7 @@ use crate::{InspectionError as Failure, inspection::Properties};
 use reference_word::{Blocked, Snapshot, Source, Step, field::Citation, protocol::Cluster, xml};
 use std::{
     cell::{Cell, OnceCell, RefCell},
-    collections::{HashSet, hash_map::DefaultHasher},
+    collections::{HashMap, HashSet, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
     rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
@@ -494,6 +494,52 @@ impl<T: Automation> Target<T> {
         Ok(self.doc.child("Bibliography")?.child("Sources")?)
     }
 
+    // Source.Cited can stay false after Word has already inserted a live
+    // CITATION field. Trust that field only for an exact, unmodified binding.
+    // The reverse mismatch could hide a citation and must still stop edits.
+    fn read_sources(&self, scan: &mut Scan<T>) -> Result<(), Blocked> {
+        let mut occurrences = HashMap::<String, Vec<&str>>::new();
+        for (_, tag) in &scan.data.citations {
+            occurrences
+                .entry(tag.to_ascii_lowercase())
+                .or_default()
+                .push(tag);
+        }
+        let mut seen = HashSet::new();
+        let mut duplicate = false;
+        let mut stale = false;
+        let mut unverified = false;
+        let mut missing = false;
+        let sources = self.sources()?;
+        for index in 1..=sources.position("Count")? {
+            let source = sources.item(index)?;
+            let raw = source.text("XML")?;
+            let parsed = xml::parse_source(&raw)?;
+            let key = parsed.tag.to_ascii_lowercase();
+            match (source.flag("Cited")?, occurrences.get(&key)) {
+                (true, None) => missing = true,
+                (false, Some(tags)) => {
+                    stale = true;
+                    unverified |= tags.iter().any(|tag| *tag != parsed.tag)
+                        || parsed
+                            .managed
+                            .as_ref()
+                            .is_none_or(|record| record.fingerprint != parsed.fingerprint);
+                }
+                _ => (),
+            }
+            duplicate |= !seen.insert(key);
+            scan.data.sources.push(parsed);
+            scan.xml.push(raw);
+        }
+        if unverified || (stale && duplicate) {
+            scan.reject("UnverifiedCitation");
+        } else if missing {
+            scan.reject("CitedMismatch");
+        }
+        Ok(())
+    }
+
     fn read_document(&self, context: Context) -> Result<(Scan<T>, T), Blocked> {
         self.issue.set(None);
         let selection = self.current_selection(context)?;
@@ -554,23 +600,7 @@ impl<T: Automation> Target<T> {
             result.reject("ControlCount");
         }
         result.data.revision = revision.finish();
-        let cited = result
-            .data
-            .citations
-            .iter()
-            .map(|(_, tag)| tag.to_ascii_lowercase())
-            .collect::<HashSet<_>>();
-        let sources = self.sources()?;
-        for index in 1..=sources.position("Count")? {
-            let source = sources.item(index)?;
-            let raw = source.text("XML")?;
-            let parsed = xml::parse_source(&raw)?;
-            if source.flag("Cited")? != cited.contains(&parsed.tag.to_ascii_lowercase()) {
-                result.reject("CitedMismatch");
-            }
-            result.data.sources.push(parsed);
-            result.xml.push(raw);
-        }
+        self.read_sources(&mut result)?;
         let current = self.current_selection(context)?;
         if current.position("Start")? != result.data.start
             || current.position("End")? != result.data.end
