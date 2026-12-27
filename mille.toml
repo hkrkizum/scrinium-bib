@@ -145,7 +145,7 @@ paths           = ["crates/reference-word/src/**"]
 [[layers]]
 allow           = []
 dependency_mode = "opt-in"
-external_allow  = ["scrinium_word", "windows", "windows_core"]
+external_allow  = ["scrinium_word", "windows", "windows_core", "winreg"]
 external_mode   = "opt-in"
 name            = "word-ffi"
 paths           = ["crates/reference-word-ffi/src/**"]

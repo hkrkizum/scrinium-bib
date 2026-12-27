@@ -396,7 +396,11 @@ let target = 'x86_64-pc-windows-gnu'
 let args = [--manifest-path crates/reference-word-ffi/Cargo.toml --locked --target $target]
 cargo clippy ...$args --all-targets -- -D warnings
 cargo build ...$args --release
-let tests = cargo nextest list ...$args --release --lib --list-type binaries-only --message-format json | from json
+let tests = cargo nextest list ...$args --release --lib --bin word-registration --list-type binaries-only --message-format json | from json
 let out = $tests.rust-build-meta.target-directory | path join $target release
-cp --force $tests.rust-binaries.reference-word-ffi.binary-path ($out | path join word-com-tests.exe)
+let binaries = $tests.rust-binaries | values
+for candidate in [[name, file]; [scrinium_word, word-com-tests.exe] [word-registration, word-registration-tests.exe]] {
+    let binary = $binaries | where binary-name == $candidate.name | first
+    cp --force $binary.binary-path ($out | path join $candidate.file)
+}
 '''

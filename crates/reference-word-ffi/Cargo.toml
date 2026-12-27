@@ -33,3 +33,4 @@ windows = { features = [
   "Win32_UI_WindowsAndMessaging",
 ], version = "0.62.2" }
 windows-core = "0.62.2"
+winreg = { features = ["transactions"], version = "0.56" }
