@@ -21,7 +21,7 @@ pub fn verify(xml: &str, controls: &[(String, String)]) -> bool {
             return false;
         }
     }
-    matches_story(xml, false, |id| expected.remove(&id)).is_some() && expected.is_empty()
+    matches_story(xml, false, |id| expected.remove(&id?)).is_some() && expected.is_empty()
 }
 
 /// Require a complete match when Word omits its own controls from enumeration.
@@ -33,19 +33,68 @@ pub fn verify_implicit(xml: &str, codes: &[&str]) -> bool {
     let mut ids = HashSet::new();
     let mut expected = codes.iter().copied();
     matches_story(xml, true, |id| {
-        if !ids.insert(id) {
+        if let Some(id) = id
+            && !ids.insert(id)
+        {
             return None;
         }
         expected.next()
     })
     .is_some()
+        && !ids.is_empty()
         && expected.next().is_none()
+}
+
+fn bare_field(n: Node<'_, '_>) -> bool {
+    matches!(
+        kind(n),
+        "fldSimple" | "fldChar" | "instrText" | "delInstrText"
+    ) && !n.ancestors().any(|p| kind(p) == "sdt")
+}
+
+// Word can wrap each citation but leave its bibliography as a single
+// top-level field spanning whole paragraphs. Require the entire structure,
+// including the end marker, before consuming its one live field code.
+fn bare_list<'a, 'input: 'a>(
+    mut paragraph: Node<'a, 'input>,
+    blocks: &mut impl Iterator<Item = Node<'a, 'input>>,
+) -> Option<String> {
+    let mut phase = Phase::Before;
+    let mut code = String::new();
+    loop {
+        if kind(paragraph) != "p"
+            || paragraph
+                .descendants()
+                .any(|n| n.has_attribute((W, "fldLock")))
+        {
+            return None;
+        }
+        phase.read(paragraph, &mut code)?;
+        match phase {
+            Phase::Done => return Some(code),
+            Phase::Result => paragraph = blocks.next()?,
+            _ => return None,
+        }
+    }
+}
+
+fn check_code(marker: &str, code: &str, live: &str) -> Option<()> {
+    let code = code.trim();
+    let live = live.trim();
+    let keyword = code.split_whitespace().next()?;
+    (keyword.eq_ignore_ascii_case(marker)
+        && live
+            .split_whitespace()
+            .next()?
+            .eq_ignore_ascii_case(keyword)
+        && live.get(keyword.len()..)? == &code[keyword.len()..])
+        .then_some(())
 }
 
 fn matches_story<'a>(
     xml: &str,
     implicit: bool,
-    mut expected: impl FnMut(u32) -> Option<&'a str>,
+    mut expected: impl FnMut(Option<u32>) -> Option<&'a str>,
 ) -> Option<()> {
     if xml.len() > 32 * 1024 * 1024 || xml.contains("<!DOCTYPE") {
         return None;
@@ -57,41 +106,33 @@ fn matches_story<'a>(
     let doc = Document::parse_with_options(xml, options).ok()?;
     let body = body(doc.root_element())?;
     let mut list = false;
-    for n in body.descendants().filter(Node::is_element) {
-        match kind(n) {
-            "sdt" => (),
-            "fldSimple" | "fldChar" | "instrText" | "delInstrText"
-                if implicit && !n.ancestors().any(|p| kind(p) == "sdt") =>
-            {
-                return None;
-            }
-            _ => continue,
-        }
-        if n.ancestors()
-            .skip(1)
-            .take_while(|&n| n != body)
-            .any(|n| !matches!(kind(n), "p" | "tbl" | "tr" | "tc"))
-        {
-            return None;
-        }
-        let (id, marker, code) = control(n)?;
-        if implicit && marker == "bibliography" {
+    let mut blocks = body.children().filter(|&n| !blank(n));
+    while let Some(block) = blocks.next() {
+        if implicit && block.descendants().any(bare_field) {
             if list {
                 return None;
             }
+            let code = bare_list(block, &mut blocks)?;
+            check_code("bibliography", &code, expected(None)?)?;
             list = true;
+            continue;
         }
-        let live = expected(id)?.trim();
-        let code = code.trim();
-        let keyword = code.split_whitespace().next()?;
-        if !keyword.eq_ignore_ascii_case(marker)
-            || !live
-                .split_whitespace()
-                .next()?
-                .eq_ignore_ascii_case(keyword)
-            || live.get(keyword.len()..)? != &code[keyword.len()..]
-        {
-            return None;
+        for n in block.descendants().filter(|&n| kind(n) == "sdt") {
+            if n.ancestors()
+                .skip(1)
+                .take_while(|&n| n != body)
+                .any(|n| !matches!(kind(n), "p" | "tbl" | "tr" | "tc"))
+            {
+                return None;
+            }
+            let (id, marker, code) = control(n)?;
+            if implicit && marker == "bibliography" {
+                if list {
+                    return None;
+                }
+                list = true;
+            }
+            check_code(marker, &code, expected(Some(id))?)?;
         }
     }
     Some(())
@@ -139,7 +180,14 @@ fn formatting(node: Node<'_, '_>) -> bool {
             || n.is_element()
                 && !matches!(
                     n.tag_name().name(),
-                    "fldSimple" | "fldChar" | "instrText" | "t" | "sdt" | "dataBinding" | "lock"
+                    "fldSimple"
+                        | "fldChar"
+                        | "instrText"
+                        | "delInstrText"
+                        | "t"
+                        | "sdt"
+                        | "dataBinding"
+                        | "lock"
                 )
     })
 }
@@ -251,6 +299,14 @@ mod tests {
         <w:r><w:fldChar w:fldCharType="end"/></w:r>"#;
     const CODE: &str = r"citation SCR1 \l 1041";
     const LIST: &str = r#"<w:p><w:fldSimple w:instr=" BIBLIOGRAPHY "><w:r><w:t>Kiri</w:t></w:r></w:fldSimple></w:p>"#;
+    const BARE: &str = r#"<w:p><w:pPr><w:pStyle w:val="Bibliography"/></w:pPr>
+        <w:r><w:rPr><w:noProof/></w:rPr><w:fldChar w:fldCharType="begin"/></w:r>
+        <w:r><w:instrText xml:space="preserve"> BIBLIO</w:instrText></w:r>
+        <w:r><w:instrText>GRAPHY  </w:instrText></w:r>
+        <w:r><w:fldChar w:fldCharType="separate"/></w:r>
+        <w:r><w:t>Aster</w:t></w:r></w:p>
+        <w:p><w:r><w:rPr><w:i/></w:rPr><w:t>Birch</w:t></w:r></w:p>
+        <w:p><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#;
 
     fn wrapper(id: &str, marker: &str, text: &str) -> String {
         format!(
@@ -296,6 +352,66 @@ mod tests {
             &document(&list.repeat(2).replacen("val=\"7\"", "val=\"8\"", 1)),
             &["BIBLIOGRAPHY"; 2]
         ));
+    }
+
+    #[test]
+    fn implicit_citations_can_surround_one_bare_word_bibliography() {
+        let a = wrapper("-2", "citation", CITATION).replace(
+            "<w:sdtPr>",
+            "<w:sdtPr><w:rPr><w:rFonts w:ascii=\"Arial\"/></w:rPr>",
+        );
+        let b = wrapper("5", "citation", &CITATION.replace("SCR1", "SCR2"));
+        let again = wrapper("6", "citation", CITATION);
+        let other = r"CITATION SCR2 \l 1041";
+        for list in [BARE, LIST] {
+            let doc = document(&format!("<w:p>{a}{b}{again}</w:p>{list}"));
+            assert!(verify_implicit(&doc, &[CODE, other, CODE, "BIBLIOGRAPHY"]));
+            assert!(!verify_implicit(&doc, &[CODE, other, CODE]));
+            let doc = document(&format!("<w:p>{a}</w:p>{list}<w:p>{b}</w:p>"));
+            assert!(verify_implicit(&doc, &[CODE, "BIBLIOGRAPHY", other]));
+            assert!(!verify_implicit(&doc, &[CODE, other, "BIBLIOGRAPHY"]));
+            assert!(!verify_implicit(
+                &doc,
+                &[CODE, r"BIBLIOGRAPHY \l 1041", other]
+            ));
+        }
+    }
+
+    #[test]
+    fn bare_list_does_not_authorize_missing_nested_or_unverified_controls() {
+        let a = wrapper("-2", "citation", CITATION);
+        for extra in [
+            BARE.to_owned(),
+            LIST.to_owned(),
+            wrapper("9", "bibliography", LIST),
+        ] {
+            let doc = document(&format!("<w:p>{a}</w:p>{extra}{BARE}"));
+            assert!(!verify_implicit(
+                &doc,
+                &[CODE, "BIBLIOGRAPHY", "BIBLIOGRAPHY"]
+            ));
+        }
+        let doc = document(&format!("<w:p>{a}{CITATION}</w:p>{BARE}"));
+        assert!(!verify_implicit(&doc, &[CODE, CODE, "BIBLIOGRAPHY"]));
+        assert!(!verify_implicit(&document(BARE), &["BIBLIOGRAPHY"]));
+        for invalid in [
+            BARE.replace("end\"", "begin\""),
+            BARE.replace("separate\"", "end\""),
+            BARE.replace("Birch", "<w:instrText>ignored</w:instrText>"),
+            BARE.replace("Birch", "<w:fldChar w:fldCharType=\"begin\"/>"),
+            BARE.replace("Birch", &a),
+            BARE.replace("<w:i/>", "<w:fldSimple w:instr=\"PAGE\"/>"),
+            BARE.replace("<w:i/>", "<w:delInstrText/>"),
+            BARE.replace(
+                "w:fldCharType=\"begin\"",
+                "w:fldCharType=\"begin\" w:fldLock=\"1\"",
+            ),
+            LIST.replace("BIBLIOGRAPHY", "CITATION SCR1"),
+            format!("<w:txbxContent>{BARE}</w:txbxContent>"),
+        ] {
+            let doc = document(&format!("<w:p>{a}</w:p>{invalid}"));
+            assert!(!verify_implicit(&doc, &[CODE, "BIBLIOGRAPHY"]), "{invalid}");
+        }
     }
 
     #[test]
