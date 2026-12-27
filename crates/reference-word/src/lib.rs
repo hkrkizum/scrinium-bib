@@ -2,6 +2,7 @@
 //! The adapter owns source XML, document-local bindings and all COM calls.
 //! Never execute a plan twice, even if a call returns an ambiguous result.
 
+pub mod field;
 pub mod protocol;
 pub mod xml;
 
@@ -192,6 +193,54 @@ impl Session {
         live: Result<&Snapshot, Blocked>,
         operation: Operation,
     ) -> Result<Plan, Blocked> {
+        self.begin_with(id, expected, live, |current| current.plan(operation))
+    }
+
+    /// Resolve a complete cluster before allowing any Word write. The returned
+    /// tags follow the requested order. The adapter supplies the single field
+    /// mutation after adding all new sources and before refreshing the list.
+    pub fn begin_cluster(
+        &mut self,
+        id: u64,
+        expected: &Snapshot,
+        live: Result<&Snapshot, Blocked>,
+        records: Vec<Record>,
+        edit: bool,
+    ) -> Result<Plan, Blocked> {
+        self.begin_with(id, expected, live, |current| {
+            if edit && !current.citations.iter().any(|(at, _)| *at <= current.start) {
+                return Err(Blocked::MissingSource);
+            }
+            if !(1..=20).contains(&records.len()) {
+                return Err(Blocked::AmbiguousSource);
+            }
+            let mut sources = Sources::inspect(current)?;
+            let mut seen = HashSet::new();
+            let library = records[0].library_id.clone();
+            let mut steps = vec![];
+            let mut cited_tags = vec![];
+            for record in records {
+                if library != record.library_id || !seen.insert(record.reference_id) {
+                    return Err(Blocked::AmbiguousSource);
+                }
+                let tag = sources.resolve(record, &mut steps)?;
+                sources.tags.insert(tag.to_ascii_lowercase());
+                cited_tags.push(tag);
+            }
+            if current.bibliographies == 1 {
+                steps.push(Step::UpdateBibliography);
+            }
+            Ok(Plan { steps, cited_tags })
+        })
+    }
+
+    fn begin_with(
+        &mut self,
+        id: u64,
+        expected: &Snapshot,
+        live: Result<&Snapshot, Blocked>,
+        build: impl FnOnce(&Snapshot) -> Result<Plan, Blocked>,
+    ) -> Result<Plan, Blocked> {
         if let Some(previous) = self.pending {
             return Err(Blocked::Reconcile(previous));
         }
@@ -209,7 +258,7 @@ impl Session {
         if current != expected {
             return Err(Blocked::DocumentChanged);
         }
-        let plan = current.plan(operation)?;
+        let plan = build(current)?;
         self.last = id;
         self.pending = Some(id);
         Ok(plan)
@@ -277,7 +326,12 @@ impl<'a> Sources<'a> {
             }
         }
         let citations = &snapshot.citations;
-        if citations.windows(2).any(|w| w[0].0 >= w[1].0) {
+        let mut sites = HashSet::new();
+        if citations.windows(2).any(|w| w[0].0 > w[1].0)
+            || citations
+                .iter()
+                .any(|(at, tag)| !sites.insert((*at, tag.to_ascii_lowercase())))
+        {
             return Err(Blocked::UnsupportedFields);
         }
         if citations
@@ -288,6 +342,24 @@ impl<'a> Sources<'a> {
         }
 
         Ok(Self { tags, bindings })
+    }
+
+    fn resolve(&self, record: Record, steps: &mut Vec<Step>) -> Result<String, Blocked> {
+        record.validate()?;
+        let tag = if let Some(source) = self.bindings.get(&record.key()) {
+            if source.fingerprint != record.fingerprint {
+                return Err(Blocked::ApprovalRequired);
+            }
+            source.tag.clone()
+        } else {
+            let tag = self.free_tag(record.reference_id);
+            steps.push(Step::AddSource {
+                tag: tag.clone(),
+                record,
+            });
+            tag
+        };
+        Ok(tag)
     }
 
     fn free_tag(&self, id: ReferenceId) -> String {
@@ -331,20 +403,7 @@ impl Snapshot {
         let mut steps = vec![];
         match operation {
             Operation::Insert(record) => {
-                record.validate()?;
-                let tag = if let Some(source) = sources.bindings.get(&record.key()) {
-                    if source.fingerprint != record.fingerprint {
-                        return Err(Blocked::ApprovalRequired);
-                    }
-                    source.tag.clone()
-                } else {
-                    let tag = sources.free_tag(record.reference_id);
-                    steps.push(Step::AddSource {
-                        tag: tag.clone(),
-                        record,
-                    });
-                    tag
-                };
+                let tag = sources.resolve(record, &mut steps)?;
                 let index = citations.partition_point(|(at, _)| *at < self.start);
                 citations.insert(index, (self.start, tag.clone()));
                 steps.push(Step::InsertCitation {

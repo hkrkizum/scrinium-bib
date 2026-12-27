@@ -369,3 +369,45 @@ fn manual_citations_stay_in_the_bibliography_without_becoming_managed() -> Resul
     assert_eq!(result.steps, [Step::UpdateBibliography]);
     Ok(())
 }
+
+#[test]
+fn cluster_plans_all_records_before_arming_a_single_edit() -> Result<(), Blocked> {
+    let mut doc = aba();
+    doc.citations[1].0 = 10;
+    let mut session = Session::default();
+    for invalid in [
+        vec![],
+        vec![record(2), record(2)],
+        vec![
+            record(3),
+            Record {
+                fingerprint: "different".into(),
+                ..record(1)
+            },
+        ],
+    ] {
+        assert!(
+            session
+                .begin_cluster(1, &doc, Ok(&doc), invalid, false)
+                .is_err()
+        );
+    }
+    let result = session.begin_cluster(1, &doc, Ok(&doc), vec![record(3), record(2)], true)?;
+    assert_eq!(result.cited_tags, ["SCR3", "SCR2"]);
+    assert_eq!(
+        result.steps,
+        [
+            Step::AddSource {
+                tag: "SCR3".into(),
+                record: record(3)
+            },
+            Step::UpdateBibliography
+        ]
+    );
+    assert_eq!(
+        session.begin_cluster(2, &doc, Ok(&doc), vec![record(2)], true),
+        Err(Blocked::Reconcile(1))
+    );
+    session.confirm(1)?;
+    Ok(())
+}

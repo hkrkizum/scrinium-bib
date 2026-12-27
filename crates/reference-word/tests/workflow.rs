@@ -275,3 +275,76 @@ fn correction_distinguishes_author_components_and_roles() -> Result<(), &'static
     }
     Ok(())
 }
+
+use reference_word::{
+    field::Citation,
+    protocol::{Cluster, Options},
+};
+
+#[test]
+fn field_roundtrip_preserves_order_options_and_locale() -> Result<(), Blocked> {
+    let raw = r#" CITATION "SCR1" \l 1041 \m SCR9 \p "4-8" \f "see also " \s ", fig. 2" \n \y \t \* MERGEFORMAT "#;
+    let field = Citation::parse(raw)?;
+    assert_eq!(field.tags, ["SCR1", "SCR9"]);
+    assert_eq!(field.options.prefix, "see also ");
+    assert!(
+        field.options.suppress_author
+            && field.options.suppress_year
+            && field.options.suppress_title
+    );
+    assert_eq!(Citation::parse(&field.code())?, field);
+    let changed = field.replace("SCR9", "SCR11")?;
+    assert!(changed.contains(r"\l 1041") && changed.contains("MERGEFORMAT"));
+    assert_eq!(Citation::parse(&changed)?.tags, ["SCR1", "SCR11"]);
+    assert!(field.replace("SCR9", "SCR1").is_err());
+    let edit = field.edit(vec!["SCR9".into()], Options::default())?;
+    assert_eq!(Citation::parse(&edit)?.options, Options::default());
+    assert!(edit.contains(r"\l 1041"));
+    for bad in [
+        r"CITATION A \m a",
+        r"CITATION A \m",
+        r"CITATION A \p 2 \p 3",
+        r#"CITATION A \f "bad\m B""#,
+        r#"CITATION A \p "unclosed"#,
+        r"CITATION A \z",
+        r"PAGE B",
+        r#"CITATION A \p "a"junk"#,
+    ] {
+        assert!(Citation::parse(bad).is_err(), "{bad}");
+    }
+    Ok(())
+}
+
+#[test]
+fn editing_binds_the_original_cluster_and_cannot_open_files_by_command() -> Result<(), &'static str>
+{
+    let mut reference = sample()?;
+    reference.id = ReferenceId(20);
+    let first = work()?;
+    let xml = first.source_xml("SCR17", None).map_err(|_| "xml")?;
+    assert_eq!(reference_word::xml::work(&xml), Ok(first.clone()));
+    assert!(reference_word::xml::work(&xml.replace("Review", "Changed")).is_err());
+    let mut cluster = Cluster {
+        works: vec![first.clone(), Work::new(&"a".repeat(32), &reference)?],
+        options: Options::default(),
+    };
+    let request = Request::existing(42, Mode::Edit, "Example.docx", 13, cluster.clone())?;
+    assert_eq!(
+        Request::decode(&request.encode()?)?.cluster(),
+        Some(&cluster)
+    );
+    cluster.works.reverse();
+    let answer = Choice::Cite(cluster.clone());
+    assert_eq!(request.accept(&request.answer(&answer)?)?, answer);
+    assert!(request.answer(&Choice::Opened).is_err());
+    assert!(request.answer(&Choice::Selected(first.clone())).is_err());
+    let pdf = Request::existing(5, Mode::Pdf, "Example.docx", 4, cluster.clone())?;
+    assert!(pdf.answer(&answer).is_err());
+    assert_eq!(pdf.accept(&pdf.answer(&Choice::Opened)?)?, Choice::Opened);
+    cluster.options.page = "3\\m SCR2".into();
+    assert!(cluster.validate().is_err());
+    cluster.options.page.clear();
+    cluster.works.push(first);
+    assert!(cluster.validate().is_err());
+    Ok(())
+}

@@ -378,3 +378,13 @@ pub fn resolve_history(
     }
     Ok(())
 }
+
+/// Recover a public work only if the saved binding and actual source still agree.
+pub fn work(xml: &str) -> Result<Work, Blocked> {
+    let (source, work, _) = read(xml)?;
+    let work = work.ok_or(Blocked::MissingSource)?;
+    if source.managed.as_ref() != Some(&work.record()) {
+        return Err(Blocked::SourceChanged);
+    }
+    Ok(work)
+}

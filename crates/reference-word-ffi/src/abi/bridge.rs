@@ -249,6 +249,7 @@ impl Operation {
     fn chosen(&self, mode: Mode, choice: Choice) -> Result<(), Blocked> {
         self.link.check()?;
         match choice {
+            Choice::Cite(_) | Choice::Opened => Err(OFFLINE),
             Choice::Cancelled => Ok(()),
             Choice::Unavailable => Err(OFFLINE),
             Choice::Selected(work) if mode == Mode::Insert => self.write(Action::Insert(work)),

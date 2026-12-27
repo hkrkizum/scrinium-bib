@@ -5,7 +5,7 @@ use reference_domain::{Author, Reference};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-const VERSION: u16 = 1;
+const VERSION: u16 = 2;
 const LIMIT: usize = 128 * 1024;
 const INVALID: &str = "Invalid Word request or response";
 
@@ -16,6 +16,10 @@ pub enum Mode {
     Insert,
     /// Compare a source already cited in this document.
     Correct,
+    /// Edit exactly the selected native field.
+    Edit,
+    /// Open an attachment belonging to a verified field.
+    Pdf,
 }
 
 /// One request. No path, manuscript text or arbitrary command is accepted.
@@ -27,6 +31,7 @@ pub struct Request {
     mode: Mode,
     document: String,
     position: u32,
+    cluster: Option<Cluster>,
 }
 
 /// The only replies accepted from a single-use picker process.
@@ -38,6 +43,10 @@ pub enum Choice {
     Unavailable,
     /// Only the public bibliographic subset crosses the pipe.
     Selected(Work),
+    /// An ordered group for insertion or replacement.
+    Cite(Cluster),
+    /// No document edit is authorized by this response.
+    Opened,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -70,7 +79,34 @@ fn text(value: &str) -> bool {
 impl Request {
     /// Describe the displayed destination. The actual COM identity stays in Word.
     pub fn new(id: u64, mode: Mode, document: &str, position: u32) -> Result<Self, &'static str> {
+        Self::build(id, mode, document, position, None)
+    }
+
+    /// Bind an edit or attachment request to the current field's public data.
+    pub fn existing(
+        id: u64,
+        mode: Mode,
+        document: &str,
+        position: u32,
+        cluster: Cluster,
+    ) -> Result<Self, &'static str> {
+        Self::build(id, mode, document, position, Some(cluster))
+    }
+
+    /// Original field contents, only for operations on an existing citation.
+    pub fn cluster(&self) -> Option<&Cluster> {
+        self.cluster.as_ref()
+    }
+
+    fn build(
+        id: u64,
+        mode: Mode,
+        document: &str,
+        position: u32,
+        cluster: Option<Cluster>,
+    ) -> Result<Self, &'static str> {
         let request = Self {
+            cluster,
             version: VERSION,
             id,
             mode,
@@ -82,6 +118,12 @@ impl Request {
     }
 
     fn validate(&self) -> Result<(), &'static str> {
+        if matches!(self.mode, Mode::Edit | Mode::Pdf) != self.cluster.is_some() {
+            return Err(INVALID);
+        }
+        if let Some(c) = &self.cluster {
+            c.validate()?;
+        }
         if self.version != VERSION
             || self.id == 0
             || self.document.len() > 1024
@@ -117,12 +159,28 @@ impl Request {
         request.validate()?;
         Ok(request)
     }
+    fn check_choice(&self, choice: &Choice) -> Result<(), &'static str> {
+        match (self.mode, choice) {
+            (_, Choice::Unavailable | Choice::Cancelled) | (Mode::Pdf, Choice::Opened) => Ok(()),
+            (Mode::Insert | Mode::Correct, Choice::Selected(work)) => work.validate(),
+            (Mode::Edit | Mode::Insert, Choice::Cite(cluster)) => {
+                cluster.validate()?;
+                if self
+                    .cluster
+                    .as_ref()
+                    .is_some_and(|old| old.works[0].library != cluster.works[0].library)
+                {
+                    return Err(INVALID);
+                }
+                Ok(())
+            }
+            _ => Err(INVALID),
+        }
+    }
     /// Bind the result to this exact request.
     pub fn answer(&self, choice: &Choice) -> Result<Vec<u8>, &'static str> {
         self.validate()?;
-        if let Choice::Selected(work) = choice {
-            work.validate()?;
-        }
+        self.check_choice(choice)?;
         encode(&Answer {
             request: self.clone(),
             choice: choice.clone(),
@@ -134,9 +192,7 @@ impl Request {
         if answer.request != *self {
             return Err(INVALID);
         }
-        if let Choice::Selected(work) = &answer.choice {
-            work.validate()?;
-        }
+        self.check_choice(&answer.choice)?;
         Ok(answer.choice)
     }
 }
@@ -328,4 +384,65 @@ fn public_url(value: &str) -> bool {
             .strip_prefix(prefix)
             .is_some_and(|s| !s.is_empty() && !s.contains('@'))
     })
+}
+
+/// Native Word modifiers apply once to the entire field.
+#[derive(Default, Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Options {
+    /// Cited page or range.
+    pub page: String,
+    /// Literal before this citation.
+    pub prefix: String,
+    /// Literal after this citation.
+    pub suffix: String,
+    /// Word suppress-author switch.
+    pub suppress_author: bool,
+    /// Word suppress-year switch.
+    pub suppress_year: bool,
+    /// Word suppress-title switch.
+    pub suppress_title: bool,
+}
+impl Options {
+    /// Keep literal text separate from the field instruction grammar.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        for value in [&self.page, &self.prefix, &self.suffix] {
+            if value.chars().count() > 96
+                || value
+                    .chars()
+                    .any(|c| c.is_control() || matches!(c, '"' | '\\' | '\u{fffe}' | '\u{ffff}'))
+            {
+                return Err(INVALID);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Ordered, occurrence-local selection from a single library.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Cluster {
+    /// Public works, each referenced at most once.
+    pub works: Vec<Work>,
+    /// Field-level formatting for this site only.
+    pub options: Options,
+}
+
+impl Cluster {
+    /// Reject empty, oversized, duplicate, or mixed-library selections.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        self.options.validate()?;
+        if !(1..=20).contains(&self.works.len()) {
+            return Err(INVALID);
+        }
+        let mut ids = std::collections::HashSet::new();
+        for work in &self.works {
+            work.validate()?;
+            if work.library != self.works[0].library || !ids.insert(work.id) {
+                return Err(INVALID);
+            }
+        }
+        Ok(())
+    }
 }
