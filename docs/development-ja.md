@@ -87,7 +87,7 @@ mise run PR
 
 ## 本体の構成とテスト
 
-本体のワークスペースには，外部依存のない `reference-domain`，登録・一覧取得・検索を扱う `reference-application`，文献ファイルを解析する `reference-import`，引用と文献表を整形する `reference-citation`，SQLite を同梱する `reference-storage`，合成データで性能を測る `reference-cli` があります。テストの実行に画面，GPU，Office は不要です。Rust のバージョンとコンポーネントは Nix と Windows の rustup で [rust-toolchain.toml](../rust-toolchain.toml) を共有します。
+本体のワークスペースには，外部依存のない `reference-domain`，登録・一覧取得・検索を扱う `reference-application`，文献ファイルを解析する `reference-import`，引用と文献表を整形する `reference-citation`，SQLite を同梱する `reference-storage`，Word の文書と引用操作を照合する `reference-word`，合成データで性能を測る `reference-cli` があります。テストの実行に画面，GPU，Office は不要です。Rust のバージョンとコンポーネントは Nix と Windows の rustup で [rust-toolchain.toml](../rust-toolchain.toml) を共有します。
 
 Nix の標準シェルとデスクトップ用シェルには `cargo-nextest` が入っています。`mise run test` では本体の単体テストと結合テストを nextest で，ドキュメントテストを Cargo で実行します。
 
@@ -248,6 +248,68 @@ cargo run --locked --manifest-path tools/gpui-probe/Cargo.toml
 ```
 
 Windows ネイティブでの GPU・IME・Word COM・EndNote の確認は別途行います。WSL2 での描画結果と未検証項目は[開発環境の検証記録](internal/environment.md)にまとめています。
+
+## Word 連携の試作を検査する
+
+対象は Windows 11 x64 とデスクトップ版 Word x64 です。試作は接続診断と読み取り専用です。**引用の挿入，書誌の変更，自動保存は行いません。** 通常のアプリや配布用 ZIP に試作用 DLL は含まれません。
+
+[文書の判定と操作計画](../crates/reference-word/src/lib.rs)は本体のワークスペースにあり，Word なしでテストできます。独立した [COM アダプター](../crates/reference-word-ffi/Cargo.toml) は既定で `unsafe` を拒否し，`src/abi/` だけに例外を設けます。[規約](../AGENTS.md)に従い，例外の範囲と Windows 向けの Clippy を確認してください。
+
+### ビルドと自動試験
+
+Linux・WSL2 のリポジトリ直下で実行します。最後のタスクでは Nix のクロスコンパイル用シェルを使います。
+
+```sh
+mise run lint:rust-policy
+cargo nextest run --locked -p reference-word
+mise run test:word-ffi
+./scripts/dev.nu cross -c mise run word:windows
+```
+
+出力先は `crates/reference-word-ffi/target/x86_64-pc-windows-gnu/release/` です。[Word COM ワークフロー](../.github/workflows/word.yml)は同じビルドのテスト実行ファイルと DLL を Windows 上で読み込み，Office を起動せずに検査します。登録試験は専用の一時キーに限定し，変更をロールバックします。
+
+Windows の Developer PowerShell から MSVC で直接試す場合は，リポジトリ直下で次のコマンドを実行します。
+
+```powershell
+$manifest = "crates/reference-word-ffi/Cargo.toml"
+cargo clippy --locked --manifest-path $manifest --all-targets -- -D warnings
+cargo nextest run --locked --manifest-path $manifest
+cargo build --locked --manifest-path $manifest --release
+python tests/test_word_com.py crates/reference-word-ffi/target/release/scrinium_word.dll
+```
+
+### 先に登録なしで文書を調べる
+
+Windows のローカルディスク上で，ビルドした `word-probe.exe` のディレクトリに移動します。Word が起動していない状態，起動後に文書がない状態，空の試験文書を開いた状態で順に確認します。
+
+```powershell
+.\word-probe.exe --inspect
+$LASTEXITCODE
+```
+
+終了コードは 0 が読取成功，1 が状態の変化や取得エラー，2 が引数エラー，3 が起動中の Word を取得できない状態，4 が文書なし，5 が応答拒否です。複数の Word プロセスがある場合に対象を選ぶ機能はありません。
+
+本文の文字列やファイルパスは取得しません。文書名も必要なときだけ `--inspect --show-name` を使ってください。名前はエスケープして表示します。範囲選択，図形，保護，変更履歴などは `blocker` に列挙します。本文以外の領域まで照合していないため，読取成功時も常に `write_allowed=false` です。
+
+### リボンの接続を確認して登録を解除する
+
+Word のビット数は「ファイル」→「アカウント」→「Word のバージョン情報」で確認します。作業中の文書を保存して Word を終了します。自分でビルドした `scrinium_word.dll` と `word-registration.exe` を，同じ利用者だけが書き込めるローカルフォルダーに置きます。そのフォルダーで通常権限の PowerShell を開きます。
+
+```powershell
+.\word-registration.exe register
+```
+
+現在の利用者の COM クラスと Word 用の登録に限定します。初期値は `LoadBehavior=0` です。既存の登録と競合する場合は上書きしません。`regsvr32` は使いません。
+
+Word の「ファイル」→「オプション」→「アドイン」で管理対象を「COM アドイン」にし，「設定」から「Scrinium Word Probe」を有効にします。試験文書を開き，「Scrinium」タブの「接続確認」を押します。ダイアログの表示，文書が変更されないこと，Word を通常終了できることを記録します。管理ポリシーや署名要件で読み込めない場合は，制限を解除せずに記録してください。
+
+試験後はチェックを外して Word を終了し，**ファイルを移動・削除する前に** 同じ場所で次を実行します。
+
+```powershell
+.\word-registration.exe unregister
+```
+
+DLL の位置や登録値が一致しない場合，未知の値やサブキーがある場合は，解除を中断します。別の登録を一括削除しないでください。使用中の DLL は Word が終了するまで保持されるため，差し替え時にも Word の終了が必要です。
 
 ## OSS ライセンスの更新
 
