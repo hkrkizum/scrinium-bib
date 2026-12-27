@@ -387,7 +387,10 @@ run  = "cargo clippy --locked --manifest-path crates/reference-word-ffi/Cargo.to
 
 [tasks."test:word-ffi"]
 hide = true
-run  = "cargo nextest run --locked --manifest-path crates/reference-word-ffi/Cargo.toml"
+run = [
+  "cargo nextest run --locked --manifest-path crates/reference-word-ffi/Cargo.toml",
+  "python3 -B tests/test_word_ooxml.py",
+]
 
 [tasks."word:desktop"]
 description = "Build a separate Windows preview with the Word add-in embedded"
