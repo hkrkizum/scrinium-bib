@@ -666,9 +666,12 @@ dependencies = [
 name = "reference-word-docx"
 version = "0.1.0"
 dependencies = [
+ "reference-citation",
  "reference-domain",
  "reference-word",
  "roxmltree",
+ "serde",
+ "serde_json",
  "sha2",
  "tempfile",
  "thiserror",

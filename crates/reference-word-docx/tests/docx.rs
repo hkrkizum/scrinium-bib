@@ -343,6 +343,7 @@ fn reject_tampered_sources_outputs_and_stale_input_before_publishing() -> Test {
     assert!(doc.submission_copy(&dir.path().join("bad.docm")).is_err());
     replace(&mut parts, SOURCES, "Study 1", "Manual edit");
     save(&input, &parts)?;
+    assert_eq!(doc.check_current(), Err(Error::Changed));
     assert_eq!(doc.handoff_copy(&output), Err(Error::Changed));
     assert_eq!(Document::open(&input)?.verify(), Err(Error::Edited));
     assert!(!output.exists());

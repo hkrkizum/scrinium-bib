@@ -2,6 +2,7 @@
 //! Native Word fields and the displayed CSL result have separate lifetimes.
 mod fields;
 mod package;
+pub mod review;
 mod state;
 
 use reference_word::xml;

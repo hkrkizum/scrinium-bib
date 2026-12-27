@@ -240,10 +240,18 @@ pub(super) fn publish(doc: &Document, target: &Path, parts: &Parts) -> Result<()
         return Err(Error::TooLarge);
     }
     temp.as_file().sync_all().map_err(|_| Error::Io)?;
-    if <[u8; 32]>::from(Sha256::digest(bytes(&doc.path)?)) != doc.digest {
-        return Err(Error::Changed);
-    }
+    doc.check_current()?;
     temp.persist_noclobber(target)
         .map_err(|_| Error::Destination)?;
     Ok(())
+}
+
+impl Document {
+    /// Refuse to export any reviewed data after the file on disk changed.
+    pub fn check_current(&self) -> Result<()> {
+        if <[u8; 32]>::from(Sha256::digest(bytes(&self.path)?)) != self.digest {
+            return Err(Error::Changed);
+        }
+        Ok(())
+    }
 }

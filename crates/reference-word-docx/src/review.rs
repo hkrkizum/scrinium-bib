@@ -1,0 +1,238 @@
+//! Prepare a deterministic, library-independent CSL session from verified Word sources.
+use crate::{Inventory, Rendered, Run};
+use reference_citation::{Cite, RichText, catalog::Resolved, engine};
+use reference_domain::{Reference, ReferenceId};
+use reference_word::{field::Citation, protocol::Work, xml};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
+
+/// A failed check leaves the input and every other citation mode untouched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum Issue {
+    /// The input cannot be resolved to one source per tag.
+    #[error("Missing or duplicate source")]
+    Source,
+    /// Never guess how to migrate unknown snapshot formats.
+    #[error("Unknown public snapshot version")]
+    Version,
+    /// The embedded source and the portable copy disagree.
+    #[error("Inconsistent public snapshot")]
+    Mismatch,
+    /// These Word switches have no equivalent in the current CSL processor.
+    #[error("Unsupported suppression")]
+    Suppressed,
+    /// A single page range cannot safely be attributed to an entire group.
+    #[error("Ambiguous grouped locator")]
+    GroupPage,
+    /// The selected style dropped a requested locator.
+    #[error("Style hides pages")]
+    HiddenPage,
+    /// The style could not produce one result per occurrence.
+    #[error("Unable to format the citation sequence")]
+    Format,
+}
+
+/// Identity of an installed style. No downloaded XML or local path is embedded.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Revision {
+    /// CSL identifier.
+    pub id: String,
+    /// Effective revision including the parent style.
+    pub revision: String,
+    /// Locale used for this rendering.
+    pub locale: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Snapshot {
+    version: u32,
+    style: Revision,
+    works: BTreeMap<String, Work>,
+}
+
+/// A complete review independent of any installed library.
+pub struct Review {
+    /// Public records with document-local identifiers.
+    pub references: Vec<Reference>,
+    /// Last saved style, if this is a Scrinium CSL copy.
+    pub previous: Option<Revision>,
+    sites: Vec<Citation>,
+    works: BTreeMap<String, Work>,
+}
+
+/// A single consistent formatting pass.
+pub struct Layout {
+    /// Citation and bibliography runs.
+    pub rendered: Rendered,
+    /// Public data associated with these results.
+    pub snapshot: String,
+    /// Non-blocking rendering diagnostics by record.
+    pub warnings: Vec<reference_citation::Warning>,
+}
+
+fn runs(input: RichText) -> Vec<Run> {
+    input
+        .into_iter()
+        .map(|r| Run {
+            text: r.text,
+            italic: r.italic,
+            bold: r.bold,
+            superscript: r.superscript,
+            subscript: r.subscript,
+        })
+        .collect()
+}
+
+impl Review {
+    /// Read after checking document ownership. Never query SQLite or follow URLs.
+    pub fn read(doc: &Inventory) -> Result<Self, Issue> {
+        let mut sources = HashMap::new();
+        for raw in &doc.sources {
+            let source = xml::parse_source(raw).map_err(|_| Issue::Source)?;
+            if sources.insert(source.tag, raw).is_some() {
+                return Err(Issue::Source);
+            }
+        }
+        let mut sites = vec![];
+        let mut works = BTreeMap::new();
+        for field in &doc.citations {
+            let site = Citation::parse(&field.code).map_err(|_| Issue::Source)?;
+            if site.tags != field.tags {
+                return Err(Issue::Source);
+            }
+            for tag in &site.tags {
+                if !works.contains_key(tag) {
+                    let work = xml::work(sources.get(tag).ok_or(Issue::Source)?)
+                        .map_err(|_| Issue::Source)?;
+                    works.insert(tag.clone(), work);
+                }
+            }
+            sites.push(site);
+        }
+        if sites.is_empty() {
+            return Err(Issue::Source);
+        }
+        let previous = if let Some(payload) = &doc.state {
+            let saved: Snapshot = serde_json::from_str(payload).map_err(|_| Issue::Mismatch)?;
+            if saved.version != 1 {
+                return Err(Issue::Version);
+            }
+            for field in &doc.citations {
+                for tag in &field.tags {
+                    match saved.works.get(tag) {
+                        Some(w) if Some(w) != works.get(tag) => return Err(Issue::Mismatch),
+                        None if field.locked => return Err(Issue::Mismatch),
+                        _ => {}
+                    }
+                }
+            }
+            Some(saved.style)
+        } else {
+            None
+        };
+        // Library row IDs can collide across documents. Never reuse them as CSL IDs.
+        let references = works
+            .values()
+            .enumerate()
+            .map(|(i, work)| {
+                work.reference(ReferenceId(i as i64 + 1))
+                    .map_err(|_| Issue::Source)
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            references,
+            previous,
+            sites,
+            works,
+        })
+    }
+
+    /// Format every occurrence in a single pass. Changes to document order also
+    /// change numbering, disambiguation and the order of bibliography entries.
+    pub fn render(&self, style: &Resolved, locale: &str) -> Result<Layout, Issue> {
+        let ids = self
+            .works
+            .keys()
+            .zip(&self.references)
+            .map(|(k, r)| (k, r.id))
+            .collect::<HashMap<_, _>>();
+        let mut clusters = Vec::new();
+        for site in &self.sites {
+            let opts = &site.options;
+            if opts.suppress_author || opts.suppress_year || opts.suppress_title {
+                return Err(Issue::Suppressed);
+            }
+            let page = (!opts.page.is_empty()).then(|| opts.page.clone());
+            if site.tags.len() > 1 && page.is_some() {
+                return Err(Issue::GroupPage);
+            }
+            let group = site
+                .tags
+                .iter()
+                .map(|t| {
+                    Ok(Cite {
+                        id: *ids.get(t).ok_or(Issue::Source)?,
+                        page: page.clone(),
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            clusters.push(group);
+        }
+        let result = engine::render(&style.xml, locale, &self.references, &clusters)
+            .map_err(|_| Issue::Format)?;
+        if result
+            .warnings
+            .iter()
+            .any(|w| w.message == "Style omits page locator")
+        {
+            return Err(Issue::HiddenPage);
+        }
+        if result.citations.len() != self.sites.len()
+            || result.bibliography.len() != self.references.len()
+        {
+            return Err(Issue::Format);
+        }
+        let mut citations = Vec::new();
+        for (site, input) in self.sites.iter().zip(result.citations) {
+            let mut output = runs(input);
+            let opts = &site.options;
+            if !opts.prefix.is_empty() {
+                output.insert(
+                    0,
+                    Run {
+                        text: opts.prefix.clone(),
+                        ..Run::default()
+                    },
+                );
+            }
+            if !opts.suffix.is_empty() {
+                output.push(Run {
+                    text: opts.suffix.clone(),
+                    ..Run::default()
+                });
+            }
+            citations.push(output);
+        }
+        let rendered = Rendered {
+            citations,
+            bibliography: result.bibliography.into_iter().map(runs).collect(),
+        };
+        let snapshot = serde_json::to_string(&Snapshot {
+            version: 1,
+            style: Revision {
+                id: style.info.id.clone(),
+                revision: style.revision.clone(),
+                locale: locale.into(),
+            },
+            works: self.works.clone(),
+        })
+        .map_err(|_| Issue::Format)?;
+        Ok(Layout {
+            rendered,
+            snapshot,
+            warnings: result.warnings,
+        })
+    }
+}

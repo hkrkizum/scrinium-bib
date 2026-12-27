@@ -177,12 +177,15 @@ name = "word-ffi"
 paths = ["crates/reference-word-ffi/src/**"]
 
 [[layers]]
-allow = ["word", "domain"]
+allow = ["word", "domain", "citation"]
 dependency_mode = "opt-in"
 external_allow = [
   "reference_domain",
   "reference_word",
   "reference_word_docx",
+  "reference_citation",
+  "serde",
+  "serde_json",
   "roxmltree",
   "sha2",
   "thiserror",
