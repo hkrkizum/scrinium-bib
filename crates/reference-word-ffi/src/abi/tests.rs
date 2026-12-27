@@ -63,7 +63,7 @@ fn com_activation_and_office_interfaces_round_trip() -> Result<()> {
     unsafe { ribbon.get_custom_ui(excel.as_ptr(), &mut other) }.ok()?;
     assert!(other.is_empty());
     // SAFETY: The live in-process dispatch object stands in for the host.
-    // No Office state is dereferenced or retained by this diagnostic.
+    // Disconnection must break even this self-reference.
     unsafe {
         let mut custom = null_mut();
         lifecycle

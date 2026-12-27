@@ -100,12 +100,22 @@ def main(path):
         ribbon = acquire(refs, query, RIBBON)
         check(custom_ui(ribbon, "Microsoft.Excel.Workbook"), "", "non-Word ribbon")
         root = ET.fromstring(custom_ui(ribbon, "Microsoft.Word.Document"))
-        path = "./r:ribbon/r:tabs/r:tab/r:group/r:button[@id='ScriniumProbe']"
+        path = "./r:ribbon/r:tabs/r:tab/r:group/r:button"
         buttons = root.findall(
             path, {"r": "http://schemas.microsoft.com/office/2006/01/customui"}
         )
-        check([b.get("onAction") for b in buttons], ["ScriniumDiagnose"], "Word ribbon")
-        check_callback(dispatch, "ScriniumDiagnose", 0, 101)
+        commands = [
+            "ScriniumDiagnose",
+            "ScriniumInsert",
+            "ScriniumBibliography",
+            "ScriniumRefresh",
+            "ScriniumCorrect",
+        ]
+        check(
+            sorted(b.get("onAction") for b in buttons), sorted(commands), "Word ribbon"
+        )
+        for i, name in enumerate(commands, 101):
+            check_callback(dispatch, name, 0, i)
         check_callback(dispatch, "UnknownAction", 0x80020006, -1)
     check(unload(), 1, "retain DLL for possible weak references")
     print("Word COM DLL activation, ribbon and dispatch checks passed.")

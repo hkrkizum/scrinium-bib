@@ -83,7 +83,7 @@ impl IDispatch_Impl for Addin_Impl<'_> {
     ) -> Result<()> {
         // SAFETY: IDispatch forwards a borrowed reserved IID.
         unsafe { check_iid(iid) }?;
-        if id != probe::DIAGNOSE || !flags.contains(DISPATCH_METHOD) {
+        if !probe::supported(id) || !flags.contains(DISPATCH_METHOD) {
             return Err(DISP_E_MEMBERNOTFOUND.into());
         }
         // SAFETY: The caller provides a DISPPARAMS block for this call.
@@ -110,7 +110,11 @@ impl IDispatch_Impl for Addin_Impl<'_> {
             // SAFETY: The optional out VARIANT is writable. The callback returns void.
             unsafe { result.write(VARIANT::default()) };
         }
-        show_diagnostic()
+        if id == probe::DIAGNOSE {
+            return show_diagnostic();
+        }
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.bridge.command(id)))
+            .map_err(|_| E_UNEXPECTED.into())
     }
 }
 

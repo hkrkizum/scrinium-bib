@@ -2,9 +2,28 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 
 pub(crate) const DIAGNOSE: i32 = 101;
 
+pub(crate) const INSERT: i32 = 102;
+pub(crate) const BIBLIOGRAPHY: i32 = 103;
+pub(crate) const REFRESH: i32 = 104;
+pub(crate) const CORRECT: i32 = 105;
+
+const COMMANDS: [(&str, i32); 5] = [
+    ("ScriniumDiagnose", DIAGNOSE),
+    ("ScriniumInsert", INSERT),
+    ("ScriniumBibliography", BIBLIOGRAPHY),
+    ("ScriniumRefresh", REFRESH),
+    ("ScriniumCorrect", CORRECT),
+];
+
 pub(crate) fn callback(name: &str) -> Option<i32> {
-    name.eq_ignore_ascii_case("ScriniumDiagnose")
-        .then_some(DIAGNOSE)
+    COMMANDS
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case(name))
+        .map(|(_, id)| *id)
+}
+
+pub(crate) fn supported(id: i32) -> bool {
+    COMMANDS.iter().any(|(_, candidate)| *candidate == id)
 }
 
 pub(crate) fn ribbon(id: &str) -> &'static str {
@@ -17,6 +36,10 @@ pub(crate) fn ribbon(id: &str) -> &'static str {
     <tabs>
       <tab id="ScriniumTab" label="Scrinium">
         <group id="ScriniumGroup" label="Scrinium">
+          <button id="ScriniumInsertButton" label="&#24341;&#29992;&#12434;&#25407;&#20837;" onAction="ScriniumInsert"/>
+          <button id="ScriniumBibliographyButton" label="&#25991;&#29486;&#19968;&#35239;&#12434;&#25407;&#20837;" onAction="ScriniumBibliography"/>
+          <button id="ScriniumRefreshButton" label="&#25991;&#29486;&#19968;&#35239;&#12434;&#26356;&#26032;&#12539;&#20877;&#30906;&#35469;" onAction="ScriniumRefresh"/>
+          <button id="ScriniumCorrectButton" label="&#26360;&#35468;&#12398;&#35330;&#27491;&#12434;&#30906;&#35469;" onAction="ScriniumCorrect"/>
           <button id="ScriniumProbe" label="&#x63A5;&#x7D9A;&#x78BA;&#x8A8D;" onAction="ScriniumDiagnose"/>
         </group>
       </tab>
@@ -110,5 +133,26 @@ mod tests {
         assert!(server.lock(true));
         assert!(server.lock(false));
         assert!(!server.can_unload());
+    }
+}
+
+#[cfg(test)]
+mod ribbon_tests {
+    use super::*;
+
+    #[test]
+    fn every_word_command_has_one_distinct_dispatch_entry() {
+        let xml = ribbon("Microsoft.Word.Document");
+        for (name, id) in [
+            ("ScriniumInsert", 102),
+            ("ScriniumBibliography", 103),
+            ("ScriniumRefresh", 104),
+            ("ScriniumCorrect", 105),
+        ] {
+            assert_eq!(callback(name), Some(id));
+            assert!(supported(id));
+            assert_eq!(xml.matches(&format!("onAction=\"{name}\"")).count(), 1);
+        }
+        assert_eq!(callback("ScriniumDelete"), None);
     }
 }

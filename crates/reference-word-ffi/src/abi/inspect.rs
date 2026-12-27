@@ -1,4 +1,4 @@
-//! Read-only, argument-free Automation calls on one synchronous STA.
+//! Automation primitives and read-only diagnostics on one synchronous STA.
 
 use crate::{
     InspectionError as Failure,
@@ -8,10 +8,10 @@ use windows::Win32::{
     Foundation::{MK_E_UNAVAILABLE, RPC_E_CALL_REJECTED, RPC_E_SERVERCALL_RETRYLATER},
     System::{
         Com::{
-            COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize, DISPATCH_PROPERTYGET,
-            DISPPARAMS, IDispatch,
+            COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize, DISPATCH_FLAGS,
+            DISPATCH_PROPERTYGET, DISPATCH_PROPERTYPUT, DISPPARAMS, IDispatch,
         },
-        Ole::GetActiveObject,
+        Ole::{DISPID_PROPERTYPUT, GetActiveObject},
         Variant::{VARENUM, VARIANT, VT_BOOL, VT_BSTR, VT_I4},
     },
 };
@@ -29,35 +29,74 @@ impl From<Error> for Failure {
     }
 }
 
-struct Object(IDispatch);
+#[derive(Clone)]
+pub(super) struct Object(pub(super) IDispatch);
 
 impl Object {
-    fn property(&self, key: &'static str) -> Result<VARIANT, Failure> {
+    pub(super) fn member(&self, key: &'static str) -> Result<i32, Failure> {
         let name = HSTRING::from(key);
         let iid = GUID::zeroed();
         let mut id = 0;
-        let mut value = VARIANT::default();
+
         // SAFETY: The one NUL-terminated property name, reserved IID and writable
         // ID slot live through this synchronous lookup on the original STA.
         unsafe {
             self.0
                 .GetIDsOfNames(&iid, &PCWSTR(name.as_ptr()), 1, LCID, &mut id)
         }?;
-        // SAFETY: This is an argument-free property get with a valid empty
-        // DISPPARAMS. VARIANT owns and clears the returned value on drop.
+        Ok(id)
+    }
+
+    pub(super) fn invoke(
+        &self,
+        id: i32,
+        flags: DISPATCH_FLAGS,
+        args: &mut [VARIANT],
+    ) -> Result<VARIANT, Failure> {
+        let mut params = DISPPARAMS::default();
+        if !args.is_empty() {
+            // IDispatch receives the last positional argument first.
+            args.reverse();
+            params.cArgs = args.len().try_into().map_err(|_| Failure::InvalidValue)?;
+            params.rgvarg = args.as_mut_ptr();
+        }
+        let mut named = DISPID_PROPERTYPUT;
+        if flags == DISPATCH_PROPERTYPUT {
+            params.cNamedArgs = 1;
+            params.rgdispidNamedArgs = &mut named;
+        }
+        let mut value = VARIANT::default();
+        // SAFETY: Params borrows the owned arguments and named ID only for
+        // this synchronous STA call. The result VARIANT clears itself on drop.
         unsafe {
             self.0.Invoke(
                 id,
-                &iid,
+                &GUID::zeroed(),
                 LCID,
-                DISPATCH_PROPERTYGET,
-                &DISPPARAMS::default(),
-                Some(&mut value),
+                flags,
+                &params,
+                if flags == DISPATCH_PROPERTYPUT {
+                    None
+                } else {
+                    Some(&mut value)
+                },
                 None,
                 None,
             )
         }?;
         Ok(value)
+    }
+
+    pub(super) fn property(&self, key: &'static str) -> Result<VARIANT, Failure> {
+        self.invoke(self.member(key)?, DISPATCH_PROPERTYGET, &mut [])
+    }
+
+    pub(super) fn string(&self, key: &'static str) -> Result<String, Failure> {
+        let value = self.property(key)?;
+        check_type(&value, VT_BSTR)?;
+        // SAFETY: Read the active BSTR arm only while the VARIANT owns it.
+        let text = unsafe { &value.Anonymous.Anonymous.Anonymous.bstrVal };
+        String::from_utf16(text).map_err(|_| Failure::InvalidValue)
     }
 }
 
@@ -80,11 +119,7 @@ impl Properties for Object {
     }
 
     fn name(&self) -> Result<String, Failure> {
-        let value = self.property("Name")?;
-        check_type(&value, VT_BSTR)?;
-        // SAFETY: VT_BSTR selects the bstrVal arm. Copy its text while the
-        // VARIANT still owns the BSTR. Never take ownership of the field.
-        Ok(unsafe { value.Anonymous.Anonymous.Anonymous.bstrVal.to_string() })
+        self.string("Name")
     }
 
     fn same_instance(&self, other: &Self) -> Result<(), Failure> {

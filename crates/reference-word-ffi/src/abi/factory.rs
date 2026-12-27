@@ -35,6 +35,7 @@ impl IClassFactory_Impl for Factory_Impl<'_> {
         }
         let instance: IUnknown = Addin {
             probe: Probe::default(),
+            bridge: Default::default(),
             _server: self.server,
         }
         .into();

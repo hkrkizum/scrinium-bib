@@ -1,5 +1,5 @@
 //! COM boundary. The Office host owns all incoming pointers for the duration
-//! of each call. Nothing from Word is saved or accessed from another thread.
+//! of each call. Retained interfaces stay on the same STA.
 
 use crate::probe::{self, Probe, Server};
 use std::{ffi::c_void, sync::LazyLock};
@@ -9,9 +9,11 @@ use windows::Win32::{
 };
 use windows_core::{BSTR, HRESULT, implement, interface};
 
+mod bridge;
 mod dispatch;
 mod factory;
 pub(crate) mod inspect;
+mod office;
 pub(crate) mod pipe;
 
 #[cfg(test)]
@@ -47,6 +49,7 @@ unsafe trait IRibbonExtensibility: IDispatch {
 #[implement(IDTExtensibility2, IRibbonExtensibility, Agile = false)]
 struct Addin<'a> {
     probe: Probe,
+    bridge: bridge::Bridge,
     _server: &'a Server,
 }
 
@@ -58,15 +61,20 @@ impl IDTExtensibility2_Impl for Addin_Impl<'_> {
         _: *mut c_void,
         _: *mut *mut SAFEARRAY,
     ) -> HRESULT {
-        if application.is_null() {
+        use windows_core::Interface;
+        // SAFETY: OnConnection supplies a borrowed application IDispatch.
+        // AddRef before returning and release on this STA at disconnection.
+        let Some(app) = (unsafe { IDispatch::from_raw_borrowed(&application) }) else {
             return E_POINTER;
-        }
+        };
+        self.bridge.connect(app.clone());
         self.probe.connect();
         S_OK
     }
 
     unsafe fn on_disconnection(&self, _: i32, _: *mut *mut SAFEARRAY) -> HRESULT {
         self.probe.disconnect();
+        self.bridge.disconnect();
         S_OK
     }
 
@@ -80,6 +88,7 @@ impl IDTExtensibility2_Impl for Addin_Impl<'_> {
 
     unsafe fn on_begin_shutdown(&self, _: *mut *mut SAFEARRAY) -> HRESULT {
         self.probe.disconnect();
+        self.bridge.disconnect();
         S_OK
     }
 }

@@ -149,9 +149,11 @@ name = "word"
 paths = ["crates/reference-word/src/**"]
 
 [[layers]]
-allow = []
+allow = ["word", "domain"]
 dependency_mode = "opt-in"
 external_allow = [
+  "reference_domain",
+  "reference_word",
   "scrinium_word",
   "sha2",
   "windows",

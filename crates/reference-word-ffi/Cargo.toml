@@ -43,7 +43,10 @@ windows-sys = { features = [
 ], version = "0.61.2" }
 winreg = { features = ["transactions"], version = "0.56" }
 
-sha2 = "0.11"
+reference-word = { path = "../reference-word" }
+sha2           = "0.11"
 
 [dev-dependencies]
-sha2 = "0.11"
+reference-domain = { path = "../reference-domain" }
+reference-word   = { path = "../reference-word" }
+sha2             = "0.11"
