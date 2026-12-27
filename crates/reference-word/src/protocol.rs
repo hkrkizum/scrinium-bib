@@ -207,9 +207,12 @@ impl Work {
         if let Some(year) = b.year {
             fields.insert("Year".into(), year.to_string());
         }
-        if let Some(doi) = &b.doi {
-            fields.insert("StandardNumber".into(), doi.clone());
-        }
+        // Only one standard number fits in a Word source. Prefer a serial's
+        // ISSN and a book's ISBN. A DOI belongs in a separate resolver URL.
+        let numbers = match kind {
+            "JournalArticle" | "ArticleInAPeriodical" => ["issn", "isbn"],
+            _ => ["isbn", "issn"],
+        };
         for (source, dest) in [
             ("volume", "Volume"),
             ("issue", "Issue"),
@@ -218,18 +221,22 @@ impl Work {
             ("place", "City"),
             ("edition", "Edition"),
             ("url", "URL"),
-            ("isbn", "StandardNumber"),
+            (numbers[0], "StandardNumber"),
+            (numbers[1], "StandardNumber"),
         ] {
-            if let Some(f) = b
-                .metadata
-                .iter()
-                .find(|f| f.author.is_none() && f.name == source && !f.value.trim().is_empty())
-            {
-                if dest == "URL" && !public_url(&f.value) {
-                    continue;
-                }
+            if let Some(f) = b.metadata.iter().find(|f| {
+                f.author.is_none()
+                    && f.name == source
+                    && !f.value.trim().is_empty()
+                    && (dest != "URL" || public_url(&f.value))
+            }) {
                 fields.entry(dest.into()).or_insert_with(|| f.value.clone());
             }
+        }
+        if !fields.contains_key("URL")
+            && let Some(url) = b.doi.as_deref().and_then(doi_url)
+        {
+            fields.insert("URL".into(), url);
         }
         let mut work = Self {
             library: library.into(),
@@ -281,6 +288,38 @@ impl Work {
         }
         Ok(())
     }
+}
+
+// Only construct links from unambiguous DOI paths. Reject query strings,
+// fragments and relative segments instead of changing the identifier.
+fn doi_url(value: &str) -> Option<String> {
+    let value = value.trim();
+    let doi = [
+        "https://doi.org/",
+        "http://doi.org/",
+        "https://dx.doi.org/",
+        "http://dx.doi.org/",
+        "doi:",
+    ]
+    .into_iter()
+    .find_map(|prefix| {
+        let (head, tail) = value.split_at_checked(prefix.len())?;
+        head.eq_ignore_ascii_case(prefix).then(|| tail.trim())
+    })
+    .unwrap_or(value);
+    let (registry, suffix) = doi.strip_prefix("10.")?.split_once('/')?;
+    if !(4..=9).contains(&registry.len())
+        || !registry.bytes().all(|b| b.is_ascii_digit())
+        || suffix
+            .split('/')
+            .any(|segment| matches!(segment, "" | "." | ".."))
+        || !suffix
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:/".contains(&b))
+    {
+        return None;
+    }
+    Some(format!("https://doi.org/{doi}"))
 }
 
 fn public_url(value: &str) -> bool {

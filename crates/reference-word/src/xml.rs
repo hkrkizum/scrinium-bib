@@ -8,6 +8,9 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 const NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/bibliography";
+// Word's Automation documentation also returns this pre-OOXML namespace.
+// New sources always use the current OOXML namespace.
+const LEGACY_NS: &str = "http://schemas.microsoft.com/office/word/2004/10/bibliography";
 const PREFIX: &str = "Scrinium:1";
 const BAD: Blocked = Blocked::AmbiguousSource;
 
@@ -165,7 +168,9 @@ impl Work {
 }
 
 fn child<'a, 'b>(node: Node<'a, 'b>, name: &str) -> Result<Option<Node<'a, 'b>>, Blocked> {
-    let mut nodes = node.children().filter(|n| n.has_tag_name((NS, name)));
+    let mut nodes = node
+        .children()
+        .filter(|n| n.is_element() && n.tag_name().name() == name);
     let first = nodes.next();
     if nodes.next().is_some() {
         return Err(BAD);
@@ -180,21 +185,35 @@ fn value(node: Node<'_, '_>) -> Result<String, Blocked> {
     Ok(node.children().filter_map(|n| n.text()).collect())
 }
 
+// A Word contributor list may also contain editors, translators, etc.
+// A corrected source cannot reproduce those roles. Allow empty placeholders
+// but never silently discard any contributor during comparison or retargeting.
+fn known_contributors(node: Node<'_, '_>, allowed: &[&str]) -> Result<(), Blocked> {
+    for entry in node.children().filter(Node::is_element) {
+        if !allowed.contains(&entry.tag_name().name())
+            && entry
+                .descendants()
+                .any(|n| n.is_text() && n.text().is_some_and(|t| !t.trim().is_empty()))
+        {
+            return Err(BAD);
+        }
+    }
+    Ok(())
+}
+
 fn authors(node: Node<'_, '_>, work: &mut Work) -> Result<(), Blocked> {
+    known_contributors(node, &["Author"])?;
     let author = child(node, "Author")?.ok_or(BAD)?;
+    known_contributors(author, &["Corporate", "NameList"])?;
     if let Some(org) = child(author, "Corporate")? {
         work.corporate = Some(value(org)?);
     }
     if let Some(names) = child(author, "NameList")? {
         for person in names.children().filter(|n| n.is_element()) {
-            if !person.has_tag_name((NS, "Person"))
-                || person.children().filter(|n| n.is_element()).any(|n| {
-                    !matches!(n.tag_name().name(), "First" | "Last")
-                        && !n.text().unwrap_or_default().is_empty()
-                })
-            {
+            if person.tag_name().name() != "Person" {
                 return Err(BAD);
             }
+            known_contributors(person, &["First", "Last"])?;
             let last = value(child(person, "Last")?.ok_or(BAD)?)?;
             let first = child(person, "First")?
                 .map(value)
@@ -219,7 +238,14 @@ fn read(xml: &str) -> Result<(Source, Option<Work>, Option<String>), Blocked> {
     )
     .map_err(|_| BAD)?;
     let root = doc.root_element();
-    if !root.has_tag_name((NS, "Source")) {
+    let namespace = root.tag_name().namespace();
+    if root.tag_name().name() != "Source"
+        || !matches!(namespace, Some(NS | LEGACY_NS))
+        || root
+            .descendants()
+            .filter(Node::is_element)
+            .any(|n| n.tag_name().namespace() != namespace)
+    {
         return Err(BAD);
     }
     let tag = value(child(root, "Tag")?.ok_or(BAD)?)?;
@@ -258,9 +284,6 @@ fn read(xml: &str) -> Result<(Source, Option<Work>, Option<String>), Blocked> {
         fields: BTreeMap::new(),
     };
     for node in root.children().filter(|n| n.is_element()) {
-        if node.tag_name().namespace() != Some(NS) {
-            return Err(BAD);
-        }
         match node.tag_name().name() {
             "Tag" | "Comments" | "Guid" | "LCID" | "RefOrder" => (),
             "Author" => {

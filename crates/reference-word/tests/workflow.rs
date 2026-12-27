@@ -146,3 +146,113 @@ fn corrected_source_only_supersedes_uncited_matching_previous_version() -> Resul
     assert_eq!(list[1].managed, Some(new.record()));
     Ok(())
 }
+
+#[test]
+fn legacy_word_namespace_keeps_bindings_but_mixed_xml_is_rejected() -> Result<(), &'static str> {
+    const MODERN: &str = "http://schemas.openxmlformats.org/officeDocument/2006/bibliography";
+    const LEGACY: &str = "http://schemas.microsoft.com/office/word/2004/10/bibliography";
+    let modern = work()?.source_xml("SCR17", None).map_err(|_| "encode")?;
+    assert!(modern.contains(MODERN));
+    let legacy = modern.replace(MODERN, LEGACY);
+    assert_eq!(parse_source(&legacy), parse_source(&modern));
+    assert_eq!(work()?.differences(&legacy), Ok(String::new()));
+    let manual = format!(r#"<Source xmlns="{LEGACY}"><Tag>Tag1</Tag></Source>"#);
+    assert!(parse_source(&manual).is_ok_and(|source| source.managed.is_none()));
+    for (xml, other) in [(&modern, LEGACY), (&legacy, MODERN)] {
+        let mixed = xml.replace("<b:Person>", &format!(r#"<b:Person xmlns:b="{other}">"#));
+        assert!(parse_source(&mixed).is_err());
+        assert!(parse_source(&xml.replace("<b:Last>", "<b:Last xmlns:b=\"urn:test\">")).is_err());
+    }
+    assert!(parse_source(&modern.replace(MODERN, "urn:unrelated")).is_err());
+    Ok(())
+}
+
+#[test]
+fn manual_contributors_cannot_disappear_during_correction() -> Result<(), &'static str> {
+    let xml = work()?.source_xml("SCR17", None).map_err(|_| "encode")?;
+    for role in ["Editor", "Translator", "BookAuthor"] {
+        let additional = format!(
+            "<b:{role}><b:NameList><b:Person><b:Last>Atlas</b:Last></b:Person></b:NameList></b:{role}>"
+        );
+        let changed = xml.replace(
+            "</b:Author></b:Author>",
+            &format!("</b:Author>{additional}</b:Author>"),
+        );
+        assert!(parse_source(&changed).is_err(), "Unexpected {role}");
+        assert!(work()?.differences(&changed).is_err());
+    }
+    let empty = xml.replace(
+        "</b:Author></b:Author>",
+        "</b:Author><b:Editor/></b:Author>",
+    );
+    assert_eq!(parse_source(&empty), parse_source(&xml));
+    Ok(())
+}
+
+fn export(reference: &Reference) -> Result<String, &'static str> {
+    Work::new(&"a".repeat(32), reference)?
+        .source_xml("SCR17", None)
+        .map_err(|_| "encode")
+}
+
+#[test]
+fn word_keeps_standard_numbers_and_uses_doi_as_a_fallback_url() -> Result<(), &'static str> {
+    let mut reference = sample()?;
+    let field = |name: &str, value: &str| MetadataField {
+        name: name.into(),
+        value: value.into(),
+        author: None,
+    };
+    reference.bibliography.kind = ReferenceKind::Book;
+    reference
+        .bibliography
+        .metadata
+        .push(field("isbn", "9780000000002"));
+    for doi in [
+        "10.1111/Review:A_1",
+        "DOI: 10.1111/Review:A_1",
+        "https://doi.org/10.1111/Review:A_1",
+        "HTTP://dx.doi.org/10.1111/Review:A_1",
+    ] {
+        reference.bibliography.doi = Some(doi.into());
+        let xml = export(&reference)?;
+        assert!(xml.contains("<b:StandardNumber>9780000000002</b:StandardNumber>"));
+        assert!(xml.contains("<b:URL>https://doi.org/10.1111/Review:A_1</b:URL>"));
+        assert!(parse_source(&xml).is_ok());
+    }
+    reference.bibliography.kind = ReferenceKind::JournalArticle;
+    reference
+        .bibliography
+        .metadata
+        .push(field("issn", "1234-5679"));
+    reference
+        .bibliography
+        .metadata
+        .push(field("url", "https://example.org/article"));
+    let xml = export(&reference)?;
+    assert!(xml.contains("<b:StandardNumber>1234-5679</b:StandardNumber>"));
+    assert!(xml.contains("<b:URL>https://example.org/article</b:URL>"));
+    assert_eq!(xml.matches("<b:URL>").count(), 1);
+    assert_eq!(xml.matches("<b:StandardNumber>").count(), 1);
+    Ok(())
+}
+
+#[test]
+fn malformed_doi_values_never_become_public_links_or_standard_numbers() -> Result<(), &'static str>
+{
+    let mut reference = sample()?;
+    for value in [
+        "file:///private",
+        "10.invalid/a",
+        "10.1111/",
+        "10.1111/../private",
+        "10.1111/has spaces",
+        "10.1111/a?token=secret",
+    ] {
+        reference.bibliography.doi = Some(value.to_owned());
+        let xml = export(&reference)?;
+        assert!(!xml.contains("<b:URL>"));
+        assert!(!xml.contains("<b:StandardNumber>"));
+    }
+    Ok(())
+}
