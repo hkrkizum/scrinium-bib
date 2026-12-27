@@ -18,7 +18,7 @@ pub fn inspect_running_word(show_name: bool) -> Result<String, InspectionError> 
 }
 
 /// No Word error text, document data or filesystem paths are logged.
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 #[derive(Debug, PartialEq, Eq)]
 pub enum InspectionError {
     /// The running object table has no available Word instance.

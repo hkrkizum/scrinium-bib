@@ -1,6 +1,9 @@
 //! Read-only, argument-free Automation calls on one synchronous STA.
 
-use crate::{InspectionError as Failure, inspection::Reading};
+use crate::{
+    InspectionError as Failure,
+    inspection::{self, Properties, Reading},
+};
 use windows::Win32::{
     Foundation::{MK_E_UNAVAILABLE, RPC_E_CALL_REJECTED, RPC_E_SERVERCALL_RETRYLATER},
     System::{
@@ -56,7 +59,9 @@ impl Object {
         }?;
         Ok(value)
     }
+}
 
+impl Properties for Object {
     fn child(&self, key: &'static str) -> Result<Self, Failure> {
         // The conversion checks VT_DISPATCH and AddRefs before VariantClear.
         Ok(Self(IDispatch::try_from(&self.property(key)?)?))
@@ -66,12 +71,6 @@ impl Object {
         let value = self.property(key)?;
         check_type(&value, VT_I4)?;
         Ok(i32::try_from(&value)?)
-    }
-
-    fn position(&self, key: &'static str) -> Result<u32, Failure> {
-        self.integer(key)?
-            .try_into()
-            .map_err(|_| Failure::InvalidValue)
     }
 
     fn flag(&self, key: &'static str) -> Result<bool, Failure> {
@@ -131,35 +130,7 @@ pub(crate) fn read(show_name: bool) -> Result<Reading, Failure> {
         }
     })?;
     let app = Object(active.ok_or(Failure::WordUnavailable)?.cast()?);
-    if app.child("Documents")?.position("Count")? == 0 {
-        return Err(Failure::NoDocument);
-    }
-    let doc = app.child("ActiveDocument")?;
-    let selection = app.child("Selection")?;
-    doc.same_instance(&selection.child("Document")?)?;
-    let reading = Reading {
-        name: show_name.then(|| doc.name()).transpose()?,
-        start: selection.position("Start")?,
-        end: selection.position("End")?,
-        story: selection.integer("StoryType")?,
-        read_only: doc.flag("ReadOnly")?,
-        protected: doc.integer("ProtectionType")? != -1,
-        tracking: doc.flag("TrackRevisions")?,
-        revisions: doc.child("Revisions")?.position("Count")?,
-        fields: doc.child("Fields")?.position("Count")?,
-        controls: doc.child("ContentControls")?.position("Count")?,
-    };
-    let current = app.child("Selection")?;
-    doc.same_instance(&app.child("ActiveDocument")?)?;
-    doc.same_instance(&current.child("Document")?)?;
-    if reading.end < reading.start
-        || reading.start != current.position("Start")?
-        || reading.end != current.position("End")?
-        || reading.story != current.integer("StoryType")?
-    {
-        return Err(Failure::Changed);
-    }
-    Ok(reading)
+    inspection::inspect(&app, show_name)
 }
 
 #[cfg(test)]
