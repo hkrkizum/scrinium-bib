@@ -33,7 +33,7 @@ use windows_sys::Win32::{
     System::{
         Pipes::{
             ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeClientProcessId,
-            GetNamedPipeServerProcessId, PIPE_NOWAIT, PIPE_REJECT_REMOTE_CLIENTS,
+            GetNamedPipeServerProcessId, PIPE_NOWAIT, PIPE_REJECT_REMOTE_CLIENTS, PeekNamedPipe,
             SetNamedPipeHandleState,
         },
         Threading::{
@@ -81,7 +81,7 @@ fn serve(
         return Err(ErrorKind::BrokenPipe.into());
     }
     frame::send(&mut server, request, until)?;
-    frame::read(&mut server, until)
+    frame::read(&mut PipeReader(&mut server), until)
 }
 
 /// One-use response channel tied to the authenticated Word process.
@@ -240,6 +240,33 @@ fn accept(server: &File, child_pid: u32, until: Instant) -> io::Result<()> {
     Ok(())
 }
 
+// std::fs::File may translate a successful zero-byte PIPE_NOWAIT read
+// into EOF. Query availability first so an idle peer is not a closed peer.
+struct PipeReader<'a>(&'a mut File);
+
+impl io::Read for PipeReader<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let mut available = 0;
+        // SAFETY: This is a connected, synchronous pipe with one reader.
+        // Only the available count is requested and its slot is live.
+        check(unsafe {
+            PeekNamedPipe(
+                self.0.as_raw_handle(),
+                null_mut(),
+                0,
+                null_mut(),
+                &mut available,
+                null_mut(),
+            )
+        })?;
+        if available == 0 {
+            return Err(ErrorKind::WouldBlock.into());
+        }
+        let n = buf.len().min(available as usize);
+        self.0.read(&mut buf[..n])
+    }
+}
+
 fn connect(endpoint: &str, timeout: Duration, trusted: &Path) -> io::Result<(Vec<u8>, Reply)> {
     let until = frame::deadline(timeout)?;
     let expected = frame::server_pid(endpoint)?;
@@ -272,7 +299,7 @@ fn connect(endpoint: &str, timeout: Duration, trusted: &Path) -> io::Result<(Vec
         return Err(ErrorKind::PermissionDenied.into());
     }
     let word = authenticate(pid, trusted)?;
-    let bytes = frame::read(&mut pipe, until)?;
+    let bytes = frame::read(&mut PipeReader(&mut pipe), until)?;
     Ok((
         bytes,
         Reply {
