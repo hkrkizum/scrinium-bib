@@ -376,12 +376,17 @@ impl Panel {
                         let formatted = cx.new(|cx| {
                             TextareaState::new(window, cx).default_value(preview.after.clone())
                         });
+                        let blocked = preview.allowed.is_empty();
                         this.comparison = Some(Comparison {
                             preview,
                             original,
                             formatted,
                         });
-                        this.notify(label("ready"), false, cx);
+                        this.notify(
+                            label(if blocked { "unavailable" } else { "ready" }),
+                            blocked,
+                            cx,
+                        );
                     }
                 }
             });

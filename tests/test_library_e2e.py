@@ -211,7 +211,7 @@ def run():
     from test_recovery_e2e import exercise_recovery, exercise_updates
     from test_sidebar_e2e import exercise_sidebar
     from test_theme_e2e import exercise_theme
-    from test_word_documents import exercise_documents
+    from test_word_documents import exercise_documents, exercise_panel
     from test_word_picker_e2e import exercise_picker
     from test_writing_e2e import exercise_writing
 
@@ -228,6 +228,7 @@ def run():
         if manager.poll() is not None:
             raise AssertionError("Failed to launch an isolated window manager")
         desktop.key("alt+m")  # Give the app and each dialog the full 1600x890.
+        exercise_panel(desktop)
         exercise(desktop)
         exercise_picker(desktop)
         exercise_documents(desktop.binary, Path.home())

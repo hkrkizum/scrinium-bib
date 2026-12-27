@@ -69,6 +69,8 @@ pub struct Layout {
     /// Public data associated with these results.
     pub snapshot: String,
     /// Non-blocking rendering diagnostics by record.
+    /// Reference IDs in displayed order, for bibliography diagnostics.
+    pub bibliography_ids: Vec<ReferenceId>,
     pub warnings: Vec<reference_citation::Warning>,
 }
 
@@ -232,6 +234,7 @@ impl Review {
         Ok(Layout {
             rendered,
             snapshot,
+            bibliography_ids: result.bibliography_ids,
             warnings: result.warnings,
         })
     }

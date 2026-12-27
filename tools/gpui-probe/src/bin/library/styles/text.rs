@@ -17,7 +17,7 @@ pub(crate) fn label(key: &'static str) -> &'static str {
 }
 
 /// Retain diagnostic details supplied by the formatter.
-pub(super) fn warning(text: &str) -> String {
+pub(crate) fn warning(text: &str) -> String {
     if let Some(kind) = text.strip_prefix("Approximate type: ") {
         return format!("{} {}", label("style-approximate"), kind);
     }

@@ -16,7 +16,7 @@ mod recommend;
 mod repository;
 #[cfg(test)]
 mod tests;
-mod text;
+pub(crate) mod text;
 mod updates;
 mod view;
 mod writing;

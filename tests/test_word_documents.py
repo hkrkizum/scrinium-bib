@@ -190,3 +190,34 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     exercise_documents(parser.parse_args().binary.resolve(), None)
+
+
+def exercise_panel(desktop):
+    """Open the header menu on an empty library and read a real comparison."""
+    import time
+
+    path = Path.home() / "preview.docx"
+    write_document(path)
+    original = path.read_bytes()
+    with desktop.start():
+        library = desktop.window()
+        desktop.click(1250, 30)
+        time.sleep(0.45)
+        desktop.click(1290, 185)
+        desktop.wait("Word comparison window", lambda: desktop.window() != library)
+        time.sleep(0.7)
+        desktop.copy(str(path))
+        desktop.key("ctrl+v", "Return")
+
+        def contains(text):
+            desktop.click(913, 267)
+            desktop.key("ctrl+a", "ctrl+c")
+            time.sleep(0.15)
+            return text in desktop.clipboard()
+
+        desktop.wait("rendered Word preview", lambda: contains("Cloud atlas"))
+        desktop.key("alt+shift+c")
+        desktop.wait("Word comparison closed", lambda: desktop.window() == library)
+    if path.read_bytes() != original:
+        raise AssertionError("Word comparison changed the original")
+    print("Word manuscript comparison opened and rendered from the header menu")

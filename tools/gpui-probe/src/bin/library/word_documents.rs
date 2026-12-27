@@ -84,13 +84,69 @@ fn plain(runs: &[Run]) -> String {
     runs.iter().map(|r| r.text.as_str()).collect()
 }
 
+fn warning_lines(
+    warnings: &[reference_citation::Warning],
+    ids: &[reference_domain::ReferenceId],
+) -> String {
+    let numbers = ids
+        .iter()
+        .enumerate()
+        .map(|(i, id)| (id, i + 1))
+        .collect::<std::collections::HashMap<_, _>>();
+    let mut lines = vec![format!("{} ({})", label("warnings"), warnings.len())];
+    for warning in warnings.iter().take(100) {
+        let note = crate::styles::text::warning(&warning.message);
+        lines.push(match numbers.get(&warning.id) {
+            Some(number) => format!("{} #{number}  {note}", label("bib-heading")),
+            None => note,
+        });
+    }
+    if warnings.len() > 100 {
+        lines.push("...".into());
+    }
+    lines.join("\n")
+}
+
+// Report only validated tags and occurrence numbers, never the manuscript body.
+fn diagnose(info: &reference_word_docx::Inventory, error: Error) -> String {
+    use std::collections::HashMap;
+    let mut sources = HashMap::new();
+    for raw in &info.sources {
+        if let Ok(source) = reference_word::xml::parse_source(raw) {
+            let status = match &source.managed {
+                None => Some("unowned"),
+                Some(record) if record.fingerprint != source.fingerprint => Some("changed-source"),
+                _ => None,
+            };
+            sources
+                .entry(source.tag.to_ascii_lowercase())
+                .and_modify(|s| *s = Some("many-sources"))
+                .or_insert(status);
+        }
+    }
+    let mut lines = vec![message(error).into()];
+    for (i, site) in info.citations.iter().enumerate() {
+        for tag in &site.tags {
+            if let Some(key) = sources
+                .get(&tag.to_ascii_lowercase())
+                .copied()
+                .unwrap_or(Some("no-source"))
+            {
+                lines.push(format!("#{}  {tag}  {}", i + 1, label(key)));
+                if lines.len() > 100 {
+                    lines.push("...".into());
+                    return lines.join("\n");
+                }
+            }
+        }
+    }
+    lines.join("\n")
+}
+
 /// Resolve every occurrence from the closed file without reading the local library.
 pub(crate) fn inspect(path: &Path, style: &str, locale: &str) -> Result<Preview> {
     let doc = Document::open(path).map_err(message)?;
-    doc.verify().map_err(message)?;
     let info = doc.inventory();
-    let review = Review::read(info).map_err(issue)?;
-    let counts = (info.citations.len(), review.references.len());
     let before = comparison(
         info.citations.iter().map(|c| c.text.clone()),
         info.bibliography
@@ -98,6 +154,29 @@ pub(crate) fn inspect(path: &Path, style: &str, locale: &str) -> Result<Preview>
             .map(|b| b.text.clone())
             .unwrap_or_default(),
     );
+    if let Err(error) = doc.verify() {
+        let after = diagnose(info, error);
+        let counts = (
+            info.citations.len(),
+            info.citations
+                .iter()
+                .flat_map(|field| &field.tags)
+                .collect::<std::collections::HashSet<_>>()
+                .len(),
+        );
+        return Ok(Preview {
+            before,
+            after,
+            counts,
+            report: message(error).into(),
+            allowed: vec![],
+            doc,
+            layout: None,
+            recovery: None,
+        });
+    }
+    let review = Review::read(info).map_err(issue)?;
+    let counts = (info.citations.len(), review.references.len());
     let mut report = Vec::new();
     let mut allowed = Vec::new();
     if let Some(previous) = &review.previous {
@@ -143,7 +222,7 @@ pub(crate) fn inspect(path: &Path, style: &str, locale: &str) -> Result<Preview>
                     .join("\n"),
             );
             if !layout.warnings.is_empty() {
-                report.push(format!("{} ({})", label("warnings"), layout.warnings.len()));
+                report.push(warning_lines(&layout.warnings, &layout.bibliography_ids));
             }
             allowed.push(Output::Csl);
             (Some(layout), after)
@@ -216,4 +295,51 @@ pub(crate) fn exercise(path: &Path, dir: &Path) -> Result<()> {
     reread.save(Output::BibTex, &dir.join("recovered.bib"))?;
     native.save(Output::EndNote, &dir.join("endnote.docx"))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reference_word_docx::{Field, Inventory};
+    #[test]
+    fn diagnostics_give_the_site_and_tag_without_echoing_manuscript_text() {
+        let doc = Inventory {
+            sources: vec![],
+            citations: ["A", "B", "A"]
+                .iter()
+                .map(|tag| Field {
+                    tags: vec![tag.to_string()],
+                    text: "private".into(),
+                    locked: false,
+                    code: format!("CITATION {tag}"),
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let message = diagnose(&doc, Error::Unresolved);
+        assert!(
+            message.contains("#1")
+                && message.contains("#3")
+                && message.contains("A")
+                && message.contains("#2")
+                && message.contains("B")
+        );
+        assert!(!message.contains("private"));
+    }
+
+    #[test]
+    fn localized_warnings_are_linked_to_the_correct_reference() {
+        use reference_citation::Warning;
+        use reference_domain::ReferenceId;
+        let entries = warning_lines(
+            &[Warning {
+                id: ReferenceId(2),
+                message: "Missing year".into(),
+            }],
+            &[ReferenceId(2), ReferenceId(1)],
+        );
+        assert!(
+            entries.contains("#1") && !entries.contains("Missing year") && !entries.contains("#2")
+        );
+    }
 }

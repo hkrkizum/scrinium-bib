@@ -67,3 +67,8 @@ bib-heading	文献一覧
 warnings	書誌の不足や表記に関する注意
 bib-error	公開書誌をすべて BibTeX に変換できませんでした。
 bib-saved	公開書誌を保存しました。取り込みプレビューで重複を確認してから登録してください。
+unavailable	引用の照合に失敗したため，保存を停止しました。右側で該当箇所を確認してください。
+no-source	資料なし
+many-sources	タグが重複
+unowned	管理外の資料
+changed-source	書誌が不一致
