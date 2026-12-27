@@ -35,9 +35,7 @@ mod view;
 mod viewer;
 #[cfg(all(windows, target_arch = "x86_64", feature = "word"))]
 mod word;
-#[cfg(any(debug_assertions, feature = "word", test))]
 mod word_documents;
-#[cfg(any(debug_assertions, feature = "word", test))]
 mod word_panel;
 #[cfg(any(test, all(windows, target_arch = "x86_64", feature = "word")))]
 mod word_pdf;
