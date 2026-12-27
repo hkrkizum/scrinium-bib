@@ -4,7 +4,7 @@
 
 ## v0.6.x　Word 連携
 
-- [方式と引用データの調査](word-19-research-ja.md) · [実装計画と合格条件](v0.6.x-plan-ja.md) · [初回検証](word-19-results-ja.md)
+- [方式と引用データの調査](word-19-research-ja.md) · [実装計画と合格条件](v0.6.x-plan-ja.md) · [初回検証](word-19-results-ja.md) · [引用挿入と試験版の検証](word-20-results-ja.md)
 
 ## 執筆支援と性能改善
 
