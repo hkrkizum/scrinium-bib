@@ -7,6 +7,7 @@ fn main() -> Result<(), String> {
             "notices.py",
             "supplemental.json",
             "../../LICENSE",
+            "../../third_party/zbus/LICENSE",
             "../../crates/reference-citation/assets/NOTICE.txt",
         ] {
             println!("cargo:rerun-if-changed={input}");

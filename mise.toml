@@ -95,7 +95,7 @@ run = [
 depends = ["pdf:check"]
 description = "Test, lint and audit the interactive library"
 run = [
-  "cargo nextest run --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib --example citation_performance --run-ignored all",
+  "cargo nextest run --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib --example citation_performance --test dbus --run-ignored all",
   "cargo clippy --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib --example citation_performance --tests -- -D warnings",
   "cargo deny --locked --manifest-path tools/gpui-probe/Cargo.toml --features library check --warn unmaintained --hide-inclusion-graph advisories sources",
 ]
