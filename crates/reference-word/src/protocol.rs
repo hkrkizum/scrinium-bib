@@ -446,3 +446,91 @@ impl Cluster {
         Ok(())
     }
 }
+
+impl Work {
+    /// Recover only public fields under a document-local ID. Never restore a
+    /// database key, path or private notes from an untrusted document.
+    pub fn reference(&self, id: reference_domain::ReferenceId) -> Result<Reference, &'static str> {
+        use reference_domain::{Bibliography, CitationKey, MetadataField, ReferenceKind::*};
+        self.validate()?;
+        if id.0 <= 0 {
+            return Err(INVALID);
+        }
+        let field = |key: &str| self.fields.get(key).cloned();
+        let kind = match field("SourceType").as_deref() {
+            Some("JournalArticle") => JournalArticle,
+            Some("ArticleInAPeriodical") => MagazineArticle,
+            Some("Book") => Book,
+            Some("BookSection") => Chapter,
+            Some("Report") => Report,
+            Some("ConferenceProceedings") => ConferencePaper,
+            Some("InternetSite") => WebPage,
+            _ => Other,
+        };
+        let authors = match &self.corporate {
+            Some(name) => vec![Author::Organization(name.clone())],
+            None => self
+                .authors
+                .iter()
+                .map(|(family, given)| Author::Person {
+                    family: family.clone(),
+                    given: given.clone(),
+                })
+                .collect(),
+        };
+        let year = field("Year")
+            .map(|v| v.parse::<i32>().map_err(|_| INVALID))
+            .transpose()?;
+        let serial = matches!(kind, JournalArticle | MagazineArticle);
+        let mut metadata = Vec::new();
+        let mut doi = None;
+        for (key, value) in &self.fields {
+            let name = match key.as_str() {
+                "URL"
+                    if value.starts_with("https://doi.org/")
+                        && doi_url(value).as_ref() == Some(value) =>
+                {
+                    doi = value.strip_prefix("https://doi.org/").map(str::to_owned);
+                    continue;
+                }
+                "URL" => "url",
+                "StandardNumber" if serial => "issn",
+                "StandardNumber" => "isbn",
+                "City" => "place",
+                "Volume" => "volume",
+                "Pages" => "pages",
+                "Issue" => "issue",
+                "Publisher" => "publisher",
+                "Edition" => "edition",
+                _ => continue,
+            };
+            metadata.push(MetadataField {
+                name: name.into(),
+                value: value.clone(),
+                author: None,
+            });
+        }
+        Ok(Reference {
+            id,
+            citation_key: CitationKey::new(format!("Word{}", id.0)).ok_or(INVALID)?,
+            bibliography: Bibliography {
+                kind,
+                title: field("Title").ok_or(INVALID)?,
+                authors,
+                year,
+                container_title: [
+                    "JournalName",
+                    "BookTitle",
+                    "PeriodicalTitle",
+                    "ConferenceName",
+                ]
+                .into_iter()
+                .find_map(field),
+                doi,
+                pmid: None,
+                abstract_text: None,
+                metadata,
+            },
+        })
+    }
+}

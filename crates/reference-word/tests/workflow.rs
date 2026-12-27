@@ -348,3 +348,29 @@ fn editing_binds_the_original_cluster_and_cannot_open_files_by_command() -> Resu
     assert!(cluster.validate().is_err());
     Ok(())
 }
+
+#[test]
+fn public_work_rebuilds_csl_inputs_without_library_or_private_fields() -> Result<(), &'static str> {
+    let saved = work()?;
+    let reference = saved.reference(ReferenceId(7))?;
+    assert_eq!(reference.id, ReferenceId(7));
+    assert_ne!(reference.citation_key.as_str(), "private-key");
+    assert_eq!(reference.bibliography.doi.as_deref(), Some("10.1111/test"));
+    assert!(reference.bibliography.abstract_text.is_none());
+    assert_eq!(
+        reference.bibliography.authors,
+        sample()?.bibliography.authors
+    );
+    assert_eq!(
+        reference
+            .bibliography
+            .metadata
+            .iter()
+            .find(|m| m.name == "volume")
+            .map(|m| m.value.as_str()),
+        Some("11")
+    );
+    assert!(!format!("{reference:?}").contains("private"));
+    assert!(saved.reference(ReferenceId(0)).is_err());
+    Ok(())
+}
