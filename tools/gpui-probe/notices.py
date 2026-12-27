@@ -57,6 +57,24 @@ def dependencies(graph):
                 pending.append(dep["pkg"])
 
 
+def mpl_source(pkg, root):
+    # MPL 2.0 section 3.2(a). Keep the complete source and an upstream
+    # download location available to someone with just the executable.
+    if (pkg["name"], pkg["version"]) != ("option-ext", "0.2.0"):
+        raise ValueError(
+            f"Review MPL source distribution for {pkg['name']} {pkg['version']}"
+        )
+    yield (
+        "Original source code under MPL-2.0, included below.\n"
+        "Source archive: https://crates.io/api/v1/crates/option-ext/0.2.0/download"
+    )
+    for filename in ["Cargo.toml.orig", "src/lib.rs", "src/impl.rs"]:
+        source = (root / filename).read_text(encoding="utf-8")
+        if not source.strip():
+            raise ValueError(f"Empty MPL source file: {filename}")
+        yield f"--- {filename} ---\n{source}"
+
+
 def crate_text(pkg):
     root = Path(pkg["manifest_path"]).parent
     paths = {
@@ -78,6 +96,10 @@ def crate_text(pkg):
                 text = path.read_text(encoding="latin1")
             if text.strip() and text not in texts:
                 texts.append(text)
+    if pkg.get("license") == "MPL-2.0":
+        if not texts:
+            raise ValueError(f"Missing MPL terms for {pkg['name']}")
+        texts = [*mpl_source(pkg, root), *texts]
     if texts:
         if pkg["name"] == "hayro-syntax":
             # The transformation code has its own attribution in the source.

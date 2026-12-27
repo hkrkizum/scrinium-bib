@@ -255,4 +255,5 @@ GUI のビルド時に [notices.py](../tools/gpui-probe/notices.py) が，対象
 
 - 本体の `LICENSE` と CSL の `NOTICE.txt` を収録する。Hayro を更新するときは，各クレートのライセンスに加えて，Foxit 標準フォント，Adobe CMap，ICC プロファイルの出典と権利表示を確認する。Kurbo 由来のコードや PDF.js，Apache PDFBox，OpenJPEG からの移植部分の表示も見直し，[権利表示のテスト](../tests/test_notices.py)と[配布物の検査](../tests/test_distribution.py)を更新する。
 - Rust の通常依存をたどり，ビルド専用と手続きマクロを除く。各クレートのルートにあるライセンス，権利表示，manifest で指定したファイルを収録する。本文が見つからない場合は [supplemental.json](../tools/gpui-probe/supplemental.json) の同名・同版の記録を使う。登録がなければビルドが失敗するので，公開元の該当版の原文と URL を確認して追加する。
+- MPL 2.0 の第 3.2 条に対応するため，`option-ext` はライセンスに加えて同じ版のソース，元の Cargo マニフェスト，配布元の URL を収録する。更新時はソースの構成を再確認する。
 - `mac 0.1.1` と `seahash 4.1.0` には個別の本文が含まれない。Cargo の著者情報と SPDX の標準文であることを明記した。依存の更新時は個別の著作権表示，内部に同梱された別のソフトウェア，フォント等の追加条件も確認する。

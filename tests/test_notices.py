@@ -12,6 +12,38 @@ import notices
 
 
 class Notices(unittest.TestCase):
+    def test_mpl_source_is_available_offline_and_pinned_to_the_build(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "src").mkdir()
+            pkg = {
+                "name": "option-ext",
+                "version": "0.2.0",
+                "license": "MPL-2.0",
+                "manifest_path": str(root / "Cargo.toml"),
+                "license_file": None,
+            }
+            (root / "LICENSE.txt").write_text("MPL text")
+            (root / "Cargo.toml.orig").write_text("original manifest")
+            (root / "src/lib.rs").write_text("library code")
+            with self.assertRaises((ValueError, FileNotFoundError)):
+                notices.crate_text(pkg)
+            (root / "src/impl.rs").write_text("implementation code")
+            text = notices.crate_text(pkg)
+            self.assertIn(
+                "https://crates.io/api/v1/crates/option-ext/0.2.0/download", text
+            )
+            for item in [
+                "MPL text",
+                "original manifest",
+                "library code",
+                "implementation code",
+            ]:
+                self.assertIn(item, text)
+            pkg["version"] = "0.2.1"
+            with self.assertRaises(ValueError):
+                notices.crate_text(pkg)
+
     def test_bundled_notices_are_independent_of_the_cargo_graph(self):
         root = Path(__file__).resolve().parents[1]
         self.assertEqual(

@@ -130,6 +130,14 @@ def check_notices(gui, work):
         "Catalog target mismatch",
     )
     require(not any(k.startswith("pdfium-render ") for k in catalog), "Old PDF runtime")
+    mpl = catalog.get("option-ext 0.2.0 - MPL-2.0", "")
+    for item in [
+        "Mozilla Public License",
+        "https://crates.io/api/v1/crates/option-ext/0.2.0/download",
+        "pub trait OptionExt<T>",
+        "impl<T> OptionExt<T> for Option<T>",
+    ]:
+        require(item in mpl, f"Missing MPL notice or source: {item}")
     for prefix, attribution in [
         ("hayro ", "Copyright (c) The Hayro Authors"),
         ("hayro-font ", "Foxit Software Inc."),
