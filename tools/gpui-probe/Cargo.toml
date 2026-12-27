@@ -103,3 +103,8 @@ reference-word-ffi = { optional = true, path = "../../crates/reference-word-ffi"
 # Upstream fix for RUSTSEC-2026-0194 and -0195 until the next crates.io release.
 [patch.crates-io]
 citationberg = { git = "https://github.com/typst/citationberg", rev = "06a591e2f237d25e1dfdedac3f3d1494c496c52d" }
+# RUSTSEC-2026-0724: remove once AccessKit and ashpd support a fixed upstream.
+zbus = { path = "../../third_party/zbus" }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+zbus = { default-features = false, features = ["async-io"], version = "5.19" }

@@ -113,10 +113,18 @@ pub enum Flags {
 pub struct PrimaryHeader {
     endian_sig: EndianSig,
     msg_type: Type,
+    #[serde(deserialize_with = "known_flags")]
     flags: BitFlags<Flags>,
     protocol_version: u8,
     body_len: u32,
     serial_num: NonZeroU32,
+}
+
+// Only known bits can be represented by enumflags2. Ignore extension bits.
+fn known_flags<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BitFlags<Flags>, D::Error> {
+    u8::deserialize(deserializer).map(BitFlags::from_bits_truncate)
 }
 
 impl PrimaryHeader {
