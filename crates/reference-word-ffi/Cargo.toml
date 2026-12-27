@@ -1,0 +1,35 @@
+[workspace]
+resolver = "3"
+
+[package]
+edition = "2024"
+license = "MIT"
+name    = "reference-word-ffi"
+publish = false
+version = "0.1.0"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+name       = "scrinium_word"
+
+[lints.rust]
+unsafe_code            = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+expect_used                = "forbid"
+missing_safety_doc         = "deny"
+panic                      = "forbid"
+undocumented_unsafe_blocks = "deny"
+unreachable                = "forbid"
+unwrap_used                = "forbid"
+
+[target.'cfg(windows)'.dependencies]
+windows = { features = [
+  "Win32_Foundation",
+  "Win32_System_Com",
+  "Win32_System_Ole",
+  "Win32_System_Variant",
+  "Win32_UI_WindowsAndMessaging",
+], version = "0.62.2" }
+windows-core = "0.62.2"

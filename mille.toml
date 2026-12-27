@@ -141,3 +141,11 @@ external_allow  = ["reference_domain"]
 external_mode   = "opt-in"
 name            = "word"
 paths           = ["crates/reference-word/src/**"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["windows", "windows_core"]
+external_mode   = "opt-in"
+name            = "word-ffi"
+paths           = ["crates/reference-word-ffi/src/**"]
