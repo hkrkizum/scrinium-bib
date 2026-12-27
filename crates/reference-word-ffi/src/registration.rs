@@ -11,7 +11,7 @@ use std::{
 };
 
 #[cfg(all(windows, target_arch = "x86_64"))]
-pub use self::registry::{binding, install, run, status, uninstall};
+pub use self::registry::{binding, collect, install, run, status, uninstall};
 
 const DLL: &str = "scrinium_word.dll";
 
@@ -121,43 +121,82 @@ fn stage(root: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
     Ok(path)
 }
 
-// Cleanup follows a successful registry commit. A loaded or changed DLL
-// stays untouched. Never walk a directory or recursively delete anything.
-fn cleanup(root: &Path, path: &Path) {
-    fn remove(root: &Path, path: &Path) -> io::Result<()> {
-        if !owned(root, path) {
-            return Ok(());
-        }
-        let folder = path.parent().ok_or(io::ErrorKind::InvalidData)?;
-        ordinary(root, true)?;
-        ordinary(folder, true)?;
-        ordinary(path, false)?;
-        let mut options = fs::OpenOptions::new();
-        #[cfg(windows)]
-        {
-            // Retain the old version if any process still has it open.
-            use std::os::windows::fs::OpenOptionsExt;
-            options.share_mode(0);
-        }
-        let mut file = options.read(true).open(path)?;
-        let mut hash = Sha256::new();
-        let mut data = [0; 16384];
-        loop {
-            let n = file.read(&mut data)?;
-            if n == 0 {
-                break;
-            }
-            hash.update(&data[..n]);
-        }
-        drop(file);
-        if folder == root.join(digest_folder(&hash.finalize())) {
-            fs::remove_file(path)?;
-            fs::remove_dir(folder)?;
-        }
-        Ok(())
+const RETIRED: &str = ".scrinium-retired-";
+const MARKER: &[u8] = b"Scrinium.Managed.Word.1\n";
+
+// Called only for the previous, verified binding after a successful commit.
+// A marker holds no paths, user data or commands. Never replace an existing file.
+fn retire(root: &Path, dll: &Path) -> io::Result<()> {
+    ordinary(root, true)?;
+    if !owned(root, dll) {
+        return Err(io::ErrorKind::InvalidInput.into());
     }
-    // A locked file or a nonempty folder must not invalidate the new state.
-    let _ = remove(root, path);
+    let folder = dll
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(|s| s.to_str())
+        .ok_or(io::ErrorKind::InvalidInput)?;
+    fs::File::create_new(root.join(format!("{RETIRED}{folder}")))?.write_all(MARKER)
+}
+
+// Scan only marker names at the installation root. Never sweep DLL folders.
+fn reap(root: &Path, active: Option<&Path>) -> io::Result<()> {
+    ordinary(root, true)?;
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(folder) = name.to_str().and_then(|s| s.strip_prefix(RETIRED)) else {
+            continue;
+        };
+        let path = root.join(folder).join(DLL);
+        if !owned(root, &path)
+            || active.is_some_and(|p| p.as_os_str().eq_ignore_ascii_case(&path))
+            || !matches!(matches_file(&entry.path(), MARKER), Ok(true))
+        {
+            continue;
+        }
+        match cleanup(root, &path) {
+            // Keep the marker on sharing violations or unsafe paths. A changed
+            // DLL, on the other hand, is no longer ours and is never retried.
+            Err(e) if e.kind() != io::ErrorKind::NotFound => continue,
+            _ => fs::remove_file(entry.path())?,
+        }
+    }
+    Ok(())
+}
+
+fn cleanup(root: &Path, path: &Path) -> io::Result<()> {
+    if !owned(root, path) {
+        return Ok(());
+    }
+    let folder = path.parent().ok_or(io::ErrorKind::InvalidData)?;
+    ordinary(root, true)?;
+    ordinary(folder, true)?;
+    ordinary(path, false)?;
+    let mut options = fs::OpenOptions::new();
+    #[cfg(windows)]
+    {
+        // Retain the old version if any process still has it open.
+        use std::os::windows::fs::OpenOptionsExt;
+        options.share_mode(0);
+    }
+    let mut file = options.read(true).open(path)?;
+    let mut hash = Sha256::new();
+    let mut data = [0; 16384];
+    loop {
+        let n = file.read(&mut data)?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&data[..n]);
+    }
+    drop(file);
+    if folder == root.join(digest_folder(&hash.finalize())) {
+        fs::remove_file(path)?;
+        // Nonempty folders belong to the user and must remain intact.
+        let _ = fs::remove_dir(folder);
+    }
+    Ok(())
 }
 
 const CLSID: &str = "{9C0E254A-1DC3-4F77-93CE-F73B1BB0765D}";
@@ -485,9 +524,11 @@ mod registry {
         // Registry writes stay invisible until the complete file is ready.
         let path = stage(root, dll)?;
         tx.commit()?;
+        // Housekeeping cannot invalidate a committed registration.
         if let Some(previous) = old.filter(|p| p.dll != path) {
-            cleanup(root, &previous.dll);
+            let _ = retire(root, &previous.dll);
         }
+        let _ = reap(root, Some(&path));
         Ok(())
     }
 
@@ -497,15 +538,37 @@ mod registry {
         let _guard = exclusive(root)?;
         let tx = Transaction::new()?;
         let Some(previous) = current(&tx)? else {
-            return Ok(());
+            return reap(root, None);
         };
         if !owned(root, &previous.dll) {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         unregister(&previous.keys()?, &tx)?;
         tx.commit()?;
-        cleanup(root, &previous.dll);
+        // A loaded DLL stays queued after its registration is gone.
+        let _ = retire(root, &previous.dll);
+        let _ = reap(root, None);
         Ok(())
+    }
+
+    /// Retry previously retired versions after Word exits, without changing
+    /// the registration or deleting any DLL that is still active.
+    pub fn collect(root: &Path) -> io::Result<()> {
+        local(root)?;
+        let _guard = match exclusive(root) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            result => result?,
+        };
+        no_machine_install(&manifest(""))?;
+        let tx = Transaction::new()?;
+        let active = current(&tx)?;
+        if active
+            .as_ref()
+            .is_some_and(|entry| !owned(root, &entry.dll))
+        {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        reap(root, active.as_ref().map(|entry| entry.dll.as_path()))
     }
 
     /// Check the current per-user binding and compare the DLL byte for byte.
@@ -649,6 +712,57 @@ mod deployment_tests {
     use super::*;
 
     #[test]
+    fn collect_retries_only_explicitly_retired_inactive_versions() -> io::Result<()> {
+        let root = std::env::temp_dir().join(format!("scrinium-retired-{}", std::process::id()));
+        fs::create_dir(&root)?;
+        let old = stage(&root, b"old")?;
+        let current = stage(&root, b"active")?;
+        let other = stage(&root, b"unmarked")?;
+        let changed = stage(&root, b"changed")?;
+        for dll in [&old, &current, &changed] {
+            retire(&root, dll)?;
+        }
+        fs::write(&changed, b"replaced")?;
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let held = fs::OpenOptions::new().read(true).share_mode(0).open(&old)?;
+            reap(&root, Some(&current))?;
+            drop(held);
+            assert!(old.exists());
+        }
+        reap(&root, Some(&current))?;
+        assert!(!old.exists());
+        assert!(current.exists());
+        assert!(other.exists());
+        assert_eq!(fs::read(&changed)?, b"replaced");
+        #[cfg(unix)]
+        {
+            // Even a matching file reached through a redirected folder is
+            // outside the managed version and must never be removed.
+            let link = version(&root, b"target");
+            let slot = link.parent().ok_or(io::ErrorKind::InvalidData)?;
+            let outside = root.join("unmanaged");
+            fs::create_dir(&outside)?;
+            fs::write(outside.join(DLL), b"target")?;
+            std::os::unix::fs::symlink(&outside, slot)?;
+            retire(&root, &link)?;
+            reap(&root, Some(&current))?;
+            assert_eq!(fs::read(outside.join(DLL))?, b"target");
+            fs::remove_file(slot)?;
+            fs::remove_file(outside.join(DLL))?;
+            fs::remove_dir(outside)?;
+        }
+        reap(&root, None)?;
+        assert!(!current.exists());
+        assert!(other.exists());
+        cleanup(&root, &other)?;
+        fs::remove_file(&changed)?;
+        fs::remove_dir(changed.parent().ok_or(io::ErrorKind::InvalidData)?)?;
+        fs::remove_dir(root)
+    }
+
+    #[test]
     fn versions_coexist_and_cleanup_never_removes_unrelated_files() -> io::Result<()> {
         let root = std::env::temp_dir().join(format!("scrinium-word-test-{}", std::process::id()));
         fs::create_dir(&root)?;
@@ -660,13 +774,13 @@ mod deployment_tests {
         assert!(!matches_file(&first, b"other")?);
         let extra = first.with_file_name("notes");
         fs::write(&extra, b"keep")?;
-        cleanup(&root, &first);
+        cleanup(&root, &first)?;
         assert!(!first.exists());
         assert_eq!(fs::read(&extra)?, b"keep");
         assert!(second.exists());
         fs::write(&second, b"tampered")?;
         assert!(stage(&root, b"two").is_err());
-        cleanup(&root, &second);
+        cleanup(&root, &second)?;
         assert_eq!(fs::read(&second)?, b"tampered");
         fs::remove_file(&extra)?;
         fs::remove_file(&second)?;
