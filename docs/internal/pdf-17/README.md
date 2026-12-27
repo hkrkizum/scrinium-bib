@@ -1,6 +1,6 @@
 # PDFium と Hayro の比較
 
-Scrinium Bib v0.5.2 を基準に，PDF の処理を Rust の実行ファイルに組み込めるか調べた。**現時点では PDFium を継続する。** Hayro は配布と初期化で有利だが，今回の文字抽出では実際の論文で単語の境界が失われた。座標を使った補正で検索は回復したが，コピーした本文には単語の連結が残った。文献管理では，図と本文が読めることに加え，引用箇所の選択，コピー，検索を維持したい。
+Scrinium Bib v0.5.2 を基準に，PDF の処理を Rust の実行ファイルに組み込めるか調べた。**初回比較では PDFium の継続を推奨した。** Hayro は配布と初期化で有利だが，今回の文字抽出では実際の論文で単語の境界が失われた。座標を使った補正で検索は回復したが，コピーした本文には単語の連結が残った。文献管理では，図と本文が読めることに加え，引用箇所の選択，コピー，検索を維持したい。
 
 [計測コード](../../../tools/pdf-compare/) · [時間とメモリ](timing.csv) · [文字，座標と画像の比較](accuracy.csv) · [拡大表示の先行検証](../v0.4.x-pdf-review-ja.md)
 
@@ -83,10 +83,10 @@ curl -fsSL https://www.theoj.org/joss-papers/joss.00024/10.21105.joss.00024.pdf 
 curl -fsSL https://www.stat.go.jp/data/jinsui/pdf/202501.pdf -o "$d/in/stat.pdf"
 python3 "$t/public_cases.py" "$d/in"
 python3 -m unittest discover -s "$t"
-mise run setup:pdfium
+nu --no-config-file "$t/pdfium.nu" linux "$d"
 cargo nextest run --release --locked --manifest-path "$t/Cargo.toml"
 cargo build --release --locked --manifest-path "$t/Cargo.toml"
-export SCRINIUM_TEST_PDFIUM="$PWD/tools/gpui-probe/target/debug/pdfium/libpdfium.so"
+export SCRINIUM_TEST_PDFIUM="$d/pdfium/libpdfium.so"
 python3 "$t/measure.py" "$d/in" "$d/out" > "$d/timing.csv"
 python3 "$t/analyze.py" "$d/in" "$d/out" 1200
 python3 "$t/analyze.py" "$d/in" "$d/out" 2400

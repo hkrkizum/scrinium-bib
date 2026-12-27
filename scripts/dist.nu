@@ -23,7 +23,7 @@ def "main plan" []: nothing -> nothing {
 def "main stage" []: nothing -> nothing {
     let target = $env.CARGO_DIST_TARGET
     if $target != $env.SCRINIUM_DIST_TARGET? {
-        error make --unspanned "Use mise run dist:windows or dist:linux for isolated PDFium staging"
+        error make --unspanned "Use mise run dist:windows or dist:linux for isolated staging"
     }
     let linux = $target == x86_64-unknown-linux-gnu
     let platform = if $linux { "linux" } else { "windows" }
@@ -34,10 +34,7 @@ def "main stage" []: nothing -> nothing {
     try {
         let gui_dir = cargo metadata --locked --no-deps --format-version 1 --manifest-path tools/gpui-probe/Cargo.toml | from json | get target_directory
         let output = $gui_dir | path join $target release
-        let runtime = if $linux { "libpdfium.so" } else { "pdfium.dll" }
-        mkdir target/dist-stage/pdfium
-        cp ($output | path join pdfium $runtime) target/dist-stage/pdfium
-        python3 tools/gpui-probe/notices.py --document target/dist-stage/LICENSES.txt
+        mkdir target/dist-stage
         cp ($output | path join $"scrinium-bib($ext)") target/dist-stage
     } catch {|err|
         error make --unspanned $"Failed to stage distribution: ($err.msg)"
@@ -65,13 +62,9 @@ def verify [platform: string]: nothing -> nothing {
             $temp
         }
         let ext = if $linux { "" } else { ".exe" }
-        let runtime = if $linux { "libpdfium.so" } else { "pdfium.dll" }
-        let expected = [$"scrinium-bib($ext)" pdfium LICENSES.txt] | sort
+        let expected = [$"scrinium-bib($ext)"]
         if (ls --all $root | get name | path basename | sort) != $expected {
             error make --unspanned $"Unexpected contents in ($file)"
-        }
-        if (ls --all ($root | path join pdfium) | get name | path basename) != [$runtime] {
-            error make --unspanned $"Unexpected PDFium files in ($file)"
         }
         for name in $expected {
             diff -qr ($stage | path join $name) ($root | path join $name)

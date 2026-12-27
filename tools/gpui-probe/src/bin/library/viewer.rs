@@ -90,6 +90,7 @@ use gpui_kit::component::{
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
     v_flex,
 };
+use reference_pdf::matched_text;
 
 type Response = (usize, RenderTarget, Reply, Vec<u8>);
 type PixelBuffer = Result<Vec<u8>, Failure>;
@@ -461,7 +462,7 @@ impl Reader {
                     cx.notify();
                     return;
                 };
-                // GPUI RenderImage expects BGRA. PDFium byte reversal is disabled.
+                // GPUI RenderImage expects BGRA.
                 let image = Arc::new(RenderImage::new([image::Frame::new(data)]));
                 let preview_size = (width, height);
                 let (width, height) = glyph_size.unwrap_or(preview_size);
@@ -609,35 +610,11 @@ fn text_hint(error: Option<Failure>, text: Option<&str>) -> &'static str {
     }
 }
 
-// The renderer finds a page case-insensitively. Translate the matching
-// byte range back to the original text before selecting it for copying.
-fn matched_text(text: &str, term: &str) -> Option<std::ops::Range<usize>> {
-    if term.is_empty() {
-        return None;
-    }
-    let term = term.to_lowercase();
-    let start = text.to_lowercase().find(&term)?;
-    let end = start + term.len();
-    let mut offset = 0;
-    let mut from = None;
-    for (index, ch) in text.char_indices() {
-        offset += ch.to_lowercase().map(char::len_utf8).sum::<usize>();
-        if offset > start {
-            from.get_or_insert(index);
-        }
-        if offset >= end {
-            return Some(from?..index + ch.len_utf8());
-        }
-    }
-    None
-}
-
 impl Failure {
     fn message(self) -> &'static str {
         match self {
             Self::Missing => "pdf-missing",
             Self::TooLarge => "pdf-large",
-            Self::Engine => "pdf-engine",
             Self::Locked => "pdf-locked",
             Self::Damaged => "pdf-invalid",
             Self::Stopped => "pdf-stopped",

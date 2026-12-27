@@ -12,22 +12,88 @@ import notices
 
 
 class Notices(unittest.TestCase):
-    def test_pdfium_credits(self):
-        data = notices.pinned()
-        self.assertEqual(len(data), 19)
-        self.assertIn("Benoit Blanchon", data["LICENSE"])
-        self.assertIn("PDFium Authors", data["licenses/pdfium.txt"])
-        self.assertIn("FreeType Project", data["licenses/freetype.txt"])
-        self.assertIn("Independent JPEG Group", data["licenses/libjpeg_turbo.ijg"])
-
-    def test_distribution_document(self):
-        text = notices.document().decode()
-        for name, body in notices.bundled():
-            self.assertIn(body, text, name)
-        self.assertIn(
-            "This software is based in part on the work of the Independent JPEG Group.",
-            text,
+    def test_bundled_notices_are_independent_of_the_cargo_graph(self):
+        root = Path(__file__).resolve().parents[1]
+        self.assertEqual(
+            dict(notices.bundled()),
+            {
+                "Scrinium Bib": (root / "LICENSE").read_text(encoding="utf-8"),
+                "CSL - styles and locales": (
+                    root / "crates/reference-citation/assets/NOTICE.txt"
+                ).read_text(encoding="utf-8"),
+            },
         )
+
+    def test_hayro_assets_are_complete_and_searchable(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            pkg = {
+                "name": "hayro-font",
+                "version": "0.6.0",
+                "manifest_path": str(root / "Cargo.toml"),
+            }
+            assets = root / "assets"
+            assets.mkdir()
+            (assets / "README.md").write_text("Font provenance")
+            with self.assertRaises(FileNotFoundError):
+                list(notices.asset_notices(pkg))
+            license = assets / "LICENSE_FOXIT"
+            license.write_text("Copyright with conditions")
+            self.assertEqual(
+                list(notices.asset_notices(pkg)),
+                [
+                    (
+                        "hayro-font 0.6.0 - Foxit standard fonts",
+                        "Font provenance\n\nCopyright with conditions",
+                    )
+                ],
+            )
+            license.write_text(" ")
+            with self.assertRaises(ValueError):
+                list(notices.asset_notices(pkg))
+
+    def test_hayro_ports_keep_upstream_terms_and_require_version_review(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            pkg = {
+                "manifest_path": str(root / "Cargo.toml"),
+                "name": "hayro-syntax",
+                "version": "0.10.0",
+            }
+            apache = "Apache License\nVersion 2.0\nEND OF TERMS AND CONDITIONS"
+            (root / "LICENSE-APACHE").write_text(apache)
+            ports = dict(notices.port_notices(pkg))
+            pdfjs = ports["hayro-syntax 0.10.0 - PDF.js"]
+            pdfbox = ports["hayro-syntax 0.10.0 - Apache PDFBox"]
+            self.assertIn("Copyright 2012 Mozilla Foundation", pdfjs)
+            self.assertIn("Copyright 2014 The Apache Software Foundation", pdfbox)
+            self.assertIn("Copyright (c) 2002-2007, www.pdfbox.org", pdfbox)
+            self.assertIn(apache, pdfjs)
+            self.assertIn(apache, pdfbox)
+            pkg.update(name="hayro-jpeg2000", version="0.6.0")
+            jpeg = dict(notices.port_notices(pkg))["hayro-jpeg2000 0.6.0 - OpenJPEG"]
+            self.assertIn("Universite catholique de Louvain", jpeg)
+            self.assertIn("Redistributions in binary form", jpeg)
+            self.assertIn("EVEN IF ADVISED OF THE", jpeg)
+            self.assertNotIn(apache, jpeg)
+            pkg["version"] = "0.7.0"
+            with self.assertRaises(ValueError):
+                list(notices.port_notices(pkg))
+
+    def test_missing_registry_license_is_pinned_to_the_alloc_stdlib_source(self):
+        with TemporaryDirectory() as temp:
+            pkg = {
+                "manifest_path": str(Path(temp) / "Cargo.toml"),
+                "name": "alloc-stdlib",
+                "version": "0.2.4",
+                "license_file": None,
+            }
+            text = notices.crate_text(pkg)
+            self.assertIn("Copyright (c) 2016 Dropbox, Inc.", text)
+            self.assertIn("ae42d22078b98549e987d2f03d12df7b984fde47", text)
+            pkg["version"] = "0.2.5"
+            with self.assertRaises(ValueError):
+                notices.crate_text(pkg)
 
     def test_compressed_credits_and_duplicates(self):
         data = [("sample", 'a\n"\\\u00a9')]

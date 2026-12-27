@@ -21,7 +21,7 @@ name            = "gpui-probe"
 paths           = ["tools/gpui-probe/src/main.rs"]
 
 [[layers]]
-allow = ["application", "domain", "import", "storage", "citation"]
+allow = ["application", "domain", "import", "storage", "citation", "pdf"]
 dependency_mode = "opt-in"
 external_allow = [
   "async_channel",
@@ -38,7 +38,7 @@ external_allow = [
   "gpui",
   "gpui_kit",
   "image",
-  "pdfium_render",
+  "reference_pdf",
   "serde",
   "serde_json",
   "reference_application",

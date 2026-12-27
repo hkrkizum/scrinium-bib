@@ -1,4 +1,4 @@
-//! PDFium comparison worker using the same native build as the viewer.
+//! PDFium comparison worker using the native build from v0.5.2.
 use pdf_compare::{Probe, Result, Text};
 use pdfium_render::prelude::{PdfColor, PdfRenderConfig, Pdfium};
 use std::time::Instant;

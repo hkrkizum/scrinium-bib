@@ -3,27 +3,38 @@
 import json
 import os
 import subprocess
-import sys
 import zlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-PIN = HERE / "pdfium-8179.json"
 SUPPLEMENT = json.loads((HERE / "supplemental.json").read_text(encoding="utf-8"))
 
 
-def pdfium(folder):
-    paths = [folder / "LICENSE", *sorted((folder / "licenses").iterdir())]
-    return {
-        path.relative_to(folder).as_posix(): path.read_text(
-            encoding="latin1" if path.name == "freetype.txt" else "utf-8"
-        )
-        for path in paths
-    }
+# These embedded data files have separate licenses from their parent crates.
+ASSETS = {
+    "hayro-font": ("Foxit standard fonts", "LICENSE_FOXIT"),
+    "hayro-cmap": ("Adobe CMaps", "LICENSE.txt"),
+    "hayro-interpret": ("ICC profiles", "CGATS_LICENSE.txt"),
+    "hayro-jpeg2000": ("ICC profiles", "LICENSE.txt"),
+}
+PORTS = {
+    "hayro-syntax": ("PDF.js", "Apache PDFBox"),
+    "hayro-jpeg2000": ("OpenJPEG",),
+}
 
 
-def pinned():
-    return json.loads(PIN.read_text(encoding="utf-8"))
+def asset_notices(pkg):
+    if pkg["name"] not in ASSETS:
+        return
+    title, license_file = ASSETS[pkg["name"]]
+    assets = Path(pkg["manifest_path"]).parent / "assets"
+    texts = []
+    for name in ("README.md", license_file):
+        text = (assets / name).read_text(encoding="utf-8")
+        if not text.strip():
+            raise ValueError(f"Empty attribution: {assets / name}")
+        texts.append(text)
+    yield f"{pkg['name']} {pkg['version']} - {title}", "\n\n".join(texts)
 
 
 def dependencies(graph):
@@ -68,14 +79,41 @@ def crate_text(pkg):
             if text.strip() and text not in texts:
                 texts.append(text)
     if texts:
+        if pkg["name"] == "hayro-syntax":
+            # The transformation code has its own attribution in the source.
+            header = (
+                (root / "src/transform.rs")
+                .read_text(encoding="utf-8")
+                .split("\n\n", 1)[0]
+            )
+            if "Copyright" not in header or "SPDX-License-Identifier:" not in header:
+                raise ValueError("Review the hayro-syntax transform attribution")
+            texts.insert(0, "src/transform.rs\n" + header)
         return "\n\n".join(texts)
-    key = f"{pkg['name']} {pkg['version']}"
+    return supplemental(f"{pkg['name']} {pkg['version']}")
+
+
+def supplemental(key):
     if key not in SUPPLEMENT:
         raise ValueError(
             f"Review missing license for {key} and update supplemental.json"
         )
     record = SUPPLEMENT[key]
     return record["url"] + "\n\n" + record["text"]
+
+
+def port_notices(pkg):
+    for project in PORTS.get(pkg["name"], ()):
+        title = f"{pkg['name']} {pkg['version']} - {project}"
+        text = supplemental(title)
+        if pkg["name"] == "hayro-syntax":
+            # Both ports use the same Apache 2.0 terms shipped with this crate.
+            path = Path(pkg["manifest_path"]).parent / "LICENSE-APACHE"
+            apache = path.read_text(encoding="utf-8")
+            if "END OF TERMS AND CONDITIONS" not in apache:
+                raise ValueError(f"Review Apache license: {path}")
+            text += "\n\n" + apache
+        yield title, text
 
 
 def bundled():
@@ -87,31 +125,6 @@ def bundled():
             encoding="utf-8"
         ),
     )
-    data = pinned()
-    yield "PDFium", data.pop("licenses/pdfium.txt")
-    yield (
-        "PDFium - acknowledgments",
-        (
-            "PDFium 8179 - https://pdfium.googlesource.com/pdfium/\n"
-            "https://github.com/bblanchon/pdfium-binaries\n"
-            "This software is based in part on the work of the Independent JPEG Group.\n"
-            "This product includes software developed by the FreeType Project (https://www.freetype.org/).\n"
-        ),
-    )
-    for name, text in data.items():
-        yield "PDFium - " + name, text
-
-
-def document():
-    header = (
-        "Scrinium Bib - redistribution notices\n"
-        "For additional Rust dependencies see the in-app OSS licenses or run "
-        "scrinium-bib --licenses-json.\n"
-        "Documentation: https://github.com/hkrkizum/scrinium-bib/tree/main/docs\n"
-    )
-    return (
-        header + "".join(f"\n=== {title} ===\n\n{text}\n" for title, text in bundled())
-    ).encode()
 
 
 def entries(graph):
@@ -121,6 +134,8 @@ def entries(graph):
             f"{pkg['name']} {pkg['version']} - {pkg['license'] or 'see license'}",
             crate_text(pkg),
         )
+        yield from asset_notices(pkg)
+        yield from port_notices(pkg)
 
 
 def encode(items):
@@ -156,15 +171,4 @@ def generate():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["--document"]:
-        Path(sys.argv[2]).write_bytes(document())
-    elif sys.argv[1:2] == ["--verify-pdfium"]:
-        if pdfium(Path(sys.argv[2])) != pinned():
-            sys.exit("Embedded PDFium licenses do not match the verified archive")
-    elif sys.argv[1:2] == ["--pin-pdfium"]:
-        PIN.write_text(
-            json.dumps(pdfium(Path(sys.argv[2])), indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
-    else:
-        generate()
+    generate()

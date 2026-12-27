@@ -8,13 +8,9 @@ use gpui::{
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Window, canvas, fill, point,
     prelude::*, px, rgba, size,
 };
-use serde::{Deserialize, Serialize};
+pub(super) use reference_pdf::Glyph;
 
 use super::Reader;
-
-// A compact tuple keeps even 100,000 glyphs within the worker's JSON limit.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub(super) struct Glyph(pub char, pub [u16; 4]);
 
 pub(super) struct Layer {
     pub width: u32,

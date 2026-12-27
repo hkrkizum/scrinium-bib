@@ -5,7 +5,6 @@ fn main() -> Result<(), String> {
             "Cargo.lock",
             "Cargo.toml",
             "notices.py",
-            "pdfium-8179.json",
             "supplemental.json",
             "../../LICENSE",
             "../../crates/reference-citation/assets/NOTICE.txt",

@@ -40,7 +40,7 @@ library = [
   "dep:toml",
   "dep:gpui-kit",
   "dep:image",
-  "dep:pdfium-render",
+  "dep:reference-pdf",
   "dep:serde",
   "dep:serde_json",
   "dep:reference-application",
@@ -66,14 +66,11 @@ gpui = "=0.3.0"
 gpui-kit = { optional = true, version = "=1.0.0" }
 gpui_platform = { features = ["wayland", "x11"], version = "=0.3.0" }
 image = { default-features = false, optional = true, version = "0.25" }
-pdfium-render = { default-features = false, features = [
-  "pdfium_8179",
-  "thread_safe",
-], optional = true, version = "=0.9.8" }
 reference-application = { optional = true, path = "../../crates/reference-application", version = "0.1.0" }
 reference-citation = { optional = true, path = "../../crates/reference-citation", version = "0.1.0" }
 reference-domain = { optional = true, path = "../../crates/reference-domain", version = "0.1.0" }
 reference-import = { optional = true, path = "../../crates/reference-import", version = "0.1.0" }
+reference-pdf = { optional = true, path = "../../crates/reference-pdf", version = "0.1.0" }
 reference-storage = { optional = true, path = "../../crates/reference-storage", version = "0.1.0" }
 reqwest = { default-features = false, features = [
   "blocking",

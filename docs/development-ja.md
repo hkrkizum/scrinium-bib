@@ -91,12 +91,14 @@ mise run PR
 
 Nix の標準シェルとデスクトップ用シェルには `cargo-nextest` が入っています。`mise run test` では本体の単体テストと結合テストを nextest で，ドキュメントテストを Cargo で実行します。
 
+PDF ビューアの描画と文字抽出は独立したワークスペース [`reference-pdf`](../crates/reference-pdf/Cargo.toml) で扱います。デスクトップ版はこのクレートを通して Hayro を使います。本体のテストや `reference-cli` のビルドには PDF 関連の依存を含めません。
+
 ```sh
 cargo nextest run --locked --workspace
 cargo test --locked --workspace --doc
 ```
 
-[本体](../Cargo.toml)と[デスクトップ](../tools/gpui-probe/Cargo.toml)では，テストを含めて `unsafe` をビルド時に禁止します。Clippy では `unwrap()`，`expect()`，`panic!()`，`unreachable!()` も禁止します。いずれも `forbid` に設定しているため，`#[allow(...)]` で解除できません。本体にクレートを追加するときは，その `Cargo.toml` の `[lints]` に `workspace = true` を指定します。
+[本体](../Cargo.toml)，[デスクトップ](../tools/gpui-probe/Cargo.toml)，[`reference-pdf`](../crates/reference-pdf/Cargo.toml) では，テストを含めて `unsafe` をビルド時に禁止します。Clippy では `unwrap()`，`expect()`，`panic!()`，`unreachable!()` も禁止します。いずれも `forbid` に設定しているため，`#[allow(...)]` で解除できません。本体にクレートを追加するときは，その `Cargo.toml` の `[lints]` に `workspace = true` を指定します。
 
 | コマンド | 用途 |
 | --- | --- |
@@ -146,7 +148,7 @@ with-env { SCRINIUM_CONFIG_DIR: ($sample | path join config) } {
 
 [操作ガイド](library-guide-ja.md) の手順で文献を登録し，同じファイルを開き直して検索結果を確認します。試験中のファイルは一時ディレクトリに残ります。
 
-デスクトップ用シェルの `mise run library:check` は GUI の Rust テスト，PDFium の検査，Clippy，依存監査を実行します。Rust の通常テストだけを実行する場合は次のコマンドを使います。
+デスクトップ用シェルの `mise run library:check` は PDF と GUI の Rust テスト，Clippy，依存監査を実行します。`reference-pdf` の描画，文字選択，検索のテストと Clippy だけを実行するには `mise run pdf:check` を使います。GUI の Rust テストだけを実行する場合は次のコマンドを使います。
 
 ```sh
 cargo nextest run --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib
@@ -198,9 +200,7 @@ Linux または WSL2 の標準シェルで次のタスクを実行すると，Ni
 | `mise run library:build:linux` | `tools/gpui-probe/target/x86_64-unknown-linux-gnu/release/scrinium-bib` |
 | `mise run library:build:windows` | `tools/gpui-probe/target/x86_64-pc-windows-gnu/release/scrinium-bib.exe` |
 
-**配布には [cargo-dist による検証済みアーカイブ](distribution-ja.md#開発環境で検証する) を使ってください。** 開発用の GUI ビルドでは [PDFium 8179](https://github.com/bblanchon/pdfium-binaries/releases/tag/chromium%2F8179) のライブラリと再配布用のライセンスを `pdfium/` に展開します。配布アーカイブではライブラリだけをこのフォルダーに残し，権利表示は本体と `LICENSES.txt` にまとめます。
-
-[取得スクリプト](../scripts/pdfium.nu)はアーカイブ，本体，ライセンスなどのハッシュを検証します。あらかじめ `pdfium-linux-x64.tgz` と `pdfium-win-x64.tgz` を入れたディレクトリを環境変数 `SCRINIUM_PDFIUM_ARCHIVE_DIR` に指定すると，PDFium をオフラインで配置できます。起動後の閲覧にダウンロードは不要です。
+**配布には [cargo-dist による検証済みアーカイブ](distribution-ja.md#開発環境で検証する) を使ってください。** 配布対象は GUI の実行ファイル 1 個です。PDF を開くと同じ実行ファイルを別プロセスで起動します。フォントが埋め込まれていない日本語の PDF には，OS にインストールされた日本語フォントを使います。`reference-cli` は開発用に残してあり，`mise run perf:library` で性能を計測できます。
 
 Linux 版のリンカーは [mold](https://github.com/rui314/mold#verify-that-you-are-using-mold) です。CLI は musl と SQLite を含めて完全静的リンクにし，`readelf` で動的ローダーと共有ライブラリへの依存がないことを確認します。
 
@@ -253,6 +253,6 @@ Windows ネイティブでの GPU・IME・Word COM・EndNote の確認は別途�
 
 GUI のビルド時に [notices.py](../tools/gpui-probe/notices.py) が，対象 OS の Cargo 依存関係をオフラインで読み，本文を圧縮して実行ファイルに組み込む。画面を閉じると展開した一覧は解放される。GUI を起動せずに `scrinium-bib --licenses-json` の標準出力からも取得できる。
 
-- 本体の LICENSE，CSL の NOTICE.txt，PDFium の権利表示を含む。PDFium 更新時は先に配布元のアーカイブとハッシュを確認し，`python3 tools/gpui-probe/notices.py --pin-pdfium <展開先のpdfiumディレクトリ>` で原文の控えを更新する。Linux と Windows の両方で配布元の原文と照合する。
+- 本体の `LICENSE` と CSL の `NOTICE.txt` を収録する。Hayro を更新するときは，各クレートのライセンスに加えて，Foxit 標準フォント，Adobe CMap，ICC プロファイルの出典と権利表示を確認する。Kurbo 由来のコードや PDF.js，Apache PDFBox，OpenJPEG からの移植部分の表示も見直し，[権利表示のテスト](../tests/test_notices.py)と[配布物の検査](../tests/test_distribution.py)を更新する。
 - Rust の通常依存をたどり，ビルド専用と手続きマクロを除く。各クレートのルートにあるライセンス，権利表示，manifest で指定したファイルを収録する。本文が見つからない場合は [supplemental.json](../tools/gpui-probe/supplemental.json) の同名・同版の記録を使う。登録がなければビルドが失敗するので，公開元の該当版の原文と URL を確認して追加する。
 - `mac 0.1.1` と `seahash 4.1.0` には個別の本文が含まれない。Cargo の著者情報と SPDX の標準文であることを明記した。依存の更新時は個別の著作権表示，内部に同梱された別のソフトウェア，フォント等の追加条件も確認する。
