@@ -125,3 +125,11 @@ external_allow = [
 external_mode = "opt-in"
 name = "citation"
 paths = ["crates/reference-citation/src/**"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["fontdb", "hayro", "serde", "unicode_normalization"]
+external_mode   = "opt-in"
+name            = "pdf"
+paths           = ["crates/reference-pdf/src/**"]
