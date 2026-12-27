@@ -75,6 +75,7 @@ fn run(output: Option<&Path>, count: u32, repeats: u32, rich: bool) -> Result {
     );
     drop(library);
     let mut library = measure_reopen(&path, count)?;
+    measure_word(&path, count, repeats)?;
     measure(&mut library, count, repeats, tag, rich)?;
     exercise_edits(&mut library, &path, count, repeats)?;
     viewport::measure(&mut library, count, repeats, rich)?;
@@ -321,5 +322,38 @@ fn exercise_edits(
     }
     let stale = library.browse(request(SearchFilter::TitleContains("edited"), 0, 2), None)?;
     verify(&stale, 0, &[], 2)?;
+    Ok(())
+}
+
+fn measure_word(path: &Path, count: u32, repeats: u32) -> Result {
+    for (case, term, expected) in [
+        ("all", "", count),
+        ("key", "ref000003", 1),
+        ("topic", "PHQ-9", count / 10),
+        ("missing", "Cloud", 0),
+    ] {
+        let mut samples = Vec::new();
+        let mut first = Duration::ZERO;
+        for i in 0..=repeats {
+            let start = Instant::now();
+            let (total, rows) = SqliteStore::word_candidates(path, term)?;
+            let elapsed = start.elapsed();
+            if total != expected as usize || rows.len() != total.min(SqliteStore::WORD_LIMIT) {
+                return Err("Wrong picker candidate count".into());
+            }
+            if i == 0 {
+                first = elapsed;
+            } else {
+                samples.push(elapsed);
+            }
+        }
+        let tail = p95(&mut samples);
+        println!(
+            "picker={case} total={expected} first_ms={:.3} p50_ms={:.3} p95_ms={:.3}",
+            ms(first),
+            ms(samples[(samples.len() - 1) / 2]),
+            ms(tail)
+        );
+    }
     Ok(())
 }

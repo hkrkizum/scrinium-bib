@@ -12,6 +12,26 @@ import notices
 
 
 class Notices(unittest.TestCase):
+    def test_dll_adds_its_own_versions_without_repeating_shared_crates(self):
+        def graph(version):
+            pkg = {
+                "id": "serde@" + version,
+                "name": "serde",
+                "version": version,
+                "source": "registry",
+                "targets": [{"kind": ["lib"]}],
+            }
+            return {
+                "resolve": {
+                    "root": pkg["id"],
+                    "nodes": [{"id": pkg["id"], "deps": []}],
+                },
+                "packages": [pkg],
+            }
+
+        used = notices.combined(graph("1.0.230"), graph("1.0.228"), graph("1.0.230"))
+        self.assertEqual(sorted(pkg["version"] for pkg in used), ["1.0.228", "1.0.230"])
+
     def test_mpl_source_is_available_offline_and_pinned_to_the_build(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)

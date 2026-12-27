@@ -1,0 +1,410 @@
+//! The snapshot is a separate, versioned custom XML part. Never infer field
+//! ownership solely from this part. Verify the native Word sources as well.
+use crate::{
+    Error, Field, Inventory, Result, digest,
+    fields::escape,
+    package::{self, CONTENT, OFFICE, Parts, REL_NS, RELS, TYPES},
+};
+use reference_word::{field::Citation, xml};
+use roxmltree::Node;
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+};
+
+const NS: &str = "urn:scrinium-bib:word:1";
+const DS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/customXml";
+const B: &str = "http://schemas.openxmlformats.org/officeDocument/2006/bibliography";
+const LEGACY: &str = "http://schemas.microsoft.com/office/word/2004/10/bibliography";
+const XML: &str = "application/vnd.openxmlformats-officedocument.customXmlProperties+xml";
+const BAD: Error = Error::Invalid;
+
+#[derive(Default)]
+pub(super) struct Store {
+    native: Option<(String, Vec<Range<usize>>)>,
+    snapshot: Option<Snapshot>,
+}
+
+struct Snapshot {
+    part: String,
+    props: String,
+    rels: String,
+    fields: Vec<(String, String)>,
+}
+
+fn child(path: &str) -> Result<&str> {
+    let name = path.strip_prefix("customXml/").ok_or(BAD)?;
+    if !name.ends_with(".xml")
+        || !name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.'))
+    {
+        return Err(BAD);
+    }
+    Ok(name)
+}
+
+fn rels(part: &str) -> Result<String> {
+    Ok(format!("customXml/_rels/{}.rels", child(part)?))
+}
+
+fn target(s: &str) -> &str {
+    s.strip_prefix("../")
+        .or_else(|| s.strip_prefix('/'))
+        .unwrap_or(s)
+}
+
+fn mark(field: &Field) -> Result<(String, String)> {
+    let code = if field.tags.is_empty() {
+        field.code.split_whitespace().collect::<Vec<_>>().join(" ")
+    } else {
+        Citation::parse(&field.code)
+            .map_err(|_| Error::Unsupported)?
+            .code()
+    };
+    Ok((digest(code.as_bytes()), digest(field.text.as_bytes())))
+}
+
+fn source(n: Node<'_, '_>, ns: &str, out: &mut String, depth: u32) -> Result<()> {
+    if depth > 24 || n.tag_name().namespace() != Some(ns) || n.attributes().len() != 0 {
+        return Err(Error::Unsupported);
+    }
+    let name = n.tag_name().name();
+    out.push_str(&format!("<b:{name}"));
+    if depth == 0 {
+        out.push_str(&format!(" xmlns:b=\"{ns}\""));
+    }
+    out.push('>');
+    for part in n.children() {
+        if part.is_element() {
+            source(part, ns, out, depth + 1)?;
+        }
+        if part.is_text() {
+            out.push_str(&escape(part.text().unwrap_or_default()));
+        }
+    }
+    out.push_str(&format!("</b:{name}>"));
+    Ok(())
+}
+
+fn read_state(
+    n: Node<'_, '_>,
+    part: &str,
+    parts: &Parts,
+    info: &mut Inventory,
+) -> Result<Snapshot> {
+    if n.tag_name().name() != "state" || n.attribute("version") != Some("1") {
+        return Err(Error::Unsupported);
+    }
+    let mut fields = vec![];
+    for item in n.children().filter(|n| n.is_element()) {
+        if item.children().any(|n| n.is_element()) {
+            return Err(BAD);
+        }
+        if item.has_tag_name((NS, "payload")) && info.state.is_none() {
+            let payload = item.text().ok_or(BAD)?;
+            if n.attribute("digest") != Some(&digest(payload.as_bytes())) {
+                return Err(Error::Edited);
+            }
+            info.state = Some(payload.to_owned());
+        } else if item.has_tag_name((NS, "field")) {
+            let key = item.attribute("code").ok_or(BAD)?;
+            let result = item.attribute("result").ok_or(BAD)?;
+            if [key, result]
+                .iter()
+                .any(|s| s.len() != 64 || !s.bytes().all(|b| b.is_ascii_hexdigit()))
+            {
+                return Err(BAD);
+            }
+            fields.push((key.into(), result.into()));
+        } else {
+            return Err(BAD);
+        }
+    }
+    if info.state.is_none() || fields.is_empty() {
+        return Err(BAD);
+    }
+    let rels = rels(part)?;
+    let doc = package::parse(package::text(parts, &rels)?)?;
+    let mut relations = doc.root_element().children().filter(|n| n.is_element());
+    let rel = relations.next().ok_or(BAD)?;
+    if relations.next().is_some()
+        || rel.attribute("Type") != Some(&format!("{OFFICE}customXmlProps"))
+    {
+        return Err(BAD);
+    }
+    let name = rel.attribute("Target").ok_or(BAD)?;
+    let props = format!(
+        "customXml/{}",
+        name.strip_prefix("/customXml/").unwrap_or(name)
+    );
+    child(&props)?;
+    let data = package::parse(package::text(parts, &props)?)?;
+    if !data.root_element().has_tag_name((DS, "datastoreItem"))
+        || !data
+            .descendants()
+            .any(|n| n.has_tag_name((DS, "schemaRef")) && n.attribute((DS, "uri")) == Some(NS))
+    {
+        return Err(BAD);
+    }
+    // Submission removes these two parts. A second owner would leave a
+    // dangling relationship, so refuse to proceed on shared or aliased data.
+    let types = package::parse(package::text(parts, TYPES)?)?;
+    if !types.root_element().children().any(|n| {
+        n.attribute("PartName") == Some(&format!("/{props}"))
+            && n.attribute("ContentType") == Some(XML)
+    }) {
+        return Err(BAD);
+    }
+    for path in parts.keys().filter(|s| s.ends_with(".rels")) {
+        let doc = package::parse(package::text(parts, path)?)?;
+        for r in doc.root_element().children().filter(|n| n.is_element()) {
+            if r.attribute("TargetMode") == Some("External") {
+                continue;
+            }
+            let name = r
+                .attribute("Target")
+                .and_then(|s| s.rsplit('/').next())
+                .ok_or(BAD)?;
+            if (name.eq_ignore_ascii_case(child(&props)?) && path != &rels)
+                || (name.eq_ignore_ascii_case(child(part)?)
+                    && (path != RELS || r.attribute("Type") != Some(&format!("{OFFICE}customXml"))))
+            {
+                return Err(BAD);
+            }
+        }
+    }
+    Ok(Snapshot {
+        part: part.into(),
+        props,
+        rels,
+        fields,
+    })
+}
+
+fn filter(parts: &mut Parts, path: &str, drop: impl Fn(Node<'_, '_>) -> bool) -> Result<()> {
+    let data = package::text(parts, path)?;
+    let xml = package::parse(data)?;
+    let mut out = data.to_string();
+    for node in xml
+        .root_element()
+        .children()
+        .rev()
+        .filter(|n| n.is_element() && drop(*n))
+    {
+        out.replace_range(node.range(), "");
+    }
+    package::replace(parts, path, out)
+}
+
+fn append(parts: &mut Parts, path: &str, element: &str) -> Result<()> {
+    let data = package::text(parts, path)?;
+    let xml = package::parse(data)?;
+    let mut out = data.to_string();
+    let end = xml.root_element().range().end;
+    let insert = data[..end].rfind("</").ok_or(BAD)?;
+    out.insert_str(insert, element);
+    package::replace(parts, path, out)
+}
+
+impl Store {
+    pub(super) fn read(parts: &Parts, info: &mut Inventory) -> Result<Self> {
+        let mut store = Self::default();
+        let mut links = HashSet::new();
+        if parts.contains_key(RELS) {
+            let doc = package::parse(package::text(parts, RELS)?)?;
+            for rel in doc
+                .root_element()
+                .children()
+                .filter(|r| r.attribute("Type") == Some(&format!("{OFFICE}customXml")))
+            {
+                let path = target(rel.attribute("Target").ok_or(BAD)?);
+                if !parts.contains_key(path) || !links.insert(path.to_owned()) {
+                    return Err(BAD);
+                }
+            }
+        }
+        for path in parts
+            .keys()
+            .filter(|p| p.starts_with("customXml/") && p.ends_with(".xml"))
+        {
+            let doc = package::parse(package::text(parts, path)?)?;
+            let root = doc.root_element();
+            match root.tag_name().namespace() {
+                Some(ns @ (B | LEGACY)) => {
+                    if store.native.is_some()
+                        || root.tag_name().name() != "Sources"
+                        || !links.contains(path)
+                    {
+                        return Err(BAD);
+                    }
+                    let mut owned = vec![];
+                    for n in root.children().filter(|n| n.is_element()) {
+                        if !n.has_tag_name((ns, "Source")) {
+                            return Err(BAD);
+                        }
+                        let mut body = String::new();
+                        source(n, ns, &mut body, 0)?;
+                        if xml::parse_source(&body).is_ok_and(|s| s.managed.is_some()) {
+                            owned.push(n.range());
+                        }
+                        info.sources.push(body);
+                    }
+                    store.native = Some((path.to_owned(), owned));
+                }
+                Some(NS) => {
+                    if store.snapshot.is_some() || !links.contains(path) {
+                        return Err(BAD);
+                    }
+                    store.snapshot = Some(read_state(root, path, parts, info)?);
+                }
+                _ => {}
+            }
+        }
+        Ok(store)
+    }
+
+    pub(super) fn verify(&self, info: &Inventory) -> Result<()> {
+        let mut remaining = HashMap::<_, usize>::new();
+        if let Some(snapshot) = &self.snapshot {
+            for pair in &snapshot.fields {
+                *remaining.entry(pair).or_default() += 1;
+            }
+        }
+        let mut unlocked = HashSet::new();
+        for field in info.citations.iter().chain(&info.bibliography) {
+            let pair = mark(field)?;
+            if field.locked {
+                let count = remaining.get_mut(&pair).ok_or(Error::Edited)?;
+                *count = count.checked_sub(1).ok_or(Error::Edited)?;
+            } else {
+                unlocked.insert(pair.0);
+            }
+        }
+        if remaining
+            .iter()
+            .any(|((key, _), count)| *count > 0 && unlocked.contains(key))
+        {
+            return Err(Error::Edited);
+        }
+        Ok(())
+    }
+
+    pub(super) fn update(&self, parts: &mut Parts, info: &Inventory, payload: &str) -> Result<()> {
+        if payload.trim().is_empty() {
+            return Err(BAD);
+        }
+        let hash = digest(payload.as_bytes());
+        let mut xml = format!(
+            r#"<state xmlns="{NS}" version="1" digest="{hash}"><payload>{}</payload>"#,
+            escape(payload)
+        );
+        for field in info.citations.iter().chain(&info.bibliography) {
+            if !field.locked {
+                return Err(BAD);
+            }
+            let (code, result) = mark(field)?;
+            xml.push_str(&format!(r#"<field code="{code}" result="{result}"/>"#));
+        }
+        xml.push_str("</state>");
+        let part = if let Some(previous) = &self.snapshot {
+            previous.part.clone()
+        } else {
+            add_snapshot(parts, &hash)?
+        };
+        package::replace(parts, &part, xml)?;
+        let mut reloaded = Inventory::default();
+        let written = Self::read(parts, &mut reloaded)?;
+        if reloaded.state.as_deref() != Some(payload) {
+            return Err(BAD);
+        }
+        written.verify(info)
+    }
+
+    pub(super) fn remove(&self, parts: &mut Parts) -> Result<()> {
+        if let Some((path, ranges)) = &self.native {
+            let mut xml = package::text(parts, path)?.to_owned();
+            for range in ranges.iter().rev() {
+                xml.replace_range(range.clone(), "");
+            }
+            package::replace(parts, path, xml)?;
+        }
+        if let Some(snapshot) = &self.snapshot {
+            for name in [&snapshot.part, &snapshot.props, &snapshot.rels] {
+                parts.remove(name).ok_or(BAD)?;
+            }
+            filter(parts, RELS, |n| {
+                n.attribute("Target")
+                    .is_some_and(|s| target(s) == snapshot.part)
+            })?;
+            filter(parts, TYPES, |n| {
+                n.attribute("PartName").is_some_and(|s| {
+                    [&snapshot.part, &snapshot.props]
+                        .iter()
+                        .any(|name| target(s) == **name)
+                })
+            })?;
+        }
+        Ok(())
+    }
+}
+
+fn add_snapshot(parts: &mut Parts, hash: &str) -> Result<String> {
+    let doc = package::parse(package::text(parts, RELS)?)?;
+    let ids = doc
+        .root_element()
+        .children()
+        .filter_map(|n| n.attribute("Id"))
+        .collect::<HashSet<_>>();
+    let names = parts
+        .keys()
+        .map(|s| s.to_ascii_lowercase())
+        .collect::<HashSet<_>>();
+    for i in 1..=4096 {
+        let part = format!("customXml/item{i}.xml");
+        let props = format!("customXml/itemProps{i}.xml");
+        let rels = rels(&part)?;
+        let id = format!("rScrinium{i}");
+        if ids.contains(id.as_str())
+            || [&part, &props, &rels]
+                .iter()
+                .any(|name| names.contains(&name.to_ascii_lowercase()))
+        {
+            continue;
+        }
+        let guid = format!(
+            "{{{}-{}-{}-{}-{}}}",
+            &hash[..8],
+            &hash[8..12],
+            &hash[12..16],
+            &hash[16..20],
+            &hash[20..32]
+        )
+        .to_ascii_uppercase();
+        let data = format!(
+            r#"<ds:datastoreItem xmlns:ds="{DS}" ds:itemID="{guid}"><ds:schemaRefs><ds:schemaRef ds:uri="{NS}"/></ds:schemaRefs></ds:datastoreItem>"#
+        );
+        package::replace(parts, &props, data)?;
+        package::replace(
+            parts,
+            &rels,
+            format!(
+                r#"<Relationships xmlns="{REL_NS}"><Relationship Id="rId1" Type="{OFFICE}customXmlProps" Target="itemProps{i}.xml"/></Relationships>"#
+            ),
+        )?;
+        append(
+            parts,
+            RELS,
+            &format!(
+                r#"<Relationship xmlns="{REL_NS}" Id="{id}" Type="{OFFICE}customXml" Target="../{part}"/>"#
+            ),
+        )?;
+        append(
+            parts,
+            TYPES,
+            &format!(r#"<Override xmlns="{CONTENT}" PartName="/{props}" ContentType="{XML}"/>"#),
+        )?;
+        return Ok(part);
+    }
+    Err(Error::TooLarge)
+}

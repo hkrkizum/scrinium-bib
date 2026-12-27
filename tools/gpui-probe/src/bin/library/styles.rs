@@ -16,7 +16,7 @@ mod recommend;
 mod repository;
 #[cfg(test)]
 mod tests;
-mod text;
+pub(crate) mod text;
 mod updates;
 mod view;
 mod writing;
@@ -86,7 +86,7 @@ struct Runtime {
     revision: String,
 }
 
-fn catalog_dir() -> PathBuf {
+pub(crate) fn catalog_dir() -> PathBuf {
     config::config_dir().join("styles")
 }
 

@@ -24,9 +24,9 @@ def sort_titles(desktop):
     desktop.wait("registration order", lambda: first("ridge"))
     desktop.click(1260, 31)
     desktop.wait(
-        "toolbar key actions", lambda: min(desktop.pixels(1242, 325, 75, 12)) < 100
+        "toolbar key actions", lambda: min(desktop.pixels(1242, 353, 75, 12)) < 100
     )
-    desktop.click(1260, 331)
+    desktop.click(1260, 359)
     desktop.wait("toolbar Quarto citation", lambda: desktop.clipboard() == "[@ridge]")
     desktop.right_click(540, 297)
     desktop.wait("row menu", lambda: min(desktop.pixels(551, 402, 68, 10)) < 100)

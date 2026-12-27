@@ -33,6 +33,18 @@ mod theme;
 mod unsaved;
 mod view;
 mod viewer;
+#[cfg(all(windows, target_arch = "x86_64", feature = "word"))]
+mod word;
+mod word_documents;
+mod word_panel;
+#[cfg(any(test, all(windows, target_arch = "x86_64", feature = "word")))]
+mod word_pdf;
+#[cfg(any(
+    debug_assertions,
+    all(windows, target_arch = "x86_64", feature = "word"),
+    test
+))]
+mod word_picker;
 mod worker;
 
 use std::{collections::HashMap, path::PathBuf, sync::LazyLock};
@@ -1016,6 +1028,43 @@ fn open_library(path: PathBuf, cx: &mut App) {
 }
 
 fn main() {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--word-pick")
+    {
+        #[cfg(all(windows, target_arch = "x86_64", feature = "word"))]
+        if word::pick().is_ok() {
+            return;
+        }
+        // Reject bad endpoints without starting the library or logging paths.
+        std::process::exit(2);
+    }
+    #[cfg(debug_assertions)]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == "--word-docx-check")
+    {
+        let paths = std::env::args_os()
+            .skip(2)
+            .map(PathBuf::from)
+            .collect::<Vec<_>>();
+        if let [path, dir] = paths.as_slice()
+            && word_documents::exercise(path, dir).is_ok()
+        {
+            return;
+        }
+        std::process::exit(2);
+    }
+    #[cfg(debug_assertions)]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == "--word-picker-preview")
+    {
+        if let Some(path) = std::env::args_os().nth(2) {
+            word_picker::preview(path.into());
+        }
+        return;
+    }
     if std::env::args_os()
         .nth(1)
         .is_some_and(|arg| arg == "--licenses-json")

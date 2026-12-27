@@ -18,6 +18,14 @@ use super::{
 };
 use crate::label;
 
+#[cfg(all(windows, target_arch = "x86_64", feature = "word"))]
+#[path = "word_controls.rs"]
+mod word_controls;
+
+#[cfg(all(test, not(all(windows, target_arch = "x86_64", feature = "word"))))]
+#[path = "word_state.rs"]
+mod word_state;
+
 pub(super) fn heading(key: &'static str) -> Div {
     div()
         .font_weight(FontWeight::SEMIBOLD)
@@ -286,6 +294,8 @@ impl Settings {
     }
 
     fn files(&self, body: Div, cx: &Context<Self>) -> Div {
+        #[cfg(all(windows, target_arch = "x86_64", feature = "word"))]
+        let body = self.word_controls(body, cx);
         let library = &self.form.prefs.library;
         let sample = draft::preview(
             &self.form.fields[&Field::Key].read(cx).value(),

@@ -1,0 +1,396 @@
+//! Local DOCX previews. Background tasks own the input snapshot, never the UI.
+
+mod export;
+mod state;
+mod view;
+
+use self::state::{Mode, Session, Trigger};
+use crate::word_documents::{Output, Preview, inspect, styles};
+use gpui::{
+    App, Bounds, Context, Entity, PathPromptOptions, SharedString, Window, WindowBounds,
+    WindowOptions, prelude::*, px, size,
+};
+use gpui_kit::component::{
+    IndexPath,
+    input::{InputEvent, InputState, TextareaState},
+    select::{SearchableVec, SelectEvent, SelectItem, SelectState},
+};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
+
+pub(crate) fn label(name: &'static str) -> &'static str {
+    include_str!("word_panel/ja.tsv")
+        .lines()
+        .filter_map(|line| line.split_once('\t'))
+        .find_map(|(key, text)| (key == name).then_some(text))
+        .unwrap_or(name)
+}
+
+/// Open the document workspace without activating a Word instance.
+pub(crate) fn open(prefs: &crate::config::LibraryConfig, cx: &mut App) {
+    let preferred = prefs.style_id.clone();
+    let locale = prefs.style_locale.clone();
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+            None,
+            size(px(1040.), px(710.)),
+            cx,
+        ))),
+        window_min_size: Some(size(px(820.), px(580.))),
+        ..crate::window_options()
+    };
+    let opening = gpui_kit::open_window(options, cx, move |window, cx| {
+        window.set_window_title(label("title"));
+        cx.new(|cx| Panel::new(preferred, locale, window, cx))
+    });
+    cx.spawn(async move |_| {
+        if opening.await.is_err() {
+            eprintln!("Cannot open DOCX preview.");
+        }
+    })
+    .detach();
+}
+
+#[derive(Clone)]
+struct Style(String, String);
+
+impl SelectItem for Style {
+    type Value = String;
+
+    fn value(&self) -> &String {
+        &self.0
+    }
+
+    fn title(&self) -> SharedString {
+        self.1.clone().into()
+    }
+
+    fn matches(&self, query: &str) -> bool {
+        let query = query.trim().to_lowercase();
+        self.1.to_lowercase().contains(&query) || self.0.to_lowercase().contains(&query)
+    }
+}
+
+type Catalog = SearchableVec<Style>;
+type Stamp = (SystemTime, u64);
+
+fn stamp(path: &Path) -> Result<Stamp, &'static str> {
+    let meta = path.symlink_metadata().map_err(|_| label("missing"))?;
+    if !meta.is_file() {
+        return Err(label("invalid"));
+    }
+    Ok((meta.modified().map_err(|_| label("missing"))?, meta.len()))
+}
+
+struct Comparison {
+    preview: Arc<Preview>,
+    original: Entity<TextareaState>,
+    formatted: Entity<TextareaState>,
+}
+
+struct Panel {
+    preferred: String,
+    locale: String,
+    source: Option<PathBuf>,
+    path: Entity<InputState>,
+    catalog: Option<Entity<SelectState<Catalog>>>,
+    session: Session,
+    observed: Option<Stamp>,
+    comparison: Option<Comparison>,
+    locked: bool,
+    notice: String,
+    failed: bool,
+}
+
+impl Panel {
+    fn new(preferred: String, locale: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let path = cx.new(|cx| InputState::new(window, cx).placeholder(label("input")));
+        cx.subscribe_in(
+            &path,
+            window,
+            |this, input, event: &InputEvent, window, cx| {
+                let field = input.read(cx);
+                if this.blocked() {
+                    return;
+                }
+                match event {
+                    InputEvent::Change => {
+                        let path = field.value().to_string();
+                        if this
+                            .source
+                            .as_ref()
+                            .is_none_or(|p| p.to_string_lossy() != path)
+                        {
+                            this.source = None;
+                            this.session.invalidate();
+                            this.observed = None;
+                            this.notify(label("confirm-path"), false, cx);
+                        }
+                    }
+                    InputEvent::PressEnter { .. } if !field.is_composing() => {
+                        this.commit_path(Trigger::Changed, window, cx);
+                    }
+                    _ => {}
+                }
+            },
+        )
+        .detach();
+        path.update(cx, |input, cx| input.focus(window, cx));
+        let mut panel = Self {
+            preferred,
+            locale,
+            source: None,
+            path,
+            catalog: None,
+            session: Session::default(),
+            observed: None,
+            comparison: None,
+            locked: false,
+            notice: String::new(),
+            failed: false,
+        };
+        panel.load_catalog(window, cx);
+        cx.spawn_in(window, async move |view, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(2)).await;
+                if view
+                    .update_in(cx, |this, window, cx| {
+                        if !this.locked && this.session.mode == Mode::Auto && this.source.is_some()
+                        {
+                            this.read(Trigger::Poll, window, cx);
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+        panel
+    }
+
+    fn notify(&mut self, message: impl Into<String>, failed: bool, cx: &mut Context<Self>) {
+        self.notice = message.into();
+        self.failed = failed;
+        cx.notify();
+    }
+
+    fn blocked(&self) -> bool {
+        self.locked || self.session.mode == Mode::Hold
+    }
+
+    fn load_catalog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.blocked() {
+            return;
+        }
+        self.locked = true;
+        self.notify(label("loading"), false, cx);
+        let id = self.preferred.clone();
+        let task = cx.background_spawn(async move { styles(&id) });
+        cx.spawn_in(window, async move |view, cx| {
+            let entries = task.await;
+            // The independent window can close during catalog resolution.
+            let _ = view.update_in(cx, |this, window, cx| {
+                this.locked = false;
+                let rows = match entries {
+                    Ok(rows) if !rows.is_empty() => rows,
+                    Ok(_) => return this.notify(label("no-styles"), true, cx),
+                    Err(error) => return this.notify(error, true, cx),
+                };
+                let choices: Vec<_> = rows
+                    .into_iter()
+                    .map(|(id, title)| Style(id, title))
+                    .collect();
+                let selector = cx.new(|cx| {
+                    SelectState::new(Catalog::new(choices), Some(IndexPath::new(0)), window, cx)
+                        .searchable(true)
+                });
+                cx.subscribe_in(
+                    &selector,
+                    window,
+                    |this, owner, event: &SelectEvent<Catalog>, window, cx| {
+                        if !this.blocked()
+                            && this.catalog.as_ref() == Some(owner)
+                            && matches!(event, SelectEvent::Confirm(_))
+                        {
+                            this.read(Trigger::Changed, window, cx);
+                        }
+                    },
+                )
+                .detach();
+                this.catalog = Some(selector);
+                this.read(Trigger::Changed, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.blocked() {
+            return;
+        }
+        let pending = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some(label("open").into()),
+        });
+        self.locked = true;
+        cx.notify();
+        cx.spawn_in(window, async move |view, cx| {
+            let answer = pending.await;
+            // Never open a file after its destination panel has gone away.
+            let _ = view.update_in(cx, |this, window, cx| {
+                this.locked = false;
+                cx.notify();
+                match answer {
+                    Ok(Ok(Some(paths))) => {
+                        let Some(path) = paths.into_iter().next() else {
+                            return;
+                        };
+                        this.path.update(cx, |input, cx| {
+                            input.set_value(path.to_string_lossy().to_string(), window, cx)
+                        });
+                        this.source = Some(path);
+                        this.read(Trigger::Changed, window, cx);
+                    }
+                    Ok(Ok(None)) => {}
+                    _ => this.notify(label("manual-path"), true, cx),
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn commit_path(&mut self, trigger: Trigger, window: &mut Window, cx: &mut Context<Self>) {
+        if self.blocked() || self.path.read(cx).is_composing() {
+            return;
+        }
+        if self.source.is_none() {
+            self.source = Some(PathBuf::from(self.path.read(cx).value().trim()));
+        }
+        self.read(trigger, window, cx);
+    }
+
+    fn policy(&mut self, next: Mode, window: &mut Window, cx: &mut Context<Self>) {
+        if self.locked {
+            return;
+        }
+        if self.session.mode == Mode::Hold {
+            self.session.resume();
+        } else if self.session.mode != next {
+            self.session.select(next);
+        } else {
+            return;
+        }
+        if self.session.mode == Mode::Hold {
+            self.notify(label("paused"), false, cx);
+        } else {
+            self.read(Trigger::Changed, window, cx);
+        }
+    }
+
+    fn read(&mut self, trigger: Trigger, window: &mut Window, cx: &mut Context<Self>) {
+        if self.blocked() {
+            return;
+        }
+        if trigger != Trigger::Poll {
+            self.observed = None;
+            self.session.invalidate();
+        }
+        let Some(path) = self.source.clone() else {
+            return self.notify(label("initial"), false, cx);
+        };
+        if !path.is_absolute()
+            || !path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("docx"))
+        {
+            self.source = None;
+            return self.notify(label("invalid"), true, cx);
+        }
+        let Some(style) = self
+            .catalog
+            .as_ref()
+            .and_then(|field| field.read(cx).selected_value().cloned())
+        else {
+            return self.notify(label("no-styles"), true, cx);
+        };
+        let Some(ticket) = self.session.begin(trigger) else {
+            if trigger != Trigger::Poll {
+                self.notify(label("manual-refresh"), false, cx);
+            }
+            return;
+        };
+        let baseline = self.observed;
+        let locale = self.locale.clone();
+        if trigger != Trigger::Poll {
+            self.notify(label("reading"), false, cx);
+        }
+        let task = cx.background_spawn(async move {
+            let before = stamp(&path)?;
+            if Some(before) == baseline {
+                return Ok(None);
+            }
+            let loaded = inspect(&path, &style, &locale);
+            if stamp(&path)? != before {
+                return Err(label("changed"));
+            }
+            Ok(Some((before, loaded)))
+        });
+        cx.spawn_in(window, async move |view, cx| {
+            let answer = task.await;
+            // A change to the document, style, or policy cancels older reads.
+            let _ = view.update_in(cx, |this, window, cx| {
+                let valid = match &answer {
+                    Ok(None) => this.session.current,
+                    Ok(Some((_, loaded))) => loaded.is_ok(),
+                    Err(_) => false,
+                };
+                if !this.session.finish(ticket, valid) {
+                    return;
+                }
+                match answer {
+                    Ok(None) => {}
+                    Err(error) => {
+                        this.observed = None;
+                        this.comparison = None;
+                        this.notify(error, true, cx);
+                    }
+                    Ok(Some((stamp, result))) => {
+                        this.observed = Some(stamp);
+                        let preview = match result {
+                            Ok(preview) => Arc::new(preview),
+                            Err(error) => {
+                                this.comparison = None;
+                                return this.notify(error, true, cx);
+                            }
+                        };
+                        let original = cx.new(|cx| {
+                            TextareaState::new(window, cx).default_value(preview.before.clone())
+                        });
+                        let formatted = cx.new(|cx| {
+                            TextareaState::new(window, cx).default_value(preview.after.clone())
+                        });
+                        let blocked = preview.allowed.is_empty();
+                        this.comparison = Some(Comparison {
+                            preview,
+                            original,
+                            formatted,
+                        });
+                        this.notify(
+                            label(if blocked { "unavailable" } else { "ready" }),
+                            blocked,
+                            cx,
+                        );
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+}

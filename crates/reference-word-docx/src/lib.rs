@@ -1,0 +1,219 @@
+//! Read closed DOCX packages and publish independent, validated copies.
+//! Native Word fields and the displayed CSL result have separate lifetimes.
+mod fields;
+mod package;
+pub mod review;
+mod state;
+
+use reference_word::xml;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
+
+/// Failures are deliberately free of manuscript contents and paths.
+#[derive(Debug, thiserror::Error, Clone, Copy, PartialEq, Eq)]
+pub enum Error {
+    /// Could not read or write a file.
+    #[error("Document I/O failure")]
+    Io,
+    /// Missing, duplicate or malformed package data.
+    #[error("Invalid DOCX structure")]
+    Invalid,
+    /// Unsafe edit context, unsupported field or unexpected content.
+    #[error("Unsupported document or field structure")]
+    Unsupported,
+    /// An unmanaged citation or another citation engine was detected.
+    #[error("References from another citation manager")]
+    Foreign,
+    /// Citation without an unambiguous matching source.
+    #[error("Missing or ambiguous Word source")]
+    Unresolved,
+    /// Locked display, code or source no longer matches its saved version.
+    #[error("Manually changed Word field or source")]
+    Edited,
+    /// Resource limit reached.
+    #[error("Document exceeds processing limits")]
+    TooLarge,
+    /// Output already exists or is not a DOCX destination.
+    #[error("A new DOCX destination is required")]
+    Destination,
+    /// The file changed after it was opened.
+    #[error("Source document changed during review")]
+    Changed,
+}
+
+type Result<T> = std::result::Result<T, Error>;
+
+/// A citation or bibliography in the main story.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Field {
+    /// Original complete instruction, including switches.
+    pub code: String,
+    /// Document-local source tags in citation order. Empty for a bibliography.
+    pub tags: Vec<String>,
+    /// Plain display, with line breaks between bibliography entries.
+    pub text: String,
+    /// Word's field lock, independent of the document protection state.
+    pub locked: bool,
+}
+
+/// Inspection is also available for documents with unresolved references.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Inventory {
+    /// Every citation in document order, retaining repeated works.
+    pub citations: Vec<Field>,
+    /// The one existing Word bibliography, if present.
+    pub bibliography: Option<Field>,
+    /// Standalone source XML including the inherited bibliography namespace.
+    pub sources: Vec<String>,
+    /// Application-owned public snapshot for reformatting on another computer.
+    pub state: Option<String>,
+}
+
+/// One text span in a preformatted CSL result.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Run {
+    /// Plain text, never interpreted as XML or a Word field code.
+    pub text: String,
+    /// Italic text.
+    pub italic: bool,
+    /// Bold text.
+    pub bold: bool,
+    /// Raised text.
+    pub superscript: bool,
+    /// Lowered text.
+    pub subscript: bool,
+}
+
+/// Fully formatted output in the same order as the inspected document.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Rendered {
+    /// One group of runs per citation, including repeated works.
+    pub citations: Vec<Vec<Run>>,
+    /// One group of runs per bibliography entry.
+    pub bibliography: Vec<Vec<Run>>,
+}
+
+/// Immutable input snapshot. Reopen after any external edit.
+pub struct Document {
+    path: PathBuf,
+    digest: [u8; 32],
+    parts: package::Parts,
+    inventory: Inventory,
+    spans: Vec<fields::Span>,
+    state: state::Store,
+}
+
+impl Document {
+    /// Open a bounded, non-macro, unprotected DOCX without launching Word.
+    pub fn open(path: &Path) -> Result<Self> {
+        let (parts, digest) = package::open(path)?;
+        let mut inventory = Inventory::default();
+        let spans = fields::scan(&parts, &mut inventory)?;
+        let state = state::Store::read(&parts, &mut inventory)?;
+        Ok(Self {
+            path: path.into(),
+            digest,
+            parts,
+            inventory,
+            spans,
+            state,
+        })
+    }
+
+    /// Inspect fields even if a selected tag is unresolved.
+    pub fn inventory(&self) -> &Inventory {
+        &self.inventory
+    }
+
+    /// Check source ownership, revision chains and prior locked results.
+    pub fn verify(&self) -> Result<()> {
+        let info = &self.inventory;
+        if info.citations.is_empty() {
+            return Err(Error::Unresolved);
+        }
+        let mut records = info
+            .sources
+            .iter()
+            .map(|s| xml::parse_source(s).map_err(|_| Error::Unresolved))
+            .collect::<Result<Vec<_>>>()?;
+        let mut tags = HashSet::new();
+        for source in &records {
+            if !tags.insert(source.tag.to_ascii_lowercase()) {
+                return Err(Error::Unresolved);
+            }
+            if source
+                .managed
+                .as_ref()
+                .is_some_and(|m| m.fingerprint != source.fingerprint)
+            {
+                return Err(Error::Edited);
+            }
+        }
+        let uses = info
+            .citations
+            .iter()
+            .enumerate()
+            .flat_map(|(i, site)| site.tags.iter().map(move |t| (i as u32, t.clone())))
+            .collect::<Vec<_>>();
+        xml::resolve_history(&mut records, &info.sources, &uses).map_err(|_| Error::Unresolved)?;
+        let mut owned = HashSet::new();
+        let mut identities = HashSet::new();
+        for source in &records {
+            if let Some(m) = &source.managed {
+                if !identities.insert((&m.library_id, m.reference_id)) {
+                    return Err(Error::Unresolved);
+                }
+                owned.insert(source.tag.as_str());
+            }
+        }
+        for (_, tag) in &uses {
+            if !tags.contains(&tag.to_ascii_lowercase()) {
+                return Err(Error::Unresolved);
+            }
+            if !owned.contains(tag.as_str()) {
+                return Err(Error::Foreign);
+            }
+        }
+        self.state.verify(info)
+    }
+
+    /// Write locked results while retaining the Word field codes and source data.
+    /// The caller is responsible for supplying public snapshot data only.
+    pub fn csl_copy(&self, destination: &Path, rendered: &Rendered, state: &str) -> Result<()> {
+        self.verify()?;
+        let mut parts = self.parts.clone();
+        let info = fields::rewrite(&mut parts, &self.spans, Some(rendered))?;
+        self.state.update(&mut parts, &info, state)?;
+        package::publish(self, destination, &parts)
+    }
+
+    /// Freeze the existing display. Remove only owned fields, source records
+    /// and Scrinium snapshot parts. Other document metadata is left untouched.
+    pub fn submission_copy(&self, destination: &Path) -> Result<()> {
+        self.verify()?;
+        let mut parts = self.parts.clone();
+        fields::rewrite(&mut parts, &self.spans, None)?;
+        self.state.remove(&mut parts)?;
+        package::publish(self, destination, &parts)
+    }
+
+    /// Copy a verified, unlocked Word document without changing its parts.
+    /// Preserve editable citation fields and the document's source list.
+    pub fn word_standard_copy(&self, destination: &Path) -> Result<()> {
+        self.verify()?;
+        if self.inventory.state.is_some() {
+            return Err(Error::Unsupported);
+        }
+        package::publish(self, destination, &self.parts)
+    }
+}
+
+fn digest(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}

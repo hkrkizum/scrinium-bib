@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import mmap
 import os
 import struct
 import subprocess
@@ -162,6 +163,19 @@ def check_bundle(root, work):
     gui = root / ("scrinium-bib" + suffix)
     require(gui.is_file(), f"Missing {gui.name} in package root")
     require(list(root.iterdir()) == [gui], "Expected one executable and no sidecars")
+    # The saved-document menu is shipped. The Word COM DLL and developer
+    # commands belong to separate preview and debug builds.
+    with (
+        gui.open("rb") as file,
+        mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as data,
+    ):
+        require(data.find(b"word-standard\t") >= 0, "Missing Word standard DOCX menu")
+        for marker in (
+            b"ScriniumEditButton",
+            b"--word-docx-check",
+            b"--word-picker-preview",
+        ):
+            require(data.find(marker) < 0, "Unexpected Word preview in release package")
     check_notices(gui, work)
     check_citation_styles(gui, work)
     check_pdf_worker(gui, work)
