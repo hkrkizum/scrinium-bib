@@ -118,7 +118,12 @@ struct Scan<T> {
 }
 
 impl<T: Automation> Scan<T> {
-    fn read_story(&mut self, story: &T, revision: &mut DefaultHasher) -> Result<(), Blocked> {
+    fn read_story(
+        &mut self,
+        story: &T,
+        revision: &mut DefaultHasher,
+        pdf_only: bool,
+    ) -> Result<(), Blocked> {
         let kind = story.integer("StoryType")?;
         kind.hash(revision);
         story.position("Start")?.hash(revision);
@@ -142,9 +147,14 @@ impl<T: Automation> Scan<T> {
             {
                 self.data.unsupported_fields = true;
             }
-            match classify(ty, &text, kind == MAIN) {
+            let classified = classify(ty, &text, kind == MAIN);
+            if matches!(classified, Ok(Field::Citation(_) | Field::Bibliography)) {
+                let locked = field.flag("Locked")?;
+                locked.hash(revision);
+                self.data.unsupported_fields |= locked && !pdf_only;
+            }
+            match classified {
                 Ok(Field::Citation(citation)) => {
-                    self.data.unsupported_fields |= field.flag("Locked")?;
                     if self.fields.last().is_some_and(|prior| prior.start >= start) {
                         return Err(Blocked::UnsupportedFields);
                     }
@@ -159,7 +169,6 @@ impl<T: Automation> Scan<T> {
                     });
                 }
                 Ok(Field::Bibliography) => {
-                    self.data.unsupported_fields |= field.flag("Locked")?;
                     self.data.bibliographies += 1;
                     self.bibliography = Some((field, text, start));
                 }
@@ -221,6 +230,7 @@ pub(crate) struct Target<T> {
     added: Cell<Option<String>>,
     active: Rc<Cell<bool>>,
     focus: Option<OnceCell<T>>,
+    pdf_only: bool,
 }
 
 impl<T: Automation> Target<T> {
@@ -251,6 +261,7 @@ impl<T: Automation> Target<T> {
             added: Cell::default(),
             active: Rc::new(Cell::new(true)),
             focus: None,
+            pdf_only: false,
         };
         // The command selects insertion or inspection immediately after capture.
         target.current_selection(true)?;
@@ -277,6 +288,13 @@ impl<T: Automation> Target<T> {
     pub(crate) fn at_citation(mut self) -> Self {
         self.focus = Some(OnceCell::new());
         self
+    }
+
+    /// Read a verified citation even in a locked CSL copy. This target
+    /// cannot modify Word, including after an external field unlock.
+    pub(crate) fn for_pdf(mut self) -> Self {
+        self.pdf_only = true;
+        self.at_citation()
     }
 
     pub(crate) fn name(&self) -> &str {
@@ -362,7 +380,7 @@ impl<T: Automation> Target<T> {
         Ok(self.doc.child("Bibliography")?.child("Sources")?)
     }
 
-    fn scan(&self) -> Result<Scan<T>, Blocked> {
+    fn read_document(&self) -> Result<(Scan<T>, T), Blocked> {
         let selection = self.selection()?;
         let mut result = Scan {
             data: Snapshot {
@@ -408,7 +426,7 @@ impl<T: Automation> Target<T> {
                 }
                 budget -= 1;
                 main += u32::from(story.integer("StoryType")? == MAIN);
-                result.read_story(&story, &mut revision)?;
+                result.read_story(&story, &mut revision, self.pdf_only)?;
                 next = story.next_story()?;
             }
         }
@@ -439,6 +457,12 @@ impl<T: Automation> Target<T> {
         {
             return Err(Blocked::CursorMoved);
         }
+        self.live()?;
+        Ok((result, current))
+    }
+
+    fn scan(&self) -> Result<Scan<T>, Blocked> {
+        let (mut result, current) = self.read_document()?;
         result.selected = self.locate(&result, &current)?;
         if self.editing()
             && (current.position("Start")? != result.data.start
@@ -450,26 +474,36 @@ impl<T: Automation> Target<T> {
         Ok(result)
     }
 
-    fn inspect(&self) -> Result<Scan<T>, Blocked> {
+    fn disarm(&self) {
         self.last.set(None);
         self.added.set(None);
-        self.scan()
     }
 
-    /// Read counts after a partial correction without resolving source
-    /// history. This never arms a write or resumes an interrupted edit.
+    /// Read counts in the original document and window even if an interrupted
+    /// edit changed the field identity, moved the caret or left partial source
+    /// history. Do not rebind the field, arm a write or resume the operation.
     pub(crate) fn recovery_snapshot(&self) -> Result<Snapshot, Blocked> {
-        Ok(self.inspect()?.data)
+        self.disarm();
+        let (scan, _) = self.read_document()?;
+        Ok(scan.data)
     }
 
     pub(crate) fn snapshot(&self) -> Result<Snapshot, Blocked> {
-        let scan = self.inspect()?;
+        self.disarm();
+        let scan = self.scan()?;
         let model = scan.resolve()?;
         self.last.set(Some(scan.data));
         Ok(model)
     }
 
     fn checked(&self) -> Result<Scan<T>, Blocked> {
+        if self.pdf_only {
+            return Err(Blocked::ReadOnly);
+        }
+        self.checked_read()
+    }
+
+    fn checked_read(&self) -> Result<Scan<T>, Blocked> {
         let previous = self.last.take().ok_or(Blocked::DocumentChanged)?;
         let scan = self.scan()?;
         scan.data.check_access()?;
@@ -494,7 +528,7 @@ impl<T: Automation> Target<T> {
 
     /// Read the ordered works and field-level switches at the verified cursor.
     pub(crate) fn cluster(&self, expected: &Snapshot) -> Result<Cluster, Blocked> {
-        let scan = self.checked()?;
+        let scan = self.checked_read()?;
         let model = scan.resolve()?;
         if &model != expected {
             return Err(Blocked::DocumentChanged);

@@ -170,10 +170,10 @@ impl Link {
         let id = self.sequence.get().checked_add(1).ok_or(Blocked::Replay)?;
         self.sequence.set(id);
         let target = Target::capture(&self.application)?.with_liveness(self.live.clone());
-        let target = Rc::new(if matches!(command, probe::EDIT | probe::PDF) {
-            target.at_citation()
-        } else {
-            target
+        let target = Rc::new(match command {
+            probe::EDIT => target.at_citation(),
+            probe::PDF => target.for_pdf(),
+            _ => target,
         });
         let snapshot = target.snapshot()?;
         snapshot.check_access()?;

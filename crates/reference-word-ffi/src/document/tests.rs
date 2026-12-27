@@ -192,7 +192,11 @@ impl Properties for Fake {
     }
     fn flag(&self, key: &'static str) -> Result<bool, Failure> {
         match (self.kind, key) {
-            ("ActiveDocument", "ReadOnly" | "TrackRevisions") | ("field", "Locked") => Ok(false),
+            ("ActiveDocument", "ReadOnly" | "TrackRevisions") => Ok(false),
+            ("field", "Locked") => Ok(matches!(
+                (self.index, self.sheet.reason.get()),
+                (0, "locked-citation") | (1, "locked-bibliography") | (_, "locked-all")
+            )),
             ("source", "Cited") => {
                 let source = xml::parse_source(&self.sheet.sources.borrow()[self.index])
                     .map_err(|_| Failure::InvalidValue)?;
@@ -885,6 +889,172 @@ fn pair() -> Result<Cluster, Blocked> {
             ..Default::default()
         },
     })
+}
+
+#[test]
+fn recovery_does_not_require_the_edited_field_or_its_original_caret() -> Result<(), Interrupted> {
+    let app = Fake::app();
+    let target = Target::open(app.clone())?;
+    let mut session = Session::default();
+    commit(
+        &mut session,
+        1,
+        &target,
+        &target.snapshot()?,
+        Action::Cite(pair()?),
+    )?;
+    app.sheet.position.set(Some(12));
+    let edit = Target::open(app.clone())?.at_citation();
+    let initial = edit.snapshot()?;
+    let mut changed = pair()?;
+    changed.works.reverse();
+    app.sheet.reason.set("replace-during-update");
+    assert_eq!(
+        commit(&mut session, 2, &edit, &initial, Action::Edit(changed)),
+        Err(Interrupted {
+            cause: Blocked::DocumentChanged,
+            progress: Some((0, 1))
+        })
+    );
+    // The old identity must still be required for any new edit.
+    assert_eq!(edit.snapshot(), Err(Blocked::DocumentChanged));
+    let counts = edit.recovery_snapshot()?;
+    counts.check_access()?;
+    assert_eq!(counts.citations[0].1, "SCR2");
+    app.sheet.position.set(None);
+    assert_eq!(edit.snapshot(), Err(Blocked::UnsupportedFields));
+    edit.recovery_snapshot()?.check_access()?;
+    app.sheet.fields.borrow_mut().clear();
+    let empty = edit.recovery_snapshot()?;
+    assert!(empty.citations.is_empty());
+    assert_eq!(edit.recovery_snapshot()?, empty);
+    assert_eq!(edit.refresh_citations(), Err(Blocked::DocumentChanged));
+    assert_eq!(*app.sheet.updates.borrow(), [0]);
+    app.sheet.reason.set("switched");
+    assert_eq!(edit.recovery_snapshot(), Err(Blocked::DocumentChanged));
+    Ok(())
+}
+
+#[test]
+fn csl_locks_on_either_field_block_edits_and_refresh_after_preview() -> Result<(), Interrupted> {
+    let app = Fake::app();
+    let target = Target::open(app.clone())?;
+    let mut session = Session::default();
+    commit(
+        &mut session,
+        1,
+        &target,
+        &target.snapshot()?,
+        Action::Cite(pair()?),
+    )?;
+    commit(
+        &mut session,
+        2,
+        &target,
+        &target.snapshot()?,
+        Action::Bibliography,
+    )?;
+    let codes = app.sheet.fields.borrow().clone();
+    let before = target.snapshot()?;
+    app.sheet.position.set(Some(12));
+    let edit = Target::open(app.clone())?.at_citation();
+    let selected = edit.snapshot()?;
+    let mut changed = pair()?;
+    changed.works.push(work(3, "Third")?);
+    for reason in ["locked-citation", "locked-bibliography"] {
+        app.sheet.reason.set(reason);
+        app.sheet.position.set(Some(12));
+        let blocked = Err(Interrupted {
+            cause: Blocked::UnsupportedFields,
+            progress: None,
+        });
+        assert_eq!(
+            commit(
+                &mut session,
+                3,
+                &edit,
+                &selected,
+                Action::Edit(changed.clone())
+            ),
+            blocked
+        );
+        app.sheet.position.set(None);
+        assert_eq!(
+            commit(&mut session, 4, &target, &before, Action::Refresh),
+            blocked
+        );
+    }
+    assert_eq!(*app.sheet.fields.borrow(), codes);
+    assert_eq!(app.sheet.sources.borrow().len(), 2);
+    assert!(app.sheet.updates.borrow().is_empty());
+    Ok(())
+}
+
+#[test]
+fn pdf_reads_locked_owned_fields_but_never_arms_a_write() -> Result<(), Interrupted> {
+    let app = Fake::app();
+    let target = Target::open(app.clone())?;
+    let mut session = Session::default();
+    commit(
+        &mut session,
+        1,
+        &target,
+        &target.snapshot()?,
+        Action::Cite(pair()?),
+    )?;
+    commit(
+        &mut session,
+        2,
+        &target,
+        &target.snapshot()?,
+        Action::Bibliography,
+    )?;
+    app.sheet.position.set(Some(12));
+    let pdf = Target::open(app.clone())?.for_pdf();
+    let original = app.sheet.fields.borrow().clone();
+    for state in ["locked-all", ""] {
+        app.sheet.reason.set(state);
+        let model = pdf.snapshot()?;
+        model.check_access()?;
+        assert_eq!(pdf.cluster(&model)?, pair()?);
+        let citation = Citation::new(vec!["SCR2".into()], Options::default())?;
+        assert_eq!(pdf.cite(&citation), Err(Blocked::ReadOnly));
+        assert_eq!(
+            pdf.apply(&Step::UpdateBibliography, None),
+            Err(Blocked::ReadOnly)
+        );
+        assert_eq!(pdf.refresh_citations(), Err(Blocked::ReadOnly));
+        assert_eq!(pdf.retarget("SCR1", "SCR2"), Err(Blocked::ReadOnly));
+    }
+    assert_eq!(*app.sheet.fields.borrow(), original);
+    assert!(app.sheet.updates.borrow().is_empty());
+    app.sheet.reason.set("locked-all");
+    let before = pdf.snapshot()?;
+    app.sheet.reason.set("");
+    assert_eq!(pdf.cluster(&before), Err(Blocked::DocumentChanged));
+    app.sheet.reason.set("revision");
+    assert_eq!(pdf.snapshot()?.check_access(), Err(Blocked::TrackedChanges));
+    app.sheet.reason.set("protected-view");
+    assert_eq!(pdf.snapshot(), Err(Blocked::Protected));
+    app.sheet.reason.set("locked-all");
+    let before = pdf.snapshot()?;
+    app.sheet.position.set(None);
+    assert_eq!(pdf.cluster(&before), Err(Blocked::UnsupportedFields));
+    Ok(())
+}
+
+#[test]
+fn locked_manual_field_does_not_grant_pdf_access() -> Result<(), Blocked> {
+    let app = Fake::app();
+    app.sheet.sources.borrow_mut().push(
+        r#"<b:Source xmlns:b="http://schemas.openxmlformats.org/officeDocument/2006/bibliography"><b:Tag>SCR1</b:Tag></b:Source>"#.into()
+    );
+    app.sheet.fields.borrow_mut().push(" CITATION SCR1 ".into());
+    app.sheet.position.set(Some(12));
+    app.sheet.reason.set("locked-all");
+    let pdf = Target::open(app)?.for_pdf();
+    assert_eq!(pdf.cluster(&pdf.snapshot()?), Err(Blocked::MissingSource));
+    Ok(())
 }
 
 #[test]
