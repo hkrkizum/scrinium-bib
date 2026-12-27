@@ -4,8 +4,9 @@
 mod state;
 
 use self::state::{Binding, verified};
+use crate::word_picker::Selection;
 use reference_storage::SqliteStore;
-use reference_word::protocol::{Choice, Mode, Request, Work};
+use reference_word::protocol::{Choice, Mode, Request};
 use scrinium_word::{Reply, receive, registration};
 use std::{cell::Cell, env, io, path::Path, rc::Rc, time::Duration};
 
@@ -43,28 +44,41 @@ pub(crate) fn pick() -> io::Result<()> {
     let Ok(opened) = checked_binding(None) else {
         return answer(&request, reply, Choice::Unavailable);
     };
+    let mode = request.mode();
+    if mode == Mode::Pdf {
+        let Some(paths) = crate::word_pdf::resolve(&opened.1, &opened.2, &request) else {
+            return answer(&request, reply, Choice::Unavailable);
+        };
+        answer(&request, reply, Choice::Opened)?;
+        crate::word_pdf::show(paths);
+        return Ok(());
+    }
+    let initial = if mode == Mode::Edit {
+        let Some(existing) = request
+            .cluster()
+            .and_then(|c| Selection::existing(&opened.1, &opened.2, c))
+        else {
+            return answer(&request, reply, Choice::Unavailable);
+        };
+        existing
+    } else {
+        Selection::default()
+    };
     let result = Rc::new(Cell::new(None));
     let completion = result.clone();
     crate::word_picker::run(
         opened.1.clone(),
         request.document().to_owned(),
         request.position(),
-        request.mode() == Mode::Correct,
+        mode,
+        initial,
         move |selected| {
-            let choice = match (checked_binding(Some(&opened)), selected) {
-                (Err(_), _) => Choice::Unavailable,
-                (_, None) => Choice::Cancelled,
-                (Ok(binding), Some(item)) => {
-                    let unchanged = SqliteStore::read_selection(&binding.1, &[item.id])
-                        .is_ok_and(|rows| rows.first() == Some(&item));
-                    if unchanged {
-                        Work::new(&binding.2, &item)
-                            .map(Choice::Selected)
-                            .unwrap_or(Choice::Unavailable)
-                    } else {
-                        Choice::Unavailable
-                    }
-                }
+            let choice = match selected {
+                None => Choice::Cancelled,
+                Some(selection) => match checked_binding(Some(&opened)) {
+                    Ok(binding) => selection.choice(&binding.1, &binding.2, mode),
+                    Err(_) => Choice::Unavailable,
+                },
             };
             completion.set(Some(answer(&request, reply, choice)));
         },

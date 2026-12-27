@@ -53,9 +53,10 @@ library = [
   "dep:reference-domain",
   "dep:reference-import",
   "dep:reference-storage",
+  "dep:reference-word",
   "dep:tempfile",
 ]
-word = ["library", "dep:reference-word", "dep:reference-word-ffi"]
+word = ["library", "dep:reference-word-ffi"]
 
 [build-dependencies]
 embed-resource = "3"
@@ -76,6 +77,7 @@ reference-domain = { optional = true, path = "../../crates/reference-domain", ve
 reference-import = { optional = true, path = "../../crates/reference-import", version = "0.1.0" }
 reference-pdf = { optional = true, path = "../../crates/reference-pdf", version = "0.1.0" }
 reference-storage = { optional = true, path = "../../crates/reference-storage", version = "0.1.0" }
+reference-word = { optional = true, path = "../../crates/reference-word", version = "0.1.0" }
 reqwest = { default-features = false, features = [
   "blocking",
   "rustls-tls-native-roots",
@@ -94,7 +96,6 @@ incremental = false
 
 [target.'cfg(windows)'.dependencies]
 clipboard-win      = { optional = true, version = "=5.5.0" }
-reference-word     = { optional = true, path = "../../crates/reference-word", version = "0.1.0" }
 reference-word-ffi = { optional = true, path = "../../crates/reference-word-ffi", version = "0.1.0" }
 
 # Upstream fix for RUSTSEC-2026-0194 and -0195 until the next crates.io release.

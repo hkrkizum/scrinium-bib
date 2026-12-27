@@ -76,11 +76,11 @@ fn stale_search_and_in_flight_confirmation_never_accept_a_previous_row() -> Test
     session.accept(latest, lookup(&path, ""));
     session.move_by(-1);
     let picked = session.current().ok_or("row")?.clone();
-    assert!(verify(&path, &picked));
+    assert!(verify(&path, std::slice::from_ref(&picked)));
     session.begin();
     assert!(session.current().is_none());
     SqliteStore::open_existing(&path)?.move_to_trash(&[picked.id])?;
-    assert!(!verify(&path, &picked));
+    assert!(!verify(&path, std::slice::from_ref(&picked)));
     Ok(())
 }
 
@@ -137,4 +137,110 @@ fn shows_the_active_library_and_document_without_private_paths() {
     );
     assert_ne!(label("insert"), "insert");
     assert_ne!(label("cancel"), "cancel");
+}
+
+const LIBRARY: &str = "0123456789abcdef0123456789abcdef";
+
+#[test]
+fn editing_requires_original_sources_and_rechecks_only_retained_items() -> Test {
+    use reference_word::protocol::{Choice, Cluster, Work};
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite3");
+    fixture(&path)?;
+    let first = lookup(&path, "sky")?.works.pop().ok_or("sky")?;
+    let mut store = SqliteStore::open_existing(&path)?;
+    let mut second = first.bibliography.clone();
+    second.title = "Aurora".into();
+    let added = store
+        .insert(&CitationKey::new("dawn").ok_or("key")?, &second)?
+        .ok_or("duplicate")?;
+    let work = lookup(&path, "dawn")?.works.pop().ok_or("dawn")?;
+    let original = Cluster {
+        works: vec![Work::new(LIBRARY, &work)?, Work::new(LIBRARY, &first)?],
+        options: Options {
+            page: "12-13".into(),
+            prefix: "see ".into(),
+            suffix: " and others".into(),
+            suppress_author: true,
+            suppress_year: true,
+            suppress_title: true,
+        },
+    };
+    let mut edit = Selection::existing(&path, LIBRARY, &original).ok_or("edit")?;
+    assert_eq!(edit.works, [work, first.clone()]);
+    assert_eq!(edit.options, original.options);
+    assert!(Selection::existing(&path, "1123456789abcdef0123456789abcdef", &original).is_none());
+    assert_eq!(
+        edit.choice(&path, LIBRARY, Mode::Correct),
+        Choice::Unavailable
+    );
+    edit.works.remove(0);
+    store.move_to_trash(&[added])?;
+    assert!(Selection::existing(&path, LIBRARY, &original).is_none());
+    let Choice::Cite(cluster) = edit.choice(&path, LIBRARY, Mode::Edit) else {
+        return Err("removed references must not block an edit".into());
+    };
+    assert_eq!(cluster.works, vec![Work::new(LIBRARY, &first)?]);
+    assert_eq!(cluster.options, original.options);
+    edit.options = Options::default();
+    assert!(matches!(
+        edit.choice(&path, LIBRARY, Mode::Correct),
+        Choice::Selected(_)
+    ));
+    store.move_to_trash(&[first.id])?;
+    assert_eq!(edit.choice(&path, LIBRARY, Mode::Edit), Choice::Unavailable);
+    Ok(())
+}
+
+#[test]
+fn invalid_modifiers_are_not_silently_changed() {
+    for input in [
+        "a\\b".to_owned(),
+        "\"".to_owned(),
+        "a\nb".to_owned(),
+        "x".repeat(97),
+    ] {
+        assert!(
+            Options {
+                suffix: input,
+                ..Default::default()
+            }
+            .validate()
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn pdf_is_resolved_only_from_a_live_bound_record() -> Test {
+    use reference_storage::{AttachmentMode, AttachmentRole};
+    use reference_word::protocol::{Cluster, Request, Work};
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite3");
+    fixture(&path)?;
+    let library = SqliteStore::bind_word(&path)?;
+    let row = lookup(&path, "sky")?.works.pop().ok_or("sky")?;
+    let cluster = Cluster {
+        works: vec![Work::new(&library, &row)?],
+        options: Options::default(),
+    };
+    let request = Request::existing(42, Mode::Pdf, "sample.docx", 1, cluster.clone())?;
+    let resolve = |identity: &str, req: &Request| crate::word_pdf::resolve(&path, identity, req);
+    assert!(resolve(&library, &request).is_none());
+    let pdf = dir.path().join("main.pdf");
+    fs::write(&pdf, b"%PDF-1.7 version")?;
+    let mut db = SqliteStore::open_existing(&path)?;
+    let item = db.attach(row.id, &pdf, AttachmentRole::Main, AttachmentMode::Managed)?;
+    assert_eq!(resolve(&library, &request), Some(vec![item.path]));
+    assert!(resolve(LIBRARY, &request).is_none());
+    assert!(
+        resolve(
+            &library,
+            &Request::existing(42, Mode::Edit, "sample.docx", 1, cluster)?
+        )
+        .is_none()
+    );
+    db.move_to_trash(&[row.id])?;
+    assert!(resolve(&library, &request).is_none());
+    Ok(())
 }

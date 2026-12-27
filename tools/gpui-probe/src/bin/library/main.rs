@@ -35,6 +35,8 @@ mod view;
 mod viewer;
 #[cfg(all(windows, target_arch = "x86_64", feature = "word"))]
 mod word;
+#[cfg(any(test, all(windows, target_arch = "x86_64", feature = "word")))]
+mod word_pdf;
 #[cfg(any(
     debug_assertions,
     all(windows, target_arch = "x86_64", feature = "word"),
@@ -1041,9 +1043,7 @@ fn main() {
         .is_some_and(|a| a == "--word-picker-preview")
     {
         if let Some(path) = std::env::args_os().nth(2) {
-            word_picker::run(path.into(), "Example.docx".into(), 42, false, |result| {
-                println!("word-selection={}", result.map_or(0, |r| r.id.0));
-            });
+            word_picker::preview(path.into());
         }
         return;
     }
