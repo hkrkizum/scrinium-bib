@@ -18,8 +18,8 @@ def "main plan" []: nothing -> nothing {
     dist plan --tag (release-tag)
 }
 
-# cargo-dist runs this command once per target. Only expose the executables
-# after both builds and all dependency checks have succeeded.
+# cargo-dist runs this command once per target. Only expose the executable
+# after the build and all dependency checks have succeeded.
 def "main stage" []: nothing -> nothing {
     let target = $env.CARGO_DIST_TARGET
     if $target != $env.SCRINIUM_DIST_TARGET? {
@@ -27,21 +27,17 @@ def "main stage" []: nothing -> nothing {
     }
     let linux = $target == x86_64-unknown-linux-gnu
     let platform = if $linux { "linux" } else { "windows" }
-    let cli = if $linux { "x86_64-unknown-linux-musl" } else { $target }
     let ext = if $linux { "" } else { ".exe" }
     let flags = if $linux { ["--system-linux"] } else { [] }
-    nu --no-config-file scripts/build.nu $platform
     nu --no-config-file scripts/build.nu $platform --library ...$flags
 
     try {
         let gui_dir = cargo metadata --locked --no-deps --format-version 1 --manifest-path tools/gpui-probe/Cargo.toml | from json | get target_directory
-        let cli_dir = cargo metadata --locked --no-deps --format-version 1 | from json | get target_directory
         let output = $gui_dir | path join $target release
         let runtime = if $linux { "libpdfium.so" } else { "pdfium.dll" }
         mkdir target/dist-stage/pdfium
         cp ($output | path join pdfium $runtime) target/dist-stage/pdfium
         python3 tools/gpui-probe/notices.py --document target/dist-stage/LICENSES.txt
-        cp ($cli_dir | path join $cli release $"reference-cli($ext)") target/dist-stage
         cp ($output | path join $"scrinium-bib($ext)") target/dist-stage
     } catch {|err|
         error make --unspanned $"Failed to stage distribution: ($err.msg)"
@@ -70,7 +66,7 @@ def verify [platform: string]: nothing -> nothing {
         }
         let ext = if $linux { "" } else { ".exe" }
         let runtime = if $linux { "libpdfium.so" } else { "pdfium.dll" }
-        let expected = [$"scrinium-bib($ext)" $"reference-cli($ext)" pdfium LICENSES.txt] | sort
+        let expected = [$"scrinium-bib($ext)" pdfium LICENSES.txt] | sort
         if (ls --all $root | get name | path basename | sort) != $expected {
             error make --unspanned $"Unexpected contents in ($file)"
         }

@@ -135,26 +135,16 @@ def check_notices(gui, work):
 
 def check_bundle(root, work):
     suffix = ".exe" if os.name == "nt" else ""
-    cli = root / ("reference-cli" + suffix)
     gui = root / ("scrinium-bib" + suffix)
-    for binary in (cli, gui):
-        require(binary.is_file(), f"Missing {binary.name} in package root")
+    require(gui.is_file(), f"Missing {gui.name} in package root")
     runtime = "pdfium.dll" if os.name == "nt" else "libpdfium.so"
     require(
         {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
-        == {gui.name, cli.name, "LICENSES.txt", f"pdfium/{runtime}"},
+        == {gui.name, "LICENSES.txt", f"pdfium/{runtime}"},
         "Unexpected files in release",
     )
     check_notices(gui, work)
     check_citation_styles(gui, work)
-    usage = subprocess.run(
-        [cli], check=False, cwd=work, input=b"", capture_output=True, timeout=10
-    )
-    require(
-        usage.returncode == 1 and b"usage: reference-cli benchmark" in usage.stderr,
-        "CLI did not report the expected usage",
-    )
-
     check_pdf_worker(gui, work)
 
 
@@ -212,4 +202,4 @@ if __name__ == "__main__":
     else:
         with TemporaryDirectory() as work:
             check_bundle(root, work)
-        print("CLI usage, citation styles, attribution and PDF worker checks passed")
+        print("Citation styles, attribution and PDF worker checks passed")

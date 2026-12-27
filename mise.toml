@@ -326,11 +326,11 @@ description = "Validate the release tag, archive names and planned contents"
 run         = "nu --no-config-file scripts/test-dist.nu"
 
 [tasks."dist:windows"]
-description = "Package and verify the Windows x64 desktop app and CLI"
+description = "Package and verify the Windows x64 desktop app"
 run         = "nu --no-config-file scripts/dist.nu windows"
 
 [tasks."dist:linux"]
-description = "Package and verify the Linux x64 desktop app and CLI"
+description = "Package and verify the Linux x64 desktop app"
 run         = "nu --no-config-file scripts/dist.nu linux"
 
 [tasks."fmt:python"]

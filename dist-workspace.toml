@@ -1,9 +1,9 @@
-# A single release spans the Cargo workspace and the standalone GPUI app.
+# Only the desktop application is distributed.
 [workspace]
 members = ["dist:."]
 
 [package]
-binaries      = ["scrinium-bib", "reference-cli"]
+binaries      = ["scrinium-bib"]
 build-command = ["nu", "--no-config-file", "scripts/dist.nu", "stage"]
 license       = "MIT"
 name          = "scrinium-bib"

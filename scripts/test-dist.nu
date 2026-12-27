@@ -38,7 +38,6 @@ def main []: nothing -> nothing {
         let expected = [
             LICENSES.txt
             pdfium
-            $"reference-cli($pair.suffix)"
             $"scrinium-bib($pair.suffix)"
         ]
         if ($artifact.assets.path | sort) != ($expected | sort) or $artifact.checksum != $"($pair.file).sha256" {

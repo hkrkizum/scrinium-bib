@@ -11,13 +11,12 @@
 
 **展開したフォルダーごと移動し，通常は `scrinium-bib` を起動してください。** PDF を表示するには，本体と同じ階層に `pdfium/` フォルダーが必要です。出力スタイルと言語データはアプリに組み込まれ，初回からオフラインで使えます。
 
-開発版の配布物は次の 4 ファイルです。v0.5.2 までに同梱していた複数のライセンス文書は，旧版を再配布する際にはそのまま残してください。
+開発版の配布物は次の 3 ファイルです。計測用の `reference-cli` は開発環境で `mise run perf:library` から実行できます。v0.5.2 までに同梱していた複数のライセンス文書は，旧版を再配布する際にはそのまま残してください。
 
 | Windows | Linux | 用途 |
 | --- | --- | --- |
 | `scrinium-bib.exe` | `scrinium-bib` | アプリ本体 |
 | `pdfium/pdfium.dll` | `pdfium/libpdfium.so` | PDF の描画，文字選択と検索 |
-| `reference-cli.exe` | `reference-cli` | 合成データで性能を測るツール |
 | `LICENSES.txt` | `LICENSES.txt` | アプリ本体，CSL，PDFium とその第三者ソフトウェアの権利表示 |
 
 再配布する場合は `LICENSES.txt` を含めてください。「ライブラリ」→「OSSライセンス」でも同じ本文を読めます。アプリ内では，さらに Rust の依存ライブラリを名前で検索できます。
@@ -82,9 +81,9 @@ mise run dist:windows
 mise run dist:linux
 ```
 
-[配布設定](../dist-workspace.toml)は，独立した二つの Cargo ワークスペースを一つの製品として扱います。Nix が提供する cargo-dist の `dist` コマンドから[既存のビルド処理](../scripts/build.nu)を呼び出し，GUI，CLI，PDFium をまとめます。同じ作業ツリーでは順番に実行してください。
+[配布設定](../dist-workspace.toml)は，デスクトップアプリの配布物を定義します。Nix が提供する cargo-dist の `dist` コマンドから[既存のビルド処理](../scripts/build.nu)を呼び出し，GUI と PDFium をまとめます。同じ作業ツリーでは順番に実行してください。
 
-[パッケージ検査](../scripts/dist.nu)では `target/distrib/` のアーカイブを一時ディレクトリに展開し，SHA-256，実行ファイル，依存ライブラリ，PDFium のライセンスを確認します。Linux の GUI はシステムのローダーで動作し，CLI は musl を静的リンクした実行ファイルです。Linux では展開直後に，Windows では Actions の Windows ランナーで，[合成 PDF による動作確認](../tests/test_distribution.py)を実行します。CLI の引数処理，PDF の描画，文字抽出，文字位置と検索を確認します。
+[パッケージ検査](../scripts/dist.nu)では `target/distrib/` のアーカイブを一時ディレクトリに展開し，SHA-256，実行ファイル，依存ライブラリ，PDFium のライセンスを確認します。Linux の GUI はシステムのローダーで動作します。Linux では展開直後に，Windows では Actions の Windows ランナーで，[合成 PDF による動作確認](../tests/test_distribution.py)を実行します。PDF の描画，文字抽出，文字位置と検索を確認します。
 
 権利表示の検査では，`LICENSES.txt` と実行ファイルから取り出した本文を配布元の原文と照合します。さらに `scrinium-bib --check-citation-styles` で，一時フォルダーを使って 6 系統の本文引用と参考文献を生成します。個人の設定やデータベースには触れません。GitHub が提供する Windows ランナーでは専用の検査を有効にして，日本語を含む標準テキストと，斜体・上付きの HTML を同時にクリップボードへ書き込み，両形式を読み戻します。
 
