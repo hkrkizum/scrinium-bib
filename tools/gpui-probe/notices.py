@@ -50,7 +50,7 @@ def dependencies(graph):
         pkg = packages[key]
         if any("proc-macro" in target["kind"] for target in pkg["targets"]):
             continue
-        if pkg["source"]:
+        if pkg["source"] or pkg["name"] == "zbus":
             yield pkg
         for dep in nodes[key]["deps"]:
             if any(edge["kind"] is None for edge in dep["dep_kinds"]):

@@ -12,6 +12,27 @@ import notices
 
 
 class Notices(unittest.TestCase):
+    def test_vendored_linux_dbus_license_is_included(self):
+        root = notices.HERE.parents[1] / "third_party/zbus"
+        pkg = {
+            "id": "zbus@5.19.0",
+            "name": "zbus",
+            "version": "5.19.0",
+            "source": None,
+            "manifest_path": str(root / "Cargo.toml"),
+            "targets": [{"kind": ["lib"]}],
+            "license": "MIT",
+            "license_file": None,
+        }
+        graph = {
+            "resolve": {"root": pkg["id"], "nodes": [{"id": pkg["id"], "deps": []}]},
+            "packages": [pkg],
+        }
+        self.assertEqual(
+            dict(notices.entries(graph)).get("zbus 5.19.0 - MIT"),
+            (root / "LICENSE").read_text(encoding="utf-8"),
+        )
+
     def test_dll_adds_its_own_versions_without_repeating_shared_crates(self):
         def graph(version):
             pkg = {
