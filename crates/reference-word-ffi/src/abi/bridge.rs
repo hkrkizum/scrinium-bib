@@ -36,6 +36,17 @@ fn message(key: &str) -> &'static str {
         .unwrap_or("Scrinium Word")
 }
 
+fn explanation(target: &Target, reason: Blocked) -> &'static str {
+    if matches!(
+        reason,
+        Blocked::UnsupportedFields | Blocked::DocumentChanged
+    ) && let Some(key) = target.diagnostic()
+    {
+        return message(key);
+    }
+    message(&format!("{reason:?}"))
+}
+
 fn dialog(text: &str, confirm: bool) -> bool {
     let style = if confirm {
         MB_YESNO | MB_DEFBUTTON2
@@ -65,6 +76,7 @@ struct Operation {
     id: u64,
     target: Rc<Target>,
     snapshot: Snapshot,
+    recheck: Cell<Option<(usize, usize)>>,
 }
 
 struct Waiting {
@@ -143,11 +155,24 @@ impl Link {
             if command != probe::REFRESH {
                 return Err(Blocked::Reconcile(id));
             }
-            let snapshot = match target.recovery_snapshot() {
+            let snapshot = match target
+                .recovery_snapshot()
+                .and_then(|s| s.check_readback().map(|()| s))
+            {
                 Ok(snapshot) => snapshot,
-                Err(_) => return Err(Blocked::Reconcile(id)),
+                Err(reason) => {
+                    self.check()?;
+                    dialog(
+                        &format!(
+                            "{}\n{}",
+                            explanation(&target, reason),
+                            message("StillPending")
+                        ),
+                        false,
+                    );
+                    return Ok(false);
+                }
             };
-            snapshot.check_access()?;
             let text = format!(
                 "{}\n{}\n{}  {} / {} / {}",
                 target.name(),
@@ -175,14 +200,21 @@ impl Link {
             probe::PDF => target.for_pdf(),
             _ => target,
         });
-        let snapshot = target.snapshot()?;
-        snapshot.check_access()?;
+        let snapshot = match target.snapshot().and_then(|s| s.check_access().map(|()| s)) {
+            Ok(snapshot) => snapshot,
+            Err(reason) => {
+                self.check()?;
+                dialog(explanation(&target, reason), false);
+                return Ok(false);
+            }
+        };
         self.check()?;
         let operation = Operation {
             link: self.clone(),
             id,
             target,
             snapshot,
+            recheck: Cell::default(),
         };
         match command {
             probe::INSERT | probe::CORRECT | probe::EDIT | probe::PDF => {
@@ -315,20 +347,40 @@ impl Operation {
                 self.link
                     .pending
                     .replace(Some((self.id, self.target.clone())));
-                if self.link.live.get() {
-                    dialog(
-                        &format!(
-                            "{}\n{}  {done} / {total}\n{}",
-                            message(&format!("{:?}", interrupted.cause)),
-                            message("Progress"),
-                            message("Pending")
-                        ),
-                        false,
-                    );
+                if done + 1 == total && self.target.awaiting_readback() {
+                    self.recheck.set(Some((done, total)));
+                } else {
+                    self.interrupted(interrupted.cause, done, total);
                 }
             } else {
                 return Err(interrupted.cause);
             }
+        }
+        Ok(())
+    }
+
+    fn interrupted(&self, cause: Blocked, done: usize, total: usize) {
+        if self.link.live.get() {
+            dialog(
+                &format!(
+                    "{}\n{}  {done} / {total}\n{}",
+                    explanation(&self.target, cause),
+                    message("Progress"),
+                    message("Pending")
+                ),
+                false,
+            );
+        }
+    }
+
+    fn recheck_insert(&self, done: usize, total: usize) -> Result<(), Blocked> {
+        self.link.check()?;
+        if let Err(cause) = self.target.recheck_insert() {
+            self.interrupted(cause, done, total);
+        } else {
+            self.link.check()?;
+            self.link.session.borrow_mut().confirm(self.id)?;
+            self.link.pending.take();
         }
         Ok(())
     }
@@ -345,6 +397,9 @@ fn stop(id: usize) {
 fn poll(id: usize) {
     let ready = WAITING.with_borrow_mut(|slot| {
         let job = slot.as_ref().filter(|job| job.timer == id)?;
+        if job.operation.recheck.get().is_some() {
+            return Some((slot.take()?, None));
+        }
         let reply = if job.started.elapsed() >= TIMEOUT {
             Err(OFFLINE)
         } else {
@@ -354,12 +409,29 @@ fn poll(id: usize) {
                 Err(TryRecvError::Disconnected) => Err(OFFLINE),
             }
         };
-        Some((slot.take()?, reply))
+        Some((slot.take()?, Some(reply)))
     });
     if let Some((job, reply)) = ready {
+        let op = &job.operation;
+        let result = if let Some(reply) = reply {
+            reply.and_then(|choice| op.chosen(job.mode, choice))
+        } else if let Some((done, total)) = op.recheck.take() {
+            op.recheck_insert(done, total)
+        } else {
+            Err(OFFLINE)
+        };
+        // Return to Word's message loop before one read-only verification.
+        // Keep busy and pending set. The picker response is never replayed.
+        if let Some((done, total)) = op.recheck.get()
+            && op.link.live.get()
+        {
+            if WAITING.with_borrow(Option::is_none) {
+                WAITING.set(Some(job));
+                return;
+            }
+            op.interrupted(Blocked::Busy, done, total);
+        }
         stop(id);
-        let op = job.operation;
-        let result = reply.and_then(|choice| op.chosen(job.mode, choice));
         op.link.finish(result);
     }
 }

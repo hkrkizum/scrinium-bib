@@ -65,6 +65,8 @@ fn foreign_or_unclassified_fields_are_not_updated() {
 // No unlisted read or write is accepted.
 #[derive(Default)]
 struct Sheet {
+    controls: Cell<bool>,
+    shift: Cell<i32>,
     position: Cell<Option<i32>>,
     live: std::rc::Rc<Cell<bool>>,
     reason: Cell<&'static str>,
@@ -117,6 +119,8 @@ impl Properties for Fake {
             ) => key,
             ("Selection" | "ActiveWindow", "Document") => "ActiveDocument",
             ("Selection", "Range") => "cursor",
+            ("control", "Range") => "control-range",
+            ("control-range", "Fields") => "control-fields",
             (
                 "ActiveDocument",
                 "StoryRanges" | "ContentControls" | "Bibliography" | "Fields" | "Revisions",
@@ -125,6 +129,8 @@ impl Properties for Fake {
             ("body" | "header" | "next", "Fields" | "Revisions" | "ContentControls") => {
                 if self.kind != "body" && key == "Fields" {
                     "other_fields"
+                } else if self.kind != "body" && key == "ContentControls" {
+                    "other-controls"
                 } else if self.kind == "next" && key == "Revisions" {
                     "tail_changes"
                 } else {
@@ -148,9 +154,15 @@ impl Properties for Fake {
             ("StoryRanges", "Count") => 2,
             ("Fields", "Count") => self.sheet.fields.borrow().len() as i32,
             ("Sources", "Count") => self.sheet.sources.borrow().len() as i32,
+            ("ContentControls", "Count") if self.sheet.controls.get() => {
+                self.sheet.fields.borrow().len() as i32
+            }
             ("ContentControls", "Count") => i32::from(self.sheet.reason.get() == "wrapped"),
+            ("other-controls", "Count") => 0,
+            ("control-fields", "Count") => 1,
+            ("control-range", "StoryType") => 1,
             ("other_fields" | "nested" | "Revisions", "Count") => 0,
-            ("code", "Start") => 6 + self.index as i32 * 10,
+            ("code", "Start") => 6 + self.index as i32 * 10 + self.sheet.shift.get(),
             ("code", "End") => 9 + self.index as i32 * 10,
             ("result", "Start") => {
                 if self.sheet.reason.get() == "ambiguous" {
@@ -172,11 +184,15 @@ impl Properties for Fake {
             ("header" | "next", "StoryType") => 7,
             ("body" | "header" | "next", "Start") => 0,
             ("body" | "header" | "next", "End") => 100,
+            ("Selection", "End") if self.sheet.reason.get() == "selected-result" => {
+                4 + self.sheet.fields.borrow().len() as i32 * 10
+            }
             ("Selection" | "cursor", "Start" | "End") => self
                 .sheet
                 .position
                 .get()
                 .unwrap_or_else(|| 5 + self.sheet.fields.borrow().len() as i32 * 10),
+            ("Selection", "Type") if self.sheet.reason.get() == "selected-result" => 2,
             ("Selection", "Type") => 1,
             ("ActiveDocument", "ProtectionType") => -1,
             ("phantom", "Type") => BIBLIOGRAPHY,
@@ -193,11 +209,17 @@ impl Properties for Fake {
     fn flag(&self, key: &'static str) -> Result<bool, Failure> {
         match (self.kind, key) {
             ("ActiveDocument", "ReadOnly" | "TrackRevisions") => Ok(false),
+            ("control", "LockContents" | "LockContentControl") => {
+                Ok(self.sheet.reason.get() == "locked-control")
+            }
             ("field", "Locked") => Ok(matches!(
                 (self.index, self.sheet.reason.get()),
                 (0, "locked-citation") | (1, "locked-bibliography") | (_, "locked-all")
             )),
             ("source", "Cited") => {
+                if self.sheet.reason.get() == "not-yet-cited" {
+                    return Ok(false);
+                }
                 let source = xml::parse_source(&self.sheet.sources.borrow()[self.index])
                     .map_err(|_| Failure::InvalidValue)?;
                 Ok(self.sheet.fields.borrow().iter().any(|code| {
@@ -229,6 +251,24 @@ impl Properties for Fake {
 impl Automation for Fake {
     fn text(&self, key: &'static str) -> Result<String, Failure> {
         match (self.kind, key) {
+            ("control", "ID") => Ok((self.index + 1).to_string()),
+            ("body", "WordOpenXML") => {
+                let mut body = String::new();
+                for (i, code) in self.sheet.fields.borrow().iter().enumerate() {
+                    let kind = if self.sheet.reason.get() == "wrapped" {
+                        "richText"
+                    } else if code.contains("CITATION") {
+                        "citation"
+                    } else {
+                        "bibliography"
+                    };
+                    let id = i + 1;
+                    body.push_str(&format!(r#"<w:sdt><w:sdtPr><w:id w:val="{id}"/><w:{kind}/></w:sdtPr><w:sdtContent><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>{code}</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>[Kiri, 2024]</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:sdtContent></w:sdt>"#));
+                }
+                Ok(format!(
+                    r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p>{body}</w:p></w:body></w:document>"#
+                ))
+            }
             ("body" | "header" | "next", "Text") => Ok(if self.sheet.reason.get() == "changed" {
                 "changed"
             } else {
@@ -248,9 +288,13 @@ impl Automation for Fake {
         }
     }
     fn item(&self, index: u32) -> Result<Self, Failure> {
+        if self.kind == "control-fields" && index == 1 {
+            return Ok(self.at("field"));
+        }
         Ok(Self {
             kind: match self.kind {
                 "Fields" => "field",
+                "ContentControls" => "control",
                 "Sources" => "source",
                 _ => return Err(Failure::InvalidValue),
             },
@@ -265,6 +309,9 @@ impl Automation for Fake {
         Ok((self.kind == "header").then(|| self.at("next")))
     }
     fn inside(&self, info: i32) -> Result<bool, Failure> {
+        if self.sheet.reason.get() == "in-list" {
+            return Ok(matches!(info, 42 | 45));
+        }
         let Some(position) = self.sheet.position.get() else {
             return Ok(info == 43 && self.sheet.reason.get() == "inside");
         };
@@ -272,6 +319,7 @@ impl Automation for Fake {
             43 => true,
             44 => (6..10).contains(&(position % 10)),
             45 => (0..5).contains(&(position % 10)),
+            46 => self.sheet.controls.get(),
             _ => false,
         })
     }
@@ -301,6 +349,17 @@ impl Automation for Fake {
         let mut fields = self.sheet.fields.borrow_mut();
         if self.sheet.reason.get() != "no-op" {
             fields.push(code);
+            let position = fields.len() as i32 * 10;
+            match self.sheet.reason.get() {
+                "leave-caret" => self.sheet.position.set(Some(position + 2)),
+                "select-result" => {
+                    self.sheet.position.set(Some(position));
+                    self.sheet.reason.set("selected-result");
+                }
+                "leave-in-list" => self.sheet.reason.set("in-list"),
+                "switch-after-field" => self.sheet.reason.set("switched"),
+                _ => (),
+            }
         } else {
             return Ok(self.at("phantom"));
         }
@@ -498,6 +557,104 @@ fn work(id: i64, title: &str) -> Result<Work, Blocked> {
         },
     };
     Work::new("0123456789abcdef0123456789abcdef", &reference).map_err(|_| Blocked::MissingSource)
+}
+
+#[test]
+fn word_can_leave_the_caret_or_selection_in_the_field_it_just_added() -> Result<(), Interrupted> {
+    for reason in ["leave-caret", "select-result"] {
+        let app = Fake::app();
+        let mut session = Session::default();
+        for (id, source) in [(1, 1), (2, 2), (3, 1)] {
+            app.sheet.reason.set(reason);
+            app.sheet.position.set(None);
+            let target = Target::open(app.clone())?;
+            let before = target.snapshot()?;
+            commit(
+                &mut session,
+                id,
+                &target,
+                &before,
+                Action::Cite(Cluster {
+                    works: vec![work(source, "Book")?],
+                    options: Options::default(),
+                }),
+            )?;
+            let observed = target.recovery_snapshot()?;
+            assert_eq!(observed.citations.len(), id as usize);
+            assert_eq!(observed.sources.len(), (id as usize).min(2));
+            assert!(target.snapshot().is_err());
+            assert!(
+                target
+                    .apply(&Step::AddBibliography { at: 5 }, None)
+                    .is_err()
+            );
+        }
+        app.sheet.reason.set("leave-in-list");
+        app.sheet.position.set(None);
+        let target = Target::open(app.clone())?;
+        commit(
+            &mut session,
+            4,
+            &target,
+            &target.snapshot()?,
+            Action::Bibliography,
+        )?;
+        assert_eq!(target.recovery_snapshot()?.bibliographies, 1);
+        assert!(target.snapshot().is_err());
+        app.sheet.reason.set("select-result");
+        commit(
+            &mut session,
+            5,
+            &target,
+            &target.snapshot()?,
+            Action::Insert(work(2, "Book")?),
+        )?;
+        assert_eq!(*app.sheet.updates.borrow(), [3]);
+        assert_eq!(app.sheet.fields.borrow().len(), 5);
+    }
+    Ok(())
+}
+
+#[test]
+fn changed_window_after_fields_add_still_requires_manual_reconciliation() -> Result<(), Interrupted>
+{
+    let app = Fake::app();
+    app.sheet.reason.set("switch-after-field");
+    let target = Target::open(app.clone())?;
+    let mut session = Session::default();
+    let before = target.snapshot()?;
+    assert_eq!(
+        commit(
+            &mut session,
+            1,
+            &target,
+            &before,
+            Action::Insert(work(1, "A")?)
+        ),
+        Err(Interrupted {
+            cause: Blocked::DocumentChanged,
+            progress: Some((1, 2))
+        })
+    );
+    assert!(!target.awaiting_readback());
+    assert_eq!(target.recovery_snapshot(), Err(Blocked::DocumentChanged));
+    app.sheet.reason.set("inside");
+    assert_eq!(target.recovery_snapshot()?.citations.len(), 1);
+    assert_eq!(
+        commit(
+            &mut session,
+            2,
+            &target,
+            &before,
+            Action::Insert(work(1, "A")?)
+        ),
+        Err(Interrupted {
+            cause: Blocked::Reconcile(1),
+            progress: None
+        })
+    );
+    assert_eq!(app.sheet.fields.borrow().len(), 1);
+    Ok(())
 }
 
 #[test]
@@ -729,6 +886,180 @@ fn a_window_or_field_change_during_refresh_requires_reconciliation() -> Result<(
             })
         );
         assert_eq!(*app.sheet.updates.borrow(), [0]);
+    }
+    Ok(())
+}
+
+#[test]
+fn delayed_cited_flag_can_only_trigger_one_read_and_never_a_second_write() -> Result<(), Interrupted>
+{
+    for (next, expected) in [
+        ("", Ok(())),
+        ("not-yet-cited", Err(Blocked::UnsupportedFields)),
+        ("switched", Err(Blocked::DocumentChanged)),
+        ("protected-view", Err(Blocked::Protected)),
+        ("wrong-tag", Err(Blocked::DocumentChanged)),
+    ] {
+        let app = Fake::app();
+        app.sheet.controls.set(true);
+        app.sheet.reason.set("not-yet-cited");
+        let a = work(1, "A")?;
+        app.sheet
+            .sources
+            .borrow_mut()
+            .push(a.source_xml("SCR1", None)?);
+        let mut session = Session::default();
+        let target = Target::open(app.clone())?;
+        let failure = commit(
+            &mut session,
+            1,
+            &target,
+            &target.snapshot()?,
+            Action::Insert(a),
+        );
+        assert_eq!(
+            failure,
+            Err(Interrupted {
+                cause: Blocked::UnsupportedFields,
+                progress: Some((0, 1))
+            })
+        );
+        assert!(target.awaiting_readback());
+        assert_eq!(target.diagnostic(), Some("CitedMismatch"));
+        app.sheet.reason.set(next);
+        if next == "wrong-tag" {
+            app.sheet.fields.borrow_mut()[0] = " CITATION OTHER ".to_string();
+        }
+        assert_eq!(target.recheck_insert(), expected);
+        assert!(!target.awaiting_readback());
+        assert!(target.recheck_insert().is_err());
+        assert_eq!(app.sheet.fields.borrow().len(), 1);
+        assert_eq!(app.sheet.sources.borrow().len(), 1);
+        assert!(app.sheet.updates.borrow().is_empty());
+        if expected.is_ok() {
+            session.confirm(1)?;
+            assert_eq!(target.snapshot()?.citations.len(), 1);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn failures_identify_controls_and_caret_without_disclosing_document_data() -> Result<(), Interrupted>
+{
+    let app = Fake::app();
+    let target = Target::open(app.clone())?;
+    commit(
+        &mut Session::default(),
+        1,
+        &target,
+        &target.snapshot()?,
+        Action::Insert(work(1, "A")?),
+    )?;
+    app.sheet.controls.set(true);
+    for (reason, code) in [
+        ("wrapped", "ControlXml"),
+        ("locked-control", "ControlLocked"),
+        ("inside", "CaretInField"),
+    ] {
+        app.sheet.reason.set(reason);
+        assert!(target.snapshot().and_then(|s| s.check_access()).is_err());
+        assert_eq!(target.diagnostic(), Some(code));
+        assert!(
+            include_str!("../messages.tsv")
+                .lines()
+                .any(|line| line.starts_with(&format!("{code}\t")))
+        );
+    }
+    app.sheet.reason.set("");
+    target.snapshot()?.check_access()?;
+    assert_eq!(target.diagnostic(), None);
+    Ok(())
+}
+
+#[test]
+fn at05_native_wrappers_allow_zero_of_one_case_without_duplicating_a() -> Result<(), Interrupted> {
+    for shift in [0, 1] {
+        let app = Fake::app();
+        app.sheet.controls.set(true);
+        app.sheet.shift.set(shift);
+        let a = work(1, "A")?;
+        app.sheet
+            .sources
+            .borrow_mut()
+            .push(a.source_xml("SCR1", None)?);
+        let mut session = Session::default();
+        for (i, action) in [
+            Action::Insert(a.clone()),
+            Action::Insert(work(2, "B")?),
+            Action::Insert(a),
+            Action::Bibliography,
+            Action::Refresh,
+            Action::Refresh,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            app.sheet.reason.set(if i < 3 { "leave-caret" } else { "" });
+            app.sheet.position.set(None);
+            let target = Target::open(app.clone())?;
+            commit(
+                &mut session,
+                i as u64 + 1,
+                &target,
+                &target.snapshot()?,
+                action,
+            )?;
+        }
+        let observed = Target::open(app.clone())?.snapshot()?;
+        assert_eq!(
+            (
+                observed.sources.len(),
+                observed.citations.len(),
+                observed.bibliographies
+            ),
+            (2, 3, 1)
+        );
+        app.sheet.position.set(Some(12));
+        let target = Target::open(app.clone())?.at_citation();
+        assert_eq!(
+            target.cluster(&target.snapshot()?)?.works[0].record(),
+            work(1, "A")?.record()
+        );
+        assert!(Target::open(app.clone())?.snapshot().is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn an_unverified_offset_or_lock_cannot_authorize_a_native_wrapper() -> Result<(), Interrupted> {
+    for (controls, shift, reason) in [
+        (false, 1, ""),
+        (true, 2, ""),
+        (true, 0, "locked-control"),
+        (true, 0, "wrapped"),
+    ] {
+        let app = Fake::app();
+        app.sheet.shift.set(shift);
+        app.sheet.controls.set(controls);
+        let a = work(1, "A")?;
+        app.sheet
+            .sources
+            .borrow_mut()
+            .push(a.source_xml("SCR1", None)?);
+        let target = Target::open(app.clone())?;
+        let before = target.snapshot()?;
+        app.sheet.reason.set(reason);
+        let result = commit(
+            &mut Session::default(),
+            1,
+            &target,
+            &before,
+            Action::Insert(a),
+        );
+        assert_eq!(result.err().and_then(|e| e.progress), Some((0, 1)));
+        assert!(!target.awaiting_readback());
+        assert_eq!(app.sheet.fields.borrow().len(), 1);
     }
     Ok(())
 }

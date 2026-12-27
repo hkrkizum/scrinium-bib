@@ -4,7 +4,7 @@
 use crate::{InspectionError as Failure, inspection::Properties};
 use reference_word::{Blocked, Snapshot, Source, Step, field::Citation, protocol::Cluster, xml};
 use std::{
-    cell::{Cell, OnceCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::{HashSet, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
     rc::Rc,
@@ -19,6 +19,15 @@ const BIBLIOGRAPHY: i32 = 97;
 const MAIN: i32 = 1;
 const INSERTION: i32 = 1;
 const NO_PROTECTION: i32 = -1;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Context {
+    Insert,
+    Citation,
+    // Word can leave a field selected after Fields.Add. Never use this
+    // selection as the target of a new operation.
+    Readback,
+}
 
 #[derive(Debug, PartialEq)]
 enum Field {
@@ -115,9 +124,75 @@ struct Scan<T> {
     fields: Vec<NativeCitation<T>>,
     selected: Option<usize>,
     bibliography: Option<(T, String, u32)>,
+    // Main-story field positions independently verified against Word's SDTs.
+    wrapped: HashSet<u32>,
+    issue: Option<&'static str>,
 }
 
 impl<T: Automation> Scan<T> {
+    fn reject(&mut self, key: &'static str) {
+        self.data.unsupported_fields = true;
+        self.issue.get_or_insert(key);
+    }
+
+    fn read_controls(
+        &mut self,
+        story: &T,
+        controls: &T,
+        count: u32,
+        revision: &mut DefaultHasher,
+    ) -> Result<(), Blocked> {
+        if count as usize > self.fields.len() + usize::from(self.bibliography.is_some()) {
+            self.reject("ControlCount");
+            return Ok(());
+        }
+        let mut pairs = Vec::new();
+        let mut starts = HashSet::new();
+        for i in 1..=count {
+            let control = controls.item(i)?;
+            if control.flag("LockContents")? || control.flag("LockContentControl")? {
+                self.reject("ControlLocked");
+                return Ok(());
+            }
+            let range = control.child("Range")?;
+            let fields = range.child("Fields")?;
+            if range.integer("StoryType")? != MAIN || fields.position("Count")? != 1 {
+                self.reject("ControlRange");
+                return Ok(());
+            }
+            let code = fields.item(1)?.child("Code")?;
+            let Some(start) = code.position("Start")?.checked_sub(1) else {
+                self.reject("ControlRange");
+                return Ok(());
+            };
+            let live = self
+                .fields
+                .binary_search_by_key(&start, |f| f.start)
+                .ok()
+                .map(|index| &self.fields[index].code)
+                .or_else(|| {
+                    self.bibliography
+                        .as_ref()
+                        .filter(|(_, _, at)| *at == start)
+                        .map(|(_, text, _)| text)
+                });
+            let text = code.text("Text")?;
+            if live != Some(&text) || !starts.insert(start) {
+                self.reject("ControlRange");
+                return Ok(());
+            }
+            let id = control.text("ID")?;
+            (start, &id).hash(revision);
+            pairs.push((id, text));
+        }
+        if !reference_word::native_controls::verify(&story.text("WordOpenXML")?, &pairs) {
+            self.reject("ControlXml");
+            return Ok(());
+        }
+        self.wrapped = starts;
+        Ok(())
+    }
+
     fn read_story(
         &mut self,
         story: &T,
@@ -130,7 +205,6 @@ impl<T: Automation> Scan<T> {
         story.position("End")?.hash(revision);
         story.text("Text")?.hash(revision);
         self.data.tracked_changes |= story.child("Revisions")?.position("Count")? != 0;
-        self.data.unsupported_fields |= story.child("ContentControls")?.position("Count")? != 0;
         let fields = story.child("Fields")?;
         for i in 1..=fields.position("Count")? {
             let field = fields.item(i)?;
@@ -145,13 +219,15 @@ impl<T: Automation> Scan<T> {
             if code.child("Fields")?.position("Count")? != 0
                 || field.child("Result")?.child("Fields")?.position("Count")? != 0
             {
-                self.data.unsupported_fields = true;
+                self.reject("NestedField");
             }
             let classified = classify(ty, &text, kind == MAIN);
             if matches!(classified, Ok(Field::Citation(_) | Field::Bibliography)) {
                 let locked = field.flag("Locked")?;
                 locked.hash(revision);
-                self.data.unsupported_fields |= locked && !pdf_only;
+                if locked && !pdf_only {
+                    self.reject("FieldLocked");
+                }
             }
             match classified {
                 Ok(Field::Citation(citation)) => {
@@ -175,7 +251,16 @@ impl<T: Automation> Scan<T> {
                 Ok(Field::Unrelated) => (),
                 Err(Blocked::Cwyw) => self.data.cwyw = true,
                 Err(Blocked::OtherBibliography) => self.data.other_bibliography = true,
-                Err(_) => self.data.unsupported_fields = true,
+                Err(_) => self.reject("FieldCode"),
+            }
+        }
+        let controls = story.child("ContentControls")?;
+        let count = controls.position("Count")?;
+        if count != 0 {
+            if kind == MAIN {
+                self.read_controls(story, &controls, count, revision)?;
+            } else {
+                self.reject("ControlStory");
             }
         }
         Ok(())
@@ -219,6 +304,15 @@ impl<T: Automation> Scan<T> {
     }
 }
 
+// Only created after Fields.Add returned a field. This contains no action
+// to run and can only be consumed for one more comparison on the same STA.
+struct Insertion<T> {
+    before: Scan<T>,
+    at: u32,
+    citation: Option<Citation>,
+    added: T,
+}
+
 /// Keep this target and its last checked model on the Word STA.
 pub(crate) struct Target<T> {
     app: T,
@@ -228,6 +322,8 @@ pub(crate) struct Target<T> {
     id: String,
     last: Cell<Option<Snapshot>>,
     added: Cell<Option<String>>,
+    read_later: RefCell<Option<Insertion<T>>>,
+    issue: Cell<Option<&'static str>>,
     active: Rc<Cell<bool>>,
     focus: Option<OnceCell<T>>,
     pdf_only: bool,
@@ -259,12 +355,14 @@ impl<T: Automation> Target<T> {
             id: NEXT.fetch_add(1, Ordering::Relaxed).to_string(),
             last: Cell::default(),
             added: Cell::default(),
+            read_later: RefCell::default(),
+            issue: Cell::default(),
             active: Rc::new(Cell::new(true)),
             focus: None,
             pdf_only: false,
         };
         // The command selects insertion or inspection immediately after capture.
-        target.current_selection(true)?;
+        target.current_selection(Context::Citation)?;
         Ok(target)
     }
 
@@ -305,11 +403,19 @@ impl<T: Automation> Target<T> {
         self.focus.is_some()
     }
 
-    fn selection(&self) -> Result<T, Blocked> {
-        self.current_selection(self.focus.is_some())
+    fn context(&self) -> Context {
+        if self.editing() {
+            Context::Citation
+        } else {
+            Context::Insert
+        }
     }
 
-    fn current_selection(&self, allow_citation: bool) -> Result<T, Blocked> {
+    fn selection(&self) -> Result<T, Blocked> {
+        self.current_selection(self.context())
+    }
+
+    fn current_selection(&self, context: Context) -> Result<T, Blocked> {
         self.live()?;
         Self::check_host(&self.app)?;
         self.doc.same_instance(&self.app.child("ActiveDocument")?)?;
@@ -321,15 +427,20 @@ impl<T: Automation> Target<T> {
         if self.doc.name()? != self.name {
             return Err(Blocked::DocumentChanged);
         }
-        if selection.integer("Type")? != INSERTION {
-            return Err(Blocked::Selection);
-        }
         if selection.integer("StoryType")? != MAIN {
             return Err(Blocked::OutsideBody);
         }
+        if context == Context::Readback {
+            self.live()?;
+            return Ok(selection);
+        }
+        if selection.integer("Type")? != INSERTION {
+            return Err(Blocked::Selection);
+        }
         // wdInBibliography, wdInCitation, wdInFieldCode, wdInFieldResult, wdInContentControl
         for info in [42, 43, 44, 45, 46] {
-            if (!allow_citation || matches!(info, 42 | 46)) && selection.inside(info)? {
+            if (context == Context::Insert || info == 42) && selection.inside(info)? {
+                self.issue.set(Some("CaretInField"));
                 return Err(Blocked::UnsupportedFields);
             }
         }
@@ -368,6 +479,9 @@ impl<T: Automation> Target<T> {
             }
         }
         let index = selected.ok_or(Blocked::UnsupportedFields)?;
+        if selection.inside(46)? && !scan.wrapped.contains(&scan.fields[index].start) {
+            return Err(Blocked::UnsupportedFields);
+        }
         let field = &scan.fields[index].field;
         // The first successful inspection pins the COM identity across the picker.
         identity
@@ -380,8 +494,9 @@ impl<T: Automation> Target<T> {
         Ok(self.doc.child("Bibliography")?.child("Sources")?)
     }
 
-    fn read_document(&self) -> Result<(Scan<T>, T), Blocked> {
-        let selection = self.selection()?;
+    fn read_document(&self, context: Context) -> Result<(Scan<T>, T), Blocked> {
+        self.issue.set(None);
+        let selection = self.current_selection(context)?;
         let mut result = Scan {
             data: Snapshot {
                 document_id: self.id.clone(),
@@ -395,7 +510,7 @@ impl<T: Automation> Target<T> {
                     || self.doc.child("Revisions")?.position("Count")? != 0,
                 cwyw: false,
                 other_bibliography: false,
-                unsupported_fields: self.doc.child("ContentControls")?.position("Count")? != 0,
+                unsupported_fields: false,
                 sources: vec![],
                 citations: vec![],
                 bibliographies: 0,
@@ -404,6 +519,8 @@ impl<T: Automation> Target<T> {
             fields: vec![],
             selected: None,
             bibliography: None,
+            wrapped: HashSet::new(),
+            issue: None,
         };
         let mut revision = DefaultHasher::new();
         self.doc
@@ -433,6 +550,9 @@ impl<T: Automation> Target<T> {
         if main != 1 {
             return Err(Blocked::Disconnected);
         }
+        if self.doc.child("ContentControls")?.position("Count")? as usize != result.wrapped.len() {
+            result.reject("ControlCount");
+        }
         result.data.revision = revision.finish();
         let cited = result
             .data
@@ -446,23 +566,24 @@ impl<T: Automation> Target<T> {
             let raw = source.text("XML")?;
             let parsed = xml::parse_source(&raw)?;
             if source.flag("Cited")? != cited.contains(&parsed.tag.to_ascii_lowercase()) {
-                result.data.unsupported_fields = true
+                result.reject("CitedMismatch");
             }
             result.data.sources.push(parsed);
             result.xml.push(raw);
         }
-        let current = self.selection()?;
+        let current = self.current_selection(context)?;
         if current.position("Start")? != result.data.start
             || current.position("End")? != result.data.end
         {
             return Err(Blocked::CursorMoved);
         }
         self.live()?;
+        self.issue.set(result.issue);
         Ok((result, current))
     }
 
     fn scan(&self) -> Result<Scan<T>, Blocked> {
-        let (mut result, current) = self.read_document()?;
+        let (mut result, current) = self.read_document(self.context())?;
         result.selected = self.locate(&result, &current)?;
         if self.editing()
             && (current.position("Start")? != result.data.start
@@ -477,6 +598,7 @@ impl<T: Automation> Target<T> {
     fn disarm(&self) {
         self.last.set(None);
         self.added.set(None);
+        self.read_later.take();
     }
 
     /// Read counts in the original document and window even if an interrupted
@@ -484,8 +606,14 @@ impl<T: Automation> Target<T> {
     /// history. Do not rebind the field, arm a write or resume the operation.
     pub(crate) fn recovery_snapshot(&self) -> Result<Snapshot, Blocked> {
         self.disarm();
-        let (scan, _) = self.read_document()?;
+        let (scan, _) = self.read_document(Context::Readback)?;
         Ok(scan.data)
+    }
+
+    fn readback(&self) -> Result<Scan<T>, Blocked> {
+        let (scan, _) = self.read_document(Context::Readback)?;
+        scan.data.check_readback()?;
+        Ok(scan)
     }
 
     pub(crate) fn snapshot(&self) -> Result<Snapshot, Blocked> {
@@ -574,12 +702,7 @@ impl<T: Automation> Target<T> {
         Ok(cluster)
     }
 
-    fn insert(
-        &self,
-        before: &Scan<T>,
-        at: u32,
-        citation: Option<&Citation>,
-    ) -> Result<(), Blocked> {
+    fn insert(&self, before: Scan<T>, at: u32, citation: Option<&Citation>) -> Result<(), Blocked> {
         if self.focus.is_some() {
             return Err(Blocked::UnsupportedFields);
         }
@@ -601,27 +724,70 @@ impl<T: Automation> Target<T> {
             .child("Fields")?
             .add_field(&range, kind, &arguments, self.live()?)?;
         self.live()?;
+        let attempt = Insertion {
+            before,
+            at,
+            citation: citation.cloned(),
+            added,
+        };
+        match self.verify_insert(&attempt) {
+            Ok(after) => {
+                if citation.is_some() {
+                    self.last.set(Some(after));
+                }
+                Ok(())
+            }
+            Err(reason) => {
+                // Only an insertion with no further writes can be confirmed
+                // asynchronously. Never resume a partially executed plan.
+                if citation.is_some()
+                    && attempt.before.data.bibliographies == 0
+                    && reason == Blocked::UnsupportedFields
+                    && self.diagnostic() == Some("CitedMismatch")
+                {
+                    self.read_later.replace(Some(attempt));
+                }
+                Err(reason)
+            }
+        }
+    }
+
+    fn verify_insert(&self, attempt: &Insertion<T>) -> Result<Snapshot, Blocked> {
+        let Insertion {
+            before,
+            at,
+            citation,
+            added,
+        } = attempt;
+        let at = *at;
+        self.current_selection(Context::Readback)?;
         let text = added.child("Code")?.text("Text")?;
-        let actual = classify(added.integer("Type")?, &text, true)?;
+        let actual = classify(added.integer("Type")?, &text, true)
+            .inspect_err(|_| self.issue.set(Some("FieldCode")))?;
         match (citation, &actual) {
             (Some(expected), Field::Citation(observed))
                 if observed.tags == expected.tags && observed.options == expected.options => {}
             (None, Field::Bibliography) => (),
             _ => return Err(Blocked::DocumentChanged),
         }
-        let mut after = self.scan()?;
-        after.data.check_access()?;
+        let mut after = self.readback()?;
         if citation.is_some() {
             let position = before.fields.partition_point(|f| f.start < at);
             let inserted = after.fields.get(position).ok_or(Blocked::DocumentChanged)?;
-            if inserted.start != at || actual != Field::Citation(inserted.citation.clone()) {
+            // A native wrapper can occupy the character before the field.
+            let at_wrapper = after.wrapped.contains(&inserted.start)
+                && at.checked_add(1) == Some(inserted.start);
+            if (inserted.start != at && !at_wrapper)
+                || actual != Field::Citation(inserted.citation.clone())
+            {
+                self.issue.set(Some("InsertedField"));
                 return Err(Blocked::DocumentChanged);
             }
             after.fields.remove(position);
         }
         if after.data.sources != before.data.sources
             || after.data.bibliographies
-                != before.data.bibliographies + u32::from(kind == BIBLIOGRAPHY)
+                != before.data.bibliographies + u32::from(citation.is_none())
             || !before
                 .fields
                 .iter()
@@ -630,10 +796,20 @@ impl<T: Automation> Target<T> {
         {
             return Err(Blocked::DocumentChanged);
         }
-        if citation.is_some() {
-            self.last.set(Some(after.data));
-        }
-        Ok(())
+        Ok(after.data)
+    }
+
+    pub(crate) fn awaiting_readback(&self) -> bool {
+        self.read_later.borrow().is_some()
+    }
+
+    pub(crate) fn diagnostic(&self) -> Option<&'static str> {
+        self.issue.get()
+    }
+
+    pub(crate) fn recheck_insert(&self) -> Result<(), Blocked> {
+        let attempt = self.read_later.take().ok_or(Blocked::DocumentChanged)?;
+        self.verify_insert(&attempt).map(|_| ())
     }
 
     pub(crate) fn cite(&self, citation: &Citation) -> Result<(), Blocked> {
@@ -648,7 +824,7 @@ impl<T: Automation> Target<T> {
             return Err(Blocked::MissingSource);
         }
         if !self.editing() {
-            return self.insert(&scan, model.start, Some(citation));
+            return self.insert(scan, model.start, Some(citation));
         }
         let index = scan.selected.ok_or(Blocked::UnsupportedFields)?;
         let entry = &scan.fields[index];
@@ -733,7 +909,18 @@ impl<T: Automation> Target<T> {
     }
 
     pub(crate) fn apply(&self, step: &Step, xml: Option<&str>) -> Result<(), Blocked> {
-        let scan = self.checked()?;
+        // The only allowed continuation after insertion updates a verified
+        // existing bibliography, never the selection that Word left behind.
+        let scan = if matches!(step, Step::UpdateBibliography) && !self.pdf_only {
+            let previous = self.last.take().ok_or(Blocked::DocumentChanged)?;
+            let scan = self.readback()?;
+            if scan.data != previous {
+                return Err(Blocked::DocumentChanged);
+            }
+            scan
+        } else {
+            self.checked()?
+        };
         self.added.set(None);
         let current = scan.resolve()?;
         match step {
@@ -779,7 +966,7 @@ impl<T: Automation> Target<T> {
                     return Err(Blocked::MissingSource);
                 }
                 self.insert(
-                    &scan,
+                    scan,
                     *at,
                     Some(&Citation::new(vec![tag.clone()], Default::default())?),
                 )?;
@@ -788,7 +975,7 @@ impl<T: Automation> Target<T> {
                 if current.bibliographies != 0 {
                     return Err(Blocked::MultipleBibliographies);
                 }
-                self.insert(&scan, *at, None)?;
+                self.insert(scan, *at, None)?;
             }
             Step::UpdateBibliography => {
                 let (field, code, start) = scan.bibliography.ok_or(Blocked::MissingBibliography)?;
@@ -796,8 +983,7 @@ impl<T: Automation> Target<T> {
                 field.update(self.live()?)?;
                 // A successful HRESULT does not exclude a reentrant document
                 // switch or replacement. Only the rendered result may grow.
-                let after = self.scan()?;
-                after.data.check_access()?;
+                let after = self.readback()?;
                 let (current, _, _) = after.bibliography.ok_or(Blocked::MissingBibliography)?;
                 field.same_instance(&current)?;
                 self.verify_field(&current, &code, start, BIBLIOGRAPHY)?;
@@ -817,7 +1003,11 @@ impl<T: Automation> Target<T> {
     }
 
     fn verify_field(&self, field: &T, code: &str, start: u32, kind: i32) -> Result<T, Blocked> {
-        self.selection()?;
+        if kind == BIBLIOGRAPHY {
+            self.current_selection(Context::Readback)?;
+        } else {
+            self.selection()?;
+        }
         let range = field.child("Code")?;
         if field.integer("Type")? != kind
             || field.flag("Locked")?
