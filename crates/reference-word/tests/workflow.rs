@@ -96,7 +96,68 @@ fn invalid_library_and_impossible_names_do_not_cross_the_process_boundary()
 }
 
 use reference_word::Blocked;
-use reference_word::xml::{parse_source, resolve_history};
+use reference_word::xml::{duplicate_candidate, parse_source, resolve_history};
+
+#[test]
+fn duplicate_candidate_allows_only_unmodified_initial_sources() -> Result<(), &'static str> {
+    let work = work()?;
+    let xml = work.source_xml("SCR17", None).map_err(|_| "encode")?;
+    assert_eq!(duplicate_candidate(&xml), Ok(Some(work.clone())));
+    let reordered = xml
+        .replace(
+            "http://schemas.openxmlformats.org/officeDocument/2006/bibliography",
+            "http://schemas.microsoft.com/office/word/2004/10/bibliography",
+        )
+        .replace("<b:Tag>SCR17</b:Tag>", "")
+        .replace(
+            "</b:Source>",
+            "<b:RefOrder>2</b:RefOrder>\n <b:Tag>SCR17</b:Tag></b:Source>",
+        );
+    assert_eq!(duplicate_candidate(&reordered), Ok(Some(work.clone())));
+    for changed in [
+        work.source_xml("SCR17_2", Some("SCR17"))
+            .map_err(|_| "revision")?,
+        xml.replace("Scrinium:1:", "Manual:1:"),
+        xml.replace("Review", "Updated"),
+        xml.replace(":17:", ":017:"),
+        xml.replace("<b:Source ", "<b:Source local='note' "),
+        xml.replace("<b:Person>", "<b:Person role='editor'>"),
+        xml.replace("<b:Person>", "<b:Person><!--note-->"),
+        xml.replace("<b:Person>", "<b:Person><b:Middle/>"),
+        xml.replace("<b:Person>", "<b:Person>Other"),
+        xml.replace("<b:Tag>", "<?extra note?><b:Tag>"),
+        format!("<!--note-->{xml}"),
+    ] {
+        assert!(
+            !matches!(duplicate_candidate(&changed), Ok(Some(_))),
+            "{changed}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn duplicate_candidate_refuses_word_identity_and_extra_fields() -> Result<(), &'static str> {
+    let xml = work()?.source_xml("SCR17", None).map_err(|_| "encode")?;
+    for extra in [
+        "<b:Guid>{6D86D06C-9022-4932-8D4C-84C2B0843381}</b:Guid>",
+        "<b:LCID>1041</b:LCID>",
+        "<b:RefOrder>1</b:RefOrder><b:RefOrder>2</b:RefOrder>",
+        "<b:RefOrder>1a</b:RefOrder>",
+        "<b:RefOrder>1<!--extra--></b:RefOrder>",
+        "<b:RefOrder custom='note'>1</b:RefOrder>",
+        "<b:RefOrder><b:Note>1</b:Note></b:RefOrder>",
+        "<b:Unexpected/>",
+        "<b:Volume/>",
+    ] {
+        let changed = xml.replace("</b:Source>", &format!("{extra}</b:Source>"));
+        assert!(
+            !matches!(duplicate_candidate(&changed), Ok(Some(_))),
+            "{extra}"
+        );
+    }
+    Ok(())
+}
 
 #[test]
 fn native_xml_round_trips_with_word_reordering_and_detects_manual_edits() -> Result<(), &'static str>
