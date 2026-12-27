@@ -2,6 +2,7 @@
 members = [
   "crates/reference-domain",
   "crates/reference-word",
+  "crates/reference-word-docx",
   "crates/reference-citation",
   "crates/reference-import",
   "crates/reference-application",

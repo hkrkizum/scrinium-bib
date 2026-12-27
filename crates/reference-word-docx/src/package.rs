@@ -1,0 +1,249 @@
+//! Bounded ZIP and OPC handling. No package paths are extracted to disk.
+use crate::{Document, Error, Result};
+use roxmltree::{Document as Xml, ParsingOptions};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, HashSet},
+    fs::File,
+    io::{Cursor, Read, Write},
+    path::Path,
+    sync::Arc,
+};
+use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
+
+pub(super) type Parts = BTreeMap<String, Arc<[u8]>>;
+pub(super) const DOC: &str = "word/document.xml";
+pub(super) const RELS: &str = "word/_rels/document.xml.rels";
+pub(super) const TYPES: &str = "[Content_Types].xml";
+pub(super) const REL_NS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
+pub(super) const OFFICE: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/";
+pub(super) const CONTENT: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
+const MIB: usize = 1024 * 1024;
+const TOTAL: usize = 160 * MIB;
+const MAX_FILE: usize = 64 * MIB;
+const MAX_XML: usize = 16 * MIB;
+
+fn filename(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case("docx"))
+}
+
+fn bytes(path: &Path) -> Result<Vec<u8>> {
+    let meta = path.symlink_metadata().map_err(|_| Error::Io)?;
+    if !meta.is_file() || !filename(path) {
+        return Err(Error::Invalid);
+    }
+    if meta.len() > MAX_FILE as u64 {
+        return Err(Error::TooLarge);
+    }
+    let mut bytes = Vec::new();
+    File::open(path)
+        .and_then(|f| f.take(MAX_FILE as u64 + 1).read_to_end(&mut bytes))
+        .map_err(|_| Error::Io)?;
+    if bytes.len() > MAX_FILE {
+        return Err(Error::TooLarge);
+    }
+    Ok(bytes)
+}
+
+pub(super) fn text<'a>(parts: &'a Parts, path: &str) -> Result<&'a str> {
+    let data = parts.get(path).ok_or(Error::Invalid)?;
+    std::str::from_utf8(data).map_err(|_| Error::Unsupported)
+}
+
+pub(super) fn parse(xml: &str) -> Result<Xml<'_>> {
+    if xml.len() > MAX_XML {
+        return Err(Error::TooLarge);
+    }
+    let options = ParsingOptions {
+        nodes_limit: 300_000,
+        allow_dtd: false,
+        ..Default::default()
+    };
+    Xml::parse_with_options(xml, options).map_err(|_| Error::Invalid)
+}
+
+pub(super) fn replace(parts: &mut Parts, name: &str, data: String) -> Result<()> {
+    parse(&data)?;
+    parts.insert(name.to_owned(), Arc::from(data.into_bytes()));
+    Ok(())
+}
+
+pub(super) fn open(path: &Path) -> Result<(Parts, [u8; 32])> {
+    let input = bytes(path)?;
+    let hash = Sha256::digest(&input).into();
+    let mut zip = ZipArchive::new(Cursor::new(input)).map_err(|_| Error::Invalid)?;
+    if zip.len() > 2048 {
+        return Err(Error::TooLarge);
+    }
+    zip.validate_header_consistency()
+        .map_err(|_| Error::Invalid)?;
+    let mut parts = Parts::new();
+    let mut names = HashSet::new();
+    let mut budget = TOTAL;
+    for i in 0..zip.len() {
+        let file = zip.by_index(i).map_err(|_| Error::Invalid)?;
+        let name = file.name().map_err(|_| Error::Invalid)?.into_owned();
+        let lower = name.to_ascii_lowercase();
+        if name.len() > 512
+            || name.contains([':', '\\', '\0'])
+            || file.encrypted()
+            || file.is_symlink()
+            || name
+                .trim_end_matches('/')
+                .split('/')
+                .any(|s| matches!(s, "" | "." | ".."))
+            || !names.insert(lower.clone())
+        {
+            return Err(Error::Invalid);
+        }
+        if file.is_dir() {
+            continue;
+        }
+        if lower.starts_with("_xmlsignatures/")
+            || lower.starts_with("word/activex/")
+            || lower.contains("vbaproject")
+            || lower.starts_with("word/embeddings/")
+        {
+            return Err(Error::Unsupported);
+        }
+        let xml = lower.ends_with(".xml") || lower.ends_with(".rels");
+        let max = budget.min(if xml { MAX_XML } else { MAX_FILE });
+        let size = file.size();
+        if size > max as u64 {
+            return Err(Error::TooLarge);
+        }
+        let mut data = Vec::new();
+        file.take(size + 1)
+            .read_to_end(&mut data)
+            .map_err(|_| Error::Invalid)?;
+        if data.len() as u64 != size {
+            return Err(Error::Invalid);
+        }
+        if xml {
+            let content = std::str::from_utf8(&data).map_err(|_| Error::Unsupported)?;
+            let doc = parse(content)?;
+            if lower.ends_with(".rels") {
+                validate_rels(&doc)?;
+            }
+        }
+        budget -= data.len();
+        parts.insert(name, Arc::from(data));
+    }
+    let types = parse(text(&parts, TYPES)?)?;
+    if !types.root_element().has_tag_name((CONTENT, "Types")) {
+        return Err(Error::Invalid);
+    }
+    let mut main = 0;
+    let mut names = HashSet::new();
+    let mut defaults = HashSet::new();
+    for node in types.root_element().children().filter(|n| n.is_element()) {
+        let ty = node.attribute("ContentType").ok_or(Error::Invalid)?;
+        if node.has_tag_name((CONTENT, "Override")) {
+            let path = node
+                .attribute("PartName")
+                .and_then(|s| s.strip_prefix('/'))
+                .ok_or(Error::Invalid)?;
+            if !names.insert(path.to_ascii_lowercase()) || !parts.contains_key(path) {
+                return Err(Error::Invalid);
+            }
+        } else if node.has_tag_name((CONTENT, "Default")) {
+            let ext = node
+                .attribute("Extension")
+                .ok_or(Error::Invalid)?
+                .to_ascii_lowercase();
+            if !defaults.insert(ext) {
+                return Err(Error::Invalid);
+            }
+        } else {
+            return Err(Error::Invalid);
+        }
+        if ty.to_ascii_lowercase().contains("macroenabled") {
+            return Err(Error::Unsupported);
+        }
+        if node.attribute("PartName") == Some("/word/document.xml") {
+            if ty
+                != "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"
+            {
+                return Err(Error::Unsupported);
+            }
+            main += 1;
+        }
+    }
+    let rels = parse(text(&parts, "_rels/.rels")?)?;
+    let docs = rels
+        .root_element()
+        .children()
+        .filter(|n| n.attribute("Type") == Some(&format!("{OFFICE}officeDocument")))
+        .filter_map(|n| n.attribute("Target"))
+        .collect::<Vec<_>>();
+    if !defaults.contains("xml")
+        || !defaults.contains("rels")
+        || !parts.contains_key(DOC)
+        || main != 1
+        || docs.len() != 1
+        || docs[0].trim_start_matches('/') != DOC
+    {
+        return Err(Error::Invalid);
+    }
+    Ok((parts, hash))
+}
+
+fn validate_rels(doc: &Xml<'_>) -> Result<()> {
+    if !doc.root_element().has_tag_name((REL_NS, "Relationships")) {
+        return Err(Error::Invalid);
+    }
+    let mut ids = HashSet::new();
+    for node in doc.root_element().children().filter(|n| n.is_element()) {
+        let id = node.attribute("Id").ok_or(Error::Invalid)?;
+        let ty = node.attribute("Type").ok_or(Error::Invalid)?;
+        let target = node.attribute("Target").ok_or(Error::Invalid)?;
+        if !node.has_tag_name((REL_NS, "Relationship"))
+            || id.is_empty()
+            || target.is_empty()
+            || !ids.insert(id)
+        {
+            return Err(Error::Invalid);
+        }
+        if node
+            .attribute("TargetMode")
+            .is_some_and(|s| s != "Internal")
+            && ty != format!("{OFFICE}hyperlink")
+        {
+            return Err(Error::Unsupported);
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn publish(doc: &Document, target: &Path, parts: &Parts) -> Result<()> {
+    if !filename(target) || target.try_exists().map_err(|_| Error::Io)? {
+        return Err(Error::Destination);
+    }
+    if parts.len() > 2048 || parts.values().map(|p| p.len()).sum::<usize>() > TOTAL {
+        return Err(Error::TooLarge);
+    }
+    let parent = target
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let temp = tempfile::NamedTempFile::new_in(parent).map_err(|_| Error::Io)?;
+    let mut zip = ZipWriter::new(temp);
+    for (path, content) in parts {
+        zip.start_file(path, SimpleFileOptions::default())
+            .map_err(|_| Error::Io)?;
+        zip.write_all(content).map_err(|_| Error::Io)?;
+    }
+    let temp = zip.finish().map_err(|_| Error::Io)?;
+    if temp.as_file().metadata().map_err(|_| Error::Io)?.len() > MAX_FILE as u64 {
+        return Err(Error::TooLarge);
+    }
+    temp.as_file().sync_all().map_err(|_| Error::Io)?;
+    if <[u8; 32]>::from(Sha256::digest(bytes(&doc.path)?)) != doc.digest {
+        return Err(Error::Changed);
+    }
+    temp.persist_noclobber(target)
+        .map_err(|_| Error::Destination)?;
+    Ok(())
+}
