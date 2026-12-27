@@ -20,7 +20,7 @@ def menu-items []: nothing -> table {
             test
             perf:library
         ]
-        Setup: [welcome setup setup:desktop setup:pdfium setup:hooks]
+        Setup: [welcome setup setup:desktop setup:hooks]
         Desktop: [
             library
             library:build

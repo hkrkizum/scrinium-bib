@@ -8,13 +8,9 @@ use gpui::{
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Window, canvas, fill, point,
     prelude::*, px, rgba, size,
 };
-use serde::{Deserialize, Serialize};
+pub(super) use reference_pdf::Glyph;
 
 use super::Reader;
-
-// A compact tuple keeps even 100,000 glyphs within the worker's JSON limit.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
-pub(super) struct Glyph(pub char, pub [u16; 4]);
 
 pub(super) struct Layer {
     pub width: u32,
@@ -82,6 +78,23 @@ impl Layer {
 }
 
 impl Selection {
+    // Search returns UTF-8 byte offsets, while the paper overlay uses glyph indices.
+    pub(super) fn from_match(
+        page: usize,
+        text: &str,
+        range: &std::ops::Range<usize>,
+    ) -> Option<Self> {
+        let anchor = text.get(..range.start)?.chars().count();
+        let last = text.get(range.clone())?.chars().count().checked_sub(1)?;
+        Some(Self {
+            page,
+            anchor,
+            end: Some(anchor + last),
+            origin: Point::default(),
+            dragging: false,
+        })
+    }
+
     fn extend(
         &mut self,
         layer: &Layer,
@@ -202,6 +215,7 @@ impl Reader {
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let selection = self.selection.filter(|s| s.page == page);
+        let hit = self.search_hit.filter(|s| s.page == page);
         let down = cx.listener(move |this, &(frame, pos), window, cx| {
             this.document_focus.focus(window, cx);
             this.selection = this
@@ -233,6 +247,10 @@ impl Reader {
                 if let Some(selection) = selection {
                     for rect in selection.highlights(page, &layer, frame) {
                         window.paint_quad(fill(rect, rgba(0x2786f05c)));
+                    }
+                } else if let Some(hit) = hit {
+                    for rect in hit.highlights(page, &layer, frame) {
+                        window.paint_quad(fill(rect, rgba(0xffc10770)));
                     }
                 }
                 window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
@@ -282,6 +300,28 @@ mod tests {
                 Glyph('C', [100, 80, 120, 120]),
             ],
         }
+    }
+
+    #[test]
+    fn search_highlights_follow_original_glyphs_across_lines() -> Result<(), &'static str> {
+        let layer = sheet();
+        let text = "A\u{65e5} B\r\nC";
+        let range = reference_pdf::matched_text(text, "b c").ok_or("No match")?;
+        let hit = Selection::from_match(2, text, &range).ok_or("No hit")?;
+        let frame = Bounds::new(point(px(-40.), px(123.)), size(px(200.), px(300.)));
+        assert_eq!(hit.text(2, &layer).as_deref(), Some("B\r\nC"));
+        assert!(!hit.dragging);
+        assert_eq!(
+            hit.highlights(2, &layer, frame),
+            [
+                Bounds::new(point(px(50.), px(133.)), size(px(10.), px(20.))),
+                Bounds::new(point(px(10.), px(163.)), size(px(10.), px(20.))),
+            ]
+        );
+        assert!(hit.highlights(3, &layer, frame).is_empty());
+        assert!(Selection::from_match(2, text, &(2..3)).is_none());
+        assert!(Selection::from_match(2, text, &(4..4)).is_none());
+        Ok(())
     }
 
     #[test]

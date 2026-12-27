@@ -21,7 +21,7 @@ name            = "gpui-probe"
 paths           = ["tools/gpui-probe/src/main.rs"]
 
 [[layers]]
-allow = ["application", "domain", "import", "storage", "citation"]
+allow = ["application", "domain", "import", "storage", "citation", "pdf"]
 dependency_mode = "opt-in"
 external_allow = [
   "async_channel",
@@ -29,6 +29,7 @@ external_allow = [
   "reqwest",
   "reference_citation",
   "dirs",
+  "flate2",
   "fs4",
   "getrandom",
   "time",
@@ -37,7 +38,7 @@ external_allow = [
   "gpui",
   "gpui_kit",
   "image",
-  "pdfium_render",
+  "reference_pdf",
   "serde",
   "serde_json",
   "reference_application",
@@ -124,3 +125,11 @@ external_allow = [
 external_mode = "opt-in"
 name = "citation"
 paths = ["crates/reference-citation/src/**"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["fontdb", "hayro", "serde", "unicode_normalization"]
+external_mode   = "opt-in"
+name            = "pdf"
+paths           = ["crates/reference-pdf/src/**"]

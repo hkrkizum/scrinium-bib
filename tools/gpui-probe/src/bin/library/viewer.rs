@@ -90,6 +90,7 @@ use gpui_kit::component::{
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
     v_flex,
 };
+use reference_pdf::matched_text;
 
 type Response = (usize, RenderTarget, Reply, Vec<u8>);
 type PixelBuffer = Result<Vec<u8>, Failure>;
@@ -222,6 +223,7 @@ struct Reader {
     list: ListState,
     document_focus: gpui::FocusHandle,
     selection: Option<Selection>,
+    search_hit: Option<Selection>,
     number: Entity<InputState>,
     search: Entity<InputState>,
     text: Entity<TextareaState>,
@@ -287,6 +289,7 @@ impl Reader {
             } else if matches!(event, InputEvent::Change) {
                 this.finding = None;
                 this.term.clear();
+                this.search_hit = None;
                 this.status = None;
                 cx.notify();
             }
@@ -318,6 +321,7 @@ impl Reader {
             list: ListState::new(0, ListAlignment::Top, px(900.)),
             document_focus: cx.focus_handle(),
             selection: None,
+            search_hit: None,
             show_text: false,
             finding: None,
             term: String::new(),
@@ -420,6 +424,7 @@ impl Reader {
             }
             Reply::Failed(error) => {
                 self.selection = None;
+                self.search_hit = None;
                 self.error = Some(error);
                 self.finding = None;
             }
@@ -461,7 +466,7 @@ impl Reader {
                     cx.notify();
                     return;
                 };
-                // GPUI RenderImage expects BGRA. PDFium byte reversal is disabled.
+                // GPUI RenderImage expects BGRA.
                 let image = Arc::new(RenderImage::new([image::Frame::new(data)]));
                 let preview_size = (width, height);
                 let (width, height) = glyph_size.unwrap_or(preview_size);
@@ -495,9 +500,13 @@ impl Reader {
             .get(&self.current)
             .map(|p| p.text.as_str())
             .unwrap_or("");
+        let hit = matched_text(text, &self.term);
+        self.search_hit = hit
+            .as_ref()
+            .and_then(|range| Selection::from_match(self.current, text, range));
         self.text.update(cx, |field, cx| {
             field.set_value(text.to_string(), window, cx);
-            if let Some(range) = matched_text(text, &self.term) {
+            if let Some(range) = hit {
                 field.set_selected_range_with_direction(range, false, cx);
             }
         });
@@ -609,35 +618,11 @@ fn text_hint(error: Option<Failure>, text: Option<&str>) -> &'static str {
     }
 }
 
-// The renderer finds a page case-insensitively. Translate the matching
-// byte range back to the original text before selecting it for copying.
-fn matched_text(text: &str, term: &str) -> Option<std::ops::Range<usize>> {
-    if term.is_empty() {
-        return None;
-    }
-    let term = term.to_lowercase();
-    let start = text.to_lowercase().find(&term)?;
-    let end = start + term.len();
-    let mut offset = 0;
-    let mut from = None;
-    for (index, ch) in text.char_indices() {
-        offset += ch.to_lowercase().map(char::len_utf8).sum::<usize>();
-        if offset > start {
-            from.get_or_insert(index);
-        }
-        if offset >= end {
-            return Some(from?..index + ch.len_utf8());
-        }
-    }
-    None
-}
-
 impl Failure {
     fn message(self) -> &'static str {
         match self {
             Self::Missing => "pdf-missing",
             Self::TooLarge => "pdf-large",
-            Self::Engine => "pdf-engine",
             Self::Locked => "pdf-locked",
             Self::Damaged => "pdf-invalid",
             Self::Stopped => "pdf-stopped",

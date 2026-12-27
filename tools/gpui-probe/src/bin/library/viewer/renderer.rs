@@ -2,42 +2,32 @@
 //! page-local glyph bounds go to GPUI.
 
 use std::io::{self, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
-use pdfium_render::prelude::*;
+use reference_pdf::{Document, Error as PdfError, MAX_CHARS, Reader};
 use serde::{Deserialize, Serialize};
 
 use super::tiles::Tile;
 use super::{MAX_PIXELS, RenderTarget, pixel_size, preview_size, selection::Glyph};
 
-fn draw_tile(page: &PdfPage<'_>, tile: Tile) -> Result<Vec<u8>, Failure> {
+fn draw_tile(document: &mut Reader<'_>, index: usize, tile: Tile) -> Result<Vec<u8>, Failure> {
     let (w, h) = tile.size().ok_or(Failure::TooLarge)?;
-    let mut bitmap = PdfBitmap::empty(w as i32, h as i32, PdfBitmapFormat::BGRA)?;
-    // PDFium clips at the destination bitmap border. Preserve the same
-    // full-page transform for every tile, including rotation and form data.
-    let config = PdfRenderConfig::new()
-        .set_fixed_size(tile.page_width as i32, tile.page_height as i32)
-        .set_origin(-(tile.x as i32), -(tile.y as i32))
-        .set_reverse_byte_order(false);
-    page.render_into_bitmap_with_config(&mut bitmap, &config)?;
-    let pixels = bitmap.as_raw_bytes();
-    if pixels.len() != raster_bytes(w, h, &[])? {
-        return Err(Failure::Damaged);
-    }
-    Ok(pixels)
+    Ok(document.render(
+        index,
+        (tile.page_width, tile.page_height),
+        [tile.x, tile.y, w, h],
+    )?)
 }
 
 const MAX_FILE: u64 = 256 * 1024 * 1024;
-const MAX_CHARS: i32 = 100_000;
 const MAX_FRAME: usize = 4_000_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Failure {
     Missing,
     TooLarge,
-    Engine,
     Locked,
     Damaged,
     Stopped,
@@ -49,13 +39,12 @@ impl From<io::Error> for Failure {
     }
 }
 
-impl From<PdfiumError> for Failure {
-    fn from(e: PdfiumError) -> Self {
-        match e {
-            PdfiumError::PdfiumLibraryInternalError(
-                PdfiumInternalError::PasswordError | PdfiumInternalError::SecurityError,
-            ) => Self::Locked,
-            _ => Self::Damaged,
+impl From<PdfError> for Failure {
+    fn from(error: PdfError) -> Self {
+        match error {
+            PdfError::Damaged => Self::Damaged,
+            PdfError::Locked => Self::Locked,
+            PdfError::TooLarge => Self::TooLarge,
         }
     }
 }
@@ -116,119 +105,32 @@ fn receive<T: serde::de::DeserializeOwned>(input: &mut impl Read) -> Result<T, F
     serde_json::from_slice(&bytes).map_err(|_| Failure::Stopped)
 }
 
-fn page_text<'a>(page: &'a PdfPage<'a>) -> Result<PdfPageText<'a>, Failure> {
-    let text = page.text()?;
-    if !(0..=MAX_CHARS).contains(&text.len()) {
-        return Err(Failure::TooLarge);
-    }
-    Ok(text)
-}
-
-fn glyphs(
-    page: &PdfPage<'_>,
-    text: &PdfPageText<'_>,
-    config: &PdfRenderConfig,
-    w: u32,
-    h: u32,
-) -> Vec<Glyph> {
-    // Let PDFium account for the page crop, orientation and inverted y axis.
-    // Keep generated spaces and line breaks even when they have no ink.
-    let normalize = |rect: PdfRect| {
-        let (x1, y1) = page
-            .points_to_pixels(rect.left(), rect.top(), config)
-            .ok()?;
-        let (x2, y2) = page
-            .points_to_pixels(rect.right(), rect.bottom(), config)
-            .ok()?;
-        let left = x1.min(x2).max(0);
-        let top = y1.min(y2).max(0);
-        let right = x1.max(x2).min(w as i32);
-        let bottom = y1.max(y2).min(h as i32);
-        (left < right && top < bottom).then_some([
-            left as u16,
-            top as u16,
-            right as u16,
-            bottom as u16,
-        ])
-    };
-    text.chars()
-        .iter()
-        .filter_map(|glyph| {
-            let ch = glyph.unicode_char()?;
-            if matches!(ch, '\r' | '\n' | '\t') {
-                return Some(Glyph(ch, [0; 4]));
-            }
-            if ch.is_control() {
-                return None;
-            }
-            let bounds = glyph
-                .loose_bounds()
-                .ok()
-                .and_then(normalize)
-                .or_else(|| glyph.tight_bounds().ok().and_then(normalize))
-                .or_else(|| ch.is_whitespace().then_some([0; 4]))?;
-            Some(Glyph(ch, bounds))
-        })
-        .collect()
-}
-
-fn process(document: &PdfDocument<'_>, request: Request) -> Result<(Reply, Vec<u8>), Failure> {
+fn process(document: &mut Reader<'_>, request: Request) -> Result<(Reply, Vec<u8>), Failure> {
     match request {
-        Request::Tile { index, tile } => {
-            let page = document
-                .pages()
-                .get(i32::try_from(index).map_err(|_| Failure::Damaged)?)?;
-            Ok((Reply::Tile(tile), draw_tile(&page, tile)?))
-        }
+        Request::Tile { index, tile } => Ok((Reply::Tile(tile), draw_tile(document, index, tile)?)),
         Request::Page { index, target } => {
-            let page = document.pages().get(index as i32)?;
-            let (gw, gh) = pixel_size(page.width().value, page.height().value, target)
-                .ok_or(Failure::TooLarge)?;
+            let (width, height) = document.dimensions(index)?;
+            let (gw, gh) = pixel_size(width, height, target).ok_or(Failure::TooLarge)?;
             let (w, h) = preview_size(gw, gh, target);
-            let config = PdfRenderConfig::new()
-                .set_fixed_size(w as i32, h as i32)
-                .set_reverse_byte_order(false);
-            let bitmap = page.render_with_config(&config)?;
-            let pixels = bitmap.as_raw_bytes();
-            if pixels.len() != (w * h * 4) as usize {
-                return Err(Failure::Damaged);
-            }
-            let text = page_text(&page)?;
-            // Retain the original page geometry for hit testing and selection.
-            // A second config maps glyphs without rendering another bitmap.
-            let geometry = config.set_fixed_size(gw as i32, gh as i32);
+            let pixels = document.render(index, (w, h), [0, 0, w, h])?;
+            // Keep hit testing precise even while displaying a smaller preview.
+            let glyphs = document.glyphs(index, (gw, gh))?;
+            let text = glyphs.iter().map(|g| g.0).collect();
             Ok((
                 Reply::Image {
                     width: w,
                     height: h,
                     glyph_size: ((gw, gh) != (w, h)).then_some((gw, gh)),
-                    text: text.all(),
-                    glyphs: glyphs(&page, &text, &geometry, gw, gh),
+                    text,
+                    glyphs,
                 },
                 pixels,
             ))
         }
         Request::Find { term, start } => {
-            let term = term.to_lowercase();
-            let count = document.pages().len() as usize;
-            for index in (start..count).chain(0..start.min(count)) {
-                let page = document.pages().get(index as i32)?;
-                if page_text(&page)?.all().to_lowercase().contains(&term) {
-                    return Ok((Reply::Found(Some(index)), Vec::new()));
-                }
-            }
-            Ok((Reply::Found(None), Vec::new()))
+            Ok((Reply::Found(document.find(&term, start)?), Vec::new()))
         }
     }
-}
-
-fn library_path() -> Result<PathBuf, Failure> {
-    let exe = std::env::current_exe()?;
-    Ok(exe
-        .parent()
-        .ok_or(Failure::Engine)?
-        .join("pdfium")
-        .join(Pdfium::pdfium_platform_library_name()))
 }
 
 fn serve(input: &mut impl Read, output: &mut impl Write) -> Result<(), Failure> {
@@ -238,17 +140,12 @@ fn serve(input: &mut impl Read, output: &mut impl Write) -> Result<(), Failure> 
     }
     let mut bytes = vec![0; len as usize];
     input.read_exact(&mut bytes)?;
-    let engine =
-        Pdfium::new(Pdfium::bind_to_library(library_path()?).map_err(|_| Failure::Engine)?);
-    let document = engine.load_pdf_from_byte_vec(bytes, None)?;
-    let count = document.pages().len();
-    if count <= 0 {
-        return Err(Failure::Damaged);
-    }
-    send(output, &Reply::Ready(count as usize))?;
+    let pdf = Document::open(bytes)?;
+    let mut reader = pdf.reader();
+    send(output, &Reply::Ready(reader.count()))?;
     loop {
         let request = receive(input)?;
-        let (reply, pixels) = process(&document, request)?;
+        let (reply, pixels) = process(&mut reader, request)?;
         send(output, &reply)?;
         output.write_all(&pixels)?;
         output.flush()?;
@@ -290,7 +187,7 @@ fn raster_bytes(width: u32, height: u32, glyphs: &[Glyph]) -> Result<usize, Fail
         .checked_mul(height)
         .filter(|n| *n > 0 && *n <= MAX_PIXELS)
         .ok_or(Failure::TooLarge)?;
-    if glyphs.len() > MAX_CHARS as usize {
+    if glyphs.len() > MAX_CHARS {
         return Err(Failure::TooLarge);
     }
     for Glyph(ch, [left, top, right, bottom]) in glyphs.iter().copied() {
@@ -461,7 +358,7 @@ mod tests {
             Err(Failure::Damaged)
         );
         assert_eq!(
-            raster_bytes(500, 700, &vec![Glyph(' ', [0; 4]); MAX_CHARS as usize + 1]),
+            raster_bytes(500, 700, &vec![Glyph(' ', [0; 4]); MAX_CHARS + 1]),
             Err(Failure::TooLarge)
         );
         assert_eq!(
@@ -471,19 +368,17 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "requires the pinned native PDFium build"]
     fn renders_text_graphics_and_japanese_in_a_synthetic_pdf() -> Result<(), Failure> {
-        let lib = std::env::var_os("SCRINIUM_TEST_PDFIUM").ok_or(Failure::Engine)?;
-        let engine = Pdfium::new(Pdfium::bind_to_library(lib).map_err(|_| Failure::Engine)?);
-        let document = engine.load_pdf_from_byte_vec(synthetic_pdf(), None)?;
-        verify_tiles(&document)?;
-        assert_eq!(document.pages().len(), 4);
+        let pdf = Document::open(synthetic_pdf())?;
+        let mut document = pdf.reader();
+        verify_tiles(&mut document)?;
+        assert_eq!(document.count(), 4);
         for (index, expected) in ["First page", "", "\u{65e5}\u{672c}\u{8a9e}"]
             .iter()
             .enumerate()
         {
             let (reply, pixels) = process(
-                &document,
+                &mut document,
                 Request::Page {
                     index,
                     target: RenderTarget {
@@ -516,7 +411,7 @@ mod tests {
             }
         }
         let (fitted, pixels) = process(
-            &document,
+            &mut document,
             Request::Page {
                 index: 0,
                 target: RenderTarget {
@@ -544,7 +439,7 @@ mod tests {
         // A rotated and cropped copy of page one. Verify that the first
         // glyph overlays the visible ink after the page-to-device transform.
         let (reply, pixels) = process(
-            &document,
+            &mut document,
             Request::Page {
                 index: 3,
                 target: RenderTarget {
@@ -571,22 +466,18 @@ mod tests {
             (left..right).any(|x| pixels[(y as usize * width as usize + x as usize) * 4] < 128)
         }));
         let (reply, _) = process(
-            &document,
+            &mut document,
             Request::Find {
                 term: "FIRST".into(),
                 start: 4,
             },
         )?;
         assert!(matches!(reply, Reply::Found(Some(0))));
-        assert!(
-            engine
-                .load_pdf_from_byte_vec(b"not a pdf".to_vec(), None)
-                .is_err()
-        );
+        assert!(Document::open(b"not a pdf".to_vec()).is_err());
         Ok(())
     }
 
-    fn verify_tiles(document: &PdfDocument<'_>) -> Result<(), Failure> {
+    fn verify_tiles(document: &mut Reader<'_>) -> Result<(), Failure> {
         let target = RenderTarget {
             width: 4096,
             max_height: None,
@@ -614,22 +505,15 @@ mod tests {
         assert!(left <= x && x < right && top <= y && y < bottom);
 
         // A clipped render must reproduce page ink after crop and rotation.
-        let rotated = document.pages().get(3)?;
         let tile = Tile {
             page_width: 2100,
             page_height: 1680,
             x: 1000,
             y: 0,
         };
-        let tile_pixels = draw_tile(&rotated, tile)?;
+        let tile_pixels = draw_tile(document, 3, tile)?;
         assert_eq!(tile_pixels.len(), 1000 * 1000 * 4);
-        let reference = rotated
-            .render_with_config(
-                &PdfRenderConfig::new()
-                    .set_fixed_size(2100, 1680)
-                    .set_reverse_byte_order(false),
-            )?
-            .as_raw_bytes();
+        let reference = document.render(3, (2100, 1680), [0, 0, 2100, 1680])?;
         // A translated matrix can round an antialiased edge differently.
         // Measure the difference against the ink, excluding blank margins.
         let mut ink = 0u64;
@@ -649,9 +533,9 @@ mod tests {
         );
         // At 2x display scale this would require over 89 million pixels
         // for the entire page. Only the visible tile should be allocated.
-        let page = document.pages().get(0)?;
         let pixels = draw_tile(
-            &page,
+            document,
+            0,
             Tile {
                 page_width: 8192,
                 page_height: 10923,

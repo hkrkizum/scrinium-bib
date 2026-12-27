@@ -5,6 +5,7 @@ import json
 import os
 import struct
 import subprocess
+import sys
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -12,8 +13,8 @@ from xml.etree import ElementTree
 
 
 def one_page_pdf():
-    # A red square in the upper left and one searchable line of text.
-    content = b"1 0 0 rg 0 72 8 8 re f 0 g BT /F 14 Tf 12 32 Td (Scrinium) Tj ET"
+    # A red square in the upper left and positioned words and a line break.
+    content = b"1 0 0 rg 0 72 8 8 re f 0 g BT /F 12 Tf 12 32 Td [(Scrinium) -320 (PDF)] TJ 0 -16 Td (viewer) Tj ET"
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
@@ -107,22 +108,62 @@ def check_citation_styles(gui, work):
         )
 
 
+def check_notices(gui, work):
+    source = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(source / "tools/gpui-probe"))
+    import notices
+
+    check_attribution(source / "crates/reference-citation/assets")
+    raw = subprocess.check_output(
+        [gui, "--licenses-json"], input=b"", cwd=work, timeout=20
+    )
+    entries = json.loads(raw)
+    catalog = {row["title"]: row["text"] for row in entries}
+    require(len(catalog) == len(entries), "Duplicate license names")
+    require(all(text.strip() for text in catalog.values()), "Empty license text")
+    for title, original in notices.bundled():
+        require(catalog.get(title) == original, f"Missing or changed notice: {title}")
+    for crate in ["gpui", "hayro", "libsqlite3-sys"]:
+        require(any(key.startswith(crate + " ") for key in catalog), f"Missing {crate}")
+    require(
+        any(key.startswith("clipboard-win ") for key in catalog) == (os.name == "nt"),
+        "Catalog target mismatch",
+    )
+    require(not any(k.startswith("pdfium-render ") for k in catalog), "Old PDF runtime")
+    mpl = catalog.get("option-ext 0.2.0 - MPL-2.0", "")
+    for item in [
+        "Mozilla Public License",
+        "https://crates.io/api/v1/crates/option-ext/0.2.0/download",
+        "pub trait OptionExt<T>",
+        "impl<T> OptionExt<T> for Option<T>",
+    ]:
+        require(item in mpl, f"Missing MPL notice or source: {item}")
+    for prefix, attribution in [
+        ("hayro ", "Copyright (c) The Hayro Authors"),
+        ("hayro-font ", "Foxit Software Inc."),
+        ("hayro-font ", "Copyright 2014 PDFium Authors."),
+        ("hayro-cmap ", "Copyright 1990-2023 Adobe."),
+        ("hayro-interpret ", "CC0 1.0 Universal"),
+        ("hayro-jpeg2000 ", "CC0 1.0 Universal"),
+        ("hayro-syntax ", "Copyright 2018 the Kurbo Authors"),
+        ("alloc-stdlib ", "Copyright (c) 2016 Dropbox, Inc."),
+    ]:
+        require(
+            any(
+                key.startswith(prefix) and attribution in text
+                for key, text in catalog.items()
+            ),
+            f"Missing PDF credit: {attribution}",
+        )
+
+
 def check_bundle(root, work):
     suffix = ".exe" if os.name == "nt" else ""
-    cli = root / ("reference-cli" + suffix)
     gui = root / ("scrinium-bib" + suffix)
-    for binary in (cli, gui):
-        require(binary.is_file(), f"Missing {binary.name} in package root")
-    check_attribution(root)
+    require(gui.is_file(), f"Missing {gui.name} in package root")
+    require(list(root.iterdir()) == [gui], "Expected one executable and no sidecars")
+    check_notices(gui, work)
     check_citation_styles(gui, work)
-    usage = subprocess.run(
-        [cli], check=False, cwd=work, input=b"", capture_output=True, timeout=10
-    )
-    require(
-        usage.returncode == 1 and b"usage: reference-cli benchmark" in usage.stderr,
-        "CLI did not report the expected usage",
-    )
-
     check_pdf_worker(gui, work)
 
 
@@ -134,7 +175,7 @@ def check_pdf_worker(gui, work):
     tile = {"page_width": 3000, "page_height": 2000, "x": 0, "y": 1000}
     request += frame({"Tile": {"index": 0, "tile": tile}})
     # The next frame must start immediately after the raw BGRA raster.
-    request += frame({"Find": {"term": "scrinium", "start": 0}})
+    request += frame({"Find": {"term": "scrinium PDF viewer", "start": 0}})
     result = subprocess.run(
         [gui, "--pdf-render-worker"],
         check=False,
@@ -145,13 +186,13 @@ def check_pdf_worker(gui, work):
     )
     require(result.returncode == 0, "PDF worker did not exit successfully")
     stream = BytesIO(result.stdout)
-    require(reply(stream) == {"Ready": 1}, "Worker could not open one page with PDFium")
+    require(reply(stream) == {"Ready": 1}, "Worker could not open one page with Hayro")
     image = reply(stream).get("Image", {})
     size = (image.get("width"), image.get("height"))
     require(size == (120, 80), "Wrong image dimensions")
-    require(image.get("text") == "Scrinium", "Incorrect page text")
+    require(image.get("text") == "Scrinium PDF\nviewer", "Incorrect page text")
     glyphs = "".join(ch for ch, _ in image.get("glyphs", []))
-    require(glyphs == "Scrinium", "Incorrect glyphs")
+    require(glyphs == "Scrinium PDF\nviewer", "Incorrect glyphs")
     pixels = stream.read(120 * 80 * 4)
     require(len(pixels) == 120 * 80 * 4, "Truncated raster")
     require(
@@ -180,4 +221,4 @@ if __name__ == "__main__":
     else:
         with TemporaryDirectory() as work:
             check_bundle(root, work)
-        print("CLI usage, citation styles, attribution and PDF worker checks passed")
+        print("Citation styles, attribution and PDF worker checks passed")

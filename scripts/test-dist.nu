@@ -9,9 +9,10 @@ def main []: nothing -> nothing {
         error make --unspanned "Wrong GUI certificate store DLL policy"
     }
     if ($imports | unexpected-dlls) != ($tls | append third-party.dll) {
-        error make --unspanned "Unexpected CLI or PDFium certificate store dependency"
+        error make --unspanned "Unexpected CLI certificate store dependency"
     }
     let inputs = try {
+        python3 -B tests/test_notices.py
         python3 tests/test_distribution.py --attribution-only crates/reference-citation/assets
         {
             plan: (dist plan --output-format=json | from json)
@@ -34,15 +35,7 @@ def main []: nothing -> nothing {
         if $artifact == null {
             error make --unspanned $"Missing archive in release plan: ($pair.file)"
         }
-        let expected = [
-            LICENSE
-            NOTICE.txt
-            README.md
-            pdfium
-            scrinium-bib.svg
-            $"reference-cli($pair.suffix)"
-            $"scrinium-bib($pair.suffix)"
-        ]
+        let expected = [$"scrinium-bib($pair.suffix)"]
         if ($artifact.assets.path | sort) != ($expected | sort) or $artifact.checksum != $"($pair.file).sha256" {
             error make --unspanned $"Wrong distribution contents: ($pair.file)"
         }

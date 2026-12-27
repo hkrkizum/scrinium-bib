@@ -1,0 +1,28 @@
+# Keep the PDF stack out of the CLI and domain test dependency graph.
+[workspace]
+
+[package]
+edition = "2024"
+license = "MIT"
+name    = "reference-pdf"
+publish = false
+version = "0.1.0"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+expect_used = "forbid"
+panic       = "forbid"
+unreachable = "forbid"
+unwrap_used = "forbid"
+
+[dependencies]
+fontdb                = "0.24"
+hayro                 = "=0.10.0"
+serde                 = { features = ["derive"], version = "1" }
+unicode-normalization = "0.1"
+
+[profile.dev]
+debug       = 0
+incremental = false

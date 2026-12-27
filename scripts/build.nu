@@ -46,10 +46,10 @@ def check-linux [binary: path, --static]: nothing -> nothing {
     }
 }
 
-def check-system-linux [binary: path, --shared]: nothing -> nothing {
+def check-system-linux [binary: path]: nothing -> nothing {
     let headers = readelf -lW $binary | collect
     let loader = 'Requesting program interpreter: /lib64/ld-linux-x86-64\.so\.2\]'
-    if ($shared and $headers =~ INTERP) or (not $shared and $headers !~ $loader) {
+    if $headers !~ $loader {
         error make --unspanned $"Unexpected Linux interpreter: ($binary)"
     }
 
@@ -99,10 +99,10 @@ def check-window-icon [headers: string]: nothing -> nothing {
     }
 }
 
-def check-windows [binary: path, --library, --dll]: nothing -> nothing {
+def check-windows [binary: path, --library]: nothing -> nothing {
     let headers = x86_64-w64-mingw32-objdump -p $binary | collect
     let subsystem = if $library { "Windows GUI" } else { "Windows CUI" }
-    if not $dll and ($headers | lines | where $it starts-with Subsystem | str join) !~ $subsystem {
+    if ($headers | lines | where $it starts-with Subsystem | str join) !~ $subsystem {
         error make --unspanned $"Expected ($subsystem) subsystem: ($binary)"
     }
     if $library {
@@ -116,7 +116,7 @@ def check-windows [binary: path, --library, --dll]: nothing -> nothing {
     if ($imports | is-empty) {
         error make --unspanned $"No DLL imports found in ($binary)"
     }
-    let unknown = $imports | unexpected-dlls --library=($library and not $dll)
+    let unknown = $imports | unexpected-dlls --library=$library
     if ($unknown | is-not-empty) {
         error make --unspanned $"Unexpected Windows DLLs: ($unknown | str join ', ')"
     }
@@ -178,20 +178,12 @@ def main [
     }
     let output = $metadata.target_directory | path join $target release
     $env.LC_ALL = "C"
-    if $library {
-        nu --no-config-file scripts/pdfium.nu $platform $output
-    }
     if $platform == windows {
         check-windows ($output | path join $"($name).exe") --library=$library
-        if $library {
-            # Runtime binding keeps the renderer out of the EXE import table.
-            check-windows ($output | path join pdfium pdfium.dll) --dll
-        }
     } else {
         check-linux ($output | path join $name) --static=(not $library)
         if $system_linux {
             check-system-linux ($output | path join $name)
-            check-system-linux ($output | path join pdfium libpdfium.so) --shared
         }
     }
 }

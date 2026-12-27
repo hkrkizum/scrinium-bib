@@ -1,25 +1,21 @@
-# A single release spans the Cargo workspace and the standalone GPUI app.
+# Only the desktop application is distributed.
 [workspace]
 members = ["dist:."]
 
 [package]
-binaries      = ["scrinium-bib", "reference-cli"]
+binaries      = ["scrinium-bib"]
 build-command = ["nu", "--no-config-file", "scripts/dist.nu", "stage"]
 license       = "MIT"
 name          = "scrinium-bib"
 out-dir       = "target/dist-stage"
 repository    = "https://github.com/hkrkizum/scrinium-bib"
-version       = "0.5.2"
+version       = "0.5.3"
 
 [dist]
+auto-includes      = false
 cargo-dist-version = "0.34.0"
-checksum = "sha256"
-include = [
-  "target/dist-stage/pdfium",
-  "assets/scrinium-bib.svg",
-  "crates/reference-citation/assets/NOTICE.txt",
-]
-source-tarball = false
-targets = ["x86_64-pc-windows-gnu", "x86_64-unknown-linux-gnu"]
-unix-archive = ".tar.gz"
-windows-archive = ".zip"
+checksum           = "sha256"
+source-tarball     = false
+targets            = ["x86_64-pc-windows-gnu", "x86_64-unknown-linux-gnu"]
+unix-archive       = ".tar.gz"
+windows-archive    = ".zip"

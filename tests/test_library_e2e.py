@@ -206,6 +206,7 @@ class Desktop:
 
 def run():
     from test_font_e2e import exercise_font
+    from test_licenses_e2e import exercise_licenses
     from test_output_e2e import exercise_output
     from test_recovery_e2e import exercise_recovery, exercise_updates
     from test_sidebar_e2e import exercise_sidebar
@@ -227,6 +228,7 @@ def run():
         desktop.key("alt+m")  # Give the app and each dialog the full 1600x890.
         exercise(desktop)
         exercise_output(desktop)
+        exercise_licenses(desktop)
         exercise_sidebar(desktop)
         exercise_writing(desktop)
         exercise_recovery(desktop)

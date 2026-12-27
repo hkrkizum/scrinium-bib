@@ -19,14 +19,14 @@ Scrinium Bib は，論文や書籍の書誌情報と PDF を手元の PC で管�
 
 ## ダウンロードと起動
 
-[GitHub Releases](https://github.com/hkrkizum/scrinium-bib/releases/latest) から，お使いの OS に合うファイルと同名の `.sha256` を取得します。[検証と起動の手順](docs/distribution-ja.md) に従って SHA-256 を確認し，フォルダーごと展開してください。
+[GitHub Releases](https://github.com/hkrkizum/scrinium-bib/releases/latest) から，お使いの OS に合うファイルと同名の `.sha256` を取得します。[検証と起動の手順](docs/distribution-ja.md) に従って SHA-256 を確認し，アーカイブを展開してください。
 
 | 対象 | ダウンロードするファイル | 起動するファイル |
 | --- | --- | --- |
 | Windows 11 x64 | `scrinium-bib-x86_64-pc-windows-gnu.zip` | `scrinium-bib.exe` |
 | Ubuntu 24.04 x64 | `scrinium-bib-x86_64-unknown-linux-gnu.tar.gz` | `scrinium-bib` |
 
-PDF を表示するには，実行ファイルと同じ場所に同梱の `pdfium/` フォルダーが必要です。Linux の描画環境やフォントについては [Linux の起動手順](docs/distribution-ja.md#linux) を参照してください。
+v0.5.3 以降は PDF ビューアを本体に組み込み，実行ファイル 1 個で配布します。旧版からの移行は [v0.5.2 からの更新](docs/distribution-ja.md#v052-からの更新)，Linux の描画環境やフォントは [Linux の起動手順](docs/distribution-ja.md#linux) を参照してください。
 
 ## 最初の文献を登録して引用する
 
@@ -45,4 +45,4 @@ PDF を表示するには，実行ファイルと同じ場所に同梱の `pdfiu
 
 ## ライセンス
 
-アプリ本体は [MIT ライセンス](LICENSE) です。同梱の [CSL スタイルと言語データ](crates/reference-citation/assets/NOTICE.txt) には CC BY-SA 3.0 が適用されます。PDFium のライセンスは配布版の `pdfium/` に同梱しています。
+アプリ本体は [MIT ライセンス](LICENSE) です。同梱の [CSL スタイルと言語データ](crates/reference-citation/assets/NOTICE.txt) には CC BY-SA 3.0 が適用されます。本体，CSL，PDF の描画に使う Hayro とそのフォントなどの権利表示は「ライブラリ」→「OSSライセンス」で検索・コピーできます。

@@ -29,14 +29,6 @@ description = "Check native GPUI dependencies in the desktop shell"
 hide        = true
 run         = "nu --no-config-file scripts/check-setup.nu --desktop"
 
-[tasks."setup:pdfium"]
-description = "Stage PDFium and notices for the Linux desktop app"
-hide = true
-run = '''
-let dir = cargo metadata --locked --no-deps --format-version 1 --manifest-path tools/gpui-probe/Cargo.toml | from json | get target_directory
-nu --no-config-file scripts/pdfium.nu linux ($dir | path join debug)
-'''
-
 [tasks."setup:hooks"]
 description = "Install the Git hook for QA and main branch protection"
 hide = true
@@ -60,12 +52,11 @@ run = [
 ]
 
 [tasks.library]
-depends     = ["setup:desktop", "setup:pdfium"]
+depends     = ["setup:desktop"]
 description = "Open the local reference library"
 run         = "cargo run --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib"
 
 [tasks."library:build"]
-depends     = ["setup:pdfium"]
 description = "Build the scrinium-bib desktop app without launching it"
 run         = "cargo build --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib"
 
@@ -93,17 +84,18 @@ let dir = cargo metadata --locked --no-deps --format-version 1 --manifest-path t
 python3 tests/test_library_e2e.py ($dir | path join debug scrinium-bib)
 '''
 
+[tasks."pdf:check"]
+description = "Test and lint the isolated Rust PDF renderer"
+run = [
+  "cargo nextest run --locked --manifest-path crates/reference-pdf/Cargo.toml",
+  "cargo clippy --locked --manifest-path crates/reference-pdf/Cargo.toml --all-targets -- -D warnings",
+]
+
 [tasks."library:check"]
-depends = ["setup:pdfium"]
+depends = ["pdf:check"]
 description = "Test, lint and audit the interactive library"
 run = [
-  '''
-let dir = cargo metadata --locked --no-deps --format-version 1 --manifest-path tools/gpui-probe/Cargo.toml | from json | get target_directory
-let output = $dir | path join debug
-nu --no-config-file scripts/test-pdfium.nu linux $output
-$env.SCRINIUM_TEST_PDFIUM = $output | path join pdfium libpdfium.so
-cargo nextest run --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib --example citation_performance --run-ignored all
-''',
+  "cargo nextest run --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib --example citation_performance --run-ignored all",
   "cargo clippy --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib --example citation_performance --tests -- -D warnings",
   "cargo deny --locked --manifest-path tools/gpui-probe/Cargo.toml --features library check --warn unmaintained --hide-inclusion-graph advisories sources",
 ]
@@ -171,6 +163,10 @@ run  = "cargo fmt --all -- --check"
 hide = true
 run  = "cargo fmt --manifest-path tools/gpui-probe/Cargo.toml -- --check"
 
+[tasks."fmt:pdf"]
+hide = true
+run  = "cargo fmt --manifest-path crates/reference-pdf/Cargo.toml -- --check"
+
 [tasks."fmt:nu"]
 dir  = "scripts"
 hide = true
@@ -202,6 +198,10 @@ run  = "cargo fmt --all"
 [tasks."fmt-write:gpui"]
 hide = true
 run  = "cargo fmt --manifest-path tools/gpui-probe/Cargo.toml"
+
+[tasks."fmt-write:pdf"]
+hide = true
+run  = "cargo fmt --manifest-path crates/reference-pdf/Cargo.toml"
 
 [tasks."fmt-write:nu"]
 dir  = "scripts"
@@ -326,24 +326,24 @@ description = "Validate the release tag, archive names and planned contents"
 run         = "nu --no-config-file scripts/test-dist.nu"
 
 [tasks."dist:windows"]
-description = "Package and verify the Windows x64 desktop app and CLI"
+description = "Package and verify the Windows x64 desktop app"
 run         = "nu --no-config-file scripts/dist.nu windows"
 
 [tasks."dist:linux"]
-description = "Package and verify the Linux x64 desktop app and CLI"
+description = "Package and verify the Linux x64 desktop app"
 run         = "nu --no-config-file scripts/dist.nu linux"
 
 [tasks."fmt:python"]
 hide = true
-run  = "ruff format --no-cache --check tests"
+run  = "ruff format --no-cache --check tests tools/gpui-probe/notices.py tools/pdf-compare"
 
 [tasks."fmt-write:python"]
 hide = true
-run  = "ruff format --no-cache tests"
+run  = "ruff format --no-cache tests tools/gpui-probe/notices.py tools/pdf-compare"
 
 [tasks."lint:python"]
 hide = true
-run  = "ruff check --no-cache tests"
+run  = "ruff check --no-cache tests tools/gpui-probe/notices.py tools/pdf-compare"
 
 [tasks.PR]
 description = "Check a branch and open a GitHub pull request"

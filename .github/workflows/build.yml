@@ -26,12 +26,11 @@ jobs:
         run: |
           nix develop --no-update-lock-file "$FLAKE#desktop" -c mise trust
           nix develop --no-update-lock-file "$FLAKE#desktop" -c mise run QA-full
-      # PDFium scans system font directories independently of fontconfig.
       - name: Install Japanese fonts for the PDF rendering test
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends fonts-noto-cjk
-      - name: Test the desktop app and PDFium
+      - name: Test the desktop app and embedded PDF viewer
         run: >-
           nix develop --no-update-lock-file "$FLAKE#desktop"
           -c mise run library:check
@@ -97,7 +96,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: scrinium-bib-windows-x64
-      - name: Exercise the Windows CLI and PDF renderer
+      - name: Exercise the Windows app and PDF renderer
         env:
           SCRINIUM_TEST_STYLE_CLIPBOARD: "1"
         shell: bash

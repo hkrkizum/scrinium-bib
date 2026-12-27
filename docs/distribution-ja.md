@@ -9,9 +9,17 @@
 | Windows 11 x64 | `scrinium-bib-windows-x64` | `scrinium-bib-x86_64-pc-windows-gnu.zip` |
 | Ubuntu 24.04 x64 | `scrinium-bib-linux-x64` | `scrinium-bib-x86_64-unknown-linux-gnu.tar.gz` |
 
-**展開後は実行ファイルと同じ階層に `pdfium/` を残してください。** このフォルダーには PDF の描画・検索に必要なライブラリとライセンスが入っています。`reference-cli` は合成データの計測に使うツールです。通常は `scrinium-bib` を起動します。
+**v0.5.3 以降のアーカイブに含まれるファイルは，Windows では `scrinium-bib.exe`，Linux では `scrinium-bib` の 1 個です。** 展開後はこのファイルだけを好きな場所に移して起動できます。PDF ビューア，出力スタイル，言語データはアプリに組み込まれ，初回からオフラインで使えます。ライブラリや添付 PDF の保存場所は[設定](settings-ja.md)で管理します。
 
-同梱の出力スタイルと言語データはアプリに組み込まれています。初回からオフラインで使えます。配布時は `NOTICE.txt` を残してください。CSL の配布元，作者，翻訳者，ライセンスと，利用するライブラリの権利表示を収録しています。
+本体と第三者のソフトウェアやデータの権利表示も実行ファイルに収録しています。[「ライブラリ」→「OSSライセンス」](library-guide-ja.md#oss-ライセンスを確認する)で検索できます。実行ファイルに `--licenses-json` を付けて起動すると，一覧を JSON 形式で標準出力に書き出します。
+
+「OSSライセンス」で `option-ext` を検索すると，MPL 2.0 の対象となるこのライブラリのソースと[配布元](https://crates.io/api/v1/crates/option-ext/0.2.0/download)も確認できます。
+
+### v0.5.2 からの更新
+
+旧版を終了し，v0.5.3 を新しいフォルダーに展開して起動します。これまでのライブラリと設定をそのまま使えます。PDF ビューアには Hayro を採用しました。フォントを埋め込んでいない日本語の PDF では，OS の日本語フォントを使います。計測用の `reference-cli` は配布対象から外しました。
+
+**v0.5.2 以前の配布版**に戻す可能性がある場合は，旧版をフォルダーごと保管してください。旧版で PDF を表示するには，同梱の `pdfium/` フォルダーが必要です。旧版を再配布する場合は同梱のライセンス文書をすべて残してください。
 
 ### v0.5.1 からの更新
 
@@ -47,7 +55,7 @@ sha256sum --check scrinium-bib-x86_64-unknown-linux-gnu.tar.gz.sha256 &&
 
 ### アイコンを使う
 
-Windows では GUI の実行ファイルに 16〜256 px のアイコンを埋め込んでいます。X11 ではウィンドウに画像を設定します。配布フォルダーの `scrinium-bib.svg` はショートカットにも使えます。
+Windows では GUI の実行ファイルに 16〜256 px のアイコンを埋め込んでいます。X11 ではウィンドウに画像を設定します。ショートカット用の [scrinium-bib.svg](../assets/scrinium-bib.svg) は必要に応じて実行ファイルの隣に保存してください。
 
 Wayland のランチャーに登録する場合は，次の例の 2 つのパスを展開先の絶対パスに変更して，`~/.local/share/applications/scrinium-bib.desktop` に保存します。ファイル名をウィンドウのアプリ ID に合わせます。
 
@@ -73,11 +81,11 @@ mise run dist:windows
 mise run dist:linux
 ```
 
-[配布設定](../dist-workspace.toml)は，独立した二つの Cargo ワークスペースを一つの製品として扱います。Nix が提供する cargo-dist の `dist` コマンドから[既存のビルド処理](../scripts/build.nu)を呼び出し，GUI，CLI，PDFium をまとめます。同じ作業ツリーでは順番に実行してください。
+[配布設定](../dist-workspace.toml)は，デスクトップアプリの配布物を定義します。Nix が提供する cargo-dist の `dist` コマンドから[ビルド処理](../scripts/build.nu)を呼び出し，GUI の実行ファイルだけをアーカイブに収めます。計測用の `reference-cli` は開発環境で `mise run perf:library` から実行できます。同じ作業ツリーでは配布タスクを順番に実行してください。
 
-[パッケージ検査](../scripts/dist.nu)では `target/distrib/` のアーカイブを一時ディレクトリに展開し，SHA-256，実行ファイル，依存ライブラリ，PDFium のライセンスを確認します。Linux の GUI はシステムのローダーで動作し，CLI は musl を静的リンクした実行ファイルです。Linux では展開直後に，Windows では Actions の Windows ランナーで，[合成 PDF による動作確認](../tests/test_distribution.py)を実行します。CLI の引数処理，PDF の描画，文字抽出，文字位置と検索を確認します。
+[パッケージ検査](../scripts/dist.nu)では `target/distrib/` のアーカイブを一時ディレクトリに展開し，SHA-256 と収録ファイルを確認します。Linux の GUI はシステムのローダーで動作します。Linux では展開直後に，Windows では Actions の Windows ランナーで，[実行ファイル単体での動作確認](../tests/test_distribution.py)を行います。合成 PDF を開き，ページ全体と拡大部分の描画，文字抽出，選択範囲の文字列，改行をまたぐ検索を確認します。
 
-出力スタイルの検査では，配布物の `NOTICE.txt` を原本と照合します。さらに `scrinium-bib --check-citation-styles` で，一時フォルダーを使って 6 系統の本文引用と参考文献を生成します。個人の設定やデータベースには触れません。GitHub が提供する Windows ランナーでは専用の検査を有効にして，日本語を含む標準テキストと，斜体・上付きの HTML を同時にクリップボードへ書き込み，両形式を読み戻します。
+権利表示の検査では，実行ファイルから取り出した本体と CSL の本文を原文と照合します。Hayro，標準フォント，Adobe CMap，ICC プロファイルなどの権利表示も確認します。さらに `scrinium-bib --check-citation-styles` で，一時フォルダーを使って 6 系統の本文引用と参考文献を生成します。個人の設定やデータベースには触れません。GitHub が提供する Windows ランナーでは専用の検査を有効にして，日本語を含む標準テキストと，斜体・上付きの HTML を同時にクリップボードへ書き込み，両形式を読み戻します。
 
 ## リリースを公開する
 
