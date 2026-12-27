@@ -1,11 +1,7 @@
 //! Standalone Word picker. The separate process has no write-capable library
 //! worker, startup migration, backup timer, or recent-library side effects.
-use reference_application::{PdfFilter, SearchFilter, SearchRequest, SearchSort};
 use reference_domain::{Author, Reference};
-use reference_storage::{
-    SqliteStore,
-    advanced::{self, Condition, FlatQuery},
-};
+use reference_storage::{SqliteStore, StorageError};
 use std::{cell::Cell, path::Path, rc::Rc};
 
 #[cfg(test)]
@@ -79,60 +75,16 @@ impl Session {
     }
 }
 
-const MAX_RESULTS: usize = 40;
-
-// Group ANDed tokens as quoted public-field alternatives. Never interpret
-// user-entered operators, regular expressions or field names as query syntax.
-fn alternatives(word: &str) -> String {
-    let mut fields = vec!["title", "author", "journal", "doi", "pmid", "key"];
-    if word.len() == 4 && word.bytes().all(|byte| byte.is_ascii_digit()) {
-        fields.push("year");
-    }
-    let query = FlatQuery {
-        any: true,
-        terms: fields
-            .into_iter()
-            .map(|field| Condition {
-                field: field.into(),
-                value: word.into(),
-                ..Default::default()
-            })
-            .collect(),
-    };
-    format!("({query})")
-}
+const MAX_RESULTS: usize = SqliteStore::WORD_LIMIT;
 
 fn lookup(path: &Path, input: &str) -> Result<Matches, &'static str> {
-    if input.len() > 4096 {
-        return Err("long");
-    }
-    let query = input
-        .split_whitespace()
-        .map(alternatives)
-        .collect::<Vec<_>>()
-        .join(" AND ");
-    let filter = if query.is_empty() {
-        SearchFilter::TitleContains("")
-    } else {
-        advanced::inspect(&query).map_err(|_| "long")?;
-        SearchFilter::Advanced(&query)
-    };
-    let request = SearchRequest {
-        filter,
-        sort: SearchSort::YearDescending,
-        offset: 0,
-        limit: u32::MAX,
-        generation: 0,
-    };
-    let error =
-        |e: reference_storage::StorageError| if e.is_busy() { "busy" } else { "unavailable" };
-    let index = SqliteStore::read_batch_index(path, request, None, PdfFilter::All)
-        .map_err(error)?
-        .ok_or("narrow")?;
-    let total = index.ids.len();
-    let works =
-        SqliteStore::read_selection(path, &index.ids[..total.min(MAX_RESULTS)]).map_err(error)?;
-    Ok(Matches { total, works })
+    SqliteStore::word_candidates(path, input)
+        .map(|(total, works)| Matches { total, works })
+        .map_err(|e| match e {
+            StorageError::InvalidField("word query") => "long",
+            e if e.is_busy() => "busy",
+            _ => "unavailable",
+        })
 }
 
 fn verify(path: &Path, picked: &Reference) -> bool {
