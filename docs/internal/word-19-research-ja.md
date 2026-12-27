@@ -6,7 +6,7 @@ Windows デスクトップ版 Word のリボンから，Scrinium Bib の文献�
 
 ## 既存の機能と課題
 
-[初期要件](rust_reference_manager_requirements_ja.md)の WORD-01～06 は対象文書の確認，Word 標準の引用・文献一覧，訂正，混在防止，中断を扱う。ADD-01 はリボン操作，EN-02 は純正 EndNote への引き渡しを扱う。アドインの実装方式と文書内の引用形式は独立に選べる。
+[初期要件](rust_reference_manager_requirements_ja.md)の WORD-01～06 は対象文書の確認，Word 標準の引用・文献一覧，訂正，混在防止，中断を扱う。ADD-01 はリボン操作，EN-02 は純正 EndNote による任意の変換試験を扱う。アドインの実装方式と文書内の引用形式は独立に選べる。
 
 [既存の原稿管理](../../tools/gpui-probe/src/bin/library/papers.rs)は文献の順序，引用箇所の区切り，ページ，書誌の比較用情報，書式のバージョンを保存する。文献 ID はライブラリ内の値で，区切りは並びに依存する。異なる文書への貼付けや，別のライブラリで同じ番号を持つ文献を識別する仕組みが別途要る。
 
@@ -92,12 +92,12 @@ DLL は Word の UI スレッドで必要な状態を取得し，すぐ制御を
 
 途中で応答を失った場合は，資料追加，引用挿入，文献表更新のどこまで完了したかを再確認する。結果が不明な操作を自動で繰り返さない。利用者の文書を自動保存せず，Word を終了しない。
 
-## EndNote への引き渡しと実機検証
+## 参考　EndNote での変換試験（任意）
 
-EndNote 2025 for Windows の [公式変換手順](https://docs.endnote.com/docs/endnote/2025/windows/v1/content/09word/convrting_word_citestoen.htm)は，文書内の資料を移す操作と引用を変換する操作を区別している。[初期実装計画の AT-05～07](initial_implementation_plan_ja.md)に沿って，架空の文献 A・B で次の点を検証する。
+EndNote 2025 for Windows の [公式変換手順](https://docs.endnote.com/docs/endnote/2025/windows/v1/content/09word/convrting_word_citestoen.htm)は，文書内の資料を移す操作と引用を変換する操作を区別している。[初期実装計画の AT-07](initial_implementation_plan_ja.md)を行う場合は，架空の文献 A・B で次の点を検証する。Word 標準形式の受入試験とリリースの条件には含めない。
 
 1. 新しい DOCX で A → B → A と引用する。資料 2 件，引用 3 箇所，文献一覧 1 個に 2 件を確認する。再更新，利用者による保存，Word 再起動後も対応が保たれるかを記録する。
-2. B を消す前に変換試験用の複製を作る。標準方式の試験では B を削除し，A の引用 2 箇所と一覧 1 件を確認する。書誌訂正，拒否，対象文書の切替，中断も試す。
+2. 「Word 標準 DOCX」を使い，変換試験専用の複製を作る。
 3. 複製と空の試験用 EndNote ライブラリで `Export to EndNote → Export Word Citations` を実行する。マスターリスト全体を取り込まない。
 4. `Convert Citations and Bibliography → Convert Word Citations to EndNote` を実行する。純正 CWYW で再編集・再整形・スタイル変更し，A と B の区別，著者順，表題，年，誌名，欠落項目，文献一覧の重複，変換元に変更がないことを確認する。
 

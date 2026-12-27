@@ -247,7 +247,7 @@ cargo test --locked --workspace --doc
 cargo run --locked --manifest-path tools/gpui-probe/Cargo.toml
 ```
 
-Windows ネイティブでの GPU・IME・Word COM・EndNote の確認は別途行います。WSL2 での描画結果と未検証項目は[開発環境の検証記録](internal/environment.md)にまとめています。
+Windows ネイティブでの GPU・IME・Word COM の確認は別途行います。WSL2 での描画結果と未検証項目は[開発環境の検証記録](internal/environment.md)にまとめています。
 
 ## Word 連携の試作を検査する
 
@@ -308,7 +308,9 @@ mise run perf:library
 
 「自動」は保存後の変更を約 2 秒ごとに確認します。「一時停止」は比較表示を固定し，「手動」は「再読込」で更新します。どの場合も，書き出すときは新しいファイル名を指定します。整形した見本を投稿用に固定する場合は，まず「CSL 整形版」を保存し，そのファイルを開いて「投稿用 DOCX」を選びます。
 
-EndNote への変換は未検証です。ロックされていない原稿から「EndNote 用 DOCX」で複製を作り，[検証記録の AT-07](internal/word-21-results-ja.md) に従い，複製と空の試験用ライブラリを使ってください。
+引用を編集できる状態で共有するには，Scrinium で Word 標準の引用を挿入した原稿を CSL 整形前の状態で開き，「Word 標準 DOCX」を選びます。保存名の候補は `原稿名-word-standard.docx` です。元の引用フィールド，文献一覧，文書内の資料をそのまま残します。ロック済みの整形版や他社製の引用が混在した原稿は対象外です。
+
+出力と自動試験には Word も EndNote も不要です。Word の正式対応には実機での AT-05・06 が必要です。[AT-07 の EndNote 変換手順](internal/word-21-results-ja.md)は任意の互換性検証用で，リリース条件には含めません。
 
 `mise run library:e2e` は独立した仮想画面で原稿の比較と文献の選択を試し，合成 DOCX からの複製と書誌の出力を検査します。GUI の操作を省いて複製処理だけを確認するには，次のコマンドを使います。
 
