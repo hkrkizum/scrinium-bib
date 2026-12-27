@@ -39,6 +39,7 @@ jobs:
           path: |
             crates/reference-word-ffi/target/*/release/scrinium_word.dll
             crates/reference-word-ffi/target/*/release/word-com-tests.exe
+            crates/reference-word-ffi/target/*/release/word-probe.exe
   activate:
     needs: compile
     runs-on: windows-2025
@@ -57,3 +58,10 @@ jobs:
           ./word-com-tests.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python ../../../tests/test_word_com.py scrinium_word.dll
+      - name: Check read-only probe with no Word instance
+        run: |
+          cd target/x86_64-pc-windows-gnu/release
+          ./word-probe.exe --inspect
+          if ($LASTEXITCODE -ne 3) { throw "Expected WordUnavailable" }
+          if (Get-Process WINWORD -ErrorAction Ignore) { throw "Started Word" }
+          exit 0
