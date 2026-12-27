@@ -1,0 +1,385 @@
+//! Plan native Word field edits without touching Office, storage or the filesystem.
+//! The adapter owns source XML, document-local bindings and all COM calls.
+//! Never execute a plan twice, even if a call returns an ambiguous result.
+
+use reference_domain::ReferenceId;
+use std::collections::{HashMap, HashSet};
+
+#[cfg(test)]
+mod tests;
+
+/// A library-scoped work and the exact version of its Word metadata.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Record {
+    /// Stable identity of the originating library.
+    pub library_id: String,
+    /// Internal identifier, independent of citation keys.
+    pub reference_id: ReferenceId,
+    /// Fingerprint of normalized source metadata, excluding the Word tag.
+    pub fingerprint: String,
+}
+
+/// One entry from the active document, never the global master list.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Source {
+    /// The spelling used by Word.
+    pub tag: String,
+    /// Last confirmed binding for this document. Never infer ownership from a prefix.
+    pub managed: Option<Record>,
+    /// Current Word metadata fingerprint, independently read from the source.
+    pub fingerprint: String,
+}
+
+/// An authoritative read of one document. Incomplete reads must return an error.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Snapshot {
+    /// Identity of this open document instance, not a file name.
+    pub document_id: String,
+    /// Must change when content or layout relevant to this edit changes.
+    pub revision: u64,
+    /// Word range start in the main story.
+    pub start: u32,
+    /// Word range end. An insertion point has equal start and end.
+    pub end: u32,
+    /// A writable story location outside nested fields.
+    pub main_body: bool,
+    /// Word opened this file read-only.
+    pub read_only: bool,
+    /// Word protection is active.
+    pub protected: bool,
+    /// Tracking enabled or unresolved revisions present.
+    pub tracked_changes: bool,
+    /// An EndNote Cite While You Write field is present.
+    pub cwyw: bool,
+    /// A bibliography of a different system is present.
+    pub other_bibliography: bool,
+    /// Unsupported citations, including grouped or non-body fields.
+    pub unsupported_fields: bool,
+    /// All local sources, including manual and currently uncited entries.
+    pub sources: Vec<Source>,
+    /// Native citation field starts and tags in document order.
+    pub citations: Vec<(u32, String)>,
+    /// Number of native bibliography fields.
+    pub bibliographies: u32,
+}
+
+/// Explicit user intent for one request.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Operation {
+    /// Insert one independent CITATION field.
+    Insert(Record),
+    /// Insert a BIBLIOGRAPHY field here, or refresh an existing one.
+    CreateBibliography,
+    /// Reconcile an existing bibliography without choosing a new location.
+    Refresh,
+    /// User approved the difference from the inspected version to this record.
+    ApplyCorrection(Record),
+}
+
+/// Ordered document-local operations. There is no delete, save or quit operation.
+#[derive(Debug, Eq, PartialEq)]
+pub enum Step {
+    /// Register a new local source and retain its binding.
+    AddSource {
+        /// New, unoccupied tag.
+        tag: String,
+        /// Exact metadata version to register.
+        record: Record,
+    },
+    /// Insert an editable native field.
+    InsertCitation {
+        /// Confirmed cursor position.
+        at: u32,
+        /// New or existing tag.
+        tag: String,
+    },
+    /// Add the first native bibliography.
+    AddBibliography {
+        /// Explicitly chosen position.
+        at: u32,
+    },
+    /// Update the sole existing bibliography in place.
+    UpdateBibliography,
+    /// Apply an approved correction to an owned source and its binding.
+    ReplaceSource {
+        /// Existing tag.
+        tag: String,
+        /// Approved replacement version.
+        record: Record,
+    },
+    /// Update only citations associated with the corrected source.
+    UpdateCitations {
+        /// Exact existing tag.
+        tag: String,
+    },
+}
+
+/// An edit to execute once, serially, on the originating Word thread.
+#[derive(Debug, Eq, PartialEq)]
+pub struct Plan {
+    /// Execute in order. Stop at the first uncertain or failed step.
+    pub steps: Vec<Step>,
+    /// Expected unique cited tags in first-use order. Word controls display order.
+    pub cited_tags: Vec<String>,
+}
+
+/// Refusal to write. No error here authorizes a retry.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Blocked {
+    /// No running Word instance.
+    WordNotRunning,
+    /// No active document.
+    NoDocument,
+    /// Modal dialog or unresponsive host.
+    Busy,
+    /// Connection lost or inspection incomplete.
+    Disconnected,
+    /// Document identity, revision or contents differ.
+    DocumentChanged,
+    /// Cursor differs from the inspected point.
+    CursorMoved,
+    /// A non-empty selection could be overwritten.
+    Selection,
+    /// Only independent main-story fields are supported.
+    OutsideBody,
+    /// Read-only document.
+    ReadOnly,
+    /// Protected document.
+    Protected,
+    /// Unresolved revisions or tracking enabled.
+    TrackedChanges,
+    /// EndNote fields already present.
+    Cwyw,
+    /// Bibliography from another system.
+    OtherBibliography,
+    /// Unsupported field structure.
+    UnsupportedFields,
+    /// No explicit bibliography location yet.
+    MissingBibliography,
+    /// More than one native bibliography.
+    MultipleBibliographies,
+    /// Duplicate, malformed or ambiguous mapping.
+    AmbiguousSource,
+    /// No local source for a citation or proposed correction.
+    MissingSource,
+    /// Local metadata differs from the last confirmed binding.
+    SourceChanged,
+    /// Library metadata differs; show a diff before applying.
+    ApprovalRequired,
+    /// Resolve a prior operation by inspecting its actual results first.
+    Reconcile(u64),
+    /// Request ID already used, out of order or invalid.
+    Replay,
+}
+
+/// One serialized request stream for the lifetime of the Word connection.
+#[derive(Debug, Default)]
+pub struct Session {
+    last: u64,
+    pending: Option<u64>,
+}
+
+impl Session {
+    /// Compare the displayed snapshot to a fresh read just before execution.
+    /// IDs are positive and strictly increasing within this session.
+    pub fn begin(
+        &mut self,
+        id: u64,
+        expected: &Snapshot,
+        live: Result<&Snapshot, Blocked>,
+        operation: Operation,
+    ) -> Result<Plan, Blocked> {
+        if let Some(previous) = self.pending {
+            return Err(Blocked::Reconcile(previous));
+        }
+        if id <= self.last {
+            return Err(Blocked::Replay);
+        }
+        let current = live?;
+        current.check_access()?;
+        if current.document_id != expected.document_id {
+            return Err(Blocked::DocumentChanged);
+        }
+        if current.start != expected.start {
+            return Err(Blocked::CursorMoved);
+        }
+        if current != expected {
+            return Err(Blocked::DocumentChanged);
+        }
+        let plan = current.plan(operation)?;
+        self.last = id;
+        self.pending = Some(id);
+        Ok(plan)
+    }
+
+    /// Acknowledge a known outcome only after execution or manual reconciliation.
+    pub fn confirm(&mut self, id: u64) -> Result<(), Blocked> {
+        match self.pending {
+            Some(previous) if previous == id => {
+                self.pending = None;
+                Ok(())
+            }
+            Some(previous) => Err(Blocked::Reconcile(previous)),
+            None => Err(Blocked::Replay),
+        }
+    }
+}
+
+impl Record {
+    fn key(&self) -> (&str, ReferenceId) {
+        (&self.library_id, self.reference_id)
+    }
+
+    fn validate(&self) -> Result<(), Blocked> {
+        if self.library_id.trim().is_empty()
+            || self.reference_id.0 <= 0
+            || self.fingerprint.trim().is_empty()
+        {
+            return Err(Blocked::AmbiguousSource);
+        }
+        Ok(())
+    }
+}
+
+struct Sources<'a> {
+    tags: HashSet<String>,
+    bindings: HashMap<(&'a str, ReferenceId), &'a Source>,
+}
+
+impl<'a> Sources<'a> {
+    fn inspect(snapshot: &'a Snapshot) -> Result<Self, Blocked> {
+        let mut tags = HashSet::new();
+        let mut bindings = HashMap::new();
+        for source in &snapshot.sources {
+            if source.tag.is_empty()
+                || source.tag.trim() != source.tag
+                || source.tag.chars().any(char::is_control)
+                || !tags.insert(source.tag.to_lowercase())
+            {
+                return Err(Blocked::AmbiguousSource);
+            }
+            if let Some(record) = &source.managed {
+                record.validate()?;
+                if bindings.insert(record.key(), source).is_some()
+                    || !source
+                        .tag
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                {
+                    return Err(Blocked::AmbiguousSource);
+                }
+                if source.fingerprint != record.fingerprint {
+                    return Err(Blocked::SourceChanged);
+                }
+            }
+        }
+        let citations = &snapshot.citations;
+        if citations.windows(2).any(|w| w[0].0 >= w[1].0) {
+            return Err(Blocked::UnsupportedFields);
+        }
+        if citations
+            .iter()
+            .any(|(_, tag)| !tags.contains(&tag.to_lowercase()))
+        {
+            return Err(Blocked::MissingSource);
+        }
+
+        Ok(Self { tags, bindings })
+    }
+
+    fn free_tag(&self, id: ReferenceId) -> String {
+        let base = format!("SCR{}", id.0);
+        let mut tag = base.clone();
+        let mut suffix = 2u64;
+        while self.tags.contains(&tag.to_lowercase()) {
+            tag = format!("{base}_{suffix}");
+            suffix += 1;
+        }
+        tag
+    }
+}
+
+impl Snapshot {
+    /// Check the target story, selection, document permissions and citation mode.
+    /// The same checks run again on the live read before every edit.
+    pub fn check_access(&self) -> Result<(), Blocked> {
+        for (condition, reason) in [
+            (self.document_id.trim().is_empty(), Blocked::NoDocument),
+            (self.read_only, Blocked::ReadOnly),
+            (self.protected, Blocked::Protected),
+            (!self.main_body, Blocked::OutsideBody),
+            (self.start != self.end, Blocked::Selection),
+            (self.tracked_changes, Blocked::TrackedChanges),
+            (self.cwyw, Blocked::Cwyw),
+            (self.other_bibliography, Blocked::OtherBibliography),
+            (self.unsupported_fields, Blocked::UnsupportedFields),
+            (self.bibliographies > 1, Blocked::MultipleBibliographies),
+        ] {
+            if condition {
+                return Err(reason);
+            }
+        }
+        Ok(())
+    }
+
+    fn plan(&self, operation: Operation) -> Result<Plan, Blocked> {
+        let sources = Sources::inspect(self)?;
+        let mut citations = self.citations.clone();
+        let mut steps = vec![];
+        match operation {
+            Operation::Insert(record) => {
+                record.validate()?;
+                let tag = if let Some(source) = sources.bindings.get(&record.key()) {
+                    if source.fingerprint != record.fingerprint {
+                        return Err(Blocked::ApprovalRequired);
+                    }
+                    source.tag.clone()
+                } else {
+                    let tag = sources.free_tag(record.reference_id);
+                    steps.push(Step::AddSource {
+                        tag: tag.clone(),
+                        record,
+                    });
+                    tag
+                };
+                let index = citations.partition_point(|(at, _)| *at < self.start);
+                citations.insert(index, (self.start, tag.clone()));
+                steps.push(Step::InsertCitation {
+                    at: self.start,
+                    tag,
+                });
+            }
+            Operation::ApplyCorrection(record) => {
+                record.validate()?;
+                let source = sources
+                    .bindings
+                    .get(&record.key())
+                    .ok_or(Blocked::MissingSource)?;
+                if source.fingerprint != record.fingerprint {
+                    let tag = source.tag.clone();
+                    steps.push(Step::ReplaceSource {
+                        tag: tag.clone(),
+                        record,
+                    });
+                    steps.push(Step::UpdateCitations { tag });
+                }
+            }
+            Operation::CreateBibliography if self.bibliographies == 0 => {
+                steps.push(Step::AddBibliography { at: self.start });
+            }
+            Operation::Refresh if self.bibliographies == 0 => {
+                return Err(Blocked::MissingBibliography);
+            }
+            Operation::CreateBibliography | Operation::Refresh => {}
+        }
+        if self.bibliographies == 1 {
+            steps.push(Step::UpdateBibliography);
+        }
+        let mut seen = HashSet::new();
+        let cited_tags = citations
+            .into_iter()
+            .filter_map(|(_, tag)| seen.insert(tag.to_lowercase()).then_some(tag))
+            .collect();
+        Ok(Plan { steps, cited_tags })
+    }
+}

@@ -133,3 +133,11 @@ external_allow  = ["fontdb", "hayro", "serde", "unicode_normalization"]
 external_mode   = "opt-in"
 name            = "pdf"
 paths           = ["crates/reference-pdf/src/**"]
+
+[[layers]]
+allow           = ["domain"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain"]
+external_mode   = "opt-in"
+name            = "word"
+paths           = ["crates/reference-word/src/**"]
