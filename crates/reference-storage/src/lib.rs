@@ -18,6 +18,7 @@ mod sort;
 pub mod transfer;
 mod trash;
 mod viewport;
+mod word;
 mod writers;
 
 pub use crate::attachments::{Attachment, AttachmentMode, AttachmentReview, AttachmentRole};

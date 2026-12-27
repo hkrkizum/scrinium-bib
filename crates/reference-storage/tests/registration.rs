@@ -319,3 +319,28 @@ fn bundled_sqlite_supports_fts5_trigrams_for_original_titles() -> TestResult {
     assert_eq!(hits, [a.bibliography().title]);
     Ok(())
 }
+
+#[test]
+fn word_bindings_follow_moves_but_never_create_or_reassign_missing_databases() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("first.sqlite");
+    let moved = dir.path().join("second.sqlite");
+    assert!(SqliteStore::bind_word(&file).is_err());
+    assert!(!file.exists());
+    drop(SqliteStore::open(&file)?);
+    assert!(SqliteStore::word_identity(&file).is_err());
+    let id = SqliteStore::bind_word(&file)?;
+    assert_eq!(id.len(), 32);
+    assert!(id.bytes().all(|c| c.is_ascii_hexdigit()));
+    assert_eq!(id, SqliteStore::bind_word(&file)?);
+    std::fs::rename(&file, &moved)?;
+    drop(SqliteStore::open_existing(&moved)?);
+    assert_eq!(id, SqliteStore::word_identity(&moved)?);
+    drop(SqliteStore::open(&file)?);
+    assert_ne!(id, SqliteStore::bind_word(&file)?);
+    let db = Connection::open(&file)?;
+    db.execute("DELETE FROM word_identity", [])?;
+    assert!(SqliteStore::word_identity(&file).is_err());
+    assert!(SqliteStore::bind_word(&file).is_err());
+    Ok(())
+}
