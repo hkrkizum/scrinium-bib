@@ -18,6 +18,14 @@ def exercise_licenses(desktop):
         desktop.click(1245, 196)
         return desktop.clipboard() == text
 
+    def copy_font_license():
+        desktop.copy("pending")
+        desktop.click(1245, 196)
+        text = desktop.clipboard()
+        return (
+            "Foxit Software Inc." in text and "Copyright 2014 PDFium Authors." in text
+        )
+
     def select_and_copy(text):
         desktop.copy("pending")
         desktop.click(803, 370)
@@ -37,6 +45,10 @@ def exercise_licenses(desktop):
         desktop.click(450, 196)
         desktop.type("cSl")
         desktop.wait("filtered citation notices", lambda: copy_notice(csl))
+        desktop.click(450, 196)
+        desktop.key("ctrl+a")
+        desktop.type("foxit")
+        desktop.wait("embedded PDF font credits", copy_font_license)
         desktop.key("Escape")
         desktop.wait("closed licenses", lambda: desktop.pixels(698, 30, 4, 4) == header)
-        print("Application license and filtered citation notices passed")
+        print("Application license, citation and embedded PDF font notices passed")
