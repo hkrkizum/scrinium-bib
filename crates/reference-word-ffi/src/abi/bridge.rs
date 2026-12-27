@@ -335,12 +335,37 @@ impl Operation {
 
     fn write(&self, action: Action) -> Result<(), Blocked> {
         self.link.check()?;
-        let outcome = execute::commit(
+        let outcome = execute::commit_reviewed(
             &mut self.link.session.borrow_mut(),
             self.id,
             &self.target,
             &self.snapshot,
             action,
+            |pairs| {
+                pairs.iter().all(|pair| {
+                    let title = pair
+                        .title
+                        .chars()
+                        .filter(|c| !c.is_control())
+                        .take(120)
+                        .collect::<String>();
+                    self.link.live.get()
+                        && dialog(
+                            &format!(
+                                "{}\n{}\n{} {}    {} {}\n{}\n\n{}",
+                                self.target.name(),
+                                message("DuplicateSource"),
+                                message("KeepTag"),
+                                pair.keep,
+                                message("RemoveTag"),
+                                pair.remove,
+                                title,
+                                message("ApproveRemoval")
+                            ),
+                            true,
+                        )
+                })
+            },
         );
         if let Err(interrupted) = outcome {
             if let Some((done, total)) = interrupted.progress {

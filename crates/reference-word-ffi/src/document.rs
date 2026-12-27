@@ -11,6 +11,9 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+mod duplicates;
+pub(crate) use self::duplicates::Duplicate;
+
 #[cfg(test)]
 mod tests;
 
@@ -100,6 +103,7 @@ pub(crate) trait Automation: Properties + Clone {
     fn next_story(&self) -> Result<Option<Self>, Failure>;
     fn inside(&self, info: i32) -> Result<bool, Failure>;
     fn add_source(&self, xml: &str, live: &Cell<bool>) -> Result<(), Failure>;
+    fn delete_source(&self, live: &Cell<bool>) -> Result<(), Failure>;
     fn add_field(
         &self,
         range: &Self,
@@ -1055,6 +1059,15 @@ impl<T: Automation> Target<T> {
                 // A successful HRESULT does not exclude a reentrant document
                 // switch or replacement. Only the rendered result may grow.
                 let after = self.readback()?;
+                if after.data.sources != scan.data.sources
+                    || !scan
+                        .fields
+                        .iter()
+                        .map(|f| &f.code)
+                        .eq(after.fields.iter().map(|f| &f.code))
+                {
+                    return Err(Blocked::DocumentChanged);
+                }
                 let (current, _, _) = after.bibliography.ok_or(Blocked::MissingBibliography)?;
                 field.same_instance(&current)?;
                 self.verify_field(&current, &code, start, BIBLIOGRAPHY)?;

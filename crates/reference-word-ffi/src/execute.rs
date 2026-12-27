@@ -1,6 +1,6 @@
 //! Execute one approved Word transaction without retrying uncertain writes.
 
-use crate::document::{Automation, Target};
+use crate::document::{Automation, Duplicate, Target};
 use reference_word::{
     Blocked, Operation, Plan, Session, Snapshot, Step,
     field::Citation,
@@ -79,6 +79,7 @@ pub(crate) fn differences<T: Automation>(
 }
 
 enum Write {
+    RemoveDuplicate(Duplicate),
     Step(Step, Option<String>),
     Cite(Citation),
     RefreshCitations,
@@ -216,14 +217,26 @@ fn prepare(
     }
 }
 
-/// Run once on the Word STA, after any user prompts. Never clear a pending
-/// operation after an attempted write failed: the caller must reconcile it.
+#[cfg(test)]
 pub(crate) fn commit<T: Automation>(
     session: &mut Session,
     id: u64,
     target: &Target<T>,
     expected: &Snapshot,
     action: Action,
+) -> Result<(), Interrupted> {
+    commit_reviewed(session, id, target, expected, action, |_| false)
+}
+
+/// Run once on the Word STA. Never clear a pending
+/// operation after an attempted write failed: the caller must reconcile it.
+pub(crate) fn commit_reviewed<T: Automation>(
+    session: &mut Session,
+    id: u64,
+    target: &Target<T>,
+    expected: &Snapshot,
+    action: Action,
+    approve: impl FnOnce(&[Duplicate]) -> bool,
 ) -> Result<(), Interrupted> {
     if matches!(&action, Action::Edit(_)) != target.editing() {
         return Err(Blocked::UnsupportedFields.into());
@@ -253,7 +266,29 @@ pub(crate) fn commit<T: Automation>(
         Action::Bibliography => session.begin(id, expected, live, Operation::CreateBibliography)?,
         Action::Refresh => session.begin(id, expected, live, Operation::Refresh)?,
     };
-    let writes = match prepare(target, expected, action, plan) {
+    // Only an explicit bibliography command can ask for a cleanup. The
+    // automatic refresh following an insertion or correction never does.
+    let review = matches!(action, Action::Bibliography | Action::Refresh);
+    let prepared = prepare(target, expected, action, plan).and_then(|steps| {
+        if review {
+            let pairs = target.review_duplicates()?;
+            if !pairs.is_empty() {
+                if !approve(&pairs) {
+                    return Ok(vec![]);
+                }
+                if target.snapshot()? != *expected || target.review_duplicates()? != pairs {
+                    return Err(Blocked::DocumentChanged);
+                }
+                return Ok(pairs
+                    .into_iter()
+                    .map(Write::RemoveDuplicate)
+                    .chain(steps)
+                    .collect());
+            }
+        }
+        Ok(steps)
+    });
+    let writes = match prepared {
         Ok(steps) => steps,
         Err(cause) => {
             // XML generation and all checks above are read-only.
@@ -264,6 +299,7 @@ pub(crate) fn commit<T: Automation>(
     let total = writes.len();
     for (completed, write) in writes.into_iter().enumerate() {
         let result = match write {
+            Write::RemoveDuplicate(pair) => target.remove_duplicate(&pair),
             Write::Step(step, xml) => target.apply(&step, xml.as_deref()),
             Write::Cite(citation) => target.cite(&citation),
             Write::RefreshCitations => target.refresh_citations(),
