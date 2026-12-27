@@ -39,3 +39,45 @@ fn selected_ranges_include_the_original_diacritics() {
     assert_eq!(matched_text(source, "\u{3070}"), Some(7..13));
     assert_eq!(matched_text(source, "\u{306f}"), None);
 }
+
+pub(super) fn pdf(objects: &[String]) -> Vec<u8> {
+    let mut bytes = String::from("%PDF-1.7\n");
+    let count = objects.len() + 1;
+    let mut xref = format!("xref\n0 {count}\n0000000000 65535 f \n");
+    for (i, object) in objects.iter().enumerate() {
+        xref.push_str(&format!("{:010} 00000 n \n", bytes.len()));
+        bytes.push_str(&format!("{} 0 obj\n{object}\nendobj\n", i + 1));
+    }
+    let offset = bytes.len();
+    bytes.push_str(&format!(
+        "{xref}trailer\n<< /Size {count} /Root 1 0 R >>\nstartxref\n{offset}\n%%EOF\n"
+    ));
+    bytes.into_bytes()
+}
+
+#[test]
+fn substituted_condensed_letters_preserve_words_and_real_gaps() -> Result<(), Error> {
+    let stream =
+        "BT /F 12 Tf 12 56 Td [(WWW) -320 (W)] TJ /G 12 Tf 50 Tz 0 -24 Td [(WWW) -400 (W)] TJ ET";
+    let doc = Document::open(pdf(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".into(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 120 80] /Contents 4 0 R
+            /Resources << /Font << /F 5 0 R /G 6 0 R >> >> >>".into(),
+        format!("<< /Length {} >>\nstream\n{stream}\nendstream", stream.len()),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /FictitiousCondensed
+            /Encoding /WinAnsiEncoding /FirstChar 87 /LastChar 87 /Widths [500]
+            /FontDescriptor << /Type /FontDescriptor /FontName /FictitiousCondensed /Flags 32 >> >>".into(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
+    ]))?;
+    let reader = doc.reader();
+    let glyphs = reader.glyphs(0, (1200, 800))?;
+    let text = glyphs.iter().map(|g| g.0).collect::<String>();
+    assert_eq!(text, "WWW W\nWWW W");
+    assert_eq!(reader.find("WWW W", 0)?, Some(0));
+    let [left, _, right, _] = glyphs[0].1;
+    assert!((55..=62).contains(&(right - left)));
+    let [left, _, right, _] = glyphs[6].1;
+    assert!((54..=59).contains(&(right - left)));
+    Ok(())
+}

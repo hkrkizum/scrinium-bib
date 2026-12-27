@@ -131,17 +131,7 @@ fn type3_and_fill_stroke_text_follow_the_rotated_crop() -> Result<(), Error> {
             .into(),
         stream("500 0 d0 0 0 500 700 re f"),
     ];
-    let mut bytes = String::from("%PDF-1.7\n");
-    let mut xref = String::from("xref\n0 8\n0000000000 65535 f \n");
-    for (i, object) in objects.iter().enumerate() {
-        xref.push_str(&format!("{:010} 00000 n \n", bytes.len()));
-        bytes.push_str(&format!("{} 0 obj\n{object}\nendobj\n", i + 1));
-    }
-    let offset = bytes.len();
-    bytes.push_str(&format!(
-        "{xref}trailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n{offset}\n%%EOF\n"
-    ));
-    let doc = Pdf::new(bytes.into_bytes()).map_err(|_| Error::Damaged)?;
+    let doc = Pdf::new(crate::tests::pdf(&objects)).map_err(|_| Error::Damaged)?;
     let page = doc.pages().first().ok_or(Error::Damaged)?;
     let glyphs = extract(page, (80, 100))?;
     assert_eq!(glyphs.iter().map(|g| g.0).collect::<String>(), "Bold\nA A");

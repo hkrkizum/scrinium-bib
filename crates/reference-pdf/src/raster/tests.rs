@@ -12,17 +12,7 @@ fn quadrants(rotation: u16) -> Result<Pdf, Error> {
         ),
         format!("<< /Length {} >>\nstream\n{data}\nendstream", data.len()),
     ];
-    let mut bytes = String::from("%PDF-1.7\n");
-    let mut xref = String::from("xref\n0 5\n0000000000 65535 f \n");
-    for (i, object) in objects.iter().enumerate() {
-        xref.push_str(&format!("{:010} 00000 n \n", bytes.len()));
-        bytes.push_str(&format!("{} 0 obj\n{object}\nendobj\n", i + 1));
-    }
-    let offset = bytes.len();
-    bytes.push_str(&format!(
-        "{xref}trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{offset}\n%%EOF\n"
-    ));
-    Pdf::new(bytes.into_bytes()).map_err(|_| Error::Damaged)
+    Pdf::new(crate::tests::pdf(&objects)).map_err(|_| Error::Damaged)
 }
 
 #[test]
