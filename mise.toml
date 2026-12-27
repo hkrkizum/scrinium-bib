@@ -235,6 +235,10 @@ description = "Check Japanese prose and Markdown with yomiyasu"
 hide        = true
 run         = "nu --no-config-file scripts/yomiyasu.nu"
 
+[tasks."lint:rust-policy"]
+hide = true
+run  = "python3 -B tests/test_rust_policy.py"
+
 [tasks."lint:rust"]
 hide = true
 run  = "cargo clippy --locked --workspace --all-targets -- -D warnings"
