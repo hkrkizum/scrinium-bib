@@ -110,6 +110,8 @@ def main(path):
             "ScriniumBibliography",
             "ScriniumRefresh",
             "ScriniumCorrect",
+            "ScriniumEdit",
+            "ScriniumPdf",
         ]
         check(
             sorted(b.get("onAction") for b in buttons), sorted(commands), "Word ribbon"

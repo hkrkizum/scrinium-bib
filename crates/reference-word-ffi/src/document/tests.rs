@@ -1,17 +1,24 @@
 use super::*;
 
 #[test]
-fn citation_code_guard_rejects_grouped_and_locators() -> Result<(), Blocked> {
-    assert_eq!(citation_tag(r#" CITATION SCR1 \l 1033 "#)?, "SCR1");
-    assert_eq!(citation_tag(r#" CITATION "SCR1" \* MERGEFORMAT "#)?, "SCR1");
+fn citation_code_guard_accepts_supported_switches_and_rejects_ambiguous_ones() -> Result<(), Blocked>
+{
+    assert_eq!(
+        Citation::parse(r#" CITATION SCR1 \l 1033 "#)?.tags,
+        ["SCR1"]
+    );
+    assert_eq!(
+        Citation::parse(r#" CITATION "SCR1" \* MERGEFORMAT "#)?.tags,
+        ["SCR1"]
+    );
     for value in [
-        r"CITATION SCR1 \m Other",
-        r"CITATION SCR1 \p 10",
+        r"CITATION SCR1 \m SCR1",
+        r"CITATION SCR1 \p 10 \p 12",
         "CITATION",
         "CITATION x y",
         "ADDIN EN.CITE",
     ] {
-        assert_eq!(citation_tag(value), Err(Blocked::UnsupportedFields));
+        assert_eq!(Citation::parse(value), Err(Blocked::UnsupportedFields));
     }
     Ok(())
 }
@@ -20,15 +27,15 @@ fn citation_code_guard_rejects_grouped_and_locators() -> Result<(), Blocked> {
 fn correction_changes_only_the_tag_not_the_switches() -> Result<(), Blocked> {
     let code = r#" CiTation   "SCR1"  \l 1041 \* MERGEFORMAT "#;
     assert_eq!(
-        replace_tag(code, "SCR1", "SCR1_2")?,
+        Citation::replace_in(code, "SCR1", "SCR1_2")?,
         r#" CiTation   "SCR1_2"  \l 1041 \* MERGEFORMAT "#
     );
     assert_eq!(
-        replace_tag(code, "SCR2", "SCR1_2"),
+        Citation::replace_in(code, "SCR2", "SCR1_2"),
         Err(Blocked::DocumentChanged)
     );
     assert_eq!(
-        replace_tag(code, "SCR1", r"BAD \m EXTRA"),
+        Citation::replace_in(code, "SCR1", r"BAD \m EXTRA"),
         Err(Blocked::UnsupportedFields)
     );
     Ok(())
@@ -58,6 +65,7 @@ fn foreign_or_unclassified_fields_are_not_updated() {
 // No unlisted read or write is accepted.
 #[derive(Default)]
 struct Sheet {
+    position: Cell<Option<i32>>,
     live: std::rc::Rc<Cell<bool>>,
     reason: Cell<&'static str>,
     sources: std::cell::RefCell<Vec<String>>,
@@ -93,6 +101,7 @@ impl Fake {
 impl Properties for Fake {
     fn child(&self, key: &'static str) -> Result<Self, Failure> {
         match (self.kind, key, self.sheet.reason.get()) {
+            ("code", "Document", "move-before-edit") => self.sheet.position.set(Some(22)),
             ("ActiveDocument", "Fields", "disconnect-during-fields")
             | ("code", "Document", "disconnect-before-update") => self.sheet.live.set(false),
             _ => (),
@@ -126,7 +135,7 @@ impl Properties for Fake {
             ("phantom", "Code") => "phantom-code",
             ("field", "Result") => "result",
             ("code" | "result", "Fields") => "nested",
-            ("code", "Document") => "ActiveDocument",
+            ("code" | "result", "Document") => "ActiveDocument",
             _ => return Err(Failure::InvalidValue),
         }))
     }
@@ -142,15 +151,32 @@ impl Properties for Fake {
             ("ContentControls", "Count") => i32::from(self.sheet.reason.get() == "wrapped"),
             ("other_fields" | "nested" | "Revisions", "Count") => 0,
             ("code", "Start") => 6 + self.index as i32 * 10,
-            ("code", "StoryType") => 1,
+            ("code", "End") => 9 + self.index as i32 * 10,
+            ("result", "Start") => {
+                if self.sheet.reason.get() == "ambiguous" {
+                    11
+                } else {
+                    10 + self.index as i32 * 10
+                }
+            }
+            ("result", "End") => {
+                if self.sheet.reason.get() == "ambiguous" {
+                    24
+                } else {
+                    14 + self.index as i32 * 10
+                }
+            }
+            ("code" | "result", "StoryType") => 1,
             ("tail_changes", "Count") => i32::from(self.sheet.reason.get() == "revision"),
             ("body" | "Selection" | "cursor", "StoryType") => 1,
             ("header" | "next", "StoryType") => 7,
             ("body" | "header" | "next", "Start") => 0,
             ("body" | "header" | "next", "End") => 100,
-            ("Selection" | "cursor", "Start" | "End") => {
-                5 + self.sheet.fields.borrow().len() as i32 * 10
-            }
+            ("Selection" | "cursor", "Start" | "End") => self
+                .sheet
+                .position
+                .get()
+                .unwrap_or_else(|| 5 + self.sheet.fields.borrow().len() as i32 * 10),
             ("Selection", "Type") => 1,
             ("ActiveDocument", "ProtectionType") => -1,
             ("phantom", "Type") => BIBLIOGRAPHY,
@@ -171,7 +197,11 @@ impl Properties for Fake {
                 let source = xml::parse_source(&self.sheet.sources.borrow()[self.index])
                     .map_err(|_| Failure::InvalidValue)?;
                 Ok(self.sheet.fields.borrow().iter().any(|code| {
-                    citation_tag(code).is_ok_and(|tag| tag.eq_ignore_ascii_case(&source.tag))
+                    Citation::parse(code).is_ok_and(|c| {
+                        c.tags
+                            .iter()
+                            .any(|tag| tag.eq_ignore_ascii_case(&source.tag))
+                    })
                 }))
             }
             _ => Err(Failure::InvalidValue),
@@ -183,7 +213,8 @@ impl Properties for Fake {
     fn same_instance(&self, other: &Self) -> Result<(), Failure> {
         if self.kind != other.kind
             || (self.kind == "ActiveWindow" && self.sheet.reason.get() == "switched")
-            || (self.kind == "field" && self.sheet.reason.get() == "replaced")
+            || (self.kind == "field"
+                && (self.sheet.reason.get() == "replaced" || self.index != other.index))
         {
             return Err(Failure::Changed);
         }
@@ -230,7 +261,15 @@ impl Automation for Fake {
         Ok((self.kind == "header").then(|| self.at("next")))
     }
     fn inside(&self, info: i32) -> Result<bool, Failure> {
-        Ok(info == 43 && self.sheet.reason.get() == "inside")
+        let Some(position) = self.sheet.position.get() else {
+            return Ok(info == 43 && self.sheet.reason.get() == "inside");
+        };
+        Ok(match info {
+            43 => true,
+            44 => (6..10).contains(&(position % 10)),
+            45 => (0..5).contains(&(position % 10)),
+            _ => false,
+        })
     }
     fn add_source(&self, xml: &str, live: &Cell<bool>) -> Result<(), Failure> {
         assert!(live.get());
@@ -494,7 +533,10 @@ fn at05_commit_reuses_records_and_previews_before_retargeting() -> Result<(), In
         Action::Correct(changed.clone()),
     )?;
     let after = target.snapshot()?;
-    assert_eq!(*app.sheet.updates.borrow(), [3, 3, 2, 0, 3]);
+    assert_eq!(
+        *app.sheet.updates.borrow(),
+        [2, 1, 0, 3, 2, 1, 0, 3, 2, 0, 3]
+    );
     assert_eq!(after.sources.len(), 3);
     assert_eq!(after.citations.len(), 3);
     assert_eq!(after.citations[0].1, after.citations[2].1);
@@ -827,5 +869,257 @@ fn recovery_read_disarms_a_previously_checked_write() -> Result<(), Blocked> {
         target.apply(&Step::AddBibliography { at: model.start }, None),
         Err(Blocked::DocumentChanged)
     );
+    Ok(())
+}
+
+use reference_word::protocol::{Cluster, Options};
+
+fn pair() -> Result<Cluster, Blocked> {
+    Ok(Cluster {
+        works: vec![work(1, "A")?, work(2, "B")?],
+        options: Options {
+            page: "12-16".into(),
+            prefix: "see".into(),
+            suffix: "for details".into(),
+            suppress_author: true,
+            ..Default::default()
+        },
+    })
+}
+
+#[test]
+fn insert_multi_source_fields_and_edit_exactly_one_occurrence() -> Result<(), Interrupted> {
+    let app = Fake::app();
+    let mut session = Session::default();
+    let target = Target::open(app.clone())?;
+    let citation = pair()?;
+    for id in 1..=2 {
+        commit(
+            &mut session,
+            id,
+            &target,
+            &target.snapshot()?,
+            Action::Cite(citation.clone()),
+        )?;
+    }
+    let model = target.snapshot()?;
+    assert_eq!(model.sources.len(), 2);
+    assert_eq!(
+        model.citations,
+        [
+            (5, "SCR1".into()),
+            (5, "SCR2".into()),
+            (15, "SCR1".into()),
+            (15, "SCR2".into())
+        ]
+    );
+    assert_eq!(app.sheet.fields.borrow().len(), 2);
+    commit(&mut session, 3, &target, &model, Action::Bibliography)?;
+
+    let other = app.sheet.fields.borrow()[1].clone();
+    app.sheet.position.set(Some(12));
+    let edit = Target::open(app.clone())?.at_citation();
+    let before = edit.snapshot()?;
+    assert_eq!(edit.cluster(&before)?, citation);
+    let mut changed = citation.clone();
+    changed.works.reverse();
+    changed.works.push(work(3, "C")?);
+    changed.options.page = "2".into();
+    changed.options.suppress_year = true;
+    commit(
+        &mut session,
+        4,
+        &edit,
+        &before,
+        Action::Edit(changed.clone()),
+    )?;
+    assert_eq!(app.sheet.fields.borrow()[1], other);
+    assert_eq!(app.sheet.fields.borrow().len(), 3);
+    assert_eq!(app.sheet.sources.borrow().len(), 3);
+    assert_eq!(*app.sheet.updates.borrow(), [0, 2]);
+    assert_eq!(edit.cluster(&edit.snapshot()?)?, changed);
+
+    app.sheet.position.set(Some(17));
+    let read = Target::open(app.clone())?.at_citation();
+    assert_eq!(read.cluster(&read.snapshot()?)?, citation);
+    app.sheet.position.set(None);
+    commit(
+        &mut session,
+        5,
+        &target,
+        &target.snapshot()?,
+        Action::Refresh,
+    )?;
+    assert_eq!(*app.sheet.updates.borrow(), [0, 2, 1, 0, 2]);
+    Ok(())
+}
+
+#[test]
+fn grouped_retarget_rewrites_only_the_correct_tag_and_preserves_modifiers()
+-> Result<(), Interrupted> {
+    let app = Fake::app();
+    let target = Target::open(app.clone())?;
+    let mut session = Session::default();
+    let mut citation = pair()?;
+    for id in 1..=2 {
+        commit(
+            &mut session,
+            id,
+            &target,
+            &target.snapshot()?,
+            Action::Cite(citation.clone()),
+        )?;
+    }
+    citation.works[1] = work(2, "Corrected")?;
+    commit(
+        &mut session,
+        3,
+        &target,
+        &target.snapshot()?,
+        Action::Correct(citation.works[1].clone()),
+    )?;
+    assert_eq!(*app.sheet.updates.borrow(), [1, 0]);
+    for position in [7, 22] {
+        app.sheet.position.set(Some(position));
+        let read = Target::open(app.clone())?.at_citation();
+        let model = read.snapshot()?;
+        assert_eq!(read.cluster(&model)?, citation);
+        assert_eq!(model.citations[0].1, "SCR1");
+        assert_ne!(model.citations[1].1, "SCR2");
+    }
+    Ok(())
+}
+
+#[test]
+fn cursor_must_be_in_one_verified_citation_and_stay_on_it() -> Result<(), Interrupted> {
+    let app = Fake::app();
+    let target = Target::open(app.clone())?;
+    let mut session = Session::default();
+    for id in 1..=2 {
+        commit(
+            &mut session,
+            id,
+            &target,
+            &target.snapshot()?,
+            Action::Cite(pair()?),
+        )?;
+    }
+    let edit = Target::open(app.clone())?.at_citation();
+    assert!(edit.snapshot().is_err());
+    app.sheet.position.set(Some(12));
+    assert_eq!(target.snapshot(), Err(Blocked::UnsupportedFields));
+    let before = edit.snapshot()?;
+    app.sheet.position.set(Some(22));
+    let mut changed = pair()?;
+    changed.works.push(work(3, "Third")?);
+    let error = commit(&mut session, 3, &edit, &before, Action::Edit(changed));
+    assert!(matches!(error, Err(Interrupted { progress: None, .. })));
+    assert_eq!(app.sheet.sources.borrow().len(), 2);
+    assert!(app.sheet.updates.borrow().is_empty());
+
+    app.sheet.position.set(Some(12));
+    app.sheet.reason.set("replaced");
+    assert_eq!(edit.snapshot(), Err(Blocked::DocumentChanged));
+    app.sheet.position.set(Some(22));
+    app.sheet.reason.set("ambiguous");
+    assert!(Target::open(app.clone())?.at_citation().snapshot().is_err());
+    Ok(())
+}
+
+#[test]
+fn manual_citation_is_never_claimed_or_changed_by_edit() -> Result<(), Interrupted> {
+    let app = Fake::app();
+    app.sheet.sources.borrow_mut().push(
+        r#"<b:Source xmlns:b="http://schemas.openxmlformats.org/officeDocument/2006/bibliography"><b:Tag>manual</b:Tag></b:Source>"#.into()
+    );
+    app.sheet
+        .fields
+        .borrow_mut()
+        .push(" CITATION manual ".into());
+    app.sheet.position.set(Some(7));
+    let edit = Target::open(app.clone())?.at_citation();
+    let model = edit.snapshot()?;
+    assert!(edit.cluster(&model).is_err());
+    let mut session = Session::default();
+    let error = commit(&mut session, 1, &edit, &model, Action::Edit(pair()?));
+    assert!(matches!(error, Err(Interrupted { progress: None, .. })));
+    assert_eq!(app.sheet.sources.borrow().len(), 1);
+    assert!(app.sheet.updates.borrow().is_empty());
+    Ok(())
+}
+
+#[test]
+fn moving_between_the_last_inspection_and_code_write_stops_the_edit() -> Result<(), Interrupted> {
+    let app = Fake::app();
+    let target = Target::open(app.clone())?;
+    let mut session = Session::default();
+    for id in 1..=2 {
+        commit(
+            &mut session,
+            id,
+            &target,
+            &target.snapshot()?,
+            Action::Cite(pair()?),
+        )?;
+    }
+    app.sheet.position.set(Some(12));
+    let edit = Target::open(app.clone())?.at_citation();
+    let before = edit.snapshot()?;
+    let initial = app.sheet.fields.borrow().clone();
+    let mut changed = pair()?;
+    changed.options.page = "20".into();
+    app.sheet.reason.set("move-before-edit");
+    let result = commit(&mut session, 3, &edit, &before, Action::Edit(changed));
+    assert_eq!(
+        result.err().map(|err| err.cause),
+        Some(Blocked::CursorMoved)
+    );
+    assert_eq!(*app.sheet.fields.borrow(), initial);
+    assert!(app.sheet.updates.borrow().is_empty());
+    Ok(())
+}
+
+#[test]
+fn ambiguous_binding_cannot_identify_a_pdf() -> Result<(), Interrupted> {
+    let app = Fake::app();
+    let target = Target::open(app.clone())?;
+    let mut session = Session::default();
+    commit(
+        &mut session,
+        1,
+        &target,
+        &target.snapshot()?,
+        Action::Cite(pair()?),
+    )?;
+    app.sheet
+        .sources
+        .borrow_mut()
+        .push(work(1, "A")?.source_xml("SCR1_DUP", None)?);
+    app.sheet.position.set(Some(12));
+    let edit = Target::open(app)?.at_citation();
+    assert_eq!(
+        edit.cluster(&edit.snapshot()?),
+        Err(Blocked::AmbiguousSource)
+    );
+    Ok(())
+}
+
+#[test]
+fn bad_cluster_never_starts_partial_registration() -> Result<(), Interrupted> {
+    let app = Fake::app();
+    let target = Target::open(app.clone())?;
+    let mut session = Session::default();
+    let mut selection = pair()?;
+    selection.works.push(work(1, "Repeated")?);
+    let outcome = commit(
+        &mut session,
+        1,
+        &target,
+        &target.snapshot()?,
+        Action::Cite(selection),
+    );
+    assert!(matches!(outcome, Err(Interrupted { progress: None, .. })));
+    assert!(app.sheet.sources.borrow().is_empty());
+    assert!(app.sheet.fields.borrow().is_empty());
     Ok(())
 }

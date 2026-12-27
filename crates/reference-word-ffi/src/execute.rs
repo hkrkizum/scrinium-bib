@@ -1,11 +1,17 @@
 //! Execute one approved Word transaction without retrying uncertain writes.
 
 use crate::document::{Automation, Target};
-use reference_word::{Blocked, Operation, Session, Snapshot, Step, protocol::Work};
+use reference_word::{
+    Blocked, Operation, Plan, Session, Snapshot, Step,
+    field::Citation,
+    protocol::{Cluster, Work},
+};
 use std::collections::HashSet;
 
 pub(crate) enum Action {
     Insert(Work),
+    Cite(Cluster),
+    Edit(Cluster),
     /// Requires approval of the exact diff shown for this work and snapshot.
     Correct(Work),
     Bibliography,
@@ -74,23 +80,84 @@ pub(crate) fn differences<T: Automation>(
 
 enum Write {
     Step(Step, Option<String>),
+    Cite(Citation),
+    RefreshCitations,
     Retarget { old: String, new: String },
+}
+
+// Validate and encode every addition before the first Word write.
+// One request creates or changes exactly one field, regardless of source count.
+fn prepare_cluster(
+    target: &Target<impl Automation>,
+    snapshot: &Snapshot,
+    plan: Plan,
+    cluster: Cluster,
+) -> Result<Vec<Write>, Blocked> {
+    if target.editing() {
+        let previous = target.cluster(snapshot)?;
+        if previous.works.first().map(|w| w.record().library_id)
+            != cluster.works.first().map(|w| w.record().library_id)
+        {
+            return Err(Blocked::SourceChanged);
+        }
+    }
+    let citation = Citation::new(plan.cited_tags, cluster.options)?;
+    if citation.tags.len() != cluster.works.len() {
+        return Err(Blocked::AmbiguousSource);
+    }
+    let mut writes = Vec::new();
+    let mut bibliography = false;
+    for step in plan.steps {
+        match &step {
+            Step::AddSource { tag, record } => {
+                let work = citation
+                    .tags
+                    .iter()
+                    .zip(&cluster.works)
+                    .find(|(name, _)| *name == tag)
+                    .map(|(_, w)| w)
+                    .filter(|w| w.record() == *record)
+                    .ok_or(Blocked::SourceChanged)?;
+                let xml = work.source_xml(tag, None)?;
+                writes.push(Write::Step(step, Some(xml)));
+            }
+            Step::UpdateBibliography => bibliography = true,
+            _ => return Err(Blocked::UnsupportedFields),
+        }
+    }
+    writes.push(Write::Cite(citation));
+    if bibliography {
+        writes.push(Write::Step(Step::UpdateBibliography, None));
+    }
+    Ok(writes)
 }
 
 // Word Source.XML is read-only. For an approved correction, add an immutable
 // successor and retarget the old citations instead of deleting a cited source.
-fn prepare(snapshot: &Snapshot, action: Action, steps: Vec<Step>) -> Result<Vec<Write>, Blocked> {
+fn prepare(
+    target: &Target<impl Automation>,
+    snapshot: &Snapshot,
+    action: Action,
+    plan: Plan,
+) -> Result<Vec<Write>, Blocked> {
     match action {
+        Action::Cite(cluster) | Action::Edit(cluster) => {
+            prepare_cluster(target, snapshot, plan, cluster)
+        }
+        Action::Refresh if !snapshot.citations.is_empty() => Ok(vec![
+            Write::RefreshCitations,
+            Write::Step(Step::UpdateBibliography, None),
+        ]),
         Action::Correct(work) => {
             let old = cited(snapshot, &work)?;
             let [
                 Step::ReplaceSource { tag, record },
                 Step::UpdateCitations { tag: update },
                 rest @ ..,
-            ] = steps.as_slice()
+            ] = plan.steps.as_slice()
             else {
                 // The library and Word versions are already identical.
-                return if matches!(steps.as_slice(), [] | [Step::UpdateBibliography]) {
+                return if matches!(plan.steps.as_slice(), [] | [Step::UpdateBibliography]) {
                     Ok(vec![])
                 } else {
                     Err(Blocked::UnsupportedFields)
@@ -127,7 +194,8 @@ fn prepare(snapshot: &Snapshot, action: Action, steps: Vec<Step>) -> Result<Vec<
             }
             Ok(writes)
         }
-        action => steps
+        action => plan
+            .steps
             .into_iter()
             .map(|step| {
                 let xml = match (&step, &action) {
@@ -157,15 +225,35 @@ pub(crate) fn commit<T: Automation>(
     expected: &Snapshot,
     action: Action,
 ) -> Result<(), Interrupted> {
-    let operation = match &action {
-        Action::Insert(work) => Operation::Insert(work.record()),
-        Action::Correct(work) => Operation::ApplyCorrection(work.record()),
-        Action::Bibliography => Operation::CreateBibliography,
-        Action::Refresh => Operation::Refresh,
+    if matches!(&action, Action::Edit(_)) != target.editing() {
+        return Err(Blocked::UnsupportedFields.into());
+    }
+    let current = target.snapshot();
+    let live = current.as_ref().map_err(|e| *e);
+    let plan = match &action {
+        Action::Cite(cluster) | Action::Edit(cluster) => {
+            cluster.validate().map_err(|_| Blocked::UnsupportedFields)?;
+            session.begin_cluster(
+                id,
+                expected,
+                live,
+                cluster.works.iter().map(Work::record).collect(),
+                target.editing(),
+            )?
+        }
+        Action::Insert(work) => {
+            session.begin(id, expected, live, Operation::Insert(work.record()))?
+        }
+        Action::Correct(work) => session.begin(
+            id,
+            expected,
+            live,
+            Operation::ApplyCorrection(work.record()),
+        )?,
+        Action::Bibliography => session.begin(id, expected, live, Operation::CreateBibliography)?,
+        Action::Refresh => session.begin(id, expected, live, Operation::Refresh)?,
     };
-    let live = target.snapshot();
-    let plan = session.begin(id, expected, live.as_ref().map_err(|e| *e), operation)?;
-    let writes = match prepare(expected, action, plan.steps) {
+    let writes = match prepare(target, expected, action, plan) {
         Ok(steps) => steps,
         Err(cause) => {
             // XML generation and all checks above are read-only.
@@ -177,6 +265,8 @@ pub(crate) fn commit<T: Automation>(
     for (completed, write) in writes.into_iter().enumerate() {
         let result = match write {
             Write::Step(step, xml) => target.apply(&step, xml.as_deref()),
+            Write::Cite(citation) => target.cite(&citation),
+            Write::RefreshCitations => target.refresh_citations(),
             Write::Retarget { old, new } => target.retarget(&old, &new),
         };
         result.map_err(|cause| Interrupted {

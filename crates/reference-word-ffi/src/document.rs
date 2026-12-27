@@ -2,9 +2,9 @@
 //! set of writes. No Office pointer, field text or document name leaves the STA.
 
 use crate::{InspectionError as Failure, inspection::Properties};
-use reference_word::{Blocked, Snapshot, Source, Step, xml};
+use reference_word::{Blocked, Snapshot, Source, Step, field::Citation, protocol::Cluster, xml};
 use std::{
-    cell::Cell,
+    cell::{Cell, OnceCell},
     collections::{HashSet, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
     rc::Rc,
@@ -21,8 +21,8 @@ const INSERTION: i32 = 1;
 const NO_PROTECTION: i32 = -1;
 
 #[derive(Debug, PartialEq)]
-enum Field<'a> {
-    Citation(&'a str),
+enum Field {
+    Citation(Citation),
     Bibliography,
     Unrelated,
 }
@@ -42,54 +42,14 @@ fn check_switches<'a>(mut parts: impl Iterator<Item = &'a str>) -> Result<(), Bl
     Ok(())
 }
 
-fn citation_tag(code: &str) -> Result<&str, Blocked> {
-    let mut parts = code.split_whitespace();
-    if !parts
-        .next()
-        .is_some_and(|s| s.eq_ignore_ascii_case("CITATION"))
-    {
-        return Err(Blocked::UnsupportedFields);
-    }
-    let raw = parts.next().ok_or(Blocked::UnsupportedFields)?;
-    let tag = raw
-        .strip_prefix('"')
-        .and_then(|t| t.strip_suffix('"'))
-        .unwrap_or(raw);
-    if !valid_tag(tag) {
-        return Err(Blocked::UnsupportedFields);
-    }
-    check_switches(parts)?;
-    Ok(tag)
-}
-
-fn replace_tag(code: &str, old: &str, new: &str) -> Result<String, Blocked> {
-    let tag = citation_tag(code)?;
-    if tag != old {
-        return Err(Blocked::DocumentChanged);
-    }
-    if !valid_tag(new) {
-        return Err(Blocked::UnsupportedFields);
-    }
-    // Locate the second token, even when the tag is a substring of CITATION.
-    let rest = code
-        .trim_start()
-        .get("CITATION".len()..)
-        .ok_or(Blocked::UnsupportedFields)?
-        .trim_start();
-    let offset = code.len() - rest.len() + usize::from(rest.starts_with('"'));
-    let mut replacement = code.to_owned();
-    replacement.replace_range(offset..offset + tag.len(), new);
-    Ok(replacement)
-}
-
-fn classify(kind: i32, code: &str, main: bool) -> Result<Field<'_>, Blocked> {
+fn classify(kind: i32, code: &str, main: bool) -> Result<Field, Blocked> {
     let mut parts = code.split_whitespace();
     let first = parts
         .next()
         .ok_or(Blocked::UnsupportedFields)?
         .to_ascii_uppercase();
     match (kind, first.as_str()) {
-        (CITATION, "CITATION") if main => Ok(Field::Citation(citation_tag(code)?)),
+        (CITATION, "CITATION") if main => Ok(Field::Citation(Citation::parse(code)?)),
         (BIBLIOGRAPHY, "BIBLIOGRAPHY") if main => {
             check_switches(parts)?;
             Ok(Field::Bibliography)
@@ -142,10 +102,18 @@ pub(crate) trait Automation: Properties + Clone {
     fn set_text(&self, text: &str, live: &Cell<bool>) -> Result<(), Failure>;
 }
 
+struct NativeCitation<T> {
+    field: T,
+    start: u32,
+    code: String,
+    citation: Citation,
+}
+
 struct Scan<T> {
     data: Snapshot,
     xml: Vec<String>,
-    fields: Vec<(T, String)>,
+    fields: Vec<NativeCitation<T>>,
+    selected: Option<usize>,
     bibliography: Option<(T, String, u32)>,
 }
 
@@ -175,10 +143,20 @@ impl<T: Automation> Scan<T> {
                 self.data.unsupported_fields = true;
             }
             match classify(ty, &text, kind == MAIN) {
-                Ok(Field::Citation(tag)) => {
+                Ok(Field::Citation(citation)) => {
                     self.data.unsupported_fields |= field.flag("Locked")?;
-                    self.data.citations.push((start, tag.to_owned()));
-                    self.fields.push((field, text));
+                    if self.fields.last().is_some_and(|prior| prior.start >= start) {
+                        return Err(Blocked::UnsupportedFields);
+                    }
+                    self.data
+                        .citations
+                        .extend(citation.tags.iter().map(|tag| (start, tag.clone())));
+                    self.fields.push(NativeCitation {
+                        field,
+                        start,
+                        code: text,
+                        citation,
+                    });
                 }
                 Ok(Field::Bibliography) => {
                     self.data.unsupported_fields |= field.flag("Locked")?;
@@ -242,6 +220,7 @@ pub(crate) struct Target<T> {
     last: Cell<Option<Snapshot>>,
     added: Cell<Option<String>>,
     active: Rc<Cell<bool>>,
+    focus: Option<OnceCell<T>>,
 }
 
 impl<T: Automation> Target<T> {
@@ -271,8 +250,10 @@ impl<T: Automation> Target<T> {
             last: Cell::default(),
             added: Cell::default(),
             active: Rc::new(Cell::new(true)),
+            focus: None,
         };
-        target.selection()?;
+        // The command selects insertion or inspection immediately after capture.
+        target.current_selection(true)?;
         Ok(target)
     }
 
@@ -292,11 +273,25 @@ impl<T: Automation> Target<T> {
             .ok_or(Blocked::Disconnected)
     }
 
+    /// Limit this command to the single native citation at the caret.
+    pub(crate) fn at_citation(mut self) -> Self {
+        self.focus = Some(OnceCell::new());
+        self
+    }
+
     pub(crate) fn name(&self) -> &str {
         &self.name
     }
 
+    pub(crate) fn editing(&self) -> bool {
+        self.focus.is_some()
+    }
+
     fn selection(&self) -> Result<T, Blocked> {
+        self.current_selection(self.focus.is_some())
+    }
+
+    fn current_selection(&self, allow_citation: bool) -> Result<T, Blocked> {
         self.live()?;
         Self::check_host(&self.app)?;
         self.doc.same_instance(&self.app.child("ActiveDocument")?)?;
@@ -316,12 +311,51 @@ impl<T: Automation> Target<T> {
         }
         // wdInBibliography, wdInCitation, wdInFieldCode, wdInFieldResult, wdInContentControl
         for info in [42, 43, 44, 45, 46] {
-            if selection.inside(info)? {
+            if (!allow_citation || matches!(info, 42 | 46)) && selection.inside(info)? {
                 return Err(Blocked::UnsupportedFields);
             }
         }
         self.live()?;
         Ok(selection)
+    }
+
+    // Use both Word's context flags and the measured code/result ranges.
+    // A raw caret offset or a matching tag cannot disambiguate repeated cites.
+    fn locate(&self, scan: &Scan<T>, selection: &T) -> Result<Option<usize>, Blocked> {
+        let Some(identity) = &self.focus else {
+            return Ok(None);
+        };
+        let code = selection.inside(44)?;
+        let result = selection.inside(45)?;
+        if code && result || !code && !result && !selection.inside(43)? {
+            return Err(Blocked::UnsupportedFields);
+        }
+        let at = scan.data.start;
+        let mut selected = None;
+        for (i, entry) in scan.fields.iter().enumerate() {
+            if entry.start >= at {
+                continue;
+            }
+            for (key, allowed) in [("Code", !result), ("Result", !code)] {
+                if !allowed {
+                    continue;
+                }
+                let range = entry.field.child(key)?;
+                if range.position("Start")? <= at && at <= range.position("End")? {
+                    if range.integer("StoryType")? != MAIN || selected.replace(i).is_some() {
+                        return Err(Blocked::UnsupportedFields);
+                    }
+                    self.doc.same_instance(&range.child("Document")?)?;
+                }
+            }
+        }
+        let index = selected.ok_or(Blocked::UnsupportedFields)?;
+        let field = &scan.fields[index].field;
+        // The first successful inspection pins the COM identity across the picker.
+        identity
+            .get_or_init(|| field.clone())
+            .same_instance(field)?;
+        Ok(Some(index))
     }
 
     fn sources(&self) -> Result<T, Blocked> {
@@ -350,6 +384,7 @@ impl<T: Automation> Target<T> {
             },
             xml: vec![],
             fields: vec![],
+            selected: None,
             bibliography: None,
         };
         let mut revision = DefaultHasher::new();
@@ -404,6 +439,13 @@ impl<T: Automation> Target<T> {
         {
             return Err(Blocked::CursorMoved);
         }
+        result.selected = self.locate(&result, &current)?;
+        if self.editing()
+            && (current.position("Start")? != result.data.start
+                || current.position("End")? != result.data.end)
+        {
+            return Err(Blocked::CursorMoved);
+        }
         self.live()?;
         Ok(result)
     }
@@ -450,7 +492,69 @@ impl<T: Automation> Target<T> {
         raw.ok_or(Blocked::MissingSource)
     }
 
-    fn insert(&self, before: &Snapshot, at: u32, kind: i32, tag: &str) -> Result<(), Blocked> {
+    /// Read the ordered works and field-level switches at the verified cursor.
+    pub(crate) fn cluster(&self, expected: &Snapshot) -> Result<Cluster, Blocked> {
+        let scan = self.checked()?;
+        let model = scan.resolve()?;
+        if &model != expected {
+            return Err(Blocked::DocumentChanged);
+        }
+        let index = scan.selected.ok_or(Blocked::UnsupportedFields)?;
+        let citation = &scan.fields[index].citation;
+        let mut works = Vec::new();
+        for tag in &citation.tags {
+            let mut matches = model
+                .sources
+                .iter()
+                .zip(&scan.xml)
+                .filter(|(s, _)| s.tag.eq_ignore_ascii_case(tag));
+            let (source, raw) = matches.next().ok_or(Blocked::MissingSource)?;
+            if matches.next().is_some() || *tag != source.tag {
+                return Err(Blocked::AmbiguousSource);
+            }
+            let owned = source.managed.as_ref().ok_or(Blocked::MissingSource)?;
+            if model
+                .sources
+                .iter()
+                .filter_map(|s| s.managed.as_ref())
+                .filter(|r| {
+                    r.library_id == owned.library_id && r.reference_id == owned.reference_id
+                })
+                .count()
+                != 1
+            {
+                return Err(Blocked::AmbiguousSource);
+            }
+            let work = xml::work(raw)?;
+            if owned.fingerprint != source.fingerprint || *owned != work.record() {
+                return Err(Blocked::SourceChanged);
+            }
+            works.push(work);
+        }
+        let cluster = Cluster {
+            works,
+            options: citation.options.clone(),
+        };
+        cluster.validate().map_err(|_| Blocked::UnsupportedFields)?;
+        self.last.set(Some(scan.data));
+        Ok(cluster)
+    }
+
+    fn insert(
+        &self,
+        before: &Scan<T>,
+        at: u32,
+        citation: Option<&Citation>,
+    ) -> Result<(), Blocked> {
+        if self.focus.is_some() {
+            return Err(Blocked::UnsupportedFields);
+        }
+        let kind = if citation.is_some() {
+            CITATION
+        } else {
+            BIBLIOGRAPHY
+        };
+        let arguments = citation.map(Citation::arguments).unwrap_or_default();
         let range = self.selection()?.child("Range")?;
         if range.position("Start")? != at
             || range.position("End")? != at
@@ -461,45 +565,136 @@ impl<T: Automation> Target<T> {
         let added = self
             .doc
             .child("Fields")?
-            .add_field(&range, kind, tag, self.live()?)?;
+            .add_field(&range, kind, &arguments, self.live()?)?;
         self.live()?;
         let text = added.child("Code")?.text("Text")?;
         let actual = classify(added.integer("Type")?, &text, true)?;
-        let expected = if kind == CITATION {
-            Field::Citation(tag)
-        } else {
-            Field::Bibliography
-        };
-        if actual != expected {
-            return Err(Blocked::DocumentChanged);
+        match (citation, &actual) {
+            (Some(expected), Field::Citation(observed))
+                if observed.tags == expected.tags && observed.options == expected.options => {}
+            (None, Field::Bibliography) => (),
+            _ => return Err(Blocked::DocumentChanged),
         }
-        let after = self.scan()?.data;
-        after.check_access()?;
-        let mut expected_tags = before
-            .citations
-            .iter()
-            .map(|(_, s)| s.as_str())
-            .collect::<Vec<_>>();
-        if kind == CITATION {
-            let position = before.citations.partition_point(|(p, _)| *p < at);
-            if after.citations.get(position).map(|(p, _)| *p) != Some(at) {
+        let mut after = self.scan()?;
+        after.data.check_access()?;
+        if citation.is_some() {
+            let position = before.fields.partition_point(|f| f.start < at);
+            let inserted = after.fields.get(position).ok_or(Blocked::DocumentChanged)?;
+            if inserted.start != at || actual != Field::Citation(inserted.citation.clone()) {
                 return Err(Blocked::DocumentChanged);
             }
-            expected_tags.insert(position, tag);
+            after.fields.remove(position);
         }
-        if after.sources != before.sources
-            || after.bibliographies != before.bibliographies + u32::from(kind == BIBLIOGRAPHY)
-            || !after
-                .citations
+        if after.data.sources != before.data.sources
+            || after.data.bibliographies
+                != before.data.bibliographies + u32::from(kind == BIBLIOGRAPHY)
+            || !before
+                .fields
                 .iter()
-                .map(|(_, s)| s.as_str())
-                .eq(expected_tags)
+                .map(|f| &f.code)
+                .eq(after.fields.iter().map(|f| &f.code))
         {
             return Err(Blocked::DocumentChanged);
         }
-        if kind == CITATION {
-            self.last.set(Some(after));
+        if citation.is_some() {
+            self.last.set(Some(after.data));
         }
+        Ok(())
+    }
+
+    pub(crate) fn cite(&self, citation: &Citation) -> Result<(), Blocked> {
+        let scan = self.checked()?;
+        let model = scan.resolve()?;
+        if citation.tags.iter().any(|tag| {
+            !model
+                .sources
+                .iter()
+                .any(|s| s.tag == *tag && s.managed.is_some())
+        }) {
+            return Err(Blocked::MissingSource);
+        }
+        if !self.editing() {
+            return self.insert(&scan, model.start, Some(citation));
+        }
+        let index = scan.selected.ok_or(Blocked::UnsupportedFields)?;
+        let entry = &scan.fields[index];
+        let replacement = entry
+            .citation
+            .edit(citation.tags.clone(), citation.options.clone())?;
+        self.rewrite(entry, &replacement, Some(model.start))?;
+        let after = self.scan()?;
+        after.data.check_access()?;
+        if after.selected != Some(index)
+            || after.data.sources != scan.data.sources
+            || after.data.bibliographies != scan.data.bibliographies
+            || !scan
+                .fields
+                .iter()
+                .enumerate()
+                .map(|(i, f)| if i == index { &replacement } else { &f.code })
+                .eq(after.fields.iter().map(|f| &f.code))
+        {
+            return Err(Blocked::DocumentChanged);
+        }
+        self.last.set(Some(after.data));
+        Ok(())
+    }
+
+    fn rewrite(
+        &self,
+        entry: &NativeCitation<T>,
+        replacement: &str,
+        caret: Option<u32>,
+    ) -> Result<(), Blocked> {
+        let range = self.verify_field(&entry.field, &entry.code, entry.start, CITATION)?;
+        if let Some(expected) = caret {
+            // The final property reads can pump Word's STA and move Selection.
+            let selection = self.selection()?;
+            if selection.position("Start")? != expected || selection.position("End")? != expected {
+                return Err(Blocked::CursorMoved);
+            }
+        }
+        range.set_text(replacement, self.live()?)?;
+        self.verify_field(&entry.field, replacement, entry.start, CITATION)?;
+        entry.field.update(self.live()?)?;
+        self.verify_field(&entry.field, replacement, entry.start, CITATION)?;
+        Ok(())
+    }
+
+    /// One update per physical field, even when it contains several works.
+    pub(crate) fn refresh_citations(&self) -> Result<(), Blocked> {
+        let scan = self.checked()?;
+        let current = scan.resolve()?;
+        let managed = current
+            .sources
+            .iter()
+            .filter(|s| s.managed.is_some())
+            .map(|s| s.tag.as_str())
+            .collect::<HashSet<_>>();
+        for entry in scan.fields.iter().rev() {
+            if entry
+                .citation
+                .tags
+                .iter()
+                .all(|tag| managed.contains(tag.as_str()))
+            {
+                self.verify_field(&entry.field, &entry.code, entry.start, CITATION)?;
+                entry.field.update(self.live()?)?;
+            }
+        }
+        let post = self.scan()?;
+        post.data.check_access()?;
+        if post.data.sources != scan.data.sources
+            || post.data.bibliographies != scan.data.bibliographies
+            || !scan
+                .fields
+                .iter()
+                .map(|e| &e.code)
+                .eq(post.fields.iter().map(|e| &e.code))
+        {
+            return Err(Blocked::DocumentChanged);
+        }
+        self.last.set(Some(post.data));
         Ok(())
     }
 
@@ -549,13 +744,17 @@ impl<T: Automation> Target<T> {
                 {
                     return Err(Blocked::MissingSource);
                 }
-                self.insert(&scan.data, *at, CITATION, tag)?;
+                self.insert(
+                    &scan,
+                    *at,
+                    Some(&Citation::new(vec![tag.clone()], Default::default())?),
+                )?;
             }
             Step::AddBibliography { at } => {
                 if current.bibliographies != 0 {
                     return Err(Blocked::MultipleBibliographies);
                 }
-                self.insert(&scan.data, *at, BIBLIOGRAPHY, "")?;
+                self.insert(&scan, *at, None)?;
             }
             Step::UpdateBibliography => {
                 let (field, code, start) = scan.bibliography.ok_or(Blocked::MissingBibliography)?;
@@ -570,12 +769,10 @@ impl<T: Automation> Target<T> {
                 self.verify_field(&current, &code, start, BIBLIOGRAPHY)?;
             }
             Step::UpdateCitations { tag } => {
-                for ((field, code), (start, _)) in
-                    scan.fields.into_iter().zip(scan.data.citations).rev()
-                {
-                    if citation_tag(&code)? == tag {
-                        self.verify_field(&field, &code, start, CITATION)?;
-                        field.update(self.live()?)?;
+                for entry in scan.fields.iter().rev() {
+                    if entry.citation.tags.contains(tag) {
+                        self.verify_field(&entry.field, &entry.code, entry.start, CITATION)?;
+                        entry.field.update(self.live()?)?;
                     }
                 }
                 self.last.set(Some(self.scan()?.data));
@@ -630,13 +827,9 @@ impl<T: Automation> Target<T> {
         if verified.iter().any(|s| s.tag == old && s.managed.is_some()) {
             return Err(Blocked::SourceChanged);
         }
-        for ((field, code), (start, _)) in scan.fields.iter().zip(&scan.data.citations).rev() {
-            if citation_tag(code)? == old {
-                let replacement = replace_tag(code, old, new)?;
-                self.verify_field(field, code, *start, CITATION)?
-                    .set_text(&replacement, self.live()?)?;
-                self.verify_field(field, &replacement, *start, CITATION)?;
-                field.update(self.live()?)?;
+        for entry in scan.fields.iter().rev() {
+            if entry.citation.tags.iter().any(|tag| tag == old) {
+                self.rewrite(entry, &Citation::replace_in(&entry.code, old, new)?, None)?;
             }
         }
         let post = self.snapshot()?;

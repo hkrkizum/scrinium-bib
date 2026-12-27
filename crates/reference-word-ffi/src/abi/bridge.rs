@@ -154,7 +154,7 @@ impl Link {
                 message("Recheck"),
                 message("Counts"),
                 snapshot.sources.len(),
-                snapshot.citations.len(),
+                snapshot.citations.chunk_by(|a, b| a.0 == b.0).count(),
                 snapshot.bibliographies
             );
             if dialog(&text, true) {
@@ -169,7 +169,12 @@ impl Link {
         }
         let id = self.sequence.get().checked_add(1).ok_or(Blocked::Replay)?;
         self.sequence.set(id);
-        let target = Rc::new(Target::capture(&self.application)?.with_liveness(self.live.clone()));
+        let target = Target::capture(&self.application)?.with_liveness(self.live.clone());
+        let target = Rc::new(if matches!(command, probe::EDIT | probe::PDF) {
+            target.at_citation()
+        } else {
+            target
+        });
         let snapshot = target.snapshot()?;
         snapshot.check_access()?;
         self.check()?;
@@ -180,13 +185,13 @@ impl Link {
             snapshot,
         };
         match command {
-            probe::INSERT | probe::CORRECT => {
-                let mode = if command == probe::INSERT {
-                    Mode::Insert
-                } else {
-                    Mode::Correct
-                };
-                operation.pick(mode)?;
+            probe::INSERT | probe::CORRECT | probe::EDIT | probe::PDF => {
+                operation.pick(match command {
+                    probe::INSERT => Mode::Insert,
+                    probe::EDIT => Mode::Edit,
+                    probe::PDF => Mode::Pdf,
+                    _ => Mode::Correct,
+                })?;
                 Ok(true)
             }
             probe::BIBLIOGRAPHY => operation.write(Action::Bibliography).map(|()| false),
@@ -199,11 +204,18 @@ impl Link {
 #[cfg(target_arch = "x86_64")]
 fn select(request: Request) -> Result<Choice, Blocked> {
     let binding = crate::registration::binding().map_err(|_| OFFLINE)?;
+    if request
+        .cluster()
+        .is_some_and(|c| c.works.iter().any(|w| w.record().library_id != binding.2))
+    {
+        return Err(Blocked::MissingSource);
+    }
     let payload = request.encode().map_err(|_| OFFLINE)?;
     let bytes = crate::exchange(&binding.0, &payload, TIMEOUT).map_err(|_| OFFLINE)?;
     let choice = request.accept(&bytes).map_err(|_| OFFLINE)?;
     if crate::registration::binding().map_err(|_| OFFLINE)? != binding
         || matches!(&choice,Choice::Selected(work) if work.record().library_id!=binding.2)
+        || matches!(&choice,Choice::Cite(c) if c.works.iter().any(|w|w.record().library_id!=binding.2))
     {
         return Err(OFFLINE);
     }
@@ -220,8 +232,20 @@ impl Operation {
         if WAITING.with_borrow(Option::is_some) {
             return Err(Blocked::Busy);
         }
-        let request = Request::new(self.id, mode, self.target.name(), self.snapshot.start)
-            .map_err(|_| OFFLINE)?;
+        let request = if self.target.editing() {
+            let cluster = self.target.cluster(&self.snapshot)?;
+            self.link.check()?;
+            Request::existing(
+                self.id,
+                mode,
+                self.target.name(),
+                self.snapshot.start,
+                cluster,
+            )
+        } else {
+            Request::new(self.id, mode, self.target.name(), self.snapshot.start)
+        }
+        .map_err(|_| OFFLINE)?;
         let (sender, reply) = mpsc::channel();
         let started = Instant::now();
         std::thread::Builder::new()
@@ -249,8 +273,16 @@ impl Operation {
     fn chosen(&self, mode: Mode, choice: Choice) -> Result<(), Blocked> {
         self.link.check()?;
         match choice {
+            Choice::Cite(cluster) if mode == Mode::Insert => self.write(Action::Cite(cluster)),
+            Choice::Cite(cluster) if mode == Mode::Edit => self.write(Action::Edit(cluster)),
+            Choice::Opened if mode == Mode::Pdf => Ok(()),
             Choice::Cite(_) | Choice::Opened => Err(OFFLINE),
             Choice::Cancelled => Ok(()),
+            Choice::Unavailable if mode == Mode::Pdf => {
+                dialog(message("NoPdf"), false);
+                Ok(())
+            }
+            Choice::Unavailable if mode == Mode::Edit => Err(Blocked::ApprovalRequired),
             Choice::Unavailable => Err(OFFLINE),
             Choice::Selected(work) if mode == Mode::Insert => self.write(Action::Insert(work)),
             Choice::Selected(work) => {

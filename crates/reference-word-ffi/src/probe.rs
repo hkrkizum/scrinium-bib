@@ -7,12 +7,17 @@ pub(crate) const BIBLIOGRAPHY: i32 = 103;
 pub(crate) const REFRESH: i32 = 104;
 pub(crate) const CORRECT: i32 = 105;
 
-const COMMANDS: [(&str, i32); 5] = [
+pub(crate) const EDIT: i32 = 106;
+pub(crate) const PDF: i32 = 107;
+
+const COMMANDS: [(&str, i32); 7] = [
     ("ScriniumDiagnose", DIAGNOSE),
     ("ScriniumInsert", INSERT),
     ("ScriniumBibliography", BIBLIOGRAPHY),
     ("ScriniumRefresh", REFRESH),
     ("ScriniumCorrect", CORRECT),
+    ("ScriniumEdit", EDIT),
+    ("ScriniumPdf", PDF),
 ];
 
 pub(crate) fn callback(name: &str) -> Option<i32> {
@@ -37,6 +42,8 @@ pub(crate) fn ribbon(id: &str) -> &'static str {
       <tab id="ScriniumTab" label="Scrinium">
         <group id="ScriniumGroup" label="Scrinium">
           <button id="ScriniumInsertButton" label="&#24341;&#29992;&#12434;&#25407;&#20837;" onAction="ScriniumInsert"/>
+          <button id="ScriniumEditButton" label="&#24341;&#29992;&#12434;&#32232;&#38598;" onAction="ScriniumEdit"/>
+          <button id="ScriniumPdfButton" label="&#24341;&#29992;&#12398; PDF &#12434;&#38283;&#12367;" onAction="ScriniumPdf"/>
           <button id="ScriniumBibliographyButton" label="&#25991;&#29486;&#19968;&#35239;&#12434;&#25407;&#20837;" onAction="ScriniumBibliography"/>
           <button id="ScriniumRefreshButton" label="&#25991;&#29486;&#19968;&#35239;&#12434;&#26356;&#26032;&#12539;&#20877;&#30906;&#35469;" onAction="ScriniumRefresh"/>
           <button id="ScriniumCorrectButton" label="&#26360;&#35468;&#12398;&#35330;&#27491;&#12434;&#30906;&#35469;" onAction="ScriniumCorrect"/>
@@ -148,6 +155,8 @@ mod ribbon_tests {
             ("ScriniumBibliography", 103),
             ("ScriniumRefresh", 104),
             ("ScriniumCorrect", 105),
+            ("ScriniumEdit", 106),
+            ("ScriniumPdf", 107),
         ] {
             assert_eq!(callback(name), Some(id));
             assert!(supported(id));
