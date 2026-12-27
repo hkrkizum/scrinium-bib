@@ -24,8 +24,8 @@ csl	CSL 整形版
 csl-tip	引用と文献一覧を選択したスタイルで整形し，フィールドを保持した DOCX を保存します。
 submission	投稿用 DOCX
 submission-tip	原稿の表示を固定して引用と文献一覧の連携を解除したコピーを保存します。
-endnote	EndNote 用 DOCX
-endnote-tip	Word 標準の書誌情報を残したコピーを保存します。変換は Word の EndNote タブから実行してください。
+word-standard	Word 標準 DOCX
+word-standard-tip	Word 標準の編集可能な引用と文献一覧，文書内の資料を保ったまま複製します。
 bibtex	BibTeX で救出
 bibtex-tip	原稿に埋め込まれた公開書誌情報を .bib に保存します。
 loading	この端末で利用できるスタイルを読み込んでいます。
@@ -44,7 +44,7 @@ save-prompt-error	保存画面を開けません。ファイル選択の設定�
 save-path-error	既存のファイルは上書きできません。指定した形式の拡張子を付けて，新しい名前を指定してください。
 saving	元の原稿を照合し，コピーを保存しています。
 saved	保存しました。
-endnote-saved	コピーを Word で開き，空の試験用ライブラリへ［Export to EndNote → Export Word Citations］で資料を移してから，［Convert Citations and Bibliography → Convert Word Citations to EndNote］を実行してください。
+word-standard-saved	Word 標準の引用と資料を保持した複製を保存しました。
 catalog	スタイルを読み込めません。スタイルの管理で登録内容を確認してください。
 io	原稿の読込または保存ができません。場所，空き容量，権限を確認してください。
 invalid-doc	原稿の構造を確認できません。Word 標準の DOCX で保存してください。
@@ -61,7 +61,7 @@ hidden-page	選択したスタイルは指定したページを表示しませ�
 format-error	このスタイルでは整形できません。別のスタイルを選択してください。
 rev-changed	前回とスタイル，版，または言語が異なります。変更箇所を比較してください。
 native	Word 標準の引用です。投稿用には左側の現在の表示を使用します。
-snapshot	書誌を原稿から読み込みました。整形前の Word 原稿を EndNote への引き渡しに使用してください。
+snapshot	書誌を原稿から読み込みました。Word 標準 DOCX を保存するには，CSL 整形前の原稿を開いてください。
 bib-missing	文献一覧は CSL 整形版に追加できます。現在の表示には文献一覧がありません。
 bib-heading	文献一覧
 warnings	書誌の不足や表記に関する注意

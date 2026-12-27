@@ -64,12 +64,14 @@ def relationship(kind, target):
 
 
 def write_document(path, kind="native"):
-    """Generate a native, grouped or mixed CWYW example at a new path."""
+    """Generate a native, grouped or mixed citation example at a new path."""
     codes = [rf"CITATION SCR{n} \l 1033" for n in (1, 2, 1)]
     if kind == "grouped":
         codes.append(r"CITATION SCR1 \m SCR2 \l 1033")
     elif kind == "cwyw":
         codes.append("ADDIN EN.CITE.DATA")
+    elif kind == "zotero":
+        codes.append("ADDIN ZOTERO_ITEM CSL_CITATION")
     elif kind != "native":
         raise ValueError(kind)
     body = "".join(field(code) for code in [*codes, "BIBLIOGRAPHY"])
@@ -107,10 +109,15 @@ def paragraphs(document):
 
 
 def check_outputs(original, output, grouped):
-    with ZipFile(original) as native, ZipFile(output / "endnote.docx") as handoff:
-        for name in (MAIN, DATA):
-            if handoff.read(name) != native.read(name):
-                raise AssertionError("EndNote handoff changed native fields or sources")
+    with (
+        ZipFile(original) as native,
+        ZipFile(output / "word-standard.docx") as standard,
+    ):
+        if sorted(standard.namelist()) != sorted(native.namelist()):
+            raise AssertionError("Word standard copy added or removed a DOCX part")
+        for name in native.namelist():
+            if standard.read(name) != native.read(name):
+                raise AssertionError(f"Word standard copy changed {name}")
         original_doc = ET.fromstring(native.read(MAIN))
     with ZipFile(output / "csl.docx") as csl:
         doc = ET.fromstring(csl.read(MAIN))
@@ -162,7 +169,7 @@ def check_outputs(original, output, grouped):
 def exercise_documents(binary, directory):
     """Keep all generated inputs and outputs below the caller's isolated root."""
     with TemporaryDirectory(prefix="word-documents-", dir=directory) as root:
-        for kind in ("native", "grouped", "cwyw"):
+        for kind in ("native", "grouped", "cwyw", "zotero"):
             path = Path(root) / f"{kind}.docx"
             output = Path(root) / kind
             output.mkdir()
@@ -175,15 +182,17 @@ def exercise_documents(binary, directory):
             )
             if path.read_bytes() != before:
                 raise AssertionError(f"Modified the original {kind} document")
-            if kind == "cwyw":
+            if kind in ("cwyw", "zotero"):
                 if result.returncode == 0 or (
                     output.exists() and any(output.iterdir())
                 ):
-                    raise AssertionError("Mixed CWYW document must not produce outputs")
+                    raise AssertionError(
+                        f"Mixed {kind} document must not produce outputs"
+                    )
             else:
                 result.check_returncode()
                 check_outputs(path, output, kind == "grouped")
-    print("Word citation copies, recovery and CWYW rejection passed")
+    print("Word standard copies, recovery and foreign citation protection passed")
 
 
 if __name__ == "__main__":

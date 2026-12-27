@@ -210,7 +210,7 @@ impl Panel {
         let buttons = [
             (Output::Csl, "csl", "csl-tip"),
             (Output::Submission, "submission", "submission-tip"),
-            (Output::EndNote, "endnote", "endnote-tip"),
+            (Output::WordStandard, "word-standard", "word-standard-tip"),
             (Output::BibTex, "bibtex", "bibtex-tip"),
         ];
         v_flex()

@@ -16,8 +16,20 @@ type Result<T> = std::result::Result<T, &'static str>;
 pub(crate) enum Output {
     Csl,
     Submission,
-    EndNote,
+    WordStandard,
     BibTex,
+}
+
+impl Output {
+    /// Filename suffix for a new copy. The original manuscript name comes first.
+    pub(crate) fn suffix(self) -> &'static str {
+        match self {
+            Self::Csl => "csl.docx",
+            Self::Submission => "submission.docx",
+            Self::WordStandard => "word-standard.docx",
+            Self::BibTex => "references.bib",
+        }
+    }
 }
 
 pub(crate) struct Preview {
@@ -186,7 +198,7 @@ pub(crate) fn inspect(path: &Path, style: &str, locale: &str) -> Result<Preview>
         }
     } else {
         report.push(label("native").to_string());
-        allowed.push(Output::EndNote);
+        allowed.push(Output::WordStandard);
     }
     if info.bibliography.is_none() {
         report.push(label("bib-missing").into());
@@ -262,7 +274,7 @@ impl Preview {
                     .csl_copy(destination, &layout.rendered, &layout.snapshot)
             }
             Output::Submission => self.doc.submission_copy(destination),
-            Output::EndNote => self.doc.handoff_copy(destination),
+            Output::WordStandard => self.doc.word_standard_copy(destination),
             Output::BibTex => {
                 self.doc.check_current().map_err(message)?;
                 return self
@@ -282,18 +294,21 @@ impl Preview {
 pub(crate) fn exercise(path: &Path, dir: &Path) -> Result<()> {
     let style = "http://www.zotero.org/styles/nlm-citation-sequence";
     let native = inspect(path, style, "en-US")?;
-    let csl = dir.join("csl.docx");
+    let csl = dir.join(Output::Csl.suffix());
     native.save(Output::Csl, &csl)?;
     let reread = inspect(&csl, style, "en-US")?;
-    if reread.allowed.contains(&Output::EndNote)
+    if reread.allowed.contains(&Output::WordStandard)
         || reread.counts != native.counts
         || reread.after != native.after
     {
         return Err(label("mismatch"));
     }
-    reread.save(Output::Submission, &dir.join("submission.docx"))?;
+    reread.save(Output::Submission, &dir.join(Output::Submission.suffix()))?;
     reread.save(Output::BibTex, &dir.join("recovered.bib"))?;
-    native.save(Output::EndNote, &dir.join("endnote.docx"))?;
+    native.save(
+        Output::WordStandard,
+        &dir.join(Output::WordStandard.suffix()),
+    )?;
     Ok(())
 }
 

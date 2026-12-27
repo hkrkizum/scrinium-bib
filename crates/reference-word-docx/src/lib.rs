@@ -200,9 +200,9 @@ impl Document {
         package::publish(self, destination, &parts)
     }
 
-    /// Duplicate an unlocked, native Word document for the official CWYW
-    /// conversion workflow. No EndNote-specific fields are generated here.
-    pub fn handoff_copy(&self, destination: &Path) -> Result<()> {
+    /// Copy a verified, unlocked Word document without changing its parts.
+    /// Preserve editable citation fields and the document's source list.
+    pub fn word_standard_copy(&self, destination: &Path) -> Result<()> {
         self.verify()?;
         if self.inventory.state.is_some() {
             return Err(Error::Unsupported);

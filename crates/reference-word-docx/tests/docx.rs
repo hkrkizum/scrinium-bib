@@ -162,7 +162,7 @@ fn inventories_multiple_occurrences_and_locks_only_owned_fields() -> Test {
     assert!(info.citations.iter().all(|f| f.locked));
     assert_eq!(info.citations[0].text, "1 & 2");
     assert!(info.bibliography.as_ref().is_some_and(|f| f.locked));
-    assert!(locked.handoff_copy(&copy).is_err());
+    assert!(locked.word_standard_copy(&copy).is_err());
     locked.csl_copy(&copy, &rendered(), "updated")?;
     let updated = Document::open(&copy)?;
     updated.verify()?;
@@ -172,16 +172,21 @@ fn inventories_multiple_occurrences_and_locks_only_owned_fields() -> Test {
 }
 
 #[test]
-fn static_and_handoff_are_independent_and_preserve_unrelated_data() -> Test {
+fn static_and_standard_copies_are_independent_and_preserve_unrelated_data() -> Test {
     let dir = tempfile::tempdir()?;
     let input = dir.path().join("in.docx");
     let display = dir.path().join("view.docx");
     let final_copy = dir.path().join("submit.docx");
-    let handoff = dir.path().join("native.docx");
+    let standard = dir.path().join("native.docx");
     save(&input, &fixture()?)?;
     let doc = Document::open(&input)?;
-    doc.handoff_copy(&handoff)?;
-    assert_eq!(load(&handoff)?[DOC], fixture()?[DOC]);
+    doc.word_standard_copy(&standard)?;
+    assert_eq!(load(&standard)?, fixture()?);
+    let reopened = Document::open(&standard)?;
+    reopened.verify()?;
+    assert_eq!(reopened.inventory(), doc.inventory());
+    assert_eq!(doc.word_standard_copy(&standard), Err(Error::Destination));
+    assert_eq!(doc.word_standard_copy(&input), Err(Error::Destination));
     doc.csl_copy(&display, &rendered(), "snapshot")?;
     Document::open(&display)?.submission_copy(&final_copy)?;
     let parts = load(&final_copy)?;
@@ -222,7 +227,7 @@ fn edited_results_and_unresolved_sources_block_all_writes() -> Test {
         let mixed = Document::open(&input)?;
         assert_eq!(mixed.inventory().citations[0].tags[1], tag);
         assert!(mixed.verify().is_err());
-        assert!(mixed.handoff_copy(&copy).is_err());
+        assert!(mixed.word_standard_copy(&copy).is_err());
         assert!(mixed.submission_copy(&copy).is_err());
         assert!(!copy.exists());
     }
@@ -344,7 +349,7 @@ fn reject_tampered_sources_outputs_and_stale_input_before_publishing() -> Test {
     replace(&mut parts, SOURCES, "Study 1", "Manual edit");
     save(&input, &parts)?;
     assert_eq!(doc.check_current(), Err(Error::Changed));
-    assert_eq!(doc.handoff_copy(&output), Err(Error::Changed));
+    assert_eq!(doc.word_standard_copy(&output), Err(Error::Changed));
     assert_eq!(Document::open(&input)?.verify(), Err(Error::Edited));
     assert!(!output.exists());
     Ok(())

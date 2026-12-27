@@ -1,15 +1,6 @@
 //! Output permissions are specific to the exact preview shown in this window.
 use super::*;
 
-fn suffix(kind: Output) -> &'static str {
-    match kind {
-        Output::Csl => "csl.docx",
-        Output::Submission => "submission.docx",
-        Output::EndNote => "endnote.docx",
-        Output::BibTex => "references.bib",
-    }
-}
-
 impl Panel {
     pub(super) fn allowed(&self, kind: Output) -> bool {
         !self.blocked()
@@ -34,7 +25,7 @@ impl Panel {
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("Scrinium");
-        let name = format!("{stem}-{}", suffix(kind));
+        let name = format!("{stem}-{}", kind.suffix());
         let pending = cx.prompt_for_new_path(parent, Some(&name));
         self.session.stop_poll();
         self.locked = true;
@@ -88,12 +79,10 @@ impl Panel {
                 this.locked = false;
                 match result {
                     Ok(path) => {
-                        let saved = if kind == Output::EndNote {
-                            "endnote-saved"
-                        } else if kind == Output::BibTex {
-                            "bib-saved"
-                        } else {
-                            "saved"
+                        let saved = match kind {
+                            Output::WordStandard => "word-standard-saved",
+                            Output::BibTex => "bib-saved",
+                            Output::Csl | Output::Submission => "saved",
                         };
                         this.notify(format!("{}  {}", label(saved), path.display()), false, cx);
                     }
@@ -108,5 +97,20 @@ impl Panel {
             });
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn standard_docx_describes_what_is_saved_without_a_vendor_workflow() {
+        assert_eq!(label("word-standard"), "Word \u{6a19}\u{6e96} DOCX");
+        for key in ["word-standard-tip", "word-standard-saved", "snapshot"] {
+            let text = label(key);
+            assert_ne!(text, key);
+            assert!(!text.contains("EndNote") && !text.contains("CWYW"));
+        }
     }
 }
