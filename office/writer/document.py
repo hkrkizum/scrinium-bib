@@ -1,0 +1,233 @@
+"""Capture and revalidate reference ranges in a plain Writer document."""
+
+import itertools
+import json
+import re
+
+import unohelper
+from com.sun.star.document import XUndoAction
+
+_PROPERTY = "ScriniumBib"
+_NAME = re.compile(r"scrinium-(?:cite-[1-9][0-9]*|bibliography)")
+
+
+def _read(doc):
+    properties = doc.DocumentProperties.UserDefinedProperties
+    if not properties.PropertySetInfo.hasPropertyByName(_PROPERTY):
+        return ""
+    return properties.getPropertyValue(_PROPERTY)
+
+
+def _write(doc, data):
+    properties = doc.DocumentProperties.UserDefinedProperties
+    if properties.PropertySetInfo.hasPropertyByName(_PROPERTY):
+        if data:
+            properties.setPropertyValue(_PROPERTY, data)
+        else:
+            properties.removeProperty(_PROPERTY)
+    elif data:
+        properties.addProperty(_PROPERTY, 128, data)  # REMOVABLE
+
+
+class _Metadata(unohelper.Base, XUndoAction):
+    """Writer records text edits automatically, but not custom properties."""
+
+    Title = "Scrinium Bib"
+
+    def __init__(self, doc, before, after):
+        self.doc = doc
+        self.before = before
+        self.after = after
+
+    def undo(self):
+        _write(self.doc, self.before)
+
+    def redo(self):
+        _write(self.doc, self.after)
+
+
+def _check(data, names):
+    if not data and not names:
+        return
+    if not isinstance(data, str) or not isinstance(json.loads(data), dict):
+        raise ValueError("Expected Scrinium document state")
+
+
+def _offset(text, position):
+    cursor = text.createTextCursorByRange(position)
+    cursor.gotoStart(True)
+    return len(cursor.String)
+
+
+def _advance(cursor, count, select=False):
+    # XTextCursor.goRight takes a signed short.
+    while count:
+        step = min(count, 32767)
+        if not cursor.goRight(step, select):
+            raise ValueError("Unexpected end of text")
+        count -= step
+
+
+def _body(doc):
+    text = doc.Text
+    body = text.String
+    marks = doc.ReferenceMarks
+    locations = []
+    for name in marks.ElementNames:
+        anchor = marks.getByName(name).Anchor
+        if not _NAME.fullmatch(name) or anchor.Text != text or not anchor.String:
+            raise ValueError("Unsupported reference mark")
+        start = _offset(text, anchor.Start)
+        end = _offset(text, anchor.End)
+        if body[start:end] != anchor.String:
+            raise ValueError("Invalid reference range")
+        locations.append((start, end, name))
+    locations.sort()
+    if any(a[1] > b[0] for a, b in itertools.pairwise(locations)):
+        raise ValueError("Overlapping reference ranges")
+    return body, locations
+
+
+def capture(doc):
+    """Record the document and its insertion point before presenting a dialog."""
+    try:
+        return _Snapshot(doc)
+    except Exception as exc:
+        raise ValueError("Unsupported Writer document or selection") from exc
+
+
+class _Snapshot:
+    def __init__(self, doc):
+        if (
+            not doc.supportsService("com.sun.star.text.TextDocument")
+            or doc.isReadonly()
+            or doc.RecordChanges
+            or doc.Redlines.Count
+            or doc.TextSections.Count
+            or doc.Footnotes.Count
+            or doc.Endnotes.Count
+            or doc.TextTables.Count
+            or doc.TextFrames.Count
+            or doc.GraphicObjects.Count
+            or doc.EmbeddedObjects.Count
+            or doc.Bookmarks.Count
+            or doc.TextFields.createEnumeration().hasMoreElements()
+            or doc.DocumentIndexes.Count
+            or doc.UndoManager.isLocked()
+        ):
+            raise ValueError("Only unprotected plain text documents are supported")
+        self.doc = doc
+        self.url = doc.URL
+        if self.url and not self.url.lower().endswith(".odt"):
+            raise ValueError("Use an ODT document")
+        self.controller = doc.CurrentController
+        view = self.controller.ViewCursor
+        if (
+            self.controller.Selection.Count != 1
+            or view.Text != doc.Text
+            or not view.isCollapsed()
+        ):
+            raise ValueError("Place the caret in the main text")
+        self.caret = _offset(doc.Text, view.Start)
+        self.body, self.locations = _body(doc)
+        self.texts = {name: self.body[start:end] for start, end, name in self.locations}
+        self.names = list(self.texts)
+        self.selection = next(
+            (n for start, end, n in self.locations if start <= self.caret < end), None
+        )
+        self.index = sum(1 for _, end, _ in self.locations if end <= self.caret)
+        self.data = _read(doc)
+        _check(self.data, self.names)
+
+    def _validate(self):
+        if vars(self) != vars(capture(self.doc)):
+            raise ValueError("Writer document or selection changed")
+
+    def apply(self, ranges, data):
+        """Replace or remove existing marks and insert at most one at the caret."""
+        _check(data, ranges)
+        values = {
+            name: "".join(run["text"] for run in runs) for name, runs in ranges.items()
+        }
+        for name, value in values.items():
+            if not _NAME.fullmatch(name) or not value or "\r" in value:
+                raise ValueError("Invalid citation range")
+        added = [name for name in values if name not in self.texts]
+        order = self.names[: self.index] + added + self.names[self.index :]
+        if (
+            len(added) > 1
+            or (added and self.selection)
+            or [name for name in order if name in values] != list(values)
+        ):
+            raise ValueError("Invalid document order or insertion point")
+        self._validate()
+        doc = self.doc
+        undo = doc.UndoManager
+        doc.lockControllers()
+        started = False
+        try:
+            undo.enterUndoContext(_Metadata.Title)
+            try:
+                try:
+                    undo.addUndoAction(_Metadata(doc, self.data, data))
+                    started = True
+                    self._replace(added, values)
+                    _write(doc, data)
+                    if _read(doc) != data:
+                        raise ValueError("Could not store document state")
+                finally:
+                    undo.leaveUndoContext()
+            except Exception as exc:
+                if (
+                    started
+                    and undo.isUndoPossible()
+                    and undo.CurrentUndoActionTitle == _Metadata.Title
+                ):
+                    undo.undo()
+                    undo.clearRedo()
+                raise ValueError("Writer update failed") from exc
+        finally:
+            doc.unlockControllers()
+
+    def _replace(self, added, values):
+        doc = self.doc
+        text = doc.Text
+        edits = self.locations.copy()
+        if added:
+            edits.insert(self.index, (self.caret, self.caret, added[0]))
+        # Adjacent Writer marks can expand into one another during replacement.
+        # Removal also deletes the covered text. Restore all runs before marking.
+        marks = doc.ReferenceMarks
+        for name in reversed(self.names):
+            text.removeTextContent(marks.getByName(name))
+        cursor = text.createTextCursorByRange(text.Start)
+        previous = 0
+        expected = []
+        positions = []
+        offset = 0
+        for start, end, name in edits:
+            gap = self.body[previous:start]
+            _advance(cursor, len(gap))
+            value = values.get(name, "")
+            expected.extend((gap, value))
+            offset += len(gap)
+            if value:
+                cursor.String = value
+                cursor.collapseToEnd()
+                positions.append((offset, offset + len(value), name))
+            offset += len(value)
+            previous = end
+        expected.append(self.body[previous:])
+        cursor.gotoStart(False)
+        previous = 0
+        for start, end, name in positions:
+            _advance(cursor, start - previous)
+            _advance(cursor, end - start, True)
+            mark = doc.createInstance("com.sun.star.text.ReferenceMark")
+            mark.Name = name
+            text.insertTextContent(cursor, mark, True)
+            cursor.collapseToEnd()
+            previous = end
+        body, locations = _body(doc)
+        if body != "".join(expected) or locations != positions:
+            raise ValueError("Writer changed the citation ranges")
