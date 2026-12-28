@@ -9,7 +9,7 @@ license       = "MIT"
 name          = "scrinium-bib"
 out-dir       = "target/dist-stage"
 repository    = "https://github.com/hkrkizum/scrinium-bib"
-version       = "0.6.5"
+version       = "0.6.6"
 
 [dist]
 auto-includes      = false
