@@ -79,3 +79,6 @@ fn reject_ambiguous_targets_and_unresolved_works_before_publishing() -> TestResu
     assert!(document::render(BUILTINS[0], "", &sources, &[site(2, 1)]).is_err());
     Ok(())
 }
+
+#[path = "document/live.rs"]
+mod live;

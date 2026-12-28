@@ -1,9 +1,10 @@
 """Capture and revalidate reference ranges in a plain Writer document."""
 
-import itertools
 import json
 import re
+from functools import cmp_to_key
 
+import uno
 import unohelper
 from com.sun.star.document import XUndoAction
 
@@ -15,7 +16,10 @@ def _read(doc):
     properties = doc.DocumentProperties.UserDefinedProperties
     if not properties.PropertySetInfo.hasPropertyByName(_PROPERTY):
         return ""
-    return properties.getPropertyValue(_PROPERTY)
+    data = properties.getPropertyValue(_PROPERTY)
+    if not isinstance(data, str) or not data:
+        raise ValueError("Invalid Scrinium property")
+    return data
 
 
 def _write(doc, data):
@@ -47,7 +51,7 @@ class _Metadata(unohelper.Base, XUndoAction):
 
 
 def _check(data, names):
-    if not data and not names:
+    if data == "" and not names:
         return
     if not isinstance(data, str) or not isinstance(json.loads(data), dict):
         raise ValueError("Expected Scrinium document state")
@@ -57,6 +61,52 @@ def _offset(text, position):
     cursor = text.createTextCursorByRange(position)
     cursor.gotoStart(True)
     return len(cursor.String)
+
+
+def _value(runs):
+    for run in runs:
+        text = run.get("text")
+        if (
+            not isinstance(text, str)
+            or re.search(r"[\x00-\x08\x0b-\x1f\ud800-\udfff\ufffe\uffff]", text)
+            or any(
+                not isinstance(run.get(key), bool)
+                for key in ("bold", "italic", "superscript", "subscript")
+            )
+            or (run["superscript"] and run["subscript"])
+        ):
+            raise ValueError("Invalid formatted text")
+    return "".join(run["text"] for run in runs)
+
+
+def _format(cursor, run):
+    weight = 150.0 if run["bold"] else 100.0
+    posture = uno.Enum(
+        "com.sun.star.awt.FontSlant", "ITALIC" if run["italic"] else "NONE"
+    )
+    shift = 33 if run["superscript"] else -33 if run["subscript"] else 0
+    cursor.setPropertyValues(
+        (
+            "CharEscapement",
+            "CharEscapementHeight",
+            "CharPosture",
+            "CharPostureAsian",
+            "CharPostureComplex",
+            "CharWeight",
+            "CharWeightAsian",
+            "CharWeightComplex",
+        ),
+        (
+            shift,
+            58 if shift else 100,
+            posture,
+            posture,
+            posture,
+            weight,
+            weight,
+            weight,
+        ),
+    )
 
 
 def _advance(cursor, count, select=False):
@@ -72,19 +122,32 @@ def _body(doc):
     text = doc.Text
     body = text.String
     marks = doc.ReferenceMarks
-    locations = []
+    if marks.Count > 10000:
+        raise ValueError("Too many references")
+    anchors = []
     for name in marks.ElementNames:
         anchor = marks.getByName(name).Anchor
         if not _NAME.fullmatch(name) or anchor.Text != text or not anchor.String:
             raise ValueError("Unsupported reference mark")
-        start = _offset(text, anchor.Start)
-        end = _offset(text, anchor.End)
-        if body[start:end] != anchor.String:
+        anchors.append((anchor, name))
+
+    # XTextRangeCompare returns +1 when the left range starts first.
+    # Read gaps once instead of copying every prefix for long manuscripts.
+    anchors.sort(key=cmp_to_key(lambda a, b: -text.compareRegionStarts(a[0], b[0])))
+    cursor = text.createTextCursorByRange(text.Start)
+    locations = []
+    end = 0
+    for anchor, name in anchors:
+        if text.compareRegionStarts(cursor, anchor) < 0:
+            raise ValueError("Overlapping reference ranges")
+        cursor.gotoRange(anchor.Start, True)
+        start = end + len(cursor.String)
+        value = anchor.String
+        end = start + len(value)
+        if body[start:end] != value:
             raise ValueError("Invalid reference range")
         locations.append((start, end, name))
-    locations.sort()
-    if any(a[1] > b[0] for a, b in itertools.pairwise(locations)):
-        raise ValueError("Overlapping reference ranges")
+        cursor.gotoRange(anchor.End, False)
     return body, locations
 
 
@@ -111,6 +174,8 @@ class _Snapshot:
             or doc.GraphicObjects.Count
             or doc.EmbeddedObjects.Count
             or doc.Bookmarks.Count
+            or doc.ContentControls.Count
+            or doc.DrawPage.Count
             or doc.TextFields.createEnumeration().hasMoreElements()
             or doc.DocumentIndexes.Count
             or doc.UndoManager.isLocked()
@@ -118,7 +183,13 @@ class _Snapshot:
             raise ValueError("Only unprotected plain text documents are supported")
         self.doc = doc
         self.url = doc.URL
-        if self.url and not self.url.lower().endswith(".odt"):
+        self.history = doc.UndoManager.AllUndoActionTitles
+        if self.url and (
+            not self.url.lower().endswith(".odt")
+            or not any(
+                p.Name == "FilterName" and p.Value == "writer8" for p in doc.Args
+            )
+        ):
             raise ValueError("Use an ODT document")
         self.controller = doc.CurrentController
         view = self.controller.ViewCursor
@@ -146,11 +217,9 @@ class _Snapshot:
     def apply(self, ranges, data):
         """Replace or remove existing marks and insert at most one at the caret."""
         _check(data, ranges)
-        values = {
-            name: "".join(run["text"] for run in runs) for name, runs in ranges.items()
-        }
+        values = {name: _value(runs) for name, runs in ranges.items()}
         for name, value in values.items():
-            if not _NAME.fullmatch(name) or not value or "\r" in value:
+            if not _NAME.fullmatch(name) or not value:
                 raise ValueError("Invalid citation range")
         added = [name for name in values if name not in self.texts]
         order = self.names[: self.index] + added + self.names[self.index :]
@@ -171,7 +240,7 @@ class _Snapshot:
                 try:
                     undo.addUndoAction(_Metadata(doc, self.data, data))
                     started = True
-                    self._replace(added, values)
+                    self._replace(added, values, ranges)
                     _write(doc, data)
                     if _read(doc) != data:
                         raise ValueError("Could not store document state")
@@ -189,7 +258,7 @@ class _Snapshot:
         finally:
             doc.unlockControllers()
 
-    def _replace(self, added, values):
+    def _replace(self, added, values, ranges):
         doc = self.doc
         text = doc.Text
         edits = self.locations.copy()
@@ -223,6 +292,12 @@ class _Snapshot:
         for start, end, name in positions:
             _advance(cursor, start - previous)
             _advance(cursor, end - start, True)
+            style = text.createTextCursorByRange(cursor.Start)
+            for run in ranges[name]:
+                if run["text"]:
+                    _advance(style, len(run["text"]), True)
+                    _format(style, run)
+                    style.collapseToEnd()
             mark = doc.createInstance("com.sun.star.text.ReferenceMark")
             mark.Name = name
             text.insertTextContent(cursor, mark, True)

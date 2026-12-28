@@ -9,6 +9,7 @@ import unittest
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from uuid import uuid4
 
 import uno
@@ -199,6 +200,99 @@ class LiveWriter(unittest.TestCase):
         doc.UndoManager.undo()
         move(doc, 0)
         self.assertEqual(capture(doc).texts, {A: "[Longer]", B: "[3]"})
+
+    def test_formatting_survives_save_and_preserves_neighboring_prose(self):
+        doc = self.doc
+        rich = [
+            dict(runs("\U0001f9ea")[0], italic=True),
+            dict(runs("\u5b57")[0], bold=True),
+            dict(runs("1")[0], superscript=True),
+            dict(runs("2")[0], subscript=True),
+            *runs("x"),
+        ]
+        capture(doc).apply({A: rich}, FIRST)
+        self.check_styles(doc)
+        dest = self.root / "styled.odt"
+        doc.storeToURL(dest.as_uri(), (option("FilterName", "writer8"),))
+        copy = opened(self.desktop, dest.as_uri())
+        self.addCleanup(copy.close, True)
+        self.check_styles(copy)
+        capture(doc).apply({A: runs("Plain")}, SECOND)
+        cursor = doc.Text.createTextCursorByRange(doc.Text.Start)
+        cursor.gotoEnd(True)
+        self.assertEqual(cursor.CharWeight, 100)
+        self.assertEqual(cursor.CharPosture.value, "NONE")
+        self.assertEqual(cursor.CharEscapement, 0)
+
+    def check_styles(self, doc):
+        self.assertEqual(doc.Text.String, "Left \U0001f9ea\u5b5712x Right.")
+        cursor = doc.Text.createTextCursorByRange(doc.Text.Start)
+        cursor.goRight(4, False)
+        normal = ("NONE", 100, 0)
+        for expected in [
+            normal,
+            ("ITALIC", 100, 0),
+            ("NONE", 150, 0),
+            ("NONE", 100, 33),
+            ("NONE", 100, -33),
+            normal,
+            normal,
+        ]:
+            self.assertTrue(cursor.goRight(1, True))
+            self.assertEqual(
+                (
+                    cursor.CharPosture.value,
+                    cursor.CharWeightAsian,
+                    cursor.CharEscapement,
+                ),
+                expected,
+            )
+            cursor.collapseToEnd()
+
+    def test_bad_formatting_never_changes_document(self):
+        doc = self.doc
+        snap = capture(doc)
+        for invalid in [
+            {"superscript": True, "subscript": True},
+            {"italic": "yes"},
+            {"text": "\x00"},
+        ]:
+            with self.assertRaises(ValueError):
+                snap.apply({A: [dict(runs("bad")[0], **invalid)]}, FIRST)
+            self.assertEqual(doc.Text.String, "Left  Right.")
+            self.assertEqual(capture(doc).data, "")
+
+    def test_failed_change_restores_anchors_and_property_in_one_step(self):
+        doc = self.doc
+        capture(doc).apply({A: runs("[1]")}, FIRST)
+        snap = capture(doc)
+        with (
+            patch("document._format", side_effect=RuntimeError("format failure")),
+            self.assertRaises(ValueError),
+        ):
+            snap.apply({A: runs("different")}, SECOND)
+        move(doc, 0)
+        self.assertEqual(doc.Text.String, snap.body)
+        self.assertEqual(capture(doc).texts, snap.texts)
+        self.assertEqual(capture(doc).data, FIRST)
+        self.assertFalse(doc.UndoManager.isRedoPossible())
+        self.assertFalse(doc.hasControllersLocked())
+
+    def test_reject_nested_marks_and_changed_formatting(self):
+        doc = self.doc
+        capture(doc).apply({A: runs("[123]")}, FIRST)
+        snap = capture(doc)
+        cursor = doc.Text.createTextCursorByRange(doc.Text.Start)
+        cursor.goRight(6, False)
+        cursor.goRight(2, True)
+        cursor.CharWeight = 150.0
+        with self.assertRaises(ValueError):
+            snap.apply({A: runs("[2]")}, SECOND)
+        mark = doc.createInstance("com.sun.star.text.ReferenceMark")
+        mark.Name = B
+        doc.Text.insertTextContent(cursor, mark, True)
+        with self.assertRaises(ValueError):
+            capture(doc)
 
     def test_refuse_unsafe_writes(self):
         doc = self.doc
