@@ -18,6 +18,7 @@ mod repository;
 mod tests;
 pub(crate) mod text;
 mod updates;
+pub(crate) use self::updates::projects;
 mod view;
 mod writing;
 

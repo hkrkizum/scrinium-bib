@@ -1,6 +1,7 @@
 //! Explicit output links, with external edit detection and scoped consent.
 mod events;
 mod panel;
+pub(crate) mod projects;
 use super::{batch, config};
 use crate::saved_views::Origin;
 use reference_citation::quarto::{self, Format};
