@@ -165,8 +165,13 @@ impl Store {
     }
 
     fn catalog_path(&self) -> Outcome<PathBuf> {
-        let token = SqliteStore::export_identity(&self.registry.db).map_err(|_| LIBRARY)?;
-        Ok(self.registry.projects.join(format!("{token}.json")))
+        self.bound_path()?.ok_or(LIBRARY)
+    }
+
+    fn bound_path(&self) -> Outcome<Option<PathBuf>> {
+        Ok(SqliteStore::optional_export_identity(&self.registry.db)
+            .map_err(|_| LIBRARY)?
+            .map(|token| self.registry.projects.join(format!("{token}.json"))))
     }
 
     fn load(&self) -> Outcome<Catalog> {
@@ -174,7 +179,10 @@ impl Store {
             return Ok(Catalog::default());
         }
         let _lock = self.lock()?;
-        self.read(&self.catalog_path()?)
+        match self.bound_path()? {
+            Some(path) => self.read(&path),
+            None => Ok(Catalog::default()),
+        }
     }
 
     fn read(&self, path: &Path) -> Outcome<Catalog> {
@@ -326,8 +334,14 @@ impl Store {
         if name.is_none() && !self.registry.projects.try_exists().map_err(|_| LOCAL)? {
             return Ok(Catalog::default());
         }
-        let file = self.catalog_path()?;
         let _lock = self.lock()?;
+        let Some(file) = self.bound_path()? else {
+            return if name.is_none() {
+                Ok(Catalog::default())
+            } else {
+                Err(LIBRARY)
+            };
+        };
         let mut catalog = self.read(&file)?;
         if name.is_some_and(|name| !catalog.projects.iter().any(|p| p.name == name)) {
             return Err(CHANGED);

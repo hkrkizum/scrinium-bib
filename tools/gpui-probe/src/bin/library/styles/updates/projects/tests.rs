@@ -250,6 +250,11 @@ fn a_replaced_database_cannot_publish_using_previous_local_authority() -> Test {
     fs::rename(db, dir.path().join("old.sqlite3"))?;
     let (other, first, _) = fixture(dir.path())?;
     assert_eq!(a, first);
+    // Opening a restored library at a known location must still allow
+    // ordinary copy-only use, without enabling any local output links.
+    assert_eq!(other.load()?, Catalog::default());
+    assert_eq!(other.select(None)?, Catalog::default());
+    assert!(SqliteStore::export_identity(&other.registry.db).is_err());
     assert!(other.publish("Paper", &[first]).is_err());
     assert!(store.publish("Paper", &[a]).is_err());
     assert_eq!(fs::read(&file)?, b"[]\n");
