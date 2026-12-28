@@ -127,7 +127,7 @@ impl Store {
         let (old_text, new_text) = excerpts(&old, &data);
         Ok(Review {
             before: before.clone(),
-            keys: next.keys,
+            keys: next.all_keys(),
             change,
             old_text,
             new_text,
@@ -143,7 +143,7 @@ impl Store {
             return Err(CHANGED);
         }
         let (next, data) = self.prepare(&review.before, &review.change)?;
-        if next.digest != review.digest || next.keys != review.keys {
+        if next.digest != review.digest || next.all_keys() != review.keys {
             return Err(CHANGED);
         }
         self.write_output(&file, &mut catalog, next, &data)?;
@@ -159,7 +159,8 @@ impl Store {
         {
             return Err(LOCAL);
         }
-        unchanged(&before.path, &before.digest)?;
+        self.check_output_path(&before.path)?;
+        before.verify_output()?;
         let mut next = before.clone();
         match change {
             Change::Add(ids) => {
@@ -177,7 +178,7 @@ impl Store {
             }
             Change::Refresh => {}
         }
-        if next.ids.len() > MAX_WORKS {
+        if next.count() > MAX_WORKS {
             return Err("project-limit");
         }
         let data = if next.ids.is_empty() {
@@ -203,6 +204,7 @@ impl Store {
             }
             export.content().to_owned()
         };
+        let data = before.compose(data)?;
         next.digest = digest(data.as_bytes());
         Ok((next, data))
     }

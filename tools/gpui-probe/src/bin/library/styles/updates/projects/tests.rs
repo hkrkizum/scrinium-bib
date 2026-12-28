@@ -1,3 +1,4 @@
+mod seed;
 use super::super::EXTERNAL;
 use super::*;
 use crate::styles::model::samples;

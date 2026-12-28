@@ -16,7 +16,9 @@ use std::{
 };
 
 mod manage;
+mod seed;
 pub(crate) use self::manage::{Change, Review, Setting, after_edit, apply, configure, preview};
+pub(crate) use self::seed::{Seed, adopt, inspect};
 #[cfg(test)]
 mod tests;
 
@@ -52,6 +54,9 @@ pub(crate) struct Project {
     /// Refresh public metadata on a successful library edit.
     #[serde(default)]
     pub(crate) auto: bool,
+    /// The author-owned prefix of a previously existing file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) seed: Option<Seed>,
     digest: String,
 }
 
@@ -141,10 +146,10 @@ impl Catalog {
                 || !names.insert(p.name.to_lowercase())
                 || !valid_path(&p.path, p.format)
                 || !paths.insert(&p.path)
-                || p.ids.len() > MAX_WORKS
+                || p.count() > MAX_WORKS
                 || p.ids.len() != p.keys.len()
                 || p.ids.iter().collect::<HashSet<_>>().len() != p.ids.len()
-                || p.keys.iter().any(|key| !quarto::valid_key(key))
+                || !p.valid_keys()
             {
                 return Err(LOCAL);
             }
@@ -290,6 +295,16 @@ impl Store {
     }
 
     fn create(&self, name: &str, path: &Path, format: Format) -> Outcome<Catalog> {
+        self.enroll(name, path, format, None)
+    }
+
+    fn enroll(
+        &self,
+        name: &str,
+        path: &Path,
+        format: Format,
+        seed: Option<Seed>,
+    ) -> Outcome<Catalog> {
         let name = name.trim();
         if !valid_name(name) {
             return Err(NAME);
@@ -307,12 +322,17 @@ impl Store {
             .canonicalize()
             .map_err(|_| WRITE)?;
         let path = parent.join(path.file_name().ok_or(WRITE)?);
-        match path.symlink_metadata() {
-            Ok(_) => return Err("quarto-exists"),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(_) => return Err(WRITE),
+        if seed.is_none() {
+            match path.symlink_metadata() {
+                Ok(_) => return Err("quarto-exists"),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(_) => return Err(WRITE),
+            }
         }
-        if path == self.registry.file || self.registry.list()?.iter().any(|p| p.path == path) {
+        // Acquire the same locks in the same order as Registry::track.
+        let _exports = self.registry.lock()?;
+        self.check_output_path(&path)?;
+        if self.registry.list()?.iter().any(|p| p.path == path) {
             return Err("quarto-exists");
         }
         SqliteStore::enable_tracked_exports(&self.registry.db).map_err(|_| LIBRARY)?;
@@ -341,9 +361,18 @@ impl Store {
             ids: vec![],
             keys: vec![],
             auto: false,
-            digest: digest(data),
+            digest: seed
+                .as_ref()
+                .map_or_else(|| digest(data), |s| s.digest.clone()),
+            seed,
         });
         catalog.active = Some(name.into());
+        if let Some(project) = catalog.active().filter(|p| p.seed.is_some()) {
+            let staged = self.stage(&file, &catalog)?;
+            project.verify_output()?;
+            staged.persist(&file).map_err(|_| LOCAL)?;
+            return Ok(catalog);
+        }
         self.commit(&file, &catalog, || {
             let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|_| WRITE)?;
             temp.write_all(data).map_err(|_| WRITE)?;

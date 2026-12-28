@@ -185,7 +185,7 @@ impl Registry {
         Ok(links)
     }
 
-    fn edit<T>(&self, change: impl FnOnce(&mut Vec<Link>) -> Outcome<T>) -> Outcome<T> {
+    fn lock(&self) -> Outcome<fs::File> {
         let parent = self.file.parent().ok_or(LOCAL)?;
         fs::create_dir_all(parent).map_err(|_| LOCAL)?;
         let lock = fs::File::options()
@@ -195,6 +195,12 @@ impl Registry {
             .open(self.file.with_extension("lock"))
             .map_err(|_| LOCAL)?;
         lock.try_lock().map_err(|_| LOCAL)?;
+        Ok(lock)
+    }
+
+    fn edit<T>(&self, change: impl FnOnce(&mut Vec<Link>) -> Outcome<T>) -> Outcome<T> {
+        let _lock = self.lock()?;
+        let parent = self.file.parent().ok_or(LOCAL)?;
         let mut links = self.list()?;
         let result = change(&mut links)?;
         let data = serde_json::to_vec(&links).map_err(|_| LOCAL)?;
