@@ -15,6 +15,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod manage;
+pub(crate) use self::manage::{Change, Review, Setting, after_edit, apply, configure, preview};
 #[cfg(test)]
 mod tests;
 
@@ -47,6 +49,9 @@ pub(crate) struct Project {
     pub(crate) ids: Vec<ReferenceId>,
     /// Citation keys aligned with the published IDs.
     pub(crate) keys: Vec<String>,
+    /// Refresh public metadata on a successful library edit.
+    #[serde(default)]
+    pub(crate) auto: bool,
     digest: String,
 }
 
@@ -188,23 +193,32 @@ impl Store {
     fn read(&self, path: &Path) -> Outcome<Catalog> {
         // The previous writer may have published the bibliography but failed
         // the catalog rename. Recover only the exact bytes, never replay I/O.
+        let previous: Catalog = match config::legacy_text(path, LIMIT).map_err(|_| LOCAL)? {
+            Some(json) => serde_json::from_str(&json).map_err(|_| LOCAL)?,
+            None => Catalog::default(),
+        };
+        previous.validate()?;
         let pending = path.with_extension("pending");
         if let Some(json) = config::legacy_text(&pending, LIMIT).map_err(|_| LOCAL)? {
             let next: Catalog = serde_json::from_str(&json).map_err(|_| LOCAL)?;
             next.validate()?;
-            let output = next.active().ok_or(LOCAL)?;
+            // An inactive project can also be updated. Recover only the
+            // single changed file, never the unrelated active destination.
+            let mut changed = next
+                .projects
+                .iter()
+                .filter(|p| !previous.projects.contains(p));
+            let output = changed.next().ok_or(LOCAL)?;
+            if changed.next().is_some() {
+                return Err(LOCAL);
+            }
             if unchanged(&output.path, &output.digest).is_ok() {
                 fs::rename(pending, path).map_err(|_| LOCAL)?;
                 return Ok(next);
             }
             fs::remove_file(pending).map_err(|_| LOCAL)?;
         }
-        let Some(json) = config::legacy_text(path, LIMIT).map_err(|_| LOCAL)? else {
-            return Ok(Catalog::default());
-        };
-        let catalog: Catalog = serde_json::from_str(&json).map_err(|_| LOCAL)?;
-        catalog.validate()?;
-        Ok(catalog)
+        Ok(previous)
     }
 
     fn lock(&self) -> Outcome<fs::File> {
@@ -244,9 +258,24 @@ impl Store {
         catalog: &Catalog,
         write: impl FnOnce() -> Outcome<()>,
     ) -> Outcome<()> {
+        self.persist_output(
+            path,
+            catalog,
+            catalog.active().ok_or(LOCAL)?.ids.is_empty(),
+            write,
+        )
+    }
+
+    fn persist_output(
+        &self,
+        path: &Path,
+        catalog: &Catalog,
+        creating: bool,
+        write: impl FnOnce() -> Outcome<()>,
+    ) -> Outcome<()> {
         let temp = self.stage(path, catalog)?;
         let pending = path.with_extension("pending");
-        if catalog.active().ok_or(LOCAL)?.ids.is_empty() {
+        if creating {
             write()?;
             temp.persist_noclobber(&pending).map_err(|_| LOCAL)?;
         } else {
@@ -311,6 +340,7 @@ impl Store {
             format,
             ids: vec![],
             keys: vec![],
+            auto: false,
             digest: digest(data),
         });
         catalog.active = Some(name.into());
@@ -363,57 +393,17 @@ impl Store {
         if catalog.active.as_deref() != Some(target) {
             return Err(CHANGED);
         }
-        let p = catalog
-            .projects
-            .iter_mut()
-            .find(|p| p.name == target)
-            .ok_or(CHANGED)?;
-        if self.registry.list()?.iter().any(|link| link.path == p.path) {
-            return Err(LOCAL);
-        }
-        unchanged(&p.path, &p.digest)?;
-        let previous = p.ids.len();
-        let mut members = p.ids.iter().copied().collect::<HashSet<_>>();
-        p.ids
-            .extend(ids.iter().copied().filter(|id| members.insert(*id)));
-        if p.ids.len() > MAX_WORKS {
-            return Err("project-limit");
-        }
-        let works = SqliteStore::read_selection(&self.registry.db, &p.ids).map_err(|_| SOURCE)?;
-        let offered = keys(&works);
-        if !offered.starts_with(&p.keys) {
-            return Err(KEY);
-        }
-        let export = quarto::prepare_as(&works, p.format).map_err(|_| SOURCE)?;
-        if !export.errors().is_empty() {
-            return Err(KEY);
-        }
-        let index: HashMap<_, _> = p.ids.iter().zip(&offered).collect();
+        let before = catalog.active().ok_or(CHANGED)?;
+        let (next, data) = self.prepare(before, &Change::Add(ids.to_owned()))?;
+        let added = next.ids.len() - before.ids.len();
+        let index: HashMap<_, _> = next.ids.iter().zip(&next.keys).collect();
         let mut seen = HashSet::new();
         let selected = ids
             .iter()
             .filter(|id| seen.insert(*id))
             .map(|id| index.get(id).copied().cloned().ok_or(SOURCE))
             .collect::<Outcome<Vec<_>>>()?;
-        let added = p.ids.len() - previous;
-        let data = export.content().as_bytes();
-        let hash = digest(data);
-        if self.catalog_path()? != file {
-            return Err(LIBRARY);
-        }
-        if !writing::unchanged(&self.registry.db, &works) {
-            return Err(SOURCE);
-        }
-        if hash != p.digest {
-            let expected = std::mem::replace(&mut p.digest, hash);
-            p.keys = offered;
-            let output = p.path.clone();
-            self.commit(&file, &catalog, || {
-                replace(&output, &expected, |temp| temp.write_all(data))
-            })?;
-        } else {
-            unchanged(&p.path, &hash)?;
-        }
+        self.write_output(&file, &mut catalog, next, &data)?;
         Ok(Published {
             catalog,
             text: table::citation(&selected),

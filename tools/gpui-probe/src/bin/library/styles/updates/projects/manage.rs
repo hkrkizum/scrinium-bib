@@ -1,0 +1,235 @@
+//! A review is valid for one project revision and one exact output.
+use super::super::EXTERNAL;
+use super::*;
+
+/// Requested membership change in the displayed project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Change {
+    /// Keep first publication order and ignore repeats.
+    Add(Vec<ReferenceId>),
+    /// This affects only the bibliography, not the library.
+    Remove(ReferenceId),
+    /// Rebuild from current library metadata.
+    Refresh,
+}
+
+/// Consent to update a particular local output.
+#[derive(Debug, Clone)]
+pub(crate) enum Setting {
+    /// Enable or pause updates on saved edits.
+    Auto(bool),
+}
+
+/// Immutable preview with bounded changed-line excerpts.
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub(crate) struct Review {
+    /// Exact original catalog entry.
+    pub(crate) before: Project,
+    /// Published keys in the proposed order.
+    pub(crate) keys: Vec<String>,
+    /// Previous text excerpt.
+    pub(crate) old_text: String,
+    /// Proposed text excerpt.
+    pub(crate) new_text: String,
+    change: Change,
+    digest: String,
+}
+
+impl Review {
+    /// Whether applying this preview would replace the file.
+    pub(crate) fn changed(&self) -> bool {
+        self.before.digest != self.digest
+    }
+}
+
+/// Compute a preview without writing the bibliography.
+pub(crate) fn preview(db: &Path, project: &Project, change: Change) -> Outcome<Review> {
+    Store::at(&config::config_dir(), db)?.preview(project, change)
+}
+
+/// Revalidate a previously previewed update before replacing any bytes.
+pub(crate) fn apply(db: &Path, review: &Review) -> Outcome<Catalog> {
+    Store::at(&config::config_dir(), db)?.apply(review)
+}
+
+/// Update one device's project preferences.
+pub(crate) fn configure(db: &Path, project: &Project, setting: Setting) -> Outcome<Catalog> {
+    Store::at(&config::config_dir(), db)?.configure(project, setting)
+}
+
+/// Update each explicitly opted-in project independently.
+pub(crate) fn after_edit(db: &Path, id: ReferenceId) -> Outcome<(Catalog, Vec<String>)> {
+    Store::at(&config::config_dir(), db)?.after_edit(id)
+}
+
+fn excerpts(old: &str, new: &str) -> (String, String) {
+    let offset = old
+        .lines()
+        .zip(new.lines())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let excerpt = |text: &str| {
+        text.lines()
+            .skip(offset)
+            .take(4)
+            .flat_map(|line| line.chars().chain(['\n']))
+            .take(480)
+            .collect()
+    };
+    (excerpt(old), excerpt(new))
+}
+
+impl Store {
+    pub(super) fn after_edit(&self, id: ReferenceId) -> Outcome<(Catalog, Vec<String>)> {
+        let mut pending = Vec::new();
+        let catalog = self.load()?;
+        if catalog.projects.is_empty() {
+            return Ok((catalog, pending));
+        }
+        for p in catalog.projects.iter().filter(|p| p.ids.contains(&id)) {
+            match self.preview(p, Change::Refresh) {
+                Ok(review) if !review.changed() => {}
+                Ok(review) if p.auto && self.apply(&review).is_ok() => {}
+                _ => pending.push(p.name.clone()),
+            }
+        }
+        Ok((self.load()?, pending))
+    }
+
+    pub(super) fn configure(&self, before: &Project, setting: Setting) -> Outcome<Catalog> {
+        let _lock = self.lock()?;
+        let file = self.catalog_path()?;
+        let mut catalog = self.read(&file)?;
+        let selected = catalog
+            .projects
+            .iter_mut()
+            .find(|p| *p == before)
+            .ok_or(CHANGED)?;
+        match setting {
+            Setting::Auto(enabled) => selected.auto = enabled,
+        }
+        self.stage(&file, &catalog)?
+            .persist(&file)
+            .map_err(|_| LOCAL)?;
+        Ok(catalog)
+    }
+
+    pub(super) fn preview(&self, before: &Project, change: Change) -> Outcome<Review> {
+        let _lock = self.lock()?;
+        if !self.read(&self.catalog_path()?)?.projects.contains(before) {
+            return Err(CHANGED);
+        }
+        let (next, data) = self.prepare(before, &change)?;
+        let old = fs::read_to_string(&before.path).map_err(|_| EXTERNAL)?;
+        if digest(old.as_bytes()) != before.digest {
+            return Err(EXTERNAL);
+        }
+        let (old_text, new_text) = excerpts(&old, &data);
+        Ok(Review {
+            before: before.clone(),
+            keys: next.keys,
+            change,
+            old_text,
+            new_text,
+            digest: next.digest,
+        })
+    }
+
+    pub(super) fn apply(&self, review: &Review) -> Outcome<Catalog> {
+        let _lock = self.lock()?;
+        let file = self.catalog_path()?;
+        let mut catalog = self.read(&file)?;
+        if !catalog.projects.contains(&review.before) {
+            return Err(CHANGED);
+        }
+        let (next, data) = self.prepare(&review.before, &review.change)?;
+        if next.digest != review.digest || next.keys != review.keys {
+            return Err(CHANGED);
+        }
+        self.write_output(&file, &mut catalog, next, &data)?;
+        Ok(catalog)
+    }
+
+    pub(super) fn prepare(&self, before: &Project, change: &Change) -> Outcome<(Project, String)> {
+        if self
+            .registry
+            .list()?
+            .iter()
+            .any(|link| link.path == before.path)
+        {
+            return Err(LOCAL);
+        }
+        unchanged(&before.path, &before.digest)?;
+        let mut next = before.clone();
+        match change {
+            Change::Add(ids) => {
+                if ids.is_empty() {
+                    return Err(SOURCE);
+                }
+                let mut members = next.ids.iter().copied().collect::<HashSet<_>>();
+                next.ids
+                    .extend(ids.iter().copied().filter(|id| members.insert(*id)));
+            }
+            Change::Remove(id) => {
+                let pos = next.ids.iter().position(|item| item == id).ok_or(SOURCE)?;
+                next.ids.remove(pos);
+                next.keys.remove(pos);
+            }
+            Change::Refresh => {}
+        }
+        if next.ids.len() > MAX_WORKS {
+            return Err("project-limit");
+        }
+        let data = if next.ids.is_empty() {
+            if next.format == Format::CslJson {
+                "[]\n".into()
+            } else {
+                String::new()
+            }
+        } else {
+            let works =
+                SqliteStore::read_selection(&self.registry.db, &next.ids).map_err(|_| SOURCE)?;
+            let offered = keys(&works);
+            if !offered.starts_with(&next.keys) {
+                return Err(KEY);
+            }
+            next.keys = offered;
+            let export = quarto::prepare_as(&works, next.format).map_err(|_| SOURCE)?;
+            if !export.errors().is_empty() {
+                return Err(KEY);
+            }
+            if !writing::unchanged(&self.registry.db, &works) {
+                return Err(SOURCE);
+            }
+            export.content().to_owned()
+        };
+        next.digest = digest(data.as_bytes());
+        Ok((next, data))
+    }
+
+    pub(super) fn write_output(
+        &self,
+        file: &Path,
+        catalog: &mut Catalog,
+        next: Project,
+        data: &str,
+    ) -> Outcome<()> {
+        if self.catalog_path()? != file {
+            return Err(LIBRARY);
+        }
+        let p = catalog
+            .projects
+            .iter_mut()
+            .find(|p| p.name == next.name)
+            .ok_or(CHANGED)?;
+        if next.digest == p.digest {
+            return unchanged(&p.path, &p.digest);
+        }
+        let output = p.path.clone();
+        let expected = p.digest.clone();
+        *p = next;
+        self.persist_output(file, catalog, false, || {
+            replace(&output, &expected, |temp| temp.write_all(data.as_bytes()))
+        })
+    }
+}

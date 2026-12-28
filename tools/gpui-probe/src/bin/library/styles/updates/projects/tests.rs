@@ -260,3 +260,71 @@ fn a_replaced_database_cannot_publish_using_previous_local_authority() -> Test {
     assert_eq!(fs::read(&file)?, b"[]\n");
     Ok(())
 }
+
+#[test]
+fn reviewed_removal_is_scoped_and_revalidates_the_exact_output() -> Test {
+    use super::manage::Change;
+    let dir = tempfile::tempdir()?;
+    let (store, a, b) = fixture(dir.path())?;
+    let path = dir.path().join("one.json");
+    store.create("One", &path, Format::CslJson)?;
+    let before = store.publish("One", &[a, b])?.catalog.projects.remove(0);
+    store.create("Two", &dir.path().join("two.json"), Format::CslJson)?;
+    let review = store.preview(&before, Change::Remove(b))?;
+    assert_eq!(review.keys, ["alpha"]);
+    assert!(fs::read_to_string(&path)?.contains("q266d"));
+    let mut library = Library::new(SqliteStore::open_existing(&store.registry.db)?);
+    let old = SqliteStore::read_selection(&store.registry.db, &[a])?.remove(0);
+    let mut edited = old.bibliography.clone();
+    edited.title = "Corrected title".into();
+    library.edit(&old, &edited)?;
+    assert_eq!(store.apply(&review), Err(CHANGED));
+    let after = store.apply(&store.preview(&before, Change::Remove(b))?)?;
+    assert_eq!(after.active.as_deref(), Some("Two"));
+    assert_eq!(after.projects[0].ids, [a]);
+    assert!(fs::read_to_string(&path)?.contains("Corrected title"));
+    store.apply(&store.preview(&after.projects[0], Change::Remove(a))?)?;
+    assert_eq!(fs::read_to_string(&path)?, "[]\n");
+    assert_eq!(
+        SqliteStore::read_selection(&store.registry.db, &[a, b])?.len(),
+        2
+    );
+    Ok(())
+}
+
+#[test]
+fn edit_refreshes_opted_in_destinations_and_reports_conflicts_without_losing_other_jobs() -> Test {
+    use super::manage::Setting;
+    let dir = tempfile::tempdir()?;
+    let (store, a, _) = fixture(dir.path())?;
+    for name in ["Manual", "Conflict", "Auto", "Other"] {
+        store.create(
+            name,
+            &dir.path().join(format!("{name}.bib")),
+            Format::BibTex,
+        )?;
+        if name == "Other" {
+            continue;
+        }
+        let catalog = store.publish(name, &[a])?.catalog;
+        if name != "Manual" {
+            store.configure(catalog.active().ok_or(LOCAL)?, Setting::Auto(true))?;
+        }
+    }
+    fs::write(dir.path().join("Conflict.bib"), "manual")?;
+    let mut library = Library::new(SqliteStore::open_existing(&store.registry.db)?);
+    let old = SqliteStore::read_selection(&store.registry.db, &[a])?.remove(0);
+    let mut edited = old.bibliography.clone();
+    edited.title = "Corrected title".into();
+    library.edit(&old, &edited)?;
+    let (catalog, pending) = store.after_edit(a)?;
+    assert_eq!(pending, ["Manual", "Conflict"]);
+    assert_eq!(catalog.active.as_deref(), Some("Other"));
+    assert_eq!(
+        fs::read_to_string(dir.path().join("Conflict.bib"))?,
+        "manual"
+    );
+    assert!(!fs::read_to_string(dir.path().join("Manual.bib"))?.contains("Corrected"));
+    assert!(fs::read_to_string(dir.path().join("Auto.bib"))?.contains("Corrected"));
+    Ok(())
+}
