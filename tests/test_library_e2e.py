@@ -31,6 +31,18 @@ def register(desktop, title, key):
     print(f"Registration passed: {title}")
 
 
+def check_shortcuts(desktop):
+    # Both columns render over an otherwise blank part of the empty list.
+    def visible():
+        return all(min(desktop.pixels(x, 260, 380, 75)) < 100 for x in (365, 800))
+
+    desktop.click(1168, 31)
+    desktop.wait("keyboard shortcuts dialog", visible)
+    desktop.key("Escape")
+    desktop.wait("keyboard shortcuts dismissed", lambda: not visible())
+    print("Keyboard shortcuts and Escape passed")
+
+
 def cancel_trash(desktop):
     def danger_on_left():
         red, _, blue = desktop.pixels(846, 471, 1, 1)
@@ -77,6 +89,7 @@ def exercise(desktop):
             "sort control in empty library",
             lambda: min(desktop.pixels(362, 194, 65, 12)) < 100,
         )
+        check_shortcuts(desktop)
         register(desktop, *first)
         cancel_trash(desktop)
         desktop.click(1535, 91)  # New reference

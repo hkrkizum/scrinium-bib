@@ -24,7 +24,7 @@ def exercise_theme(desktop):
     def toolbar(color):
         # The dialog scrim fades after dismissal. A single intermediate
         # frame is neither the saved color nor a reliable restart baseline.
-        return desktop.pixels(698, 30, 3, 3) == bytes.fromhex(color) * 9
+        return desktop.pixels(555, 30, 3, 3) == bytes.fromhex(color) * 9
 
     with desktop.start(path=desktop.db):
         desktop.wait("initial light toolbar", lambda: toolbar("ffffff"))

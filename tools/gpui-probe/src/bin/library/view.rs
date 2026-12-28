@@ -4,6 +4,7 @@ mod advanced;
 mod grid;
 mod metadata;
 mod preview;
+mod shortcuts;
 mod sidebar;
 pub(crate) mod sort;
 
@@ -138,6 +139,7 @@ fn header(
         .child(
             h_flex()
                 .gap_1()
+                .child(shortcuts::button(window))
                 .when(!view.in_trash(), |bar| bar.child(view.style_menu(None, cx)))
                 .child(
                     Button::new("styles-header")

@@ -69,7 +69,7 @@ def exercise_projects(desktop):
 
         # The header exposes the same action without a modifier or menu.
         desktop.copy("pending")
-        desktop.click(964, 31)
+        desktop.click(925, 31)
         desktop.wait(
             "project toolbar citation",
             lambda: desktop.clipboard() == "[@ridge; @forest]",
@@ -92,9 +92,9 @@ def exercise_projects(desktop):
             raise AssertionError("Conflict changed the file or clipboard")
 
         # The same citation must still work after choosing copy-only mode.
-        desktop.click(835, 31)
-        desktop.wait("project menu", lambda: min(desktop.pixels(812, 58, 90, 12)) < 100)
-        desktop.click(835, 66)
+        desktop.click(775, 31)
+        desktop.wait("project menu", lambda: min(desktop.pixels(718, 58, 94, 12)) < 100)
+        desktop.click(775, 66)
         first_row()
         desktop.key("ctrl+shift+c")
         desktop.wait("copy without project", lambda: desktop.clipboard() == "[@ridge]")

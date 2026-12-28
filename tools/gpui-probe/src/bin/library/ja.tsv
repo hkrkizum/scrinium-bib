@@ -294,3 +294,42 @@ row-attachments	PDF の追加・管理…
 row-trash	この文献をごみ箱へ移動しますか？
 row-check	この文献にチェックを付ける
 row-uncheck	この文献のチェックを外す
+shortcuts-button	ショートカット
+shortcuts-title	ショートカットキー一覧
+shortcuts-search	検索と移動
+shortcuts-focus	検索欄に移動して全選択
+shortcuts-submit	検索欄で検索，順位・ページ欄で移動
+shortcuts-results	検索欄・移動欄から一覧へ
+shortcuts-sort	登録順に戻す
+shortcuts-list	文献一覧
+shortcuts-move	前後の行へ
+shortcuts-page	画面単位で移動
+shortcuts-ends	最初・最後の行へ
+shortcuts-scroll	左右にスクロール
+shortcuts-extend	範囲を選択
+shortcuts-move-keys	Shift + 移動キー
+shortcuts-toggle	個別に選択・解除
+shortcuts-click	Ctrl + クリック
+shortcuts-check	一括操作用のチェックを切り替え
+shortcuts-copy	引用キーを設定した形式でコピー
+shortcuts-files	添付ファイルを開く
+shortcuts-detail	文献詳細と編集
+shortcuts-text	プレビューで選択した文字をコピー
+shortcuts-edit	選択した文献を編集
+shortcuts-save	編集を保存
+shortcuts-cancel	編集を取り消す
+shortcuts-project	プロジェクトと Quarto
+shortcuts-cite	一覧で引用をコピーし，指定先の書誌にも追加
+shortcuts-pdf	PDF ビューアー
+shortcuts-pdf-enter	ページ欄で移動，検索欄で次の一致へ
+shortcuts-pdf-copy	選択した文字をコピー
+shortcuts-pdf-close	選択を解除，未選択なら閉じる
+shortcuts-word	Word の引用選択（挿入・編集時）
+shortcuts-candidate	検索候補を選択
+shortcuts-add	候補を引用に追加
+shortcuts-order	引用内の順序を変更
+shortcuts-remove	引用から選択中の文献を外す
+shortcuts-confirm	確定・キャンセル
+shortcuts-dialog	メニューとダイアログ
+shortcuts-tab	確認画面のボタンを切り替え
+shortcuts-close	手前の画面を閉じる
