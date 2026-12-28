@@ -36,6 +36,29 @@ def _pid(hwnd):
     return win32process.GetWindowThreadProcessId(hwnd)[1]
 
 
+def _diagnostic(hwnd):
+    # Only retain a known Scrinium code and progress, never document names,
+    # source descriptions, control values or other windows' contents.
+    import win32gui
+
+    labels = []
+
+    def collect(child, _):
+        if win32gui.GetClassName(child) == "Static":
+            labels.append(win32gui.GetDlgItemText(hwnd, win32gui.GetDlgCtrlID(child)))
+
+    try:
+        win32gui.EnumChildWindows(hwnd, collect, None)
+    except win32gui.error:
+        return ""
+    text = " ".join(labels)
+    code = re.search(r"\[(W(?:0[1-9]|1[0-3]))\]", text)
+    counts = re.search(r"\b([0-9]{1,3})\s*/\s*([0-9]{1,3})\s*$", text)
+    return (f" {code[1]}" if code else "") + (
+        f" {counts[1]}/{counts[2]}" if counts else ""
+    )
+
+
 def check_dialogs(pid: int) -> None:
     """There are no expected prompts, including W13, in the blank trial."""
     import win32gui
@@ -44,7 +67,7 @@ def check_dialogs(pid: int) -> None:
         if _pid(hwnd) != pid:
             continue
         if win32gui.GetWindowText(hwnd) == "Scrinium Word":
-            raise UiError("Unexpected Scrinium Word dialog")
+            raise UiError("Unexpected Scrinium Word dialog" + _diagnostic(hwnd))
         if win32gui.GetClassName(hwnd).startswith(("#32770", "bosa_sdm", "NUIDialog")):
             raise UiError("Unexpected Word dialog")
 

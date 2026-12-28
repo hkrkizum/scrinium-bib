@@ -99,9 +99,14 @@ class Desktop:
                 GetWindowThreadProcessId=lambda hwnd: (7, self.windows[hwnd][0])
             ),
             "win32gui": SimpleNamespace(
+                EnumChildWindows=lambda h, f, ctx: f(5, ctx),
+                GetDlgCtrlID=lambda h: 65535,
+                GetDlgItemText=lambda h, control: (
+                    "Trial.docx [W09] test\nProgress 1 / 2"
+                ),
                 EnumWindows=lambda f, ctx: [f(h, ctx) for h in self.windows],
                 GetForegroundWindow=lambda: self.foreground,
-                GetClassName=lambda h: self.windows[h][1],
+                GetClassName=lambda h: "Static" if h == 5 else self.windows[h][1],
                 GetWindowText=lambda h: self.windows[h][2],
                 IsWindowVisible=lambda h: h in self.windows,
                 IsWindowEnabled=lambda h: h in self.windows,
@@ -178,6 +183,20 @@ class WordUi(unittest.TestCase):
         with self.assertRaisesRegex(ui.UiError, "dialog"):
             self.act("update")
         self.assertEqual(self.ui.actions, [(1, "tab"), (1, LABELS["ScriniumRefresh"])])
+
+    def test_redacts_dialog_text_and_reports_only_diagnostics(self):
+        self.ui.windows[3] = (11, "#32770", "Scrinium Word")
+        with self.assertRaisesRegex(ui.UiError, r"W09.*1/2") as failure:
+            ui.check_dialogs(11)
+        self.assertNotIn("Trial.docx", str(failure.exception))
+        with (
+            patch.object(
+                sys.modules["win32gui"], "GetDlgItemText", return_value="private [W13]"
+            ),
+            self.assertRaisesRegex(ui.UiError, "W13"),
+        ):
+            ui.check_dialogs(11)
+        self.assertEqual(self.ui.actions, [])
 
     def test_reject_wrong_owner_or_path_or_picker_protocol(self):
         for attribute, value in (
