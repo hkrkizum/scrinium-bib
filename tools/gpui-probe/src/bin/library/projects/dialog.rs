@@ -272,8 +272,15 @@ impl Create {
 impl Render for Create {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let path = self.path.read(cx).value();
-        let text = yaml(Path::new(path.as_str()))
-            .unwrap_or_else(|| format!("bibliography: references.{}", self.format.extension()));
+        let suggestion = yaml(Path::new(path.as_str()));
+        let unavailable = suggestion.is_none();
+        let text = suggestion.unwrap_or_else(|| {
+            if self.existing {
+                label("project-existing-button").to_owned()
+            } else {
+                format!("bibliography: references.{}", self.format.extension())
+            }
+        });
         v_flex()
             .w_full()
             .gap_2()
@@ -413,6 +420,7 @@ impl Render for Create {
                             .small()
                             .outline()
                             .label(label("project-yaml"))
+                            .disabled(unavailable)
                             .on_click(move |_, _, cx| style_clipboard::plain(text.clone(), cx)),
                     ),
             )

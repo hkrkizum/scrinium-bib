@@ -27,6 +27,10 @@ use std::path::{Path, PathBuf};
 /// Use a sibling file in the usual case. Quoted JSON strings are valid YAML
 /// scalars even for filenames starting with a YAML directive or containing '#'.
 fn yaml(path: &Path) -> Option<String> {
+    let suffix = path.extension()?;
+    if !suffix.eq_ignore_ascii_case("json") && !suffix.eq_ignore_ascii_case("bib") {
+        return None;
+    }
     let name = path.file_name()?.to_str()?;
     let value = if name.starts_with(|c: char| c.is_ascii_alphanumeric())
         && name

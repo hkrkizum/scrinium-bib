@@ -63,3 +63,20 @@ fn pages_apply_to_one_work_only_and_cannot_inject_an_extra_citation() {
     }
     assert!(located("[@a; @b]", "3").is_none());
 }
+
+#[test]
+fn a_manuscript_or_yaml_config_is_not_a_bibliography_suggestion() {
+    for name in [
+        "paper.qmd",
+        "_quarto.yml",
+        "book.yaml",
+        "draft",
+        "notes.txt",
+    ] {
+        assert!(yaml(Path::new(name)).is_none(), "{name}");
+    }
+    assert_eq!(
+        yaml(Path::new("dir/refs.BIB")).as_deref(),
+        Some("bibliography: refs.BIB")
+    );
+}
