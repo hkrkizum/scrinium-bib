@@ -1,0 +1,47 @@
+---
+name: LibreOffice Writer
+"on":
+  push:
+    branches: ["**"]
+    paths:
+      - ".github/actions/setup/**"
+      - ".github/workflows/writer.yml"
+      - "crates/reference-citation/**"
+      - "crates/reference-domain/**"
+      - "tests/fixtures/**"
+      - "tests/writer/**"
+      - "Cargo.*"
+      - "mise.toml"
+      - "rust-toolchain.toml"
+      - "flake.*"
+      - "nix/**"
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  writer:
+    if: github.event.deleted != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Install Writer and the Java UNO bridge
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libreoffice-writer liblibreoffice-java openjdk-21-jdk-headless \
+            fonts-noto-cjk
+          soffice --version
+          test -r /usr/share/java/libreoffice.jar
+      - name: Insert citations, update twice and reopen the ODT
+        env:
+          SCRINIUM_JAVA: /usr/lib/jvm/java-21-openjdk-amd64/bin/java
+          SCRINIUM_SOFFICE: /usr/bin/soffice
+        run: |
+          nix develop --no-update-lock-file "$FLAKE#default" -c mise trust
+          nix develop --no-update-lock-file "$FLAKE#default" \
+            -c mise run writer:e2e
