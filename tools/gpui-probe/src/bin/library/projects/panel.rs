@@ -1,4 +1,5 @@
 //! Browsing a bibliography never changes the destination for citation copies.
+mod phase;
 use super::*;
 use crate::{
     theme::rgb,
@@ -241,6 +242,7 @@ impl LibraryView {
             );
         let active = w.catalog.active.as_ref() == Some(&p.name);
         let busy = w.busy() || self.unavailable;
+        let frozen = p.stage == store::Stage::Archived;
         let mut body = v_flex()
             .id("project-contents")
             .overflow_y_scroll()
@@ -302,24 +304,26 @@ impl LibraryView {
                         .text_color(rgb(ACCENT))
                         .child(format!("+ {}", review.new_text)),
                 );
-            panel =
-                panel.child(body).child(
-                    h_flex()
-                        .gap_2()
-                        .child(button("project-apply").primary().disabled(busy).on_click(
-                            cx.listener(|this, _, _, cx| {
+            panel = panel.child(body).child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        button("project-apply")
+                            .primary()
+                            .disabled(busy || frozen)
+                            .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(review) = this.writing.review.take() {
                                     this.action_on_project(Action::Write(Box::new(review)), cx);
                                 }
-                            }),
-                        ))
-                        .child(button("cancel").disabled(busy).on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.writing.review = None;
-                                cx.notify();
-                            },
-                        ))),
-                );
+                            })),
+                    )
+                    .child(button("cancel").disabled(busy).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.writing.review = None;
+                            cx.notify();
+                        },
+                    ))),
+            );
             return Some(panel);
         }
         body = body.child(
@@ -340,7 +344,8 @@ impl LibraryView {
                     .child(
                         button("project-add-selection")
                             .disabled(
-                                busy || self.in_trash()
+                                busy || frozen
+                                    || self.in_trash()
                                     || !self.results.ready
                                     || self.results.picks.ids.is_empty(),
                             )
@@ -355,7 +360,7 @@ impl LibraryView {
                     )
                     .child(
                         button("project-check-diff")
-                            .disabled(busy)
+                            .disabled(busy || frozen)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.action_on_project(Action::Preview(store::Change::Refresh), cx)
                             })),
@@ -367,12 +372,13 @@ impl LibraryView {
                 } else {
                     "project-auto-off"
                 })
-                .disabled(busy)
+                .disabled(busy || p.stage != store::Stage::Writing)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.action_on_project(Action::Set(store::Setting::Auto(!enabled)), cx)
                 })),
             )
-            .when(w.waiting.contains(&p.name), |d| {
+            .child(self.phase_button(p, busy, cx))
+            .when(!frozen && w.waiting.contains(&p.name), |d| {
                 d.child(label("project-pending"))
             })
             .when_some(w.message, |d, key| {
@@ -456,7 +462,7 @@ impl LibraryView {
                                             .ghost()
                                             .icon(IconName::Minus)
                                             .tooltip(label("project-remove"))
-                                            .disabled(busy)
+                                            .disabled(busy || frozen)
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.action_on_project(
                                                     Action::Preview(store::Change::Remove(id)),

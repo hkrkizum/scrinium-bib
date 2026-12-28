@@ -64,3 +64,19 @@ project-candidates	候補を選択
 project-no-candidates	ローカルの書誌を見つけられません。書誌のパスを直接指定してください。
 project-existing-button	既存の書誌を使用
 project-new-file	新規ファイル
+project-proof	校正中です。書誌タブから変更内容を確認して反映してください。
+project-frozen	投稿時の書誌を固定しています。書誌の状態を執筆中に戻すと変更できます。
+project-moved-conflict	同じ内容の書誌ファイルを選択してください。使用中の保存先は選択できません。
+phase-settings	書誌の状態と保存先
+phase-writing	執筆中
+phase-proof	校正中
+phase-archive	アーカイブ
+phase-writing-help	引用をコピーすると書誌が更新されます。自動反映は別途設定できます。
+phase-proof-help	更新は差分を確認して承認したときだけ行います。自動反映はオフになります。
+phase-archive-help	現在の書誌を固定します。変更を再開するには執筆中に戻してください。
+phase-apply	状態を変更
+phase-move	移動先を確認
+phase-move-help	移動・コピー済みの書誌を選びます。前回の出力と内容が一致した場合だけ，以降の参照先を変更します。
+phase-move-apply	この保存先を使用
+phase-move-error	移動先の絶対パスを入力してください。
+phase-move-note	ファイルの移動や削除は行いません。本文の bibliography もご確認ください。
