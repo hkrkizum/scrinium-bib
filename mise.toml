@@ -291,7 +291,7 @@ hide = true
 run  = "statix fix ."
 
 [tasks.test]
-depends = ["test:PR", "test:word-ffi"]
+depends = ["test:PR", "test:word-ffi", "test:writer"]
 description = "Run workspace tests with nextest and doctests with Cargo"
 run = [
   "cargo nextest run --locked --workspace",
@@ -364,6 +364,10 @@ run         = "nu --no-config-file scripts/create_pr.nu"
 description = "Test pull requests offline with a temporary Git remote"
 hide        = true
 run         = "nu --no-config-file scripts/test-create-pr.nu"
+
+[tasks."test:writer"]
+description = "Check Writer acceptance rules and ODT readback offline"
+run         = "python3 -B -m unittest discover -s tests/writer"
 
 [tasks."test:quarto"]
 description = "Render an offline Quarto manuscript and check HTML and DOCX citations"
