@@ -2,6 +2,7 @@
 //! Citation order and locators belong to the manuscript, not to CSL records.
 
 mod bib;
+pub mod existing;
 mod record;
 pub use self::record::public_field;
 #[cfg(test)]
