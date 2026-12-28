@@ -49,7 +49,7 @@ class Editing(TestCase):
     def setUp(self):
         self.page = Page()
         for source in [A, B, A]:
-            self.page.edit().cite([(source, "")], "lib")
+            self.page.edit().cite([(source, "")], "aa" * 16)
 
     def test_edit_remove_recite_before_list_renumbers_and_never_reuses_marks(self):
         page = self.page
@@ -59,9 +59,9 @@ class Editing(TestCase):
         self.assertEqual((bib, page.texts[bib]), (BIB, "1\n2"))
         page.edit(b).delete()
         self.assertEqual(page.texts, {a: "1", c: "1", bib: "1"})
-        page.edit(index=1).cite([(A, "")], "lib")
+        page.edit(index=1).cite([(A, "")], "aa" * 16)
         self.assertEqual(list(page.texts), [a, "scrinium-cite-4", c, BIB])
-        page.edit(a).cite([(B, "")], "lib", edit=True)
+        page.edit(a).cite([(B, "")], "aa" * 16, edit=True)
         self.assertEqual(list(page.texts.values()), ["1", "2", "2", "2\n1"])
         page.edit(bib).delete()
         self.assertNotIn(BIB, page.texts)
@@ -77,11 +77,11 @@ class Editing(TestCase):
         page = self.page
         before = page.data
         with self.assertRaises(ValueError):
-            page.edit().cite([(B, "")], "other")
+            page.edit().cite([(B, "")], "bb" * 16)
         with self.assertRaises(ValueError):
-            page.edit().cite([(dict(A, title="Changed"), "")], "lib")
+            page.edit().cite([(dict(A, title="Changed"), "")], "aa" * 16)
         with self.assertRaises(ValueError):
-            page.edit().cite([(A, ""), (A, "")], "lib")
+            page.edit().cite([(A, ""), (A, "")], "aa" * 16)
         page.texts["scrinium-cite-1"] = "tampered"
         with self.assertRaises(ValueError):
             page.edit().refresh()
@@ -118,3 +118,25 @@ class Editing(TestCase):
         data = json.loads(page.data)
         self.assertEqual(data["sources"], {"1": changed, "2": B})
         self.assertEqual(data["project"], "Paper")
+
+    def test_lost_binding_cannot_reassign_existing_rows_to_another_library(self):
+        state = json.loads(self.page.data)
+        for value in ["", "broken", True, None]:
+            state["library"] = value
+            self.page.data = json.dumps(state)
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.page.edit()
+
+    def test_explicit_project_opt_out_survives_reopening(self):
+        report = {
+            "active": "Paper",
+            "projects": [{"name": "Paper"}],
+            "changed": [],
+            "missing": [],
+        }
+        editor = self.page.edit(
+            backend=lambda req: report if req["op"] == "compare" else render(req)
+        )
+        self.assertEqual(editor.default_project(report), "Paper")
+        editor.reconcile(None, report)
+        self.assertIsNone(self.page.edit().default_project(report))

@@ -413,7 +413,7 @@ class Window:
                 for key, p in projects.items()
             }
         )
-        selected = editor.state.get("project") or report["active"]
+        selected = editor.default_project(report)
         project = self.choose(
             tr(
                 "Compare with a writing project. Counts show cited works in the project. Quarto files are unchanged.",

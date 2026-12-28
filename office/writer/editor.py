@@ -13,6 +13,10 @@ def require(ok):
         raise ValueError("Invalid or stale citation data")
 
 
+def _bound(value):
+    return isinstance(value, str) and re.fullmatch("[a-fA-F0-9]{32}", value)
+
+
 def _initial():
     return {
         "version": 1,
@@ -44,6 +48,7 @@ class Editor:
         )
         require(set(self.order) - {BIB} == set(self.groups))
         require(bool(self.groups) or not self.order)
+        require(_bound(state["library"]) if self.groups else state["library"] == "")
         for name, items in self.groups.items():
             require(re.fullmatch(CITE + "[1-9][0-9]*", name))
             require(int(name[len(CITE) :]) < state["next"])
@@ -65,7 +70,7 @@ class Editor:
         return [(self.sources[str(item["id"])], item["page"]) for item in items]
 
     def cite(self, picks, library, edit=False):
-        require(library and self.state["library"] in ("", library))
+        require(_bound(library) and self.state["library"] in ("", library))
         require(
             1 <= len(picks) <= 100 and len({s["id"] for s, _ in picks}) == len(picks)
         )
@@ -110,6 +115,9 @@ class Editor:
                 "library": self.state["library"],
             }
         )
+
+    def default_project(self, report):
+        return self.state.get("project", report["active"])
 
     def reconcile(self, project, report):
         require(project is None or project in {p["name"] for p in report["projects"]})
