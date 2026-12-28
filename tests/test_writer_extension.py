@@ -1,6 +1,7 @@
 """Run under xvfb-run with PyUNO. Never open a user's profile or library."""
 
 import argparse
+import json
 import os
 import signal
 import subprocess
@@ -44,7 +45,8 @@ def menu(document):
     return [node for node in children(bar) if node.AccessibleName == "Scrinium"]
 
 
-def dialog(toolkit):
+def dialog(toolkit, label=None):
+    from com.sun.star.beans import UnknownPropertyException
     from com.sun.star.lang import DisposedException, IndexOutOfBoundsException
 
     # A popup or a dialog may disappear while we enumerate the top windows.
@@ -53,9 +55,13 @@ def dialog(toolkit):
             window = toolkit.getTopWindow(index)
             if window is not None and window.isVisible():
                 context = window.AccessibleContext
-                if context is not None and context.AccessibleName == "Scrinium Bib":
+                if (
+                    context is not None
+                    and context.AccessibleName == "Scrinium Bib"
+                    and (label is None or matches(context, label))
+                ):
                     return context
-        except (DisposedException, IndexOutOfBoundsException):
+        except (DisposedException, IndexOutOfBoundsException, UnknownPropertyException):
             continue
     return None
 
@@ -87,9 +93,7 @@ def matches(window, text):
 
 def open_dialog(document, toolkit, command, expected):
     invoke(document, command)
-    window = wait("Scrinium Bib dialog", lambda: dialog(toolkit))
-    wait(expected, lambda: matches(window, expected))
-    return window
+    return wait(expected, lambda: dialog(toolkit, expected))
 
 
 def press(window, label):
@@ -100,7 +104,7 @@ def press(window, label):
         raise AssertionError(f"Cannot activate {label}")
 
 
-def cancel(document, toolkit):
+def key(toolkit, name):
     subprocess.run(
         [
             "xdotool",
@@ -113,8 +117,12 @@ def cancel(document, toolkit):
         check=True,
         timeout=4,
     )
-    subprocess.run(["xdotool", "key", "Escape"], check=True, timeout=4)
-    wait("Escape must dismiss Scrinium Bib", lambda: dialog(toolkit) is None)
+    subprocess.run(["xdotool", "key", name], check=True, timeout=4)
+    wait(f"{name} must dismiss Scrinium Bib", lambda: dialog(toolkit) is None)
+
+
+def cancel(document, toolkit):
+    key(toolkit, "Escape")
     if (
         document.Text.String
         or document.isModified()
@@ -142,11 +150,15 @@ def confirm(document, toolkit):
         raise AssertionError("Wrong citation or bibliography after confirmation")
 
 
+def select(window, label):
+    (item,) = matches(window, label)
+    listing = item.AccessibleParent.AccessibleContext
+    listing.selectAccessibleChild(item.AccessibleIndexInParent)
+
+
 def edit(document, toolkit):
     window = open_dialog(document, toolkit, "Citation Style", "APA")
-    (apa,) = matches(window, "APA")
-    listing = apa.AccessibleParent.AccessibleContext
-    listing.selectAccessibleChild(apa.AccessibleIndexInParent)
+    select(window, "APA")
     press(window, "OK")
     wait("APA citation", lambda: document.Text.String.startswith("(Vale, 2024)"))
 
@@ -177,9 +189,67 @@ def edit(document, toolkit):
         raise AssertionError("Citation edit did not replace Alpha with Beta")
 
 
+def project(document, toolkit):
+    def saved_choice():
+        properties = document.DocumentProperties.UserDefinedProperties
+        data = json.loads(properties.getPropertyValue("ScriniumBib"))
+        return data.get("project", "unset")
+
+    name = "Draft Alpha"
+    only = "Bibliographic data only"
+    window = open_dialog(document, toolkit, "Writing Project", name)
+    press(window, "OK")
+    report = wait("project comparison", lambda: dialog(toolkit, "Revised records: 0"))
+    for detail in ("Project works not cited here: 1", "Outside project: 1", "Beta"):
+        if not matches(report, detail):
+            raise AssertionError(f"Missing project detail: {detail}")
+    press(report, "Yes")
+    wait("document project", lambda: saved_choice() == name)
+
+    window = open_dialog(document, toolkit, "Writing Project", only)
+    select(window, only)
+    press(window, "OK")
+    report = wait("library comparison", lambda: dialog(toolkit, "Revised records: 0"))
+    if matches(report, "Outside project"):
+        raise AssertionError("Library comparison still showed project counts")
+    press(report, "Yes")
+    wait("library-only choice", lambda: saved_choice() is None)
+
+    # A deliberate opt-out must survive reopening despite the active project.
+    window = open_dialog(document, toolkit, "Writing Project", name)
+    (item,) = matches(window, only)
+    listing = item.AccessibleParent.AccessibleContext
+    if not listing.isAccessibleChildSelected(item.AccessibleIndexInParent):
+        raise AssertionError("Writer silently restored the active project")
+    key(toolkit, "Escape")
+
+
+def delete(document, toolkit):
+    cursor = document.CurrentController.ViewCursor
+    cursor.gotoStart(False)
+    cursor.goRight(1, False)
+    before = document.Text.String
+    prompt = "Remove this citation"
+    open_dialog(document, toolkit, "Delete Citation", prompt)
+    key(toolkit, "Return")
+    if document.Text.String != before or len(document.ReferenceMarks.ElementNames) != 2:
+        raise AssertionError("Delete must default to No")
+    window = open_dialog(document, toolkit, "Delete Citation", prompt)
+    press(window, "Yes")
+    wait(
+        "remove citation and bibliography",
+        lambda: not document.ReferenceMarks.ElementNames,
+    )
+    if document.Text.String != " \n":
+        raise AssertionError(
+            "Deletion changed text outside the citation and bibliography"
+        )
+
+
 @contextmanager
 def writer(profile):
     import uno
+    from com.sun.star.lang import DisposedException
 
     pipe = f"pipe,name=scrinium-{uuid4().hex};urp;StarOffice.ComponentContext"
     local = uno.getComponentContext()
@@ -215,7 +285,13 @@ def writer(profile):
             )
             yield document, toolkit
             document.close(True)
-            if not desktop.terminate() or proc.wait(timeout=10):
+            try:
+                if not desktop.terminate():
+                    raise RuntimeError("Writer vetoed shutdown")
+            except DisposedException:
+                # The process can exit before the UNO reply is delivered.
+                pass
+            if proc.wait(timeout=10):
                 raise RuntimeError("Writer shutdown failed")
         finally:
             if proc.poll() is None:
@@ -236,6 +312,7 @@ def exercise(root, package, binary):
         SCRINIUM_CONFIG_DIR=str(root / "scrinium"),
         SCRINIUM_WRITER_BIN=str(executable),
         SCRINIUM_WRITER_LIBRARY=str(library),
+        SCRINIUM_WRITER_SAMPLE_PROJECT="1",
         LC_ALL="C.UTF-8",
         LANGUAGE="en_US",
         SAL_USE_VCLPLUGIN="gen",
@@ -247,6 +324,8 @@ def exercise(root, package, binary):
         )
 
     subprocess.run([binary, "--writer-sample", library], check=True, timeout=12)
+    bibliography = library.with_suffix(".json")
+    original = bibliography.read_bytes()
     before = library.read_bytes()
     for action in ("install", "update"):
         unopkg("add", "--force", "--suppress-license", package)
@@ -267,6 +346,10 @@ def exercise(root, package, binary):
             raise AssertionError("Search or Cancel modified the library")
         confirm(document, toolkit)
         edit(document, toolkit)
+        project(document, toolkit)
+        delete(document, toolkit)
+        if bibliography.read_bytes() != original:
+            raise AssertionError("Writer changed the Quarto bibliography")
     unopkg("remove", EXTENSION)
     if EXTENSION in unopkg("list"):
         raise AssertionError("Writer extension still installed")
@@ -274,7 +357,7 @@ def exercise(root, package, binary):
         if menu(document) or toolbar(document):
             raise AssertionError("Scrinium menu or toolbar survived removal")
     print(
-        "Writer install, update, missing host, search, cancel, citation, bibliography, style, edit and removal passed"
+        "Writer install, update, missing host, search, cancel, citation, bibliography, style, edit, project, deletion and removal passed"
     )
 
 

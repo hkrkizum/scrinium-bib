@@ -166,7 +166,7 @@ pub(super) fn sample(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
     std::fs::File::create_new(path)?;
     let mut library = Library::new(SqliteStore::open(path)?);
     for key in ["Alpha", "Beta"] {
-        library.register(
+        let id = library.register(
             key,
             &Bibliography {
                 kind: ReferenceKind::JournalArticle,
@@ -183,6 +183,24 @@ pub(super) fn sample(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
                 metadata: vec![],
             },
         )?;
+        if key == "Alpha"
+            && std::env::var_os("SCRINIUM_WRITER_SAMPLE_PROJECT").is_some_and(|f| f == "1")
+        {
+            let root = std::env::var_os("SCRINIUM_CONFIG_DIR")
+                .map(PathBuf::from)
+                .ok_or("test config")?;
+            if !root.is_absolute() || path.parent() != root.parent() {
+                return Err("test directory".into());
+            }
+            let name = "Draft Alpha";
+            projects::create(
+                path,
+                name,
+                &path.with_extension("json"),
+                reference_citation::quarto::Format::CslJson,
+            )?;
+            projects::publish(path, name, &[id])?;
+        }
     }
     Ok(())
 }
