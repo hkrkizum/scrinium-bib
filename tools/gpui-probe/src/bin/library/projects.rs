@@ -1,5 +1,6 @@
 //! The writing destination is scoped to the library and independent of search.
 mod dialog;
+mod panel;
 #[cfg(test)]
 mod tests;
 
@@ -44,6 +45,11 @@ pub(super) struct Writing {
     error: Option<&'static str>,
     changing: bool,
     pending: usize,
+    showing: Option<String>,
+    review: Option<store::Review>,
+    waiting: Vec<String>,
+    message: Option<&'static str>,
+    page: usize,
 }
 
 /// A context menu can target a row outside the current selection.
@@ -54,11 +60,16 @@ pub(super) struct ProjectCopy {
     selection: Vec<ReferenceId>,
     generation: u64,
     ticket: style_clipboard::Ticket,
+    locator: Option<String>,
 }
 
 impl ProjectCopy {
     pub(super) fn publish(&self) -> Result<store::Published, &'static str> {
-        store::publish(&self.db, &self.target, &self.ids)
+        let mut published = store::publish(&self.db, &self.target, &self.ids)?;
+        if let Some(page) = &self.locator {
+            published.text = located(&published.text, page).ok_or("project-invalid-page")?;
+        }
+        Ok(published)
     }
 
     fn current(
@@ -81,6 +92,8 @@ impl Writing {
     }
 
     fn accept(&mut self, catalog: store::Catalog) {
+        self.review = None;
+        self.message = None;
         self.catalog = catalog;
         self.error = None;
     }
@@ -135,6 +148,15 @@ impl LibraryView {
         ids: Vec<ReferenceId>,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.copy_at(ids, None, cx)
+    }
+
+    fn copy_at(
+        &mut self,
+        ids: Vec<ReferenceId>,
+        locator: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if self.writing.changing || self.writing.error.is_some() {
             self.results.notice = Some(self.writing.error.unwrap_or("project-busy"));
             cx.notify();
@@ -147,6 +169,7 @@ impl LibraryView {
             db: self.database.clone(),
             target,
             ids,
+            locator,
             selection: self.results.picks.ids.clone(),
             generation: self.query.generation,
             ticket: style_clipboard::copies(cx).start(),
@@ -178,6 +201,7 @@ impl LibraryView {
             );
         match result {
             Ok(output) => {
+                self.writing.waiting.retain(|name| name != &request.target);
                 self.writing.accept(output.catalog);
                 if current {
                     style_clipboard::plain(output.text, cx);
@@ -259,7 +283,7 @@ impl LibraryView {
             && !writing.changing
             && let Some(p) = current
         {
-            caption.push_str(&format!("  ({}{})", p.ids.len(), label("count")));
+            caption.push_str(&format!("  ({}{})", p.count(), label("count")));
         }
         let button = Button::new("writing-project")
             .small()
@@ -289,7 +313,7 @@ impl LibraryView {
                     let caption = format!(
                         "{}   {}{}   {}",
                         name,
-                        p.ids.len(),
+                        p.count(),
                         label("count"),
                         p.format.label()
                     );
@@ -305,6 +329,17 @@ impl LibraryView {
                 }
                 menu = menu.separator();
                 if let Some(p) = projects.active() {
+                    let pane = owner.clone();
+                    let name = p.name.clone();
+                    menu = menu.item(PopupMenuItem::new(label("project-browse-tab")).on_click(
+                        move |_, _, cx| pane.update(cx, |this, cx| this.show_project(&name, cx)),
+                    ));
+                    let locator = owner.clone();
+                    menu = menu.item(PopupMenuItem::new(label("project-locator")).on_click(
+                        move |_, window, cx| {
+                            locator.update(cx, |this, cx| this.locator_dialog(window, cx))
+                        },
+                    ));
                     menu = menu.label(p.path.display().to_string());
                     if let Some(text) = yaml(&p.path) {
                         menu = menu.item(
@@ -363,4 +398,26 @@ impl LibraryView {
                 )
             })
     }
+}
+
+fn located(citation: &str, page: &str) -> Option<String> {
+    let key = citation.strip_prefix("[@")?.strip_suffix(']')?;
+    if !reference_citation::quarto::valid_key(key) {
+        return None;
+    }
+    let mut pages = page.trim().split(['-', '\u{2013}']);
+    let first = pages.next()?.trim().parse::<u32>().ok()?;
+    if first == 0 {
+        return None;
+    }
+    let locator = if let Some(last) = pages.next() {
+        let last = last.trim().parse::<u32>().ok()?;
+        if last < first || pages.next().is_some() {
+            return None;
+        }
+        format!("pp. {first}-{last}")
+    } else {
+        format!("p. {first}")
+    };
+    Some(format!("[@{key}, {locator}]"))
 }

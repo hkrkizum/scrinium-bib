@@ -24,3 +24,31 @@ project-name	未使用のプロジェクト名を 1〜100 文字で入力して�
 project-changed	執筆先が変わりました。再読込してからもう一度お試しください。
 project-key	引用キーの変更，重複または書誌の不備があります。文献を確認してください。
 project-limit	一つのプロジェクトに登録できる文献は 1,000 件までです。
+project-side	プロジェクト
+project-tab	書誌
+project-detail	文献詳細へ
+project-browse-tab	書誌を開く
+project-use	執筆先に設定
+project-here	現在の執筆先
+project-add-selection	選択を追加
+project-remove	書誌から除外
+project-check-diff	差分確認・再試行
+project-auto-on	訂正の自動反映　オン
+project-auto-off	訂正の自動反映　オフ
+project-pending	更新待ち
+project-apply	書誌を更新
+project-applied	書誌を更新しました。
+project-unchanged	書誌は最新です。
+project-diff	書誌の変更を確認
+project-excerpt	最初の変更箇所の抜粋
+project-confirm-remove	この書誌から除外します。本文の引用とライブラリの文献は残ります。
+project-locator	ページを指定して引用をコピー
+project-one	文献を 1 件選択してください。
+project-invalid-page	ページ番号または範囲を入力してください。
+project-find	一覧で選択
+project-outside	現在の検索範囲にない文献です。絞り込みを解除してください。
+project-prev	前へ
+project-next	次へ
+project-empty	一覧で文献を選び，この書誌に追加できます。
+project-copy-key	本文用の引用をコピー
+project-original	既存

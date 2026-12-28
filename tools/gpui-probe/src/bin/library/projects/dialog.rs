@@ -286,3 +286,69 @@ impl Render for Create {
             )
     }
 }
+
+impl LibraryView {
+    pub(super) fn locator_dialog(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let ids = self.results.picks.ids.clone();
+        if ids.len() != 1 || self.in_trash() || !self.results.ready {
+            window.push_notification(
+                gpui_kit::component::notification::Notification::warning(label("project-one")),
+                cx,
+            );
+            return;
+        }
+        let active = self.writing.catalog.active.clone();
+        let owner = cx.entity();
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("145 / 145-147"));
+        let first = Cell::new(true);
+        window.open_dialog(cx, move |dialog, window, cx| {
+            if first.replace(false) {
+                input.update(cx, |s, cx| s.focus(window, cx));
+            }
+            let locator = input.clone();
+            let owner = owner.clone();
+            let active = active.clone();
+            let ids = ids.clone();
+            dialog
+                .centered()
+                .title(label("project-locator"))
+                .child(Input::new(&input))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .justify_end()
+                        .child(
+                            Button::new("locator-copy")
+                                .primary()
+                                .label(label("copy-citation"))
+                                .on_click(move |_, window, cx| {
+                                    let page=locator.read(cx).value().to_string();
+                                    if locator.read(cx).is_composing() || super::located("[@key]",&page).is_none(){
+                                        window.push_notification(gpui_kit::component::notification::Notification::warning(label("project-invalid-page")),cx);
+                                        return;
+                                    }
+                                    owner.update(cx, |this, cx| {
+                                        if this.writing.catalog.active == active
+                                            && this.results.picks.ids == ids
+                                            && !this.in_trash()
+                                            && this.results.ready
+                                        {
+                                            this.copy_at(ids.clone(), Some(page.clone()), cx);
+                                        } else {
+                                            this.results.notice = Some("project-changed");
+                                        }
+                                        cx.notify();
+                                    });
+                                    window.close_dialog(cx);
+                                }),
+                        )
+                        .child(
+                            Button::new("locator-cancel")
+                                .outline()
+                                .label(label("cancel"))
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        ),
+                )
+        });
+    }
+}

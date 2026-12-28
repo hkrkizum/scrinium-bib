@@ -35,6 +35,7 @@ fn context_copy_follows_the_clicked_work_and_suppresses_late_results() {
         ids: clicked.to_vec(),
         selection: selected.to_vec(),
         generation: 2,
+        locator: None,
         ticket: copies.start(),
     };
     assert_eq!(request.ids, clicked);
@@ -45,4 +46,20 @@ fn context_copy_follows_the_clicked_work_and_suppresses_late_results() {
     assert!(!request.current(&copies, 2, &selected, None));
     copies.invalidate();
     assert!(!request.current(&copies, 2, &selected, Some("Report")));
+}
+
+#[test]
+fn pages_apply_to_one_work_only_and_cannot_inject_an_extra_citation() {
+    assert_eq!(
+        located("[@alpha]", " 45 ").as_deref(),
+        Some("[@alpha, p. 45]")
+    );
+    assert_eq!(
+        located("[@alpha]", "45-47").as_deref(),
+        Some("[@alpha, pp. 45-47]")
+    );
+    for bad in ["", "4-", "45; @b", "3]", "-1", "2-1", "0", "1\n9"] {
+        assert!(located("[@alpha]", bad).is_none());
+    }
+    assert!(located("[@a; @b]", "3").is_none());
 }

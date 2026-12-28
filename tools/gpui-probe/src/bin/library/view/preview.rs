@@ -145,7 +145,10 @@ impl LibraryView {
             .bg(rgb(PAPER))
             .border_l_1()
             .border_color(rgb(LINE))
-            .child(self.inspector_content(cx))
+            .child(
+                self.project_panel(cx)
+                    .unwrap_or_else(|| self.inspector_content(cx)),
+            )
             .child(
                 h_flex()
                     .flex_none()
@@ -154,6 +157,8 @@ impl LibraryView {
                     .px_4()
                     .py_2()
                     .justify_end()
+                    .gap_2()
+                    .when_some(self.project_tab(cx), |bar, tab| bar.child(tab))
                     .child(self.files_button(false, cx)),
             )
     }

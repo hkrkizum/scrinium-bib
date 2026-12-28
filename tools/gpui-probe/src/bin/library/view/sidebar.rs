@@ -391,7 +391,8 @@ impl LibraryView {
                             ),
                     )
                     .child(self.label_section(LabelKind::Collection, cx))
-                    .child(self.label_section(LabelKind::Tag, cx)),
+                    .child(self.label_section(LabelKind::Tag, cx))
+                    .child(self.project_sidebar(cx)),
             )
             .child(self.label_controls(cx))
     }

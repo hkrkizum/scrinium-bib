@@ -648,6 +648,7 @@ impl LibraryView {
         self.inspector.show(Panel::Registration);
         self.editor.collapsed.remove(&inspector::Section::Basic);
         self.sync_attachments(cx);
+        self.close_project_tab();
         self.reveal_inspector(cx);
         self.editor
             .title
@@ -668,6 +669,7 @@ impl LibraryView {
         } else {
             self.selected = None;
         }
+        self.close_project_tab();
         self.reveal_inspector(cx);
         self.inspector.show(Panel::Editing);
         self.editor.collapsed.remove(&inspector::Section::Basic);
@@ -700,6 +702,7 @@ impl LibraryView {
         if !self.results.picks.contains(id) {
             self.results.picks.pick(&[id], 0, false, false);
         }
+        self.close_project_tab();
         self.reveal_inspector(cx);
         self.request_detail(id, Intent::Edit);
         cx.notify();
@@ -785,6 +788,9 @@ impl LibraryView {
     }
 
     fn handle(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
+        if let Event::Edited(Ok(id)) = &event {
+            self.project_edited(*id, cx);
+        }
         let resume = self.finished_save(&event);
         match event {
             Event::Registered(Ok(id)) | Event::Edited(Ok(id)) => {
