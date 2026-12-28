@@ -173,16 +173,29 @@ cargo nextest run --locked --manifest-path tools/gpui-probe/Cargo.toml --feature
 
 ### LibreOffice Writer で引用から再起動までを確認する
 
-Linux の標準開発シェルまたはデスクトップ用シェルを使います。
+[Writer の操作ガイド](writer-ja.md)も参照してください。拡張機能のビルドには標準開発シェル，アプリ本体のビルドと画面試験にはデスクトップ用シェルを使います。
+
+```sh
+mise run library:build
+mise run writer:package
+```
+
+出力は `tools/gpui-probe/target/debug/scrinium-bib` と `target/ScriniumWriter.oxt` です。配布用のアプリには試験用の `--writer-sample` を含めません。
 
 | タスク | 検査する範囲 |
 | --- | --- |
 | `mise run test:writer` | Writer を起動せず，重複の検出，接続が切れた場合の中止，保存した ODT の読み取りを検査します。`mise run QA-full` に含まれます |
-| `mise run writer:e2e` | 上記に続けて実際に Writer を起動し，見本文献の引用，文献一覧の作成と 2 回の更新，ODT の保存と再起動を検査します |
+| `mise run writer:package` | オフラインの検査を実施し，Python UNO の拡張機能を作ります |
+| `mise run writer:live` | 専用の仮想画面で拡張機能の導入，編集，照合，保存・再起動，投稿用の複製，解除を試します |
+| `mise run writer:e2e` | Java UNO による独立した試験です。実際に Writer を起動し，見本文献の引用，文献一覧の作成と 2 回の更新，ODT の保存と再起動を検査します |
 
-実機試験には LibreOffice Writer，Java UNO バインディング，Java のソースファイルを実行できる JDK 21 が必要です。Ubuntu 24.04 では `libreoffice-writer`，`liblibreoffice-java`，`openjdk-21-jdk-headless`，`fonts-noto-cjk` を導入してください。既定では PATH 上の `soffice` と `java`，`/usr/share/java/libreoffice.jar` を使用します。別の配置では，それぞれ `SCRINIUM_SOFFICE`，`SCRINIUM_JAVA`，`SCRINIUM_UNO_JAR` に絶対パスを指定できます。
+製品の操作を確認する `writer:live` には LibreOffice Writer と PyUNO，Python 3.11 以降，Xvfb，xauth，xdotool が必要です。Debian 13 では `libreoffice-writer python3-uno xvfb xauth xdotool` を導入し，`/usr/bin/python3 -c "import uno"` を確認します。異なる配置では，これらの実行ファイルを含むディレクトリを `SCRINIUM_WRITER_TOOLS` で指定できます。Writer では通常のユーザープロファイルを開きません。テスト用の一時ライブラリと専用プロファイルを使用します。
 
-試験は一時ディレクトリに専用のプロファイルと新しい文書を作ります。UNO は試験中だけループバック接続を受け付けます。通常の原稿やライブラリは使いません。書込みの応答が途切れた場合は再送せずに中止します。環境が不足しているときも試験は失敗します。最後に `PASS B3.reopen` と `PASS Writer shutdown and cleanup` を確認してください。
+[文書操作](../tests/writer_live/run.py)，[アプリと Writer の連携](../tests/writer_live/lifecycle.py)，[メニューからの操作](../tests/test_writer_extension.py)を順に実行します。Writer 拡張機能の実行に Java は不要です。
+
+予備検証を再現する `writer:e2e` には LibreOffice Writer，Java UNO バインディング，Java のソースファイルを実行できる JDK 21 が必要です。Ubuntu 24.04 では `libreoffice-writer`，`liblibreoffice-java`，`openjdk-21-jdk-headless`，`fonts-noto-cjk` を導入してください。既定では PATH 上の `soffice` と `java`，`/usr/share/java/libreoffice.jar` を使用します。別の配置では，それぞれ `SCRINIUM_SOFFICE`，`SCRINIUM_JAVA`，`SCRINIUM_UNO_JAR` に絶対パスを指定できます。
+
+Java 版の試験は一時ディレクトリに専用のプロファイルと新しい文書を作ります。UNO は試験中だけループバック接続を受け付けます。通常の原稿やライブラリは使いません。書込みの応答が途切れた場合は再送せずに中止します。環境が不足しているときも試験は失敗します。最後に `PASS B3.reopen` と `PASS Writer shutdown and cleanup` を確認してください。
 
 [自動試験の実装](../tests/writer/run.py) · [GitHub Actions](../.github/workflows/writer.yml) · [検証記録](internal/writer-24-research-ja.md) · [対応範囲](internal/v0.8.x-plan-ja.md)
 
