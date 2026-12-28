@@ -1,5 +1,6 @@
 """Launch the real worker supervisor on CI, using no Office APIs or dependencies."""
 
+import io
 import json
 import os
 import tempfile
@@ -24,6 +25,10 @@ def worker(record, mode):
 
 
 class Supervisor(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch("sys.stdout", io.StringIO()))
+        self.enterContext(patch("sys.stderr", io.StringIO()))
+
     def test_child_returns_observations_from_another_process(self):
         events = []
         reply = runner.isolate(worker, ("ok",), events.append, 10)
@@ -48,8 +53,18 @@ class Supervisor(unittest.TestCase):
     def test_explicit_request_requires_local_windows_and_a_trial_directory(self):
         for platform, environment in [
             ("linux", {}),
-            ("win32", {"GITHUB_ACTIONS": "true"}),
-            ("win32", {"CI": "1"}),
+            (
+                "win32",
+                {
+                    "GITHUB_ACTIONS": "true",
+                    "SCRINIUM_WORD_TRIAL": "trial",
+                    "LOCALAPPDATA": "root",
+                },
+            ),
+            (
+                "win32",
+                {"CI": "1", "SCRINIUM_WORD_TRIAL": "trial", "LOCALAPPDATA": "root"},
+            ),
             ("win32", {}),
         ]:
             with (
