@@ -1,4 +1,4 @@
-//! Opt in to a single new bibliography. Never edit the manuscript or its YAML.
+//! Opt in to a new or reviewed bibliography. Never edit the manuscript or its YAML.
 use super::{
     Format, LibraryView, Path, PathBuf, label, store, style_clipboard, suggest_path, yaml,
 };
@@ -22,12 +22,23 @@ struct Create {
     name: Entity<InputState>,
     path: Entity<InputState>,
     format: Format,
+    existing: bool,
+    seed: Option<store::Seed>,
+    candidates: Vec<PathBuf>,
     busy: bool,
     error: Option<&'static str>,
 }
 
 impl LibraryView {
     pub(crate) fn create_project(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.start_project(false, window, cx);
+    }
+    pub(crate) fn start_project(
+        &self,
+        existing: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.opened || self.unavailable || self.writing.busy() || window.has_active_dialog(cx) {
             return;
         }
@@ -43,6 +54,12 @@ impl LibraryView {
                         this.save(window, cx)
                     }
                     InputEvent::Change => {
+                        this.seed = None;
+                        this.candidates.clear();
+                        if this.existing {
+                            this.format =
+                                detect(Path::new(input.read(cx).value().as_str()), this.format);
+                        }
                         this.error = None;
                         cx.notify();
                     }
@@ -68,6 +85,9 @@ impl LibraryView {
                 name,
                 path,
                 format: Format::CslJson,
+                existing,
+                seed: None,
+                candidates: Vec::new(),
                 busy: false,
                 error: None,
             }
@@ -82,10 +102,15 @@ impl LibraryView {
             }
             let busy = form.read(cx).busy;
             dialog
-                .title(label("project-title"))
+                .title(label(if form.read(cx).existing {
+                    "project-existing-title"
+                } else {
+                    "project-title"
+                }))
                 .centered()
                 .w(px(610.))
                 .overlay_closable(false)
+                .on_ok(|_, _, _| false)
                 .keyboard(!busy)
                 .close_button(!busy)
                 .child(form.clone())
@@ -106,6 +131,7 @@ impl Create {
             self.path
                 .update(cx, |field, cx| field.set_value(new.to_owned(), window, cx));
         }
+        self.seed = None;
         self.format = format;
         self.error = None;
         cx.notify();
@@ -113,6 +139,35 @@ impl Create {
 
     fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy {
+            return;
+        }
+        if self.existing {
+            let pick = cx.prompt_for_paths(gpui::PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: false,
+                prompt: Some(label("project-inspect").into()),
+            });
+            self.busy = true;
+            cx.notify();
+            cx.spawn_in(window, async move |view, cx| {
+                let result = pick.await;
+                // A dismissed dialog cannot accept a file picker result.
+                let _ = view.update_in(cx, |this, window, cx| {
+                    this.busy = false;
+                    match result {
+                        Ok(Ok(Some(paths))) => {
+                            if let Some(path) = paths.first() {
+                                this.set_path(path, window, cx);
+                            }
+                        }
+                        Ok(Ok(None)) => {}
+                        _ => this.error = Some("quarto-manual"),
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
             return;
         }
         let name = format!("references.{}", self.format.extension());
@@ -154,14 +209,43 @@ impl Create {
         let path = PathBuf::from(self.path.read(cx).value().as_str());
         let db = self.db.clone();
         let format = self.format;
-        let job = cx.background_spawn(async move { store::create(&db, &name, &path, format) });
+        let existing = self.existing;
+        let seed = self.seed.clone();
+        let job = cx.background_spawn(async move {
+            if !existing {
+                return store::create(&db, &name, &path, format).map(Decision::Done);
+            }
+            if let Some(seed) = seed {
+                return store::adopt(&db, &name, &path, format, &seed).map(Decision::Done);
+            }
+            if ["qmd", "yaml", "yml"]
+                .iter()
+                .any(|s| path.extension().is_some_and(|x| x.eq_ignore_ascii_case(s)))
+            {
+                return reference_citation::quarto::scan::candidates(&path)
+                    .ok()
+                    .filter(|paths| !paths.is_empty())
+                    .map(Decision::Choose)
+                    .ok_or("project-no-candidates");
+            }
+            store::inspect(&path, format).map(Decision::Confirm)
+        });
         cx.spawn_in(window, async move |view, cx| {
             let result = job.await;
             // The registry retains the project even if the app closed while saving.
             let _ = view.update_in(cx, |this, window, cx| {
                 this.busy = false;
                 match result {
-                    Ok(catalog) => {
+                    Ok(Decision::Confirm(seed)) => {
+                        this.seed = Some(seed);
+                        this.path.update(cx, |input, cx| input.focus(window, cx));
+                        cx.notify();
+                    }
+                    Ok(Decision::Choose(paths)) => {
+                        this.candidates = paths;
+                        cx.notify();
+                    }
+                    Ok(Decision::Done(catalog)) => {
                         if let Some(owner) = this.owner.upgrade() {
                             owner.update(cx, |main, cx| {
                                 if main.database == this.db {
@@ -174,6 +258,7 @@ impl Create {
                         window.close_dialog(cx);
                     }
                     Err(key) => {
+                        this.seed = None;
                         this.error = Some(key);
                         cx.notify();
                     }
@@ -193,14 +278,48 @@ impl Render for Create {
             .w_full()
             .gap_2()
             .text_size(px(14.))
-            .child(label("project-help"))
-            .child(label("project-caption"))
+            .child(label(if self.existing {
+                "project-existing-help"
+            } else {
+                "project-help"
+            }))
+            .child(
+                h_flex()
+                    .justify_between()
+                    .child(label("project-caption"))
+                    .child(
+                        Button::new("project-mode")
+                            .small()
+                            .ghost()
+                            .disabled(self.busy)
+                            .label(label(if self.existing {
+                                "project-new-file"
+                            } else {
+                                "project-existing-button"
+                            }))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.existing = !this.existing;
+                                this.seed = None;
+                                this.error = None;
+                                this.candidates.clear();
+                                this.format = detect(
+                                    Path::new(this.path.read(cx).value().as_str()),
+                                    this.format,
+                                );
+                                cx.notify();
+                            })),
+                    ),
+            )
             .child(
                 Input::new(&self.name)
                     .aria_label(label("project-caption"))
                     .disabled(self.busy),
             )
-            .child(label("project-path"))
+            .child(label(if self.existing {
+                "project-existing-path"
+            } else {
+                "project-path"
+            }))
             .child(
                 h_flex()
                     .gap_2()
@@ -239,7 +358,42 @@ impl Render for Create {
                         }),
                 ),
             )
-            .child(label("project-yaml-help"))
+            .when(!self.candidates.is_empty(), |d| {
+                d.child(label("project-candidates")).child(
+                    v_flex()
+                        .id("candidates")
+                        .max_h(px(95.))
+                        .overflow_y_scroll()
+                        .children(self.candidates.iter().enumerate().map(|(i, path)| {
+                            let path = path.clone();
+                            Button::new(("bib-candidate", i))
+                                .small()
+                                .outline()
+                                .label(path.display().to_string())
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.set_path(&path, window, cx)
+                                }))
+                        })),
+                )
+            })
+            .when_some(self.seed.as_ref(), |d, seed| {
+                d.child(div().text_color(rgb(ACCENT)).child(format!(
+                        "{}{}   {}",
+                        seed.keys.len(),
+                        label("count"),
+                        seed.keys
+                            .iter()
+                            .take(3)
+                            .map(|key| key.chars().take(26).collect::<String>())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )))
+            })
+            .child(label(if self.existing {
+                "project-seed-help"
+            } else {
+                "project-yaml-help"
+            }))
             .child(
                 h_flex()
                     .p_2()
@@ -272,7 +426,13 @@ impl Render for Create {
                     .child(
                         Button::new("project-create")
                             .primary()
-                            .label(label("project-create"))
+                            .label(label(if !self.existing {
+                                "project-create"
+                            } else if self.seed.is_some() {
+                                "project-adopt"
+                            } else {
+                                "project-inspect"
+                            }))
                             .disabled(self.busy)
                             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                     )
@@ -312,6 +472,7 @@ impl LibraryView {
             dialog
                 .centered()
                 .title(label("project-locator"))
+                .on_ok(|_, _, _| false)
                 .child(Input::new(&input))
                 .child(
                     h_flex()
@@ -350,5 +511,37 @@ impl LibraryView {
                         ),
                 )
         });
+    }
+}
+
+enum Decision {
+    Confirm(store::Seed),
+    Choose(Vec<PathBuf>),
+    Done(store::Catalog),
+}
+
+fn detect(path: &Path, format: Format) -> Format {
+    match path.extension() {
+        Some(ext) if ext.eq_ignore_ascii_case("bib") && format == Format::CslJson => Format::BibTex,
+        Some(ext) if ext.eq_ignore_ascii_case("json") => Format::CslJson,
+        _ => format,
+    }
+}
+
+impl Create {
+    fn set_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(path) = path.to_str() {
+            self.seed = None;
+            self.error = None;
+            self.candidates.clear();
+            self.format = detect(Path::new(path), self.format);
+            self.path.update(cx, |input, cx| {
+                input.set_value(path.to_owned(), window, cx);
+                input.focus(window, cx);
+            });
+        } else {
+            self.error = Some("quarto-manual");
+        }
+        cx.notify();
     }
 }

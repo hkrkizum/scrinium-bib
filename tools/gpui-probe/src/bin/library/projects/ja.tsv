@@ -52,3 +52,15 @@ project-next	次へ
 project-empty	一覧で文献を選び，この書誌に追加できます。
 project-copy-key	本文用の引用をコピー
 project-original	既存
+project-existing	既存の書誌から開始…  Ctrl+Shift+O
+project-existing-title	既存の書誌からプロジェクトを作成
+project-existing-help	既存の文献を保護し，このプロジェクトで追加した文献だけを更新します。
+project-existing-path	.json・.bib または候補を探す .qmd・_quarto.yml を指定
+project-seed-invalid	UTF-8 の CSL JSON 配列か Bib 形式を選んでください。形式，引用キーの重複，サイズ（最大 32 MiB）を確認してください。
+project-inspect	書誌を確認
+project-adopt	この書誌を使う
+project-seed-help	ファイルは登録時には変更しません。以降はこの書誌に追記します。
+project-candidates	候補を選択
+project-no-candidates	ローカルの書誌を見つけられません。書誌のパスを直接指定してください。
+project-existing-button	既存の書誌を使用
+project-new-file	新規ファイル

@@ -351,9 +351,15 @@ impl LibraryView {
                 }
                 let new = owner.clone();
                 let reload = owner.clone();
+                let existing = owner.clone();
                 menu.item(PopupMenuItem::new(label("project-new")).on_click(
                     move |_, window, cx| {
                         new.update(cx, |this, cx| this.create_project(window, cx));
+                    },
+                ))
+                .item(PopupMenuItem::new(label("project-existing")).on_click(
+                    move |_, window, cx| {
+                        existing.update(cx, |this, cx| this.start_project(true, window, cx));
                     },
                 ))
                 .item(

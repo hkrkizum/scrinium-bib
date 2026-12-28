@@ -329,14 +329,14 @@ impl LibraryView {
         {
             return false;
         }
-        if key.key == "p"
+        if matches!(key.key.as_str(), "p" | "o")
             && key.modifiers.control
             && key.modifiers.shift
             && !key.modifiers.alt
             && !key.modifiers.platform
             && !event.is_held
         {
-            self.create_project(window, cx);
+            self.start_project(key.key == "o", window, cx);
             return true;
         }
         if key.key == "0" && key.modifiers == gpui::Modifiers::control() && !event.is_held {

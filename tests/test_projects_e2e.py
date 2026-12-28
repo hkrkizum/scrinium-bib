@@ -99,3 +99,42 @@ def exercise_projects(desktop):
     if article.read_bytes() != draft:
         raise AssertionError("Copy changed the Quarto manuscript")
     print("Quarto project, restart, repeat copies, external edit and opt-out passed")
+    existing_project(desktop)
+
+
+def existing_project(desktop):
+    """Approve an existing BibTeX file, then append a managed record."""
+    path = desktop.db.parent / "legacy.bib"
+    original = b"% preserved\n@book{prior, title={Preserved}, custom={Keep me}}\n"
+    path.write_bytes(original)
+    with desktop.start(path=desktop.db):
+        desktop.key("ctrl+f", "Down", "ctrl+c")
+        desktop.wait("selected work", lambda: desktop.clipboard() == "ridge")
+        desktop.key("ctrl+shift+o")
+        desktop.wait(
+            "existing bibliography dialog",
+            lambda: min(desktop.pixels(514, 407, 222, 17)) < 100,
+        )
+        desktop.type("Legacy")
+        desktop.key("Tab")
+        desktop.copy(str(path))
+        desktop.key("ctrl+a", "ctrl+v", "Return")
+        desktop.wait(
+            "existing bibliography preview",
+            lambda: min(desktop.pixels(545, 497, 45, 14)) < 150,
+        )
+        if path.read_bytes() != original:
+            raise AssertionError("Preview modified existing bibliography")
+        desktop.key("Return")
+        desktop.wait(
+            "approval closes project dialog",
+            lambda: min(desktop.pixels(514, 391, 222, 35)) > 175,
+        )
+        if path.read_bytes() != original:
+            raise AssertionError("Registration modified existing bibliography")
+        desktop.key("ctrl+f", "Down", "ctrl+shift+c")
+        desktop.wait("appended citation", lambda: desktop.clipboard() == "[@ridge]")
+        content = path.read_bytes()
+        if not content.startswith(original) or content.count(b"{ridge,") != 1:
+            raise AssertionError(f"Unexpected bibliography: {content}")
+    print("Existing BibTeX approval and append passed")
