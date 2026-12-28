@@ -100,3 +100,21 @@ class Editing(TestCase):
         with self.assertRaises(ValueError):
             page.edit(backend=lambda _: {"citations": [], "bibliography": []}).refresh()
         self.assertEqual(page.data, before)
+
+    def test_reconcile_only_after_confirming_the_same_public_records(self):
+        page = self.page
+        before = page.data
+        changed = dict(A, title="Revised")
+        review = {"changed": [changed], "projects": [{"name": "Paper"}], "missing": [2]}
+        next_report = {**review, "changed": [dict(changed, title="Revised again")]}
+        editor = page.edit(backend=lambda _: next_report)
+        with self.assertRaises(ValueError):
+            editor.reconcile("Paper", review)
+        self.assertEqual(page.data, before)
+        editor = page.edit(
+            backend=lambda req: review if req["op"] == "compare" else render(req)
+        )
+        editor.reconcile("Paper", review)
+        data = json.loads(page.data)
+        self.assertEqual(data["sources"], {"1": changed, "2": B})
+        self.assertEqual(data["project"], "Paper")

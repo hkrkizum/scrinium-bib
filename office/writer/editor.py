@@ -93,12 +93,32 @@ class Editor:
         if not self.groups:
             self.order.clear()
             self.state["library"] = ""
+            self.state.pop("project", None)
         self.refresh()
 
     def bibliography(self):
         require(self.groups)
         if BIB not in self.order:
             self._insert(BIB)
+        self.refresh()
+
+    def compare(self):
+        return self.backend(
+            {
+                "op": "compare",
+                "works": list(self.sources.values()),
+                "library": self.state["library"],
+            }
+        )
+
+    def reconcile(self, project, report):
+        require(project is None or project in {p["name"] for p in report["projects"]})
+        require(self.compare() == report)
+        for source in report["changed"]:
+            key = str(source["id"])
+            require(key in self.sources)
+            self.sources[key] = source
+        self.state["project"] = project
         self.refresh()
 
     def refresh(self):

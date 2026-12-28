@@ -1,4 +1,5 @@
 //! One bounded request per process. No UI, startup migration, or document paths.
+use crate::styles::projects;
 use reference_citation::writer::{self as formatter, Group, Record};
 use reference_domain::ReferenceId;
 use reference_storage::SqliteStore;
@@ -26,6 +27,10 @@ enum Request {
         library: String,
         works: Vec<Record>,
     },
+    Compare {
+        library: String,
+        works: Vec<Record>,
+    },
     Render {
         style: String,
         sources: Vec<Record>,
@@ -47,6 +52,42 @@ fn read(path: &Path, works: &[Record]) -> ResultOf<Vec<Record>> {
     let ids = works.iter().map(|w| ReferenceId(w.id)).collect::<Vec<_>>();
     let active = SqliteStore::read_selection(path, &ids).map_err(|_| "missing")?;
     Ok(active.iter().map(Record::from).collect())
+}
+
+fn compare(
+    db: &Path,
+    library: &str,
+    works: &[Record],
+    catalog: &projects::Catalog,
+) -> ResultOf<Value> {
+    use std::collections::{BTreeSet, HashMap};
+    let identity = SqliteStore::word_identity(db).map_err(|_| "foreign")?;
+    if identity != library || works.is_empty() || works.len() > 10000 {
+        return Err("foreign");
+    }
+    let ids = works.iter().map(|w| ReferenceId(w.id)).collect::<Vec<_>>();
+    let saved = works.iter().map(|w| (w.id, w)).collect::<HashMap<_, _>>();
+    let mut missing = saved.keys().copied().collect::<BTreeSet<_>>();
+    if saved.len() != works.len() {
+        return Err("selection");
+    }
+    let mut changed = Vec::new();
+    for item in SqliteStore::read_available(db, &ids).map_err(|_| "library")? {
+        let record = Record::from(&item);
+        missing.remove(&record.id);
+        if saved.get(&record.id).copied() != Some(&record) {
+            changed.push(record);
+        }
+    }
+    // Match stable IDs, even if the author chose different Quarto aliases.
+    // No filenames, uncited works, or project files cross the document boundary.
+    let rows=catalog.projects.iter().map(|p|{
+        let included=p.ids.iter().map(|id|id.0).collect::<BTreeSet<_>>();
+        let outside=saved.keys().filter(|id| !included.contains(*id)).copied().collect::<BTreeSet<_>>();
+        let matched=saved.len()-outside.len();
+        json!({"name":p.name,"outside":outside,"matched":matched,"unused":included.len()-matched})
+    }).collect::<Vec<_>>();
+    Ok(json!({"changed":changed,"missing":missing,"projects":rows,"active":catalog.active}))
 }
 
 fn respond(db: &Path, input: Value) -> ResultOf<Value> {
@@ -76,6 +117,10 @@ fn respond(db: &Path, input: Value) -> ResultOf<Value> {
                 current
             };
             Ok(json!({"library":identity}))
+        }
+        Request::Compare { library, works } => {
+            let catalog = projects::load(db).map_err(|_| "project")?;
+            compare(db, &library, &works, &catalog)
         }
         Request::Render {
             style,

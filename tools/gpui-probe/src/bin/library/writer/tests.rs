@@ -35,3 +35,32 @@ fn query_is_read_only_and_binding_refuses_stale_or_swapped_records()
     assert!(!missing.exists());
     Ok(())
 }
+
+#[test]
+fn compare_project_membership_and_incomplete_snapshots_without_paths()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("works.sqlite3");
+    sample(&db)?;
+    let library = SqliteStore::bind_word(&db)?;
+    let catalog: crate::styles::projects::Catalog = serde_json::from_value(json!({
+        "projects":[{"name":"Study","path":"/PRIVATE/refs.json","format":"csl_json",
+        "ids":[2,4],"keys":["B","D"],"digest":"ignored"}],"active":"Study"
+    }))?;
+    let mut rows = respond(&db, json!({"op":"search","query":""}))?["works"].clone();
+    rows[0]["title"] = json!("Old title");
+    let mut third = rows[0].clone();
+    third["id"] = json!(3);
+    rows.as_array_mut().ok_or("records")?.push(third);
+    let works: Vec<Record> = serde_json::from_value(rows)?;
+    assert!(compare(&db, "another", &works, &catalog).is_err());
+    let report = compare(&db, &library, &works, &catalog)?;
+    assert!(!report.to_string().contains("PRIVATE"));
+    assert_eq!(report["missing"], json!([3]));
+    assert_eq!(report["changed"].as_array().ok_or("changed")?.len(), 1);
+    assert_eq!(
+        report["projects"][0],
+        json!({"name":"Study","outside":[1,3],"unused":1,"matched":1})
+    );
+    Ok(())
+}
