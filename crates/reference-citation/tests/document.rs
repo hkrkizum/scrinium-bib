@@ -1,42 +1,9 @@
 //! The adapter owns the marks, not the citation numbers or bibliography order.
-#[path = "../../../tests/fixtures/references.rs"]
-mod references;
-use reference_citation::{
-    BUILTINS, Cite, RichText,
-    document::{self, Site},
-};
-use reference_domain::{CitationKey, Reference, ReferenceId};
-use references::{TestResult, fixtures};
-
-fn works() -> TestResult<Vec<Reference>> {
-    let mut sources = vec![];
-    for (i, sample) in fixtures()?.into_iter().enumerate() {
-        sources.push(Reference {
-            id: ReferenceId(i64::try_from(i)? + 1),
-            bibliography: sample.bibliography(),
-            citation_key: CitationKey::new(sample.id).ok_or("invalid key")?,
-        });
-    }
-    // A stale source with the same public metadata but a different identity.
-    sources[2].bibliography = sources[0].bibliography.clone();
-    Ok(sources)
-}
-
-fn site(id: u64, work: i64) -> Site {
-    Site {
-        id,
-        items: vec![Cite {
-            id: ReferenceId(work),
-            page: None,
-        }],
-        prefix: String::new(),
-        suffix: String::new(),
-    }
-}
-
-fn plain(runs: &RichText) -> String {
-    runs.iter().map(|run| run.text.as_str()).collect()
-}
+#[path = "../../../tests/fixtures/writer.rs"]
+mod writer;
+use reference_citation::{BUILTINS, Cite, document};
+use reference_domain::ReferenceId;
+use writer::{TestResult, plain, site, works};
 
 #[test]
 fn repeated_works_have_distinct_sites_and_ignore_uncited_twins() -> TestResult {
