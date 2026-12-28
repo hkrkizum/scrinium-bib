@@ -15,8 +15,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod lifecycle;
 mod manage;
 mod seed;
+pub(crate) use self::lifecycle::Stage;
 pub(crate) use self::manage::{Change, Review, Setting, after_edit, apply, configure, preview};
 pub(crate) use self::seed::{Seed, adopt, inspect};
 #[cfg(test)]
@@ -54,6 +56,9 @@ pub(crate) struct Project {
     /// Refresh public metadata on a successful library edit.
     #[serde(default)]
     pub(crate) auto: bool,
+    /// Current workflow phase. Legacy projects start in writing mode.
+    #[serde(default)]
+    pub(crate) stage: Stage,
     /// The author-owned prefix of a previously existing file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) seed: Option<Seed>,
@@ -146,6 +151,7 @@ impl Catalog {
                 || !names.insert(p.name.to_lowercase())
                 || !valid_path(&p.path, p.format)
                 || !paths.insert(&p.path)
+                || (p.auto && p.stage != Stage::Writing)
                 || p.count() > MAX_WORKS
                 || p.ids.len() != p.keys.len()
                 || p.ids.iter().collect::<HashSet<_>>().len() != p.ids.len()
@@ -361,6 +367,7 @@ impl Store {
             ids: vec![],
             keys: vec![],
             auto: false,
+            stage: Stage::Writing,
             digest: seed
                 .as_ref()
                 .map_or_else(|| digest(data), |s| s.digest.clone()),
@@ -432,7 +439,7 @@ impl Store {
             .filter(|id| seen.insert(*id))
             .map(|id| index.get(id).copied().cloned().ok_or(SOURCE))
             .collect::<Outcome<Vec<_>>>()?;
-        self.write_output(&file, &mut catalog, next, &data)?;
+        self.write_output(&file, &mut catalog, next, &data, None)?;
         Ok(Published {
             catalog,
             text: table::citation(&selected),

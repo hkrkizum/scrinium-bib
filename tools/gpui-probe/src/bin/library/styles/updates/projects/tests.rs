@@ -1,3 +1,4 @@
+mod lifecycle;
 mod seed;
 use super::super::EXTERNAL;
 use super::*;

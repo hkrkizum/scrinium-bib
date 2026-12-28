@@ -18,6 +18,10 @@ pub(crate) enum Change {
 pub(crate) enum Setting {
     /// Enable or pause updates on saved edits.
     Auto(bool),
+    /// Change the publication policy for this project.
+    Stage(Stage),
+    /// Point the project to an explicitly confirmed copy of its last output.
+    Relocate(PathBuf),
 }
 
 /// Immutable preview with bounded changed-line excerpts.
@@ -86,7 +90,11 @@ impl Store {
         if catalog.projects.is_empty() {
             return Ok((catalog, pending));
         }
-        for p in catalog.projects.iter().filter(|p| p.ids.contains(&id)) {
+        for p in catalog
+            .projects
+            .iter()
+            .filter(|p| p.stage != Stage::Archived && p.ids.contains(&id))
+        {
             match self.preview(p, Change::Refresh) {
                 Ok(review) if !review.changed() => {}
                 Ok(review) if p.auto && self.apply(&review).is_ok() => {}
@@ -94,24 +102,6 @@ impl Store {
             }
         }
         Ok((self.load()?, pending))
-    }
-
-    pub(super) fn configure(&self, before: &Project, setting: Setting) -> Outcome<Catalog> {
-        let _lock = self.lock()?;
-        let file = self.catalog_path()?;
-        let mut catalog = self.read(&file)?;
-        let selected = catalog
-            .projects
-            .iter_mut()
-            .find(|p| *p == before)
-            .ok_or(CHANGED)?;
-        match setting {
-            Setting::Auto(enabled) => selected.auto = enabled,
-        }
-        self.stage(&file, &catalog)?
-            .persist(&file)
-            .map_err(|_| LOCAL)?;
-        Ok(catalog)
     }
 
     pub(super) fn preview(&self, before: &Project, change: Change) -> Outcome<Review> {
@@ -143,10 +133,7 @@ impl Store {
             return Err(CHANGED);
         }
         let (next, data) = self.prepare(&review.before, &review.change)?;
-        if next.digest != review.digest || next.all_keys() != review.keys {
-            return Err(CHANGED);
-        }
-        self.write_output(&file, &mut catalog, next, &data)?;
+        self.write_output(&file, &mut catalog, next, &data, Some(review))?;
         Ok(catalog)
     }
 
@@ -215,7 +202,11 @@ impl Store {
         catalog: &mut Catalog,
         next: Project,
         data: &str,
+        approval: Option<&Review>,
     ) -> Outcome<()> {
+        if approval.is_some_and(|r| next.digest != r.digest || next.all_keys() != r.keys) {
+            return Err(CHANGED);
+        }
         if self.catalog_path()? != file {
             return Err(LIBRARY);
         }
@@ -227,6 +218,7 @@ impl Store {
         if next.digest == p.digest {
             return unchanged(&p.path, &p.digest);
         }
+        p.stage.permit_change(approval.is_some())?;
         let output = p.path.clone();
         let expected = p.digest.clone();
         *p = next;
