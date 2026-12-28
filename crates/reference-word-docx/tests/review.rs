@@ -112,6 +112,11 @@ fn local_modifiers_do_not_leak_and_unsupported_switches_block_formatting() -> Te
         "{s}"
     );
     assert!(!text(&r.citations[2]).contains("312"));
+    let numeric = Catalog::open(dir.path())?.resolve(NUMBER)?;
+    assert!(matches!(
+        Review::read(&doc)?.render(&numeric, "en-US"),
+        Err(Issue::HiddenPage)
+    ));
     doc.citations[0].code = Citation::new(
         vec!["B".into()],
         Options {

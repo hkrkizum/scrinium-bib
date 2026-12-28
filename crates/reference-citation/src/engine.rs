@@ -2,6 +2,7 @@
 
 mod fields;
 mod locator;
+pub(crate) use self::locator::HIDDEN_PAGE;
 mod runs;
 mod suffix;
 
