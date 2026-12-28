@@ -205,6 +205,7 @@ impl LibraryView {
                 self.results.notice = Some(key);
                 window.push_notification(Notification::warning(label(key)), cx);
             }
+            // Obsolete feedback must not replace a newer action's notice.
             Err(_) => {}
         }
         cx.notify();
@@ -218,6 +219,7 @@ impl LibraryView {
         let owner = cx.entity();
         let writing = &self.writing;
         let compact = window.viewport_size().width < px(1250.);
+        let wide = window.viewport_size().width >= px(1400.);
         let narrow = Self::narrow(window);
         let current = writing.catalog.active();
         let title = if writing.changing {
@@ -229,7 +231,7 @@ impl LibraryView {
         };
         let limit = if narrow {
             5
-        } else if compact {
+        } else if !wide {
             8
         } else {
             14
@@ -240,7 +242,7 @@ impl LibraryView {
             title.to_owned()
         };
         let hint = current.map_or_else(
-            || label("project-help").to_owned(),
+            || label("project-off").to_owned(),
             |p| {
                 format!(
                     "{}  |  {}  |  {}",
@@ -251,11 +253,19 @@ impl LibraryView {
             },
         );
         let enabled = self.opened && !self.unavailable && !writing.busy();
+        let mut caption = format!("{}  {short}", label("project-target"));
+        if !compact
+            && writing.error.is_none()
+            && !writing.changing
+            && let Some(p) = current
+        {
+            caption.push_str(&format!("  ({}{})", p.ids.len(), label("count")));
+        }
         let button = Button::new("writing-project")
             .small()
             .outline()
             .disabled(!enabled)
-            .label(format!("{}  {short}", label("project-target")))
+            .label(caption)
             .tooltip(hint)
             .dropdown_caret(true)
             .dropdown_menu(move |mut menu, _, cx| {
@@ -316,16 +326,41 @@ impl LibraryView {
                     }),
                 )
             });
-        h_flex().gap_1().child(button).when(!compact, |bar| {
-            bar.child(
-                Button::new("new-project")
-                    .small()
-                    .ghost()
-                    .icon(IconName::Plus)
-                    .disabled(!enabled)
-                    .tooltip(label("project-new"))
-                    .on_click(cx.listener(|this, _, window, cx| this.create_project(window, cx))),
-            )
-        })
+        let show_copy = wide && current.is_some() && !self.in_trash() && writing.error.is_none();
+        h_flex()
+            .gap_1()
+            .child(button)
+            .when(!compact, |bar| {
+                bar.child(
+                    Button::new("new-project")
+                        .small()
+                        .ghost()
+                        .icon(IconName::Plus)
+                        .when(wide && current.is_none(), |b| {
+                            b.label(label("project-new-button"))
+                        })
+                        .disabled(!enabled)
+                        .tooltip(label("project-new"))
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.create_project(window, cx)),
+                        ),
+                )
+            })
+            .when(show_copy, |bar| {
+                bar.child(
+                    Button::new("copy-to-project")
+                        .small()
+                        .primary()
+                        .label(label("copy-citation"))
+                        .tooltip(label("project-copy-help"))
+                        .disabled(
+                            !enabled || !self.results.ready || self.results.picks.ids.is_empty(),
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.list_focus.focus(window, cx);
+                            this.copy_keys(true, cx);
+                        })),
+                )
+            })
     }
 }

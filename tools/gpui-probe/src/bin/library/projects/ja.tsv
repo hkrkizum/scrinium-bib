@@ -5,6 +5,8 @@ project-busy	準備中
 project-error	要確認
 project-reload	執筆先を再読込
 project-new	新規プロジェクト…  Ctrl+Shift+P
+project-new-button	新規プロジェクト
+project-copy-help	書誌に追加して引用をコピー  Ctrl+Shift+C
 project-title	Quarto プロジェクトを作成
 project-help	「引用をコピー」で，この執筆先の書誌に文献を自動追加します。
 project-caption	プロジェクト名

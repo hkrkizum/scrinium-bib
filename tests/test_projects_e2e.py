@@ -65,6 +65,15 @@ def exercise_projects(desktop):
             # once in order of first publication, including after a restart.
             expect_references("forest", "ridge")
 
+        # The header exposes the same action without a modifier or menu.
+        desktop.copy("pending")
+        desktop.click(964, 31)
+        desktop.wait(
+            "project toolbar citation",
+            lambda: desktop.clipboard() == "[@ridge; @forest]",
+        )
+        expect_references("forest", "ridge")
+
         # Wait for a fresh status message, so a still-in-flight copy cannot
         # pass just because the clipboard and file have not changed yet.
         desktop.key("Home")
