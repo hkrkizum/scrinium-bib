@@ -1,4 +1,5 @@
 //! The writing destination is scoped to the library and independent of search.
+mod check;
 mod dialog;
 mod panel;
 #[cfg(test)]

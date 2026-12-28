@@ -1,0 +1,21 @@
+manuscript-check	本文と照合
+manuscript-help	照合する .qmd を選ぶか，書誌のあるフォルダーからの相対パスを 1 行に 1 つ入力してください。
+manuscript-source	章と設定ファイルを選択
+manuscript-hint	例　index.qmd（必要に応じて _quarto.yml も選択）
+manuscript-picker-error	ファイル選択画面を開けません。上の欄にパスを入力してください。
+manuscript-invalid	少なくとも 1 件の .qmd と，必要な .yml または .yaml を指定してください。
+manuscript-scan	照合中…
+manuscript-selected	選択したファイルだけを読み取ります。本文と書誌は変更しません。
+manuscript-time	照合時刻
+manuscript-cited	本文中
+manuscript-unknown	書誌未登録
+manuscript-unused	書誌のみ
+manuscript-line	行目
+manuscript-nocite	nocite 指定
+manuscript-all	nocite で書誌全体が指定されています。
+manuscript-partial	一部を照合できません。書誌だけにある文献の判定を保留しました。
+manuscript-inputs	対象ファイル
+manuscript-omitted	要確認
+manuscript-close	閉じる
+manuscript-key-copied	引用キーをコピーしました。
+manuscript-times	か所

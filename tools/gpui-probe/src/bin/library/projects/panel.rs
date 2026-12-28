@@ -11,11 +11,11 @@ const PAGE: usize = 30;
 
 enum Action {
     Preview(store::Change),
-    Write(store::Review),
+    Write(Box<store::Review>),
     Set(store::Setting),
 }
 enum Update {
-    Review(store::Review),
+    Review(Box<store::Review>),
     Saved(store::Catalog),
 }
 
@@ -165,7 +165,9 @@ impl LibraryView {
         self.writing.message = None;
         let job = cx.background_spawn(async move {
             match action {
-                Action::Preview(change) => store::preview(&db, &p, change).map(Update::Review),
+                Action::Preview(change) => store::preview(&db, &p, change)
+                    .map(Box::new)
+                    .map(Update::Review),
                 Action::Write(review) => store::apply(&db, &review).map(Update::Saved),
                 Action::Set(setting) => store::configure(&db, &p, setting).map(Update::Saved),
             }
@@ -181,7 +183,7 @@ impl LibraryView {
                 match result {
                     Ok(Update::Review(review)) if visible => {
                         if review.changed() {
-                            w.review = Some(review);
+                            w.review = Some(*review);
                         } else {
                             w.message = Some("project-unchanged");
                             w.waiting.retain(|n| n != &name);
@@ -307,7 +309,7 @@ impl LibraryView {
                         .child(button("project-apply").primary().disabled(busy).on_click(
                             cx.listener(|this, _, _, cx| {
                                 if let Some(review) = this.writing.review.take() {
-                                    this.action_on_project(Action::Write(review), cx);
+                                    this.action_on_project(Action::Write(Box::new(review)), cx);
                                 }
                             }),
                         ))
@@ -320,6 +322,15 @@ impl LibraryView {
                 );
             return Some(panel);
         }
+        body = body.child(
+            button("manuscript-check")
+                .disabled(busy)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    if let Some(p) = this.writing.displayed() {
+                        this.check_manuscript(p, window, cx);
+                    }
+                })),
+        );
         let enabled = p.auto;
         body = body
             .child(
