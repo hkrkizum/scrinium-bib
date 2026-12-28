@@ -4,12 +4,66 @@ mod paths;
 #[cfg(test)]
 mod tests;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use gpui::{App, WeakEntity};
+use gpui::{App, Context, WeakEntity, Window, prelude::*};
+use gpui_kit::component::{WindowExt as _, notification::Notification};
+use reference_storage::{SqliteStore, StorageError};
 
 use self::paths::{automatic, create, existing, explicit, relocate};
-use crate::{LibraryView, config};
+use crate::{LibraryView, config, label};
+
+fn check_index(db: &Path) -> Result<bool, StorageError> {
+    SqliteStore::open_existing(db)?.verify_search_index()
+}
+
+impl LibraryView {
+    /// Run at most one repair at a time on the current live library.
+    pub(super) fn can_verify_index(&self) -> bool {
+        !self.unavailable
+            && !self.verifying_index
+            && !self.editor.saving
+            && !self.classification.busy()
+    }
+
+    /// Refresh the active search after repairing its index.
+    pub(super) fn verify_index(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_verify_index() {
+            return;
+        }
+        struct Checking;
+        self.verifying_index = true;
+        window.push_notification(
+            Notification::info(label("library-index-verifying"))
+                .id::<Checking>()
+                .autohide(false),
+            cx,
+        );
+        let db = self.database.clone();
+        let task = cx.background_spawn(async move { check_index(&db) });
+        cx.spawn_in(window, async move |view, cx| {
+            let result = task.await;
+            // A closed window no longer needs the result.
+            let _ = view.update_in(cx, |this, window, cx| {
+                this.verifying_index = false;
+                let notice = match result {
+                    Ok(true) => {
+                        this.reload_in_place(cx);
+                        Notification::success(label("library-index-repaired"))
+                    }
+                    Ok(false) => Notification::success(label("library-index-verified")),
+                    Err(err) if err.is_busy() => {
+                        Notification::warning(crate::label("database-busy"))
+                    }
+                    Err(_) => Notification::error(label("library-index-verify-failed")),
+                };
+                window.push_notification(notice.id::<Checking>(), cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
 
 fn legacy() -> PathBuf {
     PathBuf::from("local").join("scrinium.sqlite3")

@@ -19,7 +19,7 @@ library-relocate-hint	新しい空フォルダーへ文献・設定・管理中�
 library-working	ライブラリを確認しています…
 library-copying	コピーと検証を行っています…
 library-invalid	ライブラリを開けません。場所・アクセス権・対応形式を確認してください。
-library-snapshot	バックアップは直接開けません。「添付とバックアップ」から別の場所に復元してください。
+library-snapshot	バックアップは直接開けません。通常のライブラリを開くか新規作成し，画面上部の「バックアップ」から別の場所に復元してください。
 library-missing	指定したライブラリが見つかりません。既存のファイルを選択するか，新規作成してください。
 library-conflict	同名のファイルか関連するデータが存在します。別の名前を指定してください。
 library-create-error	作成できませんでした。保存先とアクセス権を確認してください。
@@ -34,3 +34,8 @@ library-relaunch-error	ライブラリを切り替えられませんでした。
 library-switch-hint	切り替えると現在のウィンドウを閉じ，選択したライブラリで再起動します。
 library-picker-error	選択画面を開けません。パスを直接入力してください。
 library-config-error	起動設定を読み込めませんでした。ライブラリを選択してください。
+library-index-verify	検索索引を検証・修復
+library-index-verifying	検索索引を検証し，必要な箇所を修復しています…
+library-index-verified	検索索引の整合性を確認しました。
+library-index-repaired	検索索引を再構築し，整合性を確認しました。
+library-index-verify-failed	検索索引の検証を完了できませんでした。ライブラリの状態を確認してください。

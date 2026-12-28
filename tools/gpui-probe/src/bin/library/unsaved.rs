@@ -123,7 +123,7 @@ impl LibraryView {
                     .as_ref()
                     .is_some_and(|s| s.registration.composing(cx))
                 || form.is_some_and(|f| f.input.read(cx).is_composing()),
-            busy: self.editor.saving || self.classification.busy(),
+            busy: self.editor.saving || self.classification.busy() || self.verifying_index,
         }
     }
 

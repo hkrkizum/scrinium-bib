@@ -158,7 +158,15 @@ pub(super) fn verify(db: &Path) -> Result<(String, bool), StorageError> {
     }
 }
 
-pub(super) fn status(db: &Path) -> Result<String, StorageError> {
+/// Local paths are visible in the wizard only. Keep them out of reminders.
+pub(super) struct Status {
+    pub(super) message: String,
+    pub(super) automatic_root: Option<PathBuf>,
+    pub(super) full_path: Option<PathBuf>,
+}
+
+/// Include the last recorded location even if its volume is disconnected.
+pub(super) fn status(db: &Path) -> Result<Status, StorageError> {
     let prefs = config::app()?.backup;
     let log = history(db)?;
     let store = SqliteStore::open_existing(db)?;
@@ -209,7 +217,11 @@ pub(super) fn status(db: &Path) -> Result<String, StorageError> {
         message.push('\n');
         message.push_str(&crate::files::cleanup_warning(pending));
     }
-    Ok(message)
+    Ok(Status {
+        message,
+        automatic_root: log.automatic_root(&prefs),
+        full_path: status.full_path,
+    })
 }
 
 fn idle(db: &Path, prefs: &BackupConfig, reminder: bool) -> Result<Option<String>, StorageError> {

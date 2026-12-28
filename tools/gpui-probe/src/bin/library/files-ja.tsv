@@ -1,4 +1,4 @@
-window	添付とライブラリ管理
+window	添付ファイルの管理
 attachments	添付ファイル
 work	文献
 none	文献を選択すると PDF を追加できます。
@@ -39,13 +39,10 @@ broken-link	リンク切れ
 preserve	外部リンク
 trash	ごみ箱
 copy-path	パスをコピー
-backup-title	ライブラリ全体
-verify	検索索引を検証・修復
-verifying	検索索引を検証し，必要な箇所を修復しています…
-verified	検索索引の整合性を確認しました。
-repaired	検索索引を再構築し，整合性を確認しました。
-verify-failed	検索索引の検証を完了できませんでした。ライブラリの状態を確認してください。
-details	自動保存は書誌と設定が対象です。PDF を含めるには「バックアップ」を開いてください。
+backup-title	バックアップと復元
+current-db	現在のライブラリ
+auto-location	自動保存先
+full-location	前回の完全保存先
 original	元の名前
 last-auto	前回の自動保存
 last-full	前回の完全保存
@@ -54,7 +51,7 @@ never	未実施
 disabled	オフ
 unconfigured	保存先未設定
 offline	（保存先を確認できません）
-full-reminder	添付とバックアップから PDF を含む完全バックアップを作成してください。
+full-reminder	上部の「バックアップ」から PDF を含む完全バックアップを作成してください。
 auto-failed	自動バックアップに失敗しました。保存先と空き容量を確認してください。
 full-title	完全バックアップ
 status-loading	前回の保存と PDF の状況を調べています…
@@ -98,6 +95,7 @@ backup	バックアップ
 restore	別の場所に復元
 source	バックアップ元を選択
 target	空の保存先を選択
+restore-target	空の復元先を選択
 choose	ファイルまたはフォルダを選択してください。
 busy	処理中…
 failed	操作できませんでした。ファイルの状態と保存先を確認してください。

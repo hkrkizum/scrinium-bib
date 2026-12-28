@@ -13,6 +13,7 @@ fn explicit_verification_remembers_corruption_and_requires_a_new_check() -> Test
     let full = dir.path().join("manual");
     let log = History::open(&db, &receipts)?;
     assert!(log.verify_latest(100)?.is_none());
+    assert!(log.status(&store.backup_preflight()?)?.full_path.is_none());
     store.full_backup(&full, false, |_, _| {})?;
     let stats = SqliteStore::verify_backup(&full)?;
     log.record_full(&full, &stats)?;
@@ -31,6 +32,9 @@ fn explicit_verification_remembers_corruption_and_requires_a_new_check() -> Test
     let log = History::open(&db, &receipts)?;
     let status = log.status(&stats)?;
     assert!(!status.available);
+    // Keep the recorded location for recovery even if the copy is offline or
+    // damaged. A visible location is not a guarantee that the PDF is safe.
+    assert_eq!(status.full_path.as_ref(), Some(&full));
     assert_eq!(status.last_check.map(|v| v.checked), Some(120));
     assert_eq!(status.last_full, Some(stats.created));
     std::fs::write(file, original)?;
@@ -45,7 +49,9 @@ fn explicit_verification_remembers_corruption_and_requires_a_new_check() -> Test
         log.verify_latest(140)?.map(|v| v.result),
         Some(Integrity::Unavailable)
     );
-    assert!(!log.status(&stats)?.available);
+    let offline = log.status(&stats)?;
+    assert!(!offline.available);
+    assert_eq!(offline.full_path.as_ref(), Some(&full));
     Ok(())
 }
 
@@ -63,6 +69,8 @@ fn an_event_can_protect_a_same_day_edit_but_idle_does_not_duplicate_it() -> Test
     let first = history
         .automatic(&store, &config, Trigger::Idle, now)?
         .ok_or("first")?;
+    assert_eq!(first.parent(), history.automatic_root(&config).as_deref());
+    assert!(history.automatic_root(&BackupConfig::default()).is_none());
     assert!(SqliteStore::verify_backup(&first)?.automatic);
     assert_eq!(
         history.automatic(&store, &config, Trigger::Idle, now + 86400)?,

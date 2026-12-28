@@ -275,7 +275,7 @@ pdf-large	ファイル，ページ，または文字数が閲覧上限を超え�
 pdf-locked	パスワードまたは保護設定により開けません。
 pdf-invalid	PDF が破損しているか，対応していない形式です。
 pdf-stopped	描画が中断されました。再読込をお試しください。
-files-open	添付とバックアップ
+files-open	添付ファイル
 pdf	PDF
 volume	巻
 issue	号

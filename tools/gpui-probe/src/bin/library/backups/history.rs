@@ -174,9 +174,16 @@ impl History {
         });
         let mut coverage = Coverage::between(current, full.as_ref());
         coverage.last_check = history.full.as_ref().and_then(|r| r.check);
-        coverage.last_full = history.full.map(|r| r.created);
+        coverage.last_full = history.full.as_ref().map(|r| r.created);
+        coverage.full_path = history.full.map(|r| r.path);
         coverage.last_auto = history.automatic.first().map(|r| r.created);
         Ok(coverage)
+    }
+
+    /// The configured per-library directory, even before its first snapshot.
+    pub(super) fn automatic_root(&self, config: &BackupConfig) -> Option<PathBuf> {
+        (!config.directory.as_os_str().is_empty())
+            .then(|| config.directory.join(format!("Scrinium-{}", self.id)))
     }
 
     pub(super) fn automatic(
@@ -187,7 +194,7 @@ impl History {
         now: i64,
     ) -> Result<Option<PathBuf>> {
         real_dir(&config.directory)?;
-        let root = config.directory.join(format!("Scrinium-{}", self.id));
+        let root = self.automatic_root(config).ok_or(Snapshot)?;
         match fs::create_dir(&root) {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
@@ -295,6 +302,7 @@ pub(super) struct Coverage {
     pub(super) count: u64,
     pub(super) bytes: u64,
     pub(super) last_full: Option<i64>,
+    pub(super) full_path: Option<PathBuf>,
     pub(super) last_auto: Option<i64>,
     pub(super) last_check: Option<Verification>,
     pub(super) available: bool,
@@ -320,6 +328,7 @@ impl Coverage {
             count,
             bytes,
             last_full: full.map(|s| s.created),
+            full_path: None,
             last_auto: None,
             last_check: None,
             available: full.is_some(),
