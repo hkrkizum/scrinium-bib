@@ -1,8 +1,13 @@
 """Capture and revalidate reference ranges in a plain Writer document."""
 
 import json
+import os
 import re
 from functools import cmp_to_key
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from xml.dom.minidom import parseString
+from zipfile import ZipFile
 
 import uno
 import unohelper
@@ -54,7 +59,7 @@ def _check(data, names):
     if data == "" and not names:
         return
     if not isinstance(data, str) or not isinstance(json.loads(data), dict):
-        raise ValueError("Expected Scrinium document state")
+        raise TypeError("Expected Scrinium document state")
 
 
 def _offset(text, position):
@@ -151,6 +156,57 @@ def _body(doc):
     return body, locations
 
 
+def _option(name, value):
+    option = uno.createUnoStruct("com.sun.star.beans.PropertyValue")
+    option.Name = name
+    option.Value = value
+    return option
+
+
+def _strip(xml, kind, targets):
+    # Preserve prefixes, which appear in ODF attribute values as well as tags.
+    namespace = f"urn:oasis:names:tc:opendocument:xmlns:{kind}:1.0"
+    with parseString(xml) as tree:
+        for tag, names in targets.items():
+            found = []
+            for node in tree.getElementsByTagNameNS(namespace, tag):
+                name = node.getAttributeNS(namespace, "name")
+                if kind == "meta" and name != _PROPERTY:
+                    continue
+                found.append(name)
+                node.parentNode.removeChild(node)
+            if found != names:
+                raise ValueError("Writer omitted or changed private data")
+        return tree.toxml(encoding="utf-8")
+
+
+def _clean(source, output, names):
+    with ZipFile(source) as archive, ZipFile(output, "x") as clean:
+        if archive.read("mimetype") != b"application/vnd.oasis.opendocument.text":
+            raise ValueError("Not an ODT document")
+        transforms = {
+            "content.xml": (
+                "text",
+                {
+                    "reference-mark-start": names,
+                    "reference-mark-end": names,
+                    "reference-mark": [],
+                },
+            ),
+            "meta.xml": ("meta", {"user-defined": [_PROPERTY]}),
+        }
+        for entry in archive.infolist():
+            name = entry.filename
+            if name.startswith(("Scripts/", "Basic/", "Dialogs/")):
+                raise ValueError("Script libraries are unsupported")
+            xml = archive.read(entry)
+            if name in transforms:
+                xml = _strip(xml, *transforms.pop(name))
+            clean.writestr(entry, xml)
+        if transforms:
+            raise ValueError("Incomplete Writer package")
+
+
 def capture(doc):
     """Record the document and its insertion point before presenting a dialog."""
     try:
@@ -213,6 +269,55 @@ class _Snapshot:
     def _validate(self):
         if vars(self) != vars(capture(self.doc)):
             raise ValueError("Writer document or selection changed")
+
+    def export(self, path):
+        """Export a new ODT without Scrinium state. Never open the copy in Writer."""
+        self._validate()
+        target = Path(path)
+        if (
+            not self.data
+            or not target.is_absolute()
+            or target.suffix.lower() != ".odt"
+            or target.exists()
+            or target.is_symlink()
+        ):
+            raise ValueError("Choose a new ODT file")
+        try:
+            events = self.doc.Events
+            if any(events.getByName(name) for name in events.ElementNames):
+                raise ValueError("Script events are unsupported")
+            # Do not stage an unredacted ODT in a shared submission directory.
+            with (
+                TemporaryDirectory() as private,
+                TemporaryDirectory(dir=target.parent) as directory,
+            ):
+                source = Path(private) / "source.odt"
+                output = Path(directory) / "clean.odt"
+                self.doc.storeToURL(
+                    source.as_uri(),
+                    (
+                        _option("FilterName", "writer8"),
+                        _option("Overwrite", False),
+                        _option(
+                            "MacroExecutionMode",
+                            uno.getConstantByName(
+                                "com.sun.star.document.MacroExecMode.NEVER_EXECUTE"
+                            ),
+                        ),
+                        _option(
+                            "UpdateDocMode",
+                            uno.getConstantByName(
+                                "com.sun.star.document.UpdateDocMode.NO_UPDATE"
+                            ),
+                        ),
+                    ),
+                )
+                _clean(source, output, self.names)
+                self._validate()
+                # Publish atomically without overwriting a concurrently created file.
+                os.link(output, target)
+        except Exception as exc:
+            raise ValueError("Could not create a clean submission copy") from exc
 
     def apply(self, ranges, data):
         """Replace or remove existing marks and insert at most one at the caret."""

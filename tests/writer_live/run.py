@@ -11,6 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from uuid import uuid4
+from zipfile import ZipFile
 
 import uno
 
@@ -293,6 +294,75 @@ class LiveWriter(unittest.TestCase):
         doc.Text.insertTextContent(cursor, mark, True)
         with self.assertRaises(ValueError):
             capture(doc)
+
+    def test_export_cleans_only_its_own_data_and_never_overwrites(self):
+        doc = self.doc
+        properties = doc.DocumentProperties.UserDefinedProperties
+        properties.addProperty("Journal", 128, "External")
+        state = '{"private":"article_key_1234"}'
+        capture(doc).apply({A: [dict(runs("[1]")[0], bold=True)]}, state)
+        move(doc, 15)
+        capture(doc).apply(
+            {A: [dict(runs("[1]")[0], bold=True)], BIB: runs("Aster\nBirch")}, state
+        )
+        snap = capture(doc)
+        dest = self.root / "submission.odt"
+        with self.assertRaises(ValueError):
+            snap.export(str(dest.with_suffix(".txt")))
+        self.assertFalse(dest.with_suffix(".txt").exists())
+        snap.export(str(dest))
+        self.assertEqual(snap.data, capture(doc).data)
+        self.assertEqual(snap.texts, capture(doc).texts)
+        self.assertEqual(snap.history, capture(doc).history)
+        self.assertEqual(snap.url, doc.URL)
+        self.assertTrue(doc.isModified())
+        contents = dest.read_bytes()
+        with self.assertRaises(ValueError):
+            snap.export(str(dest))
+        self.assertEqual(dest.read_bytes(), contents)
+        with ZipFile(dest) as archive:
+            self.assertEqual(archive.namelist()[0], "mimetype")
+            for entry in archive.namelist():
+                xml = archive.read(entry)
+                for removed in (b"ScriniumBib", b"article_key_1234", b"scrinium-"):
+                    self.assertNotIn(removed, xml)
+        copy = opened(self.desktop, dest.as_uri())
+        self.addCleanup(copy.close, True)
+        self.assertEqual(copy.Text.String, snap.body)
+        self.assertEqual(capture(copy).names, [])
+        self.assertEqual(capture(copy).data, "")
+        cursor = copy.Text.createTextCursorByRange(copy.Text.Start)
+        cursor.goRight(5, False)
+        cursor.goRight(3, True)
+        self.assertEqual(cursor.CharWeight, 150)
+        self.assertEqual(
+            copy.DocumentProperties.UserDefinedProperties.getPropertyValue("Journal"),
+            "External",
+        )
+
+    def test_export_refuses_stale_snapshot_and_destination_race(self):
+        doc = self.doc
+        capture(doc).apply({A: runs("[1]")}, FIRST)
+        snap = capture(doc)
+        dest = self.root / "race.odt"
+        move(doc, 0)
+        with self.assertRaises(ValueError):
+            snap.export(str(dest))
+        self.assertFalse(dest.exists())
+
+        def competing_writer(source, target):
+            self.assertEqual(list(Path(source).parent.iterdir()), [Path(source)])
+            dest.write_bytes(b"Other file")
+            os_link(source, target)
+
+        os_link = os.link
+        snap = capture(doc)
+        with (
+            patch("document.os.link", side_effect=competing_writer),
+            self.assertRaises(ValueError),
+        ):
+            snap.export(str(dest))
+        self.assertEqual(dest.read_bytes(), b"Other file")
 
     def test_refuse_unsafe_writes(self):
         doc = self.doc
