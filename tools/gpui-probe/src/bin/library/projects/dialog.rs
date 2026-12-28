@@ -1,0 +1,555 @@
+//! Opt in to a new or reviewed bibliography. Never edit the manuscript or its YAML.
+use super::{
+    Format, LibraryView, Path, PathBuf, label, store, style_clipboard, suggest_path, yaml,
+};
+use crate::{
+    theme::rgb,
+    view::{ACCENT, ERROR, TINT},
+};
+use gpui::{Context, Entity, WeakEntity, Window, div, prelude::*, px};
+use gpui_kit::component::{
+    Disableable as _, Sizable as _, WindowExt as _,
+    button::{Button, ButtonVariants as _},
+    h_flex,
+    input::{Input, InputEvent, InputState},
+    v_flex,
+};
+use std::cell::Cell;
+
+struct Create {
+    owner: WeakEntity<LibraryView>,
+    db: PathBuf,
+    name: Entity<InputState>,
+    path: Entity<InputState>,
+    format: Format,
+    existing: bool,
+    seed: Option<store::Seed>,
+    candidates: Vec<PathBuf>,
+    busy: bool,
+    error: Option<&'static str>,
+}
+
+impl LibraryView {
+    pub(crate) fn create_project(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.start_project(false, window, cx);
+    }
+    pub(crate) fn start_project(
+        &self,
+        existing: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.opened || self.unavailable || self.writing.busy() || window.has_active_dialog(cx) {
+            return;
+        }
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder(label("project-example")));
+        let path = cx.new(|cx| InputState::new(window, cx).placeholder(label("project-path-hint")));
+        let owner = cx.weak_entity();
+        let form = cx.new(|cx| {
+            cx.subscribe_in(
+                &path,
+                window,
+                |this: &mut Create, input, event, window, cx| match event {
+                    InputEvent::PressEnter { .. } if !input.read(cx).is_composing() => {
+                        this.save(window, cx)
+                    }
+                    InputEvent::Change => {
+                        this.seed = None;
+                        this.candidates.clear();
+                        if this.existing {
+                            this.format =
+                                detect(Path::new(input.read(cx).value().as_str()), this.format);
+                        }
+                        this.error = None;
+                        cx.notify();
+                    }
+                    _ => {}
+                },
+            )
+            .detach();
+            cx.subscribe_in(
+                &name,
+                window,
+                |this: &mut Create, input, event, window, cx| {
+                    if matches!(event, InputEvent::PressEnter { .. })
+                        && !input.read(cx).is_composing()
+                    {
+                        this.path.update(cx, |field, cx| field.focus(window, cx));
+                    }
+                },
+            )
+            .detach();
+            Create {
+                owner,
+                db: self.database.clone(),
+                name,
+                path,
+                format: Format::CslJson,
+                existing,
+                seed: None,
+                candidates: Vec::new(),
+                busy: false,
+                error: None,
+            }
+        });
+        let first = Cell::new(true);
+        window.open_dialog(cx, move |dialog, window, cx| {
+            if first.replace(false) {
+                form.read(cx)
+                    .name
+                    .clone()
+                    .update(cx, |input, cx| input.focus(window, cx));
+            }
+            let busy = form.read(cx).busy;
+            dialog
+                .title(label(if form.read(cx).existing {
+                    "project-existing-title"
+                } else {
+                    "project-title"
+                }))
+                .centered()
+                .w(px(610.))
+                .overlay_closable(false)
+                .on_ok(|_, _, _| false)
+                .keyboard(!busy)
+                .close_button(!busy)
+                .child(form.clone())
+        });
+    }
+}
+
+impl Create {
+    fn select(&mut self, format: Format, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy || self.path.read(cx).is_composing() {
+            return;
+        }
+        let value = self.path.read(cx).value();
+        let path = suggest_path(Path::new(value.as_str()), self.format, format);
+        if let Some(new) = path.to_str()
+            && new != value.as_str()
+        {
+            self.path
+                .update(cx, |field, cx| field.set_value(new.to_owned(), window, cx));
+        }
+        self.seed = None;
+        self.format = format;
+        self.error = None;
+        cx.notify();
+    }
+
+    fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        if self.existing {
+            let pick = cx.prompt_for_paths(gpui::PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: false,
+                prompt: Some(label("project-inspect").into()),
+            });
+            self.busy = true;
+            cx.notify();
+            cx.spawn_in(window, async move |view, cx| {
+                let result = pick.await;
+                // A dismissed dialog cannot accept a file picker result.
+                let _ = view.update_in(cx, |this, window, cx| {
+                    this.busy = false;
+                    match result {
+                        Ok(Ok(Some(paths))) => {
+                            if let Some(path) = paths.first() {
+                                this.set_path(path, window, cx);
+                            }
+                        }
+                        Ok(Ok(None)) => {}
+                        _ => this.error = Some("quarto-manual"),
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+            return;
+        }
+        let name = format!("references.{}", self.format.extension());
+        let directory = dirs::document_dir()
+            .or_else(dirs::home_dir)
+            .unwrap_or_default();
+        let pick = cx.prompt_for_new_path(&directory, Some(&name));
+        self.busy = true;
+        cx.notify();
+        cx.spawn_in(window, async move |view, cx| {
+            let result = pick.await;
+            // A dismissed dialog cannot accept a file picker result.
+            let _ = view.update_in(cx, |this, window, cx| {
+                this.busy = false;
+                match result {
+                    Ok(Ok(Some(path))) if path.to_str().is_some() => {
+                        this.path.update(cx, |field, cx| {
+                            field.set_value(path.display().to_string(), window, cx)
+                        });
+                        this.error = None;
+                    }
+                    Ok(Ok(None)) => {}
+                    _ => this.error = Some("quarto-manual"),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy || self.path.read(cx).is_composing() || self.name.read(cx).is_composing() {
+            return;
+        }
+        self.busy = true;
+        self.error = None;
+        cx.notify();
+        let name = self.name.read(cx).value();
+        let path = PathBuf::from(self.path.read(cx).value().as_str());
+        let db = self.db.clone();
+        let format = self.format;
+        let existing = self.existing;
+        let seed = self.seed.clone();
+        let job = cx.background_spawn(async move {
+            if !existing {
+                return store::create(&db, &name, &path, format).map(Decision::Done);
+            }
+            if let Some(seed) = seed {
+                return store::adopt(&db, &name, &path, format, &seed).map(Decision::Done);
+            }
+            if ["qmd", "yaml", "yml"]
+                .iter()
+                .any(|s| path.extension().is_some_and(|x| x.eq_ignore_ascii_case(s)))
+            {
+                return reference_citation::quarto::scan::candidates(&path)
+                    .ok()
+                    .filter(|paths| !paths.is_empty())
+                    .map(Decision::Choose)
+                    .ok_or("project-no-candidates");
+            }
+            store::inspect(&path, format).map(Decision::Confirm)
+        });
+        cx.spawn_in(window, async move |view, cx| {
+            let result = job.await;
+            // The registry retains the project even if the app closed while saving.
+            let _ = view.update_in(cx, |this, window, cx| {
+                this.busy = false;
+                match result {
+                    Ok(Decision::Confirm(seed)) => {
+                        this.seed = Some(seed);
+                        this.path.update(cx, |input, cx| input.focus(window, cx));
+                        cx.notify();
+                    }
+                    Ok(Decision::Choose(paths)) => {
+                        this.candidates = paths;
+                        cx.notify();
+                    }
+                    Ok(Decision::Done(catalog)) => {
+                        if let Some(owner) = this.owner.upgrade() {
+                            owner.update(cx, |main, cx| {
+                                if main.database == this.db {
+                                    main.writing.accept(catalog);
+                                    main.results.notice = Some("project-created");
+                                    cx.notify();
+                                }
+                            });
+                        }
+                        window.close_dialog(cx);
+                    }
+                    Err(key) => {
+                        this.seed = None;
+                        this.error = Some(key);
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+}
+
+impl Render for Create {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let path = self.path.read(cx).value();
+        let suggestion = yaml(Path::new(path.as_str()));
+        let unavailable = suggestion.is_none();
+        let text = suggestion.unwrap_or_else(|| {
+            if self.existing {
+                label("project-existing-button").to_owned()
+            } else {
+                format!("bibliography: references.{}", self.format.extension())
+            }
+        });
+        v_flex()
+            .w_full()
+            .gap_2()
+            .text_size(px(14.))
+            .child(label(if self.existing {
+                "project-existing-help"
+            } else {
+                "project-help"
+            }))
+            .child(
+                h_flex()
+                    .justify_between()
+                    .child(label("project-caption"))
+                    .child(
+                        Button::new("project-mode")
+                            .small()
+                            .ghost()
+                            .disabled(self.busy)
+                            .label(label(if self.existing {
+                                "project-new-file"
+                            } else {
+                                "project-existing-button"
+                            }))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.existing = !this.existing;
+                                this.seed = None;
+                                this.error = None;
+                                this.candidates.clear();
+                                this.format = detect(
+                                    Path::new(this.path.read(cx).value().as_str()),
+                                    this.format,
+                                );
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(
+                Input::new(&self.name)
+                    .aria_label(label("project-caption"))
+                    .disabled(self.busy),
+            )
+            .child(label(if self.existing {
+                "project-existing-path"
+            } else {
+                "project-path"
+            }))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Input::new(&self.path)
+                                .aria_label(label("project-path"))
+                                .disabled(self.busy),
+                        ),
+                    )
+                    .child(
+                        Button::new("project-browse")
+                            .outline()
+                            .label(label("quarto-browse"))
+                            .disabled(self.busy)
+                            .on_click(cx.listener(|this, _, window, cx| this.browse(window, cx))),
+                    ),
+            )
+            .child(
+                h_flex().gap_2().children(
+                    [Format::CslJson, Format::BibTex, Format::BibLaTex]
+                        .into_iter()
+                        .map(|format| {
+                            let button = Button::new(format.label())
+                                .small()
+                                .label(format.label())
+                                .disabled(self.busy)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.select(format, window, cx)
+                                }));
+                            if self.format == format {
+                                button.primary()
+                            } else {
+                                button.outline()
+                            }
+                        }),
+                ),
+            )
+            .when(!self.candidates.is_empty(), |d| {
+                d.child(label("project-candidates")).child(
+                    v_flex()
+                        .id("candidates")
+                        .max_h(px(95.))
+                        .overflow_y_scroll()
+                        .children(self.candidates.iter().enumerate().map(|(i, path)| {
+                            let path = path.clone();
+                            Button::new(("bib-candidate", i))
+                                .small()
+                                .outline()
+                                .label(path.display().to_string())
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.set_path(&path, window, cx)
+                                }))
+                        })),
+                )
+            })
+            .when_some(self.seed.as_ref(), |d, seed| {
+                d.child(div().text_color(rgb(ACCENT)).child(format!(
+                        "{}{}   {}",
+                        seed.keys.len(),
+                        label("count"),
+                        seed.keys
+                            .iter()
+                            .take(3)
+                            .map(|key| key.chars().take(26).collect::<String>())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )))
+            })
+            .child(label(if self.existing {
+                "project-seed-help"
+            } else {
+                "project-yaml-help"
+            }))
+            .child(
+                h_flex()
+                    .p_2()
+                    .bg(rgb(TINT))
+                    .gap_2()
+                    .rounded_md()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(rgb(ACCENT))
+                            .child(text.clone()),
+                    )
+                    .child(
+                        Button::new("project-yaml")
+                            .small()
+                            .outline()
+                            .label(label("project-yaml"))
+                            .disabled(unavailable)
+                            .on_click(move |_, _, cx| style_clipboard::plain(text.clone(), cx)),
+                    ),
+            )
+            .when_some(self.error, |panel, key| {
+                panel.child(div().text_color(rgb(ERROR)).child(label(key)))
+            })
+            .child(
+                h_flex()
+                    .gap_2()
+                    .justify_end()
+                    .child(
+                        Button::new("project-create")
+                            .primary()
+                            .label(label(if !self.existing {
+                                "project-create"
+                            } else if self.seed.is_some() {
+                                "project-adopt"
+                            } else {
+                                "project-inspect"
+                            }))
+                            .disabled(self.busy)
+                            .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
+                    )
+                    .child(
+                        Button::new("project-cancel")
+                            .outline()
+                            .label(label("cancel"))
+                            .disabled(self.busy)
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                    ),
+            )
+    }
+}
+
+impl LibraryView {
+    pub(super) fn locator_dialog(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let ids = self.results.picks.ids.clone();
+        if ids.len() != 1 || self.in_trash() || !self.results.ready {
+            window.push_notification(
+                gpui_kit::component::notification::Notification::warning(label("project-one")),
+                cx,
+            );
+            return;
+        }
+        let active = self.writing.catalog.active.clone();
+        let owner = cx.entity();
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("145 / 145-147"));
+        let first = Cell::new(true);
+        window.open_dialog(cx, move |dialog, window, cx| {
+            if first.replace(false) {
+                input.update(cx, |s, cx| s.focus(window, cx));
+            }
+            let locator = input.clone();
+            let owner = owner.clone();
+            let active = active.clone();
+            let ids = ids.clone();
+            dialog
+                .centered()
+                .title(label("project-locator"))
+                .on_ok(|_, _, _| false)
+                .child(Input::new(&input))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .justify_end()
+                        .child(
+                            Button::new("locator-copy")
+                                .primary()
+                                .label(label("copy-citation"))
+                                .on_click(move |_, window, cx| {
+                                    let page=locator.read(cx).value().to_string();
+                                    if locator.read(cx).is_composing() || super::located("[@key]",&page).is_none(){
+                                        window.push_notification(gpui_kit::component::notification::Notification::warning(label("project-invalid-page")),cx);
+                                        return;
+                                    }
+                                    owner.update(cx, |this, cx| {
+                                        if this.writing.catalog.active == active
+                                            && this.results.picks.ids == ids
+                                            && !this.in_trash()
+                                            && this.results.ready
+                                        {
+                                            this.copy_at(ids.clone(), Some(page.clone()), cx);
+                                        } else {
+                                            this.results.notice = Some("project-changed");
+                                        }
+                                        cx.notify();
+                                    });
+                                    window.close_dialog(cx);
+                                }),
+                        )
+                        .child(
+                            Button::new("locator-cancel")
+                                .outline()
+                                .label(label("cancel"))
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        ),
+                )
+        });
+    }
+}
+
+enum Decision {
+    Confirm(store::Seed),
+    Choose(Vec<PathBuf>),
+    Done(store::Catalog),
+}
+
+fn detect(path: &Path, format: Format) -> Format {
+    match path.extension() {
+        Some(ext) if ext.eq_ignore_ascii_case("bib") && format == Format::CslJson => Format::BibTex,
+        Some(ext) if ext.eq_ignore_ascii_case("json") => Format::CslJson,
+        _ => format,
+    }
+}
+
+impl Create {
+    fn set_path(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(path) = path.to_str() {
+            self.seed = None;
+            self.error = None;
+            self.candidates.clear();
+            self.format = detect(Path::new(path), self.format);
+            self.path.update(cx, |input, cx| {
+                input.set_value(path.to_owned(), window, cx);
+                input.focus(window, cx);
+            });
+        } else {
+            self.error = Some("quarto-manual");
+        }
+        cx.notify();
+    }
+}

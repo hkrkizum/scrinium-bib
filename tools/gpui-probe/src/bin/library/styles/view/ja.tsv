@@ -129,52 +129,52 @@ style-browse	公開カタログ
 style-example	見本から探す
 style-preview	書式を比較できません。
 style-edit-pending	「変更前後を比較」で編集後の見本を表示します。
-paper-open	原稿
-paper-heading	原稿ごとの引用文献
-paper-name	原稿名（120 文字以内）
+paper-open	引用リスト
+paper-heading	引用リストを開く・保存する
+paper-name	リスト名（120 文字以内）
 paper-save	新規保存
 paper-update	更新
 paper-remove	削除
 paper-load	内容を確認
 paper-confirm-save	この内容で更新
-paper-confirm-delete	原稿の記録だけを削除
+paper-confirm-delete	リストの記録だけを削除
 paper-back	戻る
-paper-confirm-open	原稿を開く
+paper-confirm-open	リストを開く
 paper-open-remaining	欠落分を除いて開く
 paper-add-new	新着を末尾に追加して開く
 paper-keep	登録した文献は変更しません。開いた後の変更は「更新」で保存します。
-paper-replace	現在の作業内容を置き換えます。保存済みの原稿は更新するまで変わりません。
-paper-sample	文献一覧で対象を選び，「引用・文献表」からプレビューを開くと保存できます。
+paper-replace	現在の作業内容を置き換えます。保存済みの引用リストは更新するまで変わりません。
+paper-sample	文献一覧で対象を選んでから，引用リストで「選択文献を追加」を押してください。
 paper-source	選択元
 paper-missing	削除・統合などで開けない文献
 paper-renamed	引用キーの変更
 paper-changed	書誌の変更
 paper-added	選択元の新着候補
-paper-departed	選択元の対象外（原稿には残す）
+paper-departed	選択元の対象外（引用リストには残す）
 paper-same	保存時から変更はありません。
 paper-style-missing	保存時のスタイルがありません。開くと現在選択中のスタイルを使います。
 paper-style-changed	保存時とスタイルの版が異なります。開くと現在の版を使います。
-paper-limit	1 原稿に保存できる引用は延べ 1～1,000 件です。引用ページと同じ位置での重複も確認してください。
+paper-limit	1 つの引用リストに保存できる引用は延べ 1～1,000 件です。引用ページと同じ位置での重複も確認してください。
 paper-no-items	開ける文献がありません。元のライブラリまたはごみ箱を確認してください。
-paper-stale	確認中に文献または原稿が変更されました。もう一度開いて内容を確認してください。
-paper-name-used	同名の原稿があります。別の名前を指定してください。
-paper-invalid-name	原稿名を 1～120 文字で入力してください。
-paper-read-error	原稿を読み込めません。ライブラリと設定ファイルを確認してください。
+paper-stale	確認中に文献または引用リストが変更されました。もう一度開いて内容を確認してください。
+paper-name-used	同名の引用リストがあります。別の名前を指定してください。
+paper-invalid-name	リスト名を 1～120 文字で入力してください。
+paper-read-error	引用リストを読み込めません。ライブラリと設定ファイルを確認してください。
 paper-save-error	保存できません。ライブラリの設定形式，空き容量，書込権限を確認してください。
-paper-saved	原稿に文献の順番，引用ページ，スタイルを保存しました。
-paper-deleted	原稿の記録を削除しました。文献はライブラリに残っています。
-paper-wait	原稿を確認しています…
-paper-empty	保存した原稿はありません。
+paper-saved	引用リストに文献の順番，引用ページ，スタイルを保存しました。
+paper-deleted	引用リストの記録を削除しました。文献はライブラリに残っています。
+paper-wait	引用リストを確認しています…
+paper-empty	保存した引用リストはありません。
 paper-label	引用順・引用ページ・スタイル
 paper-language	言語
 paper-version	版
 paper-unavailable	選択元の確認ができません。保存時の文献を使います。
-paper-active	作業中の原稿
-paper-overwrite	同名の原稿に保存した引用順，引用ページ，スタイルを現在の内容で置き換えます。
+paper-active	作業中の引用リスト
+paper-overwrite	同名の引用リストに保存した引用順，引用ページ，スタイルを現在の内容で置き換えます。
 quarto-open	書誌出力
 quarto-heading	Quarto 用の文献データを書き出す
 quarto-checking	引用キーと書誌を確認しています…
-quarto-help	引用キーと公開用の書誌項目を保存します。原稿名，引用ページ，研究メモ，添付先は含みません。
+quarto-help	引用キーと公開用の書誌項目を保存します。リスト名，引用ページ，研究メモ，添付先は含みません。
 quarto-error	要修正
 quarto-warning	注意
 quarto-ready	引用キーと書誌に問題は見つかりませんでした。
@@ -201,15 +201,15 @@ Omitted fields	書き出さない項目
 Multiple values	複数の値のうち一部だけを使用する項目
 paper-only-new	保存時の文献はすべて開けません。新着候補だけを開く場合，引用ページは空欄になります。
 paper-open-new	新着候補だけで開く
-paper-trash	ごみ箱から文献一覧に戻ってから，原稿を開いてください。
+paper-trash	ごみ箱から文献一覧に戻ってから，リストを開いてください。
 paper-no-style	保存時のスタイルと現在選択中のスタイルが見つかりません。利用可能なスタイルを選び直してください。
 paper-no-preview	プレビューが更新されていません。ダイアログを閉じてプレビューを確認してから保存してください。
-paper-unsaved	原稿に未保存の変更があります
+paper-unsaved	引用リストに未保存の変更があります
 paper-unsaved-text	引用順，引用ページ，スタイルなどの変更を保存しますか？
 paper-discard	破棄して続ける
 paper-save-continue	保存して続ける
 paper-relink	選択元を再指定
-paper-relink-confirm	候補を調べる選択元だけを変更します。原稿に保存した文献，引用順，引用ページはそのまま残ります。
+paper-relink-confirm	候補を調べる選択元だけを変更します。引用リストに保存した文献，引用順，引用ページはそのまま残ります。
 paper-relink-save	選択元を変更
 site-position	引用位置
 site-actions	引用位置を分ける・まとめる・再引用・削除
@@ -220,7 +220,7 @@ site-remove	この引用だけを削除
 site-duplicate	同じ位置で同じ文献を 2 回引用できません。引用位置を分けてください。
 sync-title	書誌の自動更新
 sync-fixed	選択した文献を追跡
-sync-paper	保存した原稿を追跡
+sync-paper	保存した引用リストを追跡
 sync-live	選択元を追跡
 sync-off	自動更新なし
 sync-help	この端末で登録したファイルを保存後に更新します。外部で変更された場合や引用キーが減る場合は保留します。停止してもファイルは残ります。
@@ -235,8 +235,26 @@ sync-same	ファイルは最新です。
 sync-updated	書誌ファイルを更新しました。
 sync-external	ファイルの移動，削除，外部編集を検出しました。更新を停止し，新しいファイル名で登録し直してください。
 sync-settings	自動更新の設定を読み書きできません。ほかのウィンドウの操作が終わったら一覧を再読込してください。
-sync-source	選択元または文献を確認できません。原稿，保存ビュー，検索条件，引用キーを確認してください。
+sync-source	選択元または文献を確認できません。引用リスト，保存ビュー，検索条件，引用キーを確認してください。
 sync-library	登録時と同じライブラリであることを確認できません。ライブラリを入れ替えた場合は，更新を停止し，出力先を再登録してください。
 sync-held	書誌の更新を保留しました。「スタイルの管理」から「書誌の自動更新」を確認してください。
 sync-track-failed	ファイルは保存しましたが自動更新を登録できませんでした。選択元と保存先を確認してください。
 sync-tracked	保存して自動更新を登録しました。
+paper-manager	引用リストを編集…
+paper-library	開く・保存
+paper-start	文献を選んで新しいリストを作成するか，保存したリストを開きます。
+paper-duplicate	別名で複製
+paper-append	選択文献を追加
+paper-append-help	ライブラリで選んだ文献のうち，リストにない文献だけを末尾に追加します。
+paper-site-help	行を選んで引用順とページを編集できます。「引用位置」で再引用やグループの変更ができます。
+paper-untitled	新しい引用リスト
+paper-dirty	未保存
+paper-to-project	プロジェクトに文献を追加
+paper-transfer-note	作業中のリストから文献を重複なく追加します。リストの内容，引用位置，ページ，出力設定は変更しません。
+paper-choose	プロジェクトを選択
+paper-apply	書誌を更新
+paper-before	変更前の抜粋
+paper-after	変更後の抜粋
+paper-add-count	追加件数
+paper-new-project	新しいプロジェクトはライブラリの「執筆先」で作成し，この画面を開き直してください。
+paper-transferred	プロジェクトの書誌を更新しました。

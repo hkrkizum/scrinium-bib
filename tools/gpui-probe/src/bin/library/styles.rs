@@ -12,12 +12,14 @@ mod manuscript;
 mod model;
 mod preflight;
 mod quarto;
+pub(crate) use self::quarto::suggest_path;
 mod recommend;
 mod repository;
 #[cfg(test)]
 mod tests;
 pub(crate) mod text;
 mod updates;
+pub(crate) use self::updates::projects;
 mod view;
 mod writing;
 
@@ -117,7 +119,7 @@ impl Action {
     fn available_for_source(&self, sample: bool, batch: bool) -> bool {
         match self {
             Self::Reload => !sample,
-            Self::UseSelection => !batch,
+            Self::UseSelection | Self::AppendSelection => !batch,
             _ => true,
         }
     }
@@ -130,6 +132,7 @@ impl Action {
                     | Self::Papers
                     | Self::Quarto
                     | Self::UseSelection
+                    | Self::AppendSelection
                     | Self::Open(_)
                     | Self::Item(_)
                     | Self::Move(_, _)
@@ -235,6 +238,7 @@ impl Manager {
             works: vec![],
             pages: vec![],
             sites: Default::default(),
+            list_mode: false,
             sample: true,
             sample_kind: None,
             catalog: None,
@@ -407,13 +411,16 @@ impl Manager {
                     }
                     .map_err(label)
                 });
-                let selected = match loaded {
+                let mut selected = match loaded {
                     Err(message) => {
                         this.status = message.into();
                         return;
                     }
                     Ok(rows) => rows,
                 };
+                if matches!(intent, writing::Reload::Append) {
+                    selected.separate_additions();
+                }
                 if let Some(saved) = discard {
                     saved.restore_style(&mut this.selected, &mut this.locale);
                 }
@@ -655,7 +662,7 @@ impl Manager {
                 self.search
                     .update(cx, |input, cx| input.set_value("", window, cx));
             }
-            Action::Reload | Action::UseSelection => {
+            Action::Reload | Action::UseSelection | Action::AppendSelection => {
                 if let Some(owner) = self.owner.upgrade() {
                     let main = owner.read(cx);
                     if main.database != self.db || !main.results.ready || main.in_trash() {
@@ -665,6 +672,25 @@ impl Manager {
                     let selection = main.style_selection();
                     // Saving an edit selects that one work in the library. Only
                     // the explicit selection command changes the manuscript.
+                    if matches!(action, Action::AppendSelection) {
+                        let current = if self.sample {
+                            &[][..]
+                        } else {
+                            &self.works[..]
+                        };
+                        match writing::append_ids(current, &main.results.picks.ids) {
+                            Ok(ids) => self.reload(
+                                ids,
+                                selection,
+                                None,
+                                writing::Reload::Append,
+                                window,
+                                cx,
+                            ),
+                            Err(key) => self.status = label(key).into(),
+                        }
+                        return;
+                    }
                     let (ids, batch) = if matches!(action, Action::UseSelection) {
                         if main.results.picks.ids.is_empty() {
                             self.status = label("styles-pick").into();

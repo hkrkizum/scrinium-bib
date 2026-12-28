@@ -63,6 +63,7 @@ fn preserve_ime_composition_before_any_locator_replacement() {
     for action in [
         Action::Reload,
         Action::UseSelection,
+        Action::AppendSelection,
         Action::Papers,
         Action::Quarto,
         Action::Open(3),

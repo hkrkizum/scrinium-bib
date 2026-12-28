@@ -329,3 +329,88 @@ fn deleting_the_active_paper_preserves_the_unsaved_draft_and_detaches_its_name()
     assert!(!saved.changed(&works, &original, &sites, &paper.style, &paper.locale));
     Ok(())
 }
+
+#[test]
+fn list_actions_are_named_independently_of_manuscript_files() {
+    assert_eq!(
+        label("paper-open"),
+        "\u{5f15}\u{7528}\u{30ea}\u{30b9}\u{30c8}"
+    );
+    for key in [
+        "paper-manager",
+        "paper-duplicate",
+        "paper-append",
+        "paper-to-project",
+    ] {
+        assert_ne!(label(key), key);
+    }
+    for line in include_str!("../view/ja.tsv").lines() {
+        if line.starts_with("paper-") || line.starts_with("sync-paper") {
+            assert!(!line.contains("\u{539f}\u{7a3f}"));
+        }
+    }
+}
+
+#[test]
+fn appending_library_choices_keeps_repeated_sites_and_unsaved_pages() -> Test {
+    let rows = samples(None)?;
+    let old = [1, 0, 1].map(|i| rows[i].clone());
+    let incoming = [0, 3, 2, 3].map(|i| rows[i].id);
+    let ids = append_ids(&old, &incoming)?;
+    assert_eq!(ids, [1, 0, 3, 2].map(|i| rows[i].id));
+    assert!(!Reload::Append.replaces(&old, &ids, false));
+    assert!(Reload::Append.replaces(&old, &incoming, false));
+    assert!(Reload::Append.retains_paper(false, false));
+    let fresh = [1, 0, 3, 2].map(|i| rows[i].clone()).to_vec();
+    let pages = ["14", "20", "49"].map(str::to_owned);
+    let mut editor =
+        super::super::manuscript::reconcile_sites(&old, &pages, &[2].into(), 1, fresh)?;
+    editor.separate_additions();
+    assert_eq!(editor.works[..old.len()], old);
+    assert_eq!(editor.sites, [2, 3].into());
+    assert_eq!(editor.pages, ["14", "20", "49", "", ""]);
+    assert!(append_ids(&old, &[]).is_err());
+    assert!(append_ids(&vec![rows[0].clone(); 1000], &[rows[1].id]).is_err());
+    Ok(())
+}
+
+#[test]
+fn project_transfer_keeps_first_appearance_and_leaves_the_list_bound() -> Test {
+    use reference_application::Library;
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("list.sqlite3");
+    let mut library = Library::new(SqliteStore::open(&db)?);
+    let sample = samples(None)?;
+    let a = library.register("First", &sample[0].bibliography)?;
+    let b = library.register("Second", &sample[1].bibliography)?;
+    let rows = SqliteStore::read_selection(&db, &[a, b])?;
+    let works = [1, 0, 1].map(|i| rows[i].clone());
+    let paper = Paper::capture(
+        &works,
+        &["12", "15", "28"].map(str::to_owned),
+        &[2].into(),
+        &sample_paper().style,
+        &"1".repeat(64),
+        "ja-JP",
+        None,
+    )
+    .ok_or("capture")?;
+    let active = Active {
+        name: "Study".to_owned(),
+        paper: with_identity(paper, None)?,
+    };
+    write(&db, &active.name, None, Some(&active.paper))?;
+    let before = config::library(&db)?.papers;
+    let ids = transfer_ids(&db, &works, Some(&active))?;
+    assert_eq!(ids, [b, a]);
+    assert_eq!(config::library(&db)?.papers, before);
+    let mut changed = active.clone();
+    changed.paper.entries[0].page = "55".into();
+    assert_eq!(
+        transfer_ids(&db, &works, Some(&changed)),
+        Err("paper-stale")
+    );
+    library.move_to_trash(&[a])?;
+    assert_eq!(transfer_ids(&db, &works, None), Err("paper-stale"));
+    Ok(())
+}

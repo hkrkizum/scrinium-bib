@@ -3,6 +3,7 @@
 mod catalog;
 mod check;
 mod controls;
+mod lists;
 mod presentation;
 pub(super) mod preview;
 #[cfg(test)]
@@ -178,6 +179,9 @@ impl Manager {
 impl Render for Manager {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let layout = Layout::new(f32::from(window.viewport_size().width));
+        if self.list_mode {
+            return self.list_editor(layout, cx);
+        }
         let duplicating =
             window.use_keyed_state(format!("style-duplicate-{}", self.selected), cx, |_, _| {
                 false
@@ -217,6 +221,16 @@ impl Render for Manager {
                             .child(caption(label("style-static")).flex_none()),
                     ),
             )
+            .child(self.feedback())
+            .child(self.footer(duplicating, cx))
+    }
+}
+
+impl Manager {
+    fn feedback(&self) -> Div {
+        div()
+            .flex_none()
+            .w_full()
             .when(!self.status.is_empty(), |body| {
                 body.child(
                     div()
@@ -235,6 +249,5 @@ impl Render for Manager {
                         )),
                 )
             })
-            .child(self.footer(duplicating, cx))
     }
 }

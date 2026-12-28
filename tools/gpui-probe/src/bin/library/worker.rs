@@ -52,6 +52,7 @@ pub(super) enum Command {
         id: ReferenceId,
     },
     Keys(KeyCopy),
+    Publish(crate::projects::ProjectCopy),
     #[cfg(test)]
     Search(Query),
 }
@@ -200,6 +201,10 @@ pub(super) enum Event {
     Keys {
         request: KeyCopy,
         result: Result<Vec<String>, Failure>,
+    },
+    Published {
+        request: crate::projects::ProjectCopy,
+        result: Result<crate::styles::projects::Published, &'static str>,
     },
     #[cfg(test)]
     Searched {
@@ -386,6 +391,10 @@ fn execute(
                 .detail(id)
                 .map(|item| item.map(Box::new))
                 .map_err(Failure::from),
+        },
+        Command::Publish(request) => Event::Published {
+            result: request.publish(),
+            request,
         },
         Command::Keys(request) => Event::Keys {
             result: library.list_keys(&request.ids).map_err(Failure::from),

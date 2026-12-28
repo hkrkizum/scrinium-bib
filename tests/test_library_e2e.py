@@ -31,6 +31,24 @@ def register(desktop, title, key):
     print(f"Registration passed: {title}")
 
 
+def check_shortcuts(desktop):
+    # Both columns render over an otherwise blank part of the empty list.
+    def visible():
+        return all(min(desktop.pixels(x, 260, 380, 75)) < 100 for x in (365, 800))
+
+    # The text fades before the modal releases pointer input. Wait for the
+    # shadow and backdrop to clear before clicking into the registration form.
+    def background():
+        return desktop.pixels(310, 300, 120, 30)
+
+    original = background()
+    desktop.click(1168, 31)
+    desktop.wait("keyboard shortcuts dialog", visible)
+    desktop.key("Escape")
+    desktop.wait("keyboard shortcuts dismissed", lambda: background() == original)
+    print("Keyboard shortcuts and Escape passed")
+
+
 def cancel_trash(desktop):
     def danger_on_left():
         red, _, blue = desktop.pixels(846, 471, 1, 1)
@@ -77,6 +95,7 @@ def exercise(desktop):
             "sort control in empty library",
             lambda: min(desktop.pixels(362, 194, 65, 12)) < 100,
         )
+        check_shortcuts(desktop)
         register(desktop, *first)
         cancel_trash(desktop)
         desktop.click(1535, 91)  # New reference
@@ -163,6 +182,11 @@ class Desktop:
     def window(self):
         return xdo("getactivewindow")
 
+    def toolbar_background(self):
+        # Above the buttons, independent of the active project loading or
+        # changing its caption during startup.
+        return self.pixels(10, 6, 3, 3)
+
     def pixels(self, x, y, width, height):
         data = output(
             "magick",
@@ -231,6 +255,7 @@ def run():
     from test_font_e2e import exercise_font
     from test_licenses_e2e import exercise_licenses
     from test_output_e2e import exercise_output
+    from test_projects_e2e import exercise_projects
     from test_recovery_e2e import exercise_recovery, exercise_updates
     from test_sidebar_e2e import exercise_sidebar
     from test_theme_e2e import exercise_theme
@@ -253,6 +278,7 @@ def run():
         desktop.key("alt+m")  # Give the app and each dialog the full 1600x890.
         exercise_panel(desktop)
         exercise(desktop)
+        exercise_projects(desktop)
         exercise_picker(desktop)
         exercise_documents(desktop.binary, Path.home())
         exercise_output(desktop)

@@ -54,12 +54,18 @@ impl SqliteStore {
 
     /// Check an existing binding without initializing a replacement library.
     pub fn export_identity(path: &Path) -> Result<String> {
+        Self::optional_export_identity(path)?.ok_or(StorageError::InvalidField("export identity"))
+    }
+
+    /// An unbound library (including a restored backup) may be opened for
+    /// copy-only use. A malformed binding or failed read remains an error.
+    pub fn optional_export_identity(path: &Path) -> Result<Option<String>> {
         let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         db.pragma_update(None, "trusted_schema", false)?;
         if !installed(&db)? {
-            return Err(StorageError::InvalidField("export identity"));
+            return Ok(None);
         }
-        token(&db)
+        token(&db).map(Some)
     }
 }
 

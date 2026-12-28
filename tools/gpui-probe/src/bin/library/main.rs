@@ -23,6 +23,7 @@ mod papers;
 mod preferences;
 #[path = "imports/presets.rs"]
 mod presets;
+mod projects;
 mod prompt;
 mod saved_views;
 mod selection;
@@ -75,6 +76,8 @@ fn label(key: &'static str) -> &'static str {
             .lines()
             .chain(include_str!("editor-ja.tsv").lines())
             .chain(include_str!("naming/ja.tsv").lines())
+            .chain(include_str!("projects/ja.tsv").lines())
+            .chain(include_str!("projects/check-ja.tsv").lines())
             .chain(include_str!("libraries/ja.tsv").lines())
             .chain(include_str!("settings/ja.tsv").lines())
             .chain(include_str!("saved_views/ja.tsv").lines())
@@ -270,6 +273,7 @@ struct EditSession {
 }
 
 struct LibraryView {
+    writing: projects::Writing,
     after_save: Option<(unsaved::Subject, unsaved::Leave)>,
     style_session: styles::Session,
     prefs: config::Preferences,
@@ -391,6 +395,7 @@ impl LibraryView {
         })
         .detach();
         let mut this = Self {
+            writing: projects::Writing::default(),
             after_save: None,
             style_session: styles::Session::default(),
             opened: false,
@@ -644,6 +649,7 @@ impl LibraryView {
         self.inspector.show(Panel::Registration);
         self.editor.collapsed.remove(&inspector::Section::Basic);
         self.sync_attachments(cx);
+        self.close_project_tab();
         self.reveal_inspector(cx);
         self.editor
             .title
@@ -664,6 +670,7 @@ impl LibraryView {
         } else {
             self.selected = None;
         }
+        self.close_project_tab();
         self.reveal_inspector(cx);
         self.inspector.show(Panel::Editing);
         self.editor.collapsed.remove(&inspector::Section::Basic);
@@ -696,6 +703,7 @@ impl LibraryView {
         if !self.results.picks.contains(id) {
             self.results.picks.pick(&[id], 0, false, false);
         }
+        self.close_project_tab();
         self.reveal_inspector(cx);
         self.request_detail(id, Intent::Edit);
         cx.notify();
@@ -781,6 +789,9 @@ impl LibraryView {
     }
 
     fn handle(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
+        if let Event::Edited(Ok(id)) = &event {
+            self.project_edited(*id, cx);
+        }
         let resume = self.finished_save(&event);
         match event {
             Event::Registered(Ok(id)) | Event::Edited(Ok(id)) => {
@@ -931,6 +942,7 @@ impl LibraryView {
                     }
                 }
             },
+            Event::Published { request, result } => self.published(request, result, window, cx),
             Event::Keys { request, result }
                 if self.results.ready
                     && request.matches(

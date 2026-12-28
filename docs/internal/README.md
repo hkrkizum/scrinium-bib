@@ -2,6 +2,10 @@
 
 このディレクトリには，検討時点の仕様や試験結果を残しています。現行版の操作と開発手順は [マニュアル](../README.md) を参照してください。
 
+## v0.7.x　執筆プロジェクト
+
+- [画面構成と執筆フロー](writing-projects-ux-ja.md) · [実装計画と合格条件](v0.7.x-plan-ja.md)
+
 ## v0.6.x　Word 連携
 
 - [方式と引用データの調査](word-19-research-ja.md) · [実装計画と合格条件](v0.6.x-plan-ja.md) · [初回検証](word-19-results-ja.md) · [引用挿入と試験版の検証](word-20-results-ja.md) · [複数引用・原稿の整形・Word 標準 DOCX](word-21-results-ja.md)

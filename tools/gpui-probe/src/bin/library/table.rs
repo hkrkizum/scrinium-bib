@@ -281,6 +281,9 @@ impl LibraryView {
         if self.in_trash() || !self.results.ready || self.results.picks.ids.is_empty() {
             return;
         }
+        if formatted && self.copy_into_project(self.results.picks.ids.clone(), cx) {
+            return;
+        }
         let request = style_clipboard::KeyCopy {
             generation: self.query.generation,
             ids: self.results.picks.ids.clone(),
@@ -325,6 +328,16 @@ impl LibraryView {
                 .is_some_and(|form| form.input.read(cx).is_composing())
         {
             return false;
+        }
+        if matches!(key.key.as_str(), "p" | "o")
+            && key.modifiers.control
+            && key.modifiers.shift
+            && !key.modifiers.alt
+            && !key.modifiers.platform
+            && !event.is_held
+        {
+            self.start_project(key.key == "o", window, cx);
+            return true;
         }
         if key.key == "0" && key.modifiers == gpui::Modifiers::control() && !event.is_held {
             self.sort_by(reference_application::SearchSort::Registration, cx);

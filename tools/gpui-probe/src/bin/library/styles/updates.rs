@@ -1,6 +1,7 @@
 //! Explicit output links, with external edit detection and scoped consent.
 mod events;
 mod panel;
+pub(crate) mod projects;
 use super::{batch, config};
 use crate::saved_views::Origin;
 use reference_citation::quarto::{self, Format};
@@ -144,9 +145,11 @@ fn replace(
     Ok(())
 }
 
+#[derive(Clone)]
 pub(super) struct Registry {
     db: PathBuf,
     file: PathBuf,
+    projects: PathBuf,
 }
 
 impl Registry {
@@ -160,6 +163,7 @@ impl Registry {
         Ok(Self {
             db,
             file: root.join("exports").join(format!("{id}.json")),
+            projects: root.join("projects").join(id),
         })
     }
 
@@ -181,7 +185,7 @@ impl Registry {
         Ok(links)
     }
 
-    fn edit<T>(&self, change: impl FnOnce(&mut Vec<Link>) -> Outcome<T>) -> Outcome<T> {
+    fn lock(&self) -> Outcome<fs::File> {
         let parent = self.file.parent().ok_or(LOCAL)?;
         fs::create_dir_all(parent).map_err(|_| LOCAL)?;
         let lock = fs::File::options()
@@ -191,6 +195,12 @@ impl Registry {
             .open(self.file.with_extension("lock"))
             .map_err(|_| LOCAL)?;
         lock.try_lock().map_err(|_| LOCAL)?;
+        Ok(lock)
+    }
+
+    fn edit<T>(&self, change: impl FnOnce(&mut Vec<Link>) -> Outcome<T>) -> Outcome<T> {
+        let _lock = self.lock()?;
+        let parent = self.file.parent().ok_or(LOCAL)?;
         let mut links = self.list()?;
         let result = change(&mut links)?;
         let data = serde_json::to_vec(&links).map_err(|_| LOCAL)?;
@@ -231,7 +241,7 @@ impl Registry {
             keys: keys(works),
         };
         self.edit(|links| {
-            if links.iter().any(|old| old.path == link.path) {
+            if links.iter().any(|old| old.path == link.path) || projects::owns(self, &link.path)? {
                 return Err(LOCAL);
             }
             unchanged(&link.path, &link.digest)?;
@@ -260,6 +270,9 @@ impl Registry {
             return Err(LOCAL);
         }
         self.verify_library(link)?;
+        if projects::owns(self, &link.path)? {
+            return Err(LOCAL);
+        }
         unchanged(&link.path, &link.digest)?;
         let ids = link.source.ids(&self.db)?;
         let works = SqliteStore::read_selection(&self.db, &ids).map_err(|_| SOURCE)?;

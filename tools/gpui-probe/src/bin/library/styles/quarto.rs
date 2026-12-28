@@ -35,7 +35,8 @@ fn path_label(format: Format) -> &'static str {
     }
 }
 
-fn suggest_path(path: &Path, old: Format, new: Format) -> PathBuf {
+/// Change only a matching suffix when the user changes export dialects.
+pub(crate) fn suggest_path(path: &Path, old: Format, new: Format) -> PathBuf {
     if old.extension() != new.extension()
         && path
             .extension()

@@ -1,8 +1,7 @@
 //! The Windows clipboard holds a safe HTML fragment and Unicode text together.
 mod requests;
 
-use self::requests::Copies;
-pub(crate) use self::requests::KeyCopy;
+pub(crate) use self::requests::{Copies, KeyCopy, Ticket};
 use gpui::{App, ClipboardItem, Context, Div, Empty, Stateful, Window, prelude::*};
 use gpui_kit::{
     base::{Root, RootPlugin},

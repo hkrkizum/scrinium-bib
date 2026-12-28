@@ -427,21 +427,33 @@ impl Shelf {
             }
         }
         if self.can_save {
-            list = list.child(
-                h_flex()
-                    .gap_2()
-                    .child(
-                        div().flex_1().min_w_0().child(
-                            Input::new(&self.name)
-                                .small()
-                                .disabled(self.busy)
-                                .aria_label(label("paper-name")),
+            list =
+                list.child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            div().flex_1().min_w_0().child(
+                                Input::new(&self.name)
+                                    .small()
+                                    .disabled(self.busy)
+                                    .aria_label(label("paper-name")),
+                            ),
+                        )
+                        .child(
+                            command(
+                                if self.active.is_some() {
+                                    "paper-duplicate"
+                                } else {
+                                    "paper-save"
+                                },
+                                self.busy,
+                            )
+                            .primary()
+                            .on_click(cx.listener(
+                                |this, _, window, cx| this.persist(None, false, window, cx),
+                            )),
                         ),
-                    )
-                    .child(command("paper-save", self.busy).primary().on_click(
-                        cx.listener(|this, _, window, cx| this.persist(None, false, window, cx)),
-                    )),
-            );
+                );
         } else if !self.busy && self.error.is_none() {
             let sample = self
                 .owner

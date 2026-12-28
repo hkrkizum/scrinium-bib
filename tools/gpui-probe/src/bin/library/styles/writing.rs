@@ -3,6 +3,7 @@ mod dialog;
 mod guard;
 #[cfg(test)]
 mod tests;
+mod transfer;
 
 use super::{Catalog, Manager, SqliteStore, batch, config, label};
 use crate::papers::{Paper, Review, Sites};
@@ -14,6 +15,7 @@ use std::{collections::BTreeMap, io, path::Path};
 pub(super) enum Reload {
     Launch,
     Reconcile,
+    Append,
     Discard,
 }
 
@@ -25,13 +27,61 @@ impl Reload {
         }
         let retained: std::collections::HashSet<_> = ids.iter().copied().collect();
         let current: std::collections::HashSet<_> = works.iter().map(|work| work.id).collect();
+        if matches!(self, Self::Append) {
+            return !current.is_subset(&retained);
+        }
         retained != current
     }
 
     /// Compute before reconciliation, but only detach after a successful read.
     pub(super) fn retains_paper(&self, sample: bool, batch: bool) -> bool {
-        matches!(self, Self::Reconcile | Self::Discard) && !sample && !batch
+        matches!(self, Self::Reconcile | Self::Append | Self::Discard) && !sample && !batch
     }
+}
+
+// Read the complete draft and the new selection in a single snapshot. This
+// preserves current locators and membership across a changed library filter.
+pub(super) fn append_ids(
+    works: &[Reference],
+    selection: &[ReferenceId],
+) -> Result<Vec<ReferenceId>, &'static str> {
+    if selection.is_empty() {
+        return Err("styles-pick");
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut ids: Vec<_> = works
+        .iter()
+        .map(|work| work.id)
+        .filter(|id| seen.insert(*id))
+        .collect();
+    let old = ids.len();
+    ids.extend(selection.iter().copied().filter(|id| seen.insert(*id)));
+    if works.len() + ids.len() - old > crate::papers::MAX_WORKS {
+        return Err("paper-limit");
+    }
+    Ok(ids)
+}
+
+fn transfer_ids(
+    db: &Path,
+    works: &[Reference],
+    active: Option<&Active>,
+) -> Result<Vec<ReferenceId>, &'static str> {
+    if let Some(active) = active {
+        let settings = config::library(db).map_err(|_| "paper-read-error")?;
+        if !active.current(&settings.papers) {
+            return Err("paper-stale");
+        }
+    }
+    if !unchanged(db, works) {
+        return Err("paper-stale");
+    }
+    let mut seen = std::collections::HashSet::new();
+    Ok(works
+        .iter()
+        .map(|work| work.id)
+        .filter(|id| seen.insert(*id))
+        .collect())
 }
 
 /// Only user-editable state participates in the unsaved-changes prompt.

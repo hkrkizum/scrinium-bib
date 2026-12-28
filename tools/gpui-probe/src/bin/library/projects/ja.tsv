@@ -1,0 +1,82 @@
+project-target	執筆先
+project-none	指定なし
+project-off	指定なし（コピーのみ）
+project-busy	準備中
+project-error	要確認
+project-reload	執筆先を再読込
+project-new	新規プロジェクト…  Ctrl+Shift+P
+project-new-button	新規プロジェクト
+project-copy-help	書誌に追加して引用をコピー  Ctrl+Shift+C
+project-title	Quarto プロジェクトを作成
+project-help	「引用をコピー」で，この執筆先の書誌に文献を自動追加します。
+project-caption	プロジェクト名
+project-example	例　運動と認知の総説
+project-path	原稿と同じフォルダーに新しい書誌ファイルを保存
+project-path-hint	参照から保存先を選ぶか，ファイルの絶対パスを入力
+project-yaml-help	原稿の YAML に次の行を追加してください。本文は変更しません。
+project-yaml	YAML をコピー
+project-create	作成して執筆先に設定
+project-created	執筆先を作成しました。Ctrl+Shift+C で引用をコピーできます。
+project-switched	執筆先を変更しました。
+project-added	書誌に追加し，引用をコピーしました。
+project-again	登録済みの文献の引用をコピーしました。
+project-name	未使用のプロジェクト名を 1〜100 文字で入力してください。
+project-changed	執筆先が変わりました。再読込してからもう一度お試しください。
+project-key	引用キーの変更，重複または書誌の不備があります。文献を確認してください。
+project-limit	一つのプロジェクトに登録できる文献は 1,000 件までです。
+project-side	プロジェクト
+project-tab	書誌
+project-detail	文献詳細へ
+project-browse-tab	書誌を開く
+project-use	執筆先に設定
+project-here	現在の執筆先
+project-add-selection	選択を追加
+project-remove	書誌から除外
+project-check-diff	差分確認・再試行
+project-auto-on	訂正の自動反映　オン
+project-auto-off	訂正の自動反映　オフ
+project-pending	更新待ち
+project-apply	書誌を更新
+project-applied	書誌を更新しました。
+project-unchanged	書誌は最新です。
+project-diff	書誌の変更を確認
+project-excerpt	最初の変更箇所の抜粋
+project-confirm-remove	この書誌から除外します。本文の引用とライブラリの文献は残ります。
+project-locator	ページを指定して引用をコピー
+project-one	文献を 1 件選択してください。
+project-invalid-page	ページ番号または範囲を入力してください。
+project-find	一覧で選択
+project-outside	現在の検索範囲にない文献です。絞り込みを解除してください。
+project-prev	前へ
+project-next	次へ
+project-empty	一覧で文献を選び，この書誌に追加できます。
+project-copy-key	本文用の引用をコピー
+project-original	既存
+project-existing	既存の書誌から開始…  Ctrl+Shift+O
+project-existing-title	既存の書誌からプロジェクトを作成
+project-existing-help	既存の文献を保護し，このプロジェクトで追加した文献だけを更新します。
+project-existing-path	.json・.bib または候補を探す .qmd・_quarto.yml を指定
+project-seed-invalid	UTF-8 の CSL JSON 配列か Bib 形式を選んでください。形式，引用キーの重複，サイズ（最大 32 MiB）を確認してください。
+project-inspect	書誌を確認
+project-adopt	この書誌を使う
+project-seed-help	ファイルは登録時には変更しません。以降はこの書誌に追記します。
+project-candidates	候補を選択
+project-no-candidates	ローカルの書誌を見つけられません。書誌のパスを直接指定してください。
+project-existing-button	既存の書誌を使用
+project-new-file	新規ファイル
+project-proof	校正中です。書誌タブから変更内容を確認して反映してください。
+project-frozen	投稿時の書誌を固定しています。書誌の状態を執筆中に戻すと変更できます。
+project-moved-conflict	同じ内容の書誌ファイルを選択してください。使用中の保存先は選択できません。
+phase-settings	書誌の状態と保存先
+phase-writing	執筆中
+phase-proof	校正中
+phase-archive	アーカイブ
+phase-writing-help	引用をコピーすると書誌が更新されます。自動反映は別途設定できます。
+phase-proof-help	更新は差分を確認して承認したときだけ行います。自動反映はオフになります。
+phase-archive-help	現在の書誌を固定します。変更を再開するには執筆中に戻してください。
+phase-apply	状態を変更
+phase-move	移動先を確認
+phase-move-help	移動・コピー済みの書誌を選びます。前回の出力と内容が一致した場合だけ，以降の参照先を変更します。
+phase-move-apply	この保存先を使用
+phase-move-error	移動先の絶対パスを入力してください。
+phase-move-note	ファイルの移動や削除は行いません。本文の bibliography もご確認ください。

@@ -202,8 +202,97 @@ def reopen(desktop, *, track=False):
     print("Manuscript, saved page and Quarto export passed")
 
 
+def transfer_list(desktop):
+    """Review a list with two sites and add its one work to a new project."""
+    target = desktop.db.with_name(
+        "citation-list-transfer-with-a-wrapped-bibliography-path.json"
+    )
+    library = desktop.db.with_name("library.toml")
+    tracked = desktop.db.with_name("references.json")
+    original = tomllib.loads(library.read_text(encoding="utf-8"))["papers"]
+    output = tracked.read_bytes()
+    main = desktop.window()
+    desktop.wait("library ready", lambda: dark(desktop, 500, 255, 42, 17))
+    desktop.key("ctrl+shift+p")
+    desktop.wait("project inputs", lambda: dark(desktop, 514, 407, 222, 17))
+    desktop.type("Transfer")
+    desktop.key("Tab")
+    desktop.copy(str(target))
+    desktop.key("ctrl+a", "ctrl+v", "Return")
+    desktop.wait("new empty project file", target.is_file)
+
+    def selected():
+        desktop.key("ctrl+f", "Down", "ctrl+c")
+        return desktop.clipboard() == "ridge"
+
+    desktop.wait("first library record", selected)
+    desktop.click(1260, 31)
+    desktop.wait("list editor action", lambda: dark(desktop, 1248, 292, 90, 14))
+    desktop.click(1280, 296)
+    desktop.wait(
+        "list editor with a rendered citation",
+        lambda: (
+            desktop.window() != main
+            and dark(desktop, 18, 125, 78, 18)
+            and preview_enabled(desktop)
+        ),
+    )
+    desktop.click(1390, 26)
+    desktop.wait("list shelf", lambda: dark(desktop, 1019, 378, 83, 19))
+    desktop.click(1052, 387)
+    desktop.wait("review saved list", lambda: dark(desktop, 1024, 590, 62, 15))
+    desktop.click(1054, 597)
+    desktop.wait("saved page in list editor", lambda: copied_page(desktop))
+    site_action(desktop, 141)
+    desktop.wait(
+        "two occurrences",
+        lambda: dark(desktop, 18, 187, 78, 18) and preview_enabled(desktop),
+    )
+    desktop.copy("untouched")
+    desktop.click(100, 862)
+    # The project path can wrap, moving the footer of the centered dialog.
+    # Locate the enabled Update button by its solid navy fill above/below
+    # the label. A disabled button or a line of blue text must not qualify.
+    button_y = None
+
+    def review_ready():
+        nonlocal button_y
+        top, width, height = 600, 110, 130
+        image = desktop.pixels(910, top, width, height)
+        stride = width * 3
+        navy = bytes.fromhex("00468b")
+        rows = [
+            y
+            for y in range(height)
+            if image[y * stride : (y + 1) * stride].count(navy) >= 60
+        ]
+        if rows and 18 <= rows[-1] - rows[0] <= 26:
+            button_y = top + (rows[0] + rows[-1]) // 2
+            return True
+        return False
+
+    desktop.wait("project change preview", review_ready)
+    if json.loads(target.read_bytes()):
+        raise AssertionError("Published before confirming")
+    desktop.click(965, button_y)
+    desktop.wait("one distinct work", lambda: bool(json.loads(target.read_bytes())))
+    desktop.wait("list still open", lambda: preview_enabled(desktop))
+    if target.read_bytes() != output or tracked.read_bytes() != output:
+        raise AssertionError("Incorrect project file or tracked bibliography changed")
+    if desktop.clipboard() != "untouched":
+        raise AssertionError("Transferring a list replaced the clipboard")
+    if tomllib.loads(library.read_text(encoding="utf-8"))["papers"] != original:
+        raise AssertionError("Transferring references changed a saved list")
+    guard(desktop, main)
+    desktop.click(940, 497)
+    desktop.wait("list editor closed", lambda: desktop.window() == main)
+    print("Citation list editor, repeated site and project transfer passed")
+
+
 def exercise_writing(desktop):
     with desktop.start(path=desktop.db):
         save(desktop)
     with desktop.start(path=desktop.db):
         reopen(desktop, track=True)
+    with desktop.start(path=desktop.db):
+        transfer_list(desktop)
