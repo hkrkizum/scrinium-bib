@@ -4,6 +4,8 @@ import json
 
 
 def exercise_projects(desktop):
+    from test_project_scan_e2e import exercise_scan
+
     folder = desktop.db.parent / "review"
     folder.mkdir()
     target = folder / "references.json"
@@ -74,6 +76,9 @@ def exercise_projects(desktop):
         )
         expect_references("forest", "ridge")
 
+        exercise_scan(desktop, target)
+        desktop.key("ctrl+f", "Down")
+
         # Wait for a fresh status message, so a still-in-flight copy cannot
         # pass just because the clipboard and file have not changed yet.
         desktop.key("Home")
@@ -108,6 +113,7 @@ def existing_project(desktop):
     original = b"% preserved\n@book{prior, title={Preserved}, custom={Keep me}}\n"
     path.write_bytes(original)
     with desktop.start(path=desktop.db):
+        desktop.copy("pending")
         desktop.key("ctrl+f", "Down", "ctrl+c")
         desktop.wait("selected work", lambda: desktop.clipboard() == "ridge")
         desktop.key("ctrl+shift+o")
@@ -121,11 +127,11 @@ def existing_project(desktop):
         desktop.key("ctrl+a", "ctrl+v", "Return")
         desktop.wait(
             "existing bibliography preview",
-            lambda: min(desktop.pixels(545, 497, 45, 14)) < 150,
+            lambda: max(desktop.pixels(885, 624, 4, 5)) < 170,
         )
         if path.read_bytes() != original:
             raise AssertionError("Preview modified existing bibliography")
-        desktop.key("Return")
+        desktop.click(926, 617)
         desktop.wait(
             "approval closes project dialog",
             lambda: min(desktop.pixels(514, 391, 222, 35)) > 175,
