@@ -171,6 +171,21 @@ cargo nextest run --locked --manifest-path tools/gpui-probe/Cargo.toml --feature
 
 ウィンドウの操作には描画領域 1,600 × 890 px とデスクトップ用シェルのフォントを使います。画面構成を変更したときは，失敗した操作に対応する位置と待機条件を確認してください。Windows の日本語入力，表示倍率や GPU の違いは対象の実機で確認します。
 
+### LibreOffice Writer で引用から再起動までを確認する
+
+Linux の標準開発シェルまたはデスクトップ用シェルを使います。
+
+| タスク | 検査する範囲 |
+| --- | --- |
+| `mise run test:writer` | Writer を起動せず，重複の検出，接続が切れた場合の中止，保存した ODT の読み取りを検査します。`mise run QA-full` に含まれます |
+| `mise run writer:e2e` | 上記に続けて実際に Writer を起動し，見本文献の引用，文献一覧の作成と 2 回の更新，ODT の保存と再起動を検査します |
+
+実機試験には LibreOffice Writer，Java UNO バインディング，Java のソースファイルを実行できる JDK 21 が必要です。Ubuntu 24.04 では `libreoffice-writer`，`liblibreoffice-java`，`openjdk-21-jdk-headless`，`fonts-noto-cjk` を導入してください。既定では PATH 上の `soffice` と `java`，`/usr/share/java/libreoffice.jar` を使用します。別の配置では，それぞれ `SCRINIUM_SOFFICE`，`SCRINIUM_JAVA`，`SCRINIUM_UNO_JAR` に絶対パスを指定できます。
+
+試験は一時ディレクトリに専用のプロファイルと新しい文書を作ります。UNO は試験中だけループバック接続を受け付けます。通常の原稿やライブラリは使いません。書込みの応答が途切れた場合は再送せずに中止します。環境が不足しているときも試験は失敗します。最後に `PASS B3.reopen` と `PASS Writer shutdown and cleanup` を確認してください。
+
+[自動試験の実装](../tests/writer/run.py) · [GitHub Actions](../.github/workflows/writer.yml) · [検証記録](internal/writer-24-research-ja.md) · [対応範囲](internal/v0.8.x-plan-ja.md)
+
 ### Quarto で文献の対応を確認する
 
 [Quarto CLI](https://quarto.org/docs/get-started/) を用意し，`mise run test:quarto` を実行します。PATH にない場合は `QUARTO_BIN` に実行ファイルの絶対パスを指定してください。通常のビルドや書誌ファイルの保存に Quarto は不要です。
