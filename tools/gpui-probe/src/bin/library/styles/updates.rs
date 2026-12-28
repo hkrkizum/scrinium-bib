@@ -145,9 +145,11 @@ fn replace(
     Ok(())
 }
 
+#[derive(Clone)]
 pub(super) struct Registry {
     db: PathBuf,
     file: PathBuf,
+    projects: PathBuf,
 }
 
 impl Registry {
@@ -161,6 +163,7 @@ impl Registry {
         Ok(Self {
             db,
             file: root.join("exports").join(format!("{id}.json")),
+            projects: root.join("projects").join(id),
         })
     }
 
@@ -232,7 +235,7 @@ impl Registry {
             keys: keys(works),
         };
         self.edit(|links| {
-            if links.iter().any(|old| old.path == link.path) {
+            if links.iter().any(|old| old.path == link.path) || projects::owns(self, &link.path)? {
                 return Err(LOCAL);
             }
             unchanged(&link.path, &link.digest)?;
@@ -261,6 +264,9 @@ impl Registry {
             return Err(LOCAL);
         }
         self.verify_library(link)?;
+        if projects::owns(self, &link.path)? {
+            return Err(LOCAL);
+        }
         unchanged(&link.path, &link.digest)?;
         let ids = link.source.ids(&self.db)?;
         let works = SqliteStore::read_selection(&self.db, &ids).map_err(|_| SOURCE)?;

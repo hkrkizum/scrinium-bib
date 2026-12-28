@@ -5,6 +5,69 @@ use reference_application::Library;
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 
+#[test]
+fn retry_recovers_confirmed_output_after_the_final_catalog_rename_fails() -> Test {
+    let dir = tempfile::tempdir()?;
+    let (store, a, b) = fixture(dir.path())?;
+    let path = dir.path().join("refs.json");
+    let mut after = store.create("Paper", &path, Format::CslJson)?;
+    let catalog = store.catalog_path()?;
+    let old = dir.path().join("original");
+    let works = SqliteStore::read_selection(&store.registry.db, &[a])?;
+    let export = quarto::prepare(&works)?;
+    after.projects[0].ids.push(a);
+    after.projects[0].keys = keys(&works);
+    after.projects[0].digest = digest(export.content().as_bytes());
+    let result = store.commit(&catalog, &after, || {
+        fs::write(&path, export.content()).map_err(|_| WRITE)?;
+        fs::rename(&catalog, &old).map_err(|_| WRITE)?;
+        fs::create_dir(&catalog).map_err(|_| WRITE)?;
+        Ok(())
+    });
+    assert_eq!(result, Err(LOCAL));
+    fs::remove_dir(&catalog)?;
+    fs::rename(&old, &catalog)?;
+    let reopened = Store::at(dir.path(), &store.registry.db)?;
+    assert_eq!(reopened.load()?, after);
+    assert_eq!(reopened.publish("Paper", &[a, b])?.added, 1);
+    Ok(())
+}
+
+#[test]
+fn tracked_exports_and_writing_projects_must_not_share_a_destination() -> Test {
+    use super::super::{Link, Source};
+    let dir = tempfile::tempdir()?;
+    let (store, a, b) = fixture(dir.path())?;
+    let path = dir.path().join("refs.json");
+    store.create("Paper", &path, Format::CslJson)?;
+    store.publish("Paper", &[a])?;
+    let registry = &store.registry;
+    let works = SqliteStore::read_selection(&registry.db, &[a])?;
+    let export = quarto::prepare(&works)?;
+    fs::remove_file(&path)?;
+    export.save(&path)?;
+    let source = Source::Fixed(vec![a.0]);
+    assert!(
+        registry
+            .track(&path, source.clone(), &works, &export)
+            .is_err()
+    );
+    registry.edit(|links| {
+        links.push(Link {
+            instance: SqliteStore::export_identity(&registry.db).map_err(|_| LIBRARY)?,
+            path: path.canonicalize().map_err(|_| LOCAL)?,
+            source,
+            format: export.format(),
+            digest: digest(export.content().as_bytes()),
+            keys: keys(&works),
+        });
+        Ok(())
+    })?;
+    assert!(store.publish("Paper", &[b]).is_err());
+    assert_eq!(fs::read_to_string(&path)?, export.content());
+    Ok(())
+}
+
 fn fixture(root: &Path) -> Result<(Store, ReferenceId, ReferenceId), Box<dyn std::error::Error>> {
     let db = root.join("library.sqlite3");
     let mut library = Library::new(SqliteStore::open(&db)?);
@@ -19,7 +82,7 @@ fn opening_is_read_only_and_new_projects_activate_without_touching_library_setti
     let dir = tempfile::tempdir()?;
     let (store, a, b) = fixture(dir.path())?;
     assert_eq!(store.load()?, Catalog::default());
-    assert!(!store.dir.exists());
+    assert!(!store.registry.projects.exists());
     let db = &store.registry.db;
     assert!(SqliteStore::export_identity(db).is_err());
     let path = dir.path().join("references.json");

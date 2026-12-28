@@ -99,6 +99,14 @@ pub(crate) fn publish(db: &Path, target: &str, ids: &[ReferenceId]) -> Outcome<P
     Store::at(&config::config_dir(), db)?.publish(target, ids)
 }
 
+/// A recreated file remains reserved by its project even if its bytes match.
+pub(super) fn owns(registry: &Registry, path: &Path) -> Outcome<bool> {
+    let store = Store {
+        registry: registry.clone(),
+    };
+    Ok(store.load()?.projects.iter().any(|p| p.path == path))
+}
+
 fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.trim() == name
@@ -147,31 +155,42 @@ impl Catalog {
 // Backups detach the instance, and a restored library cannot grant writes.
 struct Store {
     registry: Registry,
-    dir: PathBuf,
 }
 
 impl Store {
     fn at(root: &Path, db: &Path) -> Outcome<Self> {
-        let registry = Registry::at(root, db)?;
-        let dir = root
-            .join("projects")
-            .join(registry.file.file_stem().ok_or(LOCAL)?);
-        Ok(Self { registry, dir })
+        Ok(Self {
+            registry: Registry::at(root, db)?,
+        })
     }
 
     fn catalog_path(&self) -> Outcome<PathBuf> {
         let token = SqliteStore::export_identity(&self.registry.db).map_err(|_| LIBRARY)?;
-        Ok(self.dir.join(format!("{token}.json")))
+        Ok(self.registry.projects.join(format!("{token}.json")))
     }
 
     fn load(&self) -> Outcome<Catalog> {
-        if !self.dir.try_exists().map_err(|_| LOCAL)? {
+        if !self.registry.projects.try_exists().map_err(|_| LOCAL)? {
             return Ok(Catalog::default());
         }
+        let _lock = self.lock()?;
         self.read(&self.catalog_path()?)
     }
 
     fn read(&self, path: &Path) -> Outcome<Catalog> {
+        // The previous writer may have published the bibliography but failed
+        // the catalog rename. Recover only the exact bytes, never replay I/O.
+        let pending = path.with_extension("pending");
+        if let Some(json) = config::legacy_text(&pending, LIMIT).map_err(|_| LOCAL)? {
+            let next: Catalog = serde_json::from_str(&json).map_err(|_| LOCAL)?;
+            next.validate()?;
+            let output = next.active().ok_or(LOCAL)?;
+            if unchanged(&output.path, &output.digest).is_ok() {
+                fs::rename(pending, path).map_err(|_| LOCAL)?;
+                return Ok(next);
+            }
+            fs::remove_file(pending).map_err(|_| LOCAL)?;
+        }
         let Some(json) = config::legacy_text(path, LIMIT).map_err(|_| LOCAL)? else {
             return Ok(Catalog::default());
         };
@@ -181,37 +200,55 @@ impl Store {
     }
 
     fn lock(&self) -> Outcome<fs::File> {
-        fs::create_dir_all(&self.dir).map_err(|_| LOCAL)?;
+        fs::create_dir_all(&self.registry.projects).map_err(|_| LOCAL)?;
         let lock = fs::File::options()
             .create(true)
             .truncate(false)
             .write(true)
-            .open(self.dir.join("projects.lock"))
+            .open(self.registry.projects.join("projects.lock"))
             .map_err(|_| LOCAL)?;
         lock.try_lock().map_err(|_| LOCAL)?;
         Ok(lock)
     }
 
-    // Serialize, bound and sync the next registry before touching a bibliography.
+    fn stage(&self, path: &Path, catalog: &Catalog) -> Outcome<tempfile::NamedTempFile> {
+        catalog.validate()?;
+        let data = serde_json::to_vec(catalog).map_err(|_| LOCAL)?;
+        if data.len() as u64 > LIMIT {
+            return Err(LOCAL);
+        }
+        let mut temp =
+            tempfile::NamedTempFile::new_in(&self.registry.projects).map_err(|_| LOCAL)?;
+        temp.write_all(&data).map_err(|_| LOCAL)?;
+        temp.as_file().sync_all().map_err(|_| LOCAL)?;
+        if self.catalog_path()? != path {
+            return Err(LIBRARY);
+        }
+        Ok(temp)
+    }
+
+    // Journal updates before publishing. For the first empty file, acquire
+    // ownership by exclusive creation first: an unrelated empty file must
+    // never authorize subsequent writes after a crash.
     fn commit(
         &self,
         path: &Path,
         catalog: &Catalog,
         write: impl FnOnce() -> Outcome<()>,
     ) -> Outcome<()> {
-        catalog.validate()?;
-        let data = serde_json::to_vec(catalog).map_err(|_| LOCAL)?;
-        if data.len() as u64 > LIMIT {
-            return Err(LOCAL);
+        let temp = self.stage(path, catalog)?;
+        let pending = path.with_extension("pending");
+        if catalog.active().ok_or(LOCAL)?.ids.is_empty() {
+            write()?;
+            temp.persist_noclobber(&pending).map_err(|_| LOCAL)?;
+        } else {
+            temp.persist_noclobber(&pending).map_err(|_| LOCAL)?;
+            if let Err(error) = write() {
+                fs::remove_file(&pending).map_err(|_| LOCAL)?;
+                return Err(error);
+            }
         }
-        let mut temp = tempfile::NamedTempFile::new_in(&self.dir).map_err(|_| LOCAL)?;
-        temp.write_all(&data).map_err(|_| LOCAL)?;
-        temp.as_file().sync_all().map_err(|_| LOCAL)?;
-        if self.catalog_path()? != path {
-            return Err(LIBRARY);
-        }
-        write()?;
-        temp.persist(path).map_err(|_| LOCAL)?;
+        fs::rename(pending, path).map_err(|_| LOCAL)?;
         Ok(())
     }
 
@@ -286,7 +323,7 @@ impl Store {
     }
 
     fn select(&self, name: Option<&str>) -> Outcome<Catalog> {
-        if name.is_none() && !self.dir.try_exists().map_err(|_| LOCAL)? {
+        if name.is_none() && !self.registry.projects.try_exists().map_err(|_| LOCAL)? {
             return Ok(Catalog::default());
         }
         let file = self.catalog_path()?;
@@ -296,7 +333,9 @@ impl Store {
             return Err(CHANGED);
         }
         catalog.active = name.map(str::to_owned);
-        self.commit(&file, &catalog, || Ok(()))?;
+        self.stage(&file, &catalog)?
+            .persist(&file)
+            .map_err(|_| LOCAL)?;
         Ok(catalog)
     }
 
@@ -315,6 +354,9 @@ impl Store {
             .iter_mut()
             .find(|p| p.name == target)
             .ok_or(CHANGED)?;
+        if self.registry.list()?.iter().any(|link| link.path == p.path) {
+            return Err(LOCAL);
+        }
         unchanged(&p.path, &p.digest)?;
         let previous = p.ids.len();
         let mut members = p.ids.iter().copied().collect::<HashSet<_>>();
