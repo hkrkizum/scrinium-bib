@@ -204,7 +204,9 @@ def reopen(desktop, *, track=False):
 
 def transfer_list(desktop):
     """Review a list with two sites and add its one work to a new project."""
-    target = desktop.db.with_name("list.json")
+    target = desktop.db.with_name(
+        "citation-list-transfer-with-a-wrapped-bibliography-path.json"
+    )
     library = desktop.db.with_name("library.toml")
     tracked = desktop.db.with_name("references.json")
     original = tomllib.loads(library.read_text(encoding="utf-8"))["papers"]
@@ -248,13 +250,31 @@ def transfer_list(desktop):
     )
     desktop.copy("untouched")
     desktop.click(100, 862)
-    desktop.wait(
-        "project change preview",
-        lambda: max(desktop.pixels(925, 641, 3, 8)) < 175,
-    )
+    # The project path can wrap, moving the footer of the centered dialog.
+    # Locate the enabled Update button by its solid navy fill above/below
+    # the label. A disabled button or a line of blue text must not qualify.
+    button_y = None
+
+    def review_ready():
+        nonlocal button_y
+        top, width, height = 600, 110, 130
+        image = desktop.pixels(910, top, width, height)
+        stride = width * 3
+        navy = bytes.fromhex("00468b")
+        rows = [
+            y
+            for y in range(height)
+            if image[y * stride : (y + 1) * stride].count(navy) >= 60
+        ]
+        if rows and 18 <= rows[-1] - rows[0] <= 26:
+            button_y = top + (rows[0] + rows[-1]) // 2
+            return True
+        return False
+
+    desktop.wait("project change preview", review_ready)
     if json.loads(target.read_bytes()):
         raise AssertionError("Published before confirming")
-    desktop.click(965, 648)
+    desktop.click(965, button_y)
     desktop.wait("one distinct work", lambda: bool(json.loads(target.read_bytes())))
     desktop.wait("list still open", lambda: preview_enabled(desktop))
     if target.read_bytes() != output or tracked.read_bytes() != output:
