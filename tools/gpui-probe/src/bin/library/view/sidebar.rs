@@ -392,7 +392,17 @@ impl LibraryView {
                     )
                     .child(self.label_section(LabelKind::Collection, cx))
                     .child(self.label_section(LabelKind::Tag, cx))
-                    .child(self.project_sidebar(cx)),
+                    .child(self.project_sidebar(cx))
+                    .child(
+                        Button::new("sidebar-lists")
+                            .ghost()
+                            .icon(IconName::BookMarked)
+                            .label(crate::styles::text::label("paper-open"))
+                            .disabled(self.unavailable)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_citation_lists(window, cx)
+                            })),
+                    ),
             )
             .child(self.label_controls(cx))
     }

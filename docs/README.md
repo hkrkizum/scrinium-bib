@@ -14,7 +14,7 @@
 | 原稿に引用を入れる | [文献ごとのプレビュー](output-styles-ja.md#文献詳細で書式を試す) · [引用と参考文献](output-styles-ja.md) · [投稿前の確認](output-styles-ja.md#投稿前に全件を確認する) |
 | Word 原稿の引用を比較して書き出す | [保存した DOCX を整形する](writing-ja.md#保存した-docx-を整形する) |
 | Quarto で論文を書く | [執筆先の設定と引用時の書誌更新](writing-ja.md#quarto-の執筆先を設定する) · [一括出力](writing-ja.md#quarto-で引用する) |
-| 候補を保存して執筆を再開する | [保存ビュー](writing-ja.md#検索範囲と列を保存する) · [原稿を保存する](writing-ja.md#原稿を保存する) |
+| 候補を保存して執筆を再開する | [保存ビュー](writing-ja.md#検索範囲と列を保存する) · [引用リストを保存する](writing-ja.md#引用リストを保存する) |
 | 投稿先の指定に合わせる | [書式の検索と編集](style-editing-ja.md) · [誌名辞書](style-editing-ja.md#誌名辞書で略称を使い分ける) |
 | データを保護する | [自動保存と完全バックアップ](settings-ja.md#自動保存と完全バックアップ) · [別の場所への復元](settings-ja.md#別の場所へ復元する) |
 

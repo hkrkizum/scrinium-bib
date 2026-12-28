@@ -5,7 +5,7 @@ use super::{
 };
 use gpui::{Bounds, Context, Window, WindowBounds, WindowOptions, prelude::*, px, size};
 use gpui_kit::component::{
-    Sizable as _,
+    Sizable as _, WindowExt as _,
     button::Button,
     menu::{DropdownMenu as _, PopupMenuItem},
 };
@@ -128,6 +128,12 @@ impl LibraryView {
                         },
                     ),
                 );
+                let lists = view.clone();
+                menu = menu.item(PopupMenuItem::new(label("paper-manager")).on_click(
+                    move |_, window, cx| {
+                        lists.update(cx, |this, cx| this.open_citation_lists(window, cx));
+                    },
+                ));
                 let ids = std::rc::Rc::new(main.style_ids(None));
                 menu = menu.separator().label(label("styles-keys"));
                 for (key, formatted) in [("copy-key", false), ("copy-citation", true)] {
@@ -211,6 +217,11 @@ impl LibraryView {
         self.open_output(Vec::new(), None, window, cx);
     }
 
+    /// Start a list from the current selection or resume the open working copy.
+    pub(crate) fn open_citation_lists(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_manager(self.style_ids(None), None, true, window, cx);
+    }
+
     pub(super) fn open_batch(
         &mut self,
         ids: Vec<ReferenceId>,
@@ -228,6 +239,17 @@ impl LibraryView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_manager(ids, batch, false, window, cx);
+    }
+
+    fn open_manager(
+        &mut self,
+        ids: Vec<ReferenceId>,
+        batch: Option<super::batch::Source>,
+        lists: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.style_session.opening {
             return;
         }
@@ -237,8 +259,16 @@ impl LibraryView {
             && handle
                 .update(cx, |_, w, cx| {
                     w.activate_window();
-                    if manuscript_requested(&ids, batch.is_some()) {
-                        entity.update(cx, |this, cx| {
+                    entity.update(cx, |this, cx| {
+                        if w.has_active_dialog(cx) || this.editor.is_some() || this.plan.is_some() {
+                            this.status = label("styles-reload-blocked").into();
+                            cx.notify();
+                            return;
+                        }
+                        this.switch_mode(lists, w, cx);
+                        // Reopening a list must never replace a working copy with
+                        // whatever happens to be selected in the library.
+                        if (!lists || this.sample) && manuscript_requested(&ids, batch.is_some()) {
                             this.reload(
                                 ids.clone(),
                                 selection.clone(),
@@ -247,8 +277,8 @@ impl LibraryView {
                                 w,
                                 cx,
                             )
-                        });
-                    }
+                        }
+                    });
                 })
                 .is_ok()
         {
@@ -269,7 +299,6 @@ impl LibraryView {
             ..crate::window_options()
         };
         let opening = gpui_kit::open_window(options, cx, move |w, cx| {
-            w.set_window_title(label("style-manager"));
             let view = cx.new(|cx| Manager::new(owner, main, db, choice, w, cx));
             let closing = view.downgrade();
             w.on_window_should_close(cx, move |window, cx| {
@@ -278,6 +307,7 @@ impl LibraryView {
                     .is_none_or(|view| view.update(cx, |this, cx| this.allow_close(window, cx)))
             });
             view.update(cx, |this, cx| {
+                this.switch_mode(lists, w, cx);
                 this.reload(ids, selection, batch, Reload::Launch, w, cx)
             });
             view
@@ -297,5 +327,13 @@ impl LibraryView {
             });
         })
         .detach();
+    }
+}
+
+impl Manager {
+    pub(super) fn switch_mode(&mut self, lists: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.list_mode = lists;
+        window.set_window_title(label(if lists { "paper-open" } else { "style-manager" }));
+        cx.notify();
     }
 }

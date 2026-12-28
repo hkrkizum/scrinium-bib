@@ -19,6 +19,19 @@ pub(super) struct Manuscript {
     pub(super) removed: Vec<String>,
 }
 
+impl Manuscript {
+    /// Start an appended selection in its own citation site. Already cited
+    /// works keep their sites and the first addition becomes the focus.
+    pub(super) fn separate_additions(&mut self) {
+        if !self.added.is_empty() {
+            self.item = self.works.len() - self.added.len();
+            if self.item > 0 {
+                self.sites.insert(self.item);
+            }
+        }
+    }
+}
+
 /// Preserve first occurrence order when the persistence and rendering APIs
 /// need one record per ID. Conflicting copies must never be silently combined.
 pub(super) fn distinct(works: &[Reference]) -> Option<Cow<'_, [Reference]>> {

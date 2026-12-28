@@ -47,7 +47,7 @@ impl Manager {
         picker(button, choices, cx).into_any_element()
     }
 
-    fn language(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn language(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let mut choices = Vec::new();
         let mut current = label("style-auto");
         for (locale, name) in [
@@ -113,7 +113,7 @@ impl Manager {
             .into_any_element()
     }
 
-    fn order(&self, cx: &Context<Self>) -> Div {
+    pub(super) fn order(&self, cx: &Context<Self>) -> Div {
         let index = self.item;
         let count = self.works.len();
         let entity = cx.entity();
@@ -360,7 +360,7 @@ impl Manager {
             )
     }
 
-    fn output_menu(&self, save: bool, cx: &Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn output_menu(&self, save: bool, cx: &Context<Self>) -> impl IntoElement + use<> {
         let key = if save { "style-save" } else { "style-copy" };
         let manager = cx.entity();
         let disabled = self.busy || self.preview.is_none();
