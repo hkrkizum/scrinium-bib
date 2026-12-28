@@ -1,8 +1,7 @@
 //! Shared formatting boundary for editors with independently addressable ranges.
 //! Hosts resolve library identities before calling this module. It never edits a file.
 use crate::{Cite, RichText, Run, Warning, engine};
-use reference_domain::{Reference, ReferenceId};
-use std::collections::HashSet;
+use reference_domain::{Reference, ReferenceId, citation_sites};
 
 /// One occurrence in document order. The host assigns a unique, nonzero
 /// range ID; moving the range does not change the works it references.
@@ -54,23 +53,19 @@ pub fn render(
     sources: &[Reference],
     sites: &[Site],
 ) -> Result<Layout, Error> {
-    let mut ranges = HashSet::new();
     if sites.is_empty() {
         return Err(Error::InvalidSite);
     }
-    let mut groups = Vec::with_capacity(sites.len());
-    for site in sites {
-        let mut members = HashSet::new();
-        if site.id == 0
-            || !ranges.insert(site.id)
-            || site.items.is_empty()
-            || site.items.iter().any(|item| !members.insert(item.id))
-        {
-            return Err(Error::InvalidSite);
-        }
-        groups.push(site.items.clone());
+    let plan = citation_sites::plan(
+        sites.iter().map(|site| (site.id, site.items.clone())),
+        |item| item.id,
+    )
+    .ok_or(Error::InvalidSite)?;
+    let result = engine::render(style, locale, sources, &plan.groups)?;
+    // CSL may sort the entries but must still emit one per distinct work.
+    if result.bibliography_ids.len() != plan.first_use.len() {
+        return Err(Error::InvalidSite);
     }
-    let result = engine::render(style, locale, sources, &groups)?;
     if result
         .warnings
         .iter()

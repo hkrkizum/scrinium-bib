@@ -411,3 +411,27 @@ fn cluster_plans_all_records_before_arming_a_single_edit() -> Result<(), Blocked
     session.confirm(1)?;
     Ok(())
 }
+
+#[test]
+fn native_sites_keep_group_order_original_tags_and_distinct_repeated_fields() -> Result<(), Blocked>
+{
+    let mut doc = aba();
+    doc.citations = vec![
+        (0, "SCR2".into()),
+        (0, "SCR1".into()),
+        (u32::MAX, "scr2".into()),
+    ];
+    let sites = doc.citation_sites()?;
+    assert_eq!(sites.groups, [vec!["SCR2", "SCR1"], vec!["scr2"]]);
+    assert_eq!(sites.first_use, ["SCR2", "SCR1"]);
+    assert_eq!(plan(&doc, Operation::Refresh)?.cited_tags, sites.first_use);
+    doc.start = 0;
+    doc.end = 0;
+    assert_eq!(
+        plan(&doc, Operation::Insert(record(1)))?.cited_tags,
+        ["SCR1", "SCR2"]
+    );
+    doc.citations[2].0 = 0;
+    assert_eq!(doc.citation_sites(), Err(Blocked::UnsupportedFields));
+    Ok(())
+}

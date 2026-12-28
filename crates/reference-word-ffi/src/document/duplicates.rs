@@ -15,8 +15,15 @@ impl<T: Automation> Scan<T> {
     // Called only after the session planner validated all tags and bindings.
     fn duplicates(&self) -> Result<Vec<Duplicate>, Blocked> {
         let snapshot = self.resolve()?;
-        let used: HashSet<_> = snapshot.citations.iter().map(|(_, t)| t.as_str()).collect();
-        let folded: HashSet<_> = used.iter().map(|tag| tag.to_ascii_lowercase()).collect();
+        let sites = snapshot.citation_sites()?;
+        // Protect every spelling of a cited tag, but require an exact native
+        // match before treating the retained copy as authoritative.
+        let used: HashSet<_> = sites.groups.into_iter().flatten().collect();
+        let folded: HashSet<_> = sites
+            .first_use
+            .iter()
+            .map(|tag| tag.to_ascii_lowercase())
+            .collect();
         let mut groups = HashMap::new();
         for (index, source) in snapshot.sources.iter().enumerate() {
             if source.managed.is_some() {

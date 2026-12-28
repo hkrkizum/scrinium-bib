@@ -1,5 +1,6 @@
 //! Domain rules shared by the desktop and CLI, independent of GUI, COM and storage.
 
+pub mod citation_sites;
 mod kind;
 
 pub use crate::kind::{ReferenceKind, field_name_ja, metadata_keys};
