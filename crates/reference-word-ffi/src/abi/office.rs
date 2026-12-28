@@ -128,6 +128,11 @@ impl Automation for Object {
         Ok(())
     }
 
+    fn delete_source(&self, live: &Cell<bool>) -> Result<(), Failure> {
+        self.write(live, "Delete", DISPATCH_METHOD, &mut [])?;
+        Ok(())
+    }
+
     fn add_field(
         &self,
         range: &Self,

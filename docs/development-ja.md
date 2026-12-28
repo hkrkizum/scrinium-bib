@@ -268,9 +268,11 @@ Windows ネイティブでの GPU・IME・Word COM の確認は別途行いま�
 
 ## Word 連携の試作を検査する
 
-対象は Windows 11 x64 とデスクトップ版 Word x64 です。**試験版は文書の内容を変更できます。** Word 実機の受入試験は未実施です。通常のアプリや配布用 ZIP には試作用 DLL を含めていません。[検証記録と制約](internal/word-20-results-ja.md)も確認してください。
+対象は Windows 11 x64 とデスクトップ版 Word x64 です。**試験版は文書の内容を変更できます。** 実機の受入試験は進行中です。通常のアプリや配布用 ZIP には試作用 DLL を含めていません。[検証記録と制約](internal/word-20-results-ja.md)も確認してください。
 
 [文書の判定と操作計画](../crates/reference-word/src/lib.rs)は本体のワークスペースにあり，Word なしでテストできます。独立した [COM アダプター](../crates/reference-word-ffi/Cargo.toml) は既定で `unsafe` を拒否し，`src/abi/` だけに例外を設けます。[規約](../AGENTS.md)に従い，例外の範囲と Windows 向けの Clippy を確認してください。
+
+[Word 実機の自動試験](word-e2e-ja.md)では，白紙から引用を 3 箇所に挿入し，文献一覧を更新して，保存後に Word を再起動します。Windows では `mise run word:qa -- --word-e2e`，WSL の全体検査では `mise run QA-full -- --word-e2e` を使います。フラグを省略すると Office は起動しません。
 
 ### ビルドと自動試験
 

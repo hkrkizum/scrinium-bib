@@ -3,6 +3,7 @@
 //! Never execute a plan twice, even if a call returns an ambiguous result.
 
 pub mod field;
+pub mod native_controls;
 pub mod protocol;
 pub mod xml;
 
@@ -378,12 +379,22 @@ impl Snapshot {
     /// Check the target story, selection, document permissions and citation mode.
     /// The same checks run again on the live read before every edit.
     pub fn check_access(&self) -> Result<(), Blocked> {
+        self.check_readback()?;
+        if self.start != self.end {
+            return Err(Blocked::Selection);
+        }
+        Ok(())
+    }
+
+    /// Check document safety without requiring a new insertion point.
+    /// Word may select the result of Fields.Add. This does not authorize
+    /// an insertion, a new plan or the replacement of a selection.
+    pub fn check_readback(&self) -> Result<(), Blocked> {
         for (condition, reason) in [
             (self.document_id.trim().is_empty(), Blocked::NoDocument),
             (self.read_only, Blocked::ReadOnly),
             (self.protected, Blocked::Protected),
             (!self.main_body, Blocked::OutsideBody),
-            (self.start != self.end, Blocked::Selection),
             (self.tracked_changes, Blocked::TrackedChanges),
             (self.cwyw, Blocked::Cwyw),
             (self.other_bibliography, Blocked::OtherBibliography),

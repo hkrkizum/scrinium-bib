@@ -65,12 +65,18 @@ fn foreign_or_unclassified_fields_are_not_updated() {
 // No unlisted read or write is accepted.
 #[derive(Default)]
 struct Sheet {
+    reported_cited: Cell<Option<bool>>,
+    controls: Cell<bool>,
+    implicit: Cell<bool>,
+    shift: Cell<i32>,
     position: Cell<Option<i32>>,
     live: std::rc::Rc<Cell<bool>>,
     reason: Cell<&'static str>,
     sources: std::cell::RefCell<Vec<String>>,
     fields: std::cell::RefCell<Vec<String>>,
     updates: std::cell::RefCell<Vec<usize>>,
+    removals: Cell<usize>,
+    rendered_titles: RefCell<Vec<String>>,
 }
 
 #[derive(Clone)]
@@ -91,6 +97,27 @@ impl Fake {
             index: 0,
         }
     }
+    // Model the R3 host: the native list includes uncited sources. Keep
+    // its cached result independent of Sources until a field is updated.
+    fn render_list(&self) {
+        let titles = self
+            .sheet
+            .sources
+            .borrow()
+            .iter()
+            .filter_map(|raw| {
+                let item = xml::work(raw).ok()?;
+                Some(
+                    item.reference(item.record().reference_id)
+                        .ok()?
+                        .bibliography
+                        .title,
+                )
+            })
+            .collect();
+        self.sheet.rendered_titles.replace(titles);
+    }
+
     fn at(&self, key: &'static str) -> Self {
         Self {
             kind: key,
@@ -117,6 +144,9 @@ impl Properties for Fake {
             ) => key,
             ("Selection" | "ActiveWindow", "Document") => "ActiveDocument",
             ("Selection", "Range") => "cursor",
+            ("ActiveDocument", "Content") => "body",
+            ("control", "Range") => "control-range",
+            ("control-range", "Fields") => "control-fields",
             (
                 "ActiveDocument",
                 "StoryRanges" | "ContentControls" | "Bibliography" | "Fields" | "Revisions",
@@ -125,6 +155,8 @@ impl Properties for Fake {
             ("body" | "header" | "next", "Fields" | "Revisions" | "ContentControls") => {
                 if self.kind != "body" && key == "Fields" {
                     "other_fields"
+                } else if self.kind != "body" && key == "ContentControls" {
+                    "other-controls"
                 } else if self.kind == "next" && key == "Revisions" {
                     "tail_changes"
                 } else {
@@ -132,10 +164,11 @@ impl Properties for Fake {
                 }
             }
             ("field", "Code") => "code",
+            ("returned-field", "Code") => "returned-code",
             ("phantom", "Code") => "phantom-code",
             ("field", "Result") => "result",
             ("code" | "result", "Fields") => "nested",
-            ("code" | "result", "Document") => "ActiveDocument",
+            ("code" | "result" | "returned-code", "Document") => "ActiveDocument",
             _ => return Err(Failure::InvalidValue),
         }))
     }
@@ -146,11 +179,25 @@ impl Properties for Fake {
             }
             ("Documents", "Count") => 1,
             ("StoryRanges", "Count") => 2,
+            ("Fields", "Count") if self.sheet.reason.get() == "delayed-fields" => 0,
             ("Fields", "Count") => self.sheet.fields.borrow().len() as i32,
             ("Sources", "Count") => self.sheet.sources.borrow().len() as i32,
+            ("ContentControls", "Count") if self.sheet.controls.get() => {
+                self.sheet.fields.borrow().len() as i32
+            }
             ("ContentControls", "Count") => i32::from(self.sheet.reason.get() == "wrapped"),
+            ("other-controls", "Count") => 0,
+            ("control-fields", "Count") => 1,
+            ("control-range", "StoryType") => 1,
             ("other_fields" | "nested" | "Revisions", "Count") => 0,
-            ("code", "Start") => 6 + self.index as i32 * 10,
+            ("code", "Start") => 6 + self.index as i32 * 10 + self.sheet.shift.get(),
+            ("returned-code", "Start") => {
+                if self.sheet.reason.get() == "returned-other-position" {
+                    26
+                } else {
+                    6
+                }
+            }
             ("code", "End") => 9 + self.index as i32 * 10,
             ("result", "Start") => {
                 if self.sheet.reason.get() == "ambiguous" {
@@ -166,21 +213,25 @@ impl Properties for Fake {
                     14 + self.index as i32 * 10
                 }
             }
-            ("code" | "result", "StoryType") => 1,
+            ("code" | "result" | "returned-code", "StoryType") => 1,
             ("tail_changes", "Count") => i32::from(self.sheet.reason.get() == "revision"),
             ("body" | "Selection" | "cursor", "StoryType") => 1,
             ("header" | "next", "StoryType") => 7,
             ("body" | "header" | "next", "Start") => 0,
             ("body" | "header" | "next", "End") => 100,
+            ("Selection", "End") if self.sheet.reason.get() == "selected-result" => {
+                4 + self.sheet.fields.borrow().len() as i32 * 10
+            }
             ("Selection" | "cursor", "Start" | "End") => self
                 .sheet
                 .position
                 .get()
                 .unwrap_or_else(|| 5 + self.sheet.fields.borrow().len() as i32 * 10),
+            ("Selection", "Type") if self.sheet.reason.get() == "selected-result" => 2,
             ("Selection", "Type") => 1,
             ("ActiveDocument", "ProtectionType") => -1,
             ("phantom", "Type") => BIBLIOGRAPHY,
-            ("field", "Type") => {
+            ("field" | "returned-field", "Type") => {
                 if self.sheet.fields.borrow()[self.index].contains("CITATION") {
                     CITATION
                 } else {
@@ -193,11 +244,22 @@ impl Properties for Fake {
     fn flag(&self, key: &'static str) -> Result<bool, Failure> {
         match (self.kind, key) {
             ("ActiveDocument", "ReadOnly" | "TrackRevisions") => Ok(false),
+            ("control", "LockContents" | "LockContentControl") => {
+                Ok(self.sheet.reason.get() == "locked-control")
+            }
             ("field", "Locked") => Ok(matches!(
                 (self.index, self.sheet.reason.get()),
                 (0, "locked-citation") | (1, "locked-bibliography") | (_, "locked-all")
             )),
             ("source", "Cited") => {
+                if self.sheet.reason.get() == "move-before-removal" && self.index == 2 {
+                    self.sheet.reason.set("after-source-scan");
+                } else if self.sheet.reason.get() == "after-source-scan" && self.index == 0 {
+                    self.sheet.position.set(Some(73));
+                }
+                if let Some(value) = self.sheet.reported_cited.get() {
+                    return Ok(value);
+                }
                 let source = xml::parse_source(&self.sheet.sources.borrow()[self.index])
                     .map_err(|_| Failure::InvalidValue)?;
                 Ok(self.sheet.fields.borrow().iter().any(|code| {
@@ -229,6 +291,28 @@ impl Properties for Fake {
 impl Automation for Fake {
     fn text(&self, key: &'static str) -> Result<String, Failure> {
         match (self.kind, key) {
+            ("control", "ID") => Ok((self.index + 1).to_string()),
+            ("body", "WordOpenXML") => {
+                let mut body = String::new();
+                for (i, code) in self.sheet.fields.borrow().iter().enumerate() {
+                    if !self.sheet.controls.get() && !self.sheet.implicit.get() {
+                        body.push_str(&format!(r#"<w:fldSimple w:instr="{code}"/>"#));
+                        continue;
+                    }
+                    let kind = if self.sheet.reason.get() == "wrapped" {
+                        "richText"
+                    } else if code.contains("CITATION") {
+                        "citation"
+                    } else {
+                        "bibliography"
+                    };
+                    let id = i + 1;
+                    body.push_str(&format!(r#"<w:sdt><w:sdtPr><w:id w:val="{id}"/><w:{kind}/></w:sdtPr><w:sdtContent><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>{code}</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>[Kiri, 2024]</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:sdtContent></w:sdt>"#));
+                }
+                Ok(format!(
+                    r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p>{body}</w:p></w:body></w:document>"#
+                ))
+            }
             ("body" | "header" | "next", "Text") => Ok(if self.sheet.reason.get() == "changed" {
                 "changed"
             } else {
@@ -237,6 +321,7 @@ impl Automation for Fake {
             .into()),
             ("phantom-code", "Text") => Ok(" BIBLIOGRAPHY ".into()),
             ("code", "Text") => Ok(self.sheet.fields.borrow()[self.index].clone()),
+            ("returned-code", "Text") => Ok(" CITATION SCR1 ".into()),
             ("Bibliography", "BibliographyStyle") => Ok(if self.sheet.reason.get() == "style" {
                 "APA"
             } else {
@@ -248,9 +333,13 @@ impl Automation for Fake {
         }
     }
     fn item(&self, index: u32) -> Result<Self, Failure> {
+        if self.kind == "control-fields" && index == 1 {
+            return Ok(self.at("field"));
+        }
         Ok(Self {
             kind: match self.kind {
                 "Fields" => "field",
+                "ContentControls" => "control",
                 "Sources" => "source",
                 _ => return Err(Failure::InvalidValue),
             },
@@ -265,6 +354,12 @@ impl Automation for Fake {
         Ok((self.kind == "header").then(|| self.at("next")))
     }
     fn inside(&self, info: i32) -> Result<bool, Failure> {
+        if self.sheet.reason.get() == "after-source-scan" {
+            return Ok(false);
+        }
+        if self.sheet.reason.get() == "in-list" {
+            return Ok(matches!(info, 42 | 45));
+        }
         let Some(position) = self.sheet.position.get() else {
             return Ok(info == 43 && self.sheet.reason.get() == "inside");
         };
@@ -272,6 +367,7 @@ impl Automation for Fake {
             43 => true,
             44 => (6..10).contains(&(position % 10)),
             45 => (0..5).contains(&(position % 10)),
+            46 => self.sheet.controls.get() || self.sheet.implicit.get(),
             _ => false,
         })
     }
@@ -281,6 +377,18 @@ impl Automation for Fake {
         self.sheet.sources.borrow_mut().push(xml.to_string());
         if self.sheet.reason.get() == "disconnect-during-add" {
             self.sheet.live.set(false);
+        }
+        Ok(())
+    }
+    fn delete_source(&self, live: &Cell<bool>) -> Result<(), Failure> {
+        assert!(live.get());
+        assert_eq!(self.kind, "source");
+        self.sheet.removals.set(self.sheet.removals.get() + 1);
+        if self.sheet.reason.get() != "ignored-removal" {
+            self.sheet.sources.borrow_mut().remove(self.index);
+        }
+        if self.sheet.reason.get() == "interrupted-removal" {
+            return Err(Failure::Changed);
         }
         Ok(())
     }
@@ -301,11 +409,29 @@ impl Automation for Fake {
         let mut fields = self.sheet.fields.borrow_mut();
         if self.sheet.reason.get() != "no-op" {
             fields.push(code);
+            if kind == BIBLIOGRAPHY {
+                self.render_list();
+            }
+            let position = fields.len() as i32 * 10;
+            match self.sheet.reason.get() {
+                "leave-caret" => self.sheet.position.set(Some(position + 2)),
+                "select-result" => {
+                    self.sheet.position.set(Some(position));
+                    self.sheet.reason.set("selected-result");
+                }
+                "leave-in-list" => self.sheet.reason.set("in-list"),
+                "switch-after-field" => self.sheet.reason.set("switched"),
+                _ => (),
+            }
         } else {
             return Ok(self.at("phantom"));
         }
         Ok(Self {
-            kind: "field",
+            kind: if self.sheet.reason.get().starts_with("returned-") {
+                "returned-field"
+            } else {
+                "field"
+            },
             index: fields.len() - 1,
             ..self.clone()
         })
@@ -314,7 +440,14 @@ impl Automation for Fake {
         assert!(live.get());
         assert_eq!(self.kind, "field");
         self.sheet.updates.borrow_mut().push(self.index);
+        if self.sheet.fields.borrow()[self.index].contains("BIBLIOGRAPHY") {
+            self.render_list();
+        }
         match self.sheet.reason.get() {
+            "mutate-site" => self.sheet.fields.borrow_mut()[0] = " CITATION SCR2 ".into(),
+            "mutate-source" => {
+                self.sheet.sources.borrow_mut().reverse();
+            }
             "switch-during-update" => self.sheet.reason.set("switched"),
             "replace-during-update" => self.sheet.reason.set("replaced"),
             "protected-during-update" => self.sheet.reason.set("protected-view"),
@@ -498,6 +631,104 @@ fn work(id: i64, title: &str) -> Result<Work, Blocked> {
         },
     };
     Work::new("0123456789abcdef0123456789abcdef", &reference).map_err(|_| Blocked::MissingSource)
+}
+
+#[test]
+fn word_can_leave_the_caret_or_selection_in_the_field_it_just_added() -> Result<(), Interrupted> {
+    for reason in ["leave-caret", "select-result"] {
+        let app = Fake::app();
+        let mut session = Session::default();
+        for (id, source) in [(1, 1), (2, 2), (3, 1)] {
+            app.sheet.reason.set(reason);
+            app.sheet.position.set(None);
+            let target = Target::open(app.clone())?;
+            let before = target.snapshot()?;
+            commit(
+                &mut session,
+                id,
+                &target,
+                &before,
+                Action::Cite(Cluster {
+                    works: vec![work(source, "Book")?],
+                    options: Options::default(),
+                }),
+            )?;
+            let observed = target.recovery_snapshot()?;
+            assert_eq!(observed.citations.len(), id as usize);
+            assert_eq!(observed.sources.len(), (id as usize).min(2));
+            assert!(target.snapshot().is_err());
+            assert!(
+                target
+                    .apply(&Step::AddBibliography { at: 5 }, None)
+                    .is_err()
+            );
+        }
+        app.sheet.reason.set("leave-in-list");
+        app.sheet.position.set(None);
+        let target = Target::open(app.clone())?;
+        commit(
+            &mut session,
+            4,
+            &target,
+            &target.snapshot()?,
+            Action::Bibliography,
+        )?;
+        assert_eq!(target.recovery_snapshot()?.bibliographies, 1);
+        assert!(target.snapshot().is_err());
+        app.sheet.reason.set("select-result");
+        commit(
+            &mut session,
+            5,
+            &target,
+            &target.snapshot()?,
+            Action::Insert(work(2, "Book")?),
+        )?;
+        assert_eq!(*app.sheet.updates.borrow(), [3]);
+        assert_eq!(app.sheet.fields.borrow().len(), 5);
+    }
+    Ok(())
+}
+
+#[test]
+fn changed_window_after_fields_add_still_requires_manual_reconciliation() -> Result<(), Interrupted>
+{
+    let app = Fake::app();
+    app.sheet.reason.set("switch-after-field");
+    let target = Target::open(app.clone())?;
+    let mut session = Session::default();
+    let before = target.snapshot()?;
+    assert_eq!(
+        commit(
+            &mut session,
+            1,
+            &target,
+            &before,
+            Action::Insert(work(1, "A")?)
+        ),
+        Err(Interrupted {
+            cause: Blocked::DocumentChanged,
+            progress: Some((1, 2))
+        })
+    );
+    assert!(!target.awaiting_readback());
+    assert_eq!(target.recovery_snapshot(), Err(Blocked::DocumentChanged));
+    app.sheet.reason.set("inside");
+    assert_eq!(target.recovery_snapshot()?.citations.len(), 1);
+    assert_eq!(
+        commit(
+            &mut session,
+            2,
+            &target,
+            &before,
+            Action::Insert(work(1, "A")?)
+        ),
+        Err(Interrupted {
+            cause: Blocked::Reconcile(1),
+            progress: None
+        })
+    );
+    assert_eq!(app.sheet.fields.borrow().len(), 1);
+    Ok(())
 }
 
 #[test]
@@ -729,6 +960,370 @@ fn a_window_or_field_change_during_refresh_requires_reconciliation() -> Result<(
             })
         );
         assert_eq!(*app.sheet.updates.borrow(), [0]);
+    }
+    Ok(())
+}
+
+#[test]
+fn delayed_field_listing_can_only_trigger_one_read_and_never_a_second_write()
+-> Result<(), Interrupted> {
+    for (next, expected) in [
+        ("", Ok(())),
+        ("delayed-fields", Err(Blocked::UnsupportedFields)),
+        ("switched", Err(Blocked::DocumentChanged)),
+        ("protected-view", Err(Blocked::Protected)),
+        ("wrong-tag", Err(Blocked::DocumentChanged)),
+    ] {
+        let app = Fake::app();
+        app.sheet.reason.set("delayed-fields");
+        let a = work(1, "A")?;
+        app.sheet
+            .sources
+            .borrow_mut()
+            .push(a.source_xml("SCR1", None)?);
+        let mut session = Session::default();
+        let target = Target::open(app.clone())?;
+        let failure = commit(
+            &mut session,
+            1,
+            &target,
+            &target.snapshot()?,
+            Action::Insert(a),
+        );
+        assert_eq!(
+            failure,
+            Err(Interrupted {
+                cause: Blocked::UnsupportedFields,
+                progress: Some((0, 1))
+            })
+        );
+        assert!(target.awaiting_readback());
+        assert_eq!(target.diagnostic(), Some("CitedMismatch"));
+        app.sheet.reason.set(next);
+        if next == "wrong-tag" {
+            app.sheet.fields.borrow_mut()[0] = " CITATION OTHER ".to_string();
+        }
+        assert_eq!(target.recheck_insert(), expected);
+        assert!(!target.awaiting_readback());
+        assert!(target.recheck_insert().is_err());
+        assert_eq!(app.sheet.fields.borrow().len(), 1);
+        assert_eq!(app.sheet.sources.borrow().len(), 1);
+        assert!(app.sheet.updates.borrow().is_empty());
+        if expected.is_ok() {
+            session.confirm(1)?;
+            assert_eq!(target.snapshot()?.citations.len(), 1);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn at05_persistent_false_cited_accepts_verified_aba_after_first_source_add()
+-> Result<(), Interrupted> {
+    for controls in [false, true] {
+        let app = Fake::app();
+        app.sheet.controls.set(controls);
+        app.sheet.reported_cited.set(Some(false));
+        let mut session = Session::default();
+        let a = work(1, "A")?;
+        let b = work(2, "B")?;
+        for (id, action) in [
+            (
+                1,
+                Action::Cite(Cluster {
+                    works: vec![a.clone()],
+                    options: Options::default(),
+                }),
+            ),
+            (2, Action::Insert(b.clone())),
+            (3, Action::Insert(a.clone())),
+            (4, Action::Bibliography),
+            (5, Action::Refresh),
+            (6, Action::Refresh),
+        ] {
+            let target = Target::open(app.clone())?;
+            let before = target.snapshot()?;
+            commit(&mut session, id, &target, &before, action)?;
+            assert!(!target.awaiting_readback());
+            let counts = target.recovery_snapshot()?;
+            counts.check_readback()?;
+            assert_eq!(counts.citations.len(), (id as usize).min(3));
+            assert_eq!(counts.sources.len(), (id as usize).min(2));
+            assert_eq!(counts.bibliographies, u32::from(id >= 4));
+        }
+        let reopened = Target::open(app.clone())?;
+        let before = reopened.snapshot()?;
+        before.check_access()?;
+        assert_eq!(
+            before.citations,
+            [(5, "SCR1".into()), (15, "SCR2".into()), (25, "SCR1".into())]
+        );
+        app.sheet.reported_cited.set(None);
+        assert_eq!(reopened.snapshot()?, before);
+        app.sheet.reported_cited.set(Some(false));
+        app.sheet.position.set(Some(12));
+        let pdf = Target::open(app.clone())?.for_pdf();
+        assert_eq!(pdf.cluster(&pdf.snapshot()?)?.works[0].record(), a.record());
+        app.sheet.position.set(None);
+        app.sheet.fields.borrow_mut().remove(1);
+        commit(
+            &mut session,
+            7,
+            &reopened,
+            &reopened.snapshot()?,
+            Action::Refresh,
+        )?;
+        assert_eq!(reopened.snapshot()?.sources.len(), 2);
+        commit(
+            &mut session,
+            8,
+            &reopened,
+            &reopened.snapshot()?,
+            Action::Insert(b),
+        )?;
+        commit(
+            &mut session,
+            9,
+            &reopened,
+            &reopened.snapshot()?,
+            Action::Correct(work(1, "Updated")?),
+        )?;
+        let corrected = reopened.snapshot()?;
+        assert_eq!(corrected.citations.len(), 3);
+        assert_eq!(corrected.citations[0].1, "SCR1_2");
+        assert_eq!(corrected.citations[1].1, "SCR1_2");
+        assert_eq!(corrected.citations[2].1, "SCR2");
+    }
+    Ok(())
+}
+
+#[test]
+fn stale_cited_never_claims_manual_changed_or_ambiguous_sources() -> Result<(), Interrupted> {
+    let original = work(1, "Original")?.source_xml("SCR1", None)?;
+    let manual = original.replace("Scrinium:1:", "Manual:1:");
+    for (sources, codes) in [
+        (vec![manual], vec!["SCR1"]),
+        (vec![original.replace("Original", "Changed")], vec!["SCR1"]),
+        (vec![original.clone()], vec!["scr1"]),
+        (vec![original.clone()], vec!["SCR1", "scr1"]),
+        (
+            vec![original.clone(), work(2, "B")?.source_xml("scr1", None)?],
+            vec!["SCR1"],
+        ),
+    ] {
+        let app = Fake::app();
+        app.sheet.reported_cited.set(Some(false));
+        app.sheet.sources.replace(sources);
+        app.sheet
+            .fields
+            .replace(codes.iter().map(|s| format!(" CITATION {s} ")).collect());
+        let target = Target::open(app.clone())?;
+        assert_eq!(
+            target.recovery_snapshot()?.check_readback(),
+            Err(Blocked::UnsupportedFields)
+        );
+        assert_eq!(target.diagnostic(), Some("UnverifiedCitation"));
+        assert_eq!(
+            target.snapshot()?.check_access(),
+            Err(Blocked::UnsupportedFields)
+        );
+        assert!(!target.awaiting_readback());
+        assert!(app.sheet.updates.borrow().is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn cited_true_without_a_matching_body_field_remains_blocked() -> Result<(), Blocked> {
+    let app = Fake::app();
+    app.sheet.reported_cited.set(Some(true));
+    app.sheet
+        .sources
+        .borrow_mut()
+        .push(work(1, "A")?.source_xml("SCR1", None)?);
+    let target = Target::open(app.clone())?;
+    assert_eq!(
+        target.snapshot()?.check_access(),
+        Err(Blocked::UnsupportedFields)
+    );
+    assert_eq!(target.diagnostic(), Some("CitedMismatch"));
+    assert!(!target.awaiting_readback());
+    assert!(app.sheet.fields.borrow().is_empty());
+    Ok(())
+}
+
+#[test]
+fn failures_identify_controls_and_caret_without_disclosing_document_data() -> Result<(), Interrupted>
+{
+    let app = Fake::app();
+    let target = Target::open(app.clone())?;
+    commit(
+        &mut Session::default(),
+        1,
+        &target,
+        &target.snapshot()?,
+        Action::Insert(work(1, "A")?),
+    )?;
+    app.sheet.controls.set(true);
+    for (reason, code) in [
+        ("wrapped", "ControlXml"),
+        ("locked-control", "ControlLocked"),
+        ("inside", "CaretInField"),
+    ] {
+        app.sheet.reason.set(reason);
+        assert!(target.snapshot().and_then(|s| s.check_access()).is_err());
+        assert_eq!(target.diagnostic(), Some(code));
+        assert!(
+            include_str!("../messages.tsv")
+                .lines()
+                .any(|line| line.starts_with(&format!("{code}\t")))
+        );
+    }
+    app.sheet.reason.set("");
+    target.snapshot()?.check_access()?;
+    assert_eq!(target.diagnostic(), None);
+    Ok(())
+}
+
+#[test]
+fn at05_native_wrappers_allow_zero_of_one_case_without_duplicating_a() -> Result<(), Interrupted> {
+    for shift in [0, 1] {
+        let app = Fake::app();
+        app.sheet.controls.set(true);
+        app.sheet.shift.set(shift);
+        let a = work(1, "A")?;
+        app.sheet
+            .sources
+            .borrow_mut()
+            .push(a.source_xml("SCR1", None)?);
+        let mut session = Session::default();
+        for (i, action) in [
+            Action::Insert(a.clone()),
+            Action::Insert(work(2, "B")?),
+            Action::Insert(a),
+            Action::Bibliography,
+            Action::Refresh,
+            Action::Refresh,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            app.sheet.reason.set(if i < 3 { "leave-caret" } else { "" });
+            app.sheet.position.set(None);
+            let target = Target::open(app.clone())?;
+            commit(
+                &mut session,
+                i as u64 + 1,
+                &target,
+                &target.snapshot()?,
+                action,
+            )?;
+        }
+        let observed = Target::open(app.clone())?.snapshot()?;
+        assert_eq!(
+            (
+                observed.sources.len(),
+                observed.citations.len(),
+                observed.bibliographies
+            ),
+            (2, 3, 1)
+        );
+        app.sheet.position.set(Some(12));
+        let target = Target::open(app.clone())?.at_citation();
+        assert_eq!(
+            target.cluster(&target.snapshot()?)?.works[0].record(),
+            work(1, "A")?.record()
+        );
+        assert!(Target::open(app.clone())?.snapshot().is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn implicit_wrapper_must_match_main_story_before_accepting_one_extra_position()
+-> Result<(), Interrupted> {
+    let app = Fake::app();
+    app.sheet.implicit.set(true);
+    app.sheet.shift.set(1);
+    app.sheet.reported_cited.set(Some(false));
+    let mut session = Session::default();
+    for (id, source) in [(1, 1), (2, 2), (3, 1)] {
+        let target = Target::open(app.clone())?;
+        commit(
+            &mut session,
+            id,
+            &target,
+            &target.snapshot()?,
+            Action::Insert(work(source, "Article")?),
+        )?;
+    }
+    let checked = Target::open(app.clone())?.snapshot()?;
+    assert_eq!(checked.sources.len(), 2);
+    assert_eq!(checked.citations.len(), 3);
+    app.sheet.position.set(Some(12));
+    let edit = Target::open(app.clone())?.at_citation();
+    assert_eq!(
+        edit.cluster(&edit.snapshot()?)?.works[0].record(),
+        work(1, "Article")?.record()
+    );
+    app.sheet.reason.set("wrapped");
+    assert!(edit.snapshot().is_err());
+    Ok(())
+}
+
+#[test]
+fn insertion_matches_returned_range_but_allows_word_to_fill_locale() -> Result<(), Interrupted> {
+    for (reason, success) in [
+        ("returned-no-locale", true),
+        ("returned-other-position", false),
+    ] {
+        let app = Fake::app();
+        app.sheet.reason.set(reason);
+        app.sheet.reported_cited.set(Some(false));
+        let target = Target::open(app.clone())?;
+        let outcome = commit(
+            &mut Session::default(),
+            1,
+            &target,
+            &target.snapshot()?,
+            Action::Insert(work(1, "A")?),
+        );
+        assert_eq!(outcome.is_ok(), success);
+        assert!(!target.awaiting_readback());
+        assert_eq!(app.sheet.fields.borrow().len(), 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn an_unverified_offset_or_lock_cannot_authorize_a_native_wrapper() -> Result<(), Interrupted> {
+    for (controls, shift, reason) in [
+        (false, 1, ""),
+        (true, 2, ""),
+        (true, 0, "locked-control"),
+        (true, 0, "wrapped"),
+    ] {
+        let app = Fake::app();
+        app.sheet.shift.set(shift);
+        app.sheet.controls.set(controls);
+        let a = work(1, "A")?;
+        app.sheet
+            .sources
+            .borrow_mut()
+            .push(a.source_xml("SCR1", None)?);
+        let target = Target::open(app.clone())?;
+        let before = target.snapshot()?;
+        app.sheet.reason.set(reason);
+        let result = commit(
+            &mut Session::default(),
+            1,
+            &target,
+            &before,
+            Action::Insert(a),
+        );
+        assert_eq!(result.err().and_then(|e| e.progress), Some((0, 1)));
+        assert!(!target.awaiting_readback());
+        assert_eq!(app.sheet.fields.borrow().len(), 1);
     }
     Ok(())
 }
@@ -1291,5 +1886,251 @@ fn bad_cluster_never_starts_partial_registration() -> Result<(), Interrupted> {
     assert!(matches!(outcome, Err(Interrupted { progress: None, .. })));
     assert!(app.sheet.sources.borrow().is_empty());
     assert!(app.sheet.fields.borrow().is_empty());
+    Ok(())
+}
+
+// Word's native bibliography can include every document source, not just
+// tags in CITATION fields. Mirror the R3 document without using its IDs.
+fn trial_with_uncited_copy() -> Result<Fake, Interrupted> {
+    let app = Fake::app();
+    app.sheet.controls.set(true);
+    app.sheet.reported_cited.set(Some(false));
+    let old = work(1, "Aster")?
+        .source_xml("SCR1", None)?
+        .replace("0123456789abcdef0123456789abcdef", &"a".repeat(32))
+        .replace("</b:Source>", "<b:RefOrder>3</b:RefOrder></b:Source>");
+    app.sheet.sources.borrow_mut().push(old);
+    let mut session = Session::default();
+    for (i, item) in [work(1, "Aster")?, work(2, "Birch")?, work(1, "Aster")?]
+        .into_iter()
+        .enumerate()
+    {
+        let target = Target::open(app.clone())?;
+        commit(
+            &mut session,
+            i as u64 + 1,
+            &target,
+            &target.snapshot()?,
+            Action::Cite(Cluster {
+                works: vec![item],
+                options: Options::default(),
+            }),
+        )?;
+    }
+    Ok(app)
+}
+
+#[test]
+fn at05_r3_uncited_copy_requires_review_before_inserting_a_native_list() -> Result<(), Interrupted>
+{
+    let app = trial_with_uncited_copy()?;
+    let target = Target::open(app.clone())?;
+    let before = target.snapshot()?;
+    assert_eq!(before.sources.len(), 3);
+    assert_eq!(
+        before.citations,
+        [
+            (5, "SCR1_2".into()),
+            (15, "SCR2".into()),
+            (25, "SCR1_2".into())
+        ]
+    );
+    let mut session = Session::default();
+    // The default answer is no. No part of B2 may have been written.
+    commit(&mut session, 4, &target, &before, Action::Bibliography)?;
+    assert_eq!(target.snapshot()?, before);
+    Ok(())
+}
+
+#[test]
+fn at05_r3_approved_duplicate_leaves_two_native_sources_across_updates() -> Result<(), Interrupted>
+{
+    for already_listed in [true, false] {
+        let app = trial_with_uncited_copy()?;
+        if already_listed {
+            app.sheet.fields.borrow_mut().push(" BIBLIOGRAPHY ".into());
+            app.render_list();
+            assert_eq!(
+                *app.sheet.rendered_titles.borrow(),
+                ["Aster", "Aster", "Birch"]
+            );
+        }
+        let mut session = Session::default();
+        let mut reviews = 0;
+        for id in 4..=6 {
+            let target = Target::open(app.clone())?;
+            let before = target.snapshot()?;
+            let action = if !already_listed && id == 4 {
+                Action::Bibliography
+            } else {
+                Action::Refresh
+            };
+            crate::execute::commit_reviewed(&mut session, id, &target, &before, action, |pairs| {
+                reviews += 1;
+                assert_eq!(pairs.len(), 1);
+                assert_eq!(pairs[0].remove, "SCR1");
+                assert_eq!(pairs[0].keep, "SCR1_2");
+                assert_eq!(pairs[0].title, "Aster");
+                true
+            })?;
+            let after = target.recovery_snapshot()?;
+            assert_eq!(after.bibliographies, 1);
+            assert_eq!(after.citations, before.citations);
+            assert_eq!(*app.sheet.rendered_titles.borrow(), ["Aster", "Birch"]);
+            assert_eq!(
+                after
+                    .sources
+                    .iter()
+                    .map(|s| s.tag.as_str())
+                    .collect::<Vec<_>>(),
+                ["SCR1_2", "SCR2"]
+            );
+        }
+        assert_eq!(reviews, 1);
+        assert_eq!(app.sheet.removals.get(), 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn at05_never_remove_cited_edited_manual_or_unrelated_sources() -> Result<(), Interrupted> {
+    for reason in ["cited", "manual", "other", "extra", "prior", "successor"] {
+        let app = trial_with_uncited_copy()?;
+        {
+            let mut sources = app.sheet.sources.borrow_mut();
+            let old = &sources[0];
+            match reason {
+                "cited" => app.sheet.fields.borrow_mut().push(" CITATION SCR1 ".into()),
+                "manual" => sources[0] = old.replace("Scrinium:", "Manual:"),
+                "other" => sources[0] = work(3, "Aster II")?.source_xml("SCR1", None)?,
+                "extra" => sources[0] = old.replace("<b:Tag>", "<b:LCID>1033</b:LCID><b:Tag>"),
+                "prior" => {
+                    sources.push(
+                        work(1, "Changed")?
+                            .source_xml("SCR1_3", Some("SCR1"))?
+                            .replace("0123456789abcdef0123456789abcdef", &"a".repeat(32)),
+                    );
+                }
+                "successor" => {
+                    sources[0] = old.replace(":SCR1:</b:Comments>", ":SCR1:SCR0</b:Comments>");
+                    sources.push(
+                        work(1, "Earlier")?
+                            .source_xml("SCR0", None)?
+                            .replace("0123456789abcdef0123456789abcdef", &"a".repeat(32)),
+                    );
+                }
+                _ => return Err(Blocked::UnsupportedFields.into()),
+            }
+        }
+        app.sheet.reported_cited.set(None);
+        let target = Target::open(app.clone())?;
+        let before = target.snapshot()?;
+        let mut reviewed = false;
+        crate::execute::commit_reviewed(
+            &mut Session::default(),
+            4,
+            &target,
+            &before,
+            Action::Bibliography,
+            |_| {
+                reviewed = true;
+                true
+            },
+        )?;
+        assert!(!reviewed, "{reason}");
+        assert_eq!(app.sheet.removals.get(), 0);
+        assert_eq!(target.snapshot()?.sources, before.sources);
+    }
+    Ok(())
+}
+
+#[test]
+fn at05_revalidate_approval_and_never_retry_a_source_removal() -> Result<(), Interrupted> {
+    for reason in [
+        "switched",
+        "changed",
+        "changed-source",
+        "interrupted-removal",
+        "ignored-removal",
+    ] {
+        let app = trial_with_uncited_copy()?;
+        let target = Target::open(app.clone())?;
+        let before = target.snapshot()?;
+        let mut session = Session::default();
+        let result = crate::execute::commit_reviewed(
+            &mut session,
+            4,
+            &target,
+            &before,
+            Action::Bibliography,
+            |_| {
+                app.sheet.reason.set(reason);
+                if reason == "changed-source" {
+                    let mut sources = app.sheet.sources.borrow_mut();
+                    sources[0] = sources[0].replace(">3</b:RefOrder>", ">4</b:RefOrder>");
+                }
+                true
+            },
+        );
+        assert!(result.is_err(), "{reason}");
+        let written = reason.ends_with("-removal");
+        assert_eq!(app.sheet.removals.get(), usize::from(written));
+        assert_eq!(app.sheet.fields.borrow().len(), 3);
+        if written {
+            assert_eq!(result.err().and_then(|e| e.progress), Some((0, 2)));
+            let after = target.snapshot()?;
+            assert_eq!(
+                commit(&mut session, 5, &target, &after, Action::Bibliography),
+                Err(Blocked::Reconcile(4).into())
+            );
+            assert_eq!(app.sheet.removals.get(), 1);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn at05_native_list_update_cannot_silently_change_citation_bindings() -> Result<(), Interrupted> {
+    for reason in ["mutate-source", "mutate-site"] {
+        let app = Fake::app();
+        let target = Target::open(app.clone())?;
+        let mut session = Session::default();
+        for (id, action) in [
+            (1, Action::Insert(work(1, "A")?)),
+            (2, Action::Insert(work(2, "B")?)),
+            (3, Action::Bibliography),
+        ] {
+            commit(&mut session, id, &target, &target.snapshot()?, action)?;
+        }
+        app.sheet.reason.set(reason);
+        assert_eq!(
+            commit(
+                &mut session,
+                4,
+                &target,
+                &target.snapshot()?,
+                Action::Bibliography
+            ),
+            Err(Interrupted {
+                cause: Blocked::DocumentChanged,
+                progress: Some((0, 1))
+            })
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn at05_last_source_read_cannot_move_the_caret_before_removal() -> Result<(), Interrupted> {
+    let app = trial_with_uncited_copy()?;
+    let target = Target::open(app.clone())?;
+    target.snapshot()?;
+    let pairs = target.review_duplicates()?;
+    app.sheet.reason.set("move-before-removal");
+    assert_eq!(
+        target.remove_duplicate(&pairs[0]),
+        Err(Blocked::CursorMoved)
+    );
+    assert_eq!(app.sheet.removals.get(), 0);
     Ok(())
 }
