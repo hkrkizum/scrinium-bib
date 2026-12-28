@@ -8,6 +8,7 @@ name: LibreOffice Writer
       - ".github/workflows/writer.yml"
       - "crates/reference-citation/**"
       - "crates/reference-domain/**"
+      - "office/**"
       - "tests/fixtures/**"
       - "tests/writer/**"
       - "Cargo.*"

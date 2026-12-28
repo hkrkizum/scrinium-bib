@@ -4,7 +4,13 @@ Linux の Writer で原稿を開き，Scrinium Bib のライブラリから文�
 
 ## 導入する
 
-この開発版の Scrinium Bib 本体と，対応する拡張機能 `ScriniumWriter.oxt` の両方を使います。v0.7.4 以前の本体には Writer 用の機能がありません。[開発版のビルドとテスト](development-ja.md#libreoffice-writer-で引用から再起動までを確認する)も参照してください。
+[GitHub Releases](https://github.com/hkrkizum/scrinium-bib/releases/latest) から，同じ版の Linux 用本体と `ScriniumWriter.oxt`，それぞれの `.sha256` を取得します。v0.7.4 以前の本体は Writer に対応していません。
+
+[本体を検証して展開](distribution-ja.md#linux)したら，ダウンロード先で拡張機能も検証します。`ScriniumWriter.oxt: OK` と表示されたら導入に進みます。
+
+```sh
+sha256sum --check ScriniumWriter.oxt.sha256
+```
 
 1. LibreOffice Writer と Python UNO を導入します。Debian では `libreoffice-writer` と `python3-uno` が必要です。
 2. Scrinium Bib の実行ファイルを `~/.local/bin/scrinium-bib` に置き，実行できるようにします。`/usr/local/bin` と `/usr/bin` も順に探します。
@@ -19,7 +25,13 @@ export SCRINIUM_WRITER_LIBRARY="$HOME/papers/library.sqlite3"
 soffice --writer
 ```
 
-更新時には同じ拡張機能を追加し，置換を承認します。解除時は拡張機能マネージャーで **Scrinium Bib for Writer** を削除して再起動します。すでに挿入した文字は残ります。
+### 更新と削除
+
+- 更新時は新版の拡張機能を追加し，置換を承認します。
+- 開発版 0.8.5 をお使いの場合は，一度削除してから正式版 0.8.0 を追加してください。
+- 削除するには，拡張機能マネージャーで **Scrinium Bib for Writer** を削除して再起動します。挿入済みの文字は残ります。
+
+開発者向けの手順は[ビルドとテスト](development-ja.md#libreoffice-writer-で引用から再起動までを確認する)をご覧ください。
 
 ## 引用を挿入して文献一覧を作る
 

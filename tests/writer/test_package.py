@@ -2,6 +2,7 @@
 
 import subprocess
 import sys
+import tomllib
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -53,6 +54,12 @@ class ExtensionPackage(unittest.TestCase):
         before = self.path.read_bytes()
         self.build()
         self.assertEqual(before, self.path.read_bytes())
+
+    def test_matches_release_version(self):
+        with (OFFICE.parent / "dist-workspace.toml").open("rb") as file:
+            package = tomllib.load(file)["package"]
+        version = self.xml("description.xml").find("{*}version")
+        self.assertEqual(version.get("value"), package["version"])
 
     def test_registration(self):
         description = self.xml("description.xml")
