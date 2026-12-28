@@ -111,19 +111,28 @@ fn csl_public_fields_and_dates_are_preserved_without_locators_or_local_data() ->
 
 #[test]
 fn key_rules_match_plain_citation_copy_without_silent_rewrites() -> Test {
-    for key in [
-        "a",
-        "A.b_c-1",
-        "\u{5c71}\u{7530}2024",
-        "study:1",
-        "test/one",
-        "_ref",
-    ] {
+    for key in ["a", "A.b_c-1", "study:1", "test/one", "_ref"] {
         assert!(valid_key(key), "{key}");
     }
     for bad in [
-        "", "a b", "a\n", "a--b", "end.", "fig-1", "tbl-test", "eq-x", "sec-1", "@name", "a{b}",
-        ";abc", "a,b", "a;b", "a]", "-foo", "a@b",
+        "\u{5c71}\u{7530}2024",
+        "",
+        "a b",
+        "a\n",
+        "a--b",
+        "end.",
+        "fig-1",
+        "tbl-test",
+        "eq-x",
+        "sec-1",
+        "@name",
+        "a{b}",
+        ";abc",
+        "a,b",
+        "a;b",
+        "a]",
+        "-foo",
+        "a@b",
     ] {
         assert!(!valid_key(bad), "{bad}");
     }
@@ -494,5 +503,41 @@ fn bib_type_fallbacks_and_dropped_fields_are_reported() -> Test {
             }
         }
     }
+    Ok(())
+}
+
+#[test]
+fn legacy_keys_get_the_same_ascii_alias_in_each_format_and_collisions_block_export() -> Test {
+    use reference_citation::quarto::{Format, prepare_as};
+    let original = "\u{5c71}\u{7530}2024";
+    let alias = "q266d8055c0b1dd795";
+    let item = work(1, original)?;
+    for format in [Format::CslJson, Format::BibTex, Format::BibLaTex] {
+        let export = prepare_as(&[work(2, "adams")?, item.clone()], format)?;
+        assert!(export.errors().is_empty());
+        assert!(
+            export
+                .warnings()
+                .iter()
+                .any(|w| w.id == item.id && w.message == "Quarto key alias")
+        );
+        if format == Format::CslJson {
+            let data: Value = serde_json::from_str(export.json())?;
+            assert_eq!(data[1]["id"], alias);
+            assert_eq!(data[1]["author"][0]["family"], "\u{5c71}\u{7530}");
+        } else {
+            assert!(export.content().contains(&format!("@article{{{alias},")));
+        }
+        let conflict = prepare_as(&[item.clone(), work(2, alias)?], format)?;
+        assert_eq!(
+            conflict
+                .errors()
+                .iter()
+                .filter(|w| w.message == "Duplicate Quarto key")
+                .count(),
+            2
+        );
+    }
+    assert_eq!(item.citation_key.as_str(), original);
     Ok(())
 }

@@ -165,6 +165,15 @@ impl<T: Clone + Eq + 'static> Presets<T> {
         self.operation.is_some_and(Task::uses_name) && self.input.read(cx).is_composing()
     }
 
+    /// Cancel the inline editor without discarding its parent preview.
+    pub(crate) fn cancel(&mut self) -> bool {
+        if self.operation.take().is_none() {
+            return false;
+        }
+        self.message = None;
+        true
+    }
+
     fn start(&mut self, task: Task, window: &mut Window, cx: &mut App) {
         self.message = None;
         self.operation = Some(task);
@@ -257,8 +266,7 @@ impl<T: Clone + Eq + 'static> Presets<T> {
                     .ghost()
                     .label(label("cancel"))
                     .on_click(cx.listener(|this: &mut O, _, _, cx| {
-                        this.presets().operation = None;
-                        this.presets().message = None;
+                        this.presets().cancel();
                         cx.notify();
                     })),
             )

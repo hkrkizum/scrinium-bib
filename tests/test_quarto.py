@@ -12,7 +12,7 @@ from xml.etree import ElementTree
 from zipfile import ZipFile
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
-CITATIONS = [["study2024a", "study2024b"], ["group2025"], ["study2024a"]]
+Q2_ALIAS = "q266d8055c0b1dd795"
 WORD = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 
 
@@ -44,12 +44,14 @@ class HtmlCitations(HTMLParser):
             self.entries[-1][1] += data
 
 
-def docx_citations(path):
+def docx_citations(path, titles):
     with ZipFile(path) as archive:
         document = ElementTree.fromstring(archive.read("word/document.xml"))
     groups = []
     links = []
     entries = []
+    bookmark = None
+    aliases = {}
     # The three cited sentences share one paragraph. Separate them at the
     # Japanese full stop, then verify each hyperlink target, not year suffixes.
     for element in document.iter():
@@ -63,20 +65,35 @@ def docx_citations(path):
                 groups.append(links)
                 links = []
         if element.tag == WORD + "bookmarkStart":
-            name = element.get(WORD + "name", "")
-            if name.startswith("ref-"):
-                entries.append([name[4:], ""])
+            bookmark = element.get(WORD + "name", "")
         if element.tag == WORD + "p":
             style = element.find(f"{WORD}pPr/{WORD}pStyle")
             if style is not None and style.get(WORD + "val") == "Bibliography":
-                entries[-1][1] = "".join(t.text or "" for t in element.iter(WORD + "t"))
+                text = "".join(t.text or "" for t in element.iter(WORD + "t"))
+                if not bookmark:
+                    raise AssertionError("Missing bibliography bookmark")
+                key = bookmark.removeprefix("ref-")
+                # New Pandoc writers replace non-portable bookmark names with
+                # opaque identifiers. Resolve each link via its actual target.
+                if bookmark.startswith("_"):
+                    matches = [
+                        k
+                        for k, title in titles.items()
+                        if title in " ".join(text.split())
+                    ]
+                    if len(matches) != 1 or bookmark in aliases:
+                        raise AssertionError("Ambiguous bibliography bookmark")
+                    aliases[bookmark] = key = matches[0]
+                entries.append([key, text])
+                bookmark = None
     if links:
         raise AssertionError("Unexpected trailing DOCX citation")
-    return groups, entries
+    return [[aliases.get(k, k) for k in group] for group in groups], entries
 
 
 def verify(citations, entries, titles):
-    if citations != CITATIONS:
+    first = Q2_ALIAS if Q2_ALIAS in titles else "study2024a"
+    if citations != [[first, "study2024b"], ["group2025"], [first]]:
         raise AssertionError(f"Wrong citation clusters: {citations}")
     if len(entries) != len(titles) or dict(entries).keys() != titles.keys():
         raise AssertionError("Expected exactly three unique references")
@@ -90,6 +107,10 @@ def verify(citations, entries, titles):
 
 def render(renderer, use_pandoc, directory, env, records, bibliography):
     source = (FIXTURES / "smoke.qmd").read_text(encoding="utf-8")
+    q2 = records[0]["id"] == Q2_ALIAS
+    if q2:
+        source = source.replace("@study2024a", f"@{Q2_ALIAS}")
+        source = source.replace("bibliography:", "lang: ja\nbibliography:", 1)
     (directory / "smoke.qmd").write_text(
         source.replace("references.json", bibliography.name), encoding="utf-8"
     )
@@ -102,7 +123,13 @@ def render(renderer, use_pandoc, directory, env, records, bibliography):
             else ["render", "smoke.qmd", "--to", fmt, "--quiet"]
         )
         subprocess.run(
-            [renderer, *args, "-M", "link-citations:true", "--fail-if-warnings"],
+            [
+                renderer,
+                *args,
+                "-M",
+                "link-citations:true",
+                "--strict" if q2 else "--fail-if-warnings",
+            ],
             cwd=directory,
             env=env,
             timeout=120,
@@ -114,7 +141,7 @@ def render(renderer, use_pandoc, directory, env, records, bibliography):
             page.close()
             verify(page.citations, page.entries, titles)
         else:
-            verify(*docx_citations(directory / "smoke.docx"), titles)
+            verify(*docx_citations(directory / "smoke.docx", titles), titles)
         print(
             f"{directory.parent.name}/{directory.name}/{fmt}: 3 clusters, 4 citations, 3 references"
         )
@@ -123,16 +150,24 @@ def render(renderer, use_pandoc, directory, env, records, bibliography):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exporter", type=Path)
-    parser.add_argument(
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument(
+        "--q2", action="store_true", help="Render a legacy Japanese key with Quarto 2"
+    )
+    modes.add_argument(
         "--pandoc", action="store_true", help="Test citeproc directly without Quarto"
     )
     args = parser.parse_args()
     exporter = args.exporter.resolve(strict=True)
     executable = "pandoc" if args.pandoc else os.environ.get("QUARTO_BIN", "quarto")
+    if args.q2:
+        executable = os.environ.get("Q2_BIN", "q2")
     renderer = shutil.which(executable)
     if not renderer:
         parser.error(f"Install {executable} or provide a valid path")
     expected = json.loads((FIXTURES / "references.json").read_text(encoding="utf-8"))
+    if args.q2:
+        expected[0]["id"] = Q2_ALIAS
     with TemporaryDirectory() as tmp:
         env = dict(
             os.environ,
@@ -153,8 +188,11 @@ def main():
                 directory.mkdir(parents=True)
                 path = directory / f"references.{suffix}"
                 # Wait for the exporter to exit before starting either render.
+                export = [exporter, path, edition, dialect]
+                if args.q2:
+                    export.append("legacy")
                 subprocess.run(
-                    [exporter, path, edition, dialect],
+                    export,
                     cwd=directory,
                     env=env,
                     timeout=30,

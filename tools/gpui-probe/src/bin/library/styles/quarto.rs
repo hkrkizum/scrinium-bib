@@ -87,9 +87,15 @@ fn report(works: &[Reference], export: &quarto::Export) -> String {
     }
     lines.push(String::new());
     lines.extend(works.iter().map(|work| {
+        let original = work.citation_key.as_str();
+        let key = quarto::citation_key(original);
+        let name = if key == original {
+            format!("@{key}")
+        } else {
+            format!("@{original} -> @{key}")
+        };
         format!(
-            "@{}   {}",
-            work.citation_key.as_str(),
+            "{name}   {}",
             crate::form::single_line(&work.bibliography.title)
         )
     }));
@@ -135,7 +141,7 @@ impl Manager {
             let summary = report(&works, &export);
             let keys = works
                 .iter()
-                .map(|work| format!("@{}", work.citation_key.as_str()))
+                .map(|work| format!("@{}", quarto::citation_key(work.citation_key.as_str())))
                 .collect::<Vec<_>>()
                 .join("; ");
             reference_citation::Result::Ok((works, export, summary, format!("[{keys}]")))
@@ -459,20 +465,20 @@ impl Render for Review {
                     })
                     .child(div().flex_1())
                     .child(
-                        Button::new("quarto-cancel")
-                            .small()
-                            .ghost()
-                            .label(label("style-cancel"))
-                            .disabled(self.busy)
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(
                         Button::new("quarto-save")
                             .small()
                             .primary()
                             .label(label("quarto-save"))
                             .disabled(blocked)
                             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
+                    )
+                    .child(
+                        Button::new("quarto-cancel")
+                            .small()
+                            .ghost()
+                            .label(label("style-cancel"))
+                            .disabled(self.busy)
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
                     ),
             )
     }

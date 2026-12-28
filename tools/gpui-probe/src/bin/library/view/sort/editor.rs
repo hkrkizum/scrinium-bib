@@ -219,12 +219,6 @@ impl Render for Editor {
                     .gap_2()
                     .justify_end()
                     .child(
-                        Button::new("sort-dismiss")
-                            .outline()
-                            .label(label("cancel"))
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(
                         Button::new("sort-apply")
                             .primary()
                             .label(label("sort-apply"))
@@ -232,6 +226,12 @@ impl Render for Editor {
                                 (this.apply)(this.draft, cx);
                                 window.close_dialog(cx);
                             })),
+                    )
+                    .child(
+                        Button::new("sort-dismiss")
+                            .outline()
+                            .label(label("cancel"))
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
                     ),
             )
     }

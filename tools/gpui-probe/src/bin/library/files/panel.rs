@@ -275,28 +275,17 @@ impl Render for AttachmentPanel {
                             .child(format!("PDF  {}{}", self.items.len(), text("unit"))),
                     )
                     .when(self.busy, |row| row.child(Spinner::new().small()))
-                    .child(
-                        Button::new("detail-add")
-                            .small()
-                            .outline()
-                            .label(if self.manual.is_some() {
-                                crate::label("cancel")
-                            } else {
-                                text("panel-add")
-                            })
-                            .disabled(self.busy)
-                            .when(self.manual.is_none(), |button| {
-                                button.tooltip(crate::label(hint))
-                            })
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                if this.manual.take().is_some() {
-                                    this.error = None;
-                                    cx.notify();
-                                } else {
-                                    this.pick(window, cx);
-                                }
-                            })),
-                    )
+                    .when(self.manual.is_none(), |row| {
+                        row.child(
+                            Button::new("detail-add")
+                                .small()
+                                .outline()
+                                .label(text("panel-add"))
+                                .disabled(self.busy)
+                                .tooltip(crate::label(hint))
+                                .on_click(cx.listener(|this, _, window, cx| this.pick(window, cx))),
+                        )
+                    })
                     .child(
                         Button::new("detail-manage")
                             .small()
@@ -316,16 +305,15 @@ impl Render for AttachmentPanel {
                             .child(text("panel-no-picker")),
                     )
                     .child(
+                        Input::new(field)
+                            .small()
+                            .aria_label(text("panel-path-hint"))
+                            .disabled(self.busy),
+                    )
+                    .child(
                         h_flex()
                             .gap_1()
-                            .child(
-                                div().flex_1().min_w_0().child(
-                                    Input::new(field)
-                                        .small()
-                                        .aria_label(text("panel-path-hint"))
-                                        .disabled(self.busy),
-                                ),
-                            )
+                            .justify_end()
                             .child(
                                 Button::new("attach-path")
                                     .small()
@@ -334,6 +322,18 @@ impl Render for AttachmentPanel {
                                     .tooltip(crate::label(hint))
                                     .disabled(self.busy)
                                     .on_click(cx.listener(|this, _, _, cx| this.submit_path(cx))),
+                            )
+                            .child(
+                                Button::new("cancel-path")
+                                    .small()
+                                    .outline()
+                                    .label(crate::label("cancel"))
+                                    .disabled(self.busy)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.manual = None;
+                                        this.error = None;
+                                        cx.notify();
+                                    })),
                             ),
                     )
             })

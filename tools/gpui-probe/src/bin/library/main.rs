@@ -5,6 +5,7 @@
 mod backups;
 mod classification;
 mod config;
+mod dismiss;
 mod duplicates;
 mod editor_settings;
 mod files;
@@ -22,6 +23,7 @@ mod papers;
 mod preferences;
 #[path = "imports/presets.rs"]
 mod presets;
+mod prompt;
 mod saved_views;
 mod selection;
 mod settings;
@@ -279,6 +281,7 @@ struct LibraryView {
     editing: Option<EditSession>,
     inspector: Inspector,
     attachments: Option<(ReferenceId, Entity<files::AttachmentPanel>)>,
+    verifying_index: bool,
     copying: usize,
     classification: Classification,
     show_editor: bool,
@@ -398,6 +401,7 @@ impl LibraryView {
             editing: None,
             inspector: Inspector::default(),
             attachments: None,
+            verifying_index: false,
             copying: 0,
             classification: Classification::default(),
             show_editor: false,
@@ -541,7 +545,7 @@ impl LibraryView {
     }
 
     fn shortcut(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if window.has_active_dialog(cx) {
+        if window.has_active_prompt() || window.has_active_dialog(cx) {
             return;
         }
         let key = &event.keystroke;
@@ -986,6 +990,8 @@ fn launch() -> Result<(), &'static str> {
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            prompt::install(cx);
+            crate::dismiss::protect_composition(cx);
             style_clipboard::init(cx);
             // Use the monochrome glyph pass on Windows to avoid invisible subpixel text.
             #[cfg(target_os = "windows")]

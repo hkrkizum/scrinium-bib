@@ -28,6 +28,7 @@ pub(crate) fn show(paths: Vec<PathBuf>) {
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            crate::dismiss::protect_composition(cx);
             crate::theme::install(&crate::config::app().unwrap_or_default(), cx);
             for path in paths {
                 crate::viewer::open_pdf(path, cx);

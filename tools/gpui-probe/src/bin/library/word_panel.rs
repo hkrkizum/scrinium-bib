@@ -107,6 +107,11 @@ struct Panel {
 
 impl Panel {
     fn new(preferred: String, locale: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        crate::dismiss::on_escape(window, cx, |this, window, _| {
+            if !this.locked {
+                window.remove_window();
+            }
+        });
         let path = cx.new(|cx| InputState::new(window, cx).placeholder(label("input")));
         cx.subscribe_in(
             &path,

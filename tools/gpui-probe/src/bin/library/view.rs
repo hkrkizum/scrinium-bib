@@ -98,17 +98,34 @@ fn header(
         )
         .child(separator())
         .child(
-            h_flex().gap_1().child(view.library_menu(cx)).child(
-                Button::new("import-open")
-                    .ghost()
-                    .small()
-                    .icon(IconName::FolderOpen)
-                    .label(label("import-open"))
-                    .disabled(view.unavailable || view.editor.saving)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        crate::imports::open_import(this.database.clone(), window, cx)
-                    })),
-            ),
+            h_flex()
+                .gap_1()
+                .child(view.library_menu(cx))
+                .child(
+                    Button::new("import-open")
+                        .ghost()
+                        .small()
+                        .icon(IconName::FolderOpen)
+                        .label(label("import-open"))
+                        .disabled(view.unavailable || view.editor.saving)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            crate::imports::open_import(this.database.clone(), window, cx)
+                        })),
+                )
+                .child(
+                    Button::new("backup-open")
+                        .ghost()
+                        .small()
+                        .icon(IconName::HardDrive)
+                        .when(
+                            !LibraryView::narrow(window) || view.prefs.app.font_size <= 14,
+                            |button| button.label(crate::files::text("backup")),
+                        )
+                        .tooltip(crate::files::text("backup-title"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            crate::files::open_backup(this.database.clone(), cx)
+                        })),
+                ),
         )
         .child(div().flex_1().min_w_0())
         .child(
@@ -154,6 +171,7 @@ impl LibraryView {
                 let view = owner.read(cx);
                 let manager = owner.clone();
                 let duplicates = owner.clone();
+                let index = owner.clone();
                 menu.min_w(px(194.))
                     .item(
                         PopupMenuItem::new(label("library-manager"))
@@ -181,6 +199,14 @@ impl LibraryView {
                                         this.open_duplicates(window, cx);
                                     }
                                 });
+                            }),
+                    )
+                    .item(
+                        PopupMenuItem::new(label("library-index-verify"))
+                            .icon(IconName::Search)
+                            .disabled(!view.can_verify_index())
+                            .on_click(move |_, window, cx| {
+                                index.update(cx, |this, cx| this.verify_index(window, cx));
                             }),
                     )
                     .separator()
@@ -379,15 +405,6 @@ impl LibraryView {
         let actions = h_flex()
             .gap_3()
             .child(
-                Button::new("clear")
-                    .outline()
-                    .label(label(if editing { "cancel" } else { "clear" }))
-                    .disabled(editor.saving)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.cancel_edit(window, cx);
-                    })),
-            )
-            .child(
                 Button::new("save")
                     .flex_1()
                     .primary()
@@ -405,6 +422,15 @@ impl LibraryView {
                     }))
                     .disabled(editor.saving || self.unavailable)
                     .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
+            )
+            .child(
+                Button::new("clear")
+                    .outline()
+                    .label(label(if editing { "cancel" } else { "clear" }))
+                    .disabled(editor.saving)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.cancel_edit(window, cx);
+                    })),
             );
         let fold_label =
             if editor.collapsed.is_empty() && !self.editor_settings.layout(editor.kind).collapsed {

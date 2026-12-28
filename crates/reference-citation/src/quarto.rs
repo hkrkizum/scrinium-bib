@@ -9,14 +9,31 @@ mod tests;
 
 use crate::{Error, Result, Warning};
 use reference_domain::Reference;
+use sha2::{Digest, Sha256};
 use std::{
+    borrow::Cow,
     collections::HashMap,
     fs::File,
     io::{self, Read, Seek, Write},
     path::Path,
 };
 
-/// Whether the key can be pasted literally in a bracketed Pandoc citation.
+/// A stable alias for existing non-ASCII keys. Only the original spelling
+/// participates, so edits, selection order and output format cannot change it.
+/// The export checks for collisions with both aliases and literal ASCII keys.
+pub fn citation_key(original: &str) -> Cow<'_, str> {
+    if original.is_ascii() {
+        return Cow::Borrowed(original);
+    }
+    let digest: String = Sha256::digest(original.as_bytes())
+        .iter()
+        .take(8)
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    Cow::Owned(format!("q2{digest}"))
+}
+
+/// Whether the key can be pasted literally in a bracketed Q2 citation.
 /// Consecutive or trailing punctuation can truncate a bare citation. Quarto
 /// also reserves prefixes such as "fig-" for its own cross-references.
 pub fn valid_key(key: &str) -> bool {
@@ -31,7 +48,7 @@ pub fn valid_key(key: &str) -> bool {
     }
     let mut word = false;
     for ch in key.chars() {
-        if ch.is_alphanumeric() || ch == '_' {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
             word = true;
         } else if word && ":.#$%&-+?<>~/".contains(ch) {
             word = false;
@@ -152,18 +169,26 @@ pub fn prepare_as(works: &[Reference], format: Format) -> Result<Export> {
     }
     let mut keys = HashMap::new();
     let mut ids = HashMap::new();
-    for work in works {
-        *keys
-            .entry(format.comparable_key(work.citation_key.as_str()))
-            .or_insert(0) += 1;
+    let resolved: Vec<_> = works
+        .iter()
+        .map(|work| citation_key(work.citation_key.as_str()))
+        .collect();
+    for (work, key) in works.iter().zip(&resolved) {
+        *keys.entry(format.comparable_key(key)).or_insert(0) += 1;
         *ids.entry(work.id).or_insert(0) += 1;
     }
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
     let mut rows = Vec::new();
     let mut content = String::new();
-    for work in works {
-        let key = work.citation_key.as_str();
+    for (work, key) in works.iter().zip(&resolved) {
+        let key = key.as_ref();
+        if key != work.citation_key.as_str() {
+            warnings.push(Warning {
+                id: work.id,
+                message: "Quarto key alias".into(),
+            });
+        }
         for (failed, message) in [
             (!valid_key(key), "Invalid Quarto key"),
             (
@@ -184,11 +209,12 @@ pub fn prepare_as(works: &[Reference], format: Format) -> Result<Export> {
                 });
             }
         }
-        let row = record::convert(work, &mut warnings, format == Format::CslJson);
+        let mut row = record::convert(work, &mut warnings, format == Format::CslJson);
         if format == Format::CslJson {
+            row.insert("id".into(), key.into());
             rows.push(row);
         } else {
-            bib::append(&mut content, format, work, row, &mut warnings);
+            bib::append(&mut content, format, work, key, row, &mut warnings);
         }
     }
     if format == Format::CslJson {

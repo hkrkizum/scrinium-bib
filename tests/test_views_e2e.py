@@ -81,10 +81,10 @@ def sort_titles(desktop):
     desktop.right_click(528, 233)
     desktop.wait("heading menu", lambda: min(desktop.pixels(542, 452, 90, 10)) < 100)
     desktop.click(610, 457)
-    desktop.wait("order editor", lambda: min(desktop.pixels(1038, 553, 5, 10)) < 40)
+    desktop.wait("order editor", lambda: min(desktop.pixels(910, 553, 5, 10)) < 40)
     desktop.click(973, 442)  # Promote title above year
     desktop.click(806, 400)  # Reverse the first rule
-    desktop.click(1026, 558)
+    desktop.click(923, 558)
     desktop.wait("promoted ascending title", lambda: first("ridge"))
     desktop.key("ctrl+0")
     desktop.wait(
@@ -143,8 +143,8 @@ def reopen_view(desktop, first, expected):
     desktop.click(494, 510)
     desktop.wait("saved name menu", lambda: min(desktop.pixels(459, 534, 68, 20)) < 100)
     desktop.click(490, 545)
-    desktop.wait("selected view", lambda: min(desktop.pixels(1045, 596, 8, 5)) < 40)
-    desktop.click(1084, 605)
+    desktop.wait("selected view", lambda: min(desktop.pixels(940, 596, 8, 5)) < 40)
+    desktop.click(984, 605)
     desktop.wait("restored PDF filter", lambda: pdf_active(desktop))
     desktop.wait("restored view after restart", lambda: copy_top() == expected)
     print("Saved view, restart and filtered first result passed")

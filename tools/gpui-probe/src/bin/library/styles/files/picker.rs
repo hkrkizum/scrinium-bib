@@ -161,12 +161,6 @@ impl Manager {
                         .w_full()
                         .child(div().flex_1())
                         .child(
-                            Button::new("csl-path-cancel")
-                                .outline()
-                                .label(label("cancel"))
-                                .on_click(|_, window, cx| window.close_dialog(cx)),
-                        )
-                        .child(
                             Button::new("csl-path-go")
                                 .primary()
                                 .label(label("csl-path-go"))
@@ -192,6 +186,12 @@ impl Manager {
                                         cx.notify();
                                     });
                                 }),
+                        )
+                        .child(
+                            Button::new("csl-path-cancel")
+                                .outline()
+                                .label(label("cancel"))
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
                         ),
                 )
         });

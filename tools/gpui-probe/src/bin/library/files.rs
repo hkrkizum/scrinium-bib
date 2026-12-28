@@ -5,6 +5,7 @@ mod audit;
 mod backup;
 mod panel;
 
+pub(super) use self::backup::open_backup;
 pub(super) use crate::files::panel::{AttachmentPanel, AttachmentsChanged};
 
 use std::path::{Path, PathBuf};
@@ -111,7 +112,6 @@ enum Action {
     Review,
     Audit(Option<PathBuf>),
     Repair(std::sync::Arc<reference_storage::AttachmentAudit>),
-    VerifyIndex,
     Add(Vec<PathBuf>, AttachmentRole, AttachmentMode),
     AttachPdf(PathBuf),
     Relink(Attachment, PathBuf),
@@ -216,13 +216,6 @@ fn run_configured(
             ..Default::default()
         });
     }
-    if let Action::VerifyIndex = action {
-        let repaired = store.verify_search_index()?;
-        return Ok(Outcome {
-            message: text(if repaired { "repaired" } else { "verified" }).to_owned(),
-            ..Default::default()
-        });
-    }
     let id = work.ok_or(StorageError::Attachment)?;
     let cleanup = matches!(action, Action::Relink(..) | Action::Remove(_));
     let mut message = match action {
@@ -289,11 +282,7 @@ fn run_configured(
                 ..Default::default()
             });
         }
-        Action::Load
-        | Action::VerifyIndex
-        | Action::Review
-        | Action::Audit(_)
-        | Action::Repair(_) => {
+        Action::Load | Action::Review | Action::Audit(_) | Action::Repair(_) => {
             return Err(StorageError::Snapshot);
         }
     };
@@ -340,7 +329,6 @@ impl Files {
             Action::Audit(_) => ("audit-checking", "audit-failed"),
             Action::Repair(_) => ("audit-updating", "audit-stale"),
             Action::Review => ("reviewing", "review-failed"),
-            Action::VerifyIndex => ("verifying", "verify-failed"),
             Action::Remove(_) => ("busy", "remove-failed"),
             Action::Relink(..) | Action::Refresh(_) => ("busy", "attachment-check-failed"),
             _ => ("busy", "failed"),
@@ -821,41 +809,6 @@ impl Render for Files {
             .when(!reviewing, |list| {
                 list.children(self.items.iter().map(|file| self.row(file, cx)))
             });
-        let snapshot = h_flex()
-            .gap_2()
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(text("backup-title")),
-            )
-            .child(div().flex_1())
-            .child(
-                Button::new("verify")
-                    .outline()
-                    .disabled(self.busy)
-                    .label(text("verify"))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.start(Action::VerifyIndex, window, cx)
-                    })),
-            )
-            .child(
-                Button::new("backup")
-                    .outline()
-                    .disabled(self.busy)
-                    .label(text("backup"))
-                    .on_click(
-                        cx.listener(|this, _, _, cx| backup::open(this.db.clone(), false, cx)),
-                    ),
-            )
-            .child(
-                Button::new("restore")
-                    .outline()
-                    .disabled(self.busy)
-                    .label(text("restore"))
-                    .on_click(
-                        cx.listener(|this, _, _, cx| backup::open(this.db.clone(), true, cx)),
-                    ),
-            );
         v_flex()
             .size_full()
             .p_5()
@@ -876,19 +829,6 @@ impl Render for Files {
                 )
             })
             .child(
-                div()
-                    .border_t_1()
-                    .border_color(rgb(0xdce3e8))
-                    .pt_3()
-                    .child(snapshot),
-            )
-            .child(
-                div()
-                    .text_color(rgb(0x566976))
-                    .text_size(px(13.))
-                    .child(text("details")),
-            )
-            .child(
                 h_flex()
                     .min_h(px(22.))
                     .gap_2()
@@ -899,7 +839,7 @@ impl Render for Files {
     }
 }
 
-/// Open the file panel for a fixed selection, or only library tools with no selection.
+/// Open attachments for a fixed selection or audit links without a selection.
 pub(super) fn open_files(db: PathBuf, selected: Option<ReferenceId>, cx: &mut App) {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
@@ -915,6 +855,11 @@ pub(super) fn open_files(db: PathBuf, selected: Option<ReferenceId>, cx: &mut Ap
         cx.new(|cx: &mut Context<Files>| {
             let closing = cx.entity();
             window.on_window_should_close(cx, move |_, cx| !closing.read(cx).busy);
+            crate::dismiss::on_escape(window, cx, |this, window, _| {
+                if !this.busy {
+                    window.remove_window();
+                }
+            });
             let mode = preferred_mode(&crate::config::library(&db).unwrap_or_default());
             let mut panel = Files {
                 db,
@@ -1028,18 +973,6 @@ mod tests {
         let result = run(&db, Some(ReferenceId(1)), Action::Load);
         assert!(!db.exists());
         assert!(result.is_err());
-        Ok(())
-    }
-
-    #[test]
-    fn index_maintenance_is_library_wide_and_reports_the_result() -> TestResult {
-        let dir = tempfile::tempdir()?;
-        let db = dir.path().join("library.sqlite3");
-        SqliteStore::open(&db)?;
-        let result = run(&db, None, Action::VerifyIndex)?;
-        assert_eq!(result.message, text("verified"));
-        assert!(result.items.is_none());
-        assert!(result.open.is_none());
         Ok(())
     }
 

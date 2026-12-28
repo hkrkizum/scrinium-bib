@@ -73,3 +73,15 @@ fn repeated_manuscript_citations_are_exported_once_in_first_occurrence_order() -
     assert_eq!(unique_sources(works), original);
     Ok(())
 }
+
+#[test]
+fn legacy_key_preview_explains_the_exported_alias() -> Test {
+    let mut works = samples(Some(0))?;
+    let original = "\u{5c71}\u{7530}2024";
+    works[0].citation_key = reference_domain::CitationKey::new(original).ok_or("key")?;
+    let export = quarto::prepare(&works)?;
+    let summary = report(&works, &export);
+    assert!(summary.contains(&format!("@{original} -> @q266d8055c0b1dd795")));
+    assert!(!summary.contains("Quarto key alias"));
+    Ok(())
+}

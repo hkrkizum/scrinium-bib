@@ -35,8 +35,8 @@ def exercise_licenses(desktop):
     with desktop.start(path=desktop.db):
         header = desktop.pixels(698, 30, 4, 4)
         desktop.click(265, 31)
-        desktop.wait("license menu", lambda: dark(246, 122, 102, 12))
-        desktop.click(290, 128)
+        desktop.wait("license menu", lambda: dark(246, 150, 102, 12))
+        desktop.click(290, 156)
         desktop.wait("complete application license", lambda: copy_notice(app))
         desktop.click(440, 272)
         desktop.wait("selectable citation notices", lambda: select_and_copy(csl))

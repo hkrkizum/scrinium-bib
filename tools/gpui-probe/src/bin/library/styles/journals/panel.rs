@@ -383,15 +383,15 @@ impl Panel {
                     .child(text),
             )
             .child(
-                button("cancel")
-                    .disabled(self.busy)
-                    .on_click(|_, w, cx| w.close_dialog(cx)),
-            )
-            .child(
                 button("save")
                     .primary()
                     .disabled(self.busy || ime)
                     .on_click(cx.listener(|this, _, w, cx| this.save(w, cx))),
+            )
+            .child(
+                button("cancel")
+                    .disabled(self.busy)
+                    .on_click(|_, w, cx| w.close_dialog(cx)),
             )
     }
 }

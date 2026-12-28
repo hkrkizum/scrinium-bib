@@ -351,6 +351,9 @@ impl LibraryView {
             return true;
         }
         if key.key == "escape"
+            && !event.is_held
+            && !event.prefer_character_input
+            && !key.modifiers.modified()
             && self.inspector.edit_visible(
                 !self.inspector_visible(window),
                 Self::narrow(window),

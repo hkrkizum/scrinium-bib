@@ -381,17 +381,17 @@ impl Render for SearchDialog {
                             .child(label(message)),
                     )
                     .child(
-                        Button::new("query-cancel")
-                            .outline()
-                            .label(label("cancel"))
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(
                         Button::new("apply-query")
                             .primary()
                             .label(label(if empty { "query-unfiltered" } else { "search" }))
                             .disabled((!valid && !empty) || !ready)
                             .on_click(cx.listener(|this, _, window, cx| this.apply(window, cx))),
+                    )
+                    .child(
+                        Button::new("query-cancel")
+                            .outline()
+                            .label(label("cancel"))
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
                     ),
             )
     }

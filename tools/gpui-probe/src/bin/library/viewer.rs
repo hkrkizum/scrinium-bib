@@ -266,6 +266,13 @@ pub(crate) fn open_pdf(path: PathBuf, cx: &mut App) {
 
 impl Reader {
     fn new(path: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        crate::dismiss::on_escape(window, cx, |this, window, cx| {
+            if this.selection.take().is_some() {
+                cx.notify();
+            } else {
+                window.remove_window();
+            }
+        });
         let number = cx.new(|cx| InputState::new(window, cx));
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(label("pdf-search")));
         let text = cx.new(|cx| TextareaState::new(window, cx).placeholder(label("pdf-no-text")));

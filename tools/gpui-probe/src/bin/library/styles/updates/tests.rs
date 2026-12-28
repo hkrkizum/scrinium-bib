@@ -219,3 +219,37 @@ fn tracked_search_follows_rename_and_additions_but_refuses_a_recreated_name() ->
     assert_eq!(registry.run(&registry.list()?[0], None), Err(SOURCE));
     Ok(())
 }
+
+#[test]
+fn an_existing_unicode_export_needs_approval_before_switching_to_an_alias() -> Test {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let path = dir.path().join("legacy.json");
+    let mut library = Library::new(SqliteStore::open(&db)?);
+    let old = "\u{5c71}\u{7530}2024";
+    let first = library.register(old, &samples(None)?[0].bibliography)?;
+    let set = Registry::at(dir.path(), &db)?;
+    let original = format!(r#"[{{"id":"{old}"}}]"#);
+    fs::write(&path, &original)?;
+    let link = Link {
+        instance: SqliteStore::enable_tracked_exports(&db)?,
+        path: path.canonicalize()?,
+        source: Source::Fixed(vec![first.0]),
+        format: Format::CslJson,
+        digest: digest(original.as_bytes()),
+        keys: vec![old.into()],
+    };
+    set.edit(|links| {
+        links.push(link.clone());
+        Ok(())
+    })?;
+    let Status::Review { digest, removed } = set.run(&link, None)? else {
+        return Err("replacing a published key requires confirmation".into());
+    };
+    assert_eq!(removed, [old]);
+    assert_eq!(fs::read_to_string(&path)?, original);
+    assert_eq!(set.run(&link, Some(&digest))?, Status::Updated);
+    assert_eq!(set.list()?[0].keys, ["q266d8055c0b1dd795"]);
+    assert!(fs::read_to_string(&path)?.contains("q266d8055c0b1dd795"));
+    Ok(())
+}

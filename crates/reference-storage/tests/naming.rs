@@ -281,3 +281,57 @@ fn imported_pdf_retry_preserves_names_and_raw_basenames_after_template_change() 
     assert_eq!(before[1].id, after[1].id);
     Ok(())
 }
+
+#[test]
+fn japanese_rules_produce_stable_ascii_keys_without_renaming_pdf_labels() -> TestResult {
+    let mut work = fixtures()?[0].bibliography();
+    let family = "\u{5c71}\u{7530}";
+    work.authors = vec![Author::Organization(family.into())];
+    let rule = "{author}{year}";
+    let stem = key_stem(rule, &work).ok_or("missing key")?;
+    assert_eq!(stem, "ref2024x66d8055c0b");
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library");
+    let mut library = Library::new(SqliteStore::open(&path)?);
+    register(&mut library, "", &work, rule)?;
+    register(&mut library, "", &work, rule)?;
+    register(&mut library, family, &work, rule)?;
+    let rows = library.list()?;
+    assert_eq!(rows[0].citation_key.as_str(), stem);
+    assert_eq!(rows[1].citation_key.as_str(), format!("{stem}n2"));
+    assert_eq!(rows[2].citation_key.as_str(), family);
+    assert_eq!(
+        reference_storage::naming::pdf_name(rule, &rows[0], "x.pdf"),
+        Some(format!("{family}2024.pdf"))
+    );
+    work.title = family.repeat(40);
+    let title_key = key_stem("{title}", &work).ok_or("missing key")?;
+    assert!(title_key.bytes().all(|b| b.is_ascii_alphanumeric()));
+    assert_ne!(title_key, stem);
+    Ok(())
+}
+
+#[test]
+fn imported_japanese_authors_share_the_registration_rule_and_reserve_keys() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library");
+    let file = dir.path().join("records.ris");
+    let _store = SqliteStore::open(&db)?;
+    let record = "AU  - \u{5c71}\u{7530}, A\nPY  - 2024\nER  -\n";
+    fs::write(
+        &file,
+        format!("TY  - JOUR\nTI  - One\n{record}TY  - JOUR\nTI  - Two\n{record}"),
+    )?;
+    let plan = transfer::preview_named(
+        &db,
+        &file,
+        Format::Ris,
+        "source",
+        None,
+        "{author}{year}",
+        "{original}",
+    )?;
+    assert_eq!(plan.rows[0].key, "ref2024x66d8055c0b");
+    assert_eq!(plan.rows[1].key, "ref2024x66d8055c0bn2");
+    Ok(())
+}

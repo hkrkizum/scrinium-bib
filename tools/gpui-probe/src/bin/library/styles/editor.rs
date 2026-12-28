@@ -112,6 +112,10 @@ fn controls(state: &State, window: &mut Window, cx: &mut Context<Manager>) -> In
 }
 
 impl Draft {
+    pub(super) fn changed(&self) -> bool {
+        self.history.changed()
+    }
+
     pub(super) fn example(&self) -> Option<Example> {
         self.history.example()
     }

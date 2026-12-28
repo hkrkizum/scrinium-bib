@@ -50,12 +50,20 @@ def exercise_font(desktop):
     with desktop.start():
         original = header()
         choose()
-        desktop.click(1050, 668)
+        desktop.click(1146, 668)  # Cancel on the right
         desktop.wait("cancelled font change", lambda: header() == original)
         if saved_family():
             raise AssertionError("Cancel persisted the preview")
         choose()
-        desktop.click(1146, 665)
+        desktop.key("Escape")
+        desktop.wait(
+            "discarded preview with Escape",
+            lambda: not display_active() and header() == original,
+        )
+        if saved_family():
+            raise AssertionError("Escape persisted the preview")
+        choose()
+        desktop.click(1044, 665)  # Save on the left
         desktop.wait("font saved", lambda: saved_family() == family)
         desktop.wait("settings dialog closed", lambda: not display_active())
         desktop.wait("changed header", lambda: header() != original)

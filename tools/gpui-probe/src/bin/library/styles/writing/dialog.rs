@@ -588,16 +588,7 @@ impl Shelf {
 
     fn confirmation(&self, action: &Confirm, cx: &Context<Self>) -> Div {
         let mut panel = v_flex().gap_2();
-        let mut buttons = h_flex()
-            .gap_2()
-            .child(
-                command("paper-back", self.busy).on_click(cx.listener(|this, _, _, cx| {
-                    this.confirm = None;
-                    this.error = None;
-                    cx.notify();
-                })),
-            )
-            .child(div().flex_1());
+        let mut buttons = h_flex().gap_2().justify_end();
         match action {
             Confirm::Delete(name) | Confirm::Update(name) => {
                 let delete = matches!(action, Confirm::Delete(_));
@@ -701,7 +692,15 @@ impl Shelf {
                 }
             }
         }
-        panel.child(buttons)
+        panel.child(
+            buttons.child(command("paper-back", self.busy).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.confirm = None;
+                    this.error = None;
+                    cx.notify();
+                },
+            ))),
+        )
     }
 }
 

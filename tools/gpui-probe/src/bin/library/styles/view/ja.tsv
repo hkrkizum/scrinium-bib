@@ -80,6 +80,7 @@ style-previous	現在の版
 style-next	新しい版
 style-children	影響するスタイル
 style-cancel	キャンセル
+style-unsaved	スタイルの未保存の変更を破棄しますか？
 style-confirm	変更を適用
 style-close	閉じる
 style-english-us	英語（米国）
@@ -190,6 +191,7 @@ quarto-manual	ファイル選択画面を開けません。保存先を直接入
 quarto-saved	書誌を保存しました。
 Invalid BibTeX key	.bib で安全に扱えない記号が引用キーに含まれます。文献詳細で修正してください。
 Reduced publication date precision	BibTeX では発行日の年と月までを保存します。
+Quarto key alias	英数字の別名で出力します。原稿内の引用も下記の右側のキーに合わせてください。
 Invalid Quarto key	Quarto でそのまま使えない引用キーです。文献詳細で修正してください。
 Duplicate Quarto key	引用キーが重複しています。
 Duplicate reference	同じ文献が複数選ばれています。

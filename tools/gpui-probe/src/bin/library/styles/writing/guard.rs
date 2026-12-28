@@ -40,7 +40,11 @@ impl Manager {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.busy || window.has_active_dialog(cx) || self.locator.read(cx).is_composing() {
+        if self.busy
+            || window.has_active_prompt()
+            || window.has_active_dialog(cx)
+            || self.locator.read(cx).is_composing()
+        {
             return false;
         }
         if !self.dirty() {
@@ -183,13 +187,16 @@ impl Render for Prompt {
                     .gap_2()
                     .justify_end()
                     .child(
-                        Button::new("paper-stay")
-                            .label(label("paper-back"))
+                        Button::new("paper-save-continue")
+                            .tab_index(1)
+                            .primary()
                             .disabled(self.busy)
-                            .on_click(cx.listener(|_, _, window, cx| window.close_dialog(cx))),
+                            .label(label("paper-save-continue"))
+                            .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                     )
                     .child(
                         Button::new("paper-discard")
+                            .tab_index(2)
                             .label(label("paper-discard"))
                             .disabled(self.busy)
                             .on_click(
@@ -197,11 +204,10 @@ impl Render for Prompt {
                             ),
                     )
                     .child(
-                        Button::new("paper-save-continue")
-                            .primary()
+                        Button::new("paper-stay")
+                            .label(label("paper-back"))
                             .disabled(self.busy)
-                            .label(label("paper-save-continue"))
-                            .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
+                            .on_click(cx.listener(|_, _, window, cx| window.close_dialog(cx))),
                     ),
             )
     }

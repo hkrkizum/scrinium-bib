@@ -7,6 +7,17 @@ use std::fs;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 #[test]
+fn index_check_needs_no_work_and_never_recreates_the_database() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    assert!(check_index(&db).is_err());
+    assert!(!db.exists());
+    SqliteStore::open(&db)?;
+    assert!(!check_index(&db)?);
+    Ok(())
+}
+
+#[test]
 fn startup_adopts_legacy_but_never_replaces_missing_remembered_libraries() -> TestResult {
     let dir = tempfile::tempdir()?;
     let legacy = dir.path().join("local").join("scrinium.sqlite3");

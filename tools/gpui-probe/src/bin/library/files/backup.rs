@@ -29,7 +29,14 @@ const SOURCE: usize = 0;
 const RESCUE: usize = 1;
 const TARGET: usize = 2;
 const ORIGINAL: usize = 3;
-const LABELS: [&str; 4] = ["source", "rescue", "target", "original-db"];
+const RECOVERED: usize = 4;
+const LABELS: [&str; 5] = [
+    "source",
+    "rescue",
+    "target",
+    "original-db",
+    "restore-target",
+];
 const ERROR: u32 = crate::view::ERROR;
 const ACCENT: u32 = crate::view::ACCENT;
 
@@ -41,7 +48,8 @@ struct Wizard {
     zip: bool,
     preview: Option<Preview>,
     busy: bool,
-    status: String,
+    status: Option<backups::Status>,
+    loading: Option<gpui::Task<()>>,
     message: String,
     error: bool,
 }
@@ -70,7 +78,8 @@ fn original_path(current: &Path, value: &str) -> Option<PathBuf> {
     }
 }
 
-pub(super) fn open(db: PathBuf, restoring: bool, cx: &mut App) {
+/// Open the active library's backups independent of the reference selection.
+pub(crate) fn open_backup(db: PathBuf, cx: &mut App) {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
@@ -81,10 +90,15 @@ pub(super) fn open(db: PathBuf, restoring: bool, cx: &mut App) {
         ..crate::window_options()
     };
     let opening = gpui_kit::open_window(options, cx, move |window, cx| {
-        window.set_window_title(text(if restoring { "restore" } else { "backup" }));
+        window.set_window_title(text("backup-title"));
         cx.new(|cx: &mut Context<Wizard>| {
             let closing = cx.entity();
             window.on_window_should_close(cx, move |_, cx| !closing.read(cx).busy);
+            crate::dismiss::on_escape(window, cx, |this, window, cx| {
+                if !this.blocked(cx) {
+                    window.remove_window();
+                }
+            });
             let paths = LABELS.map(|label| {
                 let field = cx.new(|cx| InputState::new(window, cx).placeholder(text(label)));
                 cx.subscribe(&field, |this, _, event: &InputEvent, cx| {
@@ -97,13 +111,14 @@ pub(super) fn open(db: PathBuf, restoring: bool, cx: &mut App) {
             });
             let mut this = Wizard {
                 db,
-                restoring,
+                restoring: false,
                 paths,
                 relink: false,
                 zip: config::app().is_ok_and(|a| a.backup.zip),
                 preview: None,
                 busy: false,
-                status: String::new(),
+                status: None,
+                loading: None,
                 message: String::new(),
                 error: false,
             };
@@ -120,6 +135,15 @@ pub(super) fn open(db: PathBuf, restoring: bool, cx: &mut App) {
 }
 
 impl Wizard {
+    fn blocked(&self, cx: &App) -> bool {
+        self.busy || self.paths.iter().any(|field| field.read(cx).is_composing())
+    }
+
+    // A restore destination must never inherit the active backup destination.
+    fn destination(&self) -> usize {
+        if self.restoring { RECOVERED } else { TARGET }
+    }
+
     fn changed(&mut self, cx: &mut Context<Self>) {
         self.preview = None;
         self.error = false;
@@ -128,20 +152,18 @@ impl Wizard {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        self.status = text("status-loading").to_owned();
         let db = self.db.clone();
         let task = cx.background_spawn(async move { backups::status(&db) });
-        cx.spawn(async move |view, cx| {
-            let status = task
-                .await
-                .unwrap_or_else(|_| text("status-unavailable").into());
+        // Supersede the initial read if a backup finishes while it is pending.
+        self.loading = Some(cx.spawn(async move |view, cx| {
+            let status = task.await.ok();
             // Status is advisory. A closed wizard does not need an update.
             let _ = view.update(cx, |this, cx| {
                 this.status = status;
+                this.loading = None;
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     fn pick(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -214,7 +236,7 @@ impl Wizard {
             Mode::Backup { zip: self.zip }
         };
         Some(Plan {
-            target: path(TARGET)?,
+            target: path(self.destination())?,
             mode,
         })
     }
@@ -328,6 +350,33 @@ impl Wizard {
             });
         })
         .detach();
+    }
+
+    fn location(key: &'static str, path: Option<&Path>, fallback: &'static str) -> Div {
+        let value = path.and_then(Path::to_str).map(str::to_owned);
+        h_flex()
+            .gap_2()
+            .w_full()
+            .h(px(28.))
+            .child(div().w(px(155.)).child(text(key)))
+            .child(
+                div().flex_1().min_w_0().truncate().child(
+                    path.map(|p| p.display().to_string())
+                        .unwrap_or_else(|| fallback.into()),
+                ),
+            )
+            .child(
+                Button::new(key)
+                    .ghost()
+                    .small()
+                    .label(text("copy-path"))
+                    .disabled(value.is_none())
+                    .when_some(value, |button, value| {
+                        button.tooltip(value.clone()).on_click(move |_, _, cx| {
+                            crate::style_clipboard::plain(value.clone(), cx);
+                        })
+                    }),
+            )
     }
 
     fn folder(&self, index: usize, cx: &Context<Self>) -> Div {
@@ -459,7 +508,12 @@ impl Render for Wizard {
         } else {
             "zip-option"
         };
-        let title = if restoring { "restore" } else { "full-title" };
+        let status = self.status.as_ref();
+        let unavailable = if self.loading.is_some() {
+            text("status-loading")
+        } else {
+            text("status-unavailable")
+        };
         v_flex()
             .size_full()
             .p_5()
@@ -467,12 +521,18 @@ impl Render for Wizard {
             .bg(rgb(0xf5f8fa))
             .text_size(px(14.))
             .text_color(rgb(0x1c303f))
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(20.))
-                    .child(text(title)),
-            )
+            .child(h_flex().gap_2().h(px(30.)).flex_shrink_0().children(
+                [("full-title", false), ("restore", true)].map(|(key, target)| {
+                    super::choice(key, restoring == target, self.busy).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            if !this.blocked(cx) && this.restoring != target {
+                                this.restoring = target;
+                                this.changed(cx);
+                            }
+                        },
+                    ))
+                }),
+            ))
             .child(
                 v_flex()
                     .id("backup-options")
@@ -480,7 +540,31 @@ impl Render for Wizard {
                     .flex_1()
                     .gap_3()
                     .overflow_y_scroll()
-                    .child(div().text_color(rgb(0x465b68)).child(self.status.clone()))
+                    .child(
+                        v_flex()
+                            .flex_shrink_0()
+                            .text_size(px(13.))
+                            .child(Self::location("current-db", Some(&self.db), ""))
+                            .child(Self::location(
+                                "auto-location",
+                                status.and_then(|s| s.automatic_root.as_deref()),
+                                if status.is_some() {
+                                    text("unconfigured")
+                                } else {
+                                    ""
+                                },
+                            ))
+                            .child(Self::location(
+                                "full-location",
+                                status.and_then(|s| s.full_path.as_deref()),
+                                if status.is_some() { text("never") } else { "" },
+                            )),
+                    )
+                    // Reserve the usual two lines while reading the history so
+                    // the path under the pointer does not change as it arrives.
+                    .child(div().min_h(px(45.)).text_color(rgb(0x465b68)).child(
+                        status.map_or_else(|| unavailable.to_owned(), |s| s.message.clone()),
+                    ))
                     .child(
                         h_flex()
                             .gap_2()
@@ -510,7 +594,7 @@ impl Render for Wizard {
                             .child(self.folder(SOURCE, cx))
                             .child(self.folder(RESCUE, cx))
                     })
-                    .child(self.folder(TARGET, cx))
+                    .child(self.folder(self.destination(), cx))
                     .when(restoring, |panel| panel.child(self.folder(ORIGINAL, cx)))
                     .child(
                         h_flex().gap_2().child(
@@ -561,6 +645,17 @@ impl Render for Wizard {
                             )
                             .label(text(confirm))
                             .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
+                    )
+                    .child(
+                        Button::new("backup-cancel")
+                            .outline()
+                            .disabled(self.busy)
+                            .label(text("cancel"))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                if !this.blocked(cx) {
+                                    window.remove_window();
+                                }
+                            })),
                     ),
             )
     }

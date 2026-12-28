@@ -180,6 +180,15 @@ impl Manager {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        crate::dismiss::on_escape(window, cx, |this, window, cx| {
+            if this.editor.is_some() {
+                this.act(Action::CancelEdit, window, cx);
+            } else if this.plan.is_some() {
+                this.act(Action::Cancel, window, cx);
+            } else if this.allow_close(window, cx) {
+                window.remove_window();
+            }
+        });
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(label("style-search")));
         let locator = cx.new(|cx| InputState::new(window, cx));
         let title = cx.new(|cx| InputState::new(window, cx).placeholder(label("style-title")));

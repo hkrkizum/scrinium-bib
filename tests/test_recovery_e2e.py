@@ -17,6 +17,28 @@ def records(path):
         ).fetchall()
 
 
+def open_backup(desktop):
+    # Backups belong to the library. A selection or an attachment panel is
+    # never required, including immediately after opening an empty database.
+    library = desktop.window()
+    desktop.click(456, 32)
+    desktop.wait("backup from toolbar", lambda: desktop.window() != library)
+    copy_location(desktop, 78, desktop.db)
+    desktop.wait(
+        "loaded backup history", lambda: min(desktop.pixels(182, 124, 90, 15)) < 100
+    )
+    return library
+
+
+def copy_location(desktop, y, path):
+    def copied():
+        desktop.copy("pending")
+        desktop.click(1535, y)
+        return desktop.clipboard() == str(path)
+
+    desktop.wait("copy backup location", copied)
+
+
 def exercise_recovery(desktop):
     from test_views_e2e import reopen_view
     from test_writing_e2e import reopen
@@ -45,19 +67,13 @@ def exercise_recovery(desktop):
     def text_at(x, y, width, height):
         return len(set(desktop.pixels(x, y, width, height))) > 16
 
-    def open_dialog(x, y, name, region):
-        parent = desktop.window()
-        desktop.click(x, y)
-        desktop.wait(name, lambda: desktop.window() != parent and text_at(*region))
-        return parent
-
     def close_dialog(parent):
-        desktop.key("alt+shift+c")
+        desktop.key("Escape")
         desktop.wait("parent window", lambda: desktop.window() == parent)
 
     def submit_enabled():
         # The right edge of the primary button is solid navy when enabled.
-        return min(desktop.pixels(1568, 845, 5, 5)) < 40
+        return min(desktop.pixels(1473, 845, 5, 5)) < 40
 
     def enter_path(y, path):
         def entered():
@@ -78,15 +94,18 @@ def exercise_recovery(desktop):
         rgb = desktop.pixels(20, 834, 225, 30)
         return any(red > blue + 75 for red, blue in zip(rgb[::3], rgb[2::3]))
 
-    def confirm(preview_y, result):
-        desktop.click(1530, 848)
+    def preview(preview_y, result):
+        desktop.click(1440, 848)
         desktop.wait(
             "preflight summary",
             lambda: text_at(32, preview_y, 280, 65) and submit_enabled(),
         )
         if result.exists():
             raise AssertionError("Preflight wrote output without confirmation")
-        desktop.click(1530, 848)
+
+    def confirm(preview_y, result):
+        preview(preview_y, result)
+        desktop.click(1440, 848)
         # The file can appear while the progress message is still visible.
         # The wizard ignores close requests until it enables Submit again.
         desktop.wait(
@@ -100,12 +119,20 @@ def exercise_recovery(desktop):
         )
 
     with desktop.start(path=desktop.db):
-        library = open_dialog(1492, 870, "attachment panel", (1360, 775, 215, 22))
-        panel = open_dialog(1402, 785, "backup form", (24, 200, 124, 20))
-        enter_path(208, snapshot)
+        library = open_backup(desktop)
+        preview_only = desktop.db.parent / "cancelled-backup"
+        enter_path(303, preview_only)
+        preview(420, preview_only)
+        close_dialog(library)
+        if preview_only.exists():
+            raise AssertionError("Escape must discard the backup preview")
+
+        open_backup(desktop)
+        enter_path(303, snapshot)
         manifest = snapshot / "manifest.json"
-        confirm(320, manifest)
-        close_dialog(panel)
+        confirm(420, manifest)
+        copy_location(desktop, 134, snapshot)
+        close_dialog(library)
         summary = json.loads(manifest.read_text(encoding="utf-8"))["stats"]
         if (
             summary["automatic"]
@@ -114,14 +141,14 @@ def exercise_recovery(desktop):
         ):
             raise AssertionError("Unexpected full backup contents")
 
-        open_dialog(1512, 785, "restore form", (24, 200, 124, 20))
-        enter_path(208, snapshot)
-        enter_path(297, desktop.db.parent)
-        desktop.click(1530, 848)
+        open_backup(desktop)
+        desktop.click(188, 34)  # Restore to a different directory
+        enter_path(303, snapshot)
+        enter_path(391, desktop.db.parent)
+        desktop.click(1440, 848)
         desktop.wait("non-empty destination rejected", rejected)
-        enter_path(297, restored)
-        confirm(450, recovered)
-        close_dialog(panel)
+        enter_path(391, restored)
+        confirm(550, recovered)
         close_dialog(library)
 
     if records(desktop.db) != expected or records(recovered) != expected:

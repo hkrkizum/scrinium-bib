@@ -1,6 +1,7 @@
 //! Templates name new works and visible PDF labels. They are never file paths.
 use reference_application::{Library, RegistrationError};
 use reference_domain::{Author, Bibliography, Reference, ReferenceId};
+use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::{SqliteStore, StorageError};
@@ -117,14 +118,35 @@ fn render(template: &str, work: &Bibliography, file: Option<(&str, &str)>) -> Op
 
 /// Render an unreserved key for preview. Existing or supplied keys are never reformatted.
 pub fn key_stem(template: &str, work: &Bibliography) -> Option<String> {
-    render(template, work, None)
+    key_parts(template, work).map(|(stem, _)| stem)
 }
 
-pub(super) fn candidate(stem: &str, number: u64) -> String {
+// Keep the readable ASCII portion of a mixed template. Kanji do not have a
+// unique reading. The digest distinguishes different spellings, while the
+// existing reservation loop still resolves equal stems and hash collisions.
+pub(super) fn key_parts(template: &str, work: &Bibliography) -> Option<(String, char)> {
+    let stem = render(template, work, None)?;
+    if stem.is_ascii() {
+        return Some((stem, '-'));
+    }
+    let readable: String = stem
+        .nfkd()
+        .filter(char::is_ascii_alphanumeric)
+        .take(82)
+        .collect();
+    let hash: String = Sha256::digest(stem.as_bytes())
+        .iter()
+        .take(5)
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    Some((format!("ref{readable}x{hash}"), 'n'))
+}
+
+pub(super) fn candidate(stem: &str, separator: char, number: u64) -> String {
     if number == 1 {
         stem.to_owned()
     } else {
-        format!("{stem}-{number}")
+        format!("{stem}{separator}{number}")
     }
 }
 
@@ -139,9 +161,10 @@ pub fn register(
     if !key.is_empty() {
         return library.register(key, work);
     }
-    let stem = key_stem(template, work).ok_or(RegistrationError::InvalidCitationKey)?;
+    let (stem, separator) =
+        key_parts(template, work).ok_or(RegistrationError::InvalidCitationKey)?;
     for number in 1..=u64::MAX {
-        match library.register(&candidate(&stem, number), work) {
+        match library.register(&candidate(&stem, separator, number), work) {
             Err(RegistrationError::DuplicateCitationKey) => continue,
             result => return result,
         }
@@ -197,8 +220,8 @@ pub(super) fn available_pdf_name(
         .query_map([format!("{normalized}%")], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<std::collections::HashSet<_>>>()?;
     for number in 1..=u64::MAX {
-        if !taken.contains(&format!("{}.pdf", candidate(&normalized, number))) {
-            return Ok(format!("{}.pdf", candidate(stem, number)));
+        if !taken.contains(&format!("{}.pdf", candidate(&normalized, '-', number))) {
+            return Ok(format!("{}.pdf", candidate(stem, '-', number)));
         }
     }
     Err(StorageError::Attachment)

@@ -254,13 +254,6 @@ impl Checklist {
                 label("style-count")
             )))
             .child(div().flex_1())
-            .child(
-                Button::new("check-close")
-                    .small()
-                    .ghost()
-                    .label(label("style-close"))
-                    .on_click(|_, window, cx| window.close_dialog(cx)),
-            )
             .when_some(selected, |footer, index| {
                 footer
                     .child(
@@ -284,6 +277,13 @@ impl Checklist {
                         )
                     })
             })
+            .child(
+                Button::new("check-close")
+                    .small()
+                    .ghost()
+                    .label(label("style-close"))
+                    .on_click(|_, window, cx| window.close_dialog(cx)),
+            )
     }
 }
 

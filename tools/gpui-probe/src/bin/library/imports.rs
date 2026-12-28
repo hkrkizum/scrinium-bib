@@ -300,6 +300,16 @@ impl ImportView {
         .detach();
         let closing = cx.entity();
         window.on_window_should_close(cx, move |_, cx| closing.read(cx).applying.is_none());
+        crate::dismiss::on_escape(window, cx, |this, window, cx| {
+            if this.applying.is_some() {
+                return;
+            }
+            if this.profiles.cancel() {
+                cx.notify();
+            } else {
+                window.remove_window();
+            }
+        });
         Self {
             profiles: Presets::new(&db, window, cx),
             review_root: false,
@@ -701,16 +711,6 @@ impl ImportView {
                 h_flex()
                     .gap_3()
                     .child(
-                        button("lookup-back")
-                            .outline()
-                            .disabled(self.busy)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.lookup_mode = false;
-                                this.message = "";
-                                cx.notify();
-                            })),
-                    )
-                    .child(
                         button("lookup-fetch")
                             .primary()
                             .disabled(busy || query.is_none())
@@ -724,6 +724,16 @@ impl ImportView {
                                 {
                                     this.start(Request::Lookup(reviewed.clone()), cx);
                                 }
+                            })),
+                    )
+                    .child(
+                        button("lookup-back")
+                            .outline()
+                            .disabled(self.busy)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.lookup_mode = false;
+                                this.message = "";
+                                cx.notify();
                             })),
                     )
                     .when(self.busy, |bar| bar.child(caption("lookup-busy"))),
@@ -1187,11 +1197,6 @@ impl ImportView {
                     updates
                 ))
                 .child(
-                    button("cancel")
-                        .outline()
-                        .on_click(cx.listener(|_, _, window, _| window.remove_window())),
-                )
-                .child(
                     Button::new("import-apply")
                         .primary()
                         .label(if self.confirm && !self.fields.is_empty() {
@@ -1203,6 +1208,11 @@ impl ImportView {
                         })
                         .disabled(self.busy || selected == 0 || conflict.is_some())
                         .on_click(cx.listener(|this, _, _, cx| this.apply(cx))),
+                )
+                .child(
+                    button("cancel")
+                        .outline()
+                        .on_click(cx.listener(|_, _, window, _| window.remove_window())),
                 );
         }
         v_flex()

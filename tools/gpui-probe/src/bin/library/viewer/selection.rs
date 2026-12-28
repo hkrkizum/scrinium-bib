@@ -199,8 +199,6 @@ impl Reader {
             && self.can_copy()
         {
             self.copy_selection(cx);
-        } else if key.key == "escape" && !modifiers.modified() && self.selection.take().is_some() {
-            cx.notify();
         } else {
             return;
         }

@@ -24,8 +24,10 @@ def copied_page(desktop, page="145"):
     return desktop.clipboard() == page and preview_enabled(desktop)
 
 
-def guard(desktop, main, *, native=False):
-    if native:
+def guard(desktop, main, *, native=False, escape=False):
+    if escape:
+        desktop.key("Escape")
+    elif native:
         desktop.key("alt+shift+c")
     else:
         desktop.click(1568, 26)
@@ -33,7 +35,7 @@ def guard(desktop, main, *, native=False):
     def confirmation():
         if desktop.window() == main:
             raise AssertionError("Closed without protecting an unsaved manuscript")
-        return max(desktop.pixels(946, 490, 4, 6)) < 180
+        return max(desktop.pixels(764, 492, 3, 6)) < 180
 
     desktop.wait("manuscript save, discard or stay", confirmation)
 
@@ -91,12 +93,18 @@ def save(desktop):
     desktop.wait("return to draft", lambda: desktop.window() == style)
     desktop.copy("waiting")
     desktop.wait("page after sorting", lambda: copied_page(desktop, "144"))
+    # Escape in a focused locator must run the same dirty check as Close.
+    # A second Escape belongs only to the confirmation above the manager.
+    guard(desktop, main, escape=True)
+    desktop.key("Escape")
+    desktop.copy("waiting")
+    desktop.wait("draft after Escape", lambda: copied_page(desktop, "144"))
     guard(desktop, main)
-    desktop.click(785, 498)  # Stay
+    desktop.click(1026, 498)  # Stay
     desktop.copy("waiting")
     desktop.wait("draft after cancel", lambda: copied_page(desktop, "144"))
     guard(desktop, main)
-    desktop.click(996, 498)  # Save with an empty name must keep the prompt open.
+    desktop.click(808, 498)  # Save with an empty name must keep the prompt open.
 
     def rejected():
         rgb = desktop.pixels(535, 458, 355, 38)
@@ -121,7 +129,7 @@ def save(desktop):
     desktop.type("145")
     desktop.wait("new locator", lambda: copied_page(desktop))
     guard(desktop, main, native=True)
-    desktop.click(998, 497)  # Save, then close
+    desktop.click(808, 497)  # Save, then close
     desktop.wait("saved and closed", lambda: desktop.window() == main)
     if entry()["page"] != "145":
         raise AssertionError("Native close lost the last page edit")
@@ -135,8 +143,8 @@ def reopen(desktop, *, track=False):
     desktop.click(123, 863)
     desktop.wait("saved paper", lambda: dark(desktop, 1019, 378, 83, 19))
     desktop.click(1052, 387)
-    desktop.wait("review paper", lambda: dark(desktop, 1078, 590, 62, 15))
-    desktop.click(1108, 597)
+    desktop.wait("review paper", lambda: dark(desktop, 1024, 590, 62, 15))
+    desktop.click(1054, 597)
 
     desktop.wait("page after restart", lambda: copied_page(desktop))
 
@@ -151,12 +159,12 @@ def reopen(desktop, *, track=False):
 
     dest = desktop.db.with_name("references.json")
     desktop.click(1282, 863)
-    desktop.wait("CSL JSON review", lambda: dark(desktop, 1065, 584, 70, 14))
+    desktop.wait("CSL JSON review", lambda: dark(desktop, 975, 584, 70, 14))
     desktop.click(508, 593)
     desktop.wait("Quarto citation", lambda: desktop.clipboard() == "[@ridge]")
     if track:
         desktop.click(658, 594)  # Opt into following the saved manuscript.
-    desktop.click(1083, 594)
+    desktop.click(993, 594)
     desktop.wait("published bibliography", dest.is_file)
     if track:
         desktop.wait(
@@ -170,8 +178,8 @@ def reopen(desktop, *, track=False):
 
     desktop.wait("closed export", lambda: preview_enabled(desktop))
     desktop.click(1282, 863)
-    desktop.wait("second export", lambda: dark(desktop, 1065, 584, 70, 14))
-    desktop.click(1083, 594)
+    desktop.wait("second export", lambda: dark(desktop, 975, 584, 70, 14))
+    desktop.click(993, 594)
     desktop.wait("existing file warning", lambda: dark(desktop, 456, 569, 200, 12))
     if dest.read_bytes() != before:
         raise AssertionError("Overwrote an existing bibliography")
@@ -184,7 +192,7 @@ def reopen(desktop, *, track=False):
     desktop.type("147")
     desktop.wait("unsaved edit", lambda: copied_page(desktop, "147"))
     guard(desktop, main)
-    desktop.click(877, 497)  # Discard
+    desktop.click(940, 497)  # Discard
     desktop.wait("discarded and closed", lambda: desktop.window() == main)
     config = tomllib.loads(
         desktop.db.with_name("library.toml").read_text(encoding="utf-8")
