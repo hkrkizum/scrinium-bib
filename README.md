@@ -16,7 +16,7 @@ Scrinium Bib は，論文や書籍の書誌情報と PDF を手元の PC で管�
 | 引用と文献表 | 選んだ文献を APA や NLM/Vancouver などでプレビューし，本文引用や参考文献をコピーできます。独自の CSL スタイルの追加や，TXT，HTML，RTF への書き出しにも対応しています。 |
 | 表示のカスタマイズ | [ライトとダーク](docs/settings-ja.md#画面の配色を変更する)を切り替え，フォント，文字サイズ，一覧の行の高さを調整できます。 |
 | [Word 原稿の整形](docs/writing-ja.md#保存した-docx-を整形する) | Scrinium の引用を含む保存済み DOCX で，引用と文献一覧の整形前後を比較し，別名で保存できます。引用を挿入する Word アドインは試験版のみで利用できます。 |
-| [原稿と Quarto](docs/writing-ja.md) | 引用位置ごとに参照ページを記録できます。CSL JSON，BibLaTeX，BibTeX を書き出し，指定したファイルを自動更新できます。 |
+| [Quarto での執筆](docs/writing-ja.md#quarto-の執筆先を設定する) | 執筆先を選び，引用をコピーすると，そのプロジェクトの書誌に文献が追加されます。CSL JSON，BibLaTeX，BibTeX に対応します。 |
 
 ## ダウンロードと起動
 
