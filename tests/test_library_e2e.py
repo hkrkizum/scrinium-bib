@@ -36,10 +36,16 @@ def check_shortcuts(desktop):
     def visible():
         return all(min(desktop.pixels(x, 260, 380, 75)) < 100 for x in (365, 800))
 
+    # The text fades before the modal releases pointer input. Wait for the
+    # shadow and backdrop to clear before clicking into the registration form.
+    def background():
+        return desktop.pixels(310, 300, 120, 30)
+
+    original = background()
     desktop.click(1168, 31)
     desktop.wait("keyboard shortcuts dialog", visible)
     desktop.key("Escape")
-    desktop.wait("keyboard shortcuts dismissed", lambda: not visible())
+    desktop.wait("keyboard shortcuts dismissed", lambda: background() == original)
     print("Keyboard shortcuts and Escape passed")
 
 
