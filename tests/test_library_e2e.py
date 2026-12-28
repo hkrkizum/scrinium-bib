@@ -182,6 +182,11 @@ class Desktop:
     def window(self):
         return xdo("getactivewindow")
 
+    def toolbar_background(self):
+        # Above the buttons, independent of the active project loading or
+        # changing its caption during startup.
+        return self.pixels(10, 6, 3, 3)
+
     def pixels(self, x, y, width, height):
         data = output(
             "magick",

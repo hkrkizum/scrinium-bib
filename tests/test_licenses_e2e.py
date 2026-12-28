@@ -33,7 +33,7 @@ def exercise_licenses(desktop):
         return desktop.clipboard() == text
 
     with desktop.start(path=desktop.db):
-        header = desktop.pixels(698, 30, 4, 4)
+        header = desktop.toolbar_background()
         desktop.click(265, 31)
         desktop.wait("license menu", lambda: dark(246, 150, 102, 12))
         desktop.click(290, 156)
@@ -50,5 +50,5 @@ def exercise_licenses(desktop):
         desktop.type("foxit")
         desktop.wait("embedded PDF font credits", copy_font_license)
         desktop.key("Escape")
-        desktop.wait("closed licenses", lambda: desktop.pixels(698, 30, 4, 4) == header)
+        desktop.wait("closed licenses", lambda: desktop.toolbar_background() == header)
         print("Application license, citation and embedded PDF font notices passed")
