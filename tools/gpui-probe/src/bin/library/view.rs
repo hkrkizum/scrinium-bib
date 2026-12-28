@@ -90,12 +90,14 @@ fn header(
                 .size(px(34.))
                 .flex_shrink_0(),
         )
-        .child(
-            div()
-                .font_weight(FontWeight::BOLD)
-                .text_size(px(21.))
-                .child("Scrinium"),
-        )
+        .when(!LibraryView::narrow(window), |bar| {
+            bar.child(
+                div()
+                    .font_weight(FontWeight::BOLD)
+                    .text_size(px(21.))
+                    .child("Scrinium"),
+            )
+        })
         .child(separator())
         .child(
             h_flex()
@@ -117,17 +119,22 @@ fn header(
                         .ghost()
                         .small()
                         .icon(IconName::HardDrive)
-                        .when(
-                            !LibraryView::narrow(window) || view.prefs.app.font_size <= 14,
-                            |button| button.label(crate::files::text("backup")),
-                        )
+                        .when(!LibraryView::narrow(window), |button| {
+                            button.label(crate::files::text("backup"))
+                        })
                         .tooltip(crate::files::text("backup-title"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             crate::files::open_backup(this.database.clone(), cx)
                         })),
                 ),
         )
-        .child(div().flex_1().min_w_0())
+        .child(
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .justify_center()
+                .child(view.project_menu(window, cx)),
+        )
         .child(
             h_flex()
                 .gap_1()
@@ -675,15 +682,16 @@ impl LibraryView {
                             .flex_1()
                             .min_w_0()
                             .when_some(self.results.notice, |d, msg| {
+                                let message = crate::styles::text::label(msg);
                                 d.child(
                                     div()
                                         .id("list-notice")
                                         .truncate()
                                         .text_size(px(12.))
                                         .text_color(rgb(MUTED))
-                                        .child(label(msg))
+                                        .child(message)
                                         .tooltip(move |window, cx| {
-                                            Tooltip::new(label(msg)).build(window, cx)
+                                            Tooltip::new(message).build(window, cx)
                                         }),
                                 )
                             }),

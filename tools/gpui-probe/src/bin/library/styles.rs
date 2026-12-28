@@ -12,6 +12,7 @@ mod manuscript;
 mod model;
 mod preflight;
 mod quarto;
+pub(crate) use self::quarto::suggest_path;
 mod recommend;
 mod repository;
 #[cfg(test)]

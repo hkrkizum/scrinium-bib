@@ -23,6 +23,7 @@ mod papers;
 mod preferences;
 #[path = "imports/presets.rs"]
 mod presets;
+mod projects;
 mod prompt;
 mod saved_views;
 mod selection;
@@ -75,6 +76,7 @@ fn label(key: &'static str) -> &'static str {
             .lines()
             .chain(include_str!("editor-ja.tsv").lines())
             .chain(include_str!("naming/ja.tsv").lines())
+            .chain(include_str!("projects/ja.tsv").lines())
             .chain(include_str!("libraries/ja.tsv").lines())
             .chain(include_str!("settings/ja.tsv").lines())
             .chain(include_str!("saved_views/ja.tsv").lines())
@@ -270,6 +272,7 @@ struct EditSession {
 }
 
 struct LibraryView {
+    writing: projects::Writing,
     after_save: Option<(unsaved::Subject, unsaved::Leave)>,
     style_session: styles::Session,
     prefs: config::Preferences,
@@ -391,6 +394,7 @@ impl LibraryView {
         })
         .detach();
         let mut this = Self {
+            writing: projects::Writing::default(),
             after_save: None,
             style_session: styles::Session::default(),
             opened: false,
@@ -931,6 +935,7 @@ impl LibraryView {
                     }
                 }
             },
+            Event::Published { request, result } => self.published(request, result, window, cx),
             Event::Keys { request, result }
                 if self.results.ready
                     && request.matches(

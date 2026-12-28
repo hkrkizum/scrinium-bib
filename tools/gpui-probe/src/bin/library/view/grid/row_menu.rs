@@ -202,9 +202,13 @@ impl Target {
             }
             Action::CopyKeys(ids, formatted) if ids.len() > 1 => view.copy_keys(*formatted, cx),
             Action::CopyKeys(_, formatted) => {
+                let key = row.key.clone();
+                if *formatted && view.copy_into_project(vec![self.id], cx) {
+                    return;
+                }
                 if let Some(text) = crate::naming::copy_text(
                     &view.prefs.library.copy_format,
-                    std::slice::from_ref(&row.key),
+                    std::slice::from_ref(&key),
                     *formatted,
                 ) {
                     view.copy_row_text(text, cx);

@@ -1,0 +1,24 @@
+project-target	執筆先
+project-none	指定なし
+project-off	指定なし（コピーのみ）
+project-busy	準備中
+project-error	要確認
+project-reload	執筆先を再読込
+project-new	新規プロジェクト…  Ctrl+Shift+P
+project-title	Quarto プロジェクトを作成
+project-help	「引用をコピー」で，この執筆先の書誌に文献を自動追加します。
+project-caption	プロジェクト名
+project-example	例　運動と認知の総説
+project-path	原稿と同じフォルダーに新しい書誌ファイルを保存
+project-path-hint	参照から保存先を選ぶか，ファイルの絶対パスを入力
+project-yaml-help	原稿の YAML に次の行を追加してください。本文は変更しません。
+project-yaml	YAML をコピー
+project-create	作成して執筆先に設定
+project-created	執筆先を作成しました。Ctrl+Shift+C で引用をコピーできます。
+project-switched	執筆先を変更しました。
+project-added	書誌に追加し，引用をコピーしました。
+project-again	登録済みの文献の引用をコピーしました。
+project-name	未使用のプロジェクト名を 1〜100 文字で入力してください。
+project-changed	執筆先が変わりました。再読込してからもう一度お試しください。
+project-key	引用キーの変更，重複または書誌の不備があります。文献を確認してください。
+project-limit	一つのプロジェクトに登録できる文献は 1,000 件までです。

@@ -123,6 +123,7 @@ impl Editor {
 impl LibraryView {
     pub(super) fn on_opened(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.opened = true;
+        self.load_projects(cx);
         let migrated = config::migrate(&self.database);
         if config::remember(&self.database).is_err() || migrated.is_err() {
             warn(window, cx);
