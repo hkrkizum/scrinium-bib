@@ -3,6 +3,35 @@
 from test_writing_e2e import manager, preview_enabled
 
 
+def cancel_style_edit(desktop):
+    """An editor draft survives dismissing the warning, until explicit discard."""
+
+    def copied_prefix():
+        desktop.copy("pending")
+        desktop.click(86, 218)
+        desktop.key("ctrl+a", "ctrl+c")
+        return desktop.clipboard() == "draftprefix"
+
+    def discard_visible():
+        rgb = desktop.pixels(840, 468, 75, 50)
+        return any(red > blue + 150 for red, blue in zip(rgb[::3], rgb[2::3]))
+
+    desktop.click(1415, 26)
+    desktop.wait("style editor", lambda: max(desktop.pixels(26, 808, 4, 4)) < 155)
+    desktop.click(86, 218)
+    desktop.key("ctrl+a")
+    desktop.type("draftprefix")
+    desktop.wait("unsaved prefix", copied_prefix)
+    desktop.key("Escape")
+    desktop.wait("style discard confirmation", discard_visible)
+    desktop.key("Escape")
+    desktop.wait("retained style draft", copied_prefix)
+    desktop.key("Escape")
+    desktop.wait("second discard confirmation", discard_visible)
+    desktop.click(869, 490)
+    desktop.wait("editor closed without saving", lambda: preview_enabled(desktop))
+
+
 def exercise_output(desktop):
     def dark(x, y, width, height):
         return min(desktop.pixels(x, y, width, height)) < 100
@@ -45,6 +74,7 @@ def exercise_output(desktop):
         main = desktop.window()
         desktop.click(1410, 31)
         manager(desktop, main)
+        cancel_style_edit(desktop)
         desktop.click(55, 861)
         desktop.wait("manage styles", lambda: dark(49, 769, 65, 11))
         desktop.click(98, 774)
@@ -70,7 +100,7 @@ def exercise_output(desktop):
         desktop.wait("new style applied", lambda: copied(295, "(1)"))
         desktop.key("alt+j")
         desktop.wait("same manager", lambda: desktop.window() != main)
-        desktop.key("alt+shift+c")
+        desktop.key("Escape")
         desktop.wait("closed manager", lambda: desktop.window() == main)
         desktop.click(1260, 127)
         desktop.wait("back to metadata", lambda: dark(1230, 118, 52, 3))

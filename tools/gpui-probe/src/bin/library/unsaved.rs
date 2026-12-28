@@ -153,7 +153,7 @@ impl LibraryView {
     }
 
     fn check_leave(&self, intent: Leave, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if window.has_active_dialog(cx) {
+        if window.has_active_prompt() || window.has_active_dialog(cx) {
             return false;
         }
         let mut drafts = self.drafts(cx);
@@ -324,13 +324,18 @@ impl LibraryView {
                     h_flex()
                         .gap_2()
                         .justify_end()
-                        .child(button("leave-return", Answer::Return).outline())
-                        .child(button("leave-discard", Answer::Discard).danger())
                         .child(
                             button("leave-save", Answer::Save)
+                                .tab_index(1)
                                 .primary()
                                 .disabled(unavailable),
-                        ),
+                        )
+                        .child(
+                            button("leave-discard", Answer::Discard)
+                                .tab_index(2)
+                                .danger(),
+                        )
+                        .child(button("leave-return", Answer::Return).outline()),
                 )
         });
     }

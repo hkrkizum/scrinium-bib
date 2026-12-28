@@ -77,6 +77,14 @@ pub(super) fn show(
                 }
                 true
             });
+            crate::dismiss::on_escape(window, cx, move |this, window, cx| {
+                if !this.busy {
+                    if startup {
+                        cx.quit();
+                    }
+                    window.remove_window();
+                }
+            });
             let current = owner
                 .as_ref()
                 .and_then(|v| v.upgrade())

@@ -188,16 +188,16 @@ impl Browser {
                     })),
             )
             .child(div().flex_1())
-            .child(button("close").on_click(cx.listener(|this, _, window, cx| {
-                this.closed.set(true);
-                window.close_dialog(cx);
-            })))
             .child(
                 button("review")
                     .primary()
                     .disabled(self.busy || !(1..=128).contains(&count))
                     .on_click(cx.listener(|this, _, window, cx| this.stage(window, cx))),
             )
+            .child(button("close").on_click(cx.listener(|this, _, window, cx| {
+                this.closed.set(true);
+                window.close_dialog(cx);
+            })))
     }
 }
 

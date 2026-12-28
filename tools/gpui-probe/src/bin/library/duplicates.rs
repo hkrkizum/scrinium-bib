@@ -151,6 +151,11 @@ impl LibraryView {
             cx.new(|cx: &mut Context<Dialog>| {
                 let closing = cx.entity();
                 window.on_window_should_close(cx, move |_, cx| closing.read(cx).state.is_some());
+                crate::dismiss::on_escape(window, cx, |this, window, _| {
+                    if this.state.is_some() {
+                        window.remove_window();
+                    }
+                });
                 let mut dialog = Dialog {
                     db,
                     owner,

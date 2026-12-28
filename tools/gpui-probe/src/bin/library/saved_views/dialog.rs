@@ -248,17 +248,17 @@ impl Render for ViewDialog {
                     .justify_end()
                     .gap_2()
                     .child(
-                        Button::new("view-close")
-                            .outline()
-                            .label(label("cancel"))
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(
                         Button::new("view-apply")
                             .primary()
                             .label(label("view-apply"))
                             .disabled(selected.is_none() || problem.is_some())
                             .on_click(cx.listener(|this, _, window, cx| this.apply(window, cx))),
+                    )
+                    .child(
+                        Button::new("view-close")
+                            .outline()
+                            .label(label("cancel"))
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
                     ),
             )
     }

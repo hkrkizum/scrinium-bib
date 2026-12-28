@@ -206,6 +206,7 @@ pub(crate) fn run(
         .with_assets(gpui_kit::assets::AllAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            crate::dismiss::protect_composition(cx);
             #[cfg(target_os = "windows")]
             cx.set_text_rendering_mode(gpui::TextRenderingMode::Grayscale);
             crate::theme::install(&crate::config::app().unwrap_or_default(), cx);

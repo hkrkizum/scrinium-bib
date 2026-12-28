@@ -80,6 +80,7 @@ style-previous	現在の版
 style-next	新しい版
 style-children	影響するスタイル
 style-cancel	キャンセル
+style-unsaved	スタイルの未保存の変更を破棄しますか？
 style-confirm	変更を適用
 style-close	閉じる
 style-english-us	英語（米国）

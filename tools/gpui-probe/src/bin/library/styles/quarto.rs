@@ -465,20 +465,20 @@ impl Render for Review {
                     })
                     .child(div().flex_1())
                     .child(
-                        Button::new("quarto-cancel")
-                            .small()
-                            .ghost()
-                            .label(label("style-cancel"))
-                            .disabled(self.busy)
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    )
-                    .child(
                         Button::new("quarto-save")
                             .small()
                             .primary()
                             .label(label("quarto-save"))
                             .disabled(blocked)
                             .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
+                    )
+                    .child(
+                        Button::new("quarto-cancel")
+                            .small()
+                            .ghost()
+                            .label(label("style-cancel"))
+                            .disabled(self.busy)
+                            .on_click(|_, window, cx| window.close_dialog(cx)),
                     ),
             )
     }

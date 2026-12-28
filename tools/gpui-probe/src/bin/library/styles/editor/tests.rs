@@ -85,6 +85,7 @@ fn author_threshold_preserves_partial_edits_and_blocks_both_preview_and_save() -
         draft.edit(Edit::Text(Field::Minimum, minimum.into()));
         draft.edit(Edit::Text(Field::First, first.into()));
         assert!(draft.current.values().is_err());
+        assert!(draft.changed());
     }
     draft.edit(Edit::Tab(Tab::Citation));
     assert!(draft.current.values().is_err());

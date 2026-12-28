@@ -379,15 +379,6 @@ impl LibraryView {
         let actions = h_flex()
             .gap_3()
             .child(
-                Button::new("clear")
-                    .outline()
-                    .label(label(if editing { "cancel" } else { "clear" }))
-                    .disabled(editor.saving)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.cancel_edit(window, cx);
-                    })),
-            )
-            .child(
                 Button::new("save")
                     .flex_1()
                     .primary()
@@ -405,6 +396,15 @@ impl LibraryView {
                     }))
                     .disabled(editor.saving || self.unavailable)
                     .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
+            )
+            .child(
+                Button::new("clear")
+                    .outline()
+                    .label(label(if editing { "cancel" } else { "clear" }))
+                    .disabled(editor.saving)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.cancel_edit(window, cx);
+                    })),
             );
         let fold_label =
             if editor.collapsed.is_empty() && !self.editor_settings.layout(editor.kind).collapsed {

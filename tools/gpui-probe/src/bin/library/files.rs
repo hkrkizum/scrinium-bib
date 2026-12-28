@@ -915,6 +915,11 @@ pub(super) fn open_files(db: PathBuf, selected: Option<ReferenceId>, cx: &mut Ap
         cx.new(|cx: &mut Context<Files>| {
             let closing = cx.entity();
             window.on_window_should_close(cx, move |_, cx| !closing.read(cx).busy);
+            crate::dismiss::on_escape(window, cx, |this, window, _| {
+                if !this.busy {
+                    window.remove_window();
+                }
+            });
             let mode = preferred_mode(&crate::config::library(&db).unwrap_or_default());
             let mut panel = Files {
                 db,

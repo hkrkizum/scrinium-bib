@@ -225,7 +225,7 @@ def exercise_panel(desktop):
             return text in desktop.clipboard()
 
         desktop.wait("rendered Word preview", lambda: contains("Cloud atlas"))
-        desktop.key("alt+shift+c")
+        desktop.key("Escape")
         desktop.wait("Word comparison closed", lambda: desktop.window() == library)
     if path.read_bytes() != original:
         raise AssertionError("Word comparison changed the original")

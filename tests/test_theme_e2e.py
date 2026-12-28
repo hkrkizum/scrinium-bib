@@ -29,20 +29,20 @@ def exercise_theme(desktop):
     with desktop.start(path=desktop.db):
         desktop.wait("initial light toolbar", lambda: toolbar("ffffff"))
         choose(True)
-        desktop.click(1050, 668)
+        desktop.click(1146, 668)  # Cancel on the right
         desktop.wait(
             "theme cancelled", lambda: toolbar("ffffff") and not blue(414, 401)
         )
         if saved():
             raise AssertionError("Cancelling changed the theme")
         choose(True)
-        desktop.click(1146, 665)
+        desktop.click(1044, 665)  # Save on the left
         desktop.wait("saved dark appearance", lambda: saved() == "dark")
         desktop.wait("dark toolbar", lambda: toolbar("1b2735"))
 
     with desktop.start(path=desktop.db):
         desktop.wait("restored dark toolbar", lambda: toolbar("1b2735"))
         choose(False)
-        desktop.click(1146, 665)
+        desktop.click(1044, 665)  # Save on the left
         desktop.wait("light toolbar", lambda: toolbar("ffffff") and not saved())
         print("Theme cancellation, live save, restart and light reset passed")

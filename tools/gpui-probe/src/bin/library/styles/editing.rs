@@ -6,7 +6,7 @@ use super::{
     files,
     text::label,
 };
-use gpui::{App, AppContext as _, Context, Window};
+use gpui::{App, AppContext as _, Context, PromptButton, PromptLevel, Window};
 use reference_citation::{
     Error, Result,
     catalog::{Catalog, ImportPlan, is_personal_id},
@@ -184,6 +184,38 @@ impl Manager {
             }
             return;
         }
+        if let (Some(draft), Some(session)) = (&self.editor, &self.edit)
+            && draft.changed()
+        {
+            let answer = window.prompt(
+                PromptLevel::Warning,
+                label("style-unsaved"),
+                Some(&session.title),
+                &[
+                    PromptButton::cancel(label("cancel")),
+                    PromptButton::new(label("paper-discard")),
+                ],
+                cx,
+            );
+            self.busy = true;
+            cx.spawn_in(window, async move |view, cx| {
+                let discard = matches!(answer.await, Ok(1));
+                // A closed manager has no editor left to dismiss.
+                let _ = view.update_in(cx, |this, _, cx| {
+                    this.busy = false;
+                    if discard {
+                        this.discard_edit(cx);
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+            return;
+        }
+        self.discard_edit(cx);
+    }
+
+    fn discard_edit(&mut self, cx: &mut Context<Self>) {
         self.editor = None;
         self.edit = None;
         self.plan = None;

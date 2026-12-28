@@ -232,18 +232,18 @@ impl Settings {
                     .child(label(message)),
             )
             .child(
-                Button::new("prefs-close")
-                    .outline()
-                    .label(label("cancel"))
-                    .disabled(self.busy)
-                    .on_click(|_, window, cx| window.close_dialog(cx)),
-            )
-            .child(
                 Button::new("prefs-save")
                     .primary()
                     .label(label("prefs-save"))
                     .disabled(locked || !self.loaded)
                     .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
+            )
+            .child(
+                Button::new("prefs-close")
+                    .outline()
+                    .label(label("cancel"))
+                    .disabled(self.busy)
+                    .on_click(|_, window, cx| window.close_dialog(cx)),
             )
     }
 }

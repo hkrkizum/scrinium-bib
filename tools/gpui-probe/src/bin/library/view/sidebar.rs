@@ -176,6 +176,15 @@ impl LibraryView {
                     h_flex()
                         .gap_1()
                         .child(
+                            Button::new("save-label")
+                                .small()
+                                .primary()
+                                .flex_1()
+                                .label(label(if panel.renaming() { "rename" } else { "create" }))
+                                .disabled(panel.busy() || self.unavailable)
+                                .on_click(cx.listener(|this, _, _, cx| this.save_label(cx))),
+                        )
+                        .child(
                             Button::new("cancel-label")
                                 .small()
                                 .ghost()
@@ -184,15 +193,6 @@ impl LibraryView {
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.request_leave(crate::unsaved::Leave::Label, window, cx);
                                 })),
-                        )
-                        .child(
-                            Button::new("save-label")
-                                .small()
-                                .primary()
-                                .flex_1()
-                                .label(label(if panel.renaming() { "rename" } else { "create" }))
-                                .disabled(panel.busy() || self.unavailable)
-                                .on_click(cx.listener(|this, _, _, cx| this.save_label(cx))),
                         ),
                 )
         } else if count > 0 {

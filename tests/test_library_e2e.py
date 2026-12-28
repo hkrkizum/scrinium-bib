@@ -14,13 +14,13 @@ from tempfile import TemporaryDirectory
 def register(desktop, title, key):
     # Wait for the primary button and then the active preview tab after saving.
     desktop.wait(
-        "registration button", lambda: min(desktop.pixels(1330, 810, 40, 8)) < 100
+        "registration button", lambda: min(desktop.pixels(1208, 810, 40, 8)) < 100
     )
     desktop.click(1270, 261)
     desktop.type(title)
     desktop.click(1270, 327)
     desktop.type(key)
-    desktop.click(1444, 817)
+    desktop.click(1294, 817)
 
     with closing(sqlite3.connect(desktop.db.as_uri() + "?mode=ro", uri=True)) as db:
         sql = "SELECT citation_key FROM works WHERE title = ?"
@@ -29,6 +29,28 @@ def register(desktop, title, key):
         )
     desktop.wait("detail preview", lambda: min(desktop.pixels(1228, 118, 60, 8)) < 100)
     print(f"Registration passed: {title}")
+
+
+def cancel_trash(desktop):
+    def danger_on_left():
+        red, _, blue = desktop.pixels(846, 471, 1, 1)
+        return red - blue > 100
+
+    for key in ("Escape", "Return", None):
+        desktop.right_click(540, 265)
+        desktop.wait("trash menu", lambda: min(desktop.pixels(552, 524, 80, 12)) < 80)
+        desktop.click(607, 529)
+        desktop.wait("trash confirmation on left", danger_on_left)
+        if key:
+            desktop.key(key)  # Enter without moving focus must be safe.
+        else:
+            desktop.click(995, 483)  # Cancel on the right
+        desktop.wait("confirmation dismissed", lambda: not danger_on_left())
+
+    with closing(sqlite3.connect(desktop.db.as_uri() + "?mode=ro", uri=True)) as db:
+        if db.execute("SELECT 1 FROM trash").fetchone():
+            raise AssertionError("Cancelling moved a reference to the trash")
+    print("Prompt button order, safe default and Escape passed")
 
 
 def search_and_copy(desktop, title, key):
@@ -56,6 +78,7 @@ def exercise(desktop):
             lambda: min(desktop.pixels(362, 194, 65, 12)) < 100,
         )
         register(desktop, *first)
+        cancel_trash(desktop)
         desktop.click(1535, 91)  # New reference
         register(desktop, *second)
 

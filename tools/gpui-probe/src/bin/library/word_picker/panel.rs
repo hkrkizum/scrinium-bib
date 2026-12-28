@@ -419,17 +419,17 @@ impl Render for Picker {
                             .truncate(),
                     )
                     .child(
-                        Button::new("word-cancel")
-                            .outline()
-                            .label(label("cancel"))
-                            .on_click(cx.listener(|this, _, _, cx| this.close(None, cx))),
-                    )
-                    .child(
                         Button::new("word-insert")
                             .primary()
                             .label(label(accept))
                             .disabled(!self.ready(cx))
                             .on_click(cx.listener(|this, _, _, cx| this.confirm(cx))),
+                    )
+                    .child(
+                        Button::new("word-cancel")
+                            .outline()
+                            .label(label("cancel"))
+                            .on_click(cx.listener(|this, _, _, cx| this.close(None, cx))),
                     ),
             )
     }

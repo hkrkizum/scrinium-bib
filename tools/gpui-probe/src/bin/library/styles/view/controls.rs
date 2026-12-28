@@ -433,16 +433,16 @@ impl Manager {
             return bar
                 .child(strong(edit.title.clone()).min_w_0().flex_1().truncate())
                 .child(
-                    action("style-cancel", Action::CancelEdit, cx)
-                        .ghost()
-                        .disabled(self.busy)
-                        .label(label("style-cancel")),
-                )
-                .child(
                     action("style-commit", Action::CommitEdit, cx)
                         .primary()
                         .disabled(!self.ready_to_save(cx))
                         .label(label("style-commit")),
+                )
+                .child(
+                    action("style-cancel", Action::CancelEdit, cx)
+                        .ghost()
+                        .disabled(self.busy)
+                        .label(label("style-cancel")),
                 );
         }
         if self.plan.is_some() {
@@ -450,16 +450,16 @@ impl Manager {
                 .child(strong(label("style-importing")))
                 .child(div().flex_1())
                 .child(
-                    action("style-cancel", Action::Cancel, cx)
-                        .ghost()
-                        .disabled(self.busy)
-                        .label(label("style-cancel")),
-                )
-                .child(
                     action("style-confirm", Action::Confirm, cx)
                         .primary()
                         .disabled(disabled)
                         .label(label("style-confirm")),
+                )
+                .child(
+                    action("style-cancel", Action::Cancel, cx)
+                        .ghost()
+                        .disabled(self.busy)
+                        .label(label("style-cancel")),
                 );
         }
         bar.child(self.manage(duplicate, cx))
