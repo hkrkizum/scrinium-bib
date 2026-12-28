@@ -24,6 +24,7 @@ fn main() -> TestResult {
         None => quarto::Format::CslJson,
     };
 
+    let legacy = args.next().as_deref() == Some(std::ffi::OsStr::new("legacy"));
     let mut works = Vec::new();
     for (index, fixture) in fixtures()?.into_iter().enumerate() {
         let mut bibliography = fixture.bibliography();
@@ -35,9 +36,14 @@ fn main() -> TestResult {
             value: "PRIVATE-RESEARCH-NOTE".into(),
             author: None,
         });
+        let key = if legacy && fixture.id == "study2024a" {
+            "\u{5c71}\u{7530}2024".to_owned()
+        } else {
+            fixture.id
+        };
         works.push(Reference {
             id: ReferenceId(i64::try_from(index)? + 1),
-            citation_key: CitationKey::new(fixture.id).ok_or("Invalid key")?,
+            citation_key: CitationKey::new(key).ok_or("Invalid key")?,
             bibliography,
         });
     }

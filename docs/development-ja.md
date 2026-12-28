@@ -177,6 +177,8 @@ cargo nextest run --locked --manifest-path tools/gpui-probe/Cargo.toml --feature
 
 [検証用の原稿](../tests/fixtures/smoke.qmd)と Rust が生成した CSL JSON，BibLaTeX，BibTeX を使います。書誌の訂正前後で HTML と DOCX を生成し，本文 3 か所の延べ 4 引用と，文献表 3 件の対応を調べます。試験に使うのは架空の文献です。
 
+[Quarto 2](https://github.com/quarto-dev/q2/releases) で日本語キーの別名を検証するには，`q2` と DOCX 用の Pandoc を用意します。`cargo build --locked -p reference-citation --example quarto_fixture` の後に `python3 tests/test_quarto.py target/debug/examples/quarto_fixture --q2` を実行します。必要なら環境変数 `Q2_BIN` に実行ファイルの絶対パスを指定します。日本語キーを含む見本文献を 3 形式で出力し，訂正前後の HTML と DOCX で，本文の 4 箇所のリンクと文献表の 3 件を照合します。確認した組み合わせは q2 2.0.55 と Pandoc 3.15 です。
+
 Pandoc の citeproc を直接試す場合は，`cargo build --locked -p reference-citation --example quarto_fixture` の後に `python3 tests/test_quarto.py target/debug/examples/quarto_fixture --pandoc` を実行します。
 
 ### 識別子の問い合わせを確認する

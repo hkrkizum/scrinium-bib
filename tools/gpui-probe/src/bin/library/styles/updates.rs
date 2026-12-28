@@ -86,7 +86,7 @@ enum Status {
 fn keys(works: &[Reference]) -> Vec<String> {
     works
         .iter()
-        .map(|work| work.citation_key.as_str().to_owned())
+        .map(|work| quarto::citation_key(work.citation_key.as_str()).into_owned())
         .collect()
 }
 

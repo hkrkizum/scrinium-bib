@@ -322,7 +322,6 @@ pub(super) fn convert(work: &Reference, warnings: &mut Vec<Warning>, csl: bool) 
     };
     let b = &work.bibliography;
     let mut row = Row::new();
-    row.insert("id".into(), work.citation_key.as_str().into());
     if csl {
         row.insert("type".into(), kind(b.kind, &mut warn).into());
     }

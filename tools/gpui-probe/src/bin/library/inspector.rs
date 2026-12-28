@@ -285,7 +285,12 @@ fn preview_rows(saved: &Reference) -> Vec<Value> {
     };
     add(Section::Basic, label("title"), &work.title);
     add(Section::Basic, label("type"), work.kind.name_ja());
-    add(Section::Basic, label("key"), saved.citation_key.as_str());
+    let key = saved.citation_key.as_str();
+    add(Section::Basic, label("key"), key);
+    let alias = reference_citation::quarto::citation_key(key);
+    if alias != key {
+        add(Section::Basic, label("quarto-alias"), &alias);
+    }
     if let Some(year) = work.year {
         add(Section::Basic, label("year"), &year.to_string());
     }
@@ -461,7 +466,7 @@ mod tests {
             value: value.into(),
             author,
         };
-        let saved = Reference {
+        let mut saved = Reference {
             id: ReferenceId(12),
             citation_key: CitationKey::new("K2024").ok_or("key")?,
             bibliography: Bibliography {
@@ -507,6 +512,14 @@ mod tests {
         assert!(
             rows.iter()
                 .any(|r| r.name.contains("Lab") && r.value == "Research")
+        );
+        let original = "\u{5c71}\u{7530}2024";
+        saved.citation_key = CitationKey::new(original).ok_or("key")?;
+        let rows = preview_rows(&saved);
+        assert!(rows.iter().any(|r| r.value == original));
+        assert!(
+            rows.iter()
+                .any(|r| r.name == label("quarto-alias") && r.value == "q266d8055c0b1dd795")
         );
         Ok(())
     }

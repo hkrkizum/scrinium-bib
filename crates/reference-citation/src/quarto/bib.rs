@@ -140,6 +140,7 @@ pub(super) fn append(
     out: &mut String,
     format: Format,
     work: &Reference,
+    key: &str,
     mut row: Map<String, Value>,
     warnings: &mut Vec<Warning>,
 ) {
@@ -154,8 +155,7 @@ pub(super) fn append(
     if !out.is_empty() {
         out.push('\n');
     }
-    out.push_str(&format!("@{kind}{{{}", work.citation_key.as_str()));
-    row.remove("id");
+    out.push_str(&format!("@{kind}{{{key}"));
     for key in ["author", "editor", "translator"] {
         if (key != "translator" || modern)
             && let Some(Value::Array(people)) = row.remove(key)

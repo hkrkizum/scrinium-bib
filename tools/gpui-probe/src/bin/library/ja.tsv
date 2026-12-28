@@ -83,6 +83,7 @@ required	＊ は必須項目です
 title	表題
 title-required	表題 ＊
 key	引用キー
+quarto-alias	Quarto 用キー
 key-required	引用キー ＊
 year	出版年
 type	文献の種類

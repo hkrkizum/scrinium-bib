@@ -87,9 +87,15 @@ fn report(works: &[Reference], export: &quarto::Export) -> String {
     }
     lines.push(String::new());
     lines.extend(works.iter().map(|work| {
+        let original = work.citation_key.as_str();
+        let key = quarto::citation_key(original);
+        let name = if key == original {
+            format!("@{key}")
+        } else {
+            format!("@{original} -> @{key}")
+        };
         format!(
-            "@{}   {}",
-            work.citation_key.as_str(),
+            "{name}   {}",
             crate::form::single_line(&work.bibliography.title)
         )
     }));
@@ -135,7 +141,7 @@ impl Manager {
             let summary = report(&works, &export);
             let keys = works
                 .iter()
-                .map(|work| format!("@{}", work.citation_key.as_str()))
+                .map(|work| format!("@{}", quarto::citation_key(work.citation_key.as_str())))
                 .collect::<Vec<_>>()
                 .join("; ");
             reference_citation::Result::Ok((works, export, summary, format!("[{keys}]")))
