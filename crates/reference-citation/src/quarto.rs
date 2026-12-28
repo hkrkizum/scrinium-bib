@@ -4,6 +4,7 @@
 mod bib;
 pub mod existing;
 mod record;
+pub mod scan;
 pub use self::record::public_field;
 #[cfg(test)]
 mod tests;

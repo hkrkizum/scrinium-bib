@@ -1,0 +1,181 @@
+use super::{candidates, check};
+use std::{fs, io};
+
+#[test]
+fn scans_each_chapter_once_with_clusters_locators_and_suppression() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let a = dir.path().join("one.qmd");
+    let b = dir.path().join("two.QMD");
+    let one = "\u{feff}---\r\ntitle: Test\r\n---\r\n[@a, p. 32; -@b:2; see @z].\r\n@a [p. 4].";
+    let two = "\u{8ad6}\u{6587} [@b:2].\n@z, @absent and @{a}.\n";
+    fs::write(&a, one)?;
+    fs::write(&b, two)?;
+    let report = check(
+        &[a.clone(), b.clone(), a.clone()],
+        &["a".into(), "b:2".into(), "c".into()],
+    );
+    assert!(report.complete());
+    assert_eq!(
+        report
+            .occurrences
+            .iter()
+            .map(|o| (o.key.as_str(), &o.file, o.line, o.nocite))
+            .collect::<Vec<_>>(),
+        [
+            ("a", &a, 4, false),
+            ("b:2", &a, 4, false),
+            ("z", &a, 4, false),
+            ("a", &a, 5, false),
+            ("b:2", &b, 1, false),
+            ("z", &b, 2, false),
+            ("absent", &b, 2, false),
+            ("a", &b, 2, false)
+        ]
+    );
+    assert_eq!(report.missing, ["z", "absent"]);
+    assert_eq!(report.uncited, ["c"]);
+    assert_eq!(fs::read_to_string(a)?, one);
+    assert_eq!(fs::read_to_string(b)?, two);
+    Ok(())
+}
+
+#[test]
+fn skips_non_citations_in_markdown() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("notes.qmd");
+    let text = concat!(
+        "````{python}\n[@code]\n```\n@still_code\n````\n",
+        "~~~r\n@r\n~~~\n\n    [@indented]\n\n",
+        "`@inline` and `` @multi\n` @tick `` then [@after].\n",
+        "<!-- [@secret]\n@hidden --> [@visible] <!-- @no -->\n",
+        "\\@escaped [\\@escaped2] a+b@example.org, a-@example.org.\n",
+        "<https://example.org/@name> [site](https://test.org/@who)\n",
+        "See @fig-1, @sec-results and @tbl-results. @Author1998.\n"
+    );
+    fs::write(&path, text)?;
+    let report = check(&[path], &[]);
+    assert!(report.complete());
+    assert_eq!(report.missing, ["after", "visible", "Author1998"]);
+    Ok(())
+}
+
+#[test]
+fn nocite_is_tracked_separately_from_real_citations() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("test.qmd");
+    let config = dir.path().join("_quarto.yml");
+    fs::write(
+        &path,
+        "---\nauthor: 'mail@example.net'\nnocite: |\n  @a, @b\n  @absent\n---\n[@a]\n",
+    )?;
+    let keys = ["a".into(), "b".into(), "c".into()];
+    let report = check(std::slice::from_ref(&path), &keys);
+    assert!(report.complete());
+    assert!(!report.all);
+    assert_eq!(report.uncited, ["c"]);
+    assert_eq!(report.missing, ["absent"]);
+    assert_eq!(
+        report
+            .occurrences
+            .iter()
+            .map(|o| (o.line, o.nocite))
+            .collect::<Vec<_>>(),
+        [(4, true), (4, true), (5, true), (7, false)]
+    );
+    fs::write(&config, "nocite: '@*'\n")?;
+    let all = check(&[path, config], &keys);
+    assert!(all.complete());
+    assert!(all.all);
+    assert_eq!(all.occurrences.len(), 4);
+    assert!(all.uncited.is_empty());
+    assert_eq!(all.missing, ["absent"]);
+    Ok(())
+}
+
+#[test]
+fn incomplete_reads_never_label_records_as_uncited() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let readable = dir.path().join("one.qmd");
+    let unavailable = dir.path().join("two.qmd");
+    let keys = ["a".into()];
+    fs::write(&readable, "[@unknown]")?;
+    let result = check(&[readable.clone(), unavailable.clone()], &keys);
+    assert!(!result.complete());
+    assert_eq!(result.incomplete, std::slice::from_ref(&unavailable));
+    assert_eq!(result.missing, ["unknown"]);
+    assert!(result.uncited.is_empty());
+    for text in [
+        "---\ntitle: missing end",
+        "```rust\n@code",
+        "<!--",
+        "`@literal",
+        "{{< include chapter.qmd >}}",
+        "[@{broken",
+    ] {
+        fs::write(&readable, text)?;
+        let result = check(std::slice::from_ref(&readable), &keys);
+        assert!(!result.complete(), "{text}");
+        assert!(result.uncited.is_empty());
+    }
+    fs::write(&unavailable, [0xff, 0xfe])?;
+    assert!(!check(&[unavailable], &keys).complete());
+    for paths in [vec![], vec![dir.path().to_owned()]] {
+        let result = check(&paths, &keys);
+        assert!(!result.complete());
+        assert!(result.uncited.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn finds_only_local_bibliographies_from_explicit_yaml_or_frontmatter() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("chapter.qmd");
+    let config = dir.path().join("_quarto.yaml");
+    let refs = dir.path().join("folder/refs #1.bib");
+    let json = dir.path().join("sources.json");
+    fs::write(
+        &file,
+        "---\nbibliography: ['folder/refs #1.bib', \"sources.json\"] # x\n---\nbibliography: wrong.bib\n",
+    )?;
+    assert_eq!(candidates(&file)?, [refs.clone(), json.clone()]);
+    fs::write(
+        &config,
+        "format:\n  bibliography: wrong.bib\nbibliography:\n  - 'folder/refs #1.bib'\n  - sources.json\n  - sources.json\n  - https://test.org/remote.bib\n  - //server/share.json\n  - notes.md\n",
+    )?;
+    assert_eq!(candidates(&config)?, [refs, json.clone()]);
+    fs::write(&config, "bibliography: sources.json # file\n")?;
+    assert_eq!(candidates(&config)?, [json]);
+    fs::write(&file, "bibliography: physical.bib\n")?;
+    assert!(candidates(&file)?.is_empty());
+    assert!(!dir.path().join("sources.json").exists());
+    assert!(candidates(&dir.path().join("missing.qmd")).is_err());
+    Ok(())
+}
+
+#[test]
+fn reports_known_citations_but_never_follows_includes() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("chapter.qmd");
+    fs::write(dir.path().join("other.qmd"), "[@not-selected]")?;
+    fs::write(&path, "[@first]\n{{< include other.qmd >}}\n[@last]\n")?;
+    let result = check(&[path], &["pending".into()]);
+    assert!(!result.complete());
+    assert_eq!(result.missing, ["first", "last"]);
+    assert!(result.uncited.is_empty());
+    Ok(())
+}
+
+#[test]
+fn quoted_fences_and_mailto_targets_are_not_references() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("chapter.qmd");
+    fs::write(
+        &path,
+        "> ~~~python\n> @decorator\n> ~~~\n> [@cited]\n[mail](mailto:info+test@example.org)\n",
+    )?;
+    let result = check(&[path], &[]);
+    assert!(result.complete());
+    assert_eq!(result.missing, ["cited"]);
+    Ok(())
+}
