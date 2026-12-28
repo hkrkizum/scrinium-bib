@@ -1,0 +1,92 @@
+"""Exercise the active Quarto project through the real library and clipboard."""
+
+import json
+
+
+def exercise_projects(desktop):
+    folder = desktop.db.parent / "review"
+    folder.mkdir()
+    target = folder / "references.json"
+    article = folder / "main.qmd"
+    draft = b"---\nbibliography: references.json\n---\n\nDraft\n"
+    article.write_bytes(draft)
+
+    def first_row():
+        desktop.copy("pending")
+
+        def selected():
+            desktop.key("ctrl+f", "Down", "ctrl+c")
+            return desktop.clipboard() == "ridge"
+
+        desktop.wait("plain key from the first row", selected)
+
+    def expect_references(*keys):
+        rows = json.loads(target.read_bytes())
+        if [item["id"] for item in rows] != list(keys):
+            raise AssertionError(f"Wrong project bibliography: {rows}")
+
+    def notice():
+        return min(desktop.pixels(483, 95, 100, 16)) < 150
+
+    with desktop.start(path=desktop.db):
+        first_row()
+        desktop.key("ctrl+shift+p")
+        desktop.wait(
+            "project name and file inputs",
+            lambda: min(desktop.pixels(514, 407, 222, 17)) < 100,
+        )
+        desktop.type("Review")
+        desktop.key("Tab")
+        desktop.copy(str(target))
+        desktop.key("ctrl+a", "ctrl+v", "Return")
+        desktop.wait("new project bibliography", target.is_file)
+        first_row()
+        expect_references()  # Plain key copies must leave the project alone.
+
+        # Right-click an unselected row. Publish the clicked work, not the
+        # selected one, and finish the file before exposing the clipboard.
+        desktop.right_click(540, 297)
+        desktop.wait("row menu", lambda: min(desktop.pixels(551, 402, 68, 10)) < 100)
+        desktop.click(610, 434)
+        desktop.wait("second citation", lambda: desktop.clipboard() == "[@forest]")
+        expect_references("forest")
+
+    with desktop.start(path=desktop.db):
+        first_row()
+        desktop.key("shift+Down")
+        for _ in range(2):
+            desktop.copy("pending")
+            desktop.key("ctrl+shift+c")
+            desktop.wait(
+                "group citation after restart",
+                lambda: desktop.clipboard() == "[@ridge; @forest]",
+            )
+            # Clipboard follows selection order. The project keeps each work
+            # once in order of first publication, including after a restart.
+            expect_references("forest", "ridge")
+
+        # Wait for a fresh status message, so a still-in-flight copy cannot
+        # pass just because the clipboard and file have not changed yet.
+        desktop.key("Home")
+        desktop.wait("clear list notice", lambda: not notice())
+        manual = b'[{"id":"manual"}]'
+        target.write_bytes(manual)
+        desktop.copy("untouched")
+        desktop.key("ctrl+shift+c")
+        desktop.wait("external edit warning", notice)
+        if desktop.clipboard() != "untouched" or target.read_bytes() != manual:
+            raise AssertionError("Conflict changed the file or clipboard")
+
+        # The same citation must still work after choosing copy-only mode.
+        desktop.click(835, 31)
+        desktop.wait("project menu", lambda: min(desktop.pixels(812, 58, 90, 12)) < 100)
+        desktop.click(835, 66)
+        first_row()
+        desktop.key("ctrl+shift+c")
+        desktop.wait("copy without project", lambda: desktop.clipboard() == "[@ridge]")
+        if target.read_bytes() != manual:
+            raise AssertionError("Copy with no project changed a bibliography")
+
+    if article.read_bytes() != draft:
+        raise AssertionError("Copy changed the Quarto manuscript")
+    print("Quarto project, restart, repeat copies, external edit and opt-out passed")

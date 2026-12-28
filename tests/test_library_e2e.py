@@ -231,6 +231,7 @@ def run():
     from test_font_e2e import exercise_font
     from test_licenses_e2e import exercise_licenses
     from test_output_e2e import exercise_output
+    from test_projects_e2e import exercise_projects
     from test_recovery_e2e import exercise_recovery, exercise_updates
     from test_sidebar_e2e import exercise_sidebar
     from test_theme_e2e import exercise_theme
@@ -253,6 +254,7 @@ def run():
         desktop.key("alt+m")  # Give the app and each dialog the full 1600x890.
         exercise_panel(desktop)
         exercise(desktop)
+        exercise_projects(desktop)
         exercise_picker(desktop)
         exercise_documents(desktop.binary, Path.home())
         exercise_output(desktop)
