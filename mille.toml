@@ -29,7 +29,6 @@ allow = [
   "citation",
   "pdf",
   "word",
-  "word-ffi",
   "word-docx",
 ]
 dependency_mode = "opt-in"
@@ -51,7 +50,6 @@ external_allow = [
   "reference_pdf",
   "reference_word",
   "reference_word_docx",
-  "scrinium_word",
   "serde",
   "serde_json",
   "reference_application",
@@ -160,23 +158,6 @@ external_allow = [
 external_mode = "opt-in"
 name = "word"
 paths = ["crates/reference-word/src/**"]
-
-[[layers]]
-allow = ["word", "domain"]
-dependency_mode = "opt-in"
-external_allow = [
-  "reference_domain",
-  "reference_word",
-  "scrinium_word",
-  "sha2",
-  "windows",
-  "windows_core",
-  "winreg",
-  "windows_sys",
-]
-external_mode = "opt-in"
-name = "word-ffi"
-paths = ["crates/reference-word-ffi/src/**"]
 
 [[layers]]
 allow = ["word", "domain", "citation"]

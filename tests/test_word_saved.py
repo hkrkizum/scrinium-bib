@@ -1,11 +1,11 @@
-"""Exercise the trial's Word output checks without Office, COM or private files."""
+"""Check legacy DOCX citation fields without Office or private files."""
 
 import tempfile
 import unittest
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from word_e2e.saved import check_state, citation_tag, inspect
+from legacy_docx import check_state, citation_tag, inspect
 
 A = "Aster: A fictional study of blue bookmarks"
 B = "Birch: A fictional survey of paper maps"
@@ -62,11 +62,11 @@ class Trial(unittest.TestCase):
         self.assertEqual(before, self.path.read_bytes())
         return result
 
-    def test_saved_and_live_match_after_split_runs_and_style_changes(self):
+    def test_saved_fields_match_after_split_runs_and_style_changes(self):
         formatted = B.upper().replace(" PAPER", "\u00a0  PAPER")
         saved = self.read(fixture(bibliography=(formatted, A)))
-        live = check_state(TAGS, SOURCES, [f"{A}\r{B}"], "ABA", True)
-        self.assertEqual(saved, live)
+        expected = check_state(TAGS, SOURCES, [f"{A}\r{B}"], "ABA", True)
+        self.assertEqual(saved, expected)
         self.assertEqual(saved["status"], "PASS")
         self.assertEqual(saved["tags"], TAGS)
         self.assertEqual(saved["rendered"], {"Aster": 1, "Birch": 1})
@@ -83,7 +83,7 @@ class Trial(unittest.TestCase):
                 self.assertEqual("document_source_set" in report["issues"], orphan)
                 self.assertEqual("bibliography_titles" in report["issues"], duplicate)
 
-    def test_live_intermediate_states(self):
+    def test_partial_citation_sequences(self):
         for i in range(4):
             with self.subTest(i=i):
                 tags = TAGS[:i]

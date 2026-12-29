@@ -113,19 +113,3 @@ prefs-working	処理中…
 prefs-restored	保存済みの設定に戻しました。
 prefs-styles	出力スタイル
 prefs-styles-tip	別のウィンドウで書式と誌名辞書を管理します。ここで編集中の設定はそのまま残ります。
-word-setup-title	Microsoft Word 連携（Windows 64 ビット）
-word-setup-note	この端末のユーザーごとに，次のライブラリを Word で使用できます。変更は設定の保存を待たずに反映されます。
-word-setup-check	連携状態を確認
-word-setup-install	登録・更新
-word-setup-remove	登録を解除
-word-setup-how	登録後，Word の［オプション］→［アドイン］→［COM アドイン］→［設定］で Scrinium Word Probe を有効にしてください。
-word-setup-warning	Word を終了してください。現在の Windows ユーザーにアドインを登録し，次のライブラリに識別子を保存します。既存の連携先はこのライブラリに切り替わります。
-word-setup-remove-warning	Word を終了してください。別のライブラリが連携中でも，このユーザーの Word 連携を解除します。文献と Word 文書は残ります。
-word-setup-active	このライブラリのアドインは登録済みで，最新です。
-word-setup-inactive	このライブラリと連携するには登録・更新が必要です。
-word-setup-installed	登録しました。Word で COM アドインを有効にしてください。
-word-setup-removed	アドインの登録を解除しました。
-word-setup-failed	操作できません。Word を終了し，保存先とアクセス権を確認してください。
-word-setup-conflict	別の登録または既存ファイルと競合しています。上書きできません。
-word-setup-busy	ライブラリが使用中です。取込や保存の完了後に再試行してください。
-word-setup-library	ライブラリの識別子を保存できません。書込権限を確認してください。

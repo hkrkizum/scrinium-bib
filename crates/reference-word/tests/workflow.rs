@@ -1,7 +1,12 @@
 use reference_domain::{
     Author, Bibliography, CitationKey, MetadataField, Reference, ReferenceId, ReferenceKind,
 };
-use reference_word::protocol::{Choice, Mode, Request, Work};
+use reference_word::{
+    Blocked,
+    field::Citation,
+    protocol::Work,
+    xml::{self, parse_source, resolve_history},
+};
 
 fn sample() -> Result<Reference, &'static str> {
     Ok(Reference {
@@ -47,115 +52,34 @@ fn work() -> Result<Work, &'static str> {
 }
 
 #[test]
-fn roundtrip_only_public_metadata_and_reject_stale_or_malformed_answers() -> Result<(), &'static str>
-{
-    let req = Request::new(9, Mode::Insert, "abc.docx", 83)?;
-    let copy = Request::decode(&req.encode()?)?;
-    assert_eq!(copy.document(), "abc.docx");
-    assert_eq!(copy.position(), 83);
-    let answer = Choice::Selected(work()?);
-    let bytes = copy.answer(&answer)?;
-    let payload = std::str::from_utf8(&bytes).map_err(|_| "utf8")?;
-    assert!(!payload.contains("private"));
-    assert!(payload.contains("Review"));
-    assert_eq!(req.accept(&bytes)?, answer);
-    assert!(
-        Request::new(10, Mode::Insert, "abc.docx", 83)?
-            .accept(&bytes)
-            .is_err()
-    );
-    assert!(
-        Request::new(9, Mode::Correct, "abc.docx", 83)?
-            .accept(&bytes)
-            .is_err()
-    );
-    assert!(req.accept(&bytes[..bytes.len() - 1]).is_err());
-    assert!(req.accept(&vec![0; 131073]).is_err());
-    assert!(Request::decode(br#"{"version":9,"id":1}"#).is_err());
-    assert!(Request::new(0, Mode::Insert, "x", 5).is_err());
-    assert!(Request::new(1, Mode::Insert, "x\ny", 5).is_err());
-    assert!(
-        req.accept(payload.replace("JournalArticle", "<hack>").as_bytes())
-            .is_err()
-    );
+fn legacy_saved_source_recovers_without_a_live_session() -> Result<(), &'static str> {
+    // A standalone source from the earlier format. Its recorded fingerprint
+    // must remain valid independently of the current XML writer.
+    let saved = r#"<b:Source xmlns:b="http://schemas.microsoft.com/office/word/2004/10/bibliography">
+        <b:Tag>SCR17</b:Tag><b:RefOrder>1</b:RefOrder>
+        <b:SourceType>JournalArticle</b:SourceType><b:Year>2025</b:Year>
+        <b:Author><b:Author><b:NameList><b:Person>
+            <b:Last>River</b:Last><b:First>Ana</b:First>
+        </b:Person></b:NameList></b:Author></b:Author>
+        <b:Title>A &lt; B &amp; C</b:Title>
+        <b:JournalName>Review</b:JournalName><b:Volume>11</b:Volume>
+        <b:URL>https://doi.org/10.1111/test</b:URL>
+        <b:Comments>Scrinium:1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:17:a02d365a9cfb9e6f3ba2ca74ac8d03b5883b38b9a7b4f49a45691fb750f1db19:SCR17:</b:Comments>
+    </b:Source>"#;
+    assert_eq!(xml::work(saved), Ok(work()?));
     assert_eq!(
-        req.accept(&req.answer(&Choice::Cancelled)?)?,
-        Choice::Cancelled
+        xml::work(&saved.replace("Review", "Changed")),
+        Err(Blocked::SourceChanged)
     );
     Ok(())
 }
 
 #[test]
-fn invalid_library_and_impossible_names_do_not_cross_the_process_boundary()
--> Result<(), &'static str> {
+fn invalid_library_and_illegal_characters_cannot_enter_a_source() -> Result<(), &'static str> {
     let mut reference = sample()?;
     assert!(Work::new("C:/id", &reference).is_err());
     reference.bibliography.title = "a\u{1}b".into();
     assert!(Work::new(&"b".repeat(32), &reference).is_err());
-    Ok(())
-}
-
-use reference_word::Blocked;
-use reference_word::xml::{duplicate_candidate, parse_source, resolve_history};
-
-#[test]
-fn duplicate_candidate_allows_only_unmodified_initial_sources() -> Result<(), &'static str> {
-    let work = work()?;
-    let xml = work.source_xml("SCR17", None).map_err(|_| "encode")?;
-    assert_eq!(duplicate_candidate(&xml), Ok(Some(work.clone())));
-    let reordered = xml
-        .replace(
-            "http://schemas.openxmlformats.org/officeDocument/2006/bibliography",
-            "http://schemas.microsoft.com/office/word/2004/10/bibliography",
-        )
-        .replace("<b:Tag>SCR17</b:Tag>", "")
-        .replace(
-            "</b:Source>",
-            "<b:RefOrder>2</b:RefOrder>\n <b:Tag>SCR17</b:Tag></b:Source>",
-        );
-    assert_eq!(duplicate_candidate(&reordered), Ok(Some(work.clone())));
-    for changed in [
-        work.source_xml("SCR17_2", Some("SCR17"))
-            .map_err(|_| "revision")?,
-        xml.replace("Scrinium:1:", "Manual:1:"),
-        xml.replace("Review", "Updated"),
-        xml.replace(":17:", ":017:"),
-        xml.replace("<b:Source ", "<b:Source local='note' "),
-        xml.replace("<b:Person>", "<b:Person role='editor'>"),
-        xml.replace("<b:Person>", "<b:Person><!--note-->"),
-        xml.replace("<b:Person>", "<b:Person><b:Middle/>"),
-        xml.replace("<b:Person>", "<b:Person>Other"),
-        xml.replace("<b:Tag>", "<?extra note?><b:Tag>"),
-        format!("<!--note-->{xml}"),
-    ] {
-        assert!(
-            !matches!(duplicate_candidate(&changed), Ok(Some(_))),
-            "{changed}"
-        );
-    }
-    Ok(())
-}
-
-#[test]
-fn duplicate_candidate_refuses_word_identity_and_extra_fields() -> Result<(), &'static str> {
-    let xml = work()?.source_xml("SCR17", None).map_err(|_| "encode")?;
-    for extra in [
-        "<b:Guid>{6D86D06C-9022-4932-8D4C-84C2B0843381}</b:Guid>",
-        "<b:LCID>1041</b:LCID>",
-        "<b:RefOrder>1</b:RefOrder><b:RefOrder>2</b:RefOrder>",
-        "<b:RefOrder>1a</b:RefOrder>",
-        "<b:RefOrder>1<!--extra--></b:RefOrder>",
-        "<b:RefOrder custom='note'>1</b:RefOrder>",
-        "<b:RefOrder><b:Note>1</b:Note></b:RefOrder>",
-        "<b:Unexpected/>",
-        "<b:Volume/>",
-    ] {
-        let changed = xml.replace("</b:Source>", &format!("{extra}</b:Source>"));
-        assert!(
-            !matches!(duplicate_candidate(&changed), Ok(Some(_))),
-            "{extra}"
-        );
-    }
     Ok(())
 }
 
@@ -216,7 +140,7 @@ fn legacy_word_namespace_keeps_bindings_but_mixed_xml_is_rejected() -> Result<()
     assert!(modern.contains(MODERN));
     let legacy = modern.replace(MODERN, LEGACY);
     assert_eq!(parse_source(&legacy), parse_source(&modern));
-    assert_eq!(work()?.differences(&legacy), Ok(String::new()));
+    assert_eq!(xml::work(&legacy), Ok(work()?));
     let manual = format!(r#"<Source xmlns="{LEGACY}"><Tag>Tag1</Tag></Source>"#);
     assert!(parse_source(&manual).is_ok_and(|source| source.managed.is_none()));
     for (xml, other) in [(&modern, LEGACY), (&legacy, MODERN)] {
@@ -229,7 +153,7 @@ fn legacy_word_namespace_keeps_bindings_but_mixed_xml_is_rejected() -> Result<()
 }
 
 #[test]
-fn manual_contributors_cannot_disappear_during_correction() -> Result<(), &'static str> {
+fn manual_contributors_cannot_disappear_during_recovery() -> Result<(), &'static str> {
     let xml = work()?.source_xml("SCR17", None).map_err(|_| "encode")?;
     for role in ["Editor", "Translator", "BookAuthor"] {
         let additional = format!(
@@ -240,7 +164,7 @@ fn manual_contributors_cannot_disappear_during_correction() -> Result<(), &'stat
             &format!("</b:Author>{additional}</b:Author>"),
         );
         assert!(parse_source(&changed).is_err(), "Unexpected {role}");
-        assert!(work()?.differences(&changed).is_err());
+        assert!(xml::work(&changed).is_err());
     }
     let empty = xml.replace(
         "</b:Author></b:Author>",
@@ -319,8 +243,8 @@ fn malformed_doi_values_never_become_public_links_or_standard_numbers() -> Resul
 }
 
 #[test]
-fn correction_distinguishes_author_components_and_roles() -> Result<(), &'static str> {
-    let xml = work()?.source_xml("SCR17", None).map_err(|_| "source")?;
+fn fingerprint_distinguishes_author_components_and_roles() -> Result<(), &'static str> {
+    let original = work()?.record();
     for changed in [
         Author::Organization("River Ana".into()),
         Author::Person {
@@ -331,16 +255,10 @@ fn correction_distinguishes_author_components_and_roles() -> Result<(), &'static
         let mut reference = sample()?;
         reference.bibliography.authors = vec![changed];
         let new = Work::new(&"a".repeat(32), &reference)?;
-        let diff = new.differences(&xml).map_err(|_| "diff")?;
-        assert!(diff.contains("Author"), "{diff}");
+        assert_ne!(original.fingerprint, new.record().fingerprint);
     }
     Ok(())
 }
-
-use reference_word::{
-    field::Citation,
-    protocol::{Cluster, Options},
-};
 
 #[test]
 fn field_roundtrip_preserves_order_options_and_locale() -> Result<(), Blocked> {
@@ -354,13 +272,6 @@ fn field_roundtrip_preserves_order_options_and_locale() -> Result<(), Blocked> {
             && field.options.suppress_title
     );
     assert_eq!(Citation::parse(&field.code())?, field);
-    let changed = field.replace("SCR9", "SCR11")?;
-    assert!(changed.contains(r"\l 1041") && changed.contains("MERGEFORMAT"));
-    assert_eq!(Citation::parse(&changed)?.tags, ["SCR1", "SCR11"]);
-    assert!(field.replace("SCR9", "SCR1").is_err());
-    let edit = field.edit(vec!["SCR9".into()], Options::default())?;
-    assert_eq!(Citation::parse(&edit)?.options, Options::default());
-    assert!(edit.contains(r"\l 1041"));
     for bad in [
         r"CITATION A \m a",
         r"CITATION A \m",
@@ -373,40 +284,6 @@ fn field_roundtrip_preserves_order_options_and_locale() -> Result<(), Blocked> {
     ] {
         assert!(Citation::parse(bad).is_err(), "{bad}");
     }
-    Ok(())
-}
-
-#[test]
-fn editing_binds_the_original_cluster_and_cannot_open_files_by_command() -> Result<(), &'static str>
-{
-    let mut reference = sample()?;
-    reference.id = ReferenceId(20);
-    let first = work()?;
-    let xml = first.source_xml("SCR17", None).map_err(|_| "xml")?;
-    assert_eq!(reference_word::xml::work(&xml), Ok(first.clone()));
-    assert!(reference_word::xml::work(&xml.replace("Review", "Changed")).is_err());
-    let mut cluster = Cluster {
-        works: vec![first.clone(), Work::new(&"a".repeat(32), &reference)?],
-        options: Options::default(),
-    };
-    let request = Request::existing(42, Mode::Edit, "Example.docx", 13, cluster.clone())?;
-    assert_eq!(
-        Request::decode(&request.encode()?)?.cluster(),
-        Some(&cluster)
-    );
-    cluster.works.reverse();
-    let answer = Choice::Cite(cluster.clone());
-    assert_eq!(request.accept(&request.answer(&answer)?)?, answer);
-    assert!(request.answer(&Choice::Opened).is_err());
-    assert!(request.answer(&Choice::Selected(first.clone())).is_err());
-    let pdf = Request::existing(5, Mode::Pdf, "Example.docx", 4, cluster.clone())?;
-    assert!(pdf.answer(&answer).is_err());
-    assert_eq!(pdf.accept(&pdf.answer(&Choice::Opened)?)?, Choice::Opened);
-    cluster.options.page = "3\\m SCR2".into();
-    assert!(cluster.validate().is_err());
-    cluster.options.page.clear();
-    cluster.works.push(first);
-    assert!(cluster.validate().is_err());
     Ok(())
 }
 

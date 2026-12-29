@@ -138,16 +138,7 @@ description = "Check formatting and run linters"
 [tasks.QA-full]
 alias       = "QA-ci"
 depends     = ["check", "deny"]
-description = "Run application checks and audits, optionally with --word-e2e on WSL"
-run         = "nu --no-config-file scripts/word-qa.nu"
-
-[tasks."word:qa"]
-description = "Run the Office-free Word suite, optionally with --word-e2e on Windows"
-run         = "nu --no-config-file scripts/word-qa.nu"
-
-[tasks."word:e2e"]
-description = "Operate desktop Word on the explicitly registered local trial"
-run         = "nu --no-config-file scripts/word-qa.nu --only-live --word-e2e"
+description = "Run application checks and audits"
 
 [tasks.QA-fix]
 depends = ["fix:*"]
@@ -300,12 +291,16 @@ hide = true
 run  = "statix fix ."
 
 [tasks.test]
-depends = ["test:PR", "test:word-ffi", "test:writer"]
+depends = ["test:PR", "test:docx", "test:writer"]
 description = "Run workspace tests with nextest and doctests with Cargo"
 run = [
   "cargo nextest run --locked --workspace",
   "cargo test --locked --workspace --doc",
 ]
+
+[tasks."test:docx"]
+description = "Check DOCX structures and saved citation fixtures without Office"
+run         = "python3 -B -m unittest discover -s tests -p 'test_word_*.py'"
 
 [tasks.build]
 description = "Build the workspace in release mode on the current host"
@@ -321,18 +316,12 @@ run         = "nu --no-config-file scripts/build.nu windows"
 
 [tasks."deny:local"]
 description = "Check dependency bans, licenses and sources"
-hide = true
-run = [
-  "cargo deny --locked check bans licenses sources",
-  "cargo deny --locked --manifest-path crates/reference-word-ffi/Cargo.toml check bans licenses sources",
-]
+hide        = true
+run         = "cargo deny --locked check bans licenses sources"
 
 [tasks.audit]
 description = "Check RustSec advisories and yanked crates (requires network)"
-run = [
-  "cargo deny --locked check advisories",
-  "cargo deny --locked --manifest-path crates/reference-word-ffi/Cargo.toml check advisories",
-]
+run         = "cargo deny --locked check advisories"
 
 [tasks.deny]
 depends     = ["deny:local", "audit"]
@@ -413,39 +402,4 @@ run = '''
 cargo build --locked -p reference-citation --example quarto_fixture
 let dir = cargo metadata --locked --no-deps --format-version 1 | from json | get target_directory
 python3 tests/test_quarto.py ($dir | path join debug examples quarto_fixture)
-'''
-
-[tasks."fmt:word-ffi"]
-hide = true
-run  = "cargo fmt --manifest-path crates/reference-word-ffi/Cargo.toml -- --check"
-
-[tasks."fmt-write:word-ffi"]
-hide = true
-run  = "cargo fmt --manifest-path crates/reference-word-ffi/Cargo.toml"
-
-[tasks."lint:word-ffi"]
-hide = true
-run  = "cargo clippy --locked --manifest-path crates/reference-word-ffi/Cargo.toml --all-targets -- -D warnings"
-
-[tasks."test:word-ffi"]
-hide = true
-run = [
-  "cargo nextest run --locked --manifest-path crates/reference-word-ffi/Cargo.toml",
-  "python3 -B tests/test_word_ooxml.py",
-]
-
-[tasks."word:desktop"]
-description = "Build a separate Windows preview with the Word add-in embedded"
-run         = "nu --no-config-file scripts/build.nu windows --library --word"
-
-[tasks."word:windows"]
-description = "Build the x64 Word COM diagnostic and native test harness without installation"
-run = '''
-let target = 'x86_64-pc-windows-gnu'
-let args = [--manifest-path crates/reference-word-ffi/Cargo.toml --locked --target $target]
-cargo clippy ...$args --all-targets -- -D warnings
-cargo build ...$args --release
-let tests = cargo nextest list ...$args --release --lib --list-type binaries-only --message-format json | from json
-let out = $tests.rust-build-meta.target-directory | path join $target release
-cp --force $tests.rust-binaries.reference-word-ffi.binary-path ($out | path join word-com-tests.exe)
 '''

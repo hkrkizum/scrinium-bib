@@ -222,12 +222,12 @@ fn projection_rejects_incomplete_detail_and_an_incorrect_combined_match_set() ->
 }
 
 #[test]
-fn word_picker_uses_a_bounded_page_and_checks_all_search_counts() -> Result<()> {
+fn writer_picker_uses_a_bounded_page_and_checks_all_search_counts() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("library.sqlite3");
     seed(&path, 100, false)?;
     let contents = fs::read(&path)?;
-    measure_word(&path, 100, 2)?;
+    measure_writer_search(&path, 100, 2)?;
     let (total, rows) = SqliteStore::word_candidates(&path, "study")?;
     assert_eq!((total, rows.len()), (100, 40));
     assert!(
