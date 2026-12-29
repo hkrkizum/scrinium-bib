@@ -160,10 +160,7 @@ fn control(begin: Node<'_, '_>, bibliography: bool) -> Result<Option<[Range<usiz
 
 pub(super) fn scan(parts: &Parts, info: &mut Inventory) -> Result<Vec<Span>> {
     let mut spans = vec![];
-    for path in parts
-        .keys()
-        .filter(|p| p.starts_with("word/") && p.ends_with(".xml"))
-    {
+    for path in parts.keys().filter(|p| package::word_xml(p)) {
         let xml = package::text(parts, path)?;
         let doc = package::parse(xml)?;
         if path == DOC
@@ -185,8 +182,15 @@ pub(super) fn scan(parts: &Parts, info: &mut Inventory) -> Result<Vec<Span>> {
         for &n in &nodes {
             match kind(n) {
                 "fldSimple" | "fldChar" | "instrText" => events.push(n),
-                "ins" | "del" | "moveFrom" | "moveTo" | "delInstrText" | "documentProtection"
-                | "trackRevisions" | "altChunk" | "object" | "subDoc" | "mailMerge" => {
+                // Editors may keep these settings after the user switches
+                // them off. Still reject actual revisions throughout the file.
+                "trackRevisions"
+                    if matches!(n.attribute((W, "val")), Some("0" | "false" | "off")) => {}
+                "documentProtection"
+                    if matches!(n.attribute((W, "enforcement")), Some("0" | "false" | "off")) => {}
+                "ins" | "del" | "moveFrom" | "moveTo" | "delInstrText" | "delText" | "cellIns"
+                | "cellDel" | "cellMerge" | "documentProtection" | "trackRevisions"
+                | "altChunk" | "object" | "subDoc" | "mailMerge" => {
                     return Err(BAD);
                 }
                 name if name.ends_with("Change") => return Err(BAD),

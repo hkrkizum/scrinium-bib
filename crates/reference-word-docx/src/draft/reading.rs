@@ -83,6 +83,14 @@ fn check(nodes: &[Node<'_, '_>], chunks: &[Chunk<'_>]) -> Result<()> {
     let end = chunks.last().ok_or(BAD)?.element.range().start;
     let first = nodes.partition_point(|n| n.range().start < start);
     for &n in nodes[first..].iter().take_while(|n| n.range().start < end) {
+        // Word records its previous pagination inside runs. This has no
+        // text position of its own, unlike an author-inserted w:br.
+        if kind(n) == "lastRenderedPageBreak"
+            && !n.has_children()
+            && n.parent_element().is_some_and(|r| kind(r) == "r")
+        {
+            continue;
+        }
         if !matches!(kind(n), "r" | "rPr" | "t" | "proofErr")
             && !n.ancestors().any(|a| kind(a) == "rPr")
         {
@@ -237,10 +245,7 @@ fn in_body_paragraph(run: Node<'_, '_>) -> bool {
 pub(super) fn scan(parts: &Parts, mut preview: Option<&mut Vec<Paragraph>>) -> Result<Scan> {
     let styles = visibility::Visibility::read(parts)?;
     let mut scan = Scan::default();
-    for path in parts
-        .keys()
-        .filter(|p| p.starts_with("word/") && p.ends_with(".xml"))
-    {
+    for path in parts.keys().filter(|p| package::word_xml(p)) {
         let doc = package::parse(package::text(parts, path)?)?;
         let nodes = doc
             .descendants()

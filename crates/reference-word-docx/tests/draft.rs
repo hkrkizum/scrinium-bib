@@ -57,6 +57,43 @@ fn reads_split_unicode_context_groups_page_ranges_and_entities_in_order() -> Tes
     Ok(())
 }
 
+fn check_reflow(path: &Path, piece: &str, hint: &str) -> Test {
+    use reference_word_docx::{Rendered, Run};
+
+    let dest = path
+        .with_file_name("formatted")
+        .with_extension(path.extension().ok_or("extension")?);
+    let (_, lines) = Draft::preview(path)?;
+    assert_eq!(lines[0].text, "See [@Alias-A].");
+    assert_eq!(lines[0].sites, [(4..14, 0)]);
+    let rendered = Rendered {
+        citations: vec![vec![Run {
+            text: "(1)".into(),
+            ..Run::default()
+        }]],
+        bibliography: vec![],
+    };
+    Draft::open(path)?
+        .bind(&binding::library()?)?
+        .submission_rendered_copy(&dest, &rendered)?;
+    assert!(binding::part(&dest, piece)?.contains(hint));
+    assert_eq!(Draft::preview(&dest)?.1[0].text, "See (1).");
+    Ok(())
+}
+
+#[test]
+fn docx_automatic_reflow_preserves_citations() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("source.docx");
+    let hint = "<w:lastRenderedPageBreak/>";
+    draft(
+        &path,
+        &paragraph(&format!("See [@Ali</w:t>{hint}<w:t>as-A].")),
+        &[],
+    )?;
+    check_reflow(&path, DOC, hint)
+}
+
 #[test]
 fn ignores_plain_prose_but_refuses_malformed_or_ambiguous_markers() -> Test {
     let dir = tempfile::tempdir()?;

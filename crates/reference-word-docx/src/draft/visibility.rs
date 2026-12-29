@@ -23,10 +23,7 @@ impl Visibility {
     pub(super) fn read(parts: &Parts) -> Result<Self> {
         let mut hidden = Self::default();
         let mut count = 0;
-        for path in parts
-            .keys()
-            .filter(|p| p.starts_with("word/") && p.ends_with(".xml"))
-        {
+        for path in parts.keys().filter(|p| package::word_xml(p)) {
             let text = package::text(parts, path)?;
             if !text.contains("styles") {
                 continue;

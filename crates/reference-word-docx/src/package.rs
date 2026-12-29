@@ -24,6 +24,13 @@ const TOTAL: usize = 160 * MIB;
 const MAX_FILE: usize = 64 * MIB;
 pub(super) const MAX_XML: usize = 16 * MIB;
 
+// OPC part names compare ASCII case-insensitively. Scan and mask the same
+// parts even when the archive uses noncanonical casing for a secondary story.
+pub(super) fn word_xml(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower.starts_with("word/") && lower.ends_with(".xml")
+}
+
 fn filename(path: &Path) -> bool {
     path.extension()
         .is_some_and(|s| s.eq_ignore_ascii_case("docx"))

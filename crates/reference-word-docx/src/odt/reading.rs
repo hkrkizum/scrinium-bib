@@ -39,6 +39,8 @@ pub(super) fn scanned_text(n: Node<'_, '_>) -> bool {
 fn restricted_table(n: Node<'_, '_>) -> bool {
     n.attributes().any(|a| match (a.namespace(), a.name()) {
         (Some(TABLE), "protected") => !matches!(a.value(), "false" | "0"),
+        (Some(TABLE), "visibility") => a.value() != "visible",
+        (Some(TABLE), "display") => !matches!(a.value(), "true" | "1"),
         (Some(TABLE), "formula" | "protection-key") => true,
         (Some(TABLE), "number-columns-repeated" | "number-rows-repeated") => a.value() != "1",
         (Some(OFFICE), "value-type") => a.value() != "string",
@@ -180,7 +182,11 @@ pub(crate) fn scan(parts: &Parts, mut preview: Option<&mut Vec<Paragraph>>) -> R
                 line.fragment(n, n.text().unwrap_or_default(), style);
                 continue;
             }
-            if n.has_tag_name((TEXT, "span")) {
+            // Writer may cache an automatic page boundary inside a word.
+            // Keep the hint in the XML without treating it as a hard break.
+            if n.has_tag_name((TEXT, "span"))
+                || (n.has_tag_name((TEXT, "soft-page-break")) && !n.has_children())
+            {
                 continue;
             }
             if n.has_tag_name((TEXT, "s")) {

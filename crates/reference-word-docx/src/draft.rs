@@ -132,7 +132,7 @@ pub(super) struct Original {
 pub(super) fn mask_concealed(parts: &mut Parts) -> Result<()> {
     let styles = visibility::Visibility::read(parts)?;
     for (name, bytes) in parts {
-        if !name.starts_with("word/") || !name.ends_with(".xml") {
+        if !package::word_xml(name) {
             continue;
         }
         let text = std::str::from_utf8(bytes).map_err(|_| BAD)?;
