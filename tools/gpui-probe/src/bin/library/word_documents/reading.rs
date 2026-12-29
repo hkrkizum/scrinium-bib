@@ -82,6 +82,37 @@ impl Reading {
 }
 
 impl Paragraph {
+    // Keep direct Word formatting on either side of a marker. Its rendered
+    // replacement uses CSL exclusively, even when it spans several Word runs.
+    fn prose(
+        &mut self,
+        text: &str,
+        styles: &[(Range<usize>, draft::Emphasis)],
+        source: Range<usize>,
+    ) {
+        if source.is_empty() {
+            return;
+        }
+        let base = self.text.len();
+        self.text.push_str(&text[source.clone()]);
+        let first = styles.partition_point(|(r, _)| r.end <= source.start);
+        for (r, style) in styles[first..]
+            .iter()
+            .take_while(|(r, _)| r.start < source.end)
+        {
+            let start = base + r.start.saturating_sub(source.start);
+            let end = base + (r.end.min(source.end) - source.start);
+            self.spans.push(Span {
+                range: start..end,
+                bold: style.bold,
+                italic: style.italic,
+                superscript: style.superscript,
+                subscript: style.subscript,
+                ..Span::default()
+            });
+        }
+    }
+
     fn append(&mut self, runs: &[Run], site: Option<usize>) {
         for run in runs.iter().filter(|r| !r.text.is_empty()) {
             let start = self.text.len();
@@ -104,7 +135,7 @@ fn inline(
     rendered: Option<&Rendered>,
     known: &[bool],
 ) -> (Paragraph, Vec<String>) {
-    if p.sites.is_empty() && p.issues.is_empty() {
+    if p.sites.is_empty() && p.issues.is_empty() && p.styles.is_empty() {
         return (
             Paragraph {
                 text: p.text,
@@ -124,7 +155,7 @@ fn inline(
     marks.sort_unstable_by_key(|(r, _)| r.start);
     let mut cursor = 0;
     for (range, index) in marks {
-        out.text.push_str(&p.text[cursor..range.start]);
+        out.prose(&p.text, &p.styles, cursor..range.start);
         let site = index.filter(|&i| known.get(i) == Some(&true));
         if let Some(runs) = site.and_then(|i| rendered?.citations.get(i)) {
             out.append(runs, site);
@@ -149,7 +180,7 @@ fn inline(
         }
         cursor = range.end;
     }
-    out.text.push_str(&p.text[cursor..]);
+    out.prose(&p.text, &p.styles, cursor..p.text.len());
     (out, errors)
 }
 
@@ -158,11 +189,60 @@ mod tests {
     use super::*;
 
     #[test]
+    fn preserve_surrounding_word_styles_and_let_csl_format_the_replacement() {
+        let bold = draft::Emphasis {
+            bold: true,
+            ..Default::default()
+        };
+        let sub = draft::Emphasis {
+            subscript: true,
+            ..Default::default()
+        };
+        let p = draft::Paragraph {
+            text: "\u{65e5}[@A] H2O".into(),
+            sites: vec![(3..7, 0)],
+            styles: vec![(0..9, bold), (9..10, sub)],
+            ..Default::default()
+        };
+        let r = Rendered {
+            citations: vec![vec![Run {
+                text: "1".into(),
+                superscript: true,
+                ..Run::default()
+            }]],
+            ..Rendered::default()
+        };
+        let (out, issues) = inline(p, Some(&r), &[true]);
+        assert_eq!(out.text, "\u{65e5}1 H2O");
+        assert!(issues.is_empty());
+        assert_eq!(out.spans.len(), 4);
+        assert!(out.spans[0].bold && out.spans[0].site.is_none());
+        assert_eq!(out.spans[0].range, 0..3);
+        assert_eq!(out.spans[1].site, Some(0));
+        assert!(!out.spans[1].bold && out.spans[1].superscript);
+        assert!(out.spans[2].bold);
+        assert_eq!(out.spans[2].range, 4..6);
+        assert!(out.spans[3].subscript);
+        assert_eq!(out.spans[3].range, 6..7);
+        let (plain, _) = inline(
+            draft::Paragraph {
+                text: "word".into(),
+                styles: vec![(0..4, bold)],
+                ..Default::default()
+            },
+            None,
+            &[],
+        );
+        assert_eq!(plain.spans.len(), 1);
+        assert!(plain.spans[0].bold);
+    }
+
+    #[test]
     fn inline_replacements_keep_utf8_boundaries_and_separate_author_styles() {
         let p = draft::Paragraph {
             text: "\u{65e5}[@A] + [@A]".into(),
             sites: vec![(3..7, 0), (10..14, 1)],
-            issues: vec![],
+            ..Default::default()
         };
         let runs = vec![
             Run {
@@ -195,6 +275,7 @@ mod tests {
             text: "[@A] [@?] [@B]".into(),
             sites: vec![(0..4, 0), (10..14, 1)],
             issues: std::iter::once(5..9).collect(),
+            ..Default::default()
         };
         let (out, issues) = inline(p, None, &[true, false]);
         assert_eq!(out.text, "[@A] [@?] [@B]");

@@ -163,3 +163,34 @@ fn rejects_private_manuscripts_and_limits_the_number_of_diagnostics() -> Test {
     assert!(matches!(Draft::preview(&path), Err(Error::TooLarge)));
     Ok(())
 }
+
+#[test]
+fn direct_formatting_covers_visible_text_only_and_never_changes_markers() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("styles.docx");
+    let body = r#"<w:p>
+        <w:r><w:rPr><w:vanish/><w:b/></w:rPr><w:t>PRIVATE</w:t></w:r>
+        <w:r><w:rPr><w:i/><w:b w:val="1"/></w:rPr><w:t>&#x8ad6;&amp;</w:t><w:t> [@Al</w:t></w:r>
+        <w:r><w:rPr><w:b w:val="false"/><w:i w:val="off"/></w:rPr><w:t>ias-A] H</w:t></w:r>
+        <w:r><w:rPr><w:vertAlign w:val="subscript"/></w:rPr><w:t>2</w:t></w:r>
+        <w:r><w:t>O</w:t><w:br/></w:r>
+        <w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>1</w:t></w:r>
+    </w:p>"#;
+    draft(&path, body, &[])?;
+    let original = fs::read(&path)?;
+    let (preview, paragraphs) = Draft::preview(&path)?;
+    let p = &paragraphs[0];
+    assert_eq!(p.text, "\u{8ad6}& [@Alias-A] H2O\n1");
+    assert_eq!(p.styles.len(), 3);
+    let selected = |n: usize| &p.text[p.styles[n].0.clone()];
+    assert_eq!(selected(0), "\u{8ad6}& [@Al");
+    assert!(p.styles[0].1.bold && p.styles[0].1.italic);
+    assert_eq!(selected(1), "2");
+    assert!(p.styles[1].1.subscript && !p.styles[1].1.superscript);
+    assert_eq!(selected(2), "1");
+    assert!(p.styles[2].1.superscript && !p.styles[2].1.subscript);
+    assert_eq!(preview.sites(), Draft::open(&path)?.sites());
+    preview.bind(&binding::library()?)?;
+    assert_eq!(fs::read(&path)?, original);
+    Ok(())
+}

@@ -4,7 +4,7 @@ mod binding;
 mod reading;
 mod visibility;
 
-pub use self::reading::Paragraph;
+pub use self::reading::{Emphasis, Paragraph};
 use crate::{
     Document, Error, Result,
     fields::{W, kind},
@@ -76,10 +76,79 @@ impl Draft {
         &self.scan.sites
     }
 
+    /// Retain a lightweight handle for read-only pages while the project
+    /// still has incomplete or unresolved citations.
+    pub fn proof(&self) -> Proof {
+        Proof {
+            path: self.document.path.clone(),
+            digest: self.document.digest,
+            concealed: self.scan.concealed,
+        }
+    }
+
     /// Confirm that the draft still matches the reviewed file.
     pub fn check_current(&self) -> Result<()> {
         self.document.check_current()
     }
+}
+
+/// A read-only handle bound to the exact bytes of a validated draft.
+pub struct Proof {
+    path: std::path::PathBuf,
+    digest: [u8; 32],
+    concealed: bool,
+}
+
+impl Proof {
+    /// Read the original draft for a local page proof. No source is opened
+    /// a second time after the fingerprint check. Concealed text is removed
+    /// in memory since renderers differ on Word's visibility overrides.
+    pub fn read(&self) -> Result<Vec<u8>> {
+        let input = package::checked_bytes(&self.path, self.digest)?;
+        if !self.concealed {
+            return Ok(input);
+        }
+        let mut parts = package::unpack(&input)?;
+        drop(input);
+        mask_concealed(&mut parts)?;
+        Ok(package::encode(std::io::Cursor::new(Vec::new()), &parts)?.into_inner())
+    }
+}
+
+pub(super) struct Original {
+    pub(super) parts: Parts,
+    pub(super) concealed: bool,
+}
+
+// Only renderer input is scrubbed. Word copies keep the original run properties.
+pub(super) fn mask_concealed(parts: &mut Parts) -> Result<()> {
+    let styles = visibility::Visibility::read(parts)?;
+    for (name, bytes) in parts {
+        if !name.starts_with("word/") || !name.ends_with(".xml") {
+            continue;
+        }
+        let text = std::str::from_utf8(bytes).map_err(|_| BAD)?;
+        let tree = package::parse(text)?;
+        let nodes = tree
+            .descendants()
+            .filter(|n| n.is_element())
+            .collect::<Vec<_>>();
+        let owners = styles.owners(&nodes);
+        let mut clean = String::new();
+        let mut start = 0;
+        for node in nodes {
+            if kind(node) == "t" && node.range().start >= start && styles.unsafe_text(node, &owners)
+            {
+                clean.push_str(&text[start..node.range().start]);
+                start = node.range().end;
+            }
+        }
+        if start != 0 {
+            clean.push_str(&text[start..]);
+            *bytes = clean.into_bytes().into();
+        }
+    }
+    Ok(())
 }
 
 fn page(value: &str) -> Result<String> {
@@ -134,6 +203,7 @@ struct Scan {
     sites: Vec<Site>,
     cuts: Vec<Cut>,
     issues: usize,
+    concealed: bool,
 }
 
 // Each cut touches exactly one w:t element. Only the first cut of a

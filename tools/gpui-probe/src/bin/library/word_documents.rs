@@ -10,6 +10,7 @@ use reference_citation::{
 };
 use reference_word_docx::{
     Document, Error, Run,
+    draft::Proof,
     review::{Issue, Layout, Review},
 };
 use std::path::Path;
@@ -46,6 +47,7 @@ pub(crate) struct Preview {
     pub(crate) counts: (usize, usize),
     pub(crate) allowed: Vec<Output>,
     doc: Option<Document>,
+    original: Option<Proof>,
     draft: bool,
     layout: Option<Layout>,
     recovery: Option<Export>,
@@ -198,6 +200,7 @@ fn prepare(
         );
         return Ok(Preview {
             reading: None,
+            original: None,
             before,
             after,
             counts,
@@ -291,6 +294,7 @@ fn prepare(
     };
     Ok(Preview {
         reading: None,
+        original: None,
         doc: Some(doc),
         draft,
         before,
@@ -304,6 +308,11 @@ fn prepare(
 }
 
 impl Preview {
+    /// A proof of literal draft markers must never be offered as a PDF.
+    pub(crate) fn unformatted(&self) -> bool {
+        self.original.is_some()
+    }
+
     fn snapshot(&self) -> Result<Vec<u8>> {
         if !self.allowed.contains(&Output::Pdf) {
             return Err(label("page-unavailable"));
@@ -318,7 +327,11 @@ impl Preview {
         index: usize,
         cancel: &std::sync::atomic::AtomicBool,
     ) -> Result<crate::word_pages::Page> {
-        crate::word_pages::page(self.snapshot()?, index, cancel).map_err(|_| label("page-error"))
+        let bytes = match &self.original {
+            Some(draft) => draft.read().map_err(message)?,
+            None => self.snapshot()?,
+        };
+        crate::word_pages::page(bytes, index, cancel).map_err(|_| label("page-error"))
     }
 
     fn save_pdf(&self, doc: &Document, dest: &Path) -> Result<()> {

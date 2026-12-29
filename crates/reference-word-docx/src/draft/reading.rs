@@ -7,12 +7,52 @@ use super::{
 
 use roxmltree::Node;
 
+/// Explicit run properties supported by the text-only reading view.
+/// Full font and style inheritance belong to the page renderer.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Emphasis {
+    /// Bold glyphs.
+    pub bold: bool,
+    /// Italic glyphs.
+    pub italic: bool,
+    /// Raised text.
+    pub superscript: bool,
+    /// Lowered text.
+    pub subscript: bool,
+}
+
+impl Emphasis {
+    fn read(run: Node<'_, '_>) -> Self {
+        let mut style = Self::default();
+        for prop in run
+            .children()
+            .filter(|&n| kind(n) == "rPr")
+            .flat_map(|pr| pr.children())
+        {
+            let value = prop.attribute((W, "val"));
+            let enabled = matches!(value, None | Some("1" | "true" | "on"));
+            match kind(prop) {
+                "b" => style.bold = enabled,
+                "i" => style.italic = enabled,
+                "vertAlign" => {
+                    style.superscript = value == Some("superscript");
+                    style.subscript = value == Some("subscript");
+                }
+                _ => {}
+            }
+        }
+        style
+    }
+}
+
 /// One visible body paragraph, including those in tables. Ranges are UTF-8
 /// byte offsets into this paragraph, not into the underlying XML or its runs.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Paragraph {
     /// Decoded prose and unformatted markers, with hard breaks and tabs.
     pub text: String,
+    /// Ordered, nonoverlapping direct formatting in visible text coordinates.
+    pub styles: Vec<(Range<usize>, Emphasis)>,
     /// Each marker range and its zero-based index in the draft's site list.
     pub sites: Vec<(Range<usize>, usize)>,
     /// Unsupported or malformed marker ranges. No partial rendering is final.
@@ -60,7 +100,7 @@ struct Line<'a> {
 }
 
 impl<'a> Line<'a> {
-    fn append(&mut self, node: Node<'a, 'a>, visible: bool) {
+    fn append(&mut self, node: Node<'a, 'a>, visible: bool, style: Emphasis) {
         let start = self.raw.len();
         for child in node.children().filter(|c| c.is_text()) {
             self.raw.push_str(child.text().unwrap_or_default());
@@ -69,6 +109,16 @@ impl<'a> Line<'a> {
             if let Some(p) = &mut self.visible {
                 let offset = p.text.len();
                 p.text.push_str(&self.raw[start..]);
+                if offset != p.text.len() && style != Emphasis::default() {
+                    if let Some((last, previous)) = p.styles.last_mut()
+                        && *previous == style
+                        && last.end == offset
+                    {
+                        last.end = p.text.len();
+                    } else {
+                        p.styles.push((offset..p.text.len(), style));
+                    }
+                }
                 offset
             } else {
                 start
@@ -163,6 +213,10 @@ fn body_run(node: Node<'_, '_>) -> bool {
     let Some(run) = node.parent_element().filter(|&n| kind(n) == "r") else {
         return false;
     };
+    in_body_paragraph(run)
+}
+
+fn in_body_paragraph(run: Node<'_, '_>) -> bool {
     let mut parent = run.parent_element();
     if let Some(link) = parent.filter(|&n| kind(n) == "hyperlink") {
         parent = link.parent_element();
@@ -188,8 +242,15 @@ pub(super) fn scan(parts: &Parts, mut preview: Option<&mut Vec<Paragraph>>) -> R
         let mut line = Line::default();
         let mut current = None;
         let mut in_field = false;
+        let mut style = Emphasis::default();
         for &node in &nodes {
             let name = kind(node);
+            // Scan each run once, even for many text nodes in one run.
+            // Nested text boxes cannot change the enclosing run's style.
+            if collect && name == "r" && in_body_paragraph(node) {
+                style = Emphasis::read(node);
+                continue;
+            }
             if name == "fldChar" {
                 in_field = node.attribute((W, "fldCharType")) != Some("end");
                 continue;
@@ -218,10 +279,9 @@ pub(super) fn scan(parts: &Parts, mut preview: Option<&mut Vec<Paragraph>>) -> R
                 }
             }
             if name == "t" {
-                line.append(
-                    node,
-                    !in_field && body_run(node) && !styles.unsafe_text(node, &hidden),
-                );
+                let concealed = styles.unsafe_text(node, &hidden);
+                scan.concealed |= concealed;
+                line.append(node, !in_field && body_run(node) && !concealed, style);
             }
         }
         line.finish(&nodes, &mut scan, preview.as_deref_mut(), main)?;

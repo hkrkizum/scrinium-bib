@@ -141,12 +141,14 @@ impl Target {
                 report: summary,
                 allowed: vec![],
                 doc: None,
+                original: Some(draft.proof()),
                 layout: None,
                 recovery: None,
                 draft: true,
             });
         }
         let sites = draft.sites().to_vec();
+        let original = draft.proof();
         let doc = draft.bind(&works).map_err(message)?;
         let binding = Binding {
             target: self.clone(),
@@ -154,6 +156,9 @@ impl Target {
             works,
         };
         let mut preview = prepare(doc, style, locale, Some(binding))?;
+        if preview.layout.is_none() {
+            preview.original = Some(original);
+        }
         preview.reading = Some(Reading::new(
             paragraphs,
             &sites,

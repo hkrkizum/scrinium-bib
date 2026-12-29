@@ -106,7 +106,7 @@ pub struct Document {
     inventory: Inventory,
     spans: Vec<fields::Span>,
     state: state::Store,
-    draft_parts: Option<package::Parts>,
+    draft_parts: Option<draft::Original>,
     publish_guard: Option<Box<dyn Fn() -> bool + Send + Sync>>,
 }
 
@@ -245,9 +245,13 @@ impl Document {
     }
 
     /// Provide a bounded, field-free DOCX for a local page renderer. Use the
-    /// same parts as a submission copy, without creating a named manuscript.
+    /// same structure as a submission copy, omitting concealed text without
+    /// modifying the actual DOCX or creating a named manuscript.
     pub fn submission_bytes(&self, rendered: &Rendered) -> Result<Vec<u8>> {
-        let parts = self.frozen_parts(Some(rendered))?;
+        let mut parts = self.frozen_parts(Some(rendered))?;
+        if self.draft_parts.as_ref().is_none_or(|d| d.concealed) {
+            draft::mask_concealed(&mut parts)?;
+        }
         let data = package::encode(std::io::Cursor::new(Vec::new()), &parts)?;
         self.check_publication()?;
         Ok(data.into_inner())
@@ -265,7 +269,7 @@ impl Document {
             // A draft never had a Word source store. Retain the original
             // relationships and content types, including any unrelated XML.
             let body = parts.remove(package::DOC).ok_or(Error::Invalid)?;
-            parts = original.clone();
+            parts = original.parts.clone();
             parts.insert(package::DOC.into(), body);
         } else {
             self.state.remove(&mut parts)?;

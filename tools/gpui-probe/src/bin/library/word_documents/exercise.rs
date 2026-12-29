@@ -28,12 +28,24 @@ pub(crate) fn draft(path: &Path, dir: &Path) -> Check {
     {
         return Err("Unresolved markers must prevent output".into());
     }
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    if !initial.unformatted()
+        || initial.page(0, &cancel)?.count == 0
+        || initial
+            .save(Output::Pdf, &dir.join("unresolved.pdf"))
+            .is_ok()
+    {
+        return Err("An unresolved draft must have a read-only proof".into());
+    }
     let result = projects::publish(&db, project, &[ReferenceId(1), ReferenceId(2)])?;
     if result.text != "[@Alpha; @Beta]" {
         return Err("Copy produced different project keys".into());
     }
     let preview = read()?;
-    if preview.counts != (3, 2) || !preview.report.contains(&format!("{} 0", label("unknown"))) {
+    if preview.unformatted()
+        || preview.counts != (3, 2)
+        || !preview.report.contains(&format!("{} 0", label("unknown")))
+    {
         return Err("Unexpected preview diagnostics".into());
     }
     let body = preview.reading.as_ref().ok_or("Missing live preview")?;
@@ -51,13 +63,13 @@ pub(crate) fn draft(path: &Path, dir: &Path) -> Check {
             .body
             .paragraphs
             .iter()
-            .filter(|p| !p.spans.is_empty())
+            .filter(|p| p.spans.iter().any(|s| s.site.is_some()))
             .count()
             != 3
     {
         return Err("Inline CSL and project navigation disagree".into());
     }
-    let page = preview.page(0, &std::sync::atomic::AtomicBool::new(false))?;
+    let page = preview.page(0, &cancel)?;
     if page.count == 0
         || page.rgba.len() != (page.width * page.height * 4) as usize
         || !page.rgba.iter().any(|v| *v < 160)

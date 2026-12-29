@@ -47,6 +47,14 @@ fn bytes(path: &Path) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+pub(super) fn checked_bytes(path: &Path, expected: [u8; 32]) -> Result<Vec<u8>> {
+    let data = bytes(path)?;
+    if <[u8; 32]>::from(Sha256::digest(&data)) != expected {
+        return Err(Error::Changed);
+    }
+    Ok(data)
+}
+
 pub(super) fn text<'a>(parts: &'a Parts, path: &str) -> Result<&'a str> {
     let data = parts.get(path).ok_or(Error::Invalid)?;
     std::str::from_utf8(data).map_err(|_| Error::Unsupported)
@@ -73,6 +81,10 @@ pub(super) fn replace(parts: &mut Parts, name: &str, data: String) -> Result<()>
 pub(super) fn open(path: &Path) -> Result<(Parts, [u8; 32])> {
     let input = bytes(path)?;
     let hash = Sha256::digest(&input).into();
+    Ok((unpack(&input)?, hash))
+}
+
+pub(super) fn unpack(input: &[u8]) -> Result<Parts> {
     let mut zip = ZipArchive::new(Cursor::new(input)).map_err(|_| Error::Invalid)?;
     if zip.len() > 2048 {
         return Err(Error::TooLarge);
@@ -187,7 +199,7 @@ pub(super) fn open(path: &Path) -> Result<(Parts, [u8; 32])> {
     {
         return Err(Error::Invalid);
     }
-    Ok((parts, hash))
+    Ok(parts)
 }
 
 fn validate_rels(doc: &Xml<'_>) -> Result<()> {
@@ -264,9 +276,6 @@ impl Document {
 
     /// Refuse to export any reviewed data after the file on disk changed.
     pub fn check_current(&self) -> Result<()> {
-        if <[u8; 32]>::from(Sha256::digest(bytes(&self.path)?)) != self.digest {
-            return Err(Error::Changed);
-        }
-        Ok(())
+        checked_bytes(&self.path, self.digest).map(drop)
     }
 }
