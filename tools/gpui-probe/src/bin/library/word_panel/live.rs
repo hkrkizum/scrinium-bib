@@ -86,16 +86,7 @@ impl Panel {
             if !this.session.current || !this.live.as_ref().is_some_and(|l| l.body == owner) {
                 return;
             }
-            let site = this
-                .comparison
-                .as_ref()
-                .and_then(|c| c.preview.reading.as_ref())
-                .and_then(|data| data.sites.get(event.0));
-            if let Some((target, works)) = this.target.as_ref().zip(site)
-                && !works.is_empty()
-            {
-                this.details.pick(target, works.clone(), cx);
-            }
+            this.pick_site(event.0, cx);
         })
         .detach();
         self.pages.show(preview.clone(), cx);
@@ -105,6 +96,22 @@ impl Panel {
             bibliography: cx.new(|cx| Reader::new(data.bibliography.clone(), window, cx)),
         });
         self.text_size_changed(self.text_scale, cx);
+    }
+
+    pub(super) fn pick_site(&mut self, index: usize, cx: &mut Context<Self>) {
+        if !self.session.current {
+            return;
+        }
+        let site = self
+            .comparison
+            .as_ref()
+            .and_then(|c| c.preview.reading.as_ref())
+            .and_then(|data| data.sites.get(index));
+        if let Some((target, works)) = self.target.as_ref().zip(site)
+            && !works.is_empty()
+        {
+            self.details.pick(target, works.clone(), cx);
+        }
     }
 
     fn switch(&mut self, tab: Tab, cx: &mut Context<Self>) {
@@ -127,6 +134,25 @@ impl Panel {
 
     pub(super) fn go_to(&mut self, paragraph: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.details = details::Details::default();
+        if self.showing_pages() {
+            let range = self
+                .find
+                .active()
+                .filter(|(p, _)| *p == paragraph)
+                .map(|(_, r)| r);
+            self.pages.seek(paragraph, range);
+            cx.notify();
+            return;
+        }
+        self.go_to_body(paragraph, window, cx);
+    }
+
+    pub(super) fn go_to_body(
+        &mut self,
+        paragraph: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.switch(Tab::Body, cx);
         if let Some(live) = &self.live {
             live.body.update(cx, |r, cx| r.jump(paragraph, window, cx));
@@ -211,14 +237,18 @@ impl Panel {
             return self.pair(c, small);
         };
         match live.tab {
-            Tab::Pages => self.pages.view(cx),
-            Tab::Body => {
+            Tab::Body | Tab::Pages => {
                 let drawer = self.details.view(cx);
                 h_flex()
                     .size_full()
                     .items_stretch()
                     .when(!small || drawer.is_none(), |row| {
-                        row.child(div().flex_1().min_w_0().h_full().child(live.body.clone()))
+                        let content = div().flex_1().min_w_0().h_full();
+                        if live.tab == Tab::Pages {
+                            row.child(content.child(self.pages.view(self.find.active(), cx)))
+                        } else {
+                            row.child(content.child(live.body.clone()))
+                        }
                     })
                     .when_some(drawer, |row, drawer| {
                         row.child(drawer.when(small, |d| d.w_full()).p_2())
@@ -269,27 +299,50 @@ impl Panel {
                                     .filter_map(|idx| {
                                         let (n, reason) = data.issues.get(idx)?;
                                         let n = *n;
+                                        let page = Button::new(("page-issue", idx))
+                                            .small()
+                                            .compact()
+                                            .ghost()
+                                            .label(label("preview-pages"))
+                                            .on_click(cx.listener(move |panel, _, _, cx| {
+                                                panel.details = details::Details::default();
+                                                panel.switch(Tab::Pages, cx);
+                                                let range = panel
+                                                    .comparison
+                                                    .as_ref()
+                                                    .and_then(|c| c.preview.reading.as_ref())
+                                                    .and_then(|d| d.body.paragraphs.get(n))
+                                                    .and_then(|p| p.spans.iter().find(|s| s.error))
+                                                    .map(|s| s.range.clone());
+                                                panel.pages.seek(n, range);
+                                            }));
                                         Some(
-                                            div()
-                                                .id(("docx-issue", idx))
+                                            h_flex()
                                                 .w_full()
-                                                .h(px(30.))
-                                                .px_2()
-                                                .truncate()
-                                                .cursor_pointer()
-                                                .text_color(rgb(ERROR))
-                                                .hover(|d| d.bg(rgb(0xf5f8fa)))
-                                                .child(format!(
-                                                    "{} {}   {}",
-                                                    label("paragraph"),
-                                                    n + 1,
-                                                    reason
-                                                ))
-                                                .on_click(cx.listener(
-                                                    move |panel, _, window, cx| {
-                                                        panel.go_to(n, window, cx);
-                                                    },
-                                                )),
+                                                .child(
+                                                    div()
+                                                        .id(("docx-issue", idx))
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .h(px(30.))
+                                                        .px_2()
+                                                        .truncate()
+                                                        .cursor_pointer()
+                                                        .text_color(rgb(ERROR))
+                                                        .hover(|d| d.bg(rgb(0xf5f8fa)))
+                                                        .child(format!(
+                                                            "{} {}   {}",
+                                                            label("paragraph"),
+                                                            n + 1,
+                                                            reason
+                                                        ))
+                                                        .on_click(cx.listener(
+                                                            move |panel, _, window, cx| {
+                                                                panel.go_to(n, window, cx);
+                                                            },
+                                                        )),
+                                                )
+                                                .child(page),
                                         )
                                     })
                                     .collect()

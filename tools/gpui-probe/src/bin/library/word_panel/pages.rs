@@ -3,7 +3,9 @@
 mod budget;
 mod cache;
 pub(super) mod history;
+mod hits;
 mod navigation;
+mod overlay;
 use self::cache::Proof;
 use gpui::{App, Window};
 pub(super) mod flow;
@@ -107,6 +109,8 @@ pub(super) struct Pages {
     proof: Option<Proof>,
     error: Option<&'static str>,
     saved: (usize, f32),
+    selection: Option<overlay::Selection>,
+    destination: Option<(usize, Option<std::ops::Range<usize>>)>,
 }
 
 impl Pages {
@@ -144,6 +148,8 @@ impl Pages {
         self.opening = false;
         self.error = None;
         self.preview = None;
+        self.selection = None;
+        self.destination = None;
         if let Some(old) = self.proof.take() {
             old.release(cx);
         }
@@ -151,6 +157,8 @@ impl Pages {
 
     fn start(&mut self) -> Arc<AtomicBool> {
         self.error = None;
+        self.destination = None;
+        self.selection = None;
         self.opening = true;
         let cancel = Arc::new(AtomicBool::new(false));
         self.ticket = Some(Request(cancel.clone()));
@@ -335,7 +343,12 @@ impl Pages {
             )
     }
 
-    fn paper(&self, proof: &Proof, cx: &Context<Panel>) -> Div {
+    fn paper(
+        &self,
+        proof: &Proof,
+        active: Option<(usize, std::ops::Range<usize>)>,
+        cx: &Context<Panel>,
+    ) -> Div {
         let strip = &proof.strip;
         let y = self.offset();
         let visible = strip.visible(y, self.viewport[1]);
@@ -358,6 +371,9 @@ impl Pages {
                     page.child(
                         img(raster.for_display(cell.width, self.device_scale).clone()).size_full(),
                     )
+                    .when(!self.opening, |page| {
+                        page.child(self.overlay(n, proof, active.as_ref(), cx))
+                    })
                 } else if proof.failed.contains(&n) {
                     page.child(self.retry(cx))
                 } else {
@@ -398,9 +414,13 @@ impl Pages {
             .child(Scrollbar::new(&self.scroll).viewport_from_layout())
     }
 
-    pub(super) fn view(&self, cx: &Context<Panel>) -> Div {
+    pub(super) fn view(
+        &self,
+        active: Option<(usize, std::ops::Range<usize>)>,
+        cx: &Context<Panel>,
+    ) -> Div {
         match &self.proof {
-            Some(proof) => self.paper(proof, cx),
+            Some(proof) => self.paper(proof, active, cx),
             None if self.error.is_some() => self.retry(cx),
             None => v_flex()
                 .size_full()

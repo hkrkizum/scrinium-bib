@@ -378,6 +378,7 @@ impl Panel {
 impl Render for Panel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.showing_pages() {
+            self.resolve_destination(window, cx);
             self.pages.tick(window, cx);
         }
         let small = window.viewport_size().width < px(640.);

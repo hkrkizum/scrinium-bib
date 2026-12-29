@@ -210,6 +210,9 @@ impl Panel {
                 cx.notify();
             } else if this.find.open {
                 this.close_find(window, cx);
+            } else if this.details.open() && (this.showing_pages() || this.showing_body()) {
+                this.details = details::Details::default();
+                cx.notify();
             } else if this.tray != Tray::Closed && this.live.is_some() {
                 this.toggle(this.tray, window, cx);
             } else {

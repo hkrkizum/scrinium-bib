@@ -127,6 +127,39 @@ def publish(binary, original):
     print("Draft project, repeated citation, output, reopen and safety checks passed")
 
 
+def exercise_page_links(desktop, ink):
+    """Use displayed text positions, not citation ordinals."""
+    desktop.copy("no selection")
+    desktop.drag(199, 363, 325)
+    desktop.key("ctrl+c")
+    desktop.wait(
+        "selected formatted text", lambda: "First (1) end" in desktop.clipboard()
+    )
+    desktop.click(285, 325)
+    desktop.wait("page citation details", lambda: ink(1307, 113, 165))
+    desktop.key("Escape")
+    desktop.wait("full page restored", lambda: not ink(1307, 113, 165))
+    desktop.key("ctrl+f")
+    desktop.copy("@Alpha")
+    desktop.key("ctrl+v", "Return")
+
+    def marked(x, y):
+        data = desktop.pixels(x, y, 28, 39)
+        return (
+            sum(
+                r > 236 and g > 188 and b < 195
+                for r, g, b in zip(data[::3], data[1::3], data[2::3], strict=True)
+            )
+            > 10
+        )
+
+    desktop.wait("page key search", lambda: marked(273, 360))
+    desktop.key("Return")
+    desktop.wait("second occurrence on paper", lambda: marked(310, 490))
+    desktop.key("Escape")
+    desktop.wait("paper after search", lambda: ink(185, 303, 214, 35))
+
+
 def exercise_side_by_side(desktop, ink):
     """Float a narrow preview, like a window beside Word, then restore dwm."""
     from test_library_e2e import xdo
@@ -221,6 +254,7 @@ def exercise_draft_panel(desktop, root):
 
         # On opening a project, paper starts directly below the tabs.
         desktop.wait("formatted first page", lambda: ink(185, 240, 230, 200))
+        exercise_page_links(desktop, ink)
         exercise_side_by_side(desktop, ink)
 
         # One paragraph with two Word runs is a single inline citation link.

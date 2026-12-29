@@ -77,6 +77,9 @@ impl Panel {
         {
             return false;
         }
+        if key.key == "c" && (m.control || m.platform) && self.session.current {
+            return self.pages.copy(cx);
+        }
         let next = match key.key.as_str() {
             "pageup" | "page_up" => self.pages.step(-1),
             "pagedown" | "page_down" => self.pages.step(1),

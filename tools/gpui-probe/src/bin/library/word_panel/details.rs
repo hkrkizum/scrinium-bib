@@ -66,6 +66,10 @@ pub(super) struct Details {
 }
 
 impl Details {
+    pub(super) fn open(&self) -> bool {
+        self.selection.is_some()
+    }
+
     // Even reselecting the same citation starts a fresh generation.
     fn matches(&self, selection: &Arc<Selection>) -> bool {
         self.selection
