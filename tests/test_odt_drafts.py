@@ -158,11 +158,16 @@ def exercise_odt(desktop, root):
         time.sleep(0.45)
         desktop.click(1290, 185)
         desktop.wait("ODT preview", lambda: desktop.window() != library)
+        # During loading there is a status line at the top and a hint in the
+        # center. Neither overlaps these two typeset bibliography entries.
         desktop.wait(
             "paper with ODT text",
-            lambda: len(set(desktop.pixels(90, 135, 770, 545))) > 30,
+            lambda: len(set(desktop.pixels(185, 180, 405, 122))) > 30,
         )
         desktop.click(154, 20)
+        desktop.wait(
+            "ODT citation tab", lambda: min(desktop.pixels(122, 13, 3, 3)) < 65
+        )
 
         def contains(text):
             desktop.copy("empty")
