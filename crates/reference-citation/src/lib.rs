@@ -3,6 +3,7 @@ use reference_domain::ReferenceId;
 use thiserror::Error;
 
 pub mod catalog;
+pub mod document;
 pub mod editor;
 pub mod engine;
 pub mod layout;
@@ -12,6 +13,7 @@ pub mod public;
 pub mod quarto;
 pub mod similarity;
 pub mod validation;
+pub mod writer;
 
 /// Style files included with the application, independent styles followed by aliases.
 pub const BUILTINS: &[&str] = &[

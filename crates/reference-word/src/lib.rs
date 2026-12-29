@@ -3,10 +3,11 @@
 //! Never execute a plan twice, even if a call returns an ambiguous result.
 
 pub mod field;
+pub mod native_controls;
 pub mod protocol;
 pub mod xml;
 
-use reference_domain::ReferenceId;
+use reference_domain::{ReferenceId, citation_sites};
 use std::collections::{HashMap, HashSet};
 
 #[cfg(test)]
@@ -295,6 +296,7 @@ impl Record {
 
 struct Sources<'a> {
     tags: HashSet<String>,
+    cited: Vec<&'a str>,
     bindings: HashMap<(&'a str, ReferenceId), &'a Source>,
 }
 
@@ -325,23 +327,16 @@ impl<'a> Sources<'a> {
                 }
             }
         }
-        let citations = &snapshot.citations;
-        let mut sites = HashSet::new();
-        if citations.windows(2).any(|w| w[0].0 > w[1].0)
-            || citations
-                .iter()
-                .any(|(at, tag)| !sites.insert((*at, tag.to_ascii_lowercase())))
-        {
-            return Err(Blocked::UnsupportedFields);
-        }
-        if citations
-            .iter()
-            .any(|(_, tag)| !tags.contains(&tag.to_lowercase()))
-        {
+        let cited = snapshot.citation_sites()?.first_use;
+        if cited.iter().any(|tag| !tags.contains(&tag.to_lowercase())) {
             return Err(Blocked::MissingSource);
         }
 
-        Ok(Self { tags, bindings })
+        Ok(Self {
+            tags,
+            cited,
+            bindings,
+        })
     }
 
     fn resolve(&self, record: Record, steps: &mut Vec<Step>) -> Result<String, Blocked> {
@@ -375,15 +370,60 @@ impl<'a> Sources<'a> {
 }
 
 impl Snapshot {
+    /// Group tags sharing one native CITATION field. Word uses zero-based
+    /// offsets and case-insensitive tags. Preserve each occurrence verbatim.
+    pub fn citation_sites(&self) -> Result<citation_sites::Plan<&str>, Blocked> {
+        self.sites_with(None)
+    }
+
+    fn sites_with<'a>(
+        &'a self,
+        insert: Option<&'a str>,
+    ) -> Result<citation_sites::Plan<&'a str>, Blocked> {
+        if self.citations.windows(2).any(|w| w[0].0 > w[1].0) {
+            return Err(Blocked::UnsupportedFields);
+        }
+        let mut sites: Vec<_> = self
+            .citations
+            .chunk_by(|a, b| a.0 == b.0)
+            .map(|group| {
+                (
+                    u64::from(group[0].0) + 1,
+                    group
+                        .iter()
+                        .map(|(_, tag)| tag.as_str())
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+        if let Some(tag) = insert {
+            // Inserting at a field boundary creates a separate range. Its
+            // final offset will only be known after Word has written it.
+            let index = sites.partition_point(|(id, _)| *id <= u64::from(self.start));
+            sites.insert(index, (u64::MAX, vec![tag]));
+        }
+        citation_sites::plan(sites, |tag| tag.to_lowercase()).ok_or(Blocked::UnsupportedFields)
+    }
+
     /// Check the target story, selection, document permissions and citation mode.
     /// The same checks run again on the live read before every edit.
     pub fn check_access(&self) -> Result<(), Blocked> {
+        self.check_readback()?;
+        if self.start != self.end {
+            return Err(Blocked::Selection);
+        }
+        Ok(())
+    }
+
+    /// Check document safety without requiring a new insertion point.
+    /// Word may select the result of Fields.Add. This does not authorize
+    /// an insertion, a new plan or the replacement of a selection.
+    pub fn check_readback(&self) -> Result<(), Blocked> {
         for (condition, reason) in [
             (self.document_id.trim().is_empty(), Blocked::NoDocument),
             (self.read_only, Blocked::ReadOnly),
             (self.protected, Blocked::Protected),
             (!self.main_body, Blocked::OutsideBody),
-            (self.start != self.end, Blocked::Selection),
             (self.tracked_changes, Blocked::TrackedChanges),
             (self.cwyw, Blocked::Cwyw),
             (self.other_bibliography, Blocked::OtherBibliography),
@@ -399,13 +439,12 @@ impl Snapshot {
 
     fn plan(&self, operation: Operation) -> Result<Plan, Blocked> {
         let sources = Sources::inspect(self)?;
-        let mut citations = self.citations.clone();
+        let mut inserted = None;
         let mut steps = vec![];
         match operation {
             Operation::Insert(record) => {
                 let tag = sources.resolve(record, &mut steps)?;
-                let index = citations.partition_point(|(at, _)| *at < self.start);
-                citations.insert(index, (self.start, tag.clone()));
+                inserted = Some(tag.clone());
                 steps.push(Step::InsertCitation {
                     at: self.start,
                     tag,
@@ -437,11 +476,11 @@ impl Snapshot {
         if self.bibliographies == 1 {
             steps.push(Step::UpdateBibliography);
         }
-        let mut seen = HashSet::new();
-        let cited_tags = citations
-            .into_iter()
-            .filter_map(|(_, tag)| seen.insert(tag.to_lowercase()).then_some(tag))
-            .collect();
+        let cited = match inserted.as_deref() {
+            Some(tag) => self.sites_with(Some(tag))?.first_use,
+            None => sources.cited,
+        };
+        let cited_tags = cited.into_iter().map(str::to_owned).collect();
         Ok(Plan { steps, cited_tags })
     }
 }

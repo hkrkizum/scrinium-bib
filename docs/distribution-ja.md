@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | Windows 11 x64 | `scrinium-bib-windows-x64` | `scrinium-bib-x86_64-pc-windows-gnu.zip` |
 | Ubuntu 24.04 x64 | `scrinium-bib-linux-x64` | `scrinium-bib-x86_64-unknown-linux-gnu.tar.gz` |
+| [LibreOffice Writer 連携](writer-ja.md)（Linux，任意） | `scrinium-bib-linux-x64` | `ScriniumWriter.oxt` |
 
 **v0.5.3 以降のアーカイブに含まれるファイルは，Windows では `scrinium-bib.exe`，Linux では `scrinium-bib` の 1 個です。** 展開後はこのファイルだけを好きな場所に移して起動できます。PDF ビューア，出力スタイル，言語データはアプリに組み込まれ，初回からオフラインで使えます。ライブラリや添付 PDF の保存場所は[設定](settings-ja.md)で管理します。
 
@@ -15,9 +16,13 @@
 
 「OSSライセンス」で `option-ext` を検索すると，MPL 2.0 の対象となるこのライブラリのソースと[配布元](https://crates.io/api/v1/crates/option-ext/0.2.0/download)も確認できます。
 
+### v0.7.4 からの更新
+
+本体を終了して新版に入れ替えます。Linux で Writer から引用を挿入する場合は，同じ版の拡張機能と Python UNO を[導入](writer-ja.md)してください。拡張機能を使わない場合は，本体だけでこれまでどおり文献管理や Quarto での執筆を続けられます。
+
 ### v0.6.6 からの更新
 
-旧版を終了し，v0.7.4 を展開して起動します。これまでの「原稿」は「引用リスト」から開いて編集できます。上部の「ショートカット」で画面ごとのキー操作を確認できます。
+旧版を終了し，新版を展開して起動します。これまでの「原稿」は「引用リスト」から開いて編集できます。上部の「ショートカット」で画面ごとのキー操作を確認できます。
 
 Quarto の執筆には，上部の「執筆先」から[プロジェクトを作成](writing-ja.md#quarto-の執筆先を設定する)します。すでに書誌がある場合は「既存の書誌から開始…」を選びます。文献一覧で Ctrl+Shift+C を押すと，指定した書誌に文献を追加して引用をコピーします。Ctrl+C では書誌を更新しません。
 
@@ -111,7 +116,7 @@ mise run dist:linux
 
 `main` への push と手動実行（Run workflow）では両 OS の配布物も作成し，Actions に 14 日間保存します。手動実行ではリリースを公開しません。
 
-1. 開発ブランチで [dist-workspace.toml](../dist-workspace.toml) の `[package].version` を更新し，`mise run dist:plan` を実行します。配布バージョンは診断用クレートのバージョンと独立しています。
+1. 開発ブランチで [dist-workspace.toml](../dist-workspace.toml) の `[package].version` と [Writer 拡張のバージョン](../office/manifest/description.xml)を同じ値に更新し，`mise run dist:plan` を実行します。配布バージョンは診断用クレートのバージョンと独立しています。
 2. `main` にマージし，Build の成功と配布物を確認します。
 3. 確認したコミットにバージョンと一致する `v` 始まりのタグを付けて push します。次の例では `0.1.0` を公開します。
 
@@ -121,4 +126,4 @@ git tag -a v0.1.0 origin/main -m "Release v0.1.0"
 git push origin refs/tags/v0.1.0
 ```
 
-タグを push すると再ビルドと検査が始まります。公開直前にタグの参照先が検査済みのコミットと一致し，かつ `main` の履歴に含まれることを確認してから，公開ジョブが GitHub Releases に両アーカイブと各 SHA-256 を登録します。`v0.1.0-rc.1` のようなタグの公開先はプレリリースです。書き込み権限は公開ジョブだけに付与します。既存リリースの上書きやタグの自動作成は行いません。
+タグを push すると再ビルドと検査が始まります。公開直前にタグの参照先が検査済みのコミットと一致し，かつ `main` の履歴に含まれることを確認してから，公開ジョブが GitHub Releases に両アーカイブ，Writer 拡張とそれぞれの SHA-256 を登録します。`v0.1.0-rc.1` のようなタグの公開先はプレリリースです。書き込み権限は公開ジョブだけに付与します。既存リリースの上書きやタグの自動作成は行いません。

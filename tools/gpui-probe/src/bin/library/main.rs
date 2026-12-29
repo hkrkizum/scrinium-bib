@@ -49,6 +49,7 @@ mod word_pdf;
 ))]
 mod word_picker;
 mod worker;
+mod writer;
 
 use std::{collections::HashMap, path::PathBuf, sync::LazyLock};
 
@@ -1046,6 +1047,28 @@ fn open_library(path: PathBuf, cx: &mut App) {
 }
 
 fn main() {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--writer")
+    {
+        if writer::run().is_err() {
+            std::process::exit(2);
+        }
+        return;
+    }
+    #[cfg(debug_assertions)]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--writer-sample")
+    {
+        if !std::env::args_os()
+            .nth(2)
+            .is_some_and(|p| writer::sample(std::path::Path::new(&p)).is_ok())
+        {
+            std::process::exit(2);
+        }
+        return;
+    }
     if std::env::args_os()
         .nth(1)
         .is_some_and(|arg| arg == "--word-pick")

@@ -1,6 +1,6 @@
 //! Prepare a deterministic, library-independent CSL session from verified Word sources.
 use crate::{Inventory, Rendered, Run};
-use reference_citation::{Cite, RichText, catalog::Resolved, engine};
+use reference_citation::{Cite, RichText, catalog::Resolved, document};
 use reference_domain::{Reference, ReferenceId};
 use reference_word::{field::Citation, protocol::Work, xml};
 use serde::{Deserialize, Serialize};
@@ -160,8 +160,9 @@ impl Review {
             .zip(&self.references)
             .map(|(k, r)| (k, r.id))
             .collect::<HashMap<_, _>>();
-        let mut clusters = Vec::new();
-        for site in &self.sites {
+        let mut sites = Vec::with_capacity(self.sites.len());
+        // DOCX is an immutable snapshot; its positions are local to this review.
+        for (position, site) in self.sites.iter().enumerate() {
             let opts = &site.options;
             if opts.suppress_author || opts.suppress_year || opts.suppress_title {
                 return Err(Issue::Suppressed);
@@ -180,46 +181,34 @@ impl Review {
                     })
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            clusters.push(group);
+            sites.push(document::Site {
+                id: position as u64 + 1,
+                items: group,
+                prefix: opts.prefix.clone(),
+                suffix: opts.suffix.clone(),
+            });
         }
-        let result = engine::render(&style.xml, locale, &self.references, &clusters)
-            .map_err(|_| Issue::Format)?;
-        if result
-            .warnings
-            .iter()
-            .any(|w| w.message == "Style omits page locator")
-        {
-            return Err(Issue::HiddenPage);
-        }
-        if result.citations.len() != self.sites.len()
-            || result.bibliography.len() != self.references.len()
-        {
+        let result = document::render(&style.xml, locale, &self.references, &sites).map_err(
+            |err| match err {
+                document::Error::HiddenPage => Issue::HiddenPage,
+                document::Error::InvalidSite | document::Error::Format(_) => Issue::Format,
+            },
+        )?;
+        if result.bibliography.len() != self.references.len() {
             return Err(Issue::Format);
         }
-        let mut citations = Vec::new();
-        for (site, input) in self.sites.iter().zip(result.citations) {
-            let mut output = runs(input);
-            let opts = &site.options;
-            if !opts.prefix.is_empty() {
-                output.insert(
-                    0,
-                    Run {
-                        text: opts.prefix.clone(),
-                        ..Run::default()
-                    },
-                );
-            }
-            if !opts.suffix.is_empty() {
-                output.push(Run {
-                    text: opts.suffix.clone(),
-                    ..Run::default()
-                });
-            }
-            citations.push(output);
-        }
+        let (bibliography_ids, bibliography) = result
+            .bibliography
+            .into_iter()
+            .map(|(id, text)| (id, runs(text)))
+            .unzip();
         let rendered = Rendered {
-            citations,
-            bibliography: result.bibliography.into_iter().map(runs).collect(),
+            citations: result
+                .citations
+                .into_iter()
+                .map(|(_, text)| runs(text))
+                .collect(),
+            bibliography,
         };
         let snapshot = serde_json::to_string(&Snapshot {
             version: 1,
@@ -234,7 +223,7 @@ impl Review {
         Ok(Layout {
             rendered,
             snapshot,
-            bibliography_ids: result.bibliography_ids,
+            bibliography_ids,
             warnings: result.warnings,
         })
     }

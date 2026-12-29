@@ -8,6 +8,8 @@ use hayagriva::citationberg::{
 use hayagriva::{ElemMeta, Rendered};
 use std::collections::HashSet;
 
+pub(crate) const HIDDEN_PAGE: &str = "Style omits page locator";
+
 // Change only the suffix of nodes printing the locator, never its value.
 // A transparent or dummy locator would alter CSL is-numeric and position
 // conditions. The probe is never used for preview, saving or copying.
@@ -73,7 +75,7 @@ pub(super) fn check(
             if !printed && warned.insert(cite.id) {
                 warnings.push(Warning {
                     id: cite.id,
-                    message: "Style omits page locator".into(),
+                    message: HIDDEN_PAGE.into(),
                 });
             }
         }

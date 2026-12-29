@@ -2,6 +2,10 @@
 
 このディレクトリには，検討時点の仕様や試験結果を残しています。現行版の操作と開発手順は [マニュアル](../README.md) を参照してください。
 
+## v0.8.x　LibreOffice Writer 連携
+
+- [技術検証と DOCX の互換性](writer-24-research-ja.md) · [実装計画と合格条件](v0.8.x-plan-ja.md)
+
 ## v0.7.x　執筆プロジェクト
 
 - [画面構成と執筆フロー](writing-projects-ux-ja.md) · [実装計画と合格条件](v0.7.x-plan-ja.md)

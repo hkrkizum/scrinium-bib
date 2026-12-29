@@ -318,6 +318,72 @@ pub fn parse_source(xml: &str) -> Result<Source, Blocked> {
     Ok(read(xml)?.0)
 }
 
+fn indentation(node: Node<'_, '_>) -> bool {
+    node.is_text()
+        && node
+            .text()
+            .is_some_and(|s| s.trim_matches([' ', '\t', '\r', '\n']).is_empty())
+}
+
+// Only recurse alongside the bounded tree emitted by Work::source_xml.
+fn same_field(actual: Node<'_, '_>, expected: Node<'_, '_>) -> bool {
+    if expected.is_text() {
+        return actual.is_text() && actual.text() == expected.text();
+    }
+    if !actual.is_element()
+        || actual.attributes().len() != 0
+        || actual.tag_name().name() != expected.tag_name().name()
+    {
+        return false;
+    }
+    let mut children = actual.children().filter(|n| !indentation(*n));
+    expected
+        .children()
+        .all(|field| children.next().is_some_and(|n| same_field(n, field)))
+        && children.next().is_none()
+}
+
+/// Return only an initial, unchanged source whose entire content we can reproduce.
+/// The caller must separately verify revision history, usage and user approval.
+pub fn duplicate_candidate(raw: &str) -> Result<Option<Work>, Blocked> {
+    let (source, Some(work), None) = read(raw)? else {
+        return Ok(None);
+    };
+    if source.managed.as_ref() != Some(&work.record()) {
+        return Ok(None);
+    }
+    // The usual metadata fingerprint ignores extra XML and Word-owned fields.
+    // Allow only field ordering, indentation and one numeric display order.
+    let xml = work.source_xml(&source.tag, None)?;
+    let expected = Document::parse(&xml).map_err(|_| BAD)?;
+    let actual = Document::parse(raw).map_err(|_| BAD)?;
+    let root = actual.root_element();
+    if actual.root().children().any(|n| !n.is_element()) || root.attributes().len() != 0 {
+        return Ok(None);
+    }
+    let mut fields = BTreeMap::new();
+    for field in root.children().filter(|n| !indentation(*n)) {
+        if !field.is_element() || fields.insert(field.tag_name().name(), field).is_some() {
+            return Ok(None);
+        }
+    }
+    if let Some(order) = fields.remove("RefOrder") {
+        let n = value(order)?;
+        if order.attributes().len() != 0 || n.is_empty() || !n.bytes().all(|b| b.is_ascii_digit()) {
+            return Ok(None);
+        }
+    }
+    for field in expected.root_element().children() {
+        if !fields
+            .remove(field.tag_name().name())
+            .is_some_and(|n| same_field(n, field))
+        {
+            return Ok(None);
+        }
+    }
+    Ok(fields.is_empty().then_some(work))
+}
+
 /// Resolve only linear revision chains. A partially relinked chain must stop edits.
 pub fn resolve_history(
     sources: &mut [Source],

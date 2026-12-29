@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<oor:component-data xmlns:oor="http://openoffice.org/2001/registry"
+                    oor:package="org.openoffice.Office" oor:name="ProtocolHandler">
+  <node oor:name="HandlerSet">
+    <node oor:name="org.scrinium.bib.writer" oor:op="replace">
+      <prop oor:name="Protocols"><value>vnd.scrinium:*</value></prop>
+    </node>
+  </node>
+</oor:component-data>
