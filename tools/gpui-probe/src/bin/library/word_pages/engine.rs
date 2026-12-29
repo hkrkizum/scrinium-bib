@@ -3,7 +3,7 @@
 
 use super::{Atlas, LIMIT, map};
 use std::io::{self, Write};
-use wordcraft_doc::Document;
+use wordcraft_doc::{Block, Document, SectionProps};
 use wordcraft_fonts::FontDb;
 use wordcraft_layout::{DocLayout, LayoutCache, layout};
 use wordcraft_pdf::{PdfOptions, export_layout};
@@ -32,6 +32,27 @@ pub(super) fn valid_size(width: u32, height: u32, cap: u16) -> bool {
     sides.contains(&width) && sides.contains(&height)
 }
 
+// ODF header and footer bands are folded into the section margins.
+// A successful PDF with its body outside the page would be misleading.
+// Keep the native ODT available but reject unusable page geometry here.
+fn has_text_room(section: &SectionProps) -> bool {
+    let room = section.page_h - section.margin_top - section.margin_bottom;
+    room.is_finite() && room >= 36.0
+}
+
+fn import_odt(bytes: &[u8]) -> io::Result<Document> {
+    let shared = craft_odf::text::import(bytes).map_err(|_| io::ErrorKind::InvalidData)?;
+    let doc = wordcraft_docx::from_shared_model(shared).map_err(|_| io::ErrorKind::InvalidData)?;
+    if !has_text_room(&doc.last_section)
+        || doc.body.iter().any(|block| {
+            matches!(block.as_ref(), Block::Para(p) if p.section.as_ref().is_some_and(|s| !has_text_room(s)))
+        })
+    {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(doc)
+}
+
 /// A child holds exactly one snapshot. Layout and the system font catalog
 /// survive page turns, never a manuscript save or project switch.
 pub(super) struct Layout {
@@ -55,8 +76,7 @@ impl Layout {
         let mut doc = if bytes.get(30..).is_some_and(|entry| {
             entry.starts_with(b"mimetypeapplication/vnd.oasis.opendocument.text")
         }) {
-            let shared = craft_odf::text::import(bytes).map_err(|_| io::ErrorKind::InvalidData)?;
-            wordcraft_docx::from_shared_model(shared).map_err(|_| io::ErrorKind::InvalidData)?
+            import_odt(bytes)?
         } else {
             wordcraft_docx::read(bytes).map_err(|_| io::ErrorKind::InvalidData)?
         };

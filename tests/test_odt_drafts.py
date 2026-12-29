@@ -9,7 +9,7 @@ ODF = "urn:oasis:names:tc:opendocument:xmlns:"
 MIME = "application/vnd.oasis.opendocument.text"
 
 
-def odt(last="Alpha"):
+def odt(last="Alpha", styles=None):
     body = f"""<office:document-content xmlns:office="{ODF}office:1.0"
       xmlns:text="{ODF}text:1.0" xmlns:style="{ODF}style:1.0"
       xmlns:fo="{ODF}xsl-fo-compatible:1.0" office:version="1.3">
@@ -25,11 +25,19 @@ def odt(last="Alpha"):
       <manifest:file-entry manifest:full-path="/" manifest:media-type="{MIME}"/>
       <manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>
       </manifest:manifest>"""
+    if styles is not None:
+        manifest = manifest.replace(
+            "</manifest:manifest>",
+            '<manifest:file-entry manifest:full-path="styles.xml" '
+            'manifest:media-type="text/xml"/></manifest:manifest>',
+        )
     data = BytesIO()
     with ZipFile(data, "w", ZIP_DEFLATED) as archive:
         archive.writestr("mimetype", MIME, compress_type=ZIP_STORED)
         archive.writestr("META-INF/manifest.xml", manifest)
         archive.writestr("content.xml", body)
+        if styles is not None:
+            archive.writestr("styles.xml", styles)
     return data.getvalue()
 
 
@@ -58,7 +66,30 @@ def check_odt_worker(binary):
         raise AssertionError("Invalid or blank ODT page")
     if not render("pdf", data).startswith(b"%PDF-"):
         raise AssertionError("Missing ODT PDF")
-    print("ODT page, split marker and PDF rendering passed")
+    # A full-page header can push the entire body off the paper. A missing
+    # body must never be silently published as a successful PDF.
+    styles = f"""<office:document-styles xmlns:office="{ODF}office:1.0"
+      xmlns:text="{ODF}text:1.0" xmlns:style="{ODF}style:1.0"
+      xmlns:fo="{ODF}xsl-fo-compatible:1.0" office:version="1.3">
+      <office:automatic-styles><style:page-layout style:name="pm">
+        <style:page-layout-properties fo:page-width="6in" fo:page-height="4in"
+          fo:margin-top="0.5in" fo:margin-bottom="0.5in"/>
+        <style:header-style><style:header-footer-properties fo:min-height="5in"/>
+        </style:header-style>
+      </style:page-layout></office:automatic-styles>
+      <office:master-styles><style:master-page style:name="Standard" style:page-layout-name="pm">
+        <style:header><text:p>Header</text:p></style:header>
+      </style:master-page></office:master-styles></office:document-styles>"""
+    blocked = subprocess.run(
+        [binary, "--docx-page-worker", "pdf"],
+        input=odt(styles=styles),
+        check=False,
+        capture_output=True,
+        timeout=45,
+    )
+    if blocked.returncode == 0 or blocked.stdout:
+        raise AssertionError("ODT with no space for its body produced a PDF")
+    print("ODT page, split marker, PDF rendering and header limits passed")
 
 
 def publish(binary, path):
