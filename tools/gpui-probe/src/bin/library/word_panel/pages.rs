@@ -32,6 +32,7 @@ impl Drop for Request {
 
 struct Raster {
     image: Arc<RenderImage>,
+    reduced: Vec<(u32, Arc<RenderImage>)>,
     count: usize,
     aspect: f32,
     width: f32,
@@ -54,12 +55,39 @@ impl Raster {
         }
         let data = image::RgbaImage::from_raw(page.width, page.height, page.rgba)
             .ok_or_else(|| label("page-error"))?;
+        // GPUI samples the nearest few source pixels. On a narrow screen
+        // that skips entire strokes. Average 2x2 blocks in the background;
+        // the extra levels together cost at most a third of this one page.
+        let mut levels = Vec::new();
+        let mut source = &data;
+        while source.width() >= 384 && source.height() >= 2 {
+            levels.push(image::imageops::thumbnail(
+                source,
+                source.width() / 2,
+                source.height() / 2,
+            ));
+            source = levels.last().ok_or_else(|| label("page-error"))?;
+        }
+        let image = |data| Arc::new(RenderImage::new([image::Frame::new(data)]));
         Ok(Self {
-            image: Arc::new(RenderImage::new([image::Frame::new(data)])),
+            image: image(data),
+            reduced: levels
+                .into_iter()
+                .map(|data| (data.width(), image(data)))
+                .collect(),
             count: page.count,
             width: page.points * 96. / 72.,
             aspect: page.width as f32 / page.height as f32,
         })
+    }
+
+    fn for_display(&self, width: f32, device_scale: f32) -> &Arc<RenderImage> {
+        let pixels = width * device_scale;
+        self.reduced
+            .iter()
+            .rev()
+            .find(|(w, _)| *w as f32 >= pixels)
+            .map_or(&self.image, |(_, image)| image)
     }
 }
 
@@ -69,6 +97,7 @@ pub(super) struct Pages {
     index: usize,
     zoom: Zoom,
     viewport: [f32; 2],
+    device_scale: f32,
     scroll: ScrollHandle,
     preview: Option<Arc<Preview>>,
     pending: Option<Request>,
@@ -233,7 +262,12 @@ impl Pages {
             .w(px(sheet[0] * factor))
             .h(px(sheet[1] * factor))
             .shadow_md()
-            .child(img(raster.image.clone()).size_full());
+            .child(
+                img(raster
+                    .for_display(sheet[0] * factor, self.device_scale)
+                    .clone())
+                .size_full(),
+            );
         let scroll = v_flex()
             .size_full()
             .p(px(10.))
@@ -256,7 +290,9 @@ impl Pages {
                         return;
                     };
                     let size = [f32::from(rect.size.width), f32::from(rect.size.height)];
-                    if size != panel.pages.viewport {
+                    let scale = window.scale_factor();
+                    if size != panel.pages.viewport || scale != panel.pages.device_scale {
+                        panel.pages.device_scale = scale;
                         panel.pages.viewport = size;
                         cx.on_next_frame(window, |_, _, cx| cx.notify());
                     }
@@ -310,6 +346,27 @@ mod tests {
         bad.rgba.clear();
         assert!(Raster::decode(bad).is_err());
         assert!(Raster::decode(page(0)).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn reduced_pages_keep_thin_strokes_and_hidpi_uses_the_full_image() -> Result<(), &'static str> {
+        let mut stripes = page(1);
+        stripes.width = 512;
+        stripes.height = 32;
+        stripes.rgba = [0, 0, 0, 255, 255, 255, 255, 255].repeat(512 * 16);
+        let raster = Raster::decode(stripes)?;
+        let reduced = raster.for_display(240., 1.);
+        let data = reduced.as_bytes(0).ok_or("missing filtered image")?;
+        assert_eq!(data.len(), 256 * 16 * 4);
+        assert!(
+            data.as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| (127..=128).contains(&p[0]) && p[3] == 255)
+        );
+        assert!(Arc::ptr_eq(raster.for_display(240., 2.), &raster.image));
+        assert!(Arc::ptr_eq(raster.for_display(900., 1.), &raster.image));
         Ok(())
     }
 

@@ -283,7 +283,7 @@ Windows ネイティブでの GPU・IME の確認は別途行います。WSL2 �
 
 [執筆手順](writing-ja.md#保存した-docx-を整形する) · [開発計画](internal/v0.9.x-plan-ja.md) · [DOCX 往復試験](internal/docx-25-results-ja.md) · [本文プレビューと WordCraft の組版](internal/docx-27-preview-ja.md)
 
-`cargo nextest run --locked -p reference-word-docx` で仮引用の解析と書き出しを検査します。`mise run library:e2e` は仮想画面で Word プロジェクトの登録，再起動，引用のコピー，未解決キーの修正とプレビューの更新を試します。[独立した XML 検査](../tests/test_word_drafts.py) は，デバッグ版が出力した 3 形式の表示，引用順，識別情報とフィールドのロックを確認します。さらに，本文のリンクから文献詳細を開き，文献一覧とページ表示を確認します。仮引用が壊れた原稿への差し替え，診断から本文への移動，修正後の自動更新も検査します。PDF は Hayro で読み直し，日本語の本文と文献の重複を確認します。これらの検査に Office は不要です。
+`cargo nextest run --locked -p reference-word-docx` で仮引用の解析と書き出しを検査します。`mise run library:e2e` は仮想画面で Word プロジェクトの登録，再起動，引用のコピー，未解決キーの修正とプレビューの更新を試します。[独立した XML 検査](../tests/test_word_drafts.py) は，デバッグ版が出力した 3 形式の表示，引用順，識別情報とフィールドのロックを確認します。さらに，幅 540 と 400 ピクセルのウィンドウでページの初期表示，倍率変更，設定と出力の開閉を確認します。元の幅に戻し，本文のリンクから文献詳細を開いて文献一覧も確認します。仮引用が壊れた原稿への差し替え，診断から本文への移動，修正後の自動更新も検査します。PDF は Hayro で読み直し，日本語の本文と文献の重複を確認します。これらの検査に Office は不要です。
 
 LibreOffice がある場合は次の追加試験で，Writer が作成した DOCX を処理し，各形式を再度 Writer で開きます。試験専用の一時プロファイルを使用します。必要に応じて `--soffice` で実行ファイルを指定してください。
 
