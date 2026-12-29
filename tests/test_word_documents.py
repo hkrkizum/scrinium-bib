@@ -214,9 +214,14 @@ def exercise_panel(desktop):
         time.sleep(0.45)
         desktop.click(1290, 185)
         desktop.wait("Word comparison window", lambda: desktop.window() != library)
-        time.sleep(0.7)
+        # The path input is disabled until the style catalog has loaded.
+        desktop.wait(
+            "Word style selector",
+            lambda: len(set(desktop.pixels(119, 148, 183, 22))) > 16,
+        )
+        desktop.click(205, 121)
         desktop.copy(str(path))
-        desktop.key("ctrl+v", "Return")
+        desktop.key("ctrl+a", "ctrl+v", "Return")
 
         def contains(text):
             desktop.click(913, 267)

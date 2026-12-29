@@ -1,0 +1,241 @@
+"""Measure the 540 px Word preview in an isolated software-rendered Xvfb.
+
+Run in the desktop shell with the scrinium-bib executable to measure.
+When measuring a release build, add --fixture-binary PATH_TO_DEBUG_BUILD
+to create the test project with the debug-only draft exercise.
+The timings are upper bounds that include input and screen capture overhead.
+No real library, desktop or clipboard is used. Only JSON records go to stdout.
+"""
+
+import argparse
+import json
+import mmap
+import os
+import struct
+import subprocess
+import sys
+from contextlib import redirect_stdout
+from pathlib import Path
+from statistics import median
+from time import perf_counter, sleep
+from unittest.mock import patch
+
+from bench_word_preview import memory
+from test_library_e2e import Desktop, output, private_display, running, xdo
+from test_word_drafts import exercise_drafts, write_draft
+
+SAMPLES = 3
+
+
+def anon_mib(pid):
+    # /proc/task/*/children is not present on all kernels. PPid also covers
+    # workers started by threads other than the application's main thread.
+    values = [memory(pid)["worker_anon_mib"]]
+    for status in Path("/proc").glob("[0-9]*/status"):
+        try:
+            if f"PPid:\t{pid}" in status.read_text(errors="replace").splitlines():
+                values.append(memory(status.parent.name)["worker_anon_mib"])
+        except OSError:
+            continue  # A process exited or its status is private.
+    return None if None in values else round(sum(values), 1)
+
+
+def sample(path, count, revised):
+    lead = (
+        "After save this paragraph should reach well beyond the middle of the page."
+        if revised
+        else "Original."
+    )
+    extra = [f"<w:p><w:r><w:t>{lead}</w:t></w:r></w:p>"]
+    for page in range(1, count + 1):
+        if page > 1:
+            extra.append(
+                "<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>"
+                f"Page {page} starts with a broad heading for the screen test."
+                "</w:t></w:r></w:p>"
+            )
+        for n in range(6):
+            extra.append(
+                f"<w:p><w:r><w:t>Paragraph {page}.{n + 1} with text in two scripts. "
+                "&#21407;&#31295;&#12398;&#30906;&#35469;.</w:t></w:r></w:p>"
+            )
+    write_draft(path, extra="".join(extra))
+
+
+def check_page_count(binary, path, count):
+    # Ask for the layout only, outside the timed section.
+    data = path.read_bytes()
+    atlas = subprocess.run(
+        [binary, "--docx-page-worker", "stream"],
+        input=struct.pack("<I", len(data)) + data,
+        capture_output=True,
+        timeout=90,
+        check=True,
+    ).stdout
+    if struct.unpack_from("<I", atlas, 4)[0] != count:
+        raise ValueError("The fixture overflowed its intended number of pages")
+
+
+def screen(pixels):
+    # Xvfb writes an XWD header followed by a colormap and the visible
+    # framebuffer. Read it directly to avoid process startup on every poll.
+    header = struct.unpack_from(">25I", pixels)
+    if header[1:4] != (7, 2, 24) or header[7] != 0 or header[11] != 32:
+        raise RuntimeError("Expected Xvfb with a 24-bit little-endian ZPixmap")
+    stride = header[12]
+    offset = header[0] + 12 * header[19]
+    # The floating preview is placed at 50,60 with a one-pixel dwm border.
+    offset += 61 * stride + 51 * 4
+    return lambda: frame(pixels, offset, stride)
+
+
+def frame(pixels, offset, stride):
+    def ink(x, y, width, height):
+        for row in range(y, y + height):
+            start = offset + row * stride + 4 * x
+            if min(pixels[start : start + 4 * width : 4]) < 145:
+                return True
+        return False
+
+    if ink(23, 145, 40, 26):
+        return "actual-size"
+    if ink(198, 110, 95, 22):
+        return "next-page"
+    if ink(70, 110, 60, 22) and ink(70, 198, 50, 16):
+        return "revised" if ink(225, 198, 80, 16) else "original"
+    return None
+
+
+def measure(desktop, path, count, read):
+    def until(target, action):
+        start = perf_counter()
+        action()
+        while perf_counter() - start < 120:
+            if desktop.app.poll() is not None:
+                raise RuntimeError("Preview exited")
+            if read() == target:
+                return round((perf_counter() - start) * 1000, 1)
+            sleep(0.005)
+        raise TimeoutError(f"Never saw the {target} text")
+
+    def key(name):
+        # Avoid the deliberate inter-key delays from the UI smoke tests.
+        xdo("key", "--delay", "1", name)
+
+    desktop.wait("fit manuscript width", lambda: read() == "original")
+    capture = []
+    saves = []
+    turns = []
+    zooms = []
+    state = "original"
+    saved = path.with_name("pending.docx")
+    for i in range(SAMPLES):
+        start = perf_counter()
+        if read() != state:
+            raise AssertionError("The baseline frame changed unexpectedly")
+        capture.append(round((perf_counter() - start) * 1000, 1))
+        revised = i % 2 == 0
+        sample(saved, count, revised)
+        state = "revised" if revised else "original"
+        saves.append(until(state, lambda: saved.replace(path)))
+
+    # Warm both adjacent pages before measuring a keyboard turn.
+    until("next-page", lambda: key("Page_Down"))
+    until(state, lambda: key("Page_Up"))
+    sleep(1)
+    after = anon_mib(desktop.app.pid)
+    for _ in range(SAMPLES):
+        turns.append(until("next-page", lambda: key("Page_Down")))
+        until(state, lambda: key("Page_Up"))
+        zooms.append(until("actual-size", lambda: key("ctrl+0")))
+        until(state, lambda: desktop.click(465, 712))
+
+    timings = {
+        "capture": capture,
+        "save_to_visible": saves,
+        "warm_page_down": turns,
+        "zoom_to_100": zooms,
+    }
+    return {
+        "pages": count,
+        "width_px": 540,
+        "preview_anon_mib": after,
+        "samples_ms": timings,
+        "median_ms": {k: median(v) for k, v in timings.items()},
+    }
+
+
+def exercise(desktop, root, count):
+    path = root / "original.docx"
+    sample(path, count, False)
+    check_page_count(desktop.binary, path, count)
+    with (
+        patch.dict(os.environ, SCRINIUM_CONFIG_DIR=str(root / "config")),
+        desktop.start(path=root / "library.sqlite3"),
+    ):
+        library = desktop.window()
+        sleep(0.5)
+        before = anon_mib(desktop.app.pid)
+        desktop.click(1250, 30)
+        sleep(0.45)
+        desktop.click(1290, 185)
+        desktop.wait("preview", lambda: desktop.window() != library)
+        sleep(0.5)
+        preview = desktop.window()
+        xdo("mousemove", "--window", preview, "140", "200")
+        desktop.key("alt+shift+space")
+        xdo("windowsize", preview, "540", "730")
+        xdo("windowmove", preview, "50", "60")
+        xdo("mousemove", "--window", preview, "21", "509")
+        with (
+            (Path.home() / "Xvfb_screen0").open("rb") as raw,
+            mmap.mmap(raw.fileno(), 0, access=mmap.ACCESS_READ) as pixels,
+        ):
+            result = measure(desktop, path, count, screen(pixels))
+        after = result["preview_anon_mib"]
+        result["library_anon_mib"] = before
+        result["anon_delta_mib"] = (
+            round(after - before, 1) if None not in (before, after) else None
+        )
+        desktop.key("Escape")
+        desktop.wait("closed", lambda: desktop.window() == library)
+    return result
+
+
+def run(binary, fixture_binary):
+    desktop = Desktop(binary)
+    root = Path.home() / "bench"
+    with redirect_stdout(sys.stderr):
+        exercise_drafts(fixture_binary, root)
+    if b"window id" in output("xprop", "-root", "_NET_SUPPORTING_WM_CHECK"):
+        raise RuntimeError("Refusing to use an existing window manager")
+    with running("dwm"):
+        desktop.wait(
+            "window manager",
+            lambda: (
+                b"window id" in output("xprop", "-root", "_NET_SUPPORTING_WM_CHECK")
+            ),
+        )
+        desktop.key("alt+m")
+        for count in (10, 100):
+            print(json.dumps(exercise(desktop, root, count)), flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument(
+        "--fixture-binary",
+        type=Path,
+        help="Debug executable for project setup only (defaults to binary)",
+    )
+    args = parser.parse_args()
+    fixture = (args.fixture_binary or args.binary).resolve(strict=True)
+    sys.exit(
+        private_display(
+            args.binary,
+            lambda: run(args.binary, fixture),
+            framebuffer=True,
+            extra_args=("--fixture-binary", fixture),
+        )
+    )
