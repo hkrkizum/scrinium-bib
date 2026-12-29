@@ -1311,6 +1311,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-flow"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=c09cc994ba803972cbf7ae7f0c911035a6f43ce4#c09cc994ba803972cbf7ae7f0c911035a6f43ce4"
+dependencies = [
+ "craft-wordmodel",
+ "image",
+ "log",
+]
+
+[[package]]
 name = "craft-image-codecs"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=c09cc994ba803972cbf7ae7f0c911035a6f43ce4#c09cc994ba803972cbf7ae7f0c911035a6f43ce4"
@@ -1380,6 +1390,32 @@ dependencies = [
  "image",
  "kurbo",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "craft-odf"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=c09cc994ba803972cbf7ae7f0c911035a6f43ce4#c09cc994ba803972cbf7ae7f0c911035a6f43ce4"
+dependencies = [
+ "aes",
+ "base64 0.23.1",
+ "chrono",
+ "craft-flow",
+ "craft-math",
+ "craft-metafile",
+ "craft-wordmodel",
+ "craft-xml",
+ "craft-zip",
+ "flate2",
+ "getrandom 0.3.4",
+ "hmac",
+ "image",
+ "js-sys",
+ "log",
+ "sha1",
+ "sha2 0.11.3",
+ "thiserror 2.0.21",
+ "zeroize",
 ]
 
 [[package]]
@@ -6913,6 +6949,7 @@ version = "0.0.0"
 dependencies = [
  "async-channel",
  "clipboard-win",
+ "craft-odf",
  "dirs 6.0.0",
  "embed-resource",
  "flate2",
@@ -7650,7 +7687,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "once_cell",
  "rustix",
  "windows-sys 0.52.0",

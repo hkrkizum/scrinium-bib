@@ -1,4 +1,4 @@
-//! Worker-only rendering. The input is the formatted DOCX snapshot, never
+//! Worker-only rendering. The input is the DOCX or ODT snapshot, never
 //! a path, and no Word, browser, or external document converter is involved.
 
 use super::{Atlas, LIMIT, map};
@@ -48,7 +48,18 @@ impl Layout {
         // Scan concurrently with XML decoding. The first family lookup
         // joins the catalog scan, including local CJK fallbacks.
         FontDb::global().scan_in_background();
-        let mut doc = wordcraft_docx::read(bytes).map_err(|_| io::ErrorKind::InvalidData)?;
+        // ODF packages start with an uncompressed mimetype entry. The
+        // draft reader normalizes that entry before sending a proof.
+        // Import through the shared model, without re-encoding as DOCX
+        // or including the unrelated spreadsheet and HTML converters.
+        let mut doc = if bytes.get(30..).is_some_and(|entry| {
+            entry.starts_with(b"mimetypeapplication/vnd.oasis.opendocument.text")
+        }) {
+            let shared = craft_odf::text::import(bytes).map_err(|_| io::ErrorKind::InvalidData)?;
+            wordcraft_docx::from_shared_model(shared).map_err(|_| io::ErrorKind::InvalidData)?
+        } else {
+            wordcraft_docx::read(bytes).map_err(|_| io::ErrorKind::InvalidData)?
+        };
         map::prepare(&mut doc);
         let pdf = PdfOptions::default();
         let layout = layout(&doc, &mut LayoutCache::new(), &pdf.layout_options());

@@ -185,6 +185,9 @@ def check_bundle(root, work):
     check_citation_styles(gui, work)
     check_pdf_worker(gui, work)
     check_docx_worker(gui, work)
+    from test_odt_drafts import check_odt_worker
+
+    check_odt_worker(gui)
 
 
 def check_docx_worker(gui, work):

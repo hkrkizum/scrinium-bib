@@ -54,6 +54,7 @@ library = [
   "dep:reference-word-docx",
   "dep:tempfile",
   "dep:notify",
+  "dep:craft-odf",
   "dep:wordcraft-doc",
   "dep:wordcraft-docx",
   "dep:wordcraft-layout",
@@ -66,12 +67,15 @@ library = [
 embed-resource = "3"
 
 [dependencies]
-notify           = { optional = true, version = "9" }
-wordcraft-doc    = { git = "https://github.com/storytold/wordcraft", optional = true, rev = "e059dd7ec2d5477a367195d7789ad085a39a8368" }
-wordcraft-docx   = { git = "https://github.com/storytold/wordcraft", optional = true, rev = "e059dd7ec2d5477a367195d7789ad085a39a8368" }
-wordcraft-fonts  = { git = "https://github.com/storytold/wordcraft", optional = true, rev = "e059dd7ec2d5477a367195d7789ad085a39a8368" }
+craft-odf = { features = [
+  "text",
+], git = "https://github.com/storytold/craft-libs", optional = true, rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+notify = { optional = true, version = "9" }
+wordcraft-doc = { git = "https://github.com/storytold/wordcraft", optional = true, rev = "e059dd7ec2d5477a367195d7789ad085a39a8368" }
+wordcraft-docx = { git = "https://github.com/storytold/wordcraft", optional = true, rev = "e059dd7ec2d5477a367195d7789ad085a39a8368" }
+wordcraft-fonts = { git = "https://github.com/storytold/wordcraft", optional = true, rev = "e059dd7ec2d5477a367195d7789ad085a39a8368" }
 wordcraft-layout = { git = "https://github.com/storytold/wordcraft", optional = true, rev = "e059dd7ec2d5477a367195d7789ad085a39a8368" }
-wordcraft-pdf    = { git = "https://github.com/storytold/wordcraft", optional = true, rev = "e059dd7ec2d5477a367195d7789ad085a39a8368" }
+wordcraft-pdf = { git = "https://github.com/storytold/wordcraft", optional = true, rev = "e059dd7ec2d5477a367195d7789ad085a39a8368" }
 wordcraft-render = { git = "https://github.com/storytold/wordcraft", optional = true, rev = "e059dd7ec2d5477a367195d7789ad085a39a8368" }
 
 async-channel = { optional = true, version = "2" }
