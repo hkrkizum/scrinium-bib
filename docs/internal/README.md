@@ -4,7 +4,7 @@
 
 ## v0.9.x　アドイン不要の Word 執筆
 
-- [WordCraft と DOCX の調査](docx-25-research-ja.md) · [実装計画と合格条件](v0.9.x-plan-ja.md)
+- [WordCraft と DOCX の調査](docx-25-research-ja.md) · [実装計画と合格条件](v0.9.x-plan-ja.md) · [往復試験と採否](docx-25-results-ja.md)
 
 ## v0.8.x　LibreOffice Writer 連携
 
