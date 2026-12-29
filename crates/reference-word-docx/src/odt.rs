@@ -193,8 +193,8 @@ pub(super) fn unpack(input: &[u8]) -> Result<Parts> {
                 check_element(node, &parts)?;
             }
             if node.is_text() {
-                // Only paragraphs in content.xml go through the marker scanner.
-                if name == CONTENT && node.ancestors().any(reading::paragraph) {
+                // Hidden inline metadata is outside the visible paragraph.
+                if name == CONTENT && reading::scanned_text(node) {
                     bracket = false;
                     continue;
                 }

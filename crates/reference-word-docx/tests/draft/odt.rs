@@ -236,3 +236,123 @@ fn odt_rejects_unscanned_locations_dangerous_links_and_unbounded_spacing() -> Te
     }
     Ok(())
 }
+
+#[test]
+fn odt_reading_skips_annotations_drawings_and_notes_without_losing_body_offsets() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("source.odt");
+    let annotation = r#"<a:annotation xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator>private author</dc:creator><dc:date>2026-01-01</dc:date><t:p>private review</t:p></a:annotation>"#;
+    let image = r#"<d:frame xmlns:d="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"><svg:title>image title</svg:title><svg:desc>long description</svg:desc><d:image><a:binary-data>QUJD</a:binary-data></d:image></d:frame>"#;
+    let note = "<t:note><t:note-citation>42</t:note-citation><t:note-body><t:p>footnote</t:p></t:note-body></t:note>";
+    let body = format!(
+        r#"<t:p>Before{annotation} and <t:a>after</t:a>{image}{note} <t:bookmark-start t:name="ordinary"/>[@B]<t:bookmark-end t:name="ordinary"/> end</t:p>"#
+    );
+    odt(&path, &body, &[])?;
+    let (draft, lines) = Draft::preview(&path)?;
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].text, "Before and after [@B] end");
+    assert_eq!(lines[0].sites, [(17..21, 0)]);
+    let dest = dir.path().join("copy.odt");
+    draft.bind(&binding::library()?)?.submission_rendered_copy(
+        &dest,
+        &Rendered {
+            citations: vec![vec![Run {
+                text: "(1)".into(),
+                ..Run::default()
+            }]],
+            bibliography: vec![],
+        },
+    )?;
+    let output = binding::part(&dest, XML)?;
+    for unchanged in [annotation, image, note] {
+        assert!(output.contains(unchanged));
+    }
+    assert!(output.contains(
+        r#"<t:bookmark-start t:name="ordinary"/>(1)<t:bookmark-end t:name="ordinary"/> end"#
+    ));
+    Ok(())
+}
+
+#[test]
+fn odt_metadata_markers_and_repeated_table_citations_are_never_visible_or_bound() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("source.odt");
+    for part in [
+        "<t:p><a:annotation><s:creator>[@B]</s:creator></a:annotation></t:p>",
+        "<t:p><a:annotation><s:creator>[<t:span>@B]</t:span></s:creator></a:annotation></t:p>",
+        "<t:p><a:annotation><t:p>[<t:span>@B]</t:span></t:p></a:annotation></t:p>",
+        "<t:p><s:frame><s:title>[</s:title><s:desc>@B]</s:desc></s:frame></t:p>",
+        "<x:table-row x:number-rows-repeated='3'><x:table-cell><t:p>[@B]</t:p></x:table-cell></x:table-row>",
+        "<x:table-row><x:table-cell x:number-columns-repeated='2'><t:p>[@B]</t:p></x:table-cell></x:table-row>",
+    ] {
+        let body = if part.starts_with("<x:table-row") {
+            format!(
+                r#"<x:table xmlns:x="urn:oasis:names:tc:opendocument:xmlns:table:1.0">{part}</x:table>"#
+            )
+        } else {
+            part.to_owned()
+        };
+        odt(&path, &body, &[])?;
+        assert!(
+            matches!(Draft::preview(&path), Err(Error::Unsupported)),
+            "{part}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn odt_markers_may_not_cross_annotations_or_bookmarks() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("source.odt");
+    for item in [
+        "<a:annotation><s:creator>private author</s:creator></a:annotation>",
+        "<t:bookmark t:name='ordinary'/>",
+        "<!-- review -->",
+    ] {
+        odt(&path, &format!("<t:p>[{item}@B] after [@B]</t:p>"), &[])?;
+        let (draft, lines) = Draft::preview(&path)?;
+        assert_eq!(lines[0].text, "[@B] after [@B]");
+        assert_eq!(lines[0].issues.len(), 1);
+        assert_eq!(lines[0].issues[0], 0..4);
+        assert_eq!(lines[0].sites, [(11..15, 0)]);
+        assert!(draft.bind(&binding::library()?).is_err());
+        assert!(Draft::open(&path).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn odt_citations_only_belong_to_ordinary_unprotected_table_cells() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("source.odt");
+    let table = |outer: &str, cell: &str| {
+        format!(
+            r#"<x:table xmlns:x="urn:oasis:names:tc:opendocument:xmlns:table:1.0" {outer}><x:table-row><x:table-cell {cell}><t:p>[@B]</t:p></x:table-cell></x:table-row></x:table>"#
+        )
+    };
+    for (outer, cell) in [
+        ("", "x:formula='of:=1+1'"),
+        ("", "a:string-value='[@B]'"),
+        ("", "a:value='1'"),
+        ("", "a:boolean-value='true'"),
+        ("", "a:date-value='2024-01-01'"),
+        ("", "a:time-value='PT1H'"),
+        ("", "a:value-type='float'"),
+        ("", "x:protected='1'"),
+        ("x:protected='true'", "x:protected='false'"),
+    ] {
+        odt(&path, &table(outer, cell), &[])?;
+        assert!(
+            matches!(Draft::preview(&path), Err(Error::Unsupported)),
+            "{outer} {cell}"
+        );
+    }
+    odt(
+        &path,
+        &table("x:protected='false'", "a:value-type='string'"),
+        &[],
+    )?;
+    assert_eq!(Draft::open(&path)?.sites()[0].keys, ["B"]);
+    Ok(())
+}

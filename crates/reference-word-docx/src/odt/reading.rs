@@ -1,5 +1,5 @@
 //! Map ODF text fragments to the same UTF-8 marker ranges as Word runs.
-use super::{BAD, CONTENT, FO, STYLE, TEXT, body};
+use super::{BAD, CONTENT, FO, OFFICE, STYLE, TEXT, body};
 use crate::{
     Error, Result,
     draft::{
@@ -13,8 +13,41 @@ use std::collections::HashMap;
 
 const TABLE: &str = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
 
-pub(super) fn paragraph(n: Node<'_, '_>) -> bool {
+fn paragraph(n: Node<'_, '_>) -> bool {
     n.has_tag_name((TEXT, "p")) || n.has_tag_name((TEXT, "h"))
+}
+
+// Only ordinary spans and hyperlink labels are part of the paragraph's
+// selectable text. An annotation, note or drawing owns a separate subtree,
+// even when its metadata consists of bare text rather than paragraphs.
+fn inline(n: Node<'_, '_>) -> bool {
+    n.has_tag_name((TEXT, "span")) || n.has_tag_name((TEXT, "a"))
+}
+
+// Keep the package-level guard in sync with the projection. Any text node
+// excluded here still needs to be checked for unsupported markers.
+pub(super) fn scanned_text(n: Node<'_, '_>) -> bool {
+    n.ancestors()
+        .skip(1)
+        .find(|&a| !inline(a))
+        .is_some_and(paragraph)
+}
+
+// A cell's displayed paragraph may be a cache of a formula or an attribute.
+// Never patch a cached value, a repeated occurrence, or a protected ancestor.
+// Writer declares ordinary editable cells as strings without a stored value.
+fn restricted_table(n: Node<'_, '_>) -> bool {
+    n.attributes().any(|a| match (a.namespace(), a.name()) {
+        (Some(TABLE), "protected") => !matches!(a.value(), "false" | "0"),
+        (Some(TABLE), "formula" | "protection-key") => true,
+        (Some(TABLE), "number-columns-repeated" | "number-rows-repeated") => a.value() != "1",
+        (Some(OFFICE), "value-type") => a.value() != "string",
+        (
+            Some(OFFICE),
+            "value" | "string-value" | "boolean-value" | "date-value" | "time-value" | "currency",
+        ) => true,
+        _ => false,
+    })
 }
 
 fn primary(node: Node<'_, '_>, body: Node<'_, '_>) -> bool {
@@ -37,9 +70,7 @@ fn primary(node: Node<'_, '_>, body: Node<'_, '_>) -> bool {
                     | "table-header-rows"
                     | "table-row-group"
             )
-        ) || ["number-columns-repeated", "number-rows-repeated"]
-            .iter()
-            .any(|key| owner.attribute((TABLE, *key)).is_some_and(|v| v != "1"))
+        ) || (name.namespace() == Some(TABLE) && restricted_table(owner))
         {
             return false;
         }
@@ -163,9 +194,10 @@ pub(crate) fn scan(parts: &Parts, mut preview: Option<&mut Vec<Paragraph>>) -> R
             // A marker may cross ordinary spans, never a note, bookmark,
             // field, hyperlink, line break, comment or nested paragraph.
             barriers.push(n.range().start);
-            if paragraph(n) {
+            if !inline(n) {
                 skip = n.range().end;
-            } else if n.has_tag_name((TEXT, "line-break")) {
+            }
+            if n.has_tag_name((TEXT, "line-break")) {
                 line.fragment(n, "\n", Emphasis::default());
             } else if n.has_tag_name((TEXT, "tab")) {
                 line.fragment(n, "\t", Emphasis::default());
