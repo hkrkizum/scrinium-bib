@@ -1,0 +1,145 @@
+//! Convert approved ranges to in-memory field codes and native Word sources.
+//! Never reinterpret a project alias as a Word instruction or as XML.
+use super::{BAD, Cut, Draft, Error, Result, Site, W, kind};
+use crate::{
+    Document,
+    fields::escape,
+    package::{self, DOC},
+};
+use reference_word::{
+    field::Citation,
+    protocol::{Options, Work},
+};
+use roxmltree::Node;
+use std::collections::{HashMap, HashSet};
+
+impl Draft {
+    /// Resolve every key against one project's public records. The resulting
+    /// document keeps the original file digest for conflict detection. Its
+    /// initial field displays show the markers for side-by-side review.
+    pub fn bind(self, works: &HashMap<String, Work>) -> Result<Document> {
+        let sites = &self.scan.sites;
+        if sites.is_empty() {
+            return Err(Error::Unresolved);
+        }
+        let mut tags = HashMap::new();
+        let mut sources = String::new();
+        let mut used = HashSet::new();
+        let mut library = None;
+        for key in sites.iter().flat_map(|s| &s.keys) {
+            if tags.contains_key(key.as_str()) {
+                continue;
+            }
+            let work = works.get(key).ok_or(Error::Unresolved)?;
+            let record = work.record();
+            if !used.insert(record.reference_id)
+                || library.as_ref().is_some_and(|id| id != &record.library_id)
+            {
+                return Err(Error::Unresolved);
+            }
+            library = Some(record.library_id);
+            let tag = format!("SCR{}", record.reference_id.0);
+            sources.push_str(&work.source_xml(&tag, None).map_err(|_| Error::Unresolved)?);
+            if sources.len() > package::MAX_XML {
+                return Err(Error::TooLarge);
+            }
+            tags.insert(key.as_str(), tag);
+        }
+        let mut doc = self.document;
+        let old = package::text(&doc.parts, DOC)?;
+        let mut out = String::with_capacity(old.len());
+        let mut offset = 0;
+        let mut pending = self.scan.cuts.as_slice();
+        let parsed = package::parse(old)?;
+        for node in parsed.descendants().filter(|&n| kind(n) == "t") {
+            let range = node.range();
+            let count = pending.partition_point(|cut| cut.element == range.start);
+            if count == 0 {
+                continue;
+            }
+            let (cuts, next) = pending.split_at(count);
+            pending = next;
+            out.push_str(old.get(offset..range.start).ok_or(BAD)?);
+            rewrite_text(old, node, cuts, &mut out, |out, index| {
+                field(out, sites.get(index).ok_or(BAD)?, &tags)
+            })?;
+            offset = range.end;
+        }
+        if !pending.is_empty() {
+            return Err(BAD);
+        }
+        out.push_str(&old[offset..]);
+        package::replace(&mut doc.parts, DOC, out)?;
+        doc.state.insert_sources(&mut doc.parts, &sources)?;
+        let result = Document::from_parts(doc.path, doc.parts, doc.digest)?;
+        result.verify()?;
+        if result.inventory.citations.len() != sites.len() {
+            return Err(BAD);
+        }
+        Ok(result)
+    }
+}
+
+fn field(out: &mut String, site: &Site, tags: &HashMap<&str, String>) -> Result<()> {
+    let tags = site
+        .keys
+        .iter()
+        .map(|k| tags.get(k.as_str()).cloned().ok_or(Error::Unresolved))
+        .collect::<Result<_>>()?;
+    let options = Options {
+        page: site.page.clone().unwrap_or_default(),
+        ..Options::default()
+    };
+    let code = Citation::new(tags, options).map_err(|_| BAD)?.code();
+    out.push_str(&format!(r#"<w:r xmlns:w="{W}"><w:fldChar w:fldCharType="begin"/></w:r><w:r xmlns:w="{W}"><w:instrText xml:space="preserve">{}</w:instrText></w:r><w:r xmlns:w="{W}"><w:fldChar w:fldCharType="separate"/></w:r><w:r xmlns:w="{W}"><w:t>{}</w:t></w:r><w:r xmlns:w="{W}"><w:fldChar w:fldCharType="end"/></w:r>"#,escape(&code),escape(&site.text)));
+    Ok(())
+}
+
+fn literal(out: &mut String, value: &str) {
+    if !value.is_empty() {
+        out.push_str(&format!(
+            r#"<w:t xmlns:w="{W}" xml:space="preserve">{}</w:t>"#,
+            escape(value)
+        ));
+    }
+}
+
+// Close and resume the surrounding run at each insertion, duplicating only
+// its opening tag and direct formatting. Other children stay byte-for-byte
+// where they were, including drawings and breaks outside the selected text.
+fn rewrite_text(
+    old: &str,
+    node: Node<'_, '_>,
+    cuts: &[Cut],
+    out: &mut String,
+    insert: impl Fn(&mut String, usize) -> Result<()>,
+) -> Result<()> {
+    let run = node.parent_element().ok_or(BAD)?;
+    let name = old[run.range()]
+        .get(1..)
+        .and_then(|s| s.split([' ', '\n', '\r', '\t', '>']).next())
+        .ok_or(BAD)?;
+    let open = &old[run.range().start..run.first_child().ok_or(BAD)?.range().start];
+    let props = run
+        .first_element_child()
+        .filter(|&n| kind(n) == "rPr")
+        .map(|n| &old[n.range()])
+        .unwrap_or_default();
+    let value = node.children().filter_map(|n| n.text()).collect::<String>();
+    let mut offset = 0;
+    for cut in cuts {
+        literal(out, value.get(offset..cut.local.start).ok_or(BAD)?);
+        if let Some(index) = cut.insert {
+            out.push_str(&format!("</{name}>"));
+            insert(out, index)?;
+            out.push_str(open);
+            out.push_str(props);
+        }
+        offset = cut.local.end;
+        if out.len() > package::MAX_XML {
+            return Err(Error::TooLarge);
+        }
+    }
+    literal(out, value.get(offset..).ok_or(BAD)?);
+    Ok(())
+}

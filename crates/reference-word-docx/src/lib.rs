@@ -111,11 +111,15 @@ impl Document {
     /// Open a bounded, non-macro, unprotected DOCX without launching Word.
     pub fn open(path: &Path) -> Result<Self> {
         let (parts, digest) = package::open(path)?;
+        Self::from_parts(path.into(), parts, digest)
+    }
+
+    fn from_parts(path: PathBuf, parts: package::Parts, digest: [u8; 32]) -> Result<Self> {
         let mut inventory = Inventory::default();
         let spans = fields::scan(&parts, &mut inventory)?;
         let state = state::Store::read(&parts, &mut inventory)?;
         Ok(Self {
-            path: path.into(),
+            path,
             digest,
             parts,
             inventory,

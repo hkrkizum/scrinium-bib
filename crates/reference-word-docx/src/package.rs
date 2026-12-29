@@ -22,7 +22,7 @@ pub(super) const CONTENT: &str = "http://schemas.openxmlformats.org/package/2006
 const MIB: usize = 1024 * 1024;
 const TOTAL: usize = 160 * MIB;
 const MAX_FILE: usize = 64 * MIB;
-const MAX_XML: usize = 16 * MIB;
+pub(super) const MAX_XML: usize = 16 * MIB;
 
 fn filename(path: &Path) -> bool {
     path.extension()

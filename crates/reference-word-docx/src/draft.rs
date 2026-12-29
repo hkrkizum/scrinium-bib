@@ -1,5 +1,7 @@
 //! Read bracketed project citations directly from a saved, unmodified DOCX.
 //! Offsets always refer to decoded UTF-8 text, never to escaped XML bytes.
+mod binding;
+
 use crate::{
     Document, Error, Result,
     fields::{W, kind},
@@ -11,6 +13,8 @@ use std::{ops::Range, path::Path};
 
 const BAD: Error = Error::Unsupported;
 const MAX_SITES: usize = 10_000;
+/// Maximum project references in one native Word CITATION group.
+pub const MAX_GROUP: usize = 20;
 
 /// One marker in reading order, before project resolution.
 #[derive(Debug, Clone, Eq, PartialEq)]
@@ -26,7 +30,7 @@ pub struct Site {
 /// A validated manuscript snapshot with zero or more unbound sites.
 pub struct Draft {
     document: Document,
-    sites: Vec<Site>,
+    scan: Scan,
 }
 
 impl Draft {
@@ -45,13 +49,13 @@ impl Draft {
         {
             return Err(Error::Foreign);
         }
-        let sites = scan(&document.parts)?;
-        Ok(Self { document, sites })
+        let scan = scan(&document.parts)?;
+        Ok(Self { document, scan })
     }
 
     /// Valid markers, including repeated works.
     pub fn sites(&self) -> &[Site] {
-        &self.sites
+        &self.scan.sites
     }
 
     /// Confirm that the draft still matches the reviewed file.
@@ -92,7 +96,7 @@ fn marker(text: &str) -> Result<Site> {
     let mut keys = vec![];
     for item in names.split(';') {
         let key = item.trim().strip_prefix('@').ok_or(BAD)?;
-        if keys.len() >= 20 || !valid_key(key) || keys.iter().any(|k| k == key) {
+        if keys.len() >= MAX_GROUP || !valid_key(key) || keys.iter().any(|k| k == key) {
             return Err(BAD);
         }
         keys.push(key.to_owned());
@@ -147,12 +151,26 @@ fn check(nodes: &[Node<'_, '_>], chunks: &[Chunk<'_>]) -> Result<()> {
     Ok(())
 }
 
+#[derive(Default)]
+struct Scan {
+    sites: Vec<Site>,
+    cuts: Vec<Cut>,
+}
+
+// Each cut touches exactly one w:t element. Only the first cut of a
+// fragmented marker receives the field. Other cuts remove continuation text.
+struct Cut {
+    element: usize,
+    local: Range<usize>,
+    insert: Option<usize>,
+}
+
 fn paragraph(
     nodes: &[Node<'_, '_>],
     text: &str,
     chunks: &[Chunk<'_>],
     main: bool,
-    sites: &mut Vec<Site>,
+    scan: &mut Scan,
 ) -> Result<()> {
     let mut offset = 0;
     while let Some(index) = text[offset..].find("[@") {
@@ -161,20 +179,29 @@ fn paragraph(
         }
         let start = offset + index;
         let end = start + text[start..].find(']').ok_or(BAD)? + 1;
-        if sites.len() >= MAX_SITES || end - start > 8192 {
+        if scan.sites.len() >= MAX_SITES || end - start > 8192 {
             return Err(Error::TooLarge);
         }
         let first = chunks.partition_point(|c| c.range.end <= start);
         let last = chunks.partition_point(|c| c.range.start < end);
         check(nodes, &chunks[first..last])?;
-        sites.push(marker(&text[start..end])?);
+        for (i, chunk) in chunks[first..last].iter().enumerate() {
+            let local = start.saturating_sub(chunk.range.start)
+                ..(end.min(chunk.range.end) - chunk.range.start);
+            scan.cuts.push(Cut {
+                element: chunk.element.range().start,
+                local,
+                insert: (i == 0).then_some(scan.sites.len()),
+            });
+        }
+        scan.sites.push(marker(&text[start..end])?);
         offset = end;
     }
     Ok(())
 }
 
-fn scan(parts: &Parts) -> Result<Vec<Site>> {
-    let mut sites = vec![];
+fn scan(parts: &Parts) -> Result<Scan> {
+    let mut scan = Scan::default();
     for path in parts
         .keys()
         .filter(|p| p.starts_with("word/") && p.ends_with(".xml"))
@@ -196,7 +223,7 @@ fn scan(parts: &Parts) -> Result<Vec<Site>> {
                 "t" => {
                     let parent = node.ancestors().find(|&a| kind(a) == "p");
                     if current != parent {
-                        paragraph(&nodes, &text, &chunks, path == DOC, &mut sites)?;
+                        paragraph(&nodes, &text, &chunks, path == DOC, &mut scan)?;
                         current = parent;
                         text.clear();
                         chunks.clear();
@@ -214,7 +241,7 @@ fn scan(parts: &Parts) -> Result<Vec<Site>> {
                 _ => {}
             }
         }
-        paragraph(&nodes, &text, &chunks, path == DOC, &mut sites)?;
+        paragraph(&nodes, &text, &chunks, path == DOC, &mut scan)?;
     }
-    Ok(sites)
+    Ok(scan)
 }

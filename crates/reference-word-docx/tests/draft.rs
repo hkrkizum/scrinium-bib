@@ -112,3 +112,6 @@ fn rejects_unsafe_boundaries_and_markers_in_secondary_stories() -> Test {
     assert!(matches!(Draft::open(&path), Err(Error::Unsupported)));
     Ok(())
 }
+
+#[path = "draft/binding.rs"]
+mod binding;
