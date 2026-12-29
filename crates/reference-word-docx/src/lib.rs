@@ -1,5 +1,6 @@
 //! Read closed DOCX packages and publish independent, validated copies.
 //! Native Word fields and the displayed CSL result have separate lifetimes.
+pub mod draft;
 mod fields;
 mod package;
 pub mod review;

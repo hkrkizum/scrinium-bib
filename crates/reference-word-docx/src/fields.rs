@@ -7,7 +7,7 @@ use reference_word::field::Citation;
 use roxmltree::Node;
 use std::ops::Range;
 
-const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+pub(super) const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const BAD: Error = Error::Unsupported;
 
 pub(super) struct Span {
@@ -18,7 +18,7 @@ pub(super) struct Span {
     control: Option<[Range<usize>; 2]>,
 }
 
-fn kind<'a>(node: Node<'a, 'a>) -> &'a str {
+pub(super) fn kind<'a>(node: Node<'a, 'a>) -> &'a str {
     if node.tag_name().namespace() == Some(W) {
         node.tag_name().name()
     } else {
