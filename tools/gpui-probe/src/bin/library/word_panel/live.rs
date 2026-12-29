@@ -258,6 +258,8 @@ impl Panel {
                                                 ))
                                                 .on_click(cx.listener(
                                                     move |panel, _, window, cx| {
+                                                        // In a narrow window the drawer replaces the reader.
+                                                        panel.details = details::Details::default();
                                                         panel.switch(Tab::Body, cx);
                                                         if let Some(live) = &panel.live {
                                                             live.body.update(cx, |r, cx| {

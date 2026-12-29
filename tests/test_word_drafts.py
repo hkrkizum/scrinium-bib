@@ -169,6 +169,34 @@ def exercise_side_by_side(desktop, ink):
     desktop.wait("wide page", lambda: ink(185, 240, 230, 200))
 
 
+def exercise_narrow_diagnostics(desktop, ink):
+    """A diagnostic must reveal the paragraph even when details fill the pane."""
+    from test_library_e2e import xdo
+
+    preview = desktop.window()
+    xdo("mousemove", "--window", preview, "140", "200")
+    desktop.key("alt+shift+space")
+    xdo("windowsize", preview, "400", "730")
+    xdo("windowmove", preview, "50", "60")
+    desktop.wait("compact tabs", lambda: ink(331, 8, 60))
+    desktop.click(85, 20)
+    desktop.wait("valid and invalid markers", lambda: ink(122, 173, 122))
+    desktop.click(131, 122)
+    desktop.wait("full-width details", lambda: ink(318, 50, 72))
+    desktop.click(241, 20)
+    desktop.wait("narrow diagnostics", lambda: ink(41, 217))
+    desktop.click(132, 196)
+    desktop.wait(
+        "diagnostic revealed behind drawer",
+        lambda: ink(122, 173, 122) and not ink(318, 50, 72),
+    )
+    desktop.key("alt+shift+space")
+    desktop.wait(
+        "wide tabs",
+        lambda: "WIDTH=1600" in xdo("getwindowgeometry", "--shell", preview),
+    )
+
+
 def exercise_draft_panel(desktop, root):
     """A saved change invalidates the comparison and can be fixed in Word."""
     import time
@@ -235,6 +263,8 @@ def exercise_draft_panel(desktop, root):
         desktop.wait("jump to highlighted paragraph", lambda: ink(487, 172, 172))
         desktop.click(154, 20)
         desktop.wait("unresolved after jump", lambda: contains("@NotInProject"))
+        exercise_narrow_diagnostics(desktop, ink)
+        desktop.click(154, 20)
         path.write_bytes(original)
         desktop.wait("repaired reference", lambda: contains("Alpha sample"))
         desktop.key("Escape")
