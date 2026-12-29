@@ -1,11 +1,13 @@
 """Check the embedded notice generator with no network or Cargo dependencies."""
 
 import json
+import os
 import sys
 import unittest
 import zlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/gpui-probe"))
 import notices
@@ -189,6 +191,7 @@ class Notices(unittest.TestCase):
             with self.assertRaises(ValueError):
                 notices.crate_text(pkg)
 
+    @patch.dict(os.environ, CARGO_CFG_TARGET_OS="windows")
     def test_bundled_notices_are_independent_of_the_cargo_graph(self):
         root = Path(__file__).resolve().parents[1]
         self.assertEqual(
@@ -200,6 +203,42 @@ class Notices(unittest.TestCase):
                 ).read_text(encoding="utf-8"),
             },
         )
+
+    def test_linux_native_credits_follow_the_build_target_and_survive_encoding(self):
+        expected = {
+            "libxkbcommon 1.7.0 / libxkbcommon-x11": [
+                "Daniel Stone",
+                "Silicon Graphics",
+                "Digital Equipment Corporation",
+                "Joseph Adams",
+                "Pierre Le Marre",
+                "Red Hat, Inc.",
+                "Oracle and/or its affiliates",
+            ],
+            "libxcb / libxcb-xkb": ["Bart Massey", "Jamey Sharp", "Josh Triplett"],
+            "xcb-proto - xproto and xkb": ["Jamey Sharp", "Open Text Corporation"],
+        }
+        with patch.dict(os.environ, CARGO_CFG_TARGET_OS="linux"):
+            data = notices.encode(notices.entries())
+        linux = {row["title"]: row["text"] for row in json.loads(zlib.decompress(data))}
+        with patch.dict(os.environ, CARGO_CFG_TARGET_OS="windows"):
+            windows = dict(notices.entries())
+        self.assertEqual(linux.keys() - windows.keys(), set(expected))
+        for title, credits in expected.items():
+            with self.subTest(title=title):
+                for text in ["https://", "Permission", "WARRANTY", *credits]:
+                    self.assertIn(text, linux[title])
+
+    @patch.dict(os.environ, CARGO_CFG_TARGET_OS="linux")
+    def test_linux_native_credits_are_required_even_without_cargo_dependencies(self):
+        with TemporaryDirectory() as temp:
+            folder = Path(temp)
+            with patch.object(notices, "NATIVE_LICENSES", folder):
+                with self.assertRaises(FileNotFoundError):
+                    list(notices.entries())
+                (folder / "libxkbcommon.txt").write_text(" ")
+                with self.assertRaises(ValueError):
+                    list(notices.entries())
 
     def test_hayro_assets_are_complete_and_searchable(self):
         with TemporaryDirectory() as temp:

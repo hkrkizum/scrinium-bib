@@ -3,11 +3,21 @@
 import json
 import os
 import subprocess
+import sys
 import zlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SUPPLEMENT = json.loads((HERE / "supplemental.json").read_text(encoding="utf-8"))
+NATIVE_LICENSES = HERE.parents[1] / "third_party/licenses"
+
+# Linux distributions link these native X11 libraries outside Cargo's graph.
+# xcb-proto supplies the generated core and keyboard protocol bindings.
+LINUX_NOTICES = {
+    "libxkbcommon 1.7.0 / libxkbcommon-x11": "libxkbcommon.txt",
+    "libxcb / libxcb-xkb": "libxcb.txt",
+    "xcb-proto - xproto and xkb": "xcb-proto.txt",
+}
 
 
 # These embedded data files have separate licenses from their parent crates.
@@ -193,6 +203,11 @@ def bundled():
             encoding="utf-8"
         ),
     )
+    # Cargo sets the target even when cross-compiling. The offline distribution
+    # check runs natively, outside Cargo, against the same notice files.
+    if os.environ.get("CARGO_CFG_TARGET_OS", sys.platform) == "linux":
+        for title, filename in LINUX_NOTICES.items():
+            yield title, required(NATIVE_LICENSES / filename)
 
 
 def combined(*graphs):
