@@ -132,3 +132,4 @@ raw-note	保存した原稿の仮引用をそのまま表示しています。�
 busy-preview	更新中
 stale-preview	前回の表示
 lookup-site	この文献の引用箇所を検索
+page-number	ページ番号へ移動（Ctrl+G）

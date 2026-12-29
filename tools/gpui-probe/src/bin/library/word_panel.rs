@@ -163,6 +163,8 @@ impl Tray {
 }
 
 struct Panel {
+    entering: bool,
+    number: Entity<InputState>,
     find: find::Find,
     tray: Tray,
     text_scale: u16,
@@ -193,11 +195,20 @@ impl Panel {
         cx: &mut Context<Self>,
     ) -> Self {
         zoom::listen(window, cx);
+        cx.on_release(|this, cx| {
+            this.save_position();
+            this.pages.stop(cx);
+        })
+        .detach();
         crate::dismiss::on_escape(window, cx, |this, window, cx| {
             if this.locked {
                 return;
             }
-            if this.find.open {
+            if this.entering {
+                this.entering = false;
+                window.blur(cx);
+                cx.notify();
+            } else if this.find.open {
                 this.close_find(window, cx);
             } else if this.tray != Tray::Closed && this.live.is_some() {
                 this.toggle(this.tray, window, cx);
@@ -228,8 +239,8 @@ impl Panel {
                             .as_ref()
                             .is_none_or(|p| p.to_string_lossy() != path)
                         {
+                            this.reset_source(cx);
                             this.source = None;
-                            this.reset_source();
                             this.notify(label("confirm-path"), false, cx);
                         }
                     }
@@ -245,6 +256,8 @@ impl Panel {
             path.update(cx, |input, cx| input.focus(window, cx));
         }
         let mut panel = Self {
+            entering: false,
+            number: Self::page_input(window, cx),
             find: find::Find::new(window, cx),
             tray: Tray::initial(source.is_some()),
             text_scale: 100,
@@ -381,7 +394,7 @@ impl Panel {
                             input.set_value(path.to_string_lossy().to_string(), window, cx)
                         });
                         if this.source.as_ref() != Some(&path) {
-                            this.reset_source();
+                            this.reset_source(cx);
                         }
                         this.source = Some(path);
                         this.read(Trigger::Changed, window, cx);

@@ -31,7 +31,17 @@ pub(super) struct Live {
 }
 
 impl Panel {
-    pub(super) fn reset_source(&mut self) {
+    pub(super) fn save_position(&self) {
+        if let Some(path) = &self.source
+            && self.live.is_some()
+        {
+            self.pages.remember(self.text_scale).save(path);
+        }
+    }
+
+    pub(super) fn reset_source(&mut self, cx: &mut App) {
+        self.save_position();
+        self.pages.stop(cx);
         self.find.reset();
         self.live = None;
         self.text_scale = 100;
@@ -51,7 +61,7 @@ impl Panel {
     ) {
         self.details = details::Details::default();
         let Some(data) = &preview.reading else {
-            self.pages.stop();
+            self.pages.stop(cx);
             self.live = None;
             return;
         };
@@ -66,6 +76,10 @@ impl Panel {
                 reader.replace(data.bibliography.clone(), window, cx)
             });
             return;
+        }
+        if let Some(saved) = self.source.as_deref().and_then(pages::history::Saved::read) {
+            self.pages.restore(saved);
+            self.text_scale = saved.text_scale;
         }
         let body = cx.new(|cx| Reader::new(data.body.clone(), window, cx));
         cx.subscribe(&body, |this, owner, event: &Picked, cx| {
@@ -90,6 +104,7 @@ impl Panel {
             body,
             bibliography: cx.new(|cx| Reader::new(data.bibliography.clone(), window, cx)),
         });
+        self.text_size_changed(self.text_scale, cx);
     }
 
     fn switch(&mut self, tab: Tab, cx: &mut Context<Self>) {
@@ -100,7 +115,7 @@ impl Panel {
                     self.pages.show(c.preview.clone(), cx);
                 }
             } else {
-                self.pages.stop();
+                self.pages.stop(cx);
             }
             cx.notify();
         }

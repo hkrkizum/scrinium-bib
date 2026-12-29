@@ -1,23 +1,22 @@
-//! The primary preview is a WordCraft page. Keep only one raster and let the worker own
-//! WordCraft's document, fonts and layout.
+//! A continuous virtual strip of immutable WordCraft pages.
 
+mod budget;
+mod cache;
+pub(super) mod history;
+mod navigation;
+use self::cache::Proof;
+use gpui::{App, Window};
 pub(super) mod flow;
 use super::{
     Panel, Preview, label,
-    zoom::{Zoom, anchor, horizontal},
+    zoom::{Zoom, horizontal},
 };
 use crate::{theme::rgb, view::ERROR, word_pages::Page};
 use gpui::{
     Bounds, Context, Div, Pixels, RenderImage, ScrollHandle, div, img, point, prelude::*, px,
 };
-use gpui_kit::assets::IconName;
-use gpui_kit::component::{
-    Disableable as _, Sizable as _,
-    button::{Button, ButtonVariants as _},
-    h_flex,
-    scroll::Scrollbar,
-    v_flex,
-};
+
+use gpui_kit::component::{Sizable as _, button::Button, scroll::Scrollbar, v_flex};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -34,9 +33,6 @@ impl Drop for Request {
 struct Raster {
     image: Arc<RenderImage>,
     reduced: Vec<(u32, Arc<RenderImage>)>,
-    count: usize,
-    aspect: f32,
-    width: f32,
 }
 
 impl Raster {
@@ -76,9 +72,6 @@ impl Raster {
                 .into_iter()
                 .map(|data| (data.width(), image(data)))
                 .collect(),
-            count: page.count,
-            width: page.points * 96. / 72.,
-            aspect: page.width as f32 / page.height as f32,
         })
     }
 
@@ -92,7 +85,15 @@ impl Raster {
     }
 }
 
-/// State retained by the parent so the page number survives tab changes.
+impl Raster {
+    fn release(self, mut window: Option<&mut Window>, cx: &mut App) {
+        for (_, small) in self.reduced {
+            cx.drop_image(small, window.as_deref_mut());
+        }
+        cx.drop_image(self.image, window);
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Pages {
     index: usize,
@@ -101,12 +102,30 @@ pub(super) struct Pages {
     device_scale: f32,
     scroll: ScrollHandle,
     preview: Option<Arc<Preview>>,
-    pending: Option<Request>,
-    result: Option<Result<Raster, &'static str>>,
+    ticket: Option<Request>,
+    opening: bool,
+    proof: Option<Proof>,
+    error: Option<&'static str>,
+    saved: (usize, f32),
 }
 
 impl Pages {
-    /// Activate this tab or replace the formatted snapshot after a save.
+    pub(super) fn restore(&mut self, saved: history::Saved) {
+        self.saved = (saved.page, saved.fraction);
+        self.index = saved.page;
+        self.zoom = saved.zoom;
+    }
+
+    pub(super) fn remember(&self, text_scale: u16) -> history::Saved {
+        let (page, fraction) = self.position();
+        history::Saved {
+            page,
+            fraction,
+            zoom: self.zoom,
+            text_scale,
+        }
+    }
+
     pub(super) fn show(&mut self, preview: Arc<Preview>, cx: &mut Context<Panel>) {
         if self
             .preview
@@ -119,111 +138,155 @@ impl Pages {
         self.load(cx);
     }
 
-    /// Leaving the tab releases the bitmap and cancels any worker.
-    pub(super) fn stop(&mut self) {
-        self.pending = None;
-        self.result = None;
+    pub(super) fn stop(&mut self, cx: &mut App) {
+        self.saved = self.position();
+        self.ticket = None;
+        self.opening = false;
+        self.error = None;
         self.preview = None;
+        if let Some(old) = self.proof.take() {
+            old.release(cx);
+        }
     }
 
     fn start(&mut self) -> Arc<AtomicBool> {
-        // Keep the existing sheet visible during a background refresh.
+        self.error = None;
+        self.opening = true;
         let cancel = Arc::new(AtomicBool::new(false));
-        self.pending = Some(Request(cancel.clone()));
+        self.ticket = Some(Request(cancel.clone()));
         cancel
     }
 
-    fn accept(&mut self, ticket: &Arc<AtomicBool>, result: Result<Raster, &'static str>) -> bool {
-        if !self
-            .pending
+    fn is_current(&self, ticket: &Arc<AtomicBool>) -> bool {
+        self.ticket
             .as_ref()
-            .is_some_and(|pending| Arc::ptr_eq(ticket, &pending.0))
-        {
-            return false;
-        }
-        self.pending = None;
-        if let Ok(raster) = &result {
-            self.index = self.index.min(raster.count - 1);
-        }
-        self.result = Some(result);
-        true
+            .is_some_and(|p| Arc::ptr_eq(ticket, &p.0))
     }
 
     fn load(&mut self, cx: &mut Context<Panel>) {
         let Some(preview) = self.preview.clone() else {
             return;
         };
-        let index = self.index;
         let ticket = self.start();
         let cancel = ticket.clone();
+        let index = self.index;
+        let compact = self.percent() as f32 * self.device_scale <= 112.5;
         let work = cx.background_spawn(async move {
-            preview
-                .book()?
-                .page_at(index, &cancel, false)
-                .map_err(|_| label("page-error"))
-                .and_then(Raster::decode)
+            let book = Arc::new(preview.book()?);
+            let page = book
+                .page_at(index, &cancel, compact)
+                .map_err(|_| label("page-error"))?;
+            let map = page.map.clone();
+            if map.pages.len() != page.count || page.count == 0 {
+                return Err(label("page-error"));
+            }
+            let aligned = preview
+                .reading
+                .as_ref()
+                .map_or_else(Vec::new, |r| map.align(&r.body));
+            let sizes = map
+                .pages
+                .iter()
+                .map(|s| [s.width * 96. / 72., s.height * 96. / 72.])
+                .collect();
+            let n = index.min(page.count - 1);
+            let cache = std::collections::HashMap::from([(n, (compact, Raster::decode(page)?))]);
+            Ok(Proof {
+                book,
+                map,
+                aligned,
+                sizes,
+                cache,
+                strip: Default::default(),
+                failed: Default::default(),
+                fetching: false,
+            })
         });
-        cx.spawn(async move |panel, cx| {
+        cx.spawn(async move |view, cx| {
             let result = work.await;
-            // The window may have closed while the worker was exiting.
-            let _ = panel.update(cx, |panel, cx| {
-                if panel.pages.accept(&ticket, result) {
-                    cx.notify();
+            // A closed window has no pending presentation.
+            let _ = view.update(cx, |panel, cx| {
+                let pages = &mut panel.pages;
+                if !pages.is_current(&ticket) {
+                    return;
                 }
+                pages.opening = false;
+                pages.saved = pages.position();
+                if let Some(old) = pages.proof.take() {
+                    old.release(cx);
+                }
+                match result {
+                    Err(error) => pages.error = Some(error),
+                    Ok(proof) => {
+                        pages.proof = Some(proof);
+                        if pages.viewport[0] == 0. {
+                            pages.viewport = [680., 730.];
+                            pages.device_scale = 1.;
+                        }
+                        pages.layout(pages.saved);
+                    }
+                }
+                cx.notify();
             });
         })
         .detach();
         cx.notify();
     }
 
-    fn step(&self, delta: isize) -> Option<usize> {
-        let count = self.result.as_ref()?.as_ref().ok()?.count;
-        self.index
-            .checked_add_signed(delta)
-            .filter(|index| *index < count)
+    fn offset(&self) -> f32 {
+        -f32::from(self.scroll.offset().y)
     }
 
-    fn raster(&self) -> Option<&Raster> {
-        self.result.as_ref()?.as_ref().ok()
+    fn position(&self) -> (usize, f32) {
+        self.proof
+            .as_ref()
+            .map_or(self.saved, |p| p.strip.position(self.offset()))
+    }
+
+    fn layout(&mut self, position: (usize, f32)) {
+        let Some(proof) = &mut self.proof else { return };
+        proof.strip = flow::Strip::new(&proof.sizes, self.viewport, self.zoom);
+        let y = proof.strip.restore(position);
+        self.scroll
+            .set_offset(point(self.scroll.offset().x, px(-y)));
+        self.index = position.0.min(proof.sizes.len() - 1);
+    }
+
+    fn count(&self) -> usize {
+        self.proof.as_ref().map_or(0, |p| p.sizes.len())
+    }
+
+    fn step(&self, delta: isize) -> Option<usize> {
+        self.index
+            .checked_add_signed(delta)
+            .filter(|i| *i < self.count())
+    }
+
+    fn jump(&mut self, index: usize, cx: &mut Context<Panel>) {
+        if let Some(p) = &self.proof
+            && index < p.sizes.len()
+        {
+            self.index = index;
+            let y = p.strip.restore((index, 0.));
+            self.scroll
+                .set_offset(point(self.scroll.offset().x, px(-y)));
+            cx.notify();
+        }
     }
 
     pub(super) fn selected(&self, mode: Zoom) -> bool {
         self.zoom == mode
     }
-
     pub(super) fn loading(&self) -> bool {
-        self.pending.is_some()
-    }
-
-    pub(super) fn navigation(&self, cx: &Context<Panel>) -> Div {
-        let row = h_flex().flex_shrink_0().gap_1();
-        let Some(raster) = self.raster() else {
-            return row;
-        };
-        let turn = |key: &'static str, icon: IconName, delta| {
-            Button::new(key)
-                .small()
-                .ghost()
-                .icon(icon)
-                .tooltip(label(key))
-                .disabled(self.loading() || self.step(delta).is_none())
-                .on_click(cx.listener(move |panel, _, _, cx| {
-                    if let Some(index) = panel.pages.step(delta) {
-                        panel.pages.index = index;
-                        panel.pages.scroll.set_offset(Default::default());
-                        panel.pages.result = None;
-                        panel.pages.load(cx);
-                    }
-                }))
-        };
-        row.child(turn("page-prev", IconName::ChevronLeft, -1))
-            .child(format!("{} / {}", self.index + 1, raster.count))
-            .child(turn("page-next", IconName::ChevronRight, 1))
+        self.opening
     }
 
     fn sheet(&self) -> [f32; 2] {
-        self.raster()
-            .map_or([816., 1056.], |r| [r.width, r.width / r.aspect])
+        self.proof
+            .as_ref()
+            .and_then(|p| p.sizes.get(self.index))
+            .copied()
+            .unwrap_or([816., 1056.])
     }
 
     fn available(&self) -> [f32; 2] {
@@ -248,42 +311,68 @@ impl Pages {
             view[0],
             offset.x.into(),
         );
-        let y = anchor(
-            sheet[1] * before,
-            sheet[1] * after,
-            view[1],
-            offset.y.into(),
-        );
-        self.scroll.set_offset(point(px(x), px(y)));
         self.zoom = next;
+        self.layout(self.position());
+        self.scroll.set_offset(point(px(x), self.scroll.offset().y));
     }
 
-    /// Use the actual viewport after panels, fonts and window decorations take
-    /// their space. Fit modes track a resize; a manual scale remains absolute.
-    fn paper(&self, raster: &Raster, cx: &Context<Panel>) -> Div {
-        let sheet = self.sheet();
-        let factor = self.zoom.scale(self.available(), sheet);
-        let page = div()
-            .flex_none()
-            .w(px(sheet[0] * factor))
-            .h(px(sheet[1] * factor))
-            .shadow_md()
+    fn retry(&self, cx: &Context<Panel>) -> Div {
+        v_flex()
+            .size_full()
+            .justify_center()
+            .items_center()
             .child(
-                img(raster
-                    .for_display(sheet[0] * factor, self.device_scale)
-                    .clone())
-                .size_full(),
-            );
+                div()
+                    .text_color(rgb(ERROR))
+                    .child(self.error.unwrap_or_else(|| label("page-error"))),
+            )
+            .child(
+                Button::new("page-retry")
+                    .small()
+                    .outline()
+                    .label(label("page-retry"))
+                    .on_click(cx.listener(|panel, _, _, cx| panel.pages.load(cx))),
+            )
+    }
+
+    fn paper(&self, proof: &Proof, cx: &Context<Panel>) -> Div {
+        let strip = &proof.strip;
+        let y = self.offset();
+        let visible = strip.visible(y, self.viewport[1]);
+        let paper = div()
+            .relative()
+            .flex_none()
+            .w(px(strip.width))
+            .h(px(strip.height))
+            .children(visible.map(|n| {
+                let cell = strip.cells[n];
+                let page = div()
+                    .absolute()
+                    .left(px(cell.left))
+                    .top(px(cell.top))
+                    .w(px(cell.width))
+                    .h(px(cell.height))
+                    .shadow_md()
+                    .bg(rgb(0xffffff));
+                if let Some((_, raster)) = proof.cache.get(&n) {
+                    page.child(
+                        img(raster.for_display(cell.width, self.device_scale).clone()).size_full(),
+                    )
+                } else if proof.failed.contains(&n) {
+                    page.child(self.retry(cx))
+                } else {
+                    page.flex()
+                        .justify_center()
+                        .items_center()
+                        .child(label("page-loading"))
+                }
+            }));
         let scroll = v_flex()
             .size_full()
-            .p(px(10.))
-            .when(sheet[0] * factor <= self.available()[0] + 0.1, |body| {
-                body.items_center()
-            })
             .id("word-page-scroll")
             .overflow_scroll()
             .track_scroll(&self.scroll)
-            .child(page);
+            .child(paper);
         div()
             .relative()
             .size_full()
@@ -291,45 +380,36 @@ impl Pages {
             .bg(rgb(0xe5e9ee))
             .child(scroll)
             .on_children_prepainted(cx.processor(
-                |panel, bounds: Vec<Bounds<Pixels>>, window, cx| {
-                    let Some(rect) = bounds.first() else {
-                        return;
-                    };
+                move |panel, bounds: Vec<Bounds<Pixels>>, window, cx| {
+                    let Some(rect) = bounds.first() else { return };
                     let size = [f32::from(rect.size.width), f32::from(rect.size.height)];
                     let scale = window.scale_factor();
-                    if size != panel.pages.viewport || scale != panel.pages.device_scale {
-                        panel.pages.device_scale = scale;
-                        panel.pages.viewport = size;
+                    let pages = &mut panel.pages;
+                    if size != pages.viewport || scale != pages.device_scale {
+                        pages.device_scale = scale;
+                        pages.viewport = size;
+                        pages.layout(pages.position());
+                        cx.on_next_frame(window, |_, _, cx| cx.notify());
+                    } else if (pages.offset() - y).abs() > 0.1 {
                         cx.on_next_frame(window, |_, _, cx| cx.notify());
                     }
                 },
             ))
             .child(Scrollbar::new(&self.scroll).viewport_from_layout())
     }
-    /// Zoom changes the display size, never the snapshot or export resolution.
+
     pub(super) fn view(&self, cx: &Context<Panel>) -> Div {
-        let panel = v_flex().flex_1().w_full().min_h_0().min_w_0().gap_2();
-        match &self.result {
-            None => panel
-                .items_center()
+        match &self.proof {
+            Some(proof) => self.paper(proof, cx),
+            None if self.error.is_some() => self.retry(cx),
+            None => v_flex()
+                .size_full()
                 .justify_center()
+                .items_center()
                 .child(label("page-loading")),
-            Some(Err(error)) => panel
-                .items_center()
-                .justify_center()
-                .child(div().text_color(rgb(ERROR)).child(*error))
-                .child(
-                    Button::new("page-retry")
-                        .small()
-                        .outline()
-                        .label(label("page-retry"))
-                        .on_click(cx.listener(|panel, _, _, cx| panel.pages.load(cx))),
-                ),
-            Some(Ok(raster)) => self.paper(raster, cx),
         }
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -378,30 +458,15 @@ mod tests {
     }
 
     #[test]
-    fn a_newer_snapshot_wins_and_shrinking_drafts_keep_the_last_available_page() {
-        let mut pages = Pages {
-            index: 7,
-            ..Default::default()
-        };
+    fn only_the_current_snapshot_can_publish_pages() {
+        let mut pages = Pages::default();
         let old = pages.start();
-        let current = pages.start();
+        let new = pages.start();
         assert!(old.load(Ordering::Acquire));
-        assert!(!pages.accept(&old, Raster::decode(page(1))));
-        assert_eq!(pages.index, 7);
-        assert!(pages.accept(&current, Raster::decode(page(3))));
-        assert_eq!(pages.index, 2);
-        assert_eq!(pages.step(1), None);
-        assert_eq!(pages.step(-1), Some(1));
-        let pending = pages.start();
         assert!(pages.loading());
-        assert!(pages.raster().is_some());
-        pages.stop();
-        assert!(!pages.loading());
-        assert!(pending.load(Ordering::Acquire));
-        assert!(!pages.accept(&pending, Err("stale")));
-        assert!(pages.result.is_none());
-        let closing = pages.start();
+        assert!(!pages.is_current(&old));
+        assert!(pages.is_current(&new));
         drop(pages);
-        assert!(closing.load(Ordering::Acquire));
+        assert!(new.load(Ordering::Acquire));
     }
 }

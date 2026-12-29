@@ -276,6 +276,7 @@ def run():
     from test_theme_e2e import exercise_theme
     from test_word_documents import exercise_documents, exercise_panel
     from test_word_drafts import exercise_draft_panel, exercise_drafts
+    from test_word_find import exercise_find
     from test_writing_e2e import exercise_writing
 
     desktop = Desktop(sys.argv[1])
@@ -298,6 +299,7 @@ def run():
         exercise_documents(desktop.binary, Path.home())
         exercise_drafts(desktop.binary, Path.home() / "add-in-free")
         exercise_draft_panel(desktop, Path.home() / "add-in-free")
+        exercise_find(desktop, Path.home() / "add-in-free")
         exercise_output(desktop)
         exercise_licenses(desktop)
         exercise_sidebar(desktop)

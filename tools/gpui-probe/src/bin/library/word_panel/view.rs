@@ -117,7 +117,7 @@ impl Panel {
             .border_t_1()
             .border_color(rgb(0xdce3e8))
             .text_size(px(12.))
-            .when(page, |row| row.child(self.pages.navigation(cx)))
+            .when(page, |row| row.child(self.navigation(cx)))
             .child(
                 div()
                     .min_w_0()
@@ -377,6 +377,9 @@ impl Panel {
 
 impl Render for Panel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.showing_pages() {
+            self.pages.tick(window, cx);
+        }
         let small = window.viewport_size().width < px(640.);
         let raw = self
             .comparison

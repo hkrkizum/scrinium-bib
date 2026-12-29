@@ -83,6 +83,12 @@ pub(super) fn listen(window: &Window, cx: &mut Context<Panel>) {
         {
             return;
         }
+        if let Some(view) = weak.upgrade()
+            && view.update(cx, |this, cx| this.page_key(&event.keystroke, window, cx))
+        {
+            cx.stop_propagation();
+            return;
+        }
         if let Some(change) = shortcut(&event.keystroke)
             && let Some(view) = weak.upgrade()
         {
