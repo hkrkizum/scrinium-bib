@@ -321,5 +321,5 @@ if __name__ == "__main__":
         print("Citation attribution checks passed")
     else:
         with TemporaryDirectory() as work:
-            check_bundle(root, work)
-        print("Citation styles, attribution and PDF worker checks passed")
+            check_bundle(root, Path(work))
+        print("Citation styles, attribution, PDF, DOCX and ODT worker checks passed")
