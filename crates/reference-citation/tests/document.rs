@@ -1,9 +1,40 @@
-//! The adapter owns the marks, not the citation numbers or bibliography order.
-#[path = "../../../tests/fixtures/writer.rs"]
-mod writer;
-use reference_citation::{BUILTINS, Cite, document};
-use reference_domain::ReferenceId;
-use writer::{TestResult, plain, site, works};
+//! Document-wide CSL keeps citation sites, locators and bibliography in sync.
+#[path = "../../../tests/fixtures/references.rs"]
+mod references;
+
+use reference_citation::{BUILTINS, Cite, RichText, document, document::Site};
+use reference_domain::{CitationKey, Reference, ReferenceId};
+use references::{TestResult, fixtures};
+
+fn works() -> TestResult<Vec<Reference>> {
+    let mut sources = vec![];
+    for (i, sample) in fixtures()?.into_iter().enumerate() {
+        sources.push(Reference {
+            id: ReferenceId(i64::try_from(i)? + 1),
+            bibliography: sample.bibliography(),
+            citation_key: CitationKey::new(sample.id).ok_or("invalid key")?,
+        });
+    }
+    // A stale source with the same public metadata but a different identity.
+    sources[2].bibliography = sources[0].bibliography.clone();
+    Ok(sources)
+}
+
+fn site(id: u64, work: i64) -> Site {
+    Site {
+        id,
+        items: vec![Cite {
+            id: ReferenceId(work),
+            page: None,
+        }],
+        prefix: String::new(),
+        suffix: String::new(),
+    }
+}
+
+fn plain(runs: &RichText) -> String {
+    runs.iter().map(|run| run.text.as_str()).collect()
+}
 
 #[test]
 fn repeated_works_have_distinct_sites_and_ignore_uncited_twins() -> TestResult {
@@ -80,5 +111,50 @@ fn reject_ambiguous_targets_and_unresolved_works_before_publishing() -> TestResu
     Ok(())
 }
 
-#[path = "document/live.rs"]
-mod live;
+#[test]
+fn style_switch_respects_group_locators_and_emphasis() -> TestResult {
+    let sources = works()?;
+    let mut sites = [site(3, 1), site(1, 1)];
+    sites[0].items[0].page = Some("12".into());
+    sites[0].items.push(Cite {
+        id: ReferenceId(2),
+        page: None,
+    });
+    sites[1].items[0].page = Some("56".into());
+    let render = |style: usize, groups: &[Site]| {
+        document::render(BUILTINS[style], "en-US", &sources, groups)
+    };
+    let apa = render(1, &sites)?;
+    let first = plain(&apa.citations[0].1);
+    let second = plain(&apa.citations[1].1);
+    assert!(first.contains("12") && !first.contains("56"));
+    assert!(second.contains("56") && !second.contains("12"));
+    let entries = &apa.bibliography;
+    assert!(
+        entries
+            .iter()
+            .any(|(_, text)| plain(text).contains("2024a"))
+    );
+    assert!(
+        entries
+            .iter()
+            .any(|(_, text)| plain(text).contains("2024b"))
+    );
+    assert!(
+        entries
+            .iter()
+            .any(|(_, text)| text.iter().any(|r| r.italic))
+    );
+    assert!(matches!(
+        render(0, &sites),
+        Err(document::Error::HiddenPage)
+    ));
+
+    sites[0].items[0].page = None;
+    sites[1].items[0].page = None;
+    assert!(render(2, &sites)?.citations[1].1[0].superscript);
+    let nlm = render(0, &sites)?;
+    assert_eq!(plain(&nlm.citations[1].1), "(1)");
+    assert_eq!(nlm.bibliography.len(), 2);
+    Ok(())
+}

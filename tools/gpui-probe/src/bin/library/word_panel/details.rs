@@ -267,7 +267,7 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let folder = tempfile::tempdir()?;
         let db = folder.path().join("library.sqlite3");
-        crate::writer::sample(&db)?;
+        crate::document_samples::seed(&db)?;
         let mut project: Project = serde_json::from_value(serde_json::json!({
             "name":"Test", "format":"word", "path":folder.path().join("paper.docx"),
             "word_identity":SqliteStore::bind_word(&db)?, "digest":"",

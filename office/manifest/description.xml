@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<description xmlns="http://openoffice.org/extensions/description/2006">
-  <identifier value="org.scrinium.bib.writer"/>
-  <version value="0.9.0"/>
-  <display-name>
-    <name lang="en">Scrinium Bib for Writer</name>
-    <name lang="ja">Scrinium Bib for Writer</name>
-  </display-name>
-</description>

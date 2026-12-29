@@ -14,7 +14,7 @@ pub(crate) fn draft(path: &Path, dir: &Path) -> Check {
         return Err("Expected an isolated test directory".into());
     }
     let db = dir.join("library.sqlite3");
-    crate::writer::sample(&db)?;
+    crate::document_samples::seed(&db)?;
     let project = "Word draft";
     let catalog = projects::create_word(&db, project, path)?;
     let target =

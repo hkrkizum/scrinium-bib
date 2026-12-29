@@ -6,6 +6,8 @@ mod backups;
 mod classification;
 mod config;
 mod dismiss;
+#[cfg(any(debug_assertions, test))]
+mod document_samples;
 mod duplicates;
 mod editor_settings;
 mod files;
@@ -40,7 +42,6 @@ mod word_documents;
 mod word_pages;
 mod word_panel;
 mod worker;
-mod writer;
 
 use std::{collections::HashMap, path::PathBuf, sync::LazyLock};
 
@@ -1047,28 +1048,6 @@ fn main() {
         }
         return;
     }
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|arg| arg == "--writer")
-    {
-        if writer::run().is_err() {
-            std::process::exit(2);
-        }
-        return;
-    }
-    #[cfg(debug_assertions)]
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|arg| arg == "--writer-sample")
-    {
-        if !std::env::args_os()
-            .nth(2)
-            .is_some_and(|p| writer::sample(std::path::Path::new(&p)).is_ok())
-        {
-            std::process::exit(2);
-        }
-        return;
-    }
     #[cfg(debug_assertions)]
     if std::env::args_os()
         .nth(1)
@@ -1120,10 +1099,10 @@ fn main() {
         viewer::render_worker();
         return;
     }
-    // Do not treat legacy Word commands as paths for new databases.
+    // A retired integration must never create a database named after its flag.
     if std::env::args_os()
         .nth(1)
-        .is_some_and(|arg| arg.as_encoded_bytes().starts_with(b"--word-"))
+        .is_some_and(|arg| arg != "--open-existing" && arg.as_encoded_bytes().starts_with(b"--"))
     {
         std::process::exit(2);
     }

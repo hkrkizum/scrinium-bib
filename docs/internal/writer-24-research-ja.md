@@ -34,7 +34,7 @@ Linux 上で LibreOfficeDev 26.8.0.0.alpha0（2c87e51e），OpenJDK 21，[LibreO
 
 ## v0.8.0 の自動試験で確認した結果
 
-Writer 標準の引用を使った予備検証に続き，Scrinium の [Rust の整形処理](../../crates/reference-citation/src/document.rs)と [UNO 操作](../../tests/writer/WriterHost.java)を接続した。試験方法は[開発者向けマニュアル](../development-ja.md)を参照。
+Writer 標準の引用を使った予備検証に続き，Scrinium の [Rust の整形処理](../../crates/reference-citation/src/document.rs)と [UNO 操作](https://github.com/hkrkizum/scrinium-bib/blob/v0.9.0/tests/writer/WriterHost.java)を接続した。試験方法は[当時の開発者向けマニュアル](https://github.com/hkrkizum/scrinium-bib/blob/v0.9.0/docs/development-ja.md#libreoffice-writer-で引用から再起動までを確認する)を参照。
 
 [見本文献](../../tests/fixtures/references.json)の先頭 2 件は同じ著者，同じ年で表題が異なる。試験では A と同じ書誌情報を持つ別 ID の資料も用意し，引用しないまま残した。スタイルは組込みの NLM を使用した。
 
@@ -48,4 +48,4 @@ Writer 標準の引用を使った予備検証に続き，Scrinium の [Rust の
 
 [GitHub Actions の実行記録](https://github.com/hkrkizum/scrinium-bib/actions/runs/52401712551)では，Ubuntu 24.04 の LibreOffice 24.2.7.2 でもオフライン試験 11 件と B1～B3 が通り，プロセスの終了と一時ファイルの後片付けまで完了した。
 
-この試験の対象はプレーンテキストと参照範囲の保持である。同じ文献が一覧に 2 件出たときや，保存後に同じ番号の参照マークだけが入れ替わったときに，試験が失敗することも[異常系のテスト](../../tests/writer/test_journey.py)で確認した。実際の原稿の編集と拡張機能の導入は[後続の実装](v0.8.x-plan-ja.md)に含める。
+この試験の対象はプレーンテキストと参照範囲の保持である。同じ文献が一覧に 2 件出たときや，保存後に同じ番号の参照マークだけが入れ替わったときに，試験が失敗することも[異常系のテスト](https://github.com/hkrkizum/scrinium-bib/blob/v0.9.0/tests/writer/test_journey.py)で確認した。実際の原稿の編集と拡張機能の導入は[後続の実装](v0.8.x-plan-ja.md)に含める。

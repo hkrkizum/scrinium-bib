@@ -179,8 +179,11 @@ def check_bundle(root, work):
             b"--word-pick",
             b"word-setup-title\t",
             b"scrinium_word.dll",
+            b"SCRINIUM_WRITER_LIBRARY",
         ):
-            require(data.find(marker) < 0, "Unexpected Word preview in release package")
+            require(
+                data.find(marker) < 0, "Unexpected retired Office command in package"
+            )
     check_notices(gui, work)
     check_citation_styles(gui, work)
     check_pdf_worker(gui, work)

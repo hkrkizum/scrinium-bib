@@ -254,11 +254,17 @@ class Desktop:
 def check_retired_commands(binary):
     # A stale installation must not launch the library or treat an option as
     # the path of a new database. Refuse it even without a desktop session.
-    for command in ("--word-pick", "--word-picker-preview"):
+    for command in (
+        "--word-pick",
+        "--word-picker-preview",
+        "--writer",
+        "--writer-sample",
+    ):
         result = subprocess.run(
             [binary, command],
             check=False,
             env={**os.environ, "GPUI_HEADLESS": "1"},
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=10,
         )
