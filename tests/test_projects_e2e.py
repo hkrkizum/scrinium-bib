@@ -202,10 +202,21 @@ def word_project(desktop, kind="word"):
             word.key("ctrl+a", "ctrl+c")
             word.wait("project name", lambda: word.clipboard() == "Draft")
             word.key("Tab")
-            word.copy(str(target))
-            word.key("ctrl+a", "ctrl+v", "Return")
+            # Wait for the path input's blue focus ring, then for the detected
+            # DOCX or ODT badge before asking the application to enroll it.
             word.wait(
-                "Word project activation", lambda: catalog().get("active") == "Draft"
+                "manuscript path focus",
+                lambda: min(word.pixels(550, 458, 50, 9)[::3]) < 128,
+            )
+            word.copy(str(target))
+            word.key("ctrl+a", "ctrl+v")
+            word.wait(
+                f"{kind} path recognized",
+                lambda: min(word.pixels(1030, 433, 58, 20)) < 100,
+            )
+            word.key("Return")
+            word.wait(
+                f"{kind} project activation", lambda: catalog().get("active") == "Draft"
             )
             # Persistence finishes before GPUI dismisses the dialog.
             word.wait(

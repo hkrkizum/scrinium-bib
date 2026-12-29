@@ -344,6 +344,7 @@ def private_display(binary, run_tests, *, framebuffer=False, extra_args=()):
             XDG_SESSION_TYPE="x11",
             VK_DRIVER_FILES=os.environ["SCRINIUM_TEST_VULKAN"],
             PYTHONDONTWRITEBYTECODE="1",
+            PYTHONUNBUFFERED="1",
             LC_ALL="C.UTF-8",
         )
         server = "-screen 0 1602x911x24 -nolisten tcp -noreset"
