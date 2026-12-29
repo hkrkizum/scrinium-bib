@@ -1,30 +1,36 @@
 # 設計，実装計画と検証記録
 
-このディレクトリには，検討時点の仕様や試験結果を残しています。現行版の操作と開発手順は [マニュアル](../README.md) を参照してください。
+このディレクトリには，検討時点の仕様や試験結果を残しています。現行の操作と検証コマンドは [利用者向けマニュアル](../README.md) と [開発者マニュアル](../development-ja.md) を参照してください。
 
-## v0.10.x　DOCX・ODT の原稿プレビュー
+## v0.10.0 向けの実装と検証
 
-- [実装計画と検証項目](v0.10.x-plan-ja.md)
+Scrinium Bib は Word や Writer で保存した原稿を読み取り，仮引用を整形して別名で出力します。計画書の 0.10.0～0.10.12 は開発の区切りを示します。
 
-- [GPUI による本文の更新と WordCraft によるページ表示・PDF 出力](docx-27-preview-ja.md)
+- [実装範囲と回帰試験](v0.10.x-plan-ja.md) · [Linux での検証手順](../development-ja.md#原稿ファイルを検証する)
+- [GPUI による本文の更新と WordCraft によるページ表示・PDF 出力](docx-27-preview-ja.md) · [ODT の設計と検証](v0.10.x-plan-ja.md#odt-の設計と検証)
+- [DOCX の計測結果](v0.10.x-plan-ja.md#計測結果) · [ODT 対応後の配布検査と計測](v0.10.x-plan-ja.md#odt-対応後の配布検査と計測)
 
-## v0.9.x　アドイン不要の Word 執筆
+## 過去の設計と試験記録
+
+以下には廃止した実装や当時のコマンドも含まれます。Word COM アドインと Writer の UNO 拡張機能は v0.10.0 のビルド・配布対象外です。[旧版からの更新手順](../distribution-ja.md#旧版からの更新)を参照してください。
+
+### v0.9.x　アドイン不要の Word 執筆
 
 - [WordCraft と DOCX の調査](docx-25-research-ja.md) · [実装計画と合格条件](v0.9.x-plan-ja.md) · [往復試験と採否](docx-25-results-ja.md)
 
-## v0.8.x　LibreOffice Writer 連携
+### v0.8.x　LibreOffice Writer 拡張機能
 
 - [技術検証と DOCX の互換性](writer-24-research-ja.md) · [実装計画と合格条件](v0.8.x-plan-ja.md)
 
-## v0.7.x　執筆プロジェクト
+### v0.7.x　執筆プロジェクト
 
 - [画面構成と執筆フロー](writing-projects-ux-ja.md) · [実装計画と合格条件](v0.7.x-plan-ja.md)
 
-## v0.6.x　Word 連携
+### v0.6.x　Word COM アドインの試作
 
 - [方式と引用データの調査](word-19-research-ja.md) · [実装計画と合格条件](v0.6.x-plan-ja.md) · [初回検証](word-19-results-ja.md) · [引用挿入と試験版の検証](word-20-results-ja.md) · [複数引用・原稿の整形・Word 標準 DOCX](word-21-results-ja.md)
 
-## 執筆支援と性能改善
+### 執筆支援と性能改善
 
 - [単体配布と Hayro 統合後の検証](pdf-18-ja.md) · [PDFium と Hayro の初回比較](pdf-17/README.md)
 - [v0.5.0 のレビューと列ソートの予備計測](v0.5.0-review-ja.md)
@@ -34,21 +40,21 @@
 - [文献選択と PDF 閲覧時のメモリ使用量](memory-14-ja.md)
 - [保存ビュー，原稿と Quarto の操作](../writing-ja.md) · [オフラインの出力試験](../development-ja.md#quarto-で文献の対応を確認する)
 
-## v0.4.x
+### v0.4.x
 
 - [v0.4.2 公開後の残課題と v0.5.0 の開発計画案](v0.4.3-v0.5.0-plan-ja.md)
 - [v0.4.1 の全体レビュー](v0.4.x-review-ja.md) と [改修計画](v0.4.x-plan-ja.md)
 - [v0.4.2 の実装結果と再レビュー](v0.4.x-results-ja.md)
 - [PDF 拡大時の描画比較](v0.4.x-pdf-review-ja.md)
 
-## 機能別の調査と計測
+### 機能別の調査と計測
 
 | 機能 | 設計と評価 |
 | --- | --- |
 | 文献管理 | [書誌項目と文献タイプの比較](scrinium-metadata-ja.md) · [実装計画](scrinium-plan-ja.md) · [統合試験と 10 万件の計測](library-results-ja.md) |
 | 出力スタイル | [競合調査と実装計画](scrinium-style-plan-ja.md)（[HTML 版](scrinium-style-plan-ja.html)） · [整形時間とメモリの計測](style-performance-ja.md) |
 
-## 初期の要求と試験記録
+### 初期の要求と試験記録
 
 - [要求仕様書](rust_reference_manager_requirements_ja.md) · [初回の実装計画](initial_implementation_plan_ja.md) · [開発環境の検証記録](environment.md)
 - P1 の [文献登録](p1_registration_ja.md) · [文献検索](p1_search_ja.md) · [登録画面](p1_library_ja.md) · [書誌編集](p1_edit_ja.md)

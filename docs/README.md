@@ -1,28 +1,39 @@
 # Scrinium Bib マニュアル
 
-初めて使う場合は，[配布版を入手して起動](distribution-ja.md)し，[文献を 1 件登録して引用](../README.md#最初の文献を登録して引用する)するところから始めてください。
+このマニュアルは v0.10.0 向けです。初めて使う場合は，[配布版を入手して起動](distribution-ja.md)し，[文献を 1 件登録して引用](../README.md#最初の文献を登録して引用する)します。更新する場合は，[旧版からの変更点](distribution-ja.md#旧版からの更新)を確認してください。
 
-## ユーザー向け
+[v0.9.0 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.9.0/docs) · [v0.9.0 の Writer 拡張機能](https://github.com/hkrkizum/scrinium-bib/blob/v0.9.0/docs/writer-ja.md)
+
+## 原稿に引用を入れる
+
+原稿ごとに文献を管理するには，画面上部で「執筆先」を選びます。[一覧で文献の行を選んで Ctrl+Shift+C](library-guide-ja.md#一覧から原稿に引用する) を押し，原稿に貼り付けます。入力済みの仮引用や書誌を使う場合は，下の表から該当する手順を開いてください。
+
+| 使うアプリ | 始める | 確認して提出する |
+| --- | --- | --- |
+| Word | [DOCX を登録する](writing-ja.md#保存した-docx-と-odt-を整形する) · [既存の仮引用に文献を登録する](writing-ja.md#原稿の仮引用と登録した文献を照合する) | [原稿プレビュー](writing-ja.md#書きながら引用を確認する) · [出力形式の選択](writing-ja.md#原稿の出力形式を選ぶ) |
+| LibreOffice Writer | [ODT を登録する](writer-ja.md) · [旧拡張で作成した原稿の扱い](writer-ja.md#既存の-odt-を登録できないとき) | [保存した原稿を確認する](writing-ja.md#書きながら引用を確認する) · [ODT・PDF を別名で書き出す](writer-ja.md#別名で書き出す) |
+| Quarto | [新しい書誌を作る](writing-ja.md#quarto-の執筆先を設定する) · [既存の書誌を使う](writing-ja.md#既存の書誌から始める) · [日本語文献のキー](writing-ja.md#日本語文献を-quarto-2-で使う) | [本文と書誌を照合する](writing-ja.md#本文と照合する) · [校正・投稿時の書誌を管理する](writing-ja.md#校正と投稿時の書誌を管理する) |
+
+**整形した文字列だけを貼る場合**は，執筆先を作らずに[文献詳細の「出力」](output-styles-ja.md#文献詳細で書式を試す)からコピーできます。複数の引用位置や参照ページを手で指定する場合は，[引用リスト](writing-ja.md#引用リストを保存する)を使います。
+
+## ライブラリを使う
 
 | やりたいこと | 手順 |
 | --- | --- |
-| ライブラリを作成する，保存場所を変える | [初期設定と移動](settings-ja.md) |
-| EndNote，PubMed などから文献を移す | [取込とプレビュー](library-guide-ja.md) · [重複の確認](library-guide-ja.md#登録済みの重複文献を確認する) |
+| ライブラリを作る，移す | [初期設定](settings-ja.md) · [保存場所の変更](settings-ja.md#保存場所を変更する) · [原稿と執筆先の移行](settings-ja.md#原稿と執筆先を移す) |
+| 文献を取り込む | [ファイルの取込](library-guide-ja.md) · [DOI・PMID から取得](library-guide-ja.md#doi-や-pmid-から-1-件取得する) · [重複の確認](library-guide-ja.md#登録済みの重複文献を確認する) |
 | 文献を整理する | [登録と分類](library-guide-ja.md#文献を登録して分類する) · [コレクションとタグの並べ替え](library-guide-ja.md#コレクションとタグを並べ替える) · [ごみ箱から戻す](library-guide-ja.md#ごみ箱から文献を戻す) |
-| 表示や検索を調整する | [配色](settings-ja.md#画面の配色を変更する) · [フォント](settings-ja.md#画面のフォントを変更する) · [一覧の列とパネル](library-guide-ja.md#表示項目とパネルの幅) · [検索式の入力例](library-guide-ja.md#検索式を直接入力する) |
-| PDF を読む，リンクを修復する | [PDF の添付と閲覧](library-guide-ja.md#pdf-を添付して読む) · [添付の点検](library-guide-ja.md#添付の点検と外部リンクの一括修復) |
-| 原稿に引用を入れる | [文献ごとのプレビュー](output-styles-ja.md#文献詳細で書式を試す) · [引用と参考文献](output-styles-ja.md) · [投稿前の確認](output-styles-ja.md#投稿前に全件を確認する) |
-| LibreOffice Writer で執筆する | [ODT を登録し，引用と文献一覧を確認して別名で書き出す](writer-ja.md) |
-| Word で引用して投稿用の原稿を作る | [執筆先と仮引用](writing-ja.md#保存した-docx-と-odt-を整形する) · [本文とページを確認する](writing-ja.md#書きながら引用を確認する) · [出力形式を選ぶ](writing-ja.md#原稿の出力形式を選ぶ) |
-| Quarto で論文を書く | [執筆先の設定と引用時の書誌更新](writing-ja.md#quarto-の執筆先を設定する) · [既存の書誌](writing-ja.md#既存の書誌から始める) · [本文との照合](writing-ja.md#本文と照合する) · [校正と投稿](writing-ja.md#校正と投稿時の書誌を管理する) · [一括出力](writing-ja.md#quarto-で引用する) |
-| 候補を保存して執筆を再開する | [保存ビュー](writing-ja.md#検索範囲と列を保存する) · [引用リストを保存する](writing-ja.md#引用リストを保存する) |
-| 投稿先の指定に合わせる | [書式の検索と編集](style-editing-ja.md) · [誌名辞書](style-editing-ja.md#誌名辞書で略称を使い分ける) |
-| データを保護する | [自動保存と完全バックアップ](settings-ja.md#自動保存と完全バックアップ) · [別の場所への復元](settings-ja.md#別の場所へ復元する) |
+| 文献を探して並べる | [検索式の例](library-guide-ja.md#検索式を直接入力する) · [複数列での並べ替え](library-guide-ja.md#列見出しで並べ替える) · [保存ビュー](writing-ja.md#検索範囲と列を保存する) |
+| 一覧の操作や見た目を変える | [ショートカット](library-guide-ja.md#ショートカットキーを確認する) · [右クリック](library-guide-ja.md#右クリックで操作する) · [表示列とパネル](library-guide-ja.md#表示項目とパネルの幅) · [配色](settings-ja.md#画面の配色を変更する) · [フォント](settings-ja.md#画面のフォントを変更する) |
+| PDF を読む，リンクを直す | [添付と閲覧](library-guide-ja.md#pdf-を添付して読む) · [添付の点検と外部リンクの修復](library-guide-ja.md#添付の点検と外部リンクの一括修復) |
+| 投稿先の書式に合わせる | [スタイルの検索と編集](style-editing-ja.md) · [誌名辞書](style-editing-ja.md#誌名辞書で略称を使い分ける) · [投稿前の全件確認](output-styles-ja.md#投稿前に全件を確認する) |
+| 文献表や書誌をまとめて出力する | [引用と参考文献](output-styles-ja.md) · [Quarto 向けの一括出力](writing-ja.md#quarto-で引用する) · [書誌の自動更新](writing-ja.md#書誌ファイルを最新に保つ) |
+| データを保護する | [自動保存と完全バックアップ](settings-ja.md#自動保存と完全バックアップ) · [保存結果の検証](settings-ja.md#前回の完全保存を検証する) · [別の場所への復元](settings-ja.md#別の場所へ復元する) |
 
-## 開発者向け
+## 開発に参加する
 
-- [開発環境の準備，ビルドとテスト](development-ja.md)
-- [変更の提出とプルリクエスト](development-ja.md#変更を提出する)
-- [配布物の検査とリリース](distribution-ja.md#開発環境で検証する)
+- [開発環境の準備とテスト](development-ja.md) · [変更の提出とプルリクエスト](development-ja.md#変更を提出する)
+- [デスクトップ版の E2E テスト](development-ja.md#実際のウィンドウで一連の操作を検査する) · [DOCX・ODT の検証](development-ja.md#原稿ファイルを検証する)
+- [配布物の検査](distribution-ja.md#開発環境で検証する) · [リリース手順](distribution-ja.md#リリースを公開する)
 
-設計の経緯や過去の試験結果を調べる場合は，[内部資料の一覧](internal/README.md) を参照してください。
+設計の経緯，計測結果や旧版の試作は，[内部資料の一覧](internal/README.md)を参照してください。

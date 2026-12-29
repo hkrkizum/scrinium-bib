@@ -1,51 +1,62 @@
 # Scrinium Bib
 
-Scrinium Bib は，論文や書籍の書誌情報と PDF を手元の PC で管理し，投稿先の書式に合わせて引用と参考文献を作成できるデスクトップアプリです。Windows と Linux で動作し，文献の登録，検索，PDF の閲覧，同梱の書式での出力はオフラインで行えます。
+Scrinium Bib は，論文や書籍の書誌情報と PDF を手元の PC で管理する，Windows・Linux 向けの文献管理アプリです。Word・LibreOffice Writer では原稿を保存するたびに引用と文献一覧を確認でき，Quarto では引用をコピーするとプロジェクトの書誌が更新されます。
 
-[最新版をダウンロード](https://github.com/hkrkizum/scrinium-bib/releases/latest) · [オンラインマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/main/docs) · [不具合の報告・機能の提案](https://github.com/hkrkizum/scrinium-bib/issues)
+[配布版をダウンロード](https://github.com/hkrkizum/scrinium-bib/releases/latest) · [利用者向けマニュアル](docs/README.md) · [開発に参加する](docs/development-ja.md) · [不具合の報告・機能の提案](https://github.com/hkrkizum/scrinium-bib/issues)
 
-![左で分類を絞り込み，中央の文献一覧で選んだ論文の著者や掲載誌，DOI を右で確認する画面](docs/images/library-lancet.png)
+> このページは v0.10.0 向けです。[v0.9.0 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.9.0/docs)には旧 Writer 拡張機能の手順があります。旧拡張で挿入した引用は自動変換されません。[更新前の注意点](docs/distribution-ja.md#旧版からの更新)をご確認ください。
 
-## 主な機能
-
-| 機能 | できること |
-| --- | --- |
-| 文献の取り込み | DOI や PMID から文献を取得できます。EndNote XML，RIS，PubMed NBIB，BibTeX を読み込み，重複候補や変更箇所を確認してから登録できます。 |
-| 整理と検索 | タグとコレクションをよく使う順に並べられます。著者，出版年，抄録，PDF の有無などを組み合わせて検索し，複数列の並び順と表示列をまとめて保存できます。 |
-| PDF の管理 | ファイルをライブラリにコピーするか，元の場所へリンクできます。内蔵ビューアで文字を検索してコピーできます。 |
-| 引用と文献表 | 選んだ文献を APA や NLM/Vancouver などでプレビューし，本文引用や参考文献をコピーできます。独自の CSL スタイルの追加や，TXT，HTML，RTF への書き出しにも対応しています。 |
-| 表示のカスタマイズ | [ライトとダーク](docs/settings-ja.md#画面の配色を変更する)を切り替え，フォント，文字サイズ，一覧の行の高さを調整できます。 |
-| [Word](docs/writing-ja.md#保存した-docx-と-odt-を整形する)・[LibreOffice Writer](docs/writer-ja.md) での執筆 | DOCX や ODT に `[@Aoki2024]` のような仮引用を貼り付け，保存のたびに引用と文献一覧を確認できます。整形した原稿や PDF は別名で書き出せます。 |
-| [Quarto での執筆](docs/writing-ja.md#quarto-の執筆先を設定する) | 執筆先を選び，引用をコピーすると，そのプロジェクトの書誌に文献が追加されます。既存の CSL JSON，BibLaTeX，BibTeX からも開始でき，本文の引用と書誌を照合できます。 |
+![コレクションとタグ，複数列で並べ替えた文献一覧，選択した論文の著者・掲載誌・DOI・抄録](docs/images/library-lancet.png)
 
 ## ダウンロードと起動
 
-[GitHub Releases](https://github.com/hkrkizum/scrinium-bib/releases/latest) から，お使いの OS に合うファイルと同名の `.sha256` を取得します。[検証と起動の手順](docs/distribution-ja.md) に従って SHA-256 を確認し，アーカイブを展開してください。
+[GitHub Releases](https://github.com/hkrkizum/scrinium-bib/releases/latest) から，お使いの OS に合うアーカイブと，名前の末尾に `.sha256` が付いた検証用ファイルを取得します。[SHA-256 を確認](docs/distribution-ja.md#アプリを起動する)し，アーカイブを展開して起動します。
 
-| 対象 | ダウンロードするファイル | 起動するファイル |
+| 対象 | アーカイブ | 実行ファイル |
 | --- | --- | --- |
-| Windows 11 x64 | `scrinium-bib-x86_64-pc-windows-gnu.zip` | `scrinium-bib.exe` |
-| Ubuntu 24.04 x64 | `scrinium-bib-x86_64-unknown-linux-gnu.tar.gz` | `scrinium-bib` |
+| [Windows 11 x64](docs/distribution-ja.md#windows) | `scrinium-bib-x86_64-pc-windows-gnu.zip` | `scrinium-bib.exe` |
+| [Ubuntu 24.04 x64](docs/distribution-ja.md#linux) | `scrinium-bib-x86_64-unknown-linux-gnu.tar.gz` | `scrinium-bib` |
 
-Word と LibreOffice Writer での執筆に，専用のアドインや拡張機能のインストールは不要です。
-
-v0.5.3 以降は PDF ビューアを本体に組み込み，実行ファイル 1 個で配布します。旧版からの移行は [v0.5.2 からの更新](docs/distribution-ja.md#v052-からの更新)，Linux の描画環境やフォントは [Linux の起動手順](docs/distribution-ja.md#linux) を参照してください。
+PDF ビューアーと原稿プレビューは本体に組み込まれています。Word のアドインも LibreOffice の拡張機能も不要です。
 
 ## 最初の文献を登録して引用する
 
-1. 起動画面で「新規作成」を選び，ライブラリの保存場所を指定します。
-2. 「文献を登録」で表題を入力し，「登録する」を押します。引用キーを空欄にすると自動生成されます。既存の書誌ファイルがあれば「取込」から[移行](docs/library-guide-ja.md)できます。
-3. 文献一覧の行を選び，右側の「文献詳細」で登録内容を確認します。手元に PDF があれば「PDF を追加」で添付できます。
-4. 「文献詳細」の「出力」で書式を確認し，参考文献の「コピー」を押して原稿に貼り付けます。複数件をまとめる場合は，上部の[「引用・文献表」](docs/output-styles-ja.md)を使います。
+1. 起動画面で「新規作成」を選び，ライブラリの保存場所を指定して「作成して開く」を押します。
+2. 「文献を登録」で表題を入力し，「登録する」を押します。引用キーを空欄にすると自動生成されます。手元の文献データは「取込」から[まとめて登録](docs/library-guide-ja.md)できます。
+3. 一覧で文献の行を選び，右の「文献詳細」で内容を確認します。「PDF を追加」から論文のファイルを添付できます。
+4. 参考文献を 1 件貼り付けるには，「文献詳細」の「出力」でスタイルを選び，参考文献の「コピー」を押します。複数件をまとめるには，上部の[「引用・文献表」](docs/output-styles-ja.md)を使います。
 
-**自動バックアップには PDF 本体が含まれません。** 「設定」で自動保存先を指定し，PDF も保護するには画面上部の「バックアップ」から[手動の完全バックアップ](docs/settings-ja.md#手動で完全保存する)を作成してください。外部リンク先の PDF も対象です。
+### プロジェクトで引用を管理する
 
-その他の操作は[マニュアル一覧](docs/README.md)を参照してください。
+画面上部の「執筆先」→「新規プロジェクト…」（Ctrl+Shift+P）でプロジェクトを作成します。文献の行を選んで **Ctrl+Shift+C** を押し，原稿の引用位置に Ctrl+V で `[@Aoki2024]` のような引用を貼り付けます。
+
+| 執筆環境 | 作成時に指定するもの | 引用の確認方法 |
+| --- | --- | --- |
+| [Word](docs/writing-ja.md#保存した-docx-と-odt-を整形する)・[LibreOffice Writer](docs/writer-ja.md) | 「原稿ファイル」で保存済みの DOCX・ODT を選択 | コピーした文献はプロジェクトに登録されます。原稿を保存し，「執筆先」→「原稿プレビュー…」で整形結果を確認します。提出用の原稿や PDF は別名で書き出します。 |
+| [Quarto](docs/writing-ja.md#quarto-の執筆先を設定する) | 新規または既存の CSL JSON・BibTeX・BibLaTeX 書誌 | 「執筆中」はコピー時に書誌が更新されます。`.qmd` の `bibliography` にその書誌を指定し，「本文と照合」で登録漏れを確認します。 |
+
+一覧で Ctrl+C を押すと，[設定した形式で引用キーをコピー](docs/settings-ja.md#入力と再利用)します。この操作ではプロジェクトに文献は追加されません。ほかの操作は画面上部の「ショートカット」で確認できます。
+
+## 文献を整理する
+
+- **[取込と重複確認](docs/library-guide-ja.md)**　EndNote XML，RIS，PubMed NBIB，BibTeX の取込前に，重複候補や変更箇所を確認できます。オンラインで DOI や PMID から書誌情報も取得できます。
+- **[分類と検索](docs/library-guide-ja.md#検索式を直接入力する)**　コレクション，タグ，著者，出版年，抄録，PDF の有無などで絞り込み，表示列や複数列の並び順と一緒に[保存](docs/writing-ja.md#検索範囲と列を保存する)できます。
+- **[PDF の管理](docs/library-guide-ja.md#pdf-を添付して読む)**　ファイルをライブラリにコピーするか，元の場所へリンクします。内蔵ビューアーで文字を検索・選択してコピーできます。
+- **[出力スタイル](docs/style-editing-ja.md)**　APA や NLM/Vancouver などの見本を比較し，CSL スタイルを追加できます。文献表は TXT，HTML，RTF にも書き出せます。
+- **[表示設定](docs/settings-ja.md#画面の配色を変更する)**　ライトとダークを切り替え，フォント，文字サイズ，一覧の行の高さを調整できます。
+
+文献の登録・検索，PDF の閲覧，同梱のスタイルでの整形はオフラインで行えます。
+
+## データを保護する
+
+「設定」→「バックアップ」で自動保存先を指定します。**自動保存には PDF 本体が含まれません。** 画面上部の「バックアップ」で[完全バックアップ](docs/settings-ja.md#手動で完全保存する)を作成し，外部リンク先を含む PDF の回収結果を確認してください。
+
+原稿，Quarto の書誌ファイル，執筆先の登録情報，追加したスタイルや誌名辞書は完全バックアップの対象外です。[別の場所に移すときの手順](docs/settings-ja.md#原稿と執筆先を移す)に沿って別途保管してください。
 
 ## 開発と貢献
 
-修正や機能追加は作業ブランチからプルリクエストで提案してください。[開発者マニュアル](docs/development-ja.md) に，Rust の開発環境，ビルド，テスト，プルリクエストの手順をまとめています。不具合の報告には OS，アプリのバージョン，再現手順を添え，実際の研究データや個人情報は取り除いてください。
+[開発者マニュアル](docs/development-ja.md) に，Rust の開発環境，ビルド，テスト，プルリクエストの手順をまとめています。修正や機能追加は作業ブランチから提案してください。不具合の報告には OS，アプリのバージョン，再現手順を添え，研究データや個人情報は取り除いてください。
 
 ## ライセンス
 
-アプリ本体は [MIT ライセンス](LICENSE) です。同梱の [CSL スタイルと言語データ](crates/reference-citation/assets/NOTICE.txt) には CC BY-SA 3.0 が適用されます。本体，CSL，PDF の描画に使う Hayro とそのフォントなどの権利表示は「ライブラリ」→「OSSライセンス」で検索・コピーできます。
+アプリ本体は [MIT ライセンス](LICENSE) です。同梱の [CSL スタイルと言語データ](crates/reference-citation/assets/NOTICE.txt) には CC BY-SA 3.0 が適用されます。本体，CSL，PDF 閲覧用の Hayro，原稿のページ表示と PDF 出力に使う WordCraft などの権利表示は，「ライブラリ」→「OSSライセンス」で検索・コピーできます。

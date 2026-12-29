@@ -11,10 +11,11 @@
 5. **ドメイン駆動開発** — ドメインは他のレイヤーから依存しない
 6. **Safe Rust** — 本体，ドメイン，テストを含む自前の全クレートで `unsafe_code = "forbid"` とする。`unwrap()`，`expect()`，`panic!()`，`unreachable!()` は禁止する。失敗は `Result` 等で伝播し，意図的に無視する場合は理由をコメントに残す。公開 API には `///` ドキュメントコメントを付ける。
 
-## Word 原稿の取り扱い
+## Word・LibreOffice Writer 原稿の取り扱い
 
-- 保存済み DOCX を安全な Rust で読み取り，元の原稿を変更せずに別名で書き出す。Windows 固有のアドイン登録や Word の起動を前提にしない。
-- 旧版の引用フィールドと文献識別情報の読込互換性を維持する。変更時には `mise run test:docx` と `mise run library:e2e` で確認する。
+- 保存済みの DOCX・ODT を安全な Rust で読み取り，元の原稿を変更せずに別名で書き出す。アドインや拡張機能の登録，Word や Writer の起動を前提にしない。
+- DOCX では旧版の引用フィールドと文献識別情報の読込互換性を維持する。ODT では旧 Writer 拡張の参照マークを検出したら整形を中止する。
+- 原稿処理の変更時は [原稿ファイルの検証手順](docs/development-ja.md#原稿ファイルを検証する) に沿って，`cargo nextest run --locked -p reference-word-docx`，`mise run test:docx`，`mise run library:e2e` で確認する。
 
 ## 開発環境
 
@@ -34,6 +35,6 @@
 ## 実装方針・品質保証
 
 - 作業完了時，`mise.toml`に定義されたQAタスクを実行すること
-  - 基本的には`mise run QA`でformat, lint, testをすべて実行する
-  - ドキュメント等の編集のみであれば`mise run QA-check`のみでもよい
-  - 大幅な変更時には`mise run QA-full`でE2Eテストも含めて実行すること
+  - `mise run QA` でフォーマットとリントを検査する。ドキュメントのみの変更ではこの検査でよい。
+  - 実装を変更した場合は `mise run test` で本体のテストも実行する。デスクトップ版の変更は `mise run library:check` で検査する。
+  - 大幅な変更時には [CI と同じ検査](docs/development-ja.md#変更を提出する) を実行する。デスクトップ用シェルで `mise run QA-full`，`mise run library:check`，`mise run library:e2e` を順に実行すること。
