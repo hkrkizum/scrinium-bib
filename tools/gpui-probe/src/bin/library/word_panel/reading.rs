@@ -2,8 +2,12 @@
 //! scroll margin need rich text layout or a selection state.
 
 mod layout;
+mod paper;
 
-use self::layout::{Edit, markup, picked};
+use self::{
+    layout::{Edit, markup, picked},
+    paper::Paper,
+};
 use super::super::word_documents::reading::{Body, Paragraph, Span};
 use crate::{
     theme::rgb,
@@ -11,7 +15,7 @@ use crate::{
 };
 use gpui::{
     Context, EventEmitter, ListAlignment, ListOffset, ListState, Task, Window, div, list,
-    prelude::*, px,
+    prelude::*, px, relative,
 };
 use gpui_kit::base::{Scrollbar, TextView, TextViewStyle, Theme};
 use std::{ops::Range, sync::Arc, time::Duration};
@@ -23,6 +27,7 @@ pub(super) struct Picked(pub usize);
 pub(super) struct Reader {
     body: Arc<Body>,
     list: ListState,
+    zoom: u16,
     highlight: Range<usize>,
     clear: Option<Task<()>>,
 }
@@ -35,8 +40,19 @@ impl Reader {
         Self {
             list: ListState::new(body.paragraphs.len(), ListAlignment::Top, px(240.)),
             body,
+            zoom: 100,
             highlight: 0..0,
             clear: None,
+        }
+    }
+
+    /// GPUI invalidates cached line wraps when the column changes width.
+    /// A font change at the same width also needs proportional remeasurement.
+    pub(super) fn set_zoom(&mut self, percent: u16, cx: &mut Context<Self>) {
+        if self.zoom != percent {
+            self.zoom = percent;
+            self.list.remeasure();
+            cx.notify();
         }
     }
 
@@ -87,11 +103,12 @@ impl Reader {
 
 impl Render for Reader {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let paper = Paper::at(self.zoom);
         let body = self.body.clone();
         let highlight = self.highlight.clone();
         let reader = cx.weak_entity();
         let style = TextViewStyle::from_theme(&Theme::global(cx))
-            .with_foreground(rgb(0x243846).into())
+            .with_foreground(rgb(0x19242f).into())
             .with_link(rgb(ACCENT).into());
         let error_bg = u32::from(rgb(0xfff4ef)) >> 8;
         let paragraphs = list(self.list.clone(), move |index, _, _| {
@@ -105,6 +122,8 @@ impl Render for Reader {
             let text = TextView::html(("docx-paragraph", index), markup(paragraph, error_bg))
                 .selectable(true)
                 .style(style.clone())
+                .text_size(px(paper.font))
+                .line_height(px(paper.line))
                 .on_link_click(move |url, _, _, cx| {
                     if let (Some(site), Some(reader), Some(body)) =
                         (picked(url), reader.upgrade(), snapshot.upgrade())
@@ -118,9 +137,8 @@ impl Render for Reader {
                 });
             div()
                 .w_full()
-                .min_h(px(26.))
-                .py_1()
-                .px_4()
+                .min_h(px(paper.line + paper.after))
+                .pb(px(paper.after))
                 .border_l_2()
                 .border_color(rgb(if error {
                     ERROR
@@ -135,14 +153,29 @@ impl Render for Reader {
         });
         div()
             .relative()
+            .flex()
+            .justify_center()
             .size_full()
             .min_w_0()
             .min_h_0()
             .overflow_hidden()
-            .bg(rgb(0xffffff))
-            .text_size(px(16.))
-            .line_height(px(25.))
-            .child(paragraphs.size_full())
+            .p(px(8.))
+            .bg(rgb(0xeaf0f3))
+            .child(
+                div()
+                    .size_full()
+                    .min_w_0()
+                    .max_w(px(paper.width))
+                    .shadow_md()
+                    .bg(rgb(0xffffff))
+                    .overflow_hidden()
+                    .child(
+                        paragraphs
+                            .size_full()
+                            .px(relative(0.11))
+                            .py(px(paper.inset)),
+                    ),
+            )
             .child(Scrollbar::vertical(&self.list).viewport_from_layout())
     }
 }

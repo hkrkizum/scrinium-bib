@@ -103,15 +103,31 @@ preview-pages	ページ
 page-prev	前のページ
 page-next	次のページ
 page-width	幅に合わせる
-page-smaller	縮小
-page-larger	拡大
+page-smaller	縮小（Ctrl+- または Ctrl+ホイール）
+page-larger	拡大（Ctrl++ または Ctrl+ホイール）
 page-loading	WordCraft でページを作成しています…
+page-unavailable	整形したページを出力できません。［診断］で原稿を確認してください。
 page-error	ページの作成に失敗しました。本文のプレビューで引用を確認できます。
 page-retry	再試行
-page-unavailable	引用を整形できるとページを表示できます。［診断］で原稿を確認してください。
 page-note	WordCraft による参考表示です。フォントや改ページは Word と異なる場合があります。
 pdf	PDF
 pdf-tip	WordCraft で投稿用の内容を PDF に保存します。改ページは Word と異なる場合があります。
 pdf-saved	PDF を保存しました。
 pdf-error	WordCraft で PDF に変換できません。元の原稿を確認してください。
 check-diagnostics	［診断］から問題の段落に移動できます。仮引用を修正するまで書き出しを停止します。
+short-citations	引用
+short-bib	文献
+fit-width	幅
+fit-whole	全体
+page-whole	ページ全体を表示
+zoom-reset	100% に戻す（Ctrl+0）
+preview-settings	設定
+toggle-settings	原稿・引用スタイル・更新方法の設定を開閉
+preview-export	書き出し
+short-export	出力
+toggle-export	DOCX・PDF などの出力形式を表示
+body-tip	本文を読みやすい幅で折り返します。引用から文献を開けます。
+raw-page	未整形
+raw-note	保存した原稿の仮引用をそのまま表示しています。［診断］を確認してください。
+busy-preview	更新中
+stale-preview	前回の表示

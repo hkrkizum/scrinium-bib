@@ -15,6 +15,7 @@ const LIMIT: u64 = 64 * 1024 * 1024;
 
 pub(crate) struct Page {
     pub(crate) count: usize,
+    pub(crate) points: f32,
     pub(crate) width: u32,
     pub(crate) height: u32,
     pub(crate) rgba: Vec<u8>,
@@ -94,17 +95,18 @@ pub(crate) fn pdf(bytes: Vec<u8>) -> io::Result<Vec<u8>> {
 
 pub(crate) fn page(bytes: Vec<u8>, index: usize, cancel: &AtomicBool) -> io::Result<Page> {
     let mut data = run(bytes, &index.to_string(), cancel)?;
-    let mut fields = [0u32; 3];
+    let mut fields = [0u32; 4];
     let mut head = data.as_slice();
     for f in &mut fields {
         let mut part = [0u8; 4];
         head.read_exact(&mut part)?;
         *f = u32::from_le_bytes(part);
     }
-    data.drain(..12);
-    let [count, width, height] = fields;
+    data.drain(..16);
+    let [count, width, height, bits] = fields;
     Ok(Page {
         count: count as usize,
+        points: f32::from_bits(bits),
         width,
         height,
         rgba: data,

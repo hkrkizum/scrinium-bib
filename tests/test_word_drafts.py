@@ -127,6 +127,48 @@ def publish(binary, original):
     print("Draft project, repeated citation, output, reopen and safety checks passed")
 
 
+def exercise_side_by_side(desktop, ink):
+    """Float a narrow preview, like a window beside Word, then restore dwm."""
+    from test_library_e2e import xdo
+
+    preview = desktop.window()
+    xdo("mousemove", "--window", preview, "140", "200")
+    desktop.key("alt+shift+space")
+    xdo("windowsize", preview, "540", "730")
+    xdo("windowmove", preview, "50", "60")
+    desktop.wait("fit manuscript width", lambda: ink(71, 110, 154, 20))
+    desktop.key("ctrl+equal")
+    desktop.wait("zoomed paper", lambda: not ink(82, 107, 120, 12))
+    xdo("keydown", "Control_L", "click", "4", "keyup", "Control_L")
+    desktop.wait("wheel zoom", lambda: ink(25, 132, 43, 9))
+    desktop.key("ctrl+0")
+    desktop.wait("actual size with line start visible", lambda: ink(70, 151, 48, 14))
+    desktop.click(508, 712)
+    desktop.wait("whole page", lambda: ink(82, 107, 120, 12))
+    desktop.click(465, 712)
+    desktop.wait("width restored", lambda: not ink(12, 52, 220))
+
+    xdo("mousemove", "--window", preview, "140", "200")
+    xdo("windowsize", preview, "400", "730")
+    desktop.wait("narrow preview focus", lambda: desktop.window() == preview)
+    desktop.wait("narrow header", lambda: ink(331, 8, 60))
+    desktop.click(312, 20)
+    desktop.wait("show update policy", lambda: ink(12, 52, 220))
+    desktop.key("Escape")
+    desktop.wait("collapse controls", lambda: not ink(12, 52, 220))
+    desktop.click(362, 20)
+    desktop.wait("show output options", lambda: ink(12, 79, 220))
+    desktop.click(362, 20)
+    desktop.wait("collapse output", lambda: not ink(12, 52, 220))
+    xdo("mousemove", "--window", preview, "140", "200")
+    desktop.key("alt+shift+space")
+    desktop.wait(
+        "preview maximized",
+        lambda: "WIDTH=1600" in xdo("getwindowgeometry", "--shell", preview),
+    )
+    desktop.wait("wide page", lambda: ink(185, 240, 230, 200))
+
+
 def exercise_draft_panel(desktop, root):
     """A saved change invalidates the comparison and can be fixed in Word."""
     import time
@@ -149,20 +191,22 @@ def exercise_draft_panel(desktop, root):
         def ink(x, y, w=92, h=21):
             return len(set(desktop.pixels(x, y, w, h))) > 16
 
+        # On opening a project, paper starts directly below the tabs.
+        desktop.wait("formatted first page", lambda: ink(185, 240, 230, 200))
+        exercise_side_by_side(desktop, ink)
+
         # One paragraph with two Word runs is a single inline citation link.
-        desktop.wait("body with inline citations", lambda: ink(75, 312))
-        desktop.click(100, 322)
-        desktop.wait("project citation details", lambda: ink(1280, 339, 165))
-        desktop.click(185, 244)
-        desktop.wait("bibliography", lambda: ink(236, 280))
-        desktop.click(315, 244)
-        desktop.wait("page proof controls", lambda: ink(120, 295, 140))
-        desktop.wait("rendered manuscript on paper", lambda: ink(190, 498, 225, 200))
-        desktop.click(106, 244)
+        desktop.click(90, 20)
+        desktop.wait("body with inline citations", lambda: ink(485, 111))
+        desktop.click(539, 123)
+        desktop.wait("project citation details", lambda: ink(1307, 113, 165))
+        desktop.click(226, 20)
+        desktop.wait("bibliography", lambda: ink(610, 82, 192))
+        desktop.click(154, 20)
 
         def contains(text):
             desktop.copy("empty")
-            desktop.click(920, 343)
+            desktop.click(920, 186)
             desktop.key("ctrl+a", "ctrl+c")
             time.sleep(0.12)
             return text in desktop.clipboard()
@@ -173,11 +217,9 @@ def exercise_draft_panel(desktop, root):
         # A truncated save must keep the last comparison and its screen
         # position but freeze all publication until a valid replacement.
         path.write_bytes(b"PK")
-        desktop.wait(
-            "stale preview blocked", lambda: min(desktop.pixels(18, 854, 3, 3)) > 100
-        )
+        desktop.wait("stale preview blocked", lambda: ink(215, 43, 350))
         time.sleep(0.5)
-        if min(desktop.pixels(72, 241, 3, 3)) > 65 or not contains("Alpha sample"):
+        if min(desktop.pixels(122, 13, 3, 3)) > 65 or not contains("Alpha sample"):
             raise AssertionError("Last good comparison disappeared or moved")
         saved = root / "new-revision.docx"
         write_draft(
@@ -187,11 +229,11 @@ def exercise_draft_panel(desktop, root):
         )
         saved.replace(path)
         desktop.wait("newly missing work", lambda: contains("@NotInProject"))
-        desktop.click(260, 244)
-        desktop.wait("two localized diagnostics", lambda: ink(44, 440))
-        desktop.click(154, 418)
-        desktop.wait("jump to highlighted paragraph", lambda: ink(80, 378, 172))
-        desktop.click(106, 244)
+        desktop.click(290, 20)
+        desktop.wait("two localized diagnostics", lambda: ink(44, 217))
+        desktop.click(154, 197)
+        desktop.wait("jump to highlighted paragraph", lambda: ink(487, 172, 172))
+        desktop.click(154, 20)
         desktop.wait("unresolved after jump", lambda: contains("@NotInProject"))
         path.write_bytes(original)
         desktop.wait("repaired reference", lambda: contains("Alpha sample"))

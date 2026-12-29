@@ -16,11 +16,11 @@ use gpui_kit::component::{
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Tab {
-    #[default]
     Body,
     Citations,
     References,
     Diagnostics,
+    #[default]
     Pages,
 }
 
@@ -33,6 +33,7 @@ pub(super) struct Live {
 impl Panel {
     pub(super) fn reset_source(&mut self) {
         self.live = None;
+        self.text_scale = 100;
         self.pages = pages::Pages::default();
         self.details = details::Details::default();
         self.comparison = None;
@@ -82,8 +83,9 @@ impl Panel {
             }
         })
         .detach();
+        self.pages.show(preview.clone(), cx);
         self.live = Some(Live {
-            tab: Tab::Body,
+            tab: Tab::default(),
             body,
             bibliography: cx.new(|cx| Reader::new(data.bibliography.clone(), window, cx)),
         });
@@ -103,70 +105,103 @@ impl Panel {
         }
     }
 
-    pub(super) fn live_view(&self, c: &Comparison, cx: &Context<Self>) -> Div {
-        let (Some(live), Some(data)) = (&self.live, &c.preview.reading) else {
-            return self.pair(c);
+    pub(super) fn showing_pages(&self) -> bool {
+        self.live.as_ref().is_some_and(|l| l.tab == Tab::Pages)
+    }
+
+    pub(super) fn zoomable(&self) -> bool {
+        self.live
+            .as_ref()
+            .is_some_and(|l| matches!(l.tab, Tab::Body | Tab::References | Tab::Pages))
+    }
+
+    pub(super) fn text_size_changed(&mut self, value: u16, cx: &mut Context<Self>) {
+        self.text_scale = value;
+        if let Some(live) = &self.live {
+            for reader in [&live.body, &live.bibliography] {
+                reader.update(cx, |r, cx| r.set_zoom(value, cx));
+            }
+        }
+    }
+
+    pub(super) fn tabs(&self, small: bool, cx: &Context<Self>) -> Div {
+        let (Some(live), Some(data)) = (
+            &self.live,
+            self.comparison
+                .as_ref()
+                .and_then(|c| c.preview.reading.as_ref()),
+        ) else {
+            return div().flex_1().truncate().child(label("heading"));
         };
         let tabs = [
-            (Tab::Body, "preview-body"),
-            (Tab::Citations, "preview-citations"),
-            (Tab::References, "bib-heading"),
-            (Tab::Diagnostics, "preview-diagnostics"),
-            (Tab::Pages, "preview-pages"),
+            (Tab::Pages, "preview-pages", "preview-pages"),
+            (Tab::Body, "preview-body", "preview-body"),
+            (Tab::Citations, "preview-citations", "short-citations"),
+            (Tab::References, "bib-heading", "short-bib"),
+            (
+                Tab::Diagnostics,
+                "preview-diagnostics",
+                "preview-diagnostics",
+            ),
         ];
-        let bar = h_flex()
-            .flex_shrink_0()
-            .gap_2()
-            .children(tabs.map(|(tab, key)| {
+        h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_1()
+            .children(tabs.map(|(tab, key, short)| {
                 let active = live.tab == tab;
+                let name = label(if small { short } else { key });
                 let title = if tab == Tab::Diagnostics && !data.issues.is_empty() {
-                    format!("{} ({})", label(key), data.issues.len())
+                    format!("{} {}", name, data.issues.len().min(9999))
                 } else {
-                    label(key).to_owned()
+                    name.to_owned()
+                };
+                let tip = match tab {
+                    Tab::Pages => "page-note",
+                    Tab::Body => "body-tip",
+                    _ => key,
                 };
                 Button::new(key)
                     .small()
                     .label(title)
+                    .tooltip(label(tip))
                     .aria_selected(active)
-                    .map(|b| if active { b.primary() } else { b.outline() })
+                    .map(|button| {
+                        if active {
+                            button.primary()
+                        } else {
+                            button.ghost()
+                        }
+                    })
                     .on_click(cx.listener(move |panel, _, _, cx| panel.switch(tab, cx)))
-            }));
-        let inner = match live.tab {
-            Tab::Body => h_flex()
-                .size_full()
-                .items_stretch()
-                .child(div().flex_1().min_w_0().h_full().child(live.body.clone()))
-                .when_some(self.details.view(cx), |row, drawer| row.child(drawer)),
-            Tab::Citations => self.pair(c),
+            }))
+    }
+
+    pub(super) fn live_view(&self, c: &Comparison, small: bool, cx: &Context<Self>) -> Div {
+        let (Some(live), Some(data)) = (&self.live, &c.preview.reading) else {
+            return self.pair(c, small);
+        };
+        match live.tab {
+            Tab::Pages => self.pages.view(cx),
+            Tab::Body => {
+                let drawer = self.details.view(cx);
+                h_flex()
+                    .size_full()
+                    .items_stretch()
+                    .when(!small || drawer.is_none(), |row| {
+                        row.child(div().flex_1().min_w_0().h_full().child(live.body.clone()))
+                    })
+                    .when_some(drawer, |row, drawer| {
+                        row.child(drawer.when(small, |d| d.w_full()).p_2())
+                    })
+            }
+            Tab::Citations => self.pair(c, small),
             Tab::References if data.bibliography.paragraphs.is_empty() => {
                 div().p_3().child(label("no-bibliography"))
             }
             Tab::References => div().size_full().child(live.bibliography.clone()),
-            Tab::Diagnostics => self.diagnostics(c, cx),
-            Tab::Pages => v_flex()
-                .size_full()
-                .gap_1()
-                .child(div().text_size(px(12.)).child(label("page-note")))
-                .child(self.pages.view(cx)),
-        };
-        v_flex()
-            .gap_2()
-            .w_full()
-            .flex_1()
-            .min_h_0()
-            .child(bar)
-            .child(
-                div()
-                    .w_full()
-                    .min_h_0()
-                    .flex_1()
-                    .overflow_hidden()
-                    .rounded_md()
-                    .border_1()
-                    .border_color(rgb(0xdce3e8))
-                    .p_2()
-                    .child(inner),
-            )
+            Tab::Diagnostics => self.diagnostics(c, cx).p_3(),
+        }
     }
 
     fn diagnostics(&self, c: &Comparison, cx: &Context<Self>) -> Div {
@@ -241,5 +276,23 @@ impl Panel {
                         .w_full(),
                     )
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn start_on_the_page_and_leave_manuscript_controls_collapsed() {
+        assert!(matches!(Tab::default(), Tab::Pages));
+        assert!(matches!(Tray::initial(true), Tray::Closed));
+        assert!(matches!(Tray::initial(false), Tray::Settings));
+        assert!(matches!(
+            Tray::Closed.toggle(Tray::Settings),
+            Tray::Settings
+        ));
+        assert!(matches!(Tray::Settings.toggle(Tray::Export), Tray::Export));
+        assert!(matches!(Tray::Export.toggle(Tray::Export), Tray::Closed));
     }
 }

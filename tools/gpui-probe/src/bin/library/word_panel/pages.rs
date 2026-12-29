@@ -1,11 +1,21 @@
-//! Page proofs are opt-in. Keep only one raster and let the worker own
+//! The primary preview is a WordCraft page. Keep only one raster and let the worker own
 //! WordCraft's document, fonts and layout.
 
-use super::{Panel, Preview, label};
+use super::{
+    Panel, Preview, label,
+    zoom::{Zoom, anchor, horizontal},
+};
 use crate::{theme::rgb, view::ERROR, word_pages::Page};
-use gpui::{Context, Div, RenderImage, ScrollHandle, div, img, prelude::*, relative};
+use gpui::{
+    Bounds, Context, Div, Pixels, RenderImage, ScrollHandle, div, img, point, prelude::*, px,
+};
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    Disableable as _, Sizable as _, button::Button, h_flex, scroll::Scrollbar, v_flex,
+    Disableable as _, Sizable as _,
+    button::{Button, ButtonVariants as _},
+    h_flex,
+    scroll::Scrollbar,
+    v_flex,
 };
 use std::sync::{
     Arc,
@@ -24,11 +34,13 @@ struct Raster {
     image: Arc<RenderImage>,
     count: usize,
     aspect: f32,
+    width: f32,
 }
 
 impl Raster {
     fn decode(mut page: Page) -> Result<Self, &'static str> {
         if page.count == 0
+            || !(1.0..=1_000_000.0).contains(&page.points)
             || page.width == 0
             || page.height == 0
             || u64::from(page.width) * u64::from(page.height) != (page.rgba.len() / 4) as u64
@@ -45,6 +57,7 @@ impl Raster {
         Ok(Self {
             image: Arc::new(RenderImage::new([image::Frame::new(data)])),
             count: page.count,
+            width: page.points * 96. / 72.,
             aspect: page.width as f32 / page.height as f32,
         })
     }
@@ -54,7 +67,8 @@ impl Raster {
 #[derive(Default)]
 pub(super) struct Pages {
     index: usize,
-    zoom: i32,
+    zoom: Zoom,
+    viewport: [f32; 2],
     scroll: ScrollHandle,
     preview: Option<Arc<Preview>>,
     pending: Option<Request>,
@@ -83,7 +97,7 @@ impl Pages {
     }
 
     fn start(&mut self) -> Arc<AtomicBool> {
-        self.result = None;
+        // Keep the existing sheet visible during a background refresh.
         let cancel = Arc::new(AtomicBool::new(false));
         self.pending = Some(Request(cancel.clone()));
         cancel
@@ -134,51 +148,122 @@ impl Pages {
             .filter(|index| *index < count)
     }
 
-    fn controls(&self, raster: &Raster, cx: &Context<Panel>) -> Div {
-        let turn = |key: &'static str, delta| {
+    fn raster(&self) -> Option<&Raster> {
+        self.result.as_ref()?.as_ref().ok()
+    }
+
+    pub(super) fn selected(&self, mode: Zoom) -> bool {
+        self.zoom == mode
+    }
+
+    pub(super) fn loading(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    pub(super) fn navigation(&self, cx: &Context<Panel>) -> Div {
+        let row = h_flex().flex_shrink_0().gap_1();
+        let Some(raster) = self.raster() else {
+            return row;
+        };
+        let turn = |key: &'static str, icon: IconName, delta| {
             Button::new(key)
                 .small()
-                .outline()
-                .label(label(key))
-                .disabled(self.step(delta).is_none())
+                .ghost()
+                .icon(icon)
+                .tooltip(label(key))
+                .disabled(self.loading() || self.step(delta).is_none())
                 .on_click(cx.listener(move |panel, _, _, cx| {
                     if let Some(index) = panel.pages.step(delta) {
                         panel.pages.index = index;
                         panel.pages.scroll.set_offset(Default::default());
+                        panel.pages.result = None;
                         panel.pages.load(cx);
                     }
                 }))
         };
-        let resize = |key: &'static str, target: i32| {
-            Button::new(key)
-                .small()
-                .outline()
-                .label(label(key))
-                .disabled(!(-2..=4).contains(&target) || self.zoom == target)
-                .on_click(cx.listener(move |panel, _, _, cx| {
-                    panel.pages.zoom = target;
-                    cx.notify();
-                }))
-        };
-        h_flex()
-            .gap_2()
-            .flex_wrap()
-            .flex_none()
-            .w_full()
-            .child(turn("page-prev", -1))
+        row.child(turn("page-prev", IconName::ChevronLeft, -1))
             .child(format!("{} / {}", self.index + 1, raster.count))
-            .child(turn("page-next", 1))
-            .child(div().flex_1())
-            .child(resize("page-smaller", self.zoom - 1))
-            .child(format!("{}%", self.percent()))
-            .child(resize("page-larger", self.zoom + 1))
-            .child(resize("page-width", 0))
+            .child(turn("page-next", IconName::ChevronRight, 1))
     }
 
-    fn percent(&self) -> i32 {
-        100 + self.zoom * 25
+    fn sheet(&self) -> [f32; 2] {
+        self.raster()
+            .map_or([816., 1056.], |r| [r.width, r.width / r.aspect])
     }
 
+    fn available(&self) -> [f32; 2] {
+        self.viewport.map(|side| (side - 20.).max(1.))
+    }
+
+    pub(super) fn percent(&self) -> u16 {
+        (self.zoom.scale(self.available(), self.sheet()) * 100.)
+            .round()
+            .max(1.) as u16
+    }
+
+    pub(super) fn zoom_to(&mut self, next: Zoom) {
+        let sheet = self.sheet();
+        let view = self.available();
+        let before = self.zoom.scale(view, sheet);
+        let after = next.scale(view, sheet);
+        let offset = self.scroll.offset();
+        let x = horizontal(
+            sheet[0] * before,
+            sheet[0] * after,
+            view[0],
+            offset.x.into(),
+        );
+        let y = anchor(
+            sheet[1] * before,
+            sheet[1] * after,
+            view[1],
+            offset.y.into(),
+        );
+        self.scroll.set_offset(point(px(x), px(y)));
+        self.zoom = next;
+    }
+
+    /// Use the actual viewport after panels, fonts and window decorations take
+    /// their space. Fit modes track a resize; a manual scale remains absolute.
+    fn paper(&self, raster: &Raster, cx: &Context<Panel>) -> Div {
+        let sheet = self.sheet();
+        let factor = self.zoom.scale(self.available(), sheet);
+        let page = div()
+            .flex_none()
+            .w(px(sheet[0] * factor))
+            .h(px(sheet[1] * factor))
+            .shadow_md()
+            .child(img(raster.image.clone()).size_full());
+        let scroll = v_flex()
+            .size_full()
+            .p(px(10.))
+            .when(sheet[0] * factor <= self.available()[0] + 0.1, |body| {
+                body.items_center()
+            })
+            .id("word-page-scroll")
+            .overflow_scroll()
+            .track_scroll(&self.scroll)
+            .child(page);
+        div()
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .bg(rgb(0xe5e9ee))
+            .child(scroll)
+            .on_children_prepainted(cx.processor(
+                |panel, bounds: Vec<Bounds<Pixels>>, window, cx| {
+                    let Some(rect) = bounds.first() else {
+                        return;
+                    };
+                    let size = [f32::from(rect.size.width), f32::from(rect.size.height)];
+                    if size != panel.pages.viewport {
+                        panel.pages.viewport = size;
+                        cx.on_next_frame(window, |_, _, cx| cx.notify());
+                    }
+                },
+            ))
+            .child(Scrollbar::new(&self.scroll).viewport_from_layout())
+    }
     /// Zoom changes the display size, never the snapshot or export resolution.
     pub(super) fn view(&self, cx: &Context<Panel>) -> Div {
         let panel = v_flex().flex_1().w_full().min_h_0().min_w_0().gap_2();
@@ -198,33 +283,7 @@ impl Pages {
                         .label(label("page-retry"))
                         .on_click(cx.listener(|panel, _, _, cx| panel.pages.load(cx))),
                 ),
-            Some(Ok(raster)) => {
-                let page = div()
-                    .flex_none()
-                    .w(relative(self.percent() as f32 / 100.))
-                    .aspect_ratio(raster.aspect)
-                    .shadow_md()
-                    .child(img(raster.image.clone()).size_full());
-                let scroll = v_flex()
-                    .size_full()
-                    .p_3()
-                    .when(self.zoom < 0, |body| body.items_center())
-                    .id("word-page-scroll")
-                    .overflow_scroll()
-                    .track_scroll(&self.scroll)
-                    .child(page);
-                panel.child(self.controls(raster, cx)).child(
-                    div()
-                        .relative()
-                        .flex_1()
-                        .w_full()
-                        .min_h_0()
-                        .overflow_hidden()
-                        .bg(rgb(0xeaf0f3))
-                        .child(scroll)
-                        .child(Scrollbar::new(&self.scroll).viewport_from_layout()),
-                )
-            }
+            Some(Ok(raster)) => self.paper(raster, cx),
         }
     }
 }
@@ -237,6 +296,7 @@ mod tests {
         Page {
             count,
             width: 1,
+            points: 612.,
             height: 1,
             rgba: vec![255, 64, 2, 255],
         }
@@ -269,7 +329,10 @@ mod tests {
         assert_eq!(pages.step(1), None);
         assert_eq!(pages.step(-1), Some(1));
         let pending = pages.start();
+        assert!(pages.loading());
+        assert!(pages.raster().is_some());
         pages.stop();
+        assert!(!pages.loading());
         assert!(pending.load(Ordering::Acquire));
         assert!(!pages.accept(&pending, Err("stale")));
         assert!(pages.result.is_none());

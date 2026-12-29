@@ -4,6 +4,8 @@ use super::*;
 impl Panel {
     pub(super) fn allowed(&self, kind: Output) -> bool {
         !self.blocked()
+            // During a save the last visible sheet can precede the new snapshot.
+            && !self.pages.loading()
             && self.session.current
             && self
                 .comparison

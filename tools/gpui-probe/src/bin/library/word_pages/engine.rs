@@ -22,7 +22,8 @@ fn scale(width: f32, height: f32) -> Option<f32> {
 }
 
 /// Use one print layout for the page proof and the optional PDF export.
-/// Page responses are LE u32 (page count, width, height), then opaque RGBA8.
+/// Page responses contain three LE u32s (count, width, height), the original
+/// width in points as LE f32, then opaque RGBA8. Zoom uses physical page size.
 pub(super) fn render(bytes: &[u8], page: Option<usize>) -> Result<Vec<u8>, String> {
     if bytes.len() > MAX_BYTES || !bytes.starts_with(b"PK\x03\x04") {
         return Err("Invalid DOCX package".into());
@@ -59,8 +60,8 @@ pub(super) fn render(bytes: &[u8], page: Option<usize>) -> Result<Vec<u8>, Strin
     {
         return Err("Invalid page raster".into());
     }
-    let mut output = Vec::with_capacity(12 + image.pixels.len());
-    for field in [count, image.width, image.height] {
+    let mut output = Vec::with_capacity(16 + image.pixels.len());
+    for field in [count, image.width, image.height, page.w.to_bits()] {
         output.extend_from_slice(&field.to_le_bytes());
     }
     output.extend_from_slice(&image.pixels);
@@ -92,11 +93,12 @@ mod tests {
     fn page_index_clamps_and_payload_matches_header() -> Result<(), String> {
         let package = wordcraft_docx::write(&Default::default()).map_err(|e| e.to_string())?;
         let output = render(&package, Some(usize::MAX))?;
-        let (header, raster) = output.split_at_checked(12).ok_or("Missing page header")?;
-        let [count, width, height] = header.as_chunks::<4>().0 else {
+        let (header, raster) = output.split_at_checked(16).ok_or("Missing page header")?;
+        let [count, width, height, points] = header.as_chunks::<4>().0 else {
             return Err("Missing header".into());
         };
         assert_eq!(u32::from_le_bytes(*count), 1);
+        assert!((500.0..700.0).contains(&f32::from_le_bytes(*points)));
         let width = u32::from_le_bytes(*width);
         let height = u32::from_le_bytes(*height);
         assert!((1..=3072).contains(&width) && (1..=3072).contains(&height));

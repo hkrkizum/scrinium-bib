@@ -8,6 +8,7 @@ mod reading;
 mod state;
 mod view;
 mod watch;
+mod zoom;
 
 use self::state::{Mode, Session, Trigger};
 use crate::word_documents::{Output, Preview, drafts::Target, inspect, styles};
@@ -47,13 +48,19 @@ impl crate::LibraryView {
 fn open(prefs: &crate::config::LibraryConfig, target: Option<Target>, cx: &mut App) {
     let preferred = prefs.style_id.clone();
     let locale = prefs.style_locale.clone();
+    let mut bounds = Bounds::centered(None, size(px(680.), px(800.)), cx);
+    if let Some(display) = cx.primary_display() {
+        let screen = display.visible_bounds();
+        bounds.size.width = (screen.size.width * 0.48).clamp(px(400.), px(740.));
+        bounds.size.height = (screen.size.height - px(72.)).clamp(px(420.), px(970.));
+        bounds.origin.x =
+            screen.origin.x + (screen.size.width - bounds.size.width - px(12.)).max(px(0.));
+        bounds.origin.y =
+            screen.origin.y + ((screen.size.height - bounds.size.height) * 0.5).max(px(0.));
+    }
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-            None,
-            size(px(1040.), px(710.)),
-            cx,
-        ))),
-        window_min_size: Some(size(px(820.), px(580.))),
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_min_size: Some(size(px(400.), px(420.))),
         ..crate::window_options()
     };
     let opening = gpui_kit::open_window(options, cx, move |window, cx| {
@@ -134,7 +141,29 @@ struct Comparison {
     formatted: Entity<TextareaState>,
 }
 
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum Tray {
+    Closed,
+    Settings,
+    Export,
+}
+
+impl Tray {
+    fn initial(has_source: bool) -> Self {
+        if has_source {
+            Self::Closed
+        } else {
+            Self::Settings
+        }
+    }
+    fn toggle(self, next: Self) -> Self {
+        if self == next { Self::Closed } else { next }
+    }
+}
+
 struct Panel {
+    tray: Tray,
+    text_scale: u16,
     target: Option<Target>,
     preferred: String,
     locale: String,
@@ -161,8 +190,14 @@ impl Panel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        crate::dismiss::on_escape(window, cx, |this, window, _| {
-            if !this.locked {
+        zoom::listen(window, cx);
+        crate::dismiss::on_escape(window, cx, |this, window, cx| {
+            if this.locked {
+                return;
+            }
+            if this.tray != Tray::Closed && this.live.is_some() {
+                this.toggle(this.tray, window, cx);
+            } else {
                 window.remove_window();
             }
         });
@@ -202,8 +237,12 @@ impl Panel {
             },
         )
         .detach();
-        path.update(cx, |input, cx| input.focus(window, cx));
+        if source.is_none() {
+            path.update(cx, |input, cx| input.focus(window, cx));
+        }
         let mut panel = Self {
+            tray: Tray::initial(source.is_some()),
+            text_scale: 100,
             preferred,
             locale,
             source,
@@ -246,6 +285,14 @@ impl Panel {
     fn notify(&mut self, message: impl Into<String>, failed: bool, cx: &mut Context<Self>) {
         self.notice = message.into();
         self.failed = failed;
+        cx.notify();
+    }
+
+    fn toggle(&mut self, tray: Tray, window: &mut Window, cx: &mut Context<Self>) {
+        self.tray = self.tray.toggle(tray);
+        if self.tray != Tray::Settings {
+            window.blur(cx);
+        }
         cx.notify();
     }
 
@@ -482,6 +529,13 @@ impl Panel {
                             _ if blocked => "unavailable",
                             _ => "ready",
                         };
+                        if let Some(file) = this.source.as_ref().and_then(|p| p.file_name()) {
+                            window.set_window_title(&format!(
+                                "{} - {}",
+                                file.to_string_lossy(),
+                                label("title")
+                            ));
+                        }
                         this.install(&preview, window, cx);
                         this.comparison = Some(Comparison {
                             preview,
