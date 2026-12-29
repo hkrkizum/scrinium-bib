@@ -292,6 +292,30 @@ mise run library:build
 python3 tests/test_word_drafts.py tools/gpui-probe/target/debug/scrinium-bib
 ```
 
+### Word のページ更新を計測する
+
+[プレビューの開発計画と計測条件](internal/v0.10.x-plan-ja.md)を参照してください。`mise run library:check` は文字位置，段組み，図表，数式，脚注，フォント，ページの優先順，履歴の読み込みを調べます。`mise run library:e2e` では仮想画面を使い，本文とページからの文献参照，文字のコピー，未登録キーの診断，検索，保存後の再描画，ウィンドウを開き直したときの位置復元を確認します。
+
+Linux のデスクトップ開発シェルで次のコマンドを実行します。どちらも合成原稿を使います。変換の計測には Word，LibreOffice，既存のライブラリは不要です。
+
+```sh
+mise run library:build
+python3 -B tests/bench_word_preview.py tools/gpui-probe/target/debug/scrinium-bib
+python3 -B tests/bench_word_screen.py tools/gpui-probe/target/debug/scrinium-bib
+```
+
+- [描画プロセス](../tests/bench_word_preview.py) は，起動から最初のページの画像が届くまでの時間と，同じ版の再描画時間を測ります。`--full-resolution` で高解像度を選べます。ここには引用スタイルの処理や GPUI の描画時間は含まれません。
+- [画面の計測](../tests/bench_word_screen.py) は，幅 540 ピクセルの仮想画面上のウィンドウで，原稿の置き換えから文字の変化まで，読み込み済みのページへの移動，100% 表示への変更を各 3 回測ります。表示までの時間は入力と画面の検出を含む上限値です。メモリは Linux が報告するアプリと直接の子プロセスの `RssAnon` 合計の増分で，総使用量やピーク値とは異なります。
+- 配布候補の実行ファイルを測るときは，最初の引数をそのパスに替えます。画面の計測にはさらに `--fixture-binary tools/gpui-probe/target/debug/scrinium-bib` を指定します。試験用の執筆先を作るコマンドはデバッグ版にだけ含まれます。比較時は他のビルドを止め，画面幅，フォント，ビルド種別を揃えます。
+
+上の手順でデバッグ版を用意すると，次のコマンドでリリース版を計測できます。
+
+```sh
+cargo build --locked --release --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib
+python3 -B tests/bench_word_preview.py tools/gpui-probe/target/release/scrinium-bib
+python3 -B tests/bench_word_screen.py tools/gpui-probe/target/release/scrinium-bib --fixture-binary tools/gpui-probe/target/debug/scrinium-bib
+```
+
 ### 保存した Word 原稿を比較する
 
 `mise run test:docx` は Office に依存しない試験を実行します。旧試験版で問題になった，引用が A → B → A のときに文献一覧が 3 件になるケースも検査します。[書き出しの比較試験](../tests/test_word_documents.py)では，整形済み原稿を Word 標準版として複製し，原稿の部品と照合します。
