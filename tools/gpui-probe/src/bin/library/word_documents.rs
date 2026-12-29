@@ -322,16 +322,12 @@ impl Preview {
         doc.submission_bytes(&layout.rendered).map_err(message)
     }
 
-    pub(crate) fn page(
-        &self,
-        index: usize,
-        cancel: &std::sync::atomic::AtomicBool,
-    ) -> Result<crate::word_pages::Page> {
+    pub(crate) fn book(&self) -> Result<crate::word_pages::Book> {
         let bytes = match &self.original {
             Some(draft) => draft.read().map_err(message)?,
             None => self.snapshot()?,
         };
-        crate::word_pages::page(bytes, index, cancel).map_err(|_| label("page-error"))
+        Ok(crate::word_pages::Book::new(bytes))
     }
 
     fn save_pdf(&self, doc: &Document, dest: &Path) -> Result<()> {

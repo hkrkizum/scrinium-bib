@@ -35,6 +35,7 @@ dependency_mode = "opt-in"
 external_allow = [
   "async_channel",
   "notify",
+  "wordcraft_doc",
   "wordcraft_docx",
   "wordcraft_layout",
   "wordcraft_render",

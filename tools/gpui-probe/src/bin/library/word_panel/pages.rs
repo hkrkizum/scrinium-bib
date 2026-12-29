@@ -1,6 +1,7 @@
 //! The primary preview is a WordCraft page. Keep only one raster and let the worker own
 //! WordCraft's document, fonts and layout.
 
+pub(super) mod flow;
 use super::{
     Panel, Preview, label,
     zoom::{Zoom, anchor, horizontal},
@@ -155,8 +156,13 @@ impl Pages {
         let index = self.index;
         let ticket = self.start();
         let cancel = ticket.clone();
-        let work = cx
-            .background_spawn(async move { preview.page(index, &cancel).and_then(Raster::decode) });
+        let work = cx.background_spawn(async move {
+            preview
+                .book()?
+                .page_at(index, &cancel, false)
+                .map_err(|_| label("page-error"))
+                .and_then(Raster::decode)
+        });
         cx.spawn(async move |panel, cx| {
             let result = work.await;
             // The window may have closed while the worker was exiting.
@@ -331,6 +337,7 @@ mod tests {
     fn page(count: usize) -> Page {
         Page {
             count,
+            map: Default::default(),
             width: 1,
             points: 612.,
             height: 1,

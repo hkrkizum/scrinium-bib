@@ -215,6 +215,49 @@ def check_docx_worker(gui, work):
     require(min(page.stdout[16:]) < 160, "Blank DOCX proof")
     pdf = run("pdf", data)
     require(pdf.returncode == 0 and pdf.stdout.startswith(b"%PDF-"), "Missing PDF")
+    # Request different pages from one layout and verify framing after each
+    # raster. The last index should clamp to the end of a shortened document.
+    write_draft(
+        path,
+        extra="<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>Last page</w:t></w:r></w:p>",
+    )
+    source = path.read_bytes()
+    path.unlink()
+    commands = struct.pack("<I", len(source)) + source + struct.pack("<III", 0, 1, 1000)
+    result = run("stream", commands)
+    require(result.returncode == 0, "WordCraft did not accept a persistent session")
+    stream = BytesIO(result.stdout)
+    (length,) = struct.unpack("<I", stream.read(4))
+    require(0 < length <= 32 * 1024 * 1024, "Unbounded page map")
+    atlas = BytesIO(stream.read(length))
+    pages, paragraphs = struct.unpack("<II", atlas.read(8))
+    require(pages == 2, "Missing page layout")
+    lines = []
+    for _ in range(paragraphs):
+        (length,) = struct.unpack("<I", atlas.read(4))
+        lines.append(atlas.read(length).decode("utf-8"))
+    require("Last page" in lines, "Missing page text")
+    widths = []
+    for _ in range(pages):
+        width, height, runs = struct.unpack("<ffI", atlas.read(12))
+        require(width > 0 and height > 0 and runs > 0, "Empty page map")
+        widths.append(width)
+        require(len(atlas.read(28 * runs)) == 28 * runs, "Short page map")
+    require(not atlas.read(), "Surplus map data")
+    pixels = []
+    for index in (0, 1, 1):
+        count, w, h, pt = struct.unpack("<IIIf", stream.read(16))
+        require(count == 2 and 0 < max(w, h) <= 3072, "Bad streamed page size")
+        require(abs(pt - widths[index]) < 0.01, "Stale page map")
+        raster = stream.read(w * h * 4)
+        require(len(raster) == w * h * 4 and min(raster) < 160, "Blank page")
+        pixels.append(raster)
+    require(pixels[0] != pixels[1] == pixels[2], "Wrong page after navigation")
+    require(not stream.read(), "Surplus bytes after the last page")
+    oversized = run("stream", struct.pack("<I", 2**32 - 1))
+    require(
+        oversized.returncode != 0 and not oversized.stdout, "Allowed oversized DOCX"
+    )
     bad = run("0", b"invalid input")
     require(bad.returncode != 0 and not bad.stdout, "Accepted invalid DOCX")
 

@@ -1,12 +1,14 @@
 //! Worker-only rendering. The input is the formatted DOCX snapshot, never
 //! a path, and no Word, browser, or external document converter is involved.
 
+use super::{Atlas, LIMIT, map};
+use std::io::{self, Write};
+use wordcraft_doc::Document;
 use wordcraft_fonts::FontDb;
-use wordcraft_layout::{LayoutCache, layout};
+use wordcraft_layout::{DocLayout, LayoutCache, layout};
 use wordcraft_pdf::{PdfOptions, export_layout};
 use wordcraft_render::{RenderOptions, render_page};
 
-const MAX_BYTES: usize = 64 * 1024 * 1024;
 const MAX_SIDE: u32 = 3072;
 
 fn scale(width: f32, height: f32) -> Option<f32> {
@@ -21,51 +23,78 @@ fn scale(width: f32, height: f32) -> Option<f32> {
     Some(3.0_f32.min((MAX_SIDE - 1) as f32 / width.max(height)))
 }
 
-/// Use one print layout for the page proof and the optional PDF export.
-/// Page responses contain three LE u32s (count, width, height), the original
-/// width in points as LE f32, then opaque RGBA8. Zoom uses physical page size.
-pub(super) fn render(bytes: &[u8], page: Option<usize>) -> Result<Vec<u8>, String> {
-    if bytes.len() > MAX_BYTES || !bytes.starts_with(b"PK\x03\x04") {
-        return Err("Invalid DOCX package".into());
-    }
-    let doc = wordcraft_docx::read(bytes).map_err(|_| "Cannot parse DOCX")?;
-    // The global database resolves installed families and missing CJK glyphs
-    // from the local font catalog. Only requested faces are loaded into RAM.
-    FontDb::global().scan_in_background();
-    let pdf = PdfOptions::default();
-    let document = layout(&doc, &mut LayoutCache::new(), &pdf.layout_options());
-    let count = u32::try_from(document.pages.len()).map_err(|_| "Too many pages")?;
-    if count == 0 {
-        return Err("Empty document layout".into());
-    }
-    let Some(index) = page else {
-        let bytes = export_layout(&doc, &document, &pdf).map_err(|_| "Cannot create PDF")?;
-        if bytes.len() > MAX_BYTES {
-            return Err("PDF exceeds output limit".into());
+pub(super) fn valid_size(width: u32, height: u32) -> bool {
+    (1..=MAX_SIDE).contains(&width) && (1..=MAX_SIDE).contains(&height)
+}
+
+/// A child holds exactly one snapshot. Layout and the system font catalog
+/// survive page turns, never a manuscript save or project switch.
+pub(super) struct Layout {
+    doc: Document,
+    layout: DocLayout,
+    pdf: PdfOptions,
+}
+
+impl Layout {
+    pub(super) fn new(bytes: &[u8]) -> io::Result<Self> {
+        if bytes.len() > LIMIT || !bytes.starts_with(b"PK\x03\x04") {
+            return Err(io::ErrorKind::InvalidData.into());
         }
-        return Ok(bytes);
-    };
-    let page = &document.pages[index.min(document.pages.len() - 1)];
-    let factor = scale(page.w, page.h).ok_or("Invalid page dimensions")?;
-    let options = RenderOptions {
-        display: pdf.display_options(),
-        baseline_snap: true,
-        hinting: true,
-        ..Default::default()
-    };
-    let image = render_page(&doc, page, factor, &options);
-    if !(1..=MAX_SIDE).contains(&image.width)
-        || !(1..=MAX_SIDE).contains(&image.height)
-        || image.pixels.len() != (image.width * image.height * 4) as usize
-    {
-        return Err("Invalid page raster".into());
+        // Scan concurrently with XML decoding. The first family lookup
+        // joins the catalog scan, including local CJK fallbacks.
+        FontDb::global().scan_in_background();
+        let mut doc = wordcraft_docx::read(bytes).map_err(|_| io::ErrorKind::InvalidData)?;
+        map::prepare(&mut doc);
+        let pdf = PdfOptions::default();
+        let layout = layout(&doc, &mut LayoutCache::new(), &pdf.layout_options());
+        if layout.pages.is_empty() || u32::try_from(layout.pages.len()).is_err() {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        Ok(Self { doc, layout, pdf })
     }
-    let mut output = Vec::with_capacity(16 + image.pixels.len());
-    for field in [count, image.width, image.height, page.w.to_bits()] {
-        output.extend_from_slice(&field.to_le_bytes());
+
+    pub(super) fn atlas(&self) -> Atlas {
+        Atlas::from_layout(&self.doc, &self.layout)
     }
-    output.extend_from_slice(&image.pixels);
-    Ok(output)
+
+    pub(super) fn write_pdf(&self, out: &mut impl Write) -> io::Result<()> {
+        let bytes = export_layout(&self.doc, &self.layout, &self.pdf)
+            .map_err(|_| io::ErrorKind::InvalidData)?;
+        if bytes.len() > LIMIT {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        out.write_all(&bytes)
+    }
+
+    /// Write the original four-field page header and the raster directly
+    /// to the pipe, avoiding a second full-size image allocation.
+    pub(super) fn write_page(
+        &self,
+        index: usize,
+        compact: bool,
+        out: &mut impl Write,
+    ) -> io::Result<()> {
+        let count = self.layout.pages.len();
+        let page = &self.layout.pages[index.min(count - 1)];
+        let factor = scale(page.w, page.h).ok_or(io::ErrorKind::InvalidData)?;
+        let factor = if compact { factor.min(1.5) } else { factor };
+        let options = RenderOptions {
+            display: self.pdf.display_options(),
+            baseline_snap: true,
+            hinting: true,
+            ..Default::default()
+        };
+        let image = render_page(&self.doc, page, factor, &options);
+        if !valid_size(image.width, image.height)
+            || image.pixels.len() != (image.width * image.height * 4) as usize
+        {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        for field in [count as u32, image.width, image.height, page.w.to_bits()] {
+            out.write_all(&field.to_le_bytes())?;
+        }
+        out.write_all(&image.pixels)
+    }
 }
 
 #[cfg(test)]
@@ -74,10 +103,8 @@ mod tests {
 
     #[test]
     fn malformed_input_is_not_a_preview_or_a_pdf() {
-        for page in [None, Some(0)] {
-            let result = render(b"PK\x03\x04confidential", page);
-            assert!(result.is_err_and(|error| !error.contains("confidential")));
-        }
+        let result = Layout::new(b"PK\x03\x04confidential");
+        assert!(result.is_err_and(|error| !error.to_string().contains("confidential")));
     }
 
     #[test]
@@ -90,9 +117,11 @@ mod tests {
     }
 
     #[test]
-    fn page_index_clamps_and_payload_matches_header() -> Result<(), String> {
-        let package = wordcraft_docx::write(&Default::default()).map_err(|e| e.to_string())?;
-        let output = render(&package, Some(usize::MAX))?;
+    fn page_index_clamps_and_payload_matches_header() -> Result<(), Box<dyn std::error::Error>> {
+        let package = wordcraft_docx::write(&Default::default())?;
+        let document = Layout::new(&package)?;
+        let mut output = Vec::new();
+        document.write_page(usize::MAX, false, &mut output)?;
         let (header, raster) = output.split_at_checked(16).ok_or("Missing page header")?;
         let [count, width, height, points] = header.as_chunks::<4>().0 else {
             return Err("Missing header".into());
@@ -103,7 +132,9 @@ mod tests {
         let height = u32::from_le_bytes(*height);
         assert!((1..=3072).contains(&width) && (1..=3072).contains(&height));
         assert_eq!(raster.len(), (width * height * 4) as usize);
-        assert!(render(&package, None)?.starts_with(b"%PDF-"));
+        let mut pdf = Vec::new();
+        document.write_pdf(&mut pdf)?;
+        assert!(pdf.starts_with(b"%PDF-"));
         Ok(())
     }
 }

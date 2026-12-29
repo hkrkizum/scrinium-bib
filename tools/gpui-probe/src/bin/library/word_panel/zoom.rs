@@ -13,13 +13,7 @@ use gpui_kit::{
     },
 };
 
-#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
-pub(super) enum Zoom {
-    #[default]
-    Width,
-    Whole,
-    Percent(u16),
-}
+pub(super) use super::pages::flow::Zoom;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Change {
@@ -28,18 +22,6 @@ pub(super) enum Change {
     Reset,
     Width,
     Whole,
-}
-
-impl Zoom {
-    pub(super) fn scale(self, viewport: [f32; 2], sheet: [f32; 2]) -> f32 {
-        let horizontal = viewport[0] / sheet[0];
-        match self {
-            Self::Width => horizontal,
-            Self::Whole => horizontal.min(viewport[1] / sheet[1]),
-            Self::Percent(n) => f32::from(n) / 100.,
-        }
-        .max(0.001)
-    }
 }
 
 fn step(value: u16, direction: i32, min: u16, max: u16) -> u16 {

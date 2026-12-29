@@ -30,7 +30,7 @@ pub(crate) fn draft(path: &Path, dir: &Path) -> Check {
     }
     let cancel = std::sync::atomic::AtomicBool::new(false);
     if !initial.unformatted()
-        || initial.page(0, &cancel)?.count == 0
+        || initial.book()?.page(0, &cancel)?.count == 0
         || initial
             .save(Output::Pdf, &dir.join("unresolved.pdf"))
             .is_ok()
@@ -69,7 +69,7 @@ pub(crate) fn draft(path: &Path, dir: &Path) -> Check {
     {
         return Err("Inline CSL and project navigation disagree".into());
     }
-    let page = preview.page(0, &cancel)?;
+    let page = preview.book()?.page(0, &cancel)?;
     if page.count == 0
         || page.rgba.len() != (page.width * page.height * 4) as usize
         || !page.rgba.iter().any(|v| *v < 160)
