@@ -2,6 +2,10 @@
 
 このディレクトリには，検討時点の仕様や試験結果を残しています。現行版の操作と開発手順は [マニュアル](../README.md) を参照してください。
 
+## Word 原稿のプレビュー
+
+- [GPUI による本文の更新と WordCraft によるページ表示・PDF 出力](docx-27-preview-ja.md)
+
 ## v0.9.x　アドイン不要の Word 執筆
 
 - [WordCraft と DOCX の調査](docx-25-research-ja.md) · [実装計画と合格条件](v0.9.x-plan-ja.md) · [往復試験と採否](docx-25-results-ja.md)
