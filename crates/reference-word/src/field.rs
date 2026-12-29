@@ -63,13 +63,6 @@ impl Citation {
 
     /// Reject ambiguous, duplicate or unknown switches. Never evaluate field text.
     pub fn parse(code: &str) -> Result<Self, Blocked> {
-        Self::read(code, None)
-    }
-
-    fn read(
-        code: &str,
-        mut spans: Option<&mut Vec<std::ops::Range<usize>>>,
-    ) -> Result<Self, Blocked> {
         if code.len() > 8192 {
             return Err(BAD);
         }
@@ -85,10 +78,6 @@ impl Citation {
         let mut add = |arg: &str| -> Result<(), Blocked> {
             if !tag(arg) || tags.len() >= 20 {
                 return Err(BAD);
-            }
-            if let Some(items) = spans.as_mut() {
-                let start = arg.as_ptr() as usize - code.as_ptr() as usize;
-                items.push(start..start + arg.len());
             }
             tags.push(arg.to_string());
             Ok(())
@@ -122,8 +111,7 @@ impl Citation {
         })
     }
 
-    /// Arguments for Word Fields.Add, excluding the field type.
-    pub fn arguments(&self) -> String {
+    fn arguments(&self) -> String {
         let mut items = vec![self.tags.join(r" \m ")];
         if let Some(id) = self.locale {
             items.push(format!(r"\l {id}"));
@@ -153,37 +141,5 @@ impl Citation {
     /// Canonical Word field code.
     pub fn code(&self) -> String {
         format!(" CITATION {} ", self.arguments())
-    }
-
-    /// Replace the selected site's contents, retaining its locale and formatting.
-    pub fn edit(&self, tags: Vec<String>, options: Options) -> Result<String, Blocked> {
-        Ok(Self {
-            locale: self.locale,
-            merge: self.merge,
-            ..Self::new(tags, options)?
-        }
-        .code())
-    }
-
-    /// Retarget only the selected source within this field.
-    pub fn replace(&self, old: &str, new: &str) -> Result<String, Blocked> {
-        Self::replace_in(&self.code(), old, new)
-    }
-
-    /// Retarget a source without rewriting other switches or existing whitespace.
-    pub fn replace_in(code: &str, old: &str, new: &str) -> Result<String, Blocked> {
-        let mut spans = vec![];
-        let citation = Self::read(code, Some(&mut spans))?;
-        let index = citation
-            .tags
-            .iter()
-            .position(|t| t == old)
-            .ok_or(Blocked::DocumentChanged)?;
-        if !tag(new) || citation.tags.iter().any(|t| t.eq_ignore_ascii_case(new)) {
-            return Err(BAD);
-        }
-        let mut changed = code.to_owned();
-        changed.replace_range(spans.get(index).ok_or(BAD)?.clone(), new);
-        Ok(changed)
     }
 }

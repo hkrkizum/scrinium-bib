@@ -163,8 +163,7 @@ def check_bundle(root, work):
     gui = root / ("scrinium-bib" + suffix)
     require(gui.is_file(), f"Missing {gui.name} in package root")
     require(list(root.iterdir()) == [gui], "Expected one executable and no sidecars")
-    # The saved-document menu is shipped. The Word COM DLL and developer
-    # commands belong to separate preview and debug builds.
+    # Ship the DOCX workflow without developer commands or add-in registration.
     with (
         gui.open("rb") as file,
         mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as data,
@@ -175,7 +174,9 @@ def check_bundle(root, work):
         for marker in (
             b"ScriniumEditButton",
             b"--word-docx-check",
-            b"--word-picker-preview",
+            b"--word-pick",
+            b"word-setup-title\t",
+            b"scrinium_word.dll",
         ):
             require(data.find(marker) < 0, "Unexpected Word preview in release package")
     check_notices(gui, work)

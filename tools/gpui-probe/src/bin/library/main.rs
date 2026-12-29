@@ -36,18 +36,8 @@ mod theme;
 mod unsaved;
 mod view;
 mod viewer;
-#[cfg(all(windows, target_arch = "x86_64", feature = "word"))]
-mod word;
 mod word_documents;
 mod word_panel;
-#[cfg(any(test, all(windows, target_arch = "x86_64", feature = "word")))]
-mod word_pdf;
-#[cfg(any(
-    debug_assertions,
-    all(windows, target_arch = "x86_64", feature = "word"),
-    test
-))]
-mod word_picker;
 mod worker;
 mod writer;
 
@@ -1069,17 +1059,6 @@ fn main() {
         }
         return;
     }
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|arg| arg == "--word-pick")
-    {
-        #[cfg(all(windows, target_arch = "x86_64", feature = "word"))]
-        if word::pick().is_ok() {
-            return;
-        }
-        // Reject bad endpoints without starting the library or logging paths.
-        std::process::exit(2);
-    }
     #[cfg(debug_assertions)]
     if std::env::args_os()
         .nth(1)
@@ -1103,16 +1082,6 @@ fn main() {
             return;
         }
         std::process::exit(2);
-    }
-    #[cfg(debug_assertions)]
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|a| a == "--word-picker-preview")
-    {
-        if let Some(path) = std::env::args_os().nth(2) {
-            word_picker::preview(path.into());
-        }
-        return;
     }
     if std::env::args_os()
         .nth(1)
@@ -1140,6 +1109,13 @@ fn main() {
     {
         viewer::render_worker();
         return;
+    }
+    // Do not treat legacy Word commands as paths for new databases.
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg.as_encoded_bytes().starts_with(b"--word-"))
+    {
+        std::process::exit(2);
     }
     if let Err(message) = launch() {
         eprintln!("{message}");

@@ -181,18 +181,28 @@ def word_project(desktop):
             word.copy("pending")
             word.wait("Word library ready", select)
             word.key("ctrl+shift+p")
+            # The centered dialog moves when the Quarto-only controls leave.
+            # Wait for the selected button at each position before typing.
             word.wait(
                 "new project dialog",
-                lambda: min(word.pixels(514, 407, 222, 17)) < 100,
+                lambda: max(word.pixels(777, 334, 8, 2)) < 175,
             )
-            word.click(1030, 349)
+            word.click(1042, 344)
+            word.wait(
+                "Word manuscript mode",
+                lambda: max(word.pixels(1013, 362, 8, 2)) < 175,
+            )
             word.type("Draft")
+            word.key("ctrl+a", "ctrl+c")
+            word.wait("project name", lambda: word.clipboard() == "Draft")
             word.key("Tab")
             word.copy(str(target))
             word.key("ctrl+a", "ctrl+v", "Return")
             word.wait(
                 "Word project activation", lambda: catalog().get("active") == "Draft"
             )
+            if catalog()["projects"][0]["path"] != str(target):
+                raise AssertionError("Unexpected Word manuscript path")
             if target.read_bytes() != original:
                 raise AssertionError("Registration changed the manuscript")
 

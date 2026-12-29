@@ -251,6 +251,21 @@ class Desktop:
         ).decode()
 
 
+def check_retired_commands(binary):
+    # A stale installation must not launch the library or treat an option as
+    # the path of a new database. Refuse it even without a desktop session.
+    for command in ("--word-pick", "--word-picker-preview"):
+        result = subprocess.run(
+            [binary, command],
+            check=False,
+            env={**os.environ, "GPUI_HEADLESS": "1"},
+            capture_output=True,
+            timeout=10,
+        )
+        if result.returncode != 2:
+            raise AssertionError(f"Retired command was accepted: {command}")
+
+
 def run():
     from test_font_e2e import exercise_font
     from test_licenses_e2e import exercise_licenses
@@ -261,10 +276,10 @@ def run():
     from test_theme_e2e import exercise_theme
     from test_word_documents import exercise_documents, exercise_panel
     from test_word_drafts import exercise_draft_panel, exercise_drafts
-    from test_word_picker_e2e import exercise_picker
     from test_writing_e2e import exercise_writing
 
     desktop = Desktop(sys.argv[1])
+    check_retired_commands(desktop.binary)
     if b"window id" in output("xprop", "-root", "_NET_SUPPORTING_WM_CHECK"):
         raise AssertionError("Refusing to use an existing window manager")
     with running("dwm") as manager:
@@ -280,7 +295,6 @@ def run():
         exercise_panel(desktop)
         exercise(desktop)
         exercise_projects(desktop)
-        exercise_picker(desktop)
         exercise_documents(desktop.binary, Path.home())
         exercise_drafts(desktop.binary, Path.home() / "add-in-free")
         exercise_draft_panel(desktop, Path.home() / "add-in-free")

@@ -9,15 +9,12 @@
 3. **YAGNI** — 必要な機能のみ実装
 4. **DRY** — 重複排除（ただし3回未満の重複は許容）
 5. **ドメイン駆動開発** — ドメインは他のレイヤーから依存しない
-6. **Safe Rust** — 本体，ドメイン，IPC，テストを含む全クレートで原則 `unsafe_code = "forbid"` とする。例外は次節の FFI 境界に限る。例外を含めて `unwrap()`，`expect()`，`panic!()`，`unreachable!()` は禁止する。失敗は `Result` 等で伝播し，意図的に無視する場合は理由をコメントに残す。公開 API には `///` ドキュメントコメントを付ける。
+6. **Safe Rust** — 本体，ドメイン，テストを含む自前の全クレートで `unsafe_code = "forbid"` とする。`unwrap()`，`expect()`，`panic!()`，`unreachable!()` は禁止する。失敗は `Result` 等で伝播し，意図的に無視する場合は理由をコメントに残す。公開 API には `///` ドキュメントコメントを付ける。
 
-## Word 連携と FFI 境界
+## Word 原稿の取り扱い
 
-- Word 執筆では保存済み DOCX を安全な Rust で処理する。Windows 版 Word のリアルタイム連携用に Rust 製 COM アドインの実験を保持する。独立した `crates/reference-word-ffi` だけを `unsafe_code = "deny"` とし，`src/lib.rs` の `mod abi;` に限って `#[allow(unsafe_code)]` を許す。
-- `unsafe` は同クレートの `src/abi/` にある DLL 公開関数と外部 ABI 呼び出し，ポインターや戻り値の変換，所有権の管理に限定する。登録方針，文書の判定，引用整形，検索，通信，画面は安全な API で実装する。
-- `unsafe_op_in_unsafe_fn`，Clippy の `undocumented_unsafe_blocks` と `missing_safety_doc` を deny とする。各操作の直前に `// SAFETY:` で成立条件と根拠を書く。公開する unsafe 関数には `# Safety` を記す。呼び出し元に生ポインターを持ち出さない。
-- COM オブジェクトは取得した STA 上で使い，同じ STA で解放する。`Send` と `Sync` の手動 unsafe 実装を禁止する。DLL 境界で失敗を HRESULT に変換し，巻き戻しを外へ出さない。
-- 境界変更時は `mise run lint:rust-policy` と Windows 対象の Clippy，異常系と解放の試験を行う。例外を拡大して検査を回避しない。
+- 保存済み DOCX を安全な Rust で読み取り，元の原稿を変更せずに別名で書き出す。Windows 固有のアドイン登録や Word の起動を前提にしない。
+- 旧版の引用フィールドと文献識別情報の読込互換性を維持する。変更時には `mise run test:docx` と `mise run library:e2e` で確認する。
 
 ## 開発環境
 

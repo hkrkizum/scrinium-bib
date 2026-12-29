@@ -6001,7 +6001,6 @@ dependencies = [
  "reference-domain",
  "roxmltree",
  "serde",
- "serde_json",
  "sha2",
 ]
 
@@ -6019,18 +6018,6 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "zip",
-]
-
-[[package]]
-name = "reference-word-ffi"
-version = "0.1.0"
-dependencies = [
- "reference-word",
- "sha2",
- "windows 0.62.2",
- "windows-core 0.62.2",
- "windows-sys 0.61.2",
- "winreg",
 ]
 
 [[package]]
@@ -6462,7 +6449,6 @@ dependencies = [
  "reference-storage",
  "reference-word",
  "reference-word-docx",
- "reference-word-ffi",
  "reqwest",
  "serde",
  "serde_json",

@@ -1,6 +1,6 @@
 # v0.6.0　Word 連携の初回検証
 
-[計画](v0.6.x-plan-ja.md)の工程 01～05 に着手した。対象コミットは `fa93e4b`。実機の手順は[開発者マニュアル](../development-ja.md#word-連携の試作を検査する)を参照。
+[計画](v0.6.x-plan-ja.md)の工程 01～05 に着手した。対象コミットは `fa93e4b`。実機の手順は[開発者マニュアル](https://github.com/hkrkizum/scrinium-bib/blob/v0.8.0/docs/development-ja.md#word-連携の試作を検査する)を参照。
 
 後続の[引用挿入と試験版の検証](word-20-results-ja.md)で，通信，書き込み，本体からの導入を追加した。以下は初回の記録である。
 

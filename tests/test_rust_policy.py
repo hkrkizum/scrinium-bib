@@ -1,4 +1,4 @@
-"""Exercise the FFI exception and enforce it on repository-owned Rust."""
+"""Enforce safe Rust throughout repository-owned code."""
 
 import hashlib
 import subprocess
@@ -35,11 +35,11 @@ class RustPolicy(unittest.TestCase):
                     hashlib.sha256(Path(name).read_bytes()).hexdigest(), digest
                 )
 
-    def test_ffi_exemption_is_local(self):
+    def test_no_abi_exemption(self):
         exception = "#[allow(unsafe_code)]\nmod abi;"
-        check_source(FFI / "src/lib.rs", exception)
-        check_source(FFI / "src/abi/call.rs", "unsafe { invoke() }")
         for path, source in [
+            (FFI / "src/lib.rs", exception),
+            (FFI / "src/abi/call.rs", "unsafe { invoke() }"),
             (FFI / "src/lib.rs", exception + "\nunsafe { invoke() }"),
             (FFI / "src/logic.rs", "#![allow(unsafe_code)]"),
             (FFI / "src/abi/object.rs", "unsafe impl Sync for Object {}"),
@@ -49,6 +49,15 @@ class RustPolicy(unittest.TestCase):
         ]:
             with self.subTest(path=path), self.assertRaises(ValueError):
                 check_source(path, source)
+
+    def test_no_add_in_build(self):
+        desktop = tomllib.loads(Path("tools/gpui-probe/Cargo.toml").read_text())
+        self.assertNotIn("word", desktop["features"])
+        self.assertNotIn("word-preview", desktop.get("profile", {}))
+        self.assertNotIn("reference-word-ffi", desktop.get("dependencies", {}))
+        self.assertFalse((FFI / "Cargo.toml").exists())
+        self.assertFalse(Path(".github/workflows/word.yml").exists())
+        self.assertTrue(Path("crates/reference-word-docx/Cargo.toml").is_file())
 
     def test_workspace_cannot_relax_forbid(self):
         manifest = tomllib.loads(Path("Cargo.toml").read_text())

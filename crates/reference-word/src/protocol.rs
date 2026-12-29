@@ -1,72 +1,10 @@
-//! Explicit data contract shared by the picker and the Word apartment.
-//! The pipe authenticates the peers. A response only answers its own request.
+//! Public Word bibliography data stored in DOCX sources and CSL snapshots.
 
 use reference_domain::{Author, Reference};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-const VERSION: u16 = 2;
-const LIMIT: usize = 128 * 1024;
-const INVALID: &str = "Invalid Word request or response";
-
-/// A correction requires an additional approval in the Word apartment.
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
-pub enum Mode {
-    /// Choose a source to cite.
-    Insert,
-    /// Compare a source already cited in this document.
-    Correct,
-    /// Edit exactly the selected native field.
-    Edit,
-    /// Open an attachment belonging to a verified field.
-    Pdf,
-}
-
-/// One request. No path, manuscript text or arbitrary command is accepted.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct Request {
-    version: u16,
-    id: u64,
-    mode: Mode,
-    document: String,
-    position: u32,
-    cluster: Option<Cluster>,
-}
-
-/// The only replies accepted from a single-use picker process.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-pub enum Choice {
-    /// The user closed the window or pressed Escape.
-    Cancelled,
-    /// The library is missing or the record cannot be exported.
-    Unavailable,
-    /// Only the public bibliographic subset crosses the pipe.
-    Selected(Work),
-    /// An ordered group for insertion or replacement.
-    Cite(Cluster),
-    /// No document edit is authorized by this response.
-    Opened,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Answer {
-    request: Request,
-    choice: Choice,
-}
-
-fn encode(message: &impl Serialize) -> Result<Vec<u8>, &'static str> {
-    let bytes = serde_json::to_vec(message).map_err(|_| INVALID)?;
-    (bytes.len() <= LIMIT).then_some(bytes).ok_or(INVALID)
-}
-
-fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, &'static str> {
-    if bytes.len() > LIMIT {
-        return Err(INVALID);
-    }
-    serde_json::from_slice(bytes).map_err(|_| INVALID)
-}
+const INVALID: &str = "Invalid Word source or field options";
 
 fn text(value: &str) -> bool {
     !value.trim().is_empty()
@@ -74,127 +12,6 @@ fn text(value: &str) -> bool {
         && !value
             .chars()
             .any(|c| c.is_control() || matches!(c, '\u{fffe}' | '\u{ffff}'))
-}
-
-impl Request {
-    /// Describe the displayed destination. The actual COM identity stays in Word.
-    pub fn new(id: u64, mode: Mode, document: &str, position: u32) -> Result<Self, &'static str> {
-        Self::build(id, mode, document, position, None)
-    }
-
-    /// Bind an edit or attachment request to the current field's public data.
-    pub fn existing(
-        id: u64,
-        mode: Mode,
-        document: &str,
-        position: u32,
-        cluster: Cluster,
-    ) -> Result<Self, &'static str> {
-        Self::build(id, mode, document, position, Some(cluster))
-    }
-
-    /// Original field contents, only for operations on an existing citation.
-    pub fn cluster(&self) -> Option<&Cluster> {
-        self.cluster.as_ref()
-    }
-
-    fn build(
-        id: u64,
-        mode: Mode,
-        document: &str,
-        position: u32,
-        cluster: Option<Cluster>,
-    ) -> Result<Self, &'static str> {
-        let request = Self {
-            cluster,
-            version: VERSION,
-            id,
-            mode,
-            document: document.into(),
-            position,
-        };
-        request.validate()?;
-        Ok(request)
-    }
-
-    fn validate(&self) -> Result<(), &'static str> {
-        if matches!(self.mode, Mode::Edit | Mode::Pdf) != self.cluster.is_some() {
-            return Err(INVALID);
-        }
-        if let Some(c) = &self.cluster {
-            c.validate()?;
-        }
-        if self.version != VERSION
-            || self.id == 0
-            || self.document.len() > 1024
-            || !text(&self.document)
-            || self.document.contains(['/', '\\'])
-            || self.position > i32::MAX as u32
-        {
-            return Err(INVALID);
-        }
-        Ok(())
-    }
-
-    /// Document display name for the picker.
-    pub fn document(&self) -> &str {
-        &self.document
-    }
-    /// Main-story character position.
-    pub fn position(&self) -> u32 {
-        self.position
-    }
-    /// Distinguish selection for insertion from comparison.
-    pub fn mode(&self) -> Mode {
-        self.mode
-    }
-    /// Serialize one bounded request.
-    pub fn encode(&self) -> Result<Vec<u8>, &'static str> {
-        self.validate()?;
-        encode(self)
-    }
-    /// Reject unknown protocol versions and invalid destinations.
-    pub fn decode(bytes: &[u8]) -> Result<Self, &'static str> {
-        let request: Self = decode(bytes)?;
-        request.validate()?;
-        Ok(request)
-    }
-    fn check_choice(&self, choice: &Choice) -> Result<(), &'static str> {
-        match (self.mode, choice) {
-            (_, Choice::Unavailable | Choice::Cancelled) | (Mode::Pdf, Choice::Opened) => Ok(()),
-            (Mode::Insert | Mode::Correct, Choice::Selected(work)) => work.validate(),
-            (Mode::Edit | Mode::Insert, Choice::Cite(cluster)) => {
-                cluster.validate()?;
-                if self
-                    .cluster
-                    .as_ref()
-                    .is_some_and(|old| old.works[0].library != cluster.works[0].library)
-                {
-                    return Err(INVALID);
-                }
-                Ok(())
-            }
-            _ => Err(INVALID),
-        }
-    }
-    /// Bind the result to this exact request.
-    pub fn answer(&self, choice: &Choice) -> Result<Vec<u8>, &'static str> {
-        self.validate()?;
-        self.check_choice(choice)?;
-        encode(&Answer {
-            request: self.clone(),
-            choice: choice.clone(),
-        })
-    }
-    /// Verify correlation before passing a choice to the document planner.
-    pub fn accept(&self, bytes: &[u8]) -> Result<Choice, &'static str> {
-        let answer: Answer = decode(bytes)?;
-        if answer.request != *self {
-            return Err(INVALID);
-        }
-        self.check_choice(&answer.choice)?;
-        Ok(answer.choice)
-    }
 }
 
 /// Only fields explicitly mapped to the Word bibliography schema.
@@ -387,8 +204,7 @@ fn public_url(value: &str) -> bool {
 }
 
 /// Native Word modifiers apply once to the entire field.
-#[derive(Default, Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
+#[derive(Default, Clone, Debug, PartialEq, Eq)]
 pub struct Options {
     /// Cited page or range.
     pub page: String,
@@ -412,34 +228,6 @@ impl Options {
                     .chars()
                     .any(|c| c.is_control() || matches!(c, '"' | '\\' | '\u{fffe}' | '\u{ffff}'))
             {
-                return Err(INVALID);
-            }
-        }
-        Ok(())
-    }
-}
-
-/// Ordered, occurrence-local selection from a single library.
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
-pub struct Cluster {
-    /// Public works, each referenced at most once.
-    pub works: Vec<Work>,
-    /// Field-level formatting for this site only.
-    pub options: Options,
-}
-
-impl Cluster {
-    /// Reject empty, oversized, duplicate, or mixed-library selections.
-    pub fn validate(&self) -> Result<(), &'static str> {
-        self.options.validate()?;
-        if !(1..=20).contains(&self.works.len()) {
-            return Err(INVALID);
-        }
-        let mut ids = std::collections::HashSet::new();
-        for work in &self.works {
-            work.validate()?;
-            if work.library != self.works[0].library || !ids.insert(work.id) {
                 return Err(INVALID);
             }
         }

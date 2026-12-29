@@ -1,6 +1,6 @@
 # v0.6.0　引用挿入と Windows 試験版の検証
 
-**Word 実機の受入試験と一般配布の判定は保留。** [初回の接続診断](word-19-results-ja.md)に続き，[計画の工程 06～11](v0.6.x-plan-ja.md)のうち，Office を必要としない部分を検証した。[試験版の作成と操作](../development-ja.md#本体と組み合わせて試す)を参照。
+**Word 実機の受入試験と一般配布の判定は保留。** [初回の接続診断](word-19-results-ja.md)に続き，[計画の工程 06～11](v0.6.x-plan-ja.md)のうち，Office を必要としない部分を検証した。[試験版の作成と操作](https://github.com/hkrkizum/scrinium-bib/blob/v0.8.0/docs/development-ja.md#本体と組み合わせて試す)を参照。
 
 ## 実装と確認範囲
 

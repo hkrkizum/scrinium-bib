@@ -75,7 +75,7 @@ fn run(output: Option<&Path>, count: u32, repeats: u32, rich: bool) -> Result {
     );
     drop(library);
     let mut library = measure_reopen(&path, count)?;
-    measure_word(&path, count, repeats)?;
+    measure_writer_search(&path, count, repeats)?;
     measure(&mut library, count, repeats, tag, rich)?;
     exercise_edits(&mut library, &path, count, repeats)?;
     viewport::measure(&mut library, count, repeats, rich)?;
@@ -325,7 +325,7 @@ fn exercise_edits(
     Ok(())
 }
 
-fn measure_word(path: &Path, count: u32, repeats: u32) -> Result {
+fn measure_writer_search(path: &Path, count: u32, repeats: u32) -> Result {
     for (case, term, expected) in [
         ("all", "", count),
         ("key", "ref000003", 1),

@@ -1,4 +1,4 @@
-//! A library-scoped opaque ID. Only explicit Word setup writes this extension.
+//! A library-scoped opaque ID shared by DOCX projects and Writer.
 //! Kept in SQLite so relocation and backup/restore preserve document bindings.
 
 use crate::{
@@ -82,7 +82,7 @@ fn alternatives(word: &str) -> String {
 }
 
 impl SqliteStore {
-    /// The picker presents one small page and the total number of matches.
+    /// Writer presents one small page and the total number of matches.
     pub const WORD_LIMIT: usize = 40;
 
     /// Read only the leading records in a single read-only SQLite snapshot.

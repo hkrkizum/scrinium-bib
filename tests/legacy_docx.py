@@ -1,4 +1,4 @@
-"""Read-only checks for the Aster/Birch trial, shared by COM and saved DOCX."""
+"""Independent checks for the Aster/Birch citations in legacy DOCX files."""
 
 import re
 import unicodedata

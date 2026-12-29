@@ -12,10 +12,6 @@ fn main() -> Result<(), String> {
         ] {
             println!("cargo:rerun-if-changed={input}");
         }
-        if cfg!(feature = "word") {
-            println!("cargo:rerun-if-changed=../../crates/reference-word-ffi/Cargo.lock");
-            println!("cargo:rerun-if-changed=../../crates/reference-word-ffi/Cargo.toml");
-        }
         let status = std::process::Command::new("python3")
             .arg("notices.py")
             .status()

@@ -194,14 +194,8 @@ def metadata(*args):
 
 
 def generate():
-    word = "CARGO_FEATURE_WORD" in os.environ and "windows" in os.environ["TARGET"]
-    graphs = [metadata("--features", "word" if word else "library")]
-    if word:
-        graphs.append(
-            metadata("--manifest-path", "../../crates/reference-word-ffi/Cargo.toml")
-        )
     output = Path(os.environ["OUT_DIR"]) / "licenses.z"
-    output.write_bytes(encode(entries(*graphs)))
+    output.write_bytes(encode(entries(metadata("--features", "library"))))
 
 
 if __name__ == "__main__":
