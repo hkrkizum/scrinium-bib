@@ -1,4 +1,5 @@
 use windows-imports.nu unexpected-dlls
+use linux-runtime.nu [check-abi prepare-runtime]
 
 # Match the entry points and shader profiles used by gpui_renderer_d3d11's build.rs.
 def compile-shaders [metadata: record]: nothing -> string {
@@ -56,6 +57,7 @@ def check-system-linux [binary: path]: nothing -> nothing {
     # Reject embedded search paths and direct paths in DT_NEEDED, even if
     # they happen to exist on this builder.
     let dynamic = readelf -dW $binary | collect
+    check-abi $dynamic (readelf -VW $binary | collect)
     if $dynamic !~ '\(NEEDED\)' or $dynamic =~ '\((RPATH|RUNPATH)\)|\(NEEDED\).*/' {
         error make --unspanned $"Expected shared libraries by name without a runtime search path: ($binary)"
     }
@@ -66,7 +68,7 @@ def check-system-linux [binary: path]: nothing -> nothing {
     }
 }
 
-def system-link-args []: nothing -> list<string> {
+def system-link-args [root: path]: nothing -> list<string> {
 
     # Only change the final link. Keep the pinned Rust toolchain and build
     # scripts, but bypass the Nix compiler and mold wrappers that inject RPATH.
@@ -76,7 +78,10 @@ def system-link-args []: nothing -> list<string> {
         "-C" linker-features=-lld
         "-C" $"link-arg=-B($mold | path dirname)"
         "-C" link-arg=-fuse-ld=mold
-        "-L" native=/usr/lib/x86_64-linux-gnu
+        "-C" $"link-arg=--sysroot=($root)"
+        "-L" $"native=($root)/static"
+        "-L" $"native=($root)/usr/lib/x86_64-linux-gnu"
+        "-C" link-arg=-lxcb-xkb
     ]
 }
 
@@ -126,7 +131,7 @@ def check-windows [binary: path, --library]: nothing -> nothing {
 def main [
     platform: string # Target operating system (linux or windows).
     --library # Build the desktop app instead of the CLI.
-    --system-linux # Link the Linux desktop app against the host distribution.
+    --system-linux # Bundle keyboard libraries and target Ubuntu 22.04.
 ]: nothing -> nothing {
     if $system_linux and (not $library or $platform != linux) {
         error make --unspanned "--system-linux requires linux --library"
@@ -169,7 +174,13 @@ def main [
     ]
     try {
         if $system_linux {
-            cargo rustc ...$args -- ...(system-link-args)
+            let root = mktemp --directory
+            try {
+                prepare-runtime $root
+                cargo rustc ...$args -- ...(system-link-args $root)
+            } finally {
+                rm --recursive $root
+            }
         } else {
             cargo build ...$args
         }
