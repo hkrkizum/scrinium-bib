@@ -53,12 +53,31 @@ library = [
   "dep:reference-word",
   "dep:reference-word-docx",
   "dep:tempfile",
+  "dep:notify",
+  "dep:craft-odf",
+  "dep:wordcraft-doc",
+  "dep:wordcraft-docx",
+  "dep:wordcraft-layout",
+  "dep:wordcraft-render",
+  "dep:wordcraft-pdf",
+  "dep:wordcraft-fonts",
 ]
 
 [build-dependencies]
 embed-resource = "3"
 
 [dependencies]
+craft-odf = { features = [
+  "text",
+], git = "https://github.com/storytold/craft-libs", optional = true, rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+notify = { optional = true, version = "9" }
+wordcraft-doc = { git = "https://github.com/storytold/wordcraft", optional = true, rev = "e059dd7ec2d5477a367195d7789ad085a39a8368" }
+wordcraft-docx = { git = "https://github.com/storytold/wordcraft", optional = true, rev = "e059dd7ec2d5477a367195d7789ad085a39a8368" }
+wordcraft-fonts = { git = "https://github.com/storytold/wordcraft", optional = true, rev = "e059dd7ec2d5477a367195d7789ad085a39a8368" }
+wordcraft-layout = { git = "https://github.com/storytold/wordcraft", optional = true, rev = "e059dd7ec2d5477a367195d7789ad085a39a8368" }
+wordcraft-pdf = { git = "https://github.com/storytold/wordcraft", optional = true, rev = "e059dd7ec2d5477a367195d7789ad085a39a8368" }
+wordcraft-render = { git = "https://github.com/storytold/wordcraft", optional = true, rev = "e059dd7ec2d5477a367195d7789ad085a39a8368" }
+
 async-channel = { optional = true, version = "2" }
 dirs = { optional = true, version = "6" }
 flate2 = { optional = true, version = "1" }
@@ -97,7 +116,9 @@ clipboard-win = { optional = true, version = "=5.5.0" }
 
 # Upstream fix for RUSTSEC-2026-0194 and -0195 until the next crates.io release.
 [patch.crates-io]
+# WordCraft PDF export relies on the upstream font subsetter fixes.
 citationberg = { git = "https://github.com/typst/citationberg", rev = "06a591e2f237d25e1dfdedac3f3d1494c496c52d" }
+krilla       = { git = "https://github.com/storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
 # RUSTSEC-2026-0724: remove once AccessKit and ashpd support a fixed upstream.
 zbus = { path = "../../third_party/zbus" }
 

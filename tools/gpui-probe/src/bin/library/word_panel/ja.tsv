@@ -1,15 +1,15 @@
-title	Word 原稿の整形 | Scrinium Bib
-heading	Word 原稿の整形
+title	原稿プレビュー | Scrinium Bib
+heading	原稿プレビュー
 auto	自動
 manual	手動
 hold	一時停止
 resume	再開
 refresh	再読込
-auto-info	保存済みの原稿を約 2 秒ごとに確認します。原稿やスタイルを変更するとプレビューを更新します。
+auto-info	原稿の保存を検知して更新します。約 2 秒ごとに原稿や文献の変更も確認します。
 manual-info	ファイルやスタイルを変更したら［再読込］を押してください。原稿の更新は自動で確認しません。
 hold-info	プレビューを固定しています。［再開］を押すと元の更新方法に戻ります。
-source	Word 原稿
-input	DOCX の絶対パスを入力して Enter
+source	原稿ファイル
+input	DOCX・ODT の絶対パスを入力して Enter
 open	原稿を開く…
 style	引用スタイル
 retry	一覧を再取得
@@ -17,7 +17,7 @@ fields	引用箇所
 works	文献
 before	原稿の表示
 after	選択したスタイルの見本
-previous	前回のプレビューです。最新の表示を確認してから保存してください。
+previous	前回のプレビューを表示中です。保存は停止しています。
 empty	原稿を読み込むと，引用と文献一覧の整形前後を比較できます。
 copies	原稿を上書きせず，新しいファイルに保存します。出力できる形式は原稿の状態によって変わります。
 csl	CSL 整形版
@@ -30,11 +30,11 @@ bibtex	BibTeX で救出
 bibtex-tip	原稿に埋め込まれた公開書誌情報を .bib に保存します。
 loading	この端末で利用できるスタイルを読み込んでいます。
 no-styles	利用できる引用スタイルがありません。スタイルの管理で設定を確認してください。
-initial	仮引用を使うには［執筆先］で Word 原稿を登録してください。整形済みの DOCX も開けます。
+initial	仮引用は［執筆先］で DOCX または ODT を登録してから確認できます。整形済みの DOCX も開けます。
 reading	原稿の引用と文献一覧を確認しています。
 changed	原稿，執筆先，または文献が変更されました。再読込して内容を確認してください。
 missing	原稿を読み取れません。保存場所とアクセス権を確認してください。
-invalid	拡張子が .docx の通常ファイルを絶対パスで指定してください。
+invalid	拡張子が .docx または .odt の通常ファイルを絶対パスで指定してください。
 confirm-path	原稿のパスを入力したら Enter で確定してください。
 manual-path	ファイル選択画面を開けません。原稿のパスを直接入力してください。
 paused	一時停止中です。再開するまで読み込みと保存は行いません。
@@ -47,10 +47,10 @@ saved	保存しました。
 word-standard-saved	Word 標準の引用と資料を保持した複製を保存しました。
 catalog	スタイルを読み込めません。スタイルの管理で登録内容を確認してください。
 io	原稿の読込または保存ができません。場所，空き容量，権限を確認してください。
-invalid-doc	原稿の構造を確認できません。Word 標準の DOCX で保存してください。
+invalid-doc	原稿の構造を確認できません。DOCX または ODT で保存し直してください。
 unsupported	処理できない原稿です。仮引用の書式，変更履歴，保護，本文以外の引用，未対応のフィールドを確認してください。
-foreign	Scrinium 以外の引用を検出しました。ほかの方式で管理している原稿は変更しません。
-unresolved	引用元がないか，タグまたは文献が重複しています。Word の資料文献の管理で確認してください。
+foreign	別の方式で管理している引用を検出しました。仮引用を使った編集用の原稿を選んでください。
+unresolved	引用元がないか，タグまたは文献が重複しています。原稿と執筆先の文献を確認してください。
 edited	引用の表示，指示，または資料情報に手修正や不一致があります。整形前の原稿を確認してください。
 too-large	原稿のサイズまたは構成要素の数が処理上限を超えています。
 version	原稿の書誌データは未対応のバージョンです。
@@ -67,22 +67,72 @@ bib-heading	文献一覧
 warnings	書誌の不足や表記に関する注意
 bib-error	公開書誌をすべて BibTeX に変換できませんでした。
 bib-saved	公開書誌を保存しました。取り込みプレビューで重複を確認してから登録してください。
-unavailable	引用の照合に失敗したため，保存を停止しました。右側で該当箇所を確認してください。
+unavailable	引用の照合に失敗したため，保存を停止しました。該当箇所を確認してください。
 no-source	資料なし
 many-sources	タグが重複
 unowned	管理外の資料
 changed-source	書誌が不一致
-project-unavailable	執筆先または元のライブラリを確認できません。ライブラリから Word の執筆先を開き直してください。
+project-unavailable	執筆先または元のライブラリを確認できません。ライブラリから原稿の執筆先を開き直してください。
 project-changed	執筆先または文献の内容が変わりました。再読込して整形結果を確認してください。
 draft-empty	仮引用がありません。この執筆先で文献を選択し，Ctrl+Shift+C でコピーした [@引用キー] を原稿に貼り付けて保存してください。
-draft-info	仮引用を整形しました。投稿用と Word 標準の初期表示にも右側の結果を使います。
+draft-info	仮引用を整形しました。投稿用と Word 標準の初期表示にも整形結果を使います。
 draft-copies	執筆は元の原稿で続けてください。各形式を新しい名前で保存します。
-draft-standard	右側の結果を Word 標準の編集可能なフィールドとして保存します。Word で更新すると Word 側のスタイルが適用されます。
-draft-submit	右側のスタイルで整形し，Scrinium の管理情報と引用フィールドを取り除いて保存します。
+odt	整形済み ODT
+odt-tip	引用と文献一覧を選択したスタイルで整形し，別名の ODT に保存します。
+odt-info	仮引用を整形しました。整形済み ODT と PDF には整形後の引用と文献一覧が入ります。
+draft-standard	整形結果を Word 標準の編集可能なフィールドとして保存します。Word で更新すると Word 側のスタイルが適用されます。
+draft-submit	選択したスタイルで整形し，Scrinium の管理情報と引用フィールドを取り除いて保存します。
 unknown	未解決
 unused	未使用
 resolve-help	この執筆先に文献を追加し，原稿の引用キーを確認してください。ごみ箱や文献の登録内容も確認してください。
-no-project	この原稿に整形済みの引用がありません。仮引用は［執筆先］で Word 原稿を登録してから開いてください。
-draft-project	Word の執筆先
+no-project	仮引用を確認するには，［執筆先］でこの原稿を登録し，そのプロジェクトを選んで［原稿プレビュー］を開いてください。
+draft-project	執筆先
 draft-renamed	登録後に引用キーが変更されました。元のキーに戻すか，執筆先で文献を登録し直して原稿のキーを修正してください。
-draft-unsupported	Word の資料に変換できない書誌があります。表題や著者の改行，長さなどを確認してください。
+draft-unsupported	整形できない書誌があります。表題や著者の改行，長さなどを確認してください。
+preview-body	本文
+preview-citations	引用一覧
+preview-diagnostics	診断
+marker-error	仮引用の形式
+marker-help	仮引用の角括弧，区切り，ページ指定を確認してください。フィールドやリンクをまたぐ引用は整形できません。
+jump-tip	項目を選択すると，本文の該当段落に移動します。
+paragraph	段落
+no-bibliography	整形できる文献一覧がありません。［診断］で原稿を確認してください。
+details-close	閉じる
+details-loading	文献情報を読み込んでいます。
+details-missing	文献または執筆先が変更されました。再読込してください。
+details-pdf	PDF を開く
+details-abstract	抄録
+preview-pages	ページ
+page-prev	前のページ
+page-next	次のページ
+page-width	幅に合わせる
+page-smaller	縮小（Ctrl+- または Ctrl+ホイール）
+page-larger	拡大（Ctrl++ または Ctrl+ホイール）
+page-loading	WordCraft でページを作成しています…
+page-unavailable	整形したページを出力できません。［診断］で原稿を確認してください。
+page-error	ページの作成に失敗しました。本文のプレビューで引用を確認できます。
+page-retry	再試行
+page-note	WordCraft による参考表示です。フォントや改ページは執筆中の画面と異なる場合があります。
+pdf	PDF
+pdf-tip	WordCraft で整形した内容を PDF に保存します。改ページは執筆中の画面と異なる場合があります。
+pdf-saved	PDF を保存しました。
+pdf-error	PDF を作成できません。原稿の余白やヘッダー・フッターの高さを確認してください。
+check-diagnostics	［診断］から問題の段落に移動できます。仮引用を修正するまで書き出しを停止します。
+short-citations	引用
+short-bib	文献
+fit-width	幅
+fit-whole	全体
+page-whole	ページ全体を表示
+zoom-reset	100% に戻す（Ctrl+0）
+preview-settings	設定
+toggle-settings	原稿・引用スタイル・更新方法の設定を開閉
+preview-export	書き出し
+short-export	出力
+toggle-export	原稿に対応する出力形式を表示
+body-tip	本文を読みやすい幅で折り返します。引用から文献を開けます。
+raw-page	未整形
+raw-note	保存した原稿の仮引用をそのまま表示しています。［診断］を確認してください。
+busy-preview	更新中
+stale-preview	前回の表示
+lookup-site	この文献の引用箇所を検索
+page-number	ページ番号へ移動（Ctrl+G）

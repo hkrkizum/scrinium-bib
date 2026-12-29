@@ -1,8 +1,15 @@
-//! Local DOCX previews. Background tasks own the input snapshot, never the UI.
+//! Local manuscript previews. Background tasks own the input snapshot, never the UI.
 
+mod details;
 mod export;
+mod find;
+mod live;
+mod pages;
+mod reading;
 mod state;
 mod view;
+mod watch;
+mod zoom;
 
 use self::state::{Mode, Session, Trigger};
 use crate::word_documents::{Output, Preview, drafts::Target, inspect, styles};
@@ -33,7 +40,7 @@ impl crate::LibraryView {
     /// Open the active manuscript or review a standalone managed copy.
     pub(crate) fn open_word_manuscript(&self, cx: &mut Context<Self>) {
         let target = self
-            .active_word_project()
+            .active_manuscript_project()
             .and_then(|p| Target::new(self.database.clone(), p));
         open(&self.prefs.library, target, cx);
     }
@@ -42,13 +49,19 @@ impl crate::LibraryView {
 fn open(prefs: &crate::config::LibraryConfig, target: Option<Target>, cx: &mut App) {
     let preferred = prefs.style_id.clone();
     let locale = prefs.style_locale.clone();
+    let mut bounds = Bounds::centered(None, size(px(680.), px(800.)), cx);
+    if let Some(display) = cx.primary_display() {
+        let screen = display.visible_bounds();
+        bounds.size.width = (screen.size.width * 0.48).clamp(px(400.), px(740.));
+        bounds.size.height = (screen.size.height - px(72.)).clamp(px(420.), px(970.));
+        bounds.origin.x =
+            screen.origin.x + (screen.size.width - bounds.size.width - px(12.)).max(px(0.));
+        bounds.origin.y =
+            screen.origin.y + ((screen.size.height - bounds.size.height) * 0.5).max(px(0.));
+    }
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-            None,
-            size(px(1040.), px(710.)),
-            cx,
-        ))),
-        window_min_size: Some(size(px(820.), px(580.))),
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_min_size: Some(size(px(400.), px(420.))),
         ..crate::window_options()
     };
     let opening = gpui_kit::open_window(options, cx, move |window, cx| {
@@ -57,7 +70,7 @@ fn open(prefs: &crate::config::LibraryConfig, target: Option<Target>, cx: &mut A
     });
     cx.spawn(async move |_| {
         if opening.await.is_err() {
-            eprintln!("Cannot open DOCX preview.");
+            eprintln!("Cannot open manuscript preview.");
         }
     })
     .detach();
@@ -89,6 +102,7 @@ type Stamp = (SystemTime, u64);
 #[derive(Clone, PartialEq, Eq)]
 struct Observation {
     file: Stamp,
+    catalog: Option<Stamp>,
     project: Option<crate::styles::projects::Project>,
     library: Option<(Stamp, Option<Stamp>)>,
 }
@@ -107,6 +121,7 @@ impl Observation {
         };
         Ok(Self {
             file,
+            catalog: stamp(&crate::styles::catalog_dir().join("catalog.json")).ok(),
             project,
             library,
         })
@@ -127,7 +142,32 @@ struct Comparison {
     formatted: Entity<TextareaState>,
 }
 
+#[derive(PartialEq, Eq, Clone, Copy)]
+enum Tray {
+    Closed,
+    Settings,
+    Export,
+}
+
+impl Tray {
+    fn initial(has_source: bool) -> Self {
+        if has_source {
+            Self::Closed
+        } else {
+            Self::Settings
+        }
+    }
+    fn toggle(self, next: Self) -> Self {
+        if self == next { Self::Closed } else { next }
+    }
+}
+
 struct Panel {
+    entering: bool,
+    number: Entity<InputState>,
+    find: find::Find,
+    tray: Tray,
+    text_scale: u16,
     target: Option<Target>,
     preferred: String,
     locale: String,
@@ -136,7 +176,11 @@ struct Panel {
     catalog: Option<Entity<SelectState<Catalog>>>,
     session: Session,
     observed: Option<Observation>,
+    watch: watch::Watch,
     comparison: Option<Comparison>,
+    live: Option<live::Live>,
+    pages: pages::Pages,
+    details: details::Details,
     locked: bool,
     notice: String,
     failed: bool,
@@ -150,8 +194,28 @@ impl Panel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        crate::dismiss::on_escape(window, cx, |this, window, _| {
-            if !this.locked {
+        zoom::listen(window, cx);
+        cx.on_release(|this, cx| {
+            this.save_position();
+            this.pages.stop(cx);
+        })
+        .detach();
+        crate::dismiss::on_escape(window, cx, |this, window, cx| {
+            if this.locked {
+                return;
+            }
+            if this.entering {
+                this.entering = false;
+                window.blur(cx);
+                cx.notify();
+            } else if this.find.open {
+                this.close_find(window, cx);
+            } else if this.details.open() && (this.showing_pages() || this.showing_body()) {
+                this.details = details::Details::default();
+                cx.notify();
+            } else if this.tray != Tray::Closed && this.live.is_some() {
+                this.toggle(this.tray, window, cx);
+            } else {
                 window.remove_window();
             }
         });
@@ -178,9 +242,8 @@ impl Panel {
                             .as_ref()
                             .is_none_or(|p| p.to_string_lossy() != path)
                         {
+                            this.reset_source(cx);
                             this.source = None;
-                            this.session.invalidate();
-                            this.observed = None;
                             this.notify(label("confirm-path"), false, cx);
                         }
                     }
@@ -192,8 +255,15 @@ impl Panel {
             },
         )
         .detach();
-        path.update(cx, |input, cx| input.focus(window, cx));
+        if source.is_none() {
+            path.update(cx, |input, cx| input.focus(window, cx));
+        }
         let mut panel = Self {
+            entering: false,
+            number: Self::page_input(window, cx),
+            find: find::Find::new(window, cx),
+            tray: Tray::initial(source.is_some()),
+            text_scale: 100,
             preferred,
             locale,
             source,
@@ -202,7 +272,11 @@ impl Panel {
             catalog: None,
             session: Session::default(),
             observed: None,
+            watch: watch::Watch::default(),
             comparison: None,
+            live: None,
+            pages: pages::Pages::default(),
+            details: details::Details::default(),
             locked: false,
             notice: String::new(),
             failed: false,
@@ -213,8 +287,9 @@ impl Panel {
                 cx.background_executor().timer(Duration::from_secs(2)).await;
                 if view
                     .update_in(cx, |this, window, cx| {
-                        if !this.locked && this.session.mode == Mode::Auto && this.source.is_some()
-                        {
+                        if this.session.mode != Mode::Auto || this.source.is_none() {
+                            this.watch = watch::Watch::default();
+                        } else if !this.locked {
                             this.read(Trigger::Poll, window, cx);
                         }
                     })
@@ -231,6 +306,17 @@ impl Panel {
     fn notify(&mut self, message: impl Into<String>, failed: bool, cx: &mut Context<Self>) {
         self.notice = message.into();
         self.failed = failed;
+        cx.notify();
+    }
+
+    fn toggle(&mut self, tray: Tray, window: &mut Window, cx: &mut Context<Self>) {
+        if self.find.open {
+            self.close_find(window, cx);
+        }
+        self.tray = self.tray.toggle(tray);
+        if self.tray != Tray::Settings {
+            window.blur(cx);
+        }
         cx.notify();
     }
 
@@ -310,6 +396,9 @@ impl Panel {
                         this.path.update(cx, |input, cx| {
                             input.set_value(path.to_string_lossy().to_string(), window, cx)
                         });
+                        if this.source.as_ref() != Some(&path) {
+                            this.reset_source(cx);
+                        }
                         this.source = Some(path);
                         this.read(Trigger::Changed, window, cx);
                     }
@@ -360,11 +449,7 @@ impl Panel {
         let Some(path) = self.source.clone() else {
             return self.notify(label("initial"), false, cx);
         };
-        if !path.is_absolute()
-            || !path
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("docx"))
-        {
+        if crate::styles::projects::ProjectFormat::manuscript(&path).is_none() {
             self.source = None;
             return self.notify(label("invalid"), true, cx);
         }
@@ -381,26 +466,43 @@ impl Panel {
             }
             return;
         };
+        if self.session.mode == Mode::Auto {
+            self.watch.listen(&path, window, cx);
+        }
         let baseline = self.observed.clone();
         let target = self.target.as_ref().filter(|t| t.path == path).cloned();
         let locale = self.locale.clone();
         if trigger != Trigger::Poll {
             self.notify(label("reading"), false, cx);
         }
+        let executor = cx.background_executor().clone();
         let task = cx.background_spawn(async move {
-            let before = Observation::read(&path, target.as_ref())?;
-            if Some(&before) == baseline.as_ref() {
-                return Ok(None);
-            }
-            let loaded = if let Some((t, p)) = target.as_ref().zip(before.project.clone()) {
-                t.inspect(p, &style, &locale)
-            } else {
-                inspect(&path, &style, &locale)
+            let load = || {
+                let before = Observation::read(&path, target.as_ref())?;
+                if Some(&before) == baseline.as_ref() {
+                    return Ok(None);
+                }
+                let loaded = if let Some((t, p)) = target.as_ref().zip(before.project.clone()) {
+                    t.inspect(p, &style, &locale)
+                } else {
+                    inspect(&path, &style, &locale)
+                };
+                if Observation::read(&path, target.as_ref())? != before {
+                    return Err(label("changed"));
+                }
+                Ok(Some((before, loaded)))
             };
-            if Observation::read(&path, target.as_ref())? != before {
-                return Err(label("changed"));
+            match load() {
+                Err(e) | Ok(Some((_, Err(e))))
+                    if ["missing", "changed", "io", "invalid-doc"]
+                        .map(label)
+                        .contains(&e) =>
+                {
+                    executor.timer(Duration::from_millis(200)).await;
+                    load()
+                }
+                result => result,
             }
-            Ok(Some((before, loaded)))
         });
         cx.spawn_in(window, async move |view, cx| {
             let answer = task.await;
@@ -412,13 +514,15 @@ impl Panel {
                     Err(_) => false,
                 };
                 if !this.session.finish(ticket, valid) {
+                    if this.session.due() {
+                        this.read(Trigger::Poll, window, cx);
+                    }
                     return;
                 }
                 match answer {
                     Ok(None) => {}
                     Err(error) => {
                         this.observed = None;
-                        this.comparison = None;
                         this.notify(error, true, cx);
                     }
                     Ok(Some((stamp, result))) => {
@@ -426,7 +530,9 @@ impl Panel {
                         let preview = match result {
                             Ok(preview) => Arc::new(preview),
                             Err(error) => {
-                                this.comparison = None;
+                                if error == label("io") {
+                                    this.observed = None;
+                                }
                                 return this.notify(error, true, cx);
                             }
                         };
@@ -437,16 +543,27 @@ impl Panel {
                             TextareaState::new(window, cx).default_value(preview.after.clone())
                         });
                         let blocked = preview.allowed.is_empty();
+                        let status = match &preview.reading {
+                            Some(r) if !r.issues.is_empty() => "check-diagnostics",
+                            Some(r) if r.sites.is_empty() => "draft-empty",
+                            _ if blocked => "unavailable",
+                            _ => "ready",
+                        };
+                        if let Some(file) = this.source.as_ref().and_then(|p| p.file_name()) {
+                            window.set_window_title(&format!(
+                                "{} - {}",
+                                file.to_string_lossy(),
+                                label("title")
+                            ));
+                        }
+                        this.install(&preview, window, cx);
                         this.comparison = Some(Comparison {
                             preview,
                             original,
                             formatted,
                         });
-                        this.notify(
-                            label(if blocked { "unavailable" } else { "ready" }),
-                            blocked,
-                            cx,
-                        );
+                        this.reload_find(window, cx);
+                        this.notify(label(status), blocked, cx);
                     }
                 }
             });

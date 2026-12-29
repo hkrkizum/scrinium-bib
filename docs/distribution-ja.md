@@ -1,86 +1,37 @@
 # 配布版の入手とリリース
 
+[Windows](#windows) · [Linux](#linux) · [旧版からの更新](#旧版からの更新) · [開発者向けの検証](#開発環境で検証する) · [リリース手順](#リリースを公開する)
+
 ## アプリを起動する
 
-[GitHub Releases](https://github.com/hkrkizum/scrinium-bib/releases) から，利用する OS のアーカイブと同名の `.sha256` を取得します。リリース前のビルドは [Actions の Build](https://github.com/hkrkizum/scrinium-bib/actions/workflows/build.yml) で，成功した `main` の実行を選び，Artifacts からダウンロードできます。Actions が出力する外側の ZIP を先に展開してください。
+[GitHub Releases](https://github.com/hkrkizum/scrinium-bib/releases/latest) の Assets から，利用する OS のアーカイブと，ファイル名の末尾に `.sha256` が付いた検証用ファイルを取得します。両方を同じフォルダーに保存してください。更新する場合は，先に[旧版からの更新](#旧版からの更新)を確認してください。
 
-| 対象 | Actions の成果物 | 配布ファイル |
+| 対象 | アーカイブ | 展開後の実行ファイル |
 | --- | --- | --- |
-| Windows 11 x64 | `scrinium-bib-windows-x64` | `scrinium-bib-x86_64-pc-windows-gnu.zip` |
-| Ubuntu 24.04 x64 | `scrinium-bib-linux-x64` | `scrinium-bib-x86_64-unknown-linux-gnu.tar.gz` |
-| [LibreOffice Writer 連携](writer-ja.md)（Linux，任意） | `scrinium-bib-linux-x64` | `ScriniumWriter.oxt` |
+| [Windows 11 x64](#windows) | `scrinium-bib-x86_64-pc-windows-gnu.zip` | `scrinium-bib.exe` |
+| [Ubuntu 24.04 x64](#linux) | `scrinium-bib-x86_64-unknown-linux-gnu.tar.gz` | `scrinium-bib` |
 
-**v0.5.3 以降のアーカイブに含まれるファイルは，Windows では `scrinium-bib.exe`，Linux では `scrinium-bib` の 1 個です。** 展開後はこのファイルだけを好きな場所に移して起動できます。PDF ビューア，出力スタイル，言語データはアプリに組み込まれ，初回からオフラインで使えます。ライブラリや添付 PDF の保存場所は[設定](settings-ja.md)で管理します。
+**この手順は v0.10.0 向けです。** Releases にこの版がないときは，[Actions の配布候補](#リリースを公開する)でブランチとコミットを確認してください。[v0.9.0](https://github.com/hkrkizum/scrinium-bib/releases/tag/v0.9.0) で Linux 版 Writer を使う場合は，[当時の拡張機能の手順](https://github.com/hkrkizum/scrinium-bib/blob/v0.9.0/docs/writer-ja.md)を参照してください。v0.10.0 では [Word の DOCX](writing-ja.md#保存した-docx-と-odt-を整形する) と [Writer の ODT](writer-ja.md) を本体で読み込みます。
 
-本体と第三者のソフトウェアやデータの権利表示も実行ファイルに収録しています。[「ライブラリ」→「OSSライセンス」](library-guide-ja.md#oss-ライセンスを確認する)で検索できます。実行ファイルに `--licenses-json` を付けて起動すると，一覧を JSON 形式で標準出力に書き出します。
-
-「OSSライセンス」で `option-ext` を検索すると，MPL 2.0 の対象となるこのライブラリのソースと[配布元](https://crates.io/api/v1/crates/option-ext/0.2.0/download)も確認できます。
-
-### v0.8.0 からの更新
-
-本体を終了し，新版の実行ファイルに入れ替えます。[Word の執筆先](writing-ja.md#保存した-docx-を整形する)は本体だけで利用できます。COM アドインの登録は不要です。Linux で LibreOffice Writer から直接引用を挿入する場合は，[拡張機能](writer-ja.md#更新と削除)も同じ版に更新してください。
-
-### 旧試験版の Word アドインを解除する
-
-**過去に試験版のアドインを登録した方だけ**，当時のファイルを移動・削除する前に次の操作を行ってください。v0.9.0 は登録済みのアドインを自動では削除しません。通常配布版だけを使っていた方は操作不要です。
-
-1. Word の「ファイル」→「オプション」→「アドイン」で「COM アドイン」を開き，「Scrinium Word Probe」のチェックを外します。作業中の文書を保存し，Word を終了します。
-2. 登録に使った試験版の Scrinium Bib で「設定」→「PDF と引用」→「Microsoft Word 連携」→「登録を解除」を選びます。手動で DLL を登録した場合は，当時のフォルダーで同じユーザーとして `.\word-registration.exe unregister` を実行します。
-3. 解除を確認してから，試験版のファイルを片付けます。DLL の位置や登録内容が一致しない場合は無理に削除せず，登録した版と場所を確認してください。
-
-旧試験版で作成した原稿は[整形済みの原稿を開く](writing-ja.md#整形済みの原稿を開く)から確認できます。新しい原稿では「執筆先」から Word 原稿を登録してください。
-
-### v0.7.4 からの更新
-
-本体を終了して新版に入れ替えます。Linux で Writer から引用を挿入する場合は，同じ版の拡張機能と Python UNO を[導入](writer-ja.md)してください。拡張機能を使わない場合は，本体だけでこれまでどおり文献管理や Quarto での執筆を続けられます。
-
-### v0.6.6 からの更新
-
-旧版を終了し，新版を展開して起動します。これまでの「原稿」は「引用リスト」から開いて編集できます。上部の「ショートカット」で画面ごとのキー操作を確認できます。
-
-Quarto の執筆には，上部の「執筆先」から[プロジェクトを作成](writing-ja.md#quarto-の執筆先を設定する)します。すでに書誌がある場合は「既存の書誌から開始…」を選びます。文献一覧で Ctrl+Shift+C を押すと，指定した書誌に文献を追加して引用をコピーします。Ctrl+C では書誌を更新しません。
-
-端末に保存した執筆先の設定や原稿ファイル，書誌ファイルはライブラリのバックアップに含まれません。原稿と書誌は一緒に保管してください。
-
-### v0.6.5 からの更新
-
-旧版を終了し，v0.6.6 を展開して起動します。これまでのライブラリと設定を引き続き使えます。バックアップと復元は画面上部の「取込」の隣に移りました。「バックアップ」を開くと，現在のデータベース，自動保存先，前回の完全保存先を確認できます。
-
-**日本語の引用キーを使っている方へ**　登録済みのキーは変わりません。Quarto 用の書誌出力と「引用をコピー」には英数字の別名を使います。既存の原稿では，元の書誌ファイルを残して新しい名前で書き出し，原稿の複製で本文の引用と `bibliography` を一緒に変更してください。[日本語文献を Quarto 2 で使う](writing-ja.md#日本語文献を-quarto-2-で使う)に手順と例があります。
-
-### v0.5.3 からの更新
-
-旧版を終了し，v0.6.5 の実行ファイルを展開して起動します。Windows 版と Linux 版のどちらでも，[保存した DOCX の整形](writing-ja.md#保存した-docx-を整形する)を利用できます。当時の COM アドインは試験版に限って提供していました。
-
-### v0.5.2 からの更新
-
-旧版を終了し，v0.5.3 を新しいフォルダーに展開して起動します。これまでのライブラリと設定をそのまま使えます。PDF ビューアには Hayro を採用しました。フォントを埋め込んでいない日本語の PDF では，OS の日本語フォントを使います。計測用の `reference-cli` は配布対象から外しました。
-
-**v0.5.2 以前の配布版**に戻す可能性がある場合は，旧版をフォルダーごと保管してください。旧版で PDF を表示するには，同梱の `pdfium/` フォルダーが必要です。旧版を再配布する場合は同梱のライセンス文書をすべて残してください。
-
-### v0.5.1 からの更新
-
-v0.5.2 では，展開したアプリからこれまでのライブラリを開けます。更新前に[完全バックアップ](settings-ja.md#自動保存と完全バックアップ)を作成し，端末の `config.toml` も別に保管しておくと，旧版に戻す際に役立ちます。
-
-v0.5.1 では，ダークモード，サイドバーの手動の並び順，複数列の並べ替えを含む設定を読み込めません。旧版を開く前に，[配色とサイドバーを元に戻す手順](settings-ja.md#画面の配色を変更する)と[保存ビューや引用リストの設定を戻す手順](writing-ja.md#保存場所と旧版に戻す手順)を確認してください。
+どちらの OS でも展開後は実行ファイル 1 個を移して使えます。PDF ビューア，原稿プレビュー，標準の引用スタイルと言語データを内蔵しています。ライブラリや添付 PDF の保存場所は[設定](settings-ja.md)で変更できます。
 
 ### Windows
 
-保存先で PowerShell を開いて実行します。チェックサムの不一致を検出すると展開前に停止します。署名証明書は使用していません。
+両ファイルの保存先で PowerShell を開き，次のコマンドを実行します。チェックサムが一致したら，新しいフォルダーに展開して起動します。実行ファイルにはコード署名を付けていません。
 
 ```powershell
 $zip = "scrinium-bib-x86_64-pc-windows-gnu.zip"
-$expected = ((Get-Content "$zip.sha256" -Raw) -split "\s+")[0]
-if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $expected) {
+$expected = ((Get-Content "$zip.sha256" -Raw -ErrorAction Stop) -split "\s+")[0]
+if ((Get-FileHash $zip -Algorithm SHA256 -ErrorAction Stop).Hash -ne $expected) {
     throw "Checksum mismatch"
 }
-Expand-Archive $zip -DestinationPath .\scrinium-bib
+Expand-Archive $zip -DestinationPath .\scrinium-bib -ErrorAction Stop
 .\scrinium-bib\scrinium-bib.exe
 ```
 
 ### Linux
 
-GUI には X11 または Wayland，Vulkan 対応ドライバー，システムの共有ライブラリと日本語フォントを使います。Ubuntu 24.04 では次の例を参考にしてください。GPU ドライバーは利用する機器に合わせて選びます。
+X11 または Wayland，Vulkan 対応ドライバー，共有ライブラリと日本語フォントを使います。GPU ドライバーは使用する機器に合わせて選びます。次は Ubuntu 24.04 で必要なパッケージを入れ，ダウンロード先でチェックサムを確認して起動する例です。
 
 ```sh
 sudo apt-get install libxcb1 libxkbcommon0 libxkbcommon-x11-0 \
@@ -106,9 +57,51 @@ Categories=Office;Science;
 Terminal=false
 ```
 
+### OSS ライセンスを確認する
+
+[「ライブラリ」→「OSSライセンス」](library-guide-ja.md#oss-ライセンスを確認する)で本体と第三者のソフトウェアやデータの権利表示を検索できます。`option-ext` には MPL 2.0 に基づくソースと[配布元](https://crates.io/api/v1/crates/option-ext/0.2.0/download)を収録しています。実行ファイルに `--licenses-json` を付けて起動すると，一覧を JSON 形式で標準出力に書き出します。
+
+## 旧版からの更新
+
+1. アプリ上部の「バックアップ」で[完全バックアップ](settings-ja.md#自動保存と完全バックアップ)を作ります。**端末の設定，執筆先の登録情報，作業中の原稿，書誌ファイルは別に保管してください。** 追加した CSL も[端末の設定フォルダー](settings-ja.md#端末の設定とライブラリの設定)にあります。
+2. アプリを終了してから，[Windows](#windows) または [Linux](#linux) の手順で新版を別の場所に展開します。旧版の実行ファイルを残す場合は，どちらの版を起動しているか確認してください。
+3. 新版でライブラリを開き，文献，添付 PDF，執筆先を確認します。以前のファイルが開かない場合は「既存のライブラリ」で元の SQLite ファイルを指定してください。
+
+### Writer 拡張機能を使っていた場合
+
+v0.10.0 では専用の拡張機能を配布しません。**旧拡張で挿入した引用は自動変換されません。** 既存の原稿を引き続き旧方式で編集する場合は，原稿と対応する旧版を保管してください。旧方式の引用を含むファイルは新しい執筆先に登録できません。
+
+1. 旧拡張が不要になったら，LibreOffice の拡張機能マネージャーで「Scrinium Bib for Writer」を削除し，LibreOffice を再起動します。
+2. 新しい執筆先には，仮引用を使う編集用の ODT を用意します。「執筆先」→「原稿ファイルから開始…」で登録します。
+3. 文献を選んで Ctrl+Shift+C でコピーし，Writer に貼り付けて保存します。「原稿プレビュー…」で整形結果を確認し，別名の ODT または PDF に[書き出します](writer-ja.md#別名で書き出す)。
+
+### 旧試験版の Word アドインを解除する
+
+**過去に試験版のアドインを登録した方だけ**，当時のファイルを移動・削除する前に次の操作を行ってください。本体を更新してもアドインの登録は残ります。通常配布版だけを使っていた方は操作不要です。
+
+1. Word の「ファイル」→「オプション」→「アドイン」で「COM アドイン」を開き，「Scrinium Word Probe」のチェックを外します。作業中の文書を保存し，Word を終了します。
+2. 登録に使った試験版の Scrinium Bib で「設定」→「PDF と引用」→「Microsoft Word 連携」→「登録を解除」を選びます。手動で DLL を登録した場合は，当時のフォルダーで同じユーザーとして `.\word-registration.exe unregister` を実行します。
+3. 解除を確認してから，試験版のファイルを片付けます。DLL の位置や登録内容が一致しない場合は無理に削除せず，登録した版と場所を確認してください。
+
+旧試験版で作成した原稿は[整形済みの原稿を開く](writing-ja.md#整形済みの原稿を開く)から確認できます。新しい原稿では「執筆先」から Word 原稿を登録してください。
+
+### 以前の「原稿」や日本語の引用キーを使っていた場合
+
+- 以前の「原稿」は[引用リスト](writing-ja.md#引用リストを保存する)から開いて編集できます。原稿ファイルとの連携は「執筆先」から設定します。
+- [Quarto の執筆先](writing-ja.md#quarto-の執筆先を設定する)に既存の書誌を指定するには「既存の書誌から開始…」を選びます。文献一覧で Ctrl+Shift+C を押すと書誌に文献を追加して引用をコピーします。Ctrl+C では書誌を更新しません。
+- 日本語の引用キーは登録済みの値を保持し，Quarto 用の書誌と引用に英数字の別名を使います。以前の書誌を別名で書き出し，原稿の複製で本文と `bibliography` を一緒に変更します。[日本語文献を Quarto 2 で使う](writing-ja.md#日本語文献を-quarto-2-で使う)に手順と例があります。
+
+### v0.5.2 からの更新
+
+v0.5.3 から PDF ビューアを本体に組み込みました。新版だけを使う場合は旧版の `pdfium/` フォルダーや計測用の `reference-cli` をコピーする必要はありません。フォントを埋め込んでいない日本語の PDF には OS の日本語フォントを使います。
+
+**v0.5.2 以前の配布版**に戻す可能性がある場合は，旧版をフォルダーごと保管してください。旧版で PDF を表示するには，同梱の `pdfium/` フォルダーが必要です。旧版を再配布する場合は同梱のライセンス文書をすべて残してください。
+
+v0.5.1 以前に戻す際は，[配色とサイドバー](settings-ja.md#画面の配色を変更する)，[保存ビューや引用リストの設定](writing-ja.md#保存場所と旧版に戻す手順)も確認してください。
+
 ## 開発環境で検証する
 
-[開発環境](development-ja.md#linuxwsl2-で開発を始める)に入ってから実行します。Linux 配布版の最終リンクにはホスト側の GCC と開発ライブラリが必要です。
+[開発環境](development-ja.md#linuxwsl2-で開発を始める)のある Linux または WSL2 で実行します。Linux 配布版の最終リンクにはホスト側の GCC と開発ライブラリを使います。次は Ubuntu 24.04 での例です。
 
 ```sh
 sudo apt-get install build-essential libxcb1-dev libxkbcommon-dev \
@@ -118,26 +111,61 @@ mise run dist:windows
 mise run dist:linux
 ```
 
-[配布設定](../dist-workspace.toml)は，デスクトップアプリの配布物を定義します。Nix が提供する cargo-dist の `dist` コマンドから[ビルド処理](../scripts/build.nu)を呼び出し，GUI の実行ファイルだけをアーカイブに収めます。計測用の `reference-cli` は開発環境で `mise run perf:library` から実行できます。同じ作業ツリーでは配布タスクを順番に実行してください。
+- `dist:plan` は [cargo-dist の設定](../dist-workspace.toml)と[配布計画](../scripts/test-dist.nu)を照合します。タグ，両アーカイブの名前と内容，チェックサムの名前，権利表示，Windows の DLL の許可リストを確認します。両 OS の実行ファイルはビルドしません。
+- `dist:windows` と `dist:linux` は Nix の `cross` シェルで [dist.nu](../scripts/dist.nu) から [build.nu](../scripts/build.nu) を呼び，デスクトップ版をビルドします。作業用の `target/dist-stage/` を共有するため，同じ作業ツリーでは順番に実行してください。
+- 出力先は `target/distrib/` です。アーカイブの SHA-256 と，展開したファイルがステージングした実行ファイル 1 個と一致することを確認します。Linux 版はシステムのローダーと共有ライブラリで動作することも検査します。
 
-[パッケージ検査](../scripts/dist.nu)では `target/distrib/` のアーカイブを一時ディレクトリに展開し，SHA-256 と収録ファイルを確認します。Linux の GUI はシステムのローダーで動作します。Linux では展開直後に，Windows では Actions の Windows ランナーで，[実行ファイル単体での動作確認](../tests/test_distribution.py)を行います。合成 PDF を開き，ページ全体と拡大部分の描画，文字抽出，選択範囲の文字列，改行をまたぐ検索を確認します。
+### 実行ファイル単体で検査する
 
-権利表示の検査では，実行ファイルから取り出した本体と CSL の本文を原文と照合します。Hayro，標準フォント，Adobe CMap，ICC プロファイルなどの権利表示も確認します。さらに `scrinium-bib --check-citation-styles` で，一時フォルダーを使って 6 系統の本文引用と参考文献を生成します。個人の設定やデータベースには触れません。GitHub が提供する Windows ランナーでは専用の検査を有効にして，日本語を含む標準テキストと，斜体・上付きの HTML を同時にクリップボードへ書き込み，両形式を読み戻します。
+Linux ではパッケージ作成時に，Windows では Actions の Windows ランナーで[配布物の検査](../tests/test_distribution.py)を実行します。検査に Word や LibreOffice は不要です。
+
+- PDF の全体表示，拡大表示，文字抽出，選択範囲，改行をまたぐ検索を検査します。
+- DOCX と ODT からページと PDF を生成し，リリース版に開発用の文書検査コマンドや旧アドインの機能が残っていないことを確認します。
+- 本体と CSL の権利表示を原文と照合し，Hayro，フォント，Adobe CMap，ICC プロファイルなどの表示を確認します。
+- `--check-citation-styles` で一時フォルダーに 6 系統の本文引用と参考文献を生成します。Windows ランナーでは `SCRINIUM_TEST_STYLE_CLIPBOARD=1` を設定し，日本語の標準テキストと斜体・上付きの HTML を同時にクリップボードへ書き込み，両形式を読み戻します。
+
+展開済みの配布候補を再検査するには，配布候補と同じコミットのリポジトリで，実行ファイルが 1 個だけ入ったフォルダーを指定します。たとえば，リポジトリ直下の `package` に実行ファイルを置いた場合は次のコマンドです。各 OS でその OS 用の実行ファイルを使ってください。
+
+| 環境 | リポジトリのルートで実行するコマンド |
+| --- | --- |
+| Linux | `python3 -B tests/test_distribution.py package` |
+| Windows | `python -B tests/test_distribution.py package` |
+
+`--attribution-only` は CSL の権利表示だけを確認するオプションです。配布候補の検査では付けずに実行し，DOCX・ODT と PDF の検査まで完了したことを確認します。
 
 ## リリースを公開する
 
-[Build ワークフロー](../.github/workflows/build.yml)ではブランチへの push とプルリクエストで `QA-full`，`library:check`，`library:e2e` を実行します。[GUI の E2E 試験](development-ja.md#実際のウィンドウで一連の操作を検査する)では，Linux の仮想画面で文献の登録と検索，列幅の変更と並べ替え，フォント設定，保存ビューと引用リストの再開，CSL JSON の書き出しを確認します。バックアップからの復元後は，元の書誌ファイルへの自動更新が復元先に引き継がれないことも検査します。
+[Build ワークフロー](../.github/workflows/build.yml)は Ubuntu 24.04 で `QA-full`，`library:check`，[画面の E2E](development-ja.md#実際のウィンドウで一連の操作を検査する)を順に実行します。配布物を作る場合は，画面の検査と並行して Linux と Windows のビルドを実行し，Windows 版の動作は `windows-2025` でも検査します。
 
-`main` への push と手動実行（Run workflow）では両 OS の配布物も作成し，Actions に 14 日間保存します。手動実行ではリリースを公開しません。
+| 実行のきっかけ | コードと画面の検査 | 配布物の作成と検査 | GitHub Releases で公開 |
+| --- | --- | --- | --- |
+| 開発ブランチへの push，プルリクエスト | 実施 | なし | なし |
+| `main` への push，手動実行 | 実施 | 実施 | なし |
+| `v` で始まるタグの push | 実施 | 実施 | すべての検査に合格した場合のみ |
 
-1. 開発ブランチで [dist-workspace.toml](../dist-workspace.toml) の `[package].version` と [Writer 拡張のバージョン](../office/manifest/description.xml)を同じ値に更新し，`mise run dist:plan` を実行します。配布バージョンは診断用クレートのバージョンと独立しています。
-2. `main` にマージし，Build の成功と配布物を確認します。
-3. 確認したコミットにバージョンと一致する `v` 始まりのタグを付けて push します。次の例では `0.1.0` を公開します。
+**タグを付けずに配布候補を試す場合**は，[Actions の Build](https://github.com/hkrkizum/scrinium-bib/actions/workflows/build.yml) で「Run workflow」から対象ブランチを選びます。成果物は `scrinium-bib-windows-x64` と `scrinium-bib-linux-x64` で，保存期間は 14 日間です。ダウンロードした外側の ZIP を展開すると，OS ごとのアーカイブと `.sha256` が入っています。
 
-```sh
-git fetch origin main
-git tag -a v0.1.0 origin/main -m "Release v0.1.0"
-git push origin refs/tags/v0.1.0
+### 検証済みのコミットにタグを付ける
+
+1. 開発ブランチで [dist-workspace.toml](../dist-workspace.toml) の `[package].version` を更新し，`mise run dist:plan` を実行します。配布バージョンはデスクトップ用クレートのバージョンと独立しています。
+2. [プルリクエスト](development-ja.md#プルリクエストを作成する)を通して `main` にマージします。`main` で Build が成功し，両 OS の配布物を確認できたコミットの SHA を控えます。
+3. Nushell で次を実行し，検証したコミットの SHA を入力します。タグ名はそのコミットの配布バージョンから取得します。実行前に，その版が未公開であることを確認してください。
+
+```nu
+do {
+    git fetch origin main
+    let sha = input "Verified commit SHA: " | str trim
+    if $sha !~ '^([0-9a-f]{40}|[0-9a-f]{64})$' {
+        error make {msg: "Expected the full commit SHA from GitHub"}
+    }
+    git merge-base --is-ancestor $sha origin/main
+    let version = git show $"($sha):dist-workspace.toml" | from toml | get package.version
+    let tag = $"v($version)"
+    git tag -a $tag -m $"Release ($tag)" $sha
+    git push --no-follow-tags origin $"refs/tags/($tag)"
+}
 ```
 
-タグを push すると再ビルドと検査が始まります。公開直前にタグの参照先が検査済みのコミットと一致し，かつ `main` の履歴に含まれることを確認してから，公開ジョブが GitHub Releases に両アーカイブ，Writer 拡張とそれぞれの SHA-256 を登録します。`v0.1.0-rc.1` のようなタグの公開先はプレリリースです。書き込み権限は公開ジョブだけに付与します。既存リリースの上書きやタグの自動作成は行いません。
+タグの push 後に再ビルドと検査を行います。タグ名が配布バージョンと一致しない場合はビルドが失敗します。公開ジョブは，タグが検査したコミットを指し，そのコミットが `main` の履歴に含まれることと，両アーカイブの SHA-256 を再確認します。
+
+公開ジョブだけが書き込み権限を持ち，GitHub Releases に両アーカイブと対応する `.sha256` の計 4 ファイルを登録します。`v0.10.0-rc.1` のように版名にハイフンがある場合はプレリリースになります。タグの自動作成や既存リリースの上書きは行いません。

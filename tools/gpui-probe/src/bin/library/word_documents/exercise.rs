@@ -14,9 +14,9 @@ pub(crate) fn draft(path: &Path, dir: &Path) -> Check {
         return Err("Expected an isolated test directory".into());
     }
     let db = dir.join("library.sqlite3");
-    crate::writer::sample(&db)?;
-    let project = "Word draft";
-    let catalog = projects::create_word(&db, project, path)?;
+    crate::document_samples::seed(&db)?;
+    let project = "Manuscript";
+    let catalog = projects::create_manuscript(&db, project, path)?;
     let target =
         Target::new(db.clone(), catalog.active().ok_or("project")?.clone()).ok_or("target")?;
     let style = "http://www.zotero.org/styles/nlm-citation-sequence";
@@ -28,28 +28,100 @@ pub(crate) fn draft(path: &Path, dir: &Path) -> Check {
     {
         return Err("Unresolved markers must prevent output".into());
     }
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    if !initial.unformatted()
+        || initial.book()?.page(0, &cancel)?.count == 0
+        || initial
+            .save(Output::Pdf, &dir.join("unresolved.pdf"))
+            .is_ok()
+    {
+        return Err("An unresolved draft must have a read-only proof".into());
+    }
     let result = projects::publish(&db, project, &[ReferenceId(1), ReferenceId(2)])?;
     if result.text != "[@Alpha; @Beta]" {
         return Err("Copy produced different project keys".into());
     }
+    let failed = target.inspect(target.current()?, "missing-test-style", "en-US")?;
+    if !failed.unformatted()
+        || !failed.allowed.is_empty()
+        || failed.report.contains(label("odt-info"))
+        || failed.report.contains(label("draft-info"))
+        || failed.after != label("format-error")
+    {
+        return Err("A formatting failure must not report a successful draft".into());
+    }
     let preview = read()?;
-    if preview.counts != (3, 2) || !preview.report.contains(&format!("{} 0", label("unknown"))) {
+    if preview.unformatted()
+        || preview.counts != (3, 2)
+        || !preview.report.contains(&format!("{} 0", label("unknown")))
+    {
         return Err("Unexpected preview diagnostics".into());
     }
-    for kind in [Output::Csl, Output::WordStandard, Output::Submission] {
+    let body = preview.reading.as_ref().ok_or("Missing live preview")?;
+    if body.sites.len() != 3
+        || body.sites[0] != body.sites[2]
+        || body.sites[0] == body.sites[1]
+        || body.bibliography.paragraphs.len() != 2
+        || !body.issues.is_empty()
+        || body
+            .body
+            .paragraphs
+            .iter()
+            .any(|line| line.text.contains("[@"))
+        || body
+            .body
+            .paragraphs
+            .iter()
+            .filter(|p| p.spans.iter().any(|s| s.site.is_some()))
+            .count()
+            != 3
+    {
+        return Err("Inline CSL and project navigation disagree".into());
+    }
+    let page = preview.book()?.page(0, &cancel)?;
+    if page.count == 0
+        || page.rgba.len() != (page.width * page.height * 4) as usize
+        || !page.rgba.iter().any(|v| *v < 160)
+    {
+        return Err("Empty or invalid proof".into());
+    }
+    let odt = catalog
+        .active()
+        .is_some_and(|p| p.format == projects::ProjectFormat::Odt);
+    if !preview
+        .report
+        .contains(label(if odt { "odt-info" } else { "draft-info" }))
+    {
+        return Err("A formatted draft should name the export format".into());
+    }
+    let output_types: &[Output] = if odt {
+        &[Output::Odt, Output::Pdf]
+    } else {
+        &[
+            Output::Csl,
+            Output::WordStandard,
+            Output::Submission,
+            Output::Pdf,
+        ]
+    };
+    if preview.allowed != output_types {
+        return Err("Incorrect export choices for manuscript format".into());
+    }
+    for &kind in output_types {
         let output = dir.join(kind.suffix());
         preview.save(kind, &output)?;
         if preview.save(kind, &output).is_ok() {
             return Err("Overwrote existing destination".into());
         }
-        if kind != Output::Submission {
+        if matches!(kind, Output::Csl | Output::WordStandard) {
             let reopened = inspect(&output, style, "en-US")?;
             if reopened.after != preview.after || reopened.counts != preview.counts {
                 return Err("Reopened fields changed".into());
             }
         }
     }
-    if preview.save(Output::Submission, path).is_ok() {
+    let native = if odt { Output::Odt } else { Output::Submission };
+    if preview.save(native, path).is_ok() {
         return Err("Overwrote input".into());
     }
     let removal = projects::preview(
@@ -58,8 +130,12 @@ pub(crate) fn draft(path: &Path, dir: &Path) -> Check {
         projects::Change::Remove(ReferenceId(2)),
     )?;
     projects::apply(&db, &removal)?;
-    let stale = dir.join("stale.docx");
-    if preview.save(Output::Csl, &stale).is_ok() || stale.exists() || !read()?.allowed.is_empty() {
+    let stale = dir.join(if odt { "stale.odt" } else { "stale.docx" });
+    if preview.save(Output::Pdf, &dir.join("stale.pdf")).is_ok()
+        || preview.save(native, &stale).is_ok()
+        || stale.exists()
+        || !read()?.allowed.is_empty()
+    {
         return Err("Stale project authorized a publication".into());
     }
     projects::publish(&db, project, &[ReferenceId(2)])?;

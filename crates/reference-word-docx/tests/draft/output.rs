@@ -26,6 +26,9 @@ fn word_native_and_static_copies_have_visible_results_and_exactly_one_bibliograp
     let (doc, layout) = prepared(&input, &library()?)?;
     doc.word_rendered_copy(&word, &layout.rendered)?;
     doc.submission_rendered_copy(&submission, &layout.rendered)?;
+    let snapshot = dir.path().join("preview.docx");
+    fs::write(&snapshot, doc.submission_bytes(&layout.rendered)?)?;
+    assert_eq!(part(&snapshot, DOC)?, part(&submission, DOC)?);
     assert_eq!(saved, fs::read(&input)?);
     let reread = Document::open(&word)?;
     reread.verify()?;
@@ -125,6 +128,11 @@ fn rechecks_project_after_staging_before_every_publication() -> Test {
     let check = live.clone();
     let guarded = document.with_publish_guard(move || check.load(Ordering::SeqCst));
     live.store(false, Ordering::SeqCst);
+    assert_eq!(guarded.check_publication(), Err(Error::Changed));
+    assert_eq!(
+        guarded.submission_bytes(&layout.rendered),
+        Err(Error::Changed)
+    );
     assert_eq!(
         guarded.word_rendered_copy(&dest, &layout.rendered),
         Err(Error::Changed)

@@ -2,7 +2,16 @@
 
 [マニュアル一覧](README.md) · [配布物の検証とリリース](distribution-ja.md#開発環境で検証する) · [設計と試験の記録](internal/README.md)
 
-文献管理のロジックと GUI は別々の Cargo ワークスペースで管理しています。ロジックの変更は標準シェルで検査できます。アプリを起動する場合はデスクトップ用シェルを使ってください。
+[開発環境](#linuxwsl2-で開発を始める) · [プルリクエスト](#変更を提出する) · [画面試験](#実際のウィンドウで一連の操作を検査する) · [原稿の検証](#原稿ファイルを検証する) · [ビルド](#linux-と-windows-の-x64-版をビルドする)
+
+Scrinium Bib は Quarto の書誌ファイルを更新し，Word や Writer で保存した原稿を読み取ります。原稿の整形とプレビューに Word，LibreOffice，専用のアドインは不要です。文献管理のロジック，デスクトップ版，PDF ビューアにはそれぞれ独立した Cargo ワークスペースがあります。
+
+| 目的 | Nix のシェル | 主なコマンド |
+| --- | --- | --- |
+| 本体のテストと監査 | `default` または `desktop` | `mise run QA-full` |
+| アプリを起動する | `desktop` | `mise run library` |
+| GUI と PDF の検査，仮想画面での操作試験 | `desktop` | `mise run library:check`，`mise run library:e2e` |
+| 配布用のアーカイブをビルドして検査する | `cross` に自動で切り替え | `mise run dist:linux`，`mise run dist:windows` |
 
 ## Linux・WSL2 で開発を始める
 
@@ -16,6 +25,11 @@ x86_64 Linux で Nix の `nix-command` と `flakes` を有効にします。起�
 git clone https://github.com/hkrkizum/scrinium-bib.git
 cd scrinium-bib
 ./scripts/dev.nu desktop
+```
+
+シェルが開いたら，リポジトリのルートで次を実行します。
+
+```sh
 mise trust
 mise run setup:hooks
 mise run check
@@ -47,11 +61,11 @@ direnv reload
 
 direnv でプロジェクトに入ったときや `./scripts/dev.nu` で対話シェルを開いたときに，[起動バナー](../scripts/welcome.nu) が表示されます。もう一度見るには `mise run welcome` を実行してください。
 
-Rust，Python，Nushell，SQLite のバージョンは起動した環境から取得します。GPUI と wgpu は[描画診断用の Cargo.lock](../tools/gpui-probe/Cargo.lock) に記録されたバージョンです。デスクトップ用シェルでは Vulkan ローダーと Wayland クライアントのバージョンも表示します。
+Rust，Python，Nushell，SQLite のバージョンは起動した環境から取得します。GPUI と wgpu は[デスクトップ版の Cargo.lock](../tools/gpui-probe/Cargo.lock) に記録されたバージョンです。デスクトップ用シェルでは Vulkan ローダーと Wayland クライアントのバージョンも表示します。
 
 ### SHA-256 形式の Git リポジトリでの起動
 
-引数なしの `nix develop` は [ローカルの Git リポジトリを自動検出します](https://nix.dev/manual/nix/2.33/command-ref/new-cli/nix3-flake.html#path-like-syntax)。このリポジトリでは，Determinate Nix 3.17.0（Nix 2.33.3）が `flake.nix` の評価前に `unknown object format 'sha256'` で停止します。Git で追跡済みのファイルでも発生します。
+引数なしの `nix develop` は [ローカルの Git リポジトリを自動検出します](https://nix.dev/manual/nix/2.33/command-ref/new-cli/nix3-flake.html#path-like-syntax)。このリポジトリを Determinate Nix 3.17.0（Nix 2.33.3）で試したときは，`flake.nix` の評価前に `unknown object format 'sha256'` で停止しました。Git で追跡済みのファイルでも発生します。
 
 [`./scripts/dev.nu`](../scripts/dev.nu) は flake の評価に必要な設定とスクリプトだけを一時ディレクトリにコピーし，`path:` を指定して Nix を起動します。作業場所はリポジトリのルートのままです。Git の設定変更や履歴変換は不要です。
 
@@ -59,7 +73,17 @@ direnv も同じスクリプトで作った flake を使います。nix-direnv �
 
 ## 変更を提出する
 
-[開発規約](../AGENTS.md) に沿って作業ブランチを作成し，先に失敗するテストか再現手順を用意します。修正後は `mise run QA-full` を実行し，GUI の変更には [デスクトップ版の検査](#デスクトップ版を起動して検査する) も行います。テストデータには架空の文献を使ってください。
+[開発規約](../AGENTS.md) に沿って作業ブランチを作成し，先に失敗するテストか再現手順を用意します。テストデータには架空の文献を使ってください。
+
+**`QA-full` だけでは GUI と PDF のテストや画面操作の E2E は実行されません。** [GitHub Actions の Build](../.github/workflows/build.yml) の checks ジョブと同じ検査を行うには，デスクトップ用シェルで次の順に実行します。CI では日本語 PDF の検査用に `fonts-noto-cjk` もインストールします。
+
+```sh
+mise run QA-full
+mise run library:check
+mise run library:e2e
+```
+
+文書だけを変更したときは `mise run QA` で表記や書式を確認できます。Quarto CLI による[実際の出力試験](#quarto-で文献の対応を確認する)や，LibreOffice による[原稿の再読込](#原稿ファイルを検証する)は個別に実行します。
 
 ### コミット前の検査
 
@@ -71,14 +95,14 @@ direnv も同じスクリプトで作った flake を使います。nix-direnv �
 
 ### プルリクエストを作成する
 
-変更を作業ブランチにコミットし，`main` への反映はプルリクエスト（PR）を通してください。開発シェルには GitHub CLI が含まれます。初回は `gh auth status` で認証状態を確認し，必要に応じて `gh auth login` を実行します。
+変更を作業ブランチにコミットし，`main` への反映はプルリクエスト（PR）を通してください。以下のタスクでは `origin` の同一リポジトリ内で作成元とマージ先を選びます。開発シェルには GitHub CLI が含まれます。初回は `gh auth status` で認証状態を確認し，必要に応じて `gh auth login` を実行します。
 
 ```nu
 mise run PR
 ```
 
 1. 作成元を検索して選びます。ローカルとリモートで内容が異なる場合は `topic` と `origin/topic` を区別します。`main` は作成元に選べません。
-2. マージ先を選びます。先頭は `origin/main` です。新規コミットがない場合や，同じ組み合わせの PR が開いている場合はここで終了します。
+2. マージ先を選びます。先頭は `origin` の `main` です。新規コミットがない場合や，同じ組み合わせの PR が開いている場合はここで終了します。
 3. [作成タスク](../scripts/create_pr.nu)が選択したコミットを一時作業ツリーに展開し，そのブランチの `mise run QA-full` を実行します。未コミットの変更は検査や提出の対象外です。リモート版を選んだ場合は，そのコードをローカルで実行してよいか確認します。信頼できるブランチを選んでください。
 4. コミット履歴から生成した下書きを確認します。Enter または `y` で Git のエディターを開き，1 行目にタイトル，次の行から本文を記入してください。`n` で編集を省略できます。
 5. 最後の確認で `y` を入力すると，必要な場合だけ作成元のコミットを push し，PR の URL を表示します。Enter で取り消せます。検査中にリモートのブランチが更新された場合は，差分を確認してから再実行してください。
@@ -87,11 +111,11 @@ mise run PR
 
 ## 本体の構成とテスト
 
-本体のワークスペースには，外部依存のない `reference-domain`，登録・一覧取得・検索を扱う `reference-application`，文献ファイルを解析する `reference-import`，引用と文献表を整形する `reference-citation`，SQLite を同梱する `reference-storage`，Word の引用フィールドと文書内の書誌を扱う `reference-word`，保存済みの原稿を処理する `reference-word-docx`，合成データで性能を測る `reference-cli` があります。テストの実行に画面，GPU，Office は不要です。Rust のバージョンとコンポーネントは Nix と Windows の rustup で [rust-toolchain.toml](../rust-toolchain.toml) を共有します。
+本体のワークスペースには，外部依存のない `reference-domain`，登録・一覧取得・検索を扱う `reference-application`，文献ファイルを解析する `reference-import`，引用と文献表を整形する `reference-citation`，SQLite を同梱する `reference-storage`，Word の引用フィールドと文書内の書誌を扱う `reference-word`，保存済み DOCX と ODT を処理する `reference-word-docx`，合成データで性能を測る `reference-cli` があります。テストの実行に画面，GPU，Office は不要です。Rust のバージョンとコンポーネントは Nix と Windows の rustup で [rust-toolchain.toml](../rust-toolchain.toml) を共有します。
 
-Nix の標準シェルとデスクトップ用シェルには `cargo-nextest` が入っています。`mise run test` では本体の単体テストと結合テストを nextest で，ドキュメントテストを Cargo で実行します。
+Nix の標準シェルとデスクトップ用シェルには `cargo-nextest` が入っています。`mise run test` は，PR 作成タスクと DOCX の構造検査を行い，本体の単体テストと結合テストを nextest で，ドキュメントテストを Cargo で実行します。
 
-PDF ビューアの描画と文字抽出は独立したワークスペース [`reference-pdf`](../crates/reference-pdf/Cargo.toml) で扱います。デスクトップ版はこのクレートを通して Hayro を使います。本体のテストや `reference-cli` のビルドには PDF 関連の依存を含めません。
+PDF ビューアの描画と文字抽出は独立したワークスペース [`reference-pdf`](../crates/reference-pdf/Cargo.toml) で扱います。デスクトップ版はこのクレートを通して Hayro を使います。本体のテストや `reference-cli` のビルドには PDF 関連の依存を含めません。本体の Rust テストだけを実行するときは次のコマンドを使います。
 
 ```sh
 cargo nextest run --locked --workspace
@@ -105,16 +129,23 @@ cargo test --locked --workspace --doc
 | `mise run` | タスクを選択。非対話時は一覧を表示 |
 | `mise run setup` | Rust，cargo-nextest，Python を確認し，メモリ上の SQLite FTS5 で日本語の trigram 検索を試す |
 | `mise run lint:yomiyasu` | 日本語の表現と Markdown の書式を検査 |
-| `mise run QA` | コードの整形と静的検査を実行 |
+| `mise run QA` | 書式の確認，静的検査，配布計画の照合を実行。自動修正は行わない |
 | `mise run check` | 環境確認，整形検査，Clippy，Mille，設定の検査，本体のテストと依存ポリシーの確認 |
 | `cargo nextest run --locked -p reference-storage --test registration` | 一時ファイルを使って文献の登録，保存，復元を検査 |
-| `cargo nextest run --locked -p reference-storage --test search` | 9 項目の検索，並べ替え，ページ分割，索引再構築を検査 |
+| `cargo nextest run --locked -p reference-storage --test search` | 検索，並べ替え，ページ分割，索引の再構築を検査 |
+| `cargo nextest run --locked -p reference-storage --test advanced --test persistent_index` | 詳細検索，PDF の有無による絞り込み，索引の永続化と更新を検査 |
 | `mise run perf:library` | [合成文献 10 万件で検索と一覧取得を計測](internal/library-results-ja.md)。一時ファイルを使い，各条件を 30 回ずつ実行 |
 | `mise run perf:styles` | デスクトップ用シェルで[引用と文献表の整形時間](internal/style-performance-ja.md)を計測 |
 | `mise run QA-full`（旧名 `QA-ci` も使用可） | `check` と `deny` を実行。本体の依存ポリシーと `audit` による RustSec 勧告・公開撤回の検査を含む。ネットワークが必要 |
-| `mise run fmt` | Rust，Nushell，TOML，YAML，Nix を整形 |
+| `mise run fmt` | Rust，Python，Nushell，TOML，YAML，Nix を整形して書き戻す |
 | `mise run build` | 本体のワークスペースをホスト向けにリリースビルド |
 | `./scripts/dev.nu check` | ディスプレイを使わず，Nix 内でツール，SQLite，描画ライブラリ，日本語フォント，WSL 用ドライバー定義を検査 |
+
+### 操作マニュアルと画面例を更新する
+
+操作や配布方法を変えたときは，[README](../README.md) と [マニュアル一覧](README.md) の該当する手順から，変更後の画面にたどり着けるか確認します。同じ版の文書には相対リンクを使い，廃止した機能の説明には当時のタグを指定します。[設計と試験の記録](internal/README.md)には検証時点の条件と結果を残します。
+
+画面例には架空の文献，原稿，保存先を使います。[画面試験](#実際のウィンドウで一連の操作を検査する)と同じく，普段使うライブラリと設定から分けてください。[画像フォルダー](images)に保存し，操作の結果が伝わる代替テキストを付けます。
 
 ### yomiyasu で文書を検査する
 
@@ -134,21 +165,22 @@ cargo test --locked --workspace --doc
 
 ## デスクトップ版を起動して検査する
 
-Linux または WSLg で `./scripts/dev.nu desktop` を開き，`mise run library` で起動します。通常の起動先は前回のライブラリです。初回に旧版の `local/scrinium.sqlite3` があれば，自動で移行します。
+Linux または WSLg で `./scripts/dev.nu desktop` を開き，`mise run library` で起動します。前回のライブラリを開く設定が有効なら，履歴の先頭を開きます。履歴が空で旧版の `local/scrinium.sqlite3` があれば，そのファイルを使います。新規作成や既存ファイルの選択については[ライブラリの管理](settings-ja.md#初めて使うとき)を参照してください。
 
-普段のデータと設定に影響を与えずに試すには，デスクトップ用シェルで次のコマンドを使ってください。
+普段のデータと設定に影響を与えずに試すには，デスクトップ用シェルで `nu` を起動し，次のコマンドを実行します。以下のパスは Cargo の出力先を変更していない場合の例です。
 
 ```nu
 mise run library:build
-let sample = mktemp --directory
+let sample = mktemp --directory | str trim | path expand
 with-env { SCRINIUM_CONFIG_DIR: ($sample | path join config) } {
     tools/gpui-probe/target/debug/scrinium-bib ($sample | path join library.sqlite3)
+    tools/gpui-probe/target/debug/scrinium-bib --open-existing ($sample | path join library.sqlite3)
 }
 ```
 
-[操作ガイド](library-guide-ja.md) の手順で文献を登録し，同じファイルを開き直して検索結果を確認します。試験中のファイルは一時ディレクトリに残ります。
+1 回目の起動で[操作ガイド](library-guide-ja.md)に従って文献を登録し，アプリを閉じます。2 回目は `--open-existing` で同じライブラリを開き，検索結果を確認します。試験中のファイルは `$sample` の一時ディレクトリに残ります。
 
-デスクトップ用シェルの `mise run library:check` は PDF と GUI の Rust テスト，Clippy，依存監査を実行します。`reference-pdf` の描画，文字選択，検索のテストと Clippy だけを実行するには `mise run pdf:check` を使います。GUI の Rust テストだけを実行する場合は次のコマンドを使います。
+デスクトップ用シェルの `mise run library:check` は PDF と GUI の Rust テスト，Clippy，依存監査を実行します。`reference-pdf` の描画，文字選択，検索のテストと Clippy だけを実行するには `mise run pdf:check` を使います。GUI のメインバイナリの Rust テストだけを実行する場合は次のコマンドを使います。
 
 ```sh
 cargo nextest run --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib
@@ -164,40 +196,15 @@ cargo nextest run --locked --manifest-path tools/gpui-probe/Cargo.toml --feature
 | [保存ビュー](../tests/test_views_e2e.py) | 表題列の幅変更と並べ替えを区別し，逆順と Ctrl+0 を試します。PDF 条件と並び順を保存して再起動後の結果を確かめます。 |
 | [文献詳細の出力](../tests/test_output_e2e.py) | NLM と APA の本文引用と参考文献をコピーして照合します。行を続けて選んだときの表示と右クリックでのタブ切り替えも確認します。 |
 | [サイドバー](../tests/test_sidebar_e2e.py) | タグの作成，割り当て，改名，移動と名前順への復帰を試します。再起動後に折りたたんだ状態でも順番を確認します。 |
-| [原稿と書き出し](../tests/test_writing_e2e.py) | 未保存の原稿を開いたまま一覧で並べ替え，再引用と引用位置ごとのページを確かめます。コピーしたキーと CSL JSON の一致，上書きの拒否を確認します。 |
-| [バックアップと復元](../tests/test_recovery_e2e.py) | 完全バックアップを作り，空でない復元先の拒否と別フォルダーへの復元を確認します。元の DB，設定，PDF を退避した上で，復元したビューと原稿を開き，添付と再生成した書誌をバイト単位で照合します。登録した元の出力先だけが書誌訂正に追随することも確かめます。 |
+| [引用リストと書き出し](../tests/test_writing_e2e.py) | 引用順，再引用とページ指定を確認し，保存したリストからプロジェクトへの転送，CSL JSON の内容，上書きの拒否を調べます。 |
+| [執筆先と引用のコピー](../tests/test_projects_e2e.py) | Quarto 書誌の作成，既存の BibTeX への追記，外部編集時の保護，[本文との照合](../tests/test_project_scan_e2e.py)を試します。DOCX と ODT は登録，再起動，引用コピーの前後で原稿が変わらないことを確認します。 |
+| [DOCX](../tests/test_word_drafts.py) と [ODT](../tests/test_odt_drafts.py) | 保存後のプレビュー更新，未登録キーの診断と修正，繰り返した引用の文献一覧，整形済みファイルと PDF の内容を確認します。 |
+| [OSS ライセンス](../tests/test_licenses_e2e.py) | 本体，引用スタイル，PDF フォントの権利表示を読み取ります。 |
+| [バックアップと復元](../tests/test_recovery_e2e.py) | 完全バックアップを作り，空でない復元先の拒否と別フォルダーへの復元を確認します。元の DB，設定，PDF を退避した上で，復元した保存ビューと引用リストを開き，添付と再生成した書誌をバイト単位で照合します。登録した元の出力先だけが書誌訂正に追随することも確かめます。 |
 | [画面のフォント](../tests/test_font_e2e.py) | 書体を検索して見本を確認し，取消と保存を試します。見出しの描画を変更前後と再起動後で比較し，未導入の書体を指定したときの表示も確認します。 |
 | [配色](../tests/test_theme_e2e.py) | ダークの選択を取り消した場合と保存した場合を比較し，再起動後の配色とライトへの復帰を確認します。 |
 
 ウィンドウの操作には描画領域 1,600 × 890 px とデスクトップ用シェルのフォントを使います。画面構成を変更したときは，失敗した操作に対応する位置と待機条件を確認してください。Windows の日本語入力，表示倍率や GPU の違いは対象の実機で確認します。
-
-### LibreOffice Writer で引用から再起動までを確認する
-
-[Writer の操作ガイド](writer-ja.md)も参照してください。拡張機能のビルドには標準開発シェル，アプリ本体のビルドと画面試験にはデスクトップ用シェルを使います。
-
-```sh
-mise run library:build
-mise run writer:package
-```
-
-出力は `tools/gpui-probe/target/debug/scrinium-bib` と `target/ScriniumWriter.oxt` です。配布用のアプリには試験用の `--writer-sample` を含めません。
-
-| タスク | 検査する範囲 |
-| --- | --- |
-| `mise run test:writer` | Writer を起動せず，重複の検出，接続が切れた場合の中止，保存した ODT の読み取りを検査します。`mise run QA-full` に含まれます |
-| `mise run writer:package` | オフラインの検査を実施し，Python UNO の拡張機能を作ります |
-| `mise run writer:live` | 専用の仮想画面で拡張機能の導入，編集，照合，保存・再起動，投稿用の複製，解除を試します |
-| `mise run writer:e2e` | Java UNO による独立した試験です。実際に Writer を起動し，見本文献の引用，文献一覧の作成と 2 回の更新，ODT の保存と再起動を検査します |
-
-製品の操作を確認する `writer:live` には LibreOffice Writer と PyUNO，Python 3.11 以降，Xvfb，xauth，xdotool が必要です。Debian 13 では `libreoffice-writer python3-uno xvfb xauth xdotool` を導入し，`/usr/bin/python3 -c "import uno"` を確認します。異なる配置では，これらの実行ファイルを含むディレクトリを `SCRINIUM_WRITER_TOOLS` で指定できます。Writer では通常のユーザープロファイルを開きません。テスト用の一時ライブラリと専用プロファイルを使用します。
-
-[文書操作](../tests/writer_live/run.py)，[アプリと Writer の連携](../tests/writer_live/lifecycle.py)，[メニューからの操作](../tests/test_writer_extension.py)を順に実行します。Writer 拡張機能の実行に Java は不要です。
-
-予備検証を再現する `writer:e2e` には LibreOffice Writer，Java UNO バインディング，Java のソースファイルを実行できる JDK 21 が必要です。Ubuntu 24.04 では `libreoffice-writer`，`liblibreoffice-java`，`openjdk-21-jdk-headless`，`fonts-noto-cjk` を導入してください。既定では PATH 上の `soffice` と `java`，`/usr/share/java/libreoffice.jar` を使用します。別の配置では，それぞれ `SCRINIUM_SOFFICE`，`SCRINIUM_JAVA`，`SCRINIUM_UNO_JAR` に絶対パスを指定できます。
-
-Java 版の試験は一時ディレクトリに専用のプロファイルと新しい文書を作ります。UNO は試験中だけループバック接続を受け付けます。通常の原稿やライブラリは使いません。書込みの応答が途切れた場合は再送せずに中止します。環境が不足しているときも試験は失敗します。最後に `PASS B3.reopen` と `PASS Writer shutdown and cleanup` を確認してください。
-
-[自動試験の実装](../tests/writer/run.py) · [GitHub Actions](../.github/workflows/writer.yml) · [検証記録](internal/writer-24-research-ja.md) · [対応範囲](internal/v0.8.x-plan-ja.md)
 
 ### Quarto で文献の対応を確認する
 
@@ -230,7 +237,7 @@ Linux または WSL2 の標準シェルで次のタスクを実行すると，Ni
 | `mise run library:build:linux` | `tools/gpui-probe/target/x86_64-unknown-linux-gnu/release/scrinium-bib` |
 | `mise run library:build:windows` | `tools/gpui-probe/target/x86_64-pc-windows-gnu/release/scrinium-bib.exe` |
 
-**配布には [cargo-dist による検証済みアーカイブ](distribution-ja.md#開発環境で検証する) を使ってください。** 配布対象は GUI の実行ファイル 1 個です。PDF を開くと同じ実行ファイルを別プロセスで起動します。フォントが埋め込まれていない日本語の PDF には，OS にインストールされた日本語フォントを使います。`reference-cli` は開発用に残してあり，`mise run perf:library` で性能を計測できます。
+**配布には [cargo-dist による検証済みアーカイブ](distribution-ja.md#開発環境で検証する) を使ってください。** 配布対象は GUI の実行ファイル 1 個です。PDF の閲覧や原稿のページ表示，PDF 出力には，同じ実行ファイルを別プロセスで起動します。フォントが埋め込まれていない日本語の PDF には，OS にインストールされた日本語フォントを使います。`reference-cli` は開発用に残してあり，`mise run perf:library` で性能を計測できます。
 
 Linux 版のリンカーは [mold](https://github.com/rui314/mold#verify-that-you-are-using-mold) です。CLI は musl と SQLite を含めて完全静的リンクにし，`readelf` で動的ローダーと共有ライブラリへの依存がないことを確認します。
 
@@ -238,7 +245,7 @@ Linux 版のリンカーは [mold](https://github.com/rui314/mold#verify-that-yo
 
 [配布用の `mise run dist:linux`](distribution-ja.md) はシステムのローダーを使い，Nix ストアへの実行時依存がないことを検査します。Windows 向けの ZIP は `mise run dist:windows` で作成できます。
 
-Windows 版は [mold が Windows の実行形式に対応していない](https://github.com/rui314/mold/discussions/1469)ため，MinGW-w64 を使います。SQLite と MinGW のランタイムは静的にリンクします。`msvcrt.dll` など Windows 標準の DLL は必要です。ビルド後に `objdump` で直接参照する DLL を調べ，[許可したシステム DLL](../scripts/build.nu) 以外を検出するとタスクは失敗します。GUI 用の Direct3D 11 シェーダーは，GPUI に付属するソースから `vkd3d-compiler` で生成します。
+Windows 版は [mold が Windows の実行形式に対応していない](https://github.com/rui314/mold/discussions/1469)ため，MinGW-w64 を使います。SQLite と MinGW のランタイムは静的にリンクします。`msvcrt.dll` など Windows 標準の DLL は必要です。ビルド後に `objdump` で直接参照する DLL を調べ，[許可したシステム DLL](../scripts/windows-imports.nu) 以外を検出するとタスクは失敗します。GUI 用の Direct3D 11 シェーダーは，GPUI に付属するソースから `vkd3d-compiler` で生成します。
 
 ## WSLg・Linux で描画を試す
 
@@ -250,7 +257,7 @@ mise run setup:desktop
 mise run gpu:gpui
 ```
 
-[診断プログラム](../tools/gpui-probe) は独立した Cargo ワークスペースです。初回は依存の取得にネットワークが必要です。メモリが足りない場合は `CARGO_BUILD_JOBS=4 mise run gpu:gpui` で並列数を抑えてください。起動後は日本語を含む小さなウィンドウを約 1 秒表示し，端末に GPUI が選んだデバイスを出力します。`software = true` は CPU 描画です。デバイス情報を取得できない場合は GPU 利用を未確認とします。
+[描画診断とデスクトップ版](../tools/gpui-probe/Cargo.toml)は同じ Cargo ワークスペースの別々のバイナリです。初回は依存の取得にネットワークが必要です。メモリが足りない場合は `CARGO_BUILD_JOBS=4 mise run gpu:gpui` で並列数を抑えてください。起動後は日本語を含む小さなウィンドウを約 1 秒表示し，端末に GPUI が選んだデバイスを出力します。`software = true` は CPU 描画です。デバイス情報を取得できない場合は GPU 利用を未確認とします。
 
 | 切り分けたいこと | コマンド |
 | --- | --- |
@@ -279,17 +286,51 @@ cargo run --locked --manifest-path tools/gpui-probe/Cargo.toml
 
 Windows ネイティブでの GPU・IME の確認は別途行います。WSL2 での描画結果と未検証項目は[開発環境の検証記録](internal/environment.md)にまとめています。
 
-## アドインなしの DOCX 執筆を検査する
+## 原稿ファイルを検証する
 
-[執筆手順](writing-ja.md#保存した-docx-を整形する) · [開発計画](internal/v0.9.x-plan-ja.md) · [WordCraft の評価](internal/docx-25-results-ja.md)
+[執筆手順](writing-ja.md#保存した-docx-と-odt-を整形する) · [開発計画](internal/v0.10.x-plan-ja.md) · [DOCX 往復試験](internal/docx-25-results-ja.md) · [本文プレビューと WordCraft の組版](internal/docx-27-preview-ja.md)
 
-`cargo nextest run --locked -p reference-word-docx` で仮引用の解析と書き出しを検査します。`mise run library:e2e` は仮想画面で Word プロジェクトの登録，再起動，引用のコピー，未解決キーの修正とプレビューの更新を試します。[独立した XML 検査](../tests/test_word_drafts.py) は，デバッグ版が出力した 3 形式の表示，引用順，識別情報とフィールドのロックを確認します。どちらも Office は不要です。
+`cargo nextest run --locked -p reference-word-docx` で仮引用の解析と書き出しを検査します。`mise run library:e2e` は仮想画面で DOCX と ODT のプロジェクトの登録，再起動，引用のコピー，未解決キーの修正とプレビューの更新を試します。[独立した XML 検査](../tests/test_word_drafts.py) は，デバッグ版が出力した 3 形式の表示，引用順，識別情報とフィールドのロックを確認します。さらに，幅 540 と 400 ピクセルのウィンドウでページの初期表示，倍率変更，設定と出力の開閉を確認します。元の幅に戻し，本文のリンクから文献詳細を開いて文献一覧も確認します。仮引用が壊れた原稿への差し替え，診断から本文への移動，修正後の自動更新も検査します。PDF は Hayro で読み直し，日本語の本文と文献の重複を確認します。これらの検査に Office は不要です。
 
-LibreOffice がある場合は次の追加試験で，Writer が作成した DOCX を処理し，各形式を再度 Writer で開きます。試験専用の一時プロファイルを使用します。必要に応じて `--soffice` で実行ファイルを指定してください。
+[ODT の検査](../tests/test_odt_drafts.py)では，書式で分かれた仮引用，未登録キー，重複しない文献一覧，PDF からの文字抽出と，元の原稿が変わらないことを確認します。デスクトップ開発シェルで次のコマンドを実行できます。
+
+```sh
+mise run library:build
+python3 -B tests/test_odt_drafts.py tools/gpui-probe/target/debug/scrinium-bib
+```
+
+LibreOffice がある場合は次の追加試験で，Writer が作成した DOCX と ODT を処理し，各形式を再度 Writer で開きます。試験専用の一時プロファイルを使用します。必要に応じて `--soffice` で実行ファイルを指定してください。
 
 ```sh
 mise run library:build
 python3 tests/test_word_drafts.py tools/gpui-probe/target/debug/scrinium-bib
+python3 -B tests/test_odt_drafts.py tools/gpui-probe/target/debug/scrinium-bib --soffice soffice
+```
+
+### 原稿のページ更新を計測する
+
+[プレビューの開発計画と計測条件](internal/v0.10.x-plan-ja.md)を参照してください。`mise run library:check` は文字位置，段組み，図表，数式，脚注，フォント，ページの優先順，履歴の読み込みを調べます。`mise run library:e2e` では仮想画面を使い，本文とページからの文献参照，文字のコピー，未登録キーの診断，検索，保存後の再描画，ウィンドウを開き直したときの位置復元を確認します。
+
+Linux のデスクトップ開発シェルで次のコマンドを実行します。合成原稿を使うため，Word，LibreOffice，既存のライブラリは不要です。
+
+```sh
+mise run library:build
+python3 -B tests/bench_word_preview.py tools/gpui-probe/target/debug/scrinium-bib
+python3 -B tests/bench_word_preview.py tools/gpui-probe/target/debug/scrinium-bib --odt
+python3 -B tests/bench_word_screen.py tools/gpui-probe/target/debug/scrinium-bib
+```
+
+- [描画プロセス](../tests/bench_word_preview.py) は，既定で DOCX，`--odt` を付けると ODT を読み込みます。起動から最初のページの画像が届くまでの時間と，同じ版の再描画時間を測ります。`--full-resolution` で高解像度を選べます。ここには引用スタイルの処理や GPUI の描画時間は含まれません。
+- [画面の計測](../tests/bench_word_screen.py) は DOCX を使います。仮想画面に幅 540 ピクセルのウィンドウを開き，原稿の置き換えから文字の変化まで，読み込み済みのページへの移動，100% 表示への変更を各 3 回測ります。表示までの時間は入力と画面の検出を含む上限値です。メモリは Linux が報告するアプリと直接の子プロセスの `RssAnon` 合計の増分で，総使用量やピーク値とは異なります。
+- 配布候補の実行ファイルを測るときは，最初の引数をそのパスに替えます。画面の計測にはさらに `--fixture-binary tools/gpui-probe/target/debug/scrinium-bib` を指定します。試験用の執筆先を作るコマンドはデバッグ版にだけ含まれます。比較時は他のビルドを止め，画面幅，フォント，ビルド種別を揃えます。
+
+上の手順でデバッグ版を用意すると，次のコマンドでリリース版を計測できます。
+
+```sh
+cargo build --locked --release --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib
+python3 -B tests/bench_word_preview.py tools/gpui-probe/target/release/scrinium-bib
+python3 -B tests/bench_word_preview.py tools/gpui-probe/target/release/scrinium-bib --odt
+python3 -B tests/bench_word_screen.py tools/gpui-probe/target/release/scrinium-bib --fixture-binary tools/gpui-probe/target/debug/scrinium-bib
 ```
 
 ### 保存した Word 原稿を比較する
@@ -316,9 +357,12 @@ python3 -B tests/test_word_ooxml.py --check trial.docx
 
 ## OSS ライセンスの更新
 
-GUI のビルド時に [notices.py](../tools/gpui-probe/notices.py) が，対象 OS の Cargo 依存関係をオフラインで読み，本文を圧縮して実行ファイルに組み込む。画面を閉じると展開した一覧は解放される。GUI を起動せずに `scrinium-bib --licenses-json` の標準出力からも取得できる。
+GUI のビルド時に [notices.py](../tools/gpui-probe/notices.py) が，対象 OS の Cargo 依存関係をオフラインで読み，権利表示を圧縮して実行ファイルに組み込みます。GUI を起動せずに `scrinium-bib --licenses-json` の標準出力からも取得できます。
 
-- 本体の `LICENSE` と CSL の `NOTICE.txt` を収録する。Hayro を更新するときは，各クレートのライセンスに加えて，Foxit 標準フォント，Adobe CMap，ICC プロファイルの出典と権利表示を確認する。Kurbo 由来のコードや PDF.js，Apache PDFBox，OpenJPEG からの移植部分の表示も見直し，[権利表示のテスト](../tests/test_notices.py)と[配布物の検査](../tests/test_distribution.py)を更新する。
-- Rust の通常依存をたどり，ビルド専用と手続きマクロを除く。各クレートのルートにあるライセンス，権利表示，manifest で指定したファイルを収録する。本文が見つからない場合は [supplemental.json](../tools/gpui-probe/supplemental.json) の同名・同版の記録を使う。登録がなければビルドが失敗するので，公開元の該当版の原文と URL を確認して追加する。
-- MPL 2.0 の第 3.2 条に対応するため，`option-ext` はライセンスに加えて同じ版のソース，元の Cargo マニフェスト，配布元の URL を収録する。更新時はソースの構成を再確認する。
-- `mac 0.1.1` と `seahash 4.1.0` には個別の本文が含まれない。Cargo の著者情報と SPDX の標準文であることを明記した。依存の更新時は個別の著作権表示，内部に同梱された別のソフトウェア，フォント等の追加条件も確認する。
+`mise run dist:plan` は[権利表示のテスト](../tests/test_notices.py)と引用スタイルの帰属表示の照合を行います。配布候補では[実行ファイルからの読み出し](distribution-ja.md#実行ファイル単体で検査する)も確認します。
+
+- WordCraft と craft-libs の更新時は，デスクトップ版の [Cargo.toml](../tools/gpui-probe/Cargo.toml) で固定したリビジョンと `notices.py` の `WORKSPACES` を照合します。両プロジェクトのライセンスと `NOTICE`，WordCraft の同梱フォント 4 系統の OFL，krilla のライセンスと ICC プロファイルの表示を確認します。
+- 本体の `LICENSE` と CSL の `NOTICE.txt` を収録します。Hayro を更新するときは，各クレートのライセンスに加えて，Foxit 標準フォント，Adobe CMap，ICC プロファイルの出典と権利表示を確認します。Kurbo 由来のコードや PDF.js，Apache PDFBox，OpenJPEG からの移植部分の表示も見直し，[権利表示のテスト](../tests/test_notices.py)と[配布物の検査](../tests/test_distribution.py)を更新します。
+- Rust の通常依存をたどり，ビルド専用と手続きマクロを除きます。各クレートのルートにあるライセンス，権利表示，manifest で指定したファイルを収録します。本文が見つからない場合は [supplemental.json](../tools/gpui-probe/supplemental.json) の同名・同版の記録を使います。登録がなければビルドが失敗するので，公開元の該当版の原文と URL を確認して追加します。
+- MPL 2.0 の第 3.2 条に対応するため，`option-ext` はライセンスに加えて同じ版のソース，元の Cargo マニフェスト，配布元の URL を収録します。更新時はソースの構成を再確認します。
+- `mac 0.1.1` と `seahash 4.1.0` には個別の本文が含まれません。Cargo の著者情報と SPDX の標準文であることを明記しています。依存の更新時は個別の著作権表示，内部に同梱された別のソフトウェア，フォント等の追加条件も確認します。

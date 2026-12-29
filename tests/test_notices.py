@@ -12,6 +12,110 @@ import notices
 
 
 class Notices(unittest.TestCase):
+    def test_wordcraft_embeds_workspace_terms_and_four_font_licenses(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            crate = root / "crates/fonts"
+            crate.mkdir(parents=True)
+            rev = "e059dd7ec2d5477a367195d7789ad085a39a8368"
+            pkg = {
+                "id": "wordcraft-fonts@0.22.0",
+                "name": "wordcraft-fonts",
+                "version": "0.22.0",
+                "source": f"git+https://github.com/storytold/wordcraft?rev={rev}#{rev}",
+                "manifest_path": str(crate / "Cargo.toml"),
+                "targets": [{"kind": ["lib"]}],
+                "license": "MIT OR Apache-2.0",
+                "license_file": None,
+            }
+            graph = {
+                "resolve": {
+                    "root": pkg["id"],
+                    "nodes": [{"id": pkg["id"], "deps": []}],
+                },
+                "packages": [pkg],
+            }
+            (root / "LICENSE-MIT").write_text("WordCraft MIT")
+            (root / "LICENSE-APACHE").write_text("WordCraft Apache")
+            (root / "NOTICE").write_text("WordCraft credits")
+            fonts = root / "assets/fonts"
+            fonts.mkdir(parents=True)
+            for family in ["Inter", "SourceSans3", "SourceSerif4", "JetBrainsMono"]:
+                (fonts / f"OFL-{family}.txt").write_text(f"Terms for {family}")
+            entries = dict(notices.entries(graph))
+            terms = entries["wordcraft-fonts 0.22.0 - MIT OR Apache-2.0"]
+            self.assertIn("WordCraft MIT", terms)
+            self.assertIn("WordCraft Apache", terms)
+            self.assertEqual(entries["wordcraft - NOTICE"], "WordCraft credits")
+            for family in [
+                "Inter",
+                "JetBrains Mono",
+                "Source Sans 3",
+                "Source Serif 4",
+            ]:
+                self.assertIn(f"wordcraft-fonts 0.22.0 - {family} - OFL-1.1", entries)
+            for family in ["Inter", "SourceSans3", "SourceSerif4", "JetBrainsMono"]:
+                self.assertIn(f"Terms for {family}", entries.values())
+            (fonts / "OFL-Inter.txt").write_text(" ")
+            with self.assertRaises(ValueError):
+                list(notices.entries(graph))
+            pkg["source"] = pkg["source"].replace(rev, "unreviewed")
+            with self.assertRaises(ValueError):
+                notices.crate_text(pkg)
+
+    def test_craft_libraries_keep_own_notices_and_vendored_krilla_terms(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4"
+            crate = root / "crates/image-codecs"
+            crate.mkdir(parents=True)
+            (root / "LICENSE-MIT").write_text("Craft MIT")
+            (root / "LICENSE-APACHE").write_text("Craft Apache")
+            (crate / "NOTICE").write_text("JPEG terms")
+            pkg = {
+                "name": "craft-image-codecs",
+                "version": "0.1.0",
+                "source": f"git+https://github.com/storytold/craft-libs?rev={rev}#{rev}",
+                "manifest_path": str(crate / "Cargo.toml"),
+                "license_file": None,
+            }
+            for text in ("Craft MIT", "Craft Apache", "JPEG terms"):
+                self.assertIn(text, notices.crate_text(pkg))
+            krilla = root / "vendor/krilla"
+            krilla.mkdir(parents=True)
+            pkg.update(
+                name="krilla", version="0.8.2", manifest_path=str(krilla / "Cargo.toml")
+            )
+            terms = root / "licenses/pdf-writer"
+            terms.mkdir(parents=True)
+            (terms / "LICENSE_MIT").write_text("Krilla MIT")
+            (terms / "LICENSE_APACHE").write_text("Krilla Apache")
+            (terms / "LICENSE-ICC.txt").write_text("Clinton Ingram CC0")
+            self.assertIn("Krilla MIT", notices.crate_text(pkg))
+            self.assertNotIn("Craft MIT", notices.crate_text(pkg))
+            self.assertIn(
+                "Clinton Ingram CC0", dict(notices.asset_notices(pkg)).values()
+            )
+
+    def test_wordcraft_registry_dependencies_preserve_upstream_credits(self):
+        self.assertIn(
+            "0a81fd6928ea3b33c8cd484aa4575d50ffb98012",
+            notices.supplemental("alloc-stdlib 0.3.0"),
+        )
+        wuff = notices.supplemental("wuff 0.2.10")
+        for credit in [
+            "WOFF2 Authors",
+            "Nico Burns",
+            "2014 Google Inc.",
+            "2015 Google Inc.",
+        ]:
+            self.assertIn(credit, wuff)
+        pkg = {"name": "hayro-jpeg2000", "version": "0.3.5"}
+        self.assertIn(
+            "Universite catholique de Louvain",
+            dict(notices.port_notices(pkg))["hayro-jpeg2000 0.3.5 - OpenJPEG"],
+        )
+
     def test_vendored_linux_dbus_license_is_included(self):
         root = notices.HERE.parents[1] / "third_party/zbus"
         pkg = {

@@ -1,6 +1,6 @@
-//! A Word project authorizes lookup by its own published keys, never by a
-//! free-form search of the current library or by a path embedded in a DOCX.
-use super::{Preview, Result, comparison, label, message, prepare};
+//! A manuscript project authorizes lookup by its own published keys, never by a
+//! free-form search of the current library or by a path embedded in the document.
+use super::{Preview, Result, comparison, label, message, prepare, reading::Reading};
 use crate::styles::projects::{self, Project};
 use reference_citation::quarto;
 use reference_storage::SqliteStore;
@@ -22,7 +22,7 @@ pub(crate) struct Target {
 
 impl Target {
     pub(crate) fn new(db: PathBuf, project: Project) -> Option<Self> {
-        project.is_word().then_some(())?;
+        project.is_manuscript().then_some(())?;
         Some(Self {
             db,
             name: project.name,
@@ -41,7 +41,7 @@ impl Target {
             .projects
             .into_iter()
             .find(|p| {
-                p.is_word()
+                p.is_manuscript()
                     && p.path == self.path
                     && p.name == self.name
                     && p.word_identity.as_ref() == Some(&self.identity)
@@ -82,13 +82,20 @@ impl Target {
     }
 
     pub(crate) fn inspect(&self, project: Project, style: &str, locale: &str) -> Result<Preview> {
-        let draft = Draft::open(&self.path).map_err(message)?;
+        let (draft, paragraphs) = Draft::preview(&self.path).map_err(message)?;
         let keys = draft
             .sites()
             .iter()
             .flat_map(|s| s.keys.iter().cloned())
             .collect::<BTreeSet<_>>();
         let works = self.resolve(&project, &keys)?;
+        let ids = project
+            .keys
+            .iter()
+            .zip(&project.ids)
+            .filter(|(k, _)| works.contains_key(*k))
+            .map(|(k, id)| (k.as_str(), *id))
+            .collect::<HashMap<_, _>>();
         let missing = keys
             .iter()
             .filter(|k| !works.contains_key(*k))
@@ -98,7 +105,7 @@ impl Target {
             .iter()
             .filter(|k| !keys.contains(*k))
             .collect::<Vec<_>>();
-        let summary = format!(
+        let mut summary = format!(
             "{} {}    {} {}",
             label("unknown"),
             missing.len(),
@@ -106,8 +113,14 @@ impl Target {
             unused.len()
         );
         let unused_names = list(&unused);
-        if keys.is_empty() || !missing.is_empty() {
-            let mut after = if keys.is_empty() {
+        let syntax = paragraphs.iter().map(|p| p.issues.len()).sum::<usize>();
+        if syntax > 0 {
+            summary.push_str(&format!("    {} {syntax}", label("marker-error")));
+        }
+        if keys.is_empty() || !missing.is_empty() || syntax > 0 {
+            let mut after = if syntax > 0 && missing.is_empty() {
+                label("marker-help").to_owned()
+            } else if keys.is_empty() {
                 label("draft-empty").to_owned()
             } else {
                 format!(
@@ -121,24 +134,37 @@ impl Target {
                 after.push_str(&format!("\n\n{}\n{unused_names}", label("unused")));
             }
             return Ok(Preview {
+                reading: Some(Reading::new(paragraphs, draft.sites(), &ids, None)),
                 before: comparison(draft.sites().iter().map(|s| s.text.clone()), String::new()),
                 after,
                 counts: (draft.sites().len(), works.len()),
                 report: summary,
                 allowed: vec![],
                 doc: None,
+                original: Some(draft.proof()),
                 layout: None,
                 recovery: None,
                 draft: true,
             });
         }
+        let sites = draft.sites().to_vec();
+        let original = draft.proof();
         let doc = draft.bind(&works).map_err(message)?;
         let binding = Binding {
             target: self.clone(),
-            project,
+            project: project.clone(),
             works,
         };
         let mut preview = prepare(doc, style, locale, Some(binding))?;
+        if preview.layout.is_none() {
+            preview.original = Some(original);
+        }
+        preview.reading = Some(Reading::new(
+            paragraphs,
+            &sites,
+            &ids,
+            preview.layout.as_ref().map(|layout| &layout.rendered),
+        ));
         let mut lines = vec![summary];
         if !unused_names.is_empty() {
             lines.push(unused_names);

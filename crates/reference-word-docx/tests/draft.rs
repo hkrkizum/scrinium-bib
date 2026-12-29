@@ -113,6 +113,72 @@ fn rejects_unsafe_boundaries_and_markers_in_secondary_stories() -> Test {
     Ok(())
 }
 
+#[test]
+fn page_proof_reads_only_the_checked_draft_even_before_binding() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("edited.docx");
+    for body in ["", "[@Unknown]", "[@Incomplete"] {
+        draft(&path, &paragraph(body), &[])?;
+        let bytes = fs::read(&path)?;
+        let (draft, _) = Draft::preview(&path)?;
+        let proof = draft.proof();
+        drop(draft);
+        assert_eq!(proof.read()?, bytes);
+        let mut changed = bytes;
+        changed[0] ^= 1;
+        fs::write(&path, &changed)?;
+        assert_eq!(proof.read(), Err(Error::Changed));
+        assert_eq!(fs::read(&path)?, changed);
+    }
+    Ok(())
+}
+
+#[test]
+fn raw_proof_excludes_concealed_prose_even_when_the_renderer_ignores_word_flags() -> Test {
+    use std::io::{Cursor, Read};
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("hidden.docx");
+    let body = "<w:p><w:r><w:rPr><w:webHidden/></w:rPr><w:t>secret</w:t></w:r><w:r><w:t>readable [@Unknown]</w:t></w:r></w:p>";
+    draft(&path, body, &[])?;
+    let original = fs::read(&path)?;
+    let (draft, _) = Draft::preview(&path)?;
+    let mut zip = zip::ZipArchive::new(Cursor::new(draft.proof().read()?))?;
+    let mut text = String::new();
+    zip.by_name(DOC)?.read_to_string(&mut text)?;
+    assert!(text.contains("readable [@Unknown]") && !text.contains("secret"));
+    assert_eq!(fs::read(&path)?, original);
+    Ok(())
+}
+
+#[test]
+fn rendering_masks_hidden_text_without_removing_it_from_submission_copies() -> Test {
+    use reference_word_docx::{Rendered, Run};
+    use std::io::{Cursor, Read};
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("original.docx");
+    let output = dir.path().join("submission.docx");
+    let body = "<w:p><w:r><w:rPr><w:specVanish/></w:rPr><w:t>secret</w:t></w:r><w:r><w:t>readable [@B]</w:t></w:r></w:p>";
+    draft(&path, body, &[])?;
+    let doc = Draft::open(&path)?.bind(&binding::library()?)?;
+    let run = |text: &str| {
+        vec![Run {
+            text: text.into(),
+            ..Run::default()
+        }]
+    };
+    let rendered = Rendered {
+        citations: vec![run("(1)")],
+        bibliography: vec![run("Reference")],
+    };
+    doc.submission_rendered_copy(&output, &rendered)?;
+    assert!(binding::part(&output, DOC)?.contains("secret"));
+    let mut zip = zip::ZipArchive::new(Cursor::new(doc.submission_bytes(&rendered)?))?;
+    let mut text = String::new();
+    zip.by_name(DOC)?.read_to_string(&mut text)?;
+    assert!(text.contains("readable") && text.contains("(1)") && !text.contains("secret"));
+    Ok(())
+}
+
 #[path = "draft/binding.rs"]
 mod binding;
 
@@ -137,3 +203,9 @@ mod output;
 
 #[path = "draft/complex.rs"]
 mod complex;
+
+#[path = "draft/preview.rs"]
+mod preview;
+
+#[path = "draft/odt.rs"]
+mod odt;

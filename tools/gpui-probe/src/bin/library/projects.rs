@@ -107,15 +107,15 @@ impl Writing {
 }
 
 impl LibraryView {
-    /// A loaded manuscript to pass to the Word preview window.
-    pub(crate) fn active_word_project(&self) -> Option<store::Project> {
+    /// A loaded manuscript to pass to the shared preview window.
+    pub(crate) fn active_manuscript_project(&self) -> Option<store::Project> {
         if self.writing.changing || self.writing.error.is_some() {
             return None;
         }
         self.writing
             .catalog
             .active()
-            .filter(|p| p.is_word())
+            .filter(|p| p.is_manuscript())
             .cloned()
     }
 
@@ -230,7 +230,7 @@ impl LibraryView {
                         .writing
                         .catalog
                         .active()
-                        .is_some_and(store::Project::is_word)
+                        .is_some_and(store::Project::is_manuscript)
                     {
                         "project-word-added"
                     } else {
@@ -272,7 +272,7 @@ impl LibraryView {
         let wide = window.viewport_size().width >= px(1400.);
         let narrow = Self::narrow(window);
         let current = writing.catalog.active();
-        let word = current.is_some_and(store::Project::is_word);
+        let manuscript = current.is_some_and(store::Project::is_manuscript);
         let title = if writing.changing {
             label("project-busy")
         } else if writing.error.is_some() {
@@ -356,7 +356,7 @@ impl LibraryView {
                 }
                 menu = menu.separator();
                 if let Some(p) = projects.active() {
-                    if p.is_word() {
+                    if p.is_manuscript() {
                         let view = owner.clone();
                         menu = menu.item(PopupMenuItem::new(label("project-word-open")).on_click(
                             move |_, _, cx| {
@@ -383,7 +383,7 @@ impl LibraryView {
                         );
                     }
                 }
-                let docx = owner.clone();
+                let manuscript = owner.clone();
                 let new = owner.clone();
                 let reload = owner.clone();
                 let existing = owner.clone();
@@ -394,7 +394,8 @@ impl LibraryView {
                 ))
                 .item(PopupMenuItem::new(label("project-word-start")).on_click(
                     move |_, window, cx| {
-                        docx.update(cx, |this, cx| this.create_word_project(window, cx));
+                        manuscript
+                            .update(cx, |this, cx| this.create_manuscript_project(window, cx));
                     },
                 ))
                 .item(PopupMenuItem::new(label("project-existing")).on_click(
@@ -434,7 +435,7 @@ impl LibraryView {
                         .small()
                         .primary()
                         .label(label("copy-citation"))
-                        .tooltip(label(if word {
+                        .tooltip(label(if manuscript {
                             "project-word-copy"
                         } else {
                             "project-copy-help"

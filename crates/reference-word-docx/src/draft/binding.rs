@@ -2,7 +2,7 @@
 //! Never reinterpret a project alias as a Word instruction or as XML.
 use super::{BAD, Cut, Draft, Error, Result, Site, W, kind};
 use crate::{
-    Document,
+    Document, Field,
     fields::escape,
     package::{self, DOC},
 };
@@ -18,12 +18,16 @@ impl Draft {
     /// document keeps the original file digest for conflict detection. Its
     /// initial field displays show the markers for side-by-side review.
     pub fn bind(self, works: &HashMap<String, Work>) -> Result<Document> {
+        if self.scan.issues != 0 {
+            return Err(BAD);
+        }
         let sites = &self.scan.sites;
         if sites.is_empty() {
             return Err(Error::Unresolved);
         }
         let mut tags = HashMap::new();
-        let mut sources = String::new();
+        let mut sources = Vec::new();
+        let mut source_bytes = 0;
         let mut used = HashSet::new();
         let mut library = None;
         for key in sites.iter().flat_map(|s| &s.keys) {
@@ -39,13 +43,31 @@ impl Draft {
             }
             library = Some(record.library_id);
             let tag = format!("SCR{}", record.reference_id.0);
-            sources.push_str(&work.source_xml(&tag, None).map_err(|_| Error::Unresolved)?);
-            if sources.len() > package::MAX_XML {
+            let xml = work.source_xml(&tag, None).map_err(|_| Error::Unresolved)?;
+            source_bytes += xml.len();
+            sources.push(xml);
+            if source_bytes > package::MAX_XML {
                 return Err(Error::TooLarge);
             }
             tags.insert(key.as_str(), tag);
         }
         let mut doc = self.document;
+        if doc.is_odt() {
+            // The same verified CSL input as DOCX, never written to an ODT.
+            doc.inventory.sources = sources;
+            for site in sites {
+                let cite = citation(site, &tags)?;
+                doc.inventory.citations.push(Field {
+                    code: cite.code(),
+                    tags: cite.tags,
+                    text: site.text.clone(),
+                    locked: false,
+                });
+            }
+            doc.odt_cuts = Some(self.scan.cuts);
+            doc.verify()?;
+            return Ok(doc);
+        }
         let original = doc.parts.clone();
         let old = package::text(&doc.parts, DOC)?;
         let mut out = String::with_capacity(old.len());
@@ -71,9 +93,13 @@ impl Draft {
         }
         out.push_str(&old[offset..]);
         package::replace(&mut doc.parts, DOC, out)?;
-        doc.state.insert_sources(&mut doc.parts, &sources)?;
+        doc.state
+            .insert_sources(&mut doc.parts, &sources.concat())?;
         let mut result = Document::from_parts(doc.path, doc.parts, doc.digest)?;
-        result.draft_parts = Some(original);
+        result.draft_parts = Some(super::Original {
+            parts: original,
+            concealed: self.scan.concealed,
+        });
         result.verify()?;
         if result.inventory.citations.len() != sites.len() {
             return Err(BAD);
@@ -82,7 +108,7 @@ impl Draft {
     }
 }
 
-fn field(out: &mut String, site: &Site, tags: &HashMap<&str, String>) -> Result<()> {
+fn citation(site: &Site, tags: &HashMap<&str, String>) -> Result<Citation> {
     let tags = site
         .keys
         .iter()
@@ -92,7 +118,11 @@ fn field(out: &mut String, site: &Site, tags: &HashMap<&str, String>) -> Result<
         page: site.page.clone().unwrap_or_default(),
         ..Options::default()
     };
-    let code = Citation::new(tags, options).map_err(|_| BAD)?.code();
+    Citation::new(tags, options).map_err(|_| BAD)
+}
+
+fn field(out: &mut String, site: &Site, tags: &HashMap<&str, String>) -> Result<()> {
+    let code = citation(site, tags)?.code();
     out.push_str(&format!(r#"<w:r xmlns:w="{W}"><w:fldChar w:fldCharType="begin"/></w:r><w:r xmlns:w="{W}"><w:instrText xml:space="preserve">{}</w:instrText></w:r><w:r xmlns:w="{W}"><w:fldChar w:fldCharType="separate"/></w:r><w:r xmlns:w="{W}"><w:t>{}</w:t></w:r><w:r xmlns:w="{W}"><w:fldChar w:fldCharType="end"/></w:r>"#,escape(&code),escape(&site.text)));
     Ok(())
 }

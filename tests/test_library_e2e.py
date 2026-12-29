@@ -254,11 +254,17 @@ class Desktop:
 def check_retired_commands(binary):
     # A stale installation must not launch the library or treat an option as
     # the path of a new database. Refuse it even without a desktop session.
-    for command in ("--word-pick", "--word-picker-preview"):
+    for command in (
+        "--word-pick",
+        "--word-picker-preview",
+        "--writer",
+        "--writer-sample",
+    ):
         result = subprocess.run(
             [binary, command],
             check=False,
             env={**os.environ, "GPUI_HEADLESS": "1"},
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=10,
         )
@@ -269,6 +275,7 @@ def check_retired_commands(binary):
 def run():
     from test_font_e2e import exercise_font
     from test_licenses_e2e import exercise_licenses
+    from test_odt_drafts import exercise_odt
     from test_output_e2e import exercise_output
     from test_projects_e2e import exercise_projects
     from test_recovery_e2e import exercise_recovery, exercise_updates
@@ -276,6 +283,8 @@ def run():
     from test_theme_e2e import exercise_theme
     from test_word_documents import exercise_documents, exercise_panel
     from test_word_drafts import exercise_draft_panel, exercise_drafts
+    from test_word_find import exercise_find
+    from test_word_scroll import exercise_scroll
     from test_writing_e2e import exercise_writing
 
     desktop = Desktop(sys.argv[1])
@@ -298,6 +307,9 @@ def run():
         exercise_documents(desktop.binary, Path.home())
         exercise_drafts(desktop.binary, Path.home() / "add-in-free")
         exercise_draft_panel(desktop, Path.home() / "add-in-free")
+        exercise_find(desktop, Path.home() / "add-in-free")
+        exercise_scroll(desktop, Path.home() / "add-in-free")
+        exercise_odt(desktop, Path.home() / "odt-draft")
         exercise_output(desktop)
         exercise_licenses(desktop)
         exercise_sidebar(desktop)
@@ -308,10 +320,11 @@ def run():
         exercise_updates(desktop)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binary", type=Path)
-    args = parser.parse_args()
+def private_display(binary, run_tests, *, framebuffer=False, extra_args=()):
+    """Re-enter this CLI only inside a fresh Xvfb and a temporary user profile."""
+    script = str(Path(sys.argv[0]).resolve(strict=True))
+    if os.environ.pop("SCRINIUM_XVFB_ENTRY", None) == script:
+        return run_tests()
     with TemporaryDirectory() as tmp:
         # Neither a developer's library nor their display or clipboard is accessible
         # via the inherited session. Only forward the Nix runtime dependencies.
@@ -321,6 +334,7 @@ def main():
         }
         env.update(
             HOME=tmp,
+            SCRINIUM_XVFB_ENTRY=script,
             SCRINIUM_CONFIG_DIR=f"{tmp}/scrinium",
             XDG_CONFIG_HOME=f"{tmp}/config",
             XDG_CACHE_HOME=f"{tmp}/cache",
@@ -330,24 +344,35 @@ def main():
             XDG_SESSION_TYPE="x11",
             VK_DRIVER_FILES=os.environ["SCRINIUM_TEST_VULKAN"],
             PYTHONDONTWRITEBYTECODE="1",
+            PYTHONUNBUFFERED="1",
             LC_ALL="C.UTF-8",
         )
+        server = "-screen 0 1602x911x24 -nolisten tcp -noreset"
+        if framebuffer:
+            server += f" -fbdir {tmp}"
         result = subprocess.run(
             [
                 "xvfb-run",
                 "--auto-display",
                 "-s",
-                "-screen 0 1602x911x24 -nolisten tcp -noreset",
+                server,
                 sys.executable,
-                "-c",
-                "from test_library_e2e import run; run()",
-                args.binary.resolve(strict=True),
+                script,
+                binary.resolve(strict=True),
+                *extra_args,
             ],
             cwd=Path(__file__).resolve().parent,
             env=env,
             check=False,
         )
         return result.returncode
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    args = parser.parse_args()
+    return private_display(args.binary, run)
 
 
 if __name__ == "__main__":

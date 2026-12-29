@@ -13,7 +13,10 @@ def exercise_scan(desktop, bibliography):
 
     def missing_key():
         rgb = desktop.pixels(432, 401, 68, 15)
-        return any(red - blue > 75 for red, blue in zip(rgb[::3], rgb[2::3]))
+        # While the scan is pending the file path occupies this same area.
+        # Its subpixel antialiasing can be orange, but not the saturated red
+        # of the unknown-key label in the first result.
+        return any(red - green > 125 for red, green in zip(rgb[::3], rgb[1::3]))
 
     # The bibliography tab opens the active writing project. Both paths are
     # relative to its output directory, which differs from the library root.

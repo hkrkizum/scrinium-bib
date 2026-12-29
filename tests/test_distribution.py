@@ -170,6 +170,8 @@ def check_bundle(root, work):
     ):
         require(data.find(b"word-standard\t") >= 0, "Missing Word standard DOCX menu")
         require(data.find(b"project-word-start\t") >= 0, "Missing Word project menu")
+        require(data.find(b"preview-body\t") >= 0, "Missing live Word preview")
+        require(data.find(b"preview-pages\t") >= 0, "Missing WordCraft rendering")
         require(data.find(b"draft-standard\t") >= 0, "Missing draft export option")
         for marker in (
             b"ScriniumEditButton",
@@ -177,11 +179,93 @@ def check_bundle(root, work):
             b"--word-pick",
             b"word-setup-title\t",
             b"scrinium_word.dll",
+            b"SCRINIUM_WRITER_LIBRARY",
         ):
-            require(data.find(marker) < 0, "Unexpected Word preview in release package")
+            require(
+                data.find(marker) < 0, "Unexpected retired Office command in package"
+            )
     check_notices(gui, work)
     check_citation_styles(gui, work)
     check_pdf_worker(gui, work)
+    check_docx_worker(gui, work)
+    from test_odt_drafts import check_odt_worker
+
+    check_odt_worker(gui)
+
+
+def check_docx_worker(gui, work):
+    # Both modes must work from the single executable on a clean host.
+    from test_word_drafts import write_draft
+
+    path = work / "sample.docx"
+    write_draft(path)
+    data = path.read_bytes()
+    path.unlink()
+
+    def run(mode, source):
+        return subprocess.run(
+            [gui, "--docx-page-worker", mode],
+            check=False,
+            input=source,
+            cwd=work,
+            capture_output=True,
+            timeout=45,
+        )
+
+    page = run("0", data)
+    require(page.returncode == 0, "WordCraft did not return a page")
+    count, width, height, points = struct.unpack("<IIIf", page.stdout[:16])
+    require(500 < points < 700, "Missing page width in points")
+    require(count == 1 and width > 0 and height > 0, "Wrong DOCX geometry")
+    require(len(page.stdout) == 16 + width * height * 4, "Truncated DOCX page")
+    require(min(page.stdout[16:]) < 160, "Blank DOCX proof")
+    pdf = run("pdf", data)
+    require(pdf.returncode == 0 and pdf.stdout.startswith(b"%PDF-"), "Missing PDF")
+    # Request different pages from one layout and verify framing after each
+    # raster. The last index should clamp to the end of a shortened document.
+    write_draft(
+        path,
+        extra="<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>Last page</w:t></w:r></w:p>",
+    )
+    source = path.read_bytes()
+    path.unlink()
+    commands = struct.pack("<I", len(source)) + source + struct.pack("<III", 0, 1, 1000)
+    result = run("stream", commands)
+    require(result.returncode == 0, "WordCraft did not accept a persistent session")
+    stream = BytesIO(result.stdout)
+    (length,) = struct.unpack("<I", stream.read(4))
+    require(0 < length <= 32 * 1024 * 1024, "Unbounded page map")
+    atlas = BytesIO(stream.read(length))
+    pages, paragraphs = struct.unpack("<II", atlas.read(8))
+    require(pages == 2, "Missing page layout")
+    lines = []
+    for _ in range(paragraphs):
+        (length,) = struct.unpack("<I", atlas.read(4))
+        lines.append(atlas.read(length).decode("utf-8"))
+    require("Last page" in lines, "Missing page text")
+    widths = []
+    for _ in range(pages):
+        width, height, runs = struct.unpack("<ffI", atlas.read(12))
+        require(width > 0 and height > 0 and runs > 0, "Empty page map")
+        widths.append(width)
+        require(len(atlas.read(28 * runs)) == 28 * runs, "Short page map")
+    require(not atlas.read(), "Surplus map data")
+    pixels = []
+    for index in (0, 1, 1):
+        count, w, h, pt = struct.unpack("<IIIf", stream.read(16))
+        require(count == 2 and 0 < max(w, h) <= 3072, "Bad streamed page size")
+        require(abs(pt - widths[index]) < 0.01, "Stale page map")
+        raster = stream.read(w * h * 4)
+        require(len(raster) == w * h * 4 and min(raster) < 160, "Blank page")
+        pixels.append(raster)
+    require(pixels[0] != pixels[1] == pixels[2], "Wrong page after navigation")
+    require(not stream.read(), "Surplus bytes after the last page")
+    oversized = run("stream", struct.pack("<I", 2**32 - 1))
+    require(
+        oversized.returncode != 0 and not oversized.stdout, "Allowed oversized DOCX"
+    )
+    bad = run("0", b"invalid input")
+    require(bad.returncode != 0 and not bad.stdout, "Accepted invalid DOCX")
 
 
 def check_pdf_worker(gui, work):
@@ -237,5 +321,5 @@ if __name__ == "__main__":
         print("Citation attribution checks passed")
     else:
         with TemporaryDirectory() as work:
-            check_bundle(root, work)
-        print("Citation styles, attribution and PDF worker checks passed")
+            check_bundle(root, Path(work))
+        print("Citation styles, attribution, PDF, DOCX and ODT worker checks passed")

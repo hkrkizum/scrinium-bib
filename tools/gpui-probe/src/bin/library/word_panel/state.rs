@@ -17,6 +17,14 @@ pub(crate) enum Trigger {
     Refresh,
 }
 
+#[derive(Default, PartialEq, Eq)]
+enum Change {
+    #[default]
+    Clean,
+    Settling,
+    Ready,
+}
+
 #[derive(Default)]
 pub(crate) struct Session {
     pub(crate) mode: Mode,
@@ -24,6 +32,7 @@ pub(crate) struct Session {
     previous: Mode,
     generation: u64,
     pending: bool,
+    change: Change,
 }
 
 impl Session {
@@ -34,7 +43,28 @@ impl Session {
 
     pub(crate) fn invalidate(&mut self) {
         self.current = false;
+        self.change = Change::Clean;
         self.stop_poll();
+    }
+
+    /// Keep a running parser in flight, but never publish its obsolete snapshot.
+    pub(crate) fn changed_on_disk(&mut self) {
+        if self.mode == Mode::Auto {
+            self.current = false;
+            self.change = Change::Settling;
+        }
+    }
+
+    /// The debounce interval has elapsed since the most recent save.
+    pub(crate) fn settled(&mut self) {
+        if self.change == Change::Settling {
+            self.change = Change::Ready;
+        }
+    }
+
+    /// A fresh read can start once both the timer and the previous read finish.
+    pub(crate) fn due(&self) -> bool {
+        self.change == Change::Ready && !self.pending
     }
 
     pub(crate) fn select(&mut self, mode: Mode) {
@@ -59,9 +89,13 @@ impl Session {
         if why != Trigger::Poll {
             self.invalidate();
         }
-        if self.pending || (self.mode == Mode::Manual && why != Trigger::Refresh) {
+        if self.pending
+            || self.change == Change::Settling
+            || (self.mode == Mode::Manual && why != Trigger::Refresh)
+        {
             return None;
         }
+        self.change = Change::Clean;
         self.generation += 1;
         self.pending = true;
         Some(self.generation)
@@ -72,12 +106,15 @@ impl Session {
             return false;
         }
         self.pending = false;
+        if self.change != Change::Clean {
+            return false;
+        }
         self.current = valid;
         true
     }
 }
 
-// Check the user-selected path before publishing. The DOCX backend also
+// Check the user-selected path before publishing. The manuscript backend also
 // enforces no replacement atomically in case of a race after this check.
 pub(crate) fn fresh(input: &Path, dest: &Path, extension: &str) -> io::Result<()> {
     if input == dest

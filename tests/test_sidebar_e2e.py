@@ -16,7 +16,12 @@ def exercise_sidebar(desktop):
         desktop.wait("new tag form", lambda: dark(32, 852, 14, 8))
         desktop.type(name)
         desktop.click(64, 862)
-        desktop.wait("tag pencil button", lambda: dark(188, row_y - 7, 22, 21))
+        # The old Projects "+" can occupy the future pencil position while
+        # the saved tags are reloading. Wait for the new tag icon as well.
+        desktop.wait(
+            "tag icon and pencil button",
+            lambda: dark(19, row_y - 7, 16, 8) and dark(188, row_y - 7, 22, 21),
+        )
 
     def edit_first_from_rail():
         desktop.click(21, 29)

@@ -23,17 +23,52 @@ PORTS = {
 }
 
 
+# The linked git crates inherit their license from the repository root.
+# Recheck bundled assets and any vendored components when changing revisions.
+WORKSPACES = {
+    "git+https://github.com/storytold/wordcraft": "e059dd7ec2d5477a367195d7789ad085a39a8368",
+    "git+https://github.com/storytold/craft-libs": "c09cc994ba803972cbf7ae7f0c911035a6f43ce4",
+}
+
+
+def craft_workspace(pkg):
+    url, _, rev = (pkg.get("source") or "").partition("#")
+    repo = url.partition("?")[0]
+    if repo not in WORKSPACES:
+        return None
+    crate = Path(pkg["manifest_path"]).parent
+    expected = "vendor" if pkg["name"] == "krilla" else "crates"
+    if rev != WORKSPACES[repo] or crate.parent.name != expected:
+        raise ValueError(f"Review {pkg['name']} licenses at {rev}")
+    return crate.parent.parent
+
+
+def required(path):
+    text = path.read_text(encoding="utf-8")
+    if not text.strip():
+        raise ValueError(f"Empty attribution: {path}")
+    return text
+
+
 def asset_notices(pkg):
+    workspace = craft_workspace(pkg)
+    if workspace and pkg["name"] == "wordcraft-fonts":
+        for family in ["Inter", "JetBrains Mono", "Source Sans 3", "Source Serif 4"]:
+            filename = "OFL-" + family.replace(" ", "") + ".txt"
+            yield (
+                f"wordcraft-fonts {pkg['version']} - {family} - OFL-1.1",
+                required(workspace / "assets/fonts" / filename),
+            )
+    if workspace and pkg["name"] == "krilla":
+        yield (
+            f"krilla {pkg['version']} - Compact ICC Profiles by Clinton Ingram - CC0-1.0",
+            required(workspace / "licenses/pdf-writer/LICENSE-ICC.txt"),
+        )
     if pkg["name"] not in ASSETS:
         return
     title, license_file = ASSETS[pkg["name"]]
     assets = Path(pkg["manifest_path"]).parent / "assets"
-    texts = []
-    for name in ("README.md", license_file):
-        text = (assets / name).read_text(encoding="utf-8")
-        if not text.strip():
-            raise ValueError(f"Empty attribution: {assets / name}")
-        texts.append(text)
+    texts = [required(assets / name) for name in ("README.md", license_file)]
     yield f"{pkg['name']} {pkg['version']} - {title}", "\n\n".join(texts)
 
 
@@ -88,6 +123,17 @@ def crate_text(pkg):
     if pkg["license_file"]:
         paths.add(root / pkg["license_file"])
     texts = []
+    workspace = craft_workspace(pkg)
+    if workspace:
+        if pkg["name"] == "krilla":
+            folder = workspace / "licenses/pdf-writer"
+            texts = [
+                required(folder / name) for name in ("LICENSE_MIT", "LICENSE_APACHE")
+            ]
+        else:
+            texts = [
+                required(workspace / name) for name in ("LICENSE-MIT", "LICENSE-APACHE")
+            ]
     for path in sorted(paths):
         if path.is_file():
             try:
@@ -155,7 +201,13 @@ def combined(*graphs):
 
 def entries(*graphs):
     yield from bundled()
+    seen = set()
     for pkg in sorted(combined(*graphs), key=lambda p: (p["name"], p["version"])):
+        workspace = craft_workspace(pkg)
+        if workspace and workspace not in seen:
+            seen.add(workspace)
+            project = pkg["source"].partition("?")[0].rpartition("/")[2]
+            yield f"{project} - NOTICE", required(workspace / "NOTICE")
         yield (
             f"{pkg['name']} {pkg['version']} - {pkg['license'] or 'see license'}",
             crate_text(pkg),

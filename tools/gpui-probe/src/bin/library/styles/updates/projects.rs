@@ -1,4 +1,4 @@
-//! Device-local Quarto and Word writing projects.
+//! Device-local Quarto and manuscript projects.
 use super::{
     LIBRARY, LIMIT, LOCAL, Outcome, Registry, SOURCE, WRITE, config, digest, keys, replace,
     unchanged,
@@ -22,7 +22,7 @@ mod word;
 pub(crate) use self::lifecycle::Stage;
 pub(crate) use self::manage::{Change, Review, Setting, after_edit, apply, configure, preview};
 pub(crate) use self::seed::{Seed, adopt, inspect};
-pub(crate) use self::word::{ProjectFormat, create_word};
+pub(crate) use self::word::{ProjectFormat, create_manuscript};
 #[cfg(test)]
 mod tests;
 
@@ -50,7 +50,7 @@ pub(crate) struct Project {
     pub(crate) path: PathBuf,
     /// Read-only manuscript or writable bibliography dialect.
     pub(crate) format: ProjectFormat,
-    /// Office library identity bound when a Word manuscript was registered.
+    /// Office library identity bound when a manuscript was registered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) word_identity: Option<String>,
     /// Permanent library IDs, one per published record.
@@ -235,7 +235,7 @@ impl Store {
                 .iter()
                 .filter(|p| !previous.projects.contains(p));
             let output = changed.next().ok_or(LOCAL)?;
-            if output.is_word() || changed.next().is_some() {
+            if output.is_manuscript() || changed.next().is_some() {
                 return Err(LOCAL);
             }
             if unchanged(&output.path, &output.digest).is_ok() {
@@ -339,7 +339,7 @@ impl Store {
                 "quarto-bib-path"
             });
         }
-        if format == ProjectFormat::Word && !path.is_absolute() {
+        if format.is_manuscript() && !path.is_absolute() {
             return Err(word::MANUSCRIPT);
         }
         let parent = path
@@ -348,8 +348,8 @@ impl Store {
             .canonicalize()
             .map_err(|_| WRITE)?;
         let path = parent.join(path.file_name().ok_or(WRITE)?);
-        if format == ProjectFormat::Word {
-            if !word::regular_docx(&path) || seed.is_some() {
+        if format.is_manuscript() {
+            if !word::regular_manuscript(&path, format) || seed.is_some() {
                 return Err(word::MANUSCRIPT);
             }
         } else if seed.is_none() {
@@ -388,7 +388,7 @@ impl Store {
             name: name.into(),
             path: path.clone(),
             format,
-            word_identity: if format == ProjectFormat::Word {
+            word_identity: if format.is_manuscript() {
                 Some(SqliteStore::bind_word(&self.registry.db).map_err(|_| LIBRARY)?)
             } else {
                 None
@@ -403,7 +403,10 @@ impl Store {
             seed,
         });
         catalog.active = Some(name.into());
-        if let Some(project) = catalog.active().filter(|p| p.is_word() || p.seed.is_some()) {
+        if let Some(project) = catalog
+            .active()
+            .filter(|p| p.is_manuscript() || p.seed.is_some())
+        {
             let staged = self.stage(&file, &catalog)?;
             project.verify_output()?;
             staged.persist(&file).map_err(|_| LOCAL)?;
@@ -468,7 +471,7 @@ impl Store {
             return Err(CHANGED);
         }
         let before = catalog.active().ok_or(CHANGED)?;
-        if before.is_word()
+        if before.is_manuscript()
             && ids.iter().collect::<HashSet<_>>().len() > reference_word_docx::draft::MAX_GROUP
         {
             return Err("project-word-group-limit");
@@ -483,7 +486,7 @@ impl Store {
             .map(|id| index.get(id).copied().cloned().ok_or(SOURCE))
             .collect::<Outcome<Vec<_>>>()?;
         let text = decorate(table::citation(&selected))?;
-        if next.is_word() && text.len() > reference_word_docx::draft::MAX_MARKER_BYTES {
+        if next.is_manuscript() && text.len() > reference_word_docx::draft::MAX_MARKER_BYTES {
             return Err("project-word-length");
         }
         self.write_output(&file, &mut catalog, next, &data, None)?;

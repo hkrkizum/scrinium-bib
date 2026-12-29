@@ -93,7 +93,7 @@ impl Store {
         for p in catalog
             .projects
             .iter()
-            .filter(|p| !p.is_word() && p.stage != Stage::Archived && p.ids.contains(&id))
+            .filter(|p| !p.is_manuscript() && p.stage != Stage::Archived && p.ids.contains(&id))
         {
             match self.preview(p, Change::Refresh) {
                 Ok(review) if !review.changed() => {}
@@ -110,7 +110,7 @@ impl Store {
             return Err(CHANGED);
         }
         let (next, data) = self.prepare(before, &change)?;
-        let old = if before.is_word() {
+        let old = if before.is_manuscript() {
             before.word_entries()
         } else {
             fs::read_to_string(&before.path).map_err(|_| EXTERNAL)?
@@ -168,7 +168,7 @@ impl Store {
                 next.ids.remove(pos);
                 next.keys.remove(pos);
             }
-            Change::Refresh if next.is_word() => return Err(word::MANUSCRIPT),
+            Change::Refresh if next.is_manuscript() => return Err(word::MANUSCRIPT),
             Change::Refresh => {}
         }
         if next.count() > MAX_WORKS {
@@ -176,7 +176,7 @@ impl Store {
         }
         // Only newly requested items need metadata. Unrelated, deleted
         // references must not prevent removing stale Word bindings.
-        let data = if next.is_word() {
+        let data = if next.is_manuscript() {
             if let Change::Add(ids) = change {
                 let mut keys = before.word_keys(&self.registry.db, ids)?;
                 for id in &next.ids[before.ids.len()..] {
@@ -238,7 +238,7 @@ impl Store {
         if p.format != next.format || p.path != next.path {
             return Err(CHANGED);
         }
-        if next.is_word() {
+        if next.is_manuscript() {
             next.verify_identity(&self.registry.db)?;
             next.verify_output()?;
             if *p != next {

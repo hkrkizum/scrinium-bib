@@ -81,6 +81,31 @@ def exercise_drafts(binary, root):
     publish(binary, original)
 
 
+def verify_pdf(binary, pdf):
+    from io import BytesIO
+
+    from test_distribution import frame, reply
+
+    request = frame(len(pdf)) + pdf + frame({"Page": {"index": 0, "width": 800}})
+    result = subprocess.run(
+        [binary, "--pdf-render-worker"],
+        input=request,
+        capture_output=True,
+        check=True,
+        timeout=20,
+    )
+    stream = BytesIO(result.stdout)
+    if reply(stream) != {"Ready": 1}:
+        raise AssertionError("Unexpected number of pages in the sample")
+    text = reply(stream)["Image"]["text"]
+    expected = [HEADER, "First (1) end", "Second (2)", "Repeat (1)"]
+    if not (
+        " ".join(expected) in " ".join(text.split())
+        and all(text.count(title) == 1 for title in TITLES)
+    ):
+        raise AssertionError(f"WordCraft PDF text mismatch: {text}")
+
+
 def publish(binary, original):
     root = original.parent
     before = original.read_bytes()
@@ -93,7 +118,116 @@ def publish(binary, original):
     if original.read_bytes() != before:
         raise AssertionError("Draft changed during publication")
     verify_copies(root)
+    pdf = (root / "formatted.pdf").read_bytes()
+    if not pdf.startswith(b"%PDF-") or not pdf.strip().endswith(b"%%EOF"):
+        raise AssertionError("WordCraft did not produce a PDF")
+    verify_pdf(binary, pdf)
+    if (root / "stale.pdf").exists():
+        raise AssertionError("A stale preview exported a PDF")
     print("Draft project, repeated citation, output, reopen and safety checks passed")
+
+
+def exercise_page_links(desktop, ink):
+    """Use displayed text positions, not citation ordinals."""
+    desktop.copy("no selection")
+    desktop.drag(199, 363, 325)
+    desktop.key("ctrl+c")
+    desktop.wait(
+        "selected formatted text", lambda: "First (1) end" in desktop.clipboard()
+    )
+    desktop.click(285, 325)
+    desktop.wait("page citation details", lambda: ink(1307, 113, 165))
+    desktop.key("Escape")
+    desktop.wait("full page restored", lambda: not ink(1307, 113, 165))
+    desktop.key("ctrl+f")
+    desktop.copy("@Alpha")
+    desktop.key("ctrl+v", "Return")
+
+    def marked(x, y):
+        data = desktop.pixels(x, y, 28, 39)
+        return (
+            sum(
+                r > 236 and g > 188 and b < 195
+                for r, g, b in zip(data[::3], data[1::3], data[2::3], strict=True)
+            )
+            > 10
+        )
+
+    desktop.wait("page key search", lambda: marked(273, 360))
+    desktop.key("Return")
+    desktop.wait("second occurrence on paper", lambda: marked(310, 490))
+    desktop.key("Escape")
+    desktop.wait("paper after search", lambda: ink(185, 303, 214, 35))
+
+
+def exercise_side_by_side(desktop, ink):
+    """Float a narrow preview, like a window beside Word, then restore dwm."""
+    from test_library_e2e import xdo
+
+    preview = desktop.window()
+    xdo("mousemove", "--window", preview, "140", "200")
+    desktop.key("alt+shift+space")
+    xdo("windowsize", preview, "540", "730")
+    xdo("windowmove", preview, "50", "60")
+    desktop.wait("fit manuscript width", lambda: ink(71, 110, 154, 20))
+    desktop.key("ctrl+equal")
+    desktop.wait("zoomed paper", lambda: not ink(82, 107, 120, 12))
+    xdo("keydown", "Control_L", "click", "4", "keyup", "Control_L")
+    desktop.wait("wheel zoom", lambda: ink(25, 132, 43, 9))
+    desktop.key("ctrl+0")
+    desktop.wait("actual size with line start visible", lambda: ink(70, 151, 48, 14))
+    desktop.click(508, 712)
+    desktop.wait("whole page", lambda: ink(82, 107, 120, 12))
+    desktop.click(465, 712)
+    desktop.wait("width restored", lambda: not ink(12, 52, 220))
+
+    xdo("mousemove", "--window", preview, "140", "200")
+    xdo("windowsize", preview, "400", "730")
+    desktop.wait("narrow preview focus", lambda: desktop.window() == preview)
+    desktop.wait("narrow header", lambda: ink(331, 8, 60))
+    desktop.click(312, 20)
+    desktop.wait("show update policy", lambda: ink(12, 52, 220))
+    desktop.key("Escape")
+    desktop.wait("collapse controls", lambda: not ink(12, 52, 220))
+    desktop.click(362, 20)
+    desktop.wait("show output options", lambda: ink(12, 79, 220))
+    desktop.click(362, 20)
+    desktop.wait("collapse output", lambda: not ink(12, 52, 220))
+    xdo("mousemove", "--window", preview, "140", "200")
+    desktop.key("alt+shift+space")
+    desktop.wait(
+        "preview maximized",
+        lambda: "WIDTH=1600" in xdo("getwindowgeometry", "--shell", preview),
+    )
+    desktop.wait("wide page", lambda: ink(185, 240, 230, 200))
+
+
+def exercise_narrow_diagnostics(desktop, ink):
+    """A diagnostic must reveal the paragraph even when details fill the pane."""
+    from test_library_e2e import xdo
+
+    preview = desktop.window()
+    xdo("mousemove", "--window", preview, "140", "200")
+    desktop.key("alt+shift+space")
+    xdo("windowsize", preview, "400", "730")
+    xdo("windowmove", preview, "50", "60")
+    desktop.wait("compact tabs", lambda: ink(331, 8, 60))
+    desktop.click(85, 20)
+    desktop.wait("valid and invalid markers", lambda: ink(122, 173, 122))
+    desktop.click(131, 122)
+    desktop.wait("full-width details", lambda: ink(318, 50, 72))
+    desktop.click(241, 20)
+    desktop.wait("narrow diagnostics", lambda: ink(41, 217))
+    desktop.click(132, 196)
+    desktop.wait(
+        "diagnostic revealed behind drawer",
+        lambda: ink(122, 173, 122) and not ink(318, 50, 72),
+    )
+    desktop.key("alt+shift+space")
+    desktop.wait(
+        "wide tabs",
+        lambda: "WIDTH=1600" in xdo("getwindowgeometry", "--shell", preview),
+    )
 
 
 def exercise_draft_panel(desktop, root):
@@ -115,8 +249,26 @@ def exercise_draft_panel(desktop, root):
         desktop.wait("draft comparison window", lambda: desktop.window() != library)
         time.sleep(0.5)
 
+        def ink(x, y, w=92, h=21):
+            return len(set(desktop.pixels(x, y, w, h))) > 16
+
+        # On opening a project, paper starts directly below the tabs.
+        desktop.wait("formatted first page", lambda: ink(185, 240, 230, 200))
+        exercise_page_links(desktop, ink)
+        exercise_side_by_side(desktop, ink)
+
+        # One paragraph with two Word runs is a single inline citation link.
+        desktop.click(90, 20)
+        desktop.wait("body with inline citations", lambda: ink(485, 111))
+        desktop.click(539, 123)
+        desktop.wait("project citation details", lambda: ink(1307, 113, 165))
+        desktop.click(226, 20)
+        desktop.wait("bibliography", lambda: ink(610, 82, 192))
+        desktop.click(154, 20)
+
         def contains(text):
-            desktop.click(920, 322)
+            desktop.copy("empty")
+            desktop.click(920, 186)
             desktop.key("ctrl+a", "ctrl+c")
             time.sleep(0.12)
             return text in desktop.clipboard()
@@ -124,10 +276,44 @@ def exercise_draft_panel(desktop, root):
         desktop.wait("current draft", lambda: contains("Alpha sample"))
         if path.read_bytes() != original:
             raise AssertionError("Opening the comparison changed the document")
+        # A truncated save must keep the last comparison and its screen
+        # position but freeze all publication until a valid replacement.
+        path.write_bytes(b"PK")
+        desktop.wait("stale preview blocked", lambda: ink(215, 43, 350))
+        time.sleep(0.5)
+        if min(desktop.pixels(122, 13, 3, 3)) > 65 or not contains("Alpha sample"):
+            raise AssertionError("Last good comparison disappeared or moved")
         saved = root / "new-revision.docx"
-        write_draft(saved, "NotInProject")
+        write_draft(
+            saved,
+            "NotInProject",
+            extra="<w:p><w:r><w:t>Invalid marker [@A;</w:t></w:r></w:p>",
+        )
         saved.replace(path)
         desktop.wait("newly missing work", lambda: contains("@NotInProject"))
+        desktop.click(290, 20)
+        desktop.wait("two localized diagnostics", lambda: ink(44, 217))
+        desktop.click(1560, 196)
+
+        def error_on_paper():
+            data = desktop.pixels(310, 428, 210, 124)
+            return (
+                sum(
+                    r > 235 and 160 < g < 216 and abs(g - b) < 12
+                    for r, g, b in zip(data[::3], data[1::3], data[2::3], strict=True)
+                )
+                > 120
+            )
+
+        desktop.wait("unresolved marker on the paper", error_on_paper)
+        desktop.click(290, 20)
+        desktop.wait("diagnostics revisited", lambda: ink(44, 217))
+        desktop.click(154, 197)
+        desktop.wait("jump to highlighted paragraph", lambda: ink(487, 172, 172))
+        desktop.click(154, 20)
+        desktop.wait("unresolved after jump", lambda: contains("@NotInProject"))
+        exercise_narrow_diagnostics(desktop, ink)
+        desktop.click(154, 20)
         path.write_bytes(original)
         desktop.wait("repaired reference", lambda: contains("Alpha sample"))
         desktop.key("Escape")

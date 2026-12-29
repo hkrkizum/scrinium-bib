@@ -162,7 +162,7 @@ impl LibraryView {
         let name = p.name.clone();
         let db = self.database.clone();
         let settings = matches!(action, Action::Set(_));
-        let word = p.is_word();
+        let manuscript = p.is_manuscript();
         self.writing.changing = true;
         self.writing.message = None;
         let job = cx.background_spawn(async move {
@@ -187,7 +187,7 @@ impl LibraryView {
                         if review.changed() {
                             w.review = Some(*review);
                         } else {
-                            w.message = Some(if word {
+                            w.message = Some(if manuscript {
                                 "project-word-unchanged"
                             } else {
                                 "project-unchanged"
@@ -199,7 +199,7 @@ impl LibraryView {
                         w.accept(catalog);
                         if !settings {
                             w.waiting.retain(|n| n != &name);
-                            this.results.notice = Some(if word {
+                            this.results.notice = Some(if manuscript {
                                 "project-word-applied"
                             } else {
                                 "project-applied"
@@ -252,7 +252,7 @@ impl LibraryView {
         let active = w.catalog.active.as_ref() == Some(&p.name);
         let busy = w.busy() || self.unavailable;
         let frozen = p.stage == store::Stage::Archived;
-        let word = p.is_word();
+        let manuscript = p.is_manuscript();
         let mut body = v_flex()
             .id("project-contents")
             .overflow_y_scroll()
@@ -295,7 +295,7 @@ impl LibraryView {
                 .cloned()
                 .collect::<Vec<_>>();
             body = body
-                .child(label(if word {
+                .child(label(if manuscript {
                     "project-word-diff"
                 } else {
                     "project-diff"
@@ -307,7 +307,7 @@ impl LibraryView {
                 .when(!added.is_empty(), |d| {
                     d.child(format!("+ {}", added.join(", ")))
                 })
-                .child(label(if word {
+                .child(label(if manuscript {
                     "project-word-excerpt"
                 } else {
                     "project-excerpt"
@@ -326,7 +326,7 @@ impl LibraryView {
                 h_flex()
                     .gap_2()
                     .child(
-                        button(if word {
+                        button(if manuscript {
                             "project-word-apply"
                         } else {
                             "project-apply"
@@ -348,7 +348,7 @@ impl LibraryView {
             );
             return Some(panel);
         }
-        body = if word {
+        body = if manuscript {
             body.child(
                 button("project-word-open")
                     .primary()
@@ -390,7 +390,7 @@ impl LibraryView {
                                 )
                             })),
                     )
-                    .when(!word, |row| {
+                    .when(!manuscript, |row| {
                         row.child(
                             button("project-check-diff")
                                 .disabled(busy || frozen)
@@ -403,7 +403,7 @@ impl LibraryView {
                         )
                     }),
             )
-            .when(!word, |d| {
+            .when(!manuscript, |d| {
                 d.child(
                     button(if enabled {
                         "project-auto-on"

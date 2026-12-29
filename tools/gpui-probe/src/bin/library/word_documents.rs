@@ -2,6 +2,7 @@
 pub(crate) mod drafts;
 #[cfg(debug_assertions)]
 pub(crate) mod exercise;
+pub(crate) mod reading;
 use crate::{styles::catalog_dir, word_panel::label};
 use reference_citation::{
     catalog::Catalog,
@@ -9,6 +10,7 @@ use reference_citation::{
 };
 use reference_word_docx::{
     Document, Error, Run,
+    draft::Proof,
     review::{Issue, Layout, Review},
 };
 use std::path::Path;
@@ -19,8 +21,10 @@ type Result<T> = std::result::Result<T, &'static str>;
 pub(crate) enum Output {
     Csl,
     Submission,
+    Odt,
     WordStandard,
     BibTex,
+    Pdf,
 }
 
 impl Output {
@@ -29,19 +33,23 @@ impl Output {
         match self {
             Self::Csl => "csl.docx",
             Self::Submission => "submission.docx",
+            Self::Odt => "formatted.odt",
             Self::WordStandard => "word-standard.docx",
             Self::BibTex => "references.bib",
+            Self::Pdf => "formatted.pdf",
         }
     }
 }
 
 pub(crate) struct Preview {
+    pub(crate) reading: Option<reading::Reading>,
     pub(crate) before: String,
     pub(crate) after: String,
     pub(crate) report: String,
     pub(crate) counts: (usize, usize),
     pub(crate) allowed: Vec<Output>,
     doc: Option<Document>,
+    original: Option<Proof>,
     draft: bool,
     layout: Option<Layout>,
     recovery: Option<Export>,
@@ -193,6 +201,8 @@ fn prepare(
                 .len(),
         );
         return Ok(Preview {
+            reading: None,
+            original: None,
             before,
             after,
             counts,
@@ -208,16 +218,16 @@ fn prepare(
     let counts = (info.citations.len(), review.references.len());
     let mut report = Vec::new();
     let mut allowed = Vec::new();
-    if binding.is_some() {
-        report.push(label("draft-info").to_string());
-    } else if let Some(previous) = &review.previous {
-        report.push(label("snapshot").to_string());
-        if previous.id != style || previous.locale != locale {
-            report.push(label("rev-changed").into());
+    if binding.is_none() {
+        if let Some(previous) = &review.previous {
+            report.push(label("snapshot").to_string());
+            if previous.id != style || previous.locale != locale {
+                report.push(label("rev-changed").into());
+            }
+        } else {
+            report.push(label("native").to_string());
+            allowed.push(Output::WordStandard);
         }
-    } else {
-        report.push(label("native").to_string());
-        allowed.push(Output::WordStandard);
     }
     if binding.is_none() && info.bibliography.is_none() {
         report.push(label("bib-missing").into());
@@ -244,6 +254,16 @@ fn prepare(
         });
     let (layout, after) = match layout {
         Ok(layout) => {
+            if binding.is_some() {
+                report.push(
+                    label(if doc.is_odt() {
+                        "odt-info"
+                    } else {
+                        "draft-info"
+                    })
+                    .to_string(),
+                );
+            }
             let r = &layout.rendered;
             let after = comparison(
                 r.citations.iter().map(|runs| plain(runs)),
@@ -256,9 +276,13 @@ fn prepare(
             if !layout.warnings.is_empty() {
                 report.push(warning_lines(&layout.warnings, &layout.bibliography_ids));
             }
-            allowed.push(Output::Csl);
-            if binding.is_some() {
-                allowed.extend([Output::WordStandard, Output::Submission]);
+            if doc.is_odt() {
+                allowed.extend([Output::Odt, Output::Pdf]);
+            } else {
+                allowed.push(Output::Csl);
+                if binding.is_some() {
+                    allowed.extend([Output::WordStandard, Output::Submission, Output::Pdf]);
+                }
             }
             (Some(layout), after)
         }
@@ -285,6 +309,8 @@ fn prepare(
         doc
     };
     Ok(Preview {
+        reading: None,
+        original: None,
         doc: Some(doc),
         draft,
         before,
@@ -298,6 +324,49 @@ fn prepare(
 }
 
 impl Preview {
+    /// A proof of literal draft markers must never be offered as a PDF.
+    pub(crate) fn unformatted(&self) -> bool {
+        self.original.is_some()
+    }
+
+    fn snapshot(&self) -> Result<Vec<u8>> {
+        if !self.allowed.contains(&Output::Pdf) {
+            return Err(label("page-unavailable"));
+        }
+        let doc = self.doc.as_ref().ok_or(label("unsupported"))?;
+        let layout = self.layout.as_ref().ok_or(label("format-error"))?;
+        doc.submission_bytes(&layout.rendered).map_err(message)
+    }
+
+    pub(crate) fn book(&self) -> Result<crate::word_pages::Book> {
+        let bytes = match &self.original {
+            Some(draft) => draft.read().map_err(message)?,
+            None => self.snapshot()?,
+        };
+        Ok(crate::word_pages::Book::new(bytes))
+    }
+
+    fn save_pdf(&self, doc: &Document, dest: &Path) -> Result<()> {
+        use std::io::Write;
+        let path_error = label("save-path-error");
+        let parent = dest.parent().ok_or(path_error)?;
+        if !dest
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+            || dest.try_exists().map_err(|_| path_error)?
+        {
+            return Err(path_error);
+        }
+        let pdf = crate::word_pages::pdf(self.snapshot()?).map_err(|_| label("pdf-error"))?;
+        let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|_| path_error)?;
+        temp.write_all(&pdf)
+            .and_then(|()| temp.as_file().sync_all())
+            .map_err(|_| label("io"))?;
+        doc.check_publication().map_err(message)?;
+        temp.persist_noclobber(dest).map_err(|_| path_error)?;
+        Ok(())
+    }
+
     /// Publish the reviewed snapshot, never the active library or live Word selection.
     pub(crate) fn save(&self, kind: Output, destination: &Path) -> Result<()> {
         if !self.allowed.contains(&kind) {
@@ -308,9 +377,12 @@ impl Preview {
             let layout = self.layout.as_ref().ok_or(label("format-error"))?;
             return match kind {
                 Output::WordStandard => doc.word_rendered_copy(destination, &layout.rendered),
-                Output::Submission => doc.submission_rendered_copy(destination, &layout.rendered),
+                Output::Submission | Output::Odt => {
+                    doc.submission_rendered_copy(destination, &layout.rendered)
+                }
                 Output::Csl => doc.csl_copy(destination, &layout.rendered, &layout.snapshot),
                 Output::BibTex => Err(Error::Unsupported),
+                Output::Pdf => return self.save_pdf(doc, destination),
             }
             .map_err(message);
         }
@@ -321,6 +393,7 @@ impl Preview {
             }
             Output::Submission => doc.submission_copy(destination),
             Output::WordStandard => doc.word_standard_copy(destination),
+            Output::Pdf | Output::Odt => Err(Error::Unsupported),
             Output::BibTex => {
                 doc.check_current().map_err(message)?;
                 return self

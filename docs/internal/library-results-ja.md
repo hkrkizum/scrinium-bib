@@ -162,7 +162,7 @@ $sorted = $samples | Sort-Object
 
 [Hayro](https://github.com/LaurenzV/hayro/blob/main/README.md) は Rust で PDF の解析から描画までを扱う。公開資料では，信頼できない入力に対する処理時間やメモリ消費に課題を挙げている。配布時の依存を減らせる一方，文字の抽出や検索などを組み込んだ閲覧画面の検証は別途必要になる。
 
-今回は [pdfium-render 0.9.8](https://docs.rs/pdfium-render/0.9.8/pdfium_render/) と PDFium 8179 で，日本語を含むページの描画・抽出・検索を同じ文書で確認できた。動的ライブラリを追加配布するため，取得元を固定し，アーカイブ，本体，ライセンスファイルのハッシュを[パッケージ作成時](../../scripts/pdfium.nu)に照合する。文書ごとに別プロセスで動かす。両エンジンの速度やメモリを同条件で比較した結果ではない。
+今回は [pdfium-render 0.9.8](https://docs.rs/pdfium-render/0.9.8/pdfium_render/) と PDFium 8179 で，日本語を含むページの描画・抽出・検索を同じ文書で確認できた。動的ライブラリを追加配布するため，取得元を固定し，アーカイブ，本体，ライセンスファイルのハッシュを[パッケージ作成時](https://github.com/hkrkizum/scrinium-bib/blob/v0.4.2/scripts/pdfium.nu)に照合する。文書ごとに別プロセスで動かす。両エンジンの速度やメモリを同条件で比較した結果ではない。
 
 ## ビルドと未確認の条件
 

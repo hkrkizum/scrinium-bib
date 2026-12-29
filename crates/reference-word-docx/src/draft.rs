@@ -1,15 +1,17 @@
-//! Read bracketed project citations directly from a saved, unmodified DOCX.
+//! Read bracketed project citations directly from a saved, unmodified DOCX or ODT.
 //! Offsets always refer to decoded UTF-8 text, never to escaped XML bytes.
 mod binding;
+pub(super) mod reading;
 mod visibility;
 
+pub use self::reading::{Emphasis, Paragraph};
 use crate::{
     Document, Error, Result,
     fields::{W, kind},
+    odt,
     package::{self, DOC, Parts},
 };
 use reference_citation::quarto::valid_key;
-use roxmltree::Node;
 use std::{ops::Range, path::Path};
 
 const BAD: Error = Error::Unsupported;
@@ -30,7 +32,8 @@ pub struct Site {
     pub page: Option<String>,
 }
 
-/// A validated manuscript snapshot with zero or more unbound sites.
+/// A manuscript snapshot with zero or more unbound sites.
+/// An incomplete preview cannot be bound to a project.
 pub struct Draft {
     document: Document,
     scan: Scan,
@@ -42,8 +45,21 @@ impl Draft {
         Self::from_document(Document::open(path)?)
     }
 
+    /// Return the readable body and the corresponding unbound snapshot.
+    /// Syntax issues are localized, but prevent binding even if ignored.
+    /// Hidden markers and unsupported stories remain hard errors.
+    pub fn preview(path: &Path) -> Result<(Self, Vec<Paragraph>)> {
+        let mut paragraphs = Vec::new();
+        let draft = Self::read(Document::open(path)?, Some(&mut paragraphs))?;
+        Ok((draft, paragraphs))
+    }
+
     /// Inspect an existing input snapshot without racing another read.
     pub fn from_document(document: Document) -> Result<Self> {
+        Self::read(document, None)
+    }
+
+    fn read(document: Document, preview: Option<&mut Vec<Paragraph>>) -> Result<Self> {
         let info = document.inventory();
         if !info.citations.is_empty()
             || info.bibliography.is_some()
@@ -52,7 +68,11 @@ impl Draft {
         {
             return Err(Error::Foreign);
         }
-        let scan = scan(&document.parts)?;
+        let scan = if document.is_odt() {
+            odt::scan(&document.parts, preview)?
+        } else {
+            reading::scan(&document.parts, preview)?
+        };
         Ok(Self { document, scan })
     }
 
@@ -61,10 +81,82 @@ impl Draft {
         &self.scan.sites
     }
 
+    /// Retain a lightweight handle for read-only pages while the project
+    /// still has incomplete or unresolved citations.
+    pub fn proof(&self) -> Proof {
+        Proof {
+            path: self.document.path.clone(),
+            digest: self.document.digest,
+            concealed: self.scan.concealed,
+        }
+    }
+
     /// Confirm that the draft still matches the reviewed file.
     pub fn check_current(&self) -> Result<()> {
         self.document.check_current()
     }
+}
+
+/// A read-only handle bound to the exact bytes of a validated draft.
+pub struct Proof {
+    path: std::path::PathBuf,
+    digest: [u8; 32],
+    concealed: bool,
+}
+
+impl Proof {
+    /// Read the original draft for a local page proof. No source is opened
+    /// a second time after the fingerprint check. Concealed text is removed
+    /// in memory since renderers differ on Word's visibility overrides.
+    pub fn read(&self) -> Result<Vec<u8>> {
+        let input = package::checked_bytes(&self.path, self.digest)?;
+        if odt::filename(&self.path) {
+            return odt::proof(input);
+        }
+        if !self.concealed {
+            return Ok(input);
+        }
+        let mut parts = package::unpack(&input)?;
+        drop(input);
+        mask_concealed(&mut parts)?;
+        Ok(package::encode(std::io::Cursor::new(Vec::new()), &parts)?.into_inner())
+    }
+}
+
+pub(super) struct Original {
+    pub(super) parts: Parts,
+    pub(super) concealed: bool,
+}
+
+// Only renderer input is scrubbed. Word copies keep the original run properties.
+pub(super) fn mask_concealed(parts: &mut Parts) -> Result<()> {
+    let styles = visibility::Visibility::read(parts)?;
+    for (name, bytes) in parts {
+        if !name.starts_with("word/") || !name.ends_with(".xml") {
+            continue;
+        }
+        let text = std::str::from_utf8(bytes).map_err(|_| BAD)?;
+        let tree = package::parse(text)?;
+        let nodes = tree
+            .descendants()
+            .filter(|n| n.is_element())
+            .collect::<Vec<_>>();
+        let owners = styles.owners(&nodes);
+        let mut clean = String::new();
+        let mut start = 0;
+        for node in nodes {
+            if kind(node) == "t" && node.range().start >= start && styles.unsafe_text(node, &owners)
+            {
+                clean.push_str(&text[start..node.range().start]);
+                start = node.range().end;
+            }
+        }
+        if start != 0 {
+            clean.push_str(&text[start..]);
+            *bytes = clean.into_bytes().into();
+        }
+    }
+    Ok(())
 }
 
 fn page(value: &str) -> Result<String> {
@@ -114,143 +206,22 @@ fn marker(text: &str) -> Result<Site> {
     })
 }
 
-// Word often fragments even one key across runs, proofing marks, or several
-// text nodes in the same run. A matching interval may not cross a break,
-// bookmark, comment boundary, hyperlink, equation, drawing, or another field.
-struct Chunk<'a> {
-    element: Node<'a, 'a>,
-    range: Range<usize>,
-    unsafe_text: bool,
-}
-
-fn check(nodes: &[Node<'_, '_>], chunks: &[Chunk<'_>]) -> Result<()> {
-    for chunk in chunks {
-        let t = chunk.element;
-        let r = t.parent_element().ok_or(BAD)?;
-        if chunk.unsafe_text
-            || kind(r) != "r"
-            || t.children().any(|c| !c.is_text())
-            || !r.parent_element().is_some_and(|p| {
-                kind(p) == "p"
-                    && p.ancestors().skip(1).all(|n| {
-                        !n.is_element()
-                            || matches!(kind(n), "body" | "document" | "tc" | "tr" | "tbl")
-                    })
-            })
-        {
-            return Err(BAD);
-        }
-    }
-    let start = chunks.first().ok_or(BAD)?.element.range().end;
-    let end = chunks.last().ok_or(BAD)?.element.range().start;
-    let first = nodes.partition_point(|n| n.range().start < start);
-    for &n in nodes[first..].iter().take_while(|n| n.range().start < end) {
-        if !matches!(kind(n), "r" | "rPr" | "t" | "proofErr")
-            && !n.ancestors().any(|a| kind(a) == "rPr")
-        {
-            return Err(BAD);
-        }
-    }
-    Ok(())
-}
-
 #[derive(Default)]
-struct Scan {
+pub(super) struct Scan {
     sites: Vec<Site>,
     cuts: Vec<Cut>,
+    issues: usize,
+    concealed: bool,
 }
 
-// Each cut touches exactly one w:t element. Only the first cut of a
+// Each cut touches exactly one source text fragment. Only the first cut of a
 // fragmented marker receives the field. Other cuts remove continuation text.
-struct Cut {
-    element: usize,
-    local: Range<usize>,
-    insert: Option<usize>,
-}
-
-fn paragraph(
-    nodes: &[Node<'_, '_>],
-    text: &str,
-    chunks: &[Chunk<'_>],
-    main: bool,
-    scan: &mut Scan,
-) -> Result<()> {
-    let mut offset = 0;
-    while let Some(index) = text[offset..].find("[@") {
-        if !main {
-            return Err(BAD);
-        }
-        let start = offset + index;
-        let end = start + text[start..].find(']').ok_or(BAD)? + 1;
-        if scan.sites.len() >= MAX_SITES || end - start > MAX_MARKER_BYTES {
-            return Err(Error::TooLarge);
-        }
-        let first = chunks.partition_point(|c| c.range.end <= start);
-        let last = chunks.partition_point(|c| c.range.start < end);
-        check(nodes, &chunks[first..last])?;
-        for (i, chunk) in chunks[first..last].iter().enumerate() {
-            let local = start.saturating_sub(chunk.range.start)
-                ..(end.min(chunk.range.end) - chunk.range.start);
-            scan.cuts.push(Cut {
-                element: chunk.element.range().start,
-                local,
-                insert: (i == 0).then_some(scan.sites.len()),
-            });
-        }
-        scan.sites.push(marker(&text[start..end])?);
-        offset = end;
-    }
-    Ok(())
-}
-
-fn scan(parts: &Parts) -> Result<Scan> {
-    let styles = visibility::Visibility::read(parts)?;
-    let mut scan = Scan::default();
-    for path in parts
-        .keys()
-        .filter(|p| p.starts_with("word/") && p.ends_with(".xml"))
-    {
-        let doc = package::parse(package::text(parts, path)?)?;
-        let nodes = doc
-            .descendants()
-            .filter(|n| n.is_element())
-            .collect::<Vec<_>>();
-        let hidden = styles.owners(&nodes);
-        let mut text = String::new();
-        let mut chunks = vec![];
-        let mut current = None;
-        let mut in_field = false;
-        for &node in &nodes {
-            match kind(node) {
-                "fldChar" => {
-                    in_field = node.attribute((W, "fldCharType")) != Some("end");
-                }
-                "t" => {
-                    let parent = node.ancestors().find(|&a| kind(a) == "p");
-                    if current != parent {
-                        paragraph(&nodes, &text, &chunks, path == DOC, &mut scan)?;
-                        current = parent;
-                        text.clear();
-                        chunks.clear();
-                    }
-                    let start = text.len();
-                    for child in node.children().filter(|c| c.is_text()) {
-                        text.push_str(child.text().unwrap_or_default());
-                    }
-                    chunks.push(Chunk {
-                        element: node,
-                        range: start..text.len(),
-                        unsafe_text: in_field || styles.unsafe_text(node, &hidden),
-                    });
-                }
-                _ => {}
-            }
-        }
-        paragraph(&nodes, &text, &chunks, path == DOC, &mut scan)?;
-    }
-    Ok(scan)
+pub(super) struct Cut {
+    pub(super) element: usize,
+    pub(super) local: Range<usize>,
+    pub(super) insert: Option<usize>,
 }
 
 pub(super) fn has_markers(parts: &Parts) -> Result<bool> {
-    Ok(!scan(parts)?.sites.is_empty())
+    Ok(!reading::scan(parts, None)?.sites.is_empty())
 }

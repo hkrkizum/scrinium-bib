@@ -220,21 +220,3 @@ fn projection_rejects_incomplete_detail_and_an_incorrect_combined_match_set() ->
     assert_eq!(err.to_string(), "unexpected IDs for advanced");
     Ok(())
 }
-
-#[test]
-fn writer_picker_uses_a_bounded_page_and_checks_all_search_counts() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    let path = dir.path().join("library.sqlite3");
-    seed(&path, 100, false)?;
-    let contents = fs::read(&path)?;
-    measure_writer_search(&path, 100, 2)?;
-    let (total, rows) = SqliteStore::word_candidates(&path, "study")?;
-    assert_eq!((total, rows.len()), (100, 40));
-    assert!(
-        rows.windows(2)
-            .all(|pair| pair[0].bibliography.year >= pair[1].bibliography.year)
-    );
-    assert!(SqliteStore::word_candidates(&path, &"A".repeat(4097)).is_err());
-    assert_eq!(fs::read(path)?, contents);
-    Ok(())
-}

@@ -68,6 +68,8 @@ fn pages_apply_to_one_work_only_and_cannot_inject_an_extra_citation() {
 fn a_manuscript_or_yaml_config_is_not_a_bibliography_suggestion() {
     for name in [
         "paper.qmd",
+        "draft.docx",
+        "paper.ODT",
         "_quarto.yml",
         "book.yaml",
         "draft",
@@ -79,4 +81,20 @@ fn a_manuscript_or_yaml_config_is_not_a_bibliography_suggestion() {
         yaml(Path::new("dir/refs.BIB")).as_deref(),
         Some("bibliography: refs.BIB")
     );
+}
+
+#[test]
+fn project_dialog_describes_both_manuscript_types() {
+    for key in ["project-word-help", "project-word-path"] {
+        let prompt = label(key).to_ascii_lowercase();
+        assert!(prompt.contains("odt") && prompt.contains("docx"));
+    }
+    for key in [
+        "project-word-mode",
+        "project-word-open",
+        "project-word-start",
+    ] {
+        assert_ne!(label(key), key);
+        assert!(!label(key).contains("Word"));
+    }
 }

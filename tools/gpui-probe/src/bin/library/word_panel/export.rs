@@ -1,9 +1,37 @@
 //! Output permissions are specific to the exact preview shown in this window.
 use super::*;
+use crate::styles::projects::ProjectFormat;
+
+type Choice = (Output, &'static str, &'static str);
+
+// Keep format-specific actions visible even while a saved draft is unresolved.
+// Actual save permissions come only from the currently displayed preview.
+pub(super) fn choices(source: &Path, draft: bool) -> &'static [Choice] {
+    const CSL: Choice = (Output::Csl, "csl", "csl-tip");
+    const PDF: Choice = (Output::Pdf, "pdf", "pdf-tip");
+    match (ProjectFormat::manuscript(source), draft) {
+        (Some(ProjectFormat::Odt), true) => &[(Output::Odt, "odt", "odt-tip"), PDF],
+        (Some(ProjectFormat::Word), true) => &[
+            CSL,
+            (Output::Submission, "submission", "draft-submit"),
+            (Output::WordStandard, "word-standard", "draft-standard"),
+            PDF,
+        ],
+        (Some(ProjectFormat::Word), false) => &[
+            CSL,
+            (Output::Submission, "submission", "submission-tip"),
+            (Output::WordStandard, "word-standard", "word-standard-tip"),
+            (Output::BibTex, "bibtex", "bibtex-tip"),
+        ],
+        _ => &[],
+    }
+}
 
 impl Panel {
     pub(super) fn allowed(&self, kind: Output) -> bool {
         !self.blocked()
+            // During a save the last visible sheet can precede the new snapshot.
+            && !self.pages.loading()
             && self.session.current
             && self
                 .comparison
@@ -61,11 +89,10 @@ impl Panel {
         self.locked = true;
         self.notify(label("saving"), false, cx);
         let task = cx.background_spawn(async move {
-            let extension = if kind == Output::BibTex {
-                "bib"
-            } else {
-                "docx"
-            };
+            let (_, extension) = kind
+                .suffix()
+                .rsplit_once('.')
+                .ok_or(label("save-path-error"))?;
             state::fresh(&source, &destination, extension).map_err(|_| label("save-path-error"))?;
             if stamp(&source)? != expected.file {
                 return Err(label("changed"));
@@ -84,7 +111,8 @@ impl Panel {
                         let saved = match kind {
                             Output::WordStandard => "word-standard-saved",
                             Output::BibTex => "bib-saved",
-                            Output::Csl | Output::Submission => "saved",
+                            Output::Pdf => "pdf-saved",
+                            Output::Csl | Output::Submission | Output::Odt => "saved",
                         };
                         this.notify(format!("{}  {}", label(saved), path.display()), false, cx);
                     }
@@ -105,6 +133,48 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn output_choices_follow_the_source_and_managed_docx_status() {
+        let names = |file: &str, draft| {
+            choices(&std::env::temp_dir().join(file), draft)
+                .iter()
+                .map(|&(kind, key, hint)| {
+                    assert_ne!(label(key), key);
+                    assert_ne!(label(hint), hint);
+                    kind.suffix()
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names("draft.ODT", true), ["formatted.odt", "formatted.pdf"]);
+        assert!(names("unregistered.odt", false).is_empty());
+        assert_eq!(
+            names("draft.docx", true),
+            [
+                "csl.docx",
+                "submission.docx",
+                "word-standard.docx",
+                "formatted.pdf"
+            ]
+        );
+        assert_eq!(
+            names("original.docx", false),
+            [
+                "csl.docx",
+                "submission.docx",
+                "word-standard.docx",
+                "references.bib"
+            ]
+        );
+    }
+
+    #[test]
+    fn odt_messages_do_not_suggest_word_fields_or_docx_actions() {
+        for key in ["odt", "odt-tip", "odt-info", "title", "heading"] {
+            assert_ne!(label(key), key);
+            assert!(!label(key).contains("Word") && !label(key).contains("DOCX"));
+        }
+    }
 
     #[test]
     fn standard_docx_describes_what_is_saved_without_a_vendor_workflow() {

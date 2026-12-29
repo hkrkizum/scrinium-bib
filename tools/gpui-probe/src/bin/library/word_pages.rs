@@ -1,0 +1,261 @@
+//! The desktop binary also serves as the isolated WordCraft renderer.
+//! Private pipes carry one immutable document, its page map and RGBA pages.
+//! Publishing PDF uses a separate, one-shot process and no cached raster.
+mod engine;
+pub(crate) mod map;
+mod stream;
+
+pub(crate) use self::map::Atlas;
+use std::{
+    io::{self, Read, Write},
+    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    sync::{
+        Arc, Mutex, TryLockError,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    time::{Duration, Instant},
+};
+
+pub(crate) const FLAG: &str = "--docx-page-worker";
+const LIMIT: usize = 64 * 1024 * 1024;
+const POLL: Duration = Duration::from_millis(15);
+const TIMEOUT: Duration = Duration::from_secs(45);
+
+pub(crate) struct Page {
+    pub(crate) count: usize,
+    pub(crate) points: f32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) rgba: Vec<u8>,
+    pub(crate) map: Arc<Atlas>,
+}
+
+pub(crate) fn worker() -> io::Result<()> {
+    let mode = std::env::args_os()
+        .nth(2)
+        .and_then(|s| s.into_string().ok())
+        .ok_or(io::ErrorKind::InvalidInput)?;
+    let mut input = io::stdin().lock();
+    let mut output = io::stdout().lock();
+    if mode == "stream" {
+        return stream::serve(&mut input, &mut output);
+    }
+    let index = if mode == "pdf" {
+        None
+    } else {
+        Some(mode.parse().map_err(|_| io::ErrorKind::InvalidInput)?)
+    };
+    let mut bytes = Vec::new();
+    input.take(LIMIT as u64 + 1).read_to_end(&mut bytes)?;
+    let document = engine::Layout::new(&bytes)?;
+    drop(bytes);
+    match index {
+        Some(index) => document.write_page(index, false, engine::MAX_SIDE, &mut output),
+        None => document.write_pdf(&mut output),
+    }
+}
+
+struct Process {
+    child: Child,
+    input: Option<ChildStdin>,
+    output: ChildStdout,
+    map: Option<Arc<Atlas>>,
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        // Exiting the tab and rejecting bad frames both retire the worker.
+        // The process might already have exited; reap it in either case.
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Process {
+    fn spawn(mode: &str) -> io::Result<Self> {
+        let mut command = Command::new(std::env::current_exe()?);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        let mut child = command
+            .args([FLAG, mode])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let input = child.stdin.take();
+        let Some(output) = child.stdout.take() else {
+            // Defensive cleanup if the platform failed to connect a pipe.
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(io::ErrorKind::BrokenPipe.into());
+        };
+        Ok(Self {
+            child,
+            input,
+            output,
+            map: None,
+        })
+    }
+
+    fn page(
+        &mut self,
+        bytes: &[u8],
+        index: usize,
+        cancel: &AtomicBool,
+        compact: bool,
+        cap: u16,
+    ) -> io::Result<Page> {
+        let input = self.input.as_mut().ok_or(io::ErrorKind::BrokenPipe)?;
+        guarded(&mut self.child, cancel, || {
+            stream::request(
+                input,
+                &mut self.output,
+                &mut self.map,
+                bytes,
+                index,
+                compact,
+                cap,
+            )
+        })
+    }
+}
+
+// A blocked pipe cannot be cancelled by polling on its own thread. Keep
+// ownership of the child with a watchdog until the full reply arrives.
+fn guarded<T>(
+    child: &mut Child,
+    cancel: &AtomicBool,
+    work: impl FnOnce() -> io::Result<T>,
+) -> io::Result<T> {
+    std::thread::scope(|scope| {
+        let (tx, rx) = mpsc::channel::<()>();
+        let guard = std::thread::Builder::new().spawn_scoped(scope, move || {
+            let start = Instant::now();
+            while matches!(rx.recv_timeout(POLL), Err(mpsc::RecvTimeoutError::Timeout)) {
+                if cancel.load(Ordering::Acquire) || start.elapsed() >= TIMEOUT {
+                    // Killing a child that exited during this check can fail.
+                    // Process::drop will always wait for it.
+                    let _ = child.kill();
+                    return Err(if cancel.load(Ordering::Acquire) {
+                        io::ErrorKind::Interrupted
+                    } else {
+                        io::ErrorKind::TimedOut
+                    });
+                }
+            }
+            Ok(())
+        })?;
+        let result = work();
+        drop(tx);
+        guard.join().map_err(|_| io::ErrorKind::Other)??;
+        result
+    })
+}
+
+/// Share this handle across display and prefetch jobs for a single snapshot.
+/// Each worker has a single bounded request in flight and is lazy on open.
+pub(crate) struct Book {
+    bytes: Vec<u8>,
+    process: Mutex<Option<Process>>,
+}
+
+impl Book {
+    pub(crate) fn new(bytes: Vec<u8>) -> Self {
+        Self {
+            bytes,
+            process: Mutex::new(None),
+        }
+    }
+
+    /// Render a high-resolution proof for the document exercise.
+    #[cfg(debug_assertions)]
+    pub(crate) fn page(&self, index: usize, cancel: &AtomicBool) -> io::Result<Page> {
+        self.page_at(index, cancel, false)
+    }
+
+    /// Called on background threads only. A cancelled or failed worker is
+    /// discarded so a retry cannot accidentally consume an earlier response.
+    pub(crate) fn page_at(
+        &self,
+        index: usize,
+        cancel: &AtomicBool,
+        compact: bool,
+    ) -> io::Result<Page> {
+        self.sized(index, cancel, compact, engine::MAX_SIDE)
+    }
+
+    /// The cache can lower the long edge when many sheets share the screen.
+    /// Coordinates remain in points, independent of the raster resolution.
+    pub(crate) fn sized(
+        &self,
+        index: usize,
+        cancel: &AtomicBool,
+        compact: bool,
+        cap: u16,
+    ) -> io::Result<Page> {
+        if self.bytes.len() > LIMIT {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let mut slot = loop {
+            if cancel.load(Ordering::Acquire) {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            match self.process.try_lock() {
+                Ok(slot) => break slot,
+                Err(TryLockError::WouldBlock) => std::thread::sleep(POLL),
+                Err(TryLockError::Poisoned(_)) => return Err(io::ErrorKind::Other.into()),
+            }
+        };
+        let process = match slot.as_mut() {
+            Some(existing) => existing,
+            None => slot.insert(Process::spawn("stream")?),
+        };
+        let result = process.page(&self.bytes, index, cancel, compact, cap);
+        if result.is_err() {
+            *slot = None;
+        }
+        result
+    }
+}
+
+pub(crate) fn pdf(bytes: Vec<u8>) -> io::Result<Vec<u8>> {
+    if bytes.len() > LIMIT {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let mut process = Process::spawn("pdf")?;
+    let mut data = Vec::new();
+    let mut input = process.input.take().ok_or(io::ErrorKind::BrokenPipe)?;
+    guarded(&mut process.child, &AtomicBool::new(false), || {
+        input.write_all(&bytes)?;
+        drop(input);
+        drop(bytes);
+        (&mut process.output)
+            .take(LIMIT as u64 + 1)
+            .read_to_end(&mut data)
+    })?;
+    if data.len() > LIMIT
+        || !process.child.wait()?.success()
+        || !data.starts_with(b"%PDF-")
+        || !data.trim_ascii_end().ends_with(b"%%EOF")
+    {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancellation_skips_spawn_even_if_a_prefetch_has_the_lock() {
+        let book = Book::new(vec![0]);
+        let _busy = book.process.lock();
+        let result = book.page_at(0, &AtomicBool::new(true), false);
+        assert!(result.is_err_and(|e| e.kind() == io::ErrorKind::Interrupted));
+    }
+}

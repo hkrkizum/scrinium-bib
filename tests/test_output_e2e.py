@@ -6,11 +6,17 @@ from test_writing_e2e import manager, preview_enabled
 def cancel_style_edit(desktop):
     """An editor draft survives dismissing the warning, until explicit discard."""
 
-    def copied_prefix():
+    def verify_prefix():
+        # Send the shortcut once. Replaying keystrokes while waiting for the
+        # clipboard can itself change the draft during focus transitions.
         desktop.copy("pending")
         desktop.click(86, 218)
         desktop.key("ctrl+a", "ctrl+c")
-        return desktop.clipboard() == "draftprefix"
+        desktop.wait("style prefix text", lambda: desktop.clipboard() == "draftprefix")
+
+    def prefix():
+        # Leave out the blinking caret at the start of the input.
+        return desktop.pixels(24, 210, 133, 16)
 
     def discard_visible():
         rgb = desktop.pixels(840, 468, 75, 50)
@@ -21,11 +27,18 @@ def cancel_style_edit(desktop):
     desktop.click(86, 218)
     desktop.key("ctrl+a")
     desktop.type("draftprefix")
-    desktop.wait("unsaved prefix", copied_prefix)
+    verify_prefix()
+    desktop.key("Home")
+    desktop.wait("unselected prefix", lambda: prefix()[::3].count(255) > 1700)
+    original = prefix()
     desktop.key("Escape")
     desktop.wait("style discard confirmation", discard_visible)
     desktop.key("Escape")
-    desktop.wait("retained style draft", copied_prefix)
+    # A prompt still on screen owns focus. Do not send clicks or clipboard
+    # shortcuts to it while the window is returning focus to the editor.
+    desktop.wait("style confirmation dismissed", lambda: not discard_visible())
+    desktop.wait("retained style draft", lambda: prefix() == original)
+    verify_prefix()
     desktop.key("Escape")
     desktop.wait("second discard confirmation", discard_visible)
     desktop.click(869, 490)

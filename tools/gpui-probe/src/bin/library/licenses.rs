@@ -37,6 +37,15 @@ mod tests {
             ("hayro-jpeg2000 ", "CC0 1.0 Universal"),
             ("hayro-syntax ", "Copyright 2018 the Kurbo Authors"),
             ("alloc-stdlib ", "Copyright (c) 2016 Dropbox, Inc."),
+            ("wordcraft-docx ", "WordCraft contributors"),
+            ("wordcraft-fonts ", "The Inter Project Authors"),
+            ("wordcraft-fonts ", "The JetBrains Mono Project Authors"),
+            ("wordcraft-fonts ", "Adobe"),
+            ("craft-docx ", "craft-libs contributors"),
+            ("craft-libs - NOTICE", "FOGRA51"),
+            ("krilla ", "Laurenz Stampfl"),
+            ("krilla ", "CC0 1.0 Universal"),
+            ("wuff ", "WOFF2 Authors"),
             ("gpui ", "License"),
         ] {
             assert!(

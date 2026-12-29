@@ -13,7 +13,6 @@ pub mod public;
 pub mod quarto;
 pub mod similarity;
 pub mod validation;
-pub mod writer;
 
 /// Style files included with the application, independent styles followed by aliases.
 pub const BUILTINS: &[&str] = &[
