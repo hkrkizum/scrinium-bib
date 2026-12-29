@@ -244,7 +244,20 @@ impl Document {
         self.freeze(destination, None)
     }
 
+    /// Provide a bounded, field-free DOCX for a local page renderer. Use the
+    /// same parts as a submission copy, without creating a named manuscript.
+    pub fn submission_bytes(&self, rendered: &Rendered) -> Result<Vec<u8>> {
+        let parts = self.frozen_parts(Some(rendered))?;
+        let data = package::encode(std::io::Cursor::new(Vec::new()), &parts)?;
+        self.check_publication()?;
+        Ok(data.into_inner())
+    }
+
     fn freeze(&self, destination: &Path, rendered: Option<&Rendered>) -> Result<()> {
+        package::publish(self, destination, &self.frozen_parts(rendered)?)
+    }
+
+    fn frozen_parts(&self, rendered: Option<&Rendered>) -> Result<package::Parts> {
         self.verify_for_formatting()?;
         let mut parts = self.parts.clone();
         fields::rewrite(&mut parts, &self.spans, Output::Static(rendered))?;
@@ -257,7 +270,7 @@ impl Document {
         } else {
             self.state.remove(&mut parts)?;
         }
-        package::publish(self, destination, &parts)
+        Ok(parts)
     }
 
     /// Copy a verified, unlocked Word document without changing its parts.

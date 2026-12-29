@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashSet},
     fs::File,
-    io::{Cursor, Read, Write},
+    io::{Cursor, Read, Seek, Write},
     path::Path,
     sync::Arc,
 };
@@ -221,35 +221,47 @@ pub(super) fn publish(doc: &Document, target: &Path, parts: &Parts) -> Result<()
     if !filename(target) || target.try_exists().map_err(|_| Error::Io)? {
         return Err(Error::Destination);
     }
-    if parts.len() > 2048 || parts.values().map(|p| p.len()).sum::<usize>() > TOTAL {
-        return Err(Error::TooLarge);
-    }
     let parent = target
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let temp = tempfile::NamedTempFile::new_in(parent).map_err(|_| Error::Io)?;
-    let mut zip = ZipWriter::new(temp);
-    for (path, content) in parts {
-        zip.start_file(path, SimpleFileOptions::default())
-            .map_err(|_| Error::Io)?;
-        zip.write_all(content).map_err(|_| Error::Io)?;
-    }
-    let temp = zip.finish().map_err(|_| Error::Io)?;
-    if temp.as_file().metadata().map_err(|_| Error::Io)?.len() > MAX_FILE as u64 {
-        return Err(Error::TooLarge);
-    }
+    let temp = encode(temp, parts)?;
     temp.as_file().sync_all().map_err(|_| Error::Io)?;
-    doc.check_current()?;
-    if doc.publish_guard.as_ref().is_some_and(|check| !check()) {
-        return Err(Error::Changed);
-    }
+    doc.check_publication()?;
     temp.persist_noclobber(target)
         .map_err(|_| Error::Destination)?;
     Ok(())
 }
 
+pub(super) fn encode<W: Write + Seek>(writer: W, parts: &Parts) -> Result<W> {
+    if parts.len() > 2048 || parts.values().map(|p| p.len()).sum::<usize>() > TOTAL {
+        return Err(Error::TooLarge);
+    }
+    let mut zip = ZipWriter::new(writer);
+    for (path, content) in parts {
+        zip.start_file(path, SimpleFileOptions::default())
+            .map_err(|_| Error::Io)?;
+        zip.write_all(content).map_err(|_| Error::Io)?;
+    }
+    let mut writer = zip.finish().map_err(|_| Error::Io)?;
+    if writer.stream_position().map_err(|_| Error::Io)? > MAX_FILE as u64 {
+        return Err(Error::TooLarge);
+    }
+    Ok(writer)
+}
+
 impl Document {
+    /// Revalidate the source and project immediately before publishing any
+    /// derived output, including a potentially slow PDF conversion.
+    pub fn check_publication(&self) -> Result<()> {
+        self.check_current()?;
+        if self.publish_guard.as_ref().is_some_and(|check| !check()) {
+            return Err(Error::Changed);
+        }
+        Ok(())
+    }
+
     /// Refuse to export any reviewed data after the file on disk changed.
     pub fn check_current(&self) -> Result<()> {
         if <[u8; 32]>::from(Sha256::digest(bytes(&self.path)?)) != self.digest {
