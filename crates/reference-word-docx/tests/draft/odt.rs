@@ -13,8 +13,16 @@ const M: &str = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0";
 
 fn odt(path: &Path, body: &str, extra: &[(&str, &str)]) -> Test {
     let mut zip = ZipWriter::new(fs::File::create(path)?);
+    let cached = if extra
+        .iter()
+        .any(|(name, _)| *name == "Thumbnails/thumbnail.png")
+    {
+        r#"<m:file-entry m:full-path="Thumbnails/thumbnail.png" m:media-type="image/png"/>"#
+    } else {
+        ""
+    };
     let manifest = format!(
-        r#"<m:manifest xmlns:m="{M}"><m:file-entry m:full-path="/" m:media-type="{MIME}"/><m:file-entry m:full-path="{XML}" m:media-type="text/xml"/></m:manifest>"#
+        r#"<m:manifest xmlns:m="{M}"><m:file-entry m:full-path="/" m:media-type="{MIME}"/><m:file-entry m:full-path="{XML}" m:media-type="text/xml"/>{cached}</m:manifest>"#
     );
     let doc = format!(
         r#"<a:document-content xmlns:a="{O}" xmlns:t="{T}" xmlns:s="{S}"><a:automatic-styles/><a:body><a:text>{body}</a:text></a:body></a:document-content>"#
@@ -187,5 +195,44 @@ fn odt_refuses_unsafe_archives_and_foreign_or_ambiguous_citation_owners() -> Tes
     }
     draft(&path, &paragraph("[@B]"), &[])?;
     assert!(Document::open(&path).is_err());
+    Ok(())
+}
+
+#[test]
+fn odt_does_not_publish_stale_writer_thumbnails_of_the_raw_manuscript() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("source.odt");
+    let thumbnail = "Thumbnails/thumbnail.png";
+    odt(&path, "<t:p>[@B]</t:p>", &[(thumbnail, "private")])?;
+    let doc = Draft::open(&path)?.bind(&binding::library()?)?;
+    let rendered = Rendered {
+        citations: vec![vec![Run {
+            text: "1".into(),
+            ..Run::default()
+        }]],
+        bibliography: vec![],
+    };
+    let dest = dir.path().join("submission.odt");
+    doc.submission_rendered_copy(&dest, &rendered)?;
+    assert!(!binding::part(&dest, "META-INF/manifest.xml")?.contains(thumbnail));
+    assert!(binding::part(&dest, thumbnail).is_err());
+    assert_eq!(binding::part(&path, thumbnail)?, "private");
+    Ok(())
+}
+
+#[test]
+fn odt_rejects_unscanned_locations_dangerous_links_and_unbounded_spacing() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("source.odt");
+    for markup in [
+        "<t:variable-decls>[@B]</t:variable-decls>",
+        "<t:variable-decls>[<t:span>@B]</t:span></t:variable-decls>",
+        "<t:p><t:s t:c='500000000'/></t:p>",
+        "<t:p><t:a xmlns:x='http://www.w3.org/1999/xlink' x:href='file:///tmp/private'>Link</t:a></t:p>",
+        "<t:p><t:span t:display='none'>[@B]</t:span></t:p>",
+    ] {
+        odt(&path, &format!("<t:p>[@B]</t:p>{markup}"), &[])?;
+        assert!(Draft::preview(&path).is_err(), "{markup}");
+    }
     Ok(())
 }

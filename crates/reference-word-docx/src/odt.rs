@@ -1,4 +1,4 @@
-//! ODF 1.3 text packages. Keep the ZIP entries intact except for content.xml.
+//! ODF text packages. Patch only content.xml and remove Writer's stale preview.
 //! Do not convert through OOXML or interpret extension-specific reference marks.
 mod reading;
 mod write;
@@ -15,6 +15,8 @@ use std::{io::Cursor, path::Path};
 
 const MIME: &str = "application/vnd.oasis.opendocument.text";
 const CONTENT: &str = "content.xml";
+const THUMBNAIL: &str = "Thumbnails/thumbnail.png";
+const DIRECTORY: &str = "META-INF/manifest.xml";
 const OFFICE: &str = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
 const TEXT: &str = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
 const STYLE: &str = "urn:oasis:names:tc:opendocument:xmlns:style:1.0";
@@ -47,7 +49,7 @@ fn forbidden_path(name: &str) -> bool {
 }
 
 fn manifest(parts: &Parts) -> Result<()> {
-    let doc = package::parse(package::text(parts, "META-INF/manifest.xml")?)?;
+    let doc = package::parse(package::text(parts, DIRECTORY)?)?;
     if !doc.root_element().has_tag_name((MANIFEST, "manifest")) {
         return Err(Error::Invalid);
     }
@@ -120,6 +122,10 @@ fn check_element(node: Node<'_, '_>, parts: &Parts) -> Result<()> {
     }
     if let Some(link) = node.attribute((XLINK, "href")) {
         let local = link.strip_prefix("./").unwrap_or(link);
+        // Do not strip a thumbnail being reused as a live image or link.
+        if local == THUMBNAIL {
+            return Err(BAD);
+        }
         if !link.starts_with('#')
             && !link.is_empty()
             && !parts.contains_key(local)
@@ -186,7 +192,12 @@ pub(super) fn unpack(input: &[u8]) -> Result<Parts> {
                 }
                 check_element(node, &parts)?;
             }
-            if name != CONTENT && node.is_text() {
+            if node.is_text() {
+                // Only paragraphs in content.xml go through the marker scanner.
+                if name == CONTENT && node.ancestors().any(reading::paragraph) {
+                    bracket = false;
+                    continue;
+                }
                 let value = node.text().unwrap_or_default();
                 if value.contains("[@") || (bracket && value.starts_with('@')) {
                     return Err(BAD);

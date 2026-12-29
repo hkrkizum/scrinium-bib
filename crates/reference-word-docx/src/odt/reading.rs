@@ -13,7 +13,7 @@ use std::collections::HashMap;
 
 const TABLE: &str = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
 
-fn paragraph(n: Node<'_, '_>) -> bool {
+pub(super) fn paragraph(n: Node<'_, '_>) -> bool {
     n.has_tag_name((TEXT, "p")) || n.has_tag_name((TEXT, "h"))
 }
 

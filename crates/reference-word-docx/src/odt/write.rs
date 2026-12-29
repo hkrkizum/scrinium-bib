@@ -1,6 +1,6 @@
 //! Apply approved UTF-8 cuts to their original XML fragments. Unrelated spans,
 //! paragraphs, metadata, pictures and style sheets are not regenerated.
-use super::{BAD, CONTENT, FO, OFFICE, STYLE, TEXT, body};
+use super::{BAD, CONTENT, DIRECTORY, FO, MANIFEST, OFFICE, STYLE, TEXT, THUMBNAIL, body};
 use crate::{
     Error, Rendered, Result, Run,
     draft::Cut,
@@ -177,5 +177,29 @@ pub(crate) fn rewrite(parts: &mut Parts, mut pending: &[Cut], rendered: &Rendere
     }
     out.push_str(&old[end..]);
     insert_styles(&mut out, doc.root_element(), &definitions(&styles, &prefix))?;
-    package::replace(parts, CONTENT, out)
+    package::replace(parts, CONTENT, out)?;
+    discard_thumbnail(parts)
+}
+
+// Writer's cached cover can expose the first page of an unformatted draft.
+// Preserve other manifest entries and all unrelated metadata verbatim.
+fn discard_thumbnail(parts: &mut Parts) -> Result<()> {
+    parts.remove(THUMBNAIL);
+    let old = package::text(parts, DIRECTORY)?;
+    let manifest = package::parse(old)?;
+    let mut offset = 0;
+    let mut out = String::new();
+    for entry in manifest.root_element().children().filter(|n| {
+        n.has_tag_name((MANIFEST, "file-entry"))
+            && n.attribute((MANIFEST, "full-path")) == Some(THUMBNAIL)
+    }) {
+        let range = entry.range();
+        out.push_str(&old[offset..range.start]);
+        offset = range.end;
+    }
+    if offset != 0 {
+        out.push_str(&old[offset..]);
+        package::replace(parts, DIRECTORY, out)?;
+    }
+    Ok(())
 }
