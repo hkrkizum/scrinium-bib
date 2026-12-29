@@ -9,6 +9,43 @@ use reference_storage::{
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
+#[test]
+fn new_rows_with_the_same_title_require_review_if_either_year_is_missing() -> TestResult {
+    for (first, second, review) in [
+        ("PY  - 2025\n", "", true),
+        ("", "PY  - 2025\n", true),
+        ("PY  - 2025\n", "PY  - 2024\n", false),
+    ] {
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("library.sqlite3");
+        let store = SqliteStore::open(&db)?;
+        let file = dir.path().join("source.ris");
+        fs::write(
+            &file,
+            format!(
+                "TY  - JOUR\nID  - A\nTI  - Study\n{first}ER  -\nTY  - JOUR\nID  - B\nTI  - STUDY\n{second}ER  -\n"
+            ),
+        )?;
+        let plan = transfer::preview(&db, &file, Format::Ris, "study", None)?;
+        assert_eq!(plan.rows[0].status, Status::New);
+        let (status, action) = if review {
+            (Status::Ambiguous, Action::Skip)
+        } else {
+            (Status::New, Action::Insert)
+        };
+        assert_eq!(plan.rows[1].status, status);
+        transfer::apply(
+            &db,
+            &plan,
+            &[Action::Insert, action],
+            &AtomicBool::new(false),
+            |_| {},
+        )?;
+        assert_eq!(store.list()?.len(), if review { 1 } else { 2 });
+    }
+    Ok(())
+}
+
 fn collision(action: Action, second_year: &str, expected_year: i32) -> TestResult {
     let dir = tempfile::tempdir()?;
     let db = dir.path().join("library.sqlite3");

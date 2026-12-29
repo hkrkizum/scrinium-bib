@@ -1,8 +1,19 @@
 //! Output permissions are specific to the exact preview shown in this window.
 use super::*;
 use crate::styles::projects::ProjectFormat;
+use gpui_kit::component::{WindowExt as _, notification::Notification};
 
 type Choice = (Output, &'static str, &'static str);
+
+fn confirm_destination(
+    path: Option<PathBuf>,
+    allowed: bool,
+) -> Result<Option<PathBuf>, &'static str> {
+    if path.is_some() && !allowed {
+        return Err(label("save-interrupted"));
+    }
+    Ok(path)
+}
 
 // Keep format-specific actions visible even while a saved draft is unresolved.
 // Actual save permissions come only from the currently displayed preview.
@@ -61,13 +72,20 @@ impl Panel {
         cx.spawn_in(window, async move |view, cx| {
             let answer = pending.await;
             // A closed window cannot authorize a save.
-            let _ = view.update_in(cx, |this, _, cx| {
+            let _ = view.update_in(cx, |this, window, cx| {
                 this.locked = false;
                 cx.notify();
-                match answer {
-                    Ok(Ok(Some(path))) => this.publish(kind, path, cx),
-                    Ok(Ok(None)) => {}
-                    _ => this.notify(label("save-prompt-error"), true, cx),
+                let Ok(Ok(choice)) = answer else {
+                    return this.notify(label("save-prompt-error"), true, cx);
+                };
+                match confirm_destination(choice, this.allowed(kind)) {
+                    Ok(Some(path)) => this.publish(kind, path, cx),
+                    Ok(None) => {}
+                    Err(error) => {
+                        // Auto-refresh can immediately replace the inline status.
+                        window.push_notification(Notification::warning(error), cx);
+                        this.notify(error, true, cx);
+                    }
                 }
             });
         })
@@ -75,9 +93,6 @@ impl Panel {
     }
 
     fn publish(&mut self, kind: Output, destination: PathBuf, cx: &mut Context<Self>) {
-        if !self.allowed(kind) {
-            return;
-        }
         let (Some(source), Some(comparison), Some(expected)) = (
             self.source.clone(),
             self.comparison.as_ref(),
@@ -133,6 +148,27 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_save_invalidated_during_the_prompt_is_distinct_from_cancel() {
+        let mut session = Session::default();
+        let read = session.begin(Trigger::Changed).unwrap_or_default();
+        assert!(session.finish(read, true));
+        session.stop_poll();
+        let choice = Some(PathBuf::from("draft-formatted.pdf"));
+        assert_eq!(
+            confirm_destination(choice.clone(), session.current),
+            Ok(choice.clone())
+        );
+        session.changed_on_disk();
+        session.settled();
+        assert_eq!(confirm_destination(None, session.current), Ok(None));
+        assert_eq!(
+            confirm_destination(choice, session.current),
+            Err(label("save-interrupted"))
+        );
+        assert_ne!(label("save-interrupted"), "save-interrupted");
+    }
 
     #[test]
     fn output_choices_follow_the_source_and_managed_docx_status() {

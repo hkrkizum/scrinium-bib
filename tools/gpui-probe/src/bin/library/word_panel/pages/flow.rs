@@ -21,7 +21,7 @@ impl Zoom {
     }
 }
 
-const PAD: f32 = 10.;
+pub(super) const PAD: f32 = 10.;
 const GAP: f32 = 12.;
 
 #[derive(Default, Debug, Clone, Copy)]

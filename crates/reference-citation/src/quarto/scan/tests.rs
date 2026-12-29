@@ -154,6 +154,57 @@ fn finds_only_local_bibliographies_from_explicit_yaml_or_frontmatter() -> io::Re
 }
 
 #[test]
+fn reads_wrapped_yaml_lists_with_comments_and_original_line_numbers() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("chapter.qmd");
+    fs::write(
+        &file,
+        concat!(
+            "---\nbibliography: [ # sources\n",
+            "  O'Brien.bib, 'O''Brien, #2.json',\n",
+            "  \"third.bib\" # explanation\n]\n",
+            "nocite: ['@first', # @ignored\n",
+            "  '@second'] # @ignored\n---\n[@body]\n"
+        ),
+    )?;
+    assert_eq!(
+        candidates(&file)?,
+        ["O'Brien.bib", "O'Brien, #2.json", "third.bib"].map(|name| dir.path().join(name))
+    );
+    let report = check(&[file], &["first".into(), "second".into()]);
+    assert!(report.complete());
+    assert_eq!(report.missing, ["body"]);
+    assert!(report.uncited.is_empty());
+    assert_eq!(
+        report
+            .occurrences
+            .iter()
+            .map(|o| (o.line, o.nocite))
+            .collect::<Vec<_>>(),
+        [(6, true), (7, true), (9, false)]
+    );
+    Ok(())
+}
+
+#[test]
+fn malformed_flow_lists_never_hide_uncertainty() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("chapter.qmd");
+    for value in [
+        "['@a' # unfinished",
+        "['@a'] '@b'",
+        "['@a'\n  '@b']",
+        "['@a',, '@b']",
+    ] {
+        fs::write(&path, format!("---\nnocite: {value}\n---\n"))?;
+        let report = check(std::slice::from_ref(&path), &["b".into()]);
+        assert!(!report.complete(), "{value}");
+        assert!(report.uncited.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
 fn reports_known_citations_but_never_follows_includes() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("chapter.qmd");

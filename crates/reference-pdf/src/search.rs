@@ -26,10 +26,13 @@ fn fold(source: &str, join_hyphens: bool) -> (String, Vec<usize>) {
         }
         if let Some(start) = space.take() {
             let hyphen = newline && folded.ends_with('-') && ch.is_alphabetic();
+            let join = newline
+                && ((source[..start].ends_with('\u{ad}') && ch.is_alphabetic())
+                    || (folded.ends_with(cjk) && cjk(ch)));
             if hyphen && join_hyphens {
                 folded.pop();
                 original.pop();
-            } else if !hyphen && !(newline && folded.ends_with(cjk) && cjk(ch)) {
+            } else if !hyphen && !join {
                 original.push(start);
                 folded.push(' ');
             }
@@ -56,6 +59,7 @@ pub fn matched_text(text: &str, term: &str) -> Option<Range<usize>> {
     if needle.is_empty() {
         return None;
     }
+    let mut first: Option<Range<usize>> = None;
     for join in [false, true] {
         let (folded, offsets) = fold(text, join);
         if let Some(i) = folded.find(&needle) {
@@ -67,11 +71,16 @@ pub fn matched_text(text: &str, term: &str) -> Option<Range<usize>> {
                 .take_while(|ch| is_combining_mark(*ch))
                 .map(char::len_utf8)
                 .sum::<usize>();
-            return Some(start..end + base + marks);
+            if first.as_ref().is_none_or(|range| start < range.start) {
+                first = Some(start..end + base + marks);
+            }
+            if start == 0 {
+                break;
+            }
         }
         if !text.contains('-') || !text.contains(['\n', '\r']) {
             break;
         }
     }
-    None
+    first
 }

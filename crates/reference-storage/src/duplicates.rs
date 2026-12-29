@@ -8,7 +8,7 @@ use crate::{
 use reference_domain::{Bibliography, Reference, ReferenceId};
 use rusqlite::{Transaction, params};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 const STALE: StorageError = StorageError::InvalidField("stale duplicate decision");
 
@@ -141,7 +141,9 @@ pub struct Scan {
     groups: Vec<Vec<i64>>,
     i: usize,
     j: usize,
-    seen: HashSet<[i64; 2]>,
+    // A work belongs to at most one group per signal (DOI, PMID, title/year).
+    // Remember completed group memberships instead of every visited pair.
+    seen: HashMap<i64, Vec<usize>>,
 }
 
 impl Scan {
@@ -152,16 +154,22 @@ impl Scan {
                 self.j = self.i + 1;
             }
             if self.i + 1 >= group.len() {
-                self.groups.pop();
+                let group_id = self.groups.len();
+                for id in self.groups.pop()? {
+                    self.seen.entry(id).or_default().push(group_id);
+                }
                 self.i = 0;
                 self.j = 1;
                 continue;
             }
             let ids = [group[self.i], group[self.j]];
             self.j += 1;
-            if self.seen.insert(ids) {
-                return Some(ids);
+            if let (Some(a), Some(b)) = (self.seen.get(&ids[0]), self.seen.get(&ids[1]))
+                && a.iter().any(|group| b.contains(group))
+            {
+                continue;
             }
+            return Some(ids);
         }
         None
     }
@@ -226,7 +234,7 @@ impl SqliteStore {
             groups,
             i: 0,
             j: 1,
-            seen: HashSet::new(),
+            seen: HashMap::new(),
         })
     }
 
@@ -298,5 +306,31 @@ impl SqliteStore {
         undo.before.validate(&tx)?;
         tx.commit()?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Scan;
+
+    #[test]
+    fn overlapping_groups_preserve_priority_without_retaining_every_pair() {
+        let mut scan = Scan {
+            groups: vec![vec![1, 2, 513], vec![2, 3, 513], (1..=512).collect()],
+            i: 0,
+            j: 1,
+            seen: Default::default(),
+        };
+        for first in 1..=512 {
+            for second in first + 1..=512 {
+                assert_eq!(scan.next_ids(), Some([first, second]));
+            }
+        }
+        assert!(scan.seen.len() <= 512, "retained {}", scan.seen.len());
+        assert_eq!(scan.next_ids(), Some([2, 513]));
+        assert_eq!(scan.next_ids(), Some([3, 513]));
+        assert_eq!(scan.next_ids(), Some([1, 513]));
+        assert_eq!(scan.next_ids(), None);
+        assert!(scan.seen.len() <= 513);
     }
 }

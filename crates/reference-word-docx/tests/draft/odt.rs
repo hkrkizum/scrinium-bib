@@ -44,6 +44,15 @@ fn odt(path: &Path, body: &str, extra: &[(&str, &str)]) -> Test {
 }
 
 #[test]
+fn odt_automatic_reflow_preserves_citations() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("source.odt");
+    let hint = "<t:soft-page-break/>";
+    odt(&path, &format!("<t:p>See [@Ali{hint}as-A].</t:p>"), &[])?;
+    check_reflow(&path, XML, hint)
+}
+
+#[test]
 fn odt_reads_split_spans_and_projects_csl_results_without_converting_the_package() -> Test {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("source.ODT");
@@ -318,6 +327,27 @@ fn odt_markers_may_not_cross_annotations_or_bookmarks() -> Test {
         assert_eq!(lines[0].sites, [(11..15, 0)]);
         assert!(draft.bind(&binding::library()?).is_err());
         assert!(Draft::open(&path).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn odt_hidden_or_filtered_table_rows_cannot_generate_a_bibliography_entry() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("source.odt");
+    for (group, row) in [
+        ("", "x:visibility='collapse'"),
+        ("", "x:visibility='filter'"),
+        ("x:display='false'", ""),
+    ] {
+        let body = format!(
+            r#"<x:table xmlns:x="urn:oasis:names:tc:opendocument:xmlns:table:1.0"><x:table-row-group {group}><x:table-row {row}><x:table-cell><t:p>[@B]</t:p></x:table-cell></x:table-row></x:table-row-group></x:table>"#
+        );
+        odt(&path, &body, &[])?;
+        assert!(
+            matches!(Draft::preview(&path), Err(Error::Unsupported)),
+            "{group} {row}"
+        );
     }
     Ok(())
 }

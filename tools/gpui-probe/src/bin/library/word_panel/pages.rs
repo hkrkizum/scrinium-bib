@@ -266,15 +266,35 @@ impl Pages {
     }
 
     fn layout(&mut self, position: (usize, f32)) {
+        let view = self.available()[0];
         let Some(proof) = &mut self.proof else { return };
+        let old = proof.strip.cells.get(self.index).copied();
         proof.strip = flow::Strip::new(&proof.sizes, self.viewport, self.zoom);
         let y = proof.strip.restore(position);
-        if self.pin.is_some() || (position.1 == 0. && position.0 > 0) {
-            self.pin = Some((position.0.min(proof.sizes.len() - 1), y));
-        }
-        self.scroll
-            .set_offset(point(self.scroll.offset().x, px(-y)));
         self.index = position.0.min(proof.sizes.len() - 1);
+        if self.pin.is_some() || (position.1 == 0. && position.0 > 0) {
+            self.pin = Some((self.index, y));
+        }
+        let cell = proof.strip.cells[self.index];
+        let x = Self::align_x(
+            old.unwrap_or(cell),
+            cell,
+            view,
+            self.scroll.offset().x.into(),
+        );
+        self.scroll.set_offset(point(px(x), px(-y)));
+    }
+
+    // A landscape section can make the strip much wider than the current
+    // sheet. Anchor in sheet coordinates, then translate back to the strip.
+    fn align_x(old: flow::Cell, cell: flow::Cell, view: f32, x: f32) -> f32 {
+        let local = x + old.left - flow::PAD;
+        let offset = if cell.width < view {
+            (view - cell.width) * 0.5
+        } else {
+            horizontal(old.width, cell.width, view, local)
+        };
+        offset - (cell.left - flow::PAD)
     }
 
     fn count(&self) -> usize {
@@ -291,11 +311,16 @@ impl Pages {
         if let Some(p) = &self.proof
             && index < p.sizes.len()
         {
-            self.index = index;
             let y = p.strip.restore((index, 0.));
+            let x = Self::align_x(
+                p.strip.cells[self.index],
+                p.strip.cells[index],
+                self.available()[0],
+                self.scroll.offset().x.into(),
+            );
+            self.index = index;
             self.pin = Some((index, y));
-            self.scroll
-                .set_offset(point(self.scroll.offset().x, px(-y)));
+            self.scroll.set_offset(point(px(x), px(-y)));
             cx.notify();
         }
     }
@@ -316,7 +341,7 @@ impl Pages {
     }
 
     fn available(&self) -> [f32; 2] {
-        self.viewport.map(|side| (side - 20.).max(1.))
+        self.viewport.map(|side| (side - 2. * flow::PAD).max(1.))
     }
 
     pub(super) fn percent(&self) -> u16 {
@@ -326,20 +351,8 @@ impl Pages {
     }
 
     pub(super) fn zoom_to(&mut self, next: Zoom) {
-        let sheet = self.sheet();
-        let view = self.available();
-        let before = self.zoom.scale(view, sheet);
-        let after = next.scale(view, sheet);
-        let offset = self.scroll.offset();
-        let x = horizontal(
-            sheet[0] * before,
-            sheet[0] * after,
-            view[0],
-            offset.x.into(),
-        );
         self.zoom = next;
         self.layout(self.position());
-        self.scroll.set_offset(point(px(x), self.scroll.offset().y));
     }
 
     fn retry(&self, cx: &Context<Panel>) -> Div {
@@ -506,5 +519,38 @@ mod tests {
         assert!(pages.is_current(&new));
         drop(pages);
         assert!(new.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn zoom_keeps_the_active_page_visible_beside_wider_sections() -> Result<(), &'static str> {
+        let mut pages = Pages {
+            viewport: [420., 750.],
+            proof: Some(Proof {
+                book: None,
+                map: Default::default(),
+                aligned: vec![],
+                sizes: vec![[800., 1000.], [2000., 1000.]],
+                strip: Default::default(),
+                cache: Default::default(),
+                failed: Default::default(),
+                fetching: false,
+            }),
+            ..Default::default()
+        };
+        pages.layout((0, 0.));
+        let left = |pages: &Pages| -> Result<f32, &'static str> {
+            let strip = &pages.proof.as_ref().ok_or("missing paper")?.strip;
+            Ok(strip.cells[0].left + f32::from(pages.scroll.offset().x))
+        };
+        assert_eq!(left(&pages)?, 10.);
+        pages.zoom_to(Zoom::Percent(100));
+        assert_eq!(left(&pages)?, -70.);
+        pages.zoom_to(Zoom::Percent(150));
+        assert_eq!(left(&pages)?, -110.);
+        pages.zoom_to(Zoom::Percent(25));
+        assert_eq!(left(&pages)?, 110.);
+        pages.zoom_to(Zoom::Width);
+        assert_eq!(left(&pages)?, 10.);
+        Ok(())
     }
 }

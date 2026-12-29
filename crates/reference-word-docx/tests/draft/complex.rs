@@ -108,6 +108,83 @@ fn formatting_one_table_cell_preserves_pictures_notes_comments_math_and_section_
 }
 
 #[test]
+fn word_xml_part_casing_cannot_hide_markers_or_revision_settings() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("paper.docx");
+    let notes = format!(r#"<w:hdr xmlns:w="{W}">{}</w:hdr>"#, paragraph("[@B]"));
+    let settings = format!(r#"<w:settings xmlns:w="{W}"><w:trackRevisions/></w:settings>"#);
+    let styles = format!(
+        r#"<w:styles xmlns:w="{W}"><w:docDefaults><w:rPrDefault><w:rPr><w:vanish/></w:rPr></w:rPrDefault></w:docDefaults></w:styles>"#
+    );
+    for (part, data) in [
+        ("word/header1.XML", notes),
+        ("Word/settings.xml", settings),
+        ("WORD/styles.Xml", styles),
+    ] {
+        draft(&path, &paragraph("[@Alias-A]"), &[(part, &data)])?;
+        assert!(
+            matches!(Draft::preview(&path), Err(Error::Unsupported)),
+            "{part}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn disabled_tracking_and_protection_allow_only_clean_manuscripts() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("paper.docx");
+    for value in ["0", "off", "false"] {
+        let settings = format!(
+            r#"<w:settings xmlns:w="{W}"><w:trackRevisions w:val="{value}"/><w:documentProtection w:edit="readOnly" w:enforcement="{value}"/></w:settings>"#
+        );
+        let extra = [("word/settings.xml", settings.as_str())];
+        draft(&path, &paragraph("[@B]"), &extra)?;
+        Draft::open(&path)?.bind(&library()?)?.verify()?;
+        let changed = format!("<w:p><w:ins/></w:p>{}", paragraph("[@B]"));
+        draft(&path, &changed, &extra)?;
+        assert!(matches!(Draft::open(&path), Err(Error::Unsupported)));
+    }
+    for option in [
+        "<w:trackRevisions/>",
+        "<w:trackRevisions w:val='1'/>",
+        "<w:trackRevisions w:val='invalid'/>",
+        "<w:documentProtection w:edit='readOnly' w:enforcement='true'/>",
+        "<w:documentProtection w:val='false'/>",
+    ] {
+        let settings = format!(r#"<w:settings xmlns:w="{W}">{option}</w:settings>"#);
+        draft(
+            &path,
+            &paragraph("[@B]"),
+            &[("word/settings.xml", &settings)],
+        )?;
+        assert!(
+            matches!(Draft::preview(&path), Err(Error::Unsupported)),
+            "{option}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn tracked_cell_changes_cannot_be_bound_as_ordinary_table_text() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("paper.docx");
+    for change in ["cellIns", "cellDel", "cellMerge"] {
+        let body = format!(
+            r#"<w:tbl><w:tr><w:tc><w:tcPr><w:{change} w:id="1" w:author="Author"/></w:tcPr>{}</w:tc></w:tr></w:tbl>"#,
+            paragraph("[@B]")
+        );
+        draft(&path, &body, &[])?;
+        assert!(
+            matches!(Draft::preview(&path), Err(Error::Unsupported)),
+            "{change}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn rejects_mixed_markers_hidden_by_revisions_or_noneditable_document_stories() -> Test {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("paper.docx");

@@ -11,7 +11,7 @@
 | [Windows 11 x64](#windows) | `scrinium-bib-x86_64-pc-windows-gnu.zip` | `scrinium-bib.exe` |
 | [Ubuntu 24.04 x64](#linux) | `scrinium-bib-x86_64-unknown-linux-gnu.tar.gz` | `scrinium-bib` |
 
-**この手順は v0.10.0 向けです。** Releases にこの版がないときは，[Actions の配布候補](#リリースを公開する)でブランチとコミットを確認してください。[v0.9.0](https://github.com/hkrkizum/scrinium-bib/releases/tag/v0.9.0) で Linux 版 Writer を使う場合は，[当時の拡張機能の手順](https://github.com/hkrkizum/scrinium-bib/blob/v0.9.0/docs/writer-ja.md)を参照してください。v0.10.0 では [Word の DOCX](writing-ja.md#保存した-docx-と-odt-を整形する) と [Writer の ODT](writer-ja.md) を本体で読み込みます。
+**この手順は v0.10.1 向けです。** Releases にこの版がないときは，[Actions の配布候補](#リリースを公開する)でブランチとコミットを確認してください。[v0.9.0](https://github.com/hkrkizum/scrinium-bib/releases/tag/v0.9.0) で Linux 版 Writer を使う場合は，[当時の拡張機能の手順](https://github.com/hkrkizum/scrinium-bib/blob/v0.9.0/docs/writer-ja.md)を参照してください。v0.10.0 以降は [Word の DOCX](writing-ja.md#保存した-docx-と-odt-を整形する) と [Writer の ODT](writer-ja.md) を本体で読み込みます。
 
 どちらの OS でも展開後は実行ファイル 1 個を移して使えます。PDF ビューア，原稿プレビュー，標準の引用スタイルと言語データを内蔵しています。ライブラリや添付 PDF の保存場所は[設定](settings-ja.md)で変更できます。
 
@@ -69,7 +69,7 @@ Terminal=false
 
 ### Writer 拡張機能を使っていた場合
 
-v0.10.0 では専用の拡張機能を配布しません。**旧拡張で挿入した引用は自動変換されません。** 既存の原稿を引き続き旧方式で編集する場合は，原稿と対応する旧版を保管してください。旧方式の引用を含むファイルは新しい執筆先に登録できません。
+v0.10.0 以降は専用の拡張機能を配布しません。**旧拡張で挿入した引用は自動変換されません。** 既存の原稿を引き続き旧方式で編集する場合は，原稿と対応する旧版を保管してください。旧方式の引用を含むファイルは新しい執筆先に登録できません。
 
 1. 旧拡張が不要になったら，LibreOffice の拡張機能マネージャーで「Scrinium Bib for Writer」を削除し，LibreOffice を再起動します。
 2. 新しい執筆先には，仮引用を使う編集用の ODT を用意します。「執筆先」→「原稿ファイルから開始…」で登録します。
@@ -168,4 +168,4 @@ do {
 
 タグの push 後に再ビルドと検査を行います。タグ名が配布バージョンと一致しない場合はビルドが失敗します。公開ジョブは，タグが検査したコミットを指し，そのコミットが `main` の履歴に含まれることと，両アーカイブの SHA-256 を再確認します。
 
-公開ジョブだけが書き込み権限を持ち，GitHub Releases に両アーカイブと対応する `.sha256` の計 4 ファイルを登録します。`v0.10.0-rc.1` のように版名にハイフンがある場合はプレリリースになります。タグの自動作成や既存リリースの上書きは行いません。
+公開ジョブだけが書き込み権限を持ち，GitHub Releases に両アーカイブと対応する `.sha256` の計 4 ファイルを登録します。`v0.10.1-rc.1` のように版名にハイフンがある場合はプレリリースになります。タグの自動作成や既存リリースの上書きは行いません。

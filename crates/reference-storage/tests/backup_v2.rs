@@ -195,6 +195,42 @@ fn changed_or_missing_pdfs_require_explicit_partial_consent_before_publication()
     assert_eq!(report.missing, 1);
     let files = SqliteStore::open(report.database)?.attachments(ReferenceId(1))?;
     assert!(files[1].missing);
+    assert_eq!(files[1].original_name, "external.pdf");
+    Ok(())
+}
+
+#[test]
+fn partial_snapshot_recovers_a_missing_pdf_from_its_own_verified_copy() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let mut store = SqliteStore::open(root.join("library.sqlite3"))?;
+    let [sample, _, _] = fixtures()?;
+    let key = CitationKey::new("copies").ok_or("key")?;
+    let id = store.insert(&key, &sample.bibliography())?.ok_or("key")?;
+    let source = root.join("article.pdf");
+    fs::write(&source, FIRST)?;
+    store.attach(id, &source, Role::Main, Mode::External)?;
+    store.attach(id, &source, Role::Other, Mode::Managed)?;
+    fs::remove_file(&source)?;
+
+    let partial = root.join("partial");
+    store.full_backup(&partial, true, |_, _| {})?;
+    assert_eq!(SqliteStore::verify_backup(&partial)?.missing, 1);
+    let options = Default::default();
+    let review = SqliteStore::review_restore(&partial, &options)?;
+    assert!(review.missing().is_empty());
+    assert_eq!(review.copy_bytes(), 2 * FIRST.len() as u64);
+    let dest = root.join("restored");
+    let report = SqliteStore::restore_reviewed(&partial, &dest, &options, &review)?;
+    assert_eq!((report.managed, report.external, report.missing), (2, 0, 0));
+    let files = SqliteStore::open(report.database)?.attachments(id)?;
+    assert_eq!(files.len(), 2);
+    assert_ne!(files[0].path, files[1].path);
+    for file in files {
+        assert_eq!(file.mode, Mode::Managed);
+        assert!(file.path.starts_with(&dest));
+        assert_eq!(fs::read(file.path)?, FIRST);
+    }
     Ok(())
 }
 

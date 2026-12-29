@@ -396,6 +396,9 @@ fn read_attachment(db: &Connection, id: i64, row: &rusqlite::Row<'_>) -> Result<
             .strip_prefix(&format!(":manual:{id}:"))
             .ok_or(Invalid)?
             .to_owned(),
+        // A partial restore uses a marker for an unresolved manual attachment.
+        // Its original basename is still in the display name column.
+        Some(value) if value.starts_with("backup-missing:") => name.clone(),
         Some(value) => value.rsplit('/').next().ok_or(Invalid)?.to_owned(),
         None => name.clone(),
     };

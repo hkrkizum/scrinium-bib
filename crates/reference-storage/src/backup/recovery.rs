@@ -36,8 +36,17 @@ struct Sources {
 }
 
 impl Sources {
-    fn new(options: &RestoreOptions, archive: &Archive) -> Result<Self> {
+    fn new(source: &Path, options: &RestoreOptions, archive: &Archive) -> Result<Self> {
         let mut by_digest = BTreeMap::new();
+        let mut index_copies = |folder: &Path, verified: &Archive| -> Result<()> {
+            for item in &verified.attachments {
+                if item.bytes.is_some() {
+                    let (_, path) = relative_source(folder, Path::new(&item.relative))?;
+                    by_digest.insert(item.sha256.clone().ok_or(Snapshot)?, path);
+                }
+            }
+            Ok(())
+        };
         if let Some(folder) = &options.rescue {
             let Header::Current(full) = header(folder)? else {
                 return Err(Snapshot);
@@ -47,10 +56,13 @@ impl Sources {
             }
             let scratch = tempfile::tempdir()?;
             full.verify(folder, scratch.path())?;
-            for item in full.attachments {
-                let (_, path) = relative_source(folder, Path::new(&item.relative))?;
-                by_digest.insert(item.sha256.ok_or(Snapshot)?, path);
-            }
+            index_copies(folder, &full)?;
+        }
+        // A missing attachment may have a verified twin under a different
+        // work or role in the same partial snapshot. Automatic snapshots
+        // record sizes but contain no files, so never index their metadata.
+        if archive.stats.partial {
+            index_copies(source, archive)?;
         }
         if let Some(live) = &options.library
             && (archive.stats.automatic || archive.stats.partial)
@@ -125,7 +137,7 @@ impl Archive {
         commit: bool,
     ) -> Result<BackupReview> {
         self.verify(source, staged)?;
-        let sources = Sources::new(options, self)?;
+        let sources = Sources::new(source, options, self)?;
         let database = staged.join(DATABASE);
         let managed = sibling(&database, ".files");
         let mut missing = Vec::new();

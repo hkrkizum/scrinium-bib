@@ -18,6 +18,22 @@ fn search_respects_spaces_but_crosses_line_and_ligature_boundaries() {
 }
 
 #[test]
+fn search_prefers_the_first_occurrence_across_line_breaks() {
+    let text = "refer-\nence and reference";
+    assert_eq!(matched_text(text, "reference"), Some(0..11));
+    assert_eq!(matched_text(text, "refer-ence"), Some(0..11));
+    assert_eq!(matched_text("pre-\nprint", "print"), Some(5..10));
+}
+
+#[test]
+fn soft_hyphens_preserve_the_text_range_across_wrapped_lines() {
+    let term = "co\u{ad}\r\n  operate";
+    assert_eq!(matched_text(term, "cooperate"), Some(0..term.len()));
+    assert_eq!(matched_text("cooperate", term), Some(0..9));
+    assert_eq!(matched_text("co\u{ad} operate", "cooperate"), None);
+}
+
+#[test]
 fn malformed_files_and_invalid_requests_return_errors() {
     assert!(matches!(
         Document::open(b"not a pdf".to_vec()),
