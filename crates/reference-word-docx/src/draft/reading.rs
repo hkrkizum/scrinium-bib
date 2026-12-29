@@ -62,8 +62,8 @@ pub struct Paragraph {
 // Word often fragments even one key across runs, proofing marks, or several
 // text nodes in the same run. A matching interval may not cross a break,
 // bookmark, comment boundary, hyperlink, equation, drawing, or another field.
-struct Chunk<'a> {
-    element: Node<'a, 'a>,
+pub(crate) struct Chunk<'a> {
+    pub(crate) element: Node<'a, 'a>,
     range: Range<usize>,
     visible_offset: Option<usize>,
 }
@@ -93,10 +93,10 @@ fn check(nodes: &[Node<'_, '_>], chunks: &[Chunk<'_>]) -> Result<()> {
 }
 
 #[derive(Default)]
-struct Line<'a> {
+pub(crate) struct Line<'a> {
     raw: String,
     chunks: Vec<Chunk<'a>>,
-    visible: Option<Paragraph>,
+    pub(crate) visible: Option<Paragraph>,
 }
 
 impl<'a> Line<'a> {
@@ -105,6 +105,16 @@ impl<'a> Line<'a> {
         for child in node.children().filter(|c| c.is_text()) {
             self.raw.push_str(child.text().unwrap_or_default());
         }
+        self.record(node, visible, style, start);
+    }
+
+    pub(crate) fn fragment(&mut self, node: Node<'a, 'a>, text: &str, style: Emphasis) {
+        let start = self.raw.len();
+        self.raw.push_str(text);
+        self.record(node, true, style, start);
+    }
+
+    fn record(&mut self, node: Node<'a, 'a>, visible: bool, style: Emphasis, start: usize) {
         let visible_offset = visible.then(|| {
             if let Some(p) = &mut self.visible {
                 let offset = p.text.len();
@@ -131,9 +141,9 @@ impl<'a> Line<'a> {
         });
     }
 
-    fn finish(
+    pub(crate) fn finish(
         &mut self,
-        nodes: &[Node<'_, '_>],
+        check_range: impl Fn(&[Chunk<'_>]) -> Result<()>,
         scan: &mut Scan,
         preview: Option<&mut Vec<Paragraph>>,
         main: bool,
@@ -166,7 +176,7 @@ impl<'a> Line<'a> {
             let range = project(chunks.first().ok_or(BAD)?, start)?
                 ..project(chunks.last().ok_or(BAD)?, end)?;
             let parsed = if closed {
-                check(nodes, chunks).and_then(|()| marker(&self.raw[start..end]))
+                check_range(chunks).and_then(|()| marker(&self.raw[start..end]))
             } else {
                 Err(BAD)
             };
@@ -272,7 +282,12 @@ pub(super) fn scan(parts: &Parts, mut preview: Option<&mut Vec<Paragraph>>) -> R
             }
             let parent = node.ancestors().find(|&a| kind(a) == "p");
             if current != parent {
-                line.finish(&nodes, &mut scan, preview.as_deref_mut(), main)?;
+                line.finish(
+                    |chunks| check(&nodes, chunks),
+                    &mut scan,
+                    preview.as_deref_mut(),
+                    main,
+                )?;
                 current = parent;
                 if collect && parent.is_some_and(body_paragraph) {
                     line.visible = Some(Paragraph::default());
@@ -284,7 +299,12 @@ pub(super) fn scan(parts: &Parts, mut preview: Option<&mut Vec<Paragraph>>) -> R
                 line.append(node, !in_field && body_run(node) && !concealed, style);
             }
         }
-        line.finish(&nodes, &mut scan, preview.as_deref_mut(), main)?;
+        line.finish(
+            |chunks| check(&nodes, chunks),
+            &mut scan,
+            preview.as_deref_mut(),
+            main,
+        )?;
     }
     Ok(scan)
 }

@@ -1,13 +1,14 @@
-//! Read bracketed project citations directly from a saved, unmodified DOCX.
+//! Read bracketed project citations directly from a saved, unmodified DOCX or ODT.
 //! Offsets always refer to decoded UTF-8 text, never to escaped XML bytes.
 mod binding;
-mod reading;
+pub(super) mod reading;
 mod visibility;
 
 pub use self::reading::{Emphasis, Paragraph};
 use crate::{
     Document, Error, Result,
     fields::{W, kind},
+    odt,
     package::{self, DOC, Parts},
 };
 use reference_citation::quarto::valid_key;
@@ -67,7 +68,11 @@ impl Draft {
         {
             return Err(Error::Foreign);
         }
-        let scan = reading::scan(&document.parts, preview)?;
+        let scan = if document.is_odt() {
+            odt::scan(&document.parts, preview)?
+        } else {
+            reading::scan(&document.parts, preview)?
+        };
         Ok(Self { document, scan })
     }
 
@@ -105,6 +110,9 @@ impl Proof {
     /// in memory since renderers differ on Word's visibility overrides.
     pub fn read(&self) -> Result<Vec<u8>> {
         let input = package::checked_bytes(&self.path, self.digest)?;
+        if odt::filename(&self.path) {
+            return odt::proof(input);
+        }
         if !self.concealed {
             return Ok(input);
         }
@@ -199,19 +207,19 @@ fn marker(text: &str) -> Result<Site> {
 }
 
 #[derive(Default)]
-struct Scan {
+pub(super) struct Scan {
     sites: Vec<Site>,
     cuts: Vec<Cut>,
     issues: usize,
     concealed: bool,
 }
 
-// Each cut touches exactly one w:t element. Only the first cut of a
+// Each cut touches exactly one source text fragment. Only the first cut of a
 // fragmented marker receives the field. Other cuts remove continuation text.
-struct Cut {
-    element: usize,
-    local: Range<usize>,
-    insert: Option<usize>,
+pub(super) struct Cut {
+    pub(super) element: usize,
+    pub(super) local: Range<usize>,
+    pub(super) insert: Option<usize>,
 }
 
 pub(super) fn has_markers(parts: &Parts) -> Result<bool> {

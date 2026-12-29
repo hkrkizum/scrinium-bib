@@ -1,5 +1,5 @@
 //! Bounded ZIP and OPC handling. No package paths are extracted to disk.
-use crate::{Document, Error, Result};
+use crate::{Document, Error, Result, odt};
 use roxmltree::{Document as Xml, ParsingOptions};
 use sha2::{Digest, Sha256};
 use std::{
@@ -31,7 +31,7 @@ fn filename(path: &Path) -> bool {
 
 fn bytes(path: &Path) -> Result<Vec<u8>> {
     let meta = path.symlink_metadata().map_err(|_| Error::Io)?;
-    if !meta.is_file() || !filename(path) {
+    if !meta.is_file() || !(filename(path) || odt::filename(path)) {
         return Err(Error::Invalid);
     }
     if meta.len() > MAX_FILE as u64 {
@@ -81,10 +81,15 @@ pub(super) fn replace(parts: &mut Parts, name: &str, data: String) -> Result<()>
 pub(super) fn open(path: &Path) -> Result<(Parts, [u8; 32])> {
     let input = bytes(path)?;
     let hash = Sha256::digest(&input).into();
-    Ok((unpack(&input)?, hash))
+    let parts = if odt::filename(path) {
+        odt::unpack(&input)?
+    } else {
+        unpack(&input)?
+    };
+    Ok((parts, hash))
 }
 
-pub(super) fn unpack(input: &[u8]) -> Result<Parts> {
+pub(super) fn archive(input: &[u8]) -> Result<Parts> {
     let mut zip = ZipArchive::new(Cursor::new(input)).map_err(|_| Error::Invalid)?;
     if zip.len() > 2048 {
         return Err(Error::TooLarge);
@@ -143,6 +148,11 @@ pub(super) fn unpack(input: &[u8]) -> Result<Parts> {
         budget -= data.len();
         parts.insert(name, Arc::from(data));
     }
+    Ok(parts)
+}
+
+pub(super) fn unpack(input: &[u8]) -> Result<Parts> {
+    let parts = archive(input)?;
     let types = parse(text(&parts, TYPES)?)?;
     if !types.root_element().has_tag_name((CONTENT, "Types")) {
         return Err(Error::Invalid);
@@ -230,7 +240,12 @@ fn validate_rels(doc: &Xml<'_>) -> Result<()> {
 }
 
 pub(super) fn publish(doc: &Document, target: &Path, parts: &Parts) -> Result<()> {
-    if !filename(target) || target.try_exists().map_err(|_| Error::Io)? {
+    let correct_type = if doc.is_odt() {
+        odt::filename(target)
+    } else {
+        filename(target)
+    };
+    if !correct_type || target.try_exists().map_err(|_| Error::Io)? {
         return Err(Error::Destination);
     }
     let parent = target
@@ -251,7 +266,21 @@ pub(super) fn encode<W: Write + Seek>(writer: W, parts: &Parts) -> Result<W> {
         return Err(Error::TooLarge);
     }
     let mut zip = ZipWriter::new(writer);
+    // ODF 1.3 Part 2: place the uncompressed MIME declaration first, with
+    // no extra field. A DOCX might also have an unrelated part of this name.
+    let odt = !parts.contains_key(TYPES) && parts.contains_key("mimetype");
+    if odt {
+        zip.start_file(
+            "mimetype",
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
+        )
+        .map_err(|_| Error::Io)?;
+        zip.write_all(&parts["mimetype"]).map_err(|_| Error::Io)?;
+    }
     for (path, content) in parts {
+        if odt && path == "mimetype" {
+            continue;
+        }
         zip.start_file(path, SimpleFileOptions::default())
             .map_err(|_| Error::Io)?;
         zip.write_all(content).map_err(|_| Error::Io)?;

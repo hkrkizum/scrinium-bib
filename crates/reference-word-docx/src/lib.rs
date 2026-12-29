@@ -1,7 +1,8 @@
-//! Read closed DOCX packages and publish independent, validated copies.
+//! Read closed DOCX and ODT packages and publish independent, validated copies.
 //! Native Word fields and the displayed CSL result have separate lifetimes.
 pub mod draft;
 mod fields;
+mod odt;
 mod package;
 pub mod review;
 mod state;
@@ -21,7 +22,7 @@ pub enum Error {
     #[error("Document I/O failure")]
     Io,
     /// Missing, duplicate or malformed package data.
-    #[error("Invalid DOCX structure")]
+    #[error("Invalid document structure")]
     Invalid,
     /// Unsafe edit context, unsupported field or unexpected content.
     #[error("Unsupported document or field structure")]
@@ -38,8 +39,8 @@ pub enum Error {
     /// Resource limit reached.
     #[error("Document exceeds processing limits")]
     TooLarge,
-    /// Output already exists or is not a DOCX destination.
-    #[error("A new DOCX destination is required")]
+    /// Output already exists or is not a matching destination.
+    #[error("A new destination with the original file type is required")]
     Destination,
     /// The file changed after it was opened.
     #[error("Source document changed during review")]
@@ -107,14 +108,40 @@ pub struct Document {
     spans: Vec<fields::Span>,
     state: state::Store,
     draft_parts: Option<draft::Original>,
+    odt_cuts: Option<Vec<draft::Cut>>,
     publish_guard: Option<Box<dyn Fn() -> bool + Send + Sync>>,
 }
 
 impl Document {
-    /// Open a bounded, non-macro, unprotected DOCX without launching Word.
+    /// Open a bounded, non-macro, unprotected DOCX or ODT without starting an editor.
     pub fn open(path: &Path) -> Result<Self> {
         let (parts, digest) = package::open(path)?;
+        if odt::filename(path) {
+            return Ok(Self {
+                path: path.into(),
+                digest,
+                parts,
+                inventory: Inventory::default(),
+                spans: Vec::new(),
+                state: state::Store::default(),
+                draft_parts: None,
+                odt_cuts: Some(Vec::new()),
+                publish_guard: None,
+            });
+        }
         Self::from_parts(path.into(), parts, digest)
+    }
+
+    /// Whether this is an OpenDocument manuscript, with no native Word fields.
+    pub fn is_odt(&self) -> bool {
+        self.odt_cuts.is_some()
+    }
+
+    fn require_word(&self) -> Result<()> {
+        if self.is_odt() {
+            return Err(Error::Unsupported);
+        }
+        Ok(())
     }
 
     fn from_parts(path: PathBuf, parts: package::Parts, digest: [u8; 32]) -> Result<Self> {
@@ -129,6 +156,7 @@ impl Document {
             spans,
             state,
             draft_parts: None,
+            odt_cuts: None,
             publish_guard: None,
         })
     }
@@ -205,7 +233,7 @@ impl Document {
     /// rendering. An exact, unmodified standard archive can still be copied.
     pub fn verify_for_formatting(&self) -> Result<()> {
         self.verify()?;
-        if self.draft_parts.is_none() && draft::has_markers(&self.parts)? {
+        if !self.is_odt() && self.draft_parts.is_none() && draft::has_markers(&self.parts)? {
             return Err(Error::Unsupported);
         }
         Ok(())
@@ -214,6 +242,7 @@ impl Document {
     /// Write locked results while retaining the Word field codes and source data.
     /// The caller is responsible for supplying public snapshot data only.
     pub fn csl_copy(&self, destination: &Path, rendered: &Rendered, state: &str) -> Result<()> {
+        self.require_word()?;
         self.verify_for_formatting()?;
         let mut parts = self.parts.clone();
         let info = fields::rewrite(&mut parts, &self.spans, Output::Locked(rendered))?;
@@ -224,6 +253,7 @@ impl Document {
     /// Display a formatted draft with editable Word fields. Word may apply
     /// its own bibliography style the next time those fields are updated.
     pub fn word_rendered_copy(&self, destination: &Path, rendered: &Rendered) -> Result<()> {
+        self.require_word()?;
         self.verify_for_formatting()?;
         if self.inventory.state.is_some() {
             return Err(Error::Unsupported);
@@ -241,15 +271,16 @@ impl Document {
     /// Freeze the existing display. Remove only owned fields, source records
     /// and Scrinium snapshot parts. Other document metadata is left untouched.
     pub fn submission_copy(&self, destination: &Path) -> Result<()> {
+        self.require_word()?;
         self.freeze(destination, None)
     }
 
-    /// Provide a bounded, field-free DOCX for a local page renderer. Use the
+    /// Provide a bounded, field-free document for a local page renderer. Use the
     /// same structure as a submission copy, omitting concealed text without
-    /// modifying the actual DOCX or creating a named manuscript.
+    /// modifying the original document or creating a named manuscript.
     pub fn submission_bytes(&self, rendered: &Rendered) -> Result<Vec<u8>> {
         let mut parts = self.frozen_parts(Some(rendered))?;
-        if self.draft_parts.as_ref().is_none_or(|d| d.concealed) {
+        if !self.is_odt() && self.draft_parts.as_ref().is_none_or(|d| d.concealed) {
             draft::mask_concealed(&mut parts)?;
         }
         let data = package::encode(std::io::Cursor::new(Vec::new()), &parts)?;
@@ -264,6 +295,10 @@ impl Document {
     fn frozen_parts(&self, rendered: Option<&Rendered>) -> Result<package::Parts> {
         self.verify_for_formatting()?;
         let mut parts = self.parts.clone();
+        if let Some(cuts) = &self.odt_cuts {
+            odt::rewrite(&mut parts, cuts, rendered.ok_or(Error::Unsupported)?)?;
+            return Ok(parts);
+        }
         fields::rewrite(&mut parts, &self.spans, Output::Static(rendered))?;
         if let Some(original) = &self.draft_parts {
             // A draft never had a Word source store. Retain the original
@@ -280,6 +315,7 @@ impl Document {
     /// Copy a verified, unlocked Word document without changing its parts.
     /// Preserve editable citation fields and the document's source list.
     pub fn word_standard_copy(&self, destination: &Path) -> Result<()> {
+        self.require_word()?;
         self.verify()?;
         if self.inventory.state.is_some() {
             return Err(Error::Unsupported);

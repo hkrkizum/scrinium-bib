@@ -1,0 +1,191 @@
+//! Keep the original document authoritative even when Writer splits markers.
+use super::*;
+use reference_word_docx::{Document, Rendered, Run, review::Review};
+use std::io::{Cursor, Read};
+use zip::ZipArchive;
+
+const MIME: &str = "application/vnd.oasis.opendocument.text";
+const XML: &str = "content.xml";
+const O: &str = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
+const T: &str = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
+const S: &str = "urn:oasis:names:tc:opendocument:xmlns:style:1.0";
+const M: &str = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0";
+
+fn odt(path: &Path, body: &str, extra: &[(&str, &str)]) -> Test {
+    let mut zip = ZipWriter::new(fs::File::create(path)?);
+    let manifest = format!(
+        r#"<m:manifest xmlns:m="{M}"><m:file-entry m:full-path="/" m:media-type="{MIME}"/><m:file-entry m:full-path="{XML}" m:media-type="text/xml"/></m:manifest>"#
+    );
+    let doc = format!(
+        r#"<a:document-content xmlns:a="{O}" xmlns:t="{T}" xmlns:s="{S}"><a:automatic-styles/><a:body><a:text>{body}</a:text></a:body></a:document-content>"#
+    );
+    for &(name, value) in [
+        ("META-INF/manifest.xml", manifest.as_str()),
+        ("mimetype", MIME),
+        (XML, doc.as_str()),
+        ("Pictures/logo.png", "media bytes"),
+    ]
+    .iter()
+    .chain(extra)
+    {
+        zip.start_file(name, SimpleFileOptions::default())?;
+        zip.write_all(value.as_bytes())?;
+    }
+    zip.finish()?;
+    Ok(())
+}
+
+#[test]
+fn odt_reads_split_spans_and_projects_csl_results_without_converting_the_package() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("source.ODT");
+    let target = dir.path().join("formatted.odt");
+    let docx = dir.path().join("wrong.docx");
+    let body = r#"<t:h>Title</t:h><t:p>&#x8ad6;&amp; [<t:span>@Alias-</t:span>A] [@B] [@Alias-A]</t:p><t:p>Outside &amp; intact.</t:p>"#;
+    odt(&path, body, &[("unrelated.xml", "<untouched/>")])?;
+    let original = fs::read(&path)?;
+    let (draft, lines) = Draft::preview(&path)?;
+    assert_eq!(lines.len(), 3);
+    assert_eq!(lines[1].text, "\u{8ad6}& [@Alias-A] [@B] [@Alias-A]");
+    assert_eq!(lines[1].sites[0], (5..15, 0));
+    assert_eq!(draft.sites().len(), 3);
+    let bound = draft.bind(&binding::library()?)?;
+    bound.verify_for_formatting()?;
+    let review = Review::read(bound.inventory())?;
+    assert_eq!(review.references.len(), 2);
+    let catalog = reference_citation::catalog::Catalog::open(dir.path().join("styles"))?;
+    let layout = review.render(&catalog.resolve(binding::NLM)?, "en-US")?;
+    let results = &layout.rendered;
+    assert_eq!(results.bibliography.len(), 2);
+    assert_eq!(results.citations[0], results.citations[2]);
+    let bytes = bound.submission_bytes(results)?;
+    assert_eq!(bytes.get(38..38 + MIME.len()), Some(MIME.as_bytes()));
+    bound.submission_rendered_copy(&target, results)?;
+    let output = binding::part(&target, XML)?;
+    assert!(!output.contains("[@") && !output.contains("private"));
+    assert!(output.contains("<t:p>Outside &amp; intact.</t:p>"));
+    assert_eq!(binding::part(&target, "Pictures/logo.png")?, "media bytes");
+    assert_eq!(binding::part(&target, "unrelated.xml")?, "<untouched/>");
+    let mut preview = String::new();
+    ZipArchive::new(Cursor::new(bytes))?
+        .by_name(XML)?
+        .read_to_string(&mut preview)?;
+    assert_eq!(preview, output);
+    assert!(Draft::open(&target)?.sites().is_empty());
+    assert_eq!(
+        bound.submission_rendered_copy(&target, results),
+        Err(Error::Destination)
+    );
+    assert!(bound.word_rendered_copy(&docx, results).is_err());
+    assert!(bound.csl_copy(&docx, results, "snapshot").is_err());
+    assert!(bound.submission_rendered_copy(&docx, results).is_err());
+    assert!(!docx.exists());
+    assert_eq!(fs::read(&path)?, original);
+    Ok(())
+}
+
+#[test]
+fn odt_keeps_locator_syntax_shared_and_refuses_partial_publication() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("source.odt");
+    odt(
+        &path,
+        "<t:p>[@B,<t:s/>pp. 3-5] [@B; @Alias-A] [@] [@a</t:p>",
+        &[],
+    )?;
+    let (draft, lines) = Draft::preview(&path)?;
+    assert_eq!(draft.sites()[0].page.as_deref(), Some("3-5"));
+    assert_eq!(draft.sites()[1].keys, ["B", "Alias-A"]);
+    assert_eq!(lines[0].issues.len(), 2);
+    assert!(Draft::open(&path).is_err());
+    let proof = draft.proof();
+    assert_eq!(
+        proof.read()?.get(38..38 + MIME.len()),
+        Some(MIME.as_bytes())
+    );
+    assert!(draft.bind(&binding::library()?).is_err());
+    odt(&path, "<t:p>[@B]</t:p>", &[])?;
+    assert_eq!(proof.read(), Err(Error::Changed));
+    Ok(())
+}
+
+#[test]
+fn odt_preserves_rich_runs_and_checks_publish_guards_and_source_hashes() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("source.odt");
+    let dest = dir.path().join("copy.odt");
+    odt(&path, "<t:p>[@B]</t:p>", &[])?;
+    let results = Rendered {
+        citations: vec![vec![Run {
+            text: "1".into(),
+            superscript: true,
+            ..Run::default()
+        }]],
+        bibliography: vec![vec![Run {
+            text: "A & B <C>".into(),
+            italic: true,
+            ..Run::default()
+        }]],
+    };
+    let doc = Draft::open(&path)?.bind(&binding::library()?)?;
+    doc.submission_rendered_copy(&dest, &results)?;
+    let text = binding::part(&dest, XML)?;
+    assert!(
+        text.contains("A &amp; B &lt;C&gt;") && text.contains("italic") && text.contains("super")
+    );
+    let dest = dir.path().join("unpublished.odt");
+    assert!(
+        doc.submission_rendered_copy(&dest, &Rendered::default())
+            .is_err()
+    );
+    let guarded = Draft::open(&path)?
+        .bind(&binding::library()?)?
+        .with_publish_guard(|| false);
+    assert_eq!(
+        guarded.submission_rendered_copy(&dest, &results),
+        Err(Error::Changed)
+    );
+    odt(&path, "<t:p>Different</t:p>", &[])?;
+    assert_eq!(doc.submission_bytes(&results), Err(Error::Changed));
+    assert_eq!(
+        doc.submission_rendered_copy(&dest, &results),
+        Err(Error::Changed)
+    );
+    assert!(!dest.exists());
+    Ok(())
+}
+
+#[test]
+fn odt_refuses_unsafe_archives_and_foreign_or_ambiguous_citation_owners() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("source.odt");
+    for (name, text) in [
+        ("../other", "value"),
+        ("Basic/Standard/module.xml", "<module/>"),
+        ("META-INF/documentsignatures.xml", "<signature/>"),
+        (
+            "styles.xml",
+            r#"<s xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><t:p>[@B]</t:p></s>"#,
+        ),
+    ] {
+        odt(&path, "<t:p>[@B]</t:p>", &[(name, text)])?;
+        assert!(Document::open(&path).is_err(), "{name}");
+    }
+    for body in [
+        "<t:p>[@B<t:line-break/>]</t:p>",
+        "<t:p><t:a>[@B]</t:a></t:p>",
+        "<t:p><t:reference-mark-start t:name='scrinium-cite-1'/>1<t:reference-mark-end t:name='scrinium-cite-1'/></t:p>",
+        "<t:p><t:bibliography-mark>Other</t:bibliography-mark></t:p>",
+        "<t:p><t:hidden-text>[@B]</t:hidden-text></t:p>",
+        "<t:section t:display='none'><t:p>[@B]</t:p></t:section>",
+        "<t:tracked-changes/><t:p>[@B]</t:p>",
+        "<t:p><t:note><t:note-body><t:p>[@B]</t:p></t:note-body></t:note></t:p>",
+        "<a:scripts><a:script/></a:scripts><t:p>[@B]</t:p>",
+    ] {
+        odt(&path, body, &[])?;
+        assert!(Draft::open(&path).is_err(), "{body}");
+    }
+    draft(&path, &paragraph("[@B]"), &[])?;
+    assert!(Document::open(&path).is_err());
+    Ok(())
+}

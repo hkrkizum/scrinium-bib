@@ -23,4 +23,5 @@ library.toml
 *.Data/
 *.pdf
 *.docx
+*.odt
 __pycache__/
