@@ -137,8 +137,8 @@ impl Project {
 
     /// Confirm a read-only report still refers to the last published bytes.
     pub(crate) fn verify_output(&self) -> Outcome<()> {
-        if self.is_word() {
-            return word::regular_docx(&self.path)
+        if self.is_manuscript() {
+            return word::regular_manuscript(&self.path, self.format)
                 .then_some(())
                 .ok_or(word::MANUSCRIPT);
         }

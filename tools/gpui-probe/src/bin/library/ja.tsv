@@ -318,18 +318,18 @@ shortcuts-text	プレビューで選択した文字をコピー
 shortcuts-edit	選択した文献を編集
 shortcuts-save	編集を保存
 shortcuts-cancel	編集を取り消す
-shortcuts-project	プロジェクトと Quarto
-shortcuts-cite	一覧で引用をコピーし，指定先の書誌にも追加
+shortcuts-project	執筆プロジェクト
+shortcuts-cite	執筆先に文献を登録して引用をコピー
 shortcuts-pdf	PDF ビューアー
 shortcuts-pdf-enter	ページ欄で移動，検索欄で次の一致へ
 shortcuts-pdf-copy	選択した文字をコピー
 shortcuts-pdf-close	選択を解除，未選択なら閉じる
-shortcuts-word	Word の引用選択（挿入・編集時）
-shortcuts-candidate	検索候補を選択
-shortcuts-add	候補を引用に追加
-shortcuts-order	引用内の順序を変更
-shortcuts-remove	引用から選択中の文献を外す
-shortcuts-confirm	確定・キャンセル
+shortcuts-preview	原稿プレビュー（DOCX・ODT）
+shortcuts-preview-search	本文・引用キーを検索
+shortcuts-preview-match	次の一致・前の一致
+shortcuts-preview-jump	ページ番号を指定
+shortcuts-preview-zoom	拡大・縮小
+shortcuts-preview-reset	倍率を 100% に戻す
 shortcuts-dialog	メニューとダイアログ
 shortcuts-tab	確認画面のボタンを切り替え
 shortcuts-close	手前の画面を閉じる

@@ -1,5 +1,5 @@
 //! Private, bounded framing for the layout worker. A session owns one immutable
-//! DOCX, one text map, and a sequence of zero-based page requests.
+//! DOCX or ODT, one text map, and a sequence of zero-based page requests.
 use super::{Atlas, LIMIT, Page, engine};
 use std::{
     io::{self, Read, Write},
@@ -13,7 +13,7 @@ const MAX_MAP: usize = 32 * 1024 * 1024;
 const COMPACT: u32 = 1 << 31;
 
 /// Both endpoints operate on opaque private pipes; no pathname is sent.
-/// DOCX and atlas are length-prefixed. Each LE u32 request gets a single
+/// Document and atlas are length-prefixed. Each LE u32 request gets a single
 /// fixed-size header and exactly one tightly packed RGBA raster.
 fn send(out: &mut impl Write, bytes: &[u8], limit: usize) -> io::Result<()> {
     if bytes.is_empty() || bytes.len() > limit {

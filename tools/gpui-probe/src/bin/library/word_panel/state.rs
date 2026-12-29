@@ -114,7 +114,7 @@ impl Session {
     }
 }
 
-// Check the user-selected path before publishing. The DOCX backend also
+// Check the user-selected path before publishing. The manuscript backend also
 // enforces no replacement atomically in case of a race after this check.
 pub(crate) fn fresh(input: &Path, dest: &Path, extension: &str) -> io::Result<()> {
     if input == dest

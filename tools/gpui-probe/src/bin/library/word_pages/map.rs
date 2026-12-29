@@ -1,5 +1,5 @@
 //! Page hit testing in the coordinates used to draw the proof. The UI never
-//! parses the DOCX or guesses which copy of a formatted citation was clicked.
+//! parses the manuscript or guesses which copy of a formatted citation was clicked.
 
 mod fonts;
 #[cfg(test)]

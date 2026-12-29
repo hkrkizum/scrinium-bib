@@ -20,7 +20,17 @@ use std::cell::Cell;
 enum Mode {
     New,
     Existing,
-    Word,
+    Manuscript,
+}
+
+impl Mode {
+    fn hint(self) -> &'static str {
+        label(if self == Self::Manuscript {
+            "project-word-hint"
+        } else {
+            "project-path-hint"
+        })
+    }
 }
 
 struct Create {
@@ -53,8 +63,8 @@ impl LibraryView {
         );
     }
 
-    pub(super) fn create_word_project(&self, window: &mut Window, cx: &mut Context<Self>) {
-        self.project_dialog(Mode::Word, window, cx);
+    pub(super) fn create_manuscript_project(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.project_dialog(Mode::Manuscript, window, cx);
     }
 
     fn project_dialog(&self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
@@ -62,7 +72,7 @@ impl LibraryView {
             return;
         }
         let name = cx.new(|cx| InputState::new(window, cx).placeholder(label("project-example")));
-        let path = cx.new(|cx| InputState::new(window, cx).placeholder(label("project-path-hint")));
+        let path = cx.new(|cx| InputState::new(window, cx).placeholder(mode.hint()));
         let owner = cx.weak_entity();
         let form = cx.new(|cx| {
             cx.subscribe_in(
@@ -124,7 +134,7 @@ impl LibraryView {
                 .title(label(match form.read(cx).mode {
                     Mode::New => "project-title",
                     Mode::Existing => "project-existing-title",
-                    Mode::Word => "project-word-title",
+                    Mode::Manuscript => "project-word-title",
                 }))
                 .centered()
                 .w(px(610.))
@@ -145,9 +155,11 @@ impl Create {
         self.seed = None;
         self.candidates.clear();
         self.error = None;
-        if self.mode == Mode::Word || mode == Mode::Word {
-            self.path
-                .update(cx, |input, cx| input.set_value("", window, cx));
+        if self.mode == Mode::Manuscript || mode == Mode::Manuscript {
+            self.path.update(cx, |input, cx| {
+                input.set_value("", window, cx);
+                input.set_placeholder(mode.hint(), window, cx);
+            });
         } else {
             self.format = detect(Path::new(self.path.read(cx).value().as_str()), self.format);
         }
@@ -183,7 +195,7 @@ impl Create {
                 directories: false,
                 multiple: false,
                 prompt: Some(
-                    label(if self.mode == Mode::Word {
+                    label(if self.mode == Mode::Manuscript {
                         "project-word-choose"
                     } else {
                         "project-inspect"
@@ -255,8 +267,8 @@ impl Create {
         let mode = self.mode;
         let seed = self.seed.clone();
         let job = cx.background_spawn(async move {
-            if mode == Mode::Word {
-                return store::create_word(&db, &name, &path).map(Decision::Done);
+            if mode == Mode::Manuscript {
+                return store::create_manuscript(&db, &name, &path).map(Decision::Done);
             }
             if mode == Mode::New {
                 return store::create(&db, &name, &path, format).map(Decision::Done);
@@ -332,7 +344,7 @@ impl Render for Create {
             .gap_2()
             .text_size(px(14.))
             .child(label(match self.mode {
-                Mode::Word => "project-word-help",
+                Mode::Manuscript => "project-word-help",
                 Mode::Existing => "project-existing-help",
                 Mode::New => "project-help",
             }))
@@ -345,7 +357,7 @@ impl Render for Create {
                             [
                                 (Mode::New, "project-new-file"),
                                 (Mode::Existing, "project-existing-button"),
-                                (Mode::Word, "project-word-mode"),
+                                (Mode::Manuscript, "project-word-mode"),
                             ]
                             .map(|(mode, key)| {
                                 let button = Button::new(key)
@@ -369,18 +381,30 @@ impl Render for Create {
                     .aria_label(label("project-caption"))
                     .disabled(self.busy),
             )
-            .child(label(match self.mode {
-                Mode::Word => "project-word-path",
-                Mode::Existing => "project-existing-path",
-                Mode::New => "project-path",
-            }))
+            .child(
+                h_flex()
+                    .justify_between()
+                    .child(label(match self.mode {
+                        Mode::Manuscript => "project-word-path",
+                        Mode::Existing => "project-existing-path",
+                        Mode::New => "project-path",
+                    }))
+                    .when(self.mode == Mode::Manuscript, |row| {
+                        row.when_some(
+                            store::ProjectFormat::manuscript(Path::new(path.as_str())),
+                            |row, format| {
+                                row.child(div().text_color(rgb(ACCENT)).child(format.label()))
+                            },
+                        )
+                    }),
+            )
             .child(
                 h_flex()
                     .gap_2()
                     .child(
                         div().flex_1().min_w_0().child(
                             Input::new(&self.path)
-                                .aria_label(label(if self.mode == Mode::Word {
+                                .aria_label(label(if self.mode == Mode::Manuscript {
                                     "project-word-path"
                                 } else {
                                     "project-path"
@@ -396,7 +420,7 @@ impl Render for Create {
                             .on_click(cx.listener(|this, _, window, cx| this.browse(window, cx))),
                     ),
             )
-            .when(self.mode != Mode::Word, |d| {
+            .when(self.mode != Mode::Manuscript, |d| {
                 d.child(
                     h_flex().gap_2().children(
                         [Format::CslJson, Format::BibTex, Format::BibLaTex]
@@ -450,11 +474,11 @@ impl Render for Create {
                     )))
             })
             .child(label(match self.mode {
-                Mode::Word => "project-word-note",
+                Mode::Manuscript => "project-word-note",
                 Mode::Existing => "project-seed-help",
                 Mode::New => "project-yaml-help",
             }))
-            .when(self.mode != Mode::Word, |d| {
+            .when(self.mode != Mode::Manuscript, |d| {
                 d.child(
                     h_flex()
                         .p_2()

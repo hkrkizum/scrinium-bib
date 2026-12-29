@@ -67,16 +67,15 @@ const WRITING: &[Group] = &[
         ],
     ),
     (
-        "shortcuts-word",
+        "shortcuts-preview",
         &[
-            ("shortcuts-candidate", "\u{2191} / \u{2193}"),
-            ("shortcuts-add", "Ctrl+Enter"),
-            (
-                "shortcuts-order",
-                "Ctrl+Shift+\u{2191} / Ctrl+Shift+\u{2193}",
-            ),
-            ("shortcuts-remove", "Ctrl+Shift+Delete"),
-            ("shortcuts-confirm", "Enter / Esc"),
+            ("shortcuts-preview-search", "Ctrl+F"),
+            ("shortcuts-preview-match", "Enter / Shift+Enter"),
+            ("shortcuts-preview-jump", "Ctrl+G"),
+            ("shortcuts-page", "Page Up / Page Down"),
+            ("shortcuts-preview-zoom", "Ctrl++ / Ctrl+-"),
+            ("shortcuts-preview-reset", "Ctrl+0"),
+            ("shortcuts-text", "Ctrl+C"),
         ],
     ),
     (
@@ -162,6 +161,16 @@ pub(super) fn button(window: &Window) -> Button {
 mod tests {
     use super::{LIBRARY, WRITING, label};
     use std::collections::HashSet;
+
+    #[test]
+    fn preview_help_lists_the_shortcuts_for_search_and_page_navigation() {
+        let preview = WRITING
+            .iter()
+            .find(|(title, _)| *title == "shortcuts-preview");
+        for key in ["Ctrl+F", "Ctrl+G", "Ctrl+0"] {
+            assert!(preview.is_some_and(|(_, rows)| rows.iter().any(|(_, k)| *k == key)));
+        }
+    }
 
     #[test]
     fn shortcuts_are_localized_and_unambiguous_within_each_context() {

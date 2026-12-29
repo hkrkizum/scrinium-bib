@@ -15,8 +15,8 @@ pub(crate) fn draft(path: &Path, dir: &Path) -> Check {
     }
     let db = dir.join("library.sqlite3");
     crate::document_samples::seed(&db)?;
-    let project = "Word draft";
-    let catalog = projects::create_word(&db, project, path)?;
+    let project = "Manuscript";
+    let catalog = projects::create_manuscript(&db, project, path)?;
     let target =
         Target::new(db.clone(), catalog.active().ok_or("project")?.clone()).ok_or("target")?;
     let style = "http://www.zotero.org/styles/nlm-citation-sequence";
@@ -76,12 +76,23 @@ pub(crate) fn draft(path: &Path, dir: &Path) -> Check {
     {
         return Err("Empty or invalid proof".into());
     }
-    for kind in [
-        Output::Csl,
-        Output::WordStandard,
-        Output::Submission,
-        Output::Pdf,
-    ] {
+    let odt = catalog
+        .active()
+        .is_some_and(|p| p.format == projects::ProjectFormat::Odt);
+    let output_types: &[Output] = if odt {
+        &[Output::Odt, Output::Pdf]
+    } else {
+        &[
+            Output::Csl,
+            Output::WordStandard,
+            Output::Submission,
+            Output::Pdf,
+        ]
+    };
+    if preview.allowed != output_types {
+        return Err("Incorrect export choices for manuscript format".into());
+    }
+    for &kind in output_types {
         let output = dir.join(kind.suffix());
         preview.save(kind, &output)?;
         if preview.save(kind, &output).is_ok() {
@@ -94,7 +105,8 @@ pub(crate) fn draft(path: &Path, dir: &Path) -> Check {
             }
         }
     }
-    if preview.save(Output::Submission, path).is_ok() {
+    let native = if odt { Output::Odt } else { Output::Submission };
+    if preview.save(native, path).is_ok() {
         return Err("Overwrote input".into());
     }
     let removal = projects::preview(
@@ -103,9 +115,9 @@ pub(crate) fn draft(path: &Path, dir: &Path) -> Check {
         projects::Change::Remove(ReferenceId(2)),
     )?;
     projects::apply(&db, &removal)?;
-    let stale = dir.join("stale.docx");
+    let stale = dir.join(if odt { "stale.odt" } else { "stale.docx" });
     if preview.save(Output::Pdf, &dir.join("stale.pdf")).is_ok()
-        || preview.save(Output::Csl, &stale).is_ok()
+        || preview.save(native, &stale).is_ok()
         || stale.exists()
         || !read()?.allowed.is_empty()
     {

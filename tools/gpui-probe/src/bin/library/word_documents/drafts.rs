@@ -1,5 +1,5 @@
-//! A Word project authorizes lookup by its own published keys, never by a
-//! free-form search of the current library or by a path embedded in a DOCX.
+//! A manuscript project authorizes lookup by its own published keys, never by a
+//! free-form search of the current library or by a path embedded in the document.
 use super::{Preview, Result, comparison, label, message, prepare, reading::Reading};
 use crate::styles::projects::{self, Project};
 use reference_citation::quarto;
@@ -22,7 +22,7 @@ pub(crate) struct Target {
 
 impl Target {
     pub(crate) fn new(db: PathBuf, project: Project) -> Option<Self> {
-        project.is_word().then_some(())?;
+        project.is_manuscript().then_some(())?;
         Some(Self {
             db,
             name: project.name,
@@ -41,7 +41,7 @@ impl Target {
             .projects
             .into_iter()
             .find(|p| {
-                p.is_word()
+                p.is_manuscript()
                     && p.path == self.path
                     && p.name == self.name
                     && p.word_identity.as_ref() == Some(&self.identity)

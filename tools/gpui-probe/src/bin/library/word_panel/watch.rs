@@ -1,4 +1,4 @@
-//! Saved DOCX changes only. The task owns the OS watcher and dies with its panel.
+//! Saved manuscript changes only. The task owns the OS watcher and dies with its panel.
 mod events;
 
 use super::*;

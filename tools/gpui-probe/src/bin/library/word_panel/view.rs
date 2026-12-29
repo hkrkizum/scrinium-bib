@@ -307,33 +307,11 @@ impl Panel {
     }
 
     fn outputs(&self, cx: &Context<Self>) -> Div {
-        let draft = self
-            .target
-            .as_ref()
-            .is_some_and(|t| Some(&t.path) == self.source.as_ref());
-        let buttons = [
-            (Output::Csl, "csl", "csl-tip"),
-            (
-                Output::Submission,
-                "submission",
-                if draft {
-                    "draft-submit"
-                } else {
-                    "submission-tip"
-                },
-            ),
-            (
-                Output::WordStandard,
-                "word-standard",
-                if draft {
-                    "draft-standard"
-                } else {
-                    "word-standard-tip"
-                },
-            ),
-            (Output::BibTex, "bibtex", "bibtex-tip"),
-            (Output::Pdf, "pdf", "pdf-tip"),
-        ];
+        let Some(source) = self.source.as_deref() else {
+            return div();
+        };
+        let draft = self.target.as_ref().is_some_and(|t| t.path == source);
+        let buttons = export::choices(source, draft);
         v_flex()
             .w_full()
             .gap_2()
@@ -342,36 +320,25 @@ impl Panel {
             .border_color(rgb(0xdce3e8))
             .pt_2()
             .child(note(label(if draft { "draft-copies" } else { "copies" })))
-            .child(
-                h_flex().gap_2().flex_wrap().children(
-                    buttons
-                        .into_iter()
-                        .filter(|(kind, _, _)| {
-                            if draft {
-                                *kind != Output::BibTex
+            .child(h_flex().gap_2().flex_wrap().children(buttons.iter().map(
+                |&(kind, key, help)| {
+                    Button::new(key)
+                        .small()
+                        .label(label(key))
+                        .tooltip(label(help))
+                        .map(|button| {
+                            if matches!(kind, Output::Csl | Output::Odt) {
+                                button.primary()
                             } else {
-                                *kind != Output::Pdf
+                                button.outline()
                             }
                         })
-                        .map(|(kind, key, help)| {
-                            Button::new(key)
-                                .small()
-                                .label(label(key))
-                                .tooltip(label(help))
-                                .map(|button| {
-                                    if kind == Output::Csl {
-                                        button.primary()
-                                    } else {
-                                        button.outline()
-                                    }
-                                })
-                                .disabled(!self.allowed(kind))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.save(kind, window, cx)
-                                }))
-                        }),
-                ),
-            )
+                        .disabled(!self.allowed(kind))
+                        .on_click(
+                            cx.listener(move |this, _, window, cx| this.save(kind, window, cx)),
+                        )
+                },
+            )))
     }
 }
 

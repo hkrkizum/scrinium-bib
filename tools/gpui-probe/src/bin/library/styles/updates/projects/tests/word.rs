@@ -17,7 +17,7 @@ fn catalog_separates_read_only_docx_targets_from_legacy_bibliographies() -> Test
     entry["word_identity"] = SqliteStore::bind_word(&store.registry.db)?.into();
     let catalog: Catalog = serde_json::from_value(json)?;
     catalog.validate()?;
-    assert_eq!(catalog.active().ok_or(LOCAL)?.format.label(), "Word");
+    assert_eq!(catalog.active().ok_or(LOCAL)?.format.label(), "DOCX");
     Ok(())
 }
 
@@ -29,7 +29,7 @@ fn word_copy_retains_local_membership_after_edits_and_never_writes_the_docx() ->
     fs::write(&doc, b"draft")?;
     let active = store.enroll("Paper", &doc, ProjectFormat::Word, None)?;
     let current = active.active().ok_or(LOCAL)?;
-    assert!(current.is_word());
+    assert!(current.is_manuscript());
     assert_eq!(
         current.word_identity,
         Some(SqliteStore::word_identity(&store.registry.db)?)
@@ -251,5 +251,42 @@ fn word_recopy_checks_current_metadata_of_requested_members_only() -> Test {
     assert!(p.verify_registered(db, "alpha").is_err());
     assert_eq!(store.publish("Paper", &[b])?.added, 0);
     assert_eq!(store.load()?, catalog);
+    Ok(())
+}
+
+#[test]
+fn odt_project_registers_keys_locally_and_never_writes_the_source() -> Test {
+    let dir = tempfile::tempdir()?;
+    let (store, a, b) = fixture(dir.path())?;
+    let path = dir.path().join("draft.OdT");
+    fs::write(&path, b"original")?;
+    assert!(
+        store
+            .enroll("Mismatch", &path, ProjectFormat::Word, None)
+            .is_err()
+    );
+    let format = ProjectFormat::manuscript(&path).ok_or(LOCAL)?;
+    let active = store.enroll("Paper", &path, format, None)?;
+    let project = active.active().ok_or(LOCAL)?;
+    assert!(project.is_manuscript());
+    assert_eq!(project.format.label(), "ODT");
+    assert_eq!(serde_json::to_value(project)?["format"], "odt");
+    let grouped = store.publish("Paper", &[a, b, a])?;
+    assert_eq!(grouped.text, "[@alpha; @q266d8055c0b1dd795]");
+    assert_eq!(fs::read(&path)?, b"original");
+    fs::write(&path, b"manuscript revision")?;
+    let loaded = store.load()?;
+    let project = loaded.active().ok_or(LOCAL)?;
+    assert_eq!(project.ids, [a, b]);
+    assert!(store.configure(project, Setting::Auto(true)).is_err());
+    assert!(store.prepare(project, &Change::Refresh).is_err());
+    assert_eq!(fs::read(&path)?, b"manuscript revision");
+    let mut wrong = serde_json::to_value(loaded)?;
+    wrong["projects"][0]["format"] = "word".into();
+    assert!(
+        serde_json::from_value::<Catalog>(wrong)?
+            .validate()
+            .is_err()
+    );
     Ok(())
 }

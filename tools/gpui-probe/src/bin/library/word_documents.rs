@@ -21,6 +21,7 @@ type Result<T> = std::result::Result<T, &'static str>;
 pub(crate) enum Output {
     Csl,
     Submission,
+    Odt,
     WordStandard,
     BibTex,
     Pdf,
@@ -32,6 +33,7 @@ impl Output {
         match self {
             Self::Csl => "csl.docx",
             Self::Submission => "submission.docx",
+            Self::Odt => "formatted.odt",
             Self::WordStandard => "word-standard.docx",
             Self::BibTex => "references.bib",
             Self::Pdf => "formatted.pdf",
@@ -217,7 +219,14 @@ fn prepare(
     let mut report = Vec::new();
     let mut allowed = Vec::new();
     if binding.is_some() {
-        report.push(label("draft-info").to_string());
+        report.push(
+            label(if doc.is_odt() {
+                "odt-info"
+            } else {
+                "draft-info"
+            })
+            .to_string(),
+        );
     } else if let Some(previous) = &review.previous {
         report.push(label("snapshot").to_string());
         if previous.id != style || previous.locale != locale {
@@ -264,9 +273,13 @@ fn prepare(
             if !layout.warnings.is_empty() {
                 report.push(warning_lines(&layout.warnings, &layout.bibliography_ids));
             }
-            allowed.push(Output::Csl);
-            if binding.is_some() {
-                allowed.extend([Output::WordStandard, Output::Submission, Output::Pdf]);
+            if doc.is_odt() {
+                allowed.extend([Output::Odt, Output::Pdf]);
+            } else {
+                allowed.push(Output::Csl);
+                if binding.is_some() {
+                    allowed.extend([Output::WordStandard, Output::Submission, Output::Pdf]);
+                }
             }
             (Some(layout), after)
         }
@@ -361,7 +374,9 @@ impl Preview {
             let layout = self.layout.as_ref().ok_or(label("format-error"))?;
             return match kind {
                 Output::WordStandard => doc.word_rendered_copy(destination, &layout.rendered),
-                Output::Submission => doc.submission_rendered_copy(destination, &layout.rendered),
+                Output::Submission | Output::Odt => {
+                    doc.submission_rendered_copy(destination, &layout.rendered)
+                }
                 Output::Csl => doc.csl_copy(destination, &layout.rendered, &layout.snapshot),
                 Output::BibTex => Err(Error::Unsupported),
                 Output::Pdf => return self.save_pdf(doc, destination),
@@ -375,7 +390,7 @@ impl Preview {
             }
             Output::Submission => doc.submission_copy(destination),
             Output::WordStandard => doc.word_standard_copy(destination),
-            Output::Pdf => Err(Error::Unsupported),
+            Output::Pdf | Output::Odt => Err(Error::Unsupported),
             Output::BibTex => {
                 doc.check_current().map_err(message)?;
                 return self

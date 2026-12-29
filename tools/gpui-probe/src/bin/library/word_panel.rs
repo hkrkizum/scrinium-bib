@@ -1,4 +1,4 @@
-//! Local DOCX previews. Background tasks own the input snapshot, never the UI.
+//! Local manuscript previews. Background tasks own the input snapshot, never the UI.
 
 mod details;
 mod export;
@@ -40,7 +40,7 @@ impl crate::LibraryView {
     /// Open the active manuscript or review a standalone managed copy.
     pub(crate) fn open_word_manuscript(&self, cx: &mut Context<Self>) {
         let target = self
-            .active_word_project()
+            .active_manuscript_project()
             .and_then(|p| Target::new(self.database.clone(), p));
         open(&self.prefs.library, target, cx);
     }
@@ -70,7 +70,7 @@ fn open(prefs: &crate::config::LibraryConfig, target: Option<Target>, cx: &mut A
     });
     cx.spawn(async move |_| {
         if opening.await.is_err() {
-            eprintln!("Cannot open DOCX preview.");
+            eprintln!("Cannot open manuscript preview.");
         }
     })
     .detach();
@@ -449,11 +449,7 @@ impl Panel {
         let Some(path) = self.source.clone() else {
             return self.notify(label("initial"), false, cx);
         };
-        if !path.is_absolute()
-            || !path
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("docx"))
-        {
+        if crate::styles::projects::ProjectFormat::manuscript(&path).is_none() {
             self.source = None;
             return self.notify(label("invalid"), true, cx);
         }
