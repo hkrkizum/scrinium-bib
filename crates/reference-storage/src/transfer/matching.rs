@@ -14,6 +14,8 @@ pub(super) struct Seen {
     requested: HashSet<String>,
     next: HashMap<String, u64>,
     identities: HashSet<String>,
+    // Normalized titles of proposed additions, true if any was undated.
+    new_titles: HashMap<String, bool>,
 }
 
 fn ambiguous_ids(work: &Bibliography, other: &Bibliography) -> bool {
@@ -271,21 +273,27 @@ impl Seen {
         let conflicting = contradictory(&record.work);
         let mut duplicate = !self.origins.insert(identity.to_owned())
             || (status == Status::Changed && self.repeated.contains(identity));
+        let title = index::normalized(&record.work.title);
         for (k, value) in [
             ("doi", doi),
             ("pmid", pmid),
-            (
-                "title",
-                format!(
-                    "{}:{:?}",
-                    index::normalized(&record.work.title),
-                    record.work.year
-                ),
-            ),
+            ("title", format!("{title}:{:?}", record.work.year)),
         ] {
             if !value.is_empty() && !self.identities.insert(format!("{k}:{value}")) {
                 duplicate = true;
             }
+        }
+        // Match lookup's title fallback even before the earlier insertion
+        // reaches SQLite. Updates have their own recheck after confirmation.
+        if status == Status::New {
+            let undated = record.work.year.is_none();
+            self.new_titles
+                .entry(title)
+                .and_modify(|previously_undated| {
+                    duplicate |= undated || *previously_undated;
+                    *previously_undated |= undated;
+                })
+                .or_insert(undated);
         }
         if (duplicate || conflicting || record.work.kind == ReferenceKind::Other)
             && matches!(status, Status::New | Status::Changed)
