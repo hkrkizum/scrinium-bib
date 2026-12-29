@@ -134,3 +134,6 @@ fn enforces_the_same_group_size_as_word_copy() -> Test {
 
 #[path = "draft/output.rs"]
 mod output;
+
+#[path = "draft/complex.rs"]
+mod complex;

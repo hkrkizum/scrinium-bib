@@ -9,7 +9,7 @@ use crate::{
 };
 use reference_citation::quarto::valid_key;
 use roxmltree::Node;
-use std::{ops::Range, path::Path};
+use std::{collections::HashSet, ops::Range, path::Path};
 
 const BAD: Error = Error::Unsupported;
 const MAX_SITES: usize = 10_000;
@@ -119,14 +119,14 @@ fn marker(text: &str) -> Result<Site> {
 struct Chunk<'a> {
     element: Node<'a, 'a>,
     range: Range<usize>,
-    in_field: bool,
+    unsafe_text: bool,
 }
 
 fn check(nodes: &[Node<'_, '_>], chunks: &[Chunk<'_>]) -> Result<()> {
     for chunk in chunks {
         let t = chunk.element;
         let r = t.parent_element().ok_or(BAD)?;
-        if chunk.in_field
+        if chunk.unsafe_text
             || kind(r) != "r"
             || t.children().any(|c| !c.is_text())
             || !r.parent_element().is_some_and(|p| {
@@ -213,6 +213,22 @@ fn scan(parts: &Parts) -> Result<Scan> {
             .descendants()
             .filter(|n| n.is_element())
             .collect::<Vec<_>>();
+        // A field receives new visible runs in all three exports. Never
+        // expose a hidden marker, even if only one fragment is hidden.
+        let hidden = nodes
+            .iter()
+            .filter(|&&n| {
+                matches!(kind(n), "vanish" | "webHidden" | "specVanish")
+                    && !matches!(n.attribute((W, "val")), Some("false" | "off" | "0"))
+            })
+            .filter_map(|n| {
+                let props = n.parent_element()?;
+                (kind(props) == "rPr")
+                    .then(|| props.parent_element())
+                    .flatten()
+                    .map(|r| r.id())
+            })
+            .collect::<HashSet<_>>();
         let mut text = String::new();
         let mut chunks = vec![];
         let mut current = None;
@@ -237,7 +253,10 @@ fn scan(parts: &Parts) -> Result<Scan> {
                     chunks.push(Chunk {
                         element: node,
                         range: start..text.len(),
-                        in_field,
+                        unsafe_text: in_field
+                            || node
+                                .parent_element()
+                                .is_some_and(|r| hidden.contains(&r.id())),
                     });
                 }
                 _ => {}
