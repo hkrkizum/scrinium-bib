@@ -38,7 +38,7 @@ pub(super) fn picked(url: &str) -> Option<usize> {
     url.strip_prefix("site-")?.parse().ok()
 }
 
-fn literal(out: &mut String, text: &str) {
+fn escape(out: &mut String, text: &str) {
     for ch in text.chars() {
         match ch {
             '<' => out.push_str("&lt;"),
@@ -50,7 +50,25 @@ fn literal(out: &mut String, text: &str) {
     }
 }
 
-fn run(out: &mut String, text: &str, span: &Span, error_bg: u32) {
+type Highlight = (Range<usize>, u32);
+
+fn literal(out: &mut String, text: &str, offset: usize, hit: Option<&Highlight>) {
+    if let Some((range, color)) = hit {
+        let start = range.start.saturating_sub(offset);
+        let end = range.end.saturating_sub(offset).min(text.len());
+        if let Some(selected) = text.get(start..end).filter(|s| !s.is_empty()) {
+            escape(out, &text[..start]);
+            out.push_str(&format!(r##"<mark color="#{color:06x}">"##));
+            escape(out, selected);
+            out.push_str("</mark>");
+            escape(out, &text[end..]);
+            return;
+        }
+    }
+    escape(out, text);
+}
+
+fn run(out: &mut String, text: &str, span: &Span, error_bg: u32, hit: Option<&Highlight>) {
     if let Some(site) = span.site {
         out.push_str(&format!(r#"<a href="site-{site}">"#));
     }
@@ -68,7 +86,7 @@ fn run(out: &mut String, text: &str, span: &Span, error_bg: u32) {
             out.push_str(open);
         }
     }
-    literal(out, text);
+    literal(out, text, span.range.start, hit);
     for (enabled, _, close) in tags.into_iter().rev() {
         if enabled {
             out.push_str(close);
@@ -84,7 +102,7 @@ fn run(out: &mut String, text: &str, span: &Span, error_bg: u32) {
 
 /// Feed GPUI's native rich text component only our own inline markup.
 /// Manuscript content is always literal, including HTML, paths and URLs.
-pub(super) fn markup(paragraph: &Paragraph, error_bg: u32) -> String {
+pub(super) fn marked(paragraph: &Paragraph, error_bg: u32, hit: Option<Highlight>) -> String {
     let mut out = String::with_capacity(paragraph.text.len() + 32);
     let mut cursor = 0;
     out.push_str("<p>");
@@ -95,11 +113,11 @@ pub(super) fn markup(paragraph: &Paragraph, error_bg: u32) -> String {
         let Some(text) = paragraph.text.get(span.range.clone()) else {
             continue;
         };
-        literal(&mut out, gap);
-        run(&mut out, text, span, error_bg);
+        literal(&mut out, gap, cursor, hit.as_ref());
+        run(&mut out, text, span, error_bg, hit.as_ref());
         cursor = span.range.end;
     }
-    literal(&mut out, &paragraph.text[cursor..]);
+    literal(&mut out, &paragraph.text[cursor..], cursor, hit.as_ref());
     out.push_str("</p>");
     out
 }
@@ -154,13 +172,25 @@ mod tests {
                 ..citation(prefix.len()..prefix.len() + 3)
             }],
         };
-        let html = markup(&paragraph, 0xff0000);
+        let html = marked(&paragraph, 0xff0000, None);
         assert!(html.contains("&lt;a href='file:/'&gt; &amp;"));
         assert_eq!(html.matches("<a ").count(), 1);
         assert!(html.contains(r#"<a href="site-4"><b><i><sup>[3]</sup></i></b></a>"#));
         assert!(html.contains("<br>end"));
         assert_eq!(picked("site-4"), Some(4));
         assert_eq!(picked("https://site-4"), None);
+    }
+
+    #[test]
+    fn search_marks_literal_text_and_keeps_link_targets_across_style_boundaries() {
+        let p = Paragraph {
+            text: "a&[1]<".into(),
+            spans: vec![citation(2..5)],
+        };
+        let html = marked(&p, 0xff0000, Some((1..4, 0xffff00)));
+        assert!(html.contains(r##"<mark color="#ffff00">&amp;</mark>"##));
+        assert!(html.contains(r##"<a href="site-4"><mark color="#ffff00">[1</mark>]</a>"##));
+        assert!(html.ends_with("&lt;</p>"));
     }
 
     #[test]
@@ -177,7 +207,7 @@ mod tests {
                 },
             ],
         };
-        let html = markup(&paragraph, 0xff1234);
+        let html = marked(&paragraph, 0xff1234, None);
         assert!(html.contains('\u{6587}'));
         assert!(html.contains(r##"<mark color="#ff1234">"##));
         assert!(html.contains("<sub>@missing</sub>"));

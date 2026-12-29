@@ -2,7 +2,12 @@
 use super::label;
 use reference_domain::ReferenceId;
 use reference_word_docx::{Rendered, Run, draft};
-use std::{collections::HashMap, ops::Range, sync::Arc};
+use std::{
+    collections::HashMap,
+    hash::{DefaultHasher, Hash, Hasher},
+    ops::Range,
+    sync::Arc,
+};
 
 #[derive(Default, Clone, PartialEq, Eq)]
 pub(crate) struct Body {
@@ -26,7 +31,13 @@ pub(crate) struct Span {
     pub(crate) subscript: bool,
 }
 
+/// Keys refer to unformatted draft sites. Locations are in the visible body.
+pub(crate) type Positions = HashMap<String, Vec<(usize, Range<usize>)>>;
+
 pub(crate) struct Reading {
+    pub(crate) positions: Positions,
+    // UI-only edit tracking. Renumbering an unchanged citation is not a text edit.
+    pub(crate) source: Arc<[u64]>,
     pub(crate) body: Arc<Body>,
     pub(crate) bibliography: Arc<Body>,
     pub(crate) sites: Vec<Vec<(String, ReferenceId)>>,
@@ -40,7 +51,7 @@ impl Reading {
         keys: &HashMap<&str, ReferenceId>,
         rendered: Option<&Rendered>,
     ) -> Self {
-        let sites = sites
+        let resolved = sites
             .iter()
             .map(|site| {
                 site.keys
@@ -50,13 +61,27 @@ impl Reading {
                     .unwrap_or_default()
             })
             .collect::<Vec<_>>();
-        let known = sites.iter().map(|s| !s.is_empty()).collect::<Vec<_>>();
+        let known = resolved.iter().map(|s| !s.is_empty()).collect::<Vec<_>>();
         let mut issues = vec![];
+        let mut source = Vec::with_capacity(paragraphs.len());
+        let mut positions = Positions::new();
         let paragraphs = paragraphs
             .into_iter()
             .enumerate()
             .map(|(n, p)| {
-                let (p, errors) = inline(p, rendered, &known);
+                let mut hash = DefaultHasher::new();
+                p.text.hash(&mut hash);
+                source.push(hash.finish());
+                let (p, errors) = inline(p, rendered, &known, |i, range| {
+                    if let Some(group) = sites.get(i) {
+                        for key in &group.keys {
+                            positions
+                                .entry(key.clone())
+                                .or_default()
+                                .push((n, range.clone()));
+                        }
+                    }
+                });
                 issues.extend(errors.into_iter().map(|e| (n, e)));
                 p
             })
@@ -75,7 +100,9 @@ impl Reading {
             bibliography: Arc::new(Body {
                 paragraphs: bibliography,
             }),
-            sites,
+            positions,
+            source: source.into(),
+            sites: resolved,
             issues,
         }
     }
@@ -134,6 +161,7 @@ fn inline(
     p: draft::Paragraph,
     rendered: Option<&Rendered>,
     known: &[bool],
+    mut record: impl FnMut(usize, Range<usize>),
 ) -> (Paragraph, Vec<String>) {
     if p.sites.is_empty() && p.issues.is_empty() && p.styles.is_empty() {
         return (
@@ -156,6 +184,7 @@ fn inline(
     let mut cursor = 0;
     for (range, index) in marks {
         out.prose(&p.text, &p.styles, cursor..range.start);
+        let before = out.text.len();
         let site = index.filter(|&i| known.get(i) == Some(&true));
         if let Some(runs) = site.and_then(|i| rendered?.citations.get(i)) {
             out.append(runs, site);
@@ -178,6 +207,9 @@ fn inline(
                 ..Span::default()
             });
         }
+        if let Some(id) = index {
+            record(id, before..out.text.len());
+        }
         cursor = range.end;
     }
     out.prose(&p.text, &p.styles, cursor..p.text.len());
@@ -187,6 +219,59 @@ fn inline(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn index_maps_merged_citation_runs_and_partial_groups_without_authorizing_unknown_clicks() {
+        let origin = draft::Paragraph {
+            text: "[@A] [@A; @B]".into(),
+            sites: vec![(0..4, 0), (5..13, 1)],
+            ..Default::default()
+        };
+        let sites = [
+            draft::Site {
+                text: "[@A]".into(),
+                keys: vec!["A".into()],
+                page: None,
+            },
+            draft::Site {
+                text: "[@A; @B]".into(),
+                keys: vec!["A".into(), "B".into()],
+                page: None,
+            },
+        ];
+        let ids = HashMap::from([("A", ReferenceId(1)), ("B", ReferenceId(2))]);
+        let r = Rendered {
+            citations: vec![
+                vec![
+                    Run {
+                        text: "A".into(),
+                        ..Default::default()
+                    },
+                    Run {
+                        text: "1".into(),
+                        ..Default::default()
+                    },
+                ],
+                vec![Run {
+                    text: "(1, 2)".into(),
+                    ..Default::default()
+                }],
+            ],
+            ..Rendered::default()
+        };
+        let full = Reading::new(vec![origin.clone()], &sites, &ids, Some(&r));
+        assert_eq!(full.positions["A"], [(0, 0..2), (0, 3..9)]);
+        assert_eq!(full.positions["B"], [(0, 3..9)]);
+        let missing = Reading::new(
+            vec![origin],
+            &sites,
+            &HashMap::from([("A", ReferenceId(1))]),
+            None,
+        );
+        assert_eq!(missing.positions["A"], [(0, 0..4), (0, 5..13)]);
+        assert!(missing.sites[1].is_empty());
+        assert_eq!(full.source, missing.source);
+    }
 
     #[test]
     fn preserve_surrounding_word_styles_and_let_csl_format_the_replacement() {
@@ -212,7 +297,7 @@ mod tests {
             }]],
             ..Rendered::default()
         };
-        let (out, issues) = inline(p, Some(&r), &[true]);
+        let (out, issues) = inline(p, Some(&r), &[true], |_, _| {});
         assert_eq!(out.text, "\u{65e5}1 H2O");
         assert!(issues.is_empty());
         assert_eq!(out.spans.len(), 4);
@@ -232,6 +317,7 @@ mod tests {
             },
             None,
             &[],
+            |_, _| {},
         );
         assert_eq!(plain.spans.len(), 1);
         assert!(plain.spans[0].bold);
@@ -260,7 +346,7 @@ mod tests {
             citations: vec![runs.clone(), runs],
             ..Rendered::default()
         };
-        let (out, issues) = inline(p, Some(&r), &[true, true]);
+        let (out, issues) = inline(p, Some(&r), &[true, true], |_, _| {});
         assert_eq!(out.text, "\u{65e5}\u{6c0f}1 + \u{6c0f}1");
         assert!(issues.is_empty());
         assert_eq!(out.spans.len(), 4);
@@ -277,7 +363,7 @@ mod tests {
             issues: std::iter::once(5..9).collect(),
             ..Default::default()
         };
-        let (out, issues) = inline(p, None, &[true, false]);
+        let (out, issues) = inline(p, None, &[true, false], |_, _| {});
         assert_eq!(out.text, "[@A] [@?] [@B]");
         assert_eq!(issues.len(), 2);
         assert_eq!(out.spans[0].site, Some(0));

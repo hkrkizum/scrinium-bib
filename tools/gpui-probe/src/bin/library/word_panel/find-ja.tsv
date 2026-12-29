@@ -1,0 +1,11 @@
+query	本文または @引用キー
+open	原稿内を検索（Ctrl+F）
+close	検索を閉じる（Esc）
+next	次の一致へ（Enter）
+previous	前の一致へ（Shift+Enter）
+last	変更箇所へ
+last-help	前回の保存で本文が変わった最後の段落を表示
+follow	変更に追従
+follow-help	本文またはページで，保存後に変更箇所へ自動で移動
+unused	未使用
+unused-help	この執筆先で原稿に引用していない文献のキー

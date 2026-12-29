@@ -26,12 +26,13 @@ enum Tab {
 
 pub(super) struct Live {
     tab: Tab,
-    body: Entity<Reader>,
+    pub(super) body: Entity<Reader>,
     bibliography: Entity<Reader>,
 }
 
 impl Panel {
     pub(super) fn reset_source(&mut self) {
+        self.find.reset();
         self.live = None;
         self.text_scale = 100;
         self.pages = pages::Pages::default();
@@ -105,6 +106,18 @@ impl Panel {
         }
     }
 
+    pub(super) fn showing_body(&self) -> bool {
+        self.live.as_ref().is_some_and(|l| l.tab == Tab::Body)
+    }
+
+    pub(super) fn go_to(&mut self, paragraph: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.details = details::Details::default();
+        self.switch(Tab::Body, cx);
+        if let Some(live) = &self.live {
+            live.body.update(cx, |r, cx| r.jump(paragraph, window, cx));
+        }
+    }
+
     pub(super) fn showing_pages(&self) -> bool {
         self.live.as_ref().is_some_and(|l| l.tab == Tab::Pages)
     }
@@ -163,6 +176,7 @@ impl Panel {
                 };
                 Button::new(key)
                     .small()
+                    .when(small, |b| b.compact())
                     .label(title)
                     .tooltip(label(tip))
                     .aria_selected(active)
@@ -258,14 +272,7 @@ impl Panel {
                                                 ))
                                                 .on_click(cx.listener(
                                                     move |panel, _, window, cx| {
-                                                        // In a narrow window the drawer replaces the reader.
-                                                        panel.details = details::Details::default();
-                                                        panel.switch(Tab::Body, cx);
-                                                        if let Some(live) = &panel.live {
-                                                            live.body.update(cx, |r, cx| {
-                                                                r.jump(n, window, cx)
-                                                            });
-                                                        }
+                                                        panel.go_to(n, window, cx);
                                                     },
                                                 )),
                                         )

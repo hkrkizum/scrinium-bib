@@ -53,6 +53,7 @@ impl Panel {
             .border_b_1()
             .border_color(rgb(0xdce3e8))
             .child(self.tabs(small, cx))
+            .when(self.live.is_some(), |row| row.child(self.find_button(cx)))
             .child(
                 Button::new("toggle-settings")
                     .small()
@@ -416,6 +417,9 @@ impl Render for Panel {
             })
             .when(self.tray == Tray::Export, |body| {
                 body.child(self.outputs(cx).p_2())
+            })
+            .when(self.find.open && self.live.is_some(), |row| {
+                row.child(self.find_bar(cx))
             })
             .when_some(message, |body, text| {
                 body.child(

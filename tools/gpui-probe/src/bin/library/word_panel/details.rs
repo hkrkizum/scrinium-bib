@@ -177,6 +177,7 @@ impl Details {
                 .zip(&selection.works)
                 .enumerate()
                 .map(|(index, (book, (key, _)))| {
+                    let lookup = key.clone();
                     let b = &book.bibliography;
                     let year = b.year.map(|y| format!("  ({y})")).unwrap_or_default();
                     let mut lines = vec![
@@ -223,6 +224,15 @@ impl Details {
                             div()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .child(b.title.clone()),
+                        )
+                        .child(
+                            Button::new(("citation-find", index))
+                                .small()
+                                .outline()
+                                .label(label("lookup-site"))
+                                .on_click(cx.listener(move |panel, _, window, cx| {
+                                    panel.find_key(&lookup, window, cx);
+                                })),
                         )
                         .child(SelectableText::new(
                             ("citation-info", index),

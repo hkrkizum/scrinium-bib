@@ -2,6 +2,7 @@
 
 mod details;
 mod export;
+mod find;
 mod live;
 mod pages;
 mod reading;
@@ -162,6 +163,7 @@ impl Tray {
 }
 
 struct Panel {
+    find: find::Find,
     tray: Tray,
     text_scale: u16,
     target: Option<Target>,
@@ -195,7 +197,9 @@ impl Panel {
             if this.locked {
                 return;
             }
-            if this.tray != Tray::Closed && this.live.is_some() {
+            if this.find.open {
+                this.close_find(window, cx);
+            } else if this.tray != Tray::Closed && this.live.is_some() {
                 this.toggle(this.tray, window, cx);
             } else {
                 window.remove_window();
@@ -241,6 +245,7 @@ impl Panel {
             path.update(cx, |input, cx| input.focus(window, cx));
         }
         let mut panel = Self {
+            find: find::Find::new(window, cx),
             tray: Tray::initial(source.is_some()),
             text_scale: 100,
             preferred,
@@ -289,6 +294,9 @@ impl Panel {
     }
 
     fn toggle(&mut self, tray: Tray, window: &mut Window, cx: &mut Context<Self>) {
+        if self.find.open {
+            self.close_find(window, cx);
+        }
         self.tray = self.tray.toggle(tray);
         if self.tray != Tray::Settings {
             window.blur(cx);
@@ -542,6 +550,7 @@ impl Panel {
                             original,
                             formatted,
                         });
+                        this.reload_find(window, cx);
                         this.notify(label(status), blocked, cx);
                     }
                 }
