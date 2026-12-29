@@ -1,0 +1,29 @@
+# Standalone comparison. Nothing in the distributed app depends on this crate.
+[workspace]
+
+[package]
+edition = "2024"
+name    = "docx-compare"
+publish = false
+version = "0.0.0"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+expect_used = "forbid"
+panic       = "forbid"
+unreachable = "forbid"
+unwrap_used = "forbid"
+
+[dependencies]
+craft-docx          = { git = "https://github.com/storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+reference-word-docx = { path = "../../crates/reference-word-docx" }
+
+[profile.release]
+opt-level = 1
+strip     = true
+
+# Upstream fix for RUSTSEC-2026-0194 and -0195 until the next crates.io release.
+[patch.crates-io]
+citationberg = { git = "https://github.com/typst/citationberg", rev = "06a591e2f237d25e1dfdedac3f3d1494c496c52d" }
