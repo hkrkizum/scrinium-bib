@@ -13,12 +13,20 @@ pub(super) fn visit(
         return Ok(0);
     }
     let mut active = false;
+    let mut list = Flow::Closed;
     for (i, line) in text.lines().enumerate().skip(usize::from(qmd)) {
         if qmd && matches!(line.trim_end(), "---" | "...") {
+            if list != Flow::Closed {
+                return Err(ErrorKind::InvalidData.into());
+            }
             return Ok(i + 1);
         }
         let trimmed = line.trim();
         if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if list != Flow::Closed {
+            list = values(trimmed, list, |s| accept(i + 1, s))?;
             continue;
         }
         let value = if !line.starts_with(char::is_whitespace) && !line.starts_with("- ") {
@@ -32,47 +40,86 @@ pub(super) fn visit(
             trimmed.strip_prefix("- ").unwrap_or(trimmed).trim()
         };
         if active {
-            values(value, |s| accept(i + 1, s))?;
+            list = values(value, list, |s| accept(i + 1, s))?;
         }
     }
-    if qmd {
+    if qmd || list != Flow::Closed {
         return Err(ErrorKind::InvalidData.into());
     }
     Ok(0)
 }
 
-// Support one scalar, one line of a block, or a flow-style list. A quoted
-// filename may contain a comma or '#'. Never evaluate aliases or templates.
-fn values(value: &str, mut accept: impl FnMut(&str) -> io::Result<()>) -> io::Result<()> {
+// Track separators across lines without joining values or losing line numbers.
+#[derive(Clone, Copy, PartialEq)]
+enum Flow {
+    Closed,
+    Value,
+    Separator,
+}
+
+fn values(
+    value: &str,
+    flow: Flow,
+    mut accept: impl FnMut(&str) -> io::Result<()>,
+) -> io::Result<Flow> {
     let mut quote = None;
     let mut escape = false;
-    let list = value.starts_with('[');
-    let mut start = usize::from(list);
+    let opening = flow == Flow::Closed && value.starts_with('[');
+    let list = opening || flow != Flow::Closed;
+    if flow == Flow::Separator && !value.starts_with([',', ']']) {
+        return Err(ErrorKind::InvalidData.into());
+    }
+    let mut start = usize::from(opening);
+    let mut end = value.len();
     for (index, ch) in value.char_indices() {
         if escape {
             escape = false;
         } else if let Some(q) = quote {
-            if ch == q {
+            if ch == '\'' && q == '\'' && value[index + 1..].starts_with('\'') {
+                escape = true;
+            } else if ch == q {
                 quote = None;
             } else if q == '"' && ch == '\\' {
                 escape = true;
             }
-        } else if matches!(ch, '\'' | '"') {
+        } else if matches!(ch, '\'' | '"') && value[start..index].trim().is_empty() {
             quote = Some(ch);
         } else if list && matches!(ch, ',' | ']') {
+            if ch == ','
+                && value[start..index].trim().is_empty()
+                && !(index == 0 && flow == Flow::Separator)
+            {
+                return Err(ErrorKind::InvalidData.into());
+            }
             scalar(&value[start..index], &mut accept)?;
             if ch == ']' {
-                return Ok(());
+                let tail = &value[index + 1..];
+                if !tail.trim().is_empty()
+                    && !(tail.starts_with(char::is_whitespace)
+                        && tail.trim_start().starts_with('#'))
+                {
+                    return Err(ErrorKind::InvalidData.into());
+                }
+                return Ok(Flow::Closed);
             }
             start = index + 1;
         } else if ch == '#' && (index == 0 || value[..index].ends_with(char::is_whitespace)) {
-            return scalar(&value[start..index], &mut accept);
+            end = index;
+            break;
         }
     }
-    if quote.is_some() || list {
+    if quote.is_some() {
         return Err(ErrorKind::InvalidData.into());
     }
-    scalar(value, &mut accept)
+    let last = value[start..end].trim();
+    scalar(last, &mut accept)?;
+    Ok(if !list {
+        Flow::Closed
+    } else if last.is_empty() {
+        Flow::Value
+    } else {
+        Flow::Separator
+    })
 }
 
 fn scalar(value: &str, accept: &mut impl FnMut(&str) -> io::Result<()>) -> io::Result<()> {
