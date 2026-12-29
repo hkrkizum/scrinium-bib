@@ -61,7 +61,10 @@ def exercise_bar(desktop, path):
     desktop.click(1290, 185)
     desktop.wait("Word preview", lambda: desktop.window() != library)
     # The window precedes the asynchronous manuscript and its tab strip.
-    desktop.wait("formatted text before tab switch", lambda: ink(185, 240, 230, 200))
+    desktop.wait(
+        "formatted text before tab switch",
+        lambda: ink(65, 8, 48, 24) and ink(185, 309, 175, 34),
+    )
     desktop.click(90, 20)
     desktop.wait("body", lambda: ink(485, 111))
     desktop.key("ctrl+f")
