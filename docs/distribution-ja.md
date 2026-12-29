@@ -8,7 +8,6 @@
 | --- | --- | --- |
 | Windows 11 x64 | `scrinium-bib-windows-x64` | `scrinium-bib-x86_64-pc-windows-gnu.zip` |
 | Ubuntu 24.04 x64 | `scrinium-bib-linux-x64` | `scrinium-bib-x86_64-unknown-linux-gnu.tar.gz` |
-| [LibreOffice Writer 連携](writer-ja.md)（Linux，任意） | `scrinium-bib-linux-x64` | `ScriniumWriter.oxt` |
 
 **v0.5.3 以降のアーカイブに含まれるファイルは，Windows では `scrinium-bib.exe`，Linux では `scrinium-bib` の 1 個です。** 展開後はこのファイルだけを好きな場所に移して起動できます。PDF ビューア，出力スタイル，言語データはアプリに組み込まれ，初回からオフラインで使えます。ライブラリや添付 PDF の保存場所は[設定](settings-ja.md)で管理します。
 
@@ -16,9 +15,11 @@
 
 「OSSライセンス」で `option-ext` を検索すると，MPL 2.0 の対象となるこのライブラリのソースと[配布元](https://crates.io/api/v1/crates/option-ext/0.2.0/download)も確認できます。
 
-### v0.8.0 からの更新
+### 旧版からの更新
 
-本体を終了し，新版の実行ファイルに入れ替えます。[Word の執筆先](writing-ja.md#保存した-docx-を整形する)は本体だけで利用できます。COM アドインの登録は不要です。Linux で LibreOffice Writer から直接引用を挿入する場合は，[拡張機能](writer-ja.md#更新と削除)も同じ版に更新してください。
+本体を終了し，新版の実行ファイルに入れ替えます。[Word の DOCX](writing-ja.md#保存した-docx-と-odt-を整形する) と [LibreOffice Writer の ODT](writer-ja.md) は，どちらも本体だけでプレビューや書き出しができます。
+
+v0.8.0 や v0.9.0 で Writer 拡張機能を導入した場合は，LibreOffice の拡張機能マネージャーで「Scrinium Bib for Writer」を削除し，LibreOffice を再起動します。旧拡張機能で挿入した引用の自動変換には対応していません。作業中の原稿があれば，原本を保管してから更新してください。
 
 ### 旧試験版の Word アドインを解除する
 
@@ -29,10 +30,6 @@
 3. 解除を確認してから，試験版のファイルを片付けます。DLL の位置や登録内容が一致しない場合は無理に削除せず，登録した版と場所を確認してください。
 
 旧試験版で作成した原稿は[整形済みの原稿を開く](writing-ja.md#整形済みの原稿を開く)から確認できます。新しい原稿では「執筆先」から Word 原稿を登録してください。
-
-### v0.7.4 からの更新
-
-本体を終了して新版に入れ替えます。Linux で Writer から引用を挿入する場合は，同じ版の拡張機能と Python UNO を[導入](writer-ja.md)してください。拡張機能を使わない場合は，本体だけでこれまでどおり文献管理や Quarto での執筆を続けられます。
 
 ### v0.6.6 からの更新
 
@@ -50,7 +47,7 @@ Quarto の執筆には，上部の「執筆先」から[プロジェクトを作
 
 ### v0.5.3 からの更新
 
-旧版を終了し，v0.6.5 の実行ファイルを展開して起動します。Windows 版と Linux 版のどちらでも，[保存した DOCX の整形](writing-ja.md#保存した-docx-を整形する)を利用できます。当時の COM アドインは試験版に限って提供していました。
+旧版を終了し，v0.6.5 の実行ファイルを展開して起動します。Windows 版と Linux 版のどちらでも，[保存した DOCX の整形](writing-ja.md#保存した-docx-と-odt-を整形する)を利用できます。当時の COM アドインは試験版に限って提供していました。
 
 ### v0.5.2 からの更新
 
@@ -130,7 +127,7 @@ mise run dist:linux
 
 `main` への push と手動実行（Run workflow）では両 OS の配布物も作成し，Actions に 14 日間保存します。手動実行ではリリースを公開しません。
 
-1. 開発ブランチで [dist-workspace.toml](../dist-workspace.toml) の `[package].version` と [Writer 拡張のバージョン](../office/manifest/description.xml)を同じ値に更新し，`mise run dist:plan` を実行します。配布バージョンは診断用クレートのバージョンと独立しています。
+1. 開発ブランチで [dist-workspace.toml](../dist-workspace.toml) の `[package].version` を更新し，`mise run dist:plan` を実行します。配布バージョンは診断用クレートのバージョンと独立しています。
 2. `main` にマージし，Build の成功と配布物を確認します。
 3. 確認したコミットにバージョンと一致する `v` 始まりのタグを付けて push します。次の例では `0.1.0` を公開します。
 
@@ -140,4 +137,4 @@ git tag -a v0.1.0 origin/main -m "Release v0.1.0"
 git push origin refs/tags/v0.1.0
 ```
 
-タグを push すると再ビルドと検査が始まります。公開直前にタグの参照先が検査済みのコミットと一致し，かつ `main` の履歴に含まれることを確認してから，公開ジョブが GitHub Releases に両アーカイブ，Writer 拡張とそれぞれの SHA-256 を登録します。`v0.1.0-rc.1` のようなタグの公開先はプレリリースです。書き込み権限は公開ジョブだけに付与します。既存リリースの上書きやタグの自動作成は行いません。
+タグを push すると再ビルドと検査が始まります。公開直前にタグの参照先が検査済みのコミットと一致し，かつ `main` の履歴に含まれることを確認してから，公開ジョブが GitHub Releases に両アーカイブとそれぞれの SHA-256 を登録します。`v0.1.0-rc.1` のようなタグの公開先はプレリリースです。書き込み権限は公開ジョブだけに付与します。既存リリースの上書きやタグの自動作成は行いません。

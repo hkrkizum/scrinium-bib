@@ -1,6 +1,6 @@
 # Word 原稿の本文プレビューとページ表示
 
-[操作手順](../writing-ja.md#書きながら引用を確認する) · [従来の DOCX 往復試験](docx-25-results-ja.md) · [開発者向け検証手順](../development-ja.md#アドインなしの-docx-執筆を検査する)
+[操作手順](../writing-ja.md#書きながら引用を確認する) · [従来の DOCX 往復試験](docx-25-results-ja.md) · [開発者向け検証手順](../development-ja.md#原稿ファイルを検証する)
 
 ## 原稿を分ける理由
 

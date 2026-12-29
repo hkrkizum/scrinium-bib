@@ -171,34 +171,6 @@ cargo nextest run --locked --manifest-path tools/gpui-probe/Cargo.toml --feature
 
 ウィンドウの操作には描画領域 1,600 × 890 px とデスクトップ用シェルのフォントを使います。画面構成を変更したときは，失敗した操作に対応する位置と待機条件を確認してください。Windows の日本語入力，表示倍率や GPU の違いは対象の実機で確認します。
 
-### LibreOffice Writer で引用から再起動までを確認する
-
-[Writer の操作ガイド](writer-ja.md)も参照してください。拡張機能のビルドには標準開発シェル，アプリ本体のビルドと画面試験にはデスクトップ用シェルを使います。
-
-```sh
-mise run library:build
-mise run writer:package
-```
-
-出力は `tools/gpui-probe/target/debug/scrinium-bib` と `target/ScriniumWriter.oxt` です。配布用のアプリには試験用の `--writer-sample` を含めません。
-
-| タスク | 検査する範囲 |
-| --- | --- |
-| `mise run test:writer` | Writer を起動せず，重複の検出，接続が切れた場合の中止，保存した ODT の読み取りを検査します。`mise run QA-full` に含まれます |
-| `mise run writer:package` | オフラインの検査を実施し，Python UNO の拡張機能を作ります |
-| `mise run writer:live` | 専用の仮想画面で拡張機能の導入，編集，照合，保存・再起動，投稿用の複製，解除を試します |
-| `mise run writer:e2e` | Java UNO による独立した試験です。実際に Writer を起動し，見本文献の引用，文献一覧の作成と 2 回の更新，ODT の保存と再起動を検査します |
-
-製品の操作を確認する `writer:live` には LibreOffice Writer と PyUNO，Python 3.11 以降，Xvfb，xauth，xdotool が必要です。Debian 13 では `libreoffice-writer python3-uno xvfb xauth xdotool` を導入し，`/usr/bin/python3 -c "import uno"` を確認します。異なる配置では，これらの実行ファイルを含むディレクトリを `SCRINIUM_WRITER_TOOLS` で指定できます。Writer では通常のユーザープロファイルを開きません。テスト用の一時ライブラリと専用プロファイルを使用します。
-
-[文書操作](../tests/writer_live/run.py)，[アプリと Writer の連携](../tests/writer_live/lifecycle.py)，[メニューからの操作](../tests/test_writer_extension.py)を順に実行します。Writer 拡張機能の実行に Java は不要です。
-
-予備検証を再現する `writer:e2e` には LibreOffice Writer，Java UNO バインディング，Java のソースファイルを実行できる JDK 21 が必要です。Ubuntu 24.04 では `libreoffice-writer`，`liblibreoffice-java`，`openjdk-21-jdk-headless`，`fonts-noto-cjk` を導入してください。既定では PATH 上の `soffice` と `java`，`/usr/share/java/libreoffice.jar` を使用します。別の配置では，それぞれ `SCRINIUM_SOFFICE`，`SCRINIUM_JAVA`，`SCRINIUM_UNO_JAR` に絶対パスを指定できます。
-
-Java 版の試験は一時ディレクトリに専用のプロファイルと新しい文書を作ります。UNO は試験中だけループバック接続を受け付けます。通常の原稿やライブラリは使いません。書込みの応答が途切れた場合は再送せずに中止します。環境が不足しているときも試験は失敗します。最後に `PASS B3.reopen` と `PASS Writer shutdown and cleanup` を確認してください。
-
-[自動試験の実装](../tests/writer/run.py) · [GitHub Actions](../.github/workflows/writer.yml) · [検証記録](internal/writer-24-research-ja.md) · [対応範囲](internal/v0.8.x-plan-ja.md)
-
 ### Quarto で文献の対応を確認する
 
 [Quarto CLI](https://quarto.org/docs/get-started/) を用意し，`mise run test:quarto` を実行します。PATH にない場合は `QUARTO_BIN` に実行ファイルの絶対パスを指定してください。通常のビルドや書誌ファイルの保存に Quarto は不要です。
@@ -279,20 +251,28 @@ cargo run --locked --manifest-path tools/gpui-probe/Cargo.toml
 
 Windows ネイティブでの GPU・IME の確認は別途行います。WSL2 での描画結果と未検証項目は[開発環境の検証記録](internal/environment.md)にまとめています。
 
-## アドインなしの DOCX 執筆を検査する
+## 原稿ファイルを検証する
 
-[執筆手順](writing-ja.md#保存した-docx-を整形する) · [開発計画](internal/v0.9.x-plan-ja.md) · [DOCX 往復試験](internal/docx-25-results-ja.md) · [本文プレビューと WordCraft の組版](internal/docx-27-preview-ja.md)
+[執筆手順](writing-ja.md#保存した-docx-と-odt-を整形する) · [開発計画](internal/v0.10.x-plan-ja.md) · [DOCX 往復試験](internal/docx-25-results-ja.md) · [本文プレビューと WordCraft の組版](internal/docx-27-preview-ja.md)
 
-`cargo nextest run --locked -p reference-word-docx` で仮引用の解析と書き出しを検査します。`mise run library:e2e` は仮想画面で Word プロジェクトの登録，再起動，引用のコピー，未解決キーの修正とプレビューの更新を試します。[独立した XML 検査](../tests/test_word_drafts.py) は，デバッグ版が出力した 3 形式の表示，引用順，識別情報とフィールドのロックを確認します。さらに，幅 540 と 400 ピクセルのウィンドウでページの初期表示，倍率変更，設定と出力の開閉を確認します。元の幅に戻し，本文のリンクから文献詳細を開いて文献一覧も確認します。仮引用が壊れた原稿への差し替え，診断から本文への移動，修正後の自動更新も検査します。PDF は Hayro で読み直し，日本語の本文と文献の重複を確認します。これらの検査に Office は不要です。
+`cargo nextest run --locked -p reference-word-docx` で仮引用の解析と書き出しを検査します。`mise run library:e2e` は仮想画面で DOCX と ODT のプロジェクトの登録，再起動，引用のコピー，未解決キーの修正とプレビューの更新を試します。[独立した XML 検査](../tests/test_word_drafts.py) は，デバッグ版が出力した 3 形式の表示，引用順，識別情報とフィールドのロックを確認します。さらに，幅 540 と 400 ピクセルのウィンドウでページの初期表示，倍率変更，設定と出力の開閉を確認します。元の幅に戻し，本文のリンクから文献詳細を開いて文献一覧も確認します。仮引用が壊れた原稿への差し替え，診断から本文への移動，修正後の自動更新も検査します。PDF は Hayro で読み直し，日本語の本文と文献の重複を確認します。これらの検査に Office は不要です。
 
-LibreOffice がある場合は次の追加試験で，Writer が作成した DOCX を処理し，各形式を再度 Writer で開きます。試験専用の一時プロファイルを使用します。必要に応じて `--soffice` で実行ファイルを指定してください。
+[ODT の検査](../tests/test_odt_drafts.py)では，書式で分かれた仮引用，未登録キー，重複しない文献一覧，PDF からの文字抽出と，元の原稿が変わらないことを確認します。デスクトップ開発シェルで次のコマンドを実行できます。
+
+```sh
+mise run library:build
+python3 -B tests/test_odt_drafts.py tools/gpui-probe/target/debug/scrinium-bib
+```
+
+LibreOffice がある場合は次の追加試験で，Writer が作成した DOCX と ODT を処理し，各形式を再度 Writer で開きます。試験専用の一時プロファイルを使用します。必要に応じて `--soffice` で実行ファイルを指定してください。
 
 ```sh
 mise run library:build
 python3 tests/test_word_drafts.py tools/gpui-probe/target/debug/scrinium-bib
+python3 -B tests/test_odt_drafts.py tools/gpui-probe/target/debug/scrinium-bib --soffice soffice
 ```
 
-### Word のページ更新を計測する
+### 原稿のページ更新を計測する
 
 [プレビューの開発計画と計測条件](internal/v0.10.x-plan-ja.md)を参照してください。`mise run library:check` は文字位置，段組み，図表，数式，脚注，フォント，ページの優先順，履歴の読み込みを調べます。`mise run library:e2e` では仮想画面を使い，本文とページからの文献参照，文字のコピー，未登録キーの診断，検索，保存後の再描画，ウィンドウを開き直したときの位置復元を確認します。
 
@@ -304,7 +284,7 @@ python3 -B tests/bench_word_preview.py tools/gpui-probe/target/debug/scrinium-bi
 python3 -B tests/bench_word_screen.py tools/gpui-probe/target/debug/scrinium-bib
 ```
 
-- [描画プロセス](../tests/bench_word_preview.py) は，起動から最初のページの画像が届くまでの時間と，同じ版の再描画時間を測ります。`--full-resolution` で高解像度を選べます。ここには引用スタイルの処理や GPUI の描画時間は含まれません。
+- [描画プロセス](../tests/bench_word_preview.py) は，既定で DOCX，`--odt` を付けると ODT を読み込みます。起動から最初のページの画像が届くまでの時間と，同じ版の再描画時間を測ります。`--full-resolution` で高解像度を選べます。ここには引用スタイルの処理や GPUI の描画時間は含まれません。
 - [画面の計測](../tests/bench_word_screen.py) は，幅 540 ピクセルの仮想画面上のウィンドウで，原稿の置き換えから文字の変化まで，読み込み済みのページへの移動，100% 表示への変更を各 3 回測ります。表示までの時間は入力と画面の検出を含む上限値です。メモリは Linux が報告するアプリと直接の子プロセスの `RssAnon` 合計の増分で，総使用量やピーク値とは異なります。
 - 配布候補の実行ファイルを測るときは，最初の引数をそのパスに替えます。画面の計測にはさらに `--fixture-binary tools/gpui-probe/target/debug/scrinium-bib` を指定します。試験用の執筆先を作るコマンドはデバッグ版にだけ含まれます。比較時は他のビルドを止め，画面幅，フォント，ビルド種別を揃えます。
 
@@ -313,6 +293,7 @@ python3 -B tests/bench_word_screen.py tools/gpui-probe/target/debug/scrinium-bib
 ```sh
 cargo build --locked --release --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib
 python3 -B tests/bench_word_preview.py tools/gpui-probe/target/release/scrinium-bib
+python3 -B tests/bench_word_preview.py tools/gpui-probe/target/release/scrinium-bib --odt
 python3 -B tests/bench_word_screen.py tools/gpui-probe/target/release/scrinium-bib --fixture-binary tools/gpui-probe/target/debug/scrinium-bib
 ```
 
