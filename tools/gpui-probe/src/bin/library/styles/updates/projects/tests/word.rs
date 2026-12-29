@@ -1,0 +1,255 @@
+use super::*;
+
+#[test]
+fn catalog_separates_read_only_docx_targets_from_legacy_bibliographies() -> Test {
+    let dir = tempfile::tempdir()?;
+    let (store, _, _) = fixture(dir.path())?;
+    let path = dir.path().join("refs.json");
+    let catalog = store.create("Paper", &path, Format::CslJson)?;
+    let mut json = serde_json::to_value(&catalog)?;
+    let original = &json["projects"][0];
+    assert_eq!(original["format"], "csl_json");
+    assert!(original.get("word_identity").is_none());
+    let entry = &mut json["projects"][0];
+    entry["format"] = "word".into();
+    entry["path"] = serde_json::to_value(dir.path().join("draft.docx"))?;
+    entry["digest"] = digest(b"").into();
+    entry["word_identity"] = SqliteStore::bind_word(&store.registry.db)?.into();
+    let catalog: Catalog = serde_json::from_value(json)?;
+    catalog.validate()?;
+    assert_eq!(catalog.active().ok_or(LOCAL)?.format.label(), "Word");
+    Ok(())
+}
+
+#[test]
+fn word_copy_retains_local_membership_after_edits_and_never_writes_the_docx() -> Test {
+    let dir = tempfile::tempdir()?;
+    let (store, a, b) = fixture(dir.path())?;
+    let doc = dir.path().join("draft.DOCX");
+    fs::write(&doc, b"draft")?;
+    let active = store.enroll("Paper", &doc, ProjectFormat::Word, None)?;
+    let current = active.active().ok_or(LOCAL)?;
+    assert!(current.is_word());
+    assert_eq!(
+        current.word_identity,
+        Some(SqliteStore::word_identity(&store.registry.db)?)
+    );
+    let grouped = store.publish("Paper", &[b, a, b])?;
+    assert_eq!(grouped.text, "[@q266d8055c0b1dd795; @alpha]");
+    assert_eq!(grouped.added, 2);
+    assert_eq!(fs::read(&doc)?, b"draft");
+    fs::write(&doc, b"author saved changes")?;
+    let again = store.publish("Paper", &[a])?;
+    assert_eq!(again.added, 0);
+    assert_eq!(again.text, "[@alpha]");
+    let p = again.catalog.active().ok_or(LOCAL)?;
+    assert_eq!(p.ids, [b, a]);
+    assert_eq!(store.load()?, again.catalog);
+    assert!(store.after_edit(a)?.1.is_empty());
+    assert!(store.configure(p, Setting::Auto(true)).is_err());
+    assert!(
+        store
+            .configure(p, Setting::Relocate(dir.path().join("renamed.bib")))
+            .is_err()
+    );
+    assert!(store.prepare(p, &Change::Refresh).is_err());
+    let removal = store.preview(p, Change::Remove(a))?;
+    assert_eq!(removal.keys, ["q266d8055c0b1dd795"]);
+    assert_eq!(store.apply(&removal)?.active().ok_or(LOCAL)?.ids, [b]);
+    assert!(store.apply(&removal).is_err());
+    assert_eq!(fs::read(&doc)?, b"author saved changes");
+    store.create("Quarto", &dir.path().join("refs.bib"), Format::BibTex)?;
+    assert_eq!(store.publish("Paper", &[a]).err(), Some(CHANGED));
+    let reopened = store.select(Some("Paper"))?;
+    assert_eq!(reopened.active().ok_or(LOCAL)?.ids, [b]);
+    fs::remove_file(&doc)?;
+    assert!(store.publish("Paper", &[a]).is_err());
+    assert!(!doc.exists());
+    assert_eq!(store.load()?, reopened);
+    Ok(())
+}
+
+#[test]
+fn invalid_word_registration_and_alias_collision_are_non_destructive() -> Test {
+    let dir = tempfile::tempdir()?;
+    let (store, a, b) = fixture(dir.path())?;
+    let file = dir.path().join("file.json");
+    fs::write(&file, b"[]")?;
+    let doc = dir.path().join("draft.docx");
+    for invalid in [&file, &doc] {
+        assert!(
+            store
+                .enroll("Paper", invalid, ProjectFormat::Word, None)
+                .is_err()
+        );
+    }
+    assert!(!doc.exists());
+    fs::write(&doc, b"draft")?;
+    store.enroll("Paper", &doc, ProjectFormat::Word, None)?;
+    assert!(
+        store
+            .enroll("Other", &doc, ProjectFormat::Word, None)
+            .is_err()
+    );
+    let mut library = Library::new(SqliteStore::open_existing(&store.registry.db)?);
+    let clash = library.register("q266d8055c0b1dd795", &samples(None)?[0].bibliography)?;
+    let catalog = store.publish("Paper", &[b])?.catalog;
+    assert_eq!(store.publish("Paper", &[a, clash]).err(), Some(KEY));
+    assert_eq!(store.load()?, catalog);
+    for key in ["auto", "path", "format", "word_identity", "digest"] {
+        let mut json = serde_json::to_value(&catalog)?;
+        json["projects"][0][key] = match key {
+            "auto" => true.into(),
+            "path" => serde_json::to_value(&file)?,
+            "format" => "csl_json".into(),
+            "word_identity" => serde_json::Value::Null,
+            _ => String::new().into(),
+        };
+        let changed: Catalog = serde_json::from_value(json)?;
+        assert!(changed.validate().is_err(), "{key}");
+    }
+    assert_eq!(fs::read(&doc)?, b"draft");
+    Ok(())
+}
+
+#[test]
+fn oversized_word_copy_cannot_change_membership() -> Test {
+    let dir = tempfile::tempdir()?;
+    let (store, a, _) = fixture(dir.path())?;
+    let doc = dir.path().join("draft.docx");
+    fs::write(&doc, b"draft")?;
+    let catalog = store.enroll("Paper", &doc, ProjectFormat::Word, None)?;
+    let ids = (1..=21).map(ReferenceId).collect::<Vec<_>>();
+    assert_eq!(
+        store.publish("Paper", &ids).err(),
+        Some("project-word-group-limit")
+    );
+    assert_eq!(store.load()?, catalog);
+    assert_eq!(store.publish("Paper", &[a; 21])?.text, "[@alpha]");
+    Ok(())
+}
+
+#[test]
+fn word_copy_size_includes_brackets_group_delimiters_and_locators() -> Test {
+    let dir = tempfile::tempdir()?;
+    let (store, a, _) = fixture(dir.path())?;
+    let doc = dir.path().join("draft.docx");
+    fs::write(&doc, b"draft")?;
+    let catalog = store.enroll("Paper", &doc, ProjectFormat::Word, None)?;
+    let mut library = Library::new(SqliteStore::open_existing(&store.registry.db)?);
+    let long = "k".repeat(reference_word_docx::draft::MAX_MARKER_BYTES - 3);
+    let id = library.register(&long, &samples(None)?[0].bibliography)?;
+    assert_eq!(
+        store.publish("Paper", &[id, a]).err(),
+        Some("project-word-length")
+    );
+    assert_eq!(store.load()?, catalog);
+    assert_eq!(
+        store
+            .publish_with("Paper", &[id], |text| Ok(text.replace(']', ", p. 5]")))
+            .err(),
+        Some("project-word-length")
+    );
+    assert_eq!(store.load()?, catalog);
+    let good = store.publish("Paper", &[id])?;
+    assert_eq!(
+        good.text.len(),
+        reference_word_docx::draft::MAX_MARKER_BYTES
+    );
+    Ok(())
+}
+
+#[test]
+fn word_membership_can_remove_multiple_missing_records_one_by_one() -> Test {
+    let dir = tempfile::tempdir()?;
+    let (store, a, b) = fixture(dir.path())?;
+    let doc = dir.path().join("draft.docx");
+    fs::write(&doc, b"draft")?;
+    store.enroll("Paper", &doc, ProjectFormat::Word, None)?;
+    let mut catalog = store.publish("Paper", &[a, b])?.catalog;
+    let mut library = Library::new(SqliteStore::open_existing(&store.registry.db)?);
+    library.move_to_trash(&[a, b])?;
+    for id in [a, b] {
+        let project = catalog.active().ok_or(LOCAL)?;
+        let review = store.preview(project, Change::Remove(id))?;
+        assert!(review.changed());
+        catalog = store.apply(&review)?;
+        let after = catalog.active().ok_or(LOCAL)?;
+        assert!(!after.ids.contains(&id));
+        assert_eq!(after.keys, review.keys);
+    }
+    assert_eq!(store.load()?.active().ok_or(LOCAL)?.count(), 0);
+    assert_eq!(fs::read(&doc)?, b"draft");
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn word_input_cannot_follow_a_replaced_parent() -> Test {
+    let dir = tempfile::tempdir()?;
+    let (store, a, _) = fixture(dir.path())?;
+    let location = dir.path().join("manuscript");
+    let moved = dir.path().join("moved");
+    fs::create_dir(&location)?;
+    let doc = location.join("draft.docx");
+    fs::write(&doc, b"draft")?;
+    let catalog = store.enroll("Paper", &doc, ProjectFormat::Word, None)?;
+    fs::rename(&location, &moved)?;
+    std::os::unix::fs::symlink(&moved, &location)?;
+    assert!(catalog.active().ok_or(LOCAL)?.verify_output().is_err());
+    assert!(store.publish("Paper", &[a]).is_err());
+    assert_eq!(store.load()?, catalog);
+    Ok(())
+}
+
+#[test]
+fn invalid_word_fields_block_only_word_publication() -> Test {
+    let dir = tempfile::tempdir()?;
+    let (store, a, _) = fixture(dir.path())?;
+    let doc = dir.path().join("draft.docx");
+    fs::write(&doc, b"draft")?;
+    let catalog = store.enroll("Paper", &doc, ProjectFormat::Word, None)?;
+    let mut library = Library::new(SqliteStore::open_existing(&store.registry.db)?);
+    let mut bibliography = samples(None)?[0].bibliography.clone();
+    bibliography.title = "Line one\nLine two".into();
+    let bad = library.register("multiline", &bibliography)?;
+    assert_eq!(
+        store.publish("Paper", &[a, bad]).err(),
+        Some("project-word-metadata")
+    );
+    assert_eq!(store.load()?, catalog);
+    store.create("Text", &dir.path().join("refs.json"), Format::CslJson)?;
+    assert_eq!(store.publish("Text", &[bad])?.text, "[@multiline]");
+    Ok(())
+}
+
+#[test]
+fn word_recopy_checks_current_metadata_of_requested_members_only() -> Test {
+    let dir = tempfile::tempdir()?;
+    let (store, a, b) = fixture(dir.path())?;
+    let doc = dir.path().join("draft.docx");
+    fs::write(&doc, b"draft")?;
+    store.enroll("Paper", &doc, ProjectFormat::Word, None)?;
+    let catalog = store.publish("Paper", &[a, b])?.catalog;
+    let p = catalog.active().ok_or(LOCAL)?;
+    let db = &store.registry.db;
+    let mut library = Library::new(SqliteStore::open_existing(db)?);
+    let old = SqliteStore::read_selection(db, &[a])?.remove(0);
+    let mut edited = old.bibliography.clone();
+    edited.title = "First\nSecond".into();
+    library.edit(&old, &edited)?;
+    assert_eq!(
+        store.publish("Paper", &[a]).err(),
+        Some("project-word-metadata")
+    );
+    assert_eq!(
+        p.verify_registered(db, "alpha"),
+        Err("project-word-metadata")
+    );
+    p.verify_registered(db, &p.keys[1])?;
+    library.move_to_trash(&[a])?;
+    assert!(p.verify_registered(db, "alpha").is_err());
+    assert_eq!(store.publish("Paper", &[b])?.added, 0);
+    assert_eq!(store.load()?, catalog);
+    Ok(())
+}

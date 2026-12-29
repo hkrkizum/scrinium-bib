@@ -22,7 +22,7 @@ pub(super) const CONTENT: &str = "http://schemas.openxmlformats.org/package/2006
 const MIB: usize = 1024 * 1024;
 const TOTAL: usize = 160 * MIB;
 const MAX_FILE: usize = 64 * MIB;
-const MAX_XML: usize = 16 * MIB;
+pub(super) const MAX_XML: usize = 16 * MIB;
 
 fn filename(path: &Path) -> bool {
     path.extension()
@@ -241,6 +241,9 @@ pub(super) fn publish(doc: &Document, target: &Path, parts: &Parts) -> Result<()
     }
     temp.as_file().sync_all().map_err(|_| Error::Io)?;
     doc.check_current()?;
+    if doc.publish_guard.as_ref().is_some_and(|check| !check()) {
+        return Err(Error::Changed);
+    }
     temp.persist_noclobber(target)
         .map_err(|_| Error::Destination)?;
     Ok(())

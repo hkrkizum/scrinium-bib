@@ -1,4 +1,4 @@
-//! Device-local Quarto writing projects.
+//! Device-local Quarto and Word writing projects.
 use super::{
     LIBRARY, LIMIT, LOCAL, Outcome, Registry, SOURCE, WRITE, config, digest, keys, replace,
     unchanged,
@@ -18,9 +18,11 @@ use std::{
 mod lifecycle;
 mod manage;
 mod seed;
+mod word;
 pub(crate) use self::lifecycle::Stage;
 pub(crate) use self::manage::{Change, Review, Setting, after_edit, apply, configure, preview};
 pub(crate) use self::seed::{Seed, adopt, inspect};
+pub(crate) use self::word::{ProjectFormat, create_word};
 #[cfg(test)]
 mod tests;
 
@@ -46,8 +48,11 @@ pub(crate) struct Project {
     pub(crate) name: String,
     /// Canonical absolute file authorized on this device.
     pub(crate) path: PathBuf,
-    /// Bibliography dialect, including the distinction between .bib variants.
-    pub(crate) format: Format,
+    /// Read-only manuscript or writable bibliography dialect.
+    pub(crate) format: ProjectFormat,
+    /// Office library identity bound when a Word manuscript was registered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) word_identity: Option<String>,
     /// Permanent library IDs, one per published record.
     #[serde(with = "ids")]
     pub(crate) ids: Vec<ReferenceId>,
@@ -114,6 +119,16 @@ pub(crate) fn publish(db: &Path, target: &str, ids: &[ReferenceId]) -> Outcome<P
     Store::at(&config::config_dir(), db)?.publish(target, ids)
 }
 
+/// Validate a page-decorated citation before committing any membership change.
+pub(crate) fn publish_with(
+    db: &Path,
+    target: &str,
+    ids: &[ReferenceId],
+    decorate: impl FnOnce(String) -> Outcome<String>,
+) -> Outcome<Published> {
+    Store::at(&config::config_dir(), db)?.publish_with(target, ids, decorate)
+}
+
 /// A recreated file remains reserved by its project even if its bytes match.
 pub(super) fn owns(registry: &Registry, path: &Path) -> Outcome<bool> {
     let store = Store {
@@ -149,7 +164,7 @@ impl Catalog {
         for p in &self.projects {
             if !valid_name(&p.name)
                 || !names.insert(p.name.to_lowercase())
-                || !valid_path(&p.path, p.format)
+                || !p.valid_target()
                 || !paths.insert(&p.path)
                 || (p.auto && p.stage != Stage::Writing)
                 || p.count() > MAX_WORKS
@@ -220,7 +235,7 @@ impl Store {
                 .iter()
                 .filter(|p| !previous.projects.contains(p));
             let output = changed.next().ok_or(LOCAL)?;
-            if changed.next().is_some() {
+            if output.is_word() || changed.next().is_some() {
                 return Err(LOCAL);
             }
             if unchanged(&output.path, &output.digest).is_ok() {
@@ -301,26 +316,31 @@ impl Store {
     }
 
     fn create(&self, name: &str, path: &Path, format: Format) -> Outcome<Catalog> {
-        self.enroll(name, path, format, None)
+        self.enroll(name, path, ProjectFormat::Quarto(format), None)
     }
 
     fn enroll(
         &self,
         name: &str,
         path: &Path,
-        format: Format,
+        format: ProjectFormat,
         seed: Option<Seed>,
     ) -> Outcome<Catalog> {
         let name = name.trim();
         if !valid_name(name) {
             return Err(NAME);
         }
-        if !valid_path(path, format) {
-            return Err(if format == Format::CslJson {
+        if let ProjectFormat::Quarto(dialect) = format
+            && !valid_path(path, dialect)
+        {
+            return Err(if dialect == Format::CslJson {
                 "quarto-path"
             } else {
                 "quarto-bib-path"
             });
+        }
+        if format == ProjectFormat::Word && !path.is_absolute() {
+            return Err(word::MANUSCRIPT);
         }
         let parent = path
             .parent()
@@ -328,7 +348,11 @@ impl Store {
             .canonicalize()
             .map_err(|_| WRITE)?;
         let path = parent.join(path.file_name().ok_or(WRITE)?);
-        if seed.is_none() {
+        if format == ProjectFormat::Word {
+            if !word::regular_docx(&path) || seed.is_some() {
+                return Err(word::MANUSCRIPT);
+            }
+        } else if seed.is_none() {
             match path.symlink_metadata() {
                 Ok(_) => return Err("quarto-exists"),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
@@ -355,7 +379,7 @@ impl Store {
         if path == file || catalog.projects.iter().any(|p| p.path == path) {
             return Err("quarto-exists");
         }
-        let data: &[u8] = if format == Format::CslJson {
+        let data: &[u8] = if format == ProjectFormat::Quarto(Format::CslJson) {
             b"[]\n"
         } else {
             b""
@@ -364,6 +388,11 @@ impl Store {
             name: name.into(),
             path: path.clone(),
             format,
+            word_identity: if format == ProjectFormat::Word {
+                Some(SqliteStore::bind_word(&self.registry.db).map_err(|_| LIBRARY)?)
+            } else {
+                None
+            },
             ids: vec![],
             keys: vec![],
             auto: false,
@@ -374,7 +403,7 @@ impl Store {
             seed,
         });
         catalog.active = Some(name.into());
-        if let Some(project) = catalog.active().filter(|p| p.seed.is_some()) {
+        if let Some(project) = catalog.active().filter(|p| p.is_word() || p.seed.is_some()) {
             let staged = self.stage(&file, &catalog)?;
             project.verify_output()?;
             staged.persist(&file).map_err(|_| LOCAL)?;
@@ -420,6 +449,15 @@ impl Store {
     }
 
     fn publish(&self, target: &str, ids: &[ReferenceId]) -> Outcome<Published> {
+        self.publish_with(target, ids, Ok)
+    }
+
+    fn publish_with(
+        &self,
+        target: &str,
+        ids: &[ReferenceId],
+        decorate: impl FnOnce(String) -> Outcome<String>,
+    ) -> Outcome<Published> {
         if ids.is_empty() {
             return Err(SOURCE);
         }
@@ -430,6 +468,11 @@ impl Store {
             return Err(CHANGED);
         }
         let before = catalog.active().ok_or(CHANGED)?;
+        if before.is_word()
+            && ids.iter().collect::<HashSet<_>>().len() > reference_word_docx::draft::MAX_GROUP
+        {
+            return Err("project-word-group-limit");
+        }
         let (next, data) = self.prepare(before, &Change::Add(ids.to_owned()))?;
         let added = next.ids.len() - before.ids.len();
         let index: HashMap<_, _> = next.ids.iter().zip(&next.keys).collect();
@@ -439,10 +482,14 @@ impl Store {
             .filter(|id| seen.insert(*id))
             .map(|id| index.get(id).copied().cloned().ok_or(SOURCE))
             .collect::<Outcome<Vec<_>>>()?;
+        let text = decorate(table::citation(&selected))?;
+        if next.is_word() && text.len() > reference_word_docx::draft::MAX_MARKER_BYTES {
+            return Err("project-word-length");
+        }
         self.write_output(&file, &mut catalog, next, &data, None)?;
         Ok(Published {
             catalog,
-            text: table::citation(&selected),
+            text,
             added,
         })
     }

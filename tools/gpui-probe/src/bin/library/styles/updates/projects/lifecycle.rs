@@ -31,6 +31,7 @@ impl Stage {
 
 impl Store {
     pub(super) fn configure(&self, before: &Project, setting: Setting) -> Outcome<Catalog> {
+        let format = before.format.bibliography()?;
         // Registry::track takes this lock before checking project ownership.
         let relocating = matches!(setting, Setting::Relocate(_));
         let _exports = relocating.then(|| self.registry.lock()).transpose()?;
@@ -60,7 +61,7 @@ impl Store {
                 next.stage = stage;
             }
             Setting::Relocate(path) => {
-                next.path = self.destination(&catalog, &path, next.format)?;
+                next.path = self.destination(&catalog, &path, format)?;
             }
         }
         catalog.projects[index] = next;

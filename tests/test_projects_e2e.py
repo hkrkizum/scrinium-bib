@@ -105,6 +105,7 @@ def exercise_projects(desktop):
         raise AssertionError("Copy changed the Quarto manuscript")
     print("Quarto project, restart, repeat copies, external edit and opt-out passed")
     existing_project(desktop)
+    word_project(desktop)
 
 
 def existing_project(desktop):
@@ -144,3 +145,66 @@ def existing_project(desktop):
         if not content.startswith(original) or content.count(b"{ridge,") != 1:
             raise AssertionError(f"Unexpected bibliography: {content}")
     print("Existing BibTeX approval and append passed")
+
+
+def word_project(desktop):
+    """Copy into a Word destination without authorizing external file writes."""
+    import os
+    from unittest.mock import patch
+
+    from test_library_e2e import Desktop, register
+    from test_word_drafts import write_draft
+
+    folder = desktop.db.parent / "word-copy"
+    folder.mkdir()
+    target = folder / "paper.docx"
+    write_draft(target)
+    original = target.read_bytes()
+    config = folder / "settings"
+    with patch.dict(os.environ, SCRINIUM_CONFIG_DIR=str(config)):
+        word = Desktop(desktop.binary)
+        word.db = folder / "library.sqlite3"
+
+        def catalog():
+            path = next((config / "projects").glob("*/*.json"), None)
+            if not path:
+                return {}
+            return json.loads(path.read_bytes())
+
+        def select():
+            word.key("ctrl+f", "Down", "ctrl+c")
+            return word.clipboard() == "Alpha"
+
+        with word.start():
+            register(word, "alpha", "Alpha")
+        with word.start(path=word.db):
+            word.copy("pending")
+            word.wait("Word library ready", select)
+            word.key("ctrl+shift+p")
+            word.wait(
+                "new project dialog",
+                lambda: min(word.pixels(514, 407, 222, 17)) < 100,
+            )
+            word.click(1030, 349)
+            word.type("Draft")
+            word.key("Tab")
+            word.copy(str(target))
+            word.key("ctrl+a", "ctrl+v", "Return")
+            word.wait(
+                "Word project activation", lambda: catalog().get("active") == "Draft"
+            )
+            if target.read_bytes() != original:
+                raise AssertionError("Registration changed the manuscript")
+
+        with word.start(path=word.db):
+            word.copy("pending")
+
+            word.wait("Word project restart", select)
+            word.key("ctrl+shift+c")
+            word.wait("Word citation copy", lambda: word.clipboard() == "[@Alpha]")
+            project = catalog()["projects"][0]
+            if project["format"] != "word" or project["keys"] != ["Alpha"]:
+                raise AssertionError("Clipboard copy skipped Word project registration")
+            if target.read_bytes() != original:
+                raise AssertionError("Citation copy changed the manuscript")
+    print("Word manuscript project, restart and read-only citation copy passed")

@@ -201,9 +201,18 @@ fn append(parts: &mut Parts, path: &str, element: &str) -> Result<()> {
     let data = package::text(parts, path)?;
     let xml = package::parse(data)?;
     let mut out = data.to_string();
-    let end = xml.root_element().range().end;
-    let insert = data[..end].rfind("</").ok_or(BAD)?;
-    out.insert_str(insert, element);
+    let root = xml.root_element().range();
+    let element_xml = &data[root.clone()];
+    if element_xml.ends_with("/>") {
+        let name = element_xml[1..]
+            .split([' ', '\n', '\r', '\t', '/'])
+            .next()
+            .ok_or(BAD)?;
+        out.replace_range(root.end - 2..root.end, &format!(">{element}</{name}>"));
+    } else {
+        let insert = data[..root.end].rfind("</").ok_or(BAD)?;
+        out.insert_str(insert, element);
+    }
     package::replace(parts, path, out)
 }
 
@@ -264,6 +273,28 @@ impl Store {
         Ok(store)
     }
 
+    // Some Word producers, including python-docx, include an empty b:Sources
+    // store even in a brand-new manuscript. Reuse it and preserve its settings.
+    pub(super) fn insert_sources(&self, parts: &mut Parts, sources: &str) -> Result<()> {
+        if let Some((path, _)) = &self.native {
+            let doc = package::parse(package::text(parts, path)?)?;
+            let root = doc.root_element();
+            if !root.has_tag_name((B, "Sources")) || root.first_element_child().is_some() {
+                return Err(Error::Foreign);
+            }
+            return append(parts, path, sources);
+        }
+        if !parts.contains_key(RELS) {
+            package::replace(parts, RELS, format!(r#"<Relationships xmlns="{REL_NS}"/>"#))?;
+        }
+        let part = add_store(parts, &digest(sources.as_bytes()), B)?;
+        package::replace(
+            parts,
+            &part,
+            format!(r#"<b:Sources xmlns:b="{B}">{sources}</b:Sources>"#),
+        )
+    }
+
     pub(super) fn verify(&self, info: &Inventory) -> Result<()> {
         let mut remaining = HashMap::<_, usize>::new();
         if let Some(snapshot) = &self.snapshot {
@@ -310,7 +341,7 @@ impl Store {
         let part = if let Some(previous) = &self.snapshot {
             previous.part.clone()
         } else {
-            add_snapshot(parts, &hash)?
+            add_store(parts, &hash, NS)?
         };
         package::replace(parts, &part, xml)?;
         let mut reloaded = Inventory::default();
@@ -349,7 +380,7 @@ impl Store {
     }
 }
 
-fn add_snapshot(parts: &mut Parts, hash: &str) -> Result<String> {
+fn add_store(parts: &mut Parts, hash: &str, namespace: &str) -> Result<String> {
     let doc = package::parse(package::text(parts, RELS)?)?;
     let ids = doc
         .root_element()
@@ -382,7 +413,7 @@ fn add_snapshot(parts: &mut Parts, hash: &str) -> Result<String> {
         )
         .to_ascii_uppercase();
         let data = format!(
-            r#"<ds:datastoreItem xmlns:ds="{DS}" ds:itemID="{guid}"><ds:schemaRefs><ds:schemaRef ds:uri="{NS}"/></ds:schemaRefs></ds:datastoreItem>"#
+            r#"<ds:datastoreItem xmlns:ds="{DS}" ds:itemID="{guid}"><ds:schemaRefs><ds:schemaRef ds:uri="{namespace}"/></ds:schemaRefs></ds:datastoreItem>"#
         );
         package::replace(parts, &props, data)?;
         package::replace(

@@ -1,10 +1,12 @@
 //! Read closed DOCX packages and publish independent, validated copies.
 //! Native Word fields and the displayed CSL result have separate lifetimes.
+pub mod draft;
 mod fields;
 mod package;
 pub mod review;
 mod state;
 
+use self::fields::Output;
 use reference_word::xml;
 use sha2::{Digest, Sha256};
 use std::{
@@ -104,23 +106,42 @@ pub struct Document {
     inventory: Inventory,
     spans: Vec<fields::Span>,
     state: state::Store,
+    draft_parts: Option<package::Parts>,
+    publish_guard: Option<Box<dyn Fn() -> bool + Send + Sync>>,
 }
 
 impl Document {
     /// Open a bounded, non-macro, unprotected DOCX without launching Word.
     pub fn open(path: &Path) -> Result<Self> {
         let (parts, digest) = package::open(path)?;
+        Self::from_parts(path.into(), parts, digest)
+    }
+
+    fn from_parts(path: PathBuf, parts: package::Parts, digest: [u8; 32]) -> Result<Self> {
         let mut inventory = Inventory::default();
         let spans = fields::scan(&parts, &mut inventory)?;
         let state = state::Store::read(&parts, &mut inventory)?;
         Ok(Self {
-            path: path.into(),
+            path,
             digest,
             parts,
             inventory,
             spans,
             state,
+            draft_parts: None,
+            publish_guard: None,
         })
+    }
+
+    /// Check an external project snapshot immediately before publishing
+    /// a completed archive. A failed check leaves the destination untouched.
+    #[must_use]
+    pub fn with_publish_guard(
+        mut self,
+        current: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.publish_guard = Some(Box::new(current));
+        self
     }
 
     /// Inspect fields even if a selected tag is unresolved.
@@ -180,23 +201,62 @@ impl Document {
         self.state.verify(info)
     }
 
+    /// Reject additional typed citations in a managed manuscript before
+    /// rendering. An exact, unmodified standard archive can still be copied.
+    pub fn verify_for_formatting(&self) -> Result<()> {
+        self.verify()?;
+        if self.draft_parts.is_none() && draft::has_markers(&self.parts)? {
+            return Err(Error::Unsupported);
+        }
+        Ok(())
+    }
+
     /// Write locked results while retaining the Word field codes and source data.
     /// The caller is responsible for supplying public snapshot data only.
     pub fn csl_copy(&self, destination: &Path, rendered: &Rendered, state: &str) -> Result<()> {
-        self.verify()?;
+        self.verify_for_formatting()?;
         let mut parts = self.parts.clone();
-        let info = fields::rewrite(&mut parts, &self.spans, Some(rendered))?;
+        let info = fields::rewrite(&mut parts, &self.spans, Output::Locked(rendered))?;
         self.state.update(&mut parts, &info, state)?;
         package::publish(self, destination, &parts)
+    }
+
+    /// Display a formatted draft with editable Word fields. Word may apply
+    /// its own bibliography style the next time those fields are updated.
+    pub fn word_rendered_copy(&self, destination: &Path, rendered: &Rendered) -> Result<()> {
+        self.verify_for_formatting()?;
+        if self.inventory.state.is_some() {
+            return Err(Error::Unsupported);
+        }
+        let mut parts = self.parts.clone();
+        fields::rewrite(&mut parts, &self.spans, Output::Editable(rendered))?;
+        package::publish(self, destination, &parts)
+    }
+
+    /// Freeze the selected style directly, without exposing an intermediate file.
+    pub fn submission_rendered_copy(&self, destination: &Path, rendered: &Rendered) -> Result<()> {
+        self.freeze(destination, Some(rendered))
     }
 
     /// Freeze the existing display. Remove only owned fields, source records
     /// and Scrinium snapshot parts. Other document metadata is left untouched.
     pub fn submission_copy(&self, destination: &Path) -> Result<()> {
-        self.verify()?;
+        self.freeze(destination, None)
+    }
+
+    fn freeze(&self, destination: &Path, rendered: Option<&Rendered>) -> Result<()> {
+        self.verify_for_formatting()?;
         let mut parts = self.parts.clone();
-        fields::rewrite(&mut parts, &self.spans, None)?;
-        self.state.remove(&mut parts)?;
+        fields::rewrite(&mut parts, &self.spans, Output::Static(rendered))?;
+        if let Some(original) = &self.draft_parts {
+            // A draft never had a Word source store. Retain the original
+            // relationships and content types, including any unrelated XML.
+            let body = parts.remove(package::DOC).ok_or(Error::Invalid)?;
+            parts = original.clone();
+            parts.insert(package::DOC.into(), body);
+        } else {
+            self.state.remove(&mut parts)?;
+        }
         package::publish(self, destination, &parts)
     }
 

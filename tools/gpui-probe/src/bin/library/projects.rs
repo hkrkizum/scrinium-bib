@@ -70,11 +70,13 @@ pub(super) struct ProjectCopy {
 
 impl ProjectCopy {
     pub(super) fn publish(&self) -> Result<store::Published, &'static str> {
-        let mut published = store::publish(&self.db, &self.target, &self.ids)?;
         if let Some(page) = &self.locator {
-            published.text = located(&published.text, page).ok_or("project-invalid-page")?;
+            store::publish_with(&self.db, &self.target, &self.ids, |text| {
+                located(&text, page).ok_or("project-invalid-page")
+            })
+        } else {
+            store::publish(&self.db, &self.target, &self.ids)
         }
-        Ok(published)
     }
 
     fn current(
@@ -105,6 +107,18 @@ impl Writing {
 }
 
 impl LibraryView {
+    /// A loaded manuscript to pass to the Word preview window.
+    pub(crate) fn active_word_project(&self) -> Option<store::Project> {
+        if self.writing.changing || self.writing.error.is_some() {
+            return None;
+        }
+        self.writing
+            .catalog
+            .active()
+            .filter(|p| p.is_word())
+            .cloned()
+    }
+
     pub(super) fn load_projects(&mut self, cx: &mut Context<Self>) {
         self.change_project(None, true, cx);
     }
@@ -212,6 +226,13 @@ impl LibraryView {
                     style_clipboard::plain(output.text, cx);
                     let key = if output.added == 0 {
                         "project-again"
+                    } else if self
+                        .writing
+                        .catalog
+                        .active()
+                        .is_some_and(store::Project::is_word)
+                    {
+                        "project-word-added"
                     } else {
                         "project-added"
                     };
@@ -251,6 +272,7 @@ impl LibraryView {
         let wide = window.viewport_size().width >= px(1400.);
         let narrow = Self::narrow(window);
         let current = writing.catalog.active();
+        let word = current.is_some_and(store::Project::is_word);
         let title = if writing.changing {
             label("project-busy")
         } else if writing.error.is_some() {
@@ -334,6 +356,14 @@ impl LibraryView {
                 }
                 menu = menu.separator();
                 if let Some(p) = projects.active() {
+                    if p.is_word() {
+                        let view = owner.clone();
+                        menu = menu.item(PopupMenuItem::new(label("project-word-open")).on_click(
+                            move |_, _, cx| {
+                                view.update(cx, |this, cx| this.open_word_manuscript(cx))
+                            },
+                        ));
+                    }
                     let pane = owner.clone();
                     let name = p.name.clone();
                     menu = menu.item(PopupMenuItem::new(label("project-browse-tab")).on_click(
@@ -353,12 +383,18 @@ impl LibraryView {
                         );
                     }
                 }
+                let docx = owner.clone();
                 let new = owner.clone();
                 let reload = owner.clone();
                 let existing = owner.clone();
                 menu.item(PopupMenuItem::new(label("project-new")).on_click(
                     move |_, window, cx| {
                         new.update(cx, |this, cx| this.create_project(window, cx));
+                    },
+                ))
+                .item(PopupMenuItem::new(label("project-word-start")).on_click(
+                    move |_, window, cx| {
+                        docx.update(cx, |this, cx| this.create_word_project(window, cx));
                     },
                 ))
                 .item(PopupMenuItem::new(label("project-existing")).on_click(
@@ -398,7 +434,11 @@ impl LibraryView {
                         .small()
                         .primary()
                         .label(label("copy-citation"))
-                        .tooltip(label("project-copy-help"))
+                        .tooltip(label(if word {
+                            "project-word-copy"
+                        } else {
+                            "project-copy-help"
+                        }))
                         .disabled(
                             !enabled || !self.results.ready || self.results.picks.ids.is_empty(),
                         )

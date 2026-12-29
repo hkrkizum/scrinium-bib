@@ -16,6 +16,10 @@
 
 「OSSライセンス」で `option-ext` を検索すると，MPL 2.0 の対象となるこのライブラリのソースと[配布元](https://crates.io/api/v1/crates/option-ext/0.2.0/download)も確認できます。
 
+### v0.8.0 からの更新
+
+本体を終了し，新版の実行ファイルに入れ替えます。[Word の執筆先](writing-ja.md#保存した-docx-を整形する)は本体だけで利用できます。COM アドインの登録は不要です。Linux で LibreOffice Writer から直接引用を挿入する場合は，[拡張機能](writer-ja.md#更新と削除)も同じ版に更新してください。
+
 ### v0.7.4 からの更新
 
 本体を終了して新版に入れ替えます。Linux で Writer から引用を挿入する場合は，同じ版の拡張機能と Python UNO を[導入](writer-ja.md)してください。拡張機能を使わない場合は，本体だけでこれまでどおり文献管理や Quarto での執筆を続けられます。

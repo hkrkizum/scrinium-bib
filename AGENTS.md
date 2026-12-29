@@ -13,7 +13,7 @@
 
 ## Word 連携と FFI 境界
 
-- Windows 版 Word には Rust 製 COM アドインを第一候補とする。独立した `crates/reference-word-ffi` だけを `unsafe_code = "deny"` とし，`src/lib.rs` の `mod abi;` に限って `#[allow(unsafe_code)]` を許す。
+- Word 執筆では保存済み DOCX を安全な Rust で処理する。Windows 版 Word のリアルタイム連携用に Rust 製 COM アドインの実験を保持する。独立した `crates/reference-word-ffi` だけを `unsafe_code = "deny"` とし，`src/lib.rs` の `mod abi;` に限って `#[allow(unsafe_code)]` を許す。
 - `unsafe` は同クレートの `src/abi/` にある DLL 公開関数と外部 ABI 呼び出し，ポインターや戻り値の変換，所有権の管理に限定する。登録方針，文書の判定，引用整形，検索，通信，画面は安全な API で実装する。
 - `unsafe_op_in_unsafe_fn`，Clippy の `undocumented_unsafe_blocks` と `missing_safety_doc` を deny とする。各操作の直前に `// SAFETY:` で成立条件と根拠を書く。公開する unsafe 関数には `# Safety` を記す。呼び出し元に生ポインターを持ち出さない。
 - COM オブジェクトは取得した STA 上で使い，同じ STA で解放する。`Send` と `Sync` の手動 unsafe 実装を禁止する。DLL 境界で失敗を HRESULT に変換し，巻き戻しを外へ出さない。

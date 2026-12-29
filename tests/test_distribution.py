@@ -170,6 +170,8 @@ def check_bundle(root, work):
         mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as data,
     ):
         require(data.find(b"word-standard\t") >= 0, "Missing Word standard DOCX menu")
+        require(data.find(b"project-word-start\t") >= 0, "Missing Word project menu")
+        require(data.find(b"draft-standard\t") >= 0, "Missing draft export option")
         for marker in (
             b"ScriniumEditButton",
             b"--word-docx-check",

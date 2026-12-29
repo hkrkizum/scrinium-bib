@@ -80,3 +80,24 @@ phase-move-help	移動・コピー済みの書誌を選びます。前回の出�
 phase-move-apply	この保存先を使用
 phase-move-error	移動先の絶対パスを入力してください。
 phase-move-note	ファイルの移動や削除は行いません。本文の bibliography もご確認ください。
+project-word-title	Word プロジェクトを作成
+project-word-mode	Word 原稿
+project-word-start	Word 原稿から開始…
+project-word-choose	原稿を選択
+project-word-help	保存済みの DOCX を選びます。Word のアドインは不要です。
+project-word-path	執筆する Word 原稿（.docx）
+project-word-note	Ctrl+Shift+C で仮引用をコピーし，Word に貼り付けます。原稿を保存後，執筆先メニューの「Word 原稿を整形」で確認します。元の原稿は変更しません。
+project-word-path-error	対応する DOCX を開けません。ファイルの場所，アクセス権と文書の保護を確認してください。
+project-word-managed	引用フィールドや資料のない原稿を選んでください。整形済みの原稿は「引用・文献表」から開けます。
+project-word-copy	文献を登録して仮引用をコピー  Ctrl+Shift+C
+project-word-added	文献を登録し，Word に貼り付ける仮引用をコピーしました。
+project-word-open	Word 原稿を整形…
+project-word-active	「執筆先に設定」を選ぶと原稿の解析と整形ができます。
+project-word-diff	登録する文献の変更を確認
+project-word-excerpt	登録キーの差分
+project-word-apply	文献の登録を更新
+project-word-applied	プロジェクトの文献登録を更新しました。原稿は変更していません。
+project-word-unchanged	文献は登録済みです。
+project-word-group-limit	Word の仮引用は一度に 20 件までです。分けてコピーしてください。
+project-word-length	Word の仮引用が長すぎます。引用を分けるか，短い引用キーを使用してください。
+project-word-metadata	Word の資料に変換できない文献があります。タイトルや著者名の改行，文字数を確認してください。

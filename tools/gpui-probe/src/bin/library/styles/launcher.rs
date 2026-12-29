@@ -122,9 +122,7 @@ impl LibraryView {
                 menu = menu.item(
                     PopupMenuItem::new(crate::word_panel::label("heading")).on_click(
                         move |_, _, cx| {
-                            library.update(cx, |this, cx| {
-                                crate::word_panel::open(&this.prefs.library, cx)
-                            });
+                            library.update(cx, |this, cx| this.open_word_manuscript(cx));
                         },
                     ),
                 );

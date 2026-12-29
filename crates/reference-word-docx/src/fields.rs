@@ -7,7 +7,7 @@ use reference_word::field::Citation;
 use roxmltree::Node;
 use std::ops::Range;
 
-const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+pub(super) const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const BAD: Error = Error::Unsupported;
 
 pub(super) struct Span {
@@ -18,7 +18,7 @@ pub(super) struct Span {
     control: Option<[Range<usize>; 2]>,
 }
 
-fn kind<'a>(node: Node<'a, 'a>) -> &'a str {
+pub(super) fn kind<'a>(node: Node<'a, 'a>) -> &'a str {
     if node.tag_name().namespace() == Some(W) {
         node.tag_name().name()
     } else {
@@ -359,7 +359,23 @@ fn bibliography(out: &mut String, text: &Rendered) -> Result<()> {
     Ok(())
 }
 
-fn append_bibliography(out: &mut String, text: &Rendered) -> Result<()> {
+#[derive(Clone, Copy)]
+pub(super) enum Output<'a> {
+    Locked(&'a Rendered),
+    Editable(&'a Rendered),
+    Static(Option<&'a Rendered>),
+}
+
+impl<'a> Output<'a> {
+    fn display(self) -> Option<&'a Rendered> {
+        match self {
+            Self::Locked(r) | Self::Editable(r) => Some(r),
+            Self::Static(r) => r,
+        }
+    }
+}
+
+fn append_bibliography(out: &mut String, text: &Rendered, mode: Output<'_>) -> Result<()> {
     let doc = package::parse(out)?;
     let body = doc
         .root_element()
@@ -372,20 +388,22 @@ fn append_bibliography(out: &mut String, text: &Rendered) -> Result<()> {
     } else {
         last.range().end
     };
-    let mut field = format!(
-        r#"<w:p xmlns:w="{W}"><w:r><w:fldChar w:fldCharType="begin" w:fldLock="1"/></w:r><w:r><w:instrText xml:space="preserve"> BIBLIOGRAPHY </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>"#
-    );
+    let mut field = format!(r#"<w:p xmlns:w="{W}">"#);
+    let plain = matches!(mode, Output::Static(_));
+    if !plain {
+        let lock = u8::from(matches!(mode, Output::Locked(_)));
+        field.push_str(&format!(r#"<w:r><w:fldChar w:fldCharType="begin" w:fldLock="{lock}"/></w:r><w:r><w:instrText xml:space="preserve"> BIBLIOGRAPHY </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>"#));
+    }
     bibliography(&mut field, text)?;
-    field.push_str(r#"<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#);
+    if !plain {
+        field.push_str(r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#);
+    }
+    field.push_str("</w:p>");
     out.insert_str(end, &field);
     Ok(())
 }
 
-pub(super) fn rewrite(
-    parts: &mut Parts,
-    spans: &[Span],
-    rendered: Option<&Rendered>,
-) -> Result<Inventory> {
+pub(super) fn rewrite(parts: &mut Parts, spans: &[Span], mode: Output<'_>) -> Result<Inventory> {
     let old = package::text(parts, DOC)?;
     let mut out = String::new();
     let mut offset = 0;
@@ -393,18 +411,8 @@ pub(super) fn rewrite(
         if offset > span.full.start {
             return Err(BAD);
         }
-        if let Some(text) = rendered {
-            let (lock, attr) = &span.lock;
-            out.push_str(&old[offset..lock.start]);
-            out.push_str(attr);
-            out.push_str(&old[lock.end..span.result.start]);
-            if let Some(i) = span.citation {
-                emit(&mut out, text.citations.get(i).ok_or(Error::Invalid)?)?;
-            } else {
-                bibliography(&mut out, text)?;
-            }
-            offset = span.result.end;
-        } else {
+        let plain = matches!(mode, Output::Static(_));
+        if plain {
             if let Some([prefix, _]) = &span.control {
                 if offset > prefix.start || prefix.end > span.full.start {
                     return Err(BAD);
@@ -413,29 +421,52 @@ pub(super) fn rewrite(
                 offset = prefix.end;
             }
             out.push_str(&old[offset..span.full.start]);
-            out.push_str(&old[span.result.clone()]);
-            offset = span.full.end;
-            if let Some([_, suffix]) = &span.control {
-                if offset > suffix.start {
-                    return Err(BAD);
-                }
-                out.push_str(&old[offset..suffix.start]);
-                offset = suffix.end;
+        } else if matches!(mode, Output::Locked(_)) {
+            let (lock, attr) = &span.lock;
+            out.push_str(&old[offset..lock.start]);
+            out.push_str(attr);
+            out.push_str(&old[lock.end..span.result.start]);
+        } else {
+            out.push_str(&old[offset..span.result.start]);
+        }
+        match (mode.display(), span.citation) {
+            (Some(text), Some(i)) => emit(&mut out, text.citations.get(i).ok_or(Error::Invalid)?)?,
+            (Some(text), None) => bibliography(&mut out, text)?,
+            (None, _) => out.push_str(&old[span.result.clone()]),
+        }
+        offset = if plain {
+            span.full.end
+        } else {
+            span.result.end
+        };
+        if plain && let Some([_, suffix]) = &span.control {
+            if offset > suffix.start {
+                return Err(BAD);
             }
+            out.push_str(&old[offset..suffix.start]);
+            offset = suffix.end;
         }
     }
     out.push_str(&old[offset..]);
-    if let Some(text) = rendered
-        && !text.bibliography.is_empty()
-        && !spans.iter().any(|s| s.citation.is_none())
-    {
-        append_bibliography(&mut out, text)?;
+    if let Some(text) = mode.display() {
+        if text.citations.len() != spans.iter().filter(|s| s.citation.is_some()).count() {
+            return Err(Error::Invalid);
+        }
+        if !text.bibliography.is_empty() && !spans.iter().any(|s| s.citation.is_none()) {
+            append_bibliography(&mut out, text, mode)?;
+        }
     }
     package::replace(parts, DOC, out)?;
     let mut info = Inventory::default();
     scan(parts, &mut info)?;
-    if rendered.is_some_and(|r| r.citations.len() != info.citations.len()) {
-        return Err(Error::Invalid);
+    match mode {
+        Output::Static(_) if !info.citations.is_empty() || info.bibliography.is_some() => {
+            return Err(Error::Invalid);
+        }
+        Output::Editable(t) | Output::Locked(t) if info.citations.len() != t.citations.len() => {
+            return Err(Error::Invalid);
+        }
+        _ => {}
     }
     Ok(info)
 }

@@ -50,9 +50,11 @@ impl Panel {
         if !self.allowed(kind) {
             return;
         }
-        let (Some(source), Some(comparison), Some(expected)) =
-            (self.source.clone(), self.comparison.as_ref(), self.observed)
-        else {
+        let (Some(source), Some(comparison), Some(expected)) = (
+            self.source.clone(),
+            self.comparison.as_ref(),
+            self.observed.clone(),
+        ) else {
             return;
         };
         let preview = comparison.preview.clone();
@@ -65,7 +67,7 @@ impl Panel {
                 "docx"
             };
             state::fresh(&source, &destination, extension).map_err(|_| label("save-path-error"))?;
-            if stamp(&source)? != expected {
+            if stamp(&source)? != expected.file {
                 return Err(label("changed"));
             }
             // The backend repeats the fingerprint check and publishes exclusively.

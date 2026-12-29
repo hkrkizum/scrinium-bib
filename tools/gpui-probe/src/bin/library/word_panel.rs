@@ -5,7 +5,7 @@ mod state;
 mod view;
 
 use self::state::{Mode, Session, Trigger};
-use crate::word_documents::{Output, Preview, inspect, styles};
+use crate::word_documents::{Output, Preview, drafts::Target, inspect, styles};
 use gpui::{
     App, Bounds, Context, Entity, PathPromptOptions, SharedString, Window, WindowBounds,
     WindowOptions, prelude::*, px, size,
@@ -29,8 +29,17 @@ pub(crate) fn label(name: &'static str) -> &'static str {
         .unwrap_or(name)
 }
 
-/// Open the document workspace without activating a Word instance.
-pub(crate) fn open(prefs: &crate::config::LibraryConfig, cx: &mut App) {
+impl crate::LibraryView {
+    /// Open the active manuscript or review a standalone managed copy.
+    pub(crate) fn open_word_manuscript(&self, cx: &mut Context<Self>) {
+        let target = self
+            .active_word_project()
+            .and_then(|p| Target::new(self.database.clone(), p));
+        open(&self.prefs.library, target, cx);
+    }
+}
+
+fn open(prefs: &crate::config::LibraryConfig, target: Option<Target>, cx: &mut App) {
     let preferred = prefs.style_id.clone();
     let locale = prefs.style_locale.clone();
     let options = WindowOptions {
@@ -44,7 +53,7 @@ pub(crate) fn open(prefs: &crate::config::LibraryConfig, cx: &mut App) {
     };
     let opening = gpui_kit::open_window(options, cx, move |window, cx| {
         window.set_window_title(label("title"));
-        cx.new(|cx| Panel::new(preferred, locale, window, cx))
+        cx.new(|cx| Panel::new(preferred, locale, target, window, cx))
     });
     cx.spawn(async move |_| {
         if opening.await.is_err() {
@@ -77,6 +86,33 @@ impl SelectItem for Style {
 type Catalog = SearchableVec<Style>;
 type Stamp = (SystemTime, u64);
 
+#[derive(Clone, PartialEq, Eq)]
+struct Observation {
+    file: Stamp,
+    project: Option<crate::styles::projects::Project>,
+    library: Option<(Stamp, Option<Stamp>)>,
+}
+
+impl Observation {
+    fn read(path: &Path, target: Option<&Target>) -> Result<Self, &'static str> {
+        let file = stamp(path)?;
+        let project = target.map(Target::current).transpose()?;
+        let library = if let Some(t) = target {
+            let db = t.database();
+            let mut wal = db.as_os_str().to_os_string();
+            wal.push("-wal");
+            Some((stamp(db)?, stamp(Path::new(&wal)).ok()))
+        } else {
+            None
+        };
+        Ok(Self {
+            file,
+            project,
+            library,
+        })
+    }
+}
+
 fn stamp(path: &Path) -> Result<Stamp, &'static str> {
     let meta = path.symlink_metadata().map_err(|_| label("missing"))?;
     if !meta.is_file() {
@@ -92,13 +128,14 @@ struct Comparison {
 }
 
 struct Panel {
+    target: Option<Target>,
     preferred: String,
     locale: String,
     source: Option<PathBuf>,
     path: Entity<InputState>,
     catalog: Option<Entity<SelectState<Catalog>>>,
     session: Session,
-    observed: Option<Stamp>,
+    observed: Option<Observation>,
     comparison: Option<Comparison>,
     locked: bool,
     notice: String,
@@ -106,13 +143,25 @@ struct Panel {
 }
 
 impl Panel {
-    fn new(preferred: String, locale: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        preferred: String,
+        locale: String,
+        target: Option<Target>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         crate::dismiss::on_escape(window, cx, |this, window, _| {
             if !this.locked {
                 window.remove_window();
             }
         });
         let path = cx.new(|cx| InputState::new(window, cx).placeholder(label("input")));
+        let source = target.as_ref().map(|p| p.path.clone());
+        if let Some(input_path) = &source {
+            path.update(cx, |input, cx| {
+                input.set_value(input_path.to_string_lossy().to_string(), window, cx)
+            });
+        }
         cx.subscribe_in(
             &path,
             window,
@@ -147,7 +196,8 @@ impl Panel {
         let mut panel = Self {
             preferred,
             locale,
-            source: None,
+            source,
+            target,
             path,
             catalog: None,
             session: Session::default(),
@@ -331,18 +381,23 @@ impl Panel {
             }
             return;
         };
-        let baseline = self.observed;
+        let baseline = self.observed.clone();
+        let target = self.target.as_ref().filter(|t| t.path == path).cloned();
         let locale = self.locale.clone();
         if trigger != Trigger::Poll {
             self.notify(label("reading"), false, cx);
         }
         let task = cx.background_spawn(async move {
-            let before = stamp(&path)?;
-            if Some(before) == baseline {
+            let before = Observation::read(&path, target.as_ref())?;
+            if Some(&before) == baseline.as_ref() {
                 return Ok(None);
             }
-            let loaded = inspect(&path, &style, &locale);
-            if stamp(&path)? != before {
+            let loaded = if let Some((t, p)) = target.as_ref().zip(before.project.clone()) {
+                t.inspect(p, &style, &locale)
+            } else {
+                inspect(&path, &style, &locale)
+            };
+            if Observation::read(&path, target.as_ref())? != before {
                 return Err(label("changed"));
             }
             Ok(Some((before, loaded)))
