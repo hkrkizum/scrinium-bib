@@ -130,3 +130,65 @@ fn rejects_mixed_markers_hidden_by_revisions_or_noneditable_document_stories() -
     }
     Ok(())
 }
+
+#[test]
+fn inherited_visibility_is_checked_for_every_fragment_and_default_style() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("paper.docx");
+    let hidden =
+        r#"<w:style w:type="character" w:styleId="Private"><w:rPr><w:vanish/></w:rPr></w:style>"#;
+    let derived =
+        r#"<w:style w:type="character" w:styleId="Child"><w:basedOn w:val="Private"/></w:style>"#;
+    let plain = paragraph("[@B]");
+    let split = r#"<w:p><w:r><w:t>[@</w:t></w:r><w:r><w:rPr><w:rStyle w:val="Child"/></w:rPr><w:t>B]</w:t></w:r></w:p>"#;
+    let styled = r#"<w:p><w:pPr><w:pStyle w:val="Child"/></w:pPr><w:r><w:t>[@B]</w:t></w:r></w:p>"#;
+    let table = r#"<w:tbl><w:tblPr><w:tblStyle w:val="Child"/></w:tblPr><w:tr><w:tc><w:p><w:r><w:t>[@B]</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#;
+    let defaults = r#"<w:docDefaults><w:rPrDefault><w:rPr><w:webHidden/></w:rPr></w:rPrDefault></w:docDefaults>"#;
+    let mut styles = format!("{derived}{hidden}");
+    for (scope, body) in [
+        ("character", split),
+        ("paragraph", styled),
+        ("table", table),
+    ] {
+        let markup = format!(
+            r#"<w:styles xmlns:w="{W}">{}</w:styles>"#,
+            styles.replace("character", scope)
+        );
+        draft(&path, body, &[("word/styles.xml", &markup)])?;
+        assert!(
+            matches!(Draft::open(&path), Err(Error::Unsupported)),
+            "{scope}"
+        );
+        draft(&path, &plain, &[("word/styles.xml", &markup)])?;
+        assert_eq!(Draft::open(&path)?.sites().len(), 1);
+    }
+    styles = styles.replace("w:styleId=\"Child\"", "w:styleId=\"Child\" w:default=\"1\"");
+    for properties in [&styles, defaults] {
+        let markup = format!(r#"<w:styles xmlns:w="{W}">{properties}</w:styles>"#);
+        draft(&path, &plain, &[("word/styles.xml", &markup)])?;
+        assert!(matches!(Draft::open(&path), Err(Error::Unsupported)));
+    }
+    Ok(())
+}
+
+#[test]
+fn cyclic_styles_terminate_and_a_hidden_ancestor_is_never_ignored() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("paper.docx");
+    let body = r#"<w:p><w:r><w:rPr><w:rStyle w:val="S0"/></w:rPr><w:t>[@B]</w:t></w:r></w:p>"#;
+    let mut markup = format!(r#"<w:styles xmlns:w="{W}">"#);
+    for i in 0..300 {
+        markup.push_str(&format!(
+            r#"<w:style w:styleId="S{i}"><w:basedOn w:val="S{}"/></w:style>"#,
+            i + 1
+        ));
+    }
+    for flag in ["off", "on"] {
+        let xml = format!(
+            r#"{markup}<w:style w:styleId="S300"><w:basedOn w:val="S0"/><w:rPr><w:specVanish w:val="{flag}"/></w:rPr></w:style></w:styles>"#
+        );
+        draft(&path, body, &[("word/stylesWithEffects.xml", &xml)])?;
+        assert_eq!(Draft::open(&path).is_err(), flag == "on");
+    }
+    Ok(())
+}

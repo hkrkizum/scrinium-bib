@@ -241,6 +241,9 @@ pub(super) fn publish(doc: &Document, target: &Path, parts: &Parts) -> Result<()
     }
     temp.as_file().sync_all().map_err(|_| Error::Io)?;
     doc.check_current()?;
+    if doc.publish_guard.as_ref().is_some_and(|check| !check()) {
+        return Err(Error::Changed);
+    }
     temp.persist_noclobber(target)
         .map_err(|_| Error::Destination)?;
     Ok(())

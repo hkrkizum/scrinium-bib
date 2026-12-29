@@ -65,7 +65,17 @@ fn word_native_and_static_copies_have_visible_results_and_exactly_one_bibliograp
             && !plain.contains("BIBLIOGRAPHY")
             && !plain.contains("fldChar")
     );
-    assert!(!part(&submission, "customXml/item1.xml")?.contains("Scrinium:1"));
+    // A static export should never add an XML data store or relationships.
+    let archive = zip::ZipArchive::new(fs::File::open(&submission)?)?;
+    let original = zip::ZipArchive::new(fs::File::open(&input)?)?;
+    assert_eq!(archive.len(), original.len());
+    for name in original.file_names() {
+        let name = name?;
+        if name == DOC {
+            continue;
+        }
+        assert_eq!(part(&input, &name)?, part(&submission, &name)?);
+    }
     Ok(())
 }
 
@@ -97,5 +107,74 @@ fn draft_exports_never_clobber_or_publish_stale_results() -> Test {
         Err(Error::Changed)
     );
     assert!(!stale.exists());
+    Ok(())
+}
+
+#[test]
+fn rechecks_project_after_staging_before_every_publication() -> Test {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let dir = tempfile::tempdir()?;
+    let source = dir.path().join("author.docx");
+    let dest = dir.path().join("target.docx");
+    draft(&source, &paragraph("[@Alias-A]"), &[])?;
+    let (document, layout) = prepared(&source, &library()?)?;
+    let live = Arc::new(AtomicBool::new(true));
+    let check = live.clone();
+    let guarded = document.with_publish_guard(move || check.load(Ordering::SeqCst));
+    live.store(false, Ordering::SeqCst);
+    assert_eq!(
+        guarded.word_rendered_copy(&dest, &layout.rendered),
+        Err(Error::Changed)
+    );
+    assert_eq!(
+        guarded.csl_copy(&dest, &layout.rendered, &layout.snapshot),
+        Err(Error::Changed)
+    );
+    assert_eq!(
+        guarded.submission_rendered_copy(&dest, &layout.rendered),
+        Err(Error::Changed)
+    );
+    assert!(!dest.exists());
+    live.store(true, Ordering::SeqCst);
+    guarded.word_rendered_copy(&dest, &layout.rendered)?;
+    Ok(())
+}
+
+#[test]
+fn managed_copy_with_new_unresolved_marker_cannot_be_submitted() -> Test {
+    let dir = tempfile::tempdir()?;
+    let original = dir.path().join("mixed.docx");
+    let sample = dir.path().join("draft.docx");
+    let standard = dir.path().join("standard.docx");
+    draft(&sample, &paragraph("[@Alias-A]"), &[])?;
+    let (doc, layout) = prepared(&sample, &library()?)?;
+    doc.word_rendered_copy(&standard, &layout.rendered)?;
+    let mut source = zip::ZipArchive::new(fs::File::open(standard)?)?;
+    let mut writer = ZipWriter::new(fs::File::create(&original)?);
+    for i in 0..source.len() {
+        use std::io::Read;
+        let mut part = source.by_index(i)?;
+        let name = part.name()?.into_owned();
+        writer.start_file(&name, SimpleFileOptions::default())?;
+        if name == DOC {
+            let mut text = String::new();
+            part.read_to_string(&mut text)?;
+            writer.write_all(
+                text.replace(
+                    "<w:body>",
+                    "<w:body><w:p><w:r><w:t>[</w:t></w:r><w:r><w:t>@B]</w:t></w:r></w:p>",
+                )
+                .as_bytes(),
+            )?;
+        } else {
+            std::io::copy(&mut part, &mut writer)?;
+        }
+    }
+    writer.finish()?;
+    let loaded = Document::open(&original)?;
+    assert_eq!(loaded.verify_for_formatting(), Err(Error::Unsupported));
     Ok(())
 }

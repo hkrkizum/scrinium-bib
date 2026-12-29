@@ -1,6 +1,7 @@
 //! Read bracketed project citations directly from a saved, unmodified DOCX.
 //! Offsets always refer to decoded UTF-8 text, never to escaped XML bytes.
 mod binding;
+mod visibility;
 
 use crate::{
     Document, Error, Result,
@@ -9,7 +10,7 @@ use crate::{
 };
 use reference_citation::quarto::valid_key;
 use roxmltree::Node;
-use std::{collections::HashSet, ops::Range, path::Path};
+use std::{ops::Range, path::Path};
 
 const BAD: Error = Error::Unsupported;
 const MAX_SITES: usize = 10_000;
@@ -203,6 +204,7 @@ fn paragraph(
 }
 
 fn scan(parts: &Parts) -> Result<Scan> {
+    let styles = visibility::Visibility::read(parts)?;
     let mut scan = Scan::default();
     for path in parts
         .keys()
@@ -213,22 +215,7 @@ fn scan(parts: &Parts) -> Result<Scan> {
             .descendants()
             .filter(|n| n.is_element())
             .collect::<Vec<_>>();
-        // A field receives new visible runs in all three exports. Never
-        // expose a hidden marker, even if only one fragment is hidden.
-        let hidden = nodes
-            .iter()
-            .filter(|&&n| {
-                matches!(kind(n), "vanish" | "webHidden" | "specVanish")
-                    && !matches!(n.attribute((W, "val")), Some("false" | "off" | "0"))
-            })
-            .filter_map(|n| {
-                let props = n.parent_element()?;
-                (kind(props) == "rPr")
-                    .then(|| props.parent_element())
-                    .flatten()
-                    .map(|r| r.id())
-            })
-            .collect::<HashSet<_>>();
+        let hidden = styles.owners(&nodes);
         let mut text = String::new();
         let mut chunks = vec![];
         let mut current = None;
@@ -253,10 +240,7 @@ fn scan(parts: &Parts) -> Result<Scan> {
                     chunks.push(Chunk {
                         element: node,
                         range: start..text.len(),
-                        unsafe_text: in_field
-                            || node
-                                .parent_element()
-                                .is_some_and(|r| hidden.contains(&r.id())),
+                        unsafe_text: in_field || styles.unsafe_text(node, &hidden),
                     });
                 }
                 _ => {}
@@ -265,4 +249,8 @@ fn scan(parts: &Parts) -> Result<Scan> {
         paragraph(&nodes, &text, &chunks, path == DOC, &mut scan)?;
     }
     Ok(scan)
+}
+
+pub(super) fn has_markers(parts: &Parts) -> Result<bool> {
+    Ok(!scan(parts)?.sites.is_empty())
 }

@@ -46,6 +46,7 @@ impl Draft {
             tags.insert(key.as_str(), tag);
         }
         let mut doc = self.document;
+        let original = doc.parts.clone();
         let old = package::text(&doc.parts, DOC)?;
         let mut out = String::with_capacity(old.len());
         let mut offset = 0;
@@ -71,7 +72,8 @@ impl Draft {
         out.push_str(&old[offset..]);
         package::replace(&mut doc.parts, DOC, out)?;
         doc.state.insert_sources(&mut doc.parts, &sources)?;
-        let result = Document::from_parts(doc.path, doc.parts, doc.digest)?;
+        let mut result = Document::from_parts(doc.path, doc.parts, doc.digest)?;
+        result.draft_parts = Some(original);
         result.verify()?;
         if result.inventory.citations.len() != sites.len() {
             return Err(BAD);
