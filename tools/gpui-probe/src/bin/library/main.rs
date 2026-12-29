@@ -1089,6 +1089,14 @@ fn main() {
             .skip(2)
             .map(PathBuf::from)
             .collect::<Vec<_>>();
+        if let [path, dir, mode] = paths.as_slice()
+            && mode == std::path::Path::new("--draft")
+        {
+            match word_documents::exercise::draft(path, dir) {
+                Ok(()) => return,
+                Err(error) => eprintln!("Draft exercise failed: {error}"),
+            }
+        }
         if let [path, dir] = paths.as_slice()
             && word_documents::exercise(path, dir).is_ok()
         {

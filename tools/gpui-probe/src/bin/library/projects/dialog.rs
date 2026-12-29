@@ -16,13 +16,20 @@ use gpui_kit::component::{
 };
 use std::cell::Cell;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    New,
+    Existing,
+    Word,
+}
+
 struct Create {
     owner: WeakEntity<LibraryView>,
     db: PathBuf,
     name: Entity<InputState>,
     path: Entity<InputState>,
     format: Format,
-    existing: bool,
+    mode: Mode,
     seed: Option<store::Seed>,
     candidates: Vec<PathBuf>,
     busy: bool,
@@ -39,6 +46,18 @@ impl LibraryView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.project_dialog(
+            if existing { Mode::Existing } else { Mode::New },
+            window,
+            cx,
+        );
+    }
+
+    pub(super) fn create_word_project(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.project_dialog(Mode::Word, window, cx);
+    }
+
+    fn project_dialog(&self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
         if !self.opened || self.unavailable || self.writing.busy() || window.has_active_dialog(cx) {
             return;
         }
@@ -56,7 +75,7 @@ impl LibraryView {
                     InputEvent::Change => {
                         this.seed = None;
                         this.candidates.clear();
-                        if this.existing {
+                        if this.mode == Mode::Existing {
                             this.format =
                                 detect(Path::new(input.read(cx).value().as_str()), this.format);
                         }
@@ -85,7 +104,7 @@ impl LibraryView {
                 name,
                 path,
                 format: Format::CslJson,
-                existing,
+                mode,
                 seed: None,
                 candidates: Vec::new(),
                 busy: false,
@@ -102,10 +121,10 @@ impl LibraryView {
             }
             let busy = form.read(cx).busy;
             dialog
-                .title(label(if form.read(cx).existing {
-                    "project-existing-title"
-                } else {
-                    "project-title"
+                .title(label(match form.read(cx).mode {
+                    Mode::New => "project-title",
+                    Mode::Existing => "project-existing-title",
+                    Mode::Word => "project-word-title",
                 }))
                 .centered()
                 .w(px(610.))
@@ -119,6 +138,23 @@ impl LibraryView {
 }
 
 impl Create {
+    fn switch_mode(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy || self.mode == mode || self.path.read(cx).is_composing() {
+            return;
+        }
+        self.seed = None;
+        self.candidates.clear();
+        self.error = None;
+        if self.mode == Mode::Word || mode == Mode::Word {
+            self.path
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        } else {
+            self.format = detect(Path::new(self.path.read(cx).value().as_str()), self.format);
+        }
+        self.mode = mode;
+        cx.notify();
+    }
+
     fn select(&mut self, format: Format, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy || self.path.read(cx).is_composing() {
             return;
@@ -141,12 +177,19 @@ impl Create {
         if self.busy {
             return;
         }
-        if self.existing {
+        if self.mode != Mode::New {
             let pick = cx.prompt_for_paths(gpui::PathPromptOptions {
                 files: true,
                 directories: false,
                 multiple: false,
-                prompt: Some(label("project-inspect").into()),
+                prompt: Some(
+                    label(if self.mode == Mode::Word {
+                        "project-word-choose"
+                    } else {
+                        "project-inspect"
+                    })
+                    .into(),
+                ),
             });
             self.busy = true;
             cx.notify();
@@ -209,10 +252,13 @@ impl Create {
         let path = PathBuf::from(self.path.read(cx).value().as_str());
         let db = self.db.clone();
         let format = self.format;
-        let existing = self.existing;
+        let mode = self.mode;
         let seed = self.seed.clone();
         let job = cx.background_spawn(async move {
-            if !existing {
+            if mode == Mode::Word {
+                return store::create_word(&db, &name, &path).map(Decision::Done);
+            }
+            if mode == Mode::New {
                 return store::create(&db, &name, &path, format).map(Decision::Done);
             }
             if let Some(seed) = seed {
@@ -275,7 +321,7 @@ impl Render for Create {
         let suggestion = yaml(Path::new(path.as_str()));
         let unavailable = suggestion.is_none();
         let text = suggestion.unwrap_or_else(|| {
-            if self.existing {
+            if self.mode == Mode::Existing {
                 label("project-existing-button").to_owned()
             } else {
                 format!("bibliography: references.{}", self.format.extension())
@@ -285,36 +331,37 @@ impl Render for Create {
             .w_full()
             .gap_2()
             .text_size(px(14.))
-            .child(label(if self.existing {
-                "project-existing-help"
-            } else {
-                "project-help"
+            .child(label(match self.mode {
+                Mode::Word => "project-word-help",
+                Mode::Existing => "project-existing-help",
+                Mode::New => "project-help",
             }))
             .child(
                 h_flex()
                     .justify_between()
                     .child(label("project-caption"))
                     .child(
-                        Button::new("project-mode")
-                            .small()
-                            .ghost()
-                            .disabled(self.busy)
-                            .label(label(if self.existing {
-                                "project-new-file"
-                            } else {
-                                "project-existing-button"
-                            }))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.existing = !this.existing;
-                                this.seed = None;
-                                this.error = None;
-                                this.candidates.clear();
-                                this.format = detect(
-                                    Path::new(this.path.read(cx).value().as_str()),
-                                    this.format,
-                                );
-                                cx.notify();
-                            })),
+                        h_flex().gap_1().children(
+                            [
+                                (Mode::New, "project-new-file"),
+                                (Mode::Existing, "project-existing-button"),
+                                (Mode::Word, "project-word-mode"),
+                            ]
+                            .map(|(mode, key)| {
+                                let button = Button::new(key)
+                                    .small()
+                                    .disabled(self.busy)
+                                    .label(label(key))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.switch_mode(mode, window, cx);
+                                    }));
+                                if self.mode == mode {
+                                    button.primary()
+                                } else {
+                                    button.outline()
+                                }
+                            }),
+                        ),
                     ),
             )
             .child(
@@ -322,10 +369,10 @@ impl Render for Create {
                     .aria_label(label("project-caption"))
                     .disabled(self.busy),
             )
-            .child(label(if self.existing {
-                "project-existing-path"
-            } else {
-                "project-path"
+            .child(label(match self.mode {
+                Mode::Word => "project-word-path",
+                Mode::Existing => "project-existing-path",
+                Mode::New => "project-path",
             }))
             .child(
                 h_flex()
@@ -333,7 +380,11 @@ impl Render for Create {
                     .child(
                         div().flex_1().min_w_0().child(
                             Input::new(&self.path)
-                                .aria_label(label("project-path"))
+                                .aria_label(label(if self.mode == Mode::Word {
+                                    "project-word-path"
+                                } else {
+                                    "project-path"
+                                }))
                                 .disabled(self.busy),
                         ),
                     )
@@ -345,26 +396,28 @@ impl Render for Create {
                             .on_click(cx.listener(|this, _, window, cx| this.browse(window, cx))),
                     ),
             )
-            .child(
-                h_flex().gap_2().children(
-                    [Format::CslJson, Format::BibTex, Format::BibLaTex]
-                        .into_iter()
-                        .map(|format| {
-                            let button = Button::new(format.label())
-                                .small()
-                                .label(format.label())
-                                .disabled(self.busy)
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.select(format, window, cx)
-                                }));
-                            if self.format == format {
-                                button.primary()
-                            } else {
-                                button.outline()
-                            }
-                        }),
-                ),
-            )
+            .when(self.mode != Mode::Word, |d| {
+                d.child(
+                    h_flex().gap_2().children(
+                        [Format::CslJson, Format::BibTex, Format::BibLaTex]
+                            .into_iter()
+                            .map(|format| {
+                                let button = Button::new(format.label())
+                                    .small()
+                                    .label(format.label())
+                                    .disabled(self.busy)
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.select(format, window, cx)
+                                    }));
+                                if self.format == format {
+                                    button.primary()
+                                } else {
+                                    button.outline()
+                                }
+                            }),
+                    ),
+                )
+            })
             .when(!self.candidates.is_empty(), |d| {
                 d.child(label("project-candidates")).child(
                     v_flex()
@@ -396,34 +449,36 @@ impl Render for Create {
                             .join(", ")
                     )))
             })
-            .child(label(if self.existing {
-                "project-seed-help"
-            } else {
-                "project-yaml-help"
+            .child(label(match self.mode {
+                Mode::Word => "project-word-note",
+                Mode::Existing => "project-seed-help",
+                Mode::New => "project-yaml-help",
             }))
-            .child(
-                h_flex()
-                    .p_2()
-                    .bg(rgb(TINT))
-                    .gap_2()
-                    .rounded_md()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_color(rgb(ACCENT))
-                            .child(text.clone()),
-                    )
-                    .child(
-                        Button::new("project-yaml")
-                            .small()
-                            .outline()
-                            .label(label("project-yaml"))
-                            .disabled(unavailable)
-                            .on_click(move |_, _, cx| style_clipboard::plain(text.clone(), cx)),
-                    ),
-            )
+            .when(self.mode != Mode::Word, |d| {
+                d.child(
+                    h_flex()
+                        .p_2()
+                        .bg(rgb(TINT))
+                        .gap_2()
+                        .rounded_md()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(rgb(ACCENT))
+                                .child(text.clone()),
+                        )
+                        .child(
+                            Button::new("project-yaml")
+                                .small()
+                                .outline()
+                                .label(label("project-yaml"))
+                                .disabled(unavailable)
+                                .on_click(move |_, _, cx| style_clipboard::plain(text.clone(), cx)),
+                        ),
+                )
+            })
             .when_some(self.error, |panel, key| {
                 panel.child(div().text_color(rgb(ERROR)).child(label(key)))
             })
@@ -434,7 +489,7 @@ impl Render for Create {
                     .child(
                         Button::new("project-create")
                             .primary()
-                            .label(label(if !self.existing {
+                            .label(label(if self.mode != Mode::Existing {
                                 "project-create"
                             } else if self.seed.is_some() {
                                 "project-adopt"

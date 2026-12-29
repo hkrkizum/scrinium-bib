@@ -1,0 +1,180 @@
+//! A Word project authorizes lookup by its own published keys, never by a
+//! free-form search of the current library or by a path embedded in a DOCX.
+use super::{Preview, Result, comparison, label, message, prepare};
+use crate::styles::projects::{self, Project};
+use reference_citation::quarto;
+use reference_storage::SqliteStore;
+use reference_word::protocol::Work;
+use reference_word_docx::draft::Draft;
+use std::{
+    collections::{BTreeSet, HashMap},
+    path::{Path, PathBuf},
+};
+
+/// Keep an open panel attached to the same project after a destination switch.
+#[derive(Clone)]
+pub(crate) struct Target {
+    db: PathBuf,
+    pub(crate) name: String,
+    pub(crate) path: PathBuf,
+    identity: String,
+}
+
+impl Target {
+    pub(crate) fn new(db: PathBuf, project: Project) -> Option<Self> {
+        project.is_word().then_some(())?;
+        Some(Self {
+            db,
+            name: project.name,
+            path: project.path,
+            identity: project.word_identity?,
+        })
+    }
+
+    pub(crate) fn database(&self) -> &Path {
+        &self.db
+    }
+
+    pub(crate) fn current(&self) -> Result<Project> {
+        let project = projects::load(&self.db)
+            .map_err(|_| label("project-unavailable"))?
+            .projects
+            .into_iter()
+            .find(|p| {
+                p.is_word()
+                    && p.path == self.path
+                    && p.name == self.name
+                    && p.word_identity.as_ref() == Some(&self.identity)
+            })
+            .ok_or(label("project-unavailable"))?;
+        project
+            .verify_output()
+            .map_err(|_| label("project-unavailable"))?;
+        Ok(project)
+    }
+
+    fn resolve(&self, project: &Project, keys: &BTreeSet<String>) -> Result<HashMap<String, Work>> {
+        let err = label("project-unavailable");
+        if SqliteStore::word_identity(&self.db).map_err(|_| err)? != self.identity {
+            return Err(err);
+        }
+        let selected = project
+            .keys
+            .iter()
+            .zip(&project.ids)
+            .filter(|(key, _)| keys.contains(*key))
+            .map(|(key, id)| (*id, key))
+            .collect::<HashMap<_, _>>();
+        let ids = selected.keys().copied().collect::<Vec<_>>();
+        let mut works = HashMap::new();
+        if !ids.is_empty() {
+            for reference in SqliteStore::read_available(&self.db, &ids).map_err(|_| err)? {
+                let key = selected.get(&reference.id).ok_or(err)?;
+                if quarto::citation_key(reference.citation_key.as_str()) != key.as_str() {
+                    return Err(label("draft-renamed"));
+                }
+                let work = Work::new(&self.identity, &reference)
+                    .map_err(|_| label("draft-unsupported"))?;
+                works.insert(key.to_string(), work);
+            }
+        }
+        Ok(works)
+    }
+
+    pub(crate) fn inspect(&self, project: Project, style: &str, locale: &str) -> Result<Preview> {
+        let draft = Draft::open(&self.path).map_err(message)?;
+        let keys = draft
+            .sites()
+            .iter()
+            .flat_map(|s| s.keys.iter().cloned())
+            .collect::<BTreeSet<_>>();
+        let works = self.resolve(&project, &keys)?;
+        let missing = keys
+            .iter()
+            .filter(|k| !works.contains_key(*k))
+            .collect::<Vec<_>>();
+        let unused = project
+            .keys
+            .iter()
+            .filter(|k| !keys.contains(*k))
+            .collect::<Vec<_>>();
+        let summary = format!(
+            "{} {}    {} {}",
+            label("unknown"),
+            missing.len(),
+            label("unused"),
+            unused.len()
+        );
+        let unused_names = list(&unused);
+        if keys.is_empty() || !missing.is_empty() {
+            let mut after = if keys.is_empty() {
+                label("draft-empty").to_owned()
+            } else {
+                format!(
+                    "{}\n{}\n\n{}",
+                    label("unknown"),
+                    list(&missing),
+                    label("resolve-help")
+                )
+            };
+            if !unused.is_empty() {
+                after.push_str(&format!("\n\n{}\n{unused_names}", label("unused")));
+            }
+            return Ok(Preview {
+                before: comparison(draft.sites().iter().map(|s| s.text.clone()), String::new()),
+                after,
+                counts: (draft.sites().len(), works.len()),
+                report: summary,
+                allowed: vec![],
+                doc: None,
+                layout: None,
+                recovery: None,
+                draft: true,
+            });
+        }
+        let doc = draft.bind(&works).map_err(message)?;
+        let binding = Binding {
+            target: self.clone(),
+            project,
+            works,
+        };
+        let mut preview = prepare(doc, style, locale, Some(binding))?;
+        let mut lines = vec![summary];
+        if !unused_names.is_empty() {
+            lines.push(unused_names);
+        }
+        lines.push(preview.report);
+        preview.report = lines.join("\n");
+        Ok(preview)
+    }
+}
+
+fn list(keys: &[&String]) -> String {
+    let mut names = keys
+        .iter()
+        .take(50)
+        .map(|s| format!("@{s}"))
+        .collect::<Vec<_>>();
+    if names.len() < keys.len() {
+        names.push("...".to_owned());
+    }
+    names.join("  ")
+}
+
+pub(super) struct Binding {
+    target: Target,
+    project: Project,
+    works: HashMap<String, Work>,
+}
+
+impl Binding {
+    pub(super) fn check(&self) -> Result<()> {
+        let keys = self.works.keys().cloned().collect();
+        if self.target.current()? != self.project
+            || self.target.resolve(&self.project, &keys)? != self.works
+        {
+            return Err(label("project-changed"));
+        }
+        Ok(())
+    }
+}

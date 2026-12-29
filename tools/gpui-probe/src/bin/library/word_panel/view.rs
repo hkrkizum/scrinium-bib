@@ -99,6 +99,17 @@ impl Panel {
             .w_full()
             .flex_shrink_0()
             .child(note(label(hint)))
+            .when_some(
+                self.target
+                    .as_ref()
+                    .filter(|t| Some(&t.path) == self.source.as_ref()),
+                |body, t| {
+                    body.child(
+                        note(format!("{}  {}", label("draft-project"), t.name))
+                            .text_color(rgb(ACCENT)),
+                    )
+                },
+            )
             .child(
                 h_flex()
                     .gap_2()
@@ -207,10 +218,30 @@ impl Panel {
     }
 
     fn outputs(&self, cx: &Context<Self>) -> Div {
+        let draft = self
+            .target
+            .as_ref()
+            .is_some_and(|t| Some(&t.path) == self.source.as_ref());
         let buttons = [
             (Output::Csl, "csl", "csl-tip"),
-            (Output::Submission, "submission", "submission-tip"),
-            (Output::WordStandard, "word-standard", "word-standard-tip"),
+            (
+                Output::Submission,
+                "submission",
+                if draft {
+                    "draft-submit"
+                } else {
+                    "submission-tip"
+                },
+            ),
+            (
+                Output::WordStandard,
+                "word-standard",
+                if draft {
+                    "draft-standard"
+                } else {
+                    "word-standard-tip"
+                },
+            ),
             (Output::BibTex, "bibtex", "bibtex-tip"),
         ];
         v_flex()
@@ -220,21 +251,30 @@ impl Panel {
             .border_t_1()
             .border_color(rgb(0xdce3e8))
             .pt_2()
-            .child(note(label("copies")))
-            .child(h_flex().gap_2().children(buttons.map(|(kind, key, help)| {
-                Button::new(key)
-                    .label(label(key))
-                    .tooltip(label(help))
-                    .map(|button| {
-                        if kind == Output::Csl {
-                            button.primary()
-                        } else {
-                            button.outline()
-                        }
-                    })
-                    .disabled(!self.allowed(kind))
-                    .on_click(cx.listener(move |this, _, window, cx| this.save(kind, window, cx)))
-            })))
+            .child(note(label(if draft { "draft-copies" } else { "copies" })))
+            .child(
+                h_flex().gap_2().children(
+                    buttons
+                        .into_iter()
+                        .filter(|(kind, _, _)| !draft || *kind != Output::BibTex)
+                        .map(|(kind, key, help)| {
+                            Button::new(key)
+                                .label(label(key))
+                                .tooltip(label(help))
+                                .map(|button| {
+                                    if kind == Output::Csl {
+                                        button.primary()
+                                    } else {
+                                        button.outline()
+                                    }
+                                })
+                                .disabled(!self.allowed(kind))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.save(kind, window, cx)
+                                }))
+                        }),
+                ),
+            )
     }
 }
 

@@ -162,6 +162,7 @@ impl LibraryView {
         let name = p.name.clone();
         let db = self.database.clone();
         let settings = matches!(action, Action::Set(_));
+        let word = p.is_word();
         self.writing.changing = true;
         self.writing.message = None;
         let job = cx.background_spawn(async move {
@@ -186,7 +187,11 @@ impl LibraryView {
                         if review.changed() {
                             w.review = Some(*review);
                         } else {
-                            w.message = Some("project-unchanged");
+                            w.message = Some(if word {
+                                "project-word-unchanged"
+                            } else {
+                                "project-unchanged"
+                            });
                             w.waiting.retain(|n| n != &name);
                         }
                     }
@@ -194,7 +199,11 @@ impl LibraryView {
                         w.accept(catalog);
                         if !settings {
                             w.waiting.retain(|n| n != &name);
-                            this.results.notice = Some("project-applied");
+                            this.results.notice = Some(if word {
+                                "project-word-applied"
+                            } else {
+                                "project-applied"
+                            });
                         }
                     }
                     Err(key) => {
@@ -243,6 +252,7 @@ impl LibraryView {
         let active = w.catalog.active.as_ref() == Some(&p.name);
         let busy = w.busy() || self.unavailable;
         let frozen = p.stage == store::Stage::Archived;
+        let word = p.is_word();
         let mut body = v_flex()
             .id("project-contents")
             .overflow_y_scroll()
@@ -285,7 +295,11 @@ impl LibraryView {
                 .cloned()
                 .collect::<Vec<_>>();
             body = body
-                .child(label("project-diff"))
+                .child(label(if word {
+                    "project-word-diff"
+                } else {
+                    "project-diff"
+                }))
                 .when(!removed.is_empty(), |d| {
                     d.child(label("project-confirm-remove"))
                         .child(format!("- {}", removed.join(", ")))
@@ -293,7 +307,11 @@ impl LibraryView {
                 .when(!added.is_empty(), |d| {
                     d.child(format!("+ {}", added.join(", ")))
                 })
-                .child(label("project-excerpt"))
+                .child(label(if word {
+                    "project-word-excerpt"
+                } else {
+                    "project-excerpt"
+                }))
                 .child(
                     div()
                         .text_color(rgb(ERROR))
@@ -308,14 +326,18 @@ impl LibraryView {
                 h_flex()
                     .gap_2()
                     .child(
-                        button("project-apply")
-                            .primary()
-                            .disabled(busy || frozen)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(review) = this.writing.review.take() {
-                                    this.action_on_project(Action::Write(Box::new(review)), cx);
-                                }
-                            })),
+                        button(if word {
+                            "project-word-apply"
+                        } else {
+                            "project-apply"
+                        })
+                        .primary()
+                        .disabled(busy || frozen)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(review) = this.writing.review.take() {
+                                this.action_on_project(Action::Write(Box::new(review)), cx);
+                            }
+                        })),
                     )
                     .child(button("cancel").disabled(busy).on_click(cx.listener(
                         |this, _, _, cx| {
@@ -326,15 +348,25 @@ impl LibraryView {
             );
             return Some(panel);
         }
-        body = body.child(
-            button("manuscript-check")
-                .disabled(busy)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    if let Some(p) = this.writing.displayed() {
-                        this.check_manuscript(p, window, cx);
-                    }
-                })),
-        );
+        body = if word {
+            body.child(
+                button("project-word-open")
+                    .primary()
+                    .disabled(busy || !active)
+                    .on_click(cx.listener(|this, _, _, cx| this.open_word_manuscript(cx))),
+            )
+            .when(!active, |d| d.child(label("project-word-active")))
+        } else {
+            body.child(
+                button("manuscript-check")
+                    .disabled(busy)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if let Some(p) = this.writing.displayed() {
+                            this.check_manuscript(p, window, cx);
+                        }
+                    })),
+            )
+        };
         let enabled = p.auto;
         body = body
             .child(
@@ -358,26 +390,33 @@ impl LibraryView {
                                 )
                             })),
                     )
-                    .child(
-                        button("project-check-diff")
-                            .disabled(busy || frozen)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.action_on_project(Action::Preview(store::Change::Refresh), cx)
-                            })),
-                    ),
+                    .when(!word, |row| {
+                        row.child(
+                            button("project-check-diff")
+                                .disabled(busy || frozen)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.action_on_project(
+                                        Action::Preview(store::Change::Refresh),
+                                        cx,
+                                    )
+                                })),
+                        )
+                    }),
             )
-            .child(
-                button(if enabled {
-                    "project-auto-on"
-                } else {
-                    "project-auto-off"
-                })
-                .disabled(busy || p.stage != store::Stage::Writing)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.action_on_project(Action::Set(store::Setting::Auto(!enabled)), cx)
-                })),
-            )
-            .child(self.phase_button(p, busy, cx))
+            .when(!word, |d| {
+                d.child(
+                    button(if enabled {
+                        "project-auto-on"
+                    } else {
+                        "project-auto-off"
+                    })
+                    .disabled(busy || p.stage != store::Stage::Writing)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.action_on_project(Action::Set(store::Setting::Auto(!enabled)), cx)
+                    })),
+                )
+                .child(self.phase_button(p, busy, cx))
+            })
             .when(!frozen && w.waiting.contains(&p.name), |d| {
                 d.child(label("project-pending"))
             })
@@ -489,12 +528,12 @@ impl LibraryView {
                 if !catalog.projects.contains(&p) {
                     return Err("project-changed");
                 }
-                p.verify_output()
+                p.verify_registered(&db, &key)
             });
-            (p, result)
+            (p, key, result)
         });
         cx.spawn(async move |view, cx| {
-            let (p, result) = job.await;
+            let (p, key, result) = job.await;
             // Ignore stale clipboard requests after closing the view.
             let _ = view.update(cx, |this, cx| {
                 if !style_clipboard::copies(cx).current(ticket)

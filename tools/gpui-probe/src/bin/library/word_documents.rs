@@ -1,4 +1,7 @@
 //! Read-only document review shared by the desktop panel and synthetic E2E.
+pub(crate) mod drafts;
+#[cfg(debug_assertions)]
+pub(crate) mod exercise;
 use crate::{styles::catalog_dir, word_panel::label};
 use reference_citation::{
     catalog::Catalog,
@@ -38,7 +41,8 @@ pub(crate) struct Preview {
     pub(crate) report: String,
     pub(crate) counts: (usize, usize),
     pub(crate) allowed: Vec<Output>,
-    doc: Document,
+    doc: Option<Document>,
+    draft: bool,
     layout: Option<Layout>,
     recovery: Option<Export>,
 }
@@ -158,6 +162,18 @@ fn diagnose(info: &reference_word_docx::Inventory, error: Error) -> String {
 /// Resolve every occurrence from the closed file without reading the local library.
 pub(crate) fn inspect(path: &Path, style: &str, locale: &str) -> Result<Preview> {
     let doc = Document::open(path).map_err(message)?;
+    if doc.inventory().citations.is_empty() {
+        return Err(label("no-project"));
+    }
+    prepare(doc, style, locale, None)
+}
+
+fn prepare(
+    doc: Document,
+    style: &str,
+    locale: &str,
+    binding: Option<drafts::Binding>,
+) -> Result<Preview> {
     let info = doc.inventory();
     let before = comparison(
         info.citations.iter().map(|c| c.text.clone()),
@@ -166,7 +182,7 @@ pub(crate) fn inspect(path: &Path, style: &str, locale: &str) -> Result<Preview>
             .map(|b| b.text.clone())
             .unwrap_or_default(),
     );
-    if let Err(error) = doc.verify() {
+    if let Err(error) = doc.verify_for_formatting() {
         let after = diagnose(info, error);
         let counts = (
             info.citations.len(),
@@ -182,7 +198,8 @@ pub(crate) fn inspect(path: &Path, style: &str, locale: &str) -> Result<Preview>
             counts,
             report: message(error).into(),
             allowed: vec![],
-            doc,
+            doc: Some(doc),
+            draft: false,
             layout: None,
             recovery: None,
         });
@@ -191,7 +208,9 @@ pub(crate) fn inspect(path: &Path, style: &str, locale: &str) -> Result<Preview>
     let counts = (info.citations.len(), review.references.len());
     let mut report = Vec::new();
     let mut allowed = Vec::new();
-    if let Some(previous) = &review.previous {
+    if binding.is_some() {
+        report.push(label("draft-info").to_string());
+    } else if let Some(previous) = &review.previous {
         report.push(label("snapshot").to_string());
         if previous.id != style || previous.locale != locale {
             report.push(label("rev-changed").into());
@@ -200,10 +219,11 @@ pub(crate) fn inspect(path: &Path, style: &str, locale: &str) -> Result<Preview>
         report.push(label("native").to_string());
         allowed.push(Output::WordStandard);
     }
-    if info.bibliography.is_none() {
+    if binding.is_none() && info.bibliography.is_none() {
         report.push(label("bib-missing").into());
     }
-    if info.citations.iter().all(|c| !c.text.trim().is_empty())
+    if binding.is_none()
+        && info.citations.iter().all(|c| !c.text.trim().is_empty())
         && info
             .bibliography
             .as_ref()
@@ -237,20 +257,36 @@ pub(crate) fn inspect(path: &Path, style: &str, locale: &str) -> Result<Preview>
                 report.push(warning_lines(&layout.warnings, &layout.bibliography_ids));
             }
             allowed.push(Output::Csl);
+            if binding.is_some() {
+                allowed.extend([Output::WordStandard, Output::Submission]);
+            }
             (Some(layout), after)
         }
         Err(e) => (None, issue(e).to_string()),
     };
-    let recovery = quarto::prepare_as(&review.references, Format::BibTex)
-        .ok()
-        .filter(|e| e.errors().is_empty());
-    if recovery.is_some() {
-        allowed.push(Output::BibTex);
+    let recovery = binding
+        .is_none()
+        .then(|| {
+            let export = quarto::prepare_as(&review.references, Format::BibTex)
+                .ok()
+                .filter(|e| e.errors().is_empty());
+            if export.is_some() {
+                allowed.push(Output::BibTex);
+            } else {
+                report.push(label("bib-error").into());
+            }
+            export
+        })
+        .flatten();
+    let draft = binding.is_some();
+    let doc = if let Some(binding) = binding {
+        doc.with_publish_guard(move || binding.check().is_ok())
     } else {
-        report.push(label("bib-error").into());
-    }
+        doc
+    };
     Ok(Preview {
-        doc,
+        doc: Some(doc),
+        draft,
         before,
         after,
         report: report.join("\n"),
@@ -267,16 +303,26 @@ impl Preview {
         if !self.allowed.contains(&kind) {
             return Err(label("unsupported"));
         }
+        let doc = self.doc.as_ref().ok_or(label("unsupported"))?;
+        if self.draft {
+            let layout = self.layout.as_ref().ok_or(label("format-error"))?;
+            return match kind {
+                Output::WordStandard => doc.word_rendered_copy(destination, &layout.rendered),
+                Output::Submission => doc.submission_rendered_copy(destination, &layout.rendered),
+                Output::Csl => doc.csl_copy(destination, &layout.rendered, &layout.snapshot),
+                Output::BibTex => Err(Error::Unsupported),
+            }
+            .map_err(message);
+        }
         match kind {
             Output::Csl => {
                 let layout = self.layout.as_ref().ok_or(label("format-error"))?;
-                self.doc
-                    .csl_copy(destination, &layout.rendered, &layout.snapshot)
+                doc.csl_copy(destination, &layout.rendered, &layout.snapshot)
             }
-            Output::Submission => self.doc.submission_copy(destination),
-            Output::WordStandard => self.doc.word_standard_copy(destination),
+            Output::Submission => doc.submission_copy(destination),
+            Output::WordStandard => doc.word_standard_copy(destination),
             Output::BibTex => {
-                self.doc.check_current().map_err(message)?;
+                doc.check_current().map_err(message)?;
                 return self
                     .recovery
                     .as_ref()
