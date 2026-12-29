@@ -8,19 +8,25 @@ use std::{
 };
 
 pub(super) struct Proof {
-    pub(super) book: Arc<Book>,
+    pub(super) book: Option<Arc<Book>>,
     pub(super) map: Arc<Atlas>,
     pub(super) aligned: Vec<Option<usize>>,
     pub(super) sizes: Vec<[f32; 2]>,
     pub(super) strip: flow::Strip,
-    pub(super) cache: HashMap<usize, (bool, Raster)>,
+    pub(super) cache: HashMap<usize, (bool, u16, Raster)>,
     pub(super) failed: HashSet<usize>,
     pub(super) fetching: bool,
 }
 
 impl Proof {
     pub(super) fn release(self, cx: &mut App) {
-        for (_, page) in self.cache.into_values() {
+        if let Some(book) = self.book {
+            cx.background_spawn(async move {
+                drop(book);
+            })
+            .detach();
+        }
+        for (_, _, page) in self.cache.into_values() {
             page.release(None, cx);
         }
     }
@@ -40,30 +46,39 @@ impl Pages {
         };
         let strip = &proof.strip;
         let visible = strip.visible(y, self.viewport[1]);
-        self.index = strip.current(y, self.viewport[1]);
+        self.index = strip.preferred(y, self.viewport[1], self.pin);
+        if self.pin.is_some_and(|(n, _)| n != self.index) {
+            self.pin = None;
+        }
         let order = flow::priorities(self.index, visible.clone(), proof.sizes.len());
         let sharp =
             strip.cells[self.index].width * self.device_scale > proof.sizes[self.index][0] * 1.125;
         let keep = budget::plan(&proof.sizes, &order, visible, sharp);
-        for (_, (_, old)) in proof
+        for (_, (_, _, old)) in proof
             .cache
-            .extract_if(|n, _| !keep.iter().any(|(id, _)| id == n))
+            .extract_if(|n, _| !keep.iter().any(|(id, _, _)| id == n))
         {
             old.release(Some(window), cx);
         }
         if proof.fetching {
             return;
         }
-        let Some((n, compact)) = keep.into_iter().find(|&(n, compact)| {
-            !proof.failed.contains(&n) && proof.cache.get(&n).is_none_or(|(low, _)| compact != *low)
+        let Some((n, compact, cap)) = keep.into_iter().find(|&(n, compact, cap)| {
+            !proof.failed.contains(&n)
+                && proof
+                    .cache
+                    .get(&n)
+                    .is_none_or(|(low, edge, _)| compact != *low || cap != *edge)
         }) else {
             return;
         };
+        let Some(book) = proof.book.clone() else {
+            return;
+        };
         proof.fetching = true;
-        let book = proof.book.clone();
         let cancel = ticket.clone();
         let work = cx.background_spawn(async move {
-            book.page_at(n, &cancel, compact)
+            book.sized(n, &cancel, compact, cap)
                 .map_err(|_| label("page-error"))
                 .and_then(Raster::decode)
         });
@@ -80,7 +95,7 @@ impl Pages {
                 proof.fetching = false;
                 match answer {
                     Ok(page) => {
-                        if let Some((_, old)) = proof.cache.insert(n, (compact, page)) {
+                        if let Some((_, _, old)) = proof.cache.insert(n, (compact, cap, page)) {
                             old.release(Some(window), cx);
                         }
                     }

@@ -9,9 +9,13 @@ use wordcraft_layout::{DocLayout, LayoutCache, layout};
 use wordcraft_pdf::{PdfOptions, export_layout};
 use wordcraft_render::{RenderOptions, render_page};
 
-const MAX_SIDE: u32 = 3072;
+pub(super) const MAX_SIDE: u16 = 3072;
 
-fn scale(width: f32, height: f32) -> Option<f32> {
+pub(super) fn edge(cap: u16) -> u16 {
+    cap.clamp(8, MAX_SIDE)
+}
+
+fn scale(width: f32, height: f32, cap: u16) -> Option<f32> {
     // Reject invalid dimensions before WordCraft rounds a raster up to whole
     // pixels. Reserve one pixel for floating point rounding when fitting.
     if ![width, height]
@@ -20,11 +24,12 @@ fn scale(width: f32, height: f32) -> Option<f32> {
     {
         return None;
     }
-    Some(3.0_f32.min((MAX_SIDE - 1) as f32 / width.max(height)))
+    Some(3.0_f32.min(f32::from(edge(cap) - 1) / width.max(height)))
 }
 
-pub(super) fn valid_size(width: u32, height: u32) -> bool {
-    (1..=MAX_SIDE).contains(&width) && (1..=MAX_SIDE).contains(&height)
+pub(super) fn valid_size(width: u32, height: u32, cap: u16) -> bool {
+    let sides = 1..=u32::from(edge(cap));
+    sides.contains(&width) && sides.contains(&height)
 }
 
 /// A child holds exactly one snapshot. Layout and the system font catalog
@@ -72,11 +77,12 @@ impl Layout {
         &self,
         index: usize,
         compact: bool,
+        cap: u16,
         out: &mut impl Write,
     ) -> io::Result<()> {
         let count = self.layout.pages.len();
         let page = &self.layout.pages[index.min(count - 1)];
-        let factor = scale(page.w, page.h).ok_or(io::ErrorKind::InvalidData)?;
+        let factor = scale(page.w, page.h, cap).ok_or(io::ErrorKind::InvalidData)?;
         let factor = if compact { factor.min(1.5) } else { factor };
         let options = RenderOptions {
             display: self.pdf.display_options(),
@@ -85,7 +91,7 @@ impl Layout {
             ..Default::default()
         };
         let image = render_page(&self.doc, page, factor, &options);
-        if !valid_size(image.width, image.height)
+        if !valid_size(image.width, image.height, cap)
             || image.pixels.len() != (image.width * image.height * 4) as usize
         {
             return Err(io::ErrorKind::InvalidData.into());
@@ -109,11 +115,14 @@ mod tests {
 
     #[test]
     fn scales_are_bounded_and_preserve_the_whole_page() {
-        assert_eq!(scale(612., 792.), Some(3.));
-        assert!(scale(4000., 600.).is_some_and(|s| s * 4000. <= 3072. && s > 0.));
-        assert_eq!(scale(f32::INFINITY, 600.), None);
-        assert_eq!(scale(600., f32::NAN), None);
-        assert_eq!(scale(0., 600.), None);
+        assert_eq!(scale(612., 792., MAX_SIDE), Some(3.));
+        assert!(scale(4000., 600., u16::MAX).is_some_and(|s| s * 4000. <= 3072. && s > 0.));
+        assert_eq!(scale(f32::INFINITY, 600., MAX_SIDE), None);
+        assert_eq!(scale(600., f32::NAN, MAX_SIDE), None);
+        assert_eq!(scale(0., 600., MAX_SIDE), None);
+        assert_eq!(edge(0), 8);
+        assert_eq!(edge(u16::MAX), 3072);
+        assert!(!valid_size(256, 257, 256));
     }
 
     #[test]
@@ -121,7 +130,7 @@ mod tests {
         let package = wordcraft_docx::write(&Default::default())?;
         let document = Layout::new(&package)?;
         let mut output = Vec::new();
-        document.write_page(usize::MAX, false, &mut output)?;
+        document.write_page(usize::MAX, false, MAX_SIDE, &mut output)?;
         let (header, raster) = output.split_at_checked(16).ok_or("Missing page header")?;
         let [count, width, height, points] = header.as_chunks::<4>().0 else {
             return Err("Missing header".into());

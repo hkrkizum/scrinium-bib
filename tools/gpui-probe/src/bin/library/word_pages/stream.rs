@@ -7,8 +7,9 @@ use std::{
 };
 
 const MAX_MAP: usize = 32 * 1024 * 1024;
-// Page numbers occupy the low 31 bits. The high bit requests a cheaper
-// preview with the same layout for a narrow or low-density screen.
+// Low 16 bits select a sheet (the atlas holds at most 50,000). Bits 16..30
+// cap the long edge, with zero retaining the original 3072-pixel limit.
+// Bit 31 requests a cheaper preview for a narrow or low-density screen.
 const COMPACT: u32 = 1 << 31;
 
 /// Both endpoints operate on opaque private pipes; no pathname is sent.
@@ -39,7 +40,7 @@ fn receive(input: &mut impl Read, limit: usize) -> io::Result<Vec<u8>> {
     Ok(data)
 }
 
-fn next_index(input: &mut impl Read) -> io::Result<Option<(usize, bool)>> {
+fn next_index(input: &mut impl Read) -> io::Result<Option<(usize, bool, u16)>> {
     // EOF between commands closes a session cleanly. A partial command is
     // invalid, including a prefix followed by EOF.
     let mut data = [0; 4];
@@ -48,9 +49,14 @@ fn next_index(input: &mut impl Read) -> io::Result<Option<(usize, bool)>> {
     }
     input.read_exact(&mut data[1..])?;
     let command = u32::from_le_bytes(data);
+    let cap = match ((command & !COMPACT) >> 16) as u16 {
+        0 => engine::MAX_SIDE,
+        n => engine::edge(n),
+    };
     Ok(Some((
-        (command & !COMPACT) as usize,
+        usize::from(command as u16),
         command & COMPACT != 0,
+        cap,
     )))
 }
 
@@ -59,8 +65,8 @@ pub(super) fn serve(input: &mut impl Read, out: &mut impl Write) -> io::Result<(
     let book = engine::Layout::new(&bytes)?;
     drop(bytes);
     send(out, &book.atlas().encode()?, MAX_MAP)?;
-    while let Some((index, compact)) = next_index(input)? {
-        book.write_page(index, compact, out)?;
+    while let Some((index, compact, cap)) = next_index(input)? {
+        book.write_page(index, compact, cap, out)?;
         out.flush()?;
     }
     Ok(())
@@ -71,7 +77,7 @@ fn read_map(input: &mut impl Read) -> io::Result<Atlas> {
     Atlas::decode(&receive(input, MAX_MAP)?)
 }
 
-fn read_page(input: &mut impl Read, map: Arc<Atlas>, index: usize) -> io::Result<Page> {
+fn read_page(input: &mut impl Read, map: Arc<Atlas>, index: usize, cap: u16) -> io::Result<Page> {
     let count = read_u32(input)? as usize;
     let width = read_u32(input)?;
     let height = read_u32(input)?;
@@ -79,7 +85,7 @@ fn read_page(input: &mut impl Read, map: Arc<Atlas>, index: usize) -> io::Result
     if count == 0
         || count != map.pages.len()
         || points != map.pages[index.min(count - 1)].width
-        || !engine::valid_size(width, height)
+        || !engine::valid_size(width, height, cap)
     {
         return Err(io::ErrorKind::InvalidData.into());
     }
@@ -102,6 +108,7 @@ pub(super) fn request(
     docx: &[u8],
     index: usize,
     compact: bool,
+    cap: u16,
 ) -> io::Result<Page> {
     let atlas = match map {
         Some(existing) => existing,
@@ -111,10 +118,11 @@ pub(super) fn request(
         }
     };
     let index = index.min(atlas.pages.len() - 1);
-    let command = index as u32 | if compact { COMPACT } else { 0 };
+    let cap = engine::edge(cap);
+    let command = index as u32 | (u32::from(cap) << 16) | if compact { COMPACT } else { 0 };
     output.write_all(&command.to_le_bytes())?;
     output.flush()?;
-    read_page(input, atlas.clone(), index)
+    read_page(input, atlas.clone(), index, cap)
 }
 
 #[cfg(test)]
@@ -132,6 +140,27 @@ mod tests {
     }
 
     #[test]
+    fn one_layout_can_vary_the_long_edge_without_changing_page_coordinates()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let bytes = wordcraft_docx::write(&Default::default())?;
+        let mut input = Vec::new();
+        send(&mut input, &bytes, LIMIT)?;
+        for command in [256 << 16, COMPACT | (1 << 16), 0] {
+            input.extend(command.to_le_bytes());
+        }
+        let mut wire = Vec::new();
+        serve(&mut &input[..], &mut wire)?;
+        let mut stream = Cursor::new(wire);
+        let atlas = Arc::new(read_map(&mut stream)?);
+        for (low, high) in [(255, 256), (7, 8), (2000, 3072)] {
+            let page = read_page(&mut stream, atlas.clone(), 0, high as u16)?;
+            assert!((low..=high).contains(&page.width.max(page.height)));
+            assert_eq!(page.points, atlas.pages[0].width);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn one_layout_can_render_multiple_pages_until_eof() -> Result<(), Box<dyn std::error::Error>> {
         let bytes = wordcraft_docx::write(&Default::default())?;
         let mut input = Vec::new();
@@ -143,9 +172,9 @@ mod tests {
         serve(&mut &input[..], &mut wire)?;
         let mut stream = Cursor::new(wire);
         let atlas = Arc::new(read_map(&mut stream)?);
-        let first = read_page(&mut stream, atlas.clone(), 0)?;
-        let second = read_page(&mut stream, atlas, usize::MAX)?;
-        let compact = read_page(&mut stream, second.map.clone(), 0)?;
+        let first = read_page(&mut stream, atlas.clone(), 0, engine::MAX_SIDE)?;
+        let second = read_page(&mut stream, atlas, usize::MAX, engine::MAX_SIDE)?;
+        let compact = read_page(&mut stream, second.map.clone(), 0, engine::MAX_SIDE)?;
         assert_eq!(first.count, 1);
         assert_eq!(first.width.div_ceil(2), compact.width);
         assert_eq!(first.height.div_ceil(2), compact.height);
@@ -172,7 +201,7 @@ mod tests {
         ] {
             let mut data: Vec<u8> = values.into_iter().flat_map(u32::to_le_bytes).collect();
             data.extend([0; 4]);
-            assert!(read_page(&mut &data[..], atlas.clone(), 0).is_err());
+            assert!(read_page(&mut &data[..], atlas.clone(), 0, engine::MAX_SIDE).is_err());
         }
         Ok(())
     }

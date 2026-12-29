@@ -109,6 +109,7 @@ pub(super) struct Pages {
     proof: Option<Proof>,
     error: Option<&'static str>,
     saved: (usize, f32),
+    pin: Option<(usize, f32)>,
     selection: Option<overlay::Selection>,
     destination: Option<(usize, Option<std::ops::Range<usize>>)>,
 }
@@ -144,6 +145,7 @@ impl Pages {
 
     pub(super) fn stop(&mut self, cx: &mut App) {
         self.saved = self.position();
+        self.pin = None;
         self.ticket = None;
         self.opening = false;
         self.error = None;
@@ -179,7 +181,11 @@ impl Pages {
         let cancel = ticket.clone();
         let index = self.index;
         let compact = self.percent() as f32 * self.device_scale <= 112.5;
+        // Reap the preceding worker off the UI thread, before starting its
+        // replacement. The previous paper can stay visible in the meantime.
+        let old = self.proof.as_mut().and_then(|proof| proof.book.take());
         let work = cx.background_spawn(async move {
+            drop(old);
             let book = Arc::new(preview.book()?);
             let page = book
                 .page_at(index, &cancel, compact)
@@ -198,9 +204,10 @@ impl Pages {
                 .map(|s| [s.width * 96. / 72., s.height * 96. / 72.])
                 .collect();
             let n = index.min(page.count - 1);
-            let cache = std::collections::HashMap::from([(n, (compact, Raster::decode(page)?))]);
+            let cache =
+                std::collections::HashMap::from([(n, (compact, 3072, Raster::decode(page)?))]);
             Ok(Proof {
-                book,
+                book: Some(book),
                 map,
                 aligned,
                 sizes,
@@ -246,6 +253,13 @@ impl Pages {
     }
 
     fn position(&self) -> (usize, f32) {
+        if let Some((n, _)) = self.pin
+            && n == self.index
+            && let Some(p) = &self.proof
+            && p.strip.restore((n, 0.)) >= self.offset() - 0.1
+        {
+            return (n, 0.);
+        }
         self.proof
             .as_ref()
             .map_or(self.saved, |p| p.strip.position(self.offset()))
@@ -255,6 +269,9 @@ impl Pages {
         let Some(proof) = &mut self.proof else { return };
         proof.strip = flow::Strip::new(&proof.sizes, self.viewport, self.zoom);
         let y = proof.strip.restore(position);
+        if self.pin.is_some() || (position.1 == 0. && position.0 > 0) {
+            self.pin = Some((position.0.min(proof.sizes.len() - 1), y));
+        }
         self.scroll
             .set_offset(point(self.scroll.offset().x, px(-y)));
         self.index = position.0.min(proof.sizes.len() - 1);
@@ -276,6 +293,7 @@ impl Pages {
         {
             self.index = index;
             let y = p.strip.restore((index, 0.));
+            self.pin = Some((index, y));
             self.scroll
                 .set_offset(point(self.scroll.offset().x, px(-y)));
             cx.notify();
@@ -367,7 +385,7 @@ impl Pages {
                     .h(px(cell.height))
                     .shadow_md()
                     .bg(rgb(0xffffff));
-                if let Some((_, raster)) = proof.cache.get(&n) {
+                if let Some((_, _, raster)) = proof.cache.get(&n) {
                     page.child(
                         img(raster.for_display(cell.width, self.device_scale).clone()).size_full(),
                     )

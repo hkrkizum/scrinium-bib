@@ -83,6 +83,7 @@ impl Pages {
         );
         self.scroll.set_offset(point(x, y));
         self.index = n;
+        self.pin = Some((n, -f32::from(y)));
         true
     }
 

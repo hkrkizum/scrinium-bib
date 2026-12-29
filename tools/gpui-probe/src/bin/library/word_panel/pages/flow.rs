@@ -91,6 +91,18 @@ impl Strip {
         current
     }
 
+    // Keep the page explicitly requested, even when the scroll view clamps
+    // the last few pages to the same offset at a low zoom level.
+    pub(crate) fn preferred(&self, y: f32, height: f32, pin: Option<(usize, f32)>) -> usize {
+        if let Some((n, requested)) = pin
+            && (y - requested.min((self.height - height).max(0.))).abs() < 1.
+            && self.visible(y, height).contains(&n)
+        {
+            return n;
+        }
+        self.current(y, height)
+    }
+
     pub(crate) fn position(&self, offset: f32) -> (usize, f32) {
         let n = self
             .cells
@@ -115,12 +127,7 @@ pub(crate) fn priorities(current: usize, visible: Range<usize>, count: usize) ->
         return vec![];
     }
     let mut order = vec![current];
-    order.extend(
-        visible
-            .clone()
-            .filter(|&n| n != current && n < count)
-            .take(7),
-    );
+    order.extend(visible.clone().filter(|&n| n != current && n < count));
     if visible.end < count {
         order.push(visible.end);
     }
@@ -180,5 +187,25 @@ mod tests {
             assert_eq!(number(input, 10), None);
         }
         assert_eq!(number("1", 0), None);
+    }
+
+    #[test]
+    fn explicit_page_wins_when_multiple_sheets_fit_at_the_end() {
+        let strip = Strip::new(&[[816., 1056.]; 4], [540., 900.], Zoom::Percent(25));
+        let y = strip.height - 900.;
+        assert_eq!(strip.current(y, 900.), 1);
+        assert_eq!(
+            strip.preferred(y, 900., Some((3, strip.restore((3, 0.))))),
+            3
+        );
+        assert_eq!(
+            strip.preferred(y, 900., Some((2, strip.restore((2, 0.))))),
+            2
+        );
+        assert_eq!(
+            strip.preferred(0., 900., Some((3, strip.restore((3, 0.))))),
+            0
+        );
+        assert_eq!(priorities(11, 0..12, 12).len(), 12);
     }
 }

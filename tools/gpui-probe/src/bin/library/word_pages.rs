@@ -51,7 +51,7 @@ pub(crate) fn worker() -> io::Result<()> {
     let document = engine::Layout::new(&bytes)?;
     drop(bytes);
     match index {
-        Some(index) => document.write_page(index, false, &mut output),
+        Some(index) => document.write_page(index, false, engine::MAX_SIDE, &mut output),
         None => document.write_pdf(&mut output),
     }
 }
@@ -107,6 +107,7 @@ impl Process {
         index: usize,
         cancel: &AtomicBool,
         compact: bool,
+        cap: u16,
     ) -> io::Result<Page> {
         let input = self.input.as_mut().ok_or(io::ErrorKind::BrokenPipe)?;
         guarded(&mut self.child, cancel, || {
@@ -117,6 +118,7 @@ impl Process {
                 bytes,
                 index,
                 compact,
+                cap,
             )
         })
     }
@@ -183,6 +185,18 @@ impl Book {
         cancel: &AtomicBool,
         compact: bool,
     ) -> io::Result<Page> {
+        self.sized(index, cancel, compact, engine::MAX_SIDE)
+    }
+
+    /// The cache can lower the long edge when many sheets share the screen.
+    /// Coordinates remain in points, independent of the raster resolution.
+    pub(crate) fn sized(
+        &self,
+        index: usize,
+        cancel: &AtomicBool,
+        compact: bool,
+        cap: u16,
+    ) -> io::Result<Page> {
         if self.bytes.len() > LIMIT {
             return Err(io::ErrorKind::InvalidInput.into());
         }
@@ -200,7 +214,7 @@ impl Book {
             Some(existing) => existing,
             None => slot.insert(Process::spawn("stream")?),
         };
-        let result = process.page(&self.bytes, index, cancel, compact);
+        let result = process.page(&self.bytes, index, cancel, compact, cap);
         if result.is_err() {
             *slot = None;
         }
