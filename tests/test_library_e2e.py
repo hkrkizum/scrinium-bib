@@ -275,6 +275,7 @@ def check_retired_commands(binary):
 def run():
     from test_font_e2e import exercise_font
     from test_licenses_e2e import exercise_licenses
+    from test_odt_drafts import exercise_odt
     from test_output_e2e import exercise_output
     from test_projects_e2e import exercise_projects
     from test_recovery_e2e import exercise_recovery, exercise_updates
@@ -308,6 +309,7 @@ def run():
         exercise_draft_panel(desktop, Path.home() / "add-in-free")
         exercise_find(desktop, Path.home() / "add-in-free")
         exercise_scroll(desktop, Path.home() / "add-in-free")
+        exercise_odt(desktop, Path.home() / "odt-draft")
         exercise_output(desktop)
         exercise_licenses(desktop)
         exercise_sidebar(desktop)

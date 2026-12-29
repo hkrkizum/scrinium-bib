@@ -106,6 +106,7 @@ def exercise_projects(desktop):
     print("Quarto project, restart, repeat copies, external edit and opt-out passed")
     existing_project(desktop)
     word_project(desktop)
+    word_project(desktop, "odt")
 
 
 def existing_project(desktop):
@@ -147,18 +148,23 @@ def existing_project(desktop):
     print("Existing BibTeX approval and append passed")
 
 
-def word_project(desktop):
-    """Copy into a Word destination without authorizing external file writes."""
+def word_project(desktop, kind="word"):
+    """Copy into a manuscript project without authorizing external file writes."""
     import os
     from unittest.mock import patch
 
     from test_library_e2e import Desktop, register
+    from test_odt_drafts import odt
     from test_word_drafts import write_draft
 
-    folder = desktop.db.parent / "word-copy"
+    folder = desktop.db.parent / f"{kind}-copy"
     folder.mkdir()
-    target = folder / "paper.docx"
-    write_draft(target)
+    if kind == "odt":
+        target = folder / "paper.odt"
+        target.write_bytes(odt())
+    else:
+        target = folder / "paper.docx"
+        write_draft(target)
     original = target.read_bytes()
     config = folder / "settings"
     with patch.dict(os.environ, SCRINIUM_CONFIG_DIR=str(config)):
@@ -201,6 +207,11 @@ def word_project(desktop):
             word.wait(
                 "Word project activation", lambda: catalog().get("active") == "Draft"
             )
+            # Persistence finishes before GPUI dismisses the dialog.
+            word.wait(
+                "manuscript dialog closed",
+                lambda: min(word.pixels(1013, 362, 8, 2)) > 175,
+            )
             if catalog()["projects"][0]["path"] != str(target):
                 raise AssertionError("Unexpected Word manuscript path")
             if target.read_bytes() != original:
@@ -213,8 +224,8 @@ def word_project(desktop):
             word.key("ctrl+shift+c")
             word.wait("Word citation copy", lambda: word.clipboard() == "[@Alpha]")
             project = catalog()["projects"][0]
-            if project["format"] != "word" or project["keys"] != ["Alpha"]:
+            if project["format"] != kind or project["keys"] != ["Alpha"]:
                 raise AssertionError("Clipboard copy skipped Word project registration")
             if target.read_bytes() != original:
                 raise AssertionError("Citation copy changed the manuscript")
-    print("Word manuscript project, restart and read-only citation copy passed")
+    print(f"{kind} manuscript project, restart and read-only citation copy passed")
