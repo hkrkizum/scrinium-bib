@@ -172,7 +172,7 @@ impl Panel {
             )
     }
 
-    fn comparison(&self) -> Div {
+    fn comparison(&self, cx: &Context<Self>) -> Div {
         let container = v_flex().gap_2().flex_1().min_h_0().w_full();
         let Some(comparison) = &self.comparison else {
             return container
@@ -188,6 +188,13 @@ impl Panel {
             .when(!self.session.current, |body| {
                 body.child(note(label("previous")).text_color(rgb(ACCENT)))
             })
+            .child(self.live_view(comparison, cx))
+    }
+
+    pub(super) fn pair(&self, comparison: &Comparison) -> Div {
+        v_flex()
+            .size_full()
+            .gap_2()
             .child(
                 h_flex()
                     .flex_1()
@@ -302,7 +309,7 @@ impl Render for Panel {
                         self.notice.clone(),
                     )),
             )
-            .child(self.comparison())
+            .child(self.comparison(cx))
             .child(self.outputs(cx))
     }
 }

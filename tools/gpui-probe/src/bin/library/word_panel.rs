@@ -1,6 +1,9 @@
 //! Local DOCX previews. Background tasks own the input snapshot, never the UI.
 
+mod details;
 mod export;
+mod live;
+mod reading;
 mod state;
 mod view;
 mod watch;
@@ -141,6 +144,8 @@ struct Panel {
     observed: Option<Observation>,
     watch: watch::Watch,
     comparison: Option<Comparison>,
+    live: Option<live::Live>,
+    details: details::Details,
     locked: bool,
     notice: String,
     failed: bool,
@@ -183,8 +188,7 @@ impl Panel {
                             .is_none_or(|p| p.to_string_lossy() != path)
                         {
                             this.source = None;
-                            this.session.invalidate();
-                            this.observed = None;
+                            this.reset_source();
                             this.notify(label("confirm-path"), false, cx);
                         }
                     }
@@ -208,6 +212,8 @@ impl Panel {
             observed: None,
             watch: watch::Watch::default(),
             comparison: None,
+            live: None,
+            details: details::Details::default(),
             locked: false,
             notice: String::new(),
             failed: false,
@@ -316,6 +322,9 @@ impl Panel {
                         this.path.update(cx, |input, cx| {
                             input.set_value(path.to_string_lossy().to_string(), window, cx)
                         });
+                        if this.source.as_ref() != Some(&path) {
+                            this.reset_source();
+                        }
                         this.source = Some(path);
                         this.read(Trigger::Changed, window, cx);
                     }
@@ -444,7 +453,7 @@ impl Panel {
                     Ok(None) => {}
                     Err(error) => {
                         this.observed = None;
-                        this.comparison = None;
+
                         this.notify(error, true, cx);
                     }
                     Ok(Some((stamp, result))) => {
@@ -455,7 +464,7 @@ impl Panel {
                                 if error == label("io") {
                                     this.observed = None;
                                 }
-                                this.comparison = None;
+
                                 return this.notify(error, true, cx);
                             }
                         };
@@ -466,6 +475,7 @@ impl Panel {
                             TextareaState::new(window, cx).default_value(preview.after.clone())
                         });
                         let blocked = preview.allowed.is_empty();
+                        this.install(&preview, window, cx);
                         this.comparison = Some(Comparison {
                             preview,
                             original,

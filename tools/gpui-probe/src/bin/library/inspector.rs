@@ -260,7 +260,8 @@ pub(super) struct Value {
     pub(super) value: String,
 }
 
-fn author_name(author: &Author) -> String {
+/// Format a saved author consistently in library and manuscript previews.
+pub(crate) fn author_name(author: &Author) -> String {
     match author {
         Author::Person { family, given } => [family.as_str(), given.as_str()]
             .into_iter()

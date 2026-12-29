@@ -2,6 +2,7 @@
 pub(crate) mod drafts;
 #[cfg(debug_assertions)]
 pub(crate) mod exercise;
+pub(crate) mod reading;
 use crate::{styles::catalog_dir, word_panel::label};
 use reference_citation::{
     catalog::Catalog,
@@ -36,6 +37,7 @@ impl Output {
 }
 
 pub(crate) struct Preview {
+    pub(crate) reading: Option<reading::Reading>,
     pub(crate) before: String,
     pub(crate) after: String,
     pub(crate) report: String,
@@ -193,6 +195,7 @@ fn prepare(
                 .len(),
         );
         return Ok(Preview {
+            reading: None,
             before,
             after,
             counts,
@@ -285,6 +288,7 @@ fn prepare(
         doc
     };
     Ok(Preview {
+        reading: None,
         doc: Some(doc),
         draft,
         before,
