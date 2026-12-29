@@ -81,7 +81,7 @@ impl Store {
             return Err(EXTERNAL);
         }
         let (path, _) = current.preview.take().ok_or(INVALID)?;
-        self.enroll(name, &path, format, Some(current))
+        self.enroll(name, &path, ProjectFormat::Quarto(format), Some(current))
     }
 
     // Keep local configuration, all libraries' export registrations, and
@@ -137,6 +137,11 @@ impl Project {
 
     /// Confirm a read-only report still refers to the last published bytes.
     pub(crate) fn verify_output(&self) -> Outcome<()> {
+        if self.is_word() {
+            return word::regular_docx(&self.path)
+                .then_some(())
+                .ok_or(word::MANUSCRIPT);
+        }
         unchanged(&self.path, &self.digest)
     }
 
@@ -151,7 +156,7 @@ impl Project {
         let mut seen = HashSet::new();
         self.all_keys().into_iter().all(|key| {
             quarto::valid_key(&key)
-                && seen.insert(if self.format == Format::BibTex {
+                && seen.insert(if self.format == ProjectFormat::Quarto(Format::BibTex) {
                     key.to_ascii_lowercase()
                 } else {
                     key
@@ -167,12 +172,14 @@ impl Project {
         if digest(current.as_bytes()) != self.digest {
             return Err(EXTERNAL);
         }
-        let original = existing::baseline(self.format, &current, seed.len).map_err(|_| LOCAL)?;
+        let original = existing::baseline(self.format.bibliography()?, &current, seed.len)
+            .map_err(|_| LOCAL)?;
         if digest(original.as_bytes()) != seed.digest
-            || existing::keys(self.format, &original).map_err(|_| LOCAL)? != seed.keys
+            || existing::keys(self.format.bibliography()?, &original).map_err(|_| LOCAL)?
+                != seed.keys
         {
             return Err(LOCAL);
         }
-        existing::merge(self.format, &original, &managed).map_err(|_| KEY)
+        existing::merge(self.format.bibliography()?, &original, &managed).map_err(|_| KEY)
     }
 }

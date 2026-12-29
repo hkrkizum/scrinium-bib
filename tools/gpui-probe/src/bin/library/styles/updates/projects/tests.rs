@@ -1,5 +1,6 @@
 mod lifecycle;
 mod seed;
+mod word;
 use super::super::EXTERNAL;
 use super::*;
 use crate::styles::model::samples;
