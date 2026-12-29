@@ -18,6 +18,9 @@ impl Draft {
     /// document keeps the original file digest for conflict detection. Its
     /// initial field displays show the markers for side-by-side review.
     pub fn bind(self, works: &HashMap<String, Work>) -> Result<Document> {
+        if self.scan.issues != 0 {
+            return Err(BAD);
+        }
         let sites = &self.scan.sites;
         if sites.is_empty() {
             return Err(Error::Unresolved);

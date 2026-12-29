@@ -1,0 +1,230 @@
+//! Keep decoded marker offsets independent of the visible text projection.
+//! A hidden run must not leak via a diagnostic or get spliced into a key.
+use super::{
+    BAD, Cut, DOC, Error, MAX_MARKER_BYTES, MAX_SITES, Parts, Range, Result, Scan, W, kind, marker,
+    package, visibility,
+};
+
+use roxmltree::Node;
+
+/// One visible body paragraph, including those in tables. Ranges are UTF-8
+/// byte offsets into this paragraph, not into the underlying XML or its runs.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Paragraph {
+    /// Decoded prose and unformatted markers, with hard breaks and tabs.
+    pub text: String,
+    /// Each marker range and its zero-based index in the draft's site list.
+    pub sites: Vec<(Range<usize>, usize)>,
+    /// Unsupported or malformed marker ranges. No partial rendering is final.
+    pub issues: Vec<Range<usize>>,
+}
+
+// Word often fragments even one key across runs, proofing marks, or several
+// text nodes in the same run. A matching interval may not cross a break,
+// bookmark, comment boundary, hyperlink, equation, drawing, or another field.
+struct Chunk<'a> {
+    element: Node<'a, 'a>,
+    range: Range<usize>,
+    visible_offset: Option<usize>,
+}
+
+fn check(nodes: &[Node<'_, '_>], chunks: &[Chunk<'_>]) -> Result<()> {
+    for chunk in chunks {
+        let t = chunk.element;
+        let r = t.parent_element().ok_or(BAD)?;
+        if kind(r) != "r"
+            || t.children().any(|c| !c.is_text())
+            || !r.parent_element().is_some_and(body_paragraph)
+        {
+            return Err(BAD);
+        }
+    }
+    let start = chunks.first().ok_or(BAD)?.element.range().end;
+    let end = chunks.last().ok_or(BAD)?.element.range().start;
+    let first = nodes.partition_point(|n| n.range().start < start);
+    for &n in nodes[first..].iter().take_while(|n| n.range().start < end) {
+        if !matches!(kind(n), "r" | "rPr" | "t" | "proofErr")
+            && !n.ancestors().any(|a| kind(a) == "rPr")
+        {
+            return Err(BAD);
+        }
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct Line<'a> {
+    raw: String,
+    chunks: Vec<Chunk<'a>>,
+    visible: Option<Paragraph>,
+}
+
+impl<'a> Line<'a> {
+    fn append(&mut self, node: Node<'a, 'a>, visible: bool) {
+        let start = self.raw.len();
+        for child in node.children().filter(|c| c.is_text()) {
+            self.raw.push_str(child.text().unwrap_or_default());
+        }
+        let visible_offset = visible.then(|| {
+            if let Some(p) = &mut self.visible {
+                let offset = p.text.len();
+                p.text.push_str(&self.raw[start..]);
+                offset
+            } else {
+                start
+            }
+        });
+        self.chunks.push(Chunk {
+            element: node,
+            range: start..self.raw.len(),
+            visible_offset,
+        });
+    }
+
+    fn finish(
+        &mut self,
+        nodes: &[Node<'_, '_>],
+        scan: &mut Scan,
+        preview: Option<&mut Vec<Paragraph>>,
+        main: bool,
+    ) -> Result<()> {
+        let mut offset = 0;
+        while let Some(index) = self.raw[offset..].find("[@") {
+            if !main {
+                return Err(BAD);
+            }
+            let start = offset + index;
+            // If a closing bracket is missing, resync at the next opening
+            // bracket. Never rescan the remaining text for every bad marker.
+            let boundary = self.raw[start + 2..]
+                .find(['[', ']'])
+                .map_or(self.raw.len(), |i| start + 2 + i);
+            let closed = self.raw.as_bytes().get(boundary) == Some(&b']');
+            let end = boundary + usize::from(closed);
+            if scan.sites.len() + scan.issues >= MAX_SITES || end - start > MAX_MARKER_BYTES {
+                return Err(Error::TooLarge);
+            }
+            let first = self.chunks.partition_point(|c| c.range.end <= start);
+            let last = self.chunks.partition_point(|c| c.range.start < end);
+            let chunks = &self.chunks[first..last];
+            if chunks.iter().any(|c| c.visible_offset.is_none()) {
+                return Err(BAD);
+            }
+            let project = |c: &Chunk<'_>, at: usize| -> Result<usize> {
+                Ok(c.visible_offset.ok_or(BAD)? + (at - c.range.start))
+            };
+            let range = project(chunks.first().ok_or(BAD)?, start)?
+                ..project(chunks.last().ok_or(BAD)?, end)?;
+            let parsed = if closed {
+                check(nodes, chunks).and_then(|()| marker(&self.raw[start..end]))
+            } else {
+                Err(BAD)
+            };
+            offset = end;
+            let Ok(site) = parsed else {
+                self.visible.as_mut().ok_or(BAD)?.issues.push(range);
+                scan.issues += 1;
+                continue;
+            };
+            for (i, chunk) in chunks.iter().enumerate() {
+                let local = start.saturating_sub(chunk.range.start)
+                    ..(end.min(chunk.range.end) - chunk.range.start);
+                scan.cuts.push(Cut {
+                    element: chunk.element.range().start,
+                    local,
+                    insert: (i == 0).then_some(scan.sites.len()),
+                });
+            }
+            if let Some(p) = &mut self.visible {
+                p.sites.push((range, scan.sites.len()));
+            }
+            scan.sites.push(site);
+        }
+        if let (Some(lines), Some(p)) = (preview, self.visible.take()) {
+            lines.push(p);
+        }
+        self.raw.clear();
+        self.chunks.clear();
+        Ok(())
+    }
+}
+
+fn body_paragraph(p: Node<'_, '_>) -> bool {
+    kind(p) == "p"
+        && p.ancestors()
+            .skip(1)
+            .find(|&n| !matches!(kind(n), "tc" | "tr" | "tbl"))
+            .is_some_and(|body| {
+                kind(body) == "body" && body.parent_element() == Some(p.document().root_element())
+            })
+}
+
+fn body_run(node: Node<'_, '_>) -> bool {
+    let Some(run) = node.parent_element().filter(|&n| kind(n) == "r") else {
+        return false;
+    };
+    let mut parent = run.parent_element();
+    if let Some(link) = parent.filter(|&n| kind(n) == "hyperlink") {
+        parent = link.parent_element();
+    }
+    parent.is_some_and(body_paragraph)
+}
+
+pub(super) fn scan(parts: &Parts, mut preview: Option<&mut Vec<Paragraph>>) -> Result<Scan> {
+    let styles = visibility::Visibility::read(parts)?;
+    let mut scan = Scan::default();
+    for path in parts
+        .keys()
+        .filter(|p| p.starts_with("word/") && p.ends_with(".xml"))
+    {
+        let doc = package::parse(package::text(parts, path)?)?;
+        let nodes = doc
+            .descendants()
+            .filter(|n| n.is_element())
+            .collect::<Vec<_>>();
+        let hidden = styles.owners(&nodes);
+        let main = path == DOC;
+        let collect = main && preview.is_some();
+        let mut line = Line::default();
+        let mut current = None;
+        let mut in_field = false;
+        for &node in &nodes {
+            let name = kind(node);
+            if name == "fldChar" {
+                in_field = node.attribute((W, "fldCharType")) != Some("end");
+                continue;
+            }
+            // Layout-only elements may add visible space, but they must
+            // never split a marker differently in the strict scanner.
+            if collect && matches!(name, "tab" | "br" | "cr") {
+                if !in_field
+                    && body_run(node)
+                    && !styles.unsafe_text(node, &hidden)
+                    && let Some(p) = &mut line.visible
+                {
+                    p.text.push(if name == "tab" { '\t' } else { '\n' });
+                }
+                continue;
+            }
+            if name != "t" && !(collect && body_paragraph(node)) {
+                continue;
+            }
+            let parent = node.ancestors().find(|&a| kind(a) == "p");
+            if current != parent {
+                line.finish(&nodes, &mut scan, preview.as_deref_mut(), main)?;
+                current = parent;
+                if collect && parent.is_some_and(body_paragraph) {
+                    line.visible = Some(Paragraph::default());
+                }
+            }
+            if name == "t" {
+                line.append(
+                    node,
+                    !in_field && body_run(node) && !styles.unsafe_text(node, &hidden),
+                );
+            }
+        }
+        line.finish(&nodes, &mut scan, preview.as_deref_mut(), main)?;
+    }
+    Ok(scan)
+}

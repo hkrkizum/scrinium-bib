@@ -137,3 +137,6 @@ mod output;
 
 #[path = "draft/complex.rs"]
 mod complex;
+
+#[path = "draft/preview.rs"]
+mod preview;
