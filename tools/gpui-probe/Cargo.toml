@@ -119,8 +119,6 @@ clipboard-win = { optional = true, version = "=5.5.0" }
 # WordCraft PDF export relies on the upstream font subsetter fixes.
 citationberg = { git = "https://github.com/typst/citationberg", rev = "06a591e2f237d25e1dfdedac3f3d1494c496c52d" }
 krilla       = { git = "https://github.com/storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
-# RUSTSEC-2026-0724: remove once AccessKit and ashpd support a fixed upstream.
-zbus = { path = "../../third_party/zbus" }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-zbus = { default-features = false, features = ["async-io"], version = "5.19" }
+zbus = { default-features = false, features = ["async-io"], version = "5.19.2" }

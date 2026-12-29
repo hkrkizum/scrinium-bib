@@ -118,26 +118,31 @@ class Notices(unittest.TestCase):
             dict(notices.port_notices(pkg))["hayro-jpeg2000 0.3.5 - OpenJPEG"],
         )
 
-    def test_vendored_linux_dbus_license_is_included(self):
-        root = notices.HERE.parents[1] / "third_party/zbus"
-        pkg = {
-            "id": "zbus@5.19.0",
-            "name": "zbus",
-            "version": "5.19.0",
-            "source": None,
-            "manifest_path": str(root / "Cargo.toml"),
-            "targets": [{"kind": ["lib"]}],
-            "license": "MIT",
-            "license_file": None,
-        }
-        graph = {
-            "resolve": {"root": pkg["id"], "nodes": [{"id": pkg["id"], "deps": []}]},
-            "packages": [pkg],
-        }
-        self.assertEqual(
-            dict(notices.entries(graph)).get("zbus 5.19.0 - MIT"),
-            (root / "LICENSE").read_text(encoding="utf-8"),
-        )
+    def test_linux_dbus_license_is_included_from_registry(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "LICENSE").write_text("Upstream D-Bus MIT")
+            pkg = {
+                "id": "zbus@5.19.2",
+                "name": "zbus",
+                "version": "5.19.2",
+                "source": "registry+https://github.com/rust-lang/crates.io-index",
+                "manifest_path": str(root / "Cargo.toml"),
+                "targets": [{"kind": ["lib"]}],
+                "license": "MIT",
+                "license_file": None,
+            }
+            graph = {
+                "resolve": {
+                    "root": pkg["id"],
+                    "nodes": [{"id": pkg["id"], "deps": []}],
+                },
+                "packages": [pkg],
+            }
+            self.assertIn(
+                "Upstream D-Bus MIT",
+                dict(notices.entries(graph))["zbus 5.19.2 - MIT"],
+            )
 
     def test_dll_adds_its_own_versions_without_repeating_shared_crates(self):
         def graph(version):

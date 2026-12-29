@@ -8,7 +8,6 @@ fn main() -> Result<(), String> {
             "supplemental.json",
             "../../LICENSE",
             "../../third_party/licenses",
-            "../../third_party/zbus/LICENSE",
             "../../crates/reference-citation/assets/NOTICE.txt",
         ] {
             println!("cargo:rerun-if-changed={input}");
