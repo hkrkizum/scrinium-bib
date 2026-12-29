@@ -41,7 +41,7 @@ pub(crate) struct Reading {
     pub(crate) body: Arc<Body>,
     pub(crate) bibliography: Arc<Body>,
     pub(crate) sites: Vec<Vec<(String, ReferenceId)>>,
-    pub(crate) issues: Vec<(usize, String)>,
+    pub(crate) issues: Vec<(usize, Range<usize>, String)>,
 }
 
 impl Reading {
@@ -82,7 +82,7 @@ impl Reading {
                         }
                     }
                 });
-                issues.extend(errors.into_iter().map(|e| (n, e)));
+                issues.extend(errors.into_iter().map(|(r, e)| (n, r, e)));
                 p
             })
             .collect();
@@ -162,7 +162,7 @@ fn inline(
     rendered: Option<&Rendered>,
     known: &[bool],
     mut record: impl FnMut(usize, Range<usize>),
-) -> (Paragraph, Vec<String>) {
+) -> (Paragraph, Vec<(Range<usize>, String)>) {
     if p.sites.is_empty() && p.issues.is_empty() && p.styles.is_empty() {
         return (
             Paragraph {
@@ -196,7 +196,7 @@ fn inline(
                 } else {
                     "marker-error"
                 });
-                errors.push(format!("{why}  {text}"));
+                errors.push((before..before + text.len(), format!("{why}  {text}")));
             }
             let start = out.text.len();
             out.text.push_str(text);
@@ -366,6 +366,8 @@ mod tests {
         let (out, issues) = inline(p, None, &[true, false], |_, _| {});
         assert_eq!(out.text, "[@A] [@?] [@B]");
         assert_eq!(issues.len(), 2);
+        assert_eq!(issues[0].0, 5..9);
+        assert_eq!(issues[1].0, 10..14);
         assert_eq!(out.spans[0].site, Some(0));
         assert!(out.spans[1..].iter().all(|s| s.error && s.site.is_none()));
     }

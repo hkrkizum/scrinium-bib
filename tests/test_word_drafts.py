@@ -293,6 +293,21 @@ def exercise_draft_panel(desktop, root):
         desktop.wait("newly missing work", lambda: contains("@NotInProject"))
         desktop.click(290, 20)
         desktop.wait("two localized diagnostics", lambda: ink(44, 217))
+        desktop.click(1560, 196)
+
+        def error_on_paper():
+            data = desktop.pixels(310, 428, 210, 124)
+            return (
+                sum(
+                    r > 235 and 160 < g < 216 and abs(g - b) < 12
+                    for r, g, b in zip(data[::3], data[1::3], data[2::3], strict=True)
+                )
+                > 120
+            )
+
+        desktop.wait("unresolved marker on the paper", error_on_paper)
+        desktop.click(290, 20)
+        desktop.wait("diagnostics revisited", lambda: ink(44, 217))
         desktop.click(154, 197)
         desktop.wait("jump to highlighted paragraph", lambda: ink(487, 172, 172))
         desktop.click(154, 20)

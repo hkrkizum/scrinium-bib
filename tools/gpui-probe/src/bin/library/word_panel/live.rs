@@ -297,7 +297,8 @@ impl Panel {
                                 };
                                 range
                                     .filter_map(|idx| {
-                                        let (n, reason) = data.issues.get(idx)?;
+                                        let (n, range, reason) = data.issues.get(idx)?;
+                                        let range = range.clone();
                                         let n = *n;
                                         let page = Button::new(("page-issue", idx))
                                             .small()
@@ -307,14 +308,7 @@ impl Panel {
                                             .on_click(cx.listener(move |panel, _, _, cx| {
                                                 panel.details = details::Details::default();
                                                 panel.switch(Tab::Pages, cx);
-                                                let range = panel
-                                                    .comparison
-                                                    .as_ref()
-                                                    .and_then(|c| c.preview.reading.as_ref())
-                                                    .and_then(|d| d.body.paragraphs.get(n))
-                                                    .and_then(|p| p.spans.iter().find(|s| s.error))
-                                                    .map(|s| s.range.clone());
-                                                panel.pages.seek(n, range);
+                                                panel.pages.seek(n, Some(range.clone()));
                                             }));
                                         Some(
                                             h_flex()
