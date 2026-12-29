@@ -7,7 +7,7 @@ use std::{collections::HashMap, io::Read};
 use zip::ZipArchive;
 
 const LIB: &str = "1234567890abcdef1234567890abcdef";
-const NLM: &str = "http://www.zotero.org/styles/nlm-citation-sequence";
+pub(super) const NLM: &str = "http://www.zotero.org/styles/nlm-citation-sequence";
 const B: &str = "http://schemas.openxmlformats.org/officeDocument/2006/bibliography";
 const RELS: &str = "word/_rels/document.xml.rels";
 
@@ -33,7 +33,7 @@ fn work(id: i64, lib: &str) -> Result<Work, &'static str> {
     Work::new(lib, &reference)
 }
 
-fn library() -> Result<HashMap<String, Work>, &'static str> {
+pub(super) fn library() -> Result<HashMap<String, Work>, &'static str> {
     Ok(HashMap::from([
         ("Alias-A".into(), work(7, LIB)?),
         ("B".into(), work(3, LIB)?),
@@ -41,7 +41,7 @@ fn library() -> Result<HashMap<String, Work>, &'static str> {
     ]))
 }
 
-fn part(path: &Path, name: &str) -> Result<String, Box<dyn std::error::Error>> {
+pub(super) fn part(path: &Path, name: &str) -> Result<String, Box<dyn std::error::Error>> {
     let mut zip = ZipArchive::new(fs::File::open(path)?)?;
     let mut data = String::new();
     zip.by_name(name)?.read_to_string(&mut data)?;

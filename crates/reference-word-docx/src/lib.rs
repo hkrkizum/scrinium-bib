@@ -6,6 +6,7 @@ mod package;
 pub mod review;
 mod state;
 
+use self::fields::Output;
 use reference_word::xml;
 use sha2::{Digest, Sha256};
 use std::{
@@ -190,17 +191,38 @@ impl Document {
     pub fn csl_copy(&self, destination: &Path, rendered: &Rendered, state: &str) -> Result<()> {
         self.verify()?;
         let mut parts = self.parts.clone();
-        let info = fields::rewrite(&mut parts, &self.spans, Some(rendered))?;
+        let info = fields::rewrite(&mut parts, &self.spans, Output::Locked(rendered))?;
         self.state.update(&mut parts, &info, state)?;
         package::publish(self, destination, &parts)
+    }
+
+    /// Display a formatted draft with editable Word fields. Word may apply
+    /// its own bibliography style the next time those fields are updated.
+    pub fn word_rendered_copy(&self, destination: &Path, rendered: &Rendered) -> Result<()> {
+        self.verify()?;
+        if self.inventory.state.is_some() {
+            return Err(Error::Unsupported);
+        }
+        let mut parts = self.parts.clone();
+        fields::rewrite(&mut parts, &self.spans, Output::Editable(rendered))?;
+        package::publish(self, destination, &parts)
+    }
+
+    /// Freeze the selected style directly, without exposing an intermediate file.
+    pub fn submission_rendered_copy(&self, destination: &Path, rendered: &Rendered) -> Result<()> {
+        self.freeze(destination, Some(rendered))
     }
 
     /// Freeze the existing display. Remove only owned fields, source records
     /// and Scrinium snapshot parts. Other document metadata is left untouched.
     pub fn submission_copy(&self, destination: &Path) -> Result<()> {
+        self.freeze(destination, None)
+    }
+
+    fn freeze(&self, destination: &Path, rendered: Option<&Rendered>) -> Result<()> {
         self.verify()?;
         let mut parts = self.parts.clone();
-        fields::rewrite(&mut parts, &self.spans, None)?;
+        fields::rewrite(&mut parts, &self.spans, Output::Static(rendered))?;
         self.state.remove(&mut parts)?;
         package::publish(self, destination, &parts)
     }

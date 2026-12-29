@@ -115,3 +115,22 @@ fn rejects_unsafe_boundaries_and_markers_in_secondary_stories() -> Test {
 
 #[path = "draft/binding.rs"]
 mod binding;
+
+#[test]
+fn enforces_the_same_group_size_as_word_copy() -> Test {
+    use reference_word_docx::draft::MAX_GROUP;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("paper.docx");
+    for count in [MAX_GROUP, MAX_GROUP + 1] {
+        let keys = (1..=count)
+            .map(|n| format!("@K{n}"))
+            .collect::<Vec<_>>()
+            .join("; ");
+        draft(&path, &paragraph(&format!("[{keys}]")), &[])?;
+        assert_eq!(Draft::open(&path).is_ok(), count == MAX_GROUP);
+    }
+    Ok(())
+}
+
+#[path = "draft/output.rs"]
+mod output;

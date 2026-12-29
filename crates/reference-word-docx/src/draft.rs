@@ -15,6 +15,8 @@ const BAD: Error = Error::Unsupported;
 const MAX_SITES: usize = 10_000;
 /// Maximum project references in one native Word CITATION group.
 pub const MAX_GROUP: usize = 20;
+/// Maximum UTF-8 length of one bracketed citation, including delimiters.
+pub const MAX_MARKER_BYTES: usize = 8192;
 
 /// One marker in reading order, before project resolution.
 #[derive(Debug, Clone, Eq, PartialEq)]
@@ -179,7 +181,7 @@ fn paragraph(
         }
         let start = offset + index;
         let end = start + text[start..].find(']').ok_or(BAD)? + 1;
-        if scan.sites.len() >= MAX_SITES || end - start > 8192 {
+        if scan.sites.len() >= MAX_SITES || end - start > MAX_MARKER_BYTES {
             return Err(Error::TooLarge);
         }
         let first = chunks.partition_point(|c| c.range.end <= start);
