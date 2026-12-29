@@ -56,12 +56,23 @@ impl ProjectFormat {
     }
 }
 
+pub(super) fn opening_error(error: reference_word_docx::Error) -> &'static str {
+    use reference_word_docx::Error;
+    match error {
+        Error::Foreign => "project-word-managed",
+        Error::TooLarge => "project-document-large",
+        Error::Unsupported => "project-document-unsupported",
+        Error::Invalid => "project-document-invalid",
+        _ => MANUSCRIPT,
+    }
+}
+
 /// Create and activate a read-only manuscript project. Check the package once at enrollment.
 /// Copies thereafter only check the input path; the formatter independently
 /// opens each saved revision and verifies it before producing an output.
 pub(crate) fn create_manuscript(db: &Path, name: &str, path: &Path) -> Outcome<Catalog> {
     let format = ProjectFormat::manuscript(path).ok_or(MANUSCRIPT)?;
-    let doc = reference_word_docx::Document::open(path).map_err(|_| MANUSCRIPT)?;
+    let doc = reference_word_docx::Document::open(path).map_err(opening_error)?;
     let info = doc.inventory();
     if !info.citations.is_empty()
         || info.bibliography.is_some()

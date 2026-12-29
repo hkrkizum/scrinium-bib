@@ -89,7 +89,10 @@ project-word-path	編集用の原稿（.docx または .odt）
 project-word-hint	参照から原稿を選ぶか，ファイルの絶対パスを入力
 project-word-note	Ctrl+Shift+C で仮引用をコピーし，原稿に貼り付けて保存します。［執筆先］の［原稿プレビュー］で整形結果を確認できます。元の原稿は変更しません。
 project-word-path-error	原稿を開けません。.docx または .odt のファイルを選び，アクセス権や文書の保護を確認してください。
-project-word-managed	引用フィールドや資料を含まない編集用の原稿を選んでください。整形済みの DOCX は［引用・文献表］から開けます。
+project-document-unsupported	未対応の内容があります。変更履歴，保護，外部ファイルへのリンクや特殊なフィールドを確認してください。
+project-document-large	原稿のサイズまたは構成要素の数が処理上限を超えています。
+project-document-invalid	原稿のファイル構造を読み取れません。Word または Writer で開き，別名で保存したファイルを試してください。
+project-word-managed	旧 Writer 拡張などの引用管理情報があります。仮引用を使った原稿を選んでください。整形済みの DOCX は［引用・文献表］から開けます。
 project-word-copy	文献を登録して仮引用をコピー  Ctrl+Shift+C
 project-word-added	文献を登録し，原稿に貼り付ける仮引用をコピーしました。
 project-word-open	原稿プレビュー…

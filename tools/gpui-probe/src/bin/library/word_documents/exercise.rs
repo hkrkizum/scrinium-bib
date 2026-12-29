@@ -41,6 +41,15 @@ pub(crate) fn draft(path: &Path, dir: &Path) -> Check {
     if result.text != "[@Alpha; @Beta]" {
         return Err("Copy produced different project keys".into());
     }
+    let failed = target.inspect(target.current()?, "missing-test-style", "en-US")?;
+    if !failed.unformatted()
+        || !failed.allowed.is_empty()
+        || failed.report.contains(label("odt-info"))
+        || failed.report.contains(label("draft-info"))
+        || failed.after != label("format-error")
+    {
+        return Err("A formatting failure must not report a successful draft".into());
+    }
     let preview = read()?;
     if preview.unformatted()
         || preview.counts != (3, 2)
@@ -79,6 +88,12 @@ pub(crate) fn draft(path: &Path, dir: &Path) -> Check {
     let odt = catalog
         .active()
         .is_some_and(|p| p.format == projects::ProjectFormat::Odt);
+    if !preview
+        .report
+        .contains(label(if odt { "odt-info" } else { "draft-info" }))
+    {
+        return Err("A formatted draft should name the export format".into());
+    }
     let output_types: &[Output] = if odt {
         &[Output::Odt, Output::Pdf]
     } else {

@@ -290,3 +290,21 @@ fn odt_project_registers_keys_locally_and_never_writes_the_source() -> Test {
     );
     Ok(())
 }
+
+#[test]
+fn manuscript_registration_distinguishes_unreadable_managed_and_unsupported_documents() {
+    use super::super::word::opening_error;
+    use crate::styles::text::label;
+    use reference_word_docx::Error;
+
+    for (error, key) in [
+        (Error::Foreign, "project-word-managed"),
+        (Error::TooLarge, "project-document-large"),
+        (Error::Unsupported, "project-document-unsupported"),
+        (Error::Io, "project-word-path-error"),
+        (Error::Invalid, "project-document-invalid"),
+    ] {
+        assert_eq!(opening_error(error), key);
+        assert_ne!(label(key), key);
+    }
+}

@@ -218,23 +218,16 @@ fn prepare(
     let counts = (info.citations.len(), review.references.len());
     let mut report = Vec::new();
     let mut allowed = Vec::new();
-    if binding.is_some() {
-        report.push(
-            label(if doc.is_odt() {
-                "odt-info"
-            } else {
-                "draft-info"
-            })
-            .to_string(),
-        );
-    } else if let Some(previous) = &review.previous {
-        report.push(label("snapshot").to_string());
-        if previous.id != style || previous.locale != locale {
-            report.push(label("rev-changed").into());
+    if binding.is_none() {
+        if let Some(previous) = &review.previous {
+            report.push(label("snapshot").to_string());
+            if previous.id != style || previous.locale != locale {
+                report.push(label("rev-changed").into());
+            }
+        } else {
+            report.push(label("native").to_string());
+            allowed.push(Output::WordStandard);
         }
-    } else {
-        report.push(label("native").to_string());
-        allowed.push(Output::WordStandard);
     }
     if binding.is_none() && info.bibliography.is_none() {
         report.push(label("bib-missing").into());
@@ -261,6 +254,16 @@ fn prepare(
         });
     let (layout, after) = match layout {
         Ok(layout) => {
+            if binding.is_some() {
+                report.push(
+                    label(if doc.is_odt() {
+                        "odt-info"
+                    } else {
+                        "draft-info"
+                    })
+                    .to_string(),
+                );
+            }
             let r = &layout.rendered;
             let after = comparison(
                 r.citations.iter().map(|runs| plain(runs)),
