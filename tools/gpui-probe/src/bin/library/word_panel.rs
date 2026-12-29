@@ -456,7 +456,6 @@ impl Panel {
                     Ok(None) => {}
                     Err(error) => {
                         this.observed = None;
-
                         this.notify(error, true, cx);
                     }
                     Ok(Some((stamp, result))) => {
@@ -467,7 +466,6 @@ impl Panel {
                                 if error == label("io") {
                                     this.observed = None;
                                 }
-
                                 return this.notify(error, true, cx);
                             }
                         };
@@ -478,17 +476,19 @@ impl Panel {
                             TextareaState::new(window, cx).default_value(preview.after.clone())
                         });
                         let blocked = preview.allowed.is_empty();
+                        let status = match &preview.reading {
+                            Some(r) if !r.issues.is_empty() => "check-diagnostics",
+                            Some(r) if r.sites.is_empty() => "draft-empty",
+                            _ if blocked => "unavailable",
+                            _ => "ready",
+                        };
                         this.install(&preview, window, cx);
                         this.comparison = Some(Comparison {
                             preview,
                             original,
                             formatted,
                         });
-                        this.notify(
-                            label(if blocked { "unavailable" } else { "ready" }),
-                            blocked,
-                            cx,
-                        );
+                        this.notify(label(status), blocked, cx);
                     }
                 }
             });

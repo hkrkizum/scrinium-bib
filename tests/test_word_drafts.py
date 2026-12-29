@@ -170,6 +170,15 @@ def exercise_draft_panel(desktop, root):
         desktop.wait("current draft", lambda: contains("Alpha sample"))
         if path.read_bytes() != original:
             raise AssertionError("Opening the comparison changed the document")
+        # A truncated save must keep the last comparison and its screen
+        # position but freeze all publication until a valid replacement.
+        path.write_bytes(b"PK")
+        desktop.wait(
+            "stale preview blocked", lambda: min(desktop.pixels(18, 854, 3, 3)) > 100
+        )
+        time.sleep(0.5)
+        if min(desktop.pixels(72, 241, 3, 3)) > 65 or not contains("Alpha sample"):
+            raise AssertionError("Last good comparison disappeared or moved")
         saved = root / "new-revision.docx"
         write_draft(
             saved,

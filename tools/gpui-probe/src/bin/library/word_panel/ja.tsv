@@ -17,7 +17,7 @@ fields	引用箇所
 works	文献
 before	原稿の表示
 after	選択したスタイルの見本
-previous	前回のプレビューです。最新の表示を確認してから保存してください。
+previous	前回のプレビューを表示中です。保存は停止しています。
 empty	原稿を読み込むと，引用と文献一覧の整形前後を比較できます。
 copies	原稿を上書きせず，新しいファイルに保存します。出力できる形式は原稿の状態によって変わります。
 csl	CSL 整形版
@@ -114,3 +114,4 @@ pdf	PDF
 pdf-tip	WordCraft で投稿用の内容を PDF に保存します。改ページは Word と異なる場合があります。
 pdf-saved	PDF を保存しました。
 pdf-error	WordCraft で PDF に変換できません。元の原稿を確認してください。
+check-diagnostics	［診断］から問題の段落に移動できます。仮引用を修正するまで書き出しを停止します。

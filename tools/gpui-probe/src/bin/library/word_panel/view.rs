@@ -184,11 +184,7 @@ impl Panel {
                 .bg(rgb(0xf5f8fa))
                 .child(note(label("empty")));
         };
-        container
-            .when(!self.session.current, |body| {
-                body.child(note(label("previous")).text_color(rgb(ACCENT)))
-            })
-            .child(self.live_view(comparison, cx))
+        container.child(self.live_view(comparison, cx))
     }
 
     pub(super) fn pair(&self, comparison: &Comparison) -> Div {
@@ -313,7 +309,11 @@ impl Render for Panel {
                     .text_size(px(13.))
                     .child(gpui_kit::base::SelectableText::new(
                         "word-notice",
-                        self.notice.clone(),
+                        if self.comparison.is_some() && !self.session.current {
+                            format!("{}  {}", label("previous"), self.notice)
+                        } else {
+                            self.notice.clone()
+                        },
                     )),
             )
             .child(self.comparison(cx))
