@@ -279,6 +279,19 @@ cargo run --locked --manifest-path tools/gpui-probe/Cargo.toml
 
 Windows ネイティブでの GPU・IME・Word COM の確認は別途行います。WSL2 での描画結果と未検証項目は[開発環境の検証記録](internal/environment.md)にまとめています。
 
+## アドインなしの DOCX 執筆を検査する
+
+[執筆手順](writing-ja.md#保存した-docx-を整形する) · [開発計画](internal/v0.9.x-plan-ja.md) · [WordCraft の評価](internal/docx-25-results-ja.md)
+
+`cargo nextest run --locked -p reference-word-docx` で仮引用の解析と書き出しを検査します。`mise run library:e2e` は仮想画面で Word プロジェクトの登録，再起動，引用のコピー，未解決キーの修正とプレビューの更新を試します。[独立した XML 検査](../tests/test_word_drafts.py) は，デバッグ版が出力した 3 形式の表示，引用順，識別情報とフィールドのロックを確認します。どちらも Office は不要です。
+
+LibreOffice がある場合は次の追加試験で，Writer が作成した DOCX を処理し，各形式を再度 Writer で開きます。試験専用の一時プロファイルを使用します。必要に応じて `--soffice` で実行ファイルを指定してください。
+
+```sh
+mise run library:build
+python3 tests/test_word_drafts.py tools/gpui-probe/target/debug/scrinium-bib
+```
+
 ## Word 連携の試作を検査する
 
 対象は Windows 11 x64 とデスクトップ版 Word x64 です。**試験版は文書の内容を変更できます。** 実機の受入試験は進行中です。通常のアプリや配布用 ZIP には試作用 DLL を含めていません。[検証記録と制約](internal/word-20-results-ja.md)も確認してください。
@@ -342,7 +355,7 @@ v0.6.5 以降は通常配布版でも「引用・文献表」→「Word 原稿�
 
 引用を編集できる状態で共有するには，Scrinium で Word 標準の引用を挿入した原稿を CSL 整形前の状態で開き，「Word 標準 DOCX」を選びます。保存名の候補は `原稿名-word-standard.docx` です。元の引用フィールド，文献一覧，文書内の資料をそのまま残します。ロック済みの整形版や他社製の引用が混在した原稿は対象外です。
 
-出力と自動試験には Word も EndNote も不要です。Word の正式対応には実機での AT-05・06 が必要です。[AT-07 の EndNote 変換手順](internal/word-21-results-ja.md)は任意の互換性検証用で，リリース条件には含めません。
+出力と自動試験には Word も EndNote も不要です。COM アドインの正式対応には実機での AT-05・06 が必要です。[AT-07 の EndNote 変換手順](internal/word-21-results-ja.md)は任意の互換性検証用で，リリース条件には含めません。
 
 `mise run library:e2e` は独立した仮想画面で原稿の比較と文献の選択を試し，合成 DOCX からの複製と書誌の出力を検査します。GUI の操作を省いて複製処理だけを確認するには，次のコマンドを使います。
 
