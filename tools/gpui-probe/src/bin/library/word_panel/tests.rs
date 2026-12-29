@@ -1,6 +1,48 @@
 use super::*;
 
 #[test]
+fn save_during_load_invalidates_export_and_coalesces_without_overlapping_reads() {
+    let mut state = Session::default();
+    let first = state.begin(Trigger::Changed).unwrap_or_default();
+    assert!(state.finish(first, true));
+    let loading = state.begin(Trigger::Poll).unwrap_or_default();
+    state.changed_on_disk();
+    state.changed_on_disk();
+    assert!(!state.current);
+    state.settled();
+    assert!(state.begin(Trigger::Poll).is_none());
+    assert!(!state.finish(loading, true));
+    assert!(state.due());
+    let latest = state.begin(Trigger::Poll).unwrap_or_default();
+    assert!(!state.due());
+    assert!(state.finish(latest, true));
+    assert!(state.current);
+}
+
+#[test]
+fn timer_and_old_results_cannot_bypass_debounce_or_resume_a_paused_preview() {
+    let mut state = Session::default();
+    let loading = state.begin(Trigger::Changed).unwrap_or_default();
+    state.changed_on_disk();
+    assert!(!state.finish(loading, true));
+    assert!(!state.due());
+    assert!(state.begin(Trigger::Poll).is_none());
+    state.select(Mode::Hold);
+    state.settled();
+    assert!(!state.due());
+    state.resume();
+    let latest = state.begin(Trigger::Changed).unwrap_or_default();
+    assert!(state.finish(latest, true));
+    state.select(Mode::Manual);
+    let manual = state.begin(Trigger::Refresh).unwrap_or_default();
+    assert!(state.finish(manual, true));
+    state.changed_on_disk();
+    state.settled();
+    assert!(!state.due());
+    assert!(state.current);
+}
+
+#[test]
 fn newer_inputs_discard_inflight_results_and_do_not_queue_repeated_polls() {
     let mut state = Session::default();
     let first = state.begin(Trigger::Changed);

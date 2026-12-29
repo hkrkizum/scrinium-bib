@@ -3,6 +3,7 @@
 mod export;
 mod state;
 mod view;
+mod watch;
 
 use self::state::{Mode, Session, Trigger};
 use crate::word_documents::{Output, Preview, drafts::Target, inspect, styles};
@@ -89,6 +90,7 @@ type Stamp = (SystemTime, u64);
 #[derive(Clone, PartialEq, Eq)]
 struct Observation {
     file: Stamp,
+    catalog: Option<Stamp>,
     project: Option<crate::styles::projects::Project>,
     library: Option<(Stamp, Option<Stamp>)>,
 }
@@ -107,6 +109,7 @@ impl Observation {
         };
         Ok(Self {
             file,
+            catalog: stamp(&crate::styles::catalog_dir().join("catalog.json")).ok(),
             project,
             library,
         })
@@ -136,6 +139,7 @@ struct Panel {
     catalog: Option<Entity<SelectState<Catalog>>>,
     session: Session,
     observed: Option<Observation>,
+    watch: watch::Watch,
     comparison: Option<Comparison>,
     locked: bool,
     notice: String,
@@ -202,6 +206,7 @@ impl Panel {
             catalog: None,
             session: Session::default(),
             observed: None,
+            watch: watch::Watch::default(),
             comparison: None,
             locked: false,
             notice: String::new(),
@@ -213,8 +218,9 @@ impl Panel {
                 cx.background_executor().timer(Duration::from_secs(2)).await;
                 if view
                     .update_in(cx, |this, window, cx| {
-                        if !this.locked && this.session.mode == Mode::Auto && this.source.is_some()
-                        {
+                        if this.session.mode != Mode::Auto || this.source.is_none() {
+                            this.watch = watch::Watch::default();
+                        } else if !this.locked {
                             this.read(Trigger::Poll, window, cx);
                         }
                     })
@@ -381,26 +387,43 @@ impl Panel {
             }
             return;
         };
+        if self.session.mode == Mode::Auto {
+            self.watch.listen(&path, window, cx);
+        }
         let baseline = self.observed.clone();
         let target = self.target.as_ref().filter(|t| t.path == path).cloned();
         let locale = self.locale.clone();
         if trigger != Trigger::Poll {
             self.notify(label("reading"), false, cx);
         }
+        let executor = cx.background_executor().clone();
         let task = cx.background_spawn(async move {
-            let before = Observation::read(&path, target.as_ref())?;
-            if Some(&before) == baseline.as_ref() {
-                return Ok(None);
-            }
-            let loaded = if let Some((t, p)) = target.as_ref().zip(before.project.clone()) {
-                t.inspect(p, &style, &locale)
-            } else {
-                inspect(&path, &style, &locale)
+            let load = || {
+                let before = Observation::read(&path, target.as_ref())?;
+                if Some(&before) == baseline.as_ref() {
+                    return Ok(None);
+                }
+                let loaded = if let Some((t, p)) = target.as_ref().zip(before.project.clone()) {
+                    t.inspect(p, &style, &locale)
+                } else {
+                    inspect(&path, &style, &locale)
+                };
+                if Observation::read(&path, target.as_ref())? != before {
+                    return Err(label("changed"));
+                }
+                Ok(Some((before, loaded)))
             };
-            if Observation::read(&path, target.as_ref())? != before {
-                return Err(label("changed"));
+            match load() {
+                Err(e) | Ok(Some((_, Err(e))))
+                    if ["missing", "changed", "io", "invalid-doc"]
+                        .map(label)
+                        .contains(&e) =>
+                {
+                    executor.timer(Duration::from_millis(200)).await;
+                    load()
+                }
+                result => result,
             }
-            Ok(Some((before, loaded)))
         });
         cx.spawn_in(window, async move |view, cx| {
             let answer = task.await;
@@ -412,6 +435,9 @@ impl Panel {
                     Err(_) => false,
                 };
                 if !this.session.finish(ticket, valid) {
+                    if this.session.due() {
+                        this.read(Trigger::Poll, window, cx);
+                    }
                     return;
                 }
                 match answer {
@@ -426,6 +452,9 @@ impl Panel {
                         let preview = match result {
                             Ok(preview) => Arc::new(preview),
                             Err(error) => {
+                                if error == label("io") {
+                                    this.observed = None;
+                                }
                                 this.comparison = None;
                                 return this.notify(error, true, cx);
                             }

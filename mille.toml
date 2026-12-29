@@ -34,6 +34,12 @@ allow = [
 dependency_mode = "opt-in"
 external_allow = [
   "async_channel",
+  "notify",
+  "wordcraft_docx",
+  "wordcraft_layout",
+  "wordcraft_render",
+  "wordcraft_pdf",
+  "wordcraft_fonts",
   "clipboard_win",
   "reqwest",
   "reference_citation",
