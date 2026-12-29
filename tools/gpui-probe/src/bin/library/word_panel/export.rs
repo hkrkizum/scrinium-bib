@@ -61,10 +61,10 @@ impl Panel {
         self.locked = true;
         self.notify(label("saving"), false, cx);
         let task = cx.background_spawn(async move {
-            let extension = if kind == Output::BibTex {
-                "bib"
-            } else {
-                "docx"
+            let extension = match kind {
+                Output::BibTex => "bib",
+                Output::Pdf => "pdf",
+                _ => "docx",
             };
             state::fresh(&source, &destination, extension).map_err(|_| label("save-path-error"))?;
             if stamp(&source)? != expected.file {
@@ -84,6 +84,7 @@ impl Panel {
                         let saved = match kind {
                             Output::WordStandard => "word-standard-saved",
                             Output::BibTex => "bib-saved",
+                            Output::Pdf => "pdf-saved",
                             Output::Csl | Output::Submission => "saved",
                         };
                         this.notify(format!("{}  {}", label(saved), path.display()), false, cx);

@@ -22,6 +22,7 @@ pub(crate) enum Output {
     Submission,
     WordStandard,
     BibTex,
+    Pdf,
 }
 
 impl Output {
@@ -32,6 +33,7 @@ impl Output {
             Self::Submission => "submission.docx",
             Self::WordStandard => "word-standard.docx",
             Self::BibTex => "references.bib",
+            Self::Pdf => "formatted.pdf",
         }
     }
 }
@@ -261,7 +263,7 @@ fn prepare(
             }
             allowed.push(Output::Csl);
             if binding.is_some() {
-                allowed.extend([Output::WordStandard, Output::Submission]);
+                allowed.extend([Output::WordStandard, Output::Submission, Output::Pdf]);
             }
             (Some(layout), after)
         }
@@ -302,6 +304,44 @@ fn prepare(
 }
 
 impl Preview {
+    fn snapshot(&self) -> Result<Vec<u8>> {
+        if !self.allowed.contains(&Output::Pdf) {
+            return Err(label("page-unavailable"));
+        }
+        let doc = self.doc.as_ref().ok_or(label("unsupported"))?;
+        let layout = self.layout.as_ref().ok_or(label("format-error"))?;
+        doc.submission_bytes(&layout.rendered).map_err(message)
+    }
+
+    pub(crate) fn page(
+        &self,
+        index: usize,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<crate::word_pages::Page> {
+        crate::word_pages::page(self.snapshot()?, index, cancel).map_err(|_| label("page-error"))
+    }
+
+    fn save_pdf(&self, doc: &Document, dest: &Path) -> Result<()> {
+        use std::io::Write;
+        let path_error = label("save-path-error");
+        let parent = dest.parent().ok_or(path_error)?;
+        if !dest
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+            || dest.try_exists().map_err(|_| path_error)?
+        {
+            return Err(path_error);
+        }
+        let pdf = crate::word_pages::pdf(self.snapshot()?).map_err(|_| label("pdf-error"))?;
+        let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|_| path_error)?;
+        temp.write_all(&pdf)
+            .and_then(|()| temp.as_file().sync_all())
+            .map_err(|_| label("io"))?;
+        doc.check_publication().map_err(message)?;
+        temp.persist_noclobber(dest).map_err(|_| path_error)?;
+        Ok(())
+    }
+
     /// Publish the reviewed snapshot, never the active library or live Word selection.
     pub(crate) fn save(&self, kind: Output, destination: &Path) -> Result<()> {
         if !self.allowed.contains(&kind) {
@@ -315,6 +355,7 @@ impl Preview {
                 Output::Submission => doc.submission_rendered_copy(destination, &layout.rendered),
                 Output::Csl => doc.csl_copy(destination, &layout.rendered, &layout.snapshot),
                 Output::BibTex => Err(Error::Unsupported),
+                Output::Pdf => return self.save_pdf(doc, destination),
             }
             .map_err(message);
         }
@@ -325,6 +366,7 @@ impl Preview {
             }
             Output::Submission => doc.submission_copy(destination),
             Output::WordStandard => doc.word_standard_copy(destination),
+            Output::Pdf => Err(Error::Unsupported),
             Output::BibTex => {
                 doc.check_current().map_err(message)?;
                 return self

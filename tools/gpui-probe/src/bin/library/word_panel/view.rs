@@ -250,6 +250,7 @@ impl Panel {
                 },
             ),
             (Output::BibTex, "bibtex", "bibtex-tip"),
+            (Output::Pdf, "pdf", "pdf-tip"),
         ];
         v_flex()
             .w_full()
@@ -263,7 +264,13 @@ impl Panel {
                 h_flex().gap_2().children(
                     buttons
                         .into_iter()
-                        .filter(|(kind, _, _)| !draft || *kind != Output::BibTex)
+                        .filter(|(kind, _, _)| {
+                            if draft {
+                                *kind != Output::BibTex
+                            } else {
+                                *kind != Output::Pdf
+                            }
+                        })
                         .map(|(kind, key, help)| {
                             Button::new(key)
                                 .label(label(key))

@@ -37,6 +37,7 @@ mod unsaved;
 mod view;
 mod viewer;
 mod word_documents;
+mod word_pages;
 mod word_panel;
 mod worker;
 mod writer;
@@ -1037,6 +1038,15 @@ fn open_library(path: PathBuf, cx: &mut App) {
 }
 
 fn main() {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == word_pages::FLAG)
+    {
+        if word_pages::worker().is_err() {
+            std::process::exit(2);
+        }
+        return;
+    }
     if std::env::args_os()
         .nth(1)
         .is_some_and(|arg| arg == "--writer")

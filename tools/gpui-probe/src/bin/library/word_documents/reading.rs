@@ -194,7 +194,7 @@ mod tests {
         let p = draft::Paragraph {
             text: "[@A] [@?] [@B]".into(),
             sites: vec![(0..4, 0), (10..14, 1)],
-            issues: vec![5..9],
+            issues: std::iter::once(5..9).collect(),
         };
         let (out, issues) = inline(p, None, &[true, false]);
         assert_eq!(out.text, "[@A] [@?] [@B]");

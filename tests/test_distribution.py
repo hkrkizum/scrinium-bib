@@ -170,6 +170,8 @@ def check_bundle(root, work):
     ):
         require(data.find(b"word-standard\t") >= 0, "Missing Word standard DOCX menu")
         require(data.find(b"project-word-start\t") >= 0, "Missing Word project menu")
+        require(data.find(b"preview-body\t") >= 0, "Missing live Word preview")
+        require(data.find(b"preview-pages\t") >= 0, "Missing WordCraft rendering")
         require(data.find(b"draft-standard\t") >= 0, "Missing draft export option")
         for marker in (
             b"ScriniumEditButton",
@@ -182,6 +184,38 @@ def check_bundle(root, work):
     check_notices(gui, work)
     check_citation_styles(gui, work)
     check_pdf_worker(gui, work)
+    check_docx_worker(gui, work)
+
+
+def check_docx_worker(gui, work):
+    # Both modes must work from the single executable on a clean host.
+    from test_word_drafts import write_draft
+
+    path = work / "sample.docx"
+    write_draft(path)
+    data = path.read_bytes()
+    path.unlink()
+
+    def run(mode, source):
+        return subprocess.run(
+            [gui, "--docx-page-worker", mode],
+            check=False,
+            input=source,
+            cwd=work,
+            capture_output=True,
+            timeout=45,
+        )
+
+    page = run("0", data)
+    require(page.returncode == 0, "WordCraft did not return a page")
+    count, width, height = struct.unpack("<III", page.stdout[:12])
+    require(count == 1 and width > 0 and height > 0, "Wrong DOCX geometry")
+    require(len(page.stdout) == 12 + width * height * 4, "Truncated DOCX page")
+    require(min(page.stdout[12:]) < 160, "Blank DOCX proof")
+    pdf = run("pdf", data)
+    require(pdf.returncode == 0 and pdf.stdout.startswith(b"%PDF-"), "Missing PDF")
+    bad = run("0", b"invalid input")
+    require(bad.returncode != 0 and not bad.stdout, "Accepted invalid DOCX")
 
 
 def check_pdf_worker(gui, work):

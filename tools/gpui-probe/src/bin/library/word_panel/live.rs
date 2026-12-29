@@ -21,6 +21,7 @@ enum Tab {
     Citations,
     References,
     Diagnostics,
+    Pages,
 }
 
 pub(super) struct Live {
@@ -32,6 +33,7 @@ pub(super) struct Live {
 impl Panel {
     pub(super) fn reset_source(&mut self) {
         self.live = None;
+        self.pages = pages::Pages::default();
         self.details = details::Details::default();
         self.comparison = None;
         self.observed = None;
@@ -47,10 +49,14 @@ impl Panel {
     ) {
         self.details = details::Details::default();
         let Some(data) = &preview.reading else {
+            self.pages.stop();
             self.live = None;
             return;
         };
         if let Some(live) = &self.live {
+            if live.tab == Tab::Pages {
+                self.pages.show(preview.clone(), cx);
+            }
             live.body.update(cx, |reader, cx| {
                 reader.replace(data.body.clone(), window, cx)
             });
@@ -86,6 +92,13 @@ impl Panel {
     fn switch(&mut self, tab: Tab, cx: &mut Context<Self>) {
         if let Some(live) = &mut self.live {
             live.tab = tab;
+            if tab == Tab::Pages {
+                if let Some(c) = &self.comparison {
+                    self.pages.show(c.preview.clone(), cx);
+                }
+            } else {
+                self.pages.stop();
+            }
             cx.notify();
         }
     }
@@ -99,6 +112,7 @@ impl Panel {
             (Tab::Citations, "preview-citations"),
             (Tab::References, "bib-heading"),
             (Tab::Diagnostics, "preview-diagnostics"),
+            (Tab::Pages, "preview-pages"),
         ];
         let bar = h_flex()
             .flex_shrink_0()
@@ -129,6 +143,11 @@ impl Panel {
             }
             Tab::References => div().size_full().child(live.bibliography.clone()),
             Tab::Diagnostics => self.diagnostics(c, cx),
+            Tab::Pages => v_flex()
+                .size_full()
+                .gap_1()
+                .child(div().text_size(px(12.)).child(label("page-note")))
+                .child(self.pages.view(cx)),
         };
         v_flex()
             .gap_2()

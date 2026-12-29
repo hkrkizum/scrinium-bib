@@ -99,3 +99,18 @@ details-loading	文献情報を読み込んでいます。
 details-missing	文献または執筆先が変更されました。再読込してください。
 details-pdf	PDF を開く
 details-abstract	抄録
+preview-pages	ページ
+page-prev	前のページ
+page-next	次のページ
+page-width	幅に合わせる
+page-smaller	縮小
+page-larger	拡大
+page-loading	WordCraft でページを作成しています…
+page-error	ページの作成に失敗しました。本文のプレビューで引用を確認できます。
+page-retry	再試行
+page-unavailable	引用を整形できるとページを表示できます。［診断］で原稿を確認してください。
+page-note	WordCraft による参考表示です。フォントや改ページは Word と異なる場合があります。
+pdf	PDF
+pdf-tip	WordCraft で投稿用の内容を PDF に保存します。改ページは Word と異なる場合があります。
+pdf-saved	PDF を保存しました。
+pdf-error	WordCraft で PDF に変換できません。元の原稿を確認してください。

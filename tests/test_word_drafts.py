@@ -81,6 +81,31 @@ def exercise_drafts(binary, root):
     publish(binary, original)
 
 
+def verify_pdf(binary, pdf):
+    from io import BytesIO
+
+    from test_distribution import frame, reply
+
+    request = frame(len(pdf)) + pdf + frame({"Page": {"index": 0, "width": 800}})
+    result = subprocess.run(
+        [binary, "--pdf-render-worker"],
+        input=request,
+        capture_output=True,
+        check=True,
+        timeout=20,
+    )
+    stream = BytesIO(result.stdout)
+    if reply(stream) != {"Ready": 1}:
+        raise AssertionError("Unexpected number of pages in the sample")
+    text = reply(stream)["Image"]["text"]
+    expected = [HEADER, "First (1) end", "Second (2)", "Repeat (1)"]
+    if not (
+        " ".join(expected) in " ".join(text.split())
+        and all(text.count(title) == 1 for title in TITLES)
+    ):
+        raise AssertionError(f"WordCraft PDF text mismatch: {text}")
+
+
 def publish(binary, original):
     root = original.parent
     before = original.read_bytes()
@@ -93,6 +118,12 @@ def publish(binary, original):
     if original.read_bytes() != before:
         raise AssertionError("Draft changed during publication")
     verify_copies(root)
+    pdf = (root / "formatted.pdf").read_bytes()
+    if not pdf.startswith(b"%PDF-") or not pdf.strip().endswith(b"%%EOF"):
+        raise AssertionError("WordCraft did not produce a PDF")
+    verify_pdf(binary, pdf)
+    if (root / "stale.pdf").exists():
+        raise AssertionError("A stale preview exported a PDF")
     print("Draft project, repeated citation, output, reopen and safety checks passed")
 
 
@@ -115,8 +146,23 @@ def exercise_draft_panel(desktop, root):
         desktop.wait("draft comparison window", lambda: desktop.window() != library)
         time.sleep(0.5)
 
+        def ink(x, y, w=92, h=21):
+            return len(set(desktop.pixels(x, y, w, h))) > 16
+
+        # One paragraph with two Word runs is a single inline citation link.
+        desktop.wait("body with inline citations", lambda: ink(75, 312))
+        desktop.click(100, 322)
+        desktop.wait("project citation details", lambda: ink(1280, 339, 165))
+        desktop.click(185, 244)
+        desktop.wait("bibliography", lambda: ink(236, 280))
+        desktop.click(315, 244)
+        desktop.wait("page proof controls", lambda: ink(120, 295, 140))
+        desktop.wait("rendered manuscript on paper", lambda: ink(190, 498, 225, 200))
+        desktop.click(106, 244)
+
         def contains(text):
-            desktop.click(920, 322)
+            desktop.copy("empty")
+            desktop.click(920, 343)
             desktop.key("ctrl+a", "ctrl+c")
             time.sleep(0.12)
             return text in desktop.clipboard()
@@ -125,9 +171,19 @@ def exercise_draft_panel(desktop, root):
         if path.read_bytes() != original:
             raise AssertionError("Opening the comparison changed the document")
         saved = root / "new-revision.docx"
-        write_draft(saved, "NotInProject")
+        write_draft(
+            saved,
+            "NotInProject",
+            extra="<w:p><w:r><w:t>Invalid marker [@A;</w:t></w:r></w:p>",
+        )
         saved.replace(path)
         desktop.wait("newly missing work", lambda: contains("@NotInProject"))
+        desktop.click(260, 244)
+        desktop.wait("two localized diagnostics", lambda: ink(44, 440))
+        desktop.click(154, 418)
+        desktop.wait("jump to highlighted paragraph", lambda: ink(80, 378, 172))
+        desktop.click(106, 244)
+        desktop.wait("unresolved after jump", lambda: contains("@NotInProject"))
         path.write_bytes(original)
         desktop.wait("repaired reference", lambda: contains("Alpha sample"))
         desktop.key("Escape")

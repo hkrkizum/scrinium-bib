@@ -3,6 +3,7 @@
 mod details;
 mod export;
 mod live;
+mod pages;
 mod reading;
 mod state;
 mod view;
@@ -145,6 +146,7 @@ struct Panel {
     watch: watch::Watch,
     comparison: Option<Comparison>,
     live: Option<live::Live>,
+    pages: pages::Pages,
     details: details::Details,
     locked: bool,
     notice: String,
@@ -213,6 +215,7 @@ impl Panel {
             watch: watch::Watch::default(),
             comparison: None,
             live: None,
+            pages: pages::Pages::default(),
             details: details::Details::default(),
             locked: false,
             notice: String::new(),
