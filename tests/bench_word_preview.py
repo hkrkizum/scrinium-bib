@@ -9,26 +9,36 @@ from statistics import median
 from tempfile import TemporaryDirectory
 from time import perf_counter
 
+from test_odt_drafts import odt
 from test_word_drafts import write_draft
 
 
 def draft(path, count):
     # Keep the text per page fixed across machines. Page markers allow a
     # comparison with the full layout even when fonts wrap differently.
+    native_odt = path.suffix == ".odt"
     paragraphs = []
     for page in range(1, count + 1):
         if page > 1:
             paragraphs.append(
-                f"<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>"
+                f'<text:p text:style-name="Next">Section {page}</text:p>'
+                if native_odt
+                else f"<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>"
                 f"Section {page}</w:t></w:r></w:p>"
             )
         for n in range(6):
-            paragraphs.append(
-                f"<w:p><w:r><w:t>Example paragraph {page}.{n + 1}. "
+            line = (
+                f"Example paragraph {page}.{n + 1}. "
                 "Repeat the experiment at different scales. "
                 f"&#21407;&#31295;&#12398;&#30906;&#35469; ({page})."
-                "</w:t></w:r></w:p>"
             )
+            paragraphs.append(
+                f"<text:p>{line}</text:p>"
+                if native_odt
+                else f"<w:p><w:r><w:t>{line}</w:t></w:r></w:p>"
+            )
+    if native_odt:
+        return odt(extra="".join(paragraphs))
     write_draft(path, extra="".join(paragraphs))
     return path.read_bytes()
 
@@ -101,16 +111,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--full-resolution", action="store_true")
+    parser.add_argument("--odt", action="store_true", help="Measure ODT pages")
     args = parser.parse_args()
+    suffix = "odt" if args.odt else "docx"
     with TemporaryDirectory() as temp:
         for count in [10, 100]:
-            source = draft(Path(temp) / f"bench-{count}.docx", count)
+            source = draft(Path(temp) / f"bench-{count}.{suffix}", count)
             result = measure(
                 args.binary.resolve(strict=True), source, not args.full_resolution
             )
             if count != result["pages"]:
                 raise ValueError("The test fixture overflowed the requested page count")
-            print(json.dumps(result), flush=True)
+            print(json.dumps({"format": suffix, **result}), flush=True)
 
 
 if __name__ == "__main__":

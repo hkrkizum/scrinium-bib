@@ -9,17 +9,19 @@ ODF = "urn:oasis:names:tc:opendocument:xmlns:"
 MIME = "application/vnd.oasis.opendocument.text"
 
 
-def odt(last="Alpha", styles=None):
+def odt(last="Alpha", styles=None, *, extra=""):
     body = f"""<office:document-content xmlns:office="{ODF}office:1.0"
       xmlns:text="{ODF}text:1.0" xmlns:style="{ODF}style:1.0"
       xmlns:fo="{ODF}xsl-fo-compatible:1.0" office:version="1.3">
       <office:automatic-styles><style:style style:family="text" style:name="T1">
-      <style:text-properties fo:font-style="italic"/></style:style></office:automatic-styles>
+      <style:text-properties fo:font-style="italic"/></style:style>
+      <style:style style:name="Next" style:family="paragraph">
+      <style:paragraph-properties fo:break-before="page"/></style:style></office:automatic-styles>
       <office:body><office:text>
       <text:p>&#21407;&#31295; &amp; form</text:p>
       <text:p>First [@Al<text:span text:style-name="T1">pha]</text:span> end</text:p>
       <text:p>Second [@Beta]</text:p>
-      <text:p>Repeat [@{last}]</text:p>
+      <text:p>Repeat [@{last}]</text:p>{extra}
       </office:text></office:body></office:document-content>"""
     manifest = f"""<manifest:manifest xmlns:manifest="{ODF}manifest:1.0" manifest:version="1.3">
       <manifest:file-entry manifest:full-path="/" manifest:media-type="{MIME}"/>
