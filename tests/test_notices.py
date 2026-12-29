@@ -1,11 +1,13 @@
 """Check the embedded notice generator with no network or Cargo dependencies."""
 
 import json
+import os
 import sys
 import unittest
 import zlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/gpui-probe"))
 import notices
@@ -116,26 +118,31 @@ class Notices(unittest.TestCase):
             dict(notices.port_notices(pkg))["hayro-jpeg2000 0.3.5 - OpenJPEG"],
         )
 
-    def test_vendored_linux_dbus_license_is_included(self):
-        root = notices.HERE.parents[1] / "third_party/zbus"
-        pkg = {
-            "id": "zbus@5.19.0",
-            "name": "zbus",
-            "version": "5.19.0",
-            "source": None,
-            "manifest_path": str(root / "Cargo.toml"),
-            "targets": [{"kind": ["lib"]}],
-            "license": "MIT",
-            "license_file": None,
-        }
-        graph = {
-            "resolve": {"root": pkg["id"], "nodes": [{"id": pkg["id"], "deps": []}]},
-            "packages": [pkg],
-        }
-        self.assertEqual(
-            dict(notices.entries(graph)).get("zbus 5.19.0 - MIT"),
-            (root / "LICENSE").read_text(encoding="utf-8"),
-        )
+    def test_linux_dbus_license_is_included_from_registry(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "LICENSE").write_text("Upstream D-Bus MIT")
+            pkg = {
+                "id": "zbus@5.19.2",
+                "name": "zbus",
+                "version": "5.19.2",
+                "source": "registry+https://github.com/rust-lang/crates.io-index",
+                "manifest_path": str(root / "Cargo.toml"),
+                "targets": [{"kind": ["lib"]}],
+                "license": "MIT",
+                "license_file": None,
+            }
+            graph = {
+                "resolve": {
+                    "root": pkg["id"],
+                    "nodes": [{"id": pkg["id"], "deps": []}],
+                },
+                "packages": [pkg],
+            }
+            self.assertIn(
+                "Upstream D-Bus MIT",
+                dict(notices.entries(graph))["zbus 5.19.2 - MIT"],
+            )
 
     def test_dll_adds_its_own_versions_without_repeating_shared_crates(self):
         def graph(version):
@@ -189,6 +196,7 @@ class Notices(unittest.TestCase):
             with self.assertRaises(ValueError):
                 notices.crate_text(pkg)
 
+    @patch.dict(os.environ, CARGO_CFG_TARGET_OS="windows")
     def test_bundled_notices_are_independent_of_the_cargo_graph(self):
         root = Path(__file__).resolve().parents[1]
         self.assertEqual(
@@ -200,6 +208,42 @@ class Notices(unittest.TestCase):
                 ).read_text(encoding="utf-8"),
             },
         )
+
+    def test_linux_native_credits_follow_the_build_target_and_survive_encoding(self):
+        expected = {
+            "libxkbcommon 1.7.0 / libxkbcommon-x11": [
+                "Daniel Stone",
+                "Silicon Graphics",
+                "Digital Equipment Corporation",
+                "Joseph Adams",
+                "Pierre Le Marre",
+                "Red Hat, Inc.",
+                "Oracle and/or its affiliates",
+            ],
+            "libxcb / libxcb-xkb": ["Bart Massey", "Jamey Sharp", "Josh Triplett"],
+            "xcb-proto - xproto and xkb": ["Jamey Sharp", "Open Text Corporation"],
+        }
+        with patch.dict(os.environ, CARGO_CFG_TARGET_OS="linux"):
+            data = notices.encode(notices.entries())
+        linux = {row["title"]: row["text"] for row in json.loads(zlib.decompress(data))}
+        with patch.dict(os.environ, CARGO_CFG_TARGET_OS="windows"):
+            windows = dict(notices.entries())
+        self.assertEqual(linux.keys() - windows.keys(), set(expected))
+        for title, credits in expected.items():
+            with self.subTest(title=title):
+                for text in ["https://", "Permission", "WARRANTY", *credits]:
+                    self.assertIn(text, linux[title])
+
+    @patch.dict(os.environ, CARGO_CFG_TARGET_OS="linux")
+    def test_linux_native_credits_are_required_even_without_cargo_dependencies(self):
+        with TemporaryDirectory() as temp:
+            folder = Path(temp)
+            with patch.object(notices, "NATIVE_LICENSES", folder):
+                with self.assertRaises(FileNotFoundError):
+                    list(notices.entries())
+                (folder / "libxkbcommon.txt").write_text(" ")
+                with self.assertRaises(ValueError):
+                    list(notices.entries())
 
     def test_hayro_assets_are_complete_and_searchable(self):
         with TemporaryDirectory() as temp:

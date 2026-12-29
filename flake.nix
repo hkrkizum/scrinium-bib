@@ -70,6 +70,9 @@
             nativeBuildInputs = [ crossRust ] ++ pkgs.lib.remove rust nativeBuildInputs;
             buildInputs = buildInputs ++ desktopLibs;
             packages = tools ++ [
+              pkgs.bison
+              pkgs.meson
+              pkgs.ninja
               pkgs.mold
               pkgs.vkd3d
               # windres invokes the prefixed GCC by name when embedding GPUI's manifest.

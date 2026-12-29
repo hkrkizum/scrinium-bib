@@ -1,7 +1,46 @@
 use windows-imports.nu unexpected-dlls
+use linux-runtime.nu check-abi
 
 # Exercise the real cargo-dist planner without compiling either target.
 def main []: nothing -> nothing {
+    # Enforce the runtime contract even on builders with all X11 libraries.
+    let libc = " 0x01 (NEEDED) Shared library: [libc.so.6]"
+    let core = $libc + (char nl) + " 0x01 (NEEDED) Shared library: [libxcb.so.1]"
+    let jammy = " 0x01: Name: GLIBC_2.35  Flags: none  Version: 3"
+    check-abi $core $jammy
+    let unsafe_xcb = try {
+        check-abi $libc $jammy
+        true
+    } catch {
+        false
+    }
+    if $unsafe_xcb { error make --unspanned "Missing shared libxcb" }
+    for library in [
+        libxcb-xkb.so.1
+        libxkbcommon-x11.so.0
+        libxkbcommon.so.0
+        libunexpected.so
+        /usr/lib/libc.so.6
+    ] {
+        let dynamic = $core + (char nl) + $" 0x01 \(NEEDED\) Shared library: [($library)]"
+        let rejected = try {
+            check-abi $dynamic $jammy
+            false
+        } catch {
+            true
+        }
+        if not $rejected { error make --unspanned $"Accepted a host dependency: ($library)" }
+    }
+    for version in ["2.36" "2.39" "2.100" "PRIVATE"] {
+        let newer = $jammy | str replace "2.35" $version
+        let rejected = try {
+            check-abi $core $newer
+            false
+        } catch {
+            true
+        }
+        if not $rejected { error make --unspanned $"Accepted incompatible glibc: ($version)" }
+    }
     # Only the GUI queries the Windows certificate store for HTTPS.
     let tls = [bcrypt.dll crypt32.dll ncrypt.dll secur32.dll]
     let imports = $tls | append [kernel32.dll api-ms-win-core-synch-l1-2-0.dll third-party.dll]

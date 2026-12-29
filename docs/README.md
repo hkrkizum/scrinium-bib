@@ -1,6 +1,6 @@
 # Scrinium Bib マニュアル
 
-このマニュアルは v0.10.1 向けです。初めて使う場合は，[配布版を入手して起動](distribution-ja.md)し，[文献を 1 件登録して引用](../README.md#最初の文献を登録して引用する)します。更新する場合は，[旧版からの変更点](distribution-ja.md#旧版からの更新)を確認してください。
+このマニュアルは v0.10.2 向けです。初めて使う場合は，[配布版を入手して起動](distribution-ja.md)し，[文献を 1 件登録して引用](../README.md#最初の文献を登録して引用する)します。更新する場合は，[旧版からの変更点](distribution-ja.md#旧版からの更新)を確認してください。
 
 [v0.9.0 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.9.0/docs) · [v0.9.0 の Writer 拡張機能](https://github.com/hkrkizum/scrinium-bib/blob/v0.9.0/docs/writer-ja.md)
 

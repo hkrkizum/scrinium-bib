@@ -4,7 +4,7 @@ Scrinium Bib は，論文や書籍の書誌情報と PDF を手元の PC で管�
 
 [配布版をダウンロード](https://github.com/hkrkizum/scrinium-bib/releases/latest) · [利用者向けマニュアル](docs/README.md) · [開発に参加する](docs/development-ja.md) · [不具合の報告・機能の提案](https://github.com/hkrkizum/scrinium-bib/issues)
 
-> このページは v0.10.1 向けです。[v0.9.0 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.9.0/docs)には旧 Writer 拡張機能の手順があります。旧拡張で挿入した引用は自動変換されません。[更新前の注意点](docs/distribution-ja.md#旧版からの更新)をご確認ください。
+> このページは v0.10.2 向けです。[v0.9.0 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.9.0/docs)には旧 Writer 拡張機能の手順があります。旧拡張で挿入した引用は自動変換されません。[更新前の注意点](docs/distribution-ja.md#旧版からの更新)をご確認ください。
 
 ![コレクションとタグ，複数列で並べ替えた文献一覧，選択した論文の著者・掲載誌・DOI・抄録](docs/images/library-lancet.png)
 
@@ -15,9 +15,11 @@ Scrinium Bib は，論文や書籍の書誌情報と PDF を手元の PC で管�
 | 対象 | アーカイブ | 実行ファイル |
 | --- | --- | --- |
 | [Windows 11 x64](docs/distribution-ja.md#windows) | `scrinium-bib-x86_64-pc-windows-gnu.zip` | `scrinium-bib.exe` |
-| [Ubuntu 24.04 x64](docs/distribution-ja.md#linux) | `scrinium-bib-x86_64-unknown-linux-gnu.tar.gz` | `scrinium-bib` |
+| [Ubuntu 22.04・24.04 x64](docs/distribution-ja.md#linux) | `scrinium-bib-x86_64-unknown-linux-gnu.tar.gz` | `scrinium-bib` |
 
 PDF ビューアーと原稿プレビューは本体に組み込まれています。Word のアドインも LibreOffice の拡張機能も不要です。
+
+Linux 版はキーボード処理を内蔵しています。実行には glibc 2.35 以降，システムの XCB と描画環境を使います。[Ubuntu・WSL2 の起動手順](docs/distribution-ja.md#linux)を確認してください。
 
 ## 最初の文献を登録して引用する
 

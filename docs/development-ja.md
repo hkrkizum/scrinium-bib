@@ -357,6 +357,8 @@ python3 -B tests/test_word_ooxml.py --check trial.docx
 
 ## OSS ライセンスの更新
 
+Linux 配布版の検査方法は[配布手順](distribution-ja.md#リリースを公開する)と[リンク方式の比較](internal/linux-29-runtime-ja.md)を参照してください。キーボード処理に使うライブラリの権利表示は [third_party/licenses](../third_party/licenses/) から Linux 版に取り込みます。
+
 GUI のビルド時に [notices.py](../tools/gpui-probe/notices.py) が，対象 OS の Cargo 依存関係をオフラインで読み，権利表示を圧縮して実行ファイルに組み込みます。GUI を起動せずに `scrinium-bib --licenses-json` の標準出力からも取得できます。
 
 `mise run dist:plan` は[権利表示のテスト](../tests/test_notices.py)と引用スタイルの帰属表示の照合を行います。配布候補では[実行ファイルからの読み出し](distribution-ja.md#実行ファイル単体で検査する)も確認します。
