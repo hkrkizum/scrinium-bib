@@ -9,9 +9,9 @@
 | 対象 | アーカイブ | 展開後の実行ファイル |
 | --- | --- | --- |
 | [Windows 11 x64](#windows) | `scrinium-bib-x86_64-pc-windows-gnu.zip` | `scrinium-bib.exe` |
-| [Ubuntu 24.04 x64](#linux) | `scrinium-bib-x86_64-unknown-linux-gnu.tar.gz` | `scrinium-bib` |
+| [Ubuntu 22.04・24.04 x64](#linux) | `scrinium-bib-x86_64-unknown-linux-gnu.tar.gz` | `scrinium-bib` |
 
-**この手順は v0.10.1 向けです。** Releases にこの版がないときは，[Actions の配布候補](#リリースを公開する)でブランチとコミットを確認してください。[v0.9.0](https://github.com/hkrkizum/scrinium-bib/releases/tag/v0.9.0) で Linux 版 Writer を使う場合は，[当時の拡張機能の手順](https://github.com/hkrkizum/scrinium-bib/blob/v0.9.0/docs/writer-ja.md)を参照してください。v0.10.0 以降は [Word の DOCX](writing-ja.md#保存した-docx-と-odt-を整形する) と [Writer の ODT](writer-ja.md) を本体で読み込みます。
+**この手順は v0.10.2 向けです。** Releases にこの版がないときは，[Actions の配布候補](#リリースを公開する)でブランチとコミットを確認してください。[v0.9.0](https://github.com/hkrkizum/scrinium-bib/releases/tag/v0.9.0) で Linux 版 Writer を使う場合は，[当時の拡張機能の手順](https://github.com/hkrkizum/scrinium-bib/blob/v0.9.0/docs/writer-ja.md)を参照してください。v0.10.0 以降は [Word の DOCX](writing-ja.md#保存した-docx-と-odt-を整形する) と [Writer の ODT](writer-ja.md) を本体で読み込みます。
 
 どちらの OS でも展開後は実行ファイル 1 個を移して使えます。PDF ビューア，原稿プレビュー，標準の引用スタイルと言語データを内蔵しています。ライブラリや添付 PDF の保存場所は[設定](settings-ja.md)で変更できます。
 
@@ -31,14 +31,25 @@ Expand-Archive $zip -DestinationPath .\scrinium-bib -ErrorAction Stop
 
 ### Linux
 
-X11 または Wayland，Vulkan 対応ドライバー，共有ライブラリと日本語フォントを使います。GPU ドライバーは使用する機器に合わせて選びます。次は Ubuntu 24.04 で必要なパッケージを入れ，ダウンロード先でチェックサムを確認して起動する例です。
+Ubuntu 22.04・24.04（x64）では，次の手順で展開して起動します。v0.10.2 からキーボード処理のライブラリを本体に組み込みました。`libxkbcommon-x11-0` を個別に入れる必要はありません。
 
 ```sh
-sudo apt-get install libxcb1 libxkbcommon0 libxkbcommon-x11-0 \
-  libfontconfig1 libwayland-client0 libvulkan1 libegl1 fonts-noto-cjk
 sha256sum --check scrinium-bib-x86_64-unknown-linux-gnu.tar.gz.sha256 &&
   tar -xzf scrinium-bib-x86_64-unknown-linux-gnu.tar.gz &&
   ./scrinium-bib-x86_64-unknown-linux-gnu/scrinium-bib
+```
+
+### Ubuntu・WSL2 で起動できないとき
+
+- **旧版で `libxkbcommon-x11.so.0` が見つからない**　v0.10.2 以降の実行ファイルに入れ替えます。複数のコピーがあるときは展開先で `./scrinium-bib` を実行します。
+- **共有ライブラリの不足**　`ldd ./scrinium-bib` で `not found` の行を確認します。v0.10.2 は glibc 2.35 以降，GCC のランタイムと `libxcb.so.1` を使用します。Ubuntu 20.04 など古い環境では OS を更新してください。
+- **ウィンドウを表示できない**　X11 または Wayland，グラフィックスドライバー，フォントを確認します。WSL2 では Windows 側で [WSLg の動作条件](https://learn.microsoft.com/ja-jp/windows/wsl/tutorials/gui-apps)を確認します。ドライバーも Windows 側で更新します。
+
+最小構成の Ubuntu で描画環境や日本語フォントが不足している場合の例です。GPU を使用するときは機器に対応したドライバーを選びます。
+
+```sh
+sudo apt-get update
+sudo apt-get install libxcb1 libgcc-s1 libfontconfig1 libwayland-client0 libvulkan1 libegl1 mesa-vulkan-drivers fonts-noto-cjk
 ```
 
 ### アイコンを使う
@@ -101,11 +112,10 @@ v0.5.1 以前に戻す際は，[配色とサイドバー](settings-ja.md#画面�
 
 ## 開発環境で検証する
 
-[開発環境](development-ja.md#linuxwsl2-で開発を始める)のある Linux または WSL2 で実行します。Linux 配布版の最終リンクにはホスト側の GCC と開発ライブラリを使います。次は Ubuntu 24.04 での例です。
+[開発環境](development-ja.md#linuxwsl2-で開発を始める)のある Linux または WSL2 で実行します。Linux 版は Ubuntu 22.04 のヘッダーとライブラリを一時フォルダーに展開してリンクします。初回は [固定した Ubuntu パッケージ](../scripts/ubuntu-22.04.sha256)と libxkbcommon のソースを取得し，SHA-256 を照合します。取得ファイルは `target/linux-downloads/` に保存し，再利用時にも検証します。ホストのシステムライブラリは置き換えません。
 
 ```sh
-sudo apt-get install build-essential libxcb1-dev libxkbcommon-dev \
-  libxkbcommon-x11-dev libfontconfig-dev libfreetype-dev
+sudo apt-get install build-essential pkg-config curl xz-utils libxcb1
 mise run dist:plan
 mise run dist:windows
 mise run dist:linux
@@ -135,11 +145,12 @@ Linux ではパッケージ作成時に，Windows では Actions の Windows ラ
 
 ## リリースを公開する
 
-[Build ワークフロー](../.github/workflows/build.yml)は Ubuntu 24.04 で `QA-full`，`library:check`，[画面の E2E](development-ja.md#実際のウィンドウで一連の操作を検査する)を順に実行します。配布物を作る場合は，画面の検査と並行して Linux と Windows のビルドを実行し，Windows 版の動作は `windows-2025` でも検査します。
+[Build ワークフロー](../.github/workflows/build.yml)は Ubuntu 24.04 で `QA-full`，`library:check`，[画面の E2E](development-ja.md#実際のウィンドウで一連の操作を検査する)を順に実行します。Linux 版は実際の配布ファイルを Ubuntu 22.04・24.04 のコンテナに渡します。どちらも `libxkbcommon-x11.so.0` がない状態で，初回画面を表示して Esc で終了するまでを[検査](../tests/test_linux_startup.py)します。Windows 版は `windows-2025` で検査します。
 
 | 実行のきっかけ | コードと画面の検査 | 配布物の作成と検査 | GitHub Releases で公開 |
 | --- | --- | --- | --- |
-| 開発ブランチへの push，プルリクエスト | 実施 | なし | なし |
+| 開発ブランチへの push | 実施 | なし | なし |
+| プルリクエスト | 実施 | Linux 版のみ | なし |
 | `main` への push，手動実行 | 実施 | 実施 | なし |
 | `v` で始まるタグの push | 実施 | 実施 | すべての検査に合格した場合のみ |
 
@@ -168,4 +179,4 @@ do {
 
 タグの push 後に再ビルドと検査を行います。タグ名が配布バージョンと一致しない場合はビルドが失敗します。公開ジョブは，タグが検査したコミットを指し，そのコミットが `main` の履歴に含まれることと，両アーカイブの SHA-256 を再確認します。
 
-公開ジョブだけが書き込み権限を持ち，GitHub Releases に両アーカイブと対応する `.sha256` の計 4 ファイルを登録します。`v0.10.1-rc.1` のように版名にハイフンがある場合はプレリリースになります。タグの自動作成や既存リリースの上書きは行いません。
+公開ジョブだけが書き込み権限を持ち，GitHub Releases に両アーカイブと対応する `.sha256` の計 4 ファイルを登録します。`v0.10.2-rc.1` のように版名にハイフンがある場合はプレリリースになります。タグの自動作成や既存リリースの上書きは行いません。
