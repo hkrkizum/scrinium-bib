@@ -5,6 +5,7 @@ import subprocess
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from ci_scope import classify, scope
 
@@ -61,6 +62,10 @@ class Scope(unittest.TestCase):
             env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
             env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
 
+            # Linked worktree hooks export an absolute GIT_DIR. Keep scope()
+            # and the fixture commands on the same temporary repository.
+            self.enterContext(patch.dict(os.environ, env, clear=True))
+
             def git(*args):
                 return (
                     subprocess.check_output(
@@ -75,7 +80,6 @@ class Scope(unittest.TestCase):
                             *args,
                         ],
                         cwd=tmp,
-                        env=env,
                     )
                     .decode()
                     .strip()
