@@ -51,18 +51,25 @@ def draft [head: record, base: record]: nothing -> string {
 # Wait for Git to unregister the checkout before removing its parent. A
 # failed add may have registered the worktree before a checkout hook failed.
 def remove-checkout [tree: path]: nothing -> nothing {
-    let removal = git worktree remove --force $tree | complete
-    if $removal.exit_code == 0 { return }
+    let registration = $"worktree ($tree)"
+    try {
+        git worktree remove --force $tree
+    } catch {
+        let listing = git worktree list --porcelain -z | complete
+        if $listing.exit_code != 0 {
+            error make --unspanned $"Cannot inspect QA worktree ($tree): ($listing.stderr | str trim)"
+        }
+        let entries = $listing.stdout | split row (char nul)
+        if $registration not-in $entries { return }
 
-    let entries = git worktree list --porcelain -z | split row (char nul)
-    if $"worktree ($tree)" not-in $entries { return }
-
-    # Retry a transient failure only for our own registration. Never prune
-    # other worktrees or override a lock with a second --force.
-    sleep 100ms
-    let retry = git worktree remove --force $tree | complete
-    if $retry.exit_code != 0 {
-        error make --unspanned $"Cannot remove QA worktree ($tree): ($retry.stderr | str trim)"
+        # Retry only our own registration. Never prune other worktrees or
+        # override a lock with a second --force.
+        sleep 100ms
+        try {
+            git worktree remove --force $tree
+        } catch {|err|
+            error make --unspanned $"Cannot remove QA worktree ($tree): ($err.msg)"
+        }
     }
 }
 
@@ -82,7 +89,6 @@ def check-commit [sha: string]: nothing -> nothing {
 }
 
 def review [text: string]: nothing -> record {
-    print $text
     let edit = input "Edit in Git editor? [Y/n] " | str trim | str lowercase
     let content = if $edit in [n no] {
         $text
@@ -118,17 +124,19 @@ def verify-remote [branches: record, expected: oneof<string, nothing>]: nothing 
 }
 
 # Compare the effective destinations without printing embedded credentials.
-def repository-name [url: string]: nothing -> string {
-    $url
-    | str trim
-    | str replace --regex '^(?:https?://(?:[^/]*@)?|ssh://git@|git@)github\.com[/:]' ''
-    | str replace --regex '\.git$' ''
+def repository-name []: string -> string {
+    str trim
+    | str replace --all --regex '^(?:https?://(?:[^/]*@)?|ssh://git@|git@)github\.com[/:]|\.git$' ''
 }
 
 def check-destination []: nothing -> nothing {
-    let fetch = repository-name (git remote get-url origin)
-    let destinations = git remote get-url --push --all origin | lines
-    if ($destinations | length) != 1 or (repository-name ($destinations | first)) != $fetch {
+    let fetch = git remote get-url origin | complete
+    let push = git remote get-url --push --all origin | complete
+    if $fetch.exit_code != 0 or $push.exit_code != 0 {
+        error make --unspanned "Cannot determine the origin URLs."
+    }
+    let destinations = $push.stdout | lines
+    if ($destinations | length) != 1 or ($destinations | first | repository-name) != ($fetch.stdout | repository-name) {
         error make --unspanned "Check the push destination for origin. Expected the source repository only."
     }
 }
@@ -140,7 +148,7 @@ def main []: nothing -> nothing {
         let base = $branches.base
         let push = $branches.previous != $head.sha
         let text = draft $head $base
-        let repo = repository-name (git config --get remote.origin.url)
+        let repo = git config --get remote.origin.url | repository-name
         if $repo !~ '^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$' {
             error make --unspanned "Expected a GitHub origin URL."
         }
@@ -154,13 +162,14 @@ def main []: nothing -> nothing {
         print $"Checking ($head.label) at ($head.sha) -> origin/($base.name). Only committed changes are included."
         if $head.label != $head.name {
             let trust = input $"Trust ($head.label) and run its code locally? [y/N] " | str trim | str lowercase
-            if $trust not-in [y yes] { error make --unspanned "Cancelled." }
+            if $trust not-in [y yes] { error make --unspanned Cancelled. }
         }
         check-commit $head.sha
+        print $text
         let pr = review $text
         let action = if $push { "Push and create" } else { "Create" }
         let answer = input $"($action) PR ($head.name) -> ($base.name)? [y/N] " | str trim | str lowercase
-        if $answer not-in [y yes] { error make --unspanned "Cancelled." }
+        if $answer not-in [y yes] { error make --unspanned Cancelled. }
 
         if $push {
             if $head.name == main or (git rev-parse $"refs/heads/($head.name)" | str trim) != $head.sha {

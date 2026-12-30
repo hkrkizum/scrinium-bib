@@ -1,23 +1,27 @@
 # Use SHA-256 like the project. Only file transport is allowed in this test.
 def exercise [scenario: string, failure?: string]: nothing -> nothing {
     $env.PR_CASE = $scenario
-    let before = git worktree list --porcelain | lines | where $it starts-with "worktree "
-    let run = nu --no-config-file submit.nu | complete
-    if $scenario == locked {
-        # Only the fixture may release the lock it created during QA.
-        let tree = open --raw $env.PR_LOCKED
-        if not ($tree | path exists) { error make --unspanned "Deleted a locked checkout" }
-        git worktree unlock $tree
-        git worktree remove --force $tree
-    }
-    let after = git worktree list --porcelain | lines | where $it starts-with "worktree "
-    if $after != $before {
-        error make --unspanned $"($scenario): Temporary worktree not removed: ($after | str join ', '). ($run.stderr)"
-    }
-    if $failure == null {
-        if $run.exit_code != 0 { error make --unspanned $"($scenario): ($run.stderr)" }
-    } else if $run.exit_code == 0 or ($env.PR_OUTPUT | path exists) or $run.stderr !~ $failure {
-        error make --unspanned $"Expected rejection for ($scenario): ($run.stderr)"
+    try {
+        let before = git worktree list --porcelain | lines | where $it starts-with "worktree "
+        let run = nu --no-config-file submit.nu | complete
+        if $scenario == locked {
+            # Only the fixture may release the lock it created during QA.
+            let tree = open --raw $env.PR_LOCKED
+            if not ($tree | path exists) { error make --unspanned "Deleted a locked checkout" }
+            git worktree unlock $tree
+            git worktree remove --force $tree
+        }
+        let after = git worktree list --porcelain | lines | where $it starts-with "worktree "
+        if $after != $before {
+            error make --unspanned $"Temporary worktree not removed: ($after | str join ', '). ($run.stderr)"
+        }
+        if $failure == null {
+            if $run.exit_code != 0 { error make --unspanned $run.stderr }
+        } else if $run.exit_code == 0 or ($env.PR_OUTPUT | path exists) or $run.stderr !~ $failure {
+            error make --unspanned $"Expected rejection: ($run.stderr)"
+        }
+    } catch {|err|
+        error make --unspanned $"($scenario): ($err.msg)"
     }
 }
 
@@ -25,17 +29,19 @@ def main []: nothing -> nothing {
     let original = $env.PWD
     let tmp = mktemp --directory | str trim
     let checkout = $tmp | path join local
-    $env.TMPDIR = $tmp
-    $env.PR_REMOTE = $tmp | path join origin.git
-    $env.PR_RETRY = $tmp | path join retry
-    $env.PR_LOCKED = $tmp | path join locked
-    $env.PR_OUTPUT = $tmp | path join request.json
-    $env.PR_CHECK = $tmp | path join checked
-    $env.GIT_CONFIG_GLOBAL = "/dev/null"
-    $env.GIT_CONFIG_NOSYSTEM = "1"
-    $env.GIT_ALLOW_PROTOCOL = "file"
-    $env.GH_TOKEN = "offline"
-    $env.MISE_STATE_DIR = $tmp | path join state
+    load-env {
+        TMPDIR: $tmp
+        PR_REMOTE: ($tmp | path join origin.git)
+        PR_RETRY: ($tmp | path join retry)
+        PR_LOCKED: ($tmp | path join locked)
+        PR_OUTPUT: ($tmp | path join request.json)
+        PR_CHECK: ($tmp | path join checked)
+        GIT_CONFIG_GLOBAL: /dev/null
+        GIT_CONFIG_NOSYSTEM: "1"
+        GIT_ALLOW_PROTOCOL: file
+        GH_TOKEN: offline
+        MISE_STATE_DIR: ($tmp | path join state)
+    }
     try {
         git init --quiet --bare --object-format=sha256 --initial-branch=main $env.PR_REMOTE
         git init --quiet --object-format=sha256 --initial-branch=main $checkout
@@ -73,7 +79,7 @@ if (open --raw data) != "committed" or $env.PR_CASE == fail { exit 1 }' | save c
         $env.PR_HEAD = (git rev-parse HEAD | str trim)
         "dirty" | save --force data
 
-        exercise retry "Cancelled"
+        exercise retry Cancelled
         if not ($env.PR_RETRY | path exists) { error make --unspanned "Missing worktree removal retry" }
         exercise locked "Cannot remove QA worktree"
 
@@ -85,8 +91,8 @@ if (open --raw data) != "committed" or $env.PR_CASE == fail { exit 1 }' | save c
         exercise checkout "Checkout rejected"
         rm $hook
 
-        exercise fail "QA-full"
-        exercise cancel "Cancelled"
+        exercise fail QA-full
+        exercise cancel Cancelled
         exercise blank "Empty title or body"
         exercise duplicate "already exists"
         if (git ls-remote origin refs/heads/topic | is-not-empty) {
@@ -100,10 +106,10 @@ if (open --raw data) != "committed" or $env.PR_CASE == fail { exit 1 }' | save c
         git config --unset remote.origin.pushurl
         exercise submit
         let posted = open $env.PR_OUTPUT
-        if (open --raw $env.PR_CHECK | str trim) != $env.PR_HEAD or (open --raw data) != "dirty" {
+        if (open --raw $env.PR_CHECK | str trim) != $env.PR_HEAD or (open --raw data) != dirty {
             error make --unspanned "QA did not isolate the committed files"
         }
-        if "Add a reference" not-in $posted.args or "test/repo" not-in $posted.args or $posted.body !~ $env.PR_HEAD or $posted.body !~ "Tester" {
+        if "Add a reference" not-in $posted.args or "test/repo" not-in $posted.args or $posted.body !~ $env.PR_HEAD or $posted.body !~ Tester {
             error make --unspanned "Unexpected pull request draft"
         }
         rm $env.PR_OUTPUT
@@ -117,7 +123,7 @@ if (open --raw data) != "committed" or $env.PR_CASE == fail { exit 1 }' | save c
 
         git commit --allow-empty -qm "Local only"
         rm $env.PR_CHECK
-        exercise untrusted "Cancelled"
+        exercise untrusted Cancelled
         if ($env.PR_CHECK | path exists) { error make --unspanned "Ran untrusted QA" }
         exercise remote
         if (open --raw $env.PR_CHECK | str trim) != $env.PR_HEAD {

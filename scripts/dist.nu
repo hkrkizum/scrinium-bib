@@ -80,12 +80,17 @@ def verify [platform: string]: nothing -> nothing {
 # Build only from the staged executable compared byte-for-byte with the ZIP.
 def windows-installer [tag: string]: nothing -> nothing {
     let version = $tag | str substring 1..
-    let numeric = $version | split row "-" | first
-    makensis -V2 -WX -NOCD $"-DVERSION=($version)" $"-DPRODUCT_VERSION=($numeric).0" scripts/windows-installer.nsi
-    cd target/distrib
-    let setup = "scrinium-bib-x86_64-pc-windows-gnu-setup.exe"
-    sha256sum $setup | save --raw --force $"($setup).sha256"
-    sha256sum --check $"($setup).sha256"
+    # The PE version resource accepts four numbers, even for prereleases.
+    let numeric = $version | str replace --regex '-.*$' ''
+    try {
+        makensis -V2 -WX -NOCD $"-DVERSION=($version)" $"-DPRODUCT_VERSION=($numeric).0" scripts/windows-installer.nsi
+        cd target/distrib
+        let setup = "scrinium-bib-x86_64-pc-windows-gnu-setup.exe"
+        sha256sum $setup | save --raw --force $"($setup).sha256"
+        sha256sum --check $"($setup).sha256"
+    } catch {|err|
+        error make --unspanned $"Failed to build or verify the Windows installer: ($err.msg)"
+    }
 }
 
 def main [
