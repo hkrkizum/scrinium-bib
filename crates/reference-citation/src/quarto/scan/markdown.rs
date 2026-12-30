@@ -240,10 +240,13 @@ fn numeric_locator(rest: &str, bracketed: bool) -> Option<String> {
     let marker = if bracketed { ',' } else { '[' };
     let value = rest.trim_start().strip_prefix(marker)?.trim_start();
     let value = value.strip_prefix('{').unwrap_or(value).trim_start();
-    let label_len = value.find(|c: char| c.is_ascii_digit())?;
-    if label_len > 24 {
-        return None;
-    }
+    // A comma need not introduce a locator. Bound lookahead before searching
+    // so many annotations without a number cannot rescan the entire line.
+    let label_len = value
+        .as_bytes()
+        .iter()
+        .take(25)
+        .position(u8::is_ascii_digit)?;
     let label = value[..label_len].trim_end().to_ascii_lowercase();
     if !matches!(
         label.as_str(),

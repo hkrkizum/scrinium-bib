@@ -147,6 +147,36 @@ def render(renderer, use_pandoc, directory, env, records, bibliography):
         )
 
 
+def check_continuations(exporter, pandoc, directory, env):
+    """Compare occurrences with Pandoc on a trusted fixture, including repeats."""
+    source = FIXTURES / "continued.qmd"
+    output = subprocess.check_output(
+        [pandoc, "--from", "markdown", "--to", "json", source],
+        cwd=directory,
+        env=env,
+        timeout=30,
+    )
+    # Definitions are inlined at the footnote reference in Pandoc's tree.
+    # Compare the multiset rather than imposing the source order on it.
+    citations = []
+
+    def collect(obj):
+        if "citationId" in obj:
+            citations.append(obj["citationId"])
+        return obj
+
+    json.loads(output, object_hook=collect)
+    scanned = json.loads(
+        subprocess.check_output(
+            [exporter, source, "scan"], cwd=directory, env=env, timeout=30
+        )
+    )
+    expected = ["group2025", "study2024a", "study2024b", "study2024b"]
+    if sorted(citations) != expected or sorted(scanned) != expected:
+        raise AssertionError(f"Continuation mismatch: {citations}, {scanned}")
+    print("Continued footnote, definition and example agree with Pandoc")
+
+
 def read_locators(exporter, pandoc, directory, env):
     """Read the exports with Pandoc's actual bibliographic readers."""
     for dialect, reader, filename in (
@@ -213,6 +243,7 @@ def main():
             XDG_DATA_HOME=tmp,
         )
         if args.pandoc:
+            check_continuations(exporter, renderer, Path(tmp), env)
             read_locators(exporter, renderer, Path(tmp), env)
         for edition in ("original", "corrected"):
             if edition == "corrected":
