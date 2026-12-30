@@ -138,10 +138,11 @@ busy-preview	更新中
 stale-preview	前回の表示
 lookup-site	この文献の引用箇所を検索
 page-number	ページ番号へ移動（Ctrl+G）
-doi-conflict	登録 DOI と URL の DOI が異なるため，登録 DOI を使いました。
-privacy	元の原稿に次の情報があります。匿名査読の前に，提出用コピーを確認してください。
+doi-conflict	登録 DOI と URL の不一致または DOI の形式を確認してください。別の DOI へのリンクは使いません。
+privacy	文書に次の情報があります。匿名査読の前に，提出用コピーの本文や画像も確認してください。
 privacy-creator	作成者
 privacy-editor	最終編集者
 privacy-company	会社名
+privacy-manager	管理者名
 privacy-custom	ユーザー定義のプロパティ
 privacy-thumbnail	サムネイル

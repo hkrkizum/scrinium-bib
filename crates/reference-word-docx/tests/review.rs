@@ -252,6 +252,9 @@ fn portable_public_snapshot_is_versioned_and_never_overrides_a_source_change() -
     );
     doc.state = Some(layout.snapshot.clone());
     let replay = Review::read(&doc)?;
+    assert_eq!(replay.previous.as_ref(), Some(&layout.revision));
+    assert_eq!(layout.revision.id, NUMBER);
+    assert_eq!(layout.revision.locale, "en-US");
     assert_eq!(
         replay.previous.as_ref().map(|r| &r.revision),
         Some(&style.revision)

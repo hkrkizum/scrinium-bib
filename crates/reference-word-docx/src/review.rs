@@ -67,6 +67,8 @@ pub struct Review {
 pub struct Layout {
     /// Citation and bibliography runs.
     pub rendered: Rendered,
+    /// The effective style and locale used for these exact runs.
+    pub revision: Revision,
     /// Public data associated with these results.
     pub snapshot: String,
     /// Non-blocking rendering diagnostics by record.
@@ -174,7 +176,7 @@ impl Review {
                 return Err(Issue::GroupPage);
             }
             let pages = self.group_pages.get(&position);
-            if pages.is_some_and(|p| p.len() != site.tags.len() || p.len() < 2) {
+            if pages.is_some_and(|p| p.len() != site.tags.len() || p.is_empty() || page.is_some()) {
                 return Err(Issue::GroupPage);
             }
             let group = site
@@ -217,17 +219,19 @@ impl Review {
                 .collect(),
             bibliography,
         };
+        let revision = Revision {
+            id: style.info.id.clone(),
+            revision: style.revision.clone(),
+            locale: locale.into(),
+        };
         let snapshot = serde_json::to_string(&Snapshot {
             version: 1,
-            style: Revision {
-                id: style.info.id.clone(),
-                revision: style.revision.clone(),
-                locale: locale.into(),
-            },
+            style: revision.clone(),
             works: self.works.clone(),
         })
         .map_err(|_| Issue::Format)?;
         Ok(Layout {
+            revision,
             rendered,
             snapshot,
             bibliography_ids,

@@ -312,3 +312,28 @@ fn privacy_flags_ignore_blanks_unrelated_xml_and_body_images() -> Test {
     );
     Ok(())
 }
+
+#[test]
+fn manager_is_detected_in_source_and_submission_without_returning_its_value() -> Test {
+    use reference_citation::catalog::Catalog;
+    use reference_word_docx::{Document, review::Review};
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("source.docx");
+    let app = r#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Manager>Private manager</Manager></Properties>"#;
+    draft(
+        &path,
+        &paragraph("[[cite:Alias-A]]"),
+        &[("docProps/app.xml", app)],
+    )?;
+    let original = fs::read(&path)?;
+    let doc = Draft::open(&path)?.bind(&binding::library()?)?;
+    let fields = doc.privacy_fields()?;
+    assert_eq!(fields, [reference_word_docx::PrivacyField::Manager]);
+    let style = Catalog::open(dir.path().join("styles"))?.resolve(binding::NLM)?;
+    let layout = Review::read(doc.inventory())?.render(&style, "en-US")?;
+    let output = dir.path().join("submission.docx");
+    doc.submission_rendered_copy(&output, &layout.rendered)?;
+    assert_eq!(Document::open(&output)?.privacy_fields()?, fields);
+    assert_eq!(fs::read(path)?, original);
+    Ok(())
+}

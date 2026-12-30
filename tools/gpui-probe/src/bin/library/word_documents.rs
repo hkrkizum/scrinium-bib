@@ -176,6 +176,14 @@ pub(crate) fn inspect(path: &Path, style: &str, locale: &str) -> Result<Preview>
     prepare(doc, style, locale, None)
 }
 
+/// Return the metadata categories found in a source or a published copy.
+pub(crate) fn inspect_privacy(path: &Path) -> Result<Option<String>> {
+    let document = Document::open(path).map_err(message)?;
+    let fields = document.privacy_fields().map_err(message)?;
+    document.check_current().map_err(message)?;
+    Ok(privacy_notice(&fields))
+}
+
 fn privacy_notice(fields: &[PrivacyField]) -> Option<String> {
     if fields.is_empty() {
         return None;
@@ -187,6 +195,7 @@ fn privacy_notice(fields: &[PrivacyField]) -> Option<String> {
                 PrivacyField::Creator => "privacy-creator",
                 PrivacyField::LastEditor => "privacy-editor",
                 PrivacyField::Company => "privacy-company",
+                PrivacyField::Manager => "privacy-manager",
                 PrivacyField::CustomProperty => "privacy-custom",
                 PrivacyField::Thumbnail => "privacy-thumbnail",
             })
@@ -351,6 +360,11 @@ fn prepare(
 }
 
 impl Preview {
+    /// Effective CSL selection used for the displayed draft.
+    pub(crate) fn revision(&self) -> Option<&reference_word_docx::review::Revision> {
+        self.layout.as_ref().map(|layout| &layout.revision)
+    }
+
     /// Compare the file with the exact bytes read for this preview.
     pub(crate) fn source_current(&self) -> bool {
         if let Some(doc) = &self.doc {
