@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import sys
 import threading
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
@@ -32,6 +33,21 @@ class RunnerTests(unittest.TestCase):
         env = patch.dict(os.environ, runtime, clear=True)
         env.start()
         self.addCleanup(env.stop)
+
+    def test_invalid_job_count_in_environment_is_rejected_before_launch(self):
+        for value in ("0", "3"):
+            with (
+                self.subTest(jobs=value),
+                patch.dict(os.environ, SCRINIUM_E2E_JOBS=value),
+                patch.object(sys, "argv", ["e2e", str(self.binary)]),
+                patch.object(runner, "run_suites") as launch,
+                redirect_stderr(StringIO()) as errors,
+            ):
+                with self.assertRaises(SystemExit) as error:
+                    runner.main()
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn("--jobs", errors.getvalue())
+                launch.assert_not_called()
 
     def test_parallel_suites_overlap_in_isolated_displays_and_fail_together(self):
         barrier = threading.Barrier(2, timeout=5)

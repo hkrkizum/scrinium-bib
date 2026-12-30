@@ -474,10 +474,13 @@ def main():
     parser.add_argument(
         "--jobs",
         type=int,
-        choices=(1, 2),
+        metavar="{1,2}",
         default=os.environ.get("SCRINIUM_E2E_JOBS", "2"),
     )
     args = parser.parse_args()
+    # argparse skips choices for a default taken from the environment.
+    if args.jobs not in (1, 2):
+        parser.error("--jobs / SCRINIUM_E2E_JOBS must be 1 or 2")
     if os.environ.pop("SCRINIUM_XVFB_ENTRY", None) == str(Path(__file__).resolve()):
         suite = os.environ["SCRINIUM_E2E_SUITE"]
         if suite not in SUITES:
