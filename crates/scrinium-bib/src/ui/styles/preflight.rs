@@ -1,4 +1,5 @@
 //! Identify problems in the complete rendered manuscript, before preview truncation.
+use reference_application::identifiers;
 use reference_citation::{Rendered, Warning};
 use reference_domain::Reference;
 use std::collections::HashMap;
@@ -31,12 +32,9 @@ pub(super) fn prepare(output: &mut Rendered, works: &[Reference]) {
         }
         order.insert(work.id, item);
         let bib = &work.bibliography;
-        let doi = bib
-            .doi
-            .as_deref()
-            .map(reference_storage::advanced::normalized_doi);
-        let pmid = bib.pmid.as_deref().map(str::trim);
-        for (field, value) in [(DOI, doi.as_deref()), (PMID, pmid)] {
+        let doi = bib.doi.as_deref().map(identifiers::doi);
+        let pmid = bib.pmid.as_deref().map(identifiers::trimmed);
+        for (field, value) in [(DOI, doi.as_deref()), (PMID, pmid.as_deref())] {
             if let Some(value) = value.filter(|value| !value.is_empty()) {
                 grouped
                     .entry((field, value.to_owned()))
@@ -129,7 +127,7 @@ mod tests {
         works[2].bibliography.doi = Some("".into());
         works[3].bibliography.doi = Some("  ".into());
         works[1].bibliography.pmid = Some("0027373".into());
-        works[2].bibliography.pmid = Some(" 0027373 ".into());
+        works[2].bibliography.pmid = Some(" \u{ff10}027373 ".into());
         works[3].bibliography.pmid = Some("27373".into());
         let mut output = Rendered::default();
         output.warnings.push(Warning {

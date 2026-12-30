@@ -589,6 +589,7 @@ version = "0.11.3"
 dependencies = [
  "reference-domain",
  "thiserror",
+ "unicode-normalization",
 ]
 
 [[package]]

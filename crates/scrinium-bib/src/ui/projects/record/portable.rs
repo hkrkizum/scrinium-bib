@@ -1,7 +1,7 @@
 //! Local IDs, file permissions and absolute paths never cross this boundary.
 use super::*;
+use reference_application::identifiers::{doi as normalized_doi, trimmed};
 use reference_domain::Reference;
-use reference_storage::advanced::normalized_doi;
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
@@ -423,7 +423,7 @@ pub(super) fn match_entries(db: &Path, entries: &[Entry]) -> Outcome<Vec<Candida
             }
             if data["PMID"]
                 .as_str()
-                .is_some_and(|expected| Some(expected) != pmid)
+                .is_some_and(|expected| Some(trimmed(expected)) != pmid.map(trimmed))
             {
                 continue;
             }

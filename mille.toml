@@ -343,7 +343,7 @@ paths = ["crates/scrinium-bib/src/main.rs"]
 [[layers]]
 allow           = ["domain"]
 dependency_mode = "opt-in"
-external_allow  = ["reference_domain", "thiserror"]
+external_allow  = ["reference_domain", "thiserror", "unicode_normalization"]
 external_mode   = "opt-in"
 name            = "application"
 paths           = ["crates/reference-application/src/**"]

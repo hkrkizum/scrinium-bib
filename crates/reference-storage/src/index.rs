@@ -1,39 +1,14 @@
 //! Persistent, rebuildable search data. Originals stay untouched.
 
+pub(super) use reference_application::identifiers::{doi, normalized, trimmed};
 use reference_domain::Bibliography;
 use rusqlite::{Connection, Transaction, functions::FunctionFlags};
-use unicode_normalization::UnicodeNormalization;
 
 use crate::{Result, SqliteStore, StorageError, check_schema, migration};
 
 pub(super) const SCHEMA: &str = include_str!("search_index.sql");
 // Bump when normalization rules change, independently of the source schema.
 const REVISION: i64 = 1;
-
-pub(super) fn normalized(text: &str) -> String {
-    text.nfkc().flat_map(char::to_lowercase).collect()
-}
-
-pub(super) fn trimmed(text: &str) -> String {
-    normalized(text).trim().to_owned()
-}
-
-pub(super) fn doi(text: &str) -> String {
-    let normalized = normalized(text);
-    let value = normalized.trim();
-    [
-        "https://doi.org/",
-        "http://doi.org/",
-        "https://dx.doi.org/",
-        "http://dx.doi.org/",
-        "doi:",
-    ]
-    .into_iter()
-    .find_map(|prefix| value.strip_prefix(prefix))
-    .unwrap_or(value)
-    .trim()
-    .to_owned()
-}
 
 /// Return the same normalized identifiers used by exact search.
 pub(crate) fn identifiers(work: &Bibliography) -> (String, String) {

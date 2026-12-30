@@ -2,8 +2,9 @@
 //! identifier can become part of the fixed provider endpoint.
 #[cfg(test)]
 mod tests;
+use reference_application::identifiers::{doi as normalized_doi, trimmed};
 use reference_import::Format;
-use reference_storage::{advanced::normalized_doi, transfer};
+use reference_storage::transfer;
 use reqwest::{Url, blocking::Client};
 use std::{io::Read, path::Path, time::Duration};
 
@@ -142,7 +143,11 @@ impl Lookup {
                 .doi
                 .as_deref()
                 .is_some_and(|doi| normalized_doi(doi) == self.value),
-            Provider::PubMed => record.work.pmid.as_deref() == Some(self.value()),
+            Provider::PubMed => record
+                .work
+                .pmid
+                .as_deref()
+                .is_some_and(|id| trimmed(id) == self.value()),
         };
         if !matches
             || record.work.title.trim().is_empty()

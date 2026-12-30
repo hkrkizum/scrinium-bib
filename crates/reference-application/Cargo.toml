@@ -9,5 +9,6 @@ version.workspace = true
 workspace = true
 
 [dependencies]
-reference-domain = { path = "../reference-domain" }
-thiserror        = "2"
+reference-domain      = { path = "../reference-domain" }
+thiserror             = "2"
+unicode-normalization = "0.1"
