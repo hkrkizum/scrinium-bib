@@ -12,7 +12,7 @@ use gpui_kit::component::{
 };
 use reference_storage::{
     SqliteStore, StorageError,
-    duplicates::{Pair, Scan, Undo},
+    duplicates::{Merge, Pair, Scan, Undo},
 };
 use std::{collections::BTreeSet, path::PathBuf};
 
@@ -26,11 +26,62 @@ fn text(key: &'static str) -> &'static str {
 #[derive(Clone, Copy, PartialEq)]
 enum Action {
     Again,
+    History,
+    Identifiers,
+    Defer,
     Next,
     Toggle,
     Exclude,
     Merge,
     Undo,
+}
+
+#[derive(Clone, Default, Eq, PartialEq)]
+struct Impact {
+    projects: Option<Vec<String>>,
+    lists: Vec<String>,
+    exports: Option<usize>,
+}
+
+fn impact(path: &std::path::Path, pair: &Pair) -> Result<[Impact; 2], StorageError> {
+    let catalog = crate::styles::projects::load(path).ok();
+    let lists = config::library(path)?.papers;
+    let links = crate::styles::tracked_uses(path, pair.works());
+    Ok(std::array::from_fn(|index| {
+        let id = pair.works()[index].id;
+        Impact {
+            projects: catalog.as_ref().map(|items| {
+                items
+                    .projects
+                    .iter()
+                    .filter(|p| p.ids.contains(&id))
+                    .map(|p| p.name.clone())
+                    .collect()
+            }),
+            lists: lists
+                .iter()
+                .filter(|(_, p)| p.entries.iter().any(|e| e.id == id.0))
+                .map(|(name, _)| name.clone())
+                .collect(),
+            exports: links.map(|counts| counts[index]),
+        }
+    }))
+}
+
+impl Impact {
+    fn summary(&self) -> String {
+        let number =
+            |n: Option<usize>| n.map_or_else(|| text("unknown").to_owned(), |n| n.to_string());
+        format!(
+            "{} {}   {} {}   {} {}",
+            text("projects"),
+            number(self.projects.as_ref().map(Vec::len)),
+            text("lists"),
+            self.lists.len(),
+            text("exports"),
+            number(self.exports)
+        )
+    }
 }
 
 #[derive(Default)]
@@ -41,6 +92,9 @@ struct Review {
     keeper: Option<usize>,
     show_all: bool,
     ignored: bool,
+    identifiers: bool,
+    history: Option<Vec<Merge>>,
+    impact: [Impact; 2],
 }
 impl Review {
     fn perform(
@@ -51,7 +105,18 @@ impl Review {
         let mut store = SqliteStore::open_existing(path)?;
         let no_pair = StorageError::InvalidField("no duplicate candidate");
         let mut message = "";
+        self.history = None;
         match action {
+            Action::History => {
+                self.history = Some(store.duplicate_history()?);
+                self.keeper = None;
+                return Ok("");
+            }
+            Action::Identifiers => {
+                self.identifiers = !self.identifiers;
+                self.scan = None;
+            }
+            Action::Defer => self.scan.as_mut().ok_or(no_pair)?.defer_group(),
             Action::Merge => {
                 let pair = self.pair.as_ref().ok_or(no_pair)?;
                 let id = pair.works()[self
@@ -61,6 +126,12 @@ impl Review {
                 if backups::before_change(path).is_err() {
                     self.keeper = None;
                     return Ok("backup-failed");
+                }
+                if impact(path, pair)? != self.impact {
+                    self.scan = None;
+                    self.pair = None;
+                    self.keeper = None;
+                    return Ok("impact-changed");
                 }
                 self.undo = Some(store.merge_duplicate(pair, id)?);
                 message = "saved";
@@ -114,11 +185,19 @@ impl Review {
     ) -> Result<(), StorageError> {
         let excluded = config::library(path)?.duplicate_exclusions;
         if self.scan.is_none() {
-            self.scan = Some(store.duplicate_scan()?);
+            self.scan = Some(if self.identifiers {
+                store.duplicate_identifiers()?
+            } else {
+                store.duplicate_scan()?
+            });
         }
         let empty = BTreeSet::new();
         if let Some(scan) = self.scan.as_mut() {
             self.pair = scan.next_pair(store, if self.show_all { &empty } else { &excluded })?;
+        }
+        if let Some(pair) = self.pair.take() {
+            self.impact = impact(path, &pair)?;
+            self.pair = Some(pair);
         }
         self.ignored = self
             .pair
@@ -224,7 +303,7 @@ impl Dialog {
 fn cell(value: String) -> Div {
     div().flex_1().min_w_0().p_2().child(value)
 }
-fn comparison(pair: &Pair, keeper: Option<usize>) -> Div {
+fn comparison(pair: &Pair, keeper: Option<usize>, impact: &[Impact; 2]) -> Div {
     let [a, b] = pair.works();
     let counts = pair.counts();
     let evidence = pair.evidence();
@@ -252,21 +331,19 @@ fn comparison(pair: &Pair, keeper: Option<usize>) -> Div {
     let header = h_flex()
         .bg(rgb(0xe8f1f7))
         .child(div().w(px(132.)).p_2().child(text("field")))
-        .children(
-            pair.works()
-                .iter()
-                .zip(counts)
-                .map(|(work, (labels, files))| {
-                    cell(format!(
-                        "{}   {} {}   {} {}",
-                        work.citation_key.as_str(),
-                        text("classification"),
-                        labels,
-                        text("attachment"),
-                        files
-                    ))
-                }),
-        )
+        .children(pair.works().iter().zip(counts).zip(impact).map(
+            |((work, (labels, files)), usage)| {
+                cell(format!(
+                    "{}   {} {}   {} {}\n{}",
+                    work.citation_key.as_str(),
+                    text("classification"),
+                    labels,
+                    text("attachment"),
+                    files,
+                    usage.summary()
+                ))
+            },
+        ))
         .when(preview.is_some(), |bar| {
             bar.child(cell(text("preview").to_owned()))
         });
@@ -317,6 +394,16 @@ impl Render for Dialog {
             .gap_2()
             .child(self.button("again", Action::Again, cx))
             .child(self.button(
+                if state.identifiers {
+                    "include-titles"
+                } else {
+                    "identifiers"
+                },
+                Action::Identifiers,
+                cx,
+            ))
+            .child(self.button("history", Action::History, cx))
+            .child(self.button(
                 if state.show_all { "hide" } else { "show" },
                 Action::Toggle,
                 cx,
@@ -330,6 +417,38 @@ impl Render for Dialog {
         }
         if state.undo.is_some() {
             panel = panel.child(text("undo-hint"));
+        }
+        if let Some(events) = &state.history {
+            return panel.child(text("history-hint")).child(
+                div()
+                    .id("merge-events")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .when(events.is_empty(), |v| v.child(text("history-empty")))
+                    .children(events.iter().map(|entry| {
+                        let status = if entry.undone {
+                            "history-undone"
+                        } else if entry.active {
+                            "history-active"
+                        } else {
+                            "history-ended"
+                        };
+                        div()
+                            .p_2()
+                            .border_b_1()
+                            .border_color(rgb(0xe5e9ed))
+                            .child(format!(
+                                "{} UTC   {}  ->  {}    {} {}    {}",
+                                entry.created,
+                                entry.donor_key,
+                                entry.survivor_key,
+                                text("attachment"),
+                                entry.attached,
+                                text(status)
+                            ))
+                    })),
+            );
         }
         let Some(pair) = &state.pair else {
             return panel.when(state.scan.is_some(), |p| p.child(text("empty")));
@@ -354,7 +473,22 @@ impl Render for Dialog {
                             cx.notify();
                         })),
                 );
-            panel = panel.child(text("effect"));
+            let source = &state.impact[1 - index];
+            panel = panel
+                .child(text("effect"))
+                .child(div().truncate().child(format!(
+                    "{}   {}    {}",
+                    text("impact"),
+                    source.summary(),
+                    source
+                        .projects
+                        .iter()
+                        .flatten()
+                        .chain(&source.lists)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )));
         } else {
             for (i, key) in ["left", "right"].into_iter().enumerate() {
                 actions = actions.child(
@@ -377,6 +511,13 @@ impl Render for Dialog {
                     cx,
                 ))
                 .child(self.button("next", Action::Next, cx));
+            if let Some(scan) = &state.scan {
+                actions = actions.child(self.button("defer", Action::Defer, cx).label(format!(
+                    "{} ({})",
+                    text("defer"),
+                    scan.group_len()
+                )));
+            }
         }
         panel.child(actions).child(
             div()
@@ -384,7 +525,7 @@ impl Render for Dialog {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
-                .child(comparison(pair, state.keeper)),
+                .child(comparison(pair, state.keeper, &state.impact)),
         )
     }
 }
@@ -417,6 +558,13 @@ mod tests {
         }
         let mut state = Review::default();
         state.perform(&path, Action::Again)?;
+        assert!(state.pair.is_some());
+        state.perform(&path, Action::Identifiers)?;
+        assert!(state.pair.is_none());
+        state.perform(&path, Action::Identifiers)?;
+        state.perform(&path, Action::Defer)?;
+        assert!(state.pair.is_none());
+        state.perform(&path, Action::Again)?;
         state.perform(&path, Action::Exclude)?;
         assert!(state.pair.is_none());
         state.perform(&path, Action::Toggle)?;
@@ -426,6 +574,10 @@ mod tests {
         assert!(!state.ignored);
         let pair = state.pair.as_ref().ok_or("no candidate")?;
         state.undo = Some(store.merge_duplicate(pair, pair.works()[0].id)?);
+        state.perform(&path, Action::History)?;
+        assert_eq!(state.history.as_ref().map(Vec::len), Some(1));
+        state.perform(&path, Action::Again)?;
+        assert!(state.history.is_none());
         std::fs::write(config::library_path(&path), "broken toml")?;
         assert_eq!(state.perform(&path, Action::Undo)?, "undone-rescan");
         assert!(state.undo.is_none() && state.pair.is_none());

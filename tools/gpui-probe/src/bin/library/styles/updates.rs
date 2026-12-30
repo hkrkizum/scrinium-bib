@@ -84,6 +84,30 @@ enum Status {
     },
 }
 
+/// Count published occurrences using only the device's committed registry.
+/// Never open or modify an external bibliography to preview a consolidation.
+pub(crate) fn tracked_uses(db: &Path, works: &[Reference; 2]) -> Option<[usize; 2]> {
+    let registry = Registry::local(db).ok()?;
+    if registry.file.with_extension("pending").try_exists().ok()? {
+        return None;
+    }
+    let links = Registry::read(&registry.file).ok()?;
+    if links.is_empty() {
+        return Some([0, 0]);
+    }
+    let instance = SqliteStore::export_identity(&registry.db).ok()?;
+    if links.iter().any(|link| link.instance != instance) {
+        return None;
+    }
+    Some(works.each_ref().map(|work| {
+        let key = quarto::citation_key(work.citation_key.as_str());
+        links
+            .iter()
+            .filter(|link| link.keys.iter().any(|k| *k == key))
+            .count()
+    }))
+}
+
 fn keys(works: &[Reference]) -> Vec<String> {
     works
         .iter()
