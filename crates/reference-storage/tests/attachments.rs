@@ -628,3 +628,45 @@ fn retry_after_restart_preserves_edited_copy_until_original_returns() -> TestRes
     assert!(!copy.path.exists());
     Ok(())
 }
+
+#[test]
+fn rescue_truncated_managed_pdf_keeps_exact_previous_bytes() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db.sqlite");
+    let (mut store, work) = seeded(&path)?;
+    let source = dir.path().join("source.pdf");
+    fs::write(&source, PDF)?;
+    let copy = store.attach(work, &source, Role::Main, Mode::Managed)?;
+    for damage in [&b""[..], b"broken"] {
+        fs::write(&copy.path, damage)?;
+        let plan = store.review_relink(&copy, &source)?;
+        assert!(plan.requires_confirmation());
+        assert!(plan.damaged());
+        assert!(plan.preserves_copy());
+        let target = dir.path().join(format!("rescued-{}.pdf", damage.len()));
+        store.save_previous_pdf(&plan, &target)?;
+        assert_eq!(fs::read(&target)?, damage);
+        assert_eq!(store.attachments(work)?, std::slice::from_ref(&copy));
+        fs::write(&copy.path, b"late edit")?;
+        assert!(store.relink_reviewed(&plan).is_err());
+        assert_eq!(fs::read(&copy.path)?, b"late edit");
+    }
+    fs::write(&copy.path, b"")?;
+    let plan = store.review_relink(&copy, &source)?;
+    let replacement = store.relink_reviewed(&plan)?;
+    assert_eq!(fs::read(&replacement.path)?, PDF);
+    let files = SqliteStore::open_existing(&path)?.attachments(work)?;
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[1].path, copy.path);
+    assert!(files[1].name.starts_with("damaged-"));
+    assert!(fs::read(&files[1].path)?.is_empty());
+    let snapshot = dir.path().join("backup");
+    store.full_backup(&snapshot, false, |_, _| {})?;
+    let restored = SqliteStore::restore_from(&snapshot, dir.path().join("restored"))?;
+    let restored = SqliteStore::open_existing(&restored.database)?.attachments(work)?;
+    assert_eq!(fs::read(&restored[0].path)?, PDF);
+    assert!(fs::read(&restored[1].path)?.is_empty());
+    assert_eq!(files[1].role, Role::Other);
+    assert_eq!(store.pending_attachment_cleanup()?, 0);
+    Ok(())
+}

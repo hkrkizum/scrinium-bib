@@ -3,12 +3,13 @@
 //! reachable in the library after the transaction commits.
 use super::{
     Attachment, AttachmentMode, Change, Invalid, Result, SqliteStore, StorageError, UNINTERRUPTED,
-    checked_pdf, file_name, load, local_entry, local_path, reject_owned_source, require_active,
-    source_stamp,
+    checked_pdf, digest, file_name, load, local_entry, local_path, reject_owned_source,
+    require_active, source_stamp,
 };
 use rusqlite::{Transaction, params};
 use std::{
     fs::File,
+    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -18,6 +19,7 @@ pub struct RelinkReview {
     item: Attachment,
     source: PathBuf,
     previous: Option<String>,
+    damaged: bool,
     pub(super) candidate: String,
 }
 
@@ -37,6 +39,12 @@ impl RelinkReview {
                 .is_some_and(|value| Some(value) != expected)
     }
 
+    /// The managed copy lacks even the minimum PDF signature. Preserve all
+    /// available bytes without treating them as a usable replacement PDF.
+    pub fn damaged(&self) -> bool {
+        self.damaged
+    }
+
     /// A previous managed copy will remain attached as an additional file.
     pub fn preserves_copy(&self) -> bool {
         self.item.mode == AttachmentMode::Managed
@@ -47,7 +55,7 @@ impl RelinkReview {
     // Called after staging, with no SQLite transaction spanning the read.
     pub(super) fn check_previous(&self) -> Result<()> {
         if let Some(hash) = &self.previous
-            && checked_pdf(&self.item.path)? != *hash
+            && previous_copy(&self.item.path)?.0 != *hash
         {
             return Err(StorageError::AttachmentHashMismatch);
         }
@@ -61,7 +69,8 @@ impl RelinkReview {
             return Ok(());
         }
         let token = file_name(&self.item.path)?;
-        let label = format!("previous-{}-{}", self.item.id, self.item.name);
+        let prefix = if self.damaged { "damaged" } else { "previous" };
+        let label = format!("{prefix}-{}-{}", self.item.id, self.item.name);
         let id = tx.query_row(
             "INSERT INTO attachments(work_id,role,mode,name,path,sha256)
              VALUES(?1,'other','managed',?2,?3,?4) RETURNING id",
@@ -90,6 +99,19 @@ pub(super) fn check_original(db: &rusqlite::Connection, item: &Attachment) -> Re
     Ok(())
 }
 
+fn previous_copy(path: &Path) -> Result<(String, bool)> {
+    let stamp = source_stamp(path)?;
+    let mut header = [0; 5];
+    if stamp.1 >= header.len() as u64 {
+        File::open(path)?.read_exact(&mut header)?;
+    }
+    let sha = digest(path)?;
+    if source_stamp(path)? != stamp {
+        return Err(Invalid);
+    }
+    Ok((sha, &header != b"%PDF-"))
+}
+
 impl SqliteStore {
     /// Inspect the current PDF and candidate without changing either one.
     pub fn review_relink(&self, item: &Attachment, path: impl AsRef<Path>) -> Result<RelinkReview> {
@@ -99,14 +121,18 @@ impl SqliteStore {
         check_original(&self.db, item)?;
         let source = std::path::absolute(path)?;
         reject_owned_source(&self.db, &source_stamp(&source)?.0)?;
-        let previous = (!item.missing && item.mode == AttachmentMode::Managed)
-            .then(|| checked_pdf(&item.path))
-            .transpose()?;
+        let (previous, damaged) = if !item.missing && item.mode == AttachmentMode::Managed {
+            let (bytes, damaged) = previous_copy(&item.path)?;
+            (Some(bytes), damaged)
+        } else {
+            (None, false)
+        };
         Ok(RelinkReview {
             item: item.clone(),
             candidate: checked_pdf(&source)?,
             source,
             previous,
+            damaged,
         })
     }
 
@@ -129,7 +155,7 @@ impl SqliteStore {
         source_stamp(original)?;
         std::io::copy(&mut File::open(original)?, &mut tmp)?;
         tmp.as_file().sync_all()?;
-        if Some(checked_pdf(tmp.path())?) != review.previous {
+        if Some(digest(tmp.path())?) != review.previous {
             return Err(StorageError::AttachmentHashMismatch);
         }
         tmp.persist_noclobber(parent.join(file_name(target)?))

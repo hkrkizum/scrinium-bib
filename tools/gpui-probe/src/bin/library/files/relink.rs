@@ -22,10 +22,15 @@ impl Files {
         if preserve {
             choices.push(PromptButton::new(text("relink-save")));
         }
+        let message = if review.damaged() {
+            crate::label("recovery36-damaged-pdf")
+        } else {
+            text(warning)
+        };
         let answer = window.prompt(
             PromptLevel::Warning,
             &format!("{}   {}", text("relink-title"), review.original().name),
-            Some(text(warning)),
+            Some(message),
             &choices,
             cx,
         );
