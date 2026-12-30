@@ -118,3 +118,12 @@ project-word-unchanged	文献は登録済みです。
 project-word-group-limit	仮引用は一度に 20 件までです。分けてコピーしてください。
 project-word-length	仮引用が長すぎます。引用を分けるか，短い引用キーを使用してください。
 project-word-metadata	原稿に使用できない書誌情報があります。タイトルや著者名の改行，文字数を確認してください。
+project-syntax-paragraph	段落
+project-syntax-plain	本文
+project-syntax-malformed	記法に誤り
+project-syntax-effects	引用の読み取りが変わります。
+project-syntax-sites	 箇所（段落・文字位置　現在 → 変更後）
+project-syntax-confirm	変更を適用
+project-syntax-unreadable	保存済み原稿を照合できません。ファイルと引用位置を確認してください。
+project-syntax-stale	確認後に原稿が変わりました。もう一度保存を押して変更点を確認してください。
+project-stale-keys	削除またはキー変更された文献があります。ごみ箱と文献詳細を確認してください。

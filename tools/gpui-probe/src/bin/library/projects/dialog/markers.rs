@@ -36,7 +36,9 @@ impl MarkerFields {
                         this.error = None;
                         cx.notify();
                     }
-                    InputEvent::PressEnter { .. } if !field.read(cx).is_composing() => {
+                    InputEvent::PressEnter { .. }
+                        if this.impact.is_none() && !field.read(cx).is_composing() =>
+                    {
                         this.save(window, cx);
                     }
                     _ => {}
