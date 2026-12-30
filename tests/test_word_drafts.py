@@ -129,8 +129,24 @@ def publish(binary, original):
 
 def exercise_page_links(desktop, ink):
     """Use displayed text positions, not citation ordinals."""
+
+    def blue_mark(x):
+        data = desktop.pixels(x, 310, 24, 30)
+        return sum(b - r > 15 for r, b in zip(data[::3], data[2::3], strict=True)) > 20
+
+    # Wait for the interactive citation overlay, then for the selection
+    # highlight on the final word. A drag before the first hitbox is ready
+    # leaves the page unselected and copying cannot recover it.
+    desktop.wait("formatted first citation", lambda: blue_mark(274))
     desktop.copy("no selection")
-    desktop.drag(199, 363, 325)
+
+    def selected_line():
+        if blue_mark(336):
+            return True
+        desktop.drag(199, 363, 325)
+        return False
+
+    desktop.wait("selection through the last word", selected_line)
     desktop.key("ctrl+c")
     desktop.wait(
         "selected formatted text", lambda: "First (1) end" in desktop.clipboard()
@@ -257,8 +273,6 @@ def exercise_draft_panel(desktop, root):
         def ink(x, y, w=92, h=21):
             return len(set(desktop.pixels(x, y, w, h))) > 16
 
-        # On opening a project, paper starts directly below the tabs.
-        desktop.wait("formatted first page", lambda: ink(185, 240, 230, 200))
         exercise_page_links(desktop, ink)
         exercise_side_by_side(desktop, ink)
 
