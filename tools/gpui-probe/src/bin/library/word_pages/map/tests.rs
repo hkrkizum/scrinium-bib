@@ -263,3 +263,39 @@ fn artwork_equation_and_note_render_without_shifting_the_next_citation()
     );
     Ok(())
 }
+
+#[test]
+fn map_at_run_limit_is_complete_then_falls_back_to_the_body() -> std::io::Result<()> {
+    // Reuse a shaped page to exercise the real limit without laying out
+    // hundreds of thousands of glyphs in every test run.
+    let line = "x".repeat(100);
+    let doc = Document::from_text(&line);
+    let mut layout = wordcraft_layout::layout(&doc, &mut Default::default(), &Default::default());
+    let page = layout.pages[0].clone();
+    layout.pages.resize(MAX_RUNS / line.len(), page);
+    let plain = body(&[&line]);
+    let atlas = Atlas::from_layout(&doc, &layout);
+    assert!(atlas.valid());
+    assert_eq!(atlas.align(&plain), [Some(0)]);
+    assert_eq!(
+        atlas.pages.iter().map(|p| p.runs.len()).sum::<usize>(),
+        MAX_RUNS
+    );
+    assert_eq!(atlas.pages[layout.pages.len() - 1].runs[99].end, line.len());
+    drop(atlas);
+
+    let extra = wordcraft_layout::layout(
+        &Document::from_text("x"),
+        &mut Default::default(),
+        &Default::default(),
+    );
+    layout.pages.extend(extra.pages);
+    // Crossing the limit by one cluster disables hit testing for every
+    // page. The map still travels to the UI and the full body is available.
+    let fallback = Atlas::decode(&Atlas::from_layout(&doc, &layout).encode()?)?;
+    assert_eq!(fallback.pages.len(), layout.pages.len());
+    assert!(fallback.pages.iter().all(|p| p.runs.is_empty()));
+    assert!(fallback.align(&plain).is_empty());
+    assert_eq!(plain.paragraphs[0].text, line);
+    Ok(())
+}
