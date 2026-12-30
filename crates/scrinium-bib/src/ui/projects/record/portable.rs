@@ -369,6 +369,17 @@ impl Snapshot {
         if lines.len() == 1 {
             lines.push(label("record-same").into());
         }
+        if let Some(receipt) = &old.evidence.receipt {
+            lines.push(label("record-earlier-settings").into());
+            if let Some(style) = &old.evidence.effective {
+                lines.push(format!(
+                    "{}  {}  {}",
+                    style.id, style.revision, style.locale
+                ));
+            }
+            receipt.describe(&mut lines);
+            lines.extend(old.options());
+        }
         lines.join("\n")
     }
 

@@ -22,6 +22,7 @@ pub(super) struct Edition {
 pub(super) enum Match {
     Legacy,
     Unique(String),
+    Selected(String),
     Ambiguous(Vec<Edition>),
 }
 
@@ -37,7 +38,7 @@ impl Match {
     pub(super) fn valid(&self, style: Option<&Style>) -> bool {
         match self {
             Self::Legacy => style.is_none(),
-            Self::Unique(app) => style.is_some() && version(app),
+            Self::Unique(app) | Self::Selected(app) => style.is_some() && version(app),
             Self::Ambiguous(editions) => {
                 style.is_none()
                     && (2..=LIMIT).contains(&editions.len())
@@ -52,6 +53,9 @@ impl Match {
         match self {
             Self::Legacy => lines.push(label("record-receipt-old").into()),
             Self::Unique(app) => lines.push(format!("Scrinium Bib {app}")),
+            Self::Selected(app) => {
+                lines.push(format!("{}  Scrinium Bib {app}", label("record-manual")))
+            }
             Self::Ambiguous(editions) => {
                 lines.push(format!("{}  {}", label("record-ambiguous"), editions.len()));
             }
@@ -209,5 +213,53 @@ impl Snapshot {
             return editions.iter().map(Edition::caption).collect();
         }
         Vec::new()
+    }
+}
+
+// A selection belongs to one exact manuscript, output and set of citation
+// inputs. Never infer provenance from the position of a result in the list.
+#[derive(Clone)]
+pub(super) struct Choice {
+    source: String,
+    output: String,
+    references: String,
+    edition: Edition,
+}
+
+impl Choice {
+    pub(super) fn caption(&self) -> String {
+        self.edition.caption()
+    }
+
+    pub(super) fn apply(&self, fresh: &mut Snapshot) -> Outcome<()> {
+        if fresh.target_sha256 != self.source
+            || fresh.evidence.output_sha256.as_ref() != Some(&self.output)
+            || fresh.references_digest()? != self.references
+            || !matches!(&fresh.evidence.receipt, Some(Match::Ambiguous(found)) if found.contains(&self.edition))
+        {
+            return Err("record-stale-choice");
+        }
+        fresh.evidence.effective = Some(self.edition.style.clone());
+        fresh.evidence.receipt = Some(Match::Selected(self.edition.application.clone()));
+        Ok(())
+    }
+}
+
+impl Snapshot {
+    pub(super) fn choices(&self) -> Outcome<Vec<Choice>> {
+        let Some(Match::Ambiguous(editions)) = &self.evidence.receipt else {
+            return Ok(Vec::new());
+        };
+        let output = self.evidence.output_sha256.as_ref().ok_or(BAD)?;
+        let references = self.references_digest()?;
+        Ok(editions
+            .iter()
+            .map(|edition| Choice {
+                source: self.target_sha256.clone(),
+                output: output.clone(),
+                references: references.clone(),
+                edition: edition.clone(),
+            })
+            .collect())
     }
 }

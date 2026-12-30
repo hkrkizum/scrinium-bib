@@ -553,3 +553,87 @@ fn output_candidates_past_the_first_twenty_can_be_inspected() -> Test {
     assert_eq!(list.count(), 0);
     Ok(())
 }
+
+#[test]
+fn selected_edition_is_distinct_from_automatic_lookup_and_validates_the_style() -> Test {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("selection.json");
+    let mut snap = manuscript_record();
+    snap.evidence.output_sha256 = Some("e".repeat(64));
+    snap.evidence.effective = Some(Style {
+        id: "apa".into(),
+        revision: "2".into(),
+        locale: "ja-JP".into(),
+    });
+    let mut data = serde_json::to_value(&snap)?;
+    data["evidence"]["receipt"] = serde_json::json!({"selected":"0.11.5"});
+    std::fs::write(&file, serde_json::to_vec(&data)?)?;
+    let inspected = Snapshot::load(&file)?;
+    assert!(inspected.summary().contains(label("record-manual")));
+    data["evidence"]["effective"] = serde_json::Value::Null;
+    std::fs::write(&file, serde_json::to_vec(&data)?)?;
+    assert!(Snapshot::load(&file).is_err());
+    Ok(())
+}
+
+#[test]
+fn manually_confirmed_editions_keep_provenance_and_reject_stale_choices() -> Test {
+    let dir = tempfile::tempdir()?;
+    let output = dir.path().join("formatted.pdf");
+    std::fs::write(&output, b"rendered")?;
+    let original = manuscript_record();
+    let prepare = |snap: &Snapshot| -> Outcome<Snapshot> {
+        let mut current = snap.clone();
+        for locale in ["en-US", "ja-JP"] {
+            receipts::remember(
+                dir.path(),
+                &current,
+                &output,
+                &reference_word_docx::review::Revision {
+                    id: "manual".into(),
+                    revision: "2".into(),
+                    locale: locale.into(),
+                },
+            )?;
+        }
+        current.associate(dir.path(), &output)?;
+        Ok(current)
+    };
+    let mut current = prepare(&original)?;
+    let choices = current.choices()?;
+    let mut list = view::Listing::new(choices.iter().map(receipts::Choice::caption).collect(), "");
+    list.filter("ja-JP manual");
+    let selected = &choices[list.visible().next().ok_or(BAD)?.0];
+    let mut absent = original.clone();
+    assert_eq!(selected.apply(&mut absent), Err("record-stale-choice"));
+    let mut source = original.clone();
+    source.target_sha256 = "c".repeat(64);
+    assert_eq!(
+        selected.apply(&mut prepare(&source)?),
+        Err("record-stale-choice")
+    );
+    let mut refs = original.clone();
+    refs.entries[0].csl["title"] = "corrected".into();
+    assert_eq!(
+        selected.apply(&mut prepare(&refs)?),
+        Err("record-stale-choice")
+    );
+    selected.apply(&mut current)?;
+    assert_eq!(
+        current.evidence.effective.as_ref().ok_or(BAD)?.locale,
+        "ja-JP"
+    );
+    assert!(current.summary().contains(label("record-manual")));
+    let saved = dir.path().join("record.json");
+    current.save(&saved)?;
+    let restored = Snapshot::load(&saved)?;
+    assert_eq!(restored, current);
+    assert!(original.compare(&restored).contains(label("record-manual")));
+    assert!(original.compare(&restored).contains("ja-JP"));
+    std::fs::write(&output, b"a new output")?;
+    assert_eq!(
+        selected.apply(&mut prepare(&original)?),
+        Err("record-stale-choice")
+    );
+    Ok(())
+}

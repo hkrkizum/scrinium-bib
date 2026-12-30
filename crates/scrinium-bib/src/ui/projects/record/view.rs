@@ -3,8 +3,8 @@ use crate::ui::projects::Submission;
 use crate::ui::projects::panel::button;
 use gpui::{Context, Entity, PathPromptOptions, Window, div, prelude::*, px};
 use gpui_kit::component::{
-    Disableable as _, WindowExt as _,
-    button::ButtonVariants as _,
+    Disableable as _, Sizable as _, WindowExt as _,
+    button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     h_flex,
     input::{Input, InputState},
@@ -92,6 +92,8 @@ struct Dialog {
     file: Entity<InputState>,
     query: Entity<InputState>,
     listing: Listing,
+    choices: Vec<receipts::Choice>,
+    selected: Option<receipts::Choice>,
     chapters: Vec<PathBuf>,
     hide_names: bool,
     busy: bool,
@@ -172,6 +174,8 @@ impl LibraryView {
                 file,
                 query,
                 listing: Listing::default(),
+                choices: Vec::new(),
+                selected: None,
                 chapters: inputs.chapters,
                 hide_names: inputs.hide_names,
                 busy: false,
@@ -256,6 +260,7 @@ impl Dialog {
                     Ok(Ok(Some(mut paths))) if paths.len() == 1 => {
                         if pick == Pick::Output {
                             this.output = paths.pop();
+                            this.selected = None;
                         } else {
                             this.select_file(paths.remove(0), window, cx)
                         }
@@ -304,17 +309,22 @@ impl Dialog {
         self.listing = Listing::default();
         cx.notify();
         let output = self.output.clone();
+        let selected = self.selected.clone();
         let hide_names = self.hide_names;
         let job = cx.background_spawn(async move {
             let mut snapshot = capture(&db, &p, style, &files, task != Task::Save)?;
             if let Some(file) = output {
                 snapshot.associate(&evidence::receipts(), &file)?;
             }
+            if let Some(choice) = selected {
+                choice.apply(&mut snapshot)?;
+            }
             if hide_names {
                 snapshot.hide_chapter_names()?;
             }
             let mut status = snapshot.summary();
-            let options = snapshot.options();
+            let choices = snapshot.choices()?;
+            let options = choices.iter().map(receipts::Choice::caption).collect();
             match task {
                 Task::Save | Task::Working => {
                     if task == Task::Save && snapshot.positions.is_none() {
@@ -335,18 +345,25 @@ impl Dialog {
                 Task::Compare => {
                     let mut result = compare(&db, &p, &snapshot, &path)?;
                     let listing = Listing::new(options, &std::mem::take(&mut result.report));
-                    return Ok((status, Some(result), listing));
+                    return Ok((status, Some(result), listing, choices));
                 }
             }
-            Ok((status, None, Listing::new(options, "")))
+            Ok((status, None, Listing::new(options, ""), choices))
         });
         cx.spawn(async move |view, cx| {
             let result = job.await;
             let _ = view.update(cx, |this, cx| {
                 this.busy = false;
                 match result {
-                    Err(key) => this.status = label(key).into(),
-                    Ok((message, report, mut listing)) => {
+                    Err(key) => {
+                        this.status = label(key).into();
+                        this.choices.clear();
+                        if matches!(key, "record-stale-choice" | "record-output-error" | CHANGED) {
+                            this.selected = None;
+                        }
+                    }
+                    Ok((message, report, mut listing, choices)) => {
+                        this.choices = choices;
                         listing.filter(this.query.read(cx).value().as_str());
                         this.listing = listing;
                         this.status = message;
@@ -357,6 +374,21 @@ impl Dialog {
             });
         })
         .detach();
+    }
+
+    fn select_edition(&mut self, choice: Option<receipts::Choice>, cx: &mut Context<Self>) {
+        if self.busy || self.file.read(cx).is_composing() {
+            return;
+        }
+        self.selected = choice;
+        self.run(
+            if self.comparison.is_some() {
+                Task::Compare
+            } else {
+                Task::Check
+            },
+            cx,
+        );
     }
 
     fn results(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
@@ -398,10 +430,28 @@ impl Dialog {
                         )
                     }),
             )
+            .children(self.listing.visible().filter_map(|(index, line)| {
+                let choice = self.choices.get(index)?.clone();
+                Some(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            Button::new(("record-pick-edition", index))
+                                .small()
+                                .outline()
+                                .label(label("record-choose"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.select_edition(Some(choice.clone()), cx)
+                                })),
+                        )
+                        .child(div().flex_1().min_w_0().child(line.to_owned())),
+                )
+            }))
             .child(gpui_kit::base::SelectableText::new(
                 "record-page",
                 self.listing
                     .visible()
+                    .filter(|(i, _)| *i >= self.choices.len())
                     .map(|(_, s)| s)
                     .collect::<Vec<_>>()
                     .join("\n"),
@@ -500,11 +550,18 @@ impl Render for Dialog {
                             .on_click(cx.listener(|this, _, w, cx| this.pick(Pick::Output, w, cx))),
                     )
                     .when_some(self.output.as_ref(), |v, path| {
-                        v.child(basename(path).unwrap_or_default()).child(
+                        v.when(self.selected.is_some(), |row| {
+                            row.child(button("record-clear-edition").disabled(self.busy).on_click(
+                                cx.listener(|this, _, _, cx| this.select_edition(None, cx)),
+                            ))
+                        })
+                        .child(basename(path).unwrap_or_default())
+                        .child(
                             button("record-detach")
                                 .disabled(self.busy)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.output = None;
+                                    this.selected = None;
                                     this.status.clear();
                                     this.comparison = None;
                                     this.listing = Listing::default();

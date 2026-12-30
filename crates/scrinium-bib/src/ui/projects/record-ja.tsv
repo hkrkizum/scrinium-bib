@@ -62,3 +62,8 @@ record-filter	章・キー・変更内容・出力条件で絞り込み
 record-previous	前へ
 record-next	次へ
 record-showing	{hits} / {total} 行
+record-manual	手動で選択
+record-choose	この条件を選択
+record-clear-edition	選択を取り消す
+record-stale-choice	選択した出力条件を確認できません。原稿・文献・生成物を再点検してください。
+record-earlier-settings	以前の記録の出力条件

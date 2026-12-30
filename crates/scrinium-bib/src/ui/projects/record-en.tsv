@@ -62,3 +62,8 @@ record-filter	Filter by chapter, key, change or settings
 record-previous	Previous
 record-next	Next
 record-showing	{hits} of {total} lines
+record-manual	Selected manually
+record-choose	Use these settings
+record-clear-edition	Undo selection
+record-stale-choice	The selected settings no longer match. Recheck the manuscript, references and output.
+record-earlier-settings	Export settings in the previous record
