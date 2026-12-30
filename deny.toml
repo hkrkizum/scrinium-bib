@@ -10,8 +10,11 @@ ignore = [
 yanked = "deny"
 
 [bans]
-multiple-versions = "deny"
-wildcards         = "deny"
+# Private local crates share the application version and use path dependencies.
+# Keep registry wildcards and duplicate external versions forbidden.
+allow-wildcard-paths = true
+multiple-versions    = "deny"
+wildcards            = "deny"
 
 [licenses]
 allow = [

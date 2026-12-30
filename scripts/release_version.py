@@ -38,7 +38,15 @@ def check_paths(path, manifest):
     for table in [manifest, *manifest.get("target", {}).values()]:
         for key in ("dependencies", "dev-dependencies", "build-dependencies"):
             for name, spec in table.get(key, {}).items():
-                if isinstance(spec, dict) and "path" in spec and "version" in spec:
+                if not isinstance(spec, dict) or "path" not in spec:
+                    continue
+                directory = (path.parent / spec["path"]).resolve()
+                if (
+                    directory.parent != Path("crates").resolve()
+                    or not (directory / "Cargo.toml").is_file()
+                ):
+                    raise ValueError(f"{path}: expected a local crate for {name}")
+                if "version" in spec:
                     raise ValueError(
                         f"{path}: omit the version for path dependency {name}"
                     )

@@ -150,6 +150,11 @@ class ReleaseVersion(unittest.TestCase):
             release_version.apply(changes)
         self.assertEqual(self.files(), before)
 
+    def test_unversioned_paths_must_stay_within_the_repository(self):
+        path = self.root / "crates/scrinium-bib/Cargo.toml"
+        path.write_text(path.read_text().replace("../core", "../../vendor/core"))
+        self.assertIn("core", self.run_task("check", ok=False))
+
     def test_member_version_and_path_pins_are_rejected(self):
         path = self.root / "crates/core/Cargo.toml"
         original = path.read_text()
