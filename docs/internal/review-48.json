@@ -1,0 +1,1972 @@
+{
+  "probe_115.out": [
+    "accession-num\t123\tSome(\"123\")\tAmbiguous\t[]\ttrue",
+    "accession-num\t１２３\tNone\tNew\t[]\tfalse",
+    "accession-num\tPMID: １２３\tNone\tNew\t[]\tfalse",
+    "pmid\t１２３\tSome(\"123\")\tAmbiguous\t[]\ttrue",
+    "pmid\tPMID: １２３\tSome(\"pmid: 123\")\tNew\t[]\tfalse",
+    "accession-num\t0123\tSome(\"0123\")\tNew\t[]\tfalse",
+    "accession-num\tPMC123\tNone\tNew\t[]\tfalse",
+    "accession-num\tWOS:123\tNone\tNew\t[]\tfalse",
+    "pair\t<pmid>123</pmid><accession-num>４５６</accession-num>\tSome(\"123\")\tAmbiguous\t[]\ttrue",
+    "pair\t<pmid>123</pmid><accession-num>456</accession-num>\tSome(\"123\")\tAmbiguous\t[\"Conflicting PMIDs\"]\ttrue",
+    "doi\t10.1000/EX\tSome(\"10.1000/ex\")\tAmbiguous\t[]\ttrue",
+    "doi\thttps://doi.org/10.1000/ex\tSome(\"10.1000/ex\")\tAmbiguous\t[]\ttrue",
+    "doi\thttps://doi.org/10.1000/ex?source=journal\tSome(\"10.1000/ex?source=journal\")\tNew\t[]\tfalse",
+    "doi\thttps://doi.org/10.1000/ex#p3\tSome(\"10.1000/ex#p3\")\tNew\t[]\tfalse",
+    "doi\thttps://doi.org.:443/10.1000/ex\tNone\tAmbiguous\t[\"Unmapped fields retained\"]\tfalse",
+    "doi\t10.1000/other\tSome(\"10.1000/other\")\tNew\t[]\tfalse"
+  ],
+  "retry_115.out": [
+    "none\tresume=false\tmissing=1\tExisting\t[]\tkeep=Ok((1, 0))\tstored=Some(\"10.1000/aa\")",
+    "none\tresume=true\tmissing=1\tExisting\t[]\tkeep=Ok((1, 0))\tstored=Some(\"10.1000/aa\")",
+    "title\tresume=false\tmissing=1\tExisting\t[]\tkeep=Ok((1, 0))\tstored=Some(\"10.1000/aa\")",
+    "title\tresume=true\tmissing=1\tExisting\t[]\tkeep=Ok((1, 0))\tstored=Some(\"10.1000/aa\")",
+    "doi\tresume=false\tmissing=1\tExisting\t[]\tkeep=Ok((1, 0))\tstored=Some(\"10.1000/bb\")",
+    "doi\tresume=true\tmissing=1\tExisting\t[]\tkeep=Ok((1, 0))\tstored=Some(\"10.1000/bb\")",
+    "both\tresume=false\tmissing=1\tExisting\t[]\tkeep=Ok((1, 0))\tstored=Some(\"10.1000/bb\")",
+    "both\tresume=true\tmissing=1\tExisting\t[]\tkeep=Ok((1, 0))\tstored=Some(\"10.1000/bb\")",
+    "doi-variant\tresume=false\tmissing=1\tExisting\t[]\tkeep=Ok((1, 0))\tstored=Some(\"https://doi.org/10.1000/AA\")",
+    "doi-variant\tresume=true\tmissing=1\tExisting\t[]\tkeep=Ok((1, 0))\tstored=Some(\"https://doi.org/10.1000/AA\")"
+  ],
+  "export_115.out": [
+    "10.1000/ex\t\"10.1000/ex\"\t[\"Missing author\"]\tSome(\"10.1000/ex\")\tfalse",
+    "doi:10.1000/EX\t\"10.1000/EX\"\t[\"Missing author\"]\tSome(\"10.1000/EX\")\tfalse",
+    "https://doi.org/10.1000/ex\t\"10.1000/ex\"\t[\"Missing author\"]\tSome(\"10.1000/ex\")\tfalse",
+    "https://doi.org/10.1000/ex?source=journal\t\"10.1000/ex?source=journal\"\t[\"Missing author\", \"Conflicting DOI URL\"]\tNone\ttrue",
+    "https://doi.org/10.1000/ex#p3\t\"10.1000/ex#p3\"\t[\"Missing author\", \"Conflicting DOI URL\"]\tNone\ttrue",
+    "https://doi.org.:443/10.1000/ex\tnull\t[\"Missing author\", \"Invalid DOI\", \"Conflicting DOI URL\"]\tNone\ttrue",
+    "https://doi.org/10.1000/ex?token=synthetic\tnull\t[\"Missing author\", \"Private URL omitted\", \"Conflicting DOI URL\"]\tNone\ttrue",
+    "10.1000/other\t\"10.1000/other\"\t[\"Missing author\", \"Conflicting DOI URL\"]\tSome(\"10.1000/other\")\ttrue"
+  ],
+  "comparison_115.json": [
+    {
+      "case": "a_title",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\ntitle: \"Study [@alpha]\"\n---\n\nBody\n"
+    },
+    {
+      "case": "absolute",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n\n---\n\n- [@alpha] [p. 52]\n"
+    },
+    {
+      "case": "after_header",
+      "complete": true,
+      "found": [],
+      "if_only_alpha_missing": [],
+      "locators": [],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "alpha",
+        "beta"
+      ],
+      "pandoc": [],
+      "source": "---\nbibliography: references.json\n\n---\n\n## Section\n    [@alpha]\n"
+    },
+    {
+      "case": "basic",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n\n---\n\nSee [@alpha].\n"
+    },
+    {
+      "case": "caption",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha",
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n\n---\n\n![Study @alpha](figure.png)\n"
+    },
+    {
+      "case": "coauthor",
+      "complete": true,
+      "found": [
+        "alpha",
+        "beta"
+      ],
+      "if_only_alpha_missing": [
+        "beta"
+      ],
+      "locators": [
+        null,
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [],
+      "pandoc": [
+        "alpha",
+        "beta"
+      ],
+      "source": "---\nbibliography: references.json\n\n---\n\nAuthor +@alpha; author/@beta\n"
+    },
+    {
+      "case": "code",
+      "complete": true,
+      "found": [],
+      "if_only_alpha_missing": [],
+      "locators": [],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "alpha",
+        "beta"
+      ],
+      "pandoc": [],
+      "source": "---\nbibliography: references.json\n\n---\n\n~~~\n[@alpha]\n~~~\n"
+    },
+    {
+      "case": "comment",
+      "complete": true,
+      "found": [],
+      "if_only_alpha_missing": [],
+      "locators": [],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "alpha",
+        "beta"
+      ],
+      "pandoc": [],
+      "source": "---\nbibliography: references.json\n\n---\n\n<!-- hidden [@alpha] -->\n"
+    },
+    {
+      "case": "complex",
+      "complete": true,
+      "found": [
+        "alpha",
+        "beta"
+      ],
+      "if_only_alpha_missing": [
+        "beta"
+      ],
+      "locators": [
+        null,
+        "pp. 26, 31-32"
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [],
+      "pandoc": [
+        "alpha",
+        "beta"
+      ],
+      "source": "---\nbibliography: references.json\n---\n\nResults [@alpha] and [@beta, pp. 26, 31-32].\n"
+    },
+    {
+      "case": "csv",
+      "complete": true,
+      "found": [],
+      "if_only_alpha_missing": [],
+      "locators": [],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "alpha",
+        "beta"
+      ],
+      "pandoc": [],
+      "source": "---\nbibliography: references.json\n\n---\n\nText.\n\n    Email [@alpha]\n\n"
+    },
+    {
+      "case": "def",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n\n---\n\nSee example\n\n:    text\n\n     [@alpha]\n"
+    },
+    {
+      "case": "div",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n\n---\n\n:::{.content-hidden}\n[@alpha]\n:::\n"
+    },
+    {
+      "case": "escaped",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n\n---\n\nSee \\[@alpha\\].\n"
+    },
+    {
+      "case": "example",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n\n---\n\n(@ex) see [@alpha].\n\nSee (@ex).\n"
+    },
+    {
+      "case": "flanking",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n\n---\n\nUse +@alpha notation\n"
+    },
+    {
+      "case": "foot",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n\n---\n\nThis is a note.[^n]\n\n[^n]: first.\n\n    [@alpha]\n"
+    },
+    {
+      "case": "foot_in_list",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n\n---\n\n- Example[^a]\n\n    [^a]: Note.\n\n        [@alpha]\n"
+    },
+    {
+      "case": "gap",
+      "complete": true,
+      "found": [],
+      "if_only_alpha_missing": [],
+      "locators": [],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "alpha",
+        "beta"
+      ],
+      "pandoc": [],
+      "source": "---\nbibliography: references.json\n\n---\n\n$5.00 and [@alpha] costs 10$\n"
+    },
+    {
+      "case": "hang",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n\n---\n\nterm\n\n~   text\n\n    [@alpha]\n"
+    },
+    {
+      "case": "href",
+      "complete": true,
+      "found": [],
+      "if_only_alpha_missing": [],
+      "locators": [],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "alpha",
+        "beta"
+      ],
+      "pandoc": [],
+      "source": "---\nbibliography: references.json\n\n---\n\nClick [here](https://example.com?tag=@alpha).\n"
+    },
+    {
+      "case": "html",
+      "complete": true,
+      "found": [],
+      "if_only_alpha_missing": [],
+      "locators": [],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "alpha",
+        "beta"
+      ],
+      "pandoc": [],
+      "source": "---\nbibliography: references.json\n\n---\n\n<span data-mail=\"@alpha\">plain</span>\n"
+    },
+    {
+      "case": "html_attr",
+      "complete": true,
+      "found": [],
+      "if_only_alpha_missing": [],
+      "locators": [],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "alpha",
+        "beta"
+      ],
+      "pandoc": [],
+      "source": "---\nbibliography: references.json\n\n---\n\n![Figure](figure.png){fig-alt=\"[@alpha]\"}\n"
+    },
+    {
+      "case": "html_code",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n\n---\n\n<code>[@alpha]</code>\n"
+    },
+    {
+      "case": "html_skip",
+      "complete": true,
+      "found": [],
+      "if_only_alpha_missing": [],
+      "locators": [],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "alpha",
+        "beta"
+      ],
+      "pandoc": [],
+      "source": "---\nbibliography: references.json\n\n---\n\n<pre>\n[@alpha]\n</pre>\n"
+    },
+    {
+      "case": "inline_math",
+      "complete": true,
+      "found": [],
+      "if_only_alpha_missing": [],
+      "locators": [],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "alpha",
+        "beta"
+      ],
+      "pandoc": [],
+      "source": "---\nbibliography: references.json\n\n---\n\n$x @alpha$\n"
+    },
+    {
+      "case": "inlines",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n\n---\n\nSome text ^[See @alpha].\n"
+    },
+    {
+      "case": "inlist",
+      "complete": true,
+      "found": [],
+      "if_only_alpha_missing": [],
+      "locators": [],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "alpha",
+        "beta"
+      ],
+      "pandoc": [],
+      "source": "---\nbibliography: references.json\n---\n\nOne\n\n   -   item\n\n    [@alpha]\n"
+    },
+    {
+      "case": "ipa",
+      "complete": true,
+      "found": [
+        "alpha",
+        "alpha",
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null,
+        null,
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha",
+        "alpha",
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n\n---\n\nCites @alpha, [@alpha] and @alpha\n"
+    },
+    {
+      "case": "item",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n\n---\n\n1.  Example\n\n    [@alpha]\n"
+    },
+    {
+      "case": "japanese",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n\n---\n\n（@alpha）参照。\n"
+    },
+    {
+      "case": "jpn2",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n---\n\n[@alpha，p. 8]\n"
+    },
+    {
+      "case": "js",
+      "complete": true,
+      "found": [],
+      "if_only_alpha_missing": [],
+      "locators": [],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "alpha",
+        "beta"
+      ],
+      "pandoc": [],
+      "source": "---\nbibliography: references.json\n\n---\n\n<script>let s = \"[@alpha]\"</script>\n"
+    },
+    {
+      "case": "linebreak",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        "p. 52"
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n\n---\n\n[@alpha,\n p. 52]\n"
+    },
+    {
+      "case": "link",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n\n---\n\nText [link](https://example.com/)[@alpha]\n"
+    },
+    {
+      "case": "link_def",
+      "complete": true,
+      "found": [],
+      "if_only_alpha_missing": [],
+      "locators": [],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "alpha",
+        "beta"
+      ],
+      "pandoc": [],
+      "source": "---\nbibliography: references.json\n\n---\n\n[link][a]\n\n[a]: https://doi.org/x?val=@alpha\n"
+    },
+    {
+      "case": "link_label",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n\n---\n\n[@alpha](https://example.org/)\n"
+    },
+    {
+      "case": "listtab",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n\n---\n\n* text\n\n\t[@alpha]\n"
+    },
+    {
+      "case": "markdown",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n\n---\n\na *special* [@alpha]\n"
+    },
+    {
+      "case": "math",
+      "complete": true,
+      "found": [],
+      "if_only_alpha_missing": [],
+      "locators": [],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "alpha",
+        "beta"
+      ],
+      "pandoc": [],
+      "source": "---\nbibliography: references.json\n\n---\n\nA $a\n + @alpha$ and more.\n"
+    },
+    {
+      "case": "math2",
+      "complete": true,
+      "found": [
+        "beta"
+      ],
+      "if_only_alpha_missing": [
+        "beta"
+      ],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "alpha"
+      ],
+      "pandoc": [
+        "beta"
+      ],
+      "source": "---\nbibliography: references.json\n---\n\n$x\n+ @alpha$ and [@beta].\n"
+    },
+    {
+      "case": "multiline",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\nabstract: >-\n  Authors\n  cite [@alpha]\n---\n\nBody\n"
+    },
+    {
+      "case": "narrative",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        "pp. 10-13"
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n\n---\n\n@alpha [pp. 10-13]\n"
+    },
+    {
+      "case": "nested",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n\n---\n\n[[a] @alpha, p. 52]\n"
+    },
+    {
+      "case": "nextline",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        "p. 52"
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n\n---\n\n@alpha\n [p. 52]\n"
+    },
+    {
+      "case": "nocite",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\nnocite: |\n  @alpha\n---\n\nno citations\n"
+    },
+    {
+      "case": "onecolon",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n\n---\n\nDefinition\n:   Citation\n\n    [@alpha]\n"
+    },
+    {
+      "case": "pair",
+      "complete": true,
+      "found": [
+        "alpha",
+        "beta"
+      ],
+      "if_only_alpha_missing": [
+        "beta"
+      ],
+      "locators": [
+        null,
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [],
+      "pandoc": [
+        "alpha",
+        "beta"
+      ],
+      "source": "---\nbibliography: references.json\n---\n\nResults by @alpha/@beta.\n"
+    },
+    {
+      "case": "pair2",
+      "complete": true,
+      "found": [
+        "alpha",
+        "beta"
+      ],
+      "if_only_alpha_missing": [
+        "beta"
+      ],
+      "locators": [
+        null,
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [],
+      "pandoc": [
+        "alpha",
+        "beta"
+      ],
+      "source": "---\nbibliography: references.json\n---\n\nResults by @alpha+@beta.\n"
+    },
+    {
+      "case": "pair3",
+      "complete": true,
+      "found": [
+        "alpha",
+        "beta"
+      ],
+      "if_only_alpha_missing": [
+        "beta"
+      ],
+      "locators": [
+        null,
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [],
+      "pandoc": [
+        "alpha",
+        "beta"
+      ],
+      "source": "---\nbibliography: references.json\n---\n\n[@alpha; @beta]\n"
+    },
+    {
+      "case": "pair4",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n---\n\n(@s1) All participants [@alpha].\n\nSee (@s1) above.\n"
+    },
+    {
+      "case": "pipe",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n\n---\n\n| Table | Name |\n|---|---|\n| Example | [@alpha] |\n"
+    },
+    {
+      "case": "pre",
+      "complete": true,
+      "found": [],
+      "if_only_alpha_missing": [],
+      "locators": [],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "alpha",
+        "beta"
+      ],
+      "pandoc": [],
+      "source": "---\nbibliography: references.json\n---\n\n<pre>[@alpha]</pre>\n"
+    },
+    {
+      "case": "price",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n\n---\n\nCases $40, [@alpha] and $100 in dollars.\n"
+    },
+    {
+      "case": "quote",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n\n---\n\n> See [@alpha].\n"
+    },
+    {
+      "case": "refs",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "fig-a",
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n\n---\n\n[@fig-a] and [@alpha]\n"
+    },
+    {
+      "case": "rule",
+      "complete": true,
+      "found": [],
+      "if_only_alpha_missing": [],
+      "locators": [],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "alpha",
+        "beta"
+      ],
+      "pandoc": [],
+      "source": "---\nbibliography: references.json\n\n---\n\n___\n\n    [@alpha]\n"
+    },
+    {
+      "case": "short",
+      "complete": true,
+      "found": [],
+      "if_only_alpha_missing": [],
+      "locators": [],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "alpha",
+        "beta"
+      ],
+      "pandoc": [],
+      "source": "---\nbibliography: references.json\n\n---\n\nSee {{< var sample >}}.\n"
+    },
+    {
+      "case": "stacked_note",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n\n---\n\nNotes.[^a]\n\n[^a]: A\n\n    > [@alpha]\n"
+    },
+    {
+      "case": "suffix",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        "pp. 45, 55"
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n\n---\n\n[@alpha, pp. 45,\n 55]\n"
+    },
+    {
+      "case": "table",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n\n---\n\n+-------------------+\n| Sources           |\n+===================+\n|   [@alpha]        |\n+-------------------+\n"
+    },
+    {
+      "case": "tablecontinuation",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n\n---\n\nTitle\n\n: [@alpha].\n"
+    },
+    {
+      "case": "unfinished",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n\n---\n\n[broken] here\n\n[see @alpha\n"
+    },
+    {
+      "case": "unused_note",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [],
+      "source": "---\nbibliography: references.json\n\n---\n\nBody\n\n[^x]: [@alpha]\n"
+    },
+    {
+      "case": "valid",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        "pp. 2-5, 11"
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n\n---\n\n[@alpha, pp. 2-5, 11]\n"
+    },
+    {
+      "case": "yaml1",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\nauthor: \"Text by @alpha\"\n---\n\nBody\n"
+    },
+    {
+      "case": "yaml2",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\nabstract: |\n  [@alpha]\n---\n\nparagraph\n"
+    },
+    {
+      "case": "yaml3",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\nauthor:\n  - name: \"@alpha\"\n---\n\nBody\n"
+    },
+    {
+      "case": "yan",
+      "complete": true,
+      "found": [
+        "alpha",
+        "beta"
+      ],
+      "if_only_alpha_missing": [
+        "beta"
+      ],
+      "locators": [
+        null,
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [],
+      "pandoc": [
+        "alpha",
+        "beta"
+      ],
+      "source": "---\nbibliography: references.json\n---\n\nText = @alpha /@beta.\n"
+    },
+    {
+      "case": "extra_hyphen",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha",
+        "beta"
+      ],
+      "source": "---\nbibliography: references.json\n---\n\n@alpha-@beta\n"
+    },
+    {
+      "case": "extra_hyphen_braced",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha",
+        "beta"
+      ],
+      "source": "---\nbibliography: references.json\n---\n\n@alpha-@{beta}\n"
+    },
+    {
+      "case": "extra_dash",
+      "complete": true,
+      "found": [
+        "alpha",
+        "beta"
+      ],
+      "if_only_alpha_missing": [
+        "beta"
+      ],
+      "locators": [
+        null,
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [],
+      "pandoc": [
+        "alpha",
+        "beta"
+      ],
+      "source": "---\nbibliography: references.json\n---\n\n@alpha–@beta\n"
+    },
+    {
+      "case": "extra_semicolon",
+      "complete": true,
+      "found": [
+        "alpha",
+        "beta"
+      ],
+      "if_only_alpha_missing": [
+        "beta"
+      ],
+      "locators": [
+        null,
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [],
+      "pandoc": [
+        "alpha",
+        "beta"
+      ],
+      "source": "---\nbibliography: references.json\n---\n\n[@alpha; @beta]\n"
+    },
+    {
+      "case": "extra_suppression",
+      "complete": true,
+      "found": [
+        "beta"
+      ],
+      "if_only_alpha_missing": [
+        "beta"
+      ],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "alpha"
+      ],
+      "pandoc": [
+        "beta"
+      ],
+      "source": "---\nbibliography: references.json\n---\n\n[-@beta]\n"
+    },
+    {
+      "case": "extra_mail",
+      "complete": true,
+      "found": [],
+      "if_only_alpha_missing": [],
+      "locators": [],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "alpha",
+        "beta"
+      ],
+      "pandoc": [],
+      "source": "---\nbibliography: references.json\n---\n\nalice@test.org\n"
+    },
+    {
+      "case": "extra_adjacent",
+      "complete": true,
+      "found": [
+        "alpha",
+        "beta"
+      ],
+      "if_only_alpha_missing": [
+        "beta"
+      ],
+      "locators": [
+        null,
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [],
+      "pandoc": [
+        "alpha",
+        "beta"
+      ],
+      "source": "---\nbibliography: references.json\n---\n\n[@alpha]-[@beta]\n"
+    },
+    {
+      "case": "extra_atbracket",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha",
+        "beta"
+      ],
+      "source": "---\nbibliography: references.json\n---\n\n[@alpha-@beta]\n"
+    },
+    {
+      "case": "extra_atcomma",
+      "complete": true,
+      "found": [
+        "alpha",
+        "beta"
+      ],
+      "if_only_alpha_missing": [
+        "beta"
+      ],
+      "locators": [
+        null,
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [],
+      "pandoc": [
+        "alpha",
+        "beta"
+      ],
+      "source": "---\nbibliography: references.json\n---\n\n@alpha,@beta\n"
+    },
+    {
+      "case": "extra_slash",
+      "complete": true,
+      "found": [
+        "alpha",
+        "beta"
+      ],
+      "if_only_alpha_missing": [
+        "beta"
+      ],
+      "locators": [
+        null,
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [],
+      "pandoc": [
+        "alpha",
+        "beta"
+      ],
+      "source": "---\nbibliography: references.json\n---\n\n@alpha/@beta\n"
+    },
+    {
+      "case": "extra_inline",
+      "complete": true,
+      "found": [
+        "alpha",
+        "beta"
+      ],
+      "if_only_alpha_missing": [
+        "beta"
+      ],
+      "locators": [
+        null,
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [],
+      "pandoc": [
+        "alpha",
+        "beta"
+      ],
+      "source": "---\nbibliography: references.json\n---\n\nfoo [@alpha] and @beta.\n"
+    },
+    {
+      "case": "extra_pages_three",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        "pp. 4, 5"
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n---\n\n[@alpha, pp. 4,\n5,\n6]\n"
+    },
+    {
+      "case": "extra_pages_two",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        "pp. 4, 5, 6"
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n---\n\n[@alpha, pp. 4,\n5, 6]\n"
+    },
+    {
+      "case": "extra_pages_one",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        "pp. 4, 5, 6"
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha"
+      ],
+      "source": "---\nbibliography: references.json\n---\n\n[@alpha, pp. 4, 5, 6]\n"
+    },
+    {
+      "case": "extra_missing_unknown",
+      "complete": true,
+      "found": [
+        "alpha"
+      ],
+      "if_only_alpha_missing": [],
+      "locators": [
+        null
+      ],
+      "missing": [],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha",
+        "Unknown"
+      ],
+      "source": "---\nbibliography: references.json\n---\n\n@alpha-@Unknown\n"
+    },
+    {
+      "case": "extra_missing_semicolon",
+      "complete": true,
+      "found": [
+        "alpha",
+        "Unknown"
+      ],
+      "if_only_alpha_missing": [
+        "Unknown"
+      ],
+      "locators": [
+        null,
+        null
+      ],
+      "missing": [
+        "Unknown"
+      ],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha",
+        "Unknown"
+      ],
+      "source": "---\nbibliography: references.json\n---\n\n[@alpha; @Unknown]\n"
+    },
+    {
+      "case": "extra_missing_hyphen_space",
+      "complete": true,
+      "found": [
+        "alpha",
+        "Unknown"
+      ],
+      "if_only_alpha_missing": [
+        "Unknown"
+      ],
+      "locators": [
+        null,
+        null
+      ],
+      "missing": [
+        "Unknown"
+      ],
+      "status": "Confirmed",
+      "uncited": [
+        "beta"
+      ],
+      "pandoc": [
+        "alpha",
+        "Unknown"
+      ],
+      "source": "---\nbibliography: references.json\n---\n\n@alpha -@Unknown\n"
+    }
+  ],
+  "render_115.json": [
+    {
+      "case": "extra_hyphen",
+      "warnings": "[WARNING] Citeproc: citation beta not found",
+      "text": "“Synthetic Alpha” (2025)-(beta?)\n\n“Synthetic Alpha.” 2025."
+    },
+    {
+      "case": "extra_hyphen_braced",
+      "warnings": "[WARNING] Citeproc: citation beta not found",
+      "text": "“Synthetic Alpha” (2025)-(beta?)\n\n“Synthetic Alpha.” 2025."
+    },
+    {
+      "case": "extra_dash",
+      "warnings": "[WARNING] Citeproc: citation beta not found",
+      "text": "“Synthetic Alpha” (2025)–(beta?)\n\n“Synthetic Alpha.” 2025."
+    },
+    {
+      "case": "extra_semicolon",
+      "warnings": "[WARNING] Citeproc: citation beta not found",
+      "text": "(“Synthetic Alpha” 2025; beta?)\n\n“Synthetic Alpha.” 2025."
+    },
+    {
+      "case": "extra_suppression",
+      "warnings": "[WARNING] Citeproc: citation beta not found",
+      "text": "(beta?)"
+    },
+    {
+      "case": "extra_mail",
+      "warnings": "",
+      "text": "alice@test.org"
+    },
+    {
+      "case": "extra_adjacent",
+      "warnings": "[WARNING] Citeproc: citation beta not found",
+      "text": "(“Synthetic Alpha” 2025)-(beta?)\n\n“Synthetic Alpha.” 2025."
+    },
+    {
+      "case": "extra_atbracket",
+      "warnings": "[WARNING] Citeproc: citation beta not found",
+      "text": "(beta?)\n\n“Synthetic Alpha.” 2025."
+    },
+    {
+      "case": "extra_atcomma",
+      "warnings": "[WARNING] Citeproc: citation beta not found",
+      "text": "“Synthetic Alpha” (2025),(beta?)\n\n“Synthetic Alpha.” 2025."
+    },
+    {
+      "case": "extra_slash",
+      "warnings": "[WARNING] Citeproc: citation beta not found",
+      "text": "“Synthetic Alpha” (2025)/(beta?)\n\n“Synthetic Alpha.” 2025."
+    },
+    {
+      "case": "extra_inline",
+      "warnings": "[WARNING] Citeproc: citation beta not found",
+      "text": "foo (“Synthetic Alpha” 2025) and (beta?).\n\n“Synthetic Alpha.” 2025."
+    },
+    {
+      "case": "extra_pages_three",
+      "warnings": "",
+      "text": "(“Synthetic Alpha” 2025, 4, 5, 6)\n\n“Synthetic Alpha.” 2025."
+    },
+    {
+      "case": "extra_pages_two",
+      "warnings": "",
+      "text": "(“Synthetic Alpha” 2025, 4, 5, 6)\n\n“Synthetic Alpha.” 2025."
+    },
+    {
+      "case": "extra_pages_one",
+      "warnings": "",
+      "text": "(“Synthetic Alpha” 2025, 4, 5, 6)\n\n“Synthetic Alpha.” 2025."
+    },
+    {
+      "case": "extra_missing_unknown",
+      "warnings": "[WARNING] Citeproc: citation Unknown not found",
+      "text": "“Synthetic Alpha” (2025)-(Unknown?)\n\n“Synthetic Alpha.” 2025."
+    },
+    {
+      "case": "extra_missing_semicolon",
+      "warnings": "[WARNING] Citeproc: citation Unknown not found",
+      "text": "(“Synthetic Alpha” 2025; Unknown?)\n\n“Synthetic Alpha.” 2025."
+    },
+    {
+      "case": "extra_missing_hyphen_space",
+      "warnings": "[WARNING] Citeproc: citation Unknown not found",
+      "text": "“Synthetic Alpha” (2025) -(Unknown?)\n\n“Synthetic Alpha.” 2025."
+    }
+  ],
+  "benchmark.txt": [
+    "works=100000 seed=17 samples=30 page=50 profile=standard",
+    "seed_ms=80579.510 bytes=149123072",
+    "build_index_ms=7617.500 indexed_bytes=149123072",
+    "open_ms=6.915 first_search_ms=11.501 reopen_and_search_ms=18.416",
+    "case,total,page_p50_ms,page_p95_ms,count_probe_p95_ms",
+    "first,100000,0.351,1.020,0.400",
+    "middle,100000,1.161,3.131,1.051",
+    "last,100000,2.553,4.868,2.296",
+    "random,100000,1.670,2.866,1.370",
+    "short_1,10000,11.697,19.590,17.360",
+    "short_2,10000,11.150,15.108,13.836",
+    "phq,10000,10.453,15.459,12.408",
+    "sparse,100,1.998,4.984,2.149",
+    "common,100000,10.807,13.751,13.707",
+    "tag_name,10000,4.328,5.809,3.199",
+    "tag_scope,10000,0.742,1.147,0.701",
+    "edit_and_search_p95_ms=13.874",
+    "external_write_ms=1.682 external_search_ms=1.456",
+    "projection,count,p50_ms,p95_ms",
+    "list_index_all,100000,6.698,9.229",
+    "index_and_rows_all,100,7.765,10.299",
+    "list_index_phq,10000,15.582,62.150",
+    "index_and_rows_phq,100,17.095,65.922",
+    "list_index_advanced,3000,23.064,32.131",
+    "index_and_rows_advanced,100,24.626,35.413",
+    "list_index_advanced_sparse,100,4.334,8.290",
+    "index_and_rows_advanced_sparse,100,6.606,12.155",
+    "list_index_year,100000,8.185,12.980",
+    "index_and_rows_year,100,9.435,15.458",
+    "list_rows_first,100,0.604,1.199",
+    "list_rows_middle,150,0.781,1.373",
+    "list_rows_last,100,0.530,1.200",
+    "list_rows_random,150,0.882,1.385",
+    "first_order_pdf_asc_ms=9.845",
+    "order_pdf_asc,100000,7.714,14.348",
+    "rows_pdf_asc,100,8.989,15.697",
+    "check_pdf_asc first_ms=1.928 middle_ms=1.992 phq_ms=280.716",
+    "first_order_pdf_desc_ms=12.505",
+    "order_pdf_desc,100000,7.176,9.407",
+    "rows_pdf_desc,100,8.427,11.821",
+    "check_pdf_desc first_ms=4.399 middle_ms=3.724 phq_ms=32.528",
+    "first_order_year_asc_ms=9.260",
+    "order_year_asc,100000,8.047,9.998",
+    "rows_year_asc,100,9.531,12.201",
+    "check_year_asc first_ms=1.287 middle_ms=1.995 phq_ms=27.862",
+    "first_order_year_desc_ms=9.009",
+    "order_year_desc,100000,7.744,10.232",
+    "rows_year_desc,100,9.207,11.812",
+    "check_year_desc first_ms=2.503 middle_ms=4.164 phq_ms=38.595",
+    "first_order_lead_asc_ms=17.360",
+    "order_lead_asc,100000,10.596,20.541",
+    "rows_lead_asc,100,13.215,39.368",
+    "check_lead_asc first_ms=1.687 middle_ms=6.225 phq_ms=57.740",
+    "first_order_lead_desc_ms=9.649",
+    "order_lead_desc,100000,9.077,28.966",
+    "rows_lead_desc,100,11.042,30.659",
+    "check_lead_desc first_ms=12.253 middle_ms=5.684 phq_ms=58.032",
+    "first_order_title_asc_ms=14.500",
+    "order_title_asc,100000,16.534,69.081",
+    "rows_title_asc,100,19.371,72.691",
+    "check_title_asc first_ms=5.516 middle_ms=10.448 phq_ms=44.270",
+    "first_order_title_desc_ms=14.635",
+    "order_title_desc,100000,16.323,26.752",
+    "rows_title_desc,100,18.998,31.089",
+    "check_title_desc first_ms=2.410 middle_ms=4.861 phq_ms=43.580",
+    "first_order_publication_asc_ms=34.030",
+    "order_publication_asc,100000,11.897,14.385",
+    "rows_publication_asc,100,13.129,15.600",
+    "check_publication_asc first_ms=3.108 middle_ms=3.843 phq_ms=47.639",
+    "first_order_publication_desc_ms=16.228",
+    "order_publication_desc,100000,11.410,12.692",
+    "rows_publication_desc,100,12.596,13.882",
+    "check_publication_desc first_ms=1.459 middle_ms=3.092 phq_ms=31.324",
+    "first_order_type_asc_ms=243.661",
+    "order_type_asc,100000,10.237,30.056",
+    "rows_type_asc,100,11.526,31.543",
+    "check_type_asc first_ms=0.986 middle_ms=1.861 phq_ms=32.443",
+    "first_order_type_desc_ms=10.731",
+    "order_type_desc,100000,9.753,26.388",
+    "rows_type_desc,100,10.875,30.710",
+    "check_type_desc first_ms=4.698 middle_ms=2.819 phq_ms=276.843",
+    "first_order_volume_asc_ms=9.598",
+    "order_volume_asc,100000,8.629,9.598",
+    "rows_volume_asc,100,9.774,11.458",
+    "check_volume_asc first_ms=1.910 middle_ms=1.763 phq_ms=39.492",
+    "first_order_volume_desc_ms=8.484",
+    "order_volume_desc,100000,8.484,9.775",
+    "rows_volume_desc,100,9.445,10.904",
+    "check_volume_desc first_ms=1.539 middle_ms=2.053 phq_ms=30.854",
+    "first_order_issue_asc_ms=8.735",
+    "order_issue_asc,100000,9.070,11.821",
+    "rows_issue_asc,100,10.168,13.105",
+    "check_issue_asc first_ms=1.078 middle_ms=1.211 phq_ms=19.387",
+    "first_order_issue_desc_ms=9.961",
+    "order_issue_desc,100000,8.829,15.798",
+    "rows_issue_desc,100,10.349,18.060",
+    "check_issue_desc first_ms=2.192 middle_ms=1.655 phq_ms=31.275",
+    "first_order_pages_asc_ms=13.342",
+    "order_pages_asc,100000,8.798,11.111",
+    "rows_pages_asc,100,9.881,12.245",
+    "check_pages_asc first_ms=1.506 middle_ms=1.699 phq_ms=33.724",
+    "first_order_pages_desc_ms=10.664",
+    "order_pages_desc,100000,7.307,13.714",
+    "rows_pages_desc,100,8.369,18.134",
+    "check_pages_desc first_ms=16.205 middle_ms=13.637 phq_ms=67.118",
+    "first_order_tag_asc_ms=310.820",
+    "order_tag_asc,100000,8.042,14.945",
+    "rows_tag_asc,100,9.208,16.668",
+    "check_tag_asc first_ms=1.794 middle_ms=2.512 phq_ms=44.005",
+    "first_order_tag_desc_ms=7.269",
+    "order_tag_desc,100000,7.675,9.465",
+    "rows_tag_desc,100,8.845,10.664",
+    "check_tag_desc first_ms=1.800 middle_ms=2.407 phq_ms=45.140",
+    "first_order_key_asc_ms=8.939",
+    "order_key_asc,100000,7.929,8.939",
+    "rows_key_asc,100,9.168,10.197",
+    "check_key_asc first_ms=1.323 middle_ms=1.977 phq_ms=21.870",
+    "first_order_key_desc_ms=7.003",
+    "order_key_desc,100000,7.229,9.458",
+    "rows_key_desc,100,8.129,10.377",
+    "check_key_desc first_ms=1.759 middle_ms=1.822 phq_ms=35.594",
+    "first_order_DOI_asc_ms=13.348",
+    "order_DOI_asc,100000,10.793,26.443",
+    "rows_DOI_asc,100,12.223,27.723",
+    "check_DOI_asc first_ms=8.840 middle_ms=3.417 phq_ms=67.187",
+    "first_order_DOI_desc_ms=18.485",
+    "order_DOI_desc,100000,11.138,13.688",
+    "rows_DOI_desc,100,11.951,14.703",
+    "check_DOI_desc first_ms=1.717 middle_ms=3.463 phq_ms=30.976",
+    "first_order_PMID_asc_ms=221.440",
+    "order_PMID_asc,100000,7.718,9.438",
+    "rows_PMID_asc,100,8.595,10.494",
+    "check_PMID_asc first_ms=1.096 middle_ms=2.158 phq_ms=33.001",
+    "first_order_PMID_desc_ms=9.546",
+    "order_PMID_desc,100000,7.503,9.974",
+    "rows_PMID_desc,100,8.172,10.743",
+    "check_PMID_desc first_ms=1.721 middle_ms=1.980 phq_ms=36.773",
+    "first_order_year_desc_lead_asc_title_asc_ms=117.779",
+    "order_year_desc_lead_asc_title_asc,100000,7.619,14.626",
+    "rows_year_desc_lead_asc_title_asc,100,10.241,20.239",
+    "check_year_desc_lead_asc_title_asc first_ms=5.027 middle_ms=3.223 phq_ms=73.675",
+    "first_order_lead_asc_year_desc_title_asc_ms=129.516",
+    "order_lead_asc_year_desc_title_asc,100000,6.952,11.541",
+    "rows_lead_asc_year_desc_title_asc,100,9.399,15.720",
+    "check_lead_asc_year_desc_title_asc first_ms=3.737 middle_ms=4.990 phq_ms=43.859",
+    "detail,1,0.037,0.205",
+    "works=100000 seed=17 samples=30 page=50 profile=skew",
+    "seed_ms=72644.850 bytes=136773632",
+    "build_index_ms=4888.913 indexed_bytes=139030528",
+    "case,first_ms,warm_p50_ms,warm_p95_ms",
+    "page_title,32.656192,17.364720,66.700715",
+    "all_ids_title,21.896923,19.216242,26.362509",
+    "page_regex,28.974889,17.324000,54.641755",
+    "all_ids_regex,41.153609,22.443772,33.963820",
+    "page_sort_title,6.830392,0.838182,1.212814",
+    "all_ids_sort_title,17.176853,9.399439,17.425079",
+    "before_duplicates_VmRSS=13552 kB",
+    "before_duplicates_VmHWM=13552 kB",
+    "first_pair_VmRSS=18448 kB",
+    "first_pair_VmHWM=18448 kB",
+    "scan_and_first_pair,247.196461,264.317883,504.452817",
+    "dismiss_and_next_pair,0.164672,0.181677,0.675754",
+    "drop_scan,0.747789,0.375842,1.472685",
+    "after_duplicates_VmRSS=12900 kB",
+    "after_duplicates_VmHWM=18256 kB"
+  ]
+}
