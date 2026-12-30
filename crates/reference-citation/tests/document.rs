@@ -27,6 +27,7 @@ fn site(id: u64, work: i64) -> Site {
             id: ReferenceId(work),
             page: None,
         }],
+        suppress_author: false,
         prefix: String::new(),
         suffix: String::new(),
     }

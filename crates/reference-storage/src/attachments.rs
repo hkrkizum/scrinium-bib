@@ -17,7 +17,10 @@ use crate::{Result, SqliteStore, StorageError, check_schema};
 mod audit;
 pub(crate) mod missing;
 mod relink;
+mod retire;
 pub use self::relink::RelinkReview;
+use self::retire::cleanup;
+pub(super) use self::retire::queue_work;
 mod staging;
 #[cfg(test)]
 mod staging_tests;
@@ -252,7 +255,7 @@ fn retryable(error: &io::Error) -> bool {
 
 // Only the unlink of a validated, unreferenced regular file can be deferred.
 // Reject malformed paths, links and unexpected directories even on retry.
-fn remove_unused(tx: &Transaction<'_>, filename: &str) -> Result<bool> {
+fn remove_unused(tx: &Transaction<'_>, filename: &str, receipt: Option<&str>) -> Result<bool> {
     let file = managed_path(&managed_dir(tx)?, filename)?;
     if tx
         .prepare("SELECT 1 FROM attachments WHERE path=?1 AND mode='managed'")?
@@ -266,34 +269,17 @@ fn remove_unused(tx: &Transaction<'_>, filename: &str) -> Result<bool> {
     if !meta.is_file() {
         return Err(Invalid);
     }
+    if let Some(expected) = receipt
+        && !digest(&file).is_ok_and(|actual| actual == expected)
+    {
+        return Ok(false);
+    }
     match fs::remove_file(file) {
         Ok(()) => Ok(true),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(true),
         Err(e) if retryable(&e) => Ok(false),
         Err(e) => Err(e.into()),
     }
-}
-
-fn queue_managed_copy(tx: &Transaction<'_>, id: i64) -> Result<()> {
-    tx.execute(
-        "INSERT INTO attachment_cleanup(path)
-         SELECT path FROM attachments WHERE id=?1 AND mode='managed' AND path IS NOT NULL",
-        [id],
-    )?;
-    Ok(())
-}
-
-fn cleanup(tx: &Transaction<'_>) -> Result<()> {
-    let mut statement = tx.prepare("SELECT path FROM attachment_cleanup")?;
-    let names = statement
-        .query_map([], |row| row.get::<_, String>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    for name in names {
-        if remove_unused(tx, &name)? {
-            tx.execute("DELETE FROM attachment_cleanup WHERE path=?1", [name])?;
-        }
-    }
-    Ok(())
 }
 
 /// A writer lock excludes concurrent publishers while cleaning incomplete copies.
@@ -309,7 +295,7 @@ pub(super) fn recover(tx: &Transaction<'_>) -> Result<()> {
                     continue;
                 }
                 let name = format!("{token}.pdf");
-                if !remove_unused(tx, &name)? {
+                if !remove_unused(tx, &name, None)? {
                     tx.execute(
                         "INSERT INTO attachment_cleanup VALUES(?1) ON CONFLICT DO NOTHING",
                         [name],
@@ -608,7 +594,7 @@ impl SqliteStore {
         if load(&tx, original.id)? != *original {
             return Err(Invalid);
         }
-        queue_managed_copy(&tx, original.id)?;
+        retire::queue(&tx, original.id)?;
         if tx.execute("DELETE FROM attachments WHERE id=?1", [original.id])? != 1 {
             return Err(Invalid);
         }

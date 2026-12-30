@@ -51,7 +51,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub struct Cite {
     /// Stable library identity.
     pub id: ReferenceId,
-    /// Optional cited pages.
+    /// Optional pages or a labeled chapter (chap. 3) or section (sec. 2.1).
     pub page: Option<String>,
 }
 

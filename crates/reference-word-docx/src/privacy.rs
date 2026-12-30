@@ -18,6 +18,8 @@ pub enum PrivacyField {
     LastEditor,
     /// Organization recorded in an application or custom property.
     Company,
+    /// Manager recorded by Office.
+    Manager,
     /// Other user-defined metadata.
     CustomProperty,
     /// A cached document preview, distinct from an image in the body.
@@ -77,6 +79,7 @@ fn property(node: Node<'_, '_>, odt: bool) -> Option<PrivacyField> {
         (false, DC, "creator") | (true, META, "initial-creator") => return Some(Creator),
         (false, CORE, "lastModifiedBy") | (true, DC, "creator") => return Some(LastEditor),
         (false, APP, "Company") => return Some(Company),
+        (false, APP, "Manager") => return Some(Manager),
         (false, CUSTOM, "property") => node.attribute("name"),
         (true, META, "user-defined") => node.attribute((META, "name")),
         _ => return None,

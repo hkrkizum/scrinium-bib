@@ -262,6 +262,7 @@ mod tests {
             format: Format::Ris,
             source: "Example".to_owned(),
             root: None,
+            resume: None,
         };
         std::fs::write(
             &file,

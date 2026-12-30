@@ -1,4 +1,4 @@
-record-title	投稿版の記録・比較
+record-title	投稿前チェック・記録・比較
 record-save	記録を保存
 record-load	以前の JSON と比較
 record-plan	候補を引用の点検へ
@@ -15,7 +15,7 @@ record-refs	登録文献・外部文献
 record-target	出力形式またはファイル名が変わりました。
 record-syntax	仮引用の記法が変わりました。
 record-style	既定のスタイル，版または言語が変わりました。
-record-external	外部文献のキーが変わりました。確認のみ行い，登録内容には反映しません。
+record-external	外部文献のキーまたは内容が変わりました。確認のみ行い，登録内容には反映しません。
 record-sites	引用位置または照合した原稿の範囲が変わりました。
 record-added	追加
 record-edited	書誌変更
@@ -29,3 +29,28 @@ record-filename	JSON の絶対パスを選ぶか直接入力してください�
 record-new	新規保存先を選択
 record-open	以前の JSON を選択
 record-bytes	書誌ファイルまたは保存済み原稿の内容が変わりました。
+record-unresolved	原稿に未登録の引用があります。引用の点検で対応先を確認してください。
+record-drift	書誌ファイルと現在の文献情報が一致しません。書誌の更新状況を確認してください。
+record-sources	章または設定ファイルの内容・選択順が変わりました。
+record-legacy	以前の記録には原稿の指紋や適用スタイルの証拠がありません。未記録の項目は比較できません。
+record-unscanned	章が未選択です。引用位置は未確認です。
+record-not-rendered	適用スタイル・レンダー結果は未確認です。
+record-applied	出力時のスタイル・版・言語
+record-block	要修正・作業用
+record-clear	照合範囲内に未解決の引用はありません
+record-metadata	文書属性の確認が必要です。投稿前に作成者情報を点検してください。
+record-conflicts	要確認・DOI と URL
+record-output-error	選択した生成物が現在の原稿・文献と対応していません。出力し直してください。
+record-effective	生成物または実際の適用スタイルが変わりました。
+record-warning-change	警告の内容が変わりました。
+record-verify	投稿前チェック
+record-check-again	再点検
+record-working	作業用の記録を保存
+record-output	生成物を選択
+record-detach	選択解除
+record-open-repair	引用を修復
+record-stored	作業用の記録を保存しました。
+record-generated	生成物
+record-gaps	照合できない項目があります。要確認の項目を点検してください。
+record-required	Quarto の章を選んでください。章を指定しない場合は作業用として保存できます。
+record-hide-names	章名を番号に置換

@@ -296,3 +296,92 @@ fn per_work_pages_survive_the_entire_group_in_frozen_copies() -> Test {
     ));
     Ok(())
 }
+
+#[test]
+fn chapters_and_sections_survive_rendering_and_never_become_word_pages() -> Test {
+    use reference_citation::catalog::Catalog;
+    use reference_word_docx::review::{Issue, Review};
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("positions.docx");
+    let data = binding::library()?;
+    let catalog = Catalog::open(dir.path().join("styles"))?;
+    let apa = catalog.resolve("http://www.zotero.org/styles/apa")?;
+    let nlm = catalog.resolve(binding::NLM)?;
+    for locator in ["chap. 3", "sec. 2.1"] {
+        let marker = Syntax::Standard.format(&["B".into()], Some(locator))?;
+        draft(&path, &paragraph(&marker), &[])?;
+        let original = fs::read(&path)?;
+        let parsed = Draft::open(&path)?;
+        assert_eq!(parsed.sites()[0].page.as_deref(), Some(locator));
+        let doc = parsed.bind(&data)?;
+        let review = Review::read(doc.inventory())?;
+        assert!(matches!(
+            review.render(&nlm, "en-US"),
+            Err(Issue::HiddenPage)
+        ));
+        let layout = review.render(&apa, "en-US")?;
+        let destination = dir.path().join(format!("{locator}.docx"));
+        assert_eq!(
+            doc.word_rendered_copy(&destination, &layout.rendered),
+            Err(Error::Unsupported)
+        );
+        assert!(!destination.exists());
+        doc.submission_rendered_copy(&destination, &layout.rendered)?;
+        let displayed = Draft::preview(&destination)?.1.remove(0).text;
+        assert!(
+            displayed.contains(if locator.starts_with("chap") {
+                "Chapter"
+            } else {
+                "Section"
+            }),
+            "{displayed}"
+        );
+        assert!(
+            displayed.contains(if locator.starts_with("chap") {
+                "3"
+            } else {
+                "2.1"
+            }),
+            "{displayed}"
+        );
+        assert_eq!(fs::read(&path)?, original);
+    }
+    for bad in ["sec. 1..3", "sec. 0", "chap. -2", "chap. A", "sec. 4; B"] {
+        assert!(Syntax::Standard.format(&["B".into()], Some(bad)).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn explicit_manuscript_affixes_and_author_suppression_stay_local() -> Test {
+    use reference_citation::catalog::Catalog;
+    use reference_word_docx::review::Review;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("affixes.docx");
+    let catalog = Catalog::open(dir.path().join("styles"))?;
+    let apa = catalog.resolve("http://www.zotero.org/styles/apa")?;
+    let nlm = catalog.resolve(binding::NLM)?;
+    let marker = "[[cite:B, p. 45 | suppress-author | prefix=see | suffix=here]] [[cite:B]]";
+    draft(&path, &paragraph(marker), &[])?;
+    let doc = Draft::open(&path)?.bind(&binding::library()?)?;
+    let review = Review::read(doc.inventory())?;
+    let layout = review.render(&apa, "en-US")?;
+    let text = |line: &[Run]| line.iter().map(|s| s.text.as_str()).collect::<String>();
+    let first = text(&layout.rendered.citations[0]);
+    assert_eq!(first, "see (2020, p. 45) here");
+    assert_eq!(text(&layout.rendered.citations[1]), "(Rowan, 2020)");
+    assert!(text(&layout.rendered.bibliography[0]).contains("Rowan"));
+    assert!(review.render(&nlm, "en-US").is_err());
+    for invalid in [
+        "B | prefix=",
+        "B | suffix=one | suffix=two",
+        "B | omit-name",
+        "B | prefix=bad\\switch",
+        "Alias-A; B | suppress-author",
+        "B | prefix=one; B",
+    ] {
+        draft(&path, &paragraph(&format!("[[cite:{invalid}]]")), &[])?;
+        assert!(Draft::open(&path).is_err(), "{invalid}");
+    }
+    Ok(())
+}

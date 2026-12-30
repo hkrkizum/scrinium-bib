@@ -787,6 +787,7 @@ impl LibraryView {
                     Failure::InvalidTitle => "invalid-title",
                     Failure::Storage
                     | Failure::Backup
+                    | Failure::EditedPdf
                     | Failure::Busy
                     | Failure::InvalidName
                     | Failure::DuplicateName => error.message("failed"),

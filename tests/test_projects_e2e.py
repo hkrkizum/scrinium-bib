@@ -4,7 +4,7 @@ import json
 
 
 def exercise_projects(desktop):
-    from test_project_scan_e2e import exercise_scan
+    from test_project_scan_e2e import exercise_repair, exercise_scan
 
     folder = desktop.db.parent / "review"
     folder.mkdir()
@@ -105,6 +105,7 @@ def exercise_projects(desktop):
         raise AssertionError("Copy changed the Quarto manuscript")
     print("Quarto project, restart, repeat copies, external edit and opt-out passed")
     existing_project(desktop)
+    exercise_repair(desktop)
     word_project(desktop)
     word_project(desktop, "odt")
 

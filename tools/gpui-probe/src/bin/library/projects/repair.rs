@@ -2,7 +2,7 @@
 use super::{panel::button, *};
 use gpui::{Entity, PathPromptOptions, div};
 use gpui_kit::component::{
-    input::{Input, InputState},
+    input::{Input, InputEvent, InputState},
     v_flex,
 };
 use reference_application::{PdfFilter, SearchFilter, SearchRequest, SearchSort};
@@ -151,6 +151,18 @@ impl Audit {
     }
 }
 
+// A successful write must not be reported as failed if the following
+// read-only inspection cannot be completed.
+pub(super) fn recheck(db: &Path, project: &store::Project, files: &[PathBuf]) -> &'static str {
+    match Audit::inspect(db, project, files) {
+        Ok(audit) if audit.unresolved() == 0 && audit.complete => "repair36-checked",
+        Ok(audit) if audit.unresolved() == 0 && audit.plan.inputs.is_empty() => {
+            "repair36-registration"
+        }
+        _ => "repair36-incomplete",
+    }
+}
+
 fn describe(work: &Reference) -> String {
     let b = &work.bibliography;
     let author = match b.authors.first() {
@@ -167,12 +179,16 @@ fn describe(work: &Reference) -> String {
     )
 }
 
-pub(super) fn search(db: &Path, term: &str) -> Outcome<Vec<Reference>> {
+const CHOICES: usize = 50;
+
+// Keep just the ordered IDs until a page is requested. Never discard a whole
+// criterion because it produced more matches than fit on the first page.
+pub(super) fn search(db: &Path, term: &str) -> Outcome<Vec<ReferenceId>> {
     if term.trim().is_empty() {
         return Err("repair-query");
     }
     let mut ids = Vec::new();
-    let mut broad = false;
+    let mut seen = std::collections::HashSet::new();
     for filter in [
         SearchFilter::CitationKey(term),
         SearchFilter::Doi(term),
@@ -184,25 +200,34 @@ pub(super) fn search(db: &Path, term: &str) -> Outcome<Vec<Reference>> {
             filter,
             sort: SearchSort::Registration,
             offset: 0,
-            limit: 50,
+            limit: u32::MAX,
             generation: 0,
         };
         match SqliteStore::read_batch_index(db, request, None, PdfFilter::All) {
             Ok(Some(list)) => {
                 for id in list.ids {
-                    if !ids.contains(&id) && ids.len() < 50 {
+                    if seen.insert(id) {
                         ids.push(id);
                     }
                 }
             }
-            Ok(None) => broad = true,
+            Ok(None) => return Err("repair-query"),
             Err(_) => return Err("sync-library"),
         }
     }
     if ids.is_empty() {
-        return Err(if broad { "repair-query" } else { "repair-none" });
+        return Err("repair-none");
     }
-    SqliteStore::read_selection(db, &ids).map_err(|_| CHANGED)
+    Ok(ids)
+}
+
+pub(super) fn candidates(db: &Path, ids: &[ReferenceId], page: usize) -> Outcome<Vec<Reference>> {
+    let from = page.saturating_mul(CHOICES);
+    let slice = ids
+        .get(from..ids.len().min(from.saturating_add(CHOICES)))
+        .filter(|s| !s.is_empty())
+        .ok_or(CHANGED)?;
+    SqliteStore::read_selection(db, slice).map_err(|_| CHANGED)
 }
 
 struct Panel {
@@ -215,12 +240,44 @@ struct Panel {
     page: usize,
     selected: Option<String>,
     choices: Vec<Reference>,
+    matches: Vec<ReferenceId>,
+    searched: String,
+    current: usize,
     picked: BTreeMap<String, String>,
     busy: bool,
     error: Option<&'static str>,
 }
 
 impl LibraryView {
+    /// Navigate from a completed merge without changing the copy destination.
+    pub(crate) fn open_merge_repair(
+        &mut self,
+        db: &Path,
+        name: &str,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.database != db
+            || self.writing.busy()
+            || self.writing.review.is_some()
+            || !self.can_switch(cx)
+            || window.has_active_dialog(cx)
+            || !self
+                .writing
+                .catalog
+                .projects
+                .iter()
+                .any(|p| p.name == name && p.keys.iter().any(|k| k == key))
+        {
+            return false;
+        }
+        self.show_project(name, cx);
+        window.activate_window();
+        self.inspect_citations(window, cx);
+        true
+    }
+
     pub(crate) fn audit_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(name) = self.writing.catalog.active.clone() {
             self.show_project(&name, cx);
@@ -250,7 +307,13 @@ impl LibraryView {
         let owner = cx.entity();
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(label("repair-hint")));
         let title = format!("{}    {}", label("repair-title"), project.name);
-        let panel = cx.new(|cx| {
+        let panel = cx.new(|cx: &mut Context<Panel>| {
+            cx.subscribe(&input, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            })
+            .detach();
             let mut view = Panel {
                 owner,
                 project,
@@ -261,6 +324,9 @@ impl LibraryView {
                 page: 0,
                 selected: None,
                 choices: vec![],
+                matches: vec![],
+                searched: String::new(),
+                current: 0,
                 picked: BTreeMap::new(),
                 busy: false,
                 error: None,
@@ -366,17 +432,41 @@ impl Panel {
     }
 
     fn lookup(&mut self, cx: &mut Context<Self>) {
+        self.matches.clear();
+        self.lookup_page(0, cx);
+    }
+
+    fn lookup_page(&mut self, page: usize, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
         let term = self.input.read(cx).value().trim().to_owned();
+        self.searched.clone_from(&term);
+        let ids = std::mem::take(&mut self.matches);
         let db = self.db.clone();
         self.busy = true;
         self.choices.clear();
         self.error = None;
         cx.spawn(async move |panel, cx| {
-            let result = cx.background_spawn(async move { search(&db, &term) }).await;
+            let result = cx
+                .background_spawn(async move {
+                    let ids = if ids.is_empty() {
+                        search(&db, &term)?
+                    } else {
+                        ids
+                    };
+                    let rows = candidates(&db, &ids, page)?;
+                    Ok((ids, rows))
+                })
+                .await;
             let _ = panel.update(cx, |this, cx| {
                 this.busy = false;
                 match result {
-                    Ok(rows) => this.choices = rows,
+                    Ok((ids, rows)) => {
+                        this.choices = rows;
+                        this.current = page;
+                        this.matches = ids;
+                    }
                     Err(e) => this.error = Some(e),
                 }
                 cx.notify();
@@ -463,7 +553,34 @@ impl Render for Panel {
                         .disabled(self.busy)
                         .on_click(cx.listener(|this, _, _, cx| this.lookup(cx))),
                 );
-            body = body.child(format!("{}   {}", label("repair-target"), selected));
+            let blocked = blocked || self.searched != self.input.read(cx).value().trim();
+            let pages = self.matches.len().div_ceil(CHOICES);
+            let page = self.current;
+            if pages > 1 {
+                controls = controls
+                    .child(
+                        button("project-prev")
+                            .disabled(page == 0 || blocked)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.lookup_page(page.saturating_sub(1), cx)
+                            })),
+                    )
+                    .child(format!("{}/{}", page + 1, pages))
+                    .child(
+                        button("project-next")
+                            .disabled(page + 1 >= pages || blocked)
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.lookup_page(page + 1, cx)),
+                            ),
+                    );
+            }
+            body = body.child(format!(
+                "{}   {}   {} {}",
+                label("repair-target"),
+                selected,
+                self.matches.len(),
+                label("style-count")
+            ));
             for (i, row) in self.choices.iter().enumerate() {
                 let key = selected.clone();
                 let id = row.id;

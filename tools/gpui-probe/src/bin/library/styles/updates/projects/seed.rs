@@ -125,6 +125,13 @@ impl Store {
     }
 }
 
+impl Seed {
+    /// Fingerprint of the original, author-owned entries only.
+    pub(crate) fn fingerprint(&self) -> &str {
+        &self.digest
+    }
+}
+
 impl Project {
     /// Total bibliography size, including author-owned records.
     pub(crate) fn count(&self) -> usize {

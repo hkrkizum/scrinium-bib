@@ -37,7 +37,7 @@ impl Document {
     pub(super) fn scan(
         &mut self,
         line: &str,
-        mut emit: impl FnMut(&str, bool) -> io::Result<()>,
+        mut emit: impl FnMut(&str, bool, Option<String>) -> io::Result<()>,
     ) -> io::Result<()> {
         if line.trim().is_empty() {
             self.bracket = None;
@@ -131,7 +131,7 @@ impl Document {
                         locator = true;
                         true
                     };
-                    emit(key, fresh)?;
+                    emit(key, fresh, numeric_locator(rest, self.bracket.is_some()))?;
                 }
                 text = rest;
             } else {
@@ -232,4 +232,51 @@ fn citation(text: &str) -> io::Result<(Option<&str>, &str)> {
     // The token grammar above leaves only reserved Quarto cross-references
     // invalid for ASCII. Preserve old non-ASCII spellings for reconciliation.
     Ok(((!key.is_ascii() || valid_key(key)).then_some(key), rest))
+}
+
+// A bracketed key uses [@key, p. 45], a narrative key uses @key [p. 45].
+// Keep only bounded labels and numbers. Other content is manuscript prose.
+fn numeric_locator(rest: &str, bracketed: bool) -> Option<String> {
+    let marker = if bracketed { ',' } else { '[' };
+    let value = rest.trim_start().strip_prefix(marker)?.trim_start();
+    let value = value.strip_prefix('{').unwrap_or(value).trim_start();
+    // A comma need not introduce a locator. Bound lookahead before searching
+    // so many annotations without a number cannot rescan the entire line.
+    let label_len = value
+        .as_bytes()
+        .iter()
+        .take(25)
+        .position(u8::is_ascii_digit)?;
+    let label = value[..label_len].trim_end().to_ascii_lowercase();
+    if !matches!(
+        label.as_str(),
+        "" | "p."
+            | "pp."
+            | "page"
+            | "pages"
+            | "ch."
+            | "chap."
+            | "chaps."
+            | "chapter"
+            | "chapters"
+            | "sec."
+            | "secs."
+            | "section"
+            | "sections"
+            | "\u{a7}"
+            | "\u{a7}\u{a7}"
+    ) {
+        return None;
+    }
+    let number = value[label_len..]
+        .split(|c: char| !c.is_ascii_digit() && !matches!(c, '.' | '-' | '\u{2013}' | '\u{2014}'))
+        .next()?;
+    if number.len() > 64 || !number.ends_with(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    Some(if label.is_empty() {
+        number.to_owned()
+    } else {
+        format!("{label} {number}")
+    })
 }

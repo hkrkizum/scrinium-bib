@@ -156,7 +156,61 @@ fn candidate_lookup_finds_title_and_doi_without_a_writable_connection()
     sample.doi = Some("10.1010/repair".into());
     let id = library.register("PaperKey", &sample)?;
     for term in ["PaperKey", "Audited", "10.1010/repair"] {
-        assert_eq!(repair::search(&db, term)?[0].id, id);
+        assert_eq!(repair::search(&db, term)?[0], id);
     }
+    Ok(())
+}
+
+#[test]
+fn candidate_lookup_keeps_all_matches_when_one_condition_exceeds_fifty()
+-> Result<(), Box<dyn std::error::Error>> {
+    use reference_application::Library;
+    use reference_storage::SqliteStore;
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("review.sqlite3");
+    crate::document_samples::seed(&db)?;
+    let mut library = Library::new(SqliteStore::open_existing(&db)?);
+    let mut sample = SqliteStore::read_selection(&db, &[ReferenceId(1)])?
+        .remove(0)
+        .bibliography;
+    sample.title = "Cohort Paper".into();
+    for n in 1..=51 {
+        let key = if n == 1 {
+            "Cohort".to_owned()
+        } else {
+            format!("Candidate{n}")
+        };
+        library.register(&key, &sample)?;
+        if n >= 49 {
+            let ids = repair::search(&db, "Cohort")?;
+            assert_eq!(ids.len(), n);
+            assert_eq!(repair::candidates(&db, &ids, 0)?.len(), n.min(50));
+            if n == 51 {
+                assert_eq!(repair::candidates(&db, &ids, 1)?[0].id, ids[50]);
+            } else {
+                assert!(repair::candidates(&db, &ids, 1).is_err());
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn repair_recheck_distinguishes_selected_sources_and_registration_only()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("paper.qmd");
+    let db = dir.path().join("library.sqlite3");
+    crate::document_samples::seed(&db)?;
+    let catalog = store::create(&db, "Paper", &dir.path().join("refs.json"), Format::CslJson)?;
+    let project = catalog.active().ok_or("missing project")?;
+    std::fs::write(&file, "---\nbibliography: refs.json\n---\n[@missing]")?;
+    assert_eq!(repair::recheck(&db, project, &[]), "repair36-registration");
+    assert_eq!(
+        repair::recheck(&db, project, std::slice::from_ref(&file)),
+        "repair36-incomplete"
+    );
+    std::fs::write(&file, "---\nbibliography: refs.json\n---\nNo references")?;
+    assert_eq!(repair::recheck(&db, project, &[file]), "repair36-checked");
     Ok(())
 }

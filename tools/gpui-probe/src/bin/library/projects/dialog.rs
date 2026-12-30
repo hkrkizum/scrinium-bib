@@ -667,7 +667,9 @@ impl LibraryView {
         }
         let active = self.writing.catalog.active.clone();
         let owner = cx.entity();
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("145 / 145-147"));
+        let input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("145 / 145-147 / chap. 3 / sec. 2.1")
+        });
         let first = Cell::new(true);
         window.open_dialog(cx, move |dialog, window, cx| {
             if first.replace(false) {
@@ -755,5 +757,20 @@ impl Create {
             self.error = Some("quarto-manual");
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod locator_tests {
+    use super::super::page_locator;
+
+    #[test]
+    fn chapter_or_section_can_be_copied_without_injecting_other_citations() {
+        for locator in ["chap. 4", "sec. 2.1"] {
+            assert_eq!(page_locator(locator).as_deref(), Some(locator));
+        }
+        for invalid in ["sec. -1", "sec. 4; B", "chap. 4 | suffix=test", "sec. .."] {
+            assert!(page_locator(invalid).is_none());
+        }
     }
 }

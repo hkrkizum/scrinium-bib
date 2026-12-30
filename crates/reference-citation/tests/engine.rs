@@ -693,3 +693,27 @@ fn numeric_locator_conditions_are_checked_per_citation_and_in_sorted_order() -> 
     );
     Ok(())
 }
+
+#[test]
+fn styles_hardcoding_a_page_prefix_cannot_accept_a_section_as_a_page() -> TestResult {
+    let works = [article(1, "Amber")?];
+    let fixed = BUILTINS[1].replace(
+        r#"<text macro="label-locator"/>"#,
+        r#"<text variable="locator" prefix="p. "/>"#,
+    );
+    assert_ne!(fixed, BUILTINS[1]);
+    for (position, must_warn) in [("3", false), ("sec. 3", true), ("chap. 3", true)] {
+        let mut item = cite(1);
+        item.page = Some(position.into());
+        let rendered = render(&fixed, "en-US", &works, &[vec![item]])?;
+        assert_eq!(
+            rendered
+                .warnings
+                .iter()
+                .any(|warning| warning.message.contains("locator")),
+            must_warn,
+            "{position}"
+        );
+    }
+    Ok(())
+}

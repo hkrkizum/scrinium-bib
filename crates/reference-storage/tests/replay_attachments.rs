@@ -75,6 +75,7 @@ fn same_relative_pdf_path_after_consolidation_does_not_prove_matching_contents()
         Err(StorageError::AttachmentHashMismatch)
     ));
     assert_eq!(replay()?, (0, 1, 1));
+    assert_eq!(transfer::history(&db)?[0].mismatched, 1);
     assert_eq!(fs::read(a.join("1/a.pdf"))?, first);
     assert_eq!(fs::read(b.join("1/a.pdf"))?, second);
     assert_eq!(fs::read(managed)?, second);

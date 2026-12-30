@@ -10,7 +10,8 @@ use std::{
 };
 
 const LIMIT: u64 = 8 * 1024 * 1024;
-pub(super) const VERSION: &str = "scrinium-project-1";
+pub(super) const VERSION: &str = "scrinium-project-2";
+const LEGACY: &str = "scrinium-project-1";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -25,6 +26,14 @@ pub(super) struct Style {
 pub(super) struct Entry {
     pub(super) key: String,
     pub(super) csl: Value,
+}
+
+impl Style {
+    pub(super) fn valid(&self) -> bool {
+        [&self.id, &self.revision, &self.locale]
+            .iter()
+            .all(|s| s.len() <= 2048 && !s.chars().any(char::is_control))
+    }
 }
 
 impl Entry {
@@ -71,10 +80,12 @@ pub(super) struct Snapshot {
     pub(super) style: Style,
     pub(super) entries: Vec<Entry>,
     pub(super) external: Vec<String>,
+    #[serde(default)]
+    pub(super) evidence: Evidence,
     pub(super) positions: Option<Vec<Position>>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Position {
     pub(super) source: String,
@@ -84,23 +95,69 @@ pub(super) struct Position {
     pub(super) page: Option<String>,
 }
 
-fn basename(value: &str) -> bool {
+// Limit the dialog to a readable sample, even for a manuscript with thousands
+// of moves. Count equal occurrences instead of pairing unrelated rows by offset.
+fn sites(lines: &mut Vec<String>, sign: &str, items: &[Position], other: &[Position]) {
+    let mut counts = HashMap::new();
+    for site in other {
+        *counts.entry(site).or_insert(0usize) += 1;
+    }
+    let mut changes = 0;
+    for site in items {
+        if let Some(n) = counts.get_mut(site)
+            && *n > 0
+        {
+            *n -= 1;
+            continue;
+        }
+        changes += 1;
+        if changes <= 20 {
+            lines.push(format!(
+                "{sign} {}  L{}   @{}  {}",
+                site.source,
+                site.line,
+                site.key,
+                site.page.as_deref().unwrap_or_default()
+            ));
+        }
+    }
+    if changes > 20 {
+        lines.push(format!("{sign} ... +{}", changes - 20));
+    }
+}
+
+pub(super) fn basename(value: &str) -> bool {
     !matches!(value, "" | "." | "..")
         && !value.contains(['/', '\\', ':'])
         && !value.chars().any(char::is_control)
 }
 
 impl Snapshot {
+    // Stable across folders when the same chapters are selected in the same order.
+    pub(super) fn hide_chapter_names(&mut self) -> Outcome<()> {
+        let mut names = HashMap::new();
+        for (index, (name, _)) in self.evidence.sources.iter_mut().enumerate() {
+            let alias = format!("source-{}", index + 1);
+            let previous = std::mem::replace(name, alias.clone());
+            if names.insert(previous, alias).is_some() {
+                return Err(BAD);
+            }
+        }
+        for row in self.positions.iter_mut().flatten() {
+            row.source = names.get(&row.source).ok_or(BAD)?.clone();
+        }
+        Ok(())
+    }
+
     fn valid(&self) -> bool {
         let mut keys = HashSet::new();
-        self.schema == VERSION
+        (self.schema == VERSION || (self.schema == LEGACY && self.evidence == Evidence::default()))
+            && self.evidence.valid()
             && basename(&self.target)
             && self.target_sha256.len() == 64
             && self.target_sha256.bytes().all(|c| c.is_ascii_hexdigit())
             && time::OffsetDateTime::from_unix_timestamp(self.saved).is_ok()
-            && [&self.style.id, &self.style.revision, &self.style.locale]
-                .iter()
-                .all(|s| s.len() <= 2048 && !s.chars().any(char::is_control))
+            && self.style.valid()
             && self.name.len() <= 400
             && !self.name.chars().any(char::is_control)
             && self.entries.len() + self.external.len() <= crate::papers::MAX_WORKS
@@ -109,14 +166,23 @@ impl Snapshot {
                 .external
                 .iter()
                 .all(|k| quarto::valid_key(k) && keys.insert(k))
-            && self
-                .entries
-                .iter()
-                .all(|e| e.valid() && keys.insert(&e.key))
+            && self.entries.iter().all(|e| {
+                (e.valid()
+                    || (self.evidence.working
+                        && self.evidence.missing.contains(&e.key)
+                        && e.csl.is_null()))
+                    && keys.insert(&e.key)
+            })
             && self.positions.as_ref().is_none_or(|items| {
                 items.len() <= 200_000
                     && items.iter().all(|row| {
-                        basename(&row.source) && row.line > 0 && quarto::valid_key(&row.key)
+                        basename(&row.source)
+                            && row.line > 0
+                            && quarto::valid_key(&row.key)
+                            && row
+                                .page
+                                .as_ref()
+                                .is_none_or(|p| p.len() <= 1024 && !p.chars().any(char::is_control))
                     })
             })
     }
@@ -152,7 +218,11 @@ impl Snapshot {
         if bytes.len() as u64 > LIMIT {
             return Err(BAD);
         }
-        let snapshot: Self = serde_json::from_slice(&bytes).map_err(|_| BAD)?;
+        let data: Value = serde_json::from_slice(&bytes).map_err(|_| BAD)?;
+        if data["schema"] == VERSION && !data["evidence"].is_object() {
+            return Err(BAD);
+        }
+        let snapshot: Self = serde_json::from_value(data).map_err(|_| BAD)?;
         snapshot.valid().then_some(snapshot).ok_or(BAD)
     }
 
@@ -244,6 +314,35 @@ impl Snapshot {
         {
             lines.push(label("record-order").into());
         }
+        let (a, b) = (&old.evidence, &self.evidence);
+        if old.schema == LEGACY || self.schema == LEGACY {
+            lines.push(label("record-legacy").into());
+        } else {
+            if let (Some(before), Some(now)) = (&old.positions, &self.positions)
+                && before != now
+            {
+                sites(&mut lines, "-", before, now);
+                sites(&mut lines, "+", now, before);
+            }
+            if a.sources != b.sources {
+                lines.push(label("record-sources").into());
+            }
+            if a.external_sha256 != b.external_sha256 && old.external == self.external {
+                lines.push(label("record-external").into());
+            }
+            if a.output_sha256 != b.output_sha256 || a.effective != b.effective {
+                lines.push(label("record-effective").into());
+            }
+            if a.conflicts != b.conflicts
+                || a.metadata_warning != b.metadata_warning
+                || a.missing != b.missing
+            {
+                lines.push(label("record-warning-change").into());
+            }
+            if a.blocked() || b.blocked() || a.working || b.working {
+                lines.push(label("record-gaps").into());
+            }
+        }
         if lines.len() == 1 {
             lines.push(label("record-same").into());
         }
@@ -268,6 +367,9 @@ pub(super) fn match_entries(db: &Path, entries: &[Entry]) -> Outcome<Vec<Candida
     let mut by_title = HashMap::<&str, Vec<usize>>::new();
     let mut matched = vec![None; entries.len()];
     for (i, e) in entries.iter().enumerate() {
+        if e.csl.is_null() {
+            continue;
+        }
         by_title
             .entry(e.csl["title"].as_str().ok_or(BAD)?.trim())
             .or_default()

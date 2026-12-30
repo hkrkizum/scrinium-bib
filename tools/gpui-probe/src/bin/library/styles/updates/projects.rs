@@ -41,6 +41,10 @@ pub(crate) struct Catalog {
     pub(crate) projects: Vec<Project>,
     /// None explicitly keeps the library in clipboard-only mode.
     pub(crate) active: Option<String>,
+    // Only the destination involved in an interrupted update waits for
+    // reconnection. Other projects continue to use the committed catalog.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    deferred: Vec<Project>,
 }
 
 /// First-use order and the exact Quarto aliases previously published.
@@ -142,7 +146,7 @@ pub(super) fn owns(registry: &Registry, path: &Path) -> Outcome<bool> {
     let store = Store {
         registry: registry.clone(),
     };
-    Ok(store.load()?.projects.iter().any(|p| p.path == path))
+    Ok(store.load()?.reserved(path))
 }
 
 fn valid_name(name: &str) -> bool {
@@ -166,7 +170,45 @@ impl Catalog {
         self.projects.iter().find(|p| p.name == name)
     }
 
+    /// True when reconciliation requires reconnecting a destination.
+    pub(crate) fn waiting(&self, name: &str) -> bool {
+        self.deferred.iter().any(|output| output.name == name)
+    }
+
+    fn reserved(&self, path: &Path) -> bool {
+        self.projects
+            .iter()
+            .chain(&self.deferred)
+            .any(|p| p.path == path)
+    }
+
     fn validate(&self) -> Outcome<()> {
+        if !self.deferred.is_empty() {
+            // Validate staged entries under the same rules and do not allow
+            // changes of ownership while their destination is unavailable.
+            let mut restored = self.clone();
+            for held in std::mem::take(&mut restored.deferred) {
+                if held.is_manuscript() {
+                    return Err(LOCAL);
+                }
+                if let Some(p) = restored.projects.iter_mut().find(|p| p.name == held.name) {
+                    if p.path != held.path
+                        || p.format != held.format
+                        || p.digest == held.digest
+                        || p.stage != held.stage
+                        || p.auto != held.auto
+                    {
+                        return Err(LOCAL);
+                    }
+                    *p = held;
+                } else if held.ids.is_empty() && held.seed.is_none() {
+                    restored.projects.push(held);
+                } else {
+                    return Err(LOCAL);
+                }
+            }
+            restored.validate()?;
+        }
         let mut names = HashSet::new();
         let mut paths = HashSet::new();
         for p in &self.projects {
@@ -227,7 +269,7 @@ impl Store {
     fn read(&self, path: &Path) -> Outcome<Catalog> {
         // The previous writer may have published the bibliography but failed
         // the catalog rename. Recover only the exact bytes, never replay I/O.
-        let previous: Catalog = match config::legacy_text(path, LIMIT).map_err(|_| LOCAL)? {
+        let mut previous: Catalog = match config::legacy_text(path, LIMIT).map_err(|_| LOCAL)? {
             Some(json) => serde_json::from_str(&json).map_err(|_| LOCAL)?,
             None => Catalog::default(),
         };
@@ -246,11 +288,41 @@ impl Store {
             if output.is_manuscript() || changed.next().is_some() {
                 return Err(LOCAL);
             }
-            if super::file_digest(&output.path)? == output.digest {
-                fs::rename(pending, path).map_err(|_| LOCAL)?;
-                return Ok(next);
+            if !previous.deferred.contains(output) {
+                if previous.waiting(&output.name) {
+                    return Err(LOCAL);
+                }
+                previous.deferred.push(output.clone());
+                // Persist the suspended revision first. If cleanup fails,
+                // an identical journal is recognized on the next load.
+                self.stage(path, &previous)?
+                    .persist(path)
+                    .map_err(|_| LOCAL)?;
             }
             fs::remove_file(pending).map_err(|_| LOCAL)?;
+        }
+        let mut changed = false;
+        for output in std::mem::take(&mut previous.deferred) {
+            let Ok(actual) = super::file_digest(&output.path) else {
+                previous.deferred.push(output);
+                continue;
+            };
+            if actual == output.digest {
+                if let Some(project) = previous.projects.iter_mut().find(|p| p.name == output.name)
+                {
+                    *project = output;
+                } else {
+                    // Recovery of a new output must not switch away from a
+                    // different active project selected since the interruption.
+                    previous.projects.push(output);
+                }
+            }
+            changed = true;
+        }
+        if changed {
+            self.stage(path, &previous)?
+                .persist(path)
+                .map_err(|_| LOCAL)?;
         }
         Ok(previous)
     }
@@ -390,11 +462,12 @@ impl Store {
         if catalog
             .projects
             .iter()
+            .chain(&catalog.deferred)
             .any(|p| p.name.to_lowercase() == name.to_lowercase())
         {
             return Err(NAME);
         }
-        if path == file || catalog.projects.iter().any(|p| p.path == path) {
+        if path == file || catalog.reserved(&path) {
             return Err("quarto-exists");
         }
         let data: &[u8] = if format == ProjectFormat::Quarto(Format::CslJson) {

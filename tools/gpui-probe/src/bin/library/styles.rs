@@ -6,7 +6,7 @@ mod editing;
 mod editor;
 mod feed;
 mod files;
-mod journals;
+pub(crate) mod journals;
 mod launcher;
 mod manuscript;
 mod model;

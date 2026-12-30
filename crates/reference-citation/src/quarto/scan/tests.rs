@@ -337,3 +337,82 @@ fn fences_inside_lists_do_not_hide_later_evidence_or_expand_includes() -> io::Re
     assert_eq!(partial.missing, ["read", "visible", "after"]);
     Ok(())
 }
+
+#[test]
+fn continued_footnotes_definitions_and_examples_keep_their_citations() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("paper.qmd");
+    let keys = ["Bar".into(), "Foo".into(), "Code".into()];
+    for body in [
+        "[^one]: A note\n\n    A second paragraph [@Foo].",
+        "[^one]:\n    A note\n\n    A second paragraph [@Foo].",
+        "Term\n\n:   A definition\n\n    A continuation [@Foo].",
+        "Term\n~   A definition\n\n    A continuation [@Foo].",
+        "(@)  Example.\n\n    Continuation [@Foo].",
+        "(@example)  Example.\n\n    Continuation [@Foo].",
+    ] {
+        let text = format!(
+            "---\nbibliography: refs.json\n---\nA note.[^one] and [@Bar].\n\n{body}\n\n        [@Code]\n"
+        );
+        fs::write(&path, text)?;
+        let result = super::check_project(
+            std::slice::from_ref(&path),
+            &keys,
+            &dir.path().join("refs.json"),
+        );
+        assert!(result.complete(), "{body}");
+        assert_eq!(result.uncited, ["Code"], "{body}");
+        assert_eq!(result.occurrences[1].key, "Foo");
+        assert_eq!(result.occurrences[1].line, 5 + body.lines().count());
+    }
+    Ok(())
+}
+
+#[test]
+fn unknown_metadata_with_citations_never_permits_removal() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("paper.qmd");
+    fs::write(
+        &path,
+        "---\nbibliography: refs.json\ncustom: 'See [@Meta]'\n---\n[@Body]",
+    )?;
+    let report = super::check_project(&[path], &["Meta".into()], &dir.path().join("refs.json"));
+    assert!(report.uncited.is_empty());
+    assert!(!report.complete());
+    assert_eq!(report.missing, ["Body"]);
+    Ok(())
+}
+
+#[test]
+fn retain_numeric_locators_per_work_but_never_copy_private_prose() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("paper.qmd");
+    fs::write(
+        &path,
+        concat!(
+            "[@Alpha, p. 45; -@Beta, chap. 3; @Gamma, sec. 2.1]\n",
+            "@Alpha [pp. 7-9; @Beta, 22] [@Delta, private notes] @Alpha, 2026\n",
+            "[@Alpha, {p. 42}, not public; @Alpha, p. 99, private]"
+        ),
+    )?;
+    let result = check(&[path], &[]);
+    assert_eq!(
+        result
+            .occurrences
+            .iter()
+            .map(|hit| hit.locator.as_deref())
+            .collect::<Vec<_>>(),
+        [
+            Some("p. 45"),
+            Some("chap. 3"),
+            Some("sec. 2.1"),
+            Some("pp. 7-9"),
+            Some("22"),
+            None,
+            None,
+            Some("p. 42"),
+            Some("p. 99")
+        ]
+    );
+    Ok(())
+}

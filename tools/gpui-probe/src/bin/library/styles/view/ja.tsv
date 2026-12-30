@@ -261,3 +261,4 @@ paper-after	変更後の抜粋
 paper-add-count	追加件数
 paper-new-project	新しいプロジェクトはライブラリの「執筆先」で作成し，この画面を開き直してください。
 paper-transferred	プロジェクトの書誌を更新しました。
+repair36-waiting	保存先が利用できないため，直前の出力を確認できません。再接続後にこの画面を開き直してください。

@@ -38,6 +38,9 @@ impl Store {
         let _lock = self.lock()?;
         let file = self.catalog_path()?;
         let mut catalog = self.read(&file)?;
+        if catalog.waiting(&before.name) {
+            return Err("repair36-waiting");
+        }
         let index = catalog
             .projects
             .iter()
@@ -85,7 +88,7 @@ impl Store {
         let path = target.canonicalize().map_err(|_| CONFLICT)?;
         if !valid_path(&path, format)
             || self.check_output_path(&path).is_err()
-            || catalog.projects.iter().any(|p| p.path == path)
+            || catalog.reserved(&path)
             || self
                 .registry
                 .recover()?

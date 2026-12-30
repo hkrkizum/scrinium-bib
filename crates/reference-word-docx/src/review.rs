@@ -67,6 +67,8 @@ pub struct Review {
 pub struct Layout {
     /// Citation and bibliography runs.
     pub rendered: Rendered,
+    /// The effective style and locale used for these exact runs.
+    pub revision: Revision,
     /// Public data associated with these results.
     pub snapshot: String,
     /// Non-blocking rendering diagnostics by record.
@@ -166,7 +168,11 @@ impl Review {
         // DOCX is an immutable snapshot; its positions are local to this review.
         for (position, site) in self.sites.iter().enumerate() {
             let opts = &site.options;
-            if opts.suppress_author || opts.suppress_year || opts.suppress_title {
+            if opts.suppress_year
+                || opts.suppress_title
+                || (opts.suppress_author
+                    && (site.tags.len() != 1 || style.xml != reference_citation::BUILTINS[1]))
+            {
                 return Err(Issue::Suppressed);
             }
             let page = (!opts.page.is_empty()).then(|| opts.page.clone());
@@ -174,7 +180,7 @@ impl Review {
                 return Err(Issue::GroupPage);
             }
             let pages = self.group_pages.get(&position);
-            if pages.is_some_and(|p| p.len() != site.tags.len() || p.len() < 2) {
+            if pages.is_some_and(|p| p.len() != site.tags.len() || p.is_empty() || page.is_some()) {
                 return Err(Issue::GroupPage);
             }
             let group = site
@@ -191,6 +197,7 @@ impl Review {
             sites.push(document::Site {
                 id: position as u64 + 1,
                 items: group,
+                suppress_author: opts.suppress_author,
                 prefix: opts.prefix.clone(),
                 suffix: opts.suffix.clone(),
             });
@@ -217,17 +224,19 @@ impl Review {
                 .collect(),
             bibliography,
         };
+        let revision = Revision {
+            id: style.info.id.clone(),
+            revision: style.revision.clone(),
+            locale: locale.into(),
+        };
         let snapshot = serde_json::to_string(&Snapshot {
             version: 1,
-            style: Revision {
-                id: style.info.id.clone(),
-                revision: style.revision.clone(),
-                locale: locale.into(),
-            },
+            style: revision.clone(),
             works: self.works.clone(),
         })
         .map_err(|_| Issue::Format)?;
         Ok(Layout {
+            revision,
             rendered,
             snapshot,
             bibliography_ids,

@@ -29,8 +29,10 @@ pub struct Site {
     pub text: String,
     /// Project aliases in the requested citation order.
     pub keys: Vec<String>,
-    /// Page number or inclusive range, only for a single citation.
+    /// Page range or labeled chapter/section, only for a single citation.
     pub page: Option<String>,
+    /// Local prefix, suffix and author suppression, never the cited page.
+    pub modifiers: reference_word::protocol::Options,
 }
 
 /// A manuscript snapshot with zero or more unbound sites.
@@ -41,7 +43,7 @@ pub struct Draft {
 }
 
 impl Draft {
-    /// Per-work page locators for a group in reading order. A single work
+    /// Per-work locators for a group in reading order. A single work
     /// still exposes its page directly through the site's page field.
     pub fn group_pages(&self, index: usize) -> Option<&[String]> {
         self.scan.group_pages.get(&index).map(Vec::as_slice)

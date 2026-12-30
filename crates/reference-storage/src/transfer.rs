@@ -2,6 +2,7 @@
 //! its import provenance are committed together before copying attachments.
 mod fields;
 mod matching;
+mod resume;
 pub use self::fields::{Choice, Effect, Field, Selection, Selections, fill_missing};
 
 use crate::{
@@ -111,6 +112,7 @@ pub struct Preview {
     digest: String,
     key_template: String,
     pdf_template: String,
+    retry: Option<resume::Continuation>,
 }
 
 /// Counters for a completed, cancelled or interrupted batch.
@@ -118,6 +120,10 @@ pub struct Preview {
 pub struct Summary {
     /// Local operation number.
     pub batch: i64,
+    /// Display name chosen for the source library.
+    pub source: String,
+    /// Start time of the batch in SQLite UTC format.
+    pub started: String,
     /// Input record count.
     pub total: usize,
     /// Newly registered works.
@@ -130,14 +136,21 @@ pub struct Summary {
     pub review: usize,
     /// Invalid records.
     pub failed: usize,
-    /// Skipped or not yet processed records.
+    /// Explicitly skipped rows, excluded from a subsequent resume.
+    pub skipped: usize,
+    /// Batch ended without finishing the reviewed file or its PDF copies.
+    pub stopped: bool,
+    /// Previous run whose unfinished rows were selected for this batch.
+    pub resumed_from: Option<i64>,
+    /// This run predates persisted cancellation and hash mismatch details.
+    pub legacy: bool,
+    /// Rows without a durable decision.
     pub pending: usize,
     /// Available managed files in the batch.
     pub attached: usize,
     /// Unavailable or rejected file references.
     pub missing: usize,
-    /// Hash mismatches within `missing` at completion. History retains only
-    /// the aggregate missing count and returns zero for this diagnostic.
+    /// Hash mismatches within `missing`, unknown for legacy runs.
     pub mismatched: usize,
 }
 
@@ -328,24 +341,34 @@ fn preview_input(
         digest: fingerprint,
         key_template: key_template.into(),
         pdf_template: pdf_template.into(),
+        retry: None,
     })
 }
 
 /// Most recent batches first. A missing line after interruption stays pending.
 pub fn history(db: &Path) -> Result<Vec<Summary>> {
     let conn = read_only(db)?;
-    let mut q = conn.prepare(
+    let progress = if resume::installed(&conn)? {
+        "scrinium_import_progress"
+    } else {
+        "(SELECT NULL AS batch,NULL AS parent,NULL AS stopped,NULL AS mismatched WHERE 0)"
+    };
+    let mut q = conn.prepare(&format!(
         "SELECT r.batch,r.total,count(*) FILTER(WHERE decision='add'),
          count(*) FILTER(WHERE decision IN ('keep','update','merge-update')),
          count(*) FILTER(WHERE decision IN ('update','merge-update')),
          count(*) FILTER(WHERE decision='review'),count(*) FILTER(WHERE decision='fail'),
-         coalesce(sum(attached),0),coalesce(sum(missing),0)
+         coalesce(sum(attached),0),coalesce(sum(missing),0),
+         count(*) FILTER(WHERE decision='skip'),p.parent,p.stopped,p.mismatched,r.source,r.started
          FROM import_runs r LEFT JOIN import_lines l ON l.batch=r.batch
+         LEFT JOIN {progress} p ON p.batch=r.batch
          GROUP BY r.batch ORDER BY r.batch DESC",
-    )?;
+    ))?;
     Ok(q.query_map([], |r| {
         let mut s = Summary {
             batch: r.get(0)?,
+            source: r.get(13)?,
+            started: r.get(14)?,
             total: r.get::<_, u32>(1)? as usize,
             added: r.get::<_, u32>(2)? as usize,
             matched: r.get::<_, u32>(3)? as usize,
@@ -354,12 +377,16 @@ pub fn history(db: &Path) -> Result<Vec<Summary>> {
             failed: r.get::<_, u32>(6)? as usize,
             attached: r.get::<_, u32>(7)? as usize,
             missing: r.get::<_, u32>(8)? as usize,
-            mismatched: 0,
+            skipped: r.get::<_, u32>(9)? as usize,
+            resumed_from: r.get(10)?,
+            stopped: r.get::<_, Option<bool>>(11)?.unwrap_or(false),
+            legacy: r.get::<_, Option<bool>>(11)?.is_none(),
+            mismatched: r.get::<_, Option<u32>>(12)?.unwrap_or_default() as usize,
             pending: 0,
         };
         s.pending = s
             .total
-            .saturating_sub(s.added + s.matched + s.review + s.failed);
+            .saturating_sub(s.added + s.matched + s.review + s.failed + s.skipped);
         Ok(s)
     })?
     .collect::<rusqlite::Result<_>>()?)
@@ -487,6 +514,9 @@ pub fn apply_with_fields(
     {
         return Err(CONFLICT);
     }
+    for (i, &action) in actions.iter().enumerate() {
+        plan.position(i, action)?;
+    }
     let mut partials = std::collections::BTreeMap::new();
     for (&index, fields) in fields {
         if actions.get(index) != Some(&Action::Reconcile) {
@@ -513,27 +543,24 @@ pub fn apply_with_fields(
         &plan.key_template,
         &plan.pdf_template,
     )?;
-    if current.digest != plan.digest || current.rows != plan.rows {
+    let current = match plan.resumed_from() {
+        Some(batch) => current.resume(batch)?,
+        None => current,
+    };
+    if current.digest != plan.digest || current.rows != plan.rows || current.retry != plan.retry {
         return Err(CONFLICT);
     }
     drop(current);
     let tx = confirmation.reserve(&mut store.db)?;
-    let batch = tx.query_row(
-        "INSERT INTO import_runs (source,format,digest,total) VALUES(?1,?2,?3,?4) RETURNING batch",
-        params![
-            plan.source,
-            format_name(plan.format),
-            plan.digest,
-            plan.rows.len() as i64
-        ],
-        |r| r.get::<_, i64>(0),
-    )?;
+    let batch = resume::start(&tx, plan)?;
     tx.commit()?;
-    let mut mismatched = 0;
+    let mut stopped = false;
     for (n, (r, &action)) in plan.rows.iter().zip(actions).enumerate() {
         if cancel.load(Ordering::Relaxed) {
+            stopped = true;
             break;
         }
+        let position = plan.position(n, action)? as i64;
         let tx = confirmation.reserve(&mut store.db)?;
         if (confirmation.recheck && action != Action::Skip) || action == Action::Reconcile {
             matching::recheck(&tx, r, (action == Action::Separate).then_some(batch))?;
@@ -550,7 +577,7 @@ pub fn apply_with_fields(
         VALUES(?1,?2,?3,?4,?5,CASE WHEN NOT EXISTS (
             SELECT 1 FROM import_lines WHERE work_id=?3 AND fingerprint=?5 AND original IS NOT NULL
         ) THEN ?6 END,?7,?8)",
-            params![batch,n as i64,work_id,r.origin,r.fingerprint,id.map(|_|&r.record.raw),decision,expected as i64])?;
+            params![batch,position,work_id,r.origin,r.fingerprint,id.map(|_|&r.record.raw),decision,expected as i64])?;
         tx.commit()?;
         // data_version does not detect our own writes. A replacement can
         // create new matches, even a title/year pair absent from the input.
@@ -559,8 +586,10 @@ pub fn apply_with_fields(
         }
         if let (Some(id), Some(root)) = (files, plan.root.as_ref()) {
             let mut attached = 0usize;
+            let mut mismatched = 0i64;
             for (i, path) in r.record.attachments.iter().enumerate() {
                 if cancel.load(Ordering::Relaxed) {
+                    stopped = true;
                     break;
                 }
                 let role = if i == 0 {
@@ -588,25 +617,35 @@ pub fn apply_with_fields(
             }
             if expected > 0 {
                 crate::writers::yield_to_foreground(&store.db);
-                store.db.execute(
+                stopped |= cancel.load(Ordering::Relaxed) && expected > attached;
+                let tx = confirmation.reserve(&mut store.db)?;
+                tx.execute(
                     "UPDATE import_lines SET attached=?3,missing=?4 WHERE batch=?1 AND position=?2",
                     params![
                         batch,
-                        n as i64,
+                        position,
                         attached as i64,
                         (expected - attached) as i64
                     ],
                 )?;
+                if mismatched > 0 {
+                    tx.execute("UPDATE scrinium_import_progress SET mismatched=mismatched+?2 WHERE batch=?1",params![batch,mismatched])?;
+                }
+                tx.commit()?;
             }
         }
         progress(n + 1);
     }
-    let mut summary = history(db)?
+    if !stopped {
+        store.db.execute(
+            "UPDATE scrinium_import_progress SET stopped=0 WHERE batch=?1",
+            [batch],
+        )?;
+    }
+    history(db)?
         .into_iter()
         .find(|s| s.batch == batch)
-        .ok_or(CONFLICT)?;
-    summary.mismatched = mismatched;
-    Ok(summary)
+        .ok_or(CONFLICT)
 }
 
 /// Return the latest source record for comparison with local edits.

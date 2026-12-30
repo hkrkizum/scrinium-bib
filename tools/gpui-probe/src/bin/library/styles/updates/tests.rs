@@ -238,6 +238,7 @@ fn an_existing_unicode_export_needs_approval_before_switching_to_an_alias() -> T
         format: Format::CslJson,
         digest: digest(original.as_bytes()),
         keys: vec![old.into()],
+        waiting: None,
     };
     set.edit(|links| {
         links.push(link.clone());
@@ -285,8 +286,10 @@ fn interrupted_tracking_recovers_only_the_exact_new_bibliography() -> Test {
         let restarted = Registry::at(dir.path(), &db)?;
         if version == "offline" {
             fs::remove_file(&path)?;
-            assert!(restarted.list().is_err());
-            assert!(pending.exists());
+            let suspended = restarted.list()?;
+            assert!(suspended[0].waiting.is_some());
+            assert_eq!(restarted.run(&suspended[0], None), Err("repair36-waiting"));
+            assert!(!pending.exists());
             fs::write(&path, &content)?;
         }
         if version == "other-link" {
@@ -305,6 +308,56 @@ fn interrupted_tracking_recovers_only_the_exact_new_bibliography() -> Test {
             }
         }
         assert_eq!(fs::read(&path)?, content);
+    }
+    Ok(())
+}
+
+#[test]
+fn offline_pending_export_does_not_block_another_update_or_stop() -> Test {
+    for version in ["old", "new", "external"] {
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("library.sqlite3");
+        let mut library = Library::new(SqliteStore::open(&db)?);
+        let first = library.register("alpha", &samples(None)?[0].bibliography)?;
+        let works = SqliteStore::read_selection(&db, &[first])?;
+        let export = quarto::prepare(&works)?;
+        let set = Registry::at(dir.path(), &db)?;
+        let register = |name: &str| -> Result<Link, Box<dyn std::error::Error>> {
+            let path = dir.path().join(name);
+            export.save(&path)?;
+            Ok(set.track(&path, Source::Fixed(vec![first.0]), &works, &export)?)
+        };
+        let a = register("a.json")?;
+        let b = register("b.json")?;
+        let mut next = a.clone();
+        next.digest = digest(b"new");
+        fs::write(
+            set.file.with_extension("pending"),
+            serde_json::to_vec(&[&next, &b])?,
+        )?;
+        fs::remove_file(&a.path)?;
+        let mut changed = works[0].bibliography.clone();
+        changed.title = "New title".into();
+        library.edit(&works[0], &changed)?;
+        assert_eq!(set.list()?.len(), 2);
+        assert_eq!(set.run(&b, None)?, Status::Updated);
+        set.stop(&set.list()?[1])?;
+        assert!(!a.path.exists());
+        let text = if version == "old" {
+            export.content()
+        } else {
+            version
+        };
+        fs::write(&a.path, text)?;
+        let reopened = Registry::at(dir.path(), &db)?;
+        assert_eq!(
+            reopened.list()?,
+            vec![if version == "new" { next } else { a.clone() }]
+        );
+        if version == "external" {
+            assert_eq!(reopened.run(&a, None), Err(EXTERNAL));
+        }
+        assert_eq!(fs::read_to_string(&a.path)?, text);
     }
     Ok(())
 }

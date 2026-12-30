@@ -17,7 +17,7 @@ pub(super) enum Action {
 }
 enum Update {
     Review(Box<store::Review>),
-    Saved(store::Catalog),
+    Saved(store::Catalog, Option<&'static str>),
 }
 
 impl Writing {
@@ -62,7 +62,9 @@ impl LibraryView {
                     .enumerate()
                     .map(|(i, p)| {
                         let name = p.name.clone();
-                        let status = if self.writing.waiting.contains(&name) {
+                        let status = if self.writing.waiting.contains(&name)
+                            || self.writing.catalog.waiting(&name)
+                        {
                             label("project-pending")
                         } else {
                             ""
@@ -204,8 +206,22 @@ impl LibraryView {
                 Action::Preview(change) => store::preview(&db, &p, change)
                     .map(Box::new)
                     .map(Update::Review),
-                Action::Write(review) => store::apply(&db, &review).map(Update::Saved),
-                Action::Set(setting) => store::configure(&db, &p, setting).map(Update::Saved),
+                Action::Write(review) => {
+                    let catalog = store::apply(&db, &review)?;
+                    let status = review.repair_inputs().map(|files| {
+                        catalog
+                            .projects
+                            .iter()
+                            .find(|entry| entry.name == p.name)
+                            .map_or("repair36-incomplete", |entry| {
+                                repair::recheck(&db, entry, &files)
+                            })
+                    });
+                    Ok(Update::Saved(catalog, status))
+                }
+                Action::Set(setting) => {
+                    store::configure(&db, &p, setting).map(|catalog| Update::Saved(catalog, None))
+                }
             }
         });
         cx.spawn(async move |view, cx| {
@@ -229,15 +245,18 @@ impl LibraryView {
                             w.waiting.retain(|n| n != &name);
                         }
                     }
-                    Ok(Update::Saved(catalog)) => {
+                    Ok(Update::Saved(catalog, status)) => {
                         w.accept(catalog);
                         if !settings {
                             w.waiting.retain(|n| n != &name);
-                            this.results.notice = Some(if manuscript {
+                            this.results.notice = status.or(Some(if manuscript {
                                 "project-word-applied"
                             } else {
                                 "project-applied"
-                            });
+                            }));
+                            if visible && status == Some("repair36-incomplete") {
+                                w.message = status;
+                            }
                         }
                     }
                     Err(key) => {
@@ -474,6 +493,9 @@ impl LibraryView {
                     })),
                 )
                 .child(self.phase_button(p, busy, cx))
+            })
+            .when(w.catalog.waiting(&p.name), |d| {
+                d.child(label("repair36-waiting"))
             })
             .when(!frozen && w.waiting.contains(&p.name), |d| {
                 d.child(label("project-pending"))

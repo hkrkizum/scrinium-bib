@@ -2,7 +2,7 @@
 mod check;
 mod dialog;
 mod panel;
-mod record;
+pub(crate) mod record;
 mod repair;
 #[cfg(test)]
 mod tests;
@@ -490,7 +490,11 @@ impl LibraryView {
 }
 
 fn page_locator(page: &str) -> Option<String> {
-    let mut pages = page.trim().split(['-', '\u{2013}']);
+    let page = page.trim();
+    if reference_word_docx::draft::valid_locator(page) {
+        return Some(page.to_string());
+    }
+    let mut pages = page.split(['-', '\u{2013}']);
     let first = pages.next()?.trim().parse::<u32>().ok()?;
     if first == 0 {
         return None;

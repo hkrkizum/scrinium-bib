@@ -101,6 +101,7 @@ impl Panel {
             return;
         };
         let preview = comparison.preview.clone();
+        let target = self.target.clone().filter(|t| t.path == source);
         self.locked = true;
         self.notify(label("saving"), false, cx);
         let task = cx.background_spawn(async move {
@@ -113,8 +114,37 @@ impl Panel {
                 return Err(label("changed"));
             }
             // The backend repeats the fingerprint check and publishes exclusively.
+            let mut warning = None;
+            let receipt = match (&target, preview.revision(), kind) {
+                (
+                    Some(t),
+                    Some(revision),
+                    Output::Submission | Output::Pdf | Output::Odt | Output::Csl,
+                ) => {
+                    let result = t.current().and_then(|p| {
+                        crate::projects::record::rendered(t.database(), &p, revision)
+                    });
+                    if result.is_err() {
+                        warning = Some(crate::label("record-not-rendered").to_owned());
+                    }
+                    result.ok()
+                }
+                _ => None,
+            };
             preview.save(kind, &destination)?;
-            Ok(destination)
+            if let Some(save) = receipt
+                && (!preview.source_current() || save(&destination).is_err())
+            {
+                warning = Some(crate::label("record-not-rendered").to_owned());
+            }
+            if !matches!(kind, Output::Pdf | Output::BibTex) {
+                let privacy = crate::word_documents::inspect_privacy(&destination)
+                    .unwrap_or_else(|_| Some(crate::label("record-metadata").to_owned()));
+                if let Some(note) = privacy {
+                    warning = Some(format!("{} {note}", warning.unwrap_or_default()));
+                }
+            }
+            Ok((destination, warning))
         });
         cx.spawn(async move |view, cx| {
             let result = task.await;
@@ -122,14 +152,23 @@ impl Panel {
             let _ = view.update(cx, |this, cx| {
                 this.locked = false;
                 match result {
-                    Ok(path) => {
+                    Ok((path, warning)) => {
                         let saved = match kind {
                             Output::WordStandard => "word-standard-saved",
                             Output::BibTex => "bib-saved",
                             Output::Pdf => "pdf-saved",
                             Output::Csl | Output::Submission | Output::Odt => "saved",
                         };
-                        this.notify(format!("{}  {}", label(saved), path.display()), false, cx);
+                        this.notify(
+                            format!(
+                                "{}  {}  {}",
+                                label(saved),
+                                path.display(),
+                                warning.as_deref().unwrap_or_default()
+                            ),
+                            warning.is_some(),
+                            cx,
+                        );
                     }
                     Err(error) => {
                         if error != label("save-path-error") {

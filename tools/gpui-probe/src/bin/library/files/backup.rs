@@ -379,6 +379,47 @@ impl Wizard {
             )
     }
 
+    fn generations(&self, status: &backups::Status, cx: &Context<Self>) -> Div {
+        v_flex()
+            .gap_1()
+            .flex_shrink_0()
+            .child(backups::word("generation-list"))
+            .children(
+                status
+                    .generations
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (path, info))| {
+                        let path = path.clone();
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(format!("{}   {info}", i + 1)),
+                            )
+                            .child(
+                                Button::new(("restore-generation", i as u64))
+                                    .small()
+                                    .outline()
+                                    .tooltip(path.clone())
+                                    .disabled(self.busy)
+                                    .label(backups::word("generation-select"))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        if !this.blocked(cx) && this.restoring {
+                                            this.paths[SOURCE].update(cx, |field, cx| {
+                                                field.set_value(path.clone(), window, cx)
+                                            });
+                                            this.changed(cx);
+                                        }
+                                    })),
+                            )
+                    }),
+            )
+    }
+
     fn folder(&self, index: usize, cx: &Context<Self>) -> Div {
         h_flex()
             .gap_2()
@@ -619,6 +660,12 @@ impl Render for Wizard {
                             .text_size(px(13.))
                             .text_color(rgb(0x465b68))
                             .child(text(if restoring { "link-hint" } else { "zip-hint" })),
+                    )
+                    .when_some(
+                        status.filter(|s| {
+                            restoring && self.preview.is_none() && !s.generations.is_empty()
+                        }),
+                        |panel, s| panel.child(self.generations(s, cx)),
                     )
                     .when_some(self.preview.as_ref(), |panel, p| {
                         panel.child(self.summary(p, cx))

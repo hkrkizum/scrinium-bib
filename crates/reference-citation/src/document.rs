@@ -11,6 +11,8 @@ pub struct Site {
     pub id: u64,
     /// One or more document-local references and their locators.
     pub items: Vec<Cite>,
+    /// Omit the author on this single-work APA citation only.
+    pub suppress_author: bool,
     /// Literal text preceding the entire formatted group.
     pub prefix: String,
     /// Literal text following the entire formatted group.
@@ -61,7 +63,7 @@ pub fn render(
         |item| item.id,
     )
     .ok_or(Error::InvalidSite)?;
-    let result = engine::render(style, locale, sources, &plan.groups)?;
+    let result = engine::render_sites(style, locale, sources, &plan.groups, sites)?;
     // CSL may sort the entries but must still emit one per distinct work.
     if result.bibliography_ids.len() != plan.first_use.len() {
         return Err(Error::InvalidSite);

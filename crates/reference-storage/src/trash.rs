@@ -13,7 +13,7 @@ fn storage(error: impl Into<StorageError>) -> TrashError<StorageError> {
 impl SqliteStore {
     fn write_trash(
         &mut self,
-        change: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<bool>,
+        change: impl FnOnce(&Transaction<'_>) -> crate::Result<bool>,
     ) -> WriteResult {
         let tx = crate::writers::foreground(&mut self.db).map_err(storage)?;
         check_schema(&tx, false).map_err(storage)?;
@@ -53,7 +53,7 @@ impl TrashStore for SqliteStore {
     }
 
     fn restore(&mut self, entries: &[TrashEntry]) -> WriteResult {
-        self.write_trash(|tx| remove_receipts(tx, entries))
+        self.write_trash(|tx| Ok(remove_receipts(tx, entries)?))
     }
 
     fn delete_permanently(&mut self, entries: &[TrashEntry]) -> WriteResult {
@@ -70,12 +70,7 @@ impl TrashStore for SqliteStore {
             let mut works = tx.prepare("DELETE FROM works WHERE id = ?1")?;
             for entry in entries {
                 let id = [entry.work_id.0];
-                tx.execute(
-                    "INSERT INTO attachment_cleanup(path)
-                     SELECT path FROM attachments
-                     WHERE work_id=?1 AND mode='managed' AND path IS NOT NULL",
-                    id,
-                )?;
+                crate::attachments::queue_work(tx, entry.work_id.0)?;
                 if retire.execute(id)? != 1 {
                     return Ok(false);
                 }

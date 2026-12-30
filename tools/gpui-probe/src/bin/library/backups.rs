@@ -149,9 +149,29 @@ impl Verification {
 }
 
 pub(super) fn verify(db: &Path) -> Result<(String, bool), StorageError> {
-    match history(db)?.verify_latest(now())? {
+    verify_current(&history(db)?, db)
+}
+
+// A valid archive may predate a local edit. Check present bytes only on
+// explicit request; background reminders continue using metadata estimates.
+fn verify_current(log: &History, db: &Path) -> Result<(String, bool), StorageError> {
+    match log.verify_latest(now())? {
         None => Ok((word("verify-none").into(), false)),
         Some(v) if v.result == Integrity::Verified => {
+            let current = SqliteStore::open_existing(db)?.full_backup_preflight()?;
+            let coverage = log.status(&current)?;
+            if !coverage.available || coverage.count != 0 {
+                return Ok((
+                    format!(
+                        "{}  {} {}{}",
+                        v.message(),
+                        word("verify-live-warning"),
+                        coverage.count,
+                        text("unit")
+                    ),
+                    false,
+                ));
+            }
             Ok((format!("{}  {}", v.message(), word("verify-next")), true))
         }
         Some(v) => Ok((v.message().into(), false)),
@@ -163,6 +183,7 @@ pub(super) struct Status {
     pub(super) message: String,
     pub(super) automatic_root: Option<PathBuf>,
     pub(super) full_path: Option<PathBuf>,
+    pub(super) generations: Vec<(String, String)>,
 }
 
 /// Include the last recorded location even if its volume is disconnected.
@@ -212,6 +233,15 @@ pub(super) fn status(db: &Path) -> Result<Status, StorageError> {
             check.message()
         ));
     }
+    if status.checkpoints > 0 {
+        message.push_str(&format!(
+            "\n{}  {}{}  DB {}",
+            word("checkpoints"),
+            status.checkpoints,
+            text("unit"),
+            size(status.checkpoint_bytes)
+        ));
+    }
     let pending = store.pending_attachment_cleanup()?;
     if pending > 0 {
         message.push('\n');
@@ -221,6 +251,27 @@ pub(super) fn status(db: &Path) -> Result<Status, StorageError> {
         message,
         automatic_root: log.automatic_root(&prefs),
         full_path: status.full_path,
+        generations: log
+            .forecast(&prefs, now())?
+            .into_iter()
+            .filter_map(|row| {
+                let path = row.path.to_str()?.to_owned();
+                let bytes = if row.database_bytes > 0 {
+                    size(row.database_bytes)
+                } else {
+                    word("unknown").to_owned()
+                };
+                let action = word(if row.rotates {
+                    "generation-prune"
+                } else {
+                    "generation-keep"
+                });
+                Some((
+                    path,
+                    format!("{}   DB {bytes}   {action}", date(Some(row.created))),
+                ))
+            })
+            .collect(),
     })
 }
 

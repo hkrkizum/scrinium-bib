@@ -57,6 +57,12 @@ impl Blocks {
             if text.starts_with('>') {
                 self.stack.push(Prefix::Quote);
                 (indent, text) = quote(text);
+            } else if let Some(rest) = continuation(text) {
+                // Notes, definitions and examples use the next tab stop,
+                // independent of the marker's (possibly long) label.
+                self.stack.push(Prefix::List(4));
+                text = rest.trim_start();
+                indent = 0;
             } else if let Some(marker) = list_marker(text) {
                 let (gap, rest) = spaces(&text[marker..]);
                 // Five spaces after the marker start a code block in the item.
@@ -140,4 +146,23 @@ fn list_marker(text: &str) -> Option<usize> {
         end + 1
     };
     (text.len() == width || text[width..].starts_with([' ', '\t'])).then_some(width)
+}
+
+// Pandoc consumes a four-column continuation after a paragraph break.
+// Never treat a fenced div or an ordinary link definition as a list item.
+fn continuation(text: &str) -> Option<&str> {
+    if let Some(note) = text.strip_prefix("[^") {
+        let (label, rest) = note.split_once("]:")?;
+        return (!label.is_empty() && !label.contains(char::is_whitespace)).then_some(rest);
+    }
+    let rest = if let Some(example) = text.strip_prefix("(@") {
+        let (label, rest) = example.split_once(')')?;
+        if label.contains(char::is_whitespace) {
+            return None;
+        }
+        rest
+    } else {
+        text.strip_prefix([':', '~'])?
+    };
+    rest.starts_with([' ', '\t']).then_some(rest)
 }

@@ -33,8 +33,14 @@ fn retry_recovers_confirmed_output_after_the_final_catalog_rename_fails() -> Tes
     let reopened = Store::at(dir.path(), &store.registry.db)?;
     let output = fs::read(&path)?;
     fs::remove_file(&path)?;
-    assert!(reopened.load().is_err());
-    assert!(catalog.with_extension("pending").exists());
+    let suspended = reopened.load()?;
+    assert!(suspended.waiting("Paper"));
+    assert!(!catalog.with_extension("pending").exists());
+    let project = suspended.active().ok_or("missing project")?;
+    assert_eq!(
+        reopened.configure(project, Setting::Auto(true)),
+        Err("repair36-waiting")
+    );
     fs::write(&path, output)?;
     assert_eq!(reopened.load()?, after);
     assert_eq!(reopened.publish("Paper", &[a, b])?.added, 1);
@@ -68,6 +74,7 @@ fn tracked_exports_and_writing_projects_must_not_share_a_destination() -> Test {
             format: export.format(),
             digest: digest(export.content().as_bytes()),
             keys: keys(&works),
+            waiting: None,
         });
         Ok(())
     })?;
@@ -450,5 +457,33 @@ fn manuscript_repair_preserves_two_markers_for_one_record_and_rechecks_the_draft
     assert_eq!(after.source_key("alpha"), old.keys[1]);
     assert_eq!(store.publish("Paper", &[b])?.added, 0);
     assert_eq!(fs::read(&path)?, b"saved");
+    Ok(())
+}
+
+#[test]
+fn offline_pending_project_keeps_unrelated_membership_and_active_selection() -> Test {
+    let dir = tempfile::tempdir()?;
+    let (store, a, b) = fixture(dir.path())?;
+    let path = dir.path().join("a.json");
+    let mut after = store.create("A", &path, Format::CslJson)?;
+    let works = SqliteStore::read_selection(&store.registry.db, &[a])?;
+    let export = quarto::prepare(&works)?;
+    after.projects[0].ids.push(a);
+    after.projects[0].keys = keys(&works);
+    after.projects[0].digest = digest(export.content().as_bytes());
+    fs::write(
+        store.catalog_path()?.with_extension("pending"),
+        serde_json::to_vec(&after)?,
+    )?;
+    fs::remove_file(&path)?;
+    let other = dir.path().join("b.json");
+    store.create("B", &other, Format::CslJson)?;
+    store.publish("B", &[b])?;
+    assert!(!path.exists());
+    fs::write(&path, export.content())?;
+    let reopened = store.load()?;
+    assert_eq!(reopened.active.as_deref(), Some("B"));
+    assert_eq!(reopened.projects[0], after.projects[0]);
+    assert_eq!(reopened.projects[1].ids, [b]);
     Ok(())
 }

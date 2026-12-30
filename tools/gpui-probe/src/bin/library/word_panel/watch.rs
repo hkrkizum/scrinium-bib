@@ -4,6 +4,10 @@ mod events;
 use super::*;
 use std::time::Instant;
 
+fn settle_delay(last: Instant) -> Duration {
+    Duration::from_millis(120).saturating_sub(last.elapsed())
+}
+
 const RETRY: Duration = Duration::from_secs(10);
 const SAFETY_CHECK: Duration = Duration::from_secs(60);
 
@@ -88,7 +92,7 @@ impl Watch {
                     continue;
                 }
                 loop {
-                    let delay = Duration::from_millis(250).saturating_sub(last.elapsed());
+                    let delay = settle_delay(last);
                     cx.background_executor().timer(delay).await;
                     let Ok(next) = rx.try_recv() else { break };
                     last = next;
@@ -181,4 +185,14 @@ mod tests {
             }
         );
     }
+}
+
+#[cfg(test)]
+#[test]
+fn ordinary_save_settles_before_a_fifth_of_the_preview_budget() {
+    let start = std::time::Instant::now();
+    let delay = settle_delay(start);
+    assert!(delay > std::time::Duration::from_millis(50));
+    assert!(delay < std::time::Duration::from_millis(200));
+    assert!(settle_delay(start - std::time::Duration::from_secs(1)).is_zero());
 }

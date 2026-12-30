@@ -14,6 +14,8 @@ use time::OffsetDateTime;
 use super::rotation;
 use crate::config::BackupConfig;
 
+const RECENT_CHANGES: usize = 3;
+
 type Result<T> = std::result::Result<T, StorageError>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -28,6 +30,10 @@ struct Receipt {
     path: PathBuf,
     created: i64,
     fingerprint: String,
+    #[serde(default)]
+    before_change: bool,
+    #[serde(default)]
+    database_bytes: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     check: Option<Verification>,
 }
@@ -51,6 +57,8 @@ impl Receipt {
             path: path.to_path_buf(),
             created: stats.created,
             fingerprint: stats.fingerprint.clone(),
+            before_change: false,
+            database_bytes: stats.database_bytes,
             check: None,
         }
     }
@@ -95,6 +103,27 @@ fn real_dir(path: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+pub(super) struct Generation {
+    pub(super) path: PathBuf,
+    pub(super) created: i64,
+    pub(super) database_bytes: u64,
+    pub(super) rotates: bool,
+}
+
+fn retention(config: &BackupConfig, entries: impl Iterator<Item = (i64, bool)>) -> Vec<bool> {
+    let (times, changes): (Vec<_>, Vec<_>) = entries.unzip();
+    let mut retained = rotation::keep(&times, [config.daily, config.weekly, config.monthly]);
+    for (keep, _) in retained
+        .iter_mut()
+        .zip(changes)
+        .filter(|(_, change)| *change)
+        .take(RECENT_CHANGES)
+    {
+        *keep = true;
+    }
+    retained
 }
 
 impl History {
@@ -177,6 +206,17 @@ impl History {
         coverage.last_full = history.full.as_ref().map(|r| r.created);
         coverage.full_path = history.full.map(|r| r.path);
         coverage.last_auto = history.automatic.first().map(|r| r.created);
+        for copy in history
+            .automatic
+            .iter()
+            .filter(|r| r.before_change)
+            .take(RECENT_CHANGES)
+        {
+            coverage.checkpoints += 1;
+            coverage.checkpoint_bytes = coverage
+                .checkpoint_bytes
+                .saturating_add(copy.database_bytes);
+        }
         Ok(coverage)
     }
 
@@ -184,6 +224,33 @@ impl History {
     pub(super) fn automatic_root(&self, config: &BackupConfig) -> Option<PathBuf> {
         (!config.directory.as_os_str().is_empty())
             .then(|| config.directory.join(format!("Scrinium-{}", self.id)))
+    }
+
+    /// Estimate the next distinct pre-change snapshot from receipts only.
+    /// Never use this estimate to authorize a deletion or a restore.
+    pub(super) fn forecast(&self, config: &BackupConfig, now: i64) -> Result<Vec<Generation>> {
+        let Some(root) = self.automatic_root(config) else {
+            return Ok(Vec::new());
+        };
+        let mut records = self.read()?.automatic;
+        records.retain(|r| owns(&root, &r.path));
+        records.sort_by_key(|r| std::cmp::Reverse(r.created));
+        let active = config.enabled && records.first().is_none_or(|r| r.created <= now);
+        let keep = retention(
+            config,
+            std::iter::once((now, true))
+                .chain(records.iter().map(|r| (r.created, r.before_change))),
+        );
+        Ok(records
+            .into_iter()
+            .zip(keep.into_iter().skip(1))
+            .map(|(r, keep)| Generation {
+                path: r.path,
+                created: r.created,
+                database_bytes: r.database_bytes,
+                rotates: active && !keep,
+            })
+            .collect())
     }
 
     pub(super) fn automatic(
@@ -225,6 +292,17 @@ impl History {
             return Err(Snapshot);
         }
         if latest.is_some_and(|r| r.fingerprint == current.fingerprint) {
+            // An idle generation can already contain the exact pre-operation
+            // bytes. Promote the receipt instead of duplicating a large DB.
+            if trigger != Trigger::Idle
+                && let Some(first) = candidates.first_mut()
+                && !first.before_change
+            {
+                first.before_change = true;
+                first.database_bytes = current.database_bytes;
+                history.automatic = candidates;
+                self.save(&history)?;
+            }
             return Ok(None);
         }
         if fs4::available_space(&root)? < current.database_bytes {
@@ -242,13 +320,16 @@ impl History {
         if result.library_id != self.id || !result.automatic || result.partial {
             return Err(Snapshot);
         }
-        let first = Receipt::new(&target, &result);
+        let mut first = Receipt::new(&target, &result);
+        first.before_change = trigger != Trigger::Idle;
         // A clock adjustment must not turn the previous newest into a stale
         // copy. Suspend pruning until wall time catches up.
         let backward = latest.is_some_and(|r| r.created > first.created);
         candidates.insert(0, first);
-        let times = candidates.iter().map(|r| r.created).collect::<Vec<_>>();
-        let retain = rotation::keep(&times, [config.daily, config.weekly, config.monthly]);
+        let retain = retention(
+            config,
+            candidates.iter().map(|r| (r.created, r.before_change)),
+        );
         // The next restore may be using an older generation as its source.
         let (kept, stale): (Vec<_>, Vec<_>) = candidates
             .into_iter()
@@ -302,6 +383,8 @@ fn owns(root: &Path, path: &Path) -> bool {
 }
 
 pub(super) struct Coverage {
+    pub(super) checkpoints: usize,
+    pub(super) checkpoint_bytes: u64,
     pub(super) count: u64,
     pub(super) bytes: u64,
     pub(super) last_full: Option<i64>,
@@ -328,6 +411,8 @@ impl Coverage {
             }
         }
         Self {
+            checkpoints: 0,
+            checkpoint_bytes: 0,
             count,
             bytes,
             last_full: full.map(|s| s.created),

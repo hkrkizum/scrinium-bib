@@ -34,7 +34,9 @@ pub(crate) fn plan(
     let mut keep = Vec::new();
     for &n in order {
         let compact = !keep.is_empty() || !sharp || !visible.contains(&n);
-        let limit = if visible.contains(&n) { cap } else { 3072 };
+        // Prefetch a small placeholder. The cache promotes it to the full
+        // visible resolution on entry, independently of the zoom level.
+        let limit = if visible.contains(&n) { cap } else { 896 };
         let bytes = estimate(n, compact, limit);
         if bytes <= remaining {
             remaining -= bytes;
@@ -58,8 +60,8 @@ mod tests {
             [
                 (12, true, 3072),
                 (13, true, 3072),
-                (14, true, 3072),
-                (11, true, 3072)
+                (14, true, 896),
+                (11, true, 896)
             ]
         );
         let large = plan(&sizes, &order, 12..14, true);

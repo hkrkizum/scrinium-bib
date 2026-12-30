@@ -12,10 +12,31 @@ fn main() -> TestResult {
     let mut args = std::env::args_os().skip(1);
     let path = PathBuf::from(args.next().ok_or("Missing destination")?);
     let (corrected, locators) = match args.next().as_deref().and_then(|arg| arg.to_str()) {
+        Some("scan") => {
+            let expected = path.with_file_name("references.json");
+            let keys = fixtures()?
+                .into_iter()
+                .map(|record| record.id)
+                .collect::<Vec<_>>();
+            let report = quarto::scan::check_project(&[path], &keys, &expected);
+            if report.bibliography != quarto::scan::BibliographyStatus::Confirmed
+                || !report.uncited.is_empty()
+                || !report.missing.is_empty()
+            {
+                return Err("Incomplete or inconsistent project scan".into());
+            }
+            let hits = report
+                .occurrences
+                .iter()
+                .map(|hit| &hit.key)
+                .collect::<Vec<_>>();
+            println!("{}", serde_json::to_string(&hits)?);
+            return Ok(());
+        }
         Some("original") => (false, false),
         Some("corrected") => (true, false),
         Some("locators") => (false, true),
-        _ => return Err("Expected original, corrected or locators".into()),
+        _ => return Err("Expected original, corrected, locators or scan".into()),
     };
 
     let format = match args.next() {

@@ -1,0 +1,23 @@
+---
+bibliography: references.json
+---
+
+An example.[^one] Another result [@study2024a].
+
+[^one]: Introduction.
+
+    Second paragraph [@study2024b, p. 45].
+
+Definition
+
+:   First paragraph.
+
+    Second paragraph [@group2025].
+
+(@example)  First paragraph.
+
+    Second paragraph [@study2024b].
+
+Ordinary text.
+
+    [@literal]
