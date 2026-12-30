@@ -421,3 +421,43 @@ fn sharing_a_record_omits_private_urls_without_altering_library_fields() -> Test
     );
     Ok(())
 }
+
+#[test]
+fn working_copy_preserves_literal_unresolved_keys_only_at_observed_positions() -> Test {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let mut lib = Library::new(SqliteStore::open(&db)?);
+    let id = lib.register("alpha", &item())?;
+    let project = store::Project::archived(dir.path(), &db, id, Format::CslJson)?;
+    let file = dir.path().join("body.qmd");
+    let missing = "\u{5c71}\u{7530}2024";
+    std::fs::write(
+        &file,
+        format!("---\nbibliography: references.json\n---\n[@{missing}]\n"),
+    )?;
+    let files = [file];
+    let empty = collect(&db, &project, Style::default(), &[], true)?;
+    assert!(!empty.summary().contains(label("record-clear")));
+    assert!(empty.summary().contains(label("record-unscanned")));
+    assert_eq!(
+        collect(&db, &project, Style::default(), &files, false),
+        Err("record-unresolved")
+    );
+    let mut work = collect(&db, &project, Style::default(), &files, true)?;
+    assert_eq!(work.evidence.missing, [missing]);
+    let save = dir.path().join("working.json");
+    assert!(work.save(&save).is_err());
+    work.evidence.working = true;
+    work.save(&save)?;
+    assert_eq!(Snapshot::load(&save)?, work);
+    let invalid = dir.path().join("invalid.json");
+    for token in ["missing key", "line\nbreak", &"k".repeat(1025), "*"] {
+        work.positions.as_mut().ok_or(BAD)?[0].key = token.into();
+        work.evidence.missing[0] = token.into();
+        assert!(work.save(&invalid).is_err());
+    }
+    work.positions.as_mut().ok_or(BAD)?[0].key = missing.into();
+    work.evidence.missing.clear();
+    assert!(work.save(&invalid).is_err());
+    Ok(())
+}

@@ -151,6 +151,25 @@ impl Snapshot {
 
     fn valid(&self) -> bool {
         let mut keys = HashSet::new();
+        // A literal legacy token may be retained as an unresolved source
+        // observation. Never let it authorize a published key or a binding.
+        let missing = self.evidence.missing.iter().collect::<HashSet<_>>();
+        let legacy = missing
+            .iter()
+            .copied()
+            .filter(|k| !quarto::valid_key(k))
+            .collect::<HashSet<_>>();
+        if !legacy.is_empty() {
+            let observed = self
+                .positions
+                .iter()
+                .flatten()
+                .map(|row| &row.key)
+                .collect::<HashSet<_>>();
+            if !legacy.is_subset(&observed) {
+                return false;
+            }
+        }
         (self.schema == VERSION || (self.schema == LEGACY && self.evidence == Evidence::default()))
             && self.evidence.valid()
             && basename(&self.target)
@@ -169,7 +188,8 @@ impl Snapshot {
             && self.entries.iter().all(|e| {
                 (e.valid()
                     || (self.evidence.working
-                        && self.evidence.missing.contains(&e.key)
+                        && quarto::valid_key(&e.key)
+                        && missing.contains(&e.key)
                         && e.csl.is_null()))
                     && keys.insert(&e.key)
             })
@@ -178,7 +198,8 @@ impl Snapshot {
                     && items.iter().all(|row| {
                         basename(&row.source)
                             && row.line > 0
-                            && quarto::valid_key(&row.key)
+                            && (quarto::valid_key(&row.key)
+                                || (self.evidence.working && missing.contains(&row.key)))
                             && row
                                 .page
                                 .as_ref()

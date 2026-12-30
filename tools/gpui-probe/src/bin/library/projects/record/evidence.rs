@@ -44,11 +44,14 @@ impl Evidence {
                 .iter()
                 .chain(&self.external_sha256)
                 .all(|sha| digest(sha))
-            && self
-                .missing
-                .iter()
-                .chain(&self.conflicts)
-                .all(|k| quarto::valid_key(k))
+            && self.conflicts.iter().all(|k| quarto::valid_key(k))
+            && self.missing.iter().all(|key| {
+                if self.working {
+                    quarto::scan::observed_key(key)
+                } else {
+                    quarto::valid_key(key)
+                }
+            })
             && self.inputs.as_ref().is_none_or(|map| {
                 map.len() <= crate::papers::MAX_WORKS
                     && map
@@ -108,6 +111,16 @@ impl Snapshot {
         let ev = &self.evidence;
         let msg = if ev.blocked() {
             "record-block"
+        } else if self.positions.is_none() {
+            "record-unscanned"
+        } else if !ev.conflicts.is_empty()
+            || ev.metadata_warning
+            || matches!(
+                ev.receipt,
+                Some(receipts::Match::Ambiguous(_) | receipts::Match::Legacy)
+            )
+        {
+            "record-needs-review"
         } else {
             "record-clear"
         };
@@ -124,9 +137,6 @@ impl Snapshot {
         }
         if ev.incomplete {
             lines.push(label(INCOMPLETE).into());
-        }
-        if self.positions.is_none() {
-            lines.push(label("record-unscanned").into());
         }
         for (keys, flag) in [
             (&ev.missing, "record-unresolved"),
