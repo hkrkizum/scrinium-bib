@@ -251,7 +251,8 @@ impl Snapshot {
                             .on_click(move |_, window, cx| {
                                 style_clipboard::plain(key.clone(), cx);
                                 window.push_notification(
-                                    Notification::success(label("manuscript-key-copied")),
+                                    Notification::success(label("manuscript-key-copied"))
+                                        .id::<super::ProjectCopy>(),
                                     cx,
                                 );
                             }),
