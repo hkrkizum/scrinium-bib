@@ -220,6 +220,10 @@ class Desktop:
             raise AssertionError("Unexpected active window geometry")
         return data
 
+    def error_visible(self, x, y, width, height):
+        rgb = self.pixels(x, y, width, height)
+        return any(r - b > 90 for r, b in zip(rgb[::3], rgb[2::3], strict=True))
+
     def key(self, *keys):
         xdo("key", "--delay", "70", *keys)
 

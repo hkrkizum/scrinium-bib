@@ -282,16 +282,13 @@ def exercise_draft_panel(desktop, root):
         if path.read_bytes() != original:
             raise AssertionError("Opening the comparison changed the document")
 
-        def failed_read():
-            # The blue "reading" banner can precede a retry. Wait for the
-            # red error text before checking the previous comparison.
-            rgb = desktop.pixels(215, 43, 350, 21)
-            return any(r - b > 90 for r, b in zip(rgb[::3], rgb[2::3], strict=True))
-
         # A truncated save must keep the last comparison and its screen
         # position but freeze all publication until a valid replacement.
         path.write_bytes(b"PK")
-        desktop.wait("stale preview blocked", failed_read)
+        # The blue "reading" banner can precede a retry. Wait for the red error.
+        desktop.wait(
+            "stale preview blocked", lambda: desktop.error_visible(215, 43, 350, 21)
+        )
         if min(desktop.pixels(122, 13, 3, 3)) > 65 or not contains("Alpha sample"):
             raise AssertionError("Last good comparison disappeared or moved")
         saved = root / "new-revision.docx"

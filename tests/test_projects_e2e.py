@@ -291,6 +291,12 @@ def word_project(desktop, kind="word"):
                 # An invalid delimiter cannot be committed with Enter.
                 word.copy("abc")
                 word.key("ctrl+a", "ctrl+v", "Return")
+                # X11 paste reads the clipboard asynchronously. Keep its owner
+                # alive until the invalid marker replaces the sample with an error.
+                word.wait(
+                    "invalid delimiter warning",
+                    lambda: word.error_visible(515, 496, 350, 30),
+                )
                 word.copy("pending")
                 word.key("ctrl+a", "ctrl+c")
                 word.wait(
