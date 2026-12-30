@@ -1,5 +1,6 @@
+mod queue;
+
 use std::path::PathBuf;
-use std::sync::mpsc::{SyncSender, sync_channel};
 use std::thread::{self, JoinHandle};
 
 use crate::style_clipboard::KeyCopy;
@@ -216,7 +217,7 @@ pub(super) enum Event {
 
 /// Sole sender for the database thread. Dropping it closes the request queue.
 pub(super) struct Worker {
-    commands: SyncSender<Command>,
+    commands: queue::Sender,
     thread: JoinHandle<()>,
 }
 
@@ -230,12 +231,19 @@ fn report_cleanup(events: &async_channel::Sender<Event>, count: Result<usize, St
 impl Worker {
     /// Open the library and process commands in order on a dedicated thread.
     pub(super) fn start(path: PathBuf) -> std::io::Result<(Self, async_channel::Receiver<Event>)> {
-        let (commands, requests) = sync_channel(16);
+        Self::start_with(path, |path| SqliteStore::open_existing(path))
+    }
+
+    fn start_with(
+        path: PathBuf,
+        open: impl FnOnce(&std::path::Path) -> Result<SqliteStore, StorageError> + Send + 'static,
+    ) -> std::io::Result<(Self, async_channel::Receiver<Event>)> {
+        let (commands, requests) = queue::channel();
         let (events, receiver) = async_channel::unbounded();
         let thread = thread::Builder::new()
             .name("library".into())
             .spawn(move || {
-                let store = match SqliteStore::open_existing(&path) {
+                let store = match open(&path) {
                     Ok(store) => store,
                     Err(error) => {
                         drop(requests);
@@ -245,8 +253,9 @@ impl Worker {
                     }
                 };
                 report_cleanup(&events, store.pending_attachment_cleanup());
+                requests.interrupt_with(store.interrupt_handle());
                 let mut library = Library::new(store);
-                for command in requests {
+                while let Some(command) = requests.receive() {
                     if events.is_closed()
                         && matches!(
                             command,
@@ -269,6 +278,9 @@ impl Worker {
                         }
                         Ok(())
                     });
+                    if matches!(event, Event::Index { .. }) && !requests.finish_search() {
+                        continue;
+                    }
                     let committed = purge && matches!(event, Event::TrashChanged(Ok(())));
                     // Losing the window must not cancel queued writes.
                     let _ = events.try_send(event);
@@ -285,9 +297,7 @@ impl Worker {
 
     /// Report a full or disconnected queue without blocking the UI.
     pub(super) fn send(&self, command: Command) -> Result<(), Failure> {
-        self.commands
-            .try_send(command)
-            .map_err(|_| Failure::Storage)
+        self.commands.try_send(command)
     }
 
     /// Drain accepted writes after the window closes. This waits for the thread.
@@ -423,6 +433,105 @@ mod tests {
     use reference_domain::{Author, ReferenceKind};
 
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    #[test]
+    fn queued_searches_collapse_in_place_without_losing_or_reordering_writes() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("library.sqlite3");
+        drop(SqliteStore::open(&path)?);
+        let (gate, blocked) = std::sync::mpsc::channel::<()>();
+        let (worker, events) = Worker::start_with(path.clone(), move |path| {
+            let _ = blocked.recv();
+            SqliteStore::open_existing(path)
+        })?;
+        for generation in 0..100 {
+            if matches!(generation, 10 | 14) {
+                worker
+                    .send(register(if generation == 10 { "first" } else { "second" }))
+                    .map_err(|_| "write queue full")?;
+            }
+            worker
+                .send(Command::Index(Query {
+                    generation,
+                    ..query(SearchField::Title, "pilot")
+                }))
+                .map_err(|_| "search queue full")?;
+        }
+        worker
+            .send(register("after"))
+            .map_err(|_| "final write refused")?;
+        gate.send(())?;
+        worker.shutdown().map_err(|_| "shutdown failed")?;
+        let Event::Registered(Ok(a)) = events.recv_blocking()? else {
+            return Err("first write missing".into());
+        };
+        let Event::Registered(Ok(b)) = events.recv_blocking()? else {
+            return Err("second write missing".into());
+        };
+        let Event::Index {
+            generation: 99,
+            result: Ok(index),
+        } = events.recv_blocking()?
+        else {
+            return Err("latest search missing".into());
+        };
+        assert_eq!(index.ids, [a, b]);
+        assert!(matches!(events.recv_blocking()?, Event::Registered(Ok(_))));
+        assert!(events.recv_blocking().is_err());
+        let records = Library::new(SqliteStore::open_existing(path)?).list()?;
+        assert_eq!(
+            records
+                .iter()
+                .map(|r| r.citation_key.as_str())
+                .collect::<Vec<_>>(),
+            ["first", "second", "after"]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn only_superseded_active_searches_are_interrupted() -> TestResult {
+        let (commands, requests) = queue::channel();
+        let (interrupt, fired) = std::sync::mpsc::channel();
+        requests.interrupt_with(move || {
+            let _ = interrupt.send(());
+        });
+        let index = || Command::Index(query(SearchField::Title, "pilot"));
+        let send = |command| commands.try_send(command).map_err(|_| "queue closed");
+
+        send(index())?;
+        assert!(matches!(requests.receive(), Some(Command::Index(_))));
+        send(register("first"))?;
+        assert!(fired.try_recv().is_err());
+        send(index())?;
+        assert!(fired.try_recv().is_ok());
+        assert!(!requests.finish_search());
+        assert!(matches!(requests.receive(), Some(Command::Register { .. })));
+        send(index())?;
+        assert!(fired.try_recv().is_err());
+        assert!(matches!(requests.receive(), Some(Command::Index(_))));
+        assert!(requests.finish_search());
+
+        for i in 0..16 {
+            send(register(&format!("work{i}")))?;
+        }
+        assert_eq!(
+            commands.try_send(register("refused")),
+            Err(Failure::Storage)
+        );
+        send(index())?;
+        send(index())?;
+        drop(commands);
+        for i in 0..16 {
+            assert!(
+                matches!(requests.receive(), Some(Command::Register { key, .. }) if key == format!("work{i}"))
+            );
+        }
+        assert!(matches!(requests.receive(), Some(Command::Index(_))));
+        assert!(requests.finish_search());
+        assert!(requests.receive().is_none());
+        Ok(())
+    }
 
     #[test]
     fn opening_a_missing_library_does_not_create_it() -> TestResult {
