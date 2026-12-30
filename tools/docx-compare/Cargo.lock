@@ -841,6 +841,7 @@ dependencies = [
  "reference-domain",
  "roxmltree",
  "serde",
+ "serde_json",
  "sha2",
 ]
 
