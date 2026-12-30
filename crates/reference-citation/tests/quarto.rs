@@ -541,3 +541,68 @@ fn legacy_keys_get_the_same_ascii_alias_in_each_format_and_collisions_block_expo
     assert_eq!(item.citation_key.as_str(), original);
     Ok(())
 }
+
+#[test]
+fn article_numbers_never_become_journal_issues_or_pages() -> Test {
+    for issue in [None, Some("3")] {
+        for page in [None, Some("85-90")] {
+            for article in [None, Some("e12345")] {
+                let mut r = work(1, "study")?;
+                let fields = [
+                    ("issue", issue),
+                    ("pages", page),
+                    ("article-number", article),
+                ];
+                for (key, value) in fields {
+                    if let Some(value) = value {
+                        add(&mut r, key, value);
+                    }
+                }
+                let works = [r];
+                let csl = prepare(&works)?;
+                let rows: Vec<Value> = serde_json::from_str(csl.content())?;
+                assert_eq!(rows[0]["issue"].as_str(), issue);
+                assert_eq!(rows[0]["page"].as_str(), page);
+                assert_eq!(rows[0]["number"].as_str(), article);
+                assert!(csl.warnings().is_empty());
+
+                for format in [Format::BibTex, Format::BibLaTex] {
+                    let output = prepare_as(&works, format)?;
+                    let bib = output.content();
+                    assert!(!bib.contains("number = {e12345}"), "{bib}");
+                    assert_eq!(bib.contains("eid = {e12345}"), article.is_some());
+                    let warning = if format == Format::BibTex {
+                        "BibTeX article number extension"
+                    } else {
+                        "BibLaTeX article number compatibility"
+                    };
+                    assert_eq!(
+                        output.warnings().iter().any(|w| w.message == warning),
+                        article.is_some()
+                    );
+                    let records =
+                        reference_import::parse(reference_import::Format::BibTex, bib.as_bytes())?;
+                    for (key, value) in fields {
+                        let found = records[0]
+                            .work
+                            .metadata
+                            .iter()
+                            .filter(|f| f.name == key)
+                            .map(|f| f.value.as_str())
+                            .collect::<Vec<_>>();
+                        assert_eq!(found, value.as_slice(), "{key} in {bib}");
+                    }
+                }
+            }
+        }
+    }
+    let mut report = work(2, "report")?;
+    report.bibliography.kind = K::Report;
+    add(&mut report, "report-number", "TR17");
+    for format in [Format::BibTex, Format::BibLaTex] {
+        let output = prepare_as(std::slice::from_ref(&report), format)?;
+        assert!(output.content().contains("number = {TR17}"));
+        assert!(!output.content().contains("eid = "));
+    }
+    Ok(())
+}

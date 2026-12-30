@@ -190,6 +190,8 @@ quarto-write	保存できません。出力先，書込権限，空き容量を�
 quarto-manual	ファイル選択画面を開けません。保存先を直接入力してください。
 quarto-saved	書誌を保存しました。
 Invalid BibTeX key	.bib で安全に扱えない記号が引用キーに含まれます。文献詳細で修正してください。
+BibTeX article number extension	記事番号は BibTeX の拡張項目 eid に保存します。Pandoc などで省かれる場合は CSL JSON を使ってください。
+BibLaTeX article number compatibility	記事番号は eid に保存します。Pandoc などで省かれる場合は CSL JSON を使ってください。
 Reduced publication date precision	BibTeX では発行日の年と月までを保存します。
 Quarto key alias	英数字の別名で出力します。原稿内の引用も下記の右側のキーに合わせてください。
 Invalid Quarto key	Quarto でそのまま使えない引用キーです。文献詳細で修正してください。

@@ -516,24 +516,34 @@ impl Create {
             )
             .when(self.mode != Mode::Manuscript, |d| {
                 d.child(
-                    h_flex().gap_2().children(
-                        [Format::CslJson, Format::BibTex, Format::BibLaTex]
-                            .into_iter()
-                            .map(|format| {
-                                let button = Button::new(format.label())
-                                    .small()
-                                    .label(format.label())
-                                    .disabled(self.busy)
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.select(format, window, cx)
-                                    }));
-                                if self.format == format {
-                                    button.primary()
-                                } else {
-                                    button.outline()
-                                }
-                            }),
-                    ),
+                    h_flex()
+                        .gap_2()
+                        .children(
+                            [Format::CslJson, Format::BibTex, Format::BibLaTex]
+                                .into_iter()
+                                .map(|format| {
+                                    let button = Button::new(format.label())
+                                        .small()
+                                        .label(format.label())
+                                        .disabled(self.busy)
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.select(format, window, cx)
+                                        }));
+                                    if self.format == format {
+                                        button.primary()
+                                    } else {
+                                        button.outline()
+                                    }
+                                }),
+                        )
+                        .when(self.format != Format::CslJson, |row| {
+                            row.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(ACCENT))
+                                    .child(label("project-eid-note")),
+                            )
+                        }),
                 )
             })
             .when(!self.candidates.is_empty(), |d| {

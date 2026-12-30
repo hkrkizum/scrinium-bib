@@ -174,6 +174,20 @@ pub(super) fn append(
         "techreport" | "report" | "thesis" => "institution",
         _ => "publisher",
     };
+    // Pandoc treats an article's number as its issue, even without pages.
+    // Keep the e-locator in the distinct BibLaTeX field in both dialects.
+    let number = if kind == "article" && row.contains_key("number") {
+        warn(if modern {
+            "BibLaTeX article number compatibility".into()
+        } else {
+            "BibTeX article number extension".into()
+        });
+        "eid"
+    } else if row.contains_key("issue") {
+        ""
+    } else {
+        "number"
+    };
     for (field, dest) in [
         ("title", "title"),
         ("container-title", container),
@@ -185,16 +199,7 @@ pub(super) fn append(
         ("collection-title", "series"),
         ("volume", "volume"),
         ("issue", "number"),
-        (
-            "number",
-            if modern && kind == "article" {
-                "eid"
-            } else if row.contains_key("issue") {
-                ""
-            } else {
-                "number"
-            },
-        ),
+        ("number", number),
         ("edition", "edition"),
         ("chapter-number", "chapter"),
         ("page", "pages"),

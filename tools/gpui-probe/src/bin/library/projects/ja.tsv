@@ -13,6 +13,7 @@ project-caption	プロジェクト名
 project-example	例　運動と認知の総説
 project-path	原稿と同じフォルダーに新しい書誌ファイルを保存
 project-path-hint	参照から保存先を選ぶか，ファイルの絶対パスを入力
+project-eid-note	記事番号（eid）が反映されない場合は CSL JSON を使用
 project-yaml-help	原稿の YAML に次の行を追加してください。本文は変更しません。
 project-yaml	YAML をコピー
 project-create	作成して執筆先に設定
