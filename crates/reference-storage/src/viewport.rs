@@ -1,4 +1,5 @@
 //! Select compact rows by ID without joining the abstract or all authors.
+mod identity;
 use reference_application::{
     ListIndex, ListPdf, ListRow, ListScope, ListStore, PdfFilter, SearchRequest, TrashEntry,
 };
