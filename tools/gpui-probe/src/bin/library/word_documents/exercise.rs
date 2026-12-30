@@ -2,6 +2,7 @@
 use super::{Output, drafts::Target, inspect, label};
 use crate::styles::projects;
 use reference_domain::ReferenceId;
+use reference_word_docx::draft::Syntax;
 use std::path::Path;
 
 type Check = Result<(), Box<dyn std::error::Error>>;
@@ -16,15 +17,15 @@ pub(crate) fn draft(path: &Path, dir: &Path) -> Check {
     let db = dir.join("library.sqlite3");
     crate::document_samples::seed(&db)?;
     let project = "Manuscript";
-    let catalog = projects::create_manuscript(&db, project, path)?;
+    let catalog = projects::create_manuscript_with(&db, project, path, Syntax::Standard)?;
     let target =
         Target::new(db.clone(), catalog.active().ok_or("project")?.clone()).ok_or("target")?;
     let style = "http://www.zotero.org/styles/nlm-citation-sequence";
     let read = || target.inspect(target.current()?, style, "en-US");
     let initial = read()?;
     if !initial.allowed.is_empty()
-        || !initial.after.contains("@Alpha")
-        || !initial.after.contains("@Beta")
+        || !initial.after.contains("[[cite:Alpha]]")
+        || !initial.after.contains("[[cite:Beta]]")
     {
         return Err("Unresolved markers must prevent output".into());
     }
@@ -38,7 +39,10 @@ pub(crate) fn draft(path: &Path, dir: &Path) -> Check {
         return Err("An unresolved draft must have a read-only proof".into());
     }
     let result = projects::publish(&db, project, &[ReferenceId(1), ReferenceId(2)])?;
-    if result.text != "[@Alpha; @Beta]" {
+    if result.text != "[[cite:Alpha; Beta]]"
+        || projects::publish_with(&db, project, &[ReferenceId(1)], Some("p. 45"))?.text
+            != "[[cite:Alpha, p. 45]]"
+    {
         return Err("Copy produced different project keys".into());
     }
     let failed = target.inspect(target.current()?, "missing-test-style", "en-US")?;
@@ -67,7 +71,7 @@ pub(crate) fn draft(path: &Path, dir: &Path) -> Check {
             .body
             .paragraphs
             .iter()
-            .any(|line| line.text.contains("[@"))
+            .any(|line| line.text.contains("[[cite:"))
         || body
             .body
             .paragraphs
@@ -123,6 +127,31 @@ pub(crate) fn draft(path: &Path, dir: &Path) -> Check {
     let native = if odt { Output::Odt } else { Output::Submission };
     if preview.save(native, path).is_ok() {
         return Err("Overwrote input".into());
+    }
+    projects::set_syntax(
+        &db,
+        &target.current()?,
+        Syntax::Custom {
+            open: "{{".into(),
+            close: "}}".into(),
+        },
+    )?;
+    let wrong = dir.join(if odt { "syntax.odt" } else { "syntax.docx" });
+    let pdf = dir.join("syntax.pdf");
+    let changed = read()?;
+    if preview.save(native, &wrong).is_ok()
+        || preview.save(Output::Pdf, &pdf).is_ok()
+        || wrong.exists()
+        || pdf.exists()
+        || !changed.allowed.is_empty()
+        || changed.counts != (0, 0)
+        || !changed.after.contains("{{Alpha}}")
+    {
+        return Err("Changed marker syntax must invalidate both preview and export".into());
+    }
+    projects::set_syntax(&db, &target.current()?, Syntax::Standard)?;
+    if read()?.after != preview.after {
+        return Err("Restored marker syntax changed the layout".into());
     }
     let removal = projects::preview(
         &db,

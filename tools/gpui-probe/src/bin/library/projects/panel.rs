@@ -355,6 +355,15 @@ impl LibraryView {
                     .disabled(busy || !active)
                     .on_click(cx.listener(|this, _, _, cx| this.open_word_manuscript(cx))),
             )
+            .child(
+                button("project-syntax-edit")
+                    .disabled(busy)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if let Some(p) = this.writing.displayed() {
+                            this.edit_syntax(p, window, cx);
+                        }
+                    })),
+            )
             .when(!active, |d| d.child(label("project-word-active")))
         } else {
             body.child(
@@ -528,12 +537,13 @@ impl LibraryView {
                 if !catalog.projects.contains(&p) {
                     return Err("project-changed");
                 }
-                p.verify_registered(&db, &key)
+                p.verify_registered(&db, &key)?;
+                p.citation(&[key], None)
             });
-            (p, key, result)
+            (p, result)
         });
         cx.spawn(async move |view, cx| {
-            let (p, key, result) = job.await;
+            let (p, result) = job.await;
             // Ignore stale clipboard requests after closing the view.
             let _ = view.update(cx, |this, cx| {
                 if !style_clipboard::copies(cx).current(ticket)
@@ -542,8 +552,8 @@ impl LibraryView {
                     return;
                 }
                 match result {
-                    Ok(()) => {
-                        style_clipboard::plain(format!("[@{key}]"), cx);
+                    Ok(text) => {
+                        style_clipboard::plain(text, cx);
                         this.results.notice = Some("project-again");
                     }
                     Err(key) => this.writing.message = Some(key),

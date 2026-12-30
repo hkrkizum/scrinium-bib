@@ -111,7 +111,7 @@ impl Store {
         }
         let (next, data) = self.prepare(before, &change)?;
         let old = if before.is_manuscript() {
-            before.word_entries()
+            before.word_entries()?
         } else {
             fs::read_to_string(&before.path).map_err(|_| EXTERNAL)?
         };
@@ -186,7 +186,7 @@ impl Store {
                     return Err(KEY);
                 }
             }
-            next.word_entries()
+            next.word_entries()?
         } else if next.ids.is_empty() {
             if next.format == ProjectFormat::Quarto(Format::CslJson) {
                 "[]\n".into()

@@ -87,7 +87,19 @@ project-word-choose	原稿を選択（DOCX・ODT）
 project-word-help	Word（DOCX）または LibreOffice Writer（ODT）で保存した原稿を選びます。
 project-word-path	編集用の原稿（.docx または .odt）
 project-word-hint	参照から原稿を選ぶか，ファイルの絶対パスを入力
-project-word-note	Ctrl+Shift+C で仮引用をコピーし，原稿に貼り付けて保存します。［執筆先］の［原稿プレビュー］で整形結果を確認できます。元の原稿は変更しません。
+project-word-note	Ctrl+Shift+C でコピーして原稿に貼り付け，保存後に「執筆先」からプレビューを開きます。
+project-syntax-edit	仮引用の記法…
+project-syntax-title	仮引用の記法
+project-syntax-standard	Scrinium 標準
+project-syntax-pandoc	Pandoc 互換
+project-syntax-custom	カスタム
+project-syntax-open	開始記号
+project-syntax-close	終了記号
+project-syntax-sample	コピー例
+project-syntax-note	この原稿では選んだ記法だけを認識します。記法を変えても原稿内の文字は変わりません。貼り付け済みの仮引用はご自身で書き換えてください。
+project-syntax-error	{{ と }}，または 【 と 】 のように，異なる記号で始まる 1〜16 文字を指定してください。空白や @，半角のカンマとセミコロンは使えません。
+project-syntax-save	保存
+project-syntax-saved	このプロジェクトの仮引用の記法を保存しました。
 project-word-path-error	原稿を開けません。.docx または .odt のファイルを選び，アクセス権や文書の保護を確認してください。
 project-document-unsupported	未対応の内容があります。変更履歴，保護，外部ファイルへのリンクや特殊なフィールドを確認してください。
 project-document-large	原稿のサイズまたは構成要素の数が処理上限を超えています。

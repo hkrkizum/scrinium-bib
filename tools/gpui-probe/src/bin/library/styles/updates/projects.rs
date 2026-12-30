@@ -7,6 +7,7 @@ use crate::{papers::MAX_WORKS, styles::writing, table};
 use reference_citation::quarto::{self, Format};
 use reference_domain::ReferenceId;
 use reference_storage::SqliteStore;
+use reference_word_docx::draft::Syntax;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
@@ -22,7 +23,7 @@ mod word;
 pub(crate) use self::lifecycle::Stage;
 pub(crate) use self::manage::{Change, Review, Setting, after_edit, apply, configure, preview};
 pub(crate) use self::seed::{Seed, adopt, inspect};
-pub(crate) use self::word::{ProjectFormat, create_manuscript};
+pub(crate) use self::word::{ProjectFormat, create_manuscript_with, set_syntax};
 #[cfg(test)]
 mod tests;
 
@@ -50,6 +51,8 @@ pub(crate) struct Project {
     pub(crate) path: PathBuf,
     /// Read-only manuscript or writable bibliography dialect.
     pub(crate) format: ProjectFormat,
+    /// Marker grammar for this project. Quarto always uses Pandoc.
+    pub(crate) syntax: Syntax,
     /// Office library identity bound when a manuscript was registered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) word_identity: Option<String>,
@@ -124,9 +127,9 @@ pub(crate) fn publish_with(
     db: &Path,
     target: &str,
     ids: &[ReferenceId],
-    decorate: impl FnOnce(String) -> Outcome<String>,
+    locator: Option<&str>,
 ) -> Outcome<Published> {
-    Store::at(&config::config_dir(), db)?.publish_with(target, ids, decorate)
+    Store::at(&config::config_dir(), db)?.publish_with(target, ids, locator)
 }
 
 /// A recreated file remains reserved by its project even if its bytes match.
@@ -316,7 +319,13 @@ impl Store {
     }
 
     fn create(&self, name: &str, path: &Path, format: Format) -> Outcome<Catalog> {
-        self.enroll(name, path, ProjectFormat::Quarto(format), None)
+        self.enroll(
+            name,
+            path,
+            ProjectFormat::Quarto(format),
+            None,
+            Syntax::Pandoc,
+        )
     }
 
     fn enroll(
@@ -325,10 +334,14 @@ impl Store {
         path: &Path,
         format: ProjectFormat,
         seed: Option<Seed>,
+        syntax: Syntax,
     ) -> Outcome<Catalog> {
         let name = name.trim();
         if !valid_name(name) {
             return Err(NAME);
+        }
+        if !format.accepts(&syntax) {
+            return Err(word::SYNTAX);
         }
         if let ProjectFormat::Quarto(dialect) = format
             && !valid_path(path, dialect)
@@ -388,6 +401,7 @@ impl Store {
             name: name.into(),
             path: path.clone(),
             format,
+            syntax,
             word_identity: if format.is_manuscript() {
                 Some(SqliteStore::bind_word(&self.registry.db).map_err(|_| LIBRARY)?)
             } else {
@@ -452,14 +466,14 @@ impl Store {
     }
 
     fn publish(&self, target: &str, ids: &[ReferenceId]) -> Outcome<Published> {
-        self.publish_with(target, ids, Ok)
+        self.publish_with(target, ids, None)
     }
 
     fn publish_with(
         &self,
         target: &str,
         ids: &[ReferenceId],
-        decorate: impl FnOnce(String) -> Outcome<String>,
+        locator: Option<&str>,
     ) -> Outcome<Published> {
         if ids.is_empty() {
             return Err(SOURCE);
@@ -485,10 +499,7 @@ impl Store {
             .filter(|id| seen.insert(*id))
             .map(|id| index.get(id).copied().cloned().ok_or(SOURCE))
             .collect::<Outcome<Vec<_>>>()?;
-        let text = decorate(table::citation(&selected))?;
-        if next.is_manuscript() && text.len() > reference_word_docx::draft::MAX_MARKER_BYTES {
-            return Err("project-word-length");
-        }
+        let text = next.citation(&selected, locator)?;
         self.write_output(&file, &mut catalog, next, &data, None)?;
         Ok(Published {
             catalog,

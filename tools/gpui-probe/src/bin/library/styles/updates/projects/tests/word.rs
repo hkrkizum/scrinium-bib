@@ -1,6 +1,82 @@
 use super::*;
 
 #[test]
+fn syntax_switch_is_local_persistent_and_requires_the_reviewed_manuscript() -> Test {
+    let dir = tempfile::tempdir()?;
+    let (store, a, b) = fixture(dir.path())?;
+    let path = dir.path().join("draft.odt");
+    fs::write(&path, b"draft")?;
+    let custom = Syntax::Custom {
+        open: "{{".into(),
+        close: "}}".into(),
+    };
+    store.enroll("Paper", &path, ProjectFormat::Odt, None, custom.clone())?;
+    let copied = store.publish_with("Paper", &[a], Some("pp. 45-47"))?;
+    assert_eq!(copied.text, "{{alpha, pp. 45-47}}");
+    let loaded = store.load()?;
+    let original = loaded.active().ok_or(LOCAL)?;
+    assert_eq!(original.syntax, custom);
+    let removal = store.preview(original, Change::Remove(a))?;
+    assert_eq!(removal.old_text.trim(), "{{alpha}}");
+    let updated = store.set_syntax(original, Syntax::Pandoc)?;
+    assert_eq!(updated.active().ok_or(LOCAL)?.ids, [a]);
+    assert_eq!(store.set_syntax(original, Syntax::Standard), Err(CHANGED));
+    assert!(store.apply(&removal).is_err());
+    assert_eq!(store.load()?, updated);
+    let copy = store.publish_with("Paper", &[a], Some("p. 45"))?;
+    assert_eq!(copy.text, "[@alpha, p. 45]");
+    assert_eq!(copy.added, 0);
+    let invalid = Syntax::Custom {
+        open: "".into(),
+        close: "}}".into(),
+    };
+    assert_eq!(
+        store.set_syntax(updated.active().ok_or(LOCAL)?, invalid),
+        Err("project-syntax-error")
+    );
+    assert_eq!(
+        store.publish_with("Paper", &[b], Some("bad")).err(),
+        Some("project-invalid-page")
+    );
+    assert_eq!(store.load()?, updated);
+    let quarto = dir.path().join("refs.bib");
+    store.create("Analysis", &quarto, Format::BibTex)?;
+    let fixed = store.set_syntax(updated.active().ok_or(LOCAL)?, Syntax::Standard)?;
+    assert_eq!(fixed.active().ok_or(LOCAL)?.name, "Analysis");
+    assert_eq!(fixed.active().ok_or(LOCAL)?.syntax, Syntax::Pandoc);
+    assert_eq!(fs::read(&quarto)?, b"");
+    assert_eq!(fs::read(&path)?, b"draft");
+    Ok(())
+}
+
+#[test]
+fn quarto_requires_pandoc_and_keeps_its_own_limits() -> Test {
+    let dir = tempfile::tempdir()?;
+    let (store, a, _) = fixture(dir.path())?;
+    let path = dir.path().join("refs.json");
+    let mut catalog = store.create("Paper", &path, Format::CslJson)?;
+    let p = catalog.active().ok_or(LOCAL)?;
+    assert_eq!(p.syntax, Syntax::Pandoc);
+    assert!(store.set_syntax(p, Syntax::Standard).is_err());
+    assert_eq!(store.load()?, catalog);
+    catalog.projects[0].syntax = Syntax::Standard;
+    assert!(catalog.validate().is_err());
+    let copy = store.publish_with("Paper", &[a], Some("p. 45"))?;
+    assert_eq!(copy.text, "[@alpha, p. 45]");
+    let mut library = Library::new(SqliteStore::open_existing(&store.registry.db)?);
+    let long = "k".repeat(reference_word_docx::draft::MAX_MARKER_BYTES);
+    let id = library.register(&long, &samples(None)?[0].bibliography)?;
+    assert_eq!(store.publish("Paper", &[id])?.text, format!("[@{long}]"));
+    let old = store.load()?;
+    assert_eq!(
+        store.publish_with("Paper", &[id, a], Some("p. 2")).err(),
+        Some("project-invalid-page")
+    );
+    assert_eq!(store.load()?, old);
+    Ok(())
+}
+
+#[test]
 fn catalog_separates_read_only_docx_targets_from_legacy_bibliographies() -> Test {
     let dir = tempfile::tempdir()?;
     let (store, _, _) = fixture(dir.path())?;
@@ -27,7 +103,7 @@ fn word_copy_retains_local_membership_after_edits_and_never_writes_the_docx() ->
     let (store, a, b) = fixture(dir.path())?;
     let doc = dir.path().join("draft.DOCX");
     fs::write(&doc, b"draft")?;
-    let active = store.enroll("Paper", &doc, ProjectFormat::Word, None)?;
+    let active = store.enroll("Paper", &doc, ProjectFormat::Word, None, Syntax::Standard)?;
     let current = active.active().ok_or(LOCAL)?;
     assert!(current.is_manuscript());
     assert_eq!(
@@ -35,13 +111,13 @@ fn word_copy_retains_local_membership_after_edits_and_never_writes_the_docx() ->
         Some(SqliteStore::word_identity(&store.registry.db)?)
     );
     let grouped = store.publish("Paper", &[b, a, b])?;
-    assert_eq!(grouped.text, "[@q266d8055c0b1dd795; @alpha]");
+    assert_eq!(grouped.text, "[[cite:q266d8055c0b1dd795; alpha]]");
     assert_eq!(grouped.added, 2);
     assert_eq!(fs::read(&doc)?, b"draft");
     fs::write(&doc, b"author saved changes")?;
     let again = store.publish("Paper", &[a])?;
     assert_eq!(again.added, 0);
-    assert_eq!(again.text, "[@alpha]");
+    assert_eq!(again.text, "[[cite:alpha]]");
     let p = again.catalog.active().ok_or(LOCAL)?;
     assert_eq!(p.ids, [b, a]);
     assert_eq!(store.load()?, again.catalog);
@@ -79,16 +155,22 @@ fn invalid_word_registration_and_alias_collision_are_non_destructive() -> Test {
     for invalid in [&file, &doc] {
         assert!(
             store
-                .enroll("Paper", invalid, ProjectFormat::Word, None)
+                .enroll(
+                    "Paper",
+                    invalid,
+                    ProjectFormat::Word,
+                    None,
+                    Syntax::Standard
+                )
                 .is_err()
         );
     }
     assert!(!doc.exists());
     fs::write(&doc, b"draft")?;
-    store.enroll("Paper", &doc, ProjectFormat::Word, None)?;
+    store.enroll("Paper", &doc, ProjectFormat::Word, None, Syntax::Standard)?;
     assert!(
         store
-            .enroll("Other", &doc, ProjectFormat::Word, None)
+            .enroll("Other", &doc, ProjectFormat::Word, None, Syntax::Standard)
             .is_err()
     );
     let mut library = Library::new(SqliteStore::open_existing(&store.registry.db)?);
@@ -96,12 +178,20 @@ fn invalid_word_registration_and_alias_collision_are_non_destructive() -> Test {
     let catalog = store.publish("Paper", &[b])?.catalog;
     assert_eq!(store.publish("Paper", &[a, clash]).err(), Some(KEY));
     assert_eq!(store.load()?, catalog);
-    for key in ["auto", "path", "format", "word_identity", "digest"] {
+    for key in [
+        "auto",
+        "path",
+        "format",
+        "syntax",
+        "word_identity",
+        "digest",
+    ] {
         let mut json = serde_json::to_value(&catalog)?;
         json["projects"][0][key] = match key {
             "auto" => true.into(),
             "path" => serde_json::to_value(&file)?,
             "format" => "csl_json".into(),
+            "syntax" => serde_json::to_value(Syntax::Pandoc)?,
             "word_identity" => serde_json::Value::Null,
             _ => String::new().into(),
         };
@@ -118,14 +208,14 @@ fn oversized_word_copy_cannot_change_membership() -> Test {
     let (store, a, _) = fixture(dir.path())?;
     let doc = dir.path().join("draft.docx");
     fs::write(&doc, b"draft")?;
-    let catalog = store.enroll("Paper", &doc, ProjectFormat::Word, None)?;
+    let catalog = store.enroll("Paper", &doc, ProjectFormat::Word, None, Syntax::Standard)?;
     let ids = (1..=21).map(ReferenceId).collect::<Vec<_>>();
     assert_eq!(
         store.publish("Paper", &ids).err(),
         Some("project-word-group-limit")
     );
     assert_eq!(store.load()?, catalog);
-    assert_eq!(store.publish("Paper", &[a; 21])?.text, "[@alpha]");
+    assert_eq!(store.publish("Paper", &[a; 21])?.text, "[[cite:alpha]]");
     Ok(())
 }
 
@@ -135,9 +225,9 @@ fn word_copy_size_includes_brackets_group_delimiters_and_locators() -> Test {
     let (store, a, _) = fixture(dir.path())?;
     let doc = dir.path().join("draft.docx");
     fs::write(&doc, b"draft")?;
-    let catalog = store.enroll("Paper", &doc, ProjectFormat::Word, None)?;
+    let catalog = store.enroll("Paper", &doc, ProjectFormat::Word, None, Syntax::Standard)?;
     let mut library = Library::new(SqliteStore::open_existing(&store.registry.db)?);
-    let long = "k".repeat(reference_word_docx::draft::MAX_MARKER_BYTES - 3);
+    let long = "k".repeat(reference_word_docx::draft::MAX_MARKER_BYTES - "[[cite:]]".len());
     let id = library.register(&long, &samples(None)?[0].bibliography)?;
     assert_eq!(
         store.publish("Paper", &[id, a]).err(),
@@ -145,9 +235,7 @@ fn word_copy_size_includes_brackets_group_delimiters_and_locators() -> Test {
     );
     assert_eq!(store.load()?, catalog);
     assert_eq!(
-        store
-            .publish_with("Paper", &[id], |text| Ok(text.replace(']', ", p. 5]")))
-            .err(),
+        store.publish_with("Paper", &[id], Some("p. 5")).err(),
         Some("project-word-length")
     );
     assert_eq!(store.load()?, catalog);
@@ -156,6 +244,15 @@ fn word_copy_size_includes_brackets_group_delimiters_and_locators() -> Test {
         good.text.len(),
         reference_word_docx::draft::MAX_MARKER_BYTES
     );
+    let longer = Syntax::Custom {
+        open: "{{reference:".into(),
+        close: "}}".into(),
+    };
+    assert_eq!(
+        store.set_syntax(good.catalog.active().ok_or(LOCAL)?, longer),
+        Err("project-word-length")
+    );
+    assert_eq!(store.load()?, good.catalog);
     Ok(())
 }
 
@@ -165,7 +262,7 @@ fn word_membership_can_remove_multiple_missing_records_one_by_one() -> Test {
     let (store, a, b) = fixture(dir.path())?;
     let doc = dir.path().join("draft.docx");
     fs::write(&doc, b"draft")?;
-    store.enroll("Paper", &doc, ProjectFormat::Word, None)?;
+    store.enroll("Paper", &doc, ProjectFormat::Word, None, Syntax::Standard)?;
     let mut catalog = store.publish("Paper", &[a, b])?.catalog;
     let mut library = Library::new(SqliteStore::open_existing(&store.registry.db)?);
     library.move_to_trash(&[a, b])?;
@@ -193,7 +290,7 @@ fn word_input_cannot_follow_a_replaced_parent() -> Test {
     fs::create_dir(&location)?;
     let doc = location.join("draft.docx");
     fs::write(&doc, b"draft")?;
-    let catalog = store.enroll("Paper", &doc, ProjectFormat::Word, None)?;
+    let catalog = store.enroll("Paper", &doc, ProjectFormat::Word, None, Syntax::Standard)?;
     fs::rename(&location, &moved)?;
     std::os::unix::fs::symlink(&moved, &location)?;
     assert!(catalog.active().ok_or(LOCAL)?.verify_output().is_err());
@@ -208,7 +305,7 @@ fn invalid_word_fields_block_only_word_publication() -> Test {
     let (store, a, _) = fixture(dir.path())?;
     let doc = dir.path().join("draft.docx");
     fs::write(&doc, b"draft")?;
-    let catalog = store.enroll("Paper", &doc, ProjectFormat::Word, None)?;
+    let catalog = store.enroll("Paper", &doc, ProjectFormat::Word, None, Syntax::Standard)?;
     let mut library = Library::new(SqliteStore::open_existing(&store.registry.db)?);
     let mut bibliography = samples(None)?[0].bibliography.clone();
     bibliography.title = "Line one\nLine two".into();
@@ -229,7 +326,7 @@ fn word_recopy_checks_current_metadata_of_requested_members_only() -> Test {
     let (store, a, b) = fixture(dir.path())?;
     let doc = dir.path().join("draft.docx");
     fs::write(&doc, b"draft")?;
-    store.enroll("Paper", &doc, ProjectFormat::Word, None)?;
+    store.enroll("Paper", &doc, ProjectFormat::Word, None, Syntax::Standard)?;
     let catalog = store.publish("Paper", &[a, b])?.catalog;
     let p = catalog.active().ok_or(LOCAL)?;
     let db = &store.registry.db;
@@ -262,17 +359,23 @@ fn odt_project_registers_keys_locally_and_never_writes_the_source() -> Test {
     fs::write(&path, b"original")?;
     assert!(
         store
-            .enroll("Mismatch", &path, ProjectFormat::Word, None)
+            .enroll(
+                "Mismatch",
+                &path,
+                ProjectFormat::Word,
+                None,
+                Syntax::Standard
+            )
             .is_err()
     );
     let format = ProjectFormat::manuscript(&path).ok_or(LOCAL)?;
-    let active = store.enroll("Paper", &path, format, None)?;
+    let active = store.enroll("Paper", &path, format, None, Syntax::Standard)?;
     let project = active.active().ok_or(LOCAL)?;
     assert!(project.is_manuscript());
     assert_eq!(project.format.label(), "ODT");
     assert_eq!(serde_json::to_value(project)?["format"], "odt");
     let grouped = store.publish("Paper", &[a, b, a])?;
-    assert_eq!(grouped.text, "[@alpha; @q266d8055c0b1dd795]");
+    assert_eq!(grouped.text, "[[cite:alpha; q266d8055c0b1dd795]]");
     assert_eq!(fs::read(&path)?, b"original");
     fs::write(&path, b"manuscript revision")?;
     let loaded = store.load()?;
