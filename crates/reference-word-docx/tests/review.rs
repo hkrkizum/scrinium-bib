@@ -272,3 +272,83 @@ fn portable_public_snapshot_is_versioned_and_never_overrides_a_source_change() -
     assert!(matches!(Review::read(&doc), Err(Issue::Source)));
     Ok(())
 }
+
+#[test]
+fn csl_details_match_direct_rendering_in_drafts_and_reopened_copies() -> Test {
+    use reference_citation::{Cite, engine};
+    use reference_word_docx::{Document, draft::Draft};
+    let dir = tempfile::tempdir()?;
+    let catalog = Catalog::open(dir.path().join("styles"))?;
+    let mut reference = Review::read(&data()?)?.references.remove(0);
+    reference.bibliography.abstract_text = Some("private".into());
+    for (name, value) in [
+        ("journal-abbreviation", "J Fict Sci"),
+        ("print-date", "2025 Jun 14"),
+        ("article-number", "e12345"),
+        ("volume", "7"),
+        ("issue", "5"),
+        ("notes", "private"),
+    ] {
+        reference
+            .bibliography
+            .metadata
+            .push(reference_domain::MetadataField {
+                name: name.into(),
+                value: value.into(),
+                author: None,
+            });
+    }
+    let work = Work::new(&"a".repeat(32), &reference)?;
+    let works = std::collections::HashMap::from([("A".into(), work)]);
+    for (odt, name) in [(true, "draft.odt"), (false, "draft.docx")] {
+        let path = dir.path().join(name);
+        manuscript(&path, odt)?;
+        let doc = Draft::open(&path)?.bind(&works)?;
+        let review = Review::read(doc.inventory())?;
+        for (index, id) in [NUMBER, AUTHOR].into_iter().enumerate() {
+            let style = catalog.resolve(id)?;
+            let direct = engine::render(
+                &style.xml,
+                "en-US",
+                std::slice::from_ref(&reference),
+                &[vec![Cite {
+                    id: reference.id,
+                    page: None,
+                }]],
+            )?;
+            let expected = direct.bibliography[0]
+                .iter()
+                .map(|r| r.text.as_str())
+                .collect::<String>();
+            assert!(expected.contains("e12345"), "{expected}");
+            let layout = review.render(&style, "en-US")?;
+            assert_eq!(
+                text(&layout.rendered.bibliography[0]),
+                expected,
+                "{name} {id}"
+            );
+            assert!(!layout.snapshot.contains("private"));
+            if odt {
+                let output = dir.path().join(format!("formatted{index}.odt"));
+                doc.submission_rendered_copy(&output, &layout.rendered)?;
+                assert!(
+                    Draft::preview(&output)?
+                        .1
+                        .iter()
+                        .any(|p| p.text.contains("e12345"))
+                );
+            } else {
+                let csl = dir.path().join(format!("csl{index}.docx"));
+                let native = dir.path().join(format!("native{index}.docx"));
+                doc.csl_copy(&csl, &layout.rendered, &layout.snapshot)?;
+                doc.word_rendered_copy(&native, &layout.rendered)?;
+                for output in [csl, native] {
+                    let opened = Document::open(&output)?;
+                    let saved = Review::read(opened.inventory())?;
+                    assert_eq!(saved.render(&style, "en-US")?.rendered, layout.rendered);
+                }
+            }
+        }
+    }
+    Ok(())
+}
