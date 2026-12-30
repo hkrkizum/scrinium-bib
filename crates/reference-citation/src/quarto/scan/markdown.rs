@@ -11,6 +11,8 @@ pub(super) struct Document {
     ticks: usize,
     comment: bool,
     include: bool,
+    raw: Option<&'static str>,
+    skip: usize,
     display_math: bool,
     bracket: Option<Group>,
 }
@@ -21,11 +23,49 @@ struct Group {
     continues: bool,
 }
 
+// An example number can precede its definition. Collect its label using
+// the same block rules, so fenced code never declares a real example.
+pub(super) fn body(
+    text: &str,
+    start: usize,
+    mut emit: impl FnMut(usize, &str, bool, Option<String>) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut document = Document::default();
+    if text.contains("(@") {
+        let mut index = Document::default();
+        let mut lines = text.lines().skip(start).peekable();
+        while let Some(line) = lines.next() {
+            if index
+                .line(
+                    line,
+                    lines.peek().copied().unwrap_or_default(),
+                    |_, _, _| Ok(()),
+                )
+                .is_err()
+            {
+                break;
+            }
+        }
+        document.blocks.examples = index.blocks.examples;
+    }
+    let mut lines = text.lines().skip(start).peekable();
+    let mut number = start;
+    while let Some(line) = lines.next() {
+        number += 1;
+        let next = lines.peek().copied().unwrap_or_default();
+        document.line(line, next, |key, fresh, locator| {
+            emit(number, key, fresh, locator)
+        })?;
+    }
+    document.finish()
+}
+
 impl Document {
     pub(super) fn finish(&self) -> io::Result<()> {
         if self.blocks.unfinished()
             || self.comment
             || self.ticks > 0
+            || self.raw.is_some()
             || self.include
             || self.display_math
         {
@@ -37,12 +77,24 @@ impl Document {
     pub(super) fn scan(
         &mut self,
         line: &str,
+        emit: impl FnMut(&str, bool, Option<String>) -> io::Result<()>,
+    ) -> io::Result<()> {
+        self.line(line, "", emit)
+    }
+
+    fn line(
+        &mut self,
+        line: &str,
+        next: &str,
         mut emit: impl FnMut(&str, bool, Option<String>) -> io::Result<()>,
     ) -> io::Result<()> {
         if line.trim().is_empty() {
             self.bracket = None;
         }
-        let line = if self.comment || self.ticks > 0 || self.display_math {
+        let line = if self.skip != 0 {
+            line.get(std::mem::take(&mut self.skip)..)
+                .ok_or(ErrorKind::InvalidData)?
+        } else if self.comment || self.ticks > 0 || self.display_math || self.raw.is_some() {
             line
         } else if let Some(prose) = self.blocks.prose(line)? {
             prose
@@ -51,12 +103,24 @@ impl Document {
         };
         let mut text = line;
         let mut locator = false;
+        let mut last_key = None;
         while let Some(ch) = text.chars().next() {
+            let prefix = &line[..line.len() - text.len()];
             let following = locator;
             if !ch.is_whitespace() {
                 locator = false;
             }
-            if self.display_math {
+            if let Some(end) = self.raw {
+                let Some(pos) = text
+                    .as_bytes()
+                    .windows(end.len())
+                    .position(|bytes| bytes.eq_ignore_ascii_case(end.as_bytes()))
+                else {
+                    break;
+                };
+                text = &text[pos + end.len()..];
+                self.raw = None;
+            } else if self.display_math {
                 if let Some(rest) = text.strip_prefix("$$") {
                     self.display_math = false;
                     text = rest;
@@ -93,14 +157,30 @@ impl Document {
             } else if let Some(rest) = text.strip_prefix("$$") {
                 self.display_math = true;
                 text = rest;
-            } else if ch == '$'
-                && let Some(rest) = inline_math(&text[1..])
-            {
-                text = rest;
+            } else if ch == '$' && !text[1..].starts_with(char::is_whitespace) {
+                if let Some(rest) = inline_math(&text[1..]) {
+                    text = rest;
+                } else if !text[1..].contains('$')
+                    && !text[1..].is_empty()
+                    && let Some(rest) = inline_math(next)
+                {
+                    self.skip = next.len() - rest.len();
+                    break;
+                } else {
+                    text = &text[1..];
+                }
             } else if ch == '<'
                 && let Some(rest) = autolink(&text[1..])
             {
                 text = rest;
+            } else if ch == '<'
+                && let Some((after, raw)) = html_tag(text)
+            {
+                self.raw = raw;
+                text = after;
+            } else if ch == 'h' && (text.starts_with("https://") || text.starts_with("http://")) {
+                text = text
+                    .trim_start_matches(|c: char| !c.is_whitespace() && !matches!(c, '[' | ']'));
             } else if ch == '[' {
                 self.bracket = Some(Group {
                     seen: following,
@@ -110,7 +190,11 @@ impl Document {
             } else if ch == ']' {
                 self.bracket = None;
                 text = if let Some(destination) = text.strip_prefix("](") {
-                    after_link(destination)?
+                    let rest = after_link(destination)?;
+                    rest.strip_prefix('{')
+                        .and_then(|attrs| attrs.split_once('}'))
+                        .filter(|(attrs, _)| attrs.contains('='))
+                        .map_or(rest, |(_, tail)| tail)
                 } else {
                     &text[1..]
                 };
@@ -119,9 +203,12 @@ impl Document {
             {
                 group.continues = group.seen;
                 text = &text[1..];
-            } else if ch == '@' && boundary(&line[..line.len() - text.len()]) {
+            } else if ch == '@' && boundary(prefix, last_key) {
                 let (key, rest) = citation(&text[1..])?;
-                if let Some(key) = key {
+                if let Some(key) = key
+                    && (self.bracket.is_some() || !self.blocks.examples.contains(key))
+                {
+                    last_key = Some(line.len() - rest.len());
                     let fresh = if key == "*" {
                         false
                     } else if let Some(group) = &mut self.bracket {
@@ -131,7 +218,11 @@ impl Document {
                         locator = true;
                         true
                     };
-                    emit(key, fresh, numeric_locator(rest, self.bracket.is_some()))?;
+                    emit(
+                        key,
+                        fresh,
+                        numeric_locator(rest, next, self.bracket.is_some())?,
+                    )?;
                 }
                 text = rest;
             } else {
@@ -145,9 +236,6 @@ impl Document {
 // Only consume an unambiguous closing delimiter. A price such as "$5"
 // followed by a citation must not hide the remainder of the paragraph.
 fn inline_math(after: &str) -> Option<&str> {
-    if after.starts_with(char::is_whitespace) {
-        return None;
-    }
     let mut chars = after.chars();
     let mut previous = None;
     while let Some(ch) = chars.next() {
@@ -159,6 +247,45 @@ fn inline_math(after: &str) -> Option<&str> {
             .then_some(chars.as_str());
         }
         previous = Some(ch);
+    }
+    None
+}
+
+// Ignore attributes without losing Markdown in ordinary element bodies.
+// Pandoc treats raw preformatted and executable blocks as literal text.
+fn html_tag(text: &str) -> Option<(&str, Option<&'static str>)> {
+    let body = text.strip_prefix('<')?;
+    // Keep malformed nested angle brackets from rescanning the full line.
+    let head = &body[..body.floor_char_boundary(4096)];
+    let tag = head
+        .trim_start_matches('/')
+        .split([' ', '\t', '>', '/'])
+        .next()?;
+    if !tag.starts_with(|c: char| c.is_ascii_alphabetic())
+        || !tag.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    {
+        return None;
+    }
+    let mut quoted = None;
+    for (i, ch) in head.char_indices() {
+        if let Some(mark) = quoted {
+            if ch == mark {
+                quoted = None;
+            }
+        } else if matches!(ch, '\'' | '"') {
+            quoted = Some(ch);
+        } else if ch == '<' {
+            return None;
+        } else if ch == '>' {
+            let raw = if body.starts_with('/') || body[..i].ends_with('/') {
+                None
+            } else {
+                ["</pre>", "</script>", "</style>", "</textarea>"]
+                    .into_iter()
+                    .find(|end| tag.eq_ignore_ascii_case(&end[2..end.len() - 1]))
+            };
+            return Some((&body[i + 1..], raw));
+        }
     }
     None
 }
@@ -203,13 +330,18 @@ fn run(text: &str, marker: char) -> usize {
 }
 
 // A hyphen in -@key suppresses the author, not the citation. An email
-// local-part or path before the marker is not a citation boundary.
-fn boundary(prefix: &str) -> bool {
+// local-part before the marker is not a citation boundary. URLs are skipped earlier.
+fn boundary(prefix: &str, last_key: Option<usize>) -> bool {
+    if let Some(before) = prefix.strip_suffix('+') {
+        return last_key == Some(before.len())
+            || before.is_empty()
+            || before.ends_with(char::is_whitespace);
+    }
     let before = prefix.strip_suffix('-').unwrap_or(prefix);
-    !before.ends_with(|ch: char| ch.is_alphanumeric() || matches!(ch, '_' | '/' | '+' | '@'))
+    !before.ends_with(|ch: char| ch.is_alphanumeric() || matches!(ch, '_' | '@'))
 }
 
-fn citation(text: &str) -> io::Result<(Option<&str>, &str)> {
+pub(super) fn citation(text: &str) -> io::Result<(Option<&str>, &str)> {
     if let Some(inner) = text.strip_prefix('{') {
         let (key, rest) = inner.split_once('}').ok_or(ErrorKind::InvalidData)?;
         if key.is_empty() || key.contains(char::is_whitespace) {
@@ -236,7 +368,54 @@ fn citation(text: &str) -> io::Result<(Option<&str>, &str)> {
 
 // A bracketed key uses [@key, p. 45], a narrative key uses @key [p. 45].
 // Keep only bounded labels and numbers. Other content is manuscript prose.
-fn numeric_locator(rest: &str, bracketed: bool) -> Option<String> {
+fn numeric_locator(rest: &str, next: &str, bracketed: bool) -> io::Result<Option<String>> {
+    // Look one line ahead only for a split numeric locator. Never retain prose.
+    if rest.len() < 128
+        && !rest.contains([']', ';'])
+        && !next.is_empty()
+        && (rest.trim_end().ends_with([',', '[']) || rest.trim().is_empty())
+    {
+        let prefix = &next[..next.floor_char_boundary(256)];
+        return parse_locator(&format!("{rest} {prefix}"), bracketed);
+    }
+    parse_locator(rest, bracketed)
+}
+
+fn parse_locator(rest: &str, bracketed: bool) -> io::Result<Option<String>> {
+    let Some((label, mut rest)) = locator_start(rest, bracketed) else {
+        return Ok(None);
+    };
+    let mut result = label;
+    loop {
+        let end = rest
+            .find(|c: char| {
+                !c.is_ascii_digit() && !matches!(c, '.' | '-' | '\u{2013}' | '\u{2014}')
+            })
+            .unwrap_or(rest.len());
+        let number = &rest[..end];
+        if !number.ends_with(|c: char| c.is_ascii_digit()) {
+            return Ok(None);
+        }
+        if result.len() + number.len() > 128 {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        if !result.is_empty() {
+            result.push(' ');
+        }
+        result.push_str(number);
+        let Some(more) = rest[end..].trim_start().strip_prefix(',') else {
+            break;
+        };
+        rest = more.trim_start();
+        if !rest.starts_with(|c: char| c.is_ascii_digit()) {
+            break;
+        }
+        result.push(',');
+    }
+    Ok(Some(result))
+}
+
+fn locator_start(rest: &str, bracketed: bool) -> Option<(String, &str)> {
     let marker = if bracketed { ',' } else { '[' };
     let value = rest.trim_start().strip_prefix(marker)?.trim_start();
     let value = value.strip_prefix('{').unwrap_or(value).trim_start();
@@ -268,15 +447,5 @@ fn numeric_locator(rest: &str, bracketed: bool) -> Option<String> {
     ) {
         return None;
     }
-    let number = value[label_len..]
-        .split(|c: char| !c.is_ascii_digit() && !matches!(c, '.' | '-' | '\u{2013}' | '\u{2014}'))
-        .next()?;
-    if number.len() > 64 || !number.ends_with(|c: char| c.is_ascii_digit()) {
-        return None;
-    }
-    Some(if label.is_empty() {
-        number.to_owned()
-    } else {
-        format!("{label} {number}")
-    })
+    Some((label, &value[label_len..]))
 }

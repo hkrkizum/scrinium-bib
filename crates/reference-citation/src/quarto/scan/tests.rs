@@ -416,3 +416,131 @@ fn retain_numeric_locators_per_work_but_never_copy_private_prose() -> io::Result
     );
     Ok(())
 }
+
+#[test]
+fn working_records_accept_only_bounded_literal_citation_tokens() {
+    for key in ["a", "Author-2010", "\u{5c71}\u{7530}2024"] {
+        assert!(super::observed_key(key));
+    }
+    for key in [
+        "",
+        "fig-A",
+        "*",
+        "{a}",
+        "a b",
+        "a,b",
+        "a\n",
+        "a--b",
+        "\u{5c71}#",
+    ] {
+        assert!(!super::observed_key(key));
+    }
+    assert!(!super::observed_key(&"a".repeat(1025)));
+}
+
+#[test]
+fn punctuation_between_keys_is_a_boundary_but_urls_and_mail_are_not() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("paper.qmd");
+    fs::write(
+        &path,
+        concat!(
+            "@alpha/@beta and @alpha+@beta, +@gamma and author/@delta.\n",
+            "a+@example.org x@y.org https://site.org/@person\n",
+            "[uri](https://site.org/@name) <https://test.org/@id>\n\n",
+            "[target]: https://site.org/?ref=@label\n"
+        ),
+    )?;
+    let result = check(&[path], &["alpha".into(), "beta".into()]);
+    assert!(result.complete());
+    assert_eq!(result.missing, ["gamma", "delta"]);
+    assert_eq!(result.positions, 6);
+    assert!(result.uncited.is_empty());
+    Ok(())
+}
+
+#[test]
+fn raw_html_example_numbers_and_math_are_distinct_from_prose() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("paper.qmd");
+    fs::write(
+        &path,
+        concat!(
+            "See (@s1) below.\n\n(@s1) All [@alpha].\n\nSee (@s1), @s1 or (@other).\n",
+            "[@s1] is a real citation.\n",
+            "<pre class=\"foo\">[@code]</pre> [@beta]\n",
+            "<PRE>\n[@code]\n</PRE>\n",
+            "<script>let x = '[@code]'</script>\n",
+            "<span data-x=\">@code\">[@gamma]</span>\n",
+            "![Figure](figure.png){fig-alt=\"[@code]\"}\n",
+            "$x\n + @code$ and [@delta].\n",
+            "~~~\n(@notexample) This is code.\n~~~\nSee (@notexample).\n",
+        ),
+    )?;
+    let result = check(&[path], &[]);
+    assert!(result.complete());
+    assert_eq!(
+        result.missing,
+        [
+            "alpha",
+            "other",
+            "s1",
+            "beta",
+            "gamma",
+            "delta",
+            "notexample"
+        ]
+    );
+    assert_eq!(result.positions, 7);
+    Ok(())
+}
+
+#[test]
+fn capture_numeric_page_lists_across_lines_without_free_text() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("paper.qmd");
+    fs::write(
+        &path,
+        concat!(
+            "[@a, pp. 26, 31-32, 77, private prose; @b, p. 2]\n",
+            "[@a, pp. 26,\n 31-32, private]\n",
+            "[@a,\n p. 52] @b\n [p. 44]\n",
+        ),
+    )?;
+    let result = check(&[path], &[]);
+    assert!(result.complete());
+    let locations = result
+        .occurrences
+        .iter()
+        .map(|o| (o.line, o.locator.as_deref()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        locations,
+        [
+            (1, Some("pp. 26, 31-32, 77")),
+            (1, Some("p. 2")),
+            (2, Some("pp. 26, 31-32")),
+            (4, Some("p. 52")),
+            (5, Some("p. 44")),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn uncertain_prose_suppresses_absence_even_when_bibliography_matches() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("paper.qmd");
+    for body in ["<pre>[@a]", "[@a] {{< include more.qmd >}}", "~~~"] {
+        fs::write(&path, format!("---\nbibliography: refs.json\n---\n{body}"))?;
+        let result = super::check_project(
+            std::slice::from_ref(&path),
+            &["b".into()],
+            &dir.path().join("refs.json"),
+        );
+        assert!(!result.complete(), "{body}");
+        assert!(result.uncited.is_empty());
+        assert_eq!(result.bibliography, super::BibliographyStatus::Confirmed);
+    }
+    Ok(())
+}

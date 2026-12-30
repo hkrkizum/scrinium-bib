@@ -14,6 +14,15 @@ use std::{
 
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_REFERENCES: usize = 25_000;
+const MAX_KEY_BYTES: usize = 1024;
+
+/// True for one complete, bounded source token, including legacy non-ASCII
+/// spellings. Only for recording unresolved observations, never publication.
+pub fn observed_key(key: &str) -> bool {
+    key.len() <= MAX_KEY_BYTES
+        && key != "*"
+        && matches!(markdown::citation(key), Ok((Some(found), "")) if found == key)
+}
 
 #[cfg(test)]
 mod tests;
@@ -105,17 +114,26 @@ pub fn check(paths: &[PathBuf], keys: &[String]) -> Report {
 
 fn inspect(paths: &[PathBuf], keys: &[String], expected: Option<&Path>) -> Report {
     let mut report = Report::default();
+    let mut declarations_ok = true;
     let mut seen = HashSet::new();
     let mut coverage = coverage::Coverage::new(paths);
     for path in paths {
-        if seen.insert(path) && report.scan_file(path, &mut coverage).is_err() {
-            report.incomplete.push(path.clone());
+        if seen.insert(path) {
+            match report.scan_file(path, &mut coverage) {
+                Ok(true) => {}
+                Ok(false) => report.incomplete.push(path.clone()),
+                Err(_) => {
+                    declarations_ok = false;
+                    report.incomplete.push(path.clone());
+                }
+            }
         }
     }
     if let Some(expected) = expected {
         report.expected = Some(expected.to_owned());
         report.unverified = coverage.unverified(paths, &report.declarations, expected);
-        report.bibliography = if report.complete()
+        report.bibliography = if report.scanned
+            && declarations_ok
             && coverage.omitted.is_empty()
             && report.unverified.is_empty()
             && report
@@ -147,7 +165,13 @@ fn inspect(paths: &[PathBuf], keys: &[String], expected: Option<&Path>) -> Repor
 }
 
 impl Report {
-    fn scan_file(&mut self, path: &Path, coverage: &mut coverage::Coverage<'_>) -> io::Result<()> {
+    // A complete declaration can coexist with a partial Markdown body.
+    // A failed header or unreadable file cannot establish either.
+    fn scan_file(
+        &mut self,
+        path: &Path,
+        coverage: &mut coverage::Coverage<'_>,
+    ) -> io::Result<bool> {
         use self::header::Field;
         let (text, qmd) = read(path)?;
         let mut prose = markdown::Document::default();
@@ -216,22 +240,21 @@ impl Report {
                 target: None,
             });
         }
+        let mut complete = true;
         if qmd {
-            let mut document = markdown::Document::default();
-            for (i, line) in text.lines().enumerate().skip(body) {
-                document.scan(line, |key, fresh, locator| {
-                    self.record(path, i + 1, key, false, fresh, locator)
-                })?;
-            }
             self.scanned = true;
             coverage.inherited(path)?;
-            document.finish()?;
+            complete = markdown::body(&text, body, |line, key, fresh, locator| {
+                self.record(path, line, key, false, fresh, locator)
+            })
+            .is_ok();
         }
         if !certain {
             return Err(ErrorKind::InvalidData.into());
         }
         forced.finish()?;
-        prose.finish()
+        prose.finish()?;
+        Ok(complete)
     }
 
     fn record(
@@ -246,7 +269,7 @@ impl Report {
         if key == "*" {
             self.all |= nocite;
         } else {
-            if self.occurrences.len() >= MAX_REFERENCES || key.len() > 1024 {
+            if self.occurrences.len() >= MAX_REFERENCES || key.len() > MAX_KEY_BYTES {
                 return Err(ErrorKind::FileTooLarge.into());
             }
             if fresh {
