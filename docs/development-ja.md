@@ -434,6 +434,10 @@ python3 -B tests/bench_word_screen.py crates/scrinium-bib/target/release/scriniu
 python3 -B tests/bench_word_screen.py crates/scrinium-bib/target/release/scrinium-bib --fixture-binary crates/scrinium-bib/target/debug/scrinium-bib --saves 30 --odt
 ```
 
+### Windows 配布版の起動とメモリを確認する
+
+GitHub Actions の Windows ジョブでは [起動試験](../tests/windows_startup.py) が ZIP 内のアプリで一時ライブラリを新規作成し，終了後に開き直します。どちらもウィンドウを確認してサイズを変更し，終了後は SQLite の整合性を検査します。起動直後，サイズ変更中，待機時の各段階について，ワーキングセットの中央値と観測中の最大プライベートコミット量をログに残します。ワーキングセットには共有ページも含みます。短時間の空ライブラリでの観測なので，通常使用時の Private Working Set の目標値や，メモリリークの判定には使いません。
+
 ### 原稿プレビューのメモリを調べる
 
 [配布版での測定例](internal/memory-37-ja.md)に，DOCX と ODT を開閉したときの常駐量，使用中のヒープ，解放済み領域を掲載しています。
