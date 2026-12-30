@@ -122,6 +122,26 @@ pub(super) struct Proof {
 }
 
 impl Review {
+    /// Reinspect only explicitly selected chapters, never a transfer record.
+    pub(crate) fn repair_inputs(&self) -> Option<Vec<PathBuf>> {
+        let Change::Repair(plan) = &self.change else {
+            return None;
+        };
+        Some(
+            plan.inputs
+                .iter()
+                .filter(|(path, _)| {
+                    path.extension().is_some_and(|ext| {
+                        ["qmd", "yml", "yaml"]
+                            .iter()
+                            .any(|suffix| ext.eq_ignore_ascii_case(suffix))
+                    })
+                })
+                .map(|(path, _)| path.clone())
+                .collect(),
+        )
+    }
+
     /// Explicitly show every affected binding even when the output text is identical.
     pub(crate) fn decisions(&self) -> Vec<String> {
         let (Change::Repair(plan), Some(proof)) = (&self.change, &self.proof) else {

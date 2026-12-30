@@ -2,8 +2,8 @@
 use crate::theme::rgb;
 use crate::{LibraryView, backups, config, imports};
 use gpui::{
-    Bounds, Context, Div, WeakEntity, Window, WindowBounds, WindowOptions, div, prelude::*, px,
-    size,
+    AnyWindowHandle, Bounds, Context, Div, WeakEntity, Window, WindowBounds, WindowOptions, div,
+    prelude::*, px, size,
 };
 use gpui_kit::component::{
     Disableable as _, Sizable as _,
@@ -38,7 +38,7 @@ enum Action {
 
 #[derive(Clone, Default, Eq, PartialEq)]
 struct Impact {
-    projects: Option<Vec<String>>,
+    projects: Option<Vec<(String, String)>>,
     lists: Vec<String>,
     exports: Option<usize>,
 }
@@ -54,8 +54,13 @@ fn impact(path: &std::path::Path, pair: &Pair) -> Result<[Impact; 2], StorageErr
                 items
                     .projects
                     .iter()
-                    .filter(|p| p.ids.contains(&id))
-                    .map(|p| p.name.clone())
+                    .flat_map(|p| {
+                        p.ids
+                            .iter()
+                            .zip(&p.keys)
+                            .filter(move |(member, _)| **member == id)
+                            .map(|(_, key)| (p.name.clone(), key.clone()))
+                    })
                     .collect()
             }),
             lists: lists
@@ -95,6 +100,7 @@ struct Review {
     identifiers: bool,
     history: Option<Vec<Merge>>,
     impact: [Impact; 2],
+    repairs: Vec<(String, String)>,
 }
 impl Review {
     fn perform(
@@ -119,10 +125,10 @@ impl Review {
             Action::Defer => self.scan.as_mut().ok_or(no_pair)?.defer_group(),
             Action::Merge => {
                 let pair = self.pair.as_ref().ok_or(no_pair)?;
-                let id = pair.works()[self
+                let keeper = self
                     .keeper
-                    .ok_or(StorageError::InvalidField("no survivor"))?]
-                .id;
+                    .ok_or(StorageError::InvalidField("no survivor"))?;
+                let id = pair.works()[keeper].id;
                 if backups::before_change(path).is_err() {
                     self.keeper = None;
                     return Ok("backup-failed");
@@ -134,6 +140,7 @@ impl Review {
                     return Ok("impact-changed");
                 }
                 self.undo = Some(store.merge_duplicate(pair, id)?);
+                self.repairs = self.impact[1 - keeper].projects.clone().unwrap_or_default();
                 message = "saved";
                 self.scan = None;
             }
@@ -141,6 +148,7 @@ impl Review {
                 let undo = self.undo.as_ref().ok_or(no_pair)?;
                 store.undo_duplicate_merge(undo)?;
                 self.undo = None;
+                self.repairs.clear();
                 message = "undone";
                 self.scan = None;
             }
@@ -209,12 +217,14 @@ impl Review {
 struct Dialog {
     db: PathBuf,
     owner: WeakEntity<LibraryView>,
+    main: AnyWindowHandle,
     state: Option<Review>,
     message: &'static str,
 }
 impl LibraryView {
-    pub(super) fn open_duplicates(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_duplicates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let owner = cx.weak_entity();
+        let main = window.window_handle();
         let db = self.database.clone();
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
@@ -238,6 +248,7 @@ impl LibraryView {
                 let mut dialog = Dialog {
                     db,
                     owner,
+                    main,
                     state: Some(Review::default()),
                     message: "",
                 };
@@ -255,6 +266,22 @@ impl LibraryView {
 }
 
 impl Dialog {
+    fn repair(&mut self, name: &str, key: &str, cx: &mut Context<Self>) {
+        let owner = self.owner.clone();
+        let path = &self.db;
+        let opened = self.main.update(cx, |_, window, cx| {
+            owner
+                .update(cx, |library, cx| {
+                    library.open_merge_repair(path, name, key, window, cx)
+                })
+                .unwrap_or(false)
+        });
+        if !matches!(opened, Ok(true)) {
+            self.message = "repair-unavailable";
+            cx.notify();
+        }
+    }
+
     fn start(&mut self, action: Action, cx: &mut Context<Self>) {
         let writing = matches!(action, Action::Merge | Action::Undo);
         if writing
@@ -418,6 +445,27 @@ impl Render for Dialog {
         if state.undo.is_some() {
             panel = panel.child(text("undo-hint"));
         }
+        if !state.repairs.is_empty() {
+            panel = panel.child(
+                v_flex()
+                    .id("project-repairs")
+                    .max_h(px(98.))
+                    .overflow_y_scroll()
+                    .gap_1()
+                    .child(text("repair-help"))
+                    .children(state.repairs.iter().enumerate().map(|(i, (name, key))| {
+                        let name = name.clone();
+                        let key = key.clone();
+                        Button::new(("repair-merge", i))
+                            .small()
+                            .outline()
+                            .label(format!("{}   {name}   {key}", text("repair")))
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.repair(&name, &key, cx)),
+                            )
+                    })),
+            );
+        }
         if let Some(events) = &state.history {
             return panel.child(text("history-hint")).child(
                 div()
@@ -484,8 +532,8 @@ impl Render for Dialog {
                         .projects
                         .iter()
                         .flatten()
-                        .chain(&source.lists)
-                        .cloned()
+                        .map(|(name, key)| format!("{name} ({key})"))
+                        .chain(source.lists.iter().cloned())
                         .collect::<Vec<_>>()
                         .join(", ")
                 )));
@@ -535,6 +583,41 @@ mod tests {
     use super::*;
     use reference_application::ReferenceStore;
     use reference_domain::{Bibliography, CitationKey, ReferenceKind};
+
+    #[test]
+    fn merge_retains_explicit_project_repair_links_until_undo()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::styles::projects;
+        let tmp = tempfile::tempdir()?;
+        let path = tmp.path().join("library.sqlite3");
+        crate::document_samples::seed(&path)?;
+        let mut store = SqliteStore::open_existing(&path)?;
+        let work = store.list()?.remove(0);
+        let donor = store.insert(
+            &CitationKey::new("alias").ok_or("invalid key")?,
+            &work.bibliography,
+        )?;
+        let donor = donor.ok_or("missing donor")?;
+        let target = tmp.path().join("paper.json");
+        projects::create(
+            &path,
+            "Paper",
+            &target,
+            reference_citation::quarto::Format::CslJson,
+        )?;
+        projects::publish(&path, "Paper", &[donor])?;
+        let original = std::fs::read(&target)?;
+        let mut review = Review::default();
+        review.perform(&path, Action::Again)?;
+        let pair = review.pair.as_ref().ok_or("missing pair")?;
+        review.keeper = pair.works().iter().position(|r| r.id == work.id);
+        assert_eq!(review.perform(&path, Action::Merge)?, "saved");
+        assert_eq!(review.repairs, [("Paper".into(), "alias".into())]);
+        assert_eq!(std::fs::read(&target)?, original);
+        review.perform(&path, Action::Undo)?;
+        assert!(review.repairs.is_empty());
+        Ok(())
+    }
 
     #[test]
     fn duplicate_undo_is_reported_as_committed_if_the_next_scan_fails()
