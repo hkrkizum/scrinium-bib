@@ -221,6 +221,33 @@ fn publisher_url_and_doi_survive_xml_and_a_doi_change_invalidates_the_work()
 }
 
 #[test]
+fn resolver_comparison_ignores_query_and_fragment_without_exporting_them()
+-> Result<(), &'static str> {
+    for (url, expected) in [
+        ("https://doi.org.:443/10.1000/old?query", true),
+        ("http://dx.doi.org/10.1000/old#fragment", true),
+        ("https://DOI.org/10.1000/NEW?query", false),
+        ("https://doi.org/10.1000/new#fragment", false),
+        ("https://doi.org.example.org/10.1000/old", false),
+    ] {
+        let mut item = linked(url)?;
+        item.bibliography.doi = Some("doi:10.1000/new".into());
+        let (work, conflict) = Work::for_review(&"a".repeat(32), &item)?;
+        assert_eq!(conflict, expected, "{url}");
+        assert_eq!(
+            reference_word::protocol::doi_conflict(&item.bibliography),
+            expected
+        );
+        let saved = work.reference(ReferenceId(1))?.bibliography;
+        assert_eq!(saved.doi.as_deref(), Some("10.1000/new"));
+        if !url.contains("example.org") {
+            assert!(!saved.metadata.iter().any(|field| field.name == "url"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn explicit_doi_overrides_conflicting_resolvers_and_unsafe_links() -> Result<(), &'static str> {
     for url in [
         "https://doi.org/10.2222/old",

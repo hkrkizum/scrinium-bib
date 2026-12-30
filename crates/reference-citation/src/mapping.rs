@@ -111,24 +111,7 @@ fn typed<T: FromStr>(value: &str) -> MaybeTyped<T> {
         .unwrap_or_else(|_| MaybeTyped::String(value.to_owned()))
 }
 
-/// Extract a DOI from a resolver URL or a prefixed identifier.
-pub(crate) fn bare_doi(value: &str) -> &str {
-    [
-        "https://doi.org/",
-        "http://doi.org/",
-        "https://dx.doi.org/",
-        "http://dx.doi.org/",
-        "doi:",
-    ]
-    .iter()
-    .find_map(|prefix| {
-        value
-            .get(..prefix.len())
-            .filter(|s| s.eq_ignore_ascii_case(prefix))
-            .map(|_| value[prefix.len()..].trim())
-    })
-    .unwrap_or(value)
-}
+pub(crate) use reference_domain::public_link::bare_doi;
 
 // Export a single public link. Prefer a publisher link over a redundant
 // resolver. Do not allow an old resolver to override a corrected DOI in
@@ -137,7 +120,7 @@ pub(crate) fn public_url<'a>(
     work: &'a Bibliography,
     warn: &mut impl FnMut(&str),
 ) -> Option<&'a str> {
-    let doi = work.doi.as_deref().and_then(nonempty).map(bare_doi);
+    let doi = work.doi.as_deref().and_then(nonempty);
     let mut publisher = None;
     let mut resolver = None;
     let mut invalid = false;
@@ -161,19 +144,17 @@ pub(crate) fn public_url<'a>(
             invalid = true;
             continue;
         }
-        match url.host_str().map(|host| host.trim_end_matches('.')) {
-            Some("doi.org" | "dx.doi.org") => {
-                if doi
-                    .is_some_and(|id| !url.path().trim_start_matches('/').eq_ignore_ascii_case(id))
-                {
-                    conflict = true;
-                } else {
-                    resolver.get_or_insert(value);
-                }
+        if url
+            .host_str()
+            .is_some_and(reference_domain::public_link::is_doi_resolver)
+        {
+            if reference_domain::public_link::resolver_conflicts(doi, url.path()) {
+                conflict = true;
+            } else {
+                resolver.get_or_insert(value);
             }
-            _ => {
-                publisher.get_or_insert(value);
-            }
+        } else {
+            publisher.get_or_insert(value);
         }
     }
     if confidential {

@@ -56,3 +56,40 @@ pub fn has_credentials(value: &str) -> bool {
             .any(|suffix| key.ends_with(suffix))
     })
 }
+
+/// Extract a DOI from a resolver URL or a prefixed identifier.
+pub fn bare_doi(value: &str) -> &str {
+    let value = value.trim();
+    [
+        "https://doi.org/",
+        "http://doi.org/",
+        "https://dx.doi.org/",
+        "http://dx.doi.org/",
+        "doi:",
+    ]
+    .iter()
+    .find_map(|prefix| {
+        value
+            .get(..prefix.len())
+            .filter(|s| s.eq_ignore_ascii_case(prefix))
+            .map(|_| value[prefix.len()..].trim())
+    })
+    .unwrap_or(value)
+}
+
+/// Whether a parsed HTTP host belongs to the DOI resolver.
+pub fn is_doi_resolver(host: &str) -> bool {
+    let host = host.trim_end_matches('.');
+    host.eq_ignore_ascii_case("doi.org") || host.eq_ignore_ascii_case("dx.doi.org")
+}
+
+/// Compare the resolver path with an explicit DOI, independently of whether
+/// an output format can safely carry the original URL or its parameters.
+pub fn resolver_conflicts(explicit: Option<&str>, path: &str) -> bool {
+    let id = path
+        .split(['?', '#'])
+        .next()
+        .unwrap_or_default()
+        .trim_start_matches('/');
+    explicit.is_some_and(|doi| !id.eq_ignore_ascii_case(bare_doi(doi)))
+}
