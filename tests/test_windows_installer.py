@@ -29,7 +29,31 @@ def registered():
     return False
 
 
+def check_interactive_pages():
+    # /S deliberately bypasses every dialog. Check the MUI contract separately.
+    root = Path(__file__).resolve().parents[1]
+    script = (root / "scripts/windows-installer.nsi").read_text(encoding="utf-8")
+    require(
+        (root / "LICENSE").read_text(encoding="utf-8").startswith("MIT License"),
+        "Expected the project MIT license",
+    )
+    commands = [line.strip() for line in script.splitlines() if line.startswith("!")]
+    pages = [
+        "!insertmacro MUI_PAGE_WELCOME",
+        "!define MUI_LICENSEPAGE_CHECKBOX",
+        '!insertmacro MUI_PAGE_LICENSE "LICENSE"',
+        "!insertmacro MUI_PAGE_DIRECTORY",
+        "!insertmacro MUI_PAGE_INSTFILES",
+    ]
+    positions = [commands.index(page) for page in pages]
+    require(
+        positions == sorted(positions),
+        "License acceptance must precede directory selection",
+    )
+
+
 def exercise(setup, package):
+    check_interactive_pages()
     require(
         os.name == "nt"
         and os.environ.get("GITHUB_ACTIONS") == "true"
@@ -39,24 +63,46 @@ def exercise(setup, package):
     )
     import winreg
 
+    from windows_wizard import check_wizard
+
     setup = setup.resolve(strict=True)
-    folder = Path(os.environ["LOCALAPPDATA"]) / "Programs" / NAME
+    default = Path(os.environ["LOCALAPPDATA"]) / "Programs" / NAME
+    preferences = Path(os.environ["APPDATA"]) / "Scrinium"
     shortcut = (
         Path(os.environ["APPDATA"])
         / "Microsoft/Windows/Start Menu/Programs"
         / f"{NAME}.lnk"
     )
-    app = folder / "scrinium-bib.exe"
-    uninstall = folder / "uninstall.exe"
-    source = (package / app.name).resolve(strict=True)
+    source = (package / "scrinium-bib.exe").resolve(strict=True)
     manifest = Path(__file__).resolve().parents[1] / "dist-workspace.toml"
     version = tomllib.loads(manifest.read_text(encoding="utf-8"))["package"]["version"]
-    require(not os.path.lexists(folder), "Refusing to replace an existing folder")
+    require(not os.path.lexists(default), "Refusing to replace an existing folder")
     require(not os.path.lexists(shortcut), "Refusing to replace an existing shortcut")
+    require(not os.path.lexists(preferences), "Refusing to change existing settings")
     require(not registered(), "Refusing to modify an existing uninstall key")
 
-    def install():
-        subprocess.run([setup, "/S"], check=True, timeout=120)
+    check_wizard(setup, default)
+    require(
+        not os.path.lexists(default), "Wizard unexpectedly created the install folder"
+    )
+    require(not os.path.lexists(shortcut), "Wizard unexpectedly created a shortcut")
+    require(not registered(), "Wizard unexpectedly registered an installation")
+
+    def run_setup(destination=None, reject=False):
+        # The final /D= argument consumes the rest of a Windows command line.
+        # NSIS requires an unquoted path, even when it contains spaces.
+        command = f'"{setup}" /S'
+        if destination:
+            command += f" /D={destination}"
+        result = subprocess.run(command, check=False, timeout=120)
+        if reject:
+            require(result.returncode != 0, "Installer accepted a conflicting location")
+        else:
+            require(result.returncode == 0, "Installation failed")
+
+    def verify(folder):
+        app = folder / source.name
+        uninstall = folder / "uninstall.exe"
         filecmp.clear_cache()
         require(
             filecmp.cmp(source, app, shallow=False), "Installed app differs from ZIP"
@@ -68,38 +114,100 @@ def exercise(setup, package):
                 ("DisplayName", NAME),
                 ("DisplayVersion", version),
                 ("NumericVersion", version.split("-")[0] + ".0"),
+                ("InstallLocation", str(folder)),
+                ("DisplayIcon", str(app)),
                 ("UninstallString", f'"{uninstall}"'),
+                ("QuietUninstallString", f'"{uninstall}" /S'),
             ):
                 require(
                     winreg.QueryValueEx(key, field)[0] == expected, f"Wrong {field}"
                 )
 
-    # Refuse a colliding portable installation and allow a clean retry.
-    folder.mkdir(parents=True)
-    app.write_bytes(b"unrelated")
-    rejected = subprocess.run([setup, "/S"], check=False, timeout=60)
-    require(rejected.returncode != 0, "Installer overwrote a portable copy")
-    require(app.read_bytes() == b"unrelated", "Conflict changed the existing file")
-    require(not registered(), "Failed setup left a registration")
-    app.unlink()
-    install()
-    with TemporaryDirectory() as work:
-        check_citation_styles(app, Path(work))
-    sentinel = folder / "library.sqlite3"
-    original = b"Unrelated library data"
-    with sentinel.open("xb") as stream:
-        stream.write(original)
-    install()
-    require(sentinel.read_bytes() == original, "Reinstall modified user data")
+    def remove(folder, settings=False):
+        uninstall = folder / "uninstall.exe"
+        command = [uninstall, "/S"]
+        pending = [folder / source.name, uninstall, shortcut]
+        if settings:
+            command.append("/SETTINGS=remove")
+            pending.extend(optional)
+        # NSIS can delegate removal to a temporary copy and return immediately.
+        subprocess.run(command, check=True, timeout=60)
+        deadline = time.monotonic() + 60
+        while any(os.path.lexists(p) for p in pending) or registered():
+            require(
+                time.monotonic() < deadline, "Uninstall did not remove all components"
+            )
+            time.sleep(0.2)
+        for path in protected + ([] if settings else optional):
+            require(path.read_bytes() == original, f"Uninstall changed {path.name}")
 
-    # NSIS can delegate removal to a temporary copy and return immediately.
-    subprocess.run([uninstall, "/S"], check=True, timeout=60)
-    deadline = time.monotonic() + 60
-    while any(os.path.lexists(p) for p in (app, uninstall, shortcut)) or registered():
-        require(time.monotonic() < deadline, "Uninstall did not remove all components")
-        time.sleep(0.2)
-    require(sentinel.read_bytes() == original, "Uninstall modified user data")
-    print("Windows install, reinstall, launch, uninstall and data retention passed")
+    original = b"Unrelated user data"
+    preferences.mkdir()
+    optional = [
+        preferences / name for name in ("config.toml", "state.toml", "shortcuts.toml")
+    ]
+    protected = [
+        preferences / name
+        for name in (
+            "config.toml.before-theme",
+            "library.toml",
+            "library.sqlite3",
+            "paper.pdf",
+            "personal.csl",
+            "backup.zip",
+            "project.qmd",
+        )
+    ]
+    for path in optional + protected:
+        path.write_bytes(original)
+
+    # An unrelated portable installation must survive a failed default install.
+    default.mkdir(parents=True)
+    portable = default / source.name
+    portable.write_bytes(original)
+    run_setup(reject=True)
+    require(portable.read_bytes() == original, "Conflict changed the existing file")
+    require(not registered(), "Failed setup left a registration")
+    portable.unlink()
+    run_setup()
+    verify(default)
+    with TemporaryDirectory() as work:
+        check_citation_styles(portable, Path(work))
+    sentinel = default / "library.sqlite3"
+    sentinel.write_bytes(original)
+    protected.append(sentinel)
+    remove(default)
+
+    # Use a non-ASCII path with spaces. Reject a pre-existing uninstaller.
+    with TemporaryDirectory() as work:
+        custom = Path(work).resolve() / "My Apps" / "\u6587\u732e Scrinium"
+        custom.mkdir(parents=True)
+        foreign = custom / "uninstall.exe"
+        foreign.write_bytes(original)
+        run_setup(custom, reject=True)
+        require(
+            foreign.read_bytes() == original, "Conflict changed existing uninstaller"
+        )
+        require(not registered(), "Failed custom setup left a registration")
+        require(not (custom / source.name).exists(), "Failed custom setup left an app")
+        foreign.unlink()
+        run_setup(custom)
+        verify(custom)
+        other = custom / "paper.pdf"
+        other.write_bytes(original)
+        protected.append(other)
+        run_setup(default, reject=True)
+        verify(custom)
+        run_setup()
+        verify(custom)
+        require(
+            not portable.exists(), "Reinstall created a duplicate in the default folder"
+        )
+        require(other.read_bytes() == original, "Reinstall modified user data")
+        remove(custom, settings=True)
+    print(
+        "Default and custom installs, upgrade, conflicts and selective cleanup passed"
+    )
 
 
 if __name__ == "__main__":
