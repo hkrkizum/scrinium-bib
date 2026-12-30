@@ -4,7 +4,7 @@ import json
 
 
 def exercise_projects(desktop):
-    from test_project_scan_e2e import exercise_repair, exercise_scan
+    from test_project_scan_e2e import exercise_scan
 
     folder = desktop.db.parent / "review"
     folder.mkdir()
@@ -105,9 +105,6 @@ def exercise_projects(desktop):
         raise AssertionError("Copy changed the Quarto manuscript")
     print("Quarto project, restart, repeat copies, external edit and opt-out passed")
     existing_project(desktop)
-    exercise_repair(desktop)
-    word_project(desktop)
-    word_project(desktop, "odt")
 
 
 def existing_project(desktop):
@@ -294,6 +291,12 @@ def word_project(desktop, kind="word"):
                 # An invalid delimiter cannot be committed with Enter.
                 word.copy("abc")
                 word.key("ctrl+a", "ctrl+v", "Return")
+                # X11 paste reads the clipboard asynchronously. Keep its owner
+                # alive until the invalid marker replaces the sample with an error.
+                word.wait(
+                    "invalid delimiter warning",
+                    lambda: word.error_visible(515, 496, 350, 30),
+                )
                 word.copy("pending")
                 word.key("ctrl+a", "ctrl+c")
                 word.wait(
@@ -328,6 +331,11 @@ def word_project(desktop, kind="word"):
             word.wait(
                 "project notation saved",
                 lambda: catalog()["projects"][0]["syntax"] == syntax,
+            )
+            # The save reaches disk before the modal releases the close action.
+            word.wait(
+                "notation review dismissed",
+                lambda: word.toolbar_background() == toolbar,
             )
 
         with word.start(path=word.db):

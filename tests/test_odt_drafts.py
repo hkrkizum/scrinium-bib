@@ -145,6 +145,8 @@ def exercise_odt(desktop, root):
     import time
     from unittest.mock import patch
 
+    from test_word_drafts import open_draft_preview
+
     root.mkdir()
     path = root / "original.odt"
     original = odt()
@@ -155,21 +157,23 @@ def exercise_odt(desktop, root):
         desktop.start(path=root / "library.sqlite3"),
     ):
         library = desktop.window()
-        time.sleep(0.5)
-        desktop.click(1250, 30)
-        time.sleep(0.45)
-        desktop.click(1290, 185)
-        desktop.wait("ODT preview", lambda: desktop.window() != library)
+        open_draft_preview(desktop, library)
         # During loading there is a status line at the top and a hint in the
         # center. Neither overlaps these two typeset bibliography entries.
         desktop.wait(
             "paper with ODT text",
             lambda: len(set(desktop.pixels(185, 180, 405, 122))) > 30,
         )
-        desktop.click(154, 20)
-        desktop.wait(
-            "ODT citation tab", lambda: min(desktop.pixels(122, 13, 3, 3)) < 65
-        )
+
+        def citations_selected():
+            if min(desktop.pixels(122, 13, 3, 3)) < 65:
+                return True
+            # The paper can precede the interactive tab strip. Selecting
+            # the same tab again cannot change the manuscript.
+            desktop.click(154, 20)
+            return False
+
+        desktop.wait("ODT citation tab", citations_selected)
 
         def contains(text):
             desktop.copy("empty")

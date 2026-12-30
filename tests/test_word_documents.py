@@ -217,8 +217,19 @@ def exercise_panel(desktop):
             lambda: len(set(desktop.pixels(119, 148, 183, 22))) > 16,
         )
         desktop.click(205, 121)
+        desktop.wait(
+            "manuscript path focus",
+            lambda: min(desktop.pixels(99, 107, 8, 30)[::3]) < 70,
+        )
         desktop.copy(str(path))
-        desktop.key("ctrl+a", "ctrl+v", "Return")
+        desktop.wait("path on clipboard", lambda: desktop.clipboard() == str(path))
+        desktop.key("ctrl+a", "ctrl+v")
+        # The gray placeholder can be visible while paste is still pending.
+        desktop.wait(
+            "manuscript path entered",
+            lambda: min(desktop.pixels(116, 115, 145, 16)[::3]) < 60,
+        )
+        desktop.key("Return")
 
         def contains(text):
             desktop.click(913, 267)

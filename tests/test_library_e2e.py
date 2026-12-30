@@ -6,9 +6,10 @@ import sqlite3
 import subprocess
 import sys
 import time
-from contextlib import closing, contextmanager
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, mkdtemp
 
 
 def register(desktop, title, key):
@@ -156,7 +157,7 @@ class Desktop:
     @contextmanager
     def start(self, path=None):
         args = [self.db] if path is None else ["--open-existing", path]
-        with running(self.binary, *args) as self.app:
+        with running(self.binary, *args) as self.app, capture_failure():
             self.wait(
                 "visible library window",
                 lambda: output(
@@ -218,6 +219,10 @@ class Desktop:
         if len(data) != width * height * 3:
             raise AssertionError("Unexpected active window geometry")
         return data
+
+    def error_visible(self, x, y, width, height):
+        rgb = self.pixels(x, y, width, height)
+        return any(r - b > 90 for r, b in zip(rgb[::3], rgb[2::3], strict=True))
 
     def key(self, *keys):
         xdo("key", "--delay", "70", *keys)
@@ -288,13 +293,34 @@ def check_retired_commands(binary):
             raise AssertionError(f"Retired command was accepted: {command}")
 
 
-def run():
+@contextmanager
+def capture_failure():
+    """Capture only the isolated screen, before the app is torn down."""
+    try:
+        yield
+    except Exception:
+        if "SCRINIUM_E2E_SUITE" in os.environ:
+            try:
+                output(
+                    "magick",
+                    "import",
+                    "-window",
+                    "root",
+                    str(Path.home() / "failure.png"),
+                )
+            except (OSError, subprocess.SubprocessError) as exc:
+                print(f"Screenshot unavailable: {exc}", file=sys.stderr)
+        raise
+
+
+def run(binary, suite):
     from test_commands_e2e import exercise_commands
     from test_font_e2e import exercise_font
     from test_licenses_e2e import exercise_licenses
     from test_odt_drafts import exercise_odt
     from test_output_e2e import exercise_output
-    from test_projects_e2e import exercise_projects
+    from test_project_scan_e2e import exercise_repair
+    from test_projects_e2e import exercise_projects, word_project
     from test_recovery_e2e import exercise_recovery, exercise_updates
     from test_sidebar_e2e import exercise_sidebar
     from test_theme_e2e import exercise_theme
@@ -304,8 +330,9 @@ def run():
     from test_word_scroll import exercise_scroll
     from test_writing_e2e import exercise_writing
 
-    desktop = Desktop(sys.argv[1])
-    check_retired_commands(desktop.binary)
+    desktop = Desktop(binary)
+    if suite == "library":
+        check_retired_commands(desktop.binary)
     if b"window id" in output("xprop", "-root", "_NET_SUPPORTING_WM_CHECK"):
         raise AssertionError("Refusing to use an existing window manager")
     with running("dwm") as manager:
@@ -318,24 +345,31 @@ def run():
         if manager.poll() is not None:
             raise AssertionError("Failed to launch an isolated window manager")
         desktop.key("alt+m")  # Give the app and each dialog the full 1600x890.
-        exercise_panel(desktop)
-        exercise_commands(desktop)
-        exercise(desktop)
-        exercise_projects(desktop)
-        exercise_documents(desktop.binary, Path.home())
-        exercise_drafts(desktop.binary, Path.home() / "add-in-free")
-        exercise_draft_panel(desktop, Path.home() / "add-in-free")
-        exercise_find(desktop, Path.home() / "add-in-free")
-        exercise_scroll(desktop, Path.home() / "add-in-free")
-        exercise_odt(desktop, Path.home() / "odt-draft")
-        exercise_output(desktop)
-        exercise_licenses(desktop)
-        exercise_sidebar(desktop)
-        exercise_writing(desktop)
-        exercise_recovery(desktop)
-        exercise_theme(desktop)
-        exercise_font(desktop)
-        exercise_updates(desktop)
+        if suite == "library":
+            # Keep the saved view, export registration and restore in one DB.
+            exercise(desktop)
+            exercise_projects(desktop)
+            exercise_output(desktop)
+            exercise_sidebar(desktop)
+            exercise_writing(desktop)
+            exercise_recovery(desktop)
+            exercise_updates(desktop)
+        else:
+            exercise_panel(desktop)
+            exercise_commands(desktop)
+            exercise_repair(desktop)
+            word_project(desktop)
+            word_project(desktop, "odt")
+            exercise_documents(desktop.binary, Path.home())
+            root = Path.home() / "add-in-free"
+            exercise_drafts(desktop.binary, root)
+            exercise_draft_panel(desktop, root)
+            exercise_find(desktop, root)
+            exercise_scroll(desktop, root)
+            exercise_odt(desktop, Path.home() / "odt-draft")
+            exercise_licenses(desktop)
+            exercise_theme(desktop)
+            exercise_font(desktop)
 
 
 def private_display(binary, run_tests, *, framebuffer=False, extra_args=()):
@@ -343,6 +377,14 @@ def private_display(binary, run_tests, *, framebuffer=False, extra_args=()):
     script = str(Path(sys.argv[0]).resolve(strict=True))
     if os.environ.pop("SCRINIUM_XVFB_ENTRY", None) == script:
         return run_tests()
+    return launch_display(
+        binary, script, framebuffer=framebuffer, extra_args=extra_args
+    )
+
+
+def launch_display(
+    binary, script, *, framebuffer=False, extra_args=(), suite=None, reports=None
+):
     with TemporaryDirectory() as tmp:
         # Neither a developer's library nor their display or clipboard is accessible
         # via the inherited session. Only forward the Nix runtime dependencies.
@@ -368,29 +410,91 @@ def private_display(binary, run_tests, *, framebuffer=False, extra_args=()):
         server = "-screen 0 1602x911x24 -nolisten tcp -noreset"
         if framebuffer:
             server += f" -fbdir {tmp}"
-        result = subprocess.run(
-            [
-                "xvfb-run",
-                "--auto-display",
-                "-s",
-                server,
-                sys.executable,
-                script,
-                binary.resolve(strict=True),
-                *extra_args,
-            ],
-            cwd=Path(__file__).resolve().parent,
-            env=env,
-            check=False,
-        )
+        if suite:
+            env.update(
+                SCRINIUM_E2E_SUITE=suite, LP_NUM_THREADS="2", MAGICK_THREAD_LIMIT="1"
+            )
+        # Our pinned --auto-display waits on Xvfb's -displayfd. Each server
+        # gets a free display atomically, without the legacy startup delay.
+        log = reports / f"{suite}.log" if reports else None
+        with log.open("w") if log else nullcontext() as stream:
+            result = subprocess.run(
+                [
+                    "xvfb-run",
+                    "--auto-display",
+                    "--wait=0",
+                    "-s",
+                    server,
+                    sys.executable,
+                    script,
+                    binary.resolve(strict=True),
+                    *extra_args,
+                ],
+                cwd=Path(__file__).resolve().parent,
+                env=env,
+                stdout=stream,
+                stderr=subprocess.STDOUT if stream else None,
+                check=False,
+            )
+        if log:
+            print(log.read_text(errors="replace"), end="", flush=True)
+            image = Path(tmp) / "failure.png"
+            if result.returncode and image.is_file() and not image.is_symlink():
+                log.with_suffix(".png").write_bytes(image.read_bytes())
         return result.returncode
+
+
+SUITES = ("library", "manuscripts")
+
+
+def run_suites(binary, jobs, reports):
+    # Only the launchers run on threads. All input, GUI and clipboard work
+    # is done by independent Python processes with private homes and X servers.
+    def launch(name):
+        start = time.monotonic()
+        status = launch_display(
+            binary, Path(__file__).resolve(), suite=name, reports=reports
+        )
+        print(
+            f"E2E suite={name} exit={status} seconds={time.monotonic() - start:.2f}",
+            flush=True,
+        )
+        return status
+
+    start = time.monotonic()
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        statuses = list(pool.map(launch, SUITES))
+    failed = sum(status != 0 for status in statuses)
+    print(
+        f"E2E jobs={jobs} failed={failed} seconds={time.monotonic() - start:.2f}",
+        flush=True,
+    )
+    return int(failed != 0)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
+    parser.add_argument(
+        "--jobs",
+        type=int,
+        metavar="{1,2}",
+        default=os.environ.get("SCRINIUM_E2E_JOBS", "2"),
+    )
     args = parser.parse_args()
-    return private_display(args.binary, run)
+    # argparse skips choices for a default taken from the environment.
+    if args.jobs not in (1, 2):
+        parser.error("--jobs / SCRINIUM_E2E_JOBS must be 1 or 2")
+    if os.environ.pop("SCRINIUM_XVFB_ENTRY", None) == str(Path(__file__).resolve()):
+        suite = os.environ["SCRINIUM_E2E_SUITE"]
+        if suite not in SUITES:
+            parser.error("Unknown desktop suite")
+        return run(args.binary, suite)
+    root = Path("target/e2e")
+    root.mkdir(parents=True, exist_ok=True)
+    reports = Path(mkdtemp(dir=root, prefix=f"jobs-{args.jobs}-"))
+    print(f"E2E reports: {reports}", flush=True)
+    return run_suites(args.binary, args.jobs, reports)
 
 
 if __name__ == "__main__":

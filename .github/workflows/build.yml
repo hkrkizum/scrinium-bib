@@ -12,6 +12,10 @@ name: Build
         description: "Only check changes in the last commit (branches only)"
         type: boolean
         default: false
+      compare_e2e:
+        description: "Also run desktop tests serially for timing comparison"
+        type: boolean
+        default: false
 concurrency:
   group: build-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -90,11 +94,34 @@ jobs:
         run: >-
           nix develop --no-update-lock-file "$FLAKE#desktop"
           -c mise run library:check
-      - name: Exercise the native library on a private X server
+      - name: Exercise the native library on isolated X servers
         if: env.SCOPE == 'desktop' || env.SCOPE == 'full'
-        run: >-
-          nix develop --no-update-lock-file "$FLAKE#desktop"
-          -c mise run library:e2e
+        env:
+          COMPARE_E2E: ${{ inputs.compare_e2e }}
+        run: |
+          workers=(2)
+          if [[ "$COMPARE_E2E" == true ]]; then
+            # Alternate the order so the same mode does not always run first.
+            workers=(1 2)
+            if (( GITHUB_RUN_NUMBER % 2 == 0 )); then workers=(2 1); fi
+          fi
+          status=0
+          for jobs in "${workers[@]}"; do
+            nix develop --no-update-lock-file "$FLAKE#desktop" \
+              -c env SCRINIUM_E2E_JOBS="$jobs" mise run library:e2e || status=1
+          done
+          exit "$status"
+      - name: Save desktop test diagnostics
+        if: failure() && (env.SCOPE == 'desktop' || env.SCOPE == 'full')
+        # actions/upload-artifact v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: e2e-failure-${{ github.run_attempt }}
+          path: |
+            target/e2e/*/*.log
+            target/e2e/*/*.png
+          if-no-files-found: ignore
+          retention-days: 7
   package:
     needs: changes
     if: needs.changes.outputs.scope == 'full'

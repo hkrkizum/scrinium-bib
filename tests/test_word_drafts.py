@@ -129,8 +129,24 @@ def publish(binary, original):
 
 def exercise_page_links(desktop, ink):
     """Use displayed text positions, not citation ordinals."""
+
+    def blue_mark(x):
+        data = desktop.pixels(x, 310, 24, 30)
+        return sum(b - r > 15 for r, b in zip(data[::3], data[2::3], strict=True)) > 20
+
+    # Wait for the interactive citation overlay, then for the selection
+    # highlight on the final word. A drag before the first hitbox is ready
+    # leaves the page unselected and copying cannot recover it.
+    desktop.wait("formatted first citation", lambda: blue_mark(274))
     desktop.copy("no selection")
-    desktop.drag(199, 363, 325)
+
+    def selected_line():
+        if blue_mark(336):
+            return True
+        desktop.drag(199, 363, 325)
+        return False
+
+    desktop.wait("selection through the last word", selected_line)
     desktop.key("ctrl+c")
     desktop.wait(
         "selected formatted text", lambda: "First (1) end" in desktop.clipboard()
@@ -230,6 +246,16 @@ def exercise_narrow_diagnostics(desktop, ink):
     )
 
 
+def open_draft_preview(desktop, library):
+    # The window can already be visible while the project catalog is
+    # loading. Opening then would select the standalone comparison.
+    desktop.wait(
+        "active manuscript project",
+        lambda: min(desktop.pixels(774, 24, 58, 16)) < 80,
+    )
+    desktop.open_manuscript_preview(library)
+
+
 def exercise_draft_panel(desktop, root):
     """A saved change invalidates the comparison and can be fixed in Word."""
     import time
@@ -242,15 +268,11 @@ def exercise_draft_panel(desktop, root):
         desktop.start(path=root / "library.sqlite3"),
     ):
         library = desktop.window()
-        time.sleep(0.5)
-        desktop.open_manuscript_preview(library)
-        time.sleep(0.5)
+        open_draft_preview(desktop, library)
 
         def ink(x, y, w=92, h=21):
             return len(set(desktop.pixels(x, y, w, h))) > 16
 
-        # On opening a project, paper starts directly below the tabs.
-        desktop.wait("formatted first page", lambda: ink(185, 240, 230, 200))
         exercise_page_links(desktop, ink)
         exercise_side_by_side(desktop, ink)
 
@@ -273,11 +295,14 @@ def exercise_draft_panel(desktop, root):
         desktop.wait("current draft", lambda: contains("Alpha sample"))
         if path.read_bytes() != original:
             raise AssertionError("Opening the comparison changed the document")
+
         # A truncated save must keep the last comparison and its screen
         # position but freeze all publication until a valid replacement.
         path.write_bytes(b"PK")
-        desktop.wait("stale preview blocked", lambda: ink(215, 43, 350))
-        time.sleep(0.5)
+        # The blue "reading" banner can precede a retry. Wait for the red error.
+        desktop.wait(
+            "stale preview blocked", lambda: desktop.error_visible(215, 43, 350, 21)
+        )
         if min(desktop.pixels(122, 13, 3, 3)) > 65 or not contains("Alpha sample"):
             raise AssertionError("Last good comparison disappeared or moved")
         saved = root / "new-revision.docx"

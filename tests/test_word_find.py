@@ -1,12 +1,11 @@
 """Exercise the read-only preview's find bar in the Linux desktop test."""
 
 import os
-import time
 from unittest.mock import patch
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from test_word_documents import MAIN
-from test_word_drafts import write_draft
+from test_word_drafts import open_draft_preview, write_draft
 
 
 def saved_revision(path):
@@ -55,8 +54,7 @@ def exercise_bar(desktop, path):
         )
 
     library = desktop.window()
-    time.sleep(0.5)
-    desktop.open_manuscript_preview(library)
+    open_draft_preview(desktop, library)
     # The window precedes the asynchronous manuscript and its tab strip.
     desktop.wait(
         "formatted text before tab switch",
