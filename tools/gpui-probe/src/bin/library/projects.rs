@@ -366,6 +366,9 @@ impl LibraryView {
                                 move |_, window, cx| {
                                     owner.update(cx, |this, cx| {
                                         if let Some(p) = this.writing.catalog.active() {
+                                            // The popup disappears as the dialog opens.
+                                            // Restore shortcuts to the list on dismissal.
+                                            this.list_focus.focus(window, cx);
                                             this.edit_syntax(p, window, cx);
                                         }
                                     });

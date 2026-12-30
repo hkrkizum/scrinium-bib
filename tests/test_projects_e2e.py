@@ -243,10 +243,13 @@ def word_project(desktop, kind="word"):
             if target.read_bytes() != original:
                 raise AssertionError("Citation copy changed the manuscript")
 
+            toolbar = word.toolbar_background()
+
             def edit_markers():
                 word.click(775, 31)
                 word.wait(
-                    "project menu", lambda: min(word.pixels(718, 58, 94, 12)) < 100
+                    "notation menu item",
+                    lambda: min(word.pixels(698, 149, 72, 14)) < 100,
                 )
                 word.click(750, 155)
                 word.wait(
@@ -254,21 +257,31 @@ def word_project(desktop, kind="word"):
                     lambda: max(word.pixels(613, 448, 8, 2)) < 175,
                 )
 
-            edit_markers()
-            if kind == "word":
-                # A tentative choice is discarded when the dialog closes.
+            def select_pandoc():
                 word.click(782, 457)
                 word.wait(
                     "Pandoc selected",
                     lambda: max(word.pixels(745, 448, 8, 2)) < 175,
                 )
+
+            edit_markers()
+            if kind == "word":
+                # The button fades before the dialog releases pointer input.
+                # Wait for the backdrop to clear and verify the actual copy.
+                select_pandoc()
                 word.key("Escape")
                 word.wait(
                     "notation dialog dismissed",
-                    lambda: min(word.pixels(745, 448, 8, 2)) > 175,
+                    lambda: word.toolbar_background() == toolbar,
+                )
+                word.copy("pending")
+                word.key("ctrl+shift+c")  # Escape must return focus to the list.
+                word.wait(
+                    "unchanged notation after cancellation",
+                    lambda: word.clipboard() == "[[cite:Alpha]]",
                 )
                 edit_markers()
-                word.click(782, 457)
+                select_pandoc()
                 word.click(967, 541)
                 syntax, citation = "pandoc", "[@Alpha]"
             else:
