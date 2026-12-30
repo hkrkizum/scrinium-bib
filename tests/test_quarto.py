@@ -171,10 +171,10 @@ def check_continuations(exporter, pandoc, directory, env):
             [exporter, source, "scan"], cwd=directory, env=env, timeout=30
         )
     )
-    expected = ["group2025", "study2024a", "study2024b", "study2024b"]
+    expected = ["group2025"] * 2 + ["study2024a"] * 3 + ["study2024b"] * 4
     if sorted(citations) != expected or sorted(scanned) != expected:
         raise AssertionError(f"Continuation mismatch: {citations}, {scanned}")
-    print("Continued footnote, definition and example agree with Pandoc")
+    print("Continuations, adjacent keys, examples and literal blocks agree with Pandoc")
 
 
 def read_locators(exporter, pandoc, directory, env):

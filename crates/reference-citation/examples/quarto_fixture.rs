@@ -19,7 +19,8 @@ fn main() -> TestResult {
                 .map(|record| record.id)
                 .collect::<Vec<_>>();
             let report = quarto::scan::check_project(&[path], &keys, &expected);
-            if report.bibliography != quarto::scan::BibliographyStatus::Confirmed
+            if !report.complete()
+                || report.bibliography != quarto::scan::BibliographyStatus::Confirmed
                 || !report.uncited.is_empty()
                 || !report.missing.is_empty()
             {
