@@ -1,0 +1,11 @@
+query	Text or @citation-key
+open	Find in manuscript (Ctrl+F)
+close	Close search (Esc)
+next	Next match (Enter)
+previous	Previous match (Shift+Enter)
+last	Last edit
+last-help	Show the last paragraph changed in the most recent save
+follow	Follow edits
+follow-help	Jump to the latest edit in text or pages after saving
+unused	Unused
+unused-help	Keys in the active project that are absent from the manuscript

@@ -1,0 +1,16 @@
+action	Apply fields
+heading	Import by field
+fill	Fill blanks
+clear	Clear selection
+fill-hint	Fill
+replace-hint	Replace
+append-hint	Append
+explain	Check fields to import. Other values and the citation key stay the same.
+authors	Authors and order
+links	Only select affiliations with known authors. Reordering preserves existing links.
+compare	Resulting reference
+confirm	Review changes and import
+warning	Review the resulting reference for every record marked Apply fields.
+conflict	 targets the same reference as another row. Skip the other rows to update it once.
+target	Target citation key
+chosen	Fields selected

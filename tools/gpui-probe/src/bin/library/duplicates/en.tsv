@@ -1,0 +1,51 @@
+title	Review duplicates
+again	Search again
+next	Next match
+ignore	Mark as distinct
+show	Show excluded matches
+hide	Hide excluded matches
+restore	Undo exclusion
+left	Keep left
+right	Keep right
+keep	Reference to keep
+confirm	Confirm merge
+back	Back to comparison
+undo	Undo last merge
+undo-hint	You can undo the last merge until you close this window or merge another pair.
+effect	Merging fills blank fields, combines tags and collections and moves attachments. The other reference and its key stay in Trash. Keys in manuscripts remain unchanged.
+match	Matched on
+title-year	Title and year
+conflict	The DOIs or PMIDs conflict. Correct the references before merging.
+empty	No more matches.
+failure	Unable to continue. Check for changes to references and attachments, verify the backup folder and search again.
+changed	Records changed during review or attachments share an import source. Search again.
+saved	References merged.
+undone	Merge undone.
+busy	Checking...
+draft	Save or discard edits to references, collections or tags first.
+classification	Collections and tags
+attachment	Attachments
+field	Field
+preview	After merge
+backup-failed	Backup failed before the merge. Check the backup folder. References are unchanged.
+saved-rescan	References merged. Unable to load the next match. Check settings and search again.
+undone-rescan	Merge undone. Unable to load the next match. Check settings and search again.
+excluded-rescan	Exclusions updated. Unable to load the next match. Search again.
+history	Merge history
+history-hint	Shows up to 100 recent merges. Select Search again to return to matches.
+history-empty	No merge history.
+history-active	Merged
+history-undone	Undone
+history-ended	Invalidated by restore or deletion
+identifiers	DOI and PMID only
+include-titles	Include title and year
+defer	Skip group for now
+projects	Projects
+lists	Citation lists
+exports	Tracked bibliographies
+impact	Where the old key is used
+impact-changed	Citation usage changed. Search again and review the results.
+unknown	Unchecked
+repair-help	These projects use the old citation key. Check the replacement and approve only the changes you need.
+repair	Open citation repair
+repair-unavailable	The project changed or another operation is running. Save your edits and reload the project.

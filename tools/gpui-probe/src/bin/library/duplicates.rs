@@ -17,11 +17,7 @@ use reference_storage::{
 use std::{collections::BTreeSet, path::PathBuf};
 
 fn text(key: &'static str) -> &'static str {
-    include_str!("duplicates/ja.tsv")
-        .lines()
-        .filter_map(|l| l.split_once('\t'))
-        .find_map(|(k, v)| (k == key).then_some(v))
-        .unwrap_or(key)
+    crate::i18n::duplicates(key).unwrap_or(key)
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Action {
@@ -256,12 +252,12 @@ impl LibraryView {
                 dialog
             })
         });
-        cx.spawn(async move |_, _| {
-            if task.await.is_err() {
-                eprintln!("Duplicate review window unavailable.");
-            }
-        })
-        .detach();
+        crate::feedback::observe_window(
+            cx.weak_entity(),
+            crate::commands::Action::Duplicates,
+            task,
+            cx,
+        );
     }
 }
 

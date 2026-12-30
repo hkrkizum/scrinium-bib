@@ -1,0 +1,149 @@
+title	Manuscript preview | Scrinium Bib
+heading	Manuscript preview
+auto	Auto
+manual	Manual
+hold	Pause
+resume	Resume
+refresh	Reload
+auto-info	Refresh on save. The manuscript and references are also checked about every two seconds.
+manual-info	Select Reload after changing the file or style. Automatic checks are off.
+hold-info	Preview paused. Select Resume to restore the previous update mode.
+source	Manuscript
+input	Enter an absolute DOCX or ODT path and press Enter
+open	Open manuscript…
+style	Citation style
+retry	Reload list
+fields	Citations
+works	References
+before	In manuscript
+after	Selected style
+previous	Showing the previous preview. Saving is disabled.
+empty	Open a manuscript to compare citations and references before and after formatting.
+copies	Save a new file and keep the original. Available formats depend on the manuscript.
+csl	CSL DOCX
+csl-tip	Format citations and references in the selected style and save a DOCX with fields intact.
+submission	Submission DOCX
+submission-tip	Save a copy with the current appearance and unlink citations and references.
+word-standard	Word DOCX
+word-standard-tip	Keep editable Word citations, bibliography and embedded sources in a new copy.
+bibtex	Recover BibTeX
+bibtex-tip	Save public bibliographic metadata embedded in the manuscript to a .bib file.
+loading	Loading styles on this device.
+no-styles	No citation styles are available. Check the style manager.
+initial	To preview placeholders, add a DOCX or ODT from Active project. You can also open a formatted DOCX.
+reading	Checking citations and bibliography.
+changed	The manuscript, project or references changed. Reload and review.
+missing	Cannot read manuscript. Check its location and permissions.
+invalid	Enter an absolute path to a regular .docx or .odt file.
+confirm-path	Press Enter to confirm the manuscript path.
+manual-path	Cannot open the file picker. Enter the path directly.
+paused	Reading and saving are paused until you resume.
+manual-refresh	Select Reload to refresh the preview.
+ready	Preview up to date. Check the output format and formatting.
+save-prompt-error	Cannot open the save dialog. Check file picker settings.
+save-interrupted	The manuscript changed while you were choosing a location. Review the latest preview and export again.
+save-path-error	Choose a new filename with the correct extension. Existing files are protected.
+saving	Checking the original and saving a copy.
+saved	Saved.
+word-standard-saved	Copy saved with Word citations and sources intact.
+catalog	Cannot load styles. Check the style manager.
+io	Cannot read or save the manuscript. Check location, free space and permissions.
+invalid-doc	Cannot read the manuscript structure. Save it again as DOCX or ODT.
+unsupported	Cannot process the manuscript. Check placeholders, tracked changes, protection, citations outside the body and unsupported fields.
+foreign	Found citations managed by another tool. Select the editable manuscript with placeholders.
+unresolved	Missing source, duplicate tag or duplicate reference. Use separate placeholders to cite different pages of one work.
+edited	Citation text, instructions or source data have changed or do not match. Check the unformatted manuscript.
+too-large	The manuscript is too large or has too many elements.
+version	Unsupported bibliography data version.
+mismatch	Embedded bibliography and Word source data differ.
+suppress	Author suppression requires a single citation using built-in APA. Year and title suppression are unsupported.
+group-page	A shared page number for multiple references cannot be converted to CSL. Split the citation.
+hidden-page	This style hides the specified page, chapter or section. Choose another style.
+format-error	Cannot format with this style. Choose another.
+rev-changed	Style, version or language changed. Compare the results.
+native	Native Word citations. Submission copies use the current appearance on the left.
+snapshot	Bibliography loaded from the manuscript. Open the original before CSL formatting to save a Word DOCX.
+bib-missing	A bibliography can be added to the CSL DOCX. The current view has none.
+bib-heading	References
+warnings	Metadata and formatting warnings
+bib-error	Some public metadata could not be converted to BibTeX.
+bib-saved	Public metadata saved. Check duplicates in the import preview before adding.
+unavailable	Citation verification failed. Review flagged locations before saving.
+no-source	Missing source
+many-sources	Duplicate tag
+unowned	Unmanaged source
+changed-source	Metadata mismatch
+project-unavailable	Cannot verify the project or original library. Reopen this project from the library.
+project-changed	Project or references changed. Reload and review the formatting.
+draft-empty	No placeholders match the selected syntax. Check Active project → Citation placeholders, paste a citation from “Copy citation” and save.
+per-work-pages	Submission DOCX and PDF support chapter or section locators and grouped citations with separate locators. For Word fields, split the placeholders and use page numbers.
+draft-info	Placeholders formatted. Submission and Word copies will also show these results initially.
+draft-copies	Keep writing in the original manuscript. Save each format under a new name.
+odt	Formatted ODT
+odt-tip	Format citations and references in the selected style and save as a new ODT.
+odt-info	Placeholders formatted. ODT and PDF exports will include formatted citations and references.
+draft-standard	Save editable Word fields. Refreshing them in Word applies Word's style and may omit article numbers or journal abbreviations.
+draft-submit	Format in the selected style and remove Scrinium metadata and citation fields.
+unknown	Unresolved
+unused	Unused
+resolve-help	Add references to the active project and check citation keys. Also check Trash and reference details.
+no-project	Add this manuscript under Active project, select the project and open Manuscript preview to check placeholders.
+draft-project	Active project
+draft-renamed	A citation key changed. Restore the original key or add the reference again and update the key in the manuscript.
+draft-unsupported	Cannot format some metadata. Check titles and authors for line breaks and length.
+preview-body	Text
+preview-citations	Citations
+preview-diagnostics	Diagnostics
+marker-error	Placeholder syntax
+marker-help	Check delimiters, separators, locators, prefixes and suffixes. Citations cannot span fields or links.
+jump-tip	Select an item to jump to the corresponding paragraph.
+paragraph	Paragraph
+no-bibliography	No bibliography to format. Check Diagnostics.
+details-close	Close
+details-loading	Loading reference details.
+details-missing	Reference or project changed. Reload.
+details-pdf	Open PDF
+details-abstract	Abstract
+preview-pages	Pages
+page-prev	Previous page
+page-next	Next page
+page-width	Fit width
+page-smaller	Zoom out (Ctrl+- or Ctrl+wheel)
+page-larger	Zoom in (Ctrl++ or Ctrl+wheel)
+page-loading	Rendering pages with WordCraft…
+page-unavailable	Cannot export formatted pages. Check Diagnostics.
+page-error	Page rendering failed. Check citations in the text preview.
+page-retry	Retry
+page-note	WordCraft preview. Fonts and page breaks may differ from your editor.
+pdf	PDF
+pdf-tip	Save WordCraft output as a PDF. Page breaks may differ from your editor.
+pdf-saved	PDF saved.
+pdf-error	Cannot create PDF. Check margins and header and footer heights.
+check-diagnostics	Use Diagnostics to jump to affected paragraphs. Correct placeholders before exporting.
+short-citations	Cites
+short-bib	Refs
+fit-width	Width
+fit-whole	Page
+page-whole	Fit whole page
+zoom-reset	Reset to 100% (Ctrl+0)
+preview-settings	Settings
+toggle-settings	Show or hide manuscript, style and update settings
+preview-export	Export
+short-export	Save
+toggle-export	Show available export formats
+body-tip	Wrap text for reading. Select a citation to open its reference.
+raw-page	Unformatted
+raw-note	Showing placeholders from the saved manuscript. Check Diagnostics.
+busy-preview	Updating
+stale-preview	Previous view
+lookup-site	Find citations of this reference
+page-number	Go to page (Ctrl+G)
+doi-conflict	Check DOI and URL. Links to other DOIs and URLs that may include credentials will be excluded.
+privacy	The document contains the following information. Check text and images in your submission copy before anonymous review.
+privacy-creator	Author
+privacy-editor	Last editor
+privacy-company	Company
+privacy-manager	Manager
+journal-error	Cannot read the journal dictionary. Check Journal dictionary in Output styles.
+privacy-custom	Custom properties
+privacy-thumbnail	Thumbnail

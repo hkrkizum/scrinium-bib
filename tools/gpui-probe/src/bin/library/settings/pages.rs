@@ -136,50 +136,63 @@ impl Settings {
 
     fn general(&self, body: Div, cx: &Context<Self>) -> Div {
         let dirty = self.form.values(cx).as_ref().ok() != Some(&self.original);
-        body.child(heading("prefs-root"))
-            .child(self.directory(Field::Root, "prefs-root", cx))
-            .child(hint("prefs-general-hint"))
-            .child(toggle(
+        use crate::i18n::Language;
+        body.child(line(
+            "prefs-language",
+            choices(
                 cx,
-                "prefs-open-last",
-                self.form.prefs.app.open_last_library,
-                |p, on| p.app.open_last_library = on,
-            ))
-            .child(line(
-                "prefs-recent",
-                self.number(Field::Recent, "prefs-recent", "prefs-count-unit"),
-            ))
-            .child(rule())
-            .child(
-                h_flex()
-                    .justify_between()
-                    .child(heading("prefs-library"))
-                    .child(
-                        Button::new("prefs-manage")
-                            .small()
-                            .outline()
-                            .label(label("prefs-manage"))
-                            .disabled(dirty)
-                            .on_click(cx.listener(Self::manage)),
-                    ),
-            )
-            .child(
-                div()
-                    .w_full()
-                    .truncate()
-                    .text_size(px(13.))
-                    .text_color(rgb(MUTED))
-                    .child(self.database.display().to_string()),
-            )
-            .child(line(
-                "prefs-kind",
-                Select::new(&self.form.kind)
-                    .small()
-                    .accessibility_label(label("prefs-kind"))
-                    .menu_max_h(px(220.))
-                    .highlight_matches(true),
-            ))
-            .when(dirty, |page| page.child(hint("prefs-save-first")))
+                self.form.prefs.app.language,
+                [
+                    ("prefs-lang-ja", Language::Ja),
+                    ("prefs-lang-en", Language::En),
+                ],
+                |p, language| p.app.language = language,
+            ),
+        ))
+        .child(heading("prefs-root"))
+        .child(self.directory(Field::Root, "prefs-root", cx))
+        .child(hint("prefs-general-hint"))
+        .child(toggle(
+            cx,
+            "prefs-open-last",
+            self.form.prefs.app.open_last_library,
+            |p, on| p.app.open_last_library = on,
+        ))
+        .child(line(
+            "prefs-recent",
+            self.number(Field::Recent, "prefs-recent", "prefs-count-unit"),
+        ))
+        .child(rule())
+        .child(
+            h_flex()
+                .justify_between()
+                .child(heading("prefs-library"))
+                .child(
+                    Button::new("prefs-manage")
+                        .small()
+                        .outline()
+                        .label(label("prefs-manage"))
+                        .disabled(dirty)
+                        .on_click(cx.listener(Self::manage)),
+                ),
+        )
+        .child(
+            div()
+                .w_full()
+                .truncate()
+                .text_size(px(13.))
+                .text_color(rgb(MUTED))
+                .child(self.database.display().to_string()),
+        )
+        .child(line(
+            "prefs-kind",
+            Select::new(&self.form.kind)
+                .small()
+                .accessibility_label(label("prefs-kind"))
+                .menu_max_h(px(220.))
+                .highlight_matches(true),
+        ))
+        .when(dirty, |page| page.child(hint("prefs-save-first")))
     }
 
     fn manage(&mut self, _: &gpui::ClickEvent, window: &mut Window, cx: &mut Context<Self>) {

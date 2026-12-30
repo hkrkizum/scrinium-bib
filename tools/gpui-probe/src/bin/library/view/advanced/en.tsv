@@ -1,0 +1,45 @@
+detailed-search	Advanced search
+query-fields	Build query
+query-raw	Edit query
+query-preview	Query
+query-and	AND (all)
+query-or	OR (any)
+query-add	Add rule
+query-remove	Remove rule
+query-ignore	Rows with empty search terms are ignored.
+query-operator	Choose operator
+query-contains	Contains
+query-excludes	Excludes
+query-match	Equals
+query-mismatch	Not equal
+query-regex	Regex
+query-not-regex	Exclude regex
+query-blank	Empty
+query-filled	Filled
+query-unattached	No attachment
+query-attached	Attached
+query-pattern	e.g. (?i)^memory without slashes
+query-all	All fields
+query-collection	Collection
+query-pdf	PDF attachment
+query-value	Enter search term
+query-field-hint	Find a field by name or code
+query-year	e.g. 2024 or 2020..2024
+query-kind	e.g. article-journal, book, report
+query-file	yes / no / main / supplement / managed / external / missing / other
+query-copy	Copy query
+query-copied	Copied
+query-bad	Check years, PDFs, regex, quotes and parentheses.
+query-long	Maximum query size is 4,096 UTF-8 bytes.
+query-raw-only	Use Edit query for this expression.
+query-example	e.g. (title:/(?i)memory/ OR mesh:"Mice") AND NOT doi:""
+query-guide	Precedence is NOT, AND, OR. Use Edit query for parentheses or mixed AND and OR.
+query-regex-guide	Use " " for text, / / for regex, (?i) to ignore case and \/ for a literal slash.
+query-extra	doi:"" finds missing DOIs and NOT doi:"" finds present DOIs. Use pdf:main for main PDFs.
+query-empty	Submit an empty query to clear filters.
+query-reset	Clear rules
+query-unfiltered	Clear filters
+query-invalid	Invalid query
+query-correct	Check the query in Advanced search.
+saved-searches	Saved searches
+saved-search-error	Enter a valid query before saving.

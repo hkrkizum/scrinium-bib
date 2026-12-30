@@ -12,11 +12,7 @@ use gpui_kit::component::{
 use std::sync::Arc;
 
 fn label(key: &'static str) -> &'static str {
-    include_str!("find-ja.tsv")
-        .lines()
-        .filter_map(|row| row.split_once('\t'))
-        .find_map(|(id, label)| (id == key).then_some(label))
-        .unwrap_or(key)
+    crate::i18n::find(key).unwrap_or(key)
 }
 
 fn shortcut(key: &Keystroke) -> bool {

@@ -8,6 +8,7 @@ def main []: nothing -> nothing {
     let core = $libc + (char nl) + " 0x01 (NEEDED) Shared library: [libxcb.so.1]"
     let jammy = " 0x01: Name: GLIBC_2.35  Flags: none  Version: 3"
     check-abi $core $jammy
+    check-abi $core ($jammy | str replace "2.35" 2.2.5)
     let unsafe_xcb = try {
         check-abi $libc $jammy
         true
@@ -31,7 +32,15 @@ def main []: nothing -> nothing {
         }
         if not $rejected { error make --unspanned $"Accepted a host dependency: ($library)" }
     }
-    for version in ["2.36" "2.39" "2.100" "PRIVATE"] {
+    for version in [
+        "2.36"
+        "2.39"
+        "2.100"
+        2.35.0.1
+        2.x
+        "3.0"
+        PRIVATE
+    ] {
         let newer = $jammy | str replace "2.35" $version
         let rejected = try {
             check-abi $core $newer

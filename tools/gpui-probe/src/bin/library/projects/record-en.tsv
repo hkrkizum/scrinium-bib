@@ -1,0 +1,60 @@
+record-title	Submission checks, records and comparison
+record-save	Save record
+record-load	Compare with JSON
+record-plan	Review citation matches
+record-info	JSON includes the bibliography, keys, syntax, default style and filenames. It excludes manuscript text, PDFs, paths and update permissions.
+record-location	Word and Writer locations come from the saved manuscript. For Quarto, select chapters and settings to record locations.
+record-privacy	Check author details, images and text separately for anonymity before submission.
+record-ready	Comparison is read-only. Review matches before approving changes.
+record-match	Possible match
+record-review	Check manually
+record-error	Cannot verify the record. Check its format, file status and registered references.
+record-write	Save as a new JSON file. Existing files will be preserved.
+record-saved	Record saved.
+record-refs	Project and external references
+record-target	Output format or filename changed.
+record-syntax	Placeholder syntax changed.
+record-style	Default style, version or language changed.
+record-external	External reference keys or content changed. Reviewed only. Project records remain unchanged.
+record-sites	Citation locations or manuscript scope changed.
+record-added	Added
+record-edited	Metadata changed
+record-removed	No longer registered
+record-order	Registration order changed.
+record-same	No changes in the compared scope.
+record-selected	Selected chapters and settings
+record-busy	Checking record…
+record-incomplete	Cannot verify citations. Check placeholder syntax, selected chapters and bibliography settings.
+record-filename	Choose a JSON file or enter its absolute path.
+record-new	Choose new location
+record-open	Choose previous JSON
+record-bytes	Bibliography or saved manuscript contents changed.
+record-unresolved	Some citations are missing from the project. Check their matches in citation review.
+record-drift	The bibliography differs from current metadata. Check for pending updates.
+record-sources	Chapter or settings content or selection order changed.
+record-legacy	The previous record lacks manuscript fingerprints or applied style data. Only recorded fields can be compared.
+record-unscanned	No chapters selected. Citation locations unchecked.
+record-not-rendered	Applied style and rendering unverified.
+record-applied	Export style, version and language
+record-block	Needs corrections · draft
+record-clear	No unresolved citations in the checked scope
+record-metadata	Check document properties and author details before submission.
+record-conflicts	Review DOIs and URLs (possible credential URLs excluded)
+record-output-error	The selected output does not match the current manuscript and references. Export again.
+record-effective	Generated file or applied style changed.
+record-warning-change	Warnings changed.
+record-verify	Submission check
+record-check-again	Recheck
+record-working	Save draft record
+record-output	Choose output
+record-detach	Clear selection
+record-open-repair	Repair citations
+record-stored	Draft record saved.
+record-generated	Output
+record-gaps	Some checks were inconclusive. Review flagged items.
+record-required	Choose Quarto chapters or save as a draft without them.
+record-hide-names	Number chapters anonymously
+record-ambiguous	Multiple export settings produced identical content. Settings unconfirmed. Matches
+record-receipt-old	Older exports lack reference details. Applied settings cannot be confirmed.
+record-input-edited	Reference metadata changed. Check DOI, URL and journal title.
+record-needs-review	Review metadata and export settings.

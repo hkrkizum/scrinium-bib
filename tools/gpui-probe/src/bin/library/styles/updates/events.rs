@@ -2,7 +2,7 @@
 use super::{Registry, Status, config};
 use crate::{LibraryView, styles::label};
 use gpui::{AppContext as _, Context, Window};
-use gpui_kit::component::{WindowExt as _, notification::Notification};
+use gpui_kit::component::WindowExt as _;
 use std::{path::Path, time::Duration};
 
 fn refresh(path: &Path) -> super::Outcome<()> {
@@ -36,7 +36,8 @@ impl LibraryView {
                 if let Err(key) = result
                     && view
                         .update_in(cx, |_, window, cx| {
-                            window.push_notification(Notification::warning(label(key)), cx)
+                            window
+                                .push_notification(crate::feedback::Toast::warning(label(key)), cx)
                         })
                         .is_err()
                 {

@@ -14,7 +14,6 @@ use gpui_kit::{
         v_flex,
     },
 };
-use reference_domain::field_name_ja;
 
 use super::{LINE, MUTED, caption};
 use crate::{
@@ -187,7 +186,7 @@ impl LibraryView {
                 menu = menu.min_w(px(206.)).max_h(px(280.)).scrollable(true);
                 for &key in &keys {
                     let view = view.clone();
-                    menu = menu.item(PopupMenuItem::new(field_name_ja(key)).on_click(
+                    menu = menu.item(PopupMenuItem::new(crate::i18n::field_name(key)).on_click(
                         move |_, window, cx| {
                             view.update(cx, |this, cx| {
                                 if !this.editor.saving {
@@ -270,7 +269,7 @@ impl LibraryView {
                             .justify_between()
                             .child(
                                 Checkbox::new("enabled")
-                                    .label(field_name_ja(field.key))
+                                    .label(crate::i18n::field_name(field.key))
                                     .checked(field.enabled)
                                     .disabled(self.editor.saving)
                                     .on_change(cx.listener(
@@ -304,7 +303,7 @@ impl LibraryView {
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let field = &row.field;
-        let title = field_name_ja(&field.name).to_owned();
+        let title = crate::i18n::field_name(&field.name).to_owned();
         let count = self.editor.authors.len();
         let selected = field.author;
         let association = |author: Option<usize>| {

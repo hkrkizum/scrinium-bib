@@ -717,3 +717,33 @@ fn multi_sort_restores_startup_priority_and_protects_the_last_single_rule() -> i
     }
     Ok(())
 }
+
+#[test]
+fn interface_language_is_device_scoped_and_missing_means_japanese() -> io::Result<()> {
+    use crate::i18n::Language;
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let db = root.join("library.sqlite3");
+    let path = root.join("config.toml");
+    let old = "# Legacy\nfont_size = 15\n";
+    fs::write(&path, old)?;
+    let shown = settings_in(root, &db)?;
+    assert_eq!(shown.app.language, Language::Ja);
+    let mut draft = shown.clone();
+    draft.app.language = Language::En;
+    let english = save_in(root, &db, &shown, draft)?;
+    assert_eq!(app_in(root)?.language, Language::En);
+    assert_eq!(
+        fs::read_to_string(root.join("config.toml.before-language"))?,
+        old
+    );
+    assert!(!fs::read_to_string(library_path(&db))?.contains("language"));
+    let transfer = root.join("preferences.toml");
+    export(&transfer, &english)?;
+    assert_eq!(import(&transfer)?.app.language, Language::En);
+    save_in(root, &db, &english, shown)?;
+    assert!(!fs::read_to_string(&path)?.contains("language"));
+    fs::write(&path, "language = 'unknown'\n")?;
+    assert!(app_in(root).is_err());
+    Ok(())
+}

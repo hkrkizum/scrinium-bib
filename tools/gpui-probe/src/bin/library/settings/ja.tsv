@@ -113,3 +113,6 @@ prefs-working	処理中…
 prefs-restored	保存済みの設定に戻しました。
 prefs-styles	出力スタイル
 prefs-styles-tip	別のウィンドウで書式と誌名辞書を管理します。ここで編集中の設定はそのまま残ります。
+prefs-language	表示言語 / Language
+prefs-lang-ja	日本語
+prefs-lang-en	English

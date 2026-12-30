@@ -52,7 +52,23 @@ def exercise_commands(desktop):
         close_editor()
 
     with desktop.start(path=desktop.db):
-        desktop.key("ctrl+k", "Escape", "ctrl+k", "ctrl+f")
+        # The status strip changes on the first stroke and reverts on Esc.
+        def strip():
+            return desktop.pixels(130, 871, 120, 14)
+
+        idle = strip()
+        desktop.key("ctrl+k")
+        desktop.wait("pending chord in status bar", lambda: min(strip()) < 120)
+        desktop.key("Escape")
+        desktop.wait("cleared chord in status bar", lambda: strip() == idle)
+        desktop.key("ctrl+shift+p")
+        desktop.wait("find in command palette", picker)
+        desktop.type("search find focus")
+        desktop.key("Return")
+        desktop.wait(
+            "search focus confirmed in status bar",
+            lambda: not picker() and min(desktop.pixels(84, 871, 55, 14)) < 120,
+        )
         desktop.type("persisted")
         desktop.key("ctrl+k", "ctrl+f", "ctrl+c")
         desktop.wait(

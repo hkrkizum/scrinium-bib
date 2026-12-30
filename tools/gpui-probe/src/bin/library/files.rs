@@ -30,12 +30,7 @@ use reference_storage::{
 };
 
 pub(super) fn text(key: &'static str) -> &'static str {
-    include_str!("files-ja.tsv")
-        .lines()
-        .chain(include_str!("files/integrity-ja.tsv").lines())
-        .filter_map(|line| line.split_once('\t'))
-        .find_map(|(name, value)| (name == key).then_some(value))
-        .unwrap_or(key)
+    crate::i18n::files(key).unwrap_or(key)
 }
 
 pub(super) fn cleanup_warning(count: usize) -> String {
@@ -880,6 +875,15 @@ impl Render for Files {
 
 /// Open attachments for a fixed selection or audit links without a selection.
 pub(super) fn open_files(db: PathBuf, selected: Option<ReferenceId>, cx: &mut App) {
+    open_for_library(db, selected, None, cx);
+}
+
+pub(super) fn open_for_library(
+    db: PathBuf,
+    selected: Option<ReferenceId>,
+    owner: Option<gpui::WeakEntity<crate::LibraryView>>,
+    cx: &mut App,
+) {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
@@ -917,6 +921,9 @@ pub(super) fn open_files(db: PathBuf, selected: Option<ReferenceId>, cx: &mut Ap
             panel
         })
     });
+    if let Some(owner) = owner {
+        return crate::feedback::observe_window(owner, crate::commands::Action::Files, opening, cx);
+    }
     cx.spawn(async move |_| {
         if opening.await.is_err() {
             eprintln!("File window unavailable.");

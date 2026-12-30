@@ -1,0 +1,42 @@
+import-mismatch	PDF mismatches among missing files
+import-mismatch-action	. Check the original and saved PDFs.
+preset-create	Save as
+preset-new	New name
+preset-save	Save
+preset-rename	Rename
+preset-update	Update
+preset-delete	Delete
+preset-update-confirm	Overwrite
+preset-delete-confirm	Delete
+preset-empty	No saved items
+preset-select	Select to load
+preset-saved	Saved
+preset-deleted	Deleted
+preset-unavailable	Could not load settings. Check the file.
+preset-write-error	Could not save. Check location and settings.
+preset-stale	Changed elsewhere. Reopen this window.
+preset-duplicate	Name in use. Enter another name.
+preset-name-error	Use 1 to 120 characters on one line.
+profile-title	Import profile
+profile-source-error	Use 1 to 512 characters on one line for the source.
+profile-root-error	Use a full path to the attachment folder or leave blank.
+profile-root-review	Review the saved attachment folder.
+profile-root-confirm	Use this folder
+profile-root-skip	No attachments
+profile-invalid	Check the import profile format.
+profile-backup-error	Import cancelled because the backup failed. Check backup location and settings.
+profile-root-foreign	Choose a local folder on this device.
+lookup-open	Look up DOI or PMID
+lookup-guide	Enter a DOI or PMID to see the destination and identifier before sending.
+lookup-hint	DOI, PMID, doi.org or PubMed article URL
+lookup-host	Destination
+lookup-value	Identifier
+lookup-bad-id	Enter a single DOI or PMID without search terms.
+lookup-privacy	Send and preview transmits only the identifier. Your references and attachments stay local. Review changes before saving.
+lookup-back	Back to file import
+lookup-fetch	Send and preview
+lookup-busy	Retrieving reference...
+lookup-error	Could not retrieve reference. Check connection and retry.
+lookup-not-found	Reference missing. Check identifier and destination.
+lookup-later	Rate limit reached. Try again later.
+lookup-invalid	Could not verify response format, size, count or identifier. Nothing was added.

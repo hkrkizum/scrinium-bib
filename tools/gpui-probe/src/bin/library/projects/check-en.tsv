@@ -1,0 +1,34 @@
+manuscript-check	Check manuscript
+manuscript-help	Select .qmd files or enter one path per line relative to the bibliography folder.
+manuscript-source	Select chapters and settings
+manuscript-hint	e.g. index.qmd (also select _quarto.yml if needed)
+manuscript-picker-error	Cannot open file picker. Enter paths above.
+manuscript-invalid	Select at least one .qmd file and any required .yml or .yaml files.
+manuscript-scan	Checking…
+manuscript-selected	Only the selected files are read. Manuscript and bibliography stay unchanged.
+manuscript-time	Checked at
+manuscript-cited	In text
+manuscript-unknown	Unknown keys
+manuscript-unused	Bibliography only
+manuscript-line	Line {line}
+manuscript-nocite	nocite directive
+manuscript-all	nocite includes the entire bibliography.
+manuscript-partial	Some checks failed. Bibliography-only entries cannot be confirmed.
+manuscript-inputs	Files checked
+manuscript-omitted	Needs review
+manuscript-close	Close
+manuscript-key-copied	Citation key copied.
+manuscript-times	×
+manuscript-positions	Citation locations
+manuscript-occurrences	Key occurrences
+manuscript-distinct	Unique keys
+manuscript-scanned	Scan complete
+manuscript-incomplete	Scan incomplete
+manuscript-confirmed	Bibliography matches
+manuscript-unverified	Check bibliography path
+manuscript-unrendered	Rendering unverified
+manuscript-different	Different bibliography
+manuscript-matches	Matching path
+manuscript-unsupported	Unknown path
+manuscript-no-target	Check the bibliography setting.
+manuscript-unspecified	No bibliography specified

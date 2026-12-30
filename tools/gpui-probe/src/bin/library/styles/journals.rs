@@ -10,18 +10,11 @@ use gpui::{Context, Window, prelude::*, px};
 use gpui_kit::component::WindowExt as _;
 use reference_citation::{Error, Warning};
 use reference_domain::Reference;
-use std::{collections::HashMap, sync::LazyLock};
 
 type Result<T> = std::result::Result<T, &'static str>;
 
 fn label(key: &'static str) -> &'static str {
-    static TEXT: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| {
-        include_str!("journals/ja.tsv")
-            .lines()
-            .filter_map(|line| line.split_once('\t'))
-            .collect()
-    });
-    TEXT.get(key).copied().unwrap_or(key)
+    crate::i18n::journals(key).unwrap_or(key)
 }
 
 /// Apply the current device policy to temporary renderer inputs only.

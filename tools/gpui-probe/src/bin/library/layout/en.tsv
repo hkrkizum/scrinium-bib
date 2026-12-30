@@ -1,0 +1,17 @@
+resize-sidebar	Drag to resize sidebar
+collapse-sidebar	Collapse sidebar
+expand-sidebar	Expand sidebar
+collapse-inspector	Collapse details
+expand-inspector	Expand details
+side-open	Open group
+side-add	Add to checked references
+side-remove	Remove from checked references
+side-restore	Restore checked references
+side-views	Manage saved views...
+side-search	Advanced and saved searches...
+side-first	Move to top
+side-up	Move up
+side-down	Move down
+side-last	Move to bottom
+side-reset-tags	Sort tags by name
+side-reset-collections	Sort collections by name

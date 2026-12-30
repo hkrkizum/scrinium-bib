@@ -1,0 +1,22 @@
+verify	Verify backup
+verify-hint	Compare the latest full backup with your current PDFs.
+verify-running	Verifying the latest full backup...
+verify-none	This library has no full backup to verify.
+verify-date	Last destination check
+verify-valid	Backup verified.
+verify-invalid	Some files are missing, damaged or unreadable. Check the backup folder.
+verify-unavailable	Unable to open the backup folder. Check the connection and retry.
+verify-next	All current PDFs match. You can test a restore to another folder.
+verify-live-warning	Some PDFs are missing from the backup or could not be verified. Check attachments. Affected
+review-stale	Contents changed. Review the latest results before continuing.
+missing-rows	Excluded PDFs (reference ID, attachment ID, SHA-256 prefix, name)
+unknown	Unrecorded
+missing-more	Newly missing
+missing-less	No longer missing
+missing-change	The backup source or restore options changed.
+missing-rest	Plus
+checkpoints	Latest 3 pre-operation backups protected separately from scheduled backups
+generation-prune	May be removed
+generation-keep	Keep
+generation-list	Automatic backups, newest first. This estimates what would be kept after another pre-operation backup. The destination is verified before cleanup.
+generation-select	Restore from this backup

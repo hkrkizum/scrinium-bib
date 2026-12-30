@@ -1,0 +1,22 @@
+batch-open	Batch export...
+batch-title	Select references to export
+batch-hint	Choose a source to preview its references. Your list selection stays unchanged.
+batch-order	For collections and saved searches
+batch-bound	Up to 1,000 references at a time
+batch-text	Uses the current search criteria.
+batch-scope	Searches within the current list.
+batch-unfiltered	No search criteria
+batch-no-collections	Create a collection in the left sidebar.
+batch-no-searches	Save a search in Advanced search.
+batch-read	Could not read references. Reopen the library.
+batch-settings	Could not read saved searches and views. Check library settings.
+batch-invalid	Invalid query. Edit it in Advanced search.
+batch-limit	More than 1,000 references. Narrow your search and try again.
+batch-empty	No matching references. Check the scope, search criteria and PDF filter.
+batch-changed	List or export settings changed. Reopen Batch export.
+batch-loading	Loading saved searches and views...
+batch-searching	Finding references...
+batch-view-hint	Uses the view's filters and sort order.
+batch-view-scope	Trash views are excluded.
+batch-no-views	Save the current view in Saved views.
+batch-unbound	The name alone cannot identify this older selection. Choose the saved search or view again.

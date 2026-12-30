@@ -1,0 +1,123 @@
+window	Manage attachments
+attachments	Attachments
+work	Reference
+none	Select a reference to attach a PDF.
+empty	No attachments yet.
+main	Full text
+supplement	Supplement
+other	Other
+managed	Library copy
+external	External link
+add	Choose PDF
+panel-add	Add PDF
+panel-main	Copy to the library as full text.
+panel-supplement	Copy to the library as a supplement.
+panel-manage	Manage
+panel-add-failed	Unable to attach the PDF. Check the file and destination.
+drop	Drop a PDF here
+missing	Missing
+open	View
+system	Open in default app
+refresh	Apply changes
+relink	Relink
+relink-title	The PDF differs from the original
+relink-managed-warning	The library copy has changed or you selected a different PDF. Choose Keep both to use the new PDF and keep the existing copy under Other. Save old copy as leaves the link unchanged.
+relink-different-warning	The selected PDF differs from the original. Check the contents before switching. Both external files will remain on disk.
+relink-confirm	Use new PDF
+relink-keep	Keep both
+relink-save	Save old copy as
+relink-saved	Saved the library copy under a new name. The link is unchanged.
+relink-preserved	Switched to the new PDF and kept the old copy under Other.
+relink-save-error	Unable to save the old copy. Reload, check the file and try a new PDF name in a different folder.
+remove	Detach
+remove-title	Detach this file from the reference?
+remove-managed	This permanently deletes the library copy. The original file stays on disk.
+remove-link	This removes the link. The external file stays on disk.
+remove-confirm	Detach file
+remove-failed	Unable to detach the file. Reload and check the attachment.
+cancel	Cancel
+removed	File detached.
+reload	Reload
+review	External links and missing files
+review-back	Back to attachments
+reviewing	Checking attachments across the library...
+review-failed	Unable to load attachments. Check the library.
+review-hint	Select a citation key to see attachments. Restore references in Trash before opening them.
+review-empty	No external links or missing files.
+broken-link	Broken link
+preserve	External link
+trash	Trash
+copy-path	Copy path
+backup-title	Backup and restore
+current-db	Current library
+auto-location	Automatic backup folder
+full-location	Last full backup folder
+original	Original name
+last-auto	Last automatic backup
+last-full	Last full backup
+unprotected	PDFs without a backup (estimated from records)
+never	Never
+disabled	Off
+unconfigured	No folder set
+offline	 (destination unavailable)
+full-reminder	Select Backup in the toolbar to create a full backup with PDFs.
+auto-failed	Automatic backup failed. Check the folder and available space.
+full-title	Full backup
+status-loading	Checking previous backups and PDFs...
+status-unavailable	Backup history unavailable.
+save-hint	Choose an empty folder for all references, including Trash, settings, library copies and linked PDFs.
+restore-hint	Select an extracted backup and an empty destination. Leave Original database blank to check the current library for PDFs.
+original-db	Original database (optional)
+rescue	Full backup for missing PDFs (optional)
+choose-dir	Browse
+directory-failed	Unable to open the folder picker. Enter a path.
+absolute	Enter absolute paths for the destination and all required fields.
+restore-links	Prefer original links
+link-hint	PDFs are restored as library copies by default. Original links are restored only when the files match.
+zip-option	Also create a ZIP
+zip-hint	The ZIP will appear next to the backup folder. Extract it before restoring.
+preflight	Review
+preflight-busy	Checking the files and destination...
+preflight-failed	Check that the destination is empty, the ZIP name is available and the source files are readable.
+write-failed	Operation failed. Check for changed files, free space and the automatic backup folder.
+auto-source	Automatic backup. PDFs will come from original files or a full backup.
+legacy-source	Legacy backup. External links use the original paths.
+restore-summary	Restore summary
+save-summary	Backup summary
+needed	Estimated space needed
+free	Free space
+space-short	Not enough free space.
+partial-restore-warning	Some PDFs are unavailable. If you continue, these attachments will be marked as missing.
+partial-save-warning	Some PDFs are missing or have changed. Relink them or continue without them.
+restore-partial	Restore without missing PDFs
+save-partial	Back up available PDFs only
+restore-confirm	Restore
+save-confirm	Create full backup
+restoring	Restoring to a new folder...
+saving	Creating and verifying the backup...
+partial-saved	Partial backup complete
+partial-restored	Partial restore complete
+history-failed	. Unable to update backup history.
+zip-saved	. ZIP created.
+zip-failed	. Folder saved. ZIP creation failed.
+backup	Backup
+restore	Restore elsewhere
+source	Choose backup folder
+target	Choose empty backup folder
+restore-target	Choose empty restore folder
+choose	Choose a file or folder.
+busy	Working...
+failed	Operation failed. Check the file and destination.
+picker-failed	Unable to open the file picker.
+updated	Changes saved.
+checked	File verified and record updated.
+added	Added
+errors	Failed
+saved	Backup complete
+restored	Restore complete
+unit	 total
+hint	Select Apply changes after editing in another app.
+panel-one	Drop one PDF at a time.
+panel-drop	Drop a PDF here to attach the full text
+panel-path-hint	Full path to PDF
+panel-no-picker	Unable to open the file picker. Paste a path or drop a PDF here.

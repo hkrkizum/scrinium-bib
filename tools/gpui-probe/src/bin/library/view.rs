@@ -19,7 +19,6 @@ use gpui_kit::{
         input::{Input, Textarea},
         menu::{DropdownMenu as _, PopupMenuItem},
         select::Select,
-        tooltip::Tooltip,
         v_flex,
     },
 };
@@ -129,19 +128,13 @@ fn header(
                         })),
                 ),
         )
-        .child(h_flex().flex_1().min_w_0().justify_center().map(|bar| {
-            if let Some(message) = view.shortcuts.waiting() {
-                bar.child(
-                    div()
-                        .text_color(rgb(ACCENT))
-                        .text_sm()
-                        .truncate()
-                        .child(message),
-                )
-            } else {
-                bar.child(view.project_menu(window, cx))
-            }
-        }))
+        .child(
+            h_flex()
+                .flex_1()
+                .min_w_0()
+                .justify_center()
+                .child(view.project_menu(window, cx)),
+        )
         .child(
             h_flex()
                 .gap_1()
@@ -699,25 +692,7 @@ impl LibraryView {
                                 .child(format!("{count} {}", label("selected"))),
                         )
                     })
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .when_some(self.results.notice, |d, msg| {
-                                let message = crate::styles::text::label(msg);
-                                d.child(
-                                    div()
-                                        .id("list-notice")
-                                        .truncate()
-                                        .text_size(px(12.))
-                                        .text_color(rgb(MUTED))
-                                        .child(message)
-                                        .tooltip(move |window, cx| {
-                                            Tooltip::new(message).build(window, cx)
-                                        }),
-                                )
-                            }),
-                    )
+                    .child(div().flex_1().min_w_0())
                     .child(self.pdf_menu(cx)),
             )
             .child(
@@ -1087,5 +1062,6 @@ impl Render for LibraryView {
                         body.child(self.right_panel(window, cx))
                     }),
             )
+            .child(self.status_bar(cx))
     }
 }

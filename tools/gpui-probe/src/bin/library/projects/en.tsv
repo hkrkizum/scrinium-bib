@@ -1,0 +1,153 @@
+project-target	Active project
+project-none	None
+project-off	None (copy only)
+project-busy	Preparing
+project-error	Needs review
+project-reload	Reload active project
+project-new	New project…
+project-new-button	New project
+project-copy-help	Add to bibliography and copy citation
+project-title	Create Quarto project
+project-help	“Copy citation” also adds references to this project's bibliography.
+project-caption	Project name
+project-example	e.g. Exercise and cognition review
+project-path	Save a new bibliography alongside the manuscript
+project-path-hint	Browse or enter an absolute file path
+project-eid-note	Use CSL JSON if the article number (eid) is missing
+project-yaml-help	Add these lines to the manuscript YAML. Your manuscript stays unchanged.
+project-yaml	Copy YAML
+project-create	Create and activate
+project-created	Project created. Use “Copy citation” to add references.
+project-switched	Active project changed.
+project-added	Added to bibliography and copied citation.
+project-again	Copied citation for a reference already in the project.
+project-name	Choose a unique name of 1–100 characters.
+project-changed	The active project changed. Reload and try again.
+project-key	Check for changed or duplicate citation keys and incomplete metadata.
+project-limit	A project can hold up to 1,000 references.
+project-side	Projects
+project-tab	Bibliography
+project-detail	Reference details
+project-browse-tab	Open bibliography
+project-use	Make active
+project-here	Active project
+project-add-selection	Add selection
+project-remove	Remove from bibliography
+project-check-diff	Review and retry
+project-auto-on	Auto-update on
+project-auto-off	Auto-update off
+project-pending	Update pending
+project-apply	Update bibliography
+project-applied	Bibliography updated.
+project-unchanged	Bibliography is up to date.
+project-diff	Review bibliography changes
+project-excerpt	First change
+project-confirm-remove	Remove from this bibliography? Citations in the text and library records will remain.
+project-locator	Copy with page, chapter or section
+project-one	Select one reference.
+project-invalid-page	Enter a page, page range, chapter (chap. 3) or section (sec. 2.1).
+project-find	Select in list
+project-outside	This reference is outside the current results. Clear the filters.
+project-prev	Previous
+project-next	Next
+project-empty	Select references in the list to add them here.
+project-copy-key	Copy in-text citation
+project-original	Existing
+project-existing	Use existing bibliography…
+project-existing-title	Create project from bibliography
+project-existing-help	Existing entries are protected. Only entries added by this project will be updated.
+project-existing-path	Choose a .json or .bib file, or scan a .qmd or _quarto.yml
+project-seed-invalid	Choose a UTF-8 CSL JSON array or Bib file. Check format, duplicate keys and size (max 32 MiB).
+project-inspect	Inspect bibliography
+project-adopt	Use bibliography
+project-seed-help	The file stays unchanged on setup. New entries will be appended.
+project-candidates	Choose a match
+project-no-candidates	No local bibliography found. Specify the file path directly.
+project-existing-button	Use existing bibliography
+project-new-file	New file
+project-proof	Proofreading. Review and apply changes in the Bibliography tab.
+project-frozen	The submission bibliography is frozen. Switch to Writing to edit it.
+project-moved-conflict	Choose a file with identical contents at a location that is not in use.
+phase-settings	Bibliography status and location
+phase-writing	Writing
+phase-proof	Proofreading
+phase-archive	Archived
+phase-writing-help	Copying a citation updates the bibliography. Automatic corrections are optional.
+phase-proof-help	Review and approve each change. Automatic corrections will be disabled.
+phase-archive-help	Freeze the current bibliography. Return to Writing to make changes.
+phase-apply	Change status
+phase-move	Check new location
+phase-move-help	Choose a moved or copied bibliography. The new location is used only if its contents match the last export.
+phase-move-apply	Use this location
+phase-move-error	Enter an absolute path to the new location.
+phase-move-note	No files are moved or deleted. Check the manuscript's bibliography setting.
+project-word-title	Create project from manuscript
+project-word-mode	Manuscript
+project-word-start	Use manuscript…
+project-word-choose	Choose manuscript (DOCX or ODT)
+project-word-help	Select a manuscript saved in Word (DOCX) or LibreOffice Writer (ODT).
+project-word-path	Editable manuscript (.docx or .odt)
+project-word-hint	Browse or enter an absolute file path
+project-word-note	Paste the placeholders, save the manuscript, then open the preview from Active project.
+project-syntax-edit	Citation placeholders…
+project-syntax-title	Citation placeholders
+project-syntax-standard	Scrinium
+project-syntax-pandoc	Pandoc
+project-syntax-custom	Custom
+project-syntax-open	Opening delimiter
+project-syntax-close	Closing delimiter
+project-syntax-sample	Copy example
+project-syntax-note	Only the selected syntax will be recognized. This setting leaves the manuscript unchanged. Update existing placeholders manually.
+project-syntax-error	Use 1–16 characters with different first symbols, e.g. {{ and }} or 【 and 】. Avoid spaces, @, commas and semicolons.
+project-syntax-save	Save
+project-syntax-saved	Citation placeholder syntax saved for this project.
+project-word-path-error	Cannot open the manuscript. Choose a .docx or .odt file and check permissions and document protection.
+project-document-unsupported	Unsupported content. Check tracked changes, protection, external links and special fields.
+project-document-large	The manuscript is too large or has too many elements.
+project-document-invalid	Cannot read the file structure. Open it in Word or Writer and save a new copy.
+project-word-managed	This file contains managed citations from an older extension. Choose a manuscript with placeholders. Open formatted DOCX files from Citations.
+project-word-copy	Add reference and copy placeholder
+project-word-added	Added reference and copied the placeholder for your manuscript.
+project-word-open	Manuscript preview…
+project-word-active	Choose “Make active” to analyze and format the manuscript.
+project-word-diff	Review reference changes
+project-word-excerpt	Citation key changes
+project-word-apply	Update references
+project-word-applied	Project references updated. The manuscript is unchanged.
+project-word-unchanged	References already added.
+project-word-group-limit	Copy up to 20 references per placeholder. Split the selection.
+project-word-length	Placeholder too long. Split the citation or use shorter keys.
+project-word-metadata	Some metadata cannot be used. Check titles and author names for line breaks and length.
+project-syntax-paragraph	Paragraph
+project-syntax-plain	Plain text
+project-syntax-malformed	Syntax error
+project-syntax-effects	Citation recognition will change.
+project-syntax-sites	 locations (paragraph and character, current → new)
+project-syntax-confirm	Apply changes
+project-syntax-unreadable	Cannot check the saved manuscript. Verify the file and citation locations.
+project-syntax-stale	The manuscript changed. Press Save again to review the changes.
+project-stale-keys	References were deleted or their keys changed. Check Trash and reference details.
+repair-title	Review and repair citations
+repair-issues	Needs review
+repair-all	All
+repair-plan	Planned changes
+repair-no-project	Select an active project before checking citations.
+repair-positions	Citation locations
+repair-mentions	Key occurrences (including nocite)
+repair-no-input	Only the bibliography is checked. Usage in the text is unknown.
+repair-partial	Cannot verify the manuscript syntax or bibliography path. Check the manuscript and try again.
+repair-review	Review changes
+repair-empty	No matching items.
+repair-stale	Broken link
+repair-find	Find match
+repair-target	Manuscript key
+repair-hint	Key, title, author, DOI, PMID
+repair-query	Enter a more specific search term.
+repair-search	Search
+repair-assign	Link
+repair-none	No matches. Change the search or add or restore the reference in the library.
+repair-reset	Defer
+repair-discard	Discard changes
+repair-back	Back
+project-conflicting-keys	Conflicting keys or multiple keys for one reference. Check the manuscript citations.
+repair-unsaved	Changes are pending. Press Esc again to discard them and close.

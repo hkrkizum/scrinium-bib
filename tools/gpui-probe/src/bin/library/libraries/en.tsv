@@ -1,0 +1,41 @@
+library-manager	Manage libraries
+library-choose	Choose library
+library-open	Existing library
+library-open-now	Open
+library-create	New library
+library-create-now	Create and open
+library-relocate	Move library
+library-relocate-now	Copy and verify
+library-switch	Switch
+library-current	In use
+library-reveal	Show folder
+library-path	Library file path
+library-folder	Empty destination folder
+library-browse	Browse
+library-recent	Recent libraries
+library-open-hint	Choose an existing database.
+library-create-hint	Choose a new file name. Existing files are preserved.
+library-relocate-hint	Copy references, settings and managed PDFs into a new empty folder and verify the copy. External files stay in place. The original is kept for recovery.
+library-working	Checking library...
+library-copying	Copying and verifying...
+library-invalid	Cannot open library. Check location, permissions and format.
+library-snapshot	Open or create a library, then use Backup in the toolbar to restore this snapshot to another location.
+library-missing	Library missing. Choose an existing file or create a new one.
+library-conflict	Matching file or data exists. Choose another name.
+library-create-error	Could not create. Check location and permissions.
+library-relocate-error	Copy or verification failed. Check the empty destination and managed PDFs.
+library-copied	Copy verified. The original is kept for recovery. Later edits will not sync.
+library-work-count	References
+library-managed-count	Managed PDFs
+library-link-count	External links
+library-missing-count	Unresolved
+library-in-use	Finish drafts and pending tasks, then close other windows.
+library-relaunch-error	Switch failed. You can keep using this library.
+library-switch-hint	Switching closes this window and restarts with the selected library.
+library-picker-error	Picker unavailable. Enter path directly.
+library-config-error	Startup settings unavailable. Choose a library.
+library-index-verify	Check and repair search index
+library-index-verifying	Checking and repairing search index...
+library-index-verified	Search index verified.
+library-index-repaired	Search index rebuilt and verified.
+library-index-verify-failed	Could not verify search index. Check the library.

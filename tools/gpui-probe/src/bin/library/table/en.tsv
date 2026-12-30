@@ -1,0 +1,24 @@
+table-horizontal	Scroll horizontally
+column-up	Move column left
+column-down	Move column right
+column-shrink	Narrow column
+column-grow	Widen column
+column-resize	Resize column
+sort-editor	Sort by multiple columns
+sort-editor-help	Compare from top to bottom, breaking ties with the next column. Blanks come last.
+sort-shortcut	Shift-click a column heading to add or reverse a rule.
+sort-add	Add rule
+sort-change	Reverse direction
+sort-up	Raise priority
+sort-down	Lower priority
+sort-remove	Remove rule
+sort-reset	Reset to date added
+sort-apply	Apply
+sort-only-up	Sort ascending only
+sort-only-down	Sort descending only
+sort-add-up	Add ascending
+sort-add-down	Add descending
+sort-level	Priority
+sort-reverse-all	Reverse all
+sort-short-year	Year
+sort-short-type	Type

@@ -1,14 +1,7 @@
-//! Japanese labels used by the output style manager.
-use std::{collections::HashMap, sync::LazyLock};
+//! Localized labels used by the output style manager.
 
 fn lookup(key: &str) -> Option<&'static str> {
-    static TEXT: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| {
-        include_str!("view/ja.tsv")
-            .lines()
-            .filter_map(|line| line.split_once('\t'))
-            .collect()
-    });
-    TEXT.get(key).copied()
+    crate::i18n::styles(key)
 }
 
 /// Resolve a style control or a shared library caption.

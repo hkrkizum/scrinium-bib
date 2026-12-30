@@ -28,7 +28,7 @@ def exercise_projects(desktop):
             raise AssertionError(f"Wrong project bibliography: {rows}")
 
     def notice():
-        return min(desktop.pixels(483, 95, 100, 16)) < 150
+        return min(desktop.pixels(114, 870, 116, 16)) < 150
 
     with desktop.start(path=desktop.db):
         first_row()
@@ -82,7 +82,7 @@ def exercise_projects(desktop):
         # Wait for a fresh status message, so a still-in-flight copy cannot
         # pass just because the clipboard and file have not changed yet.
         desktop.key("Home")
-        desktop.wait("clear list notice", lambda: not notice())
+        desktop.wait("clear previous status", lambda: not notice())
         manual = b'[{"id":"manual"}]'
         target.write_bytes(manual)
         desktop.copy("untouched")

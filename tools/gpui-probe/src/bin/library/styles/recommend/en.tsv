@@ -1,0 +1,17 @@
+title	Find a style from a journal example
+hint	Paste one citation or bibliography entry, such as [12] or (Smith, 2024).
+local	Compares your example with one reference formatted in each local style. Nothing is sent online.
+sample	Sample reference
+work	Selected reference
+rank	Find matches
+more	More matches
+busy	Formatting the reference in each style...
+long	Use up to 4,096 characters for the example.
+failed	Could not load the reference or journal dictionary. Check settings.
+stale	The reference changed. Close this window and try again.
+checked	Compared
+skipped	Could not format
+overview	Closest matches first, based on citation brackets, bibliography punctuation and other details.
+note	Matches are approximate. Check the preview against the journal guidelines.
+select	Preview
+close	Close

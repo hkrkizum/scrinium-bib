@@ -1,0 +1,40 @@
+type-search	Find a type in English or Japanese
+extra-fields	More fields
+extra-add	Add field
+extra-empty	Choose bibliographic fields with Add field.
+extra-config	Field settings
+extra-settings	Suggested fields and order
+extra-prompts	Include empty fields
+extra-reset	Reset defaults
+extra-hide	Collapse fields
+extra-show	Expand fields
+extra-up	Move field up
+extra-down	Move field down
+extra-remove	Remove field
+extra-associate	Author link
+extra-whole	Entire reference
+extra-repeat	Repeat field
+extra-done	Done
+extra-settings-failure	Could not save settings. Applied to this window only.
+extra-settings-hint	Checked fields appear as suggestions. Existing values are preserved.
+detail	Reference details
+preview	Preview
+new-work	New
+resume-edit	Resume editing
+editing-other	Editing another reference
+preview-saved	Showing saved values
+detail-loading	Loading reference...
+detail-failed	Could not load reference. Select it again.
+section-basic	Basics
+section-publication	Publication
+section-ids	IDs and links
+section-contributors	Authors and affiliations
+section-subjects	Keywords and subjects
+section-dates	Dates and history
+section-notes	Notes, funding and rights
+section-other	Other fields
+resize-panel	Drag to resize details
+attachment-failure	Could not add PDF.
+section-source	Journal, DOI and PMID
+fold-all	Collapse all
+unfold-all	Expand all

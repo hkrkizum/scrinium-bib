@@ -10,7 +10,6 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{InputEvent, Textarea, TextareaState},
-    notification::Notification,
     tooltip::Tooltip,
     v_flex,
 };
@@ -87,13 +86,12 @@ impl Snapshot {
                 kind,
                 key: String::new(),
                 location: format!(
-                    "{} {}{}   {}",
+                    "{} {}   {}",
                     decl.source
                         .file_name()
                         .unwrap_or_default()
                         .to_string_lossy(),
-                    decl.line,
-                    label("manuscript-line"),
+                    label("manuscript-line").replace("{line}", &decl.line.to_string()),
                     target
                 ),
                 file: Some(decl.source.clone()),
@@ -143,9 +141,8 @@ impl Snapshot {
                 kind,
                 key: hit.key.clone(),
                 location: format!(
-                    "{usage}   {}{}   {}",
-                    hit.line,
-                    label("manuscript-line"),
+                    "{usage}   {}   {}",
+                    label("manuscript-line").replace("{line}", &hit.line.to_string()),
                     hit.file.file_name().unwrap_or_default().to_string_lossy()
                 ),
                 file: Some(hit.file.clone()),
@@ -251,7 +248,7 @@ impl Snapshot {
                             .on_click(move |_, window, cx| {
                                 style_clipboard::plain(key.clone(), cx);
                                 window.push_notification(
-                                    Notification::success(label("manuscript-key-copied"))
+                                    crate::feedback::Toast::success(label("manuscript-key-copied"))
                                         .id::<super::ProjectCopy>(),
                                     cx,
                                 );

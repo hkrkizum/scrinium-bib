@@ -14,10 +14,9 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent, InputState},
-    notification::Notification,
     v_flex,
 };
-use reference_domain::{Author, Bibliography, ReferenceId, field_name_ja};
+use reference_domain::{Author, Bibliography, ReferenceId};
 use reference_import::Format;
 use reference_storage::{
     StorageError,
@@ -72,9 +71,9 @@ pub(super) fn open_import(db: PathBuf, library: &Window, cx: &mut Context<Librar
         };
         if let Some((title, message)) = notice {
             let toast = match title {
-                "import-done" => Notification::success(message),
-                "import-incomplete" => Notification::error(message),
-                _ => Notification::warning(message),
+                "import-done" => crate::feedback::Toast::success(message),
+                "import-incomplete" => crate::feedback::Toast::error(message),
+                _ => crate::feedback::Toast::warning(message),
             };
             // Do not let a foreground import window hide a five-second toast.
             let active = window.is_window_active();
@@ -95,12 +94,7 @@ pub(super) fn open_import(db: PathBuf, library: &Window, cx: &mut Context<Librar
         window.set_window_title(label("import-title"));
         cx.new(|cx| ImportView::new(db, events, window, cx))
     });
-    cx.spawn(async move |_, _| {
-        if task.await.is_err() {
-            eprintln!("Import window unavailable.");
-        }
-    })
-    .detach();
+    crate::feedback::observe_window(cx.weak_entity(), crate::commands::Action::Import, task, cx);
 }
 
 // First option is the default. Only an explicit decision may replace a record.
@@ -643,7 +637,10 @@ fn summary(row: &Summary) -> Div {
 /// Readable field names and grouped repeated values for side-by-side review.
 pub(super) fn fields(work: &Bibliography) -> BTreeMap<String, String> {
     let mut values = BTreeMap::new();
-    values.insert(label("type").into(), work.kind.name_ja().into());
+    values.insert(
+        label("type").into(),
+        crate::i18n::kind_name(work.kind).into(),
+    );
     values.insert(label("title").into(), work.title.clone());
     for (i, author) in work.authors.iter().enumerate() {
         let name = match author {
@@ -666,7 +663,7 @@ pub(super) fn fields(work: &Bibliography) -> BTreeMap<String, String> {
         }
     }
     for field in &work.metadata {
-        let mut name = field_name_ja(&field.name).to_owned();
+        let mut name = crate::i18n::field_name(&field.name).to_owned();
         if let Some(i) = field.author {
             name = format!("{name} ({} {})", label("author"), i + 1);
         }

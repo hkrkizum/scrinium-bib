@@ -259,7 +259,6 @@ import-check-end	RIS の終端記号がありません。文献の区切りを�
 import-check-pmid	異なる PMID が指定されています。
 pdf-search	PDF 内を検索
 pdf-find	次の一致ページ
-pdf-no-text	このページから文字を抽出できません。
 pdf-no-match	一致するページはありません。
 pdf-finding	検索中…
 pdf-prev	前のページ

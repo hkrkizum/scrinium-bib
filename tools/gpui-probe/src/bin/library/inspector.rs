@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use reference_domain::{Author, Reference, ReferenceId, field_name_ja};
+use reference_domain::{Author, Reference, ReferenceId};
 
 use crate::label;
 
@@ -285,7 +285,11 @@ fn preview_rows(saved: &Reference) -> Vec<Value> {
         }
     };
     add(Section::Basic, label("title"), &work.title);
-    add(Section::Basic, label("type"), work.kind.name_ja());
+    add(
+        Section::Basic,
+        label("type"),
+        crate::i18n::kind_name(work.kind),
+    );
     let key = saved.citation_key.as_str();
     add(Section::Basic, label("key"), key);
     let alias = reference_citation::quarto::citation_key(key);
@@ -309,7 +313,7 @@ fn preview_rows(saved: &Reference) -> Vec<Value> {
         }
     }
     for field in &work.metadata {
-        let mut name = field_name_ja(&field.name).to_owned();
+        let mut name = crate::i18n::field_name(&field.name).to_owned();
         if let Some(index) = field.author {
             name.push_str(&format!(
                 " / {} {}",

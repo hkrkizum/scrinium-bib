@@ -4,23 +4,14 @@ use reference_citation::{
     editor::{Layout, Options},
     layout::{self, Layouts, Slot},
 };
-use std::{
-    collections::{HashMap, VecDeque},
-    sync::LazyLock,
-};
+use std::collections::VecDeque;
 
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
 
 pub(super) fn label(key: &str) -> &'static str {
-    static LABELS: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| {
-        include_str!("ja.tsv")
-            .lines()
-            .filter_map(|line| line.split_once('\t'))
-            .collect()
-    });
-    LABELS.get(key).copied().unwrap_or("?")
+    crate::i18n::editor(key).unwrap_or("?")
 }
 
 pub(super) const PAGE_RANGES: &[(&str, &str)] = &[

@@ -10,24 +10,14 @@ use gpui_kit::component::{
 };
 use reference_citation::{RichText, catalog::Catalog, similarity};
 use reference_domain::Reference;
-use std::{
-    cell::Cell,
-    collections::HashMap,
-    sync::{Arc, LazyLock},
-};
+use std::{cell::Cell, sync::Arc};
 
 use super::{contract::Manager, journals, model};
 
 const BATCH: usize = 64;
 
 fn label(key: &'static str) -> &'static str {
-    static TEXT: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| {
-        include_str!("recommend/ja.tsv")
-            .lines()
-            .filter_map(|line| line.split_once('\t'))
-            .collect()
-    });
-    TEXT.get(key).copied().unwrap_or(key)
+    crate::i18n::recommend(key).unwrap_or(key)
 }
 
 struct Row {

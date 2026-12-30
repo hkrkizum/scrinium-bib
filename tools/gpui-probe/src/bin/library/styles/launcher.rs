@@ -161,7 +161,6 @@ impl LibraryView {
         }
         self.style_session.copying = true;
         let ticket = crate::style_clipboard::copies(cx).start();
-        self.results.notice = Some("styles-copying");
         cx.notify();
         let generation = self.query.generation;
         let db = self.database.clone();
@@ -182,9 +181,6 @@ impl LibraryView {
             let _ = view.update(cx, move |this, cx| {
                 this.style_session.copying = false;
                 if !crate::style_clipboard::copies(cx).current(ticket) {
-                    if this.results.notice == Some("styles-copying") {
-                        this.results.notice = None;
-                    }
                     cx.notify();
                     return;
                 }
@@ -317,6 +313,15 @@ impl LibraryView {
                 this.style_session.opening = false;
                 match result {
                     Ok((window, manager)) => {
+                        this.window_result(
+                            if lists {
+                                crate::commands::Action::Lists
+                            } else {
+                                crate::commands::Action::Styles
+                            },
+                            true,
+                            cx,
+                        );
                         this.style_session.active = Some((window, manager.downgrade()))
                     }
                     Err(_) => this.results.notice = Some("styles-open"),

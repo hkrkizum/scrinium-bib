@@ -1,0 +1,11 @@
+feedback-ready	Ready
+feedback-focused	Search field focused
+feedback-registering	New reference form opened
+feedback-editing	Reference editor opened
+feedback-sorted	Showing references in registration order
+feedback-unavailable	This command is unavailable right now
+feedback-requested	Command invoked
+feedback-opened	Opened
+feedback-copy-failed	No citation keys to copy
+feedback-save-blocked	Finish composing the text before saving
+feedback-open-failed	Could not open window

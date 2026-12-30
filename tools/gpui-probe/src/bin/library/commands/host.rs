@@ -4,7 +4,7 @@ use crate::{
     LibraryView, ReferenceId, config, files, imports, label, licenses, selection, unsaved,
 };
 use gpui::{Context, FocusHandle, KeyDownEvent, Keystroke, Task, Window};
-use gpui_kit::component::{WindowExt as _, notification::Notification};
+use gpui_kit::component::WindowExt as _;
 use std::time::{Duration, Instant};
 
 const WAIT: Duration = Duration::from_secs(3);
@@ -48,7 +48,10 @@ impl Shortcuts {
         let keys = config::shortcuts::load().unwrap_or_else(|_| {
             // The component root becomes available after the view is constructed.
             window.on_next_frame(|window, cx| {
-                window.push_notification(Notification::warning(label("cmd-read-failed")), cx);
+                window.push_notification(
+                    crate::feedback::Toast::warning(label("cmd-read-failed")),
+                    cx,
+                );
             });
             Keymap::default()
         });
@@ -181,10 +184,14 @@ impl LibraryView {
     pub(crate) fn execute(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         use super::Action::*;
         self.cancel_chord(cx);
-        if window.has_active_dialog(cx)
-            || window.has_active_prompt()
-            || !self.command_enabled(action, window)
-        {
+        if window.has_active_dialog(cx) || window.has_active_prompt() {
+            return;
+        }
+        self.feedback = None;
+        self.results.notice = None;
+        if !self.command_enabled(action, window) {
+            self.results.notice = Some("feedback-unavailable");
+            cx.notify();
             return;
         }
         match action {
@@ -207,7 +214,16 @@ impl LibraryView {
                     self.begin_edit(id, window, cx);
                 }
             }
-            Save => self.save(cx),
+            Save => {
+                self.save(cx);
+                if !self.editor.saving {
+                    self.results.notice = Some(if self.editor.composing(cx) {
+                        "feedback-save-blocked"
+                    } else {
+                        self.editor.message.unwrap_or("failed")
+                    });
+                }
+            }
             Keys | Cite => self.copy_keys(action == Cite, cx),
             Project | Existing => self.start_project(action == Existing, window, cx),
             Manuscript => self.create_manuscript_project(window, cx),
@@ -226,5 +242,6 @@ impl LibraryView {
             Help => crate::view::shortcuts::open(self, window, cx),
             Palette | Bindings => dialog::open(self, action == Bindings, window, cx),
         }
+        self.dispatched(action, window.has_active_dialog(cx), cx);
     }
 }

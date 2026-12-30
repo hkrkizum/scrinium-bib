@@ -58,7 +58,7 @@ pub(super) struct Session {
     active: Option<(AnyWindowHandle, WeakEntity<Manager>)>,
     once: Option<Choice>,
     opening: bool,
-    copying: bool,
+    pub(super) copying: bool,
 }
 
 impl Session {

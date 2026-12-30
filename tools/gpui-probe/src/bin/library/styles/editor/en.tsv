@@ -1,0 +1,97 @@
+edit	Edit style
+citation	In-text citation
+list	Bibliography
+custom	By type
+undo	Undo
+reset	Reset
+reset-tip	Restore all settings to their values when editing began
+compare	Compare changes
+pending	Click Compare changes to refresh the examples.
+baseline	Check the examples before saving.
+verified	Examples updated with your changes.
+pen	Brackets and separators
+prefix	Prefix
+suffix	Suffix
+delimiter	Delimiter
+separator-cite	Between citations
+separator-list	Between main fields in an entry
+space	Spaces are preserved.
+raise	Superscript
+authors	Shorten author lists
+author-min	Shorten at this many authors
+author-first	Keep first
+author-none	Numeric citations do not show author names.
+author-all	Show all
+author-all-tip	Set both values to 0 to show all authors.
+journal	Journal and links
+short	Use journal abbreviation
+range	Page ranges
+range-auto	Style default
+range-full	Full (142–149)
+range-short	Minimal (142–9)
+range-two	At least two digits (142–49)
+range-15	Chicago 15th edition
+range-16	Chicago 16th edition
+link-default	Shown according to the style's rules.
+unavailable	Unavailable for this style.
+no-doi	DOI (fixed)
+no-url	URL (fixed)
+show-doi	Show DOI
+show-url	Show URL
+type	Reference type
+field	Field to edit
+example-sparse	Show only author, year and title in the example
+custom-help	This example uses a fictional reference of the selected type. Layout changes apply only to this type.
+original	Using the original layout.
+standard	Restore original layout
+add	Add field
+move-up	Move up
+move-down	Move down
+delete	Remove selected field
+conditional	Prefixes and suffixes appear only when the field has a value.
+conditional-example	For example, enter " (" before the issue and ")" after it.
+bad-text	Prefixes, suffixes and delimiters may each have up to 64 characters and no line breaks.
+bad-names	Start at 2–9,999 authors and keep at least one but fewer than that. Set both to 0 to show all.
+bad-custom	Check the type-specific prefixes and suffixes. Use up to 64 characters each and no line breaks.
+composing	Finish composing the text first.
+article-journal	Journal article
+article-newspaper	Newspaper article
+book	Book
+chapter	Book chapter
+paper-conference	Conference paper
+thesis	Thesis
+report	Report
+webpage	Web page
+article	Article
+manuscript	Unpublished manuscript
+software	Software
+patent	Patent
+legal_case	Legal case
+entry-encyclopedia	Encyclopedia entry
+post-weblog	Blog post
+post	Post
+motion_picture	Video
+graphic	Illustration
+document	Document
+song	Song
+author	Author
+editor	Editor
+translator	Translator
+issued	Publication year
+title	Title
+container-title	Journal or book title
+volume	Volume
+issue	Issue
+page	Pages
+publisher	Publisher or university
+publisher-place	Place of publication
+DOI	DOI
+URL	URL
+accessed	Year accessed
+edition	Edition
+ISBN	ISBN
+ISSN	ISSN
+number	Number
+genre	Genre
+example-empty	No fields in this layout match the sample reference. Include a field such as Title.
+example-disabled	All fields in this layout are hidden. Enable them in Bibliography or add another field.

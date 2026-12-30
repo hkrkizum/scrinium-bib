@@ -15,7 +15,7 @@ use std::{
 };
 
 use gpui::{Context, Window};
-use gpui_kit::component::{WindowExt as _, notification::Notification};
+use gpui_kit::component::WindowExt as _;
 use reference_storage::{
     BackupReport, BackupReview, BackupStats, RestoreOptions, SqliteStore, StorageError,
 };
@@ -32,11 +32,7 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 static LAST_INPUT: LazyLock<Mutex<Instant>> = LazyLock::new(|| Mutex::new(Instant::now()));
 
 pub(super) fn word(key: &'static str) -> &'static str {
-    include_str!("backups/ja.tsv")
-        .lines()
-        .filter_map(|line| line.split_once('\t'))
-        .find_map(|(name, value)| (name == key).then_some(value))
-        .unwrap_or(key)
+    crate::i18n::backups(key).unwrap_or(key)
 }
 
 pub(super) fn busy() -> bool {
@@ -355,10 +351,10 @@ pub(super) fn start(db: PathBuf, window: &Window, cx: &mut Context<LibraryView>)
             let notice = match result {
                 Ok(Some(msg)) => {
                     reminded = Some(day);
-                    Notification::warning(msg)
+                    crate::feedback::Toast::warning(msg)
                 }
                 Ok(None) => continue,
-                Err(_) => Notification::error(text("auto-failed")),
+                Err(_) => crate::feedback::Toast::error(text("auto-failed")),
             };
             if view
                 .update_in(cx, |_, window, cx| window.push_notification(notice, cx))

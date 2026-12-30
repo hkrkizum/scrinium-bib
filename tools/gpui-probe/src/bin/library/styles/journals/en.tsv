@@ -1,0 +1,52 @@
+title	Journal dictionary
+stored	Prefer reference
+nlm	NLM
+iso	ISO
+custom	Custom
+variant	Journal abbreviation
+scope	Applies to all libraries on this device. Existing references are unchanged.
+stored-help	Use the reference's abbreviation first, then the dictionary's NLM abbreviation if blank.
+preferred-help	Use the selected dictionary field if available, otherwise use the reference's journal title.
+find	Search journal names, abbreviations or ISSNs
+new	New
+seed	Fill from selection
+sample	Fill from example
+full	Full journal title
+serials	ISSN
+aliases	Aliases
+separator	Use | to separate multiple ISSNs or aliases in each field.
+add	Add row
+update	Update row
+undo	Revert edits
+delete	Delete row
+empty	No matching journals.
+dirty	Apply or revert your edits.
+staged	Unsaved changes. Click Save and reload to apply them.
+saved	Journal dictionary saved.
+save	Save and reload
+cancel	Cancel
+transfer	TSV file
+path	Absolute path (leave blank to browse)
+import	Import
+export	Export
+header	Header order must be title, issn, aliases, nlm, iso, custom.
+picker	Could not open the file picker. Enter an absolute path.
+bad-path	Enter an absolute file path.
+bad-extension	Select a .tsv file.
+bad-header	Check the header and six tab-separated columns.
+bad-file	Select a regular file of 16 MiB or less.
+bad-config	Check journals.toml. The original file is intact.
+bad-row	Enter a full journal title and at least one abbreviation.
+bad-issn	Enter the ISSN in the format 1234-567X.
+duplicate	This journal title and ISSN combination already exists.
+exists	Cannot overwrite an existing file. Choose a different name.
+read-error	Could not read the file as UTF-8.
+write-error	Could not save. Check the destination and free space.
+stale	Another window made changes. Reopen the dictionary.
+ambiguous	Multiple dictionary matches or a title and ISSN mismatch. Using the reference's journal title.
+missing-variant	Requested abbreviation missing from the dictionary. Using the reference's journal title.
+added	To add
+replaced	To update
+rows	row(s)
+exported	Current dictionary exported to TSV.
+busy	Processing...
