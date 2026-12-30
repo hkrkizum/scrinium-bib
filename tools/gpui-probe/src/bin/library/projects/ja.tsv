@@ -127,3 +127,27 @@ project-syntax-confirm	変更を適用
 project-syntax-unreadable	保存済み原稿を照合できません。ファイルと引用位置を確認してください。
 project-syntax-stale	確認後に原稿が変わりました。もう一度保存を押して変更点を確認してください。
 project-stale-keys	削除またはキー変更された文献があります。ごみ箱と文献詳細を確認してください。
+repair-title	引用の点検・一括修復
+repair-issues	要確認
+repair-all	すべて
+repair-plan	変更予定
+repair-no-project	執筆先を選んでから引用を点検してください。
+repair-positions	引用位置
+repair-mentions	キー出現（nocite 含む）
+repair-no-input	書誌の登録のみを点検しています。本文での使用状況は未確認です。
+repair-partial	原稿の記法または書誌の参照先を確認できません。原稿を確認してからやり直してください。
+repair-review	変更内容を確認
+repair-empty	該当する項目はありません。
+repair-stale	参照切れ
+repair-find	対応先を探す
+repair-target	原稿でのキー
+repair-hint	キー，表題，著者，DOI，PMID
+repair-query	検索語をもう少し具体的にしてください。
+repair-search	検索
+repair-assign	対応付け
+repair-none	該当なし。検索語を変えるか，ライブラリで文献を登録・復元してください。
+repair-reset	保留に戻す
+repair-discard	変更を破棄
+repair-back	戻る
+project-conflicting-keys	キーが衝突するか，同じ文献に複数のキーが割り当てられています。原稿の引用先を確認してください。
+repair-unsaved	変更予定が残っています。破棄して閉じる場合はもう一度 Esc を押してください。

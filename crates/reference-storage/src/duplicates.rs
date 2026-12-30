@@ -1,5 +1,8 @@
 //! Explicit duplicate review. Only the current pair loads full bibliographies.
 //! No files are moved, opened or deleted when consolidating attachments.
+//! Undo verifies the bytes before taking the SQLite write lock.
+pub(crate) mod history;
+pub use self::history::Merge;
 use crate::index::{contradictory, identifiers};
 use crate::{
     EditOutcome, Result, SqliteStore, StorageError, check_schema, index, read_records, replace_in,
@@ -147,6 +150,24 @@ pub struct Scan {
 }
 
 impl Scan {
+    /// Number of records sharing the current signal in the original scan.
+    pub fn group_len(&self) -> usize {
+        self.groups.last().map_or(0, Vec::len)
+    }
+
+    /// Skip every member of this group for this scan only, including any
+    /// lower-priority matches. Never enumerate all pairs in a large group.
+    pub fn defer_group(&mut self) {
+        if let Some(group) = self.groups.pop() {
+            let deferred = group.into_iter().collect::<std::collections::HashSet<_>>();
+            for pending in &mut self.groups {
+                pending.retain(|id| !deferred.contains(id));
+            }
+            self.i = 0;
+            self.j = 1;
+        }
+    }
+
     fn next_ids(&mut self) -> Option<[i64; 2]> {
         while let Some(group) = self.groups.last() {
             if self.j >= group.len() {
@@ -209,6 +230,15 @@ pub struct Undo {
 impl SqliteStore {
     /// Find matching identifiers and titles without reading abstracts or PDFs.
     pub fn duplicate_scan(&mut self) -> Result<Scan> {
+        self.scan_groups(true)
+    }
+
+    /// Ignore title-only groups and review just DOI or PMID matches.
+    pub fn duplicate_identifiers(&mut self) -> Result<Scan> {
+        self.scan_groups(false)
+    }
+
+    fn scan_groups(&mut self, titles: bool) -> Result<Scan> {
         let tx = self.db.transaction()?;
         index::sync(&tx)?;
         let mut groups = Vec::new();
@@ -216,7 +246,10 @@ impl SqliteStore {
             ("s.title,w.year", "w.year IS NOT NULL AND s.title<>''"),
             ("s.pmid", "s.pmid IS NOT NULL AND s.pmid<>''"),
             ("s.doi", "s.doi IS NOT NULL AND s.doi<>''"),
-        ] {
+        ]
+        .into_iter()
+        .skip(usize::from(!titles))
+        {
             let sql=format!("SELECT group_concat(s.id ORDER BY s.id) FROM search_index s JOIN works w ON w.id=s.id
              WHERE s.id NOT IN (SELECT work_id FROM trash) AND {filter} GROUP BY {key} HAVING count(*)>1 ORDER BY min(s.id) DESC");
             let mut stmt = tx.prepare(&sql)?;
@@ -262,6 +295,12 @@ impl SqliteStore {
             params![keep.0, other.0],
         )?;
         tx.execute("INSERT INTO trash(work_id) VALUES(?1)", [other.0])?;
+        history::record(
+            &tx,
+            &pair.works[1 - k],
+            &pair.works[k],
+            pair.links[1 - k].files.len(),
+        )?;
         let after = Pair::load(&tx, [pair.works[0].id.0, pair.works[1].id.0])?.ok_or(STALE)?;
         tx.commit()?;
         Ok(Undo {
@@ -273,6 +312,14 @@ impl SqliteStore {
 
     /// Undo only if both records, classifications, trash receipt and files still match.
     pub fn undo_duplicate_merge(&mut self, undo: &Undo) -> Result<()> {
+        for file in self.attachments(undo.after.works[undo.keep].id)? {
+            if !file.path.as_os_str().is_empty()
+                && (file.missing
+                    || file.sha256.as_deref() != Some(&crate::attachments::digest(&file.path)?))
+            {
+                return Err(STALE);
+            }
+        }
         let tx = writers::foreground(&mut self.db)?;
         check_schema(&tx, false)?;
         undo.after.validate(&tx)?;
@@ -303,6 +350,7 @@ impl SqliteStore {
             "DELETE FROM trash WHERE work_id=?1 AND id=?2",
             params![donor.id.0, undo.after.links[1 - k].trash],
         )?;
+        history::undo(&tx, undo.after.links[1 - k].trash, donor.id.0, kept.id.0)?;
         undo.before.validate(&tx)?;
         tx.commit()?;
         Ok(())

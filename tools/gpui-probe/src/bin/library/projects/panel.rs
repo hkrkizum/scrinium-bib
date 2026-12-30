@@ -10,7 +10,7 @@ use gpui_kit::component::v_flex;
 
 const PAGE: usize = 30;
 
-enum Action {
+pub(super) enum Action {
     Preview(store::Change),
     Write(Box<store::Review>),
     Set(store::Setting),
@@ -21,13 +21,13 @@ enum Update {
 }
 
 impl Writing {
-    fn displayed(&self) -> Option<&store::Project> {
+    pub(super) fn displayed(&self) -> Option<&store::Project> {
         let name = self.showing.as_ref()?;
         self.catalog.projects.iter().find(|p| &p.name == name)
     }
 }
 
-fn button(key: &'static str) -> Button {
+pub(super) fn button(key: &'static str) -> Button {
     Button::new(key).small().outline().label(label(key))
 }
 
@@ -186,7 +186,7 @@ impl LibraryView {
         .detach();
     }
 
-    fn action_on_project(&mut self, action: Action, cx: &mut Context<Self>) {
+    pub(super) fn action_on_project(&mut self, action: Action, cx: &mut Context<Self>) {
         if self.writing.busy() {
             return;
         }
@@ -337,6 +337,12 @@ impl LibraryView {
                 } else {
                     "project-diff"
                 }))
+                .children(
+                    review
+                        .decisions()
+                        .into_iter()
+                        .map(|line| div().flex_none().child(line)),
+                )
                 .when(!removed.is_empty(), |d| {
                     d.child(label("project-confirm-remove"))
                         .child(format!("- {}", removed.join(", ")))
@@ -413,6 +419,12 @@ impl LibraryView {
                     })),
             )
         };
+        body = body.child(
+            button("repair-title")
+                .disabled(busy || frozen)
+                .on_click(cx.listener(|this, _, window, cx| this.inspect_citations(window, cx))),
+        );
+        body = body.child(self.record_button(p, busy, cx));
         let enabled = p.auto;
         body = body
             .child(
@@ -515,6 +527,7 @@ impl LibraryView {
                                 .and_then(|n| p.ids.get(n))
                                 .copied();
                             let key = key.clone();
+                            let remove = key.clone();
                             h_flex()
                                 .gap_1()
                                 .flex_none()
@@ -558,7 +571,11 @@ impl LibraryView {
                                             .disabled(busy || frozen)
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.action_on_project(
-                                                    Action::Preview(store::Change::Remove(id)),
+                                                    Action::Preview(if manuscript {
+                                                        store::Change::RemoveKey(remove.clone())
+                                                    } else {
+                                                        store::Change::Remove(id)
+                                                    }),
                                                     cx,
                                                 )
                                             })),

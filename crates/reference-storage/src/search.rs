@@ -217,6 +217,14 @@ pub(super) fn matched(
 }
 
 impl SqliteStore {
+    /// Return a cross-thread cancellation callback for the current SQLite
+    /// operation. Synchronize with the worker before calling it so it can
+    /// never interrupt a later operation on this connection.
+    pub fn interrupt_handle(&self) -> impl Fn() + Send + 'static + use<> {
+        let handle = self.db.get_interrupt_handle();
+        move || handle.interrupt()
+    }
+
     // Keep the count, works and optional classification data on one snapshot.
     fn with_page<T>(
         &mut self,

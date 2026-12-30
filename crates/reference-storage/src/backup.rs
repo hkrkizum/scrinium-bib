@@ -17,6 +17,7 @@ use crate::{Result, SqliteStore, StorageError::Snapshot};
 
 mod catalog;
 mod recovery;
+pub(crate) mod retention;
 mod review;
 mod snapshot;
 pub use crate::backup::review::{BackupReview, MissingPdf};

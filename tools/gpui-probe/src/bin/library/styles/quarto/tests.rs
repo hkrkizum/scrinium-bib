@@ -35,6 +35,7 @@ fn preflight_preserves_keys_and_reports_every_unresolved_item() -> Test {
         "Invalid Quarto key",
         "Missing title",
         "Invalid DOI",
+        "Conflicting DOI URL",
         "BibTeX article number extension",
         "BibLaTeX article number compatibility",
         "Omitted fields: abstract",

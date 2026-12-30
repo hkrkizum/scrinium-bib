@@ -8,7 +8,7 @@
 | 登録した論文をメールや資料に載せる | [参考文献をコピーする](#参考文献をコピーする) |
 | 原稿の引用と文献一覧をまとめて整える | [Word・LibreOffice Writer](#word-と-writer-で引用する) または [Quarto](#quarto-で引用する) |
 
-以下は v0.10.5 の初期設定での手順です。画面例の一部は v0.10.2 のものです。旧版をお使いの方は [v0.10.3](https://github.com/hkrkizum/scrinium-bib/blob/v0.10.3/docs/getting-started-ja.md) または [v0.10.2](https://github.com/hkrkizum/scrinium-bib/blob/44697d3281248fa5dbf4c02ccdd55501a887bbc9c2cce16893ec7b05558b84f5/docs/getting-started-ja.md) の手順をご覧ください。
+以下は v0.11.0 の初期設定での手順です。画面例の一部は v0.10.2 のものです。旧版をお使いの方は [v0.10.5](https://github.com/hkrkizum/scrinium-bib/blob/v0.10.5/docs/getting-started-ja.md)，[v0.10.3](https://github.com/hkrkizum/scrinium-bib/blob/v0.10.3/docs/getting-started-ja.md) または [v0.10.2](https://github.com/hkrkizum/scrinium-bib/blob/44697d3281248fa5dbf4c02ccdd55501a887bbc9c2cce16893ec7b05558b84f5/docs/getting-started-ja.md) の手順をご覧ください。
 
 登録済みの文献で試す場合は，検索語と表題を手元のものに読み替え，原稿にはアプリがコピーした仮引用をそのまま貼り付けてください。日本語を含むキーには，Word や Writer でも英数字の[「Quarto 用キー」](writing-ja.md#日本語文献を-quarto-2-で使う)が使われます。
 
@@ -99,7 +99,7 @@
 
 ### Word と Writer で引用する
 
-この練習では，「Scrinium 標準」を使います。v0.10.3・v0.10.4 で登録した執筆先は引き続き使えます。v0.10.2 で `[@Aoki2024]` のように引用していた原稿は，[執筆先を登録し直す](distribution-ja.md#旧版からの更新)ときに[仮引用の記法](writing-ja.md#仮引用の記法を選ぶ)で「Pandoc 互換」を選んでください。
+この練習では，「Scrinium 標準」を使います。v0.10.3〜v0.10.5 で登録した執筆先は引き続き使えます。v0.10.2 で `[@Aoki2024]` のように引用していた原稿は，[執筆先を登録し直す](distribution-ja.md#旧版からの更新)ときに[仮引用の記法](writing-ja.md#仮引用の記法を選ぶ)で「Pandoc 互換」を選んでください。
 
 1. Word で `forest.docx`，または LibreOffice Writer で `forest.odt` を新規作成し，保存します。アドインや拡張機能は不要です。
 2. Scrinium Bib で「執筆先」→「原稿ファイルから開始…」を選びます。プロジェクト名は原稿ごとに区別し，Word は「森林調査 DOCX」，Writer は「森林調査 ODT」とします。「参照…」で保存した原稿を選び，記法が「Scrinium 標準」になっていることを確認して「作成して執筆先に設定」を押します。

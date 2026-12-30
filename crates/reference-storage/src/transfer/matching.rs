@@ -107,7 +107,7 @@ fn lookup(
                 UNION SELECT id FROM search_index WHERE pmid=?2 AND pmid<>''
              ) AS hit WHERE ?3 IS NULL OR NOT EXISTS (
                 SELECT 1 FROM import_lines WHERE batch=?3 AND work_id=hit.id AND decision='add'
-             ) LIMIT 2",
+             ) LIMIT 3",
         )?
         .query_map(params![doi, pmid, exclude_additions], |row| {
             row.get::<_, i64>(0)
@@ -138,6 +138,16 @@ fn lookup(
     let Some(reference) = &existing else {
         return Ok((Status::Trashed, None, false));
     };
+    // An explicit survivor with just its own merged donor is still a
+    // unique match. A third hit or a reused trash entry stays ambiguous.
+    if prior.is_some()
+        && ids.len() == 2
+        && ids.contains(&id)
+        && let Some(&other) = ids.iter().find(|&&other| other != id)
+        && crate::duplicates::history::target(db, other)?.is_some_and(|(target, _)| target == id)
+    {
+        ids.retain(|&hit| hit == id);
+    }
     let inconsistent = ids.iter().any(|&other| other != id)
         || ambiguous_ids(work, &reference.bibliography)
         || contradictory(&reference.bibliography);
@@ -159,6 +169,64 @@ fn lookup(
     };
     let verified = status != Status::Trashed && !inconsistent && (prior.is_some() || strong);
     Ok((status, existing, verified))
+}
+
+struct Candidate {
+    status: Status,
+    existing: Option<Reference>,
+    verified: bool,
+    merged: Option<(String, i64)>,
+}
+
+// Only the recorded input identity and the exact active trash receipt
+// establish provenance. A matching DOI alone never redirects an import.
+fn candidate(
+    db: &Connection,
+    work: &Bibliography,
+    origin: &str,
+    hash: &str,
+    exclude: Option<i64>,
+) -> Result<Candidate> {
+    let (status, existing, verified) = if work.title.trim().is_empty() {
+        (Status::Invalid, None, false)
+    } else {
+        lookup(db, work, origin, hash, exclude)?
+    };
+    if status == Status::Trashed
+        && let Some(donor) = &existing
+        && let Source::Linked(id, _) = history(db, origin, hash, exclude)?
+        && id == donor.id.0
+        && let Some((target, receipt)) = crate::duplicates::history::target(db, id)?
+        && let Some(survivor) = read_records(db, "WHERE w.id=?1", "w.id", [target])?.pop()
+    {
+        let (doi, pmid) = identifiers(work);
+        let (stored_doi, stored_pmid) = identifiers(&survivor.bibliography);
+        let same =
+            (!doi.is_empty() && doi == stored_doi) || (!pmid.is_empty() && pmid == stored_pmid);
+        let verified = same
+            && !contradictory(work)
+            && !contradictory(&survivor.bibliography)
+            && !ambiguous_ids(work, &survivor.bibliography)
+            && !db
+                .prepare_cached(
+                    "SELECT 1 FROM search_index
+                 WHERE ((doi=?1 AND doi<>'') OR (pmid=?2 AND pmid<>''))
+                 AND id NOT IN (?3,?4)",
+                )?
+                .exists(params![doi, pmid, id, target])?;
+        return Ok(Candidate {
+            status: Status::Merged,
+            existing: Some(survivor),
+            verified,
+            merged: Some((donor.citation_key.as_str().to_owned(), receipt)),
+        });
+    }
+    Ok(Candidate {
+        status,
+        existing,
+        verified,
+        merged: None,
+    })
 }
 
 // Compare only associations for the proposed match. The original PDF bytes
@@ -183,7 +251,12 @@ pub(super) fn recheck(
     row: &PreviewRow,
     exclude_additions: Option<i64>,
 ) -> Result<()> {
-    let (status, existing, verified) = lookup(
+    let Candidate {
+        status,
+        existing,
+        verified,
+        merged,
+    } = candidate(
         db,
         &row.record.work,
         &row.origin,
@@ -192,6 +265,7 @@ pub(super) fn recheck(
     )?;
     if row.verified && !verified
         || status != row.matched
+        || merged != row.merged
         || existing != row.existing
         || associations(db, &existing)? != row.associations
     {
@@ -262,11 +336,12 @@ impl Seen {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or(&fingerprint);
         let origin = digest(format!("{}\0{source}\0{identity}", format_name(format)).as_bytes());
-        let (mut status, existing, verified) = if record.work.title.trim().is_empty() {
-            (Status::Invalid, None, false)
-        } else {
-            lookup(db, &record.work, &origin, &fingerprint, None)?
-        };
+        let Candidate {
+            mut status,
+            existing,
+            verified,
+            merged,
+        } = candidate(db, &record.work, &origin, &fingerprint, None)?;
         let matched = status;
         let associations = associations(db, &existing)?;
         let (doi, pmid) = identifiers(&record.work);
@@ -342,9 +417,11 @@ impl Seen {
             existing,
             status,
             matched,
+            merged,
             verified: verified
                 && !conflicting
                 && status == matched
+                && (status != Status::Merged || !self.repeated.contains(identity))
                 && record.work.kind != ReferenceKind::Other,
             record,
             associations,

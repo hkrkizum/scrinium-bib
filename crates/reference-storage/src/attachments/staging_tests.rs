@@ -155,3 +155,25 @@ fn cancellation_during_import_copy_can_resume_without_duplicates() -> Result<()>
     }
     Ok(())
 }
+
+#[test]
+fn edits_to_an_existing_copy_during_relink_are_never_queued_for_removal() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (mut store, other) = seeded(dir.path())?;
+    let work = ReferenceId(1);
+    let source = dir.path().join("paper.pdf");
+    let first = store.attach(work, &source, AttachmentRole::Main, AttachmentMode::Managed)?;
+    fs::write(&source, b"%PDF-1.7 replacement")?;
+    let target = first.path.clone();
+    on_copy(move || {
+        other.execute("INSERT INTO labels(kind,name) VALUES('tag','during')", [])?;
+        fs::write(target, b"%PDF-1.7 changed during copy")?;
+        Ok(())
+    });
+    let review = store.review_relink(&first, &source)?;
+    assert!(store.relink_reviewed(&review).is_err());
+    assert_eq!(fs::read(&first.path)?, b"%PDF-1.7 changed during copy");
+    assert_eq!(store.attachments(work)?, [first]);
+    assert_eq!(store.pending_attachment_cleanup()?, 0);
+    Ok(())
+}

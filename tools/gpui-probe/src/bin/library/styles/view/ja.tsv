@@ -198,6 +198,7 @@ Invalid Quarto key	Quarto でそのまま使えない引用キーです。文献
 Duplicate Quarto key	引用キーが重複しています。
 Duplicate reference	同じ文献が複数選ばれています。
 Missing title	表題が未入力です。
+Conflicting DOI URL	登録された DOI と異なる DOI を指す URL を出力から除外しました。
 Invalid DOI	DOI の形式を確認してください。
 Omitted fields	書き出さない項目
 Multiple values	複数の値のうち一部だけを使用する項目

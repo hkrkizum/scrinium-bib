@@ -468,3 +468,68 @@ fn odt_explicit_spaces_and_tabs_preserve_offsets_and_order_after_publication() -
     assert_eq!(lines[0].text, "\u{8ad6}   \t(1)   \t(2)");
     Ok(())
 }
+
+#[test]
+fn odt_approved_aliases_keep_one_work_and_two_positions() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("draft.odt");
+    let aliases = std::collections::HashMap::from([("Old".into(), "Alias-A".into())]);
+    let catalog = reference_citation::catalog::Catalog::open(dir.path().join("styles"))?;
+    let style = catalog.resolve(binding::NLM)?;
+    for second in ["Old", "Alias-A"] {
+        let body = format!("<t:p>[[cite:Old]] [[cite:{second}]]</t:p>");
+        odt(&path, &body, &[])?;
+        let doc = Draft::open(&path)?.bind_with_aliases(&binding::library()?, &aliases)?;
+        let review = Review::read(doc.inventory())?;
+        assert_eq!(review.references.len(), 1);
+        let rendered = review.render(&style, "en-US")?.rendered;
+        assert_eq!(rendered.bibliography.len(), 1);
+        assert_eq!(rendered.citations.len(), 2);
+        assert_eq!(rendered.citations[0], rendered.citations[1]);
+    }
+    Ok(())
+}
+
+#[test]
+fn odt_grouped_pages_stay_attached_to_individual_works() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("group.odt");
+    let output = dir.path().join("formatted.odt");
+    let catalog = reference_citation::catalog::Catalog::open(dir.path().join("styles"))?;
+    let style = catalog.resolve("http://www.zotero.org/styles/apa")?;
+    odt(
+        &path,
+        "<t:p>[[cite:Alias-A, p. 123; B, pp. 456-459]]</t:p>",
+        &[],
+    )?;
+    let doc = Draft::open(&path)?.bind(&binding::library()?)?;
+    let layout = Review::read(doc.inventory())?.render(&style, "en-US")?;
+    doc.submission_rendered_copy(&output, &layout.rendered)?;
+    let displayed = Draft::preview(&output)?.1.remove(0).text;
+    assert!(
+        displayed.contains("123") && displayed.contains("456") && displayed.contains("459"),
+        "{displayed}"
+    );
+    Ok(())
+}
+
+#[test]
+fn odt_privacy_flags_distinguish_first_and_last_author_and_custom_metadata() -> Test {
+    use reference_word_docx::PrivacyField::*;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("source.odt");
+    let meta = format!(
+        r#"<o:document-meta xmlns:o="{O}" xmlns:m="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" xmlns:dc="http://purl.org/dc/elements/1.1/"><o:meta><m:initial-creator>Private Alice</m:initial-creator><dc:creator>Private Bob</dc:creator><m:user-defined m:name="Department">Private dept</m:user-defined><m:user-defined m:name="Company">Private office</m:user-defined></o:meta></o:document-meta>"#
+    );
+    odt(
+        &path,
+        "<t:p>[[cite:Alias-A]]</t:p>",
+        &[("meta.xml", &meta), ("Thumbnails/thumbnail.png", "image")],
+    )?;
+    let bound = Draft::open(&path)?.bind(&binding::library()?)?;
+    assert_eq!(
+        bound.privacy_fields()?,
+        vec![Creator, LastEditor, Company, CustomProperty, Thumbnail]
+    );
+    Ok(())
+}

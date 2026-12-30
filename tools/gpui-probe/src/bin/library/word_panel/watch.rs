@@ -76,6 +76,7 @@ impl Watch {
                         return false;
                     }
                     this.session.changed_on_disk();
+                    this.pages.supersede(cx);
                     // Do not miss a replacement preserving both length and mtime.
                     this.observed = None;
                     if !this.locked {

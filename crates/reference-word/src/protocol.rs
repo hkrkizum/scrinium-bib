@@ -1,6 +1,9 @@
 //! Public Word bibliography data stored in DOCX sources and CSL snapshots.
 
-use reference_domain::{Author, Reference};
+mod details;
+
+use self::details::Details;
+use reference_domain::{Author, Reference, ReferenceKind};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -14,7 +17,7 @@ fn text(value: &str) -> bool {
             .any(|c| c.is_control() || matches!(c, '\u{fffe}' | '\u{ffff}'))
 }
 
-/// Only fields explicitly mapped to the Word bibliography schema.
+/// Public native fields and the additional public data needed by CSL.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Work {
@@ -27,6 +30,8 @@ pub struct Work {
     // belongs to a publisher, retaining the legacy DOI-only representation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) doi: Option<String>,
+    #[serde(default, skip_serializing_if = "Details::empty")]
+    pub(crate) details: Details,
 }
 
 const KINDS: &[&str] = &[
@@ -147,6 +152,7 @@ impl Work {
             id: reference.id.0,
             fields,
             doi: separate,
+            details: Details::default(),
             authors: vec![],
             corporate: None,
         };
@@ -161,6 +167,7 @@ impl Work {
                 Author::Organization(name) => work.authors.push((name.clone(), String::new())),
             }
         }
+        work.details = Details::collect(&work, b);
         work.validate()?;
         Ok((work, conflict))
     }
@@ -186,6 +193,7 @@ impl Work {
                         Some(Link::Publisher(_))
                     )
             })
+            || !self.details.valid(self)
             || self.authors.len() > 1000
             || self
                 .authors
@@ -313,6 +321,31 @@ impl Options {
 }
 
 impl Work {
+    fn native_kind(&self) -> ReferenceKind {
+        use reference_domain::ReferenceKind::*;
+        match self.fields.get("SourceType").map(String::as_str) {
+            Some("JournalArticle") => JournalArticle,
+            Some("ArticleInAPeriodical") => MagazineArticle,
+            Some("Book") => Book,
+            Some("BookSection") => Chapter,
+            Some("Report") => Report,
+            Some("ConferenceProceedings") => ConferencePaper,
+            Some("InternetSite") => WebPage,
+            _ => Other,
+        }
+    }
+
+    fn container(&self) -> Option<&String> {
+        [
+            "JournalName",
+            "BookTitle",
+            "PeriodicalTitle",
+            "ConferenceName",
+        ]
+        .into_iter()
+        .find_map(|k| self.fields.get(k))
+    }
+
     /// Recover only public fields under a document-local ID. Never restore a
     /// database key, path or private notes from an untrusted document.
     pub fn reference(&self, id: reference_domain::ReferenceId) -> Result<Reference, &'static str> {
@@ -322,16 +355,7 @@ impl Work {
             return Err(INVALID);
         }
         let field = |key: &str| self.fields.get(key).cloned();
-        let kind = match field("SourceType").as_deref() {
-            Some("JournalArticle") => JournalArticle,
-            Some("ArticleInAPeriodical") => MagazineArticle,
-            Some("Book") => Book,
-            Some("BookSection") => Chapter,
-            Some("Report") => Report,
-            Some("ConferenceProceedings") => ConferencePaper,
-            Some("InternetSite") => WebPage,
-            _ => Other,
-        };
+        let kind = self.native_kind();
         let authors = match &self.corporate {
             Some(name) => vec![Author::Organization(name.clone())],
             None => self
@@ -374,27 +398,22 @@ impl Work {
                 author: None,
             });
         }
+        let mut bibliography = Bibliography {
+            kind,
+            title: field("Title").ok_or(INVALID)?,
+            authors,
+            year,
+            container_title: self.container().cloned(),
+            doi,
+            pmid: None,
+            abstract_text: None,
+            metadata,
+        };
+        self.details.apply(&mut bibliography);
         Ok(Reference {
             id,
             citation_key: CitationKey::new(format!("Word{}", id.0)).ok_or(INVALID)?,
-            bibliography: Bibliography {
-                kind,
-                title: field("Title").ok_or(INVALID)?,
-                authors,
-                year,
-                container_title: [
-                    "JournalName",
-                    "BookTitle",
-                    "PeriodicalTitle",
-                    "ConferenceName",
-                ]
-                .into_iter()
-                .find_map(field),
-                doi,
-                pmid: None,
-                abstract_text: None,
-                metadata,
-            },
+            bibliography,
         })
     }
 }

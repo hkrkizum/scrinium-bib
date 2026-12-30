@@ -24,6 +24,7 @@ pub(crate) struct Target {
 struct Resolution {
     works: HashMap<String, Work>,
     conflicts: BTreeSet<String>,
+    requested: BTreeSet<String>,
 }
 
 impl Target {
@@ -69,23 +70,31 @@ impl Target {
             .iter()
             .zip(&project.ids)
             .filter(|(key, _)| keys.contains(*key))
-            .map(|(key, id)| (*id, key))
+            .map(|(key, id)| (*id, project.source_key(key)))
             .collect::<HashMap<_, _>>();
         let ids = selected.keys().copied().collect::<Vec<_>>();
-        let mut resolved = Resolution::default();
-        if !ids.is_empty() {
-            for reference in SqliteStore::read_available(&self.db, &ids).map_err(|_| err)? {
-                let key = selected.get(&reference.id).ok_or(err)?;
-                if quarto::citation_key(reference.citation_key.as_str()) != key.as_str() {
-                    return Err(label("draft-renamed"));
-                }
-                let (work, conflict) = Work::for_review(&self.identity, &reference)
-                    .map_err(|_| label("draft-unsupported"))?;
-                if conflict {
-                    resolved.conflicts.insert(key.to_string());
-                }
-                resolved.works.insert(key.to_string(), work);
+        let mut resolved = Resolution {
+            requested: keys.clone(),
+            ..Resolution::default()
+        };
+        for reference in SqliteStore::read_available(&self.db, &ids).map_err(|_| err)? {
+            let key = *selected.get(&reference.id).ok_or(err)?;
+            if quarto::citation_key(reference.citation_key.as_str()) != key {
+                continue;
             }
+            let Ok((work, conflict)) = Work::for_review(&self.identity, &reference) else {
+                continue;
+            };
+            if conflict {
+                resolved.conflicts.extend(
+                    project
+                        .keys
+                        .iter()
+                        .filter(|k| keys.contains(*k) && project.source_key(k) == key)
+                        .cloned(),
+                );
+            }
+            resolved.works.insert(key.to_string(), work);
         }
         Ok(resolved)
     }
@@ -104,12 +113,12 @@ impl Target {
             .keys
             .iter()
             .zip(&project.ids)
-            .filter(|(k, _)| works.contains_key(*k))
+            .filter(|(k, _)| keys.contains(*k) && works.contains_key(project.source_key(k)))
             .map(|(k, id)| (k.as_str(), *id))
             .collect::<HashMap<_, _>>();
         let missing = keys
             .iter()
-            .filter(|k| !works.contains_key(*k))
+            .filter(|k| !ids.contains_key(k.as_str()))
             .collect::<Vec<_>>();
         let unused = project
             .keys
@@ -168,7 +177,16 @@ impl Target {
         }
         let sites = draft.sites().to_vec();
         let original = draft.proof();
-        let doc = draft.bind(works).map_err(message)?;
+        let doc = draft
+            .bind_with_aliases(
+                works,
+                &project
+                    .bindings
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect(),
+            )
+            .map_err(message)?;
         let binding = Binding {
             target: self.clone(),
             project: project.clone(),
@@ -218,9 +236,11 @@ pub(super) struct Binding {
 
 impl Binding {
     pub(super) fn check(&self) -> Result<()> {
-        let keys = self.resolved.works.keys().cloned().collect();
         if self.target.current()? != self.project
-            || self.target.resolve(&self.project, &keys)? != self.resolved
+            || self
+                .target
+                .resolve(&self.project, &self.resolved.requested)?
+                != self.resolved
         {
             return Err(label("project-changed"));
         }
@@ -261,6 +281,12 @@ mod tests {
             library.edit(&old, &b)?;
             Ok(())
         };
+        let mut repaired = project.clone();
+        repaired.keys.push("OldKey".into());
+        repaired.ids.push(ReferenceId(1));
+        repaired.bindings.insert("OldKey".into(), "Alpha".into());
+        let legacy = target.resolve(&repaired, &BTreeSet::from(["OldKey".into()]))?;
+        assert!(legacy.works.contains_key("Alpha"));
         let keys = BTreeSet::from(["Alpha".into()]);
         edit("10.1000/old")?;
         let before = target.resolve(&project, &keys)?;

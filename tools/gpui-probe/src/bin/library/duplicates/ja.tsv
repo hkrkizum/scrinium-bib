@@ -31,3 +31,18 @@ backup-failed	変更前のバックアップに失敗したため，統合しま
 saved-rescan	統合しました。次の候補を読み込めません。設定を確認して再検索してください。
 undone-rescan	統合を取り消しました。次の候補を読み込めません。設定を確認して再検索してください。
 excluded-rescan	除外設定を変更しました。次の候補を読み込めません。再検索してください。
+history	統合履歴
+history-hint	最近の統合 100 件までを表示します。「再検索」で候補に戻ります。
+history-empty	統合履歴はありません。
+history-active	統合済み
+history-undone	取消済み
+history-ended	復元・削除などで無効
+identifiers	DOI・PMID のみ
+include-titles	表題と年も含める
+defer	同じ組を保留
+projects	執筆先
+lists	引用リスト
+exports	追跡中の書誌
+impact	統合元の使用先
+impact-changed	使用先が変わりました。再検索して確認してください。
+unknown	未確認

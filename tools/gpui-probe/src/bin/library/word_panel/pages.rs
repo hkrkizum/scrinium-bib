@@ -157,6 +157,22 @@ impl Pages {
         }
     }
 
+    // A save makes both the initial render and background page fetches
+    // obsolete immediately. Retain the visible rasters during the debounce.
+    fn retire(&mut self) -> Option<Arc<crate::word_pages::Book>> {
+        self.ticket = None;
+        self.opening = false;
+        self.preview = None;
+        self.selection = None;
+        self.proof.as_mut().and_then(|proof| proof.book.take())
+    }
+
+    pub(super) fn supersede(&mut self, cx: &mut App) {
+        if let Some(book) = self.retire() {
+            cx.background_spawn(async move { drop(book) }).detach();
+        }
+    }
+
     fn start(&mut self) -> Arc<AtomicBool> {
         self.error = None;
         self.destination = None;
@@ -186,12 +202,15 @@ impl Pages {
         let old = self.proof.as_mut().and_then(|proof| proof.book.take());
         let work = cx.background_spawn(async move {
             drop(old);
+            if cancel.load(Ordering::Acquire) {
+                return Err(label("page-error"));
+            }
             let book = Arc::new(preview.book()?);
             let page = book
                 .page_at(index, &cancel, compact)
                 .map_err(|_| label("page-error"))?;
             let map = page.map.clone();
-            if map.pages.len() != page.count || page.count == 0 {
+            if cancel.load(Ordering::Acquire) || map.pages.len() != page.count || page.count == 0 {
                 return Err(label("page-error"));
             }
             let aligned = preview
@@ -203,6 +222,9 @@ impl Pages {
                 .iter()
                 .map(|s| [s.width * 96. / 72., s.height * 96. / 72.])
                 .collect();
+            if cancel.load(Ordering::Acquire) {
+                return Err(label("page-error"));
+            }
             let n = index.min(page.count - 1);
             let cache =
                 std::collections::HashMap::from([(n, (compact, 3072, Raster::decode(page)?))]);
@@ -219,6 +241,14 @@ impl Pages {
         });
         cx.spawn(async move |view, cx| {
             let result = work.await;
+            // A finished proof may still own a child process. Never wait on
+            // that worker from the UI thread after a save or window close.
+            if ticket.load(Ordering::Acquire) {
+                cx.background_executor()
+                    .spawn(async move { drop(result) })
+                    .detach();
+                return;
+            }
             // A closed window has no pending presentation.
             let _ = view.update(cx, |panel, cx| {
                 let pages = &mut panel.pages;
@@ -506,6 +536,20 @@ mod tests {
         assert!(Arc::ptr_eq(raster.for_display(240., 2.), &raster.image));
         assert!(Arc::ptr_eq(raster.for_display(900., 1.), &raster.image));
         Ok(())
+    }
+
+    #[test]
+    fn save_cancels_a_worker_before_its_replacement_exists() {
+        let mut pages = Pages::default();
+        let first = pages.start();
+        assert!(pages.loading());
+        assert!(pages.retire().is_none());
+        assert!(first.load(Ordering::Acquire));
+        assert!(!pages.is_current(&first));
+        assert!(!pages.loading());
+        let second = pages.start();
+        assert!(!second.load(Ordering::Acquire));
+        assert!(!pages.is_current(&first));
     }
 
     #[test]

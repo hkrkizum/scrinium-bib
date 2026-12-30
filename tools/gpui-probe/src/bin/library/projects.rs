@@ -2,6 +2,8 @@
 mod check;
 mod dialog;
 mod panel;
+mod record;
+mod repair;
 #[cfg(test)]
 mod tests;
 
@@ -249,7 +251,9 @@ impl LibraryView {
                             label(key)
                         )
                     };
-                    window.push_notification(Notification::success(message), cx);
+                    // A burst of copies must not cover the project controls.
+                    window
+                        .push_notification(Notification::success(message).id::<ProjectCopy>(), cx);
                 }
             }
             Err(key) if current => {

@@ -112,7 +112,13 @@ fn assign(row: &mut ImportedRecord, name: &str, raw: &str) {
         }
         return;
     }
-    let value = decode(row, raw);
+    // Pandoc and Biber treat these as verbatim fields. In particular,
+    // a literal tilde is part of the path, not TeX nonbreaking space.
+    let value = if matches!(key.as_str(), "doi" | "url") {
+        raw.to_owned()
+    } else {
+        decode(row, raw)
+    };
     let v = value.as_str();
     match key.as_str() {
         "title" => row.work.title = value,

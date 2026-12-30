@@ -18,6 +18,17 @@ impl Draft {
     /// document keeps the original file digest for conflict detection. Its
     /// initial field displays show the markers for side-by-side review.
     pub fn bind(self, works: &HashMap<String, Work>) -> Result<Document> {
+        self.bind_with_aliases(works, &HashMap::new())
+    }
+
+    /// Resolve explicitly approved project aliases to canonical project keys.
+    /// Never infer equivalence by DOI, title or row number. Aliases cannot
+    /// shadow another work, chain through other aliases or switch libraries.
+    pub fn bind_with_aliases(
+        self,
+        works: &HashMap<String, Work>,
+        aliases: &HashMap<String, String>,
+    ) -> Result<Document> {
         if self.scan.issues != 0 {
             return Err(BAD);
         }
@@ -25,7 +36,7 @@ impl Draft {
         if sites.is_empty() {
             return Err(Error::Unresolved);
         }
-        let mut tags = HashMap::new();
+        let mut tags = HashMap::<&str, String>::new();
         let mut sources = Vec::new();
         let mut source_bytes = 0;
         let mut used = HashSet::new();
@@ -34,7 +45,17 @@ impl Draft {
             if tags.contains_key(key.as_str()) {
                 continue;
             }
-            let work = works.get(key).ok_or(Error::Unresolved)?;
+            let canonical = aliases.get(key).unwrap_or(key);
+            let work = works.get(canonical).ok_or(Error::Unresolved)?;
+            if aliases.contains_key(canonical)
+                || works.get(key).is_some_and(|existing| existing != work)
+            {
+                return Err(Error::Unresolved);
+            }
+            if let Some(tag) = tags.get(canonical.as_str()) {
+                tags.insert(key, tag.clone());
+                continue;
+            }
             let record = work.record();
             if !used.insert(record.reference_id)
                 || library.as_ref().is_some_and(|id| id != &record.library_id)
@@ -49,12 +70,16 @@ impl Draft {
             if source_bytes > package::MAX_XML {
                 return Err(Error::TooLarge);
             }
+            if canonical != key {
+                tags.insert(canonical, tag.clone());
+            }
             tags.insert(key.as_str(), tag);
         }
         let mut doc = self.document;
         if doc.is_odt() {
             // The same verified CSL input as DOCX, never written to an ODT.
             doc.inventory.sources = sources;
+            doc.inventory.group_pages = self.scan.group_pages;
             for site in sites {
                 let cite = citation(site, &tags)?;
                 doc.inventory.citations.push(Field {
@@ -100,6 +125,7 @@ impl Draft {
             parts: original,
             concealed: self.scan.concealed,
         });
+        result.inventory.group_pages = self.scan.group_pages;
         result.verify()?;
         if result.inventory.citations.len() != sites.len() {
             return Err(BAD);
@@ -109,16 +135,20 @@ impl Draft {
 }
 
 fn citation(site: &Site, tags: &HashMap<&str, String>) -> Result<Citation> {
-    let tags = site
-        .keys
-        .iter()
-        .map(|k| tags.get(k.as_str()).cloned().ok_or(Error::Unresolved))
-        .collect::<Result<_>>()?;
+    // Several spellings inside one group can now refer to a single work.
+    // Keep its first position and never coalesce distinct sites.
+    let mut unique = Vec::new();
+    for key in &site.keys {
+        let tag = tags.get(key.as_str()).ok_or(Error::Unresolved)?;
+        if !unique.contains(tag) {
+            unique.push(tag.clone());
+        }
+    }
     let options = Options {
         page: site.page.clone().unwrap_or_default(),
         ..Options::default()
     };
-    Citation::new(tags, options).map_err(|_| BAD)
+    Citation::new(unique, options).map_err(|_| BAD)
 }
 
 fn field(out: &mut String, site: &Site, tags: &HashMap<&str, String>) -> Result<()> {

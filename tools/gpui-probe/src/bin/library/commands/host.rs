@@ -166,7 +166,9 @@ impl LibraryView {
                     && self.results.ready
                     && !self.results.picks.ids.is_empty()
             }
-            Project | Existing | Manuscript => self.opened && ready && !self.writing.busy(),
+            Project | Existing | Manuscript | InspectCitations => {
+                self.opened && ready && !self.writing.busy()
+            }
             Duplicates => ready && !self.classification.busy(),
             Index => self.can_verify_index(),
             Import | Find | Advanced | Sort => ready,
@@ -210,6 +212,7 @@ impl LibraryView {
             Project | Existing => self.start_project(action == Existing, window, cx),
             Manuscript => self.create_manuscript_project(window, cx),
             Preview => self.open_word_manuscript(cx),
+            InspectCitations => self.audit_active(window, cx),
             Lists => self.open_citation_lists(window, cx),
             Import => imports::open_import(self.database.clone(), window, cx),
             Settings => self.open_settings(window, cx),

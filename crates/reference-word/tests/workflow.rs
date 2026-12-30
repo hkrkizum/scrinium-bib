@@ -435,3 +435,69 @@ fn public_work_rebuilds_csl_inputs_without_library_or_private_fields() -> Result
     assert!(saved.reference(ReferenceId(0)).is_err());
     Ok(())
 }
+
+#[test]
+fn public_csl_details_are_checked_with_the_word_source() -> Result<(), &'static str> {
+    let mut r = linked("https://example.org/entry")?;
+    r.bibliography.kind = ReferenceKind::ElectronicArticle;
+    r.bibliography.pmid = Some("12345678".into());
+    r.bibliography
+        .authors
+        .push(Author::Organization("Collective".into()));
+    for (name, value, author) in [
+        ("article-number", "e12345", None),
+        ("journal-abbreviation", "J Fict.", None),
+        ("print-date", "2025 Jun 14", None),
+        ("editor", "First & Second", None),
+        ("editor", "Third: Fourth", None),
+        ("editor", "private-affiliation", Some(0)),
+    ] {
+        r.bibliography.metadata.push(MetadataField {
+            name: name.into(),
+            value: value.into(),
+            author,
+        });
+    }
+    let source = export(&r)?;
+    assert!(!source.contains("private"));
+    let saved = xml::work(&source).map_err(|_| "read")?;
+    let public = saved.reference(ReferenceId(2))?.bibliography;
+    assert_eq!(public.kind, r.bibliography.kind);
+    assert_eq!(public.pmid, r.bibliography.pmid);
+    assert_eq!(public.authors, r.bibliography.authors);
+    assert!(
+        public
+            .metadata
+            .iter()
+            .any(|f| f.name == "article-number" && f.value == "e12345")
+    );
+    assert_eq!(
+        public
+            .metadata
+            .iter()
+            .filter(|f| f.name == "editor")
+            .map(|f| f.value.as_str())
+            .collect::<Vec<_>>(),
+        ["First & Second", "Third: Fourth"]
+    );
+    assert_eq!(
+        xml::work(&source.replace("e12345", "e12346")),
+        Err(Blocked::SourceChanged)
+    );
+    assert!(xml::work(&source.replace("editor", "notes")).is_err());
+    for key in ["journal-abbreviation", "print-date"] {
+        let mut edited = r.clone();
+        edited
+            .bibliography
+            .metadata
+            .iter_mut()
+            .find(|f| f.name == key)
+            .ok_or("missing")?
+            .value
+            .push('x');
+        let changed = Work::new(&"a".repeat(32), &edited)?;
+        assert_ne!(changed, saved);
+        assert_ne!(changed.record(), saved.record());
+    }
+    Ok(())
+}

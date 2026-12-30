@@ -755,7 +755,11 @@ fn partial_recovery_preserves_expected_digests_until_manual_relink_or_removal() 
     let mut relocated = SqliteStore::open_existing(&moved.database)?;
     assert_eq!(relocated.attachments(id)?, files);
     fs::write(&source, LINK)?;
-    let changed = relocated.relink_if_unchanged(&files[0], &source)?;
+    assert!(relocated.relink_if_unchanged(&files[0], &source).is_err());
+    let relink = relocated.review_relink(&files[0], &source)?;
+    assert!(relink.requires_confirmation());
+    assert!(!relink.preserves_copy());
+    let changed = relocated.relink_reviewed(&relink)?;
     assert_ne!(changed.sha256, linked.sha256);
     assert_eq!(fs::read(changed.path)?, LINK);
     relocated.remove_attachment(&files[1])?;
@@ -780,5 +784,101 @@ fn refuses_an_unrecognized_recovery_table_instead_of_trusting_content() -> TestR
     assert!(SqliteStore::open_existing(&path).is_err());
     assert!(store.automatic_backup(root.join("backup")).is_err());
     assert!(!root.join("backup").exists());
+    Ok(())
+}
+
+#[test]
+fn retention_is_bound_to_the_library_and_its_location_not_just_the_path() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let store = SqliteStore::open(&db)?;
+    let first = store.backup_preflight()?.library_id;
+    drop(store);
+    assert_eq!(
+        SqliteStore::open_existing(&db)?
+            .backup_preflight()?
+            .library_id,
+        first
+    );
+    let moved = dir.path().join("copy.db");
+    fs::copy(&db, &moved)?;
+    assert_ne!(
+        SqliteStore::open_existing(&moved)?
+            .backup_preflight()?
+            .library_id,
+        first
+    );
+    fs::rename(&db, dir.path().join("previous.db"))?;
+    let new = SqliteStore::open(&db)?;
+    assert_ne!(new.backup_preflight()?.library_id, first);
+    Ok(())
+}
+
+#[test]
+fn restoring_a_snapshot_and_reusing_the_original_path_starts_fresh_retention() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let original = SqliteStore::open(&db)?;
+    let snapshot = dir.path().join("snapshot");
+    original.automatic_backup(&snapshot)?;
+    drop(original);
+    let first = SqliteStore::verify_backup(&snapshot)?.library_id;
+    let restored = SqliteStore::restore_from(&snapshot, dir.path().join("restored"))?;
+    fs::rename(&db, dir.path().join("original.db"))?;
+    fs::rename(restored.database, &db)?;
+    let store = SqliteStore::open_existing(&db)?;
+    assert_ne!(store.backup_preflight()?.library_id, first);
+    assert_eq!(SqliteStore::verify_backup(&snapshot)?.library_id, first);
+    Ok(())
+}
+
+#[test]
+fn legacy_libraries_get_an_independent_retention_group_only_when_opened() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let store = library(dir.path())?;
+    drop(store);
+    rusqlite::Connection::open(&db)?.execute_batch("DROP TABLE scrinium_backup_lineage")?;
+    let path_id = SqliteStore::backup_identity(&db)?;
+    assert!(SqliteStore::retention_identity(&db).is_err());
+    SqliteStore::backup_reminder(&db)?;
+    assert!(SqliteStore::retention_identity(&db).is_err());
+    let upgraded = SqliteStore::open_existing(&db)?;
+    let id = SqliteStore::retention_identity(&db)?;
+    assert_ne!(id, path_id);
+    assert_eq!(upgraded.backup_preflight()?.library_id, id);
+    assert_eq!(upgraded.backup_preflight()?.trashed, 1);
+    drop(upgraded);
+    let other = rusqlite::Connection::open(&db)?;
+    other.execute_batch(
+        "DROP TABLE scrinium_backup_lineage; CREATE TABLE scrinium_backup_lineage(x)",
+    )?;
+    assert!(SqliteStore::open_existing(&db).is_err());
+    assert!(SqliteStore::retention_identity(&db).is_err());
+    Ok(())
+}
+
+#[test]
+fn external_rescue_does_not_trust_a_replacement_library_at_the_same_path() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let snapshot = dir.path().join("automatic");
+    library(dir.path())?.automatic_backup(&snapshot)?;
+    let options = reference_storage::RestoreOptions {
+        library: Some(db.clone()),
+        ..Default::default()
+    };
+    assert_eq!(
+        SqliteStore::restore_preflight(&snapshot, &options)?.missing,
+        0
+    );
+    fs::rename(&db, dir.path().join("previous.db"))?;
+    library(dir.path())?;
+    // The original managed directory is explicitly selected and can still
+    // supply matching bytes. External paths from a different DB cannot.
+    assert_eq!(
+        SqliteStore::restore_preflight(&snapshot, &options)?.missing,
+        1
+    );
     Ok(())
 }

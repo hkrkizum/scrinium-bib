@@ -99,7 +99,7 @@ fn real_dir(path: &Path) -> Result<()> {
 
 impl History {
     pub(super) fn open(db: &Path, directory: &Path) -> Result<Self> {
-        let id = SqliteStore::backup_identity(db)?;
+        let id = SqliteStore::retention_identity(db)?;
         fs::create_dir_all(directory)?;
         let guard = File::options()
             .read(true)
@@ -221,6 +221,9 @@ impl History {
             return Ok(None);
         }
         let current = store.backup_preflight()?;
+        if current.library_id != self.id {
+            return Err(Snapshot);
+        }
         if latest.is_some_and(|r| r.fingerprint == current.fingerprint) {
             return Ok(None);
         }

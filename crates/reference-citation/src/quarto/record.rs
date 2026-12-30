@@ -8,7 +8,6 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     sync::LazyLock,
 };
-use url::Url;
 
 type Row = Map<String, Value>;
 
@@ -210,18 +209,10 @@ impl<'a> Metadata<'a> {
             };
             row.insert("language".into(), code.into());
         }
-        if let Some(value) = self.take("url") {
-            if let Ok(url) = Url::parse(value)
-                && matches!(url.scheme(), "http" | "https")
-                && url.username().is_empty()
-                && url.password().is_none()
-                && !value.contains('\\')
-                && !value.contains(char::is_control)
-            {
-                row.insert("URL".into(), value.into());
-            } else {
-                warn("Unsafe or invalid URL");
-            }
+        if self.take("url").is_some()
+            && let Some(value) = mapping::public_url(work, warn)
+        {
+            row.insert("URL".into(), value.into());
         }
     }
 }

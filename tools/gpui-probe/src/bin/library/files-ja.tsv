@@ -20,6 +20,15 @@ open	閲覧
 system	外部アプリで開く
 refresh	変更を反映
 relink	再関連付け
+relink-title	PDF の内容が登録時と異なります
+relink-managed-warning	管理コピーに外部編集があるか，選択した PDF が別の内容です。「両方を保持」で選択した PDF に切り替え，現在のコピーは「その他」に残します。「旧版を別名保存」では関連付けを変更しません。
+relink-different-warning	選択した PDF は登録時と異なります。内容を確認してから新しい PDF に切り替えてください。外部ファイルは削除されません。
+relink-confirm	新しい PDF に切り替える
+relink-keep	両方を保持
+relink-save	旧版を別名保存
+relink-saved	現在の管理コピーを別名で保存しました。関連付けは変更していません。
+relink-preserved	新しい PDF に切り替え，これまでの管理コピーは「その他」に残しました。
+relink-save-error	旧版を保存できませんでした。再読込して状態を確認し，別の場所に新しい PDF ファイル名を指定してください。
 remove	解除
 remove-title	この文献から添付を解除しますか？
 remove-managed	管理コピーは削除されます。元のファイルは残ります。この操作は取り消せません。

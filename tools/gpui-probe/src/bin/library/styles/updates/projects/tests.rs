@@ -31,6 +31,11 @@ fn retry_recovers_confirmed_output_after_the_final_catalog_rename_fails() -> Tes
     fs::remove_dir(&catalog)?;
     fs::rename(&old, &catalog)?;
     let reopened = Store::at(dir.path(), &store.registry.db)?;
+    let output = fs::read(&path)?;
+    fs::remove_file(&path)?;
+    assert!(reopened.load().is_err());
+    assert!(catalog.with_extension("pending").exists());
+    fs::write(&path, output)?;
     assert_eq!(reopened.load()?, after);
     assert_eq!(reopened.publish("Paper", &[a, b])?.added, 1);
     Ok(())
@@ -347,5 +352,103 @@ fn stale_members_are_reported_together_without_changing_the_bibliography() -> Te
     assert_eq!(before.stale_keys(db)?, before.keys);
     assert!(store.preview(&before, Change::Remove(a)).is_err());
     assert_eq!(fs::read(path)?, bytes);
+    Ok(())
+}
+
+#[test]
+fn batch_repairs_bind_old_keys_and_survive_copy_without_changing_library_keys() -> Test {
+    for format in [Format::CslJson, Format::BibTex, Format::BibLaTex] {
+        let dir = tempfile::tempdir()?;
+        let (store, a, b) = fixture(dir.path())?;
+        let path = dir.path().join(format!("refs.{}", format.extension()));
+        store.create("Paper", &path, format)?;
+        let old = store.publish("Paper", &[a, b])?.catalog.projects.remove(0);
+        let db = &store.registry.db;
+        let mut library = Library::new(SqliteStore::open_existing(db)?);
+        library.move_to_trash(&[a, b])?;
+        let c = library.register("survivor", &samples(None)?[0].bibliography)?;
+        let d = library.register("other", &samples(None)?[0].bibliography)?;
+        let patch = |to| {
+            Change::Repair(Repairs {
+                targets: [
+                    (old.keys[0].clone(), Some(c)),
+                    (old.keys[1].clone(), Some(to)),
+                ]
+                .into(),
+                ..Repairs::default()
+            })
+        };
+        assert!(store.preview(&old, patch(c)).is_err());
+        let review = store.preview(&old, patch(d))?;
+        assert!(review.changed());
+        let after = store.apply(&review)?.projects.remove(0);
+        assert!(after.stale_keys(db)?.is_empty());
+        assert_eq!(after.ids, [c, d]);
+        assert_eq!(store.publish("Paper", &[c])?.text, "[@alpha]");
+        assert_eq!(
+            SqliteStore::read_selection(db, &[c])?[0]
+                .citation_key
+                .as_str(),
+            "survivor"
+        );
+        assert_eq!(
+            quarto::existing::keys(format, &fs::read_to_string(&path)?)?,
+            old.keys
+        );
+        assert!(store.apply(&review).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn repair_rechecks_sources_and_removes_multiple_orphans_in_one_commit() -> Test {
+    let dir = tempfile::tempdir()?;
+    let (store, a, b) = fixture(dir.path())?;
+    let path = dir.path().join("refs.json");
+    let chapter = dir.path().join("index.qmd");
+    fs::write(&chapter, "No references")?;
+    store.create("Paper", &path, Format::CslJson)?;
+    let old = store.publish("Paper", &[a, b])?.catalog.projects.remove(0);
+    let bytes = fs::read(&path)?;
+    Library::new(SqliteStore::open_existing(&store.registry.db)?).move_to_trash(&[a, b])?;
+    let changes = Repairs {
+        targets: old.keys.iter().cloned().map(|k| (k, None)).collect(),
+        inputs: vec![(chapter.clone(), digest(b"No references"))],
+    };
+    let review = store.preview(&old, Change::Repair(changes))?;
+    fs::write(&chapter, "[@alpha]")?;
+    assert!(store.apply(&review).is_err());
+    assert_eq!(fs::read(&path)?, bytes);
+    fs::write(&chapter, "No references")?;
+    assert!(store.apply(&review)?.projects[0].ids.is_empty());
+    Ok(())
+}
+
+#[test]
+fn manuscript_repair_preserves_two_markers_for_one_record_and_rechecks_the_draft() -> Test {
+    let dir = tempfile::tempdir()?;
+    let (store, a, b) = fixture(dir.path())?;
+    let path = dir.path().join("paper.docx");
+    fs::write(&path, b"saved")?;
+    store.enroll("Paper", &path, ProjectFormat::Word, None, Syntax::Standard)?;
+    let old = store.publish("Paper", &[a, b])?.catalog.projects.remove(0);
+    let db = &store.registry.db;
+    Library::new(SqliteStore::open_existing(db)?).move_to_trash(&[a])?;
+    let review = store.preview(
+        &old,
+        Change::Repair(Repairs {
+            targets: [("alpha".into(), Some(b))].into(),
+            ..Repairs::default()
+        }),
+    )?;
+    fs::write(&path, b"modified")?;
+    assert!(store.apply(&review).is_err());
+    fs::write(&path, b"saved")?;
+    let after = store.apply(&review)?.projects.remove(0);
+    assert_eq!(after.keys, old.keys);
+    assert!(after.stale_keys(db)?.is_empty());
+    assert_eq!(after.source_key("alpha"), old.keys[1]);
+    assert_eq!(store.publish("Paper", &[b])?.added, 0);
+    assert_eq!(fs::read(&path)?, b"saved");
     Ok(())
 }

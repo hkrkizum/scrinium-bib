@@ -1,6 +1,13 @@
 //! An in-flight preview never authorizes a write after a policy or source change.
 
-use std::{io, path::Path};
+use std::{
+    io,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Mode {
@@ -32,12 +39,26 @@ pub(crate) struct Session {
     previous: Mode,
     generation: u64,
     pending: bool,
+    cancelled: Arc<AtomicBool>,
     change: Change,
 }
 
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.stop_poll();
+    }
+}
+
 impl Session {
+    /// A cancellation flag belongs to one read only. A new read never
+    /// clears the old flag, even if it starts before the old task returns.
+    pub(crate) fn cancellation(&self) -> Arc<AtomicBool> {
+        self.cancelled.clone()
+    }
+
     // Keep the selected comparison stable while choosing a destination.
     pub(crate) fn stop_poll(&mut self) {
+        self.cancelled.store(true, Ordering::Release);
         self.pending = false;
     }
 
@@ -47,9 +68,11 @@ impl Session {
         self.stop_poll();
     }
 
-    /// Keep a running parser in flight, but never publish its obsolete snapshot.
+    /// Skip any remaining work at the next safe checkpoint. Retain the
+    /// pending slot until then so rapid saves cannot start overlapping reads.
     pub(crate) fn changed_on_disk(&mut self) {
         if self.mode == Mode::Auto {
+            self.cancelled.store(true, Ordering::Release);
             self.current = false;
             self.change = Change::Settling;
         }
@@ -97,6 +120,7 @@ impl Session {
         }
         self.change = Change::Clean;
         self.generation += 1;
+        self.cancelled = Arc::default();
         self.pending = true;
         Some(self.generation)
     }

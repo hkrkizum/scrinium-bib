@@ -606,3 +606,37 @@ fn article_numbers_never_become_journal_issues_or_pages() -> Test {
     }
     Ok(())
 }
+
+#[test]
+fn integrity_bib_verbatim_identifiers_round_trip_without_tex_changes() -> Test {
+    use reference_citation::quarto::{Format, prepare_as};
+    let src = br#"@article{A,title={A~test},doi={10.1000/a~b},url={https://example.org/~kai/?k=a&b=%20_1#f}}"#;
+    let mut r = work(1, "A")?;
+    r.bibliography = reference_import::parse(reference_import::Format::BibTex, src)?
+        .remove(0)
+        .work;
+    assert_eq!(r.bibliography.title, "A test");
+    assert_eq!(r.bibliography.doi.as_deref(), Some("10.1000/a~b"));
+    let url = |b: &Bibliography| {
+        b.metadata
+            .iter()
+            .find(|f| f.name == "url")
+            .map(|f| f.value.clone())
+    };
+    assert_eq!(
+        url(&r.bibliography).as_deref(),
+        Some("https://example.org/~kai/?k=a&b=%20_1#f")
+    );
+    for fmt in [Format::BibTex, Format::BibLaTex] {
+        let output = prepare_as(std::slice::from_ref(&r), fmt)?;
+        let roundtrip = reference_import::parse(
+            reference_import::Format::BibTex,
+            output.content().as_bytes(),
+        )?
+        .remove(0)
+        .work;
+        assert_eq!(roundtrip.doi, r.bibliography.doi);
+        assert_eq!(url(&roundtrip), url(&r.bibliography));
+    }
+    Ok(())
+}

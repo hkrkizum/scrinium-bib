@@ -213,7 +213,7 @@ impl<'a> Line<'a> {
                 Err(BAD)
             };
             offset = end;
-            let Ok(site) = parsed else {
+            let Ok((site, pages)) = parsed else {
                 self.visible.as_mut().ok_or(BAD)?.issues.push(range);
                 scan.issues += 1;
                 continue;
@@ -229,6 +229,9 @@ impl<'a> Line<'a> {
             }
             if let Some(p) = &mut self.visible {
                 p.sites.push((range, scan.sites.len()));
+            }
+            if !pages.is_empty() {
+                scan.group_pages.insert(scan.sites.len(), pages);
             }
             scan.sites.push(site);
         }

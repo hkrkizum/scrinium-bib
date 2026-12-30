@@ -158,3 +158,45 @@ fn nlm_roundtrip_with_multiple_markers_per_run_and_split_xml_keeps_surrounding_p
         && n.descendants().any(|c| c.text() == Some(" <tail>"))));
     Ok(())
 }
+
+#[test]
+fn approved_aliases_bind_once_preserving_sites_and_rejecting_conflicts() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("paper.docx");
+    let text = "[[cite:Old; Alias-A; B]] [[cite:Old, p. 2]] [[cite:Alias-A, p. 8]]";
+    draft(&path, &paragraph(text), &[])?;
+    let before = fs::read(&path)?;
+    let data = library()?;
+    let aliases = HashMap::from([("Old".into(), "Alias-A".into())]);
+    assert!(Draft::open(&path)?.bind(&data).is_err());
+    let doc = Draft::open(&path)?.bind_with_aliases(&data, &aliases)?;
+    let fields = &doc.inventory().citations;
+    assert_eq!(fields.len(), 3);
+    assert_eq!(fields[0].tags, ["SCR7", "SCR3"]);
+    assert_eq!(fields[0].text, "[[cite:Old; Alias-A; B]]");
+    let review = Review::read(doc.inventory())?;
+    let style = Catalog::open(dir.path())?.resolve("http://www.zotero.org/styles/apa")?;
+    let output = review.render(&style, "en-US")?;
+    assert_eq!(output.rendered.bibliography.len(), 2);
+    for (index, page) in [(1, "2"), (2, "8")] {
+        let citation = &output.rendered.citations[index];
+        let displayed = citation.iter().map(|r| r.text.as_str()).collect::<String>();
+        assert!(displayed.contains(&format!("p. {page}")), "{displayed}");
+    }
+    assert_eq!(fs::read(&path)?, before);
+    let mut conflict = data.clone();
+    conflict.insert("Old".into(), work(23, LIB)?);
+    assert!(matches!(
+        Draft::open(&path)?.bind_with_aliases(&conflict, &aliases),
+        Err(Error::Unresolved)
+    ));
+    let chain = HashMap::from([
+        ("Old".into(), "Alias-A".into()),
+        ("Alias-A".into(), "B".into()),
+    ]);
+    assert!(matches!(
+        Draft::open(&path)?.bind_with_aliases(&data, &chain),
+        Err(Error::Unresolved)
+    ));
+    Ok(())
+}

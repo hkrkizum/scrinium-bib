@@ -205,8 +205,105 @@ fn merged_import_replay_keeps_its_history_and_reverts_on_undo() -> TestResult {
     let undo = store.merge_duplicate(&pair, ReferenceId(1))?;
     let rows = preview()?.rows;
     assert_eq!(rows[0].status, Status::Existing);
-    assert_eq!(rows[1].status, Status::Trashed);
+    assert_eq!(rows[1].status, Status::Merged);
+    assert_eq!(
+        rows[1].merged_from(),
+        Some(pair.works()[1].citation_key.as_str())
+    );
     store.undo_duplicate_merge(&undo)?;
     assert!(preview()?.rows.iter().all(|r| r.status == Status::Existing));
+    Ok(())
+}
+
+#[test]
+fn undo_rejects_a_pdf_edited_outside_the_application_since_merge() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("db");
+    let mut store = seeded(&db)?;
+    let source = dir.path().join("paper.pdf");
+    fs::write(&source, b"%PDF-1.7 article")?;
+    let file = store.attach(
+        ReferenceId(2),
+        source,
+        AttachmentRole::Main,
+        AttachmentMode::Managed,
+    )?;
+    let pair = store
+        .duplicate_scan()?
+        .next_pair(&mut store, &BTreeSet::new())?
+        .ok_or("pair")?;
+    let undo = store.merge_duplicate(&pair, ReferenceId(1))?;
+    fs::write(&file.path, b"%PDF-1.7 edited")?;
+    assert!(store.undo_duplicate_merge(&undo).is_err());
+    assert_eq!(store.attachments(ReferenceId(1))?[0].id, file.id);
+    assert_eq!(fs::read(&file.path)?, b"%PDF-1.7 edited");
+    Ok(())
+}
+
+#[test]
+fn history_records_the_exact_trash_receipt_and_distinguishes_a_manual_restore() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("db");
+    let mut store = seeded(&db)?;
+    assert!(store.duplicate_history()?.is_empty());
+    let pair = store
+        .duplicate_scan()?
+        .next_pair(&mut store, &BTreeSet::new())?
+        .ok_or("pair")?;
+    let undo = store.merge_duplicate(&pair, ReferenceId(1))?;
+    drop(store);
+    let mut store = SqliteStore::open_existing(&db)?;
+    let first = store.duplicate_history()?.remove(0);
+    assert!(first.active && !first.undone);
+    assert_eq!(first.donor_key, "two");
+    assert_eq!(first.survivor_key, pair.works()[0].citation_key.as_str());
+    store.undo_duplicate_merge(&undo)?;
+    let entry = store.duplicate_history()?.remove(0);
+    assert!(!entry.active && entry.undone);
+    let next = store.merge_duplicate(&pair, ReferenceId(2))?;
+    let moved = store.duplicate_history()?.remove(0);
+    store.restore(&[reference_application::TrashEntry {
+        work_id: ReferenceId(1),
+        id: moved.receipt,
+    }])?;
+    store.move_to_trash(&[ReferenceId(1)])?;
+    let log = store.duplicate_history()?;
+    assert_eq!(log.len(), 2);
+    assert!(!log[0].active && !log[0].undone && log[1].undone);
+    assert!(store.undo_duplicate_merge(&next).is_err());
+    Ok(())
+}
+
+#[test]
+fn defer_group_skips_overlapping_signals_and_identifier_filter_omits_title_only() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("db");
+    let mut store = seeded(&db)?;
+    let [_, _, third] = fixtures()?;
+    let mut item = third.bibliography();
+    item.year = Some(2026);
+    item.title = "Unique pair".into();
+    item.pmid = None;
+    item.doi = None;
+    for key in ["four", "five"] {
+        store.insert(&CitationKey::new(key).ok_or("key")?, &item)?;
+    }
+    let mut only = store.duplicate_identifiers()?;
+    assert!(only.next_pair(&mut store, &BTreeSet::new())?.is_some());
+    assert_eq!(only.group_len(), 2);
+    only.defer_group();
+    assert!(only.next_pair(&mut store, &BTreeSet::new())?.is_none());
+    let mut scan = store.duplicate_scan()?;
+    let first = scan
+        .next_pair(&mut store, &BTreeSet::new())?
+        .ok_or("first")?;
+    assert!(first.evidence().doi);
+    scan.defer_group();
+    let next = scan
+        .next_pair(&mut store, &BTreeSet::new())?
+        .ok_or("next")?;
+    assert!(next.evidence().title_year && !next.evidence().doi);
+    assert_eq!(next.works()[0].citation_key.as_str(), "four");
+    assert!(scan.next_pair(&mut store, &BTreeSet::new())?.is_none());
     Ok(())
 }

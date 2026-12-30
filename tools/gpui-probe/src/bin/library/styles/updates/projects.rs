@@ -18,6 +18,8 @@ use std::{
 
 mod lifecycle;
 mod manage;
+mod repair;
+pub(crate) use self::repair::{Repairs, fingerprint};
 mod seed;
 mod word;
 pub(crate) use self::lifecycle::Stage;
@@ -61,6 +63,9 @@ pub(crate) struct Project {
     pub(crate) ids: Vec<ReferenceId>,
     /// Citation keys aligned with the published IDs.
     pub(crate) keys: Vec<String>,
+    /// Approved local differences between published and native citation keys.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub(crate) bindings: std::collections::BTreeMap<String, String>,
     /// Refresh public metadata on a successful library edit.
     #[serde(default)]
     pub(crate) auto: bool,
@@ -172,7 +177,7 @@ impl Catalog {
                 || (p.auto && p.stage != Stage::Writing)
                 || p.count() > MAX_WORKS
                 || p.ids.len() != p.keys.len()
-                || p.ids.iter().collect::<HashSet<_>>().len() != p.ids.len()
+                || !p.consistent()
                 || !p.valid_keys()
             {
                 return Err(LOCAL);
@@ -241,7 +246,7 @@ impl Store {
             if output.is_manuscript() || changed.next().is_some() {
                 return Err(LOCAL);
             }
-            if unchanged(&output.path, &output.digest).is_ok() {
+            if super::file_digest(&output.path)? == output.digest {
                 fs::rename(pending, path).map_err(|_| LOCAL)?;
                 return Ok(next);
             }
@@ -375,7 +380,7 @@ impl Store {
         // Acquire the same locks in the same order as Registry::track.
         let _exports = self.registry.lock()?;
         self.check_output_path(&path)?;
-        if self.registry.list()?.iter().any(|p| p.path == path) {
+        if self.registry.recover()?.iter().any(|p| p.path == path) {
             return Err("quarto-exists");
         }
         SqliteStore::enable_tracked_exports(&self.registry.db).map_err(|_| LIBRARY)?;
@@ -409,6 +414,7 @@ impl Store {
             },
             ids: vec![],
             keys: vec![],
+            bindings: Default::default(),
             auto: false,
             stage: Stage::Writing,
             digest: seed
@@ -492,7 +498,12 @@ impl Store {
         }
         let (next, data) = self.prepare(before, &Change::Add(ids.to_owned()))?;
         let added = next.ids.len() - before.ids.len();
-        let index: HashMap<_, _> = next.ids.iter().zip(&next.keys).collect();
+        let mut index = HashMap::new();
+        for (id, key) in next.ids.iter().zip(&next.keys) {
+            if !index.contains_key(id) || !next.bindings.contains_key(key) {
+                index.insert(id, key);
+            }
+        }
         let mut seen = HashSet::new();
         let selected = ids
             .iter()

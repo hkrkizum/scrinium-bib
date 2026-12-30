@@ -202,6 +202,9 @@ import-existing	登録済み
 import-changed	差異あり
 import-ambiguous	重複候補
 import-trashed	ごみ箱内
+import-merged	統合済み
+import-merged-from	統合元
+import-merged-review	同じ取込元の文献が統合されています。統合先と照合し，変更する項目だけを選びます。項目の反映では PDF は移しません。判断できない場合は見送ってください。
 import-invalid	登録不可
 import-conflict	キー重複
 import-insert	新規登録

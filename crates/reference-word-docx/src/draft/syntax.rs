@@ -97,18 +97,21 @@ impl Syntax {
         Ok(text)
     }
 
-    pub(super) fn marker(&self, text: &str) -> Result<Site> {
+    pub(super) fn marker(&self, text: &str) -> Result<(Site, Vec<String>)> {
         let (open, close) = self.delimiters();
         let body = text
             .strip_prefix(open)
             .and_then(|s| s.strip_suffix(close))
             .ok_or(BAD)?;
-        let (names, page) = match body.split_once(',') {
-            Some((names, locator)) => (names, Some(page(locator)?)),
-            None => (body, None),
-        };
         let mut keys = Vec::new();
-        for item in names.split(';') {
+        let mut pages = Vec::new();
+        for item in body.split(';') {
+            let item = if let Some((key, locator)) = item.split_once(',') {
+                pages.push(page(locator)?);
+                key
+            } else {
+                item
+            };
             if keys.len() >= MAX_GROUP {
                 return Err(BAD);
             }
@@ -119,12 +122,21 @@ impl Syntax {
             };
             keys.push(key.into());
         }
-        check_keys(&keys, page.is_some())?;
-        Ok(Site {
-            text: text.into(),
-            keys,
-            page,
-        })
+        check_keys(&keys, false)?;
+        // Ambiguous trailing page numbers must not become group locators.
+        // Require every member to have its own explicit locator, or none.
+        if !pages.is_empty() && pages.len() != keys.len() {
+            return Err(BAD);
+        }
+        let page = if keys.len() == 1 { pages.pop() } else { None };
+        Ok((
+            Site {
+                text: text.into(),
+                keys,
+                page,
+            },
+            pages,
+        ))
     }
 }
 

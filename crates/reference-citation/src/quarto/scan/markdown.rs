@@ -11,11 +11,24 @@ pub(super) struct Document {
     ticks: usize,
     comment: bool,
     include: bool,
+    display_math: bool,
+    bracket: Option<Group>,
+}
+
+#[derive(Default)]
+struct Group {
+    seen: bool,
+    continues: bool,
 }
 
 impl Document {
     pub(super) fn finish(&self) -> io::Result<()> {
-        if self.blocks.unfinished() || self.comment || self.ticks > 0 || self.include {
+        if self.blocks.unfinished()
+            || self.comment
+            || self.ticks > 0
+            || self.include
+            || self.display_math
+        {
             return Err(ErrorKind::InvalidData.into());
         }
         Ok(())
@@ -24,9 +37,12 @@ impl Document {
     pub(super) fn scan(
         &mut self,
         line: &str,
-        mut emit: impl FnMut(&str) -> io::Result<()>,
+        mut emit: impl FnMut(&str, bool) -> io::Result<()>,
     ) -> io::Result<()> {
-        let line = if self.comment || self.ticks > 0 {
+        if line.trim().is_empty() {
+            self.bracket = None;
+        }
+        let line = if self.comment || self.ticks > 0 || self.display_math {
             line
         } else if let Some(prose) = self.blocks.prose(line)? {
             prose
@@ -34,8 +50,20 @@ impl Document {
             return Ok(());
         };
         let mut text = line;
+        let mut locator = false;
         while let Some(ch) = text.chars().next() {
-            if self.comment {
+            let following = locator;
+            if !ch.is_whitespace() {
+                locator = false;
+            }
+            if self.display_math {
+                if let Some(rest) = text.strip_prefix("$$") {
+                    self.display_math = false;
+                    text = rest;
+                } else {
+                    text = &text[ch.len_utf8()..];
+                }
+            } else if self.comment {
                 let Some((_, rest)) = text.split_once("-->") else {
                     break;
                 };
@@ -62,10 +90,48 @@ impl Document {
                 let mut iter = text[1..].chars();
                 iter.next();
                 text = iter.as_str();
+            } else if let Some(rest) = text.strip_prefix("$$") {
+                self.display_math = true;
+                text = rest;
+            } else if ch == '$'
+                && let Some(rest) = inline_math(&text[1..])
+            {
+                text = rest;
+            } else if ch == '<'
+                && let Some(rest) = autolink(&text[1..])
+            {
+                text = rest;
+            } else if ch == '[' {
+                self.bracket = Some(Group {
+                    seen: following,
+                    continues: following,
+                });
+                text = &text[1..];
+            } else if ch == ']' {
+                self.bracket = None;
+                text = if let Some(destination) = text.strip_prefix("](") {
+                    after_link(destination)?
+                } else {
+                    &text[1..]
+                };
+            } else if ch == ';'
+                && let Some(group) = &mut self.bracket
+            {
+                group.continues = group.seen;
+                text = &text[1..];
             } else if ch == '@' && boundary(&line[..line.len() - text.len()]) {
                 let (key, rest) = citation(&text[1..])?;
                 if let Some(key) = key {
-                    emit(key)?;
+                    let fresh = if key == "*" {
+                        false
+                    } else if let Some(group) = &mut self.bracket {
+                        group.seen = true;
+                        !std::mem::take(&mut group.continues)
+                    } else {
+                        locator = true;
+                        true
+                    };
+                    emit(key, fresh)?;
                 }
                 text = rest;
             } else {
@@ -74,6 +140,62 @@ impl Document {
         }
         Ok(())
     }
+}
+
+// Only consume an unambiguous closing delimiter. A price such as "$5"
+// followed by a citation must not hide the remainder of the paragraph.
+fn inline_math(after: &str) -> Option<&str> {
+    if after.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let mut chars = after.chars();
+    let mut previous = None;
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            chars.next();
+        } else if ch == '$' {
+            return (!previous.is_some_and(char::is_whitespace)
+                && !chars.as_str().starts_with(|c: char| c.is_ascii_digit()))
+            .then_some(chars.as_str());
+        }
+        previous = Some(ch);
+    }
+    None
+}
+
+fn autolink(after: &str) -> Option<&str> {
+    let (scheme, _) = after.split_at_checked(4)?;
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("mail") {
+        return None;
+    }
+    let (link, rest) = after.split_once('>')?;
+    let (protocol, _) = link.split_once(':')?;
+    (!link.contains(char::is_whitespace)
+        && ["http", "https", "mailto"]
+            .iter()
+            .any(|s| protocol.eq_ignore_ascii_case(s)))
+    .then_some(rest)
+}
+
+fn after_link(destination: &str) -> io::Result<&str> {
+    let mut chars = destination.chars();
+    let mut depth = 1usize;
+    while let Some(ch) = chars.next() {
+        match ch {
+            '\\' => {
+                chars.next();
+            }
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Ok(chars.as_str());
+                }
+            }
+            _ => {}
+        }
+    }
+    Err(ErrorKind::InvalidData.into())
 }
 
 fn run(text: &str, marker: char) -> usize {

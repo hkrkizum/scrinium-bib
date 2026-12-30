@@ -1,0 +1,31 @@
+record-title	投稿版の記録・比較
+record-save	記録を保存
+record-load	以前の JSON と比較
+record-plan	候補を引用の点検へ
+record-info	書誌，引用キー，記法，既定のスタイル，ファイル名を JSON に保存します。原稿本文や PDF，保存場所，更新の許可は含みません。
+record-location	Word・Writer の引用位置は保存済み原稿から取得します。Quarto では必要な章と設定ファイルを選ぶと引用位置も記録できます。
+record-privacy	投稿ファイルの作成者名や画像，本文の匿名化は別途確認してください。
+record-ready	比較は読み取り専用です。候補を点検してから変更を承認してください。
+record-match	候補あり
+record-review	手動で確認
+record-error	記録を確認できません。形式，ファイルの状態，文献の登録状況を確認してください。
+record-write	新しい名前の JSON に保存してください。既存ファイルは置き換えません。
+record-saved	記録を保存しました。
+record-refs	登録文献・外部文献
+record-target	出力形式またはファイル名が変わりました。
+record-syntax	仮引用の記法が変わりました。
+record-style	既定のスタイル，版または言語が変わりました。
+record-external	外部文献のキーが変わりました。確認のみ行い，登録内容には反映しません。
+record-sites	引用位置または照合した原稿の範囲が変わりました。
+record-added	追加
+record-edited	書誌変更
+record-removed	現在の登録なし
+record-order	登録順が変わりました。
+record-same	比較した範囲に変更はありません。
+record-selected	選択した章と設定ファイル
+record-busy	記録を確認中…
+record-incomplete	原稿の引用を確認できません。仮引用の書式，対象の章や書誌設定を確認してください。
+record-filename	JSON の絶対パスを選ぶか直接入力してください。
+record-new	新規保存先を選択
+record-open	以前の JSON を選択
+record-bytes	書誌ファイルまたは保存済み原稿の内容が変わりました。

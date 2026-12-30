@@ -8,7 +8,7 @@ manuscript-scan	照合中…
 manuscript-selected	選択したファイルだけを読み取ります。本文と書誌は変更しません。
 manuscript-time	照合時刻
 manuscript-cited	本文中
-manuscript-unknown	書誌未登録
+manuscript-unknown	登録外キー
 manuscript-unused	書誌のみ
 manuscript-line	行目
 manuscript-nocite	nocite 指定
@@ -18,4 +18,17 @@ manuscript-inputs	対象ファイル
 manuscript-omitted	要確認
 manuscript-close	閉じる
 manuscript-key-copied	引用キーをコピーしました。
-manuscript-times	か所
+manuscript-times	回
+manuscript-positions	引用位置
+manuscript-occurrences	キー出現
+manuscript-distinct	キー種類
+manuscript-scanned	走査完了
+manuscript-incomplete	一部未走査
+manuscript-confirmed	書誌参照先が一致
+manuscript-unverified	書誌参照先を要確認
+manuscript-unrendered	レンダー未検証
+manuscript-different	別の書誌
+manuscript-matches	参照先一致
+manuscript-unsupported	参照先不明
+manuscript-no-target	bibliography の指定を確認してください。
+manuscript-unspecified	書誌指定なし

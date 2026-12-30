@@ -50,6 +50,7 @@ impl Work {
             hash.update((s.len() as u64).to_le_bytes());
             hash.update(s.as_bytes());
         };
+        self.details.fingerprint(&mut item);
         for (key, value) in &self.fields {
             item(key);
             item(value);
@@ -81,7 +82,14 @@ impl Work {
         }
         // Keep version 1 byte-for-byte when the URL slot suffices. Version 2
         // adds a final validated DOI without inventing a Word XML element.
-        let version = if self.doi.is_some() { 2 } else { 1 };
+        // Version 3 adds a length-bounded JSON suffix for non-native data.
+        let version = if !self.details.empty() {
+            3
+        } else if self.doi.is_some() {
+            2
+        } else {
+            1
+        };
         let mut marker = format!(
             "Scrinium:{version}:{}:{}:{}:{tag}:{}",
             self.library,
@@ -89,7 +97,10 @@ impl Work {
             self.record().fingerprint,
             previous.unwrap_or_default()
         );
-        if let Some(doi) = &self.doi {
+        if version == 3 {
+            marker.push(':');
+            marker.push_str(&serde_json::to_string(&(&self.doi, &self.details)).map_err(|_| BAD)?);
+        } else if let Some(doi) = &self.doi {
             marker.push(':');
             marker.push_str(doi);
         }
@@ -236,9 +247,10 @@ fn read(xml: &str) -> Result<(Source, Option<Work>, Option<String>), Blocked> {
     else {
         return Err(BAD);
     };
-    let doi = match (*version, extra) {
-        ("1", []) => None,
-        ("2", [doi]) => Some((*doi).to_owned()),
+    let (doi, details) = match (*version, extra) {
+        ("1", []) => (None, Default::default()),
+        ("2", [doi]) => (Some((*doi).to_owned()), Default::default()),
+        ("3", [json]) => serde_json::from_str(json).map_err(|_| BAD)?,
         _ => return Err(BAD),
     };
     if *bound != tag
@@ -256,6 +268,7 @@ fn read(xml: &str) -> Result<(Source, Option<Work>, Option<String>), Blocked> {
         corporate: None,
         fields: BTreeMap::new(),
         doi,
+        details,
     };
     for node in root.children().filter(|n| n.is_element()) {
         match node.tag_name().name() {

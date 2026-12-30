@@ -71,6 +71,7 @@ fn label(key: &'static str) -> &'static str {
             .chain(include_str!("editor-ja.tsv").lines())
             .chain(include_str!("naming/ja.tsv").lines())
             .chain(include_str!("projects/ja.tsv").lines())
+            .chain(include_str!("projects/record-ja.tsv").lines())
             .chain(include_str!("projects/check-ja.tsv").lines())
             .chain(include_str!("libraries/ja.tsv").lines())
             .chain(include_str!("settings/ja.tsv").lines())

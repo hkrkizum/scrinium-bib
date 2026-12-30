@@ -21,7 +21,9 @@ mod viewport;
 mod word;
 mod writers;
 
-pub use crate::attachments::{Attachment, AttachmentMode, AttachmentReview, AttachmentRole};
+pub use crate::attachments::{
+    Attachment, AttachmentMode, AttachmentReview, AttachmentRole, RelinkReview,
+};
 pub use crate::attachments::{AttachmentAudit, AttachmentHealth, AttachmentMatch};
 pub use crate::backup::{BackupReport, BackupReview, BackupStats, MissingPdf, RestoreOptions};
 

@@ -1,9 +1,9 @@
 //! A path mentioned by a selected file is evidence of missing coverage, never
 //! permission to open it. Do not enumerate directories or expand globs.
 
-use super::suffix;
+use super::{Declaration, suffix};
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     fs,
     io::{self, ErrorKind},
     path::{Path, PathBuf},
@@ -11,6 +11,7 @@ use std::{
 
 pub(super) struct Coverage<'a> {
     selected: HashSet<&'a Path>,
+    inherits: HashMap<PathBuf, Vec<PathBuf>>,
     pub(super) omitted: BTreeSet<PathBuf>,
 }
 
@@ -18,6 +19,7 @@ impl<'a> Coverage<'a> {
     pub(super) fn new(files: &'a [PathBuf]) -> Self {
         Self {
             selected: files.iter().map(PathBuf::as_path).collect(),
+            inherits: HashMap::new(),
             omitted: BTreeSet::new(),
         }
     }
@@ -55,8 +57,50 @@ impl<'a> Coverage<'a> {
         {
             return Ok(false);
         }
-        self.require(source.with_file_name(local))?;
+        let path = source.with_file_name(local);
+        if !chapter {
+            self.dependency(source, &path);
+        }
+        self.require(path)?;
         Ok(true)
+    }
+
+    // Trace declarations only through settings that a chapter actually uses.
+    // A selected but unrelated YAML file cannot supply its bibliography.
+    fn dependency(&mut self, source: &Path, settings: &Path) {
+        if self.selected.contains(settings) {
+            self.inherits
+                .entry(settings.to_owned())
+                .or_default()
+                .push(source.to_owned());
+        }
+    }
+
+    pub(super) fn unverified(
+        &self,
+        paths: &[PathBuf],
+        declarations: &[Declaration],
+        expected: &Path,
+    ) -> Vec<PathBuf> {
+        let mut linked = HashSet::new();
+        let mut pending = Vec::new();
+        for decl in declarations {
+            if decl.target.as_deref() == Some(expected) {
+                pending.push(&decl.source);
+            }
+        }
+        while let Some(path) = pending.pop() {
+            if linked.insert(path)
+                && let Some(users) = self.inherits.get(path)
+            {
+                pending.extend(users);
+            }
+        }
+        paths
+            .iter()
+            .filter(|path| suffix(path, "qmd") && !linked.contains(path))
+            .cloned()
+            .collect()
     }
 
     /// Look only for conventional metadata names in the chapter directory
@@ -79,6 +123,7 @@ impl<'a> Coverage<'a> {
                     Err(error) => return Err(error),
                     Ok(_) => {
                         project |= file.starts_with("_quarto.");
+                        self.dependency(chapter, &path);
                         self.require(path)?;
                     }
                 }

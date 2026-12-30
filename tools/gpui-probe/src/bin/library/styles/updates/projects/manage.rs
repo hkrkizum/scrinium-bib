@@ -9,6 +9,10 @@ pub(crate) enum Change {
     Add(Vec<ReferenceId>),
     /// This affects only the bibliography, not the library.
     Remove(ReferenceId),
+    /// One displayed key may have other aliases for the same work.
+    RemoveKey(String),
+    /// Apply all approved repairs as a single reviewed revision.
+    Repair(Repairs),
     /// Rebuild from current library metadata.
     Refresh,
 }
@@ -35,14 +39,15 @@ pub(crate) struct Review {
     pub(crate) old_text: String,
     /// Proposed text excerpt.
     pub(crate) new_text: String,
-    change: Change,
+    pub(super) change: Change,
+    pub(super) proof: Option<repair::Proof>,
     digest: String,
 }
 
 impl Review {
     /// Whether applying this preview would replace the file.
     pub(crate) fn changed(&self) -> bool {
-        self.before.digest != self.digest
+        self.before.digest != self.digest || self.proof.is_some()
     }
 }
 
@@ -122,6 +127,7 @@ impl Store {
         Ok(Review {
             before: before.clone(),
             keys: next.all_keys(),
+            proof: next.proof(&self.registry.db, &change)?,
             change,
             old_text,
             new_text,
@@ -137,6 +143,9 @@ impl Store {
             return Err(CHANGED);
         }
         let (next, data) = self.prepare(&review.before, &review.change)?;
+        if next.proof(&self.registry.db, &review.change)? != review.proof {
+            return Err(CHANGED);
+        }
         self.write_output(&file, &mut catalog, next, &data, Some(review))?;
         Ok(catalog)
     }
@@ -163,11 +172,18 @@ impl Store {
                 next.ids
                     .extend(ids.iter().copied().filter(|id| members.insert(*id)));
             }
-            Change::Remove(id) => {
-                let pos = next.ids.iter().position(|item| item == id).ok_or(SOURCE)?;
+            Change::Remove(_) | Change::RemoveKey(_) => {
+                let pos = match change {
+                    Change::Remove(id) => next.ids.iter().position(|item| item == id),
+                    Change::RemoveKey(key) => next.keys.iter().position(|item| item == key),
+                    _ => None,
+                }
+                .ok_or(SOURCE)?;
                 next.ids.remove(pos);
-                next.keys.remove(pos);
+                let key = next.keys.remove(pos);
+                next.bindings.remove(&key);
             }
+            Change::Repair(plan) => plan.revise(&self.registry.db, &mut next)?,
             Change::Refresh if next.is_manuscript() => return Err(word::MANUSCRIPT),
             Change::Refresh => {}
         }
@@ -197,12 +213,26 @@ impl Store {
             let works =
                 SqliteStore::read_selection(&self.registry.db, &next.ids).map_err(|_| SOURCE)?;
             let offered = keys(&works);
-            if !offered.starts_with(&next.keys) {
+            if !offered
+                .iter()
+                .map(String::as_str)
+                .zip(&next.keys)
+                .all(|(native, key)| native == next.source_key(key))
+            {
                 return Err(KEY);
             }
-            next.keys = offered;
+            next.keys.extend(offered.into_iter().skip(next.keys.len()));
+            if !next.valid_keys() || !next.consistent() {
+                return Err(KEY);
+            }
+            let mut published = works.clone();
+            for (work, key) in published.iter_mut().zip(&next.keys) {
+                if next.bindings.contains_key(key) {
+                    work.citation_key = reference_domain::CitationKey::new(key).ok_or(KEY)?;
+                }
+            }
             let export =
-                quarto::prepare_as(&works, next.format.bibliography()?).map_err(|_| SOURCE)?;
+                quarto::prepare_as(&published, next.format.bibliography()?).map_err(|_| SOURCE)?;
             if !export.errors().is_empty() {
                 return Err(KEY);
             }
@@ -250,7 +280,15 @@ impl Store {
             return Ok(());
         }
         if next.digest == p.digest {
-            return unchanged(&p.path, &p.digest);
+            unchanged(&p.path, &p.digest)?;
+            if *p != next {
+                next.stage.permit_change(approval.is_some())?;
+                *p = next;
+                self.stage(file, catalog)?
+                    .persist(file)
+                    .map_err(|_| LOCAL)?;
+            }
+            return Ok(());
         }
         p.stage.permit_change(approval.is_some())?;
         let output = p.path.clone();
@@ -276,7 +314,9 @@ impl Project {
             .ids
             .iter()
             .zip(&self.keys)
-            .filter(|(id, key)| current.get(id).map(|value| value.as_ref()) != Some(key.as_str()))
+            .filter(|(id, key)| {
+                current.get(id).map(|value| value.as_ref()) != Some(self.source_key(key))
+            })
             .map(|(_, key)| key.clone())
             .collect())
     }

@@ -18,6 +18,30 @@ const MAX_REFERENCES: usize = 25_000;
 #[cfg(test)]
 mod tests;
 
+/// Comparison of declared paths with the selected project's output path.
+/// No manuscript code is executed and no declared bibliography is opened.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum BibliographyStatus {
+    /// The caller requested a key-only scan.
+    #[default]
+    Unchecked,
+    /// Every selected chapter points to the one expected bibliography.
+    Confirmed,
+    /// Missing, conflicting or unsupported declarations, or partial inputs.
+    Unresolved,
+}
+
+/// One selected source's bibliography declaration.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Declaration {
+    /// Source containing the declaration.
+    pub source: PathBuf,
+    /// One-based line in the source.
+    pub line: usize,
+    /// Local path resolved from the source, if supported.
+    pub target: Option<PathBuf>,
+}
+
 /// One citation in the source or one explicit YAML nocite reference.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Occurrence {
@@ -29,6 +53,8 @@ pub struct Occurrence {
     pub line: usize,
     /// A forced bibliography inclusion, separate from in-text citations.
     pub nocite: bool,
+    /// One-based citation group across selected files, absent for nocite.
+    pub position: Option<usize>,
 }
 
 /// Snapshot of the selected sources only. Never removes bibliography entries.
@@ -44,6 +70,16 @@ pub struct Report {
     pub incomplete: Vec<PathBuf>,
     /// A YAML nocite wildcard requests the entire bibliography.
     pub all: bool,
+    /// Count of citation groups, excluding forced bibliography inclusions.
+    pub positions: usize,
+    /// Whether source declarations refer to the expected project output.
+    pub bibliography: BibliographyStatus,
+    /// The output path supplied by the project, if checked.
+    pub expected: Option<PathBuf>,
+    /// Selected sources' bibliography declarations, including mismatches.
+    pub declarations: Vec<Declaration>,
+    /// Chapters for which the project bibliography cannot be established.
+    pub unverified: Vec<PathBuf>,
     scanned: bool,
 }
 
@@ -54,8 +90,18 @@ impl Report {
     }
 }
 
+/// Scan selected sources and compare declared bibliography paths to the
+/// project's output. The caller verifies the output file independently.
+pub fn check_project(paths: &[PathBuf], keys: &[String], expected: &Path) -> Report {
+    inspect(paths, keys, Some(expected))
+}
+
 /// Inspect explicit .qmd chapters and optional .yml/.yaml files without executing code.
 pub fn check(paths: &[PathBuf], keys: &[String]) -> Report {
+    inspect(paths, keys, None)
+}
+
+fn inspect(paths: &[PathBuf], keys: &[String], expected: Option<&Path>) -> Report {
     let mut report = Report::default();
     let mut seen = HashSet::new();
     let mut coverage = coverage::Coverage::new(paths);
@@ -63,6 +109,22 @@ pub fn check(paths: &[PathBuf], keys: &[String]) -> Report {
         if seen.insert(path) && report.scan_file(path, &mut coverage).is_err() {
             report.incomplete.push(path.clone());
         }
+    }
+    if let Some(expected) = expected {
+        report.expected = Some(expected.to_owned());
+        report.unverified = coverage.unverified(paths, &report.declarations, expected);
+        report.bibliography = if report.complete()
+            && coverage.omitted.is_empty()
+            && report.unverified.is_empty()
+            && report
+                .declarations
+                .iter()
+                .all(|decl| decl.target.as_deref() == Some(expected))
+        {
+            BibliographyStatus::Confirmed
+        } else {
+            BibliographyStatus::Unresolved
+        };
     }
     report.incomplete.extend(coverage.omitted);
     let registered: HashSet<_> = keys.iter().collect();
@@ -72,7 +134,7 @@ pub fn check(paths: &[PathBuf], keys: &[String]) -> Report {
             report.missing.push(hit.key.clone());
         }
     }
-    if report.complete() && !report.all {
+    if report.complete() && report.bibliography != BibliographyStatus::Unresolved && !report.all {
         report.uncited = keys
             .iter()
             .filter(|k| !found.contains(k))
@@ -91,15 +153,36 @@ impl Report {
         let mut certain = true;
         let before = self.occurrences.len();
         let all = self.all;
+        let positions = self.positions;
+        let declarations = self.declarations.len();
+        let mut bib_line = None;
         let body = header::visit(&text, qmd, header::Purpose::Check, |field, line, value| {
             match field {
-                Field::Nocite => forced.scan(value, |key| self.record(path, line, key, true))?,
-                Field::Prose => prose.scan(value, |key| self.record(path, line, key, false))?,
+                Field::Nocite => {
+                    forced.scan(value, |key, _| self.record(path, line, key, true, false))?
+                }
+                Field::Prose => prose.scan(value, |key, fresh| {
+                    self.record(path, line, key, false, fresh)
+                })?,
                 Field::Chapter | Field::Settings => {
                     certain &= coverage.declared(path, value, field == Field::Chapter)?;
                 }
                 Field::Uncertain => certain = false,
-                Field::Bibliography => {}
+                Field::BibliographyStart => {
+                    if bib_line.replace(line).is_some() {
+                        certain = false;
+                    }
+                }
+                Field::Bibliography => {
+                    if self.declarations.len() >= 256 {
+                        return Err(ErrorKind::FileTooLarge.into());
+                    }
+                    self.declarations.push(Declaration {
+                        source: path.to_owned(),
+                        line,
+                        target: local_target(path, value)?,
+                    });
+                }
             }
             Ok(())
         });
@@ -111,6 +194,8 @@ impl Report {
                 certain = false;
                 self.occurrences.truncate(before);
                 self.all = all;
+                self.positions = positions;
+                self.declarations.truncate(declarations);
                 text.lines()
                     .enumerate()
                     .skip(1)
@@ -120,10 +205,21 @@ impl Report {
             }
             Err(error) => return Err(error),
         };
+        if let Some(line) = bib_line
+            && declarations == self.declarations.len()
+        {
+            self.declarations.push(Declaration {
+                source: path.to_owned(),
+                line,
+                target: None,
+            });
+        }
         if qmd {
             let mut document = markdown::Document::default();
             for (i, line) in text.lines().enumerate().skip(body) {
-                document.scan(line, |key| self.record(path, i + 1, key, false))?;
+                document.scan(line, |key, fresh| {
+                    self.record(path, i + 1, key, false, fresh)
+                })?;
             }
             self.scanned = true;
             coverage.inherited(path)?;
@@ -136,18 +232,29 @@ impl Report {
         prose.finish()
     }
 
-    fn record(&mut self, path: &Path, line: usize, key: &str, nocite: bool) -> io::Result<()> {
+    fn record(
+        &mut self,
+        path: &Path,
+        line: usize,
+        key: &str,
+        nocite: bool,
+        fresh: bool,
+    ) -> io::Result<()> {
         if key == "*" {
             self.all |= nocite;
         } else {
             if self.occurrences.len() >= MAX_REFERENCES || key.len() > 1024 {
                 return Err(ErrorKind::FileTooLarge.into());
             }
+            if fresh {
+                self.positions += 1;
+            }
             self.occurrences.push(Occurrence {
                 key: key.into(),
                 file: path.to_owned(),
                 line,
                 nocite,
+                position: (!nocite).then_some(self.positions),
             });
         }
         Ok(())
@@ -158,20 +265,12 @@ impl Report {
 /// Resolves relative names from the selected source, without opening any target.
 pub fn candidates(path: &Path) -> io::Result<Vec<PathBuf>> {
     let (text, qmd) = read(path)?;
-    let base = path.parent().ok_or(ErrorKind::InvalidInput)?;
     let mut paths = Vec::new();
     header::visit(&text, qmd, header::Purpose::Candidates, |_, _, value| {
-        let local = Path::new(value);
-        if !value.starts_with("//")
-            && !value.starts_with(r"\\")
-            && !value.contains("://")
-            && !value.contains(char::is_control)
-            && (suffix(local, "bib") || suffix(local, "json"))
-        {
-            if paths.len() >= 256 || value.len() > 4096 {
+        if let Some(candidate) = local_target(path, value)? {
+            if paths.len() >= 256 {
                 return Err(ErrorKind::FileTooLarge.into());
             }
-            let candidate = base.join(local);
             if !paths.contains(&candidate) {
                 paths.push(candidate);
             }
@@ -179,6 +278,31 @@ pub fn candidates(path: &Path) -> io::Result<Vec<PathBuf>> {
         Ok(())
     })?;
     Ok(paths)
+}
+
+// Resolve paths lexically from the selected source. Never canonicalize
+// a value supplied by YAML: it may point to a remote or unselected file.
+fn local_target(source: &Path, value: &str) -> io::Result<Option<PathBuf>> {
+    if value.len() > 4096 {
+        return Err(ErrorKind::FileTooLarge.into());
+    }
+    let local = Path::new(value);
+    if value.starts_with("//")
+        || value.starts_with(r"\\")
+        || value.contains("://")
+        || value.contains(char::is_control)
+        || value.contains(['?', '*', '{', '}', '[', ']', '$'])
+        || !(suffix(local, "bib") || suffix(local, "json"))
+    {
+        return Ok(None);
+    }
+    let mut base = source.parent().ok_or(ErrorKind::InvalidInput)?;
+    let mut rest = local;
+    while let (Some(parent), Ok(tail)) = (base.parent(), rest.strip_prefix("..")) {
+        base = parent;
+        rest = tail;
+    }
+    Ok(Some(base.join(rest)))
 }
 
 fn suffix(path: &Path, suffix: &str) -> bool {
