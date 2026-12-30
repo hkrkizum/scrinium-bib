@@ -168,6 +168,7 @@ enum Request {
         format: Format,
         source: String,
         root: Option<PathBuf>,
+        resume: Option<i64>,
     },
     Apply(Arc<Preview>, Vec<Action>, Selections),
     History,
@@ -214,9 +215,10 @@ impl Request {
                 format,
                 source,
                 root,
+                resume,
             } => {
                 let options = config::library(db).map_err(|_| "preset-unavailable")?;
-                transfer::preview_named(
+                let plan = transfer::preview_named(
                     db,
                     &file,
                     format,
@@ -225,8 +227,18 @@ impl Request {
                     &options.key_template,
                     &options.pdf_template,
                 )
-                .map(|p| Reply::Preview(Arc::new(p)))
-                .map_err(|error| import_error(error, "import-read-error"))
+                .map_err(|error| import_error(error, "import-read-error"))?;
+                let plan = match resume {
+                    None => plan,
+                    Some(batch) => plan.resume(batch).map_err(|error| {
+                        if error.is_busy() {
+                            "database-busy"
+                        } else {
+                            "recovery36-source-mismatch"
+                        }
+                    })?,
+                };
+                Ok(Reply::Preview(Arc::new(plan)))
             }
             Self::Apply(plan, actions, fields) => {
                 let count = actions
@@ -390,7 +402,7 @@ impl ImportView {
         .detach();
     }
 
-    fn preview(&mut self, cx: &mut Context<Self>) {
+    fn preview(&mut self, resume: Option<i64>, cx: &mut Context<Self>) {
         if self.needs_root_review(cx) || self.composing(cx) || self.profiles.composing(cx) {
             return;
         }
@@ -408,6 +420,7 @@ impl ImportView {
                 source,
                 format: self.format,
                 root: (!root.as_os_str().is_empty()).then_some(root),
+                resume,
             },
             cx,
         );
@@ -566,6 +579,7 @@ fn summary(row: &Summary) -> Div {
         ("import-updated", row.updated),
         ("import-review", row.review),
         ("import-failed", row.failed),
+        ("recovery36-skipped", row.skipped),
         ("import-pending", row.pending),
         ("import-attached", row.attached),
         ("import-missing", row.missing),
@@ -582,6 +596,15 @@ fn summary(row: &Summary) -> Div {
                 .text_color(rgb(ACCENT))
                 .child(format!("#{}", row.batch)),
         )
+        .child(div().max_w(px(230.)).truncate().child(row.source.clone()))
+        .child(row.started.clone())
+        .when_some(row.resumed_from, |bar, id| {
+            bar.child(format!("{} #{}", label("recovery36-from"), id))
+        })
+        .when(row.legacy, |bar| bar.child(caption("recovery36-legacy")))
+        .when(row.stopped, |bar| {
+            bar.child(caption("recovery36-stopped").text_color(rgb(WARNING)))
+        })
         .children(stats.map(|(key, count)| div().child(format!("{} {}", label(key), count))))
         .when_some(mismatch_notice(row.mismatched), |row, message| {
             row.child(div().text_color(rgb(WARNING)).child(message))
@@ -872,7 +895,7 @@ impl ImportView {
                             .primary()
                             .label(label("import-preview"))
                             .disabled(self.busy || self.needs_root_review(cx))
-                            .on_click(cx.listener(|this, _, _, cx| this.preview(cx))),
+                            .on_click(cx.listener(|this, _, _, cx| this.preview(None, cx))),
                     )
                     .child(
                         button("import-history")
@@ -914,14 +937,37 @@ impl ImportView {
                 )
             })
             .when(!self.history.is_empty(), |panel| {
+                let resumed = self
+                    .history
+                    .iter()
+                    .filter_map(|item| item.resumed_from)
+                    .collect::<std::collections::HashSet<_>>();
                 panel.child(
                     v_flex()
                         .id("import-history-list")
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
-                        .child(caption("import-history-help"))
-                        .children(self.history.iter().map(summary)),
+                        .child(caption("recovery36-help"))
+                        .children(self.history.iter().map(|item| {
+                            let batch = item.batch;
+                            let continued = resumed.contains(&batch);
+                            summary(item).when(
+                                !continued && (item.pending > 0 || item.missing > 0),
+                                |bar| {
+                                    bar.child(
+                                        Button::new(("resume-import", batch as u64))
+                                            .outline()
+                                            .small()
+                                            .label(label("recovery36-resume"))
+                                            .disabled(self.busy || self.needs_root_review(cx))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.preview(Some(batch), cx)
+                                            })),
+                                    )
+                                },
+                            )
+                        })),
                 )
             })
     }
@@ -977,6 +1023,7 @@ impl ImportView {
     fn details(&self, row: &PreviewRow, cx: &Context<Self>) -> Div {
         let item = &row.record;
         let selected = self.selected;
+        let retry_pdf = self.plan.as_ref().is_some_and(|p| p.pdf_retry(selected));
         let projected = self
             .fields
             .get(&selected)
@@ -1111,7 +1158,8 @@ impl ImportView {
                     .gap_2()
                     .pr_3()
                     .child(details)
-                    .children(self.reconciler(row, cx))
+                    .when(retry_pdf, |panel| panel.child(caption("recovery36-pdf")))
+                    .when(!retry_pdf, |panel| panel.children(self.reconciler(row, cx)))
                     .child(match projected.as_ref() {
                         Some(Ok(work)) => comparison(row, Some(work)),
                         Some(Err(_)) => div().text_color(rgb(WARNING)).child(label("import-stale")),
@@ -1176,6 +1224,10 @@ impl ImportView {
                 source,
                 file
             )
+        };
+        let summary = match plan.resumed_from() {
+            Some(batch) => format!("{} #{}   {}", label("recovery36-from"), batch, summary),
+            None => summary,
         };
         let mut controls = h_flex()
             .gap_3()
@@ -1455,6 +1507,7 @@ fn import_notice(
         ("import-review", summary.review),
         ("import-failed", summary.failed),
         ("import-missing", summary.missing),
+        ("recovery36-skipped", summary.skipped),
         ("import-pending", summary.pending),
     ]
     .into_iter()
@@ -1612,6 +1665,42 @@ mod tests {
     }
 
     #[test]
+    fn history_retry_previews_only_pending_rows_and_reports_wrong_input()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("library.sqlite3");
+        drop(reference_storage::SqliteStore::open(&db)?);
+        let file = dir.path().join("records.ris");
+        let raw = "TY  - JOUR\nID  - A\nTI  - One\nER  -\nTY  - JOUR\nID  - B\nTI  - Two\nER  -\n";
+        std::fs::write(&file, raw)?;
+        let source = "test";
+        let plan = transfer::preview(&db, &file, Format::Ris, source, None)?;
+        let flag = AtomicBool::new(false);
+        let prior = transfer::apply(&db, &plan, &[Action::Skip, Action::Insert], &flag, |_| {
+            flag.store(true, Ordering::Relaxed)
+        })?;
+        let request = || {
+            Request::Preview {
+                file: file.clone(),
+                source: source.into(),
+                format: Format::Ris,
+                root: None,
+                resume: Some(prior.batch),
+            }
+            .run(&db, &AtomicBool::new(false), async_channel::bounded(1).0)
+        };
+        let Reply::Preview(retry) = request()? else {
+            return Err("preview missing".into());
+        };
+        assert_eq!(retry.rows.len(), 1);
+        assert_eq!(retry.rows[0].record.work.title, "Two");
+        assert_eq!(retry.resumed_from(), Some(prior.batch));
+        std::fs::write(&file, raw.replace("One", "Different"))?;
+        assert!(matches!(request(), Err("recovery36-source-mismatch")));
+        Ok(())
+    }
+
+    #[test]
     fn worker_preview_is_read_only_and_matching_row_can_show_its_saved_original()
     -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempfile::tempdir()?;
@@ -1625,6 +1714,7 @@ mod tests {
             format: Format::BibTex,
             source: "lab".into(),
             root: None,
+            resume: None,
         };
         let run = |request: Request| {
             request.run(&db, &AtomicBool::new(false), async_channel::bounded(1).0)
