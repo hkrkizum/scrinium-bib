@@ -53,6 +53,8 @@ pub(super) struct Writing {
     showing: Option<String>,
     review: Option<store::Review>,
     waiting: Vec<String>,
+    stale: Vec<String>,
+    check_keys: Option<gpui::Task<()>>,
     message: Option<&'static str>,
     page: usize,
 }
@@ -98,6 +100,8 @@ impl Writing {
     fn accept(&mut self, catalog: store::Catalog) {
         self.review = None;
         self.message = None;
+        self.stale.clear();
+        self.check_keys = None;
         self.catalog = catalog;
         self.error = None;
     }

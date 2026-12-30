@@ -261,3 +261,23 @@ impl Store {
         })
     }
 }
+
+impl Project {
+    /// Collect missing, trashed and renamed references in publication order.
+    /// Seeded keys belong to the author and have no local reference ID.
+    pub(crate) fn stale_keys(&self, db: &Path) -> Outcome<Vec<String>> {
+        self.verify_identity(db)?;
+        let rows = SqliteStore::read_available(db, &self.ids).map_err(|_| SOURCE)?;
+        let current = rows
+            .iter()
+            .map(|work| (work.id, quarto::citation_key(work.citation_key.as_str())))
+            .collect::<HashMap<_, _>>();
+        Ok(self
+            .ids
+            .iter()
+            .zip(&self.keys)
+            .filter(|(id, key)| current.get(id).map(|value| value.as_ref()) != Some(key.as_str()))
+            .map(|(_, key)| key.clone())
+            .collect())
+    }
+}
