@@ -8,6 +8,11 @@ name: Build
   pull_request:
   workflow_dispatch:
     inputs:
+      release_test:
+        description: "Test main artifact reuse or rebuild without publishing"
+        type: choice
+        options: [none, reuse, fallback]
+        default: none
       last_commit:
         description: "Only check changes in the last commit (branches only)"
         type: boolean
@@ -29,7 +34,12 @@ jobs:
     if: github.event.deleted != true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
     outputs:
+      source: ${{ steps.release.outputs.source }}
+      ids: ${{ steps.release.outputs.ids }}
       scope: ${{ steps.diff.outputs.scope }}
     steps:
       # A merged PR's first parent is the base; no history or API token needed.
@@ -42,10 +52,22 @@ jobs:
         env:
           BASE_SHA: >-
             ${{ github.event.pull_request.base.sha || github.event.before }}
-          LAST_COMMIT: ${{ inputs.last_commit }}
+          LAST_COMMIT: >-
+            ${{ inputs.last_commit && inputs.release_test == 'none' }}
         run: python3 -B tests/ci_scope.py
+      - id: release
+        name: Look up fully tested artifacts from main
+        if: >-
+          (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+          || (github.event_name == 'workflow_dispatch' &&
+          (inputs.release_test == 'reuse' || inputs.release_test == 'fallback'))
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TEST: ${{ inputs.release_test }}
+        run: python3 -B tests/ci_release.py
   checks:
     needs: changes
+    if: needs.changes.outputs.source == ''
     env:
       SCOPE: ${{ needs.changes.outputs.scope }}
     runs-on: ubuntu-24.04
@@ -58,6 +80,7 @@ jobs:
       - name: Check changeset policy, documentation links and practice files
         run: |
           python3 -B tests/test_ci_scope.py
+          python3 -B tests/test_ci_release.py
           python3 -B tests/test_documentation.py
       - name: Lint manuals without a development shell
         if: env.SCOPE == 'docs'
@@ -124,7 +147,9 @@ jobs:
           retention-days: 7
   package:
     needs: changes
-    if: needs.changes.outputs.scope == 'full'
+    if: >-
+      needs.changes.outputs.scope == 'full' &&
+      needs.changes.outputs.source == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
@@ -231,21 +256,63 @@ jobs:
           setup=scrinium-bib-x86_64-pc-windows-gnu-setup.exe
           sha256sum --check "$setup.sha256"
           python tests/test_windows_installer.py "$setup" package
-  publish:
-    needs: [checks, package, linux, windows]
+  release-test:
+    needs: &release-needs [changes, checks, package, linux, windows]
     if: >-
-      github.event_name == 'push' && github.event.deleted != true &&
-      startsWith(github.ref, 'refs/tags/v')
+      always() && !cancelled() && needs.changes.result == 'success' &&
+      github.event_name == 'workflow_dispatch' &&
+      ((inputs.release_test == 'reuse' && needs.changes.outputs.source != '') ||
+      (inputs.release_test == 'fallback' && needs.changes.outputs.source == ''
+      && needs.checks.result == 'success' && needs.package.result == 'success'
+      && needs.linux.result == 'success' && needs.windows.result == 'success'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      contents: write
+      actions: read
+      contents: read
     steps:
-      # actions/download-artifact v8.0.2
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+      - &download
+        # actions/download-artifact v8.0.2 selects exact IDs when provided.
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.changes.outputs.source || github.run_id }}
+          artifact-ids: ${{ needs.changes.outputs.ids }}
           pattern: scrinium-bib-*-x64
           merge-multiple: true
+          digest-mismatch: error
+      - &verify
+        name: Verify all release files and their checksums
+        run: |
+          files=(
+            scrinium-bib-x86_64-pc-windows-gnu.zip
+            scrinium-bib-x86_64-pc-windows-gnu-setup.exe
+            scrinium-bib-x86_64-unknown-linux-gnu.tar.gz
+          )
+          for file in "${files[@]}"; do
+            test -s "$file"
+            hash=$(sha256sum "$file" | cut -d' ' -f1)
+            line=$(cat "$file.sha256")
+            [[ "$line" == "$hash  $file" || "$line" == "$hash *$file" ]]
+            echo "$file: OK"
+          done
+  publish:
+    needs: *release-needs
+    if: >-
+      always() && !cancelled() && needs.changes.result == 'success' &&
+      github.event_name == 'push' && github.event.deleted != true &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      (needs.changes.outputs.source != '' ||
+      (needs.checks.result == 'success' && needs.package.result == 'success'
+      && needs.linux.result == 'success' && needs.windows.result == 'success'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - *download
+      - *verify
       - name: Release a verified tag from main
         env:
           GH_TOKEN: ${{ github.token }}
@@ -257,7 +324,6 @@ jobs:
           win=scrinium-bib-x86_64-pc-windows-gnu.zip
           setup=scrinium-bib-x86_64-pc-windows-gnu-setup.exe
           linux=scrinium-bib-x86_64-unknown-linux-gnu.tar.gz
-          sha256sum --check "$win.sha256" "$setup.sha256" "$linux.sha256"
           flags=()
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then
             flags+=(--prerelease)
