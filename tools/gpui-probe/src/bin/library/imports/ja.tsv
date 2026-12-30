@@ -1,3 +1,5 @@
+import-mismatch	欠落のうち PDF の内容不一致
+import-mismatch-action	件。取込元と登録済みの PDF を確認してください。
 preset-create	名前を付けて保存
 preset-new	新しい名前
 preset-save	保存

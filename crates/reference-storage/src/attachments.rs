@@ -688,7 +688,7 @@ impl SqliteStore {
                     drop(tx);
                     let expected = old.sha256.as_deref().ok_or(Invalid)?;
                     if checked_pdf(source)? != expected || checked_pdf(&old.path)? != expected {
-                        return Err(Invalid);
+                        return Err(StorageError::AttachmentHashMismatch);
                     }
                     let read = self.db.transaction()?;
                     require_active(&read, work)?;
@@ -725,7 +725,7 @@ impl SqliteStore {
             // A lost managed copy can be recovered only from matching bytes.
             // An unresolved first import has no recorded digest yet.
             if recovery_hash.is_some_and(|expected| expected != hash) {
-                return Err(Invalid);
+                return Err(StorageError::AttachmentHashMismatch);
             }
             let path = if mode == AttachmentMode::Managed {
                 let copy = Staged::copy(&tx, source, &hash)?;

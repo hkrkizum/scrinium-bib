@@ -2,7 +2,7 @@ use std::{collections::BTreeSet, fs, sync::atomic::AtomicBool};
 
 use reference_import::Format;
 use reference_storage::{
-    SqliteStore,
+    AttachmentRole, SqliteStore, StorageError,
     transfer::{self, Action, Status},
 };
 
@@ -42,7 +42,10 @@ fn same_relative_pdf_path_after_consolidation_does_not_prove_matching_contents()
         &cancel,
         |_| {},
     )?;
-    assert_eq!((initial.attached, initial.missing), (0, 1));
+    assert_eq!(
+        (initial.attached, initial.missing, initial.mismatched),
+        (0, 1, 0)
+    );
     fs::write(&xml, record("Study revision"))?;
     transfer::apply(
         &db,
@@ -65,24 +68,28 @@ fn same_relative_pdf_path_after_consolidation_does_not_prove_matching_contents()
         assert_eq!(plan.rows[0].status, Status::Existing);
         let result = transfer::apply(&db, &plan, &[Action::Keep], &cancel, |_| {})?;
         assert_eq!((result.matched, result.failed), (1, 0));
-        Ok((result.attached, result.missing))
+        Ok((result.attached, result.missing, result.mismatched))
     };
-    assert_eq!(replay()?, (0, 1));
+    assert!(matches!(
+        store.import_attachment(keep, &a, "1/a.pdf", AttachmentRole::Main),
+        Err(StorageError::AttachmentHashMismatch)
+    ));
+    assert_eq!(replay()?, (0, 1, 1));
     assert_eq!(fs::read(a.join("1/a.pdf"))?, first);
     assert_eq!(fs::read(b.join("1/a.pdf"))?, second);
     assert_eq!(fs::read(managed)?, second);
     assert_eq!(store.attachments(keep)?, original);
     fs::write(a.join("1/a.pdf"), second)?;
-    assert_eq!(replay()?, (1, 0));
+    assert_eq!(replay()?, (1, 0, 0));
     fs::write(managed, first)?;
-    assert_eq!(replay()?, (0, 1));
+    assert_eq!(replay()?, (0, 1, 1));
     assert_eq!(fs::read(managed)?, first);
     fs::remove_file(managed)?;
     fs::write(a.join("1/a.pdf"), first)?;
-    assert_eq!(replay()?, (0, 1));
+    assert_eq!(replay()?, (0, 1, 1));
     assert!(store.attachments(keep)?[0].missing);
     fs::write(a.join("1/a.pdf"), second)?;
-    assert_eq!(replay()?, (1, 0));
+    assert_eq!(replay()?, (1, 0, 0));
     let recovered = store.attachments(keep)?;
     assert_eq!(recovered.len(), 1);
     assert_eq!(recovered[0].id, original[0].id);
@@ -123,9 +130,9 @@ fn replay_after_partial_restore_requires_the_original_pdf_even_after_another_bac
             }
         );
         let result = transfer::apply(path, &plan, &[action], &AtomicBool::new(false), |_| {})?;
-        Ok((result.attached, result.missing))
+        Ok((result.attached, result.missing, result.mismatched))
     };
-    assert_eq!(apply(&db, Action::Insert)?, (1, 0));
+    assert_eq!(apply(&db, Action::Insert)?, (1, 0, 0));
     let work = ReferenceId(1);
     let before = &store.attachments(work)?[0];
     let full = root.join("full");
@@ -140,8 +147,12 @@ fn replay_after_partial_restore_requires_the_original_pdf_even_after_another_bac
     let dest = root.join("first");
     let restored = SqliteStore::restore_snapshot(&auto, &dest, &partial)?;
     fs::write(&pdf, b"%PDF-1.7 unrelated")?;
-    assert_eq!(apply(&restored.database, Action::Keep)?, (0, 1));
-    let first = SqliteStore::open_existing(&restored.database)?;
+    assert_eq!(apply(&restored.database, Action::Keep)?, (0, 1, 1));
+    let mut first = SqliteStore::open_existing(&restored.database)?;
+    assert!(matches!(
+        first.import_attachment(work, root, "paper.pdf", AttachmentRole::Main),
+        Err(StorageError::AttachmentHashMismatch)
+    ));
     let file = &first.attachments(work)?[0];
     assert!(file.missing && file.path.as_os_str().is_empty());
     assert_eq!(file.sha256, before.sha256);
@@ -150,9 +161,11 @@ fn replay_after_partial_restore_requires_the_original_pdf_even_after_another_bac
     first.full_backup(&snapshot, true, |_, _| {})?;
     assert_eq!(SqliteStore::verify_backup(&snapshot)?.missing, 1);
     let second = SqliteStore::restore_snapshot(&snapshot, &root.join("second"), &partial)?;
-    assert_eq!(apply(&second.database, Action::Keep)?, (0, 1));
+    assert_eq!(apply(&second.database, Action::Keep)?, (0, 1, 1));
+    fs::remove_file(&pdf)?;
+    assert_eq!(apply(&second.database, Action::Keep)?, (0, 1, 0));
     fs::write(&pdf, original)?;
-    assert_eq!(apply(&second.database, Action::Keep)?, (1, 0));
+    assert_eq!(apply(&second.database, Action::Keep)?, (1, 0, 0));
     let reopened = SqliteStore::open_existing(second.database)?;
     let recovered = &reopened.attachments(work)?[0];
     assert_eq!(recovered.id, before.id);
