@@ -53,3 +53,4 @@ record-stored	作業用の記録を保存しました。
 record-generated	生成物
 record-gaps	照合できない項目があります。要確認の項目を点検してください。
 record-required	Quarto の章を選んでください。章を指定しない場合は作業用として保存できます。
+record-hide-names	章名を番号に置換

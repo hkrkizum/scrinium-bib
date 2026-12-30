@@ -129,7 +129,14 @@ fn archived_output_and_locators_do_not_claim_a_false_match() -> Test {
 
     put("[@alpha, p. 99]")?;
     let changed = get()?;
-    assert!(changed.compare(&base).contains(label("record-sites")));
+    let difference = changed.compare(&base);
+    assert!(difference.contains(label("record-sites")));
+    assert!(
+        difference.contains("body.qmd")
+            && difference.contains("@alpha")
+            && difference.contains("45")
+            && difference.contains("99")
+    );
     put("[@missing]")?;
     assert_eq!(get(), Err("record-unresolved"));
     put("[@alpha, p. 45]")?;
@@ -165,6 +172,12 @@ fn evidence_tracks_chapter_edits_unknown_coverage_and_output_style() -> Test {
     let old = get()?;
     let rows = old.positions.as_ref().ok_or(BAD)?;
     assert_ne!(rows[0].source, rows[1].source);
+    let mut hidden = old.clone();
+    hidden.hide_chapter_names()?;
+    assert!(!serde_json::to_string(&hidden)?.contains("text.qmd"));
+    let chapters = hidden.positions.as_ref().ok_or(BAD)?;
+    assert_ne!(chapters[0].source, chapters[1].source);
+    assert_eq!(chapters[1].source, hidden.evidence.sources[1].0);
     let file = dir.path().join("submission.json");
     old.save(&file)?;
     let serialized = std::fs::read_to_string(&file)?;

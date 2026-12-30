@@ -4,6 +4,7 @@ use gpui::{Context, Entity, PathPromptOptions, Window, div, prelude::*, px};
 use gpui_kit::component::{
     Disableable as _, WindowExt as _,
     button::ButtonVariants as _,
+    checkbox::Checkbox,
     h_flex,
     input::{Input, InputState},
     v_flex,
@@ -30,6 +31,7 @@ struct Dialog {
     project: store::Project,
     file: Entity<InputState>,
     chapters: Vec<PathBuf>,
+    hide_names: bool,
     busy: bool,
     status: String,
     comparison: Option<Comparison>,
@@ -79,19 +81,24 @@ impl LibraryView {
                 project: project.clone(),
                 file,
                 chapters: Vec::new(),
+                hide_names: false,
                 busy: false,
                 status: String::new(),
                 comparison: None,
             }
         });
         window.open_dialog(cx, move |dialog, window, _| {
+            let check = form.clone();
             dialog
                 .title(label("record-title"))
                 .centered()
                 .w(px(f32::from(window.viewport_size().width)
                     .clamp(330., 650.)
                     - 26.))
-                .on_ok(|_, _, _| false)
+                .on_ok(move |_, _, cx| {
+                    check.update(cx, |this, cx| this.run(Task::Check, cx));
+                    false
+                })
                 .child(form.clone())
         });
     }
@@ -196,10 +203,14 @@ impl Dialog {
         self.comparison = None;
         cx.notify();
         let output = self.output.clone();
+        let hide_names = self.hide_names;
         let job = cx.background_spawn(async move {
             let mut snapshot = capture(&db, &p, style, &files, task != Task::Save)?;
             if let Some(file) = output {
                 snapshot.associate(&evidence::receipts(), &file)?;
+            }
+            if hide_names {
+                snapshot.hide_chapter_names()?;
             }
             let mut status = snapshot.summary();
             match task {
@@ -300,6 +311,7 @@ impl Render for Dialog {
                 v.child(
                     h_flex()
                         .gap_1()
+                        .flex_wrap()
                         .child(button("manuscript-source").disabled(self.busy).on_click(
                             cx.listener(|this, _, w, cx| this.pick(Pick::Chapters, w, cx)),
                         ))
@@ -307,7 +319,19 @@ impl Render for Dialog {
                             "{}  {}",
                             label("record-selected"),
                             self.chapters.len()
-                        )),
+                        ))
+                        .child(
+                            Checkbox::new("record-hide-names")
+                                .label(label("record-hide-names"))
+                                .checked(self.hide_names)
+                                .disabled(self.busy)
+                                .on_change(cx.listener(|this, value, _, cx| {
+                                    this.hide_names = *value;
+                                    this.status.clear();
+                                    this.comparison = None;
+                                    cx.notify();
+                                })),
+                        ),
                 )
             })
             .child(
