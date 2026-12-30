@@ -1,46 +1,121 @@
-//! Read only the top-level field of interest. No YAML tags, includes or aliases.
+//! Extract supported YAML fields with source locations, without expanding
+//! aliases, executing tags or opening any declared paths.
 
 use std::io::{self, ErrorKind};
+
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Field {
+    Bibliography,
+    Nocite,
+    Prose,
+    Chapter,
+    Settings,
+    Uncertain,
+}
+
+pub(super) enum Purpose {
+    Candidates,
+    Check,
+}
+
+impl Purpose {
+    fn field(&self, name: &str, value: &str, top: bool) -> Option<Field> {
+        if matches!(self, Self::Candidates) {
+            return (top && name == "bibliography").then_some(Field::Bibliography);
+        }
+        match name {
+            "nocite" if top => Some(Field::Nocite),
+            "title" | "subtitle" | "abstract" | "description" if top => Some(Field::Prose),
+            "chapters" | "appendices" | "render" => Some(Field::Chapter),
+            "metadata-files" | "metadata-file" => Some(Field::Settings),
+            "nocite" | "abstract" | "profile" | "<<" => Some(Field::Uncertain),
+            "project" | "book" | "format" if value.starts_with('{') => Some(Field::Uncertain),
+            _ => None,
+        }
+    }
+}
+
+pub(super) fn end(line: &str) -> bool {
+    matches!(line.trim_end(), "---" | "...")
+}
 
 /// Return the line count to skip before scanning the document body.
 pub(super) fn visit(
     text: &str,
     qmd: bool,
-    field: &str,
-    mut accept: impl FnMut(usize, &str) -> io::Result<()>,
+    purpose: Purpose,
+    mut accept: impl FnMut(Field, usize, &str) -> io::Result<()>,
 ) -> io::Result<usize> {
     if qmd && text.lines().next().map(str::trim_end) != Some("---") {
         return Ok(0);
     }
-    let mut active = false;
+    let mut active = None;
+    let mut indent = 0;
+    let mut block = false;
+    let mut block_indent = None;
     let mut list = Flow::Closed;
     for (i, line) in text.lines().enumerate().skip(usize::from(qmd)) {
-        if qmd && matches!(line.trim_end(), "---" | "...") {
+        if qmd && end(line) {
             if list != Flow::Closed {
                 return Err(ErrorKind::InvalidData.into());
             }
             return Ok(i + 1);
         }
         let trimmed = line.trim();
+        let depth = line.len() - line.trim_start_matches(' ').len();
+        if block
+            && (depth > indent || trimmed.is_empty())
+            && let Some(field) = active
+        {
+            // Preserve Markdown indentation relative to the first nonempty
+            // scalar line. In particular, code examples are not citations.
+            if trimmed.is_empty() {
+                if matches!(field, Field::Prose | Field::Nocite) {
+                    accept(field, i + 1, "")?;
+                }
+            } else {
+                let base = *block_indent.get_or_insert(depth);
+                if depth < base {
+                    return Err(ErrorKind::InvalidData.into());
+                }
+                accept(field, i + 1, &line[base..])?;
+            }
+            continue;
+        }
         if trimmed.is_empty() || trimmed.starts_with('#') {
             continue;
         }
-        if list != Flow::Closed {
-            list = values(trimmed, list, |s| accept(i + 1, s))?;
-            continue;
-        }
-        let value = if !line.starts_with(char::is_whitespace) && !line.starts_with("- ") {
-            let Some((name, content)) = line.split_once(':') else {
-                active = false;
+        let value = if list != Flow::Closed {
+            trimmed
+        } else if active.is_some()
+            && (depth > indent || (depth == indent && trimmed.starts_with("- ")))
+        {
+            trimmed.strip_prefix("- ").unwrap_or(trimmed).trim()
+        } else {
+            block = false;
+            block_indent = None;
+            indent = depth;
+            active = None;
+            let Some((name, content)) = trimmed.split_once(':') else {
                 continue;
             };
-            active = name.trim().trim_matches(['\'', '"']) == field;
-            content.trim()
-        } else {
-            trimmed.strip_prefix("- ").unwrap_or(trimmed).trim()
+            let name = name.trim().trim_matches(['\'', '"']);
+            let value = content.trim();
+            active = purpose.field(name, value, indent == 0);
+            if active == Some(Field::Uncertain) {
+                accept(Field::Uncertain, i + 1, "")?;
+                active = None;
+                continue;
+            }
+            block = active.is_some()
+                && matches!(
+                    value.split_whitespace().next(),
+                    Some("|" | "|-" | "|+" | ">" | ">-" | ">+")
+                );
+            value
         };
-        if active {
-            list = values(value, list, |s| accept(i + 1, s))?;
+        if let Some(field) = active {
+            list = values(value, list, |s| accept(field, i + 1, s))?;
         }
     }
     if qmd || list != Flow::Closed {

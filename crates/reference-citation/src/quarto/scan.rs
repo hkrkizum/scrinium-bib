@@ -1,6 +1,7 @@
 //! Read-only cross-checks of explicitly selected Quarto sources.
 //! This is a conservative source scan, never a renderer or a file watcher.
 
+mod coverage;
 mod header;
 mod markdown;
 
@@ -39,7 +40,7 @@ pub struct Report {
     pub missing: Vec<String>,
     /// Project keys absent from the sources. Empty on uncertainty or nocite @*.
     pub uncited: Vec<String>,
-    /// Unreadable, unsupported, or partially scanned inputs.
+    /// Unreadable, unsupported, partially scanned or omitted inputs.
     pub incomplete: Vec<PathBuf>,
     /// A YAML nocite wildcard requests the entire bibliography.
     pub all: bool,
@@ -57,11 +58,13 @@ impl Report {
 pub fn check(paths: &[PathBuf], keys: &[String]) -> Report {
     let mut report = Report::default();
     let mut seen = HashSet::new();
+    let mut coverage = coverage::Coverage::new(paths);
     for path in paths {
-        if seen.insert(path) && report.scan_file(path).is_err() {
+        if seen.insert(path) && report.scan_file(path, &mut coverage).is_err() {
             report.incomplete.push(path.clone());
         }
     }
+    report.incomplete.extend(coverage.omitted);
     let registered: HashSet<_> = keys.iter().collect();
     let mut found = HashSet::new();
     for hit in &report.occurrences {
@@ -80,19 +83,57 @@ pub fn check(paths: &[PathBuf], keys: &[String]) -> Report {
 }
 
 impl Report {
-    fn scan_file(&mut self, path: &Path) -> io::Result<()> {
+    fn scan_file(&mut self, path: &Path, coverage: &mut coverage::Coverage<'_>) -> io::Result<()> {
+        use self::header::Field;
         let (text, qmd) = read(path)?;
-        let mut document = markdown::Document::default();
-        let body = header::visit(&text, qmd, "nocite", |line, value| {
-            document.scan(value, |key| self.record(path, line, key, true))
-        })?;
+        let mut prose = markdown::Document::default();
+        let mut forced = markdown::Document::default();
+        let mut certain = true;
+        let before = self.occurrences.len();
+        let all = self.all;
+        let body = header::visit(&text, qmd, header::Purpose::Check, |field, line, value| {
+            match field {
+                Field::Nocite => forced.scan(value, |key| self.record(path, line, key, true))?,
+                Field::Prose => prose.scan(value, |key| self.record(path, line, key, false))?,
+                Field::Chapter | Field::Settings => {
+                    certain &= coverage.declared(path, value, field == Field::Chapter)?;
+                }
+                Field::Uncertain => certain = false,
+                Field::Bibliography => {}
+            }
+            Ok(())
+        });
+        let body = match body {
+            Ok(line) => line,
+            Err(error) if qmd && error.kind() == ErrorKind::InvalidData => {
+                // Discard a partially decoded header, but preserve evidence
+                // after its closing delimiter. Never infer absence from it.
+                certain = false;
+                self.occurrences.truncate(before);
+                self.all = all;
+                text.lines()
+                    .enumerate()
+                    .skip(1)
+                    .find(|(_, line)| header::end(line))
+                    .map(|(i, _)| i + 1)
+                    .ok_or(error)?
+            }
+            Err(error) => return Err(error),
+        };
         if qmd {
+            let mut document = markdown::Document::default();
             for (i, line) in text.lines().enumerate().skip(body) {
                 document.scan(line, |key| self.record(path, i + 1, key, false))?;
             }
             self.scanned = true;
+            coverage.inherited(path)?;
+            document.finish()?;
         }
-        document.finish()
+        if !certain {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        forced.finish()?;
+        prose.finish()
     }
 
     fn record(&mut self, path: &Path, line: usize, key: &str, nocite: bool) -> io::Result<()> {
@@ -119,7 +160,7 @@ pub fn candidates(path: &Path) -> io::Result<Vec<PathBuf>> {
     let (text, qmd) = read(path)?;
     let base = path.parent().ok_or(ErrorKind::InvalidInput)?;
     let mut paths = Vec::new();
-    header::visit(&text, qmd, "bibliography", |_, value| {
+    header::visit(&text, qmd, header::Purpose::Candidates, |_, _, value| {
         let local = Path::new(value);
         if !value.starts_with("//")
             && !value.starts_with(r"\\")
