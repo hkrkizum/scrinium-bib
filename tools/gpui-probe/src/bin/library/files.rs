@@ -405,6 +405,9 @@ impl Files {
                             }
                         }
                     }
+                    Err(StorageError::AttachmentHashMismatch) if failure == "remove-failed" => {
+                        this.message = text("remove-changed").to_owned()
+                    }
                     Err(error) if error.is_busy() => {
                         this.message = crate::label("database-busy").to_owned()
                     }

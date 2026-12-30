@@ -132,6 +132,7 @@ pub(super) enum Failure {
     Conflict,
     Busy,
     Backup,
+    EditedPdf,
     Storage,
 }
 
@@ -141,6 +142,7 @@ impl Failure {
         match self {
             Self::Busy => "database-busy",
             Self::Backup => "backup-failed",
+            Self::EditedPdf => "recovery36-edited-pdf",
             _ => fallback,
         }
     }
@@ -148,7 +150,9 @@ impl Failure {
 
 impl From<StorageError> for Failure {
     fn from(error: StorageError) -> Self {
-        if error.is_busy() {
+        if matches!(error, StorageError::AttachmentHashMismatch) {
+            Self::EditedPdf
+        } else if error.is_busy() {
             Self::Busy
         } else {
             Self::Storage

@@ -259,3 +259,43 @@ fn reused_database_name_does_not_suppress_idle_backup_or_prune_another_library()
     assert!(!SqliteStore::verify_backup(&manual)?.automatic);
     Ok(())
 }
+
+#[test]
+fn verified_archive_is_not_proof_of_current_pdf_coverage() -> TestResult {
+    use reference_application::ReferenceStore;
+    use reference_domain::CitationKey;
+    use reference_storage::{AttachmentMode, AttachmentRole};
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let mut store = SqliteStore::open(&db)?;
+    let draft = crate::form::Draft {
+        key: "sample".into(),
+        title: "Sample".into(),
+        ..Default::default()
+    };
+    let (key, work) = draft.parse().map_err(|_| "draft")?;
+    let id = store
+        .insert(&CitationKey::new(key).ok_or("key")?, &work)?
+        .ok_or("duplicate")?;
+    let pdf = dir.path().join("paper.pdf");
+    std::fs::write(&pdf, b"%PDF-1.7 A")?;
+    let managed = store.attach(id, pdf, AttachmentRole::Main, AttachmentMode::Managed)?;
+    let log = History::open(&db, &dir.path().join("history"))?;
+    let full = dir.path().join("manual");
+    store.full_backup(&full, false, |_, _| {})?;
+    log.record_full(&full, &SqliteStore::verify_backup(&full)?)?;
+    assert!(verify_current(&log, &db)?.1);
+    std::fs::write(&managed.path, b"%PDF-1.7 B")?;
+    let (message, protected) = verify_current(&log, &db)?;
+    assert!(!protected);
+    assert!(message.contains(word("verify-live-warning")));
+    assert_eq!(
+        log.status(&store.backup_preflight()?)?
+            .last_check
+            .map(|v| v.result),
+        Some(Integrity::Verified)
+    );
+    let error = crate::worker::Failure::from(StorageError::AttachmentHashMismatch);
+    assert_eq!(error.message("failed"), "recovery36-edited-pdf");
+    Ok(())
+}

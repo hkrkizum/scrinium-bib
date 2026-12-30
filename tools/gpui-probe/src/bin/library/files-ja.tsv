@@ -55,7 +55,7 @@ full-location	前回の完全保存先
 original	元の名前
 last-auto	前回の自動保存
 last-full	前回の完全保存
-unprotected	前回の完全保存に含まれない PDF
+unprotected	未保存 PDF（登録時の内容から推定）
 never	未実施
 disabled	オフ
 unconfigured	保存先未設定
