@@ -1,6 +1,6 @@
-use super::{CONFLICT, PreviewRow, Status, digest, format_name};
+use super::plan::{CONFLICT, PreviewRow, Status, digest, format_name};
 use crate::index::{contradictory, identifiers};
-use crate::{Result, index, read_records};
+use crate::{Result, index, records::read_records};
 use reference_domain::{Bibliography, CitationKey, Reference, ReferenceKind};
 use reference_import::{Format, ImportedRecord};
 use rusqlite::{Connection, params};

@@ -1,10 +1,10 @@
 //! Templates name new works and visible PDF labels. They are never file paths.
-use reference_application::{Library, RegistrationError};
+use reference_application::{Library, ReferenceStore, RegistrationError};
 use reference_domain::{Author, Bibliography, Reference, ReferenceId};
 use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
 
-use crate::{SqliteStore, StorageError};
+use crate::StorageError;
 
 enum Part<'a> {
     Literal(&'a str),
@@ -158,12 +158,12 @@ pub(super) fn candidate(stem: &str, separator: char, number: u64) -> String {
 
 /// Register an explicit key exactly as supplied. For an empty key, reserve a
 /// generated candidate using the same atomic insertion as a manual key.
-pub fn register(
-    library: &mut Library<SqliteStore>,
+pub fn register<S: ReferenceStore>(
+    library: &mut Library<S>,
     key: &str,
     work: &Bibliography,
     template: &str,
-) -> Result<ReferenceId, RegistrationError<StorageError>> {
+) -> Result<ReferenceId, RegistrationError<S::Error>> {
     if !key.is_empty() {
         return library.register(key, work);
     }
@@ -202,7 +202,7 @@ pub(super) fn available_pdf_name(
     template: &str,
     original: &str,
 ) -> crate::Result<String> {
-    let reference = crate::read_records(tx, "WHERE w.id=?1", "w.id", [work.0])?
+    let reference = crate::records::read_records(tx, "WHERE w.id=?1", "w.id", [work.0])?
         .pop()
         .ok_or(StorageError::Attachment)?;
     let name = pdf_name(template, &reference, original)
@@ -219,7 +219,7 @@ pub(super) fn available_pdf_name(
     } else {
         "SELECT lower(name) FROM attachments WHERE name LIKE ?1"
     };
-    let normalized = crate::index::normalized(stem);
+    let normalized = reference_application::identifiers::normalized(stem);
     // '_' may match extra rows in LIKE. Only an exact name can block a slot.
     let taken = tx
         .prepare_cached(sql)?

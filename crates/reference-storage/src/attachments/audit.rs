@@ -8,10 +8,12 @@ use std::{
 use rusqlite::{Connection, OpenFlags, params};
 
 use super::{
-    AttachmentMode, AttachmentReview, Invalid, checked_pdf, digest, is_link, library_path, load,
-    local_entry, local_path, managed_dir, require_active, staging_dir,
+    paths::{is_link, library_path, local_entry, local_path, managed_dir, staging_dir, text},
+    records::{AttachmentMode, AttachmentReview, load, require_active},
+    staging::{checked_pdf, digest},
 };
-use crate::{Result, SqliteStore, check_schema};
+use crate::StorageError::Attachment as Invalid;
+use crate::{Result, SqliteStore, migration::check_schema};
 
 /// File status at the time of an explicit check.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -235,7 +237,7 @@ impl SqliteStore {
             if checked_pdf(path)? != expected.sha256.as_deref().ok_or(Invalid)?
                 || tx.execute(
                     "UPDATE attachments SET path=?1 WHERE id=?2 AND mode='external'",
-                    params![super::text(path)?, expected.id],
+                    params![text(path)?, expected.id],
                 )? != 1
             {
                 return Err(Invalid);

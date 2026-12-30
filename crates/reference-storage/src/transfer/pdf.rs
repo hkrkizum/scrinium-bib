@@ -1,46 +1,32 @@
-//! Keep approved PDF bytes and identities independent of the library writer.
-use super::{Preview, Result, StorageError, attachment_path};
+//! Fingerprint source files and compare them with the reviewed import.
+use super::plan::Preview;
 use crate::attachments::{checked_pdf, relative_source};
-use rusqlite::Transaction;
-use std::{path::Path, sync::atomic::AtomicBool};
+use crate::{Result, StorageError};
+use std::path::{Path, PathBuf};
+
+// EndNote encodes managed PDF filenames as internal-pdf://folder/name.pdf.
+// Decode before the attachment boundary checks for path traversal.
+pub(super) fn attachment_path(input: &str) -> Option<PathBuf> {
+    let Some(s) = input.strip_prefix("internal-pdf://") else {
+        return Some(input.into());
+    };
+    let mut bytes = Vec::new();
+    let mut iter = s.bytes();
+    while let Some(b) = iter.next() {
+        if b == b'%' {
+            let a = char::from(iter.next()?).to_digit(16)?;
+            let b = char::from(iter.next()?).to_digit(16)?;
+            bytes.push((a * 16 + b) as u8);
+        } else {
+            bytes.push(b)
+        }
+    }
+    Some(String::from_utf8(bytes).ok()?.into())
+}
 
 pub(super) fn fingerprint(root: Option<&Path>, input: &str) -> Option<String> {
     let (_, path) = relative_source(root?, &attachment_path(input)?).ok()?;
     checked_pdf(&path).ok()
-}
-
-pub(crate) struct PdfReview<'a> {
-    pub(super) plan: &'a Preview,
-    pub(super) row: usize,
-    pub(super) slot: usize,
-    pub(crate) cancel: &'a AtomicBool,
-}
-
-impl PdfReview<'_> {
-    pub(crate) fn template(&self) -> &str {
-        &self.plan.pdf_template
-    }
-
-    pub(crate) fn check_target(&self, tx: &Transaction<'_>) -> Result<()> {
-        self.plan.target.check(tx)
-    }
-
-    pub(crate) fn approved(&self) -> Option<&str> {
-        self.plan.rows[self.row].pdfs[self.slot].as_deref()
-    }
-
-    pub(crate) fn confirms_copy(&self, item: &crate::Attachment) -> bool {
-        self.plan
-            .prior_copy(self.row, self.slot)
-            .is_some_and(|r| r.matches(item))
-    }
-
-    pub(crate) fn changed(&self) -> StorageError {
-        StorageError::ImportAttachmentChanged {
-            row: self.row,
-            slot: self.slot,
-        }
-    }
 }
 
 impl Preview {

@@ -2,7 +2,7 @@ use reference_application::{LabelError, LabelStore};
 use reference_domain::{Label, LabelId, LabelKind, ReferenceId};
 use rusqlite::{Connection, OptionalExtension, Transaction};
 
-use crate::{SqliteStore, StorageError, check_schema};
+use crate::{SqliteStore, StorageError, migration::check_schema};
 
 type WriteResult<T> = Result<T, LabelError<StorageError>>;
 

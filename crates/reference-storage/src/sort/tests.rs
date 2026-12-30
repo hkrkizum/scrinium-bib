@@ -3,7 +3,7 @@ use crate::{SqliteStore, search};
 use reference_application::{
     ListScope, PdfFilter, SearchFilter, SearchRequest, SortColumn::*, SortDirection::*,
 };
-use rusqlite::params;
+use rusqlite::{Connection, params};
 
 fn request(column: SortColumn, direction: SortDirection) -> SearchRequest<'static> {
     SearchRequest {

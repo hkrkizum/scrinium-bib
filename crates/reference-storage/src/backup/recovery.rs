@@ -11,11 +11,11 @@ use rusqlite::{Connection, OpenFlags, config::DbConfig, params};
 use sha2::{Digest, Sha256};
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
-use crate::attachments::{digest, local_path, missing, relative_source};
+use crate::attachments::{local_path, missing, relative_source};
 use crate::backup::{
     BackupReport, BackupReview, BackupStats, DATABASE, MANIFEST, MissingPdf, RestoreOptions,
     catalog::{Catalog, Pdf},
-    copy_checked, publish, require_file, sibling,
+    checked_pdf, copy_checked, publish, require_file, sibling,
     snapshot::{Archive, Header, header},
     stage_in_parent,
 };
@@ -27,13 +27,6 @@ fn staged_writer(database: &Path) -> Result<Connection> {
     db.pragma_update(None, "trusted_schema", false)?;
     db.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER, false)?;
     Ok(db)
-}
-
-pub(super) fn checked_pdf(path: &Path, sha: &str) -> Result<bool> {
-    require_file(path)?;
-    let mut header = [0; 5];
-    File::open(path)?.read_exact(&mut header)?;
-    Ok(&header == b"%PDF-" && digest(path)? == sha)
 }
 
 // Only an explicitly selected live library can authorize original paths.
@@ -229,7 +222,7 @@ impl Archive {
             }
         }
         if commit {
-            super::retention::fork(&tx)?;
+            crate::lineage::fork(&tx)?;
             crate::migration::verify_snapshot(&tx)?;
             tx.commit()?;
             #[cfg(unix)]
@@ -240,6 +233,15 @@ impl Archive {
 }
 
 impl SqliteStore {
+    /// Verify a snapshot and publish the restored library into a separate
+    /// empty folder. Never open the backup itself as a writable database.
+    pub fn restore_from(
+        source: impl AsRef<Path>,
+        target: impl AsRef<Path>,
+    ) -> Result<BackupReport> {
+        Self::restore_snapshot(source.as_ref(), target.as_ref(), &RestoreOptions::default())
+    }
+
     /// Verify selected resources and estimate unresolved PDFs without publishing.
     pub fn restore_preflight(source: &Path, options: &RestoreOptions) -> Result<BackupStats> {
         Ok(Self::review_restore(source, options)?.stats().clone())
@@ -298,7 +300,7 @@ impl SqliteStore {
                 // verifying the unmodified image against its manifest.
                 let mut db = staged_writer(&staged.path().join(DATABASE))?;
                 let tx = db.transaction()?;
-                super::retention::fork(&tx)?;
+                crate::lineage::fork(&tx)?;
                 crate::migration::verify_snapshot(&tx)?;
                 tx.commit()?;
                 actual

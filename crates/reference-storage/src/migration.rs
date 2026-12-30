@@ -5,7 +5,7 @@ use rusqlite::{
 };
 use tempfile::NamedTempFile;
 
-use crate::{Result, StorageError, index};
+use crate::{Result, SqliteStore, StorageError, index, schema::check_integrity};
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"SBIB");
 // Each version adds objects without changing the earlier definitions.
@@ -31,12 +31,12 @@ pub(super) fn check_schema(tx: &Transaction<'_>, initialize: bool) -> Result<()>
             if initialize || !index::same_schema(tx)? {
                 let missing = validate(tx, version)?;
                 if initialize {
-                    crate::backup::retention::initialize(tx)?;
+                    crate::lineage::initialize(tx)?;
                 }
                 if missing || !index::aligned(tx)? {
                     index::rebuild(tx)?;
                 } else {
-                    crate::sort::ensure_indexes(tx)?;
+                    crate::sort_keys::ensure_indexes(tx)?;
                     index::remember_schema(tx)?;
                 }
             }
@@ -62,11 +62,40 @@ pub(super) fn check_schema(tx: &Transaction<'_>, initialize: bool) -> Result<()>
             tx.execute_batch(step)?;
         }
     }
-    crate::sort::ensure_indexes(tx)?;
-    crate::backup::retention::initialize(tx)?;
+    crate::sort_keys::ensure_indexes(tx)?;
+    crate::lineage::initialize(tx)?;
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     index::remember_schema(tx)?;
     Ok(())
+}
+
+// Validate the schema on this same snapshot before synchronizing or
+// repairing derived search data, including after out-of-band writes.
+pub(super) fn sync_index(tx: &Transaction<'_>) -> Result<()> {
+    check_schema(tx, false)?;
+    index::sync(tx)
+}
+
+impl SqliteStore {
+    /// Verify the complete normalized projection and FTS postings. Repair only
+    /// derived data, returning true if the search structures were rebuilt.
+    pub fn verify_search_index(&mut self) -> Result<bool> {
+        let tx = self
+            .db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let before: i64 = tx.pragma_query_value(None, "schema_version", |r| r.get(0))?;
+        sync_index(&tx)?;
+        if !index::consistent(&tx)? {
+            index::rebuild(&tx)?;
+            if !index::consistent(&tx)? {
+                return Err(StorageError::InvalidField("search index"));
+            }
+        }
+        check_integrity(&tx)?;
+        let after: i64 = tx.pragma_query_value(None, "schema_version", |r| r.get(0))?;
+        tx.commit()?;
+        Ok(before != after)
+    }
 }
 
 // Let SQLite parse the migration scripts, including multi-statement triggers
@@ -123,14 +152,6 @@ pub(super) fn verify_snapshot(tx: &Transaction<'_>) -> Result<()> {
     // Missing derived objects will be regenerated when the library opens.
     validate(tx, version)?;
     check_integrity(tx)
-}
-
-pub(super) fn check_integrity(tx: &Transaction<'_>) -> Result<()> {
-    let status: String = tx.pragma_query_value(None, "quick_check", |row| row.get(0))?;
-    if status != "ok" || tx.prepare("PRAGMA foreign_key_check")?.exists([])? {
-        return Err(StorageError::InvalidField("library integrity"));
-    }
-    Ok(())
 }
 
 fn backup(tx: &Transaction<'_>, version: i32) -> Result<()> {

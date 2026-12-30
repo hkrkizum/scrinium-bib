@@ -2,7 +2,7 @@ use reference_application::{TrashEntry, TrashError, TrashStore};
 use reference_domain::ReferenceId;
 use rusqlite::Transaction;
 
-use crate::{SqliteStore, StorageError, check_schema};
+use crate::{SqliteStore, StorageError, migration::check_schema};
 
 type WriteResult = Result<(), TrashError<StorageError>>;
 

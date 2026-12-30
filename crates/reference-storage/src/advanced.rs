@@ -2,11 +2,9 @@
 //! JSON array. Regex predicates reference precompiled patterns by slot.
 mod patterns;
 
-use self::patterns::Patterns;
-use crate::{Result, StorageError, index};
+use self::patterns::{INVALID, Patterns};
+use crate::{Result, index};
 use rusqlite::{Transaction, params_from_iter};
-
-const INVALID: StorageError = StorageError::InvalidField("query");
 
 /// One editable leaf of an advanced search expression.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -366,6 +364,59 @@ struct Builder {
     patterns: Patterns,
 }
 impl Builder {
+    fn regex_condition(&mut self, field: &str, value: &str) -> Result<String> {
+        if field == "pdf" {
+            // Attachment status is an enumerated filter, not a text field.
+            return Err(INVALID);
+        }
+        let slot = self.patterns.slot(value)?;
+        let test = |column: &str| format!("query_regex({slot},{column})");
+        let author = test("coalesce(organization, trim(family || ' ' || given_name))");
+        let labels = format!(
+            "SELECT wl.work_id FROM work_labels wl JOIN labels l ON wl.label_id=l.id WHERE {}",
+            test("l.name")
+        );
+        // Test each author, label and metadata value separately so anchors
+        // apply to a single value and a match cannot cross record boundaries.
+        Ok(match field {
+            "title" => test("w.title"),
+            "author" => format!("w.id IN (SELECT work_id FROM authors WHERE {author})"),
+            "journal" | "container" => test("w.container_title"),
+            "doi" => test("w.doi"),
+            "kind" | "type" => test("w.kind"),
+            "key" => test("w.citation_key"),
+            "year" => test("CAST(w.year AS TEXT)"),
+            "abstract" | "pmid" => {
+                let column = if field == "abstract" {
+                    "abstract_text"
+                } else {
+                    "pmid"
+                };
+                format!(
+                    "w.id IN (SELECT work_id FROM work_details WHERE {})",
+                    test(column)
+                )
+            }
+            "tag" | "collection" => format!("w.id IN ({labels} AND l.kind='{field}')"),
+            "any" => format!(
+                "{} OR {} OR {} OR {} OR w.id IN (
+                   SELECT work_id FROM authors WHERE {author}
+                   UNION ALL SELECT work_id FROM work_details WHERE {} OR {}
+                   UNION ALL SELECT work_id FROM work_metadata WHERE {} OR {}
+                   UNION ALL {labels})",
+                test("w.title"),
+                test("w.citation_key"),
+                test("w.container_title"),
+                test("w.doi"),
+                test("abstract_text"),
+                test("pmid"),
+                test("name"),
+                test("value")
+            ),
+            _ => format!("w.id IN ({})", self.metadata_rows(field, &test("value"))),
+        })
+    }
+
     fn bind(&mut self, value: String) -> String {
         let i = self.args.len();
         self.args.push(value);
@@ -409,7 +460,7 @@ impl Builder {
                 ));
             }
             if let Some(tx) = tx
-                && let Some(ids) = crate::search::phrase_ids(tx, column, &term)?
+                && let Some(ids) = crate::predicates::phrase_ids(tx, column, &term)?
             {
                 let arg = self.bind(ids);
                 return Ok(format!("w.id IN (SELECT value FROM json_each({arg}))"));
@@ -436,8 +487,8 @@ impl Builder {
         let has = |sql: String| format!("w.id {} IN ({sql})", if empty { "NOT" } else { "" });
         let predicate = match name {
             "pdf"=> match normalized.as_str(){
-                "yes"=>crate::search::HAS_PDF.into(),
-                "no"|""=>format!("NOT {}",crate::search::HAS_PDF),
+                "yes"=>crate::predicates::HAS_PDF.into(),
+                "no"|""=>format!("NOT {}",crate::predicates::HAS_PDF),
                 "missing"=>"w.id IN (SELECT work_id FROM attachments WHERE path IS NULL)".into(),
                 "main"|"supplement"|"other"=>format!("w.id IN (SELECT work_id FROM attachments WHERE role={arg} AND path IS NOT NULL)"),
                 "managed"|"external"=>format!("w.id IN (SELECT work_id FROM attachments WHERE mode={arg} AND path IS NOT NULL)"),
@@ -473,11 +524,6 @@ impl Builder {
         };
         Ok(predicate)
     }
-}
-
-/// Normalize a DOI with the same Unicode, resolver and case rules as search.
-pub fn normalized_doi(text: &str) -> String {
-    index::doi(text)
 }
 
 #[cfg(test)]

@@ -1,10 +1,9 @@
 //! Proof of each PDF already copied from an unfinished source row.
 //! A total count cannot tell which attachment succeeded. Older runs without
 //! this table keep the usual requirement to provide the source PDF again.
-use super::{CONFLICT, Preview, Result, resume};
-use crate::{Attachment, AttachmentMode};
+use super::plan::{CONFLICT, Receipts};
+use crate::{Attachment, Result, attachments::CopyReceipt};
 use rusqlite::{Connection, Transaction, params};
-use std::collections::HashMap;
 
 const SCHEMA: &str = "CREATE TABLE scrinium_import_copies (
     batch INTEGER NOT NULL,
@@ -18,24 +17,8 @@ const SCHEMA: &str = "CREATE TABLE scrinium_import_copies (
 ) STRICT";
 
 pub(super) fn installed(db: &Connection) -> Result<bool> {
-    resume::has_schema(db, "scrinium_import_copies", SCHEMA)
+    crate::schema::optional_table(db, "scrinium_import_copies", SCHEMA, CONFLICT)
 }
-
-#[derive(Debug, PartialEq, Eq, Clone)]
-pub(super) struct Receipt {
-    id: i64,
-    sha: String,
-}
-
-impl Receipt {
-    pub(super) fn matches(&self, old: &Attachment) -> bool {
-        old.mode == AttachmentMode::Managed
-            && old.id == self.id
-            && old.sha256.as_deref() == Some(self.sha.as_str())
-    }
-}
-
-pub(super) type Receipts = HashMap<(usize, usize), Receipt>;
 
 pub(super) fn read(
     db: &Connection,
@@ -51,7 +34,7 @@ pub(super) fn read(
         let slot = row.get::<_, u32>(0)? as usize;
         found.insert(
             (position, slot),
-            Receipt {
+            CopyReceipt {
                 id: row.get(1)?,
                 sha: row.get(2)?,
             },
@@ -60,28 +43,15 @@ pub(super) fn read(
     Ok(())
 }
 
-impl Preview {
-    /// Whether this retry can verify the original managed copy without its source.
-    pub fn recheck_copy(&self, row: usize, slot: usize) -> bool {
-        self.root.is_some()
-            && self
-                .rows
-                .get(row)
-                .and_then(|item| item.pdfs.get(slot))
-                .is_some_and(Option::is_none)
-            && self.prior_copy(row, slot).is_some()
-    }
-}
-
 #[derive(Default)]
-pub(super) struct Completed(Vec<(usize, Receipt, bool)>);
+pub(super) struct Completed(Vec<(usize, CopyReceipt, bool)>);
 
 impl Completed {
     pub(super) fn add(&mut self, slot: usize, item: Attachment, reused: bool) -> Result<()> {
         if !item.missing {
             self.0.push((
                 slot,
-                Receipt {
+                CopyReceipt {
                     id: item.id,
                     sha: item.sha256.ok_or(CONFLICT)?,
                 },

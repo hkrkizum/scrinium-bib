@@ -1,8 +1,13 @@
 //! Continue a reviewed input without assigning identities from a different
 //! file. Each retry is an independent receipt; row numbers always refer to
 //! the original input, including when a retry itself is interrupted.
-use super::{Action, CONFLICT, Input, Preview, Result, Status, copies, format_name, read_only};
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use super::{
+    copies,
+    plan::{Action, CONFLICT, Continuation, Input, Preview, Receipts, Status, format_name},
+    target::read_only,
+};
+use crate::{Result, attachments::CopyReceipt};
+use rusqlite::{Connection, Transaction, params};
 
 const SCHEMA: &str = "CREATE TABLE scrinium_import_progress (
     batch INTEGER PRIMARY KEY REFERENCES import_runs(batch),
@@ -12,29 +17,7 @@ const SCHEMA: &str = "CREATE TABLE scrinium_import_progress (
 ) STRICT";
 
 pub(super) fn installed(db: &Connection) -> Result<bool> {
-    has_schema(db, "scrinium_import_progress", SCHEMA)
-}
-
-pub(super) fn has_schema(db: &Connection, name: &str, expected: &str) -> Result<bool> {
-    let schema: Option<String> = db
-        .query_row(
-            "SELECT sql FROM sqlite_schema WHERE name=?1 COLLATE NOCASE",
-            [name],
-            |row| row.get(0),
-        )
-        .optional()?;
-    match schema.as_deref() {
-        Some(actual) if actual == expected => Ok(true),
-        None => Ok(false),
-        _ => Err(CONFLICT),
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Continuation {
-    parent: i64,
-    rows: Vec<(usize, bool)>,
-    copies: copies::Receipts,
+    crate::schema::optional_table(db, "scrinium_import_progress", SCHEMA, CONFLICT)
 }
 
 impl Preview {
@@ -55,7 +38,7 @@ impl Preview {
             "SELECT ?1"
         };
         let has_copies = copies::installed(&tx)?;
-        let mut copies = copies::Receipts::new();
+        let mut copies = Receipts::new();
         let mut statement = tx.prepare(&format!(
             "WITH RECURSIVE lineage(batch) AS ({lineage})
              SELECT position,missing,work_id,origin,fingerprint,batch FROM import_lines
@@ -127,7 +110,18 @@ impl Preview {
             .is_some_and(|&(_, pdf)| pdf)
     }
 
-    pub(super) fn prior_copy(&self, row: usize, slot: usize) -> Option<&copies::Receipt> {
+    /// Whether this retry can verify the original managed copy without its source.
+    pub fn recheck_copy(&self, row: usize, slot: usize) -> bool {
+        self.root.is_some()
+            && self
+                .rows
+                .get(row)
+                .and_then(|item| item.pdfs.get(slot))
+                .is_some_and(Option::is_none)
+            && self.prior_copy(row, slot).is_some()
+    }
+
+    pub(super) fn prior_copy(&self, row: usize, slot: usize) -> Option<&CopyReceipt> {
         let retry = self.retry.as_ref()?;
         let (position, _) = retry.rows.get(row)?;
         retry.copies.get(&(*position, slot))

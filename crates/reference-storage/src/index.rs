@@ -4,7 +4,7 @@ pub(super) use reference_application::identifiers::{doi, normalized, trimmed};
 use reference_domain::Bibliography;
 use rusqlite::{Connection, Transaction, functions::FunctionFlags};
 
-use crate::{Result, SqliteStore, StorageError, check_schema, migration};
+use crate::{Result, schema, sort_keys};
 
 pub(super) const SCHEMA: &str = include_str!("search_index.sql");
 // Bump when normalization rules change, independently of the source schema.
@@ -56,7 +56,7 @@ pub(super) fn register_functions(db: &Connection) -> Result<()> {
     let flags = FunctionFlags::SQLITE_UTF8
         | FunctionFlags::SQLITE_DETERMINISTIC
         | FunctionFlags::SQLITE_DIRECTONLY;
-    crate::sort::register(db, flags)?;
+    sort_keys::register(db, flags)?;
     // SQLite's default trim only strips ASCII spaces. Keep blank checks
     // consistent with form input without changing stored/indexed text.
     db.create_scalar_function("search_blank", 1, flags, |ctx| {
@@ -103,7 +103,7 @@ pub(super) fn flush(tx: &Transaction<'_>) -> rusqlite::Result<()> {
 
 pub(super) fn create(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(SCHEMA)?;
-    crate::sort::ensure_indexes(tx)?;
+    sort_keys::ensure_indexes(tx)?;
     tx.execute(
         &format!("INSERT INTO search_index {SOURCE} ORDER BY w.id"),
         [],
@@ -154,14 +154,13 @@ pub(super) fn rebuild(tx: &Transaction<'_>) -> Result<()> {
     // inside the transaction, then reject damaged sources before rebuilding.
     // Any failure rolls back the drops as well.
     tx.execute_batch(include_str!("drop_index.sql"))?;
-    migration::check_integrity(tx)?;
+    schema::check_integrity(tx)?;
     create(tx)?;
     remember_schema(tx)
 }
 
 // Reconcile writes committed by a plain SQLite connection on this snapshot.
 pub(super) fn sync(tx: &Transaction<'_>) -> Result<()> {
-    check_schema(tx, false)?;
     if !current(tx)? {
         rebuild(tx)?;
     } else if tx
@@ -173,7 +172,7 @@ pub(super) fn sync(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
-fn consistent(tx: &Transaction<'_>) -> Result<bool> {
+pub(super) fn consistent(tx: &Transaction<'_>) -> Result<bool> {
     // Compare NULL-safe values with the original data, then ask FTS5 to
     // validate the postings against their external content table (rank 1).
     if !aligned(tx)?
@@ -201,27 +200,5 @@ fn consistent(tx: &Transaction<'_>) -> Result<bool> {
             Ok(false)
         }
         Err(err) => Err(err.into()),
-    }
-}
-
-impl SqliteStore {
-    /// Verify the complete normalized projection and FTS postings. Repair only
-    /// derived data, returning true if the search structures were rebuilt.
-    pub fn verify_search_index(&mut self) -> Result<bool> {
-        let tx = self
-            .db
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let before: i64 = tx.pragma_query_value(None, "schema_version", |r| r.get(0))?;
-        sync(&tx)?;
-        if !consistent(&tx)? {
-            rebuild(&tx)?;
-            if !consistent(&tx)? {
-                return Err(StorageError::InvalidField("search index"));
-            }
-        }
-        migration::check_integrity(&tx)?;
-        let after: i64 = tx.pragma_query_value(None, "schema_version", |r| r.get(0))?;
-        tx.commit()?;
-        Ok(before != after)
     }
 }

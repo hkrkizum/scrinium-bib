@@ -1,7 +1,8 @@
 //! Keep PDF verification and copy outside SQLite transactions. The marker
 //! covers power loss; the file lock distinguishes an active writer from a
 //! crash when another process opens the library during the copy.
-use super::{Invalid, Result, ensure_dir, file_name, local_entry, managed_dir, staging_dir};
+use super::paths::{ensure_dir, file_name, local_entry, managed_dir, staging_dir};
+use crate::{Result, StorageError::Attachment as Invalid};
 use rusqlite::Transaction;
 use sha2::{Digest, Sha256};
 use std::{
@@ -40,7 +41,27 @@ fn chunks(
     }
 }
 
-pub(super) fn digest(path: &Path, cancel: &AtomicBool) -> Result<String> {
+pub(crate) fn digest(path: &Path) -> Result<String> {
+    digest_while(path, &UNINTERRUPTED)
+}
+
+pub(crate) fn checked_pdf(path: &Path) -> Result<String> {
+    checked_pdf_while(path, &UNINTERRUPTED)
+}
+
+pub(super) fn checked_pdf_while(path: &Path, cancel: &AtomicBool) -> Result<String> {
+    if !local_entry(path)?.is_some_and(|meta| meta.is_file()) {
+        return Err(Invalid);
+    }
+    let mut header = [0; 5];
+    File::open(path)?.read_exact(&mut header)?;
+    if &header != b"%PDF-" {
+        return Err(Invalid);
+    }
+    digest_while(path, cancel)
+}
+
+fn digest_while(path: &Path, cancel: &AtomicBool) -> Result<String> {
     let mut sha = Sha256::new();
     chunks(path, cancel, |bytes| {
         sha.update(bytes);
@@ -115,12 +136,12 @@ impl Staged {
         chunks(source, cancel, |bytes| {
             self.file.write_all(bytes)?;
             #[cfg(test)]
-            super::staging_tests::pause()?;
+            copy_hook::pause()?;
             Ok(())
         })?;
         self.file.flush()?;
         self.file.as_file().sync_all()?;
-        if digest(self.file.path(), cancel)? != expected {
+        if digest_while(self.file.path(), cancel)? != expected {
             return Err(crate::StorageError::AttachmentHashMismatch);
         }
         Ok(file_name(&self.target)?.to_owned())
@@ -144,6 +165,29 @@ impl Staged {
                 let _ = self.marker.keep();
             }
             return Err(error);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+pub(super) mod copy_hook {
+    use super::Result;
+    use std::cell::RefCell;
+
+    type Hook = Box<dyn FnOnce() -> Result<()>>;
+
+    thread_local! {
+        static PAUSE: RefCell<Option<Hook>> = const { RefCell::new(None) };
+    }
+
+    pub(in crate::attachments) fn on_copy(f: impl FnOnce() -> Result<()> + 'static) {
+        PAUSE.set(Some(Box::new(f)));
+    }
+
+    pub(super) fn pause() -> Result<()> {
+        if let Some(callback) = PAUSE.take() {
+            callback()?;
         }
         Ok(())
     }

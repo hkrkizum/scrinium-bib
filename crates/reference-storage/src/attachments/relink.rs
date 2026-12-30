@@ -2,10 +2,11 @@
 //! bytes are never unlinked: even a late save by an external editor remains
 //! reachable in the library after the transaction commits.
 use super::{
-    Attachment, AttachmentMode, Change, Invalid, Result, SqliteStore, StorageError, UNINTERRUPTED,
-    checked_pdf, digest, file_name, load, local_entry, local_path, reject_owned_source,
-    require_active, source_stamp,
+    paths::{file_name, local_entry, local_path, reject_owned_source, source_stamp},
+    records::{Attachment, AttachmentMode, load, require_active},
+    staging::{checked_pdf, digest},
 };
+use crate::{Result, SqliteStore, StorageError, StorageError::Attachment as Invalid};
 use rusqlite::{Transaction, params};
 use std::{
     fs::File,
@@ -17,8 +18,8 @@ use std::{
 #[derive(Clone)]
 pub struct RelinkReview {
     item: Attachment,
-    source: PathBuf,
-    previous: Option<String>,
+    pub(super) source: PathBuf,
+    pub(super) previous: Option<String>,
     damaged: bool,
     pub(super) candidate: String,
 }
@@ -161,51 +162,5 @@ impl SqliteStore {
         tmp.persist_noclobber(parent.join(file_name(target)?))
             .map_err(|err| err.error)?;
         Ok(())
-    }
-
-    /// Reconnect only matching bytes or a previously unresolved import.
-    pub fn relink_attachment(&mut self, id: i64, path: impl AsRef<Path>) -> Result<Attachment> {
-        let item = load(&self.db, id)?;
-        self.relink_if_unchanged(&item, path)
-    }
-
-    /// Reject external edits or different PDFs until explicitly reviewed.
-    pub fn relink_if_unchanged(
-        &mut self,
-        item: &Attachment,
-        path: impl AsRef<Path>,
-    ) -> Result<Attachment> {
-        let review = self.review_relink(item, path)?;
-        if review.requires_confirmation() {
-            return Err(StorageError::AttachmentHashMismatch);
-        }
-        self.relink_reviewed(&review)
-    }
-
-    /// Apply an approved replacement, preserving every existing managed file.
-    pub fn relink_reviewed(&mut self, review: &RelinkReview) -> Result<Attachment> {
-        let item = &review.item;
-        if review.previous.is_some() && !review.requires_confirmation() {
-            // Already a working managed copy of exactly the requested bytes.
-            // Leave its path untouched, including any open editor handles.
-            if self
-                .review_relink(item, &review.source)?
-                .requires_confirmation()
-            {
-                return Err(StorageError::AttachmentHashMismatch);
-            }
-            return Ok(item.clone());
-        }
-        self.change(Change {
-            work: item.work_id,
-            source: &review.source,
-            role: item.role,
-            mode: item.mode,
-            origin: None,
-            replacing: Some(review),
-            import: None,
-            template: "",
-            cancel: &UNINTERRUPTED,
-        })
     }
 }

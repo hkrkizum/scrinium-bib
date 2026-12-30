@@ -4,64 +4,18 @@ use reference_application::{
 use reference_domain::{LabelId, Reference, ReferenceId};
 use rusqlite::{Transaction, params, params_from_iter};
 
-use crate::{Result, SqliteStore, index, read_records};
+use crate::{Result, SqliteStore, index, records::read_records};
 
 use reference_application::{ListScope as Scope, PdfFilter};
 
-// The work_id index allows an early exit on the first resolved reference.
-pub(super) const HAS_PDF: &str =
-    "EXISTS (SELECT 1 FROM attachments a WHERE a.work_id=w.id AND a.path IS NOT NULL)";
-
-// A common phrase can match every record. Detect overflow before verifying
-// literals: dropping a false positive can never turn a truncated set into a page.
-const MAX_PROBE: usize = 2048;
-
-// Two overlapping trigrams avoid intersecting posting lists for an entire
-// sentence. Endings often distinguish records sharing a common prefix.
-fn probe_suffix(term: &str) -> &str {
-    if term.chars().nth(6).is_none() {
-        return term;
-    }
-    term.char_indices()
-        .rev()
-        .nth(3)
-        .map_or(term, |(i, _)| &term[i..])
-}
-
-pub(super) fn phrase_ids(tx: &Transaction<'_>, column: &str, term: &str) -> Result<Option<String>> {
-    if term.chars().nth(2).is_none() || term.contains('\0') {
-        return Ok(None);
-    }
-    // Bound and verify the probe once on this read snapshot. Bind the small
-    // result as a single JSON parameter for both count and ordered page queries.
-    // An empty array is a completed search. NULL requests a full literal scan.
-    let sql = format!(
-        r#"WITH hits(id) AS MATERIALIZED (
-               SELECT rowid FROM search_fts
-               WHERE {column} MATCH ('"' || replace(?2, '"', '""') || '"')
-               LIMIT {MAX_PROBE} + 1
-           )
-           SELECT CASE WHEN (SELECT count(*) FROM hits) <= {MAX_PROBE} THEN (
-               SELECT json_group_array(id) FROM search_index
-               WHERE id IN (SELECT id FROM hits) AND instr({column}, ?1) > 0
-           ) END"#
-    );
-    let mut query = tx.prepare_cached(&sql)?;
-    let suffix = probe_suffix(term);
-    let ids: Option<String> = query.query_row([term, suffix], |r| r.get(0))?;
-    if ids.is_none() && suffix.len() != term.len() {
-        // A common ending can still belong to a highly selective phrase.
-        return Ok(query.query_row([term, term], |r| r.get(0))?);
-    }
-    Ok(ids)
-}
+use crate::predicates::{HAS_PDF, phrase_ids};
 
 // Only fixed column names from the enum enter SQL. A bound FTS phrase
 // narrows the candidates, then a literal comparison verifies the full term.
 fn candidates(tx: &Transaction<'_>, filter: SearchFilter<'_>) -> Result<(String, String)> {
     let (column, term) = match filter {
         SearchFilter::Advanced(text) => {
-            index::sync(tx)?;
+            crate::migration::sync_index(tx)?;
             return crate::advanced::candidates(tx, text);
         }
         SearchFilter::TitleContains("") => {
@@ -99,7 +53,7 @@ fn candidates(tx: &Transaction<'_>, filter: SearchFilter<'_>) -> Result<(String,
     if term.is_empty() {
         return Ok(("SELECT id FROM works WHERE ?1 <> ''".into(), term));
     }
-    index::sync(tx)?;
+    crate::migration::sync_index(tx)?;
     // Identifiers have their own covering indexes for normalized equality.
     if matches!(filter, SearchFilter::Doi(_) | SearchFilter::Pmid(_)) {
         return Ok((
@@ -330,7 +284,7 @@ impl ReferenceSearch for SqliteStore {
         let tx = self
             .db
             .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        crate::check_schema(&tx, false)?;
+        crate::migration::check_schema(&tx, false)?;
         index::rebuild(&tx)?;
         tx.commit()?;
         Ok(())
@@ -353,17 +307,6 @@ fn browse_page(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn phrase_probe_uses_a_short_unicode_suffix() {
-        assert_eq!(probe_suffix("abc"), "abc");
-        assert_eq!(probe_suffix("record 000003"), "0003");
-        assert_eq!(probe_suffix("phq-9"), "phq-9");
-        assert_eq!(
-            probe_suffix("title \u{65e5}\u{672c}\u{8a9e}\""),
-            "\u{65e5}\u{672c}\u{8a9e}\""
-        );
-    }
 
     #[test]
     fn selective_advanced_terms_reuse_verified_ids_after_a_dense_suffix() -> Result<()> {

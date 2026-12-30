@@ -10,18 +10,67 @@ use std::{
 
 use rusqlite::{Connection, MAIN_DB, OpenFlags, backup::NO_PROGRESS};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::io::Read;
 use tempfile::{Builder, TempDir};
 
-use crate::attachments::{digest, library_path, local_entry, local_path, managed_path};
-use crate::{Result, SqliteStore, StorageError::Snapshot};
+use crate::attachments::{digest, local_entry, local_path};
+use crate::{Result, StorageError::Snapshot};
 
 mod catalog;
+mod legacy;
 mod recovery;
-pub(crate) mod retention;
+mod retention;
 mod review;
 mod snapshot;
 pub use crate::backup::review::{BackupReview, MissingPdf};
-pub use crate::backup::snapshot::{BackupStats, RestoreOptions};
+
+/// Counts include works in the trash. Byte sizes exclude directory overhead.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BackupStats {
+    /// Total references.
+    pub works: u64,
+    /// Subset currently in the trash.
+    pub trashed: u64,
+    /// Library-owned PDF associations.
+    pub managed: u64,
+    /// External PDF associations.
+    pub external: u64,
+    /// Unavailable PDFs, including unresolved imports.
+    pub missing: u64,
+    /// Bytes in available PDFs.
+    pub bytes: u64,
+    /// Bytes in the SQLite image.
+    pub database_bytes: u64,
+    /// The snapshot intentionally omits all PDFs.
+    pub automatic: bool,
+    /// A manual snapshot explicitly omitted one or more unavailable PDFs.
+    pub partial: bool,
+    /// Creation time in UTC seconds since the Unix epoch.
+    pub created: i64,
+    /// Hash of lineage and location, or of location alone for old snapshots.
+    pub library_id: String,
+    /// Hash of the SQLite image and per-library settings.
+    pub fingerprint: String,
+    /// Recorded PDF digests, or verified captured digests for manual backups.
+    pub pdf_hashes: Vec<String>,
+    /// Bytes for each digest in PDF order, zero when unavailable.
+    pub pdf_sizes: Vec<u64>,
+}
+
+/// Recovery sources and explicit exceptions to complete managed recovery.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct RestoreOptions {
+    /// Live library database whose PDF files may be used.
+    pub library: Option<PathBuf>,
+    /// Another full backup containing matching PDFs.
+    pub rescue: Option<PathBuf>,
+    /// Keep verified original external links instead of making managed copies.
+    pub relink: bool,
+    /// Retain unresolved attachments when their bytes cannot be recovered.
+    pub allow_partial: bool,
+}
 
 const DATABASE: &str = "library.sqlite3";
 const MANIFEST: &str = "manifest.json";
@@ -168,175 +217,24 @@ fn publish(staged: TempDir, destination: &Path) -> Result<()> {
     Ok(())
 }
 
-// Keep derived review data out of the version-one manifest.
-struct LegacyContents {
-    manifest: Manifest,
-    missing: Vec<MissingPdf>,
-    trashed: u64,
-    bytes: u64,
+fn hash(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
-fn copy_contents(
-    source_db: &Path,
-    staged: &Path,
-    expected: Option<&Manifest>,
-) -> Result<LegacyContents> {
-    let staged_db = staged.join(DATABASE);
-    let hash = digest(&staged_db)?;
-    if let Some(manifest) = expected
-        && manifest.files.get(DATABASE) != Some(&hash)
-    {
-        return Err(Snapshot);
+fn fingerprint(files: &BTreeMap<String, String>) -> Result<String> {
+    let mut components = vec![files.get(DATABASE).ok_or(Snapshot)?.clone()];
+    for (name, _) in settings(Path::new(DATABASE)) {
+        components.push(files.get(name).cloned().unwrap_or_default());
     }
-    let mut db = Connection::open_with_flags(&staged_db, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    db.pragma_update(None, "trusted_schema", false)?;
-    let tx = db.transaction()?;
-    crate::migration::verify_snapshot(&tx)?;
-    let trashed =
-        tx.query_row("SELECT count(*) FROM trash", [], |row| row.get::<_, i64>(0))? as u64;
-    let mut bytes = 0u64;
-    let mut manifest = Manifest {
-        version: 1,
-        works: tx.query_row("SELECT count(*) FROM works", [], |row| row.get::<_, i64>(0))? as u64,
-        external: 0,
-        managed: 0,
-        unresolved: 0,
-        files: BTreeMap::from([(DATABASE.to_owned(), hash)]),
-    };
-    let source_files = sibling(source_db, ".files");
-    let target_files = sibling(&staged_db, ".files");
-    fs::create_dir(&target_files)?;
-    let mut missing = Vec::new();
-    let digest = crate::attachments::missing::digest_column(&tx)?;
-    let mut query = tx.prepare(&format!(
-        "SELECT mode,path,{digest},id,work_id,name FROM attachments a ORDER BY work_id,id"
-    ))?;
-    let mut rows = query.query([])?;
-    while let Some(row) = rows.next()? {
-        let path: Option<String> = row.get(1)?;
-        let hash: Option<String> = row.get(2)?;
-        match (row.get::<_, String>(0)?.as_str(), path, hash.as_ref()) {
-            ("managed", Some(name), Some(hash)) => {
-                let file = managed_path(&source_files, &name)?;
-                let copied = copy_checked(&file, &target_files.join(&name), hash)?;
-                bytes = bytes.checked_add(copied).ok_or(Snapshot)?;
-                manifest
-                    .files
-                    .insert(format!("{DATABASE}.files/{name}"), hash.clone());
-                manifest.managed += 1;
-                continue;
-            }
-            ("managed", None, _) => manifest.unresolved += 1,
-            ("external", Some(name), Some(expected_hash)) => {
-                let file = Path::new(&name);
-                local_path(file)?;
-                if !file.is_absolute() {
-                    return Err(Snapshot);
-                }
-                manifest.external += 1;
-                if matches!(local_entry(file), Ok(Some(meta)) if meta.is_file()) {
-                    // Legacy backups retain absolute external links. Missing
-                    // targets are reviewable, but a reused path must never
-                    // silently attach an unrelated document on restoration.
-                    if expected.is_some() {
-                        real_directory(file.parent().ok_or(Snapshot)?)?;
-                        if !recovery::checked_pdf(file, expected_hash)? {
-                            return Err(Snapshot);
-                        }
-                    }
-                    continue;
-                }
-            }
-            _ => return Err(Snapshot),
-        }
-        missing.push(MissingPdf {
-            id: row.get(3)?,
-            work_id: row.get(4)?,
-            name: row.get(5)?,
-            sha256: hash,
-        });
-    }
-    copy_settings(source_db, staged, &mut manifest.files)?;
-    #[cfg(unix)]
-    File::open(target_files)?.sync_all()?;
-    Ok(LegacyContents {
-        manifest,
-        missing,
-        trashed,
-        bytes,
-    })
+    Ok(hash(components.join("/").as_bytes()))
 }
 
-fn report(folder: &Path, manifest: &Manifest, missing: u64) -> BackupReport {
-    BackupReport {
-        database: folder.join(DATABASE),
-        works: manifest.works,
-        managed: manifest.managed,
-        external: manifest.external,
-        missing,
-    }
-}
-
-impl SqliteStore {
-    /// Take a consistent snapshot into a new or empty directory. External
-    /// files stay in place. A missing or modified managed file fails closed.
-    pub fn backup_to(&mut self, target: impl AsRef<Path>) -> Result<BackupReport> {
-        let target = std::path::absolute(target)?;
-        let staged = stage_in_parent(&target)?;
-        let source = library_path(&self.db)?;
-        copy_database(source, &staged.path().join(DATABASE))?;
-        let LegacyContents {
-            manifest, missing, ..
-        } = copy_contents(source, staged.path(), None)?;
-        let file = File::create_new(staged.path().join(MANIFEST))?;
-        serde_json::to_writer_pretty(&file, &manifest).map_err(|_| Snapshot)?;
-        file.sync_all()?;
-        drop(file);
-        publish(staged, &target)?;
-        Ok(report(&target, &manifest, missing.len() as u64))
-    }
-
-    /// Verify a snapshot and publish the restored library into a separate
-    /// empty folder. Never open the backup itself as a writable database.
-    pub fn restore_from(
-        source: impl AsRef<Path>,
-        target: impl AsRef<Path>,
-    ) -> Result<BackupReport> {
-        Self::restore_snapshot(source.as_ref(), target.as_ref(), &RestoreOptions::default())
-    }
-
-    fn stage_legacy(
-        source: &Path,
-        staged: &Path,
-        expected: &Manifest,
-        options: &RestoreOptions,
-    ) -> Result<BackupReview> {
-        let db = source.join(DATABASE);
-        let database_bytes = copy_checked(
-            &db,
-            &staged.join(DATABASE),
-            expected.files.get(DATABASE).ok_or(Snapshot)?,
-        )?;
-        let LegacyContents {
-            manifest: actual,
-            missing,
-            trashed,
-            bytes,
-        } = copy_contents(&db, staged, Some(expected))?;
-        if expected != &actual {
-            return Err(Snapshot);
-        }
-        let stats = BackupStats {
-            works: actual.works,
-            trashed,
-            bytes,
-            managed: actual.managed,
-            external: actual.external,
-            missing: missing.len() as u64,
-            fingerprint: snapshot::fingerprint(&actual.files)?,
-            database_bytes,
-            ..Default::default()
-        };
-        BackupReview::restore(source, options, stats, missing, Vec::new())
-    }
+fn checked_pdf(path: &Path, sha: &str) -> Result<bool> {
+    require_file(path)?;
+    let mut header = [0; 5];
+    File::open(path)?.read_exact(&mut header)?;
+    Ok(&header == b"%PDF-" && digest(path)? == sha)
 }

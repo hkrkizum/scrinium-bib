@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use crate::backup::{BackupStats, RestoreOptions, catalog::Pdf, snapshot::Archive};
+use crate::backup::{BackupStats, RestoreOptions, catalog::Pdf};
 use crate::{Result, SqliteStore, StorageError::Snapshot};
 
 /// An attachment that will be left unresolved by a manual operation.
@@ -69,13 +69,12 @@ impl BackupReview {
         &self.missing
     }
 
-    pub(super) fn backup(archive: &Archive) -> Self {
-        let mut stats = archive.stats.clone();
+    pub(super) fn backup(stats: &BackupStats, pdfs: &[Pdf]) -> Self {
+        let mut stats = stats.clone();
         // A new backup is naturally written later than the preflight. Keep
         // timestamps for restores because they identify the chosen generation.
         stats.created = 0;
-        let missing = archive
-            .attachments
+        let missing = pdfs
             .iter()
             .filter(|pdf| pdf.bytes.is_none())
             .map(MissingPdf::from)
