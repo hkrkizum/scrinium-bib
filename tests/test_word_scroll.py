@@ -1,12 +1,11 @@
 """Check navigation using a real three-page DOCX in the Linux desktop test."""
 
 import os
-import time
 from unittest.mock import patch
 from zipfile import ZipFile
 
 from test_library_e2e import xdo
-from test_word_drafts import write_draft
+from test_word_drafts import open_draft_preview, write_draft
 
 
 def exercise_scroll(desktop, root):
@@ -54,17 +53,12 @@ def exercise_pages(desktop, path, original):
     def third_at_actual_size():
         return ink(758, 136, 139, 63)
 
-    def open_preview():
-        time.sleep(0.5)
-        desktop.open_manuscript_preview(library)
-        time.sleep(0.5)
-
     def close_preview():
         desktop.key("Escape")
         desktop.wait("preview closed", lambda: desktop.window() == library)
 
     library = desktop.window()
-    open_preview()
+    open_draft_preview(desktop, library)
     desktop.wait("first sheet", first)
     # The page image may be visible a frame before the number input can
     # receive keys. Wait for the actual preselected number, not a fixed delay.
@@ -91,7 +85,7 @@ def exercise_pages(desktop, path, original):
     desktop.key("ctrl+0")
     desktop.wait("actual size", third_at_actual_size)
     close_preview()
-    open_preview()
+    open_draft_preview(desktop, library)
     desktop.wait("remember page and zoom", third_at_actual_size)
     desktop.click(1529, 873)
     desktop.wait("fit width", third)

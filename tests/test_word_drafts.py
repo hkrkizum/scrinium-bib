@@ -230,6 +230,16 @@ def exercise_narrow_diagnostics(desktop, ink):
     )
 
 
+def open_draft_preview(desktop, library):
+    # The window can already be visible while the project catalog is
+    # loading. Opening then would select the standalone comparison.
+    desktop.wait(
+        "active manuscript project",
+        lambda: min(desktop.pixels(774, 24, 58, 16)) < 80,
+    )
+    desktop.open_manuscript_preview(library)
+
+
 def exercise_draft_panel(desktop, root):
     """A saved change invalidates the comparison and can be fixed in Word."""
     import time
@@ -242,9 +252,7 @@ def exercise_draft_panel(desktop, root):
         desktop.start(path=root / "library.sqlite3"),
     ):
         library = desktop.window()
-        time.sleep(0.5)
-        desktop.open_manuscript_preview(library)
-        time.sleep(0.5)
+        open_draft_preview(desktop, library)
 
         def ink(x, y, w=92, h=21):
             return len(set(desktop.pixels(x, y, w, h))) > 16
@@ -273,11 +281,17 @@ def exercise_draft_panel(desktop, root):
         desktop.wait("current draft", lambda: contains("Alpha sample"))
         if path.read_bytes() != original:
             raise AssertionError("Opening the comparison changed the document")
+
+        def failed_read():
+            # The blue "reading" banner can precede a retry. Wait for the
+            # red error text before checking the previous comparison.
+            rgb = desktop.pixels(215, 43, 350, 21)
+            return any(r - b > 90 for r, b in zip(rgb[::3], rgb[2::3], strict=True))
+
         # A truncated save must keep the last comparison and its screen
         # position but freeze all publication until a valid replacement.
         path.write_bytes(b"PK")
-        desktop.wait("stale preview blocked", lambda: ink(215, 43, 350))
-        time.sleep(0.5)
+        desktop.wait("stale preview blocked", failed_read)
         if min(desktop.pixels(122, 13, 3, 3)) > 65 or not contains("Alpha sample"):
             raise AssertionError("Last good comparison disappeared or moved")
         saved = root / "new-revision.docx"
