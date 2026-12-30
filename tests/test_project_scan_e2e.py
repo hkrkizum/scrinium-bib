@@ -268,11 +268,18 @@ def exercise_submission(desktop, target):
     )
     # Enter the issue list from the completed check, then return to it.
     # The normal repair entry point closes to the project instead.
-    desktop.click(625, submission_primary(desktop, True))
+    desktop.click(614, submission_primary(desktop, True))
+    # The outgoing summary also has text at x=506 on the lookup row.
+    # Wait for both the loaded citation row and the return button, which
+    # moves while the asynchronous scan is in progress.
     desktop.wait(
-        "inspect from preflight", lambda: min(desktop.pixels(440, 352, 72, 16)) < 100
+        "loaded repair row and recheck button",
+        lambda: (
+            min(desktop.pixels(440, 352, 48, 16)) < 100
+            and min(desktop.pixels(577, 697, 18, 14)) < 100
+        ),
     )
-    desktop.click(570, 704)
+    desktop.click(585, 704)
     xdo("mousemove", "--window", desktop.window(), "300", "160")
     desktop.wait(
         "same submission checked again", lambda: submission_primary(desktop, True)
