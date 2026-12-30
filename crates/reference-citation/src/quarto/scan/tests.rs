@@ -568,3 +568,97 @@ fn author_citations_are_not_reported_as_unused_or_confused_with_email() -> io::R
     }
     Ok(())
 }
+
+#[test]
+fn detects_both_adjacent_citations_without_confusing_email_or_hyphenated_keys() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("paper.qmd");
+    fs::write(
+        &path,
+        concat!(
+            "---\nbibliography: refs.json\n---\n",
+            "@alpha-@Unknown and @alpha-@{beta} and [@alpha-@beta].\n",
+            "@alpha-beta, [-@known] a-@example.org `@a-@b` $@c-@d$ <!-- @x-@y --> @fig-a\n",
+        ),
+    )?;
+    let report = super::check_project(
+        &[path],
+        &[
+            "alpha".into(),
+            "beta".into(),
+            "alpha-beta".into(),
+            "known".into(),
+        ],
+        &dir.path().join("refs.json"),
+    );
+    assert!(report.complete());
+    assert_eq!(report.missing, ["Unknown"]);
+    assert!(report.uncited.is_empty());
+    assert_eq!(
+        report
+            .occurrences
+            .iter()
+            .map(|hit| (hit.key.as_str(), hit.line))
+            .collect::<Vec<_>>(),
+        [
+            ("alpha", 4),
+            ("Unknown", 4),
+            ("alpha", 4),
+            ("beta", 4),
+            ("alpha", 4),
+            ("beta", 4),
+            ("alpha-beta", 5),
+            ("known", 5)
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn page_lists_span_multiple_lines_without_capturing_text_or_following_citations() -> io::Result<()>
+{
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("paper.qmd");
+    fs::write(
+        &path,
+        concat!(
+            "[@alpha, pp. 4,\n5,\n6; @beta,\n p.\n 9, private prose]\n",
+            "@alpha\r\n [pp. 6,\r\n 7,\r\n 8] 55\n[@other]",
+        ),
+    )?;
+    let report = check(&[path], &[]);
+    assert!(report.complete());
+    assert_eq!(
+        report
+            .occurrences
+            .iter()
+            .map(|hit| (hit.line, hit.locator.as_deref()))
+            .collect::<Vec<_>>(),
+        [
+            (1, Some("pp. 4, 5, 6")),
+            (3, Some("p. 9")),
+            (6, Some("pp. 6, 7, 8")),
+            (10, None)
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn never_confirm_a_truncated_multiline_locator() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("paper.qmd");
+    for locator in [
+        format!("{}5]", "4,\n".repeat(100)),
+        "6,\n\n4]".into(),
+        "4,\n5".into(),
+    ] {
+        fs::write(&path, format!("Intro\n[@alpha, pp. {locator}"))?;
+        let report = check(std::slice::from_ref(&path), &["other".into()]);
+        assert!(!report.complete());
+        assert_eq!(report.interrupted.get(&path), Some(&2));
+        assert!(report.uncited.is_empty());
+        assert!(report.occurrences.iter().all(|hit| hit.locator.is_none()));
+    }
+    Ok(())
+}

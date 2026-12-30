@@ -108,7 +108,16 @@ impl Snapshot {
             rows.push(Row {
                 kind: "manuscript-omitted",
                 key: String::new(),
-                location: file.display().to_string(),
+                location: report.interrupted.get(&file).map_or_else(
+                    || file.display().to_string(),
+                    |line| {
+                        format!(
+                            "{}   {}",
+                            label("manuscript-line").replace("{line}", &line.to_string()),
+                            file.display()
+                        )
+                    },
+                ),
                 file: Some(file),
             });
         }

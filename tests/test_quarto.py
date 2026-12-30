@@ -171,7 +171,7 @@ def check_continuations(exporter, pandoc, directory, env):
             [exporter, source, "scan"], cwd=directory, env=env, timeout=30
         )
     )
-    expected = ["group2025"] * 2 + ["study2024a"] * 3 + ["study2024b"] * 4
+    expected = ["group2025"] * 3 + ["study2024a"] * 6 + ["study2024b"] * 6
     if sorted(citations) != expected or sorted(scanned) != expected:
         raise AssertionError(f"Continuation mismatch: {citations}, {scanned}")
     print("Continuations, adjacent keys, examples and literal blocks agree with Pandoc")

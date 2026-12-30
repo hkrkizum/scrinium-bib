@@ -27,3 +27,9 @@ Compare (@example) with @study2024a/@study2024b and @study2024a+@group2025.
 <pre class="example">[@literal]</pre>
 
 A separate citation [@study2024b, pp. 26, 31-32].
+
+See @study2024a-@study2024b and @study2024a-@{group2025}.
+
+Wrapped [@study2024a, pp. 4,
+5,
+6; @study2024b].
