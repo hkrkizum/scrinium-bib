@@ -1,4 +1,4 @@
-use crate::{Error, Glyph, MAX_CHARS};
+use crate::types::{Error, Glyph, MAX_CHARS};
 use hayro::kurbo::{Affine, Point, Rect, Vec2};
 use unicode_normalization::char::is_combining_mark;
 

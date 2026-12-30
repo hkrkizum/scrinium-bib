@@ -1,6 +1,7 @@
 //! Reproducible, offline measurements on a new synthetic library.
 
 mod fixture;
+mod metrics;
 mod skew;
 #[cfg(test)]
 mod tests;
@@ -9,23 +10,14 @@ mod viewport;
 use std::ffi::OsString;
 use std::fs::File;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use reference_application::{BrowsePage, Library, SearchFilter, SearchRequest, SearchSort};
+use reference_application::{Library, SearchFilter, SearchRequest};
 use reference_domain::{LabelId, ReferenceId};
 use reference_storage::SqliteStore;
 
-use crate::fixture::{SEED, seed, slot};
-
-type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
-const PAGE: u32 = 50;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Profile {
-    Standard,
-    Rich,
-    Skew,
-}
+use crate::fixture::seed;
+use crate::metrics::{PAGE, Profile, Result, SEED, ms, p95, request, slot, verify};
 
 fn main() -> Result {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
@@ -126,57 +118,6 @@ fn measure_reopen(path: &Path, count: u32) -> Result<Library<SqliteStore>> {
         ms(elapsed)
     );
     Ok(library)
-}
-
-fn request(filter: SearchFilter<'_>, offset: u32, generation: u64) -> SearchRequest<'_> {
-    SearchRequest {
-        filter,
-        sort: SearchSort::Registration,
-        offset,
-        limit: PAGE,
-        generation,
-    }
-}
-
-fn verify(page: &BrowsePage, total: u32, expected: &[ReferenceId], generation: u64) -> Result {
-    if page.page.generation != generation
-        || page.page.total != u64::from(total)
-        || !page
-            .page
-            .records
-            .iter()
-            .map(|work| work.id)
-            .eq(expected.iter().copied())
-        || page.memberships.len() != expected.len() * 2
-    {
-        return Err("unexpected page, generation, membership count or total".into());
-    }
-    for &id in expected {
-        let slot = slot(u32::try_from(id.0)?);
-        for name in [
-            format!("Topic {}", slot % 10),
-            format!("Stage {}", slot / 10 % 2),
-        ] {
-            let label = page
-                .labels
-                .iter()
-                .find(|label| label.name == name)
-                .ok_or("missing label")?;
-            if !page.memberships.contains(&(id, label.id)) {
-                return Err("missing membership".into());
-            }
-        }
-    }
-    Ok(())
-}
-
-fn ms(value: Duration) -> f64 {
-    value.as_secs_f64() * 1000.0
-}
-
-fn p95(samples: &mut [Duration]) -> Duration {
-    samples.sort_unstable();
-    samples[(samples.len() * 95).div_ceil(100) - 1]
 }
 
 fn measure(

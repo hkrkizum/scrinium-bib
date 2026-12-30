@@ -45,7 +45,10 @@ fn malformed_files_and_invalid_requests_return_errors() {
 #[test]
 fn standard_fonts_resolve_without_a_host_database() {
     use hayro::hayro_interpret::font::{FontQuery, StandardFont};
-    assert!((settings().font_resolver)(&FontQuery::Standard(StandardFont::Helvetica)).is_some());
+    assert!(
+        (crate::fonts::settings().font_resolver)(&FontQuery::Standard(StandardFont::Helvetica))
+            .is_some()
+    );
 }
 
 #[test]

@@ -12,7 +12,7 @@ use reference_application::{
 use reference_domain::ReferenceId;
 use reference_storage::SqliteStore;
 
-use crate::{PAGE, Result, ms, p95, request, verify};
+use crate::metrics::{PAGE, Result, ms, p95, request, verify};
 
 pub(super) fn measure(path: &Path, count: u32, repeats: u32) -> Result {
     println!("case,first_ms,warm_p50_ms,warm_p95_ms");
