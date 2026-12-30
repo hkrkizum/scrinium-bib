@@ -4,6 +4,7 @@ Run in the desktop shell with the scrinium-bib executable to measure.
 When measuring a release build, add --fixture-binary PATH_TO_DEBUG_BUILD
 to create the test project with the debug-only draft exercise.
 Use --odt to measure Writer and --saves 30 to estimate the save p95.
+Use --pages 100 --cycles 10 --idle 60 to measure retention after repeated opens.
 The timings are upper bounds that include input and screen capture overhead.
 No real library, desktop or clipboard is used. Only JSON records go to stdout.
 """
@@ -207,7 +208,21 @@ def measure(desktop, path, count, read, save_count):
     }
 
 
-def exercise(desktop, path, count, save_count):
+def open_preview(desktop, library):
+    desktop.click(1250, 30)
+    sleep(0.45)
+    desktop.click(1290, 185)
+    desktop.wait("preview", lambda: desktop.window() != library)
+    sleep(0.5)
+    preview = desktop.window()
+    xdo("mousemove", "--window", preview, "140", "200")
+    desktop.key("alt+shift+space")
+    xdo("windowsize", preview, "540", "730")
+    xdo("windowmove", preview, "50", "60")
+    xdo("mousemove", "--window", preview, "21", "509")
+
+
+def exercise(desktop, path, count, save_count, cycles, idle):
     root = path.parent
     sample(path, count, False)
     check_page_count(desktop.binary, path, count)
@@ -218,17 +233,7 @@ def exercise(desktop, path, count, save_count):
         library = desktop.window()
         sleep(0.5)
         before = anon_mib(desktop.app.pid)
-        desktop.click(1250, 30)
-        sleep(0.45)
-        desktop.click(1290, 185)
-        desktop.wait("preview", lambda: desktop.window() != library)
-        sleep(0.5)
-        preview = desktop.window()
-        xdo("mousemove", "--window", preview, "140", "200")
-        desktop.key("alt+shift+space")
-        xdo("windowsize", preview, "540", "730")
-        xdo("windowmove", preview, "50", "60")
-        xdo("mousemove", "--window", preview, "21", "509")
+        open_preview(desktop, library)
         with (
             (Path.home() / "Xvfb_screen0").open("rb") as raw,
             mmap.mmap(raw.fileno(), 0, access=mmap.ACCESS_READ) as pixels,
@@ -245,10 +250,31 @@ def exercise(desktop, path, count, save_count):
         desktop.wait("closed", lambda: desktop.window() == library)
         sleep(1)
         result["closed_anon_mib"] = anon_mib(desktop.app.pid)
+        closed = [result["closed_anon_mib"]]
+        for _ in range(1, cycles):
+            sample(path, count, False)
+            open_preview(desktop, library)
+            with (
+                (Path.home() / "Xvfb_screen0").open("rb") as raw,
+                mmap.mmap(raw.fileno(), 0, access=mmap.ACCESS_READ) as pixels,
+            ):
+                read = screen(pixels, path.suffix == ".odt")
+                desktop.wait(
+                    "reopened document", lambda read=read: read() == "original"
+                )
+            sleep(1)
+            desktop.key("Escape")
+            desktop.wait("closed again", lambda: desktop.window() == library)
+            sleep(1)
+            closed.append(anon_mib(desktop.app.pid))
+        result["after_each_close_mib"] = closed
+        sleep(idle - 1)
+        result["idle_after_close_s"] = idle
+        result["after_last_idle_mib"] = anon_mib(desktop.app.pid)
     return result
 
 
-def run(binary, fixture_binary, native_odt, save_count):
+def run(binary, fixture_binary, native_odt, save_count, pages, cycles, idle):
     desktop = Desktop(binary)
     root = Path.home() / "bench"
     with redirect_stdout(sys.stderr):
@@ -270,8 +296,11 @@ def run(binary, fixture_binary, native_odt, save_count):
             ),
         )
         desktop.key("alt+m")
-        for count in (10, 100):
-            print(json.dumps(exercise(desktop, path, count, save_count)), flush=True)
+        for count in [pages] if pages else (10, 100):
+            print(
+                json.dumps(exercise(desktop, path, count, save_count, cycles, idle)),
+                flush=True,
+            )
 
 
 if __name__ == "__main__":
@@ -284,20 +313,38 @@ if __name__ == "__main__":
     )
     parser.add_argument("--saves", type=int, default=SAMPLES)
     parser.add_argument("--odt", action="store_true")
+    parser.add_argument("--pages", type=int, choices=(10, 100))
+    parser.add_argument("--cycles", type=int, default=1)
+    parser.add_argument("--idle", type=int, default=1)
     args = parser.parse_args()
+    if args.cycles < 1 or args.idle < 1:
+        parser.error("--cycles and --idle must be positive")
     if args.saves <= 0:
         parser.error("--saves must be positive")
     fixture = (args.fixture_binary or args.binary).resolve(strict=True)
     sys.exit(
         private_display(
             args.binary,
-            lambda: run(args.binary, fixture, args.odt, args.saves),
+            lambda: run(
+                args.binary,
+                fixture,
+                args.odt,
+                args.saves,
+                args.pages,
+                args.cycles,
+                args.idle,
+            ),
             framebuffer=True,
             extra_args=(
                 "--fixture-binary",
                 fixture,
                 "--saves",
                 str(args.saves),
+                "--cycles",
+                str(args.cycles),
+                "--idle",
+                str(args.idle),
+                *(["--pages", str(args.pages)] if args.pages else []),
                 *(["--odt"] if args.odt else []),
             ),
         )
