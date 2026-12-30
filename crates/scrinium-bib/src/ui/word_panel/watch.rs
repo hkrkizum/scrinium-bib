@@ -84,7 +84,7 @@ impl Watch {
                     // Do not miss a replacement preserving both length and mtime.
                     this.observed = None;
                     if !this.locked {
-                        this.notify(label("reading"), false, cx);
+                        this.notify(Notice::Reading, false, cx);
                     }
                     true
                 });

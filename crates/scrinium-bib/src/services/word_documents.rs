@@ -12,7 +12,61 @@ use reference_word_docx::{
 };
 use std::path::Path;
 
-pub(crate) type Result<T> = std::result::Result<T, &'static str>;
+pub(crate) type Result<T> = std::result::Result<T, Failure>;
+
+/// Worker results can outlive a language switch. Keep the failure kind until
+/// presentation so translations never decide whether a preview is still valid.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub(crate) enum Failure {
+    Missing,
+    Document(Error),
+    Review(Issue),
+    Label(&'static str),
+}
+
+impl Failure {
+    /// Retry once when the editor may be replacing a file on disk.
+    pub(crate) fn retryable(self) -> bool {
+        matches!(
+            self,
+            Self::Missing | Self::Document(Error::Changed | Error::Io | Error::Invalid)
+        )
+    }
+
+    /// A temporary read failure can recover without a timestamp change.
+    pub(crate) fn discard_observation(self) -> bool {
+        self == Self::Document(Error::Io)
+    }
+
+    /// A rejected destination alone leaves the source snapshot intact.
+    pub(crate) fn invalidates_preview(self) -> bool {
+        self != Self::Document(Error::Destination)
+    }
+
+    /// Resolve the error in the current display language.
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Missing => label("missing"),
+            Self::Document(error) => message(error),
+            Self::Review(error) => issue(error),
+            Self::Label(key) => label(key),
+        }
+    }
+}
+
+impl From<Error> for Failure {
+    fn from(error: Error) -> Self {
+        Self::Document(error)
+    }
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.label())
+    }
+}
+
+impl std::error::Error for Failure {}
 
 pub(crate) fn label(name: &'static str) -> &'static str {
     crate::i18n::word(name).unwrap_or(name)
@@ -92,7 +146,7 @@ fn issue(error: Issue) -> &'static str {
 
 /// Keep the library's preferred style first. Unknown style IDs never become paths.
 pub(crate) fn styles(directory: &Path, preferred: &str) -> Result<Vec<(String, String)>> {
-    let catalog = Catalog::open(directory).map_err(|_| label("catalog"))?;
+    let catalog = Catalog::open(directory).map_err(|_| Failure::Label("catalog"))?;
     let mut styles = catalog
         .styles()
         .iter()
@@ -179,18 +233,18 @@ fn diagnose(info: &reference_word_docx::Inventory, error: Error) -> String {
 
 /// Resolve every occurrence from the closed file without reading the local library.
 pub(crate) fn inspect(path: &Path, rendering: Rendering<'_>) -> Result<Preview> {
-    let doc = Document::open(path).map_err(message)?;
+    let doc = Document::open(path)?;
     if doc.inventory().citations.is_empty() {
-        return Err(label("no-project"));
+        return Err(Failure::Label("no-project"));
     }
     prepare(doc, rendering, false)
 }
 
 /// Return the metadata categories found in a source or a published copy.
 pub(crate) fn inspect_privacy(path: &Path) -> Result<Option<String>> {
-    let document = Document::open(path).map_err(message)?;
-    let fields = document.privacy_fields().map_err(message)?;
-    document.check_current().map_err(message)?;
+    let document = Document::open(path)?;
+    let fields = document.privacy_fields()?;
+    document.check_current()?;
     Ok(privacy_notice(&fields))
 }
 
@@ -230,7 +284,7 @@ fn prepare(doc: Document, rendering: Rendering<'_>, draft: bool) -> Result<Previ
             .unwrap_or_default(),
     );
     let mut report = Vec::new();
-    if let Some(note) = privacy_notice(&doc.privacy_fields().map_err(message)?) {
+    if let Some(note) = privacy_notice(&doc.privacy_fields()?) {
         report.push(note);
     }
     if let Err(error) = doc.verify_for_formatting() {
@@ -258,7 +312,7 @@ fn prepare(doc: Document, rendering: Rendering<'_>, draft: bool) -> Result<Previ
             recovery: None,
         });
     }
-    let review = Review::read(info).map_err(issue)?;
+    let review = Review::read(info).map_err(Failure::Review)?;
     let counts = (info.citations.len(), review.references.len());
     let mut allowed = Vec::new();
     if !draft {
@@ -390,16 +444,20 @@ impl Preview {
 
     fn snapshot(&self) -> Result<Vec<u8>> {
         if !self.allowed.contains(&Output::Pdf) {
-            return Err(label("page-unavailable"));
+            return Err(Failure::Label("page-unavailable"));
         }
-        let doc = self.doc.as_ref().ok_or(label("unsupported"))?;
-        let layout = self.layout.as_ref().ok_or(label("format-error"))?;
-        doc.submission_bytes(&layout.rendered).map_err(message)
+        let doc = self
+            .doc
+            .as_ref()
+            .ok_or(Failure::Document(Error::Unsupported))?;
+        let layout = self.layout.as_ref().ok_or(Failure::Label("format-error"))?;
+        doc.submission_bytes(&layout.rendered)
+            .map_err(Failure::from)
     }
 
     pub(crate) fn book(&self) -> Result<crate::services::word_pages::Book> {
         let bytes = match &self.original {
-            Some(draft) => draft.read().map_err(message)?,
+            Some(draft) => draft.read()?,
             None => self.snapshot()?,
         };
         Ok(crate::services::word_pages::Book::new(bytes))
@@ -407,7 +465,7 @@ impl Preview {
 
     fn save_pdf(&self, doc: &Document, dest: &Path) -> Result<()> {
         use std::io::Write;
-        let path_error = label("save-path-error");
+        let path_error = Failure::Document(Error::Destination);
         let parent = dest.parent().ok_or(path_error)?;
         if !dest
             .extension()
@@ -416,13 +474,13 @@ impl Preview {
         {
             return Err(path_error);
         }
-        let pdf =
-            crate::services::word_pages::pdf(self.snapshot()?).map_err(|_| label("pdf-error"))?;
+        let pdf = crate::services::word_pages::pdf(self.snapshot()?)
+            .map_err(|_| Failure::Label("pdf-error"))?;
         let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|_| path_error)?;
         temp.write_all(&pdf)
             .and_then(|()| temp.as_file().sync_all())
-            .map_err(|_| label("io"))?;
-        doc.check_publication().map_err(message)?;
+            .map_err(|_| Failure::Document(Error::Io))?;
+        doc.check_publication()?;
         temp.persist_noclobber(dest).map_err(|_| path_error)?;
         Ok(())
     }
@@ -430,11 +488,14 @@ impl Preview {
     /// Publish the reviewed snapshot, never the active library or live Word selection.
     pub(crate) fn save(&self, kind: Output, destination: &Path) -> Result<()> {
         if !self.allowed.contains(&kind) {
-            return Err(label("unsupported"));
+            return Err(Failure::Document(Error::Unsupported));
         }
-        let doc = self.doc.as_ref().ok_or(label("unsupported"))?;
+        let doc = self
+            .doc
+            .as_ref()
+            .ok_or(Failure::Document(Error::Unsupported))?;
         if self.draft {
-            let layout = self.layout.as_ref().ok_or(label("format-error"))?;
+            let layout = self.layout.as_ref().ok_or(Failure::Label("format-error"))?;
             return match kind {
                 Output::WordStandard => doc.word_rendered_copy(destination, &layout.rendered),
                 Output::Submission | Output::Odt => {
@@ -444,27 +505,27 @@ impl Preview {
                 Output::BibTex => Err(Error::Unsupported),
                 Output::Pdf => return self.save_pdf(doc, destination),
             }
-            .map_err(message);
+            .map_err(Failure::from);
         }
         match kind {
             Output::Csl => {
-                let layout = self.layout.as_ref().ok_or(label("format-error"))?;
+                let layout = self.layout.as_ref().ok_or(Failure::Label("format-error"))?;
                 doc.csl_copy(destination, &layout.rendered, &layout.snapshot)
             }
             Output::Submission => doc.submission_copy(destination),
             Output::WordStandard => doc.word_standard_copy(destination),
             Output::Pdf | Output::Odt => Err(Error::Unsupported),
             Output::BibTex => {
-                doc.check_current().map_err(message)?;
+                doc.check_current()?;
                 return self
                     .recovery
                     .as_ref()
-                    .ok_or(label("bib-error"))?
+                    .ok_or(Failure::Label("bib-error"))?
                     .save(destination)
-                    .map_err(|_| label("save-path-error"));
+                    .map_err(|_| Failure::Document(Error::Destination));
             }
         }
-        .map_err(message)
+        .map_err(Failure::from)
     }
 }
 
@@ -472,6 +533,27 @@ impl Preview {
 mod tests {
     use super::*;
     use reference_word_docx::{Field, Inventory};
+
+    #[test]
+    fn document_decisions_depend_only_on_the_error_kind() {
+        for error in [Error::Io, Error::Changed, Error::Invalid] {
+            let failure = Failure::from(error);
+            assert!(failure.retryable());
+            assert_eq!(failure.discard_observation(), error == Error::Io);
+            assert!(failure.invalidates_preview());
+        }
+        assert!(Failure::Missing.retryable());
+        let destination = Failure::from(Error::Destination);
+        assert!(!destination.retryable());
+        assert!(!destination.invalidates_preview());
+        assert_eq!(destination.label(), label("save-path-error"));
+        // An unrelated translation cannot give an error special handling.
+        let other = Failure::Label("save-path-error");
+        assert_eq!(other.label(), destination.label());
+        assert!(!other.retryable());
+        assert!(other.invalidates_preview());
+    }
+
     #[test]
     fn privacy_diagnostics_identify_detected_fields_only() {
         assert_eq!(privacy_notice(&[]), None);

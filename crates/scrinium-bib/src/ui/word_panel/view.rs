@@ -350,18 +350,18 @@ impl Render for Panel {
             .comparison
             .as_ref()
             .is_some_and(|c| c.preview.unformatted());
-        let updating = self.notice == label("reading");
+        let updating = matches!(self.notice, Notice::Reading);
         let stale = self.comparison.is_some() && !self.session.current;
         let message = if stale && !updating {
-            Some(format!("{}  {}", label("previous"), self.notice))
+            Some(format!("{}  {}", label("previous"), self.notice.text()))
         } else if self.pages.loading() && self.tray == Tray::Export {
             Some(label("page-loading").to_owned())
         } else if self.comparison.is_none()
             || self.tray != Tray::Closed
             || (self.failed && !raw)
-            || (!self.failed && !updating && self.notice != label("ready"))
+            || (!self.failed && !updating && !matches!(self.notice, Notice::Ready))
         {
-            Some(self.notice.clone())
+            Some(self.notice.text().to_owned())
         } else if raw && self.showing_pages() {
             Some(label("raw-note").to_owned())
         } else {
