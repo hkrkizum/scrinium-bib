@@ -1,7 +1,7 @@
 //! Decode the visible input values in one pass, leaving the active settings intact.
 
 use crate::config::{Preferences, absolute};
-use reference_storage::naming::{valid_key_template, valid_pdf_template};
+use reference_application::naming::{valid_key_template, valid_pdf_template};
 use std::{path::Path, str::FromStr};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -167,10 +167,10 @@ pub(super) fn replace(current: &Preferences, mut replacement: Preferences) -> Pr
 
 // Use a synthetic example regardless of the currently selected reference.
 pub(super) fn preview(key: &str, pdf: &str) -> Option<(String, String)> {
+    use reference_application::naming::{key_stem, pdf_name};
     use reference_domain::{
         Author, Bibliography, CitationKey, Reference, ReferenceId, ReferenceKind,
     };
-    use reference_storage::naming::{key_stem, pdf_name};
     let bibliography = Bibliography {
         kind: ReferenceKind::JournalArticle,
         title: "Memory and learning".into(),

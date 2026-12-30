@@ -588,6 +588,7 @@ name = "reference-application"
 version = "0.11.3"
 dependencies = [
  "reference-domain",
+ "sha2",
  "thiserror",
  "unicode-normalization",
 ]

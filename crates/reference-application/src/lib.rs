@@ -3,6 +3,7 @@
 pub mod identifiers;
 mod labels;
 mod library;
+pub mod naming;
 mod search;
 mod sort;
 mod trash;

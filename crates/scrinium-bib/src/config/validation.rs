@@ -167,8 +167,8 @@ impl LibraryConfig {
             && (self.style_revision.is_empty() || valid_revision(&self.style_revision))
             && (self.style_locale.is_empty() || valid_locale(&self.style_locale))
             && reference_domain::ReferenceKind::from_code(&self.default_kind).is_some()
-            && reference_storage::naming::valid_key_template(&self.key_template)
-            && reference_storage::naming::valid_pdf_template(&self.pdf_template)
+            && reference_application::naming::valid_key_template(&self.key_template)
+            && reference_application::naming::valid_pdf_template(&self.pdf_template)
             && self
                 .duplicate_exclusions
                 .iter()

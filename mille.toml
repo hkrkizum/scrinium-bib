@@ -341,12 +341,17 @@ name = "desktop-main"
 paths = ["crates/scrinium-bib/src/main.rs"]
 
 [[layers]]
-allow           = ["domain"]
+allow = ["domain"]
 dependency_mode = "opt-in"
-external_allow  = ["reference_domain", "thiserror", "unicode_normalization"]
-external_mode   = "opt-in"
-name            = "application"
-paths           = ["crates/reference-application/src/**"]
+external_allow = [
+  "reference_domain",
+  "sha2",
+  "thiserror",
+  "unicode_normalization",
+]
+external_mode = "opt-in"
+name = "application"
+paths = ["crates/reference-application/src/**"]
 
 [[layers]]
 allow = ["application", "domain", "import"]
@@ -605,3 +610,11 @@ external_allow = [
 external_mode = "opt-in"
 name = "word-docx-tests"
 paths = ["crates/reference-word-docx/tests/**"]
+
+[[layers]]
+allow           = ["application", "domain"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_application", "reference_domain"]
+external_mode   = "opt-in"
+name            = "application-tests"
+paths           = ["crates/reference-application/tests/**"]

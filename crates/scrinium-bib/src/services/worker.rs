@@ -270,7 +270,7 @@ fn execute<P>(
             work,
             key_template,
         } => Event::Registered(
-            reference_storage::naming::register(library, &key, &work, &key_template).map_err(
+            reference_application::naming::register(library, &key, &work, &key_template).map_err(
                 |error| match error {
                     RegistrationError::DuplicateCitationKey => Failure::DuplicateKey,
                     RegistrationError::InvalidCitationKey => Failure::InvalidKey,

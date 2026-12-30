@@ -137,8 +137,9 @@ fn preview_input(
     key_template: &str,
     pdf_template: &str,
 ) -> Result<Preview> {
-    if !key_template.is_empty() && !crate::naming::valid_key_template(key_template)
-        || !pdf_template.is_empty() && !crate::naming::valid_pdf_template(pdf_template)
+    if !key_template.is_empty() && !reference_application::naming::valid_key_template(key_template)
+        || !pdf_template.is_empty()
+            && !reference_application::naming::valid_pdf_template(pdf_template)
     {
         return Err(StorageError::InvalidField("naming template"));
     }

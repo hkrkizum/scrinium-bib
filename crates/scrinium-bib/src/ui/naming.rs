@@ -6,7 +6,7 @@ pub(crate) fn preview(
 ) -> Option<(&'static str, String)> {
     if draft.key.is_empty() {
         let (_, work) = draft.parse().ok()?;
-        return reference_storage::naming::key_stem(template, &work)
+        return reference_application::naming::key_stem(template, &work)
             .map(|stem| ("key-suggestion", stem));
     }
     let original = reference_domain::CitationKey::new(&draft.key)?;
