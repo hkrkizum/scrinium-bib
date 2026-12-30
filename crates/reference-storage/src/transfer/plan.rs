@@ -5,7 +5,7 @@ use reference_domain::Reference;
 use reference_import::{Format, ImportedRecord};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -68,12 +68,18 @@ pub struct PreviewRow {
     pub(super) matched: Status,
     pub(super) merged: Option<(String, i64)>,
     pub(super) verified: bool,
+    pub(super) conflict: bool,
     pub(super) associations: Option<String>,
     pub(super) origin: String,
     pub(super) fingerprint: String,
 }
 
 impl PreviewRow {
+    /// Exact import history points at a record with a competing identifier.
+    pub fn identifier_conflict(&self) -> bool {
+        self.conflict
+    }
+
     /// Original citation key when a user-approved consolidation is still active.
     pub fn merged_from(&self) -> Option<&str> {
         self.merged.as_ref().map(|(key, _)| key.as_str())
@@ -102,6 +108,7 @@ pub struct Preview {
     pub(super) key_template: String,
     pub(super) pdf_template: String,
     pub(super) retry: Option<Continuation>,
+    pub(super) approvals: HashSet<(usize, usize)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

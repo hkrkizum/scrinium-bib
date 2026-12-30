@@ -84,6 +84,7 @@ impl CopyReceipt {
 pub(super) struct Approval<'a> {
     pub(super) approved: Option<&'a str>,
     pub(super) prior: Option<&'a CopyReceipt>,
+    pub(super) verify_only: bool,
     pub(super) check_target: &'a dyn Fn(&Transaction<'_>) -> Result<()>,
     pub(super) row: usize,
     pub(super) slot: usize,
@@ -364,6 +365,14 @@ impl SqliteStore {
             (review.check_target)(&tx)?;
         }
         let prior = change.prior(&tx)?;
+        if let Some(review) = import
+            && review.verify_only
+            && !prior
+                .as_ref()
+                .is_some_and(|item| !item.missing && review.confirms_copy(item))
+        {
+            return Err(review.changed());
+        }
         let missing = local_entry(source)?.is_none();
         if let Some(review) = import
             && missing

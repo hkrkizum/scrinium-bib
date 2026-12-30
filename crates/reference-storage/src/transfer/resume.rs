@@ -89,6 +89,7 @@ impl Preview {
         if rows.is_empty() {
             return Err(CONFLICT);
         }
+        self.approvals.clear();
         self.retry = Some(Continuation {
             parent: batch,
             rows,
@@ -155,6 +156,7 @@ pub(super) fn start(tx: &Transaction<'_>, plan: &Preview) -> Result<i64> {
         require_latest(tx, plan, parent)?;
     }
     copies::installed(tx)?;
+    copies::held_installed(tx)?;
     if !installed(tx)? {
         tx.execute_batch(SCHEMA)?;
     }

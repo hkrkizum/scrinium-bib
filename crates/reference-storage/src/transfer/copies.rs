@@ -5,6 +5,27 @@ use super::plan::{CONFLICT, Receipts};
 use crate::{Attachment, Result, attachments::CopyReceipt};
 use rusqlite::{Connection, Transaction, params};
 
+const HELD: &str = "CREATE TABLE scrinium_import_held (
+    batch INTEGER PRIMARY KEY REFERENCES import_runs(batch),
+    count INTEGER NOT NULL CHECK(count>0)
+) STRICT";
+
+pub(super) fn held_installed(db: &Connection) -> Result<bool> {
+    crate::schema::optional_table(db, "scrinium_import_held", HELD, CONFLICT)
+}
+
+pub(super) fn record_held(tx: &Transaction<'_>, batch: i64, count: i64) -> Result<()> {
+    if !held_installed(tx)? {
+        tx.execute_batch(HELD)?;
+    }
+    tx.execute(
+        "INSERT INTO scrinium_import_held(batch,count) VALUES(?1,?2)
+        ON CONFLICT(batch) DO UPDATE SET count=count+excluded.count",
+        params![batch, count],
+    )?;
+    Ok(())
+}
+
 const SCHEMA: &str = "CREATE TABLE scrinium_import_copies (
     batch INTEGER NOT NULL,
     position INTEGER NOT NULL,

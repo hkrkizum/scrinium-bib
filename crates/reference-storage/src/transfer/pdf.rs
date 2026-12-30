@@ -1,5 +1,5 @@
 //! Fingerprint source files and compare them with the reviewed import.
-use super::plan::Preview;
+use super::plan::{CONFLICT, Preview};
 use crate::attachments::{checked_pdf, relative_source};
 use crate::{Result, StorageError};
 use std::path::{Path, PathBuf};
@@ -30,6 +30,39 @@ pub(super) fn fingerprint(root: Option<&Path>, input: &str) -> Option<String> {
 }
 
 impl Preview {
+    /// A new PDF for a conflicting record requires its own explicit consent.
+    /// Receipts can only verify an existing copy, never authorize a replacement.
+    pub fn requires_approval(&self, row: usize, slot: usize) -> bool {
+        self.rows.get(row).is_some_and(|item| {
+            item.identifier_conflict()
+                && item.pdfs.get(slot).is_some_and(Option::is_some)
+                && self.prior_copy(row, slot).is_none()
+        })
+    }
+
+    /// Return the decision for this exact preview slot.
+    pub fn attachment_approved(&self, row: usize, slot: usize) -> bool {
+        self.approvals.contains(&(row, slot))
+    }
+
+    /// Approve or revoke one source PDF for the displayed local record.
+    pub fn approve_attachment(&mut self, row: usize, slot: usize, approve: bool) -> Result<()> {
+        if !self.requires_approval(row, slot) {
+            return Err(CONFLICT);
+        }
+        if approve {
+            self.approvals.insert((row, slot));
+        } else {
+            self.approvals.remove(&(row, slot));
+        }
+        Ok(())
+    }
+
+    /// Discard individual approvals when resetting the preview.
+    pub fn clear_approvals(&mut self) {
+        self.approvals.clear();
+    }
+
     pub(super) fn check_pdfs(&self, current: &Preview) -> Result<()> {
         for (row, (prior, fresh)) in self.rows.iter().zip(&current.rows).enumerate() {
             if let Some(slot) = prior.pdfs.iter().zip(&fresh.pdfs).position(|(a, b)| a != b) {
