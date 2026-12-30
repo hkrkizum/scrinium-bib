@@ -1,8 +1,8 @@
-//! Bibliography reconciliation shared by duplicate merges and import decisions.
+//! Combine bibliographies while preserving field values and author links.
 use crate::{Author, Bibliography, ReferenceKind};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// One selectable field. Metadata indices refer to the unchanged incoming row.
+/// One selectable field. Metadata indices refer to the incoming bibliography.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Field {
     /// Reference type.

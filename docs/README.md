@@ -46,6 +46,7 @@ Word・Writer の新しい原稿では `[[cite:Aoki2024]]` を使います。以
 
 ## 開発に参加する
 
+- [各クレートの役割と依存方向](architecture-ja.md)
 - [開発環境の準備とテスト](development-ja.md) · [変更の提出とプルリクエスト](development-ja.md#変更を提出する)
 - [デスクトップ版の E2E テスト](development-ja.md#実際のウィンドウで一連の操作を検査する) · [DOCX・ODT の検証](development-ja.md#原稿ファイルを検証する)
 - [配布物の検査](distribution-ja.md#開発環境で検証する) · [リリース手順](distribution-ja.md#リリースを公開する)

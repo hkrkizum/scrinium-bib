@@ -8,7 +8,7 @@
 2. **SOLID原則** — 単一責任、拡張可能な設計
 3. **YAGNI** — 必要な機能のみ実装
 4. **DRY** — 重複排除（ただし3回未満の重複は許容）
-5. **ドメイン駆動開発** — ドメインからサービスや画面へ依存しない。デスクトップの `scrinium_model` は共通の `reference-domain` だけに依存する。新しい Rust ファイルは `mille.toml` の 1 つのレイヤーに割り当てる。
+5. **ドメイン駆動開発** — ドメインからサービスや画面へ依存しない。デスクトップの `scrinium_model` は共通の `reference-domain` だけに依存する。[設計と依存方向](docs/architecture-ja.md)に従い，全 Rust ファイルをルートの `mille.toml` に，さらに各クレートの `src/` 内のファイルをクレート直下の `mille.toml` に，それぞれ 1 層ずつ割り当てる。
 6. **Safe Rust** — 本体，ドメイン，テストを含む自前の全クレートで `unsafe_code = "forbid"` とする。`unwrap()`，`expect()`，`panic!()`，`unreachable!()` は禁止する。失敗は `Result` 等で伝播し，意図的に無視する場合は理由をコメントに残す。公開 API には `///` ドキュメントコメントを付ける。
 
 ## Word・LibreOffice Writer 原稿の取り扱い

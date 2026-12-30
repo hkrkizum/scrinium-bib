@@ -172,6 +172,8 @@ cargo test --locked --workspace --doc
 
 ### デスクトップ版の依存方向
 
+[設計と依存方向](architecture-ja.md)に，全クレートの役割，依存先，機能を追加する場所をまとめました。
+
 [起動処理](../crates/scrinium-bib/src/main.rs)から各モジュールを組み合わせます。文献そのものの規則は共通の [reference-domain](../crates/reference-domain/src/lib.rs) に置きます。デスクトップ版で入力欄の値を文献に変換する処理や，選択と削除の規則は独立したライブラリ [scrinium_model](../crates/scrinium-bib/src/domain/mod.rs) に置きます。このライブラリが通常の依存先として使えるのは `reference-domain` だけです。
 
 | 変更したい内容 | 配置先 | 依存の扱い |
@@ -187,9 +189,10 @@ cargo test --locked --workspace --doc
 
 **依存方向だけを検査する**には `mise run architecture:check` を実行します。`mise run QA-full` にも同じ検査が含まれます。標準シェルから実行すると，[検査スクリプト](../scripts/check-architecture.nu) がモデルのテストと cargo-bylaw の実行時だけデスクトップ用シェルに切り替えます。コミット時の `mise run QA` では Mille と設定の検査までを実行します。
 
-1. [Mille](../mille.toml) で Rust ファイルごとの依存先を制限します。[構文検査](../crates/scrinium-bib/tests/architecture.rs)も同じ設定を使い，グループ化したインポート，`crate::` や `super::` から始まる参照，実行環境では無効な条件付きコードを確認します。`ui` 直下の機能同士については，明示したモジュール参照の循環も検出します。
+1. [ルートの Mille 設定](../mille.toml)でクレート間の依存先を，[クレート別の設定](../crates/scrinium-bib/mille.toml)で内部の依存先を制限します。[構文検査](../crates/scrinium-bib/tests/architecture.rs)も同じ設定を使い，グループ化したインポート，`crate::` や `super::` から始まる参照，実行環境では無効な条件付きコードを確認します。`ui` 直下の機能同士については，明示したモジュール参照の循環も検出します。
 2. 既定の機能を無効にしてモデルのテストを実行します。画面への依存を追加すると，この構成ではコンパイルできません。
-3. cargo-bylaw で [モデル単独](../bylaw.toml)と [GUI を有効にした構成](../bylaw-desktop.toml)の名前を解決し，モデル内の循環，画面への逆依存，層をまたぐ循環を検査します。解析が不完全な場合も失敗します。別のファイルで実装した同じ型のメソッド間の呼び出しまで，すべての循環を検出できるわけではありません。
+3. [検査プログラム](../tests/architecture.py)で本体，PDF 描画，二つの比較ツールの各ワークスペースに対し cargo-bylaw を実行します。公開範囲の指定や再公開しか根拠がない参照を除き，モジュール間の循環と各クレート内の依存方向を検査します。同じ層の中の循環も対象です。
+4. デスクトップ版では cargo-bylaw で [モデル単独](../bylaw.toml)と [GUI を有効にした構成](../bylaw-desktop.toml)の名前を解決し，モデル内の循環，画面への逆依存，層をまたぐ循環を検査します。解析が不完全な場合も失敗します。別のファイルで実装した同じ型のメソッド間の呼び出しまで，すべての循環を検出できるわけではありません。
 
 [デスクトップ用シェル](../flake.nix)に [cargo-bylaw v0.1.1](https://github.com/danielgerlag/cargo-bylaw/tree/v0.1.1) が含まれます。[Nix のパッケージ定義](../nix/cargo-bylaw.nix)でソースと依存関係のハッシュを固定し，アプリと同じ Rust ツールチェーンでビルドします。初回は時間がかかります。次回からは Nix ストアの成果物を再利用します。GitHub Actions も既存のデスクトップ用 Nix キャッシュを使います。配布物には含めません。
 
@@ -198,7 +201,7 @@ cargo test --locked --workspace --doc
 ### クレートや依存を追加するとき
 
 1. 新しいクレートは `crates/<名前>/` に置きます。本体に加える場合はルートの `members` に登録し，版番号を `version.workspace = true` で継承します。内部の非公開クレートへの依存には `path` を使います。
-2. [Mille の設定](../mille.toml)で依存先のレイヤーと外部クレートを確認します。各 Rust ファイルは 1 つのレイヤーに割り当てます。パスにはファイル名か，末尾が `/**` のディレクトリを指定します。テストやビルド専用の依存は本体と分けてください。
+2. [Mille の設定](../mille.toml)で依存先のレイヤーと外部クレートを確認します。ルートでは全 Rust ファイルを，クレート直下の `mille.toml` では `src/` の各ファイルを 1 つのレイヤーに割り当てます。パスにはファイル名か，末尾が `/**` のディレクトリを指定します。テストやビルド専用の依存は本体と分けてください。
 3. `mise run lint:architecture` で [対象範囲の検査](../tests/test_architecture.py)と Mille を実行します。空のレイヤー，割り当て漏れ，重複を検出します。Mille が `use` 文から取得できない依存にも対応するため，Windows 限定の依存を含めて Cargo の宣言と許可リストを照合します。
 4. 独立したワークスペースを追加するときは，[mise のタスク](../mise.toml) に整形と Clippy の対象を登録します。[版番号の検査](../scripts/release_version.py)，[CI の分類](../tests/ci_scope.py)，[キャッシュの対象](../.github/actions/setup/action.yml)も確認します。
 

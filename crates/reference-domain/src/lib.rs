@@ -3,7 +3,6 @@
 pub mod citation_sites;
 mod kind;
 pub mod public_link;
-/// Compare and combine bibliographies while preserving field and author identities.
 pub mod reconcile;
 
 pub use crate::kind::{ReferenceKind, field_name_ja, metadata_keys};

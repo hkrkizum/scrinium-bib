@@ -1,0 +1,99 @@
+# Scrinium Bib の設計と依存方向
+
+[開発者マニュアル](development-ja.md) · [設計と試験の記録](internal/README.md)
+
+新しい処理を置く場所は，**何を判断するか，その判断にどの情報が必要か**で決めます。たとえば，引用キーに使える文字は文献の規則です。キーの重複時に登録をどう扱うかはアプリケーションが決め，複数の書き手が同時に登録しても一意になるように SQLite 側で保証します。
+
+## クレートの役割と依存先
+
+12 クレートのうち，文献の共通規則を持つのは `reference-domain` です。`reference-application` が利用者の操作を手順にし，保存や入出力を担当するクレートがその手順で使う処理を実装します。`scrinium-bib` は実行時にこれらを組み合わせます。性能測定と比較実験の 3 クレートは開発専用です。
+
+表の右列は，本番コードから直接参照できる自前のクレートです。右列では名前の先頭の `reference-` を省略しました。Cargo のワークスペースと検査範囲の対応は[本体の構成とテスト](development-ja.md#本体の構成とテスト)を参照してください。
+
+| クレート | ここに置く処理 | 依存先 |
+| --- | --- | --- |
+| [reference-domain](../crates/reference-domain/src/lib.rs) | 文献，著者，識別子，書誌の補完，引用キーの規則，引用位置の検証 | なし |
+| [reference-application](../crates/reference-application/src/lib.rs) | 登録，命名，編集，分類，検索，一覧，ごみ箱の操作と，保存側に求める契約 | domain |
+| [reference-import](../crates/reference-import/src/lib.rs) | NBIB，RIS，EndNote XML，BibTeX の解析。添付は参照先の情報だけを返す | domain，application |
+| [reference-storage](../crates/reference-storage/src/lib.rs) | SQLite への保存，索引，取込の確認と反映，重複統合，添付管理，バックアップと復元 | domain，application，import |
+| [reference-citation](../crates/reference-citation/src/lib.rs) | CSL による引用と文献表の整形，スタイルの管理，Quarto の書誌出力と原稿の走査 | domain |
+| [reference-word](../crates/reference-word/src/lib.rs) | Word の引用フィールド，文献情報の XML，文書内の識別情報との対応付け | domain |
+| [reference-word-docx](../crates/reference-word-docx/src/lib.rs) | 保存済み DOCX・ODT の検証，仮引用の走査，引用の整形結果を使った別名出力 | domain，word，citation |
+| [reference-pdf](../crates/reference-pdf/src/lib.rs) | Hayro による PDF の読込，CPU 描画，文字の抽出と検索 | なし |
+| [scrinium-bib](../crates/scrinium-bib/src/main.rs) | デスクトップ版の構成，操作画面，設定，バックグラウンド処理 | domain，application，import，storage，citation，word，word-docx，pdf |
+| [reference-cli](../crates/reference-cli/src/main.rs) | 合成データでライブラリの性能を測る開発用コマンド | domain，application，storage |
+| [docx-compare](../crates/docx-compare/src/bin/) | Scrinium Bib と WordCraft の DOCX 読み書きを比較する実験 | word-docx |
+| [pdf-compare](../crates/pdf-compare/src/bin/) | Hayro と PDFium の描画結果と抽出文字を比較する実験 | なし |
+
+ドメインには画面，データベース，サービスへの依存を持ち込まず，比較ツールも製品の依存先から外します。取込結果を整形する試験では，[引用クレートの開発用依存](../crates/reference-citation/Cargo.toml)として `reference-import` を使います。
+
+## デスクトップ版での配置
+
+デスクトップ版で共通の文献規則を使うときは `reference-domain` を参照します。ライブラリに登録した文献の編集や検索は `reference-application` の役割です。入力中の値，ページ位置，選択順など，操作中にだけ必要な規則は [scrinium_model](../crates/scrinium-bib/src/domain/mod.rs) が担当します。このライブラリは `scrinium-bib` の中で独立してビルドでき，通常の依存先は `reference-domain` だけです。
+
+| 追加する内容 | 配置先と境界 |
+| --- | --- |
+| 画面とサービスの間で渡す検索条件や結果 | [contracts](../crates/scrinium-bib/src/contracts/) に値の型を定義する。画面のハンドルを含めない |
+| キー割り当て，保存ビュー，設定値の判定 | [policy](../crates/scrinium-bib/src/policy/) で判定し，[config](../crates/scrinium-bib/src/config/) で設定を読み書きする |
+| ライブラリの更新，書誌の出力，原稿の確認 | [services](../crates/scrinium-bib/src/services/) で処理を組み合わせ，呼び出し元に結果を返す |
+| 操作，表示，文言 | [ui](../crates/scrinium-bib/src/ui/) で操作を受け，共通部品は [widgets](../crates/scrinium-bib/src/widgets/)，翻訳は [i18n.rs](../crates/scrinium-bib/src/i18n.rs) に置く |
+
+たとえば，引用順を変える操作は画面から[選択順の規則](../crates/scrinium-bib/src/domain/picks.rs)に渡します。選択した文献のキーが決まったら，[Quarto の出力処理](../crates/reference-citation/src/quarto.rs)が引用文字列を作ります。登録済みファイルへの書き込み許可と外部編集の確認は，端末の設定を参照できる[出力サービス](../crates/scrinium-bib/src/services/publishing.rs)の役割です。
+
+## ライブラリの登録と編集で使う依存性の逆転
+
+実行時にはアプリケーションから保存処理を呼びます。コード上では，**操作を定義する側が必要な契約をトレイトで定め，保存側が実装します。** この関係が依存性の逆転です。
+
+1. [Library](../crates/reference-application/src/library.rs) は，登録と一覧取得に `ReferenceStore`，編集に `ReferenceEditor` を要求します。編集時は，元の文献が消えた場合と，別の操作で変更された場合を区別します。
+2. [SqliteStore](../crates/reference-storage/src/records.rs) は，元の文献との照合と更新を一つのトランザクションで行います。アプリケーションは SQL や接続の型を参照しません。
+3. [デスクトップ版のワーカー](../crates/scrinium-bib/src/services/worker.rs)と [CLI](../crates/reference-cli/src/main.rs) が保存先を選び，`Library` に渡します。
+
+[引用キーの自動命名](../crates/reference-application/src/naming.rs)は `ReferenceStore` を実装する任意の保存先を使えます。自動生成したキーが衝突したときだけ次の候補を試す動作を，[テスト用の保存先](../crates/reference-application/tests/naming.rs)で確認できます。PDF の表示名も同じ命名機能で作り，[保存側](../crates/reference-storage/src/naming.rs)で重複を防ぎます。値の変換だけで完結する規則には共有の関数で十分です。
+
+## 保存と取込の役割分担
+
+**識別子の比較**には[共通の比較キー](../crates/reference-application/src/identifiers.rs)を使います。取込，重複候補の検索，提出前の確認で PMID の全角数字を同じように扱い，先頭のゼロと表示用の原文を残します。
+
+DOI と解決先 URL の不一致は[共通のリンク判定](../crates/reference-domain/src/public_link.rs)で調べ，出力に使える URL の制限は CSL と Word の各処理に残します。
+
+**検索条件**のうち通常検索と詳細検索で共通の SQL は [predicates](../crates/reference-storage/src/predicates.rs) に置きます。
+
+**書誌項目の補完**は，取込と重複統合が共有する [reconcile](../crates/reference-domain/src/reconcile.rs) の規則に従います。著者順を変更しても所属は元の著者と対応させます。同姓同名で対応を特定できない場合などを[ドメインだけでテスト](../crates/reference-domain/tests/reconcile.rs)します。どの文献と照合したか，取込プレビューの何行目で選択したかは[取込処理](../crates/reference-storage/src/transfer/fields.rs)で管理します。
+
+**接続時の処理順**は [connection](../crates/reference-storage/src/connection.rs) が管理します。スキーマの移行，整合性の検査，バックアップの世代識別，並べ替え用の関数はそれぞれ `migration`，`schema`，`lineage`，`sort_keys` に分けます。
+
+**添付の取込**では，[取込処理](../crates/reference-storage/src/transfer.rs)が承認済みのハッシュ，前回のコピーの記録，対象 DB を再確認する関数を[添付処理](../crates/reference-storage/src/attachments.rs)に渡します。コピー前後の照合を保ち，再実行時に別のファイルや別のライブラリを誤って使うのを防ぎます。
+
+## 整形とファイル出力の境界
+
+### 引用とスタイル
+
+[文書用 API](../crates/reference-citation/src/document.rs) は引用位置の ID，接頭辞と接尾辞を管理します。[整形エンジン](../crates/reference-citation/src/engine.rs)には引用のまとまりと各位置の著者省略指定を渡します。著者の省略を指定できるのは，組み込みの APA で文献を単独で引用するときだけです。エンジンと [DOCX の事前確認](../crates/reference-word-docx/src/review.rs)がこの条件を `supports_author_suppression` で共有します。
+
+指定したページが表示されなかった場合，プレビューには警告を出し，原稿への反映は中止します。分岐には整形結果の型を使います。警告文を変更しても中止の条件は変わりません。
+
+[スタイルカタログ](../crates/reference-citation/src/catalog.rs)は，選んだスタイルの原本，必要な親スタイル，言語データ，親の変更も反映したリビジョンの記録をそろえます。[書き込み処理](../crates/reference-citation/src/catalog/store.rs)は確定したファイルを一時フォルダーに書き出し，出力先に移します。
+
+### 原稿の保護
+
+[Document](../crates/reference-word-docx/src/lib.rs) が形式を選び，[ZIP と XML の共通処理](../crates/reference-word-docx/src/package.rs)が容量を制限します。DOCX では旧版の引用フィールドと文献識別情報も読み取れることが要件です。[ODT の検証](../crates/reference-word-docx/src/odt.rs)で旧 Writer 拡張の参照マークを検出した場合は整形を中止します。
+
+[原稿サービス](../crates/scrinium-bib/src/services/word_documents/drafts.rs)は，確認時のプロジェクトが現在も有効かを判定する関数を `with_publish_guard` に渡します。別名での保存を確定する直前に，原稿のハッシュと，渡された判定関数の結果を再確認します。原稿やプロジェクトが変わっていれば出力を中止し，元原稿も既存の出力先も上書きしません。
+
+### PDF 閲覧
+
+[デスクトップ版の PDF ビューア](../crates/scrinium-bib/src/ui/viewer/renderer.rs)は開いた PDF ごとに描画用プロセスを起動します。[描画ライブラリ](../crates/reference-pdf/src/lib.rs)は指定範囲の画素や文字とその位置を返します。プロセスの管理や選択範囲の表示はデスクトップ版の役割です。原稿のページプレビューには別の[原稿描画サービス](../crates/scrinium-bib/src/services/word_pages.rs)を使います。
+
+## 変更時の検査と残る課題
+
+[ルートの Mille 設定](../mille.toml)はクレート間の依存先を，各クレートの `crates/<クレート名>/mille.toml` は `src/` 内の依存先を定めます。新しい Rust ファイルは，各設定の対象範囲で一つの層だけに割り当ててください。相互参照が必要に見えたら，両者が使う型や規則を独立させるか，呼び出し側から必要な値や判定関数を渡せるかを検討します。
+
+`mise run QA` で Mille の許可関係とファイルの割り当てを確認します。`mise run QA-full` に含まれる `mise run architecture:check` では，全クレートを対象とする cargo-bylaw の参照解析と [syn を使う構文検査](../crates/scrinium-bib/tests/architecture.rs)も行います。
+
+cargo-bylaw 0.1.1 は，再公開や `pub(super)` などの可視性指定だけでも参照を記録します。[検査プログラム](../tests/architecture.py)は，GUI 以外のクレート内の参照を報告用のルールで収集し，こうした参照だけで結ばれた辺を除いて循環と依存先を検査します。型や関数も参照している辺は検査対象です。循環が残ったら，互いに処理を呼んでいるのか，型を共有しているのかを参照元のコードで確認してください。
+
+GUI 以外では，最上位モジュールの名前を層の名前に使います。ライブラリまたはメインの入口は `root`，`src/bin/` の比較プログラムはファイル名から拡張子を除いた名前です。テスト用の層は別に作れます。Mille は各ディレクトリで実行するため，パスはそれぞれの設定ファイルからの相対パスです。
+
+解析する OS や機能設定によって有効なコードが変わります。ジェネリック型の内側の参照や，実行時に選ばれる呼び出し先もすべては追跡できません。特に，取込の再開時に承認内容が保たれることや，確認後に変わった原稿を出力しないことは[動作試験](development-ja.md#変更を提出する)で確かめます。
+
+取込の再実行や取消には，照合の判断と SQLite の更新順が密接に関わります。今後この部分を変更するときは，保存先に依存しない判断を切り出せるか検討し，処理を中断した後の復旧も一緒に試験してください。
