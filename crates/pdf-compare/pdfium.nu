@@ -33,18 +33,18 @@ def main [
 ]: nothing -> nothing {
     let package = match $platform {
         linux => {
-            name: "linux-x64"
-            file: "lib/libpdfium.so"
-            archive: "b4766a6bf2856efbcc6c3cc7d6ae9022bdc6bb36ddc1acdd92d1f1873f773f4b"
-            notices: "30a767ae50cbf639825beda20d5f262b7feaf69366e618644134954516acb398"
-            binary: "2132a56ef078b6f27ba38849ac7ea13cac80f808e9f054dc5a8450075397a393"
+            name: linux-x64
+            file: lib/libpdfium.so
+            archive: b4766a6bf2856efbcc6c3cc7d6ae9022bdc6bb36ddc1acdd92d1f1873f773f4b
+            notices: 30a767ae50cbf639825beda20d5f262b7feaf69366e618644134954516acb398
+            binary: 2132a56ef078b6f27ba38849ac7ea13cac80f808e9f054dc5a8450075397a393
         }
         windows => {
-            name: "win-x64"
-            file: "bin/pdfium.dll"
-            archive: "836a77c9053f624839c66010cddea7b675628a36b8831d2330178bb169d241b6"
-            notices: "5022c78bb4308c1e5ff1544f5505632dde301ba40ab3201a9db63ae3e58138c7"
-            binary: "b9324fe77556753e24443b8ff1d03b39a3aa01ccd6e56e7debb82922438e8965"
+            name: win-x64
+            file: bin/pdfium.dll
+            archive: 836a77c9053f624839c66010cddea7b675628a36b8831d2330178bb169d241b6
+            notices: 5022c78bb4308c1e5ff1544f5505632dde301ba40ab3201a9db63ae3e58138c7
+            binary: b9324fe77556753e24443b8ff1d03b39a3aa01ccd6e56e7debb82922438e8965
         }
         _ => { error make --unspanned "Expected linux or windows" }
     }

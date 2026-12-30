@@ -29,6 +29,34 @@ class RustPolicy(unittest.TestCase):
                 self.assertEqual(manifest["package"]["default-run"], package)
                 self.assertIn("library", manifest["features"]["default"])
 
+    def test_workspace_lints(self):
+        tasks = tomllib.loads(Path("mise.toml").read_text())["tasks"]
+        # A lightweight commit hook still covers every non-desktop lint.
+        required = {name for name in tasks if name.startswith("lint:")}
+        required.remove("lint:rust")
+        self.assertLessEqual(required, set(tasks["lint"]["depends"]))
+        self.assertIn("clippy:core", tasks["lint"]["depends"])
+        for prefix, flag in (
+            ("fmt:", "cargo fmt"),
+            ("clippy:", "cargo clippy --locked"),
+        ):
+            commands = [
+                line
+                for name, task in tasks.items()
+                if name.startswith(prefix)
+                for line in (
+                    [task["run"]]
+                    if isinstance(task.get("run"), str)
+                    else task.get("run", [])
+                )
+                if line.startswith(flag)
+            ]
+            for manifest in Path("crates").glob("*/Cargo.toml"):
+                if "workspace" in tomllib.loads(manifest.read_text()):
+                    self.assertTrue(
+                        any(str(manifest) in cmd for cmd in commands), manifest
+                    )
+
     def test_dbus_uses_audited_registry_dependencies(self):
         lock = Path("crates/scrinium-bib/Cargo.lock").read_text(encoding="utf-8")
         for pkg in tomllib.loads(lock)["package"]:

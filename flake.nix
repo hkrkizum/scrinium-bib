@@ -95,6 +95,10 @@
           common
           // {
             buildInputs = buildInputs ++ desktopLibs;
+            nativeBuildInputs = [
+              (pkgs.python3.withPackages (ps: [ ps.numpy ]))
+            ]
+            ++ pkgs.lib.remove pkgs.python3 nativeBuildInputs;
             packages = tools ++ [
               pkgs.dwm
               pkgs.fontconfig.bin

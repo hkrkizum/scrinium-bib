@@ -96,12 +96,19 @@ jobs:
         if: env.SCOPE != 'docs'
         with:
           profile: desktop
-          lane: ${{ env.SCOPE == 'core' && 'core' || 'desktop' }}
+          lane: ${{ env.SCOPE == 'full' && 'desktop' || env.SCOPE }}
       - name: Check formatting, lints, tests and dependency policy
         if: env.SCOPE != 'docs'
         run: |
           nix develop --no-update-lock-file "$FLAKE#desktop" -c mise trust
           nix develop --no-update-lock-file "$FLAKE#desktop" -c mise run QA-full
+      - name: Check isolated DOCX and PDF comparison tools
+        if: >-
+          env.SCOPE == 'compare' || env.SCOPE == 'desktop' ||
+          env.SCOPE == 'full'
+        run: >-
+          nix develop --no-update-lock-file "$FLAKE#desktop"
+          -c mise run compare:check
       - name: Install Pandoc and Japanese fonts for document tests
         if: env.SCOPE == 'desktop' || env.SCOPE == 'full'
         run: |

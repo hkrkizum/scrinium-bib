@@ -6,7 +6,7 @@ inputs:
     description: Nix shell (desktop or cross)
     required: true
   lane:
-    description: Dependency cache (core, desktop, linux or windows)
+    description: Dependency cache (core, compare, desktop, linux or windows)
     required: true
 runs:
   using: composite
@@ -54,7 +54,12 @@ runs:
         workspaces: |
           ${{ inputs.profile == 'desktop' && '.' || '' }}
           ${{ inputs.lane == 'desktop' && 'crates/reference-pdf' || '' }}
-          ${{ inputs.lane != 'core' && 'crates/scrinium-bib' || '' }}
+          ${{ inputs.profile == 'desktop' && inputs.lane != 'core' &&
+          'crates/docx-compare' || '' }}
+          ${{ inputs.profile == 'desktop' && inputs.lane != 'core' &&
+          'crates/pdf-compare' || '' }}
+          ${{ inputs.lane != 'core' && inputs.lane != 'compare' &&
+          'crates/scrinium-bib' || '' }}
         cache-directories: >-
           ${{ inputs.lane == 'linux' && 'target/linux-downloads' || '' }}
         cache-bin: "false"

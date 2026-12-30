@@ -21,7 +21,7 @@ def main [
         let notice = $copy | path join pdfium licenses abseil.txt
         "incomplete" | save --force $notice
         let reused = nu --no-config-file crates/pdf-compare/pdfium.nu $platform $copy --archive $damaged | complete
-        if $reused.exit_code == 0 or (open --raw $notice) != "incomplete" {
+        if $reused.exit_code == 0 or (open --raw $notice) != incomplete {
             error make --unspanned "Altered third-party notices were accepted or overwritten"
         }
     } finally {

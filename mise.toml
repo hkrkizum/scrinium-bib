@@ -84,20 +84,44 @@ let dir = cargo metadata --locked --no-deps --format-version 1 --manifest-path c
 python3 tests/test_library_e2e.py ($dir | path join debug scrinium-bib)
 '''
 
+[tasks."clippy:pdf"]
+hide = true
+run  = "cargo clippy --locked --manifest-path crates/reference-pdf/Cargo.toml --all-targets -- -D warnings"
+
 [tasks."pdf:check"]
+depends     = ["clippy:pdf"]
 description = "Test and lint the isolated Rust PDF renderer"
+run         = "cargo nextest run --locked --manifest-path crates/reference-pdf/Cargo.toml"
+
+[tasks."clippy:desktop"]
+hide = true
 run = [
-  "cargo nextest run --locked --manifest-path crates/reference-pdf/Cargo.toml",
-  "cargo clippy --locked --manifest-path crates/reference-pdf/Cargo.toml --all-targets -- -D warnings",
+  "cargo clippy --locked --manifest-path crates/scrinium-bib/Cargo.toml --all-targets -- -D warnings",
+  "cargo clippy --locked --manifest-path crates/scrinium-bib/Cargo.toml --no-default-features --bin scrinium-gpui-probe -- -D warnings",
 ]
 
 [tasks."library:check"]
-depends = ["pdf:check"]
+depends = ["pdf:check", "clippy:desktop"]
 description = "Test, lint and audit the interactive library"
 run = [
   "cargo nextest run --locked --manifest-path crates/scrinium-bib/Cargo.toml --features library --bin scrinium-bib --example citation_performance --test dbus --run-ignored all",
-  "cargo clippy --locked --manifest-path crates/scrinium-bib/Cargo.toml --features library --bin scrinium-bib --example citation_performance --tests -- -D warnings",
   "cargo deny --locked --manifest-path crates/scrinium-bib/Cargo.toml --features library check --warn unmaintained --hide-inclusion-graph advisories sources",
+]
+
+[tasks."clippy:compare"]
+hide = true
+run = [
+  "cargo clippy --locked --manifest-path crates/docx-compare/Cargo.toml --all-targets -- -D warnings",
+  "cargo clippy --locked --manifest-path crates/pdf-compare/Cargo.toml --all-targets -- -D warnings",
+]
+
+[tasks."compare:check"]
+depends = ["clippy:compare"]
+description = "Check both benchmarks without downloading PDFium or launching Office"
+run = [
+  "cargo nextest run --locked --manifest-path crates/pdf-compare/Cargo.toml",
+  "python3 -B -m unittest discover -s crates/docx-compare",
+  "python3 -B -m unittest discover -s crates/pdf-compare",
 ]
 
 [tasks."gpu:info"]
@@ -167,8 +191,20 @@ run  = "cargo fmt --manifest-path crates/scrinium-bib/Cargo.toml -- --check"
 hide = true
 run  = "cargo fmt --manifest-path crates/reference-pdf/Cargo.toml -- --check"
 
+[tasks."fmt:compare"]
+hide = true
+run = [
+  "cargo fmt --manifest-path crates/docx-compare/Cargo.toml -- --check",
+  "cargo fmt --manifest-path crates/pdf-compare/Cargo.toml -- --check",
+]
+
 [tasks."fmt:nu"]
 dir  = "scripts"
+hide = true
+run  = "nufmt --dry-run ."
+
+[tasks."fmt:compare-nu"]
+dir  = "crates/pdf-compare"
 hide = true
 run  = "nufmt --dry-run ."
 
@@ -203,17 +239,34 @@ run  = "cargo fmt --manifest-path crates/scrinium-bib/Cargo.toml"
 hide = true
 run  = "cargo fmt --manifest-path crates/reference-pdf/Cargo.toml"
 
+[tasks."fmt-write:compare"]
+hide = true
+run = [
+  "cargo fmt --manifest-path crates/docx-compare/Cargo.toml",
+  "cargo fmt --manifest-path crates/pdf-compare/Cargo.toml",
+]
+
 [tasks."fmt-write:nu"]
 dir  = "scripts"
 hide = true
 run  = "nufmt ."
 
+[tasks."fmt-write:compare-nu"]
+dir  = "crates/pdf-compare"
+hide = true
+run  = "nufmt ."
+
 [tasks."fmt-write:toml"]
-# Let both cargo fmt tasks read their manifests before Taplo rewrites them.
-env      = { RUST_LOG = "WARN" }
-hide     = true
-run      = "taplo fmt"
-wait_for = ["fmt-write:rust", "fmt-write:gpui"]
+# Let all cargo fmt tasks read their manifests before Taplo rewrites them.
+env = { RUST_LOG = "WARN" }
+hide = true
+run = "taplo fmt"
+wait_for = [
+  "fmt-write:rust",
+  "fmt-write:gpui",
+  "fmt-write:pdf",
+  "fmt-write:compare",
+]
 
 [tasks."fmt-write:yaml"]
 hide = true
@@ -225,9 +278,24 @@ run  = "fd --hidden -t f -e nix -E .git -E .agents -E .codex --exec-batch nixfmt
 
 # Lint
 [tasks.lint]
-depends     = ["lint:*"]
+# Keep the commit hook independent of GUI and benchmark dependencies.
+depends = [
+  "clippy:core",
+  "lint:actions",
+  "lint:architecture",
+  "lint:ci",
+  "lint:coverage",
+  "lint:dist",
+  "lint:nix",
+  "lint:nu",
+  "lint:python",
+  "lint:rust-policy",
+  "lint:toml",
+  "lint:yaml",
+  "lint:yomiyasu",
+]
 description = "Check Rust, architecture, scripts, configuration and documentation"
-hide        = true
+hide = true
 
 [tasks."lint:yomiyasu"]
 alias       = "yomiyasu"
@@ -252,6 +320,10 @@ run = [
 ]
 
 [tasks."lint:rust"]
+depends     = ["clippy:*"]
+description = "Run Clippy on all five workspaces in the desktop shell"
+
+[tasks."clippy:core"]
 hide = true
 run  = "cargo clippy --locked --workspace --all-targets -- -D warnings"
 
@@ -266,7 +338,7 @@ run     = "mille check --fail-on warning"
 
 [tasks."lint:nu"]
 hide = true
-run  = "nu-lint check scripts"
+run  = ["nu-lint check scripts", "nu-lint check crates/pdf-compare"]
 
 [tasks."lint:toml"]
 env  = { RUST_LOG = "WARN" }
@@ -301,7 +373,7 @@ cargo clippy --fix ...$flags --allow-dirty --locked --workspace --all-targets
 
 [tasks."fix:nu"]
 hide = true
-run  = "nu-lint fix scripts"
+run  = ["nu-lint fix scripts", "nu-lint fix crates/pdf-compare"]
 
 [tasks."fix:nix"]
 hide = true
@@ -370,15 +442,15 @@ run         = "nu --no-config-file scripts/dist.nu linux"
 
 [tasks."fmt:python"]
 hide = true
-run  = "ruff format --no-cache --check tests scripts/release_version.py crates/scrinium-bib/notices.py crates/pdf-compare"
+run  = "ruff format --no-cache --check tests scripts crates/scrinium-bib/notices.py crates/pdf-compare crates/docx-compare"
 
 [tasks."fmt-write:python"]
 hide = true
-run  = "ruff format --no-cache tests scripts/release_version.py crates/scrinium-bib/notices.py crates/pdf-compare"
+run  = "ruff format --no-cache tests scripts crates/scrinium-bib/notices.py crates/pdf-compare crates/docx-compare"
 
 [tasks."lint:python"]
 hide = true
-run  = "ruff check --no-cache tests scripts/release_version.py crates/scrinium-bib/notices.py crates/pdf-compare"
+run  = "ruff check --no-cache tests scripts crates/scrinium-bib/notices.py crates/pdf-compare crates/docx-compare"
 
 [tasks.PR]
 description = "Check a branch and open a GitHub pull request"

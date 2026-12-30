@@ -37,6 +37,23 @@ class Scope(unittest.TestCase):
                     "desktop",
                 )
 
+    def test_comparisons_do_not_package_the_application(self):
+        for path in [
+            "crates/docx-compare/src/bin/wordcraft.rs",
+            "crates/pdf-compare/test-pdfium.nu",
+            "crates/docx-compare/test_compare.py",
+            "crates/pdf-compare/Cargo.lock",
+        ]:
+            with self.subTest(path=path):
+                self.assertEqual(classify([path, "README.md"]), "compare")
+                self.assertEqual(
+                    classify([path, "crates/reference-cli/src/main.rs"]), "compare"
+                )
+                gui = "crates/scrinium-bib/src/bin/library/main.rs"
+                self.assertEqual(classify([gui, path]), "desktop")
+                self.assertEqual(classify([path, gui]), "desktop")
+                self.assertEqual(classify([path, "Cargo.toml"]), "full")
+
     def test_uncertain_changes_require_all_platforms(self):
         self.assertEqual(classify([]), "full")
         for file in [
