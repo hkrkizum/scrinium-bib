@@ -4,9 +4,9 @@ project-off	指定なし（コピーのみ）
 project-busy	準備中
 project-error	要確認
 project-reload	執筆先を再読込
-project-new	新規プロジェクト…  Ctrl+Shift+P
+project-new	新規プロジェクト…
 project-new-button	新規プロジェクト
-project-copy-help	書誌に追加して引用をコピー  Ctrl+Shift+C
+project-copy-help	書誌に追加して引用をコピー
 project-title	Quarto プロジェクトを作成
 project-help	「引用をコピー」で，この執筆先の書誌に文献を自動追加します。
 project-caption	プロジェクト名
@@ -16,7 +16,7 @@ project-path-hint	参照から保存先を選ぶか，ファイルの絶対パ�
 project-yaml-help	原稿の YAML に次の行を追加してください。本文は変更しません。
 project-yaml	YAML をコピー
 project-create	作成して執筆先に設定
-project-created	執筆先を作成しました。Ctrl+Shift+C で引用をコピーできます。
+project-created	執筆先を作成しました。「引用をコピー」で文献を追加できます。
 project-switched	執筆先を変更しました。
 project-added	書誌に追加し，引用をコピーしました。
 project-again	登録済みの文献の引用をコピーしました。
@@ -52,7 +52,7 @@ project-next	次へ
 project-empty	一覧で文献を選び，この書誌に追加できます。
 project-copy-key	本文用の引用をコピー
 project-original	既存
-project-existing	既存の書誌から開始…  Ctrl+Shift+O
+project-existing	既存の書誌から開始…
 project-existing-title	既存の書誌からプロジェクトを作成
 project-existing-help	既存の文献を保護し，このプロジェクトで追加した文献だけを更新します。
 project-existing-path	.json・.bib または候補を探す .qmd・_quarto.yml を指定
@@ -87,7 +87,7 @@ project-word-choose	原稿を選択（DOCX・ODT）
 project-word-help	Word（DOCX）または LibreOffice Writer（ODT）で保存した原稿を選びます。
 project-word-path	編集用の原稿（.docx または .odt）
 project-word-hint	参照から原稿を選ぶか，ファイルの絶対パスを入力
-project-word-note	Ctrl+Shift+C でコピーして原稿に貼り付け，保存後に「執筆先」からプレビューを開きます。
+project-word-note	仮引用を原稿に貼って保存し，「執筆先」からプレビューを開きます。
 project-syntax-edit	仮引用の記法…
 project-syntax-title	仮引用の記法
 project-syntax-standard	Scrinium 標準
@@ -105,7 +105,7 @@ project-document-unsupported	未対応の内容があります。変更履歴，
 project-document-large	原稿のサイズまたは構成要素の数が処理上限を超えています。
 project-document-invalid	原稿のファイル構造を読み取れません。Word または Writer で開き，別名で保存したファイルを試してください。
 project-word-managed	旧 Writer 拡張などの引用管理情報があります。仮引用を使った原稿を選んでください。整形済みの DOCX は［引用・文献表］から開けます。
-project-word-copy	文献を登録して仮引用をコピー  Ctrl+Shift+C
+project-word-copy	文献を登録して仮引用をコピー
 project-word-added	文献を登録し，原稿に貼り付ける仮引用をコピーしました。
 project-word-open	原稿プレビュー…
 project-word-active	「執筆先に設定」を選ぶと原稿の解析と整形ができます。

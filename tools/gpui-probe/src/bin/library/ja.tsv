@@ -333,3 +333,31 @@ shortcuts-preview-reset	倍率を 100% に戻す
 shortcuts-dialog	メニューとダイアログ
 shortcuts-tab	確認画面のボタンを切り替え
 shortcuts-close	手前の画面を閉じる
+cmd-palette	コマンドパレット
+cmd-manuscript	原稿ファイルから開始
+cmd-preview	原稿プレビューを開く
+cmd-lists	引用リストを編集
+cmd-backup	バックアップと復元
+cmd-commands	基本操作
+cmd-bindings	キー割り当てを編集
+cmd-unbound	未割り当て
+cmd-custom	追加した割り当て
+cmd-filter	操作名やキーで検索
+cmd-device	ライブラリ画面の割り当ては，この端末に保存されます。
+cmd-disabled	現在は使えません
+cmd-waiting	次のキーを入力（Esc で中止）
+cmd-empty	一致するコマンドがありません。
+cmd-palette-hint	↑ ↓ で選択　Enter で実行　Esc で閉じる
+cmd-edit-hint	変更したい操作をクリックするか，↑ ↓ で選んで Enter を押します。
+cmd-listening	ここで新しいキーを押してください
+cmd-current	現在の割り当て
+cmd-invalid	英数字と Ctrl または Alt の組み合わせ，あるいは F1～F12 を使ってください。文字編集用のキーは予約されています。
+cmd-conflict	割り当てが重複しています。先に変更または解除してください。
+cmd-record	続けて押すと 2 段の割り当てになります。Enter で保存，Backspace で解除，Esc でキャンセル。
+cmd-apply	保存
+cmd-clear	解除
+cmd-reset	既定に戻す
+cmd-read-failed	ショートカット設定を読み込めないため，既定のキーを使用します。shortcuts.toml を確認してください。
+cmd-write-failed	保存できません。shortcuts.toml の内容と書込権限を確認してください。
+cmd-stale	別の画面で割り当てが変更されました。再起動して最新の設定を確認してください。
+cmd-next	このキーは 2 段の操作に使われています。続けて 2 番目のキーを押してください。

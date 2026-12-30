@@ -23,6 +23,10 @@ pub struct Work {
     pub(crate) authors: Vec<(String, String)>,
     pub(crate) corporate: Option<String>,
     pub(crate) fields: BTreeMap<String, String>,
+    // Word has only one URL. Store a separate identifier when that slot
+    // belongs to a publisher, retaining the legacy DOI-only representation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) doi: Option<String>,
 }
 
 const KINDS: &[&str] = &[
@@ -56,6 +60,12 @@ const FIELDS: &[&str] = &[
 impl Work {
     /// Create an export from a selected reference. No implicit metadata passthrough.
     pub fn new(library: &str, reference: &Reference) -> Result<Self, &'static str> {
+        Self::for_review(library, reference).map(|(work, _)| work)
+    }
+
+    /// Create a public work and report if an explicit DOI superseded a different
+    /// DOI resolver link. Do not carry the superseded URL into the document.
+    pub fn for_review(library: &str, reference: &Reference) -> Result<(Self, bool), &'static str> {
         use reference_domain::ReferenceKind::*;
         let b = &reference.bibliography;
         let (kind, container) = match b.kind {
@@ -81,7 +91,7 @@ impl Work {
             fields.insert("Year".into(), year.to_string());
         }
         // Only one standard number fits in a Word source. Prefer a serial's
-        // ISSN and a book's ISBN. A DOI belongs in a separate resolver URL.
+        // ISSN and a book's ISBN.
         let numbers = match kind {
             "JournalArticle" | "ArticleInAPeriodical" => ["issn", "isbn"],
             _ => ["isbn", "issn"],
@@ -93,28 +103,50 @@ impl Work {
             ("publisher", "Publisher"),
             ("place", "City"),
             ("edition", "Edition"),
-            ("url", "URL"),
             (numbers[0], "StandardNumber"),
             (numbers[1], "StandardNumber"),
         ] {
-            if let Some(f) = b.metadata.iter().find(|f| {
-                f.author.is_none()
-                    && f.name == source
-                    && !f.value.trim().is_empty()
-                    && (dest != "URL" || public_url(&f.value))
-            }) {
+            if let Some(f) = b
+                .metadata
+                .iter()
+                .find(|f| f.author.is_none() && f.name == source && !f.value.trim().is_empty())
+            {
                 fields.entry(dest.into()).or_insert_with(|| f.value.clone());
             }
         }
-        if !fields.contains_key("URL")
-            && let Some(url) = b.doi.as_deref().and_then(doi_url)
+        let explicit = b.doi.as_deref().and_then(identifier);
+        let mut publisher = None;
+        let mut resolver = None;
+        let mut conflict = false;
+        for f in b
+            .metadata
+            .iter()
+            .filter(|f| f.author.is_none() && f.name == "url")
         {
-            fields.insert("URL".into(), url);
+            match link(f.value.trim()) {
+                Some(Link::Publisher(url)) if publisher.is_none() => publisher = Some(url),
+                Some(Link::Resolver(doi)) => {
+                    conflict |= explicit.is_some_and(|value| !value.eq_ignore_ascii_case(doi));
+                    resolver.get_or_insert(doi);
+                }
+                _ => {}
+            }
         }
+        let doi = explicit.or(resolver);
+        let separate = if let Some(url) = publisher {
+            fields.insert("URL".into(), url.to_owned());
+            doi.map(str::to_owned)
+        } else {
+            if let Some(value) = doi {
+                fields.insert("URL".into(), format!("https://doi.org/{value}"));
+            }
+            None
+        };
         let mut work = Self {
             library: library.into(),
             id: reference.id.0,
             fields,
+            doi: separate,
             authors: vec![],
             corporate: None,
         };
@@ -130,7 +162,7 @@ impl Work {
             }
         }
         work.validate()?;
-        Ok(work)
+        Ok((work, conflict))
     }
 
     pub(crate) fn validate(&self) -> Result<(), &'static str> {
@@ -146,7 +178,14 @@ impl Work {
                 .fields
                 .iter()
                 .any(|(k, v)| !FIELDS.contains(&k.as_str()) || !text(v))
-            || self.fields.get("URL").is_some_and(|v| !public_url(v))
+            || self.fields.get("URL").is_some_and(|v| link(v).is_none())
+            || self.doi.as_deref().is_some_and(|doi| {
+                identifier(doi) != Some(doi)
+                    || !matches!(
+                        self.fields.get("URL").and_then(|url| link(url)),
+                        Some(Link::Publisher(_))
+                    )
+            })
             || self.authors.len() > 1000
             || self
                 .authors
@@ -165,7 +204,7 @@ impl Work {
 
 // Only construct links from unambiguous DOI paths. Reject query strings,
 // fragments and relative segments instead of changing the identifier.
-fn doi_url(value: &str) -> Option<String> {
+fn identifier(value: &str) -> Option<&str> {
     let value = value.trim();
     let doi = [
         "https://doi.org/",
@@ -181,7 +220,8 @@ fn doi_url(value: &str) -> Option<String> {
     })
     .unwrap_or(value);
     let (registry, suffix) = doi.strip_prefix("10.")?.split_once('/')?;
-    if !(4..=9).contains(&registry.len())
+    if doi.len() > 16384 - "https://doi.org/".len()
+        || !(4..=9).contains(&registry.len())
         || !registry.bytes().all(|b| b.is_ascii_digit())
         || suffix
             .split('/')
@@ -192,15 +232,52 @@ fn doi_url(value: &str) -> Option<String> {
     {
         return None;
     }
-    Some(format!("https://doi.org/{doi}"))
+    Some(doi)
 }
 
-fn public_url(value: &str) -> bool {
-    ["https://", "http://"].iter().any(|prefix| {
-        value
-            .strip_prefix(prefix)
-            .is_some_and(|s| !s.is_empty() && !s.contains('@'))
-    })
+enum Link<'a> {
+    Publisher(&'a str),
+    Resolver(&'a str),
+}
+
+// Accept ordinary public HTTP(S) links only. A malformed resolver is never
+// treated as an unrelated publisher link, even if it contains a query string.
+fn link(value: &str) -> Option<Link<'_>> {
+    let (scheme, rest) = value.split_once("://")?;
+    if !(scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http"))
+        || !text(value)
+        || value.contains(['@', '\\', '<', '>', '"'])
+        || value.chars().any(char::is_whitespace)
+    {
+        return None;
+    }
+    let authority = rest.split(['/', '?', '#']).next()?;
+    if let Some(ip) = authority.strip_prefix('[') {
+        let (ip, port) = ip.split_once(']')?;
+        ip.parse::<std::net::Ipv6Addr>().ok()?;
+        if !port.is_empty() {
+            port.strip_prefix(':')?.parse::<u16>().ok()?;
+        }
+        return Some(Link::Publisher(value));
+    }
+    let host = if let Some((host, port)) = authority.split_once(':') {
+        port.parse::<u16>().ok()?;
+        host
+    } else {
+        authority
+    };
+    let host = host.strip_suffix('.').unwrap_or(host);
+    if host
+        .split('.')
+        .any(|part| part.is_empty() || !part.chars().all(|c| c.is_alphanumeric() || c == '-'))
+    {
+        return None;
+    }
+    if host.eq_ignore_ascii_case("doi.org") || host.eq_ignore_ascii_case("dx.doi.org") {
+        let path = rest.strip_prefix(authority)?.strip_prefix('/')?;
+        return (identifier(path) == Some(path)).then_some(Link::Resolver(path));
+    }
+    Some(Link::Publisher(value))
 }
 
 /// Native Word modifiers apply once to the entire field.
@@ -271,17 +348,16 @@ impl Work {
             .transpose()?;
         let serial = matches!(kind, JournalArticle | MagazineArticle);
         let mut metadata = Vec::new();
-        let mut doi = None;
+        let mut doi = self.doi.clone();
         for (key, value) in &self.fields {
             let name = match key.as_str() {
-                "URL"
-                    if value.starts_with("https://doi.org/")
-                        && doi_url(value).as_ref() == Some(value) =>
-                {
-                    doi = value.strip_prefix("https://doi.org/").map(str::to_owned);
-                    continue;
-                }
-                "URL" => "url",
+                "URL" => match link(value).ok_or(INVALID)? {
+                    Link::Resolver(id) => {
+                        doi = Some(id.to_owned());
+                        continue;
+                    }
+                    Link::Publisher(_) => "url",
+                },
                 "StandardNumber" if serial => "issn",
                 "StandardNumber" => "isbn",
                 "City" => "place",

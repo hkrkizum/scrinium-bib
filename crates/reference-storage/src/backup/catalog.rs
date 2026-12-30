@@ -70,7 +70,7 @@ impl Source {
         };
         let original: Option<String> = row.get(offset + 1)?;
         let sha256: Option<String> = row.get(offset + 2)?;
-        if original.is_some() != sha256.is_some()
+        if original.is_some() && sha256.is_none()
             || external && original.is_none()
             || sha256
                 .as_deref()
@@ -161,11 +161,12 @@ impl Catalog {
                 authors: row.get(5)?,
             });
         }
-        let mut query = tx.prepare(
-            "SELECT id,work_id,name,role,mode,path,sha256,
+        let digest = crate::attachments::missing::digest_column(&tx)?;
+        let mut query = tx.prepare(&format!(
+            "SELECT id,work_id,name,role,mode,path,{digest},
              row_number() OVER(PARTITION BY work_id,role ORDER BY id)
-             FROM attachments ORDER BY work_id,id",
-        )?;
+             FROM attachments a ORDER BY work_id,id"
+        ))?;
         let mut rows = query.query([])?;
         let mut pdfs = Vec::new();
         while let Some(row) = rows.next()? {

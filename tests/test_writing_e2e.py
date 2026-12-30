@@ -138,7 +138,7 @@ def save(desktop):
 def reopen(desktop, *, track=False):
     desktop.copy("waiting")
     main = desktop.window()
-    desktop.click(1420, 31)
+    desktop.open_style_manager()
     manager(desktop, main)
     desktop.click(123, 863)
     desktop.wait("saved paper", lambda: dark(desktop, 1019, 378, 83, 19))
@@ -213,7 +213,7 @@ def transfer_list(desktop):
     output = tracked.read_bytes()
     main = desktop.window()
     desktop.wait("library ready", lambda: dark(desktop, 500, 255, 42, 17))
-    desktop.key("ctrl+shift+p")
+    desktop.key("ctrl+shift+n")
     desktop.wait("project inputs", lambda: dark(desktop, 514, 407, 222, 17))
     desktop.type("Transfer")
     desktop.key("Tab")

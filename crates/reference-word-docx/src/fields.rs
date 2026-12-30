@@ -12,9 +12,9 @@ const BAD: Error = Error::Unsupported;
 
 pub(super) struct Span {
     full: Range<usize>,
-    result: Range<usize>,
+    pub(super) result: Range<usize>,
     lock: (Range<usize>, String),
-    citation: Option<usize>,
+    pub(super) citation: Option<usize>,
     control: Option<[Range<usize>; 2]>,
 }
 

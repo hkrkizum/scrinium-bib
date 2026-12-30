@@ -693,3 +693,92 @@ fn restore_space_excludes_verified_links_but_includes_fallback_copies() -> TestR
     assert_eq!(changed.copy_bytes(), both);
     Ok(())
 }
+
+#[test]
+fn partial_recovery_preserves_expected_digests_until_manual_relink_or_removal() -> TestResult {
+    use reference_storage::{AttachmentHealth, RestoreOptions};
+
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let mut store = SqliteStore::open(root.join("library.sqlite3"))?;
+    let [fixture, _, _] = fixtures()?;
+    let id = store
+        .insert(
+            &CitationKey::new("paper").ok_or("key")?,
+            &fixture.bibliography(),
+        )?
+        .ok_or("duplicate")?;
+    let source = root.join("paper.pdf");
+    fs::write(&source, FIRST)?;
+    let linked = store.attach(id, &source, Role::Main, Mode::External)?;
+    let copy = store.attach(id, &source, Role::Supplement, Mode::Managed)?;
+    store.import_attachment(id, root, "missing.pdf", Role::Other)?;
+    let auto = root.join("automatic");
+    store.automatic_backup(&auto)?;
+    let partial = RestoreOptions {
+        allow_partial: true,
+        ..Default::default()
+    };
+    let report = SqliteStore::restore_snapshot(&auto, &root.join("partial"), &partial)?;
+    let mut library = SqliteStore::open_existing(&report.database)?;
+    let files = library.attachments(id)?;
+    assert_eq!(files[0].sha256, linked.sha256);
+    assert_eq!(files[1].sha256, copy.sha256);
+    assert_eq!(files[2].sha256, None);
+    assert!(
+        files
+            .iter()
+            .all(|file| file.missing && file.path.as_os_str().is_empty())
+    );
+    let audit = SqliteStore::audit_attachments(&report.database, Some(root))?;
+    assert_eq!(audit.rows()[0].1, AttachmentHealth::Unavailable);
+    assert_eq!(audit.rows()[2].1, AttachmentHealth::Unresolved);
+    assert_eq!(audit.repairable(), 0);
+    let reminder = SqliteStore::backup_reminder(&report.database)?;
+    assert_eq!(reminder.missing, 3);
+    assert_eq!(reminder.pdf_hashes, library.backup_preflight()?.pdf_hashes);
+    assert_eq!(reminder.pdf_hashes.len(), 2);
+    let next = root.join("second-automatic");
+    library.automatic_backup(&next)?;
+    let stats = SqliteStore::verify_backup(&next)?;
+    assert_eq!(stats.pdf_hashes, reminder.pdf_hashes);
+    assert!(stats.automatic && !next.join("attachments").exists());
+    assert_eq!(
+        SqliteStore::review_restore(&next, &partial)?.missing()[0].sha256,
+        linked.sha256
+    );
+
+    // Relocation goes through the original database-only link policy.
+    let archive = root.join("move");
+    library.backup_to(&archive)?;
+    let moved = SqliteStore::restore_from(&archive, root.join("moved"))?;
+    let mut relocated = SqliteStore::open_existing(&moved.database)?;
+    assert_eq!(relocated.attachments(id)?, files);
+    fs::write(&source, LINK)?;
+    let changed = relocated.relink_if_unchanged(&files[0], &source)?;
+    assert_ne!(changed.sha256, linked.sha256);
+    assert_eq!(fs::read(changed.path)?, LINK);
+    relocated.remove_attachment(&files[1])?;
+    let db = rusqlite::Connection::open(moved.database)?;
+    assert_eq!(
+        db.query_row("SELECT count(*) FROM scrinium_missing_pdf", [], |r| r
+            .get::<_, i64>(0))?,
+        0
+    );
+    Ok(())
+}
+
+#[test]
+fn refuses_an_unrecognized_recovery_table_instead_of_trusting_content() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let store = library(root)?;
+    let path = root.join("library.sqlite3");
+    rusqlite::Connection::open(&path)?.execute_batch(
+        "CREATE TABLE scrinium_missing_pdf (attachment_id INTEGER, expected_sha256 TEXT)",
+    )?;
+    assert!(SqliteStore::open_existing(&path).is_err());
+    assert!(store.automatic_backup(root.join("backup")).is_err());
+    assert!(!root.join("backup").exists());
+    Ok(())
+}

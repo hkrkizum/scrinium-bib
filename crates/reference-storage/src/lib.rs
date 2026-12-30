@@ -49,6 +49,9 @@ pub enum StorageError {
     /// The requested attachment cannot be read, stored or changed safely.
     #[error("invalid or unavailable attachment")]
     Attachment,
+    /// A replayed PDF or the current copy differs from the recorded SHA-256.
+    #[error("attachment does not match the recorded PDF hash")]
+    AttachmentHashMismatch,
     /// A snapshot is incomplete, inconsistent or has an unsafe target.
     #[error("invalid library snapshot or nonempty destination")]
     Snapshot,

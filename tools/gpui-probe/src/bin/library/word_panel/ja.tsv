@@ -75,7 +75,7 @@ unowned	管理外の資料
 changed-source	書誌が不一致
 project-unavailable	執筆先または元のライブラリを確認できません。ライブラリから原稿の執筆先を開き直してください。
 project-changed	執筆先または文献の内容が変わりました。再読込して整形結果を確認してください。
-draft-empty	選択中の記法に一致する仮引用がありません。「執筆先」→「仮引用の記法」で設定を確認し，Ctrl+Shift+C でコピーした引用を原稿に貼り付けて保存してください。
+draft-empty	選択中の記法に一致する仮引用がありません。「執筆先」→「仮引用の記法」で設定を確認し，「引用をコピー」で取得した引用を原稿に貼り付けて保存してください。
 draft-info	仮引用を整形しました。投稿用と Word 標準の初期表示にも整形結果を使います。
 draft-copies	執筆は元の原稿で続けてください。各形式を新しい名前で保存します。
 odt	整形済み ODT
@@ -137,3 +137,4 @@ busy-preview	更新中
 stale-preview	前回の表示
 lookup-site	この文献の引用箇所を検索
 page-number	ページ番号へ移動（Ctrl+G）
+doi-conflict	登録 DOI と URL の DOI が異なるため，登録 DOI を使いました。

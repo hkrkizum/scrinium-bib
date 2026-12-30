@@ -172,6 +172,40 @@ fn inventories_multiple_occurrences_and_locks_only_owned_fields() -> Test {
 }
 
 #[test]
+fn rejects_edited_notation_and_preserves_version_one_snapshot_compatibility() -> Test {
+    use reference_word_docx::draft::Syntax;
+
+    const STATE: &str = "customXml/item2.xml";
+    let dir = tempfile::tempdir()?;
+    let input = dir.path().join("input.docx");
+    let output = dir.path().join("formatted.docx");
+    save(&input, &fixture()?)?;
+    Document::open_with(&input, &Syntax::Pandoc)?.csl_copy(&output, &rendered(), "legacy")?;
+    let mut parts = load(&output)?;
+    replace(&mut parts, STATE, "pandoc", "standard");
+    save(&input, &parts)?;
+    assert!(matches!(Document::open(&input), Err(Error::Edited)));
+
+    // Version 1 stored only the payload checksum and field fingerprints.
+    let (_, rest) = parts[STATE].split_once("<payload>").ok_or("payload")?;
+    let hash = "c49fea7425fa7f8699897a97c159c6690267d9003bb78c53fafa8fc15c325d84";
+    let old = format!(
+        r#"<state xmlns="urn:scrinium-bib:word:1" version="1" digest="{hash}"><payload>{rest}"#
+    );
+    parts.insert(STATE.into(), old);
+    replace(&mut parts, DOC, "Intro", "Intro [@literal]");
+    save(&input, &parts)?;
+    let legacy = Document::open(&input)?;
+    assert_eq!(legacy.inventory().state.as_deref(), Some("legacy"));
+    legacy.verify_for_formatting()?;
+    assert_eq!(
+        Document::open_with(&input, &Syntax::Pandoc)?.verify_for_formatting(),
+        Err(Error::Unsupported)
+    );
+    Ok(())
+}
+
+#[test]
 fn static_and_standard_copies_are_independent_and_preserve_unrelated_data() -> Test {
     let dir = tempfile::tempdir()?;
     let input = dir.path().join("in.docx");

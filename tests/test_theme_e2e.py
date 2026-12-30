@@ -9,7 +9,7 @@ def exercise_theme(desktop):
         return blue - red > 85
 
     def choose(dark):
-        desktop.click(1520, 31)
+        desktop.click(1492, 31)
         desktop.wait("settings open", lambda: blue(414, 254))
         desktop.click(466, 401)
         desktop.wait("display settings", lambda: blue(414, 401))

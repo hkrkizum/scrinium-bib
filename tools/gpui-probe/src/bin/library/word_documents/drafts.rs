@@ -20,6 +20,12 @@ pub(crate) struct Target {
     identity: String,
 }
 
+#[derive(Default, PartialEq, Eq)]
+struct Resolution {
+    works: HashMap<String, Work>,
+    conflicts: BTreeSet<String>,
+}
+
 impl Target {
     pub(crate) fn new(db: PathBuf, project: Project) -> Option<Self> {
         project.is_manuscript().then_some(())?;
@@ -53,7 +59,7 @@ impl Target {
         Ok(project)
     }
 
-    fn resolve(&self, project: &Project, keys: &BTreeSet<String>) -> Result<HashMap<String, Work>> {
+    fn resolve(&self, project: &Project, keys: &BTreeSet<String>) -> Result<Resolution> {
         let err = label("project-unavailable");
         if SqliteStore::word_identity(&self.db).map_err(|_| err)? != self.identity {
             return Err(err);
@@ -66,19 +72,22 @@ impl Target {
             .map(|(key, id)| (*id, key))
             .collect::<HashMap<_, _>>();
         let ids = selected.keys().copied().collect::<Vec<_>>();
-        let mut works = HashMap::new();
+        let mut resolved = Resolution::default();
         if !ids.is_empty() {
             for reference in SqliteStore::read_available(&self.db, &ids).map_err(|_| err)? {
                 let key = selected.get(&reference.id).ok_or(err)?;
                 if quarto::citation_key(reference.citation_key.as_str()) != key.as_str() {
                     return Err(label("draft-renamed"));
                 }
-                let work = Work::new(&self.identity, &reference)
+                let (work, conflict) = Work::for_review(&self.identity, &reference)
                     .map_err(|_| label("draft-unsupported"))?;
-                works.insert(key.to_string(), work);
+                if conflict {
+                    resolved.conflicts.insert(key.to_string());
+                }
+                resolved.works.insert(key.to_string(), work);
             }
         }
-        Ok(works)
+        Ok(resolved)
     }
 
     pub(crate) fn inspect(&self, project: Project, style: &str, locale: &str) -> Result<Preview> {
@@ -89,7 +98,8 @@ impl Target {
             .iter()
             .flat_map(|s| s.keys.iter().cloned())
             .collect::<BTreeSet<_>>();
-        let works = self.resolve(&project, &keys)?;
+        let resolved = self.resolve(&project, &keys)?;
+        let works = &resolved.works;
         let ids = project
             .keys
             .iter()
@@ -117,6 +127,14 @@ impl Target {
         let issues = paragraphs.iter().map(|p| p.issues.len()).sum::<usize>();
         if issues > 0 {
             summary.push_str(&format!("    {} {issues}", label("marker-error")));
+        }
+        if !resolved.conflicts.is_empty() {
+            let conflicts = resolved.conflicts.iter().collect::<Vec<_>>();
+            summary.push_str(&format!(
+                "\n{}  {}",
+                label("doi-conflict"),
+                list(&project.syntax, &conflicts)?
+            ));
         }
         if keys.is_empty() || !missing.is_empty() || issues > 0 {
             let mut after = if issues > 0 && missing.is_empty() {
@@ -150,11 +168,11 @@ impl Target {
         }
         let sites = draft.sites().to_vec();
         let original = draft.proof();
-        let doc = draft.bind(&works).map_err(message)?;
+        let doc = draft.bind(works).map_err(message)?;
         let binding = Binding {
             target: self.clone(),
             project: project.clone(),
-            works,
+            resolved,
         };
         let mut preview = prepare(doc, style, locale, Some(binding))?;
         if preview.layout.is_none() {
@@ -195,17 +213,63 @@ fn list(syntax: &Syntax, keys: &[&String]) -> Result<String> {
 pub(super) struct Binding {
     target: Target,
     project: Project,
-    works: HashMap<String, Work>,
+    resolved: Resolution,
 }
 
 impl Binding {
     pub(super) fn check(&self) -> Result<()> {
-        let keys = self.works.keys().cloned().collect();
+        let keys = self.resolved.works.keys().cloned().collect();
         if self.target.current()? != self.project
-            || self.target.resolve(&self.project, &keys)? != self.works
+            || self.target.resolve(&self.project, &keys)? != self.resolved
         {
             return Err(label("project-changed"));
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reference_application::Library;
+    use reference_domain::{MetadataField, ReferenceId};
+
+    #[test]
+    fn correcting_only_a_doi_invalidates_the_work_and_flags_a_conflicting_link()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let db = folder.path().join("library.sqlite3");
+        crate::document_samples::seed(&db)?;
+        let project: Project = serde_json::from_value(serde_json::json!({
+            "name":"Test", "format":"word", "syntax":"standard", "path":folder.path().join("paper.docx"),
+            "word_identity":SqliteStore::bind_word(&db)?, "digest":"",
+            "ids":[1], "keys":["Alpha"]
+        }))?;
+        let target = Target::new(db.clone(), project.clone()).ok_or("project")?;
+        let mut library = Library::new(SqliteStore::open_existing(&db)?);
+        let mut edit = |doi: &str| -> std::result::Result<(), Box<dyn std::error::Error>> {
+            let old = SqliteStore::read_selection(&db, &[ReferenceId(1)])?.remove(0);
+            let mut b = old.bibliography.clone();
+            b.doi = Some(doi.into());
+            b.metadata = ["https://example.org/article", "https://doi.org/10.1000/old"]
+                .map(|url| MetadataField {
+                    name: "url".into(),
+                    value: url.into(),
+                    author: None,
+                })
+                .into();
+            library.edit(&old, &b)?;
+            Ok(())
+        };
+        let keys = BTreeSet::from(["Alpha".into()]);
+        edit("10.1000/old")?;
+        let before = target.resolve(&project, &keys)?;
+        assert!(before.conflicts.is_empty());
+        edit("10.1000/new")?;
+        let after = target.resolve(&project, &keys)?;
+        assert_ne!(before.works, after.works);
+        assert_eq!(after.conflicts, keys);
+        assert_ne!(label("doi-conflict"), "doi-conflict");
         Ok(())
     }
 }

@@ -270,6 +270,7 @@ pub(super) fn scan(
     parts: &Parts,
     syntax: &Syntax,
     mut preview: Option<&mut Vec<Paragraph>>,
+    saved: &[Range<usize>],
 ) -> Result<Scan> {
     let styles = visibility::Visibility::read(parts)?;
     let mut scan = Scan::default();
@@ -312,6 +313,13 @@ pub(super) fn scan(
             }
             if name != "t" && !(collect && body_paragraph(node)) {
                 continue;
+            }
+            if main && !saved.is_empty() {
+                let start = node.range().start;
+                let next = saved.partition_point(|r| r.end <= start);
+                if saved.get(next).is_some_and(|r| r.contains(&start)) {
+                    continue;
+                }
             }
             let parent = node.ancestors().find(|&a| kind(a) == "p");
             if current != parent {

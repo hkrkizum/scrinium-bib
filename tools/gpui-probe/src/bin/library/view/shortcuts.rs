@@ -1,6 +1,11 @@
-//! Read-only shortcut reference. The same chord can have different meanings
+//! Keyboard reference and entry points for command search and assignment. The same chord can have different meanings
 //! depending on which view has focus.
 use super::{ACCENT, INK, LINE, TINT, label, rgb};
+use crate::{
+    LibraryView,
+    commands::{Action, Keymap},
+};
+use gpui::Context;
 use gpui::{Div, FontWeight, Window, div, prelude::*, px};
 use gpui_kit::{
     assets::IconName,
@@ -11,9 +16,17 @@ use gpui_kit::{
     },
 };
 
-type Group = (&'static str, &'static [(&'static str, &'static str)]);
+type Group<'a> = (&'static str, &'a [(&'static str, &'static str)]);
 
-const LIBRARY: &[Group] = &[
+const LIBRARY: &[Group<'static>] = &[
+    (
+        "cmd-commands",
+        &[
+            ("cmd-palette", "Ctrl+Shift+P"),
+            ("shortcuts-title", "Ctrl+K Ctrl+S"),
+            ("register", "Ctrl+N"),
+        ],
+    ),
     (
         "shortcuts-search",
         &[
@@ -49,12 +62,12 @@ const LIBRARY: &[Group] = &[
     ),
 ];
 
-const WRITING: &[Group] = &[
+const WRITING: &[Group<'static>] = &[
     (
         "shortcuts-project",
         &[
             ("shortcuts-cite", "Ctrl+Shift+C"),
-            ("project-new-button", "Ctrl+Shift+P"),
+            ("project-new-button", "Ctrl+Shift+N"),
             ("project-existing-title", "Ctrl+Shift+O"),
         ],
     ),
@@ -84,7 +97,7 @@ const WRITING: &[Group] = &[
     ),
 ];
 
-fn column(groups: &[Group]) -> Div {
+fn column(groups: &[Group<'_>], keys: &Keymap) -> Div {
     v_flex()
         .gap_3()
         .children(groups.iter().map(|(title, rows)| {
@@ -102,7 +115,7 @@ fn column(groups: &[Group]) -> Div {
                         .py_1()
                         .child(label(title)),
                 )
-                .children(rows.iter().map(|(action, keys)| {
+                .children(rows.iter().map(|(action, fallback)| {
                     h_flex()
                         .px_2()
                         .gap_3()
@@ -117,44 +130,76 @@ fn column(groups: &[Group]) -> Div {
                                 .rounded_md()
                                 .px_2()
                                 .bg(rgb(super::HOVER))
-                                .child(label(keys)),
+                                .child(keys.display(action, fallback).to_string()),
                         )
                 }))
         }))
 }
 
-pub(super) fn button(window: &Window) -> Button {
-    Button::new("shortcuts")
+pub(super) fn button(view: &LibraryView, palette: bool, cx: &Context<LibraryView>) -> Button {
+    let (name, action, icon) = if palette {
+        ("cmd-palette", Action::Palette, IconName::SquareTerminal)
+    } else {
+        ("shortcuts-title", Action::Help, IconName::Keyboard)
+    };
+    Button::new(name)
         .small()
         .ghost()
-        .icon(IconName::Keyboard)
-        .when(window.viewport_size().width >= px(1400.), |button| {
-            button.label(label("shortcuts-button"))
-        })
-        .tooltip(label("shortcuts-title"))
-        .accessibility_label(label("shortcuts-title"))
-        .on_click(|_, window, cx| {
-            window.open_dialog(cx, |dialog, window, _| {
-                let wide = window.viewport_size().width >= px(960.);
-                let body = if wide {
-                    h_flex()
-                        .items_start()
-                        .gap_5()
-                        .child(column(LIBRARY).min_w_0().flex_1())
-                        .child(column(WRITING).min_w_0().flex_1())
-                } else {
-                    v_flex()
-                        .gap_3()
-                        .child(column(LIBRARY))
-                        .child(column(WRITING))
-                };
-                dialog
-                    .title(label("shortcuts-title"))
-                    .centered()
-                    .w(px(if wide { 920. } else { 480. }))
-                    .child(body.flex_shrink_0())
-            });
-        })
+        .icon(icon)
+        .tooltip(view.shortcuts.hint(name, action))
+        .accessibility_label(label(name))
+        .on_click(cx.listener(move |view, _, window, cx| view.execute(action, window, cx)))
+}
+
+pub(crate) fn open(view: &LibraryView, window: &mut Window, cx: &mut Context<LibraryView>) {
+    let keys = view.shortcuts.keys.clone();
+    let owner = cx.weak_entity();
+    window.open_dialog(cx, move |dialog, window, _| {
+        let wide = window.viewport_size().width >= px(960.);
+        let extra = keys.extra();
+        let mut groups = LIBRARY.to_vec();
+        if !extra.is_empty() {
+            groups.push(("cmd-custom", &extra));
+        }
+        let body = if wide {
+            h_flex()
+                .items_start()
+                .gap_5()
+                .child(column(&groups, &keys).min_w_0().flex_1())
+                .child(column(WRITING, &keys).min_w_0().flex_1())
+        } else {
+            v_flex()
+                .gap_3()
+                .child(column(&groups, &keys))
+                .child(column(WRITING, &keys))
+        };
+        let owner = owner.clone();
+        dialog
+            .title(label("shortcuts-title"))
+            .centered()
+            .w(px(if wide { 920. } else { 480. }))
+            .child(
+                h_flex()
+                    .gap_3()
+                    .child(
+                        Button::new("cmd-configure")
+                            .small()
+                            .primary()
+                            .label(label("cmd-bindings"))
+                            .on_click(move |_, window, cx| {
+                                window.close_dialog(cx);
+                                let owner = owner.clone();
+                                window.defer(cx, move |window, cx| {
+                                    let _ = owner.update(cx, |view, cx| {
+                                        view.execute(Action::Bindings, window, cx)
+                                    });
+                                });
+                            }),
+                    )
+                    .child(div().text_sm().child(label("cmd-device"))),
+            )
+            .child(body.flex_shrink_0())
+    });
 }
 
 #[cfg(test)]

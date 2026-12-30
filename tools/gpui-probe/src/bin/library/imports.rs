@@ -545,6 +545,16 @@ fn button(key: &'static str) -> Button {
     Button::new(key).small().label(label(key))
 }
 
+fn mismatch_notice(count: usize) -> Option<String> {
+    (count > 0).then(|| {
+        format!(
+            "{} {count} {}",
+            label("import-mismatch"),
+            label("import-mismatch-action")
+        )
+    })
+}
+
 fn summary(row: &Summary) -> Div {
     let stats = [
         ("import-total", row.total),
@@ -570,6 +580,9 @@ fn summary(row: &Summary) -> Div {
                 .child(format!("#{}", row.batch)),
         )
         .children(stats.map(|(key, count)| div().child(format!("{} {}", label(key), count))))
+        .when_some(mismatch_notice(row.mismatched), |row, message| {
+            row.child(div().text_color(rgb(WARNING)).child(message))
+        })
 }
 
 /// Readable field names and grouped repeated values for side-by-side review.
@@ -1434,6 +1447,7 @@ fn import_notice(
     .into_iter()
     .filter(|(_, n)| *n != 0)
     .map(|(key, n)| format!("{} {n}", label(key)))
+    .chain(mismatch_notice(summary.mismatched))
     .collect::<Vec<_>>()
     .join("   ");
     Some((title, counts))
@@ -1553,6 +1567,26 @@ mod tests {
             import_notice(&issues, false, fast, false, 2)
                 .is_some_and(|(title, message)| title == "import-issues"
                     && message.contains(&format!("{} 1", label("import-failed"))))
+        );
+    }
+
+    #[test]
+    fn hash_mismatch_notice_identifies_the_subset_of_missing_files_and_the_next_step() {
+        let mut issues = Summary {
+            missing: 3,
+            mismatched: 2,
+            ..Default::default()
+        };
+        let notice = |s: &Summary| import_notice(s, false, Duration::ZERO, false, 2);
+        assert!(notice(&issues).is_some_and(|(key, message)| {
+            key == "import-issues"
+                && message.contains(&format!("{} 3", label("import-missing")))
+                && message.contains(&format!("{} 2", label("import-mismatch")))
+                && message.contains(label("import-mismatch-action"))
+        }));
+        issues.mismatched = 0;
+        assert!(
+            notice(&issues).is_some_and(|(_, message)| !message.contains(label("import-mismatch")))
         );
     }
 

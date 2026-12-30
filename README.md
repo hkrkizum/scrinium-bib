@@ -7,7 +7,7 @@ Scrinium Bib は，論文や書籍の書誌情報と PDF を手元の PC で管�
 > [!WARNING]
 > **Scrinium Bib は現在 Alpha 版です。** 破壊的変更を継続しており，更新後に従来の設定やプロジェクト，仮引用の記法をそのまま使えなくなる場合があります。更新前に[完全バックアップ](docs/settings-ja.md#手動で完全保存する)を作成し，対象外の原稿や設定も[別途保管](docs/settings-ja.md#原稿と執筆先を移す)してください。
 
-このページは v0.10.3 向けです。旧版の執筆先は引き継げません。更新前に[プロジェクトの保存形式の変更](docs/distribution-ja.md#旧版からの更新)をご確認ください。[旧 Writer 拡張機能](https://github.com/hkrkizum/scrinium-bib/tree/v0.9.0/docs)で挿入した引用は自動変換されません。
+このページは v0.10.4 向けです。v0.10.3 の執筆先はそのまま使えます。v0.10.2 以前から更新する場合や，旧版でも原稿を開く場合は，[更新手順と互換性](docs/distribution-ja.md#旧版からの更新)をご確認ください。[旧 Writer 拡張機能](https://github.com/hkrkizum/scrinium-bib/tree/v0.9.0/docs)で挿入した引用は自動変換されません。
 
 ![コレクションとタグ，複数列で並べ替えた文献一覧，選択した論文の著者・掲載誌・DOI・抄録](docs/images/library-lancet.png)
 
@@ -35,7 +35,7 @@ Linux 版はキーボード処理を内蔵しています。実行には glibc 2
 
 ### プロジェクトで引用を管理する
 
-画面上部の「執筆先」→「新規プロジェクト…」（Ctrl+Shift+P）でプロジェクトを作成します。文献の行を選んで **Ctrl+Shift+C** を押し，原稿の引用位置に Ctrl+V で貼り付けます。
+画面上部の「執筆先」→「新規プロジェクト…」（Ctrl+Shift+N）でプロジェクトを作成します。文献の行を選んで **Ctrl+Shift+C** を押し，原稿の引用位置に Ctrl+V で貼り付けます。
 
 Word・Writer の既定は `[[cite:Aoki2024]]` です。`[@memo]` のようなメモはそのまま残ります。「執筆先」→「仮引用の記法…」で[プロジェクトごとの記法](docs/writing-ja.md#仮引用の記法を選ぶ)を変更できます。Quarto には `[@Aoki2024]` を貼り付けます。
 
@@ -44,7 +44,9 @@ Word・Writer の既定は `[[cite:Aoki2024]]` です。`[@memo]` のような�
 | [Word](docs/writing-ja.md#保存した-docx-と-odt-を整形する)・[LibreOffice Writer](docs/writer-ja.md) | 「原稿ファイル」で保存済みの DOCX・ODT を選択 | コピーした文献はプロジェクトに登録されます。原稿を保存し，「執筆先」→「原稿プレビュー…」で整形結果を確認します。提出用の原稿や PDF は別名で書き出します。 |
 | [Quarto](docs/writing-ja.md#quarto-の執筆先を設定する) | 新規または既存の CSL JSON・BibTeX・BibLaTeX 書誌 | 「執筆中」はコピー時に書誌が更新されます。`.qmd` の `bibliography` にその書誌を指定し，「本文と照合」で登録漏れを確認します。 |
 
-一覧で Ctrl+C を押すと，[設定した形式で引用キーをコピー](docs/settings-ja.md#入力と再利用)します。この操作ではプロジェクトに文献は追加されません。ほかの操作は画面上部の「ショートカット」で確認できます。
+一覧で Ctrl+C を押すと，[設定した形式で引用キーをコピー](docs/settings-ja.md#入力と再利用)します。この操作ではプロジェクトに文献は追加されません。
+
+操作を探すには，ライブラリ画面で **Ctrl+Shift+P** を押し，コマンドパレットに「原稿」などと入力します。[ショートカットキー一覧](docs/library-guide-ja.md#ショートカットキーを確認する)は Ctrl+K に続けて Ctrl+S を押すと開きます。ここでは初期設定のキーを示しています。
 
 ## 文献を整理する
 

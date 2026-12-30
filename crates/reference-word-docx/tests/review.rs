@@ -52,6 +52,103 @@ fn text(r: &[Run]) -> String {
     r.iter().map(|s| s.text.as_str()).collect()
 }
 
+fn manuscript(path: &std::path::Path, odt: bool) -> Test {
+    use std::io::Write;
+    use zip::{ZipWriter, write::SimpleFileOptions};
+    let entries = if odt {
+        [
+            ("mimetype", "application/vnd.oasis.opendocument.text"),
+            (
+                "META-INF/manifest.xml",
+                r#"<m:manifest xmlns:m="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"><m:file-entry m:full-path="/" m:media-type="application/vnd.oasis.opendocument.text"/><m:file-entry m:full-path="content.xml" m:media-type="text/xml"/></m:manifest>"#,
+            ),
+            (
+                "content.xml",
+                r#"<o:document-content xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><o:body><o:text><t:p>[[cite:A]]</t:p></o:text></o:body></o:document-content>"#,
+            ),
+        ]
+    } else {
+        [
+            (
+                "[Content_Types].xml",
+                r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>"#,
+            ),
+            (
+                "_rels/.rels",
+                r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>"#,
+            ),
+            (
+                "word/document.xml",
+                r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>[[cite:A]]</w:t></w:r></w:p></w:body></w:document>"#,
+            ),
+        ]
+    };
+    let mut writer = ZipWriter::new(std::fs::File::create_new(path)?);
+    for (name, data) in entries {
+        writer.start_file(name, SimpleFileOptions::default())?;
+        writer.write_all(data.as_bytes())?;
+    }
+    writer.finish()?;
+    Ok(())
+}
+
+#[test]
+fn doi_and_publisher_url_survive_docx_and_odt_reviews_and_managed_reopening() -> Test {
+    use reference_domain::MetadataField;
+    use reference_word_docx::{Document, draft::Draft};
+    let dir = tempfile::tempdir()?;
+    let style = Catalog::open(dir.path().join("styles"))?.resolve(AUTHOR)?;
+    let mut reference = Review::read(&data()?)?.references.remove(0);
+    reference.bibliography.doi = Some("10.1234/atlas".into());
+    reference.bibliography.abstract_text = Some("private".into());
+    let url = "https://example.org/atlas";
+    for (name, value) in [("url", url), ("notes", "private")] {
+        reference.bibliography.metadata.push(MetadataField {
+            name: name.into(),
+            value: value.into(),
+            author: None,
+        });
+    }
+    let work = Work::new(&"a".repeat(32), &reference)?;
+    let works = std::collections::HashMap::from([("A".into(), work)]);
+    for (odt, name) in [(true, "draft.odt"), (false, "draft.docx")] {
+        let path = dir.path().join(name);
+        manuscript(&path, odt)?;
+        let doc = Draft::open(&path)?.bind(&works)?;
+        let review = Review::read(doc.inventory())?;
+        let record = &review.references[0].bibliography;
+        assert_eq!(record.doi.as_deref(), Some("10.1234/atlas"), "{name}");
+        assert!(
+            record
+                .metadata
+                .iter()
+                .any(|f| f.name == "url" && f.value == url)
+        );
+        let layout = review.render(&style, "en-US")?;
+        assert!(text(&layout.rendered.bibliography[0]).contains("10.1234/atlas"));
+        assert!(!layout.snapshot.contains("private"));
+        if odt {
+            let output = dir.path().join("formatted.odt");
+            doc.submission_rendered_copy(&output, &layout.rendered)?;
+            let (_, lines) = Draft::preview(&output)?;
+            assert!(lines.iter().any(|p| p.text.contains("10.1234/atlas")));
+        } else {
+            let csl = dir.path().join("csl.docx");
+            let native = dir.path().join("native.docx");
+            doc.csl_copy(&csl, &layout.rendered, &layout.snapshot)?;
+            doc.word_rendered_copy(&native, &layout.rendered)?;
+            for output in [csl, native] {
+                let opened = Document::open(&output)?;
+                opened.verify_for_formatting()?;
+                let saved = Review::read(opened.inventory())?;
+                assert_eq!(saved.references, review.references);
+                assert_eq!(saved.render(&style, "en-US")?.rendered, layout.rendered);
+            }
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn render_in_document_order_and_recompute_after_moves_and_deletions() -> Test {
     let dir = tempfile::tempdir()?;

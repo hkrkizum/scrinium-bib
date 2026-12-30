@@ -85,7 +85,7 @@ def exercise_output(desktop):
         # Leave the manager open after duplicating NLM. The selected row
         # and its APA trial must survive the change to the list of styles.
         main = desktop.window()
-        desktop.click(1410, 31)
+        desktop.open_style_manager()
         manager(desktop, main)
         cancel_style_edit(desktop)
         desktop.click(55, 861)

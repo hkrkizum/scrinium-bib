@@ -42,7 +42,7 @@ def check_shortcuts(desktop):
         return desktop.pixels(310, 300, 120, 30)
 
     original = background()
-    desktop.click(1168, 31)
+    desktop.click(1544, 31)
     desktop.wait("keyboard shortcuts dialog", visible)
     desktop.key("Escape")
     desktop.wait("keyboard shortcuts dismissed", lambda: background() == original)
@@ -182,6 +182,10 @@ class Desktop:
     def window(self):
         return xdo("getactivewindow")
 
+    def open_style_manager(self):
+        # The library header, distinct from the editor and citation list toolbars.
+        self.click(1358, 31)
+
     def toolbar_background(self):
         # Above the buttons, independent of the active project loading or
         # changing its caption during startup.
@@ -273,6 +277,7 @@ def check_retired_commands(binary):
 
 
 def run():
+    from test_commands_e2e import exercise_commands
     from test_font_e2e import exercise_font
     from test_licenses_e2e import exercise_licenses
     from test_odt_drafts import exercise_odt
@@ -302,6 +307,7 @@ def run():
             raise AssertionError("Failed to launch an isolated window manager")
         desktop.key("alt+m")  # Give the app and each dialog the full 1600x890.
         exercise_panel(desktop)
+        exercise_commands(desktop)
         exercise(desktop)
         exercise_projects(desktop)
         exercise_documents(desktop.binary, Path.home())

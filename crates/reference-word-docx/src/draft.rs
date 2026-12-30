@@ -82,7 +82,7 @@ impl Draft {
         let scan = if document.is_odt() {
             odt::scan(&document.parts, &document.syntax, preview)?
         } else {
-            reading::scan(&document.parts, &document.syntax, preview)?
+            reading::scan(&document.parts, &document.syntax, preview, &[])?
         };
         Ok(Self { document, scan })
     }
@@ -186,6 +186,9 @@ pub(super) struct Cut {
     pub(super) insert: Option<usize>,
 }
 
-pub(super) fn has_markers(parts: &Parts, syntax: &Syntax) -> Result<bool> {
-    Ok(!reading::scan(parts, syntax, None)?.sites.is_empty())
+pub(super) fn has_markers(doc: &Document) -> Result<bool> {
+    let saved = doc.state.saved_results(&doc.inventory, &doc.spans)?;
+    Ok(!reading::scan(&doc.parts, &doc.syntax, None, &saved)?
+        .sites
+        .is_empty())
 }

@@ -2,6 +2,7 @@
 pub(crate) mod changes;
 mod model;
 pub(crate) mod order;
+pub(crate) mod shortcuts;
 #[cfg(test)]
 mod tests;
 

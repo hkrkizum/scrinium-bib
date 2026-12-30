@@ -379,8 +379,10 @@ impl SqliteStore {
                     as u64,
                 ..Default::default()
             };
-            let mut query =
-                tx.prepare("SELECT mode,path,sha256 FROM attachments ORDER BY work_id,id")?;
+            let digest = crate::attachments::missing::digest_column(&tx)?;
+            let mut query = tx.prepare(&format!(
+                "SELECT mode,path,{digest} FROM attachments a ORDER BY work_id,id"
+            ))?;
             let mut rows = query.query([])?;
             let mut sources = Vec::new();
             while let Some(row) = rows.next()? {

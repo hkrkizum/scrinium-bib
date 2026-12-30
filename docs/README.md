@@ -1,6 +1,6 @@
 # Scrinium Bib マニュアル
 
-このマニュアルは v0.10.3（Alpha 版）向けです。[v0.10.2 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/44697d3281248fa5dbf4c02ccdd55501a887bbc9c2cce16893ec7b05558b84f5/docs) · [配布版の入手と起動](distribution-ja.md) · [旧版からの更新](distribution-ja.md#旧版からの更新)
+このマニュアルは v0.10.4（Alpha 版）向けです。[配布版の入手と起動](distribution-ja.md) · [旧版からの更新](distribution-ja.md#旧版からの更新) · [v0.10.3 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.10.3/docs) · [v0.10.2 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/44697d3281248fa5dbf4c02ccdd55501a887bbc9c2cce16893ec7b05558b84f5/docs)
 
 [v0.9.0 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.9.0/docs) · [v0.9.0 の Writer 拡張機能](https://github.com/hkrkizum/scrinium-bib/blob/v0.9.0/docs/writer-ja.md)
 
@@ -11,6 +11,8 @@
 1. [ライブラリを作る](getting-started-ja.md#ライブラリを作る) → [手入力またはファイルから登録する](getting-started-ja.md#文献を登録する)
 2. [登録した論文を検索し，参考文献をメモ帳に貼り付ける](getting-started-ja.md#参考文献をコピーする)
 3. [Word・Writer で仮引用を整形する](getting-started-ja.md#word-と-writer-で引用する) または [Quarto で書誌を自動更新する](getting-started-ja.md#quarto-で引用する)
+
+ライブラリ画面で操作を探すには Ctrl+Shift+P でコマンドパレットを開きます。新しいプロジェクトは Ctrl+Shift+N で作成できます。[ショートカットキー一覧](library-guide-ja.md#ショートカットキーを確認する)を開くには，Ctrl+K に続けて Ctrl+S を押します。マニュアルでは初期設定のキーを示します。
 
 ## 原稿に引用を入れる
 

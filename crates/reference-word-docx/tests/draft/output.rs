@@ -156,6 +156,106 @@ fn rechecks_project_after_staging_before_every_publication() -> Test {
 }
 
 #[test]
+fn managed_copy_recovers_only_the_bound_syntax_and_removes_it_on_submission() -> Test {
+    for (syntax, marker, literal) in [
+        (Syntax::Standard, "[[cite:B]]", "[@comment]"),
+        (Syntax::Pandoc, "[@B]", "[[cite:comment]]"),
+        (
+            Syntax::Custom {
+                open: "<<".into(),
+                close: ">>".into(),
+            },
+            "&lt;&lt;B&gt;&gt;",
+            "[[cite:comment]] [@comment]",
+        ),
+        // NLM itself displays the citation as "(1)".
+        (
+            Syntax::Custom {
+                open: "(".into(),
+                close: ")".into(),
+            },
+            "(B)",
+            "literal",
+        ),
+    ] {
+        let dir = tempfile::tempdir()?;
+        let input = dir.path().join("draft.docx");
+        draft(&input, &paragraph(&format!("{marker} {literal}")), &[])?;
+        let doc = Draft::open_with(&input, &syntax)?.bind(&library()?)?;
+        let style = Catalog::open(dir.path())?.resolve(NLM)?;
+        let layout = Review::read(doc.inventory())?.render(&style, "en-US")?;
+        let word = dir.path().join("native.docx");
+        let csl = dir.path().join("locked.docx");
+        doc.word_rendered_copy(&word, &layout.rendered)?;
+        doc.csl_copy(&csl, &layout.rendered, &layout.snapshot)?;
+        let changed = dir.path().join("manual.docx");
+        replace_xml(&word, &changed, DOC, "</w:t>", &format!("{marker}</w:t>"))?;
+        assert!(Document::open(&changed)?.verify_for_formatting().is_err());
+        for path in [&word, &csl] {
+            let managed = Document::open(path)?;
+            managed.verify_for_formatting()?;
+            assert_eq!(managed.inventory().state.is_some(), path == &csl);
+            let updated = path.with_extension("updated.docx");
+            managed.csl_copy(&updated, &layout.rendered, &layout.snapshot)?;
+            Document::open(&updated)?.verify_for_formatting()?;
+            let plain = path.with_extension("plain.docx");
+            managed.submission_copy(&plain)?;
+            assert!(part(&plain, DOC)?.contains(literal));
+            let archive = zip::ZipArchive::new(fs::File::open(&plain)?)?;
+            for name in archive.file_names() {
+                assert!(!part(&plain, &name?)?.contains("urn:scrinium-bib:word:"));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn managed_copy_rejects_additional_markers_of_the_bound_syntax() -> Test {
+    for (syntax, marker) in [
+        (Syntax::Pandoc, "[@B]"),
+        (
+            Syntax::Custom {
+                open: "{{".into(),
+                close: "}}".into(),
+            },
+            "{{B}}",
+        ),
+    ] {
+        let dir = tempfile::tempdir()?;
+        let input = dir.path().join("draft.docx");
+        draft(&input, &paragraph(marker), &[])?;
+        let doc = Draft::open_with(&input, &syntax)?.bind(&library()?)?;
+        let style = Catalog::open(dir.path())?.resolve(NLM)?;
+        let layout = Review::read(doc.inventory())?.render(&style, "en-US")?;
+        let word = dir.path().join("native.docx");
+        let csl = dir.path().join("locked.docx");
+        doc.word_rendered_copy(&word, &layout.rendered)?;
+        doc.csl_copy(&csl, &layout.rendered, &layout.snapshot)?;
+        for path in [&word, &csl] {
+            let edited = path.with_extension("edited.docx");
+            replace_xml(
+                path,
+                &edited,
+                DOC,
+                "<w:body>",
+                &format!("<w:body>{}", paragraph(marker)),
+            )?;
+            let loaded = Document::open(&edited)?;
+            assert_eq!(loaded.verify_for_formatting(), Err(Error::Unsupported));
+            assert_eq!(
+                Document::open_with(&edited, &Syntax::Standard)?.verify_for_formatting(),
+                Err(Error::Unsupported)
+            );
+            let plain = path.with_extension("plain.docx");
+            assert!(loaded.submission_copy(&plain).is_err());
+            assert!(!plain.exists());
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn managed_copy_with_new_unresolved_marker_cannot_be_submitted() -> Test {
     let dir = tempfile::tempdir()?;
     let original = dir.path().join("mixed.docx");
@@ -173,29 +273,35 @@ fn managed_copy_with_new_unresolved_marker_cannot_be_submitted() -> Test {
         Document::open_with(&standard, &Syntax::Pandoc)?.verify_for_formatting(),
         Err(Error::Unsupported)
     );
-    let mut source = zip::ZipArchive::new(fs::File::open(standard)?)?;
-    let mut writer = ZipWriter::new(fs::File::create(&original)?);
+    replace_xml(
+        &standard,
+        &original,
+        DOC,
+        "<w:body>",
+        "<w:body><w:p><w:r><w:t>[</w:t></w:r><w:r><w:t>[cite:B]]</w:t></w:r></w:p>",
+    )?;
+    let loaded = Document::open(&original)?;
+    assert_eq!(loaded.verify_for_formatting(), Err(Error::Unsupported));
+    Ok(())
+}
+
+fn replace_xml(input: &Path, output: &Path, member: &str, from: &str, to: &str) -> Test {
+    let mut source = zip::ZipArchive::new(fs::File::open(input)?)?;
+    let mut writer = ZipWriter::new(fs::File::create(output)?);
     for i in 0..source.len() {
         use std::io::Read;
         let mut part = source.by_index(i)?;
         let name = part.name()?.into_owned();
         writer.start_file(&name, SimpleFileOptions::default())?;
-        if name == DOC {
+        if name == member {
             let mut text = String::new();
             part.read_to_string(&mut text)?;
-            writer.write_all(
-                text.replace(
-                    "<w:body>",
-                    "<w:body><w:p><w:r><w:t>[</w:t></w:r><w:r><w:t>[cite:B]]</w:t></w:r></w:p>",
-                )
-                .as_bytes(),
-            )?;
+            assert!(text.contains(from));
+            writer.write_all(text.replacen(from, to, 1).as_bytes())?;
         } else {
             std::io::copy(&mut part, &mut writer)?;
         }
     }
     writer.finish()?;
-    let loaded = Document::open(&original)?;
-    assert_eq!(loaded.verify_for_formatting(), Err(Error::Unsupported));
     Ok(())
 }

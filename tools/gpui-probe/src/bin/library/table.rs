@@ -318,51 +318,6 @@ impl LibraryView {
         cx: &mut Context<Self>,
     ) -> bool {
         let key = &event.keystroke;
-        if self.search.read(cx).is_composing()
-            || self.page_input.read(cx).is_composing()
-            || self.editor.composing(cx)
-            || self
-                .classification
-                .form
-                .as_ref()
-                .is_some_and(|form| form.input.read(cx).is_composing())
-        {
-            return false;
-        }
-        if matches!(key.key.as_str(), "p" | "o")
-            && key.modifiers.control
-            && key.modifiers.shift
-            && !key.modifiers.alt
-            && !key.modifiers.platform
-            && !event.is_held
-        {
-            self.start_project(key.key == "o", window, cx);
-            return true;
-        }
-        if key.key == "0" && key.modifiers == gpui::Modifiers::control() && !event.is_held {
-            self.sort_by(reference_application::SearchSort::Registration, cx);
-            return true;
-        }
-        if key.key == "f"
-            && key.modifiers.control
-            && key.modifiers.shift
-            && !key.modifiers.alt
-            && !key.modifiers.platform
-        {
-            self.open_search(window, cx);
-            return true;
-        }
-        if key.key == "f" && key.modifiers == gpui::Modifiers::control() {
-            if Self::narrow(window) {
-                self.show_editor = false;
-            }
-            self.search.update(cx, |field, cx| {
-                field.focus(window, cx);
-                field.select_all(window, cx);
-            });
-            cx.notify();
-            return true;
-        }
         if key.key == "escape"
             && !event.is_held
             && !event.prefer_character_input
@@ -402,18 +357,10 @@ impl LibraryView {
             cx.notify();
             return true;
         }
-        if key.key == "p" && !key.modifiers.modified() && !event.is_held && !self.in_trash() {
-            self.open_files(cx);
-            return true;
-        }
         let current = self
             .selected
             .and_then(|id| self.results.rank(id))
             .unwrap_or(self.results.visible.start);
-        if key.key == "c" && key.modifiers.control {
-            self.copy_keys(key.modifiers.shift, cx);
-            return true;
-        }
         if key.key == "space" && !event.is_held {
             if let Some(id) = self.results.space_target(current) {
                 let selection = &mut self.classification.selection;

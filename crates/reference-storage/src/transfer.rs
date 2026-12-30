@@ -126,6 +126,9 @@ pub struct Summary {
     pub attached: usize,
     /// Unavailable or rejected file references.
     pub missing: usize,
+    /// Hash mismatches within `missing` at completion. History retains only
+    /// the aggregate missing count and returns zero for this diagnostic.
+    pub mismatched: usize,
 }
 
 fn read_only(path: &Path) -> Result<Connection> {
@@ -341,6 +344,7 @@ pub fn history(db: &Path) -> Result<Vec<Summary>> {
             failed: r.get::<_, u32>(6)? as usize,
             attached: r.get::<_, u32>(7)? as usize,
             missing: r.get::<_, u32>(8)? as usize,
+            mismatched: 0,
             pending: 0,
         };
         s.pending = s
@@ -504,6 +508,7 @@ pub fn apply_with_fields(
         |r| r.get::<_, i64>(0),
     )?;
     tx.commit()?;
+    let mut mismatched = 0;
     for (n, (r, &action)) in plan.rows.iter().zip(actions).enumerate() {
         if cancel.load(Ordering::Relaxed) {
             break;
@@ -548,6 +553,7 @@ pub fn apply_with_fields(
                         &plan.pdf_template,
                     ) {
                         Ok(item) => attached += usize::from(!item.missing),
+                        Err(StorageError::AttachmentHashMismatch) => mismatched += 1,
                         // Invalid or unavailable PDFs stay in the missing count.
                         Err(StorageError::Attachment | StorageError::Backup(_)) => {}
                         Err(error) => return Err(error),
@@ -569,10 +575,12 @@ pub fn apply_with_fields(
         }
         progress(n + 1);
     }
-    history(db)?
+    let mut summary = history(db)?
         .into_iter()
         .find(|s| s.batch == batch)
-        .ok_or(CONFLICT)
+        .ok_or(CONFLICT)?;
+    summary.mismatched = mismatched;
+    Ok(summary)
 }
 
 /// Return the latest source record for comparison with local edits.
