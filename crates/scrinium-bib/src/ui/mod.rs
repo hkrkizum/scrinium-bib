@@ -649,7 +649,13 @@ impl LibraryView {
 
     fn resume_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(edit) = &self.editing else { return };
+        if self.editor.composing(cx) {
+            self.results.notice = Some("feedback-edit-composing");
+            cx.notify();
+            return;
+        }
         let id = edit.original.id;
+        self.results.notice = Some("feedback-editing");
         if let Some(rank) = self.results.rank(id) {
             self.selected = Some(id);
             if !self.results.picks.contains(id) {
@@ -683,11 +689,20 @@ impl LibraryView {
         {
             return;
         }
-        if let Some(edit) = &self.editing {
-            if edit.original.id == id {
-                self.resume_edit(window, cx);
+        let composing = self.editor.composing(cx);
+        match inspector::edit_request(id, self.edit_id(), composing) {
+            inspector::EditRequest::Open => {}
+            inspector::EditRequest::Resume => return self.resume_edit(window, cx),
+            inspector::EditRequest::Blocked(reason) => {
+                // Expose Resume even on narrow layouts without changing the selection.
+                if !composing {
+                    self.close_project_tab();
+                    self.reveal_inspector(cx);
+                }
+                self.results.notice = Some(reason);
+                cx.notify();
+                return;
             }
-            return;
         }
         if !self.results.ready || self.results.rank(id).is_none() {
             return;
