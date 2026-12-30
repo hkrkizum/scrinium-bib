@@ -4,11 +4,13 @@
 
 [開発環境](#linuxwsl2-で開発を始める) · [プルリクエスト](#変更を提出する) · [画面試験](#実際のウィンドウで一連の操作を検査する) · [原稿の検証](#原稿ファイルを検証する) · [ビルド](#linux-と-windows-の-x64-版をビルドする)
 
-Scrinium Bib は Quarto の書誌ファイルを更新し，Word や Writer で保存した原稿を読み取ります。原稿の整形とプレビューに Word，LibreOffice，専用のアドインは不要です。文献管理のロジック，デスクトップ版，PDF ビューアにはそれぞれ独立した Cargo ワークスペースがあります。
+Scrinium Bib は Quarto の書誌ファイルを更新し，Word や Writer で保存した原稿を読み取ります。原稿の整形とプレビューに Word，LibreOffice，専用のアドインは不要です。Rust のコードは [crates/](../crates/) に集め，[用途ごとに 5 つの Cargo ワークスペース](#本体の構成とテスト)に分けています。
 
 | 目的 | Nix のシェル | 主なコマンド |
 | --- | --- | --- |
 | 本体のテストと監査 | `default` または `desktop` | `mise run QA-full` |
+| 全ワークスペースの Clippy 検査 | `desktop` | `mise run lint:rust` |
+| DOCX・PDF の比較ツールを検査する | `desktop` | `mise run compare:check` |
 | アプリを起動する | `desktop` | `mise run library` |
 | GUI と PDF の検査，仮想画面での操作試験 | `desktop` | `mise run library:check`，`mise run library:e2e` |
 | 配布用のアーカイブをビルドして検査する | `cross` に自動で切り替え | `mise run dist:linux`，`mise run dist:windows` |
@@ -75,10 +77,11 @@ direnv も同じスクリプトで作った flake を使います。nix-direnv �
 
 [開発規約](../AGENTS.md) に沿って作業ブランチを作成し，先に失敗するテストか再現手順を用意します。テストデータには架空の文献を使ってください。
 
-**`QA-full` だけでは GUI と PDF のテストや画面操作の E2E は実行されません。** [GitHub Actions の Build](../.github/workflows/build.yml) で全検査を選んだときの checks ジョブを再現するには，デスクトップ用シェルで次の順に実行します。CI では日本語 PDF の検査用に `fonts-noto-cjk` もインストールします。
+**`QA-full` は本体とリポジトリ共通の検査を担当します。** [GitHub Actions の Build](../.github/workflows/build.yml) で全検査を選んだときの checks ジョブを再現するには，デスクトップ用シェルで次の順に実行します。CI では日本語 PDF の検査用に `fonts-noto-cjk` もインストールします。
 
 ```sh
 mise run QA-full
+mise run compare:check
 mise run library:check
 mise run library:e2e
 ```
@@ -89,13 +92,14 @@ mise run library:e2e
 
 作業ブランチの自動検査は PR の作成時と更新時に走ります。同じ PR に続けて push すると古い実行を中止します。`main` の更新時はマージした変更を改めて検査します。PR の作成前に試すには [Build](https://github.com/hkrkizum/scrinium-bib/actions/workflows/build.yml) の「Run workflow」でブランチを選択してください。
 
-最初の changes ジョブが[変更ファイルを分類](../tests/ci_scope.py)します。PR はマージ先からの差分全体を調べるので，最後のコミットが文書だけでも，先に変更したコードが検査対象に残ります。
+最初の changes ジョブが[版番号の一致](distribution-ja.md#検証済みのコミットにタグを付ける)を確認し，[変更ファイルを分類](../tests/ci_scope.py)します。PR はマージ先からの差分全体を調べるので，最後のコミットが文書だけでも，先に変更したコードが検査対象に残ります。
 
 | ログの表示 | 変更例 | 実行する検査 |
 | --- | --- | --- |
 | `docs` | README，マニュアル，画面例，練習用ファイル | 文書の表記，リンク，画像，引用例，検査範囲の回帰テスト。Nix は起動しません |
 | `core` | CLI の Rust コード，ドメイン・ストレージ・取込・引用などの結合テスト | `mise run QA-full`。文書検査，Clippy，nextest，依存関係の監査を含みます |
-| `desktop` | GUI から使う共通コード，GPUI，PDF，Word・Writer の原稿処理，画面の E2E | `core` に加え `library:check` と `library:e2e` |
+| `compare` | DOCX・PDF の比較ツール | `core` に加え `compare:check`。デスクトップ版のビルドや画面操作は省略します |
+| `desktop` | GUI から使う共通コード，GPUI，PDF，Word・Writer の原稿処理，画面の E2E | `compare` に加え Quarto の書誌出力検査，`library:check` と `library:e2e` |
 | `full` | ビルド設定，依存関係，CI，OS 別の処理を含むアプリのソース，分類できない変更 | `desktop` に加え [Linux・Windows の配布と起動の検査](distribution-ja.md#リリースを公開する) |
 
 複数の範囲にまたがる場合は広い方を選びます。差分が空の場合や比較元を取得できない場合は全検査に進みます。ローカルで分類と文書リンクを確認するには `mise run lint:ci` を実行してください。
@@ -109,7 +113,7 @@ mise run library:e2e
 
 ### キャッシュの再利用
 
-[環境の準備](../.github/actions/setup/action.yml)では，Nix の開発環境をデスクトップ用と配布用に分けます。配布用は Linux 版と Windows 版で共有し，Linux のジョブが保存します。Rust の依存関係は本体の検査，画面を含む検査，Linux 配布，Windows 配布の 4 種類に分けます。Nix の設定や Rust のバージョンが変わると保存先のキーも変わります。
+[環境の準備](../.github/actions/setup/action.yml)では，Nix の開発環境をデスクトップ用と配布用に分けます。配布用は Linux 版と Windows 版で共有し，Linux のジョブが保存します。Rust の依存関係は本体の検査，比較ツールを含む検査，画面を含む検査，Linux 配布，Windows 配布の 5 種類に分けます。Nix の設定や Rust のバージョンが変わると保存先のキーも変わります。
 
 保存するのは `main` の更新時とブランチの手動実行時です。PR とリリースタグでは読み出しだけを行います。GitHub は[参照できるキャッシュをブランチごとに制限](https://docs.github.com/actions/reference/workflows-and-actions/dependency-caching#restrictions-for-accessing-a-cache)します。作業ブランチで保存したキャッシュを `main` から参照することはできません。キャッシュがない場合も通常どおりビルドします。
 
@@ -139,6 +143,20 @@ mise run PR
 
 ## 本体の構成とテスト
 
+ディレクトリの位置と Cargo の検査範囲は別々に決まります。ルートで `cargo nextest run --locked --workspace` を実行すると，対象は本体の 8 クレートです。GUI や比較ツールの依存関係を取得せずに本体を開発できます。
+
+| ワークスペース | 役割 | 主な検査 |
+| --- | --- | --- |
+| [ルート](../Cargo.toml) | 文献管理と開発用 CLI | `mise run QA-full` |
+| [scrinium-bib](../crates/scrinium-bib/Cargo.toml) | デスクトップアプリと描画診断 | `mise run library:check`，`mise run library:e2e` |
+| [reference-pdf](../crates/reference-pdf/Cargo.toml) | Hayro による PDF 閲覧と検索 | `mise run pdf:check`。デスクトップの検査にも含みます |
+| [docx-compare](../crates/docx-compare/Cargo.toml) | DOCX 出力の比較 | `mise run compare:check` |
+| [pdf-compare](../crates/pdf-compare/Cargo.toml) | Hayro と PDFium の描画・テキスト比較 | `mise run compare:check` |
+
+`compare:check` は両ツールの全ターゲットに Clippy をかけ，PDF 比較の Rust テストと両ツールの Python テストを実行します。デスクトップ用シェルには画像比較に使う NumPy が含まれます。Word の起動や PDFium のダウンロードは不要です。実際の比較実験は [DOCX](internal/docx-25-results-ja.md) と [PDF](internal/pdf-17/README.md) の手順を参照してください。
+
+本体，GUI，PDF レンダラーは[配布版の番号を共有](distribution-ja.md#検証済みのコミットにタグを付ける)します。比較ツールを含めて各ワークスペースの `Cargo.lock` をコミットします。共通ライブラリの依存を変更したら，そのライブラリを使うワークスペースでもロックファイルを更新してください。
+
 本体のワークスペースには，外部依存のない `reference-domain`，登録・一覧取得・検索を扱う `reference-application`，文献ファイルを解析する `reference-import`，引用と文献表を整形する `reference-citation`，SQLite を同梱する `reference-storage`，Word の引用フィールドと文書内の書誌を扱う `reference-word`，保存済み DOCX と ODT を処理する `reference-word-docx`，合成データで性能を測る `reference-cli` があります。テストの実行に画面，GPU，Office は不要です。Rust のバージョンとコンポーネントは Nix と Windows の rustup で [rust-toolchain.toml](../rust-toolchain.toml) を共有します。
 
 Nix の標準シェルとデスクトップ用シェルには `cargo-nextest` が入っています。`mise run test` は，PR 作成タスクと DOCX の構造検査を行い，本体の単体テストと結合テストを nextest で，ドキュメントテストを Cargo で実行します。
@@ -150,14 +168,26 @@ cargo nextest run --locked --workspace
 cargo test --locked --workspace --doc
 ```
 
-[本体](../Cargo.toml)，[デスクトップ](../crates/scrinium-bib/Cargo.toml)，[`reference-pdf`](../crates/reference-pdf/Cargo.toml) では，テストを含めて `unsafe` をビルド時に禁止します。Clippy では `unwrap()`，`expect()`，`panic!()`，`unreachable!()` も禁止します。いずれも `forbid` に設定しているため，`#[allow(...)]` で解除できません。本体にクレートを追加するときは，その `Cargo.toml` の `[lints]` に `workspace = true` を指定します。
+すべてのワークスペースで，テストを含めて `unsafe` をビルド時に禁止します。Clippy では `unwrap()`，`expect()`，`panic!()`，`unreachable!()` も禁止します。いずれも `forbid` に設定しているため，`#[allow(...)]` で解除できません。本体にクレートを追加するときは，その `Cargo.toml` の `[lints]` に `workspace = true` を指定します。
+
+### クレートや依存を追加するとき
+
+1. 新しいクレートは `crates/<名前>/` に置きます。本体に加える場合はルートの `members` に登録し，版番号を `version.workspace = true` で継承します。内部の非公開クレートへの依存には `path` を使います。
+2. [Mille の設定](../mille.toml)で依存先のレイヤーと外部クレートを確認します。各 Rust ファイルは 1 つのレイヤーに割り当てます。パスにはファイル名か，末尾が `/**` のディレクトリを指定します。テストやビルド専用の依存は本体と分けてください。
+3. `mise run lint:architecture` で [対象範囲の検査](../tests/test_architecture.py)と Mille を実行します。空のレイヤー，割り当て漏れ，重複を検出します。Mille が `use` 文から取得できない依存にも対応するため，Windows 限定の依存を含めて Cargo の宣言と許可リストを照合します。
+4. 独立したワークスペースを追加するときは，[mise のタスク](../mise.toml) に整形と Clippy の対象を登録します。[版番号の検査](../scripts/release_version.py)，[CI の分類](../tests/ci_scope.py)，[キャッシュの対象](../.github/actions/setup/action.yml)も確認します。
+
+### 主なタスク
 
 | コマンド | 用途 |
 | --- | --- |
 | `mise run` | タスクを選択。非対話時は一覧を表示 |
 | `mise run setup` | Rust，cargo-nextest，Python を確認し，メモリ上の SQLite FTS5 で日本語の trigram 検索を試す |
 | `mise run lint:yomiyasu` | 日本語の表現と Markdown の書式を検査 |
-| `mise run QA` | 書式の確認，静的検査，配布計画の照合を実行。自動修正は行わない |
+| `mise run QA` | 全ワークスペースの書式，Mille，本体の Clippy，スクリプト，配布計画を検査。自動修正は行わない |
+| `mise run lint:coverage` | Rust ファイルのレイヤー割り当てと Cargo の依存宣言を検査 |
+| `mise run lint:rust` | デスクトップ用シェルで全 5 ワークスペースの Clippy を実行。描画診断単独のビルド構成も検査 |
+| `mise run version:check` | 本体，配布設定，各ワークスペースの版番号を読み取り専用で検査 |
 | `mise run check` | 環境確認，整形検査，Clippy，Mille，設定の検査，本体のテストと依存ポリシーの確認 |
 | `cargo nextest run --locked -p reference-storage --test registration` | 一時ファイルを使って文献の登録，保存，復元を検査 |
 | `cargo nextest run --locked -p reference-storage --test search` | 検索，並べ替え，ページ分割，索引の再構築を検査 |
@@ -297,7 +327,7 @@ mise run setup:desktop
 mise run gpu:gpui
 ```
 
-[描画診断とデスクトップ版](../crates/scrinium-bib/Cargo.toml)は同じ Cargo ワークスペースの別々のバイナリです。初回は依存の取得にネットワークが必要です。メモリが足りない場合は `CARGO_BUILD_JOBS=4 mise run gpu:gpui` で並列数を抑えてください。起動後は日本語を含む小さなウィンドウを約 1 秒表示し，端末に GPUI が選んだデバイスを出力します。`software = true` は CPU 描画です。デバイス情報を取得できない場合は GPU 利用を未確認とします。
+[描画診断とデスクトップ版](../crates/scrinium-bib/Cargo.toml)は同じ Cargo ワークスペースの別々のバイナリです。既定ではアプリ本体を起動します。`mise run gpu:gpui` は既定の機能を外し，診断用の `scrinium-gpui-probe` を起動します。初回は依存の取得にネットワークが必要です。メモリが足りない場合は `CARGO_BUILD_JOBS=4 mise run gpu:gpui` で並列数を抑えてください。起動後は日本語を含む小さなウィンドウを約 1 秒表示し，端末に GPUI が選んだデバイスを出力します。`software = true` は CPU 描画です。デバイス情報を取得できない場合は GPU 利用を未確認とします。
 
 | 切り分けたいこと | コマンド |
 | --- | --- |
