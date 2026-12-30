@@ -87,7 +87,7 @@ project-word-choose	原稿を選択（DOCX・ODT）
 project-word-help	Word（DOCX）または LibreOffice Writer（ODT）で保存した原稿を選びます。
 project-word-path	編集用の原稿（.docx または .odt）
 project-word-hint	参照から原稿を選ぶか，ファイルの絶対パスを入力
-project-word-note	「引用をコピー」で仮引用を取得し，原稿に貼り付け，保存後に「執筆先」からプレビューを開きます。
+project-word-note	仮引用を原稿に貼って保存し，「執筆先」からプレビューを開きます。
 project-syntax-edit	仮引用の記法…
 project-syntax-title	仮引用の記法
 project-syntax-standard	Scrinium 標準
