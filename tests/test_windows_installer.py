@@ -74,6 +74,14 @@ def exercise(setup, package):
                     winreg.QueryValueEx(key, field)[0] == expected, f"Wrong {field}"
                 )
 
+    # Refuse a colliding portable installation and allow a clean retry.
+    folder.mkdir(parents=True)
+    app.write_bytes(b"unrelated")
+    rejected = subprocess.run([setup, "/S"], check=False, timeout=60)
+    require(rejected.returncode != 0, "Installer overwrote a portable copy")
+    require(app.read_bytes() == b"unrelated", "Conflict changed the existing file")
+    require(not registered(), "Failed setup left a registration")
+    app.unlink()
     install()
     with TemporaryDirectory() as work:
         check_citation_styles(app, Path(work))

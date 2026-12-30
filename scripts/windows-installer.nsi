@@ -32,6 +32,8 @@ VIAddVersionKey "LegalCopyright" "Scrinium Bib contributors"
 !insertmacro MUI_LANGUAGE "English"
 !insertmacro MUI_LANGUAGE "Japanese"
 
+Var FreshInstall
+
 Function .onInit
     ${IfNot} ${RunningX64}
         MessageBox MB_ICONSTOP|MB_OK "64-bit Windows is required." /SD IDOK
@@ -41,6 +43,14 @@ Function .onInit
     ; Compare only the numeric core. A release must replace its RC build.
     ReadRegStr $0 HKCU "${ARP}" "NumericVersion"
     ${If} $0 == ""
+        ClearErrors
+        EnumRegValue $1 HKCU "${ARP}" 0
+        IfErrors +2
+        Goto conflict
+        EnumRegKey $1 HKCU "${ARP}" 0
+        StrCmp $1 "" +2
+        Goto conflict
+        StrCpy $FreshInstall "yes"
         IfFileExists "${DEST}\${APP}" conflict
         IfFileExists "${DEST}\uninstall.exe" conflict
         IfFileExists "${MENU}" conflict
@@ -71,7 +81,9 @@ Section "Application"
     StrCmp $1 0 cleanup
     ClearErrors
     WriteUninstaller "${DEST}\uninstall.exe"
+    IfErrors rollback
     CreateShortcut "${MENU}" "${DEST}\${APP}"
+    IfErrors rollback
     WriteRegStr HKCU "${ARP}" "DisplayName" "${PRODUCT}"
     WriteRegStr HKCU "${ARP}" "DisplayVersion" "${VERSION}"
     WriteRegStr HKCU "${ARP}" "NumericVersion" "${PRODUCT_VERSION}"
@@ -82,8 +94,17 @@ Section "Application"
     WriteRegStr HKCU "${ARP}" "QuietUninstallString" '"${DEST}\uninstall.exe" /S'
     WriteRegDWORD HKCU "${ARP}" "NoModify" 1
     WriteRegDWORD HKCU "${ARP}" "NoRepair" 1
-    IfErrors failed
+    IfErrors rollback
     Goto done
+rollback:
+    ; Only undo a new installation. Never erase an existing installation.
+    ${If} $FreshInstall == "yes"
+        Delete "${MENU}"
+        DeleteRegKey HKCU "${ARP}"
+        Delete "${DEST}\uninstall.exe"
+        Delete "${DEST}\${APP}"
+    ${EndIf}
+    Goto failed
 cleanup:
     Delete "$0"
 failed:
