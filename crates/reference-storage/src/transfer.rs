@@ -4,7 +4,7 @@ mod copies;
 mod fields;
 mod matching;
 mod pdf;
-pub(crate) use pdf::PdfReview;
+pub(crate) use self::pdf::PdfReview;
 mod resume;
 mod target;
 pub use self::fields::{Choice, Effect, Field, Selection, Selections, fill_missing};
