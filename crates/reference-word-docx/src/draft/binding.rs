@@ -79,6 +79,7 @@ impl Draft {
         if doc.is_odt() {
             // The same verified CSL input as DOCX, never written to an ODT.
             doc.inventory.sources = sources;
+            doc.inventory.group_pages = self.scan.group_pages;
             for site in sites {
                 let cite = citation(site, &tags)?;
                 doc.inventory.citations.push(Field {
@@ -124,6 +125,7 @@ impl Draft {
             parts: original,
             concealed: self.scan.concealed,
         });
+        result.inventory.group_pages = self.scan.group_pages;
         result.verify()?;
         if result.inventory.citations.len() != sites.len() {
             return Err(BAD);

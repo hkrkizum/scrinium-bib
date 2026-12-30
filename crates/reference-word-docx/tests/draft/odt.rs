@@ -489,3 +489,26 @@ fn odt_approved_aliases_keep_one_work_and_two_positions() -> Test {
     }
     Ok(())
 }
+
+#[test]
+fn odt_grouped_pages_stay_attached_to_individual_works() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("group.odt");
+    let output = dir.path().join("formatted.odt");
+    let catalog = reference_citation::catalog::Catalog::open(dir.path().join("styles"))?;
+    let style = catalog.resolve("http://www.zotero.org/styles/apa")?;
+    odt(
+        &path,
+        "<t:p>[[cite:Alias-A, p. 123; B, pp. 456-459]]</t:p>",
+        &[],
+    )?;
+    let doc = Draft::open(&path)?.bind(&binding::library()?)?;
+    let layout = Review::read(doc.inventory())?.render(&style, "en-US")?;
+    doc.submission_rendered_copy(&output, &layout.rendered)?;
+    let displayed = Draft::preview(&output)?.1.remove(0).text;
+    assert!(
+        displayed.contains("123") && displayed.contains("456") && displayed.contains("459"),
+        "{displayed}"
+    );
+    Ok(())
+}

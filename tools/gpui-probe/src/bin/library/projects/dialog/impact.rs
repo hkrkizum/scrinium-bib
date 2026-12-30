@@ -39,7 +39,16 @@ fn marks(draft: &Draft, paragraphs: &[Paragraph]) -> Vec<Mark> {
             .iter()
             .map(|(r, n)| {
                 let site = &draft.sites()[*n];
-                let mut text = site.keys.join("; ");
+                let mut text = if let Some(pages) = draft.group_pages(*n) {
+                    site.keys
+                        .iter()
+                        .zip(pages)
+                        .map(|(key, page)| format!("{key}, {page}"))
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                } else {
+                    site.keys.join("; ")
+                };
                 if let Some(page) = &site.page {
                     text.push_str(", ");
                     text.push_str(page);

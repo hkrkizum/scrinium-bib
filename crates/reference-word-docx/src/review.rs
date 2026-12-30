@@ -59,6 +59,7 @@ pub struct Review {
     /// Last saved style, if this is a Scrinium CSL copy.
     pub previous: Option<Revision>,
     sites: Vec<Citation>,
+    group_pages: BTreeMap<usize, Vec<String>>,
     works: BTreeMap<String, Work>,
 }
 
@@ -146,6 +147,7 @@ impl Review {
         Ok(Self {
             references,
             previous,
+            group_pages: doc.group_pages.clone(),
             sites,
             works,
         })
@@ -171,13 +173,18 @@ impl Review {
             if site.tags.len() > 1 && page.is_some() {
                 return Err(Issue::GroupPage);
             }
+            let pages = self.group_pages.get(&position);
+            if pages.is_some_and(|p| p.len() != site.tags.len() || p.len() < 2) {
+                return Err(Issue::GroupPage);
+            }
             let group = site
                 .tags
                 .iter()
-                .map(|t| {
+                .enumerate()
+                .map(|(i, t)| {
                     Ok(Cite {
                         id: *ids.get(t).ok_or(Issue::Source)?,
-                        page: page.clone(),
+                        page: pages.map(|p| p[i].clone()).or_else(|| page.clone()),
                     })
                 })
                 .collect::<Result<Vec<_>, _>>()?;

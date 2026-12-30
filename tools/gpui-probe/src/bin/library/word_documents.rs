@@ -258,6 +258,8 @@ fn prepare(
                 report.push(
                     label(if doc.is_odt() {
                         "odt-info"
+                    } else if !info.group_pages.is_empty() {
+                        "per-work-pages"
                     } else {
                         "draft-info"
                     })
@@ -278,6 +280,8 @@ fn prepare(
             }
             if doc.is_odt() {
                 allowed.extend([Output::Odt, Output::Pdf]);
+            } else if !info.group_pages.is_empty() {
+                allowed.extend([Output::Submission, Output::Pdf]);
             } else {
                 allowed.push(Output::Csl);
                 if binding.is_some() {

@@ -73,6 +73,9 @@ pub struct Inventory {
     pub sources: Vec<String>,
     /// Application-owned public snapshot for reformatting on another computer.
     pub state: Option<String>,
+    /// Draft-only per-work pages keyed by zero-based citation position.
+    /// Native Word fields cannot represent more than one page locator.
+    pub group_pages: std::collections::BTreeMap<usize, Vec<String>>,
 }
 
 /// One text span in a preformatted CSL result.
@@ -154,7 +157,7 @@ impl Document {
     }
 
     fn require_word(&self) -> Result<()> {
-        if self.is_odt() {
+        if self.is_odt() || !self.inventory.group_pages.is_empty() {
             return Err(Error::Unsupported);
         }
         Ok(())
@@ -205,7 +208,14 @@ impl Document {
     /// Check source ownership, revision chains and prior locked results.
     pub fn verify(&self) -> Result<()> {
         let info = &self.inventory;
-        if info.citations.is_empty() {
+        // Never silently coalesce pages when two aliases resolve to a single tag.
+        if info.citations.is_empty()
+            || info.group_pages.iter().any(|(&index, pages)| {
+                info.citations
+                    .get(index)
+                    .is_none_or(|site| site.tags.len() != pages.len())
+            })
+        {
             return Err(Error::Unresolved);
         }
         let mut records = info

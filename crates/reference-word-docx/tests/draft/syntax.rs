@@ -238,3 +238,61 @@ fn removing_hidden_text_cannot_create_a_marker_in_a_header() -> Test {
     assert!(Draft::preview_with(&path, &Syntax::Pandoc).is_ok());
     Ok(())
 }
+
+#[test]
+fn per_work_pages_survive_the_entire_group_in_frozen_copies() -> Test {
+    use reference_citation::catalog::Catalog;
+    use reference_word_docx::review::{Issue, Review};
+    use std::collections::HashMap;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("group.docx");
+    let data = binding::library()?;
+    let catalog = Catalog::open(dir.path().join("styles"))?;
+    let apa = catalog.resolve("http://www.zotero.org/styles/apa")?;
+    let nlm = catalog.resolve(binding::NLM)?;
+    for (index, (syntax, marker)) in [
+        (Syntax::Standard, "[[cite:Alias-A, p. 123; B, pp. 456-459]]"),
+        (Syntax::Pandoc, "[@Alias-A, p. 123; @B, pp. 456-459]"),
+        (custom("{{", "}}"), "{{Alias-A, p. 123; B, pp. 456-459}}"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        draft(&path, &paragraph(marker), &[])?;
+        let doc = Draft::open_with(&path, &syntax)?.bind(&data)?;
+        let review = Review::read(doc.inventory())?;
+        let layout = review.render(&apa, "en-US")?;
+        assert!(matches!(
+            review.render(&nlm, "en-US"),
+            Err(Issue::HiddenPage)
+        ));
+        let destination = dir.path().join(format!("submission{index}.docx"));
+        assert_eq!(
+            doc.word_standard_copy(&destination),
+            Err(Error::Unsupported)
+        );
+        assert_eq!(
+            doc.word_rendered_copy(&destination, &layout.rendered),
+            Err(Error::Unsupported)
+        );
+        assert_eq!(
+            doc.csl_copy(&destination, &layout.rendered, &layout.snapshot),
+            Err(Error::Unsupported)
+        );
+        assert!(!destination.exists());
+        doc.submission_rendered_copy(&destination, &layout.rendered)?;
+        let displayed = Draft::preview(&destination)?.1.remove(0).text;
+        assert!(
+            displayed.contains("123") && displayed.contains("456") && displayed.contains("459"),
+            "{displayed}"
+        );
+        assert!(!displayed.contains("Alias-A"));
+    }
+    let aliases = HashMap::from([("Old".into(), "Alias-A".into())]);
+    draft(&path, &paragraph("[[cite:Old, p. 2; Alias-A, p. 3]]"), &[])?;
+    assert!(matches!(
+        Draft::open(&path)?.bind_with_aliases(&data, &aliases),
+        Err(Error::Unresolved)
+    ));
+    Ok(())
+}

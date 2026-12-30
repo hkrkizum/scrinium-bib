@@ -41,6 +41,12 @@ pub struct Draft {
 }
 
 impl Draft {
+    /// Per-work page locators for a group in reading order. A single work
+    /// still exposes its page directly through the site's page field.
+    pub fn group_pages(&self, index: usize) -> Option<&[String]> {
+        self.scan.group_pages.get(&index).map(Vec::as_slice)
+    }
+
     /// Inspect project markers without starting Word or opening a library.
     pub fn open(path: &Path) -> Result<Self> {
         Self::open_with(path, &Syntax::Standard)
@@ -178,6 +184,7 @@ pub(super) fn mask_concealed(parts: &mut Parts) -> Result<()> {
 #[derive(Default)]
 pub(super) struct Scan {
     sites: Vec<Site>,
+    group_pages: std::collections::BTreeMap<usize, Vec<String>>,
     cuts: Vec<Cut>,
     issues: usize,
     concealed: bool,
