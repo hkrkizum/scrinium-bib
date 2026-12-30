@@ -84,7 +84,7 @@ pub fn valid_quarto_key(key: &str) -> bool {
 /// manuscript placeholders. Keep the literal spelling of existing keys in
 /// the library even when an output-only alias is needed.
 pub fn portable_citation_key(key: &str) -> bool {
-    key.len() <= 1024 && valid_quarto_key(key) && !key.contains(['#', '%', '$', '&', '~'])
+    valid_quarto_key(key) && !key.contains(['#', '%', '$', '&', '~'])
 }
 
 /// A single occurrence of a bibliographic field in source order.

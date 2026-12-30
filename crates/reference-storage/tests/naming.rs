@@ -339,7 +339,7 @@ fn imported_japanese_authors_share_the_registration_rule_and_reserve_keys() -> T
 #[test]
 fn generated_stems_and_duplicate_suffixes_remain_portable() -> TestResult {
     let dir = tempfile::tempdir()?;
-    let mut library = Library::new(SqliteStore::open(&dir.path().join("db"))?);
+    let mut library = Library::new(SqliteStore::open(dir.path().join("db"))?);
     let mut work = fixtures()?[0].bibliography();
     for (name, template) in [
         ("U.S. Department of Health", "{author}{year}"),
