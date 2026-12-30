@@ -468,3 +468,24 @@ fn odt_explicit_spaces_and_tabs_preserve_offsets_and_order_after_publication() -
     assert_eq!(lines[0].text, "\u{8ad6}   \t(1)   \t(2)");
     Ok(())
 }
+
+#[test]
+fn odt_approved_aliases_keep_one_work_and_two_positions() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("draft.odt");
+    let aliases = std::collections::HashMap::from([("Old".into(), "Alias-A".into())]);
+    let catalog = reference_citation::catalog::Catalog::open(dir.path().join("styles"))?;
+    let style = catalog.resolve(binding::NLM)?;
+    for second in ["Old", "Alias-A"] {
+        let body = format!("<t:p>[[cite:Old]] [[cite:{second}]]</t:p>");
+        odt(&path, &body, &[])?;
+        let doc = Draft::open(&path)?.bind_with_aliases(&binding::library()?, &aliases)?;
+        let review = Review::read(doc.inventory())?;
+        assert_eq!(review.references.len(), 1);
+        let rendered = review.render(&style, "en-US")?.rendered;
+        assert_eq!(rendered.bibliography.len(), 1);
+        assert_eq!(rendered.citations.len(), 2);
+        assert_eq!(rendered.citations[0], rendered.citations[1]);
+    }
+    Ok(())
+}
