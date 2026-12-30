@@ -258,3 +258,57 @@ mod odt;
 
 #[path = "draft/syntax.rs"]
 mod syntax;
+
+#[test]
+fn privacy_flags_report_property_categories_without_echoing_values_or_changing_files() -> Test {
+    use reference_word_docx::{Document, PrivacyField::*};
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("source.docx");
+    let core = r#"<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator>Private Alice</dc:creator><cp:lastModifiedBy>Private Bob</cp:lastModifiedBy></cp:coreProperties>"#;
+    let app = r#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Company>Private company</Company></Properties>"#;
+    draft(
+        &path,
+        &paragraph("[[cite:Alias-A]]"),
+        &[
+            ("docProps/core.xml", core),
+            ("docProps/app.xml", app),
+            ("docProps/thumbnail.jpeg", "private pixels"),
+        ],
+    )?;
+    let original = fs::read(&path)?;
+    let expected = vec![Creator, LastEditor, Company, Thumbnail];
+    assert_eq!(Document::open(&path)?.privacy_fields()?, expected);
+    assert_eq!(
+        Draft::open(&path)?
+            .bind(&binding::library()?)?
+            .privacy_fields()?,
+        expected
+    );
+    assert_eq!(fs::read(&path)?, original);
+    Ok(())
+}
+
+#[test]
+fn privacy_flags_ignore_blanks_unrelated_xml_and_body_images() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("source.docx");
+    let core = r#"<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator> &#x20; </dc:creator><cp:lastModifiedBy/><creator>other namespace</creator></cp:coreProperties>"#;
+    draft(
+        &path,
+        &paragraph("Company"),
+        &[
+            ("docProps/core.xml", core),
+            ("word/media/thumbnail.png", "image"),
+            (
+                "extra.xml",
+                r#"<dc:creator xmlns:dc="http://purl.org/dc/elements/1.1/">private</dc:creator>"#,
+            ),
+        ],
+    )?;
+    assert!(
+        reference_word_docx::Document::open(&path)?
+            .privacy_fields()?
+            .is_empty()
+    );
+    Ok(())
+}

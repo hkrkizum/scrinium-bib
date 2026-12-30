@@ -4,6 +4,8 @@ pub mod draft;
 mod fields;
 mod odt;
 mod package;
+mod privacy;
+pub use self::privacy::PrivacyField;
 pub mod review;
 mod state;
 

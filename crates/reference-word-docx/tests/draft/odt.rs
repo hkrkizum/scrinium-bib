@@ -512,3 +512,24 @@ fn odt_grouped_pages_stay_attached_to_individual_works() -> Test {
     );
     Ok(())
 }
+
+#[test]
+fn odt_privacy_flags_distinguish_first_and_last_author_and_custom_metadata() -> Test {
+    use reference_word_docx::PrivacyField::*;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("source.odt");
+    let meta = format!(
+        r#"<o:document-meta xmlns:o="{O}" xmlns:m="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" xmlns:dc="http://purl.org/dc/elements/1.1/"><o:meta><m:initial-creator>Private Alice</m:initial-creator><dc:creator>Private Bob</dc:creator><m:user-defined m:name="Department">Private dept</m:user-defined><m:user-defined m:name="Company">Private office</m:user-defined></o:meta></o:document-meta>"#
+    );
+    odt(
+        &path,
+        "<t:p>[[cite:Alias-A]]</t:p>",
+        &[("meta.xml", &meta), ("Thumbnails/thumbnail.png", "image")],
+    )?;
+    let bound = Draft::open(&path)?.bind(&binding::library()?)?;
+    assert_eq!(
+        bound.privacy_fields()?,
+        vec![Creator, LastEditor, Company, CustomProperty, Thumbnail]
+    );
+    Ok(())
+}

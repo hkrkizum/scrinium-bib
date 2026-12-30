@@ -9,7 +9,7 @@ use reference_citation::{
     quarto::{self, Export, Format},
 };
 use reference_word_docx::{
-    Document, Error, Run,
+    Document, Error, PrivacyField, Run,
     draft::Proof,
     review::{Issue, Layout, Review},
 };
@@ -176,6 +176,25 @@ pub(crate) fn inspect(path: &Path, style: &str, locale: &str) -> Result<Preview>
     prepare(doc, style, locale, None)
 }
 
+fn privacy_notice(fields: &[PrivacyField]) -> Option<String> {
+    if fields.is_empty() {
+        return None;
+    }
+    let names = fields
+        .iter()
+        .map(|field| {
+            label(match field {
+                PrivacyField::Creator => "privacy-creator",
+                PrivacyField::LastEditor => "privacy-editor",
+                PrivacyField::Company => "privacy-company",
+                PrivacyField::CustomProperty => "privacy-custom",
+                PrivacyField::Thumbnail => "privacy-thumbnail",
+            })
+        })
+        .collect::<Vec<_>>();
+    Some(format!("{} {}", label("privacy"), names.join(" / ")))
+}
+
 fn prepare(
     doc: Document,
     style: &str,
@@ -190,7 +209,12 @@ fn prepare(
             .map(|b| b.text.clone())
             .unwrap_or_default(),
     );
+    let mut report = Vec::new();
+    if let Some(note) = privacy_notice(&doc.privacy_fields().map_err(message)?) {
+        report.push(note);
+    }
     if let Err(error) = doc.verify_for_formatting() {
+        report.push(message(error).into());
         let after = diagnose(info, error);
         let counts = (
             info.citations.len(),
@@ -206,7 +230,7 @@ fn prepare(
             before,
             after,
             counts,
-            report: message(error).into(),
+            report: report.join("\n"),
             allowed: vec![],
             doc: Some(doc),
             draft: false,
@@ -216,7 +240,6 @@ fn prepare(
     }
     let review = Review::read(info).map_err(issue)?;
     let counts = (info.citations.len(), review.references.len());
-    let mut report = Vec::new();
     let mut allowed = Vec::new();
     if binding.is_none() {
         if let Some(previous) = &review.previous {
@@ -449,6 +472,21 @@ pub(crate) fn exercise(path: &Path, dir: &Path) -> Result<()> {
 mod tests {
     use super::*;
     use reference_word_docx::{Field, Inventory};
+    #[test]
+    fn privacy_diagnostics_identify_detected_fields_only() {
+        assert_eq!(privacy_notice(&[]), None);
+        let fields = [PrivacyField::Creator, PrivacyField::Thumbnail];
+        assert_eq!(
+            privacy_notice(&fields),
+            Some(format!(
+                "{} {} / {}",
+                label("privacy"),
+                label("privacy-creator"),
+                label("privacy-thumbnail")
+            ))
+        );
+    }
+
     #[test]
     fn diagnostics_give_the_site_and_tag_without_echoing_manuscript_text() {
         let doc = Inventory {
