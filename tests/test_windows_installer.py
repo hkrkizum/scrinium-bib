@@ -67,6 +67,7 @@ def exercise(setup, package):
             for field, expected in (
                 ("DisplayName", NAME),
                 ("DisplayVersion", version),
+                ("NumericVersion", version.split("-")[0] + ".0"),
                 ("UninstallString", f'"{uninstall}"'),
             ):
                 require(

@@ -38,7 +38,8 @@ Function .onInit
         Abort
     ${EndIf}
     SetRegView 64
-    ReadRegStr $0 HKCU "${ARP}" "DisplayVersion"
+    ; Compare only the numeric core. A release must replace its RC build.
+    ReadRegStr $0 HKCU "${ARP}" "NumericVersion"
     ${If} $0 == ""
         IfFileExists "${DEST}\${APP}" conflict
         IfFileExists "${DEST}\uninstall.exe" conflict
@@ -48,7 +49,7 @@ conflict:
         MessageBox MB_ICONSTOP|MB_OK "A file already exists at the installation location." /SD IDOK
         Abort
     ${EndIf}
-    ${VersionCompare} "$0" "${VERSION}" $1
+    ${VersionCompare} "$0" "${PRODUCT_VERSION}" $1
     ${If} $1 == 1
         MessageBox MB_ICONSTOP|MB_OK "A newer Scrinium Bib version is installed." /SD IDOK
         Abort
@@ -73,6 +74,7 @@ Section "Application"
     CreateShortcut "${MENU}" "${DEST}\${APP}"
     WriteRegStr HKCU "${ARP}" "DisplayName" "${PRODUCT}"
     WriteRegStr HKCU "${ARP}" "DisplayVersion" "${VERSION}"
+    WriteRegStr HKCU "${ARP}" "NumericVersion" "${PRODUCT_VERSION}"
     WriteRegStr HKCU "${ARP}" "Publisher" "Scrinium Bib contributors"
     WriteRegStr HKCU "${ARP}" "InstallLocation" "${DEST}"
     WriteRegStr HKCU "${ARP}" "DisplayIcon" "${DEST}\${APP}"
