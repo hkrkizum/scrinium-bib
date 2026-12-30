@@ -49,6 +49,7 @@ external_allow = [
   "dirs",
   "flate2",
   "fs4",
+  "craft_odf",
   "getrandom",
   "time",
   "sha2",
@@ -88,6 +89,7 @@ external_allow = [
   "reference_import",
   "regex",
   "rusqlite",
+  "same_file",
   "serde",
   "serde_json",
   "sha2",
@@ -180,7 +182,6 @@ dependency_mode = "opt-in"
 external_allow = [
   "reference_domain",
   "reference_word",
-  "reference_word_docx",
   "reference_citation",
   "serde",
   "serde_json",
@@ -192,4 +193,146 @@ external_allow = [
 ]
 external_mode = "opt-in"
 name = "word-docx"
-paths = ["crates/reference-word-docx/**"]
+paths = ["crates/reference-word-docx/src/**"]
+
+# Build, benchmark and comparison dependencies stay out of production layers.
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["embed_resource"]
+external_mode   = "opt-in"
+name            = "library-build"
+paths           = ["crates/scrinium-bib/build.rs"]
+
+[[layers]]
+allow = ["domain", "application", "storage", "citation"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_application",
+  "reference_domain",
+  "reference_citation",
+  "reference_storage",
+  "tempfile",
+]
+external_mode = "opt-in"
+name = "library-bench"
+paths = ["crates/scrinium-bib/examples/**"]
+
+[[layers]]
+allow           = ["word-docx"]
+dependency_mode = "opt-in"
+external_allow  = ["craft_docx", "reference_word_docx"]
+external_mode   = "opt-in"
+name            = "docx-compare"
+paths           = ["crates/docx-compare/src/**"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["pdf_compare", "hayro", "pdfium_render", "serde_json"]
+external_mode   = "opt-in"
+name            = "pdf-compare"
+paths           = ["crates/pdf-compare/src/**"]
+
+
+# Test imports include local modules and enums treated as external by Mille.
+[[layers]]
+allow           = ["domain"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain", "serde", "serde_json"]
+external_mode   = "opt-in"
+name            = "fixtures"
+paths           = ["tests/fixtures/**"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["zbus"]
+external_mode   = "opt-in"
+name            = "library-tests"
+paths           = ["crates/scrinium-bib/tests/**"]
+
+[[layers]]
+allow           = ["domain"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain"]
+external_mode   = "opt-in"
+name            = "domain-tests"
+paths           = ["crates/reference-domain/tests/**"]
+
+[[layers]]
+allow = ["domain", "citation", "import", "fixtures"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_domain",
+  "reference_citation",
+  "reference_import",
+  "hayagriva",
+  "roxmltree",
+  "serde_json",
+  "tempfile",
+  "references",
+]
+external_mode = "opt-in"
+name = "citation-tests"
+paths = [
+  "crates/reference-citation/tests/**",
+  "crates/reference-citation/examples/**",
+]
+
+[[layers]]
+allow           = ["domain", "import"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain", "reference_import", "common"]
+external_mode   = "opt-in"
+name            = "import-tests"
+paths           = ["crates/reference-import/tests/**"]
+
+[[layers]]
+allow = ["domain", "application", "import", "storage", "fixtures"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_application",
+  "reference_domain",
+  "reference_import",
+  "reference_storage",
+  "rusqlite",
+  "sha2",
+  "tempfile",
+  "time",
+  "zip",
+  "references",
+  "support",
+  "transfer",
+  "SearchFilter",
+  "SortColumn",
+  "SortDirection",
+]
+external_mode = "opt-in"
+name = "storage-tests"
+paths = ["crates/reference-storage/tests/**"]
+
+[[layers]]
+allow           = ["domain", "word"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain", "reference_word"]
+external_mode   = "opt-in"
+name            = "word-tests"
+paths           = ["crates/reference-word/tests/**"]
+
+[[layers]]
+allow = ["domain", "word", "word-docx", "citation"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_word",
+  "reference_word_docx",
+  "reference_domain",
+  "reference_citation",
+  "roxmltree",
+  "serde_json",
+  "tempfile",
+  "zip",
+]
+external_mode = "opt-in"
+name = "word-docx-tests"
+paths = ["crates/reference-word-docx/tests/**"]

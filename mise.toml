@@ -254,9 +254,14 @@ run = [
 hide = true
 run  = "cargo clippy --locked --workspace --all-targets -- -D warnings"
 
+[tasks."lint:coverage"]
+description = "Check Mille coverage and reconcile direct dependencies with Cargo"
+run         = "python3 -B tests/test_architecture.py"
+
 [tasks."lint:architecture"]
-hide = true
-run  = "mille check --fail-on warning"
+depends = ["lint:coverage"]
+hide    = true
+run     = "mille check --fail-on warning"
 
 [tasks."lint:nu"]
 hide = true
