@@ -549,3 +549,82 @@ fn relink_refuses_redirected_managed_path_even_when_it_looks_missing() -> TestRe
     assert_eq!(fs::read(&source)?, PDF);
     Ok(())
 }
+
+#[test]
+fn edited_copy_blocks_detach_and_permanent_deletion_even_if_length_matches() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db.sqlite");
+    let (mut store, work) = seeded(&path)?;
+    let source = dir.path().join("source.pdf");
+    fs::write(&source, PDF)?;
+    let copy = store.attach(work, &source, Role::Main, Mode::Managed)?;
+    let edited = b"%PDF-1.5\nedit\n%%EOF\n";
+    assert_eq!(edited.len(), PDF.len());
+    fs::write(&copy.path, edited)?;
+    assert!(store.remove_attachment(&copy).is_err());
+    store.move_to_trash(&[work])?;
+    let db = Connection::open(&path)?;
+    let receipt = db.query_row("SELECT id FROM trash WHERE work_id=?1", [work.0], |r| {
+        Ok(TrashEntry {
+            work_id: work,
+            id: r.get(0)?,
+        })
+    })?;
+    assert!(store.delete_permanently(&[receipt]).is_err());
+    store.restore(&[receipt])?;
+    assert_eq!(store.pending_attachment_cleanup()?, 0);
+    assert_eq!(fs::read(&copy.path)?, edited);
+    assert_eq!(store.attachments(work)?, std::slice::from_ref(&copy));
+    let renewed = store.refresh_if_unchanged(&copy)?;
+    store.remove_attachment(&renewed)?;
+    assert!(!copy.path.exists());
+    Ok(())
+}
+
+#[test]
+fn legacy_job_without_a_recorded_digest_does_not_authorize_deletion() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db.sqlite");
+    let (mut store, work) = seeded(&path)?;
+    let source = dir.path().join("source.pdf");
+    fs::write(&source, PDF)?;
+    let copy = store.attach(work, &source, Role::Main, Mode::Managed)?;
+    let db = Connection::open(&path)?;
+    db.execute_batch(
+        "INSERT INTO attachment_cleanup SELECT path FROM attachments; DELETE FROM attachments",
+    )?;
+    let reopened = SqliteStore::open_existing(&path)?;
+    assert_eq!(reopened.pending_attachment_cleanup()?, 1);
+    assert_eq!(fs::read(copy.path)?, PDF);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn retry_after_restart_preserves_edited_copy_until_original_returns() -> TestResult {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db.sqlite");
+    let (mut store, work) = seeded(&path)?;
+    let source = dir.path().join("source.pdf");
+    fs::write(&source, PDF)?;
+    let copy = store.attach(work, &source, Role::Main, Mode::Managed)?;
+    let parent = copy.path.parent().ok_or("missing parent")?;
+    let prior = fs::metadata(parent)?.permissions();
+    fs::set_permissions(parent, fs::Permissions::from_mode(0o555))?;
+    let removal = store.remove_attachment(&copy);
+    fs::set_permissions(parent, prior)?;
+    removal?;
+    assert_eq!(store.pending_attachment_cleanup()?, 1);
+    fs::write(&copy.path, b"edited")?;
+    let reopened = SqliteStore::open_existing(&path)?;
+    assert_eq!(reopened.pending_attachment_cleanup()?, 1);
+    assert_eq!(fs::read(&copy.path)?, b"edited");
+    fs::write(&copy.path, PDF)?;
+    assert_eq!(
+        SqliteStore::open_existing(&path)?.pending_attachment_cleanup()?,
+        0
+    );
+    assert!(!copy.path.exists());
+    Ok(())
+}
