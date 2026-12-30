@@ -39,7 +39,7 @@ record-applied	出力時のスタイル・版・言語
 record-block	要修正・作業用
 record-clear	照合範囲内に未解決の引用はありません
 record-metadata	文書属性の確認が必要です。投稿前に作成者情報を点検してください。
-record-conflicts	要確認・DOI と URL
+record-conflicts	要確認・DOI と URL（認証情報を含む可能性がある URL は除外）
 record-output-error	選択した生成物が現在の原稿・文献と対応していません。出力し直してください。
 record-effective	生成物または実際の適用スタイルが変わりました。
 record-warning-change	警告の内容が変わりました。
