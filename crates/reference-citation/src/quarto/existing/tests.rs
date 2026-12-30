@@ -125,3 +125,35 @@ fn length_limits_and_invalid_offsets_fail_without_truncating_input() {
     assert!(keys(BibLaTex, &huge).is_err());
     assert!(merge(BibTex, "", &huge).is_err());
 }
+
+#[test]
+fn integrity_csl_aliases_reserve_keys_but_are_not_exportable_ids() -> Result<()> {
+    let source = r#"[{"type":"book","id":"NewA","other-ids":"OldA OldB"}]"#;
+    assert_eq!(keys(CslJson, source)?, ["NewA"]);
+    assert_eq!(
+        keys(CslJson, &merge(CslJson, source, EXTRA)?)?,
+        ["NewA", "second"]
+    );
+    for id in ["OldA", "OldB", "NewA"] {
+        let added = EXTRA.replace("second", id);
+        assert!(merge(CslJson, source, &added).is_err(), "{id}");
+        assert!(merge(CslJson, &added, source).is_err(), "{id}");
+    }
+    for aliases in ["NewA", "OldA OldA", "fig-1", "@bad"] {
+        assert!(keys(CslJson, &source.replace("OldA OldB", aliases)).is_err());
+    }
+    for unsupported in ["[]", "null", "123", "{}"] {
+        assert!(keys(CslJson, &source.replace("\"OldA OldB\"", unsupported)).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn integrity_case_variants_of_other_ids_cannot_evade_collision_checks() -> Result<()> {
+    let source = r#"[{"type":"book","id":"NewA","OtHeR-IDs":"OldA second"}]"#;
+    assert_eq!(keys(CslJson, source)?, ["NewA"]);
+    assert!(merge(CslJson, source, EXTRA).is_err());
+    let duplicate = source.replace(r#""OtHeR-IDs""#, r#""other-ids":"legacy","OtHeR-IDs""#);
+    assert!(keys(CslJson, &duplicate).is_err());
+    Ok(())
+}

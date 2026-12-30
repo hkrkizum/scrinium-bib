@@ -7,7 +7,10 @@ mod tests;
 
 use super::{Format, valid_key};
 use crate::{Error, Result};
-use serde::Deserialize;
+use serde::{
+    Deserialize,
+    de::{self, Error as _},
+};
 use std::collections::HashSet;
 
 /// Upper bound on both the source and the combined UTF-8 bibliography.
@@ -46,29 +49,81 @@ impl Entries {
         if source.contains('\0') {
             return Err(invalid());
         }
-        let collect = |key: String| {
-            if self.ordered.len() >= MAX_RECORDS
+        let mut collect = |key: String, primary: bool| {
+            if self.seen.len() >= MAX_RECORDS
                 || !valid_key(&key)
                 || (format != Format::CslJson && key.contains(['#', '%', '$', '&', '~']))
                 || !self.seen.insert(format.comparable_key(&key).into_owned())
             {
                 return Err(invalid());
             }
-            self.ordered.push(key);
+            if primary {
+                self.ordered.push(key);
+            }
             Ok(())
         };
         match format {
             Format::CslJson => read_json(source, collect),
-            Format::BibTex | Format::BibLaTex => bib::read(without_bom(source), collect),
+            Format::BibTex | Format::BibLaTex => {
+                bib::read(without_bom(source), |key| collect(key, true))
+            }
         }
     }
 }
 
-#[derive(Deserialize)]
 struct Record {
     id: Id,
-    #[serde(rename = "type")]
-    kind: String,
+    aliases: String,
+}
+
+// Pandoc folds CSL variable names such as Other-Ids to lower case.
+// Read each key once, including duplicates, without buffering unknown values.
+impl<'de> Deserialize<'de> for Record {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
+        struct Fields;
+        impl<'de> de::Visitor<'de> for Fields {
+            type Value = Record;
+
+            fn expecting(&self, fmt: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                fmt.write_str("CSL JSON record")
+            }
+
+            fn visit_map<A: de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> std::result::Result<Record, A::Error> {
+                let mut id = None;
+                let mut kind = None;
+                let mut aliases = None;
+                while let Some(key) = map.next_key::<String>()? {
+                    if key == "id" && id.is_none() {
+                        id = Some(map.next_value()?);
+                    } else if key == "type" && kind.is_none() {
+                        kind = Some(map.next_value::<String>()?);
+                    } else if key.eq_ignore_ascii_case("other-ids") && aliases.is_none() {
+                        aliases = Some(map.next_value::<String>()?);
+                    } else if ["id", "type", "other-ids"]
+                        .iter()
+                        .any(|field| field.eq_ignore_ascii_case(&key))
+                    {
+                        return Err(A::Error::custom("ambiguous record field"));
+                    } else {
+                        map.next_value::<de::IgnoredAny>()?;
+                    }
+                }
+                if kind.is_none_or(|s| s.trim().is_empty()) {
+                    return Err(A::Error::missing_field("type"));
+                }
+                Ok(Record {
+                    id: id.ok_or_else(|| A::Error::missing_field("id"))?,
+                    aliases: aliases.unwrap_or_default(),
+                })
+            }
+        }
+        deserializer.deserialize_map(Fields)
+    }
 }
 
 #[derive(Deserialize)]
@@ -89,8 +144,8 @@ fn array(text: &str) -> Result<&str> {
 }
 
 // Decode one object at a time so a file full of small records cannot
-// allocate an unbounded vector. Derive rejects duplicate id and type fields.
-fn read_json(source: &str, mut collect: impl FnMut(String) -> Result<()>) -> Result<()> {
+// allocate an unbounded vector.
+fn read_json(source: &str, mut collect: impl FnMut(String, bool) -> Result<()>) -> Result<()> {
     let mut items = array(source)?.trim_start_matches(SPACE);
     if items.is_empty() {
         return Ok(());
@@ -101,13 +156,19 @@ fn read_json(source: &str, mut collect: impl FnMut(String) -> Result<()>) -> Res
         }
         let mut records = serde_json::Deserializer::from_str(items).into_iter::<Record>();
         let item = records.next().ok_or_else(invalid)?.map_err(|_| invalid())?;
-        if item.kind.trim().is_empty() {
-            return Err(invalid());
+        collect(
+            match item.id {
+                Id::Text(key) => key,
+                Id::Number(number) => number.to_string(),
+            },
+            true,
+        )?;
+        // Alias-only citations are not resolved consistently by citeproc.
+        // Reserve those names for collision checks without advertising them
+        // as independent, usable bibliography entries.
+        for alias in item.aliases.split_whitespace() {
+            collect(alias.into(), false)?;
         }
-        collect(match item.id {
-            Id::Text(key) => key,
-            Id::Number(number) => number.to_string(),
-        })?;
         items = items[records.byte_offset()..].trim_start_matches(SPACE);
         if items.is_empty() {
             return Ok(());
