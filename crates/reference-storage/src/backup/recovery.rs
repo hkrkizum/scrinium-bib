@@ -21,6 +21,14 @@ use crate::backup::{
 };
 use crate::{Result, SqliteStore, StorageError::Snapshot};
 
+// Never execute a trigger supplied by an archive while updating its private copy.
+fn staged_writer(database: &Path) -> Result<Connection> {
+    let db = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    db.pragma_update(None, "trusted_schema", false)?;
+    db.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER, false)?;
+    Ok(db)
+}
+
 pub(super) fn checked_pdf(path: &Path, sha: &str) -> Result<bool> {
     require_file(path)?;
     let mut header = [0; 5];
@@ -164,9 +172,7 @@ impl Archive {
         };
         // All changes are private to the copy. The original archive and any
         // live rescue library remain read-only through the entire operation.
-        let mut db = Connection::open_with_flags(&database, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-        db.pragma_update(None, "trusted_schema", false)?;
-        db.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER, false)?;
+        let mut db = staged_writer(&database)?;
         let tx = db.transaction()?;
         if commit {
             fs::create_dir(&managed)?;
@@ -285,7 +291,18 @@ impl SqliteStore {
         let target = std::path::absolute(target)?;
         let staged = stage_in_parent(&target)?;
         let actual = match archive {
-            Header::Legacy(m) => Self::stage_legacy(source, staged.path(), &m, options)?,
+            Header::Legacy(m) => {
+                let actual = Self::stage_legacy(source, staged.path(), &m, options)?;
+                // A v1 archive may include a modern retention token, including
+                // copies created when relocating a library. Fork only after
+                // verifying the unmodified image against its manifest.
+                let mut db = staged_writer(&staged.path().join(DATABASE))?;
+                let tx = db.transaction()?;
+                super::retention::fork(&tx)?;
+                crate::migration::verify_snapshot(&tx)?;
+                tx.commit()?;
+                actual
+            }
             Header::Current(a) => a.recover(source, staged.path(), options, true)?,
         };
         if let Some(review) = review {

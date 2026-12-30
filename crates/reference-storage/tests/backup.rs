@@ -189,3 +189,35 @@ fn linked_backup_contents_cannot_be_read_through_the_manifest() -> TestResult {
     assert!(SqliteStore::restore_from(backup, root.join("new")).is_err());
     Ok(())
 }
+
+#[test]
+fn reviewed_legacy_restore_forks_only_the_published_copy_on_each_round_trip() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let home = root.join("home");
+    fs::create_dir(&home)?;
+    let db = home.join("library.sqlite3");
+    let mut original = SqliteStore::open(&db)?;
+    let first = SqliteStore::retention_identity(&db)?;
+    let archive = root.join("archive");
+    let snap = original.backup_to(&archive)?;
+    let image = fs::read(&snap.database)?;
+    let options = reference_storage::RestoreOptions::default();
+    let review = SqliteStore::review_restore(&archive, &options)?;
+    assert!(SqliteStore::restore_reviewed(&archive, &home, &options, &review).is_err());
+    assert_eq!(SqliteStore::retention_identity(&db)?, first);
+    drop(original);
+    fs::rename(&home, root.join("prior"))?;
+    SqliteStore::restore_reviewed(&archive, &home, &options, &review)?;
+    let second = SqliteStore::retention_identity(&db)?;
+    assert_ne!(first, second);
+    assert_eq!(image, fs::read(&snap.database)?);
+    let moved = root.join("moved");
+    SqliteStore::open_existing(&db)?.backup_to(&moved)?;
+    fs::rename(&home, root.join("intermediate"))?;
+    SqliteStore::restore_from(&moved, &home)?;
+    let third = SqliteStore::retention_identity(&db)?;
+    assert_ne!(second, third);
+    assert_ne!(first, third);
+    Ok(())
+}
