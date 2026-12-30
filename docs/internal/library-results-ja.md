@@ -140,7 +140,7 @@ PDF の閲覧中は別に PDFium の子プロセスが 1 個動く。閲覧時�
 
 ### Windows での比較手順
 
-[PERF-03](rust_reference_manager_requirements_ja.md#7-性能目標と測定方法) の 150 MB は Windows の Private Working Set の目標である。上記の Linux の RSS から達成の可否は判断できない。同じ PC，解像度，表示倍率，ウィンドウサイズ，ライブラリで各版を別々に試す。比較対象の Scrinium Bib だけを起動し，取込と索引作成が完了してから文献を選び，PDF を閉じる。PowerShell で次を実行し，操作せずに約 60 秒待つ。
+[PERF-03](rust_reference_manager_requirements_ja.md#7-性能目標と測定方法) の当時の目標は Windows の Private Working Set で 150 MB。現在は通常使用時の中央値 250 MB が目安。上記の Linux の RSS から達成の可否は判断できない。同じ PC，解像度，表示倍率，ウィンドウサイズ，ライブラリで各版を別々に試す。比較対象の Scrinium Bib だけを起動し，取込と索引作成が完了してから文献を選び，PDF を閉じる。PowerShell で次を実行し，操作せずに約 60 秒待つ。
 
 ```powershell
 $samples = 1..60 | ForEach-Object {

@@ -4,7 +4,7 @@ Run in the desktop shell with the scrinium-bib executable to measure.
 When measuring a release build, add --fixture-binary PATH_TO_DEBUG_BUILD
 to create the test project with the debug-only draft exercise.
 Use --odt to measure Writer and --saves 30 to estimate the save p95.
-Use --pages 100 --cycles 10 --idle 60 to measure retention after repeated opens.
+Use --pages 100 --cycles 32 --idle 60 to measure retention after repeated opens.
 The timings are upper bounds that include input and screen capture overhead.
 No real library, desktop or clipboard is used. Only JSON records go to stdout.
 """
@@ -30,7 +30,7 @@ from test_word_drafts import exercise_drafts, write_draft
 SAMPLES = 3
 
 
-def anon_mib(pid):
+def anonymous_memory(pid):
     # /proc/task/*/children is not present on all kernels. PPid also covers
     # workers started by threads other than the application's main thread.
     values = [memory(pid)["worker_anon_mib"]]
@@ -40,7 +40,38 @@ def anon_mib(pid):
                 values.append(memory(status.parent.name)["worker_anon_mib"])
         except OSError:
             continue  # A process exited or its status is private.
-    return None if None in values else round(sum(values), 1)
+    return {
+        "app_mib": values[0],
+        "children": len(values) - 1,
+        "total_mib": None if None in values else round(sum(values), 1),
+    }
+
+
+def anon_mib(pid):
+    return anonymous_memory(pid)["total_mib"]
+
+
+def retention(samples, children):
+    """Describe RSS after warmup. A growth pattern alone cannot prove a leak."""
+    report = {"pattern": "insufficient", "children_after_close": any(children)}
+    if len(samples) < 16 or None in samples:
+        return report
+    # Ignore the first quarter: only the initial opening exercises zoom and saves.
+    n = len(samples)
+    blocks = [median(samples[n * i // 4 : n * (i + 1) // 4]) for i in range(1, 4)]
+    drift = blocks[-1] - blocks[0]
+    if max(blocks) - min(blocks) <= 2:
+        pattern = "stable"
+    elif blocks[0] < blocks[1] < blocks[2]:
+        pattern = "growing"
+    else:
+        pattern = "variable"
+    return {
+        **report,
+        "pattern": pattern,
+        "post_warmup_medians_mib": [round(x, 2) for x in blocks],
+        "tail_drift_mib": round(drift, 2),
+    }
 
 
 def sample(path, count, revised):
@@ -222,12 +253,18 @@ def open_preview(desktop, library):
     xdo("mousemove", "--window", preview, "21", "509")
 
 
-def exercise(desktop, path, count, save_count, cycles, idle):
+def exercise(desktop, path, count, save_count, cycles, idle, allocator_control):
     root = path.parent
     sample(path, count, False)
     check_page_count(desktop.binary, path, count)
+    env = {"SCRINIUM_CONFIG_DIR": str(root / "config")}
+    if allocator_control:
+        env["GLIBC_TUNABLES"] = (
+            "glibc.malloc.arena_max=2:glibc.malloc.trim_threshold=131072:"
+            "glibc.malloc.mmap_threshold=131072"
+        )
     with (
-        patch.dict(os.environ, SCRINIUM_CONFIG_DIR=str(root / "config")),
+        patch.dict(os.environ, env),
         desktop.start(path=root / "library.sqlite3"),
     ):
         library = desktop.window()
@@ -242,6 +279,7 @@ def exercise(desktop, path, count, save_count, cycles, idle):
                 desktop, path, count, screen(pixels, path.suffix == ".odt"), save_count
             )
         after = result["preview_anon_mib"]
+        result["allocator_control"] = env.get("GLIBC_TUNABLES")
         result["library_anon_mib"] = before
         result["anon_delta_mib"] = (
             round(after - before, 1) if None not in (before, after) else None
@@ -249,8 +287,8 @@ def exercise(desktop, path, count, save_count, cycles, idle):
         desktop.key("Escape")
         desktop.wait("closed", lambda: desktop.window() == library)
         sleep(1)
-        result["closed_anon_mib"] = anon_mib(desktop.app.pid)
-        closed = [result["closed_anon_mib"]]
+        observations = [anonymous_memory(desktop.app.pid)]
+        result["closed_anon_mib"] = observations[0]["total_mib"]
         for _ in range(1, cycles):
             sample(path, count, False)
             open_preview(desktop, library)
@@ -266,15 +304,32 @@ def exercise(desktop, path, count, save_count, cycles, idle):
             desktop.key("Escape")
             desktop.wait("closed again", lambda: desktop.window() == library)
             sleep(1)
-            closed.append(anon_mib(desktop.app.pid))
-        result["after_each_close_mib"] = closed
+            observations.append(anonymous_memory(desktop.app.pid))
+        result["after_each_close_mib"] = [o["total_mib"] for o in observations]
+        result["app_after_each_close_mib"] = [o["app_mib"] for o in observations]
+        result["children_after_each_close"] = [o["children"] for o in observations]
+        result["retention"] = retention(
+            result["app_after_each_close_mib"], result["children_after_each_close"]
+        )
         sleep(idle - 1)
         result["idle_after_close_s"] = idle
-        result["after_last_idle_mib"] = anon_mib(desktop.app.pid)
+        end = anonymous_memory(desktop.app.pid)
+        result["after_last_idle_mib"] = end["total_mib"]
+        result["after_last_idle_app_mib"] = end["app_mib"]
+        result["after_last_idle_children"] = end["children"]
     return result
 
 
-def run(binary, fixture_binary, native_odt, save_count, pages, cycles, idle):
+def run(
+    binary,
+    fixture_binary,
+    native_odt,
+    save_count,
+    pages,
+    cycles,
+    idle,
+    allocator_control,
+):
     desktop = Desktop(binary)
     root = Path.home() / "bench"
     with redirect_stdout(sys.stderr):
@@ -298,7 +353,17 @@ def run(binary, fixture_binary, native_odt, save_count, pages, cycles, idle):
         desktop.key("alt+m")
         for count in [pages] if pages else (10, 100):
             print(
-                json.dumps(exercise(desktop, path, count, save_count, cycles, idle)),
+                json.dumps(
+                    exercise(
+                        desktop,
+                        path,
+                        count,
+                        save_count,
+                        cycles,
+                        idle,
+                        allocator_control,
+                    )
+                ),
                 flush=True,
             )
 
@@ -313,6 +378,11 @@ if __name__ == "__main__":
     )
     parser.add_argument("--saves", type=int, default=SAMPLES)
     parser.add_argument("--odt", action="store_true")
+    parser.add_argument(
+        "--allocator-control",
+        action="store_true",
+        help="Compare with restricted glibc arenas and fixed trim and mmap thresholds",
+    )
     parser.add_argument("--pages", type=int, choices=(10, 100))
     parser.add_argument("--cycles", type=int, default=1)
     parser.add_argument("--idle", type=int, default=1)
@@ -333,6 +403,7 @@ if __name__ == "__main__":
                 args.pages,
                 args.cycles,
                 args.idle,
+                args.allocator_control,
             ),
             framebuffer=True,
             extra_args=(
@@ -346,6 +417,7 @@ if __name__ == "__main__":
                 str(args.idle),
                 *(["--pages", str(args.pages)] if args.pages else []),
                 *(["--odt"] if args.odt else []),
+                *(["--allocator-control"] if args.allocator_control else []),
             ),
         )
     )
