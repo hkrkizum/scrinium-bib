@@ -130,6 +130,56 @@ pub(crate) fn bare_doi(value: &str) -> &str {
     .unwrap_or(value)
 }
 
+// Export a single public link. Prefer a publisher link over a redundant
+// resolver. Do not allow an old resolver to override a corrected DOI in
+// styles that print the URL instead of the DOI.
+pub(crate) fn public_url<'a>(
+    work: &'a Bibliography,
+    warn: &mut impl FnMut(&str),
+) -> Option<&'a str> {
+    let doi = work.doi.as_deref().and_then(nonempty).map(bare_doi);
+    let mut publisher = None;
+    let mut resolver = None;
+    let mut invalid = false;
+    let mut conflict = false;
+    for value in Fields(work).values("url") {
+        let Ok(url) = url::Url::parse(value) else {
+            invalid = true;
+            continue;
+        };
+        if !matches!(url.scheme(), "http" | "https")
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || value.contains('\\')
+            || value.contains(char::is_control)
+        {
+            invalid = true;
+            continue;
+        }
+        match url.host_str().map(|host| host.trim_end_matches('.')) {
+            Some("doi.org" | "dx.doi.org") => {
+                if doi
+                    .is_some_and(|id| !url.path().trim_start_matches('/').eq_ignore_ascii_case(id))
+                {
+                    conflict = true;
+                } else {
+                    resolver.get_or_insert(value);
+                }
+            }
+            _ => {
+                publisher.get_or_insert(value);
+            }
+        }
+    }
+    if invalid {
+        warn("Unsafe or invalid URL");
+    }
+    if conflict {
+        warn("Conflicting DOI URL");
+    }
+    publisher.or(resolver)
+}
+
 /// Choose the most precise reliable publication date and identify its source.
 /// An absent key denotes the publication year on the work itself.
 pub(crate) fn publication_date(
@@ -208,12 +258,8 @@ fn publication(item: &mut Entry, fields: &Fields<'_>, warn: &mut impl FnMut(&str
             item.set_language(language);
         }
     }
-    if let Some(value) = fields.first("url") {
-        if let Ok(mut url) = value.parse::<QualifiedUrl>()
-            && matches!(url.value.scheme(), "https" | "http")
-            && url.value.username().is_empty()
-            && url.value.password().is_none()
-        {
+    if let Some(value) = public_url(work, warn) {
+        if let Ok(mut url) = value.parse::<QualifiedUrl>() {
             if let Some(raw) = fields.first("access-date") {
                 url.visit_date = dates::parse(raw);
                 if url.visit_date.is_none() {

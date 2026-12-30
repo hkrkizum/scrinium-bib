@@ -345,3 +345,64 @@ fn every_mapped_family_reaches_its_declared_csl_branch_without_private_notes() -
     }
     Ok(())
 }
+
+#[test]
+fn integrity_prefers_explicit_doi_and_keeps_independent_publisher_links() -> TestResult {
+    use reference_citation::quarto::{Format, prepare_as};
+    let publisher = "https://example.org/article/10.1000/new";
+    for stale in [
+        "https://doi.org/10.1000/old",
+        "http://DX.doi.org/10.1000/old",
+        "https://doi.org.:443/10.1000/old?query",
+    ] {
+        let mut r = reference(K::JournalArticle)?;
+        r.bibliography.doi = Some("doi:10.1000/new".into());
+        add(&mut r, "url", stale);
+        for keep_publisher in [false, true] {
+            if keep_publisher {
+                add(&mut r, "url", publisher);
+            }
+            let before = r.clone();
+            let mut warnings = Vec::new();
+            let item = entry(&r, &mut warnings)?;
+            assert_eq!(item.doi(), Some("10.1000/new"));
+            assert_eq!(
+                item.url().map(|u| u.value.as_str()),
+                keep_publisher.then_some(publisher)
+            );
+            assert!(warnings.iter().any(|w| w.message == "Conflicting DOI URL"));
+            for fmt in [Format::CslJson, Format::BibTex, Format::BibLaTex] {
+                let export = prepare_as(std::slice::from_ref(&r), fmt)?;
+                assert!(!export.content().contains("10.1000/old"));
+                assert!(export.content().contains("10.1000/new"));
+                assert_eq!(export.content().contains(publisher), keep_publisher);
+                assert!(
+                    export
+                        .warnings()
+                        .iter()
+                        .any(|w| w.message == "Conflicting DOI URL")
+                );
+            }
+            assert_eq!(r, before);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn integrity_preserves_matching_resolvers_and_distinct_hosts() -> TestResult {
+    let mut r = reference(K::JournalArticle)?;
+    r.bibliography.doi = Some("HTTPS://DOI.ORG/10.1000/NEW".into());
+    for url in [
+        "https://doi.org/10.1000/new",
+        "https://doi.org.example.org/10.1000/old",
+    ] {
+        r.bibliography.metadata.clear();
+        add(&mut r, "url", url);
+        let mut warnings = vec![];
+        let item = entry(&r, &mut warnings)?;
+        assert_eq!(item.url().map(|u| u.value.as_str()), Some(url));
+        assert!(!warnings.iter().any(|w| w.message.contains("Conflicting")));
+    }
+    Ok(())
+}
