@@ -568,3 +568,167 @@ fn author_citations_are_not_reported_as_unused_or_confused_with_email() -> io::R
     }
     Ok(())
 }
+
+#[test]
+fn detects_both_adjacent_citations_without_confusing_email_or_hyphenated_keys() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("paper.qmd");
+    fs::write(
+        &path,
+        concat!(
+            "---\nbibliography: refs.json\n---\n",
+            "@alpha-@Unknown and @alpha-@{beta} and [@alpha; -@beta].\n",
+            "@alpha-beta, [-@known] a-@example.org `@a-@b` $@c-@d$ <!-- @x-@y --> @fig-a\n",
+        ),
+    )?;
+    let report = super::check_project(
+        &[path],
+        &[
+            "alpha".into(),
+            "beta".into(),
+            "alpha-beta".into(),
+            "known".into(),
+        ],
+        &dir.path().join("refs.json"),
+    );
+    assert!(report.complete());
+    assert_eq!(report.missing, ["Unknown"]);
+    assert!(report.uncited.is_empty());
+    assert_eq!(
+        report
+            .occurrences
+            .iter()
+            .map(|hit| (hit.key.as_str(), hit.line))
+            .collect::<Vec<_>>(),
+        [
+            ("alpha", 4),
+            ("Unknown", 4),
+            ("alpha", 4),
+            ("beta", 4),
+            ("alpha", 4),
+            ("beta", 4),
+            ("alpha-beta", 5),
+            ("known", 5)
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn page_lists_span_multiple_lines_without_capturing_text_or_following_citations() -> io::Result<()>
+{
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("paper.qmd");
+    fs::write(
+        &path,
+        concat!(
+            "[@alpha, pp. 4,\n5,\n6; @beta,\n p.\n 9, private prose]\n",
+            "@alpha\r\n [pp. 6,\r\n 7,\r\n 8] 55\n[@other]",
+        ),
+    )?;
+    let report = check(&[path], &[]);
+    assert!(report.complete());
+    assert_eq!(
+        report
+            .occurrences
+            .iter()
+            .map(|hit| (hit.line, hit.locator.as_deref()))
+            .collect::<Vec<_>>(),
+        [
+            (1, Some("pp. 4, 5, 6")),
+            (3, Some("p. 9")),
+            (6, Some("pp. 6, 7, 8")),
+            (10, None)
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn never_confirm_a_truncated_multiline_locator() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("paper.qmd");
+    for locator in [
+        format!("{}5]", "4,\n".repeat(100)),
+        "6,\n\n4]".into(),
+        "4,\n5".into(),
+    ] {
+        fs::write(&path, format!("Intro\n[@alpha, pp. {locator}"))?;
+        let report = check(std::slice::from_ref(&path), &["other".into()]);
+        assert!(!report.complete());
+        assert_eq!(report.interrupted.get(&path), Some(&2));
+        assert!(report.uncited.is_empty());
+        assert!(report.occurrences.iter().all(|hit| hit.locator.is_none()));
+    }
+    Ok(())
+}
+
+#[test]
+fn unseparated_bracketed_citations_preserve_evidence_but_require_review() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("paper.qmd");
+    fs::write(&path, "Intro\n[@alpha-@beta]\n[@later]")?;
+    let report = check(
+        std::slice::from_ref(&path),
+        &["alpha".into(), "uncited".into()],
+    );
+    assert_eq!(report.missing, ["beta", "later"]);
+    assert!(!report.complete());
+    assert!(report.uncited.is_empty());
+    assert_eq!(report.interrupted.get(&path), Some(&2));
+    fs::write(&path, "Intro\n[@alpha; -@beta]\n[@later]")?;
+    let fixed = check(&[path], &["alpha".into(), "uncited".into()]);
+    assert!(fixed.complete());
+    assert_eq!(fixed.uncited, ["uncited"]);
+    assert_eq!(fixed.missing, ["beta", "later"]);
+    Ok(())
+}
+
+#[test]
+fn wrapped_narrative_group_preserves_ordinal_across_just_one_soft_break() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("paper.qmd");
+    for (source, positions) in [
+        ("@alpha\n[p. 32; @beta]", 1),
+        ("@alpha  \r\n   [p. 32; @beta]", 1),
+        ("@alpha\n\n[p. 32; @beta]", 2),
+        ("@alpha and\n[p. 32; @beta]", 2),
+        ("@alpha\ntext [p. 32; @beta]", 2),
+        ("@alpha\n- [p. 32; @beta]", 2),
+        ("@alpha\n[link](https://example.org) [@beta]", 2),
+    ] {
+        fs::write(&path, source)?;
+        let report = check(std::slice::from_ref(&path), &[]);
+        assert!(report.complete(), "{source}");
+        assert_eq!(report.positions, positions, "{source}");
+        assert_eq!(report.occurrences[1].position, Some(positions), "{source}");
+        assert_eq!(
+            report.occurrences[0].locator.as_deref(),
+            (positions == 1).then_some("p. 32"),
+            "{source}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn unfinished_citation_group_does_not_hide_later_evidence_or_infer_absence() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("paper.qmd");
+    for tail in ["", "\n\nAfter [@later]", "\n  \nAfter [@later]"] {
+        fs::write(&path, format!("Intro\n[@alpha, p. 32; @beta{tail}"))?;
+        let report = check(std::slice::from_ref(&path), &["other".into()]);
+        assert!(!report.complete());
+        assert!(report.uncited.is_empty());
+        assert_eq!(report.interrupted.get(&path), Some(&2));
+        assert_eq!(&report.missing[..2], ["alpha", "beta"]);
+        if !tail.is_empty() {
+            assert_eq!(report.missing[2], "later");
+        }
+    }
+    fs::write(&path, "Intro [a literal\n\nAfter [@known]")?;
+    let clean = check(&[path], &["other".into()]);
+    assert!(clean.complete());
+    assert_eq!(clean.uncited, ["other"]);
+    Ok(())
+}

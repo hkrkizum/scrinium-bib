@@ -9,3 +9,5 @@ feedback-opened	Opened
 feedback-copy-failed	No citation keys to copy
 feedback-save-blocked	Finish composing the text before saving
 feedback-open-failed	Could not open window
+feedback-edit-pending	Another reference is being edited. Choose Resume editing to save or cancel it.
+feedback-edit-composing	Finish composing text before switching editors.

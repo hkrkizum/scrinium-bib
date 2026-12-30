@@ -2,7 +2,7 @@
 //! identifier can become part of the fixed provider endpoint.
 #[cfg(test)]
 mod tests;
-use reference_application::identifiers::{doi as normalized_doi, trimmed};
+use reference_application::identifiers::{doi as normalized_doi, pmid as normalized_pmid};
 use reference_import::Format;
 use reference_storage::transfer;
 use reqwest::{Url, blocking::Client};
@@ -26,7 +26,10 @@ pub(super) struct Lookup {
 impl Lookup {
     pub(super) fn parse(input: &str) -> Option<Self> {
         let input = input.trim();
-        if input.len() > 512 || input.contains(char::is_control) {
+        if input.len() > 512
+            || input.contains(char::is_control)
+            || reference_domain::public_link::has_credentials(input)
+        {
             return None;
         }
         let lower = input.to_ascii_lowercase();
@@ -39,13 +42,14 @@ impl Lookup {
                     .map(|id| id.strip_suffix('/').unwrap_or(id))
             })
             .unwrap_or(&lower);
-        if (1..=9).contains(&pmid.len())
+        if let Some(pmid) = reference_domain::public_link::numeric_pmid(pmid)
+            && (1..=9).contains(&pmid.len())
             && !pmid.starts_with('0')
             && pmid.bytes().all(|c| c.is_ascii_digit())
         {
             return Some(Self {
                 provider: Provider::PubMed,
-                value: pmid.into(),
+                value: pmid,
             });
         }
         let value = normalized_doi(input);
@@ -147,7 +151,7 @@ impl Lookup {
                 .work
                 .pmid
                 .as_deref()
-                .is_some_and(|id| trimmed(id) == self.value()),
+                .is_some_and(|id| normalized_pmid(id) == self.value()),
         };
         if !matches
             || record.work.title.trim().is_empty()

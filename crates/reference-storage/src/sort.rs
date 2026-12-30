@@ -235,12 +235,20 @@ pub(super) fn projection(
         tx.execute_batch(
             "DELETE FROM temp.grid_sort_keys WHERE id NOT IN (SELECT id FROM works);
              INSERT INTO temp.grid_sort_keys SELECT id,NULL FROM works
-                WHERE id NOT IN (SELECT id FROM temp.grid_sort_keys);
-             CREATE INDEX temp.grid_sort_asc ON grid_sort_keys(k,id);
-             CREATE INDEX temp.grid_sort_desc ON grid_sort_keys(k DESC,id);",
+                WHERE id NOT IN (SELECT id FROM temp.grid_sort_keys);",
         )?;
         remember(tx, column.field(), version)?;
     }
+    // Reversing a composite index also reverses ties. Build the other
+    // direction only if requested, without copying the keys a second time.
+    tx.execute_batch(match direction {
+        SortDirection::Ascending => {
+            "CREATE INDEX IF NOT EXISTS temp.grid_sort_asc ON grid_sort_keys(k,id)"
+        }
+        SortDirection::Descending => {
+            "CREATE INDEX IF NOT EXISTS temp.grid_sort_desc ON grid_sort_keys(k DESC,id)"
+        }
+    })?;
     Ok(Some((
         "temp.grid_sort_keys",
         format!("{}, w.id", directed("w.k", direction)),

@@ -15,10 +15,13 @@ pub(super) struct Document {
     skip: usize,
     display_math: bool,
     bracket: Option<Group>,
+    pending_locator: bool,
+    uncertain: Option<usize>,
 }
 
 #[derive(Default)]
 struct Group {
+    cited_on: Option<usize>,
     seen: bool,
     continues: bool,
 }
@@ -29,38 +32,49 @@ pub(super) fn body(
     text: &str,
     start: usize,
     mut emit: impl FnMut(usize, &str, bool, Option<String>) -> io::Result<()>,
-) -> io::Result<()> {
+) -> Result<(), Option<usize>> {
+    let lines = || {
+        // Keep the unconsumed source available for bounded locator lookahead,
+        // without advancing the cursor used for line numbers and Markdown.
+        let mut tail = text;
+        text.split_inclusive('\n')
+            .map(move |line| {
+                tail = &tail[line.len()..];
+                (line.trim_end_matches(['\n', '\r']), tail)
+            })
+            .enumerate()
+            .skip(start)
+    };
     let mut document = Document::default();
     if text.contains("(@") {
         let mut index = Document::default();
-        let mut lines = text.lines().skip(start).peekable();
-        while let Some(line) = lines.next() {
-            if index
-                .line(
-                    line,
-                    lines.peek().copied().unwrap_or_default(),
-                    |_, _, _| Ok(()),
-                )
-                .is_err()
-            {
+        for (_, (line, tail)) in lines() {
+            if index.line(0, line, tail, |_, _, _| Ok(())).is_err() {
                 break;
             }
         }
         document.blocks.examples = index.blocks.examples;
     }
-    let mut lines = text.lines().skip(start).peekable();
-    let mut number = start;
-    while let Some(line) = lines.next() {
-        number += 1;
-        let next = lines.peek().copied().unwrap_or_default();
-        document.line(line, next, |key, fresh, locator| {
-            emit(number, key, fresh, locator)
-        })?;
+    for (index, (line, tail)) in lines() {
+        document
+            .line(index + 1, line, tail, |key, fresh, locator| {
+                emit(index + 1, key, fresh, locator)
+            })
+            .map_err(|_| Some(index + 1))?;
     }
-    document.finish()
+    document.finish().map_err(|_| document.problem_line())
 }
 
 impl Document {
+    fn problem_line(&self) -> Option<usize> {
+        self.uncertain.or_else(|| self.bracket.as_ref()?.cited_on)
+    }
+
+    fn end_group_without_close(&mut self) {
+        self.uncertain = self.problem_line();
+        self.bracket = None;
+    }
+
     pub(super) fn finish(&self) -> io::Result<()> {
         if self.blocks.unfinished()
             || self.comment
@@ -68,6 +82,7 @@ impl Document {
             || self.raw.is_some()
             || self.include
             || self.display_math
+            || self.problem_line().is_some()
         {
             return Err(ErrorKind::InvalidData.into());
         }
@@ -79,17 +94,22 @@ impl Document {
         line: &str,
         emit: impl FnMut(&str, bool, Option<String>) -> io::Result<()>,
     ) -> io::Result<()> {
-        self.line(line, "", emit)
+        self.line(0, line, "", emit)
     }
 
     fn line(
         &mut self,
+        number: usize,
         line: &str,
-        next: &str,
+        tail: &str,
         mut emit: impl FnMut(&str, bool, Option<String>) -> io::Result<()>,
     ) -> io::Result<()> {
+        // Only a direct continuation of a narrative citation can start a
+        // locator. Check the raw line before removing list and quote prefixes.
+        let mut locator =
+            std::mem::take(&mut self.pending_locator) && line.trim_start().starts_with('[');
         if line.trim().is_empty() {
-            self.bracket = None;
+            self.end_group_without_close();
         }
         let line = if self.skip != 0 {
             line.get(std::mem::take(&mut self.skip)..)
@@ -102,7 +122,6 @@ impl Document {
             return Ok(());
         };
         let mut text = line;
-        let mut locator = false;
         let mut last_key = None;
         while let Some(ch) = text.chars().next() {
             let prefix = &line[..line.len() - text.len()];
@@ -162,6 +181,7 @@ impl Document {
                     text = rest;
                 } else if !text[1..].contains('$')
                     && !text[1..].is_empty()
+                    && let Some(next) = tail.lines().next()
                     && let Some(rest) = inline_math(next)
                 {
                     self.skip = next.len() - rest.len();
@@ -182,7 +202,9 @@ impl Document {
                 text = text
                     .trim_start_matches(|c: char| !c.is_whitespace() && !matches!(c, '[' | ']'));
             } else if ch == '[' {
+                self.end_group_without_close();
                 self.bracket = Some(Group {
+                    cited_on: None,
                     seen: following,
                     continues: following,
                 });
@@ -208,27 +230,41 @@ impl Document {
                 if let Some(key) = key
                     && (self.bracket.is_some() || !self.blocks.examples.contains(key))
                 {
+                    // Quarto 1 and q2 can link different works for [@a-@b].
+                    // Retain both observations and the rest of the source, but
+                    // require a semicolon before certifying this group.
+                    if self.bracket.is_some()
+                        && prefix
+                            .strip_suffix('-')
+                            .is_some_and(|before| last_key == Some(before.len()))
+                    {
+                        self.uncertain.get_or_insert(number);
+                    }
                     last_key = Some(line.len() - rest.len());
                     let fresh = if key == "*" {
                         false
                     } else if let Some(group) = &mut self.bracket {
+                        group.cited_on.get_or_insert(number);
                         group.seen = true;
                         !std::mem::take(&mut group.continues)
                     } else {
                         locator = true;
                         true
                     };
-                    emit(
-                        key,
-                        fresh,
-                        numeric_locator(rest, next, self.bracket.is_some())?,
-                    )?;
+                    let page =
+                        numeric_locator(rest, tail, self.bracket.is_some()).unwrap_or_else(|_| {
+                            // Keep the observed key, never a partially parsed page.
+                            self.uncertain.get_or_insert(number);
+                            None
+                        });
+                    emit(key, fresh, page)?;
                 }
                 text = rest;
             } else {
                 text = &text[ch.len_utf8()..];
             }
         }
+        self.pending_locator = locator && !tail.is_empty();
         Ok(())
     }
 }
@@ -334,7 +370,8 @@ fn boundary(prefix: &str, last_key: Option<usize>) -> bool {
             || before.ends_with(char::is_whitespace);
     }
     let before = prefix.strip_suffix('-').unwrap_or(prefix);
-    !before.ends_with(|ch: char| ch.is_alphanumeric() || matches!(ch, '_' | '@'))
+    last_key == Some(before.len())
+        || !before.ends_with(|ch: char| ch.is_alphanumeric() || matches!(ch, '_' | '@'))
 }
 
 pub(super) fn citation(text: &str) -> io::Result<(Option<&str>, &str)> {
@@ -364,23 +401,37 @@ pub(super) fn citation(text: &str) -> io::Result<(Option<&str>, &str)> {
 
 // A bracketed key uses [@key, p. 45], a narrative key uses @key [p. 45].
 // Keep only bounded labels and numbers. Other content is manuscript prose.
-fn numeric_locator(rest: &str, next: &str, bracketed: bool) -> io::Result<Option<String>> {
-    // Look one line ahead only for a split numeric locator. Never retain prose.
-    if rest.len() < 128
-        && !rest.contains([']', ';'])
-        && !next.is_empty()
-        && (rest.trim_end().ends_with([',', '[']) || rest.trim().is_empty())
-    {
-        let prefix = &next[..next.floor_char_boundary(256)];
-        return parse_locator(&format!("{rest} {prefix}"), bracketed);
+fn numeric_locator(rest: &str, tail: &str, bracketed: bool) -> io::Result<Option<String>> {
+    const LOOKAHEAD: usize = 1024;
+    let prefix = &rest[..rest.floor_char_boundary(LOOKAHEAD)];
+    if prefix.contains([']', ';']) || rest.len() >= LOOKAHEAD || tail.is_empty() {
+        return parse_locator(prefix, bracketed);
     }
-    parse_locator(rest, bracketed)
+    // Do not concatenate arbitrary paragraphs or split the document into an
+    // unbounded vector. A blank line terminates a Markdown paragraph.
+    let mut group = prefix.to_owned();
+    for line in tail[..tail.floor_char_boundary(LOOKAHEAD - rest.len())].lines() {
+        if line.trim().is_empty() {
+            break;
+        }
+        group.push(' ');
+        group.push_str(line);
+        if line.contains([']', ';']) {
+            break;
+        }
+    }
+    parse_locator(&group, bracketed)
 }
 
 fn parse_locator(rest: &str, bracketed: bool) -> io::Result<Option<String>> {
     let Some((label, mut rest)) = locator_start(rest, bracketed) else {
         return Ok(None);
     };
+    // A number at the edge of the scan window could be just the start of
+    // a longer list. Do not mark that citation as completely checked.
+    if !rest.contains([']', ';']) {
+        return Err(ErrorKind::InvalidData.into());
+    }
     let mut result = label;
     loop {
         let end = rest
@@ -392,7 +443,7 @@ fn parse_locator(rest: &str, bracketed: bool) -> io::Result<Option<String>> {
         if !number.ends_with(|c: char| c.is_ascii_digit()) {
             return Ok(None);
         }
-        if result.len() + number.len() > 128 {
+        if result.len() + usize::from(!result.is_empty()) + number.len() > 128 {
             return Err(ErrorKind::InvalidData.into());
         }
         if !result.is_empty() {

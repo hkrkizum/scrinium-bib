@@ -4,6 +4,9 @@
 
 ## v0.11.x の開発
 
+- [v0.11.4 の再レビュー](v0.11.4-review-ja.md) · [取込・投稿記録・応答性の計画](v0.11.5-plan-ja.md)
+- [v0.11.5 の実装と検証記録](v0.11.5-results-ja.md)
+
 - [コマンドの実行結果と通知の視認性](notifications-41-ja.md)
 
 - [Windows 単体版とインストーラの配布](windows-installer-39-ja.md) · [同意画面，インストール先と設定の削除](windows-installer-41-ja.md)

@@ -18,7 +18,7 @@ use self::{
     sources::Target,
     state::{Mode, Session, Trigger},
 };
-use crate::services::word_documents::{Output, Preview, Rendering, inspect, styles};
+use crate::services::word_documents::{Failure, Output, Preview, Rendering, inspect, styles};
 use gpui::{
     App, Bounds, Context, Entity, PathPromptOptions, SharedString, Window, WindowBounds,
     WindowOptions, prelude::*, px, size,
@@ -121,7 +121,7 @@ struct Observation {
 }
 
 impl Observation {
-    fn read(path: &Path, target: Option<&Target>) -> Result<Self, &'static str> {
+    fn read(path: &Path, target: Option<&Target>) -> Result<Self, Failure> {
         let file = stamp(path)?;
         let project = target.map(Target::current).transpose()?;
         let library = if let Some(t) = target {
@@ -141,12 +141,12 @@ impl Observation {
     }
 }
 
-fn stamp(path: &Path) -> Result<Stamp, &'static str> {
-    let meta = path.symlink_metadata().map_err(|_| label("missing"))?;
+fn stamp(path: &Path) -> Result<Stamp, Failure> {
+    let meta = path.symlink_metadata().map_err(|_| Failure::Missing)?;
     if !meta.is_file() {
-        return Err(label("invalid"));
+        return Err(Failure::Label("invalid"));
     }
-    Ok((meta.modified().map_err(|_| label("missing"))?, meta.len()))
+    Ok((meta.modified().map_err(|_| Failure::Missing)?, meta.len()))
 }
 
 struct Comparison {
@@ -175,6 +175,26 @@ impl Tray {
     }
 }
 
+enum Notice {
+    Reading,
+    Ready,
+    Key(&'static str),
+    Error(Failure),
+    Text(String),
+}
+
+impl Notice {
+    fn text(&self) -> &str {
+        match self {
+            Self::Reading => label("reading"),
+            Self::Ready => label("ready"),
+            Self::Key(key) => label(key),
+            Self::Error(e) => e.label(),
+            Self::Text(text) => text,
+        }
+    }
+}
+
 struct Panel {
     entering: bool,
     number: Entity<InputState>,
@@ -195,7 +215,7 @@ struct Panel {
     pages: pages::Pages,
     details: details::Details,
     locked: bool,
-    notice: String,
+    notice: Notice,
     failed: bool,
 }
 
@@ -257,7 +277,7 @@ impl Panel {
                         {
                             this.reset_source(cx);
                             this.source = None;
-                            this.notify(label("confirm-path"), false, cx);
+                            this.notify(Notice::Key("confirm-path"), false, cx);
                         }
                     }
                     InputEvent::PressEnter { .. } if !field.is_composing() => {
@@ -291,7 +311,7 @@ impl Panel {
             pages: pages::Pages::default(),
             details: details::Details::default(),
             locked: false,
-            notice: String::new(),
+            notice: Notice::Key("initial"),
             failed: false,
         };
         panel.load_catalog(window, cx);
@@ -316,8 +336,8 @@ impl Panel {
         panel
     }
 
-    fn notify(&mut self, message: impl Into<String>, failed: bool, cx: &mut Context<Self>) {
-        self.notice = message.into();
+    fn notify(&mut self, message: Notice, failed: bool, cx: &mut Context<Self>) {
+        self.notice = message;
         self.failed = failed;
         cx.notify();
     }
@@ -342,7 +362,7 @@ impl Panel {
             return;
         }
         self.locked = true;
-        self.notify(label("loading"), false, cx);
+        self.notify(Notice::Key("loading"), false, cx);
         let id = self.preferred.clone();
         let task =
             cx.background_spawn(async move { styles(&crate::ui::styles::catalog_dir(), &id) });
@@ -353,8 +373,8 @@ impl Panel {
                 this.locked = false;
                 let rows = match entries {
                     Ok(rows) if !rows.is_empty() => rows,
-                    Ok(_) => return this.notify(label("no-styles"), true, cx),
-                    Err(error) => return this.notify(error, true, cx),
+                    Ok(_) => return this.notify(Notice::Key("no-styles"), true, cx),
+                    Err(error) => return this.notify(Notice::Error(error), true, cx),
                 };
                 let choices: Vec<_> = rows
                     .into_iter()
@@ -417,7 +437,7 @@ impl Panel {
                         this.read(Trigger::Changed, window, cx);
                     }
                     Ok(Ok(None)) => {}
-                    _ => this.notify(label("manual-path"), true, cx),
+                    _ => this.notify(Notice::Key("manual-path"), true, cx),
                 }
             });
         })
@@ -446,7 +466,7 @@ impl Panel {
             return;
         }
         if self.session.mode == Mode::Hold {
-            self.notify(label("paused"), false, cx);
+            self.notify(Notice::Key("paused"), false, cx);
         } else {
             self.read(Trigger::Changed, window, cx);
         }
@@ -461,22 +481,22 @@ impl Panel {
             self.session.invalidate();
         }
         let Some(path) = self.source.clone() else {
-            return self.notify(label("initial"), false, cx);
+            return self.notify(Notice::Key("initial"), false, cx);
         };
         if crate::services::publishing::projects::ProjectFormat::manuscript(&path).is_none() {
             self.source = None;
-            return self.notify(label("invalid"), true, cx);
+            return self.notify(Notice::Key("invalid"), true, cx);
         }
         let Some(style) = self
             .catalog
             .as_ref()
             .and_then(|field| field.read(cx).selected_value().cloned())
         else {
-            return self.notify(label("no-styles"), true, cx);
+            return self.notify(Notice::Key("no-styles"), true, cx);
         };
         let Some(ticket) = self.session.begin(trigger) else {
             if trigger != Trigger::Poll {
-                self.notify(label("manual-refresh"), false, cx);
+                self.notify(Notice::Key("manual-refresh"), false, cx);
             }
             return;
         };
@@ -493,7 +513,7 @@ impl Panel {
         let locale = self.locale.clone();
         if trigger != Trigger::Poll {
             self.pages.supersede(cx);
-            self.notify(label("reading"), false, cx);
+            self.notify(Notice::Reading, false, cx);
         }
         let executor = cx.background_executor().clone();
         let cancel = self.session.cancellation();
@@ -521,17 +541,12 @@ impl Panel {
                     return Ok(None);
                 }
                 if Observation::read(&path, target.as_ref())? != before {
-                    return Err(label("changed"));
+                    return Err(Failure::Document(reference_word_docx::Error::Changed));
                 }
                 Ok(Some((before, loaded)))
             };
             match load() {
-                Err(e) | Ok(Some((_, Err(e))))
-                    if !cancelled()
-                        && ["missing", "changed", "io", "invalid-doc"]
-                            .map(label)
-                            .contains(&e) =>
-                {
+                Err(e) | Ok(Some((_, Err(e)))) if !cancelled() && e.retryable() => {
                     executor.timer(Duration::from_millis(200)).await;
                     load()
                 }
@@ -557,17 +572,17 @@ impl Panel {
                     Ok(None) => {}
                     Err(error) => {
                         this.observed = None;
-                        this.notify(error, true, cx);
+                        this.notify(Notice::Error(error), true, cx);
                     }
                     Ok(Some((stamp, result))) => {
                         this.observed = Some(stamp);
                         let preview = match result {
                             Ok(preview) => Arc::new(preview),
                             Err(error) => {
-                                if error == label("io") {
+                                if error.discard_observation() {
                                     this.observed = None;
                                 }
-                                return this.notify(error, true, cx);
+                                return this.notify(Notice::Error(error), true, cx);
                             }
                         };
                         let original = cx.new(|cx| {
@@ -578,10 +593,10 @@ impl Panel {
                         });
                         let blocked = preview.allowed.is_empty();
                         let status = match &preview.reading {
-                            Some(r) if !r.issues.is_empty() => "check-diagnostics",
-                            Some(r) if r.sites.is_empty() => "draft-empty",
-                            _ if blocked => "unavailable",
-                            _ => "ready",
+                            Some(r) if !r.issues.is_empty() => Notice::Key("check-diagnostics"),
+                            Some(r) if r.sites.is_empty() => Notice::Key("draft-empty"),
+                            _ if blocked => Notice::Key("unavailable"),
+                            _ => Notice::Ready,
                         };
                         if let Some(file) = this.source.as_ref().and_then(|p| p.file_name()) {
                             window.set_window_title(&format!(
@@ -597,7 +612,7 @@ impl Panel {
                             formatted,
                         });
                         this.reload_find(window, cx);
-                        this.notify(label(status), blocked, cx);
+                        this.notify(status, blocked, cx);
                     }
                 }
             });
@@ -618,7 +633,7 @@ pub(crate) fn exercise(path: &Path, dir: &Path) -> crate::services::word_documen
         || reread.counts != native.counts
         || reread.after != native.after
     {
-        return Err(label("mismatch"));
+        return Err(Failure::Label("mismatch"));
     }
     reread.save(Output::Submission, &dir.join(Output::Submission.suffix()))?;
     reread.save(Output::BibTex, &dir.join("recovered.bib"))?;

@@ -20,3 +20,8 @@ generation-prune	May be removed
 generation-keep	Keep
 generation-list	Automatic backups, newest first. This estimates what would be kept after another pre-operation backup. The destination is verified before cleanup.
 generation-select	Restore from this backup
+idle-writing	Backup checks will resume after the library operation.
+idle-import	Backup checks will resume after import.
+idle-restore	Leave the restore tab to resume backup checks and rotation.
+idle-running	Checking backups.
+idle-retry	Backup check failed. Next retry around

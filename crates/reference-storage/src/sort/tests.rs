@@ -252,3 +252,21 @@ fn repeated_combined_orders_reuse_only_the_current_snapshot() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn first_large_sort_only_builds_the_requested_direction() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut store = SqliteStore::open(dir.path().join("library"))?;
+    let tx = store.db.transaction()?;
+    tx.execute_batch(
+        "WITH RECURSIVE nums(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM nums WHERE i < 2048)
+        INSERT INTO works(citation_key,kind,title) SELECT 'k'||i,'report','Study' FROM nums;
+        INSERT INTO work_details(work_id,pmid) VALUES(1,'3'),(2,'14');",
+    )?;
+    for (dir, count) in [(Descending, 1), (Descending, 1), (Ascending, 2)] {
+        projection(&tx, SearchSort::Column(Pmid, dir))?;
+        let indexes: i32 = tx.query_row("SELECT count(*) FROM temp.sqlite_schema WHERE type='index' AND tbl_name='grid_sort_keys'", [], |row| row.get(0))?;
+        assert_eq!(indexes, count);
+    }
+    Ok(())
+}

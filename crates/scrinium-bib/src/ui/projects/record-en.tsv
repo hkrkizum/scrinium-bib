@@ -58,3 +58,12 @@ record-ambiguous	Multiple export settings produced identical content. Settings u
 record-receipt-old	Older exports lack reference details. Applied settings cannot be confirmed.
 record-input-edited	Reference metadata changed. Check DOI, URL and journal title.
 record-needs-review	Review metadata and export settings.
+record-filter	Filter by chapter, key, change or settings
+record-previous	Previous
+record-next	Next
+record-showing	{hits} of {total} lines
+record-manual	Selected manually
+record-choose	Use these settings
+record-clear-edition	Undo selection
+record-stale-choice	The selected settings no longer match. Recheck the manuscript, references and output.
+record-earlier-settings	Export settings in the previous record

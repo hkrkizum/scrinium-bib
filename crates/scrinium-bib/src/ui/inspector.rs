@@ -12,6 +12,30 @@ pub(super) enum Intent {
     Edit,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum EditRequest {
+    Open,
+    Resume,
+    Blocked(&'static str),
+}
+
+// The selected work can differ from an unsaved editor kept behind its preview.
+// Only the explicit Resume action may switch selection back to a different work.
+pub(super) fn edit_request(
+    target: ReferenceId,
+    edited: Option<ReferenceId>,
+    composing: bool,
+) -> EditRequest {
+    if composing {
+        return EditRequest::Blocked("feedback-edit-composing");
+    }
+    match edited {
+        None => EditRequest::Open,
+        Some(id) if target == id => EditRequest::Resume,
+        Some(_) => EditRequest::Blocked("feedback-edit-pending"),
+    }
+}
+
 #[derive(Default)]
 pub(super) enum Panel {
     #[default]
@@ -333,6 +357,34 @@ fn preview_rows(saved: &Reference) -> Vec<Value> {
 mod tests {
     use super::*;
     use reference_domain::{Bibliography, CitationKey, MetadataField, ReferenceKind};
+
+    #[test]
+    fn edit_shortcuts_resume_only_the_matching_draft_and_keep_composition_intact() {
+        let a = ReferenceId(1);
+        let b = ReferenceId(2);
+        assert_eq!(edit_request(a, None, false), EditRequest::Open);
+        assert_eq!(edit_request(a, Some(a), false), EditRequest::Resume);
+        assert_eq!(
+            edit_request(b, Some(a), false),
+            EditRequest::Blocked("feedback-edit-pending")
+        );
+        for target in [a, b] {
+            assert_eq!(
+                edit_request(target, Some(a), true),
+                EditRequest::Blocked("feedback-edit-composing")
+            );
+        }
+        assert_eq!(
+            edit_request(b, None, true),
+            EditRequest::Blocked("feedback-edit-composing")
+        );
+        for key in ["feedback-edit-pending", "feedback-edit-composing"] {
+            let [ja, en] = crate::i18n::translations(key);
+            assert_ne!(ja, en);
+            assert_ne!(ja, key);
+            assert_ne!(en, key);
+        }
+    }
 
     #[test]
     fn fast_selection_coalesces_reads_and_never_opens_an_outdated_record() {

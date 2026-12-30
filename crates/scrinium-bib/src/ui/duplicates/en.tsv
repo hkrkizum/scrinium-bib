@@ -49,3 +49,11 @@ unknown	Unchecked
 repair-help	These projects use the old citation key. Check the replacement and approve only the changes you need.
 repair	Open citation repair
 repair-unavailable	The project changed or another operation is running. Save your edits and reload the project.
+accessions	Check EndNote PMIDs
+accession-info	For references with no PMID, compare the retained EndNote accession with the proposed PMID. Only the selected record will change.
+accession-empty	No more unambiguous EndNote accessions to review. Select Search again to return to duplicates.
+accession-duplicate	Another reference already has this PMID. Review duplicates after filling this field.
+accession-apply	Fill PMID
+accession-next	Skip for now
+accession-saved	PMID saved. Search again to review duplicates.
+accession-saved-error	PMID saved. Reopen the review to check the remaining references.

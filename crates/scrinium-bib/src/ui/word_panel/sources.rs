@@ -3,9 +3,8 @@
 use super::rendering;
 use crate::services::publishing::projects::{self, Project};
 use crate::services::word_documents::{
-    Preview, Result,
+    Failure, Preview, Result,
     drafts::{Manuscript, Resolution},
-    label,
 };
 use crate::ui::styles::journals;
 use reference_citation::quarto;
@@ -44,7 +43,7 @@ impl Target {
 
     pub(crate) fn current(&self) -> Result<Project> {
         let project = projects::load(&self.db)
-            .map_err(|_| label("project-unavailable"))?
+            .map_err(|_| Failure::Label("project-unavailable"))?
             .projects
             .into_iter()
             .find(|p| {
@@ -53,15 +52,15 @@ impl Target {
                     && p.name == self.name
                     && p.word_identity.as_ref() == Some(&self.identity)
             })
-            .ok_or(label("project-unavailable"))?;
+            .ok_or(Failure::Label("project-unavailable"))?;
         project
             .verify_output()
-            .map_err(|_| label("project-unavailable"))?;
+            .map_err(|_| Failure::Label("project-unavailable"))?;
         Ok(project)
     }
 
     fn resolve(&self, project: &Project, keys: &BTreeSet<String>) -> Result<Resolution> {
-        let err = label("project-unavailable");
+        let err = Failure::Label("project-unavailable");
         if SqliteStore::word_identity(&self.db).map_err(|_| err)? != self.identity {
             return Err(err);
         }
@@ -79,7 +78,7 @@ impl Target {
         };
         let mut records = SqliteStore::read_available(&self.db, &ids).map_err(|_| err)?;
         let notes = journals::apply_at(&self.dictionary, &mut records)
-            .map_err(|_| label("journal-error"))?;
+            .map_err(|_| Failure::Label("journal-error"))?;
         for note in notes {
             let key = selected.get(&note.id).ok_or(err)?;
             resolved
@@ -184,7 +183,10 @@ mod tests {
         let after = target.resolve(&project, &keys)?;
         assert_ne!(before.works, after.works);
         assert_eq!(after.conflicts, keys);
-        assert_ne!(label("doi-conflict"), "doi-conflict");
+        assert_ne!(
+            crate::services::word_documents::label("doi-conflict"),
+            "doi-conflict"
+        );
         Ok(())
     }
 

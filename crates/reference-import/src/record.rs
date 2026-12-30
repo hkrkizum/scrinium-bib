@@ -96,7 +96,7 @@ impl ImportedRecord {
 
     pub(crate) fn pmid(&mut self, value: &str) {
         if let Some(first) = &self.work.pmid {
-            if identifiers::trimmed(first) != identifiers::trimmed(value) {
+            if identifiers::pmid(first) != identifiers::pmid(value) {
                 self.field("pmid", value);
                 self.warn("Conflicting PMIDs");
             }

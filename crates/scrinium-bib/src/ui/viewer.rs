@@ -73,7 +73,7 @@ impl Pages {
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use self::selection::{Layer, Selection};
 use crate::ui::label;
@@ -98,6 +98,7 @@ type PixelBuffer = Result<Vec<u8>, Failure>;
 enum ReaderEvent {
     Reserve(usize),
     Reply(Response),
+    Found(Weak<()>, Option<usize>),
 }
 
 // The reader handles one page at a time. The reply sender belongs only to
@@ -111,6 +112,41 @@ fn reserve_pixels(
         .send_blocking(ReaderEvent::Reserve(bytes))
         .map_err(|_| Failure::Stopped)?;
     buffers.recv().map_err(|_| Failure::Stopped)?
+}
+
+// Keep the search cursor in the parent. A new viewport request can run
+// between any two pages, without duplicating the PDF in another process.
+struct Search {
+    token: Weak<()>,
+    term: String,
+    pages: std::ops::Range<usize>,
+}
+
+impl Search {
+    fn new(token: Weak<()>, term: String, start: usize, count: usize) -> Self {
+        let start = start % count;
+        Self {
+            token,
+            term,
+            pages: start..start + count,
+        }
+    }
+
+    fn next(&mut self) -> Option<Request> {
+        if self.token.strong_count() == 0 {
+            return None;
+        }
+        Some(Request::Find {
+            term: self.term.clone(),
+            start: self.pages.next()?,
+        })
+    }
+}
+
+fn current_search(token: &Weak<()>, active: &Option<Arc<()>>) -> bool {
+    active
+        .as_ref()
+        .is_some_and(|id| token.ptr_eq(&Arc::downgrade(id)))
 }
 
 fn serve_requests(
@@ -129,14 +165,50 @@ fn serve_requests(
             Vec::new(),
         )))
         .map_err(|_| Failure::Stopped)?;
-    while let Ok((request, token)) = requests.recv_blocking() {
+    let mut pending: Option<Search> = None;
+    loop {
+        let command = if let Some(search) = pending.as_mut() {
+            match requests.try_recv() {
+                Ok(command) => command,
+                Err(async_channel::TryRecvError::Closed) => break,
+                Err(async_channel::TryRecvError::Empty) => {
+                    let Some(page) = search.next() else {
+                        pending = None;
+                        continue;
+                    };
+                    let (Reply::Found(found), _) =
+                        session.request(page, |_| Err(Failure::Stopped))?
+                    else {
+                        return Err(Failure::Damaged);
+                    };
+                    if found.is_some() || search.pages.is_empty() {
+                        if events
+                            .send_blocking(ReaderEvent::Found(search.token.clone(), found))
+                            .is_err()
+                        {
+                            break;
+                        }
+                        pending = None;
+                    }
+                    continue;
+                }
+            }
+        } else if let Ok(command) = requests.recv_blocking() {
+            command
+        } else {
+            break;
+        };
+        let (request, token) = command;
         if token.strong_count() == 0 {
             continue;
         }
         let (index, target) = match &request {
             Request::Page { index, target } => (*index, *target),
             Request::Tile { index, .. } => (*index, RenderTarget::default()),
-            Request::Find { .. } => (0, RenderTarget::default()),
+            Request::Find { term, start } => {
+                pending = Some(Search::new(token, term.clone(), *start, session.count));
+                continue;
+            }
         };
         let (result, pixels) =
             session.request(request, |bytes| reserve_pixels(events, &buffers, bytes))?;
@@ -294,11 +366,7 @@ impl Reader {
             if matches!(event, InputEvent::PressEnter { .. }) {
                 this.find(cx);
             } else if matches!(event, InputEvent::Change) {
-                this.finding = None;
-                this.term.clear();
-                this.search_hit = None;
-                this.status = None;
-                cx.notify();
+                this.cancel_search(cx);
             }
         })
         .detach();
@@ -376,8 +444,12 @@ impl Reader {
         }
         self.task = Some(cx.spawn_in(window, async move |view, cx| {
             while let Ok(event) = receiver.recv().await {
-                let event = match event {
-                    ReaderEvent::Reply(reply) => reply,
+                let (event, search) = match event {
+                    ReaderEvent::Reply(reply) => (reply, None),
+                    ReaderEvent::Found(token, page) => (
+                        (0, RenderTarget::default(), Reply::Found(page), Vec::new()),
+                        Some(token),
+                    ),
                     ReaderEvent::Reserve(bytes) => {
                         // Reuse the long-lived display thread's allocator arena.
                         // The PDF thread still validates, fills and reads all bytes.
@@ -393,7 +465,15 @@ impl Reader {
                     }
                 };
                 if view
-                    .update_in(cx, |this, window, cx| this.receive(event, window, cx))
+                    .update_in(cx, |this, window, cx| {
+                        // Cancellation may have happened after the reply was queued.
+                        if search
+                            .as_ref()
+                            .is_none_or(|token| current_search(token, &this.finding))
+                        {
+                            this.receive(event, window, cx);
+                        }
+                    })
                     .is_err()
                 {
                     break;
@@ -532,6 +612,9 @@ impl Reader {
     }
 
     fn set_page(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.current != index && self.finding.is_some() {
+            self.cancel_search(cx);
+        }
         self.selection = None;
         self.current = index;
         // Reading history stays in memory for this application session only.
@@ -543,6 +626,14 @@ impl Reader {
             input.set_value((index + 1).to_string(), window, cx)
         });
         self.sync_text(window, cx);
+    }
+
+    fn cancel_search(&mut self, cx: &mut Context<Self>) {
+        self.finding = None;
+        self.term.clear();
+        self.search_hit = None;
+        self.status = None;
+        cx.notify();
     }
 
     fn find(&mut self, cx: &mut Context<Self>) {
@@ -751,9 +842,19 @@ impl Reader {
                 Button::new("pdf-find")
                     .small()
                     .primary()
-                    .label(label("pdf-find"))
-                    .disabled(self.finding.is_some() || self.count == 0 || self.error.is_some())
-                    .on_click(cx.listener(|this, _, _, cx| this.find(cx))),
+                    .label(label(if self.finding.is_some() {
+                        "cancel"
+                    } else {
+                        "pdf-find"
+                    }))
+                    .disabled(self.count == 0 || self.error.is_some())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if this.finding.is_some() {
+                            this.cancel_search(cx);
+                        } else {
+                            this.find(cx);
+                        }
+                    })),
             )
             .when_some(self.status, |row, status| row.child(label(status)))
             .child(div().flex_1())
@@ -920,6 +1021,35 @@ impl Render for Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_stops_on_cancel_and_rejects_a_late_hit_after_restart() {
+        let original = Arc::new(());
+        let token = Arc::downgrade(&original);
+        let mut active = Some(original);
+        let mut search = Search::new(token.clone(), "query".into(), 2, 4);
+        assert!(matches!(
+            search.next(),
+            Some(Request::Find { start: 2, .. })
+        ));
+        assert!(current_search(&token, &active));
+        active = Some(Arc::new(()));
+        assert!(search.next().is_none());
+        assert!(!current_search(&token, &active));
+        assert!(!current_search(&token, &None));
+    }
+
+    #[test]
+    fn search_wraps_once_and_returns_control_between_pages() {
+        let active = Arc::new(());
+        let mut search = Search::new(Arc::downgrade(&active), "key".into(), 2, 3);
+        for expected in [2, 0, 1] {
+            assert!(
+                matches!(search.next(), Some(Request::Find { start, .. }) if start % 3 == expected)
+            );
+        }
+        assert!(search.next().is_none());
+    }
 
     #[test]
     fn distinguish_pages_without_extractable_text_from_pending_or_failed_renders() {

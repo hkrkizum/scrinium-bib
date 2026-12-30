@@ -1,5 +1,6 @@
 //! Import previews use a read-only connection. Each accepted bibliography and
 //! its import provenance are committed together before copying attachments.
+mod accession;
 mod copies;
 mod fields;
 mod matching;
@@ -8,6 +9,7 @@ mod plan;
 mod resume;
 mod target;
 
+pub use self::accession::{Accession, next_accession};
 pub use self::plan::{Action, Preview, PreviewRow, Status};
 use self::{
     pdf::attachment_path,
@@ -71,6 +73,8 @@ pub struct Summary {
     pub reused: usize,
     /// Unavailable or rejected file references.
     pub missing: usize,
+    /// Available files within missing held for identifier review.
+    pub held: usize,
     /// Hash mismatches within `missing`, unknown for legacy runs.
     pub mismatched: usize,
 }
@@ -216,6 +220,7 @@ fn preview_input(
         key_template: key_template.into(),
         pdf_template: pdf_template.into(),
         retry: None,
+        approvals: Default::default(),
     })
 }
 
@@ -225,6 +230,11 @@ pub fn history(db: &Path) -> Result<Vec<Summary>> {
 }
 
 fn history_on(conn: &Connection) -> Result<Vec<Summary>> {
+    let held = if copies::held_installed(conn)? {
+        "coalesce((SELECT count FROM scrinium_import_held h WHERE h.batch=r.batch),0)"
+    } else {
+        "0"
+    };
     let reused = if copies::installed(conn)? {
         "(SELECT count(*) FROM scrinium_import_copies c WHERE c.batch=r.batch AND c.reused=1)"
     } else {
@@ -241,7 +251,7 @@ fn history_on(conn: &Connection) -> Result<Vec<Summary>> {
          count(*) FILTER(WHERE decision IN ('update','merge-update')),
          count(*) FILTER(WHERE decision='review'),count(*) FILTER(WHERE decision='fail'),
          coalesce(sum(attached),0),coalesce(sum(missing),0),
-         count(*) FILTER(WHERE decision='skip'),p.parent,p.stopped,p.mismatched,r.source,r.started,{reused}
+         count(*) FILTER(WHERE decision='skip'),p.parent,p.stopped,p.mismatched,r.source,r.started,{reused},{held}
          FROM import_runs r LEFT JOIN import_lines l ON l.batch=r.batch
          LEFT JOIN {progress} p ON p.batch=r.batch
          GROUP BY r.batch ORDER BY r.batch DESC",
@@ -265,6 +275,7 @@ fn history_on(conn: &Connection) -> Result<Vec<Summary>> {
             stopped: r.get::<_, Option<bool>>(11)?.unwrap_or(false),
             legacy: r.get::<_, Option<bool>>(11)?.is_none(),
             mismatched: r.get::<_, Option<u32>>(12)?.unwrap_or_default() as usize,
+            held: r.get::<_, u32>(16)? as usize,
             pending: 0,
         };
         s.pending = s
@@ -478,10 +489,34 @@ pub fn apply_with_fields(
         if let (Some(id), Some(root)) = (files, plan.root.as_ref()) {
             let mut completed = copies::Completed::default();
             let mut mismatched = 0i64;
+            let mut held = 0i64;
+            let expected_work = match action {
+                Action::Keep => &r.existing.as_ref().ok_or(CONFLICT)?.bibliography,
+                Action::Reconcile => partials.get(&n).ok_or(CONFLICT)?,
+                _ => &r.record.work,
+            };
+            let confirm_work = |tx: &rusqlite::Transaction<'_>| {
+                plan.target.check(tx)?;
+                if version(tx)? != confirmation.version
+                    && crate::records::read_records(tx, "WHERE w.id=?1", "w.id", [id.0])?
+                        .first()
+                        .is_none_or(|current| current.bibliography != *expected_work)
+                {
+                    return Err(CONFLICT);
+                }
+                Ok(())
+            };
             for (i, path) in r.record.attachments.iter().enumerate() {
                 if cancel.load(Ordering::Relaxed) {
                     stopped = true;
                     break;
+                }
+                let verify_only = r.identifier_conflict() && !plan.attachment_approved(n, i);
+                if verify_only && plan.prior_copy(n, i).is_none() {
+                    if plan.requires_approval(n, i) {
+                        held += 1;
+                    }
+                    continue;
                 }
                 let role = if i == 0 {
                     AttachmentRole::Main
@@ -498,7 +533,8 @@ pub fn apply_with_fields(
                         Some(&crate::attachments::Approval {
                             approved: r.pdfs.get(i).ok_or(CONFLICT)?.as_deref(),
                             prior: plan.prior_copy(n, i),
-                            check_target: &|tx| plan.target.check(tx),
+                            verify_only,
+                            check_target: &confirm_work,
                             row: n,
                             slot: i,
                             template: &plan.pdf_template,
@@ -528,6 +564,9 @@ pub fn apply_with_fields(
                         (expected - attached) as i64
                     ],
                 )?;
+                if held > 0 {
+                    copies::record_held(&tx, batch, held)?;
+                }
                 if mismatched > 0 {
                     tx.execute("UPDATE scrinium_import_progress SET mismatched=mismatched+?2 WHERE batch=?1",params![batch,mismatched])?;
                 }

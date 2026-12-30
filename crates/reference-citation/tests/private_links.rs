@@ -55,3 +55,27 @@ fn credentials_are_omitted_and_reported_without_removing_public_query_fields()
     assert!(!export.content().contains("PRIVATE"));
     Ok(())
 }
+
+#[test]
+fn public_resolver_query_is_not_part_of_a_doi() -> Result<(), Box<dyn std::error::Error>> {
+    let reference = Reference {
+        id: ReferenceId(1),
+        citation_key: CitationKey::new("alpha").ok_or("key")?,
+        bibliography: Bibliography {
+            title: "Paper".into(),
+            kind: ReferenceKind::JournalArticle,
+            authors: vec![],
+            year: Some(2024),
+            container_title: None,
+            doi: Some("https://doi.org/10.1111/Study?source=journal#page".into()),
+            pmid: Some("PMID: \u{ff10}123".into()),
+            abstract_text: None,
+            metadata: vec![],
+        },
+    };
+    let export = prepare_as(&[reference], Format::CslJson)?;
+    let json: serde_json::Value = serde_json::from_str(export.content())?;
+    assert_eq!(json[0]["DOI"], "10.1111/Study");
+    assert_eq!(json[0]["PMID"], "0123");
+    Ok(())
+}

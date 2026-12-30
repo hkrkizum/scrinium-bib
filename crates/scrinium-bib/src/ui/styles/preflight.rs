@@ -33,7 +33,7 @@ pub(super) fn prepare(output: &mut Rendered, works: &[Reference]) {
         order.insert(work.id, item);
         let bib = &work.bibliography;
         let doi = bib.doi.as_deref().map(identifiers::doi);
-        let pmid = bib.pmid.as_deref().map(identifiers::trimmed);
+        let pmid = bib.pmid.as_deref().map(identifiers::pmid);
         for (field, value) in [(DOI, doi.as_deref()), (PMID, pmid.as_deref())] {
             if let Some(value) = value.filter(|value| !value.is_empty()) {
                 grouped

@@ -84,10 +84,13 @@ fn contributor(value: &str) -> Value {
 
 fn identifiers(work: &Bibliography, row: &mut Row, warn: &mut impl FnMut(&str)) {
     if let Some(pmid) = text(work.pmid.as_deref()) {
-        row.insert("PMID".into(), pmid.into());
+        let public =
+            reference_domain::public_link::numeric_pmid(pmid).unwrap_or_else(|| pmid.to_owned());
+        row.insert("PMID".into(), public.into());
     }
-    if let Some(doi) = text(work.doi.as_deref()).map(mapping::bare_doi) {
-        if reference_domain::public_link::has_credentials(doi) {
+    if let Some(value) = text(work.doi.as_deref()) {
+        let doi = mapping::bare_doi(value);
+        if reference_domain::public_link::has_credentials(value) {
             warn("Private URL omitted");
         } else if let Some((prefix, suffix)) = doi.split_once('/')
             && let Some(registrant) = prefix.strip_prefix("10.")

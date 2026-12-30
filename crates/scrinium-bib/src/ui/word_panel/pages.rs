@@ -208,7 +208,7 @@ impl Pages {
             if cancel.load(Ordering::Acquire) {
                 return Err(label("page-error"));
             }
-            let book = Arc::new(preview.book()?);
+            let book = Arc::new(preview.book().map_err(|error| error.label())?);
             let page = book
                 .page_at(index, &cancel, compact)
                 .map_err(|_| label("page-error"))?;

@@ -128,7 +128,9 @@ fn process(document: &mut Reader<'_>, request: Request) -> Result<(Reply, Vec<u8
             ))
         }
         Request::Find { term, start } => {
-            Ok((Reply::Found(document.find(&term, start)?), Vec::new()))
+            let page = start % document.count();
+            let found = document.page_matches(&term, page)?.then_some(page);
+            Ok((Reply::Found(found), Vec::new()))
         }
     }
 }
@@ -265,7 +267,11 @@ impl Session {
                     raster_bytes(*width, *height, glyphs)?
                 }
             }
-            (Request::Find { .. }, Reply::Found(_)) => return Ok((reply, Vec::new())),
+            (Request::Find { start, .. }, Reply::Found(page))
+                if page.is_none_or(|index| index == start % self.count) =>
+            {
+                return Ok((reply, Vec::new()));
+            }
             (_, Reply::Failed(error)) => return Err(*error),
             _ => return Err(Failure::Damaged),
         };
@@ -365,6 +371,21 @@ mod tests {
             raster_bytes(500, 700, &[Glyph('\n', [0; 4])]),
             Ok(1_400_000)
         );
+    }
+
+    #[test]
+    fn search_yields_after_one_page_even_if_a_later_page_matches() -> Result<(), Failure> {
+        let pdf = Document::open(synthetic_pdf())?;
+        let mut reader = pdf.reader();
+        let (reply, _) = process(
+            &mut reader,
+            Request::Find {
+                term: "First".into(),
+                start: 1,
+            },
+        )?;
+        assert!(matches!(reply, Reply::Found(None)));
+        Ok(())
     }
 
     #[test]

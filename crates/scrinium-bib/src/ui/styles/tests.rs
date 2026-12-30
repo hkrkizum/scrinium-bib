@@ -231,3 +231,34 @@ fn slow_reorder_keeps_the_output_source_until_the_result_arrives() {
     table.restart(&mut generation, true);
     assert!(!table.scope_ready());
 }
+
+#[test]
+fn mixed_language_example_keeps_both_sources_in_one_cluster() -> TestResult {
+    let works = samples(Some(5))?;
+    assert_eq!(works.len(), 2);
+    assert_eq!(works[0].id.0, 1);
+    assert_eq!(works[1].id.0, 4);
+    let pages = ["145".into(), "16".into()];
+    for language in ["ja-JP", "en-US"] {
+        let preview = format(reference_citation::BUILTINS[1], language, &works, &pages)?;
+        let body = document(&preview, Output::Citation)?.plain;
+        assert!(body.contains("145") && body.contains("16"), "{body}");
+        let text = document(&preview, Output::Bibliography)?.plain;
+        assert!(
+            text.contains("Rowan") && text.contains("\u{5c71}\u{7530}"),
+            "{text}"
+        );
+        assert!(text.contains("10.0000/example.2024.001"), "{text}");
+        let nlm = format(reference_citation::BUILTINS[0], language, &works, &[])?;
+        let text = document(&nlm, Output::Bibliography)?.plain;
+        assert!(
+            text.contains("J Fict Arch") && text.contains("00000000"),
+            "{text}"
+        );
+        assert!(
+            text.contains("142-9") || text.contains("142\u{2013}9"),
+            "{text}"
+        );
+    }
+    Ok(())
+}

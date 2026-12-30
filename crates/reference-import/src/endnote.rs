@@ -53,14 +53,6 @@ fn contents(node: Node<'_, '_>) -> String {
         .collect()
 }
 
-fn numeric_pmid(value: &str) -> Option<&str> {
-    let digits = match value.split_once(':') {
-        Some((label, rest)) if label.trim().eq_ignore_ascii_case("pmid") => rest.trim(),
-        _ => value,
-    };
-    (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())).then_some(digits)
-}
-
 fn record(text: &str, node: Node<'_, '_>) -> ImportedRecord {
     let reference = node.children().find(|n| n.has_tag_name("ref-type"));
     let name = reference
@@ -179,15 +171,15 @@ fn record(text: &str, node: Node<'_, '_>) -> ImportedRecord {
             "abstract" => row.work.abstract_text = Some(v.into()),
             "electronic-resource-num" | "doi"
                 if v.starts_with("10.")
-                    || v.to_ascii_lowercase().contains("doi.org/")
+                    || reference_domain::public_link::resolver_path(v).is_some()
                     || v.to_ascii_lowercase().starts_with("doi:") =>
             {
                 row.doi(v)
             }
-            "pmid" => row.pmid(numeric_pmid(v).unwrap_or(v)),
+            "pmid" => row.pmid(reference_domain::public_link::pmid_digits(v).unwrap_or(v)),
             "accession-num" => {
                 row.field("accession-number", v);
-                if let Some(id) = numeric_pmid(v) {
+                if let Some(id) = reference_domain::public_link::pmid_digits(v) {
                     accession_pmids.push(id.to_owned());
                 }
             }

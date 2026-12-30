@@ -10,7 +10,7 @@ use self::coverage::suffix;
 use self::limits::{MAX_BYTES, MAX_KEY_BYTES, MAX_REFERENCES};
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs::{self, File},
     io::{self, ErrorKind, Read},
     path::{Path, PathBuf},
@@ -74,6 +74,8 @@ pub struct Report {
     pub uncited: Vec<String>,
     /// Unreadable, unsupported, partially scanned or omitted inputs.
     pub incomplete: Vec<PathBuf>,
+    /// First line that interrupted Markdown scanning, when known.
+    pub interrupted: HashMap<PathBuf, usize>,
     /// A YAML nocite wildcard requests the entire bibliography.
     pub all: bool,
     /// Count of citation groups, excluding forced bibliography inclusions.
@@ -239,10 +241,14 @@ impl Report {
         if qmd {
             self.scanned = true;
             coverage.inherited(path)?;
-            complete = markdown::body(&text, body, |line, key, fresh, locator| {
+            if let Err(interrupted) = markdown::body(&text, body, |line, key, fresh, locator| {
                 self.record(path, line, key, false, fresh, locator)
-            })
-            .is_ok();
+            }) {
+                complete = false;
+                if let Some(line) = interrupted {
+                    self.interrupted.insert(path.to_owned(), line);
+                }
+            }
         }
         if !certain {
             return Err(ErrorKind::InvalidData.into());

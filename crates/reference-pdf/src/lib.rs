@@ -93,21 +93,29 @@ impl<'a> Reader<'a> {
         }
         let count = self.count();
         for index in (start..count).chain(0..start.min(count)) {
-            let (w, h) = self.dimensions(index)?;
-            let scale = 4096. / w.max(h);
-            let size = (
-                (w * scale).round().max(1.) as u32,
-                (h * scale).round().max(1.) as u32,
-            );
-            let text = self
-                .glyphs(index, size)?
-                .into_iter()
-                .map(|g| g.0)
-                .collect::<String>();
-            if matched_text(&text, term).is_some() {
+            if self.page_matches(term, index)? {
                 return Ok(Some(index));
             }
         }
         Ok(None)
+    }
+
+    /// Search exactly one page, yielding between pages to the desktop scheduler.
+    pub fn page_matches(&self, term: &str, index: usize) -> Result<bool, Error> {
+        if term.trim().is_empty() {
+            return Ok(false);
+        }
+        let (w, h) = self.dimensions(index)?;
+        let scale = 4096. / w.max(h);
+        let size = (
+            (w * scale).round().max(1.) as u32,
+            (h * scale).round().max(1.) as u32,
+        );
+        let text = self
+            .glyphs(index, size)?
+            .into_iter()
+            .map(|g| g.0)
+            .collect::<String>();
+        Ok(matched_text(&text, term).is_some())
     }
 }

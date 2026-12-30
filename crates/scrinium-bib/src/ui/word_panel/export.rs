@@ -5,12 +5,9 @@ use gpui_kit::component::WindowExt as _;
 
 type Choice = (Output, &'static str, &'static str);
 
-fn confirm_destination(
-    path: Option<PathBuf>,
-    allowed: bool,
-) -> Result<Option<PathBuf>, &'static str> {
+fn confirm_destination(path: Option<PathBuf>, allowed: bool) -> Result<Option<PathBuf>, Failure> {
     if path.is_some() && !allowed {
-        return Err(label("save-interrupted"));
+        return Err(Failure::Label("save-interrupted"));
     }
     Ok(path)
 }
@@ -76,15 +73,18 @@ impl Panel {
                 this.locked = false;
                 cx.notify();
                 let Ok(Ok(choice)) = answer else {
-                    return this.notify(label("save-prompt-error"), true, cx);
+                    return this.notify(Notice::Key("save-prompt-error"), true, cx);
                 };
                 match confirm_destination(choice, this.allowed(kind)) {
                     Ok(Some(path)) => this.publish(kind, path, cx),
                     Ok(None) => {}
                     Err(error) => {
                         // Auto-refresh can immediately replace the inline status.
-                        window.push_notification(crate::ui::feedback::Toast::warning(error), cx);
-                        this.notify(error, true, cx);
+                        window.push_notification(
+                            crate::ui::feedback::Toast::warning(error.label()),
+                            cx,
+                        );
+                        this.notify(Notice::Error(error), true, cx);
                     }
                 }
             });
@@ -103,15 +103,13 @@ impl Panel {
         let preview = comparison.preview.clone();
         let target = self.target.clone().filter(|t| t.path == source);
         self.locked = true;
-        self.notify(label("saving"), false, cx);
+        self.notify(Notice::Key("saving"), false, cx);
         let task = cx.background_spawn(async move {
-            let (_, extension) = kind
-                .suffix()
-                .rsplit_once('.')
-                .ok_or(label("save-path-error"))?;
-            state::fresh(&source, &destination, extension).map_err(|_| label("save-path-error"))?;
+            let path_error = Failure::Document(reference_word_docx::Error::Destination);
+            let (_, extension) = kind.suffix().rsplit_once('.').ok_or(path_error)?;
+            state::fresh(&source, &destination, extension).map_err(|_| path_error)?;
             if stamp(&source)? != expected.file {
-                return Err(label("changed"));
+                return Err(Failure::Document(reference_word_docx::Error::Changed));
             }
             // The backend repeats the fingerprint check and publishes exclusively.
             let mut warning = None;
@@ -121,13 +119,13 @@ impl Panel {
                     Some(revision),
                     Output::Submission | Output::Pdf | Output::Odt | Output::Csl,
                 ) => {
-                    let result = t.current().and_then(|p| {
-                        crate::ui::projects::record::rendered(t.database(), &p, revision)
+                    let result = t.current().ok().and_then(|p| {
+                        crate::ui::projects::record::rendered(t.database(), &p, revision).ok()
                     });
-                    if result.is_err() {
+                    if result.is_none() {
                         warning = Some(crate::ui::label("record-not-rendered").to_owned());
                     }
-                    result.ok()
+                    result
                 }
                 _ => None,
             };
@@ -160,22 +158,22 @@ impl Panel {
                             Output::Csl | Output::Submission | Output::Odt => "saved",
                         };
                         this.notify(
-                            format!(
+                            Notice::Text(format!(
                                 "{}  {}  {}",
                                 label(saved),
                                 path.display(),
                                 warning.as_deref().unwrap_or_default()
-                            ),
+                            )),
                             warning.is_some(),
                             cx,
                         );
                     }
                     Err(error) => {
-                        if error != label("save-path-error") {
+                        if error.invalidates_preview() {
                             this.session.invalidate();
                             this.observed = None;
                         }
-                        this.notify(error, true, cx);
+                        this.notify(Notice::Error(error), true, cx);
                     }
                 }
             });
@@ -187,6 +185,22 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn source_observation_keeps_the_reason_until_it_is_displayed() -> std::io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        assert_eq!(
+            stamp(&folder.path().join("missing.docx")),
+            Err(Failure::Missing)
+        );
+        assert!(!matches!(
+            Notice::Text(label("reading").to_owned()),
+            Notice::Reading
+        ));
+        assert_eq!(Notice::Reading.text(), label("reading"));
+        assert_eq!(Notice::Ready.text(), label("ready"));
+        Ok(())
+    }
 
     #[test]
     fn a_save_invalidated_during_the_prompt_is_distinct_from_cancel() {
@@ -204,7 +218,7 @@ mod tests {
         assert_eq!(confirm_destination(None, session.current), Ok(None));
         assert_eq!(
             confirm_destination(choice, session.current),
-            Err(label("save-interrupted"))
+            Err(Failure::Label("save-interrupted"))
         );
         assert_ne!(label("save-interrupted"), "save-interrupted");
     }

@@ -20,3 +20,8 @@ generation-prune	整理候補
 generation-keep	保持予定
 generation-list	自動保存の履歴（新しい順）。今，操作前に新しい世代を保存した場合の目安です。整理前に保存先を検証します。
 generation-select	復元元に指定
+idle-writing	自動保存の確認を延期中です。ライブラリの処理が終わると再開します。
+idle-import	取込の完了後に自動保存を確認します。
+idle-restore	復元元を保護するため，復元画面を閉じてから自動保存を確認します。
+idle-running	バックアップを確認中です。
+idle-retry	確認に失敗しました。次の再試行の目安

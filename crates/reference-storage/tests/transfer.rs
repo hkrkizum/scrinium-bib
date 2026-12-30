@@ -1376,3 +1376,40 @@ fn legacy_history_preserves_skip_and_marks_pdf_outcomes_unknown() -> TestResult 
     assert_eq!(transfer::history(&db)?, [completion, legacy]);
     Ok(())
 }
+
+#[test]
+fn old_endnote_accession_requires_explicit_approval_for_the_reviewed_record() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let db = root.join("library.sqlite3");
+    let file = root.join("study.xml");
+    let mut library = Library::new(SqliteStore::open(&db)?);
+    fs::write(
+        &file,
+        "<record><ref-type>17</ref-type><title>Study</title><accession-num>PMID: \u{ff10}123</accession-num></record>",
+    )?;
+    let cancel = AtomicBool::new(false);
+    let input = transfer::preview(&db, &file, Format::EndNoteXml, "source", None)?;
+    transfer::apply(&db, &input, &[Action::Insert], &cancel, |_| {})?;
+    assert!(transfer::next_accession(&db, None)?.is_none());
+    let old = library.list()?.remove(0);
+    let mut legacy = old.bibliography.clone();
+    legacy.pmid = None;
+    library.edit(&old, &legacy)?;
+    library.register("manual", &legacy)?;
+    let candidate = transfer::next_accession(&db, None)?.ok_or("missing candidate")?;
+    assert_eq!(candidate.pmid(), "0123");
+    assert_eq!(candidate.reference().bibliography, legacy);
+    assert!(transfer::next_accession(&db, Some(old.id))?.is_none());
+    let local = library.list()?.remove(0);
+    legacy.title = "Edited study".into();
+    library.edit(&local, &legacy)?;
+    assert!(candidate.approve(&db).is_err());
+    let candidate = transfer::next_accession(&db, None)?.ok_or("new candidate")?;
+    candidate.approve(&db)?;
+    legacy.pmid = Some("0123".into());
+    assert_eq!(library.list()?[0].bibliography, legacy);
+    assert!(transfer::next_accession(&db, None)?.is_none());
+    assert!(candidate.approve(&db).is_err());
+    Ok(())
+}

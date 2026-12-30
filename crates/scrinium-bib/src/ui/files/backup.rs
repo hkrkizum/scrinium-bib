@@ -43,6 +43,7 @@ const ACCENT: u32 = crate::ui::theme::ACCENT;
 struct Wizard {
     db: PathBuf,
     restoring: bool,
+    restore_guard: Option<backups::Operation>,
     paths: [Entity<InputState>; LABELS.len()],
     relink: bool,
     zip: bool,
@@ -112,6 +113,7 @@ pub(crate) fn open_backup(db: PathBuf, cx: &mut Context<crate::ui::LibraryView>)
             let mut this = Wizard {
                 db,
                 restoring: false,
+                restore_guard: None,
                 paths,
                 relink: false,
                 zip: config::app().is_ok_and(|a| a.backup.zip),
@@ -122,6 +124,13 @@ pub(crate) fn open_backup(db: PathBuf, cx: &mut Context<crate::ui::LibraryView>)
                 message: String::new(),
                 error: false,
             };
+            cx.observe_global::<backups::IdleStatus>(|this, cx| {
+                if cx.try_global::<backups::IdleStatus>() == Some(&backups::IdleStatus::Waiting) {
+                    this.refresh(cx);
+                }
+                cx.notify();
+            })
+            .detach();
             this.refresh(cx);
             this
         })
@@ -562,18 +571,36 @@ impl Render for Wizard {
             .bg(rgb(0xf5f8fa))
             .text_size(px(14.))
             .text_color(rgb(0x1c303f))
-            .child(h_flex().gap_2().h(px(30.)).flex_shrink_0().children(
-                [("full-title", false), ("restore", true)].map(|(key, target)| {
-                    super::choice(key, restoring == target, self.busy).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            if !this.blocked(cx) && this.restoring != target {
-                                this.restoring = target;
-                                this.changed(cx);
-                            }
+            .child(
+                h_flex()
+                    .gap_2()
+                    .h(px(30.))
+                    .flex_shrink_0()
+                    .children(
+                        [("full-title", false), ("restore", true)].map(|(key, target)| {
+                            super::choice(key, restoring == target, self.busy).on_click(
+                                cx.listener(move |this, _, _, cx| {
+                                    if !this.blocked(cx) && this.restoring != target {
+                                        this.restoring = target;
+                                        // An automatic rotation must not remove the source
+                                        // while the user reviews a restore generation.
+                                        this.restore_guard =
+                                            target.then(backups::Operation::restore);
+                                        this.changed(cx);
+                                    }
+                                }),
+                            )
+                        }),
+                    )
+                    .when_some(
+                        cx.try_global::<backups::IdleStatus>()
+                            .copied()
+                            .and_then(backups::IdleStatus::message),
+                        |bar, message| {
+                            bar.child(div().flex_1().min_w_0().text_size(px(12.)).child(message))
                         },
-                    ))
-                }),
-            ))
+                    ),
+            )
             .child(
                 v_flex()
                     .id("backup-options")

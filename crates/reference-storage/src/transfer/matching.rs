@@ -346,6 +346,16 @@ impl Seen {
         let associations = associations(db, &existing)?;
         let (doi, pmid) = identifiers(&record.work);
         let conflicting = contradictory(&record.work);
+        // An exact title-only match has no strong identifier but also no
+        // conflicting one. Preserve its existing retry behavior.
+        let conflict = status == Status::Existing
+            && (conflicting
+                || (!verified
+                    && (!doi.is_empty()
+                        || !pmid.is_empty()
+                        || existing
+                            .as_ref()
+                            .is_some_and(|r| contradictory(&r.bibliography)))));
         let mut duplicate = !self.origins.insert(identity.to_owned())
             || (status == Status::Changed && self.repeated.contains(identity));
         let title = index::normalized(&record.work.title);
@@ -418,6 +428,7 @@ impl Seen {
             status,
             matched,
             merged,
+            conflict,
             verified: verified
                 && !conflicting
                 && status == matched

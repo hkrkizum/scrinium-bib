@@ -1,6 +1,6 @@
 //! Match an immutable manuscript snapshot to its authorized citation keys.
 //! The caller supplies project lookup and verifies the snapshot at export.
-use super::{Preview, Rendering, Result, comparison, label, message, prepare, reading::Reading};
+use super::{Failure, Preview, Rendering, Result, comparison, label, prepare, reading::Reading};
 use reference_domain::ReferenceId;
 use reference_word::protocol::Work;
 use reference_word_docx::draft::{Draft, Syntax};
@@ -32,7 +32,7 @@ impl Manuscript<'_> {
         resolve: impl FnOnce(&BTreeSet<String>) -> Result<Resolution>,
         current: impl Fn(&Resolution) -> bool + Send + Sync + 'static,
     ) -> Result<Preview> {
-        let (draft, paragraphs) = Draft::preview_with(self.path, self.syntax).map_err(message)?;
+        let (draft, paragraphs) = Draft::preview_with(self.path, self.syntax)?;
         let keys = draft
             .sites()
             .iter()
@@ -115,8 +115,7 @@ impl Manuscript<'_> {
         let sites = draft.sites().to_vec();
         let original = draft.proof();
         let doc = draft
-            .bind_with_aliases(works, &self.aliases)
-            .map_err(message)?
+            .bind_with_aliases(works, &self.aliases)?
             .with_publish_guard(move || current(&resolved));
         let mut preview = prepare(doc, rendering, true)?;
         if preview.layout.is_none() {
@@ -145,7 +144,7 @@ fn list(syntax: &Syntax, keys: &[&String]) -> Result<String> {
         .map(|&s| {
             syntax
                 .format(std::slice::from_ref(s), None)
-                .map_err(message)
+                .map_err(Failure::from)
         })
         .collect::<Result<Vec<_>>>()?;
     if names.len() < keys.len() {

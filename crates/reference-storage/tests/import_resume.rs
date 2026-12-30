@@ -159,3 +159,121 @@ fn unrecognized_partial_receipt_table_stops_before_the_first_write() -> TestResu
     assert!(!other.prepare("SELECT 1 FROM import_runs")?.exists([])?);
     Ok(())
 }
+
+#[test]
+fn changed_identity_holds_files_on_both_reimport_and_resume() -> TestResult {
+    use reference_application::Library;
+    for resume in [false, true] {
+        for (edit, held) in [
+            ("10.1000/bb", true),
+            ("https://doi.org/10.1000/AA", false),
+            ("10.1000/aa", false),
+        ] {
+            let dir = tempfile::tempdir()?;
+            let root = dir.path();
+            let db = root.join("library.sqlite3");
+            let file = root.join("source.ris");
+            fs::write(
+                &file,
+                "TY  - JOUR\nID  - A\nTI  - Original\nDO  - 10.1000/aa\nL1  - a.pdf\nER  -\n",
+            )?;
+            let mut library = Library::new(SqliteStore::open(&db)?);
+            let preview = || transfer::preview(&db, &file, Format::Ris, "test", Some(root));
+            let cancel = AtomicBool::new(false);
+            let first = transfer::apply(&db, &preview()?, &[Action::Insert], &cancel, |_| {})?;
+            let old = library.list()?.remove(0);
+            let mut local = old.bibliography.clone();
+            local.doi = Some(edit.to_owned());
+            local.title = "Correction".into();
+            library.edit(&old, &local)?;
+            fs::write(root.join("a.pdf"), b"%PDF-1.5 recovered")?;
+            let plan = if resume {
+                preview()?.resume(first.batch)?
+            } else {
+                preview()?
+            };
+            let result = transfer::apply(&db, &plan, &[Action::Keep], &cancel, |_| {})?;
+            assert_eq!(
+                (result.attached, result.missing),
+                (usize::from(!held), usize::from(held)),
+                "{edit} resume={resume}"
+            );
+            assert_eq!(library.list()?[0].bibliography, local);
+            let items = SqliteStore::open_existing(&db)?.attachments(old.id)?;
+            assert_eq!(items.iter().all(|item| item.missing), held);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn approval_covers_one_file_and_one_identity_only() -> TestResult {
+    use reference_application::Library;
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let db = root.join("library.sqlite3");
+    let file = root.join("source.xml");
+    fs::write(
+        &file,
+        "<record><ref-type>17</ref-type><title>Study</title><pmid>123</pmid><pdf-urls><url>a.pdf</url><url>b.pdf</url></pdf-urls></record>",
+    )?;
+    let mut library = Library::new(SqliteStore::open(&db)?);
+    let preview = || transfer::preview(&db, &file, Format::EndNoteXml, "test", Some(root));
+    let cancel = AtomicBool::new(false);
+    let first = transfer::apply(&db, &preview()?, &[Action::Insert], &cancel, |_| {})?;
+    assert_eq!(first.missing, 2);
+    let old = library.list()?.remove(0);
+    let mut local = old.bibliography.clone();
+    local.pmid = Some("456".into());
+    library.edit(&old, &local)?;
+    fs::write(root.join("a.pdf"), b"%PDF-1.5 A")?;
+    fs::write(root.join("b.pdf"), b"%PDF-1.5 B")?;
+    let mut plan = preview()?.resume(first.batch)?;
+    assert!(plan.requires_approval(0, 0) && plan.requires_approval(0, 1));
+    plan.approve_attachment(0, 0, true)?;
+    assert!(plan.approve_attachment(0, 2, true).is_err());
+    fs::write(root.join("a.pdf"), b"%PDF-1.5 changed")?;
+    let apply = |p: &transfer::Preview| transfer::apply(&db, p, &[Action::Keep], &cancel, |_| {});
+    assert!(apply(&plan).is_err());
+    fs::write(root.join("a.pdf"), b"%PDF-1.5 A")?;
+    let first = apply(&plan)?;
+    assert_eq!((first.attached, first.missing, first.held), (1, 1, 1));
+    assert_eq!(transfer::history(&db)?[0], first);
+    let mut plan = preview()?.resume(first.batch)?;
+    assert!(!plan.requires_approval(0, 0));
+    assert!(plan.requires_approval(0, 1));
+    plan.approve_attachment(0, 1, true)?;
+    let old = library.list()?.remove(0);
+    local.title = "Another correction".into();
+    library.edit(&old, &local)?;
+    assert!(apply(&plan).is_err());
+    let mut plan = preview()?.resume(first.batch)?;
+    plan.approve_attachment(0, 1, true)?;
+    let last = apply(&plan)?;
+    assert_eq!((last.attached, last.missing, last.held), (2, 0, 0));
+    assert!(preview()?.resume(last.batch).is_err());
+    assert_eq!(
+        SqliteStore::open_existing(&db)?.attachments(old.id)?.len(),
+        2
+    );
+    Ok(())
+}
+
+#[test]
+fn identical_history_without_identifiers_does_not_hold_an_attachment() -> TestResult {
+    use reference_application::Library;
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let db = root.join("library.sqlite3");
+    let file = root.join("source.ris");
+    fs::write(&file, "TY  - JOUR\nTI  - A\nL1  - a.pdf\nER  -\n")?;
+    let mut library = Library::new(SqliteStore::open(&db)?);
+    let preview = || transfer::preview(&db, &file, Format::Ris, "test", Some(root));
+    let work = preview()?.rows.remove(0).record.work;
+    library.register("example", &work)?;
+    fs::write(root.join("a.pdf"), b"%PDF-1.5 A")?;
+    let plan = preview()?;
+    assert!(!plan.rows[0].identifier_conflict());
+    assert!(!plan.requires_approval(0, 0));
+    Ok(())
+}

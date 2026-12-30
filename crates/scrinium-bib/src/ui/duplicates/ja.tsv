@@ -49,3 +49,11 @@ unknown	未確認
 repair-help	統合元のキーを使う執筆先です。対応先を確認し，必要な変更だけを承認してください。
 repair	引用の修復を開く
 repair-unavailable	執筆先が変更されたか，別の操作中です。入力を保存し，執筆先を再読込してください。
+accessions	EndNote の PMID を確認
+accession-info	PMID が空の文献です。EndNote の受入番号と補完候補を確認してください。この文献だけを変更します。
+accession-empty	PMID を一意に補完できる候補は残っていません。「再検索」で重複の確認に戻ります。
+accession-duplicate	同じ PMID の文献があります。補完した後，重複を確認してください。
+accession-apply	PMID を補完
+accession-next	今回は見送る
+accession-saved	PMID を保存しました。再検索すると重複を確認できます。
+accession-saved-error	PMID を保存しました。残りの文献を確認するには，もう一度開いてください。

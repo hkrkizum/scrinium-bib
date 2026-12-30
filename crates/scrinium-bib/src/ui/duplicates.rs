@@ -13,6 +13,7 @@ use gpui_kit::component::{
 use reference_storage::{
     SqliteStore, StorageError,
     duplicates::{Merge, Pair, Scan, Undo},
+    transfer,
 };
 use std::{collections::BTreeSet, path::PathBuf};
 
@@ -24,6 +25,9 @@ enum Action {
     Again,
     History,
     Identifiers,
+    Accessions,
+    SkipAccession,
+    ApproveAccession,
     Defer,
     Next,
     Toggle,
@@ -94,6 +98,8 @@ struct Review {
     show_all: bool,
     ignored: bool,
     identifiers: bool,
+    accessions: bool,
+    accession: Option<transfer::Accession>,
     history: Option<Vec<Merge>>,
     impact: [Impact; 2],
     repairs: Vec<(String, String)>,
@@ -108,7 +114,35 @@ impl Review {
         let no_pair = StorageError::InvalidField("no duplicate candidate");
         let mut message = "";
         self.history = None;
+        self.accessions = matches!(
+            action,
+            Action::Accessions | Action::ApproveAccession | Action::SkipAccession
+        );
         match action {
+            Action::Accessions | Action::ApproveAccession | Action::SkipAccession => {
+                self.keeper = None;
+                self.pair = None;
+                self.scan = None;
+                let after = if action == Action::Accessions {
+                    None
+                } else {
+                    let candidate = self.accession.as_ref().ok_or(no_pair)?;
+                    if action == Action::ApproveAccession {
+                        candidate.approve(path)?;
+                        message = "accession-saved";
+                    }
+                    Some(candidate.reference().id)
+                };
+                self.accession = None;
+                self.accession = match transfer::next_accession(path, after) {
+                    Ok(next) => next,
+                    Err(_) if action == Action::ApproveAccession => {
+                        return Ok("accession-saved-error");
+                    }
+                    Err(error) => return Err(error),
+                };
+                return Ok(message);
+            }
             Action::History => {
                 self.history = Some(store.duplicate_history()?);
                 self.keeper = None;
@@ -279,7 +313,10 @@ impl Dialog {
     }
 
     fn start(&mut self, action: Action, cx: &mut Context<Self>) {
-        let writing = matches!(action, Action::Merge | Action::Undo);
+        let writing = matches!(
+            action,
+            Action::Merge | Action::Undo | Action::ApproveAccession
+        );
         if writing
             && !self
                 .owner
@@ -293,6 +330,11 @@ impl Dialog {
         let Some(mut session) = self.state.take() else {
             return;
         };
+        let accession_id = session
+            .accession
+            .as_ref()
+            .filter(|_| action == Action::ApproveAccession)
+            .map(|candidate| candidate.reference().id);
         let path = self.db.clone();
         let job = cx.background_spawn(async move {
             let result = session.perform(&path, action);
@@ -300,6 +342,7 @@ impl Dialog {
         });
         cx.spawn(async move |view, cx| {
             let (mut state, result) = job.await;
+            let edited = accession_id.filter(|_| result.is_ok());
             // The user may have exited while the worker was reading.
             let _ = view.update(cx, |this, cx| {
                 this.message = result.unwrap_or_else(|_| {
@@ -308,7 +351,12 @@ impl Dialog {
                 });
                 this.state = Some(state);
                 if writing && let Some(owner) = this.owner.upgrade() {
-                    owner.update(cx, |main, cx| main.refresh_library(cx));
+                    owner.update(cx, |main, cx| {
+                        if let Some(id) = edited {
+                            main.project_edited(id, cx);
+                        }
+                        main.refresh_library(cx);
+                    });
                 }
                 cx.notify();
             });
@@ -415,6 +463,7 @@ impl Render for Dialog {
         };
         let mut bar = h_flex()
             .gap_2()
+            .flex_wrap()
             .child(self.button("again", Action::Again, cx))
             .child(self.button(
                 if state.identifiers {
@@ -426,6 +475,7 @@ impl Render for Dialog {
                 cx,
             ))
             .child(self.button("history", Action::History, cx))
+            .child(self.button("accessions", Action::Accessions, cx))
             .child(self.button(
                 if state.show_all { "hide" } else { "show" },
                 Action::Toggle,
@@ -461,6 +511,40 @@ impl Render for Dialog {
                             )
                     })),
             );
+        }
+        if state.accessions {
+            let Some(candidate) = state.accession.as_ref() else {
+                return panel.child(text("accession-empty"));
+            };
+            let work = candidate.reference();
+            return panel
+                .child(text("accession-info"))
+                .child(div().truncate().child(format!(
+                    "{}    {}",
+                    work.citation_key.as_str(),
+                    work.bibliography.title
+                )))
+                .child(format!(
+                    "EndNote    {}    ->    PMID    {}",
+                    candidate.raw(),
+                    candidate.pmid()
+                ))
+                .when(candidate.duplicate(), |v| {
+                    v.child(
+                        div()
+                            .text_color(rgb(0xa13b21))
+                            .child(text("accession-duplicate")),
+                    )
+                })
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            self.button("accession-apply", Action::ApproveAccession, cx)
+                                .primary(),
+                        )
+                        .child(self.button("accession-next", Action::SkipAccession, cx)),
+                );
         }
         if let Some(events) = &state.history {
             return panel.child(text("history-hint")).child(
@@ -579,6 +663,46 @@ mod tests {
     use super::*;
     use reference_application::ReferenceStore;
     use reference_domain::{Bibliography, CitationKey, ReferenceKind};
+
+    #[test]
+    fn accession_review_is_read_only_until_approved() -> Result<(), Box<dyn std::error::Error>> {
+        use reference_application::{EditOutcome, ReferenceEditor};
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("library.sqlite3");
+        let file = dir.path().join("paper.xml");
+        let mut store = SqliteStore::open(&db)?;
+        std::fs::write(
+            &file,
+            "<record><ref-type>17</ref-type><title>Study</title><accession-num>\u{ff10}123</accession-num></record>",
+        )?;
+        let plan = transfer::preview(
+            &db,
+            &file,
+            reference_import::Format::EndNoteXml,
+            "test",
+            None,
+        )?;
+        transfer::apply(
+            &db,
+            &plan,
+            &[transfer::Action::Insert],
+            &std::sync::atomic::AtomicBool::new(false),
+            |_| {},
+        )?;
+        let old = store.list()?.remove(0);
+        let mut work = old.bibliography.clone();
+        work.pmid = None;
+        assert!(matches!(store.replace(&old, &work)?, EditOutcome::Updated));
+        let mut review = Review::default();
+        review.perform(&db, Action::Accessions)?;
+        assert_eq!(review.accession.as_ref().map(|a| a.pmid()), Some("0123"));
+        review.perform(&db, Action::SkipAccession)?;
+        assert_eq!(store.list()?[0].bibliography.pmid, None);
+        review.perform(&db, Action::Accessions)?;
+        review.perform(&db, Action::ApproveAccession)?;
+        assert_eq!(store.list()?[0].bibliography.pmid.as_deref(), Some("0123"));
+        Ok(())
+    }
 
     #[test]
     fn merge_retains_explicit_project_repair_links_until_undo()

@@ -217,3 +217,52 @@ fn full_verification_compares_originals_and_fts_postings_independently() -> Test
     assert!(store.rebuild_search_index().is_err());
     Ok(())
 }
+
+#[test]
+fn revision_one_rebuilds_identifier_keys_without_rewriting_originals() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite");
+    let mut library = Library::new(SqliteStore::open(&path)?);
+    let mut work = fixtures()?[0].bibliography();
+    work.doi = Some("https://DOI.org.:443/10.1000/A%3FB?source=j#p7".into());
+    work.pmid = Some("PMID: \u{ff10}\u{ff11}23".into());
+    library.register("test", &work)?;
+    drop(library);
+    let db = Connection::open(&path)?;
+    db.execute_batch("UPDATE search_index SET doi='legacy',pmid='pmid: 0123'; DELETE FROM search_dirty; UPDATE search_state SET revision=1;")?;
+    for _ in 0..2 {
+        let mut library = Library::new(SqliteStore::open(&path)?);
+        assert_eq!(library.list()?[0].bibliography, work);
+        for filter in [
+            SearchFilter::Pmid("0123"),
+            SearchFilter::Pmid("PMID: 0123"),
+            SearchFilter::Doi("10.1000/a%3fb"),
+            SearchFilter::Advanced("pmid:\"PMID: 0123\""),
+        ] {
+            assert_eq!(
+                library
+                    .search(SearchRequest {
+                        filter,
+                        ..query("")
+                    })?
+                    .total,
+                1
+            );
+        }
+        assert_eq!(
+            library
+                .search(SearchRequest {
+                    filter: SearchFilter::Pmid("123"),
+                    ..query("")
+                })?
+                .total,
+            0
+        );
+        assert_eq!(
+            db.query_row("SELECT revision FROM search_state", [], |r| r
+                .get::<_, i64>(0))?,
+            2
+        );
+    }
+    Ok(())
+}

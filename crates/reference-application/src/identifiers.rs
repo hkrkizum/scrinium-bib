@@ -8,9 +8,14 @@ pub fn normalized(text: &str) -> String {
     text.nfkc().flat_map(char::to_lowercase).collect()
 }
 
-/// Compare exact fields, including PMIDs, without surrounding whitespace.
+/// Compare exact text fields without surrounding whitespace.
 pub fn trimmed(text: &str) -> String {
     normalized(text).trim().to_owned()
+}
+
+/// Compare PMIDs independently of the optional label and number width.
+pub fn pmid(text: &str) -> String {
+    reference_domain::public_link::numeric_pmid(text).unwrap_or_else(|| trimmed(text))
 }
 
 /// Compare DOI values independently of the common resolver and label prefixes.

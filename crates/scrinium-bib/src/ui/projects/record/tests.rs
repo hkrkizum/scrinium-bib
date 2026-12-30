@@ -300,7 +300,9 @@ fn identical_output_bytes_do_not_override_another_source_or_language() -> Test {
     assert!(ambiguous.evidence.effective.is_none());
     let report = ambiguous.summary();
     assert!(report.contains(label("record-ambiguous")));
-    assert!(report.contains("en-US") && report.contains("en-GB"));
+    let alternatives = ambiguous.options();
+    assert!(alternatives.iter().any(|line| line.contains("en-US")));
+    assert!(alternatives.iter().any(|line| line.contains("en-GB")));
     assert_eq!(inspect(&b)?.evidence.effective.ok_or(BAD)?.locale, "en-GB");
     let saved = dir.path().join("review.json");
     ambiguous.save(&saved)?;
@@ -463,5 +465,175 @@ fn working_copy_preserves_literal_unresolved_keys_only_at_observed_positions() -
     work.positions.as_mut().ok_or(BAD)?[0].key = missing.into();
     work.evidence.missing.clear();
     assert!(work.save(&invalid).is_err());
+    Ok(())
+}
+
+#[test]
+fn every_changed_position_is_searchable_even_beyond_the_first_twenty() -> Test {
+    let mut before = manuscript_record();
+    let mut after = before.clone();
+    let site = before.positions.take().ok_or(BAD)?.remove(0);
+    before.positions = Some(vec![site.clone(), site.clone()]);
+    let mut many = vec![site.clone()];
+    for n in 1..=60 {
+        many.push(Position {
+            source: format!("part{n}.qmd"),
+            line: n,
+            key: format!("Title{n}"),
+            page: Some(format!("pp. {n}")),
+            ..site.clone()
+        });
+    }
+    after.positions = Some(many);
+    let report = after.compare(&before);
+    assert!(report.contains("part60.qmd"));
+    let mut list = view::Listing::new(Vec::new(), &report);
+    assert!(!list.visible().any(|(_, s)| s.contains("part60.qmd")));
+    while list.advance() {}
+    assert!(list.visible().any(|(_, s)| s.contains("part60.qmd")));
+    list.filter("part60 + TITLE60");
+    assert_eq!(list.count(), 1);
+    assert!(list.visible().any(|(_, s)| s.contains("part60.qmd")));
+    assert_eq!(report.lines().filter(|s| s.starts_with("- ")).count(), 1);
+    assert_eq!(report.lines().filter(|s| s.starts_with("+ ")).count(), 60);
+    Ok(())
+}
+
+#[test]
+fn final_submission_requires_all_keys_and_complete_page_lists() -> Test {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let mut lib = Library::new(SqliteStore::open(&db)?);
+    let id = lib.register("alpha", &item())?;
+    let project = store::Project::archived(dir.path(), &db, id, Format::CslJson)?;
+    let files = [dir.path().join("paper.qmd")];
+    for (source, expected) in [
+        ("@alpha-@unknown", "record-unresolved"),
+        ("[@alpha, pp. 3,\n4", INCOMPLETE),
+    ] {
+        std::fs::write(
+            &files[0],
+            format!("---\nbibliography: references.json\n---\n{source}"),
+        )?;
+        assert_eq!(
+            collect(&db, &project, Style::default(), &files, false),
+            Err(expected)
+        );
+        let mut draft = collect(&db, &project, Style::default(), &files, true)?;
+        assert!(draft.evidence.blocked());
+        draft.evidence.working = true;
+        let file = dir.path().join(format!("{expected}.json"));
+        draft.save(&file)?;
+        assert_eq!(Snapshot::load(&file)?, draft);
+    }
+    Ok(())
+}
+
+#[test]
+fn output_candidates_past_the_first_twenty_can_be_inspected() -> Test {
+    let dir = tempfile::tempdir()?;
+    let mut source = manuscript_record();
+    let copy = dir.path().join("output.pdf");
+    std::fs::write(&copy, b"rendered")?;
+    for n in 0..28 {
+        let revision = reference_word_docx::review::Revision {
+            id: format!("Style-{n:02}"),
+            revision: "4".into(),
+            locale: "en-US".into(),
+        };
+        receipts::remember(dir.path(), &source, &copy, &revision)?;
+    }
+    source.associate(dir.path(), &copy)?;
+    let mut list = view::Listing::new(source.options(), "");
+    assert_eq!(list.count(), 28);
+    list.filter("style-27 EN-us");
+    assert_eq!(list.count(), 1);
+    assert!(list.visible().any(|(_, line)| line.contains("Style-27")));
+    list.filter("style-27 404");
+    assert_eq!(list.count(), 0);
+    Ok(())
+}
+
+#[test]
+fn selected_edition_is_distinct_from_automatic_lookup_and_validates_the_style() -> Test {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("selection.json");
+    let mut snap = manuscript_record();
+    snap.evidence.output_sha256 = Some("e".repeat(64));
+    snap.evidence.effective = Some(Style {
+        id: "apa".into(),
+        revision: "2".into(),
+        locale: "ja-JP".into(),
+    });
+    let mut data = serde_json::to_value(&snap)?;
+    data["evidence"]["receipt"] = serde_json::json!({"selected":"0.11.5"});
+    std::fs::write(&file, serde_json::to_vec(&data)?)?;
+    let inspected = Snapshot::load(&file)?;
+    assert!(inspected.summary().contains(label("record-manual")));
+    data["evidence"]["effective"] = serde_json::Value::Null;
+    std::fs::write(&file, serde_json::to_vec(&data)?)?;
+    assert!(Snapshot::load(&file).is_err());
+    Ok(())
+}
+
+#[test]
+fn manually_confirmed_editions_keep_provenance_and_reject_stale_choices() -> Test {
+    let dir = tempfile::tempdir()?;
+    let output = dir.path().join("formatted.pdf");
+    std::fs::write(&output, b"rendered")?;
+    let original = manuscript_record();
+    let prepare = |snap: &Snapshot| -> Outcome<Snapshot> {
+        let mut current = snap.clone();
+        for locale in ["en-US", "ja-JP"] {
+            receipts::remember(
+                dir.path(),
+                &current,
+                &output,
+                &reference_word_docx::review::Revision {
+                    id: "manual".into(),
+                    revision: "2".into(),
+                    locale: locale.into(),
+                },
+            )?;
+        }
+        current.associate(dir.path(), &output)?;
+        Ok(current)
+    };
+    let mut current = prepare(&original)?;
+    let choices = current.choices()?;
+    let mut list = view::Listing::new(choices.iter().map(receipts::Choice::caption).collect(), "");
+    list.filter("ja-JP manual");
+    let selected = &choices[list.visible().next().ok_or(BAD)?.0];
+    let mut absent = original.clone();
+    assert_eq!(selected.apply(&mut absent), Err("record-stale-choice"));
+    let mut source = original.clone();
+    source.target_sha256 = "c".repeat(64);
+    assert_eq!(
+        selected.apply(&mut prepare(&source)?),
+        Err("record-stale-choice")
+    );
+    let mut refs = original.clone();
+    refs.entries[0].csl["title"] = "corrected".into();
+    assert_eq!(
+        selected.apply(&mut prepare(&refs)?),
+        Err("record-stale-choice")
+    );
+    selected.apply(&mut current)?;
+    assert_eq!(
+        current.evidence.effective.as_ref().ok_or(BAD)?.locale,
+        "ja-JP"
+    );
+    assert!(current.summary().contains(label("record-manual")));
+    let saved = dir.path().join("record.json");
+    current.save(&saved)?;
+    let restored = Snapshot::load(&saved)?;
+    assert_eq!(restored, current);
+    assert!(original.compare(&restored).contains(label("record-manual")));
+    assert!(original.compare(&restored).contains("ja-JP"));
+    std::fs::write(&output, b"a new output")?;
+    assert_eq!(
+        selected.apply(&mut prepare(&original)?),
+        Err("record-stale-choice")
+    );
     Ok(())
 }
