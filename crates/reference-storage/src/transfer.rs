@@ -34,6 +34,8 @@ pub enum Status {
     Changed,
     /// Uncertain match, conflicting identifiers or repeated input.
     Ambiguous,
+    /// Explicitly consolidated original. Never write without field approval.
+    Merged,
     /// Already deleted. Never silently recreate it.
     Trashed,
     /// Incomplete bibliography.
@@ -74,10 +76,18 @@ pub struct PreviewRow {
     pub missing: usize,
     // Preserve the database match before in-file duplicate and key checks.
     matched: Status,
+    merged: Option<(String, i64)>,
     verified: bool,
     associations: Option<String>,
     origin: String,
     fingerprint: String,
+}
+
+impl PreviewRow {
+    /// Original citation key when a user-approved consolidation is still active.
+    pub fn merged_from(&self) -> Option<&str> {
+        self.merged.as_ref().map(|(key, _)| key.as_str())
+    }
 }
 
 // Keep downloaded bytes immutable for the local confirmation pass. Applying
@@ -326,8 +336,8 @@ pub fn history(db: &Path) -> Result<Vec<Summary>> {
     let conn = read_only(db)?;
     let mut q = conn.prepare(
         "SELECT r.batch,r.total,count(*) FILTER(WHERE decision='add'),
-         count(*) FILTER(WHERE decision IN ('keep','update')),
-         count(*) FILTER(WHERE decision='update'),
+         count(*) FILTER(WHERE decision IN ('keep','update','merge-update')),
+         count(*) FILTER(WHERE decision IN ('update','merge-update')),
          count(*) FILTER(WHERE decision='review'),count(*) FILTER(WHERE decision='fail'),
          coalesce(sum(attached),0),coalesce(sum(missing),0)
          FROM import_runs r LEFT JOIN import_lines l ON l.batch=r.batch
@@ -364,12 +374,16 @@ fn save(
     match (r.status, action) {
         (Status::Invalid, Action::Skip) => Ok(("fail", None)),
         (
-            Status::Ambiguous | Status::Changed | Status::Trashed | Status::KeyConflict,
+            Status::Ambiguous
+            | Status::Changed
+            | Status::Trashed
+            | Status::KeyConflict
+            | Status::Merged,
             Action::Skip,
         ) => Ok(("review", None)),
         (_, Action::Skip) => Ok(("skip", None)),
         (Status::New, Action::Insert)
-        | (Status::KeyConflict | Status::Ambiguous, Action::Separate) => {
+        | (Status::KeyConflict | Status::Ambiguous | Status::Merged, Action::Separate) => {
             let key = CitationKey::new(&r.key).ok_or(CONFLICT)?;
             let id = insert_in(tx, &key, &r.record.work)?.ok_or(CONFLICT)?;
             Ok(("add", Some(id)))
@@ -387,7 +401,14 @@ fn save(
             if !matches!(replace_in(tx, old, work)?, EditOutcome::Updated) {
                 return Err(CONFLICT);
             }
-            Ok(("update", Some(old.id)))
+            // Preserve the donor's import identity. Applying chosen fields
+            // must not silently bind subsequent imports to the survivor.
+            let decision = if r.status == Status::Merged {
+                "merge-update"
+            } else {
+                "update"
+            };
+            Ok((decision, Some(old.id)))
         }
         _ => Err(CONFLICT),
     }
@@ -519,7 +540,8 @@ pub fn apply_with_fields(
         }
         let (decision, id) = save(&tx, r, action, partials.get(&n))?;
         let work_id = id.map(|id| id.0);
-        let expected = if id.is_some() {
+        let files = id.filter(|_| decision != "merge-update");
+        let expected = if files.is_some() {
             r.record.attachments.len()
         } else {
             0
@@ -535,7 +557,7 @@ pub fn apply_with_fields(
         if matches!(action, Action::Reconcile | Action::Update) {
             confirmation.recheck = true;
         }
-        if let (Some(id), Some(root)) = (id, plan.root.as_ref()) {
+        if let (Some(id), Some(root)) = (files, plan.root.as_ref()) {
             let mut attached = 0usize;
             for (i, path) in r.record.attachments.iter().enumerate() {
                 if cancel.load(Ordering::Relaxed) {

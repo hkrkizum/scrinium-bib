@@ -109,7 +109,9 @@ fn choices(status: Status) -> &'static [Action] {
         Status::New => &[Action::Insert, Action::Skip],
         Status::Existing => &[Action::Keep, Action::Skip],
         Status::Changed => &[Action::Skip, Action::Keep, Action::Update],
-        Status::Ambiguous | Status::KeyConflict => &[Action::Skip, Action::Separate],
+        Status::Ambiguous | Status::KeyConflict | Status::Merged => {
+            &[Action::Skip, Action::Separate]
+        }
         Status::Trashed | Status::Invalid => &[Action::Skip],
     }
 }
@@ -141,6 +143,7 @@ fn status_text(status: Status) -> &'static str {
         Status::Existing => "import-existing",
         Status::Changed => "import-changed",
         Status::Ambiguous => "import-ambiguous",
+        Status::Merged => "import-merged",
         Status::Trashed => "import-trashed",
         Status::Invalid => "import-invalid",
         Status::KeyConflict => "import-conflict",
@@ -1037,6 +1040,14 @@ impl ImportView {
                     .text_color(rgb(WARNING))
                     .child(warning(msg).to_owned())
             }));
+        if let Some(key) = row.merged_from() {
+            details = details.child(div().text_color(rgb(WARNING)).child(format!(
+                "{} {}  {}",
+                label("import-merged-from"),
+                key,
+                label("import-merged-review")
+            )));
+        }
         if let Some(existing) = &row.existing {
             let id = existing.id;
             let previous = self.previous.as_ref().filter(|(key, _)| *key == id);
@@ -1377,9 +1388,11 @@ impl Counts {
                 Status::New => result.new += 1,
                 Status::Existing => result.existing += 1,
                 Status::Invalid => result.invalid += 1,
-                Status::Changed | Status::Ambiguous | Status::KeyConflict | Status::Trashed => {
-                    result.review += 1
-                }
+                Status::Changed
+                | Status::Ambiguous
+                | Status::KeyConflict
+                | Status::Trashed
+                | Status::Merged => result.review += 1,
             }
             result.missing += missing;
         }
@@ -1465,7 +1478,7 @@ mod tests {
             choices(Status::Changed),
             [Action::Skip, Action::Keep, Action::Update]
         );
-        for status in [Status::Ambiguous, Status::KeyConflict] {
+        for status in [Status::Ambiguous, Status::KeyConflict, Status::Merged] {
             assert_eq!(choices(status), [Action::Skip, Action::Separate]);
         }
         for status in [Status::Trashed, Status::Invalid] {

@@ -205,7 +205,11 @@ fn merged_import_replay_keeps_its_history_and_reverts_on_undo() -> TestResult {
     let undo = store.merge_duplicate(&pair, ReferenceId(1))?;
     let rows = preview()?.rows;
     assert_eq!(rows[0].status, Status::Existing);
-    assert_eq!(rows[1].status, Status::Trashed);
+    assert_eq!(rows[1].status, Status::Merged);
+    assert_eq!(
+        rows[1].merged_from(),
+        Some(pair.works()[1].citation_key.as_str())
+    );
     store.undo_duplicate_merge(&undo)?;
     assert!(preview()?.rows.iter().all(|r| r.status == Status::Existing));
     Ok(())
