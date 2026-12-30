@@ -116,9 +116,22 @@ class ReleaseVersion(unittest.TestCase):
             "1.2.3+meta",
             "1.2.3\n",
             "1.2.3-",
+            "65536.0.0",
+            "1.65536.0",
+            "1.2.65536",
+            "1.2.3-" + "a" * 123,
         ]:
             with self.subTest(version=bad):
                 self.run_task("bump", bad, ok=False)
+
+    def test_limits_match_windows_resources_and_project_receipts(self):
+        self.run_task("bump", "65535.65535.65535")
+        self.run_task("bump", "1.2.3-" + "a" * 122)
+        self.run_task("check")
+
+    def test_unregistered_package_must_not_escape_synchronization(self):
+        self.write("crates/future/Cargo.toml", '[package]\nname = "future"\n')
+        self.assertIn("future", self.run_task("check", ok=False))
 
     def test_preflight_rejects_missing_lock_without_partial_writes(self):
         (self.root / "crates/pdf-compare/Cargo.lock").unlink()

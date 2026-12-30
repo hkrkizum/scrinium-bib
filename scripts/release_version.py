@@ -101,6 +101,20 @@ def plan(target):
     version = target if target is not None else current
     if not VERSION.fullmatch(version):
         raise ValueError(f"Expected X.Y.Z or X.Y.Z-prerelease, got {version!r}")
+    # Project receipts cap identifiers at 128 bytes. Windows VERSIONINFO
+    # stores the three numeric release components in 16-bit words.
+    if len(version) > 128 or any(
+        int(part) > 65535 for part in version.partition("-")[0].split(".")
+    ):
+        raise ValueError("Version exceeds the project receipt or Windows PE limit")
+    registered = set(workspace["members"]) | {
+        f"crates/{name}" for name in APPLICATIONS + COMPARISONS
+    }
+    extra = {
+        p.parent.as_posix() for p in Path("crates").glob("*/Cargo.toml")
+    } - registered
+    if extra:
+        raise ValueError(f"Unregistered packages: {sorted(extra)}")
     versions = {}
     for member in workspace["members"]:
         path = Path(member) / "Cargo.toml"
