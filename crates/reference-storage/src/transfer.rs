@@ -3,6 +3,7 @@
 mod fields;
 mod matching;
 mod resume;
+mod target;
 pub use self::fields::{Choice, Effect, Field, Selection, Selections, fill_missing};
 
 use crate::{
@@ -104,7 +105,7 @@ enum Input {
 pub struct Preview {
     /// Records in input order.
     pub rows: Vec<PreviewRow>,
-    db: PathBuf,
+    target: target::Target,
     input: Input,
     format: Format,
     source: String,
@@ -294,7 +295,7 @@ fn preview_input(
         record.attachments.clear();
     }
     let fingerprint = digest(bytes);
-    let mut conn = read_only(db)?;
+    let (target, mut conn) = target::Target::read(db)?;
     let mut seen = matching::Seen::in_file(&records);
     let mut rows = Vec::with_capacity(records.len());
     let mut records = records.into_iter();
@@ -323,6 +324,7 @@ fn preview_input(
         let tx = conn.transaction()?;
         let epoch = version(&tx)?;
         if checked != Some(epoch) {
+            target.check(&tx)?;
             crate::migration::check_preview(&tx)?;
             checked = Some(epoch);
         }
@@ -332,7 +334,7 @@ fn preview_input(
         tx.commit()?;
     }
     Ok(Preview {
-        db: db.to_owned(),
+        target,
         input,
         rows,
         format,
@@ -347,8 +349,11 @@ fn preview_input(
 
 /// Most recent batches first. A missing line after interruption stays pending.
 pub fn history(db: &Path) -> Result<Vec<Summary>> {
-    let conn = read_only(db)?;
-    let progress = if resume::installed(&conn)? {
+    history_on(&read_only(db)?)
+}
+
+fn history_on(conn: &Connection) -> Result<Vec<Summary>> {
+    let progress = if resume::installed(conn)? {
         "scrinium_import_progress"
     } else {
         "(SELECT NULL AS batch,NULL AS parent,NULL AS stopped,NULL AS mismatched WHERE 0)"
@@ -447,15 +452,17 @@ fn version(db: &Connection) -> Result<i64> {
 
 // Observe external commits on the connection that will save each row. A
 // change can affect any remaining decision, so keep rechecking through EOF.
-struct Confirmation {
+struct Confirmation<'p> {
+    target: &'p target::Target,
     version: i64,
     recheck: bool,
 }
 
-impl Confirmation {
+impl Confirmation<'_> {
     fn reserve<'a>(&mut self, db: &'a mut Connection) -> Result<rusqlite::Transaction<'a>> {
         crate::writers::yield_to_foreground(db);
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        self.target.check(&tx)?;
         check_schema(&tx, false)?;
         let current = version(&tx)?;
         if current != self.version {
@@ -507,8 +514,8 @@ pub fn apply_with_fields(
     cancel: &AtomicBool,
     progress: impl Fn(usize),
 ) -> Result<Summary> {
-    if db != plan.db
-        || actions.len() != plan.rows.len()
+    plan.target.check_file(db)?;
+    if actions.len() != plan.rows.len()
         || plan.conflicting_targets(actions).is_some()
         || fields.len() != actions.iter().filter(|a| **a == Action::Reconcile).count()
     {
@@ -526,11 +533,10 @@ pub fn apply_with_fields(
         partials.insert(index, result);
     }
     // The preview was for an existing library. Never recreate a moved target.
-    let mut store = SqliteStore::from_connection(Connection::open_with_flags(
-        db,
-        OpenFlags::SQLITE_OPEN_READ_WRITE,
-    )?)?;
+    let writer = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    let mut store = SqliteStore::connect_checked(writer, false, |tx| plan.target.check(tx))?;
     let mut confirmation = Confirmation {
+        target: &plan.target,
         version: version(&store.db)?,
         recheck: false,
     };
@@ -543,6 +549,9 @@ pub fn apply_with_fields(
         &plan.key_template,
         &plan.pdf_template,
     )?;
+    if current.target != plan.target {
+        return Err(StorageError::ImportTargetChanged);
+    }
     let current = match plan.resumed_from() {
         Some(batch) => current.resume(batch)?,
         None => current,
@@ -637,12 +646,15 @@ pub fn apply_with_fields(
         progress(n + 1);
     }
     if !stopped {
-        store.db.execute(
+        let tx = confirmation.reserve(&mut store.db)?;
+        tx.execute(
             "UPDATE scrinium_import_progress SET stopped=0 WHERE batch=?1",
             [batch],
         )?;
+        tx.commit()?;
     }
-    history(db)?
+    plan.target.check_file(db)?;
+    history_on(&store.db)?
         .into_iter()
         .find(|s| s.batch == batch)
         .ok_or(CONFLICT)

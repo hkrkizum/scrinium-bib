@@ -111,3 +111,124 @@ fn adopting_only_the_title_can_create_a_match_with_a_later_year() -> TestResult 
 fn full_update_can_create_a_match_with_a_later_undated_record() -> TestResult {
     collision(Action::Update, "", 2021)
 }
+
+#[test]
+fn import_requires_the_reviewed_library_even_for_an_identical_copy() -> TestResult {
+    for duplicate in [false, true] {
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("library.sqlite3");
+        let file = dir.path().join("source.ris");
+        fs::write(&file, "TY  - JOUR\nTI  - Study\nL1  - abc.pdf\nER  -\n")?;
+        fs::write(dir.path().join("abc.pdf"), b"%PDF-1.5 study")?;
+        drop(SqliteStore::open(&db)?);
+        let plan = transfer::preview(&db, &file, Format::Ris, "study", Some(dir.path()))?;
+        plan.check_destination(&db)?;
+        let prior = dir.path().join("original");
+        fs::rename(&db, &prior)?;
+        if duplicate {
+            fs::copy(&prior, &db)?;
+        } else {
+            drop(SqliteStore::open(&db)?);
+        }
+        let before = fs::read(&db)?;
+        assert!(
+            plan.check_destination(&db)
+                .is_err_and(|e| e.is_stale_import())
+        );
+        let result = transfer::apply(
+            &db,
+            &plan,
+            &[Action::Insert],
+            &AtomicBool::new(false),
+            |_| {},
+        );
+        assert!(result.is_err_and(|e| e.is_stale_import()));
+        assert_eq!(fs::read(&db)?, before);
+        assert!(transfer::history(&db)?.is_empty());
+        assert!(SqliteStore::open_existing(&db)?.list()?.is_empty());
+        assert!(!dir.path().join("library.sqlite3.files").exists());
+    }
+    Ok(())
+}
+
+#[test]
+fn same_rows_after_a_lineage_change_do_not_authorize_an_update() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let file = dir.path().join("study.ris");
+    let store = SqliteStore::open(&db)?;
+    let preview = || transfer::preview(&db, &file, Format::Ris, "study", None);
+    let cancel = AtomicBool::new(false);
+    fs::write(&file, "TY  - JOUR\nID  - A\nTI  - Old\nER  -\n")?;
+    transfer::apply(&db, &preview()?, &[Action::Insert], &cancel, |_| {})?;
+    fs::write(&file, "TY  - JOUR\nID  - A\nTI  - New\nER  -\n")?;
+    let plan = preview()?;
+    let other = rusqlite::Connection::open(&db)?;
+    other.execute(
+        "UPDATE scrinium_backup_lineage SET token=randomblob(16)",
+        [],
+    )?;
+    let result = transfer::apply(&db, &plan, &[Action::Update], &cancel, |_| {});
+    assert!(result.is_err_and(|e| e.is_stale_import()));
+    assert_eq!(store.list()?[0].bibliography.title, "Old");
+    assert_eq!(transfer::history(&db)?.len(), 1);
+    let current = preview()?;
+    other.execute("INSERT INTO labels(kind,name) VALUES ('tag','extra')", [])?;
+    transfer::apply(&db, &current, &[Action::Update], &cancel, |_| {})?;
+    assert_eq!(store.list()?[0].bibliography.title, "New");
+    Ok(())
+}
+
+#[test]
+fn preview_never_enrolls_an_unidentified_legacy_database() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let file = dir.path().join("source.ris");
+    drop(SqliteStore::open(&db)?);
+    fs::write(&file, "TY  - JOUR\nTI  - Article\nER  -\n")?;
+    rusqlite::Connection::open(&db)?.execute("DROP TABLE scrinium_backup_lineage", [])?;
+    let before = fs::read(&db)?;
+    let preview = || transfer::preview(&db, &file, Format::Ris, "test", None);
+    assert!(preview().is_err_and(|e| e.is_stale_import()));
+    assert_eq!(fs::read(&db)?, before);
+    drop(SqliteStore::open_existing(&db)?);
+    assert_eq!(preview()?.rows.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn changed_identity_between_rows_leaves_the_rest_pending() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let file = dir.path().join("source.ris");
+    let store = SqliteStore::open(&db)?;
+    fs::write(
+        &file,
+        "TY  - JOUR\nTI  - A\nER  -\nTY  - JOUR\nTI  - B\nER  -\n",
+    )?;
+    let plan = transfer::preview(&db, &file, Format::Ris, "test", None)?;
+    let other = rusqlite::Connection::open(&db)?;
+    let result = transfer::apply(
+        &db,
+        &plan,
+        &[Action::Insert; 2],
+        &AtomicBool::new(false),
+        |n| {
+            if n == 1 {
+                assert!(
+                    other
+                        .execute(
+                            "UPDATE scrinium_backup_lineage SET token=randomblob(16)",
+                            []
+                        )
+                        .is_ok()
+                );
+            }
+        },
+    );
+    assert!(result.is_err_and(|e| e.is_stale_import()));
+    assert_eq!(store.list()?.len(), 1);
+    assert_eq!(transfer::history(&db)?[0].pending, 1);
+    assert!(plan.resume(1).is_err_and(|e| e.is_stale_import()));
+    Ok(())
+}

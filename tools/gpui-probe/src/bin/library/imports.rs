@@ -189,6 +189,8 @@ fn import_error(error: StorageError, fallback: &'static str) -> &'static str {
         } else {
             "database-busy"
         }
+    } else if matches!(error, StorageError::ImportTargetChanged) {
+        "import-target-changed"
     } else if error.is_stale_import() {
         "import-stale"
     } else {
@@ -245,6 +247,8 @@ impl Request {
                     .iter()
                     .filter(|&&action| action != Action::Skip)
                     .count();
+                plan.check_destination(db)
+                    .map_err(|error| import_error(error, "import-write-error"))?;
                 crate::backups::before_import(db, count).map_err(|_| "profile-backup-error")?;
                 transfer::apply_with_fields(db, &plan, &actions, &fields, cancel, |count| {
                     // Intermediate counts can be dropped while the UI is busy.

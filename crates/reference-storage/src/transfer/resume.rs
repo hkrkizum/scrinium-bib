@@ -39,8 +39,9 @@ impl Preview {
         if self.retry.is_some() || !matches!(self.input, Input::File(_)) {
             return Err(CONFLICT);
         }
-        let mut reader = read_only(&self.db)?;
+        let mut reader = read_only(&self.target.path)?;
         let tx = reader.transaction()?;
+        self.target.check(&tx)?;
         require_latest(&tx, &self, batch)?;
         let lineage = if installed(&tx)? {
             "SELECT ?1 UNION SELECT p.parent FROM scrinium_import_progress p
