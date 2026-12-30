@@ -1,8 +1,27 @@
 //! Delimiters, key lists and page locators shared by both manuscript formats.
-use super::{BAD, Error, MAX_GROUP, MAX_MARKER_BYTES, Result, Site};
+use crate::model::{Error, Result};
 use reference_citation::quarto::valid_key;
 use reference_word::protocol::Options;
 use serde::{Deserialize, Serialize};
+
+const BAD: Error = Error::Unsupported;
+/// Maximum project references in one native Word CITATION group.
+pub const MAX_GROUP: usize = 20;
+/// Maximum UTF-8 length of one bracketed citation, including delimiters.
+pub const MAX_MARKER_BYTES: usize = 8192;
+
+/// One marker in reading order, before project resolution.
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub struct Site {
+    /// Literal marker, including the brackets, without surrounding prose.
+    pub text: String,
+    /// Project aliases in the requested citation order.
+    pub keys: Vec<String>,
+    /// Page range or labeled chapter/section, only for a single citation.
+    pub page: Option<String>,
+    /// Local prefix, suffix and author suppression, never the cited page.
+    pub modifiers: Options,
+}
 
 /// One project-specific manuscript notation. No fallback or autodetection.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]

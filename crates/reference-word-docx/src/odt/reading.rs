@@ -1,37 +1,15 @@
 //! Map ODF text fragments to the same UTF-8 marker ranges as Word runs.
-use super::{BAD, CONTENT, FO, OFFICE, STYLE, TEXT, body};
+use super::{BAD, CONTENT, FO, OFFICE, STYLE, TEXT, body, inline, paragraph};
 use crate::{
-    Error, Result,
-    draft::{
-        Emphasis, Paragraph, Scan, Syntax,
-        reading::{Chunk, Line},
-    },
+    model::{Error, Result},
     package::{self, Parts},
+    scan::{Chunk, Emphasis, Line, Paragraph, Scan},
+    syntax::Syntax,
 };
 use roxmltree::Node;
 use std::collections::HashMap;
 
 const TABLE: &str = "urn:oasis:names:tc:opendocument:xmlns:table:1.0";
-
-fn paragraph(n: Node<'_, '_>) -> bool {
-    n.has_tag_name((TEXT, "p")) || n.has_tag_name((TEXT, "h"))
-}
-
-// Only ordinary spans and hyperlink labels are part of the paragraph's
-// selectable text. An annotation, note or drawing owns a separate subtree,
-// even when its metadata consists of bare text rather than paragraphs.
-fn inline(n: Node<'_, '_>) -> bool {
-    n.has_tag_name((TEXT, "span")) || n.has_tag_name((TEXT, "a"))
-}
-
-// Keep the package-level guard in sync with the projection. Any text node
-// excluded here still needs to be checked for unsupported markers.
-pub(super) fn scanned_text(n: Node<'_, '_>) -> bool {
-    n.ancestors()
-        .skip(1)
-        .find(|&a| !inline(a))
-        .is_some_and(paragraph)
-}
 
 // A cell's displayed paragraph may be a cache of a formula or an attribute.
 // Never patch a cached value, a repeated occurrence, or a protected ancestor.

@@ -1,7 +1,11 @@
 //! Do not turn hidden text into a visible citation or bibliography entry.
 //! When styles conflict, keep the conservative answer instead of simulating
 //! Word's toggle precedence or guessing which compatibility style it chose.
-use super::{Error, Parts, Result, W, kind, package};
+use super::{W, kind};
+use crate::{
+    model::{Error, Result},
+    package::{self, Parts},
+};
 use roxmltree::{Node, NodeId};
 use std::collections::{HashMap, HashSet};
 
@@ -23,7 +27,7 @@ impl Visibility {
     pub(super) fn read(parts: &Parts) -> Result<Self> {
         let mut hidden = Self::default();
         let mut count = 0;
-        for path in parts.keys().filter(|p| package::word_xml(p)) {
+        for path in parts.keys().filter(|p| super::word_xml(p)) {
             let text = package::text(parts, path)?;
             if !text.contains("styles") {
                 continue;
@@ -120,4 +124,35 @@ impl Visibility {
         self.text_default
             || (!owners.is_empty() && node.ancestors().any(|a| owners.contains(&a.id())))
     }
+}
+
+// Only renderer input is scrubbed. Word copies keep the original run properties.
+pub(crate) fn mask_concealed(parts: &mut Parts) -> Result<()> {
+    let styles = Visibility::read(parts)?;
+    for (name, bytes) in parts {
+        if !super::word_xml(name) {
+            continue;
+        }
+        let text = std::str::from_utf8(bytes).map_err(|_| Error::Unsupported)?;
+        let tree = package::parse(text)?;
+        let nodes = tree
+            .descendants()
+            .filter(|n| n.is_element())
+            .collect::<Vec<_>>();
+        let owners = styles.owners(&nodes);
+        let mut clean = String::new();
+        let mut start = 0;
+        for node in nodes {
+            if kind(node) == "t" && node.range().start >= start && styles.unsafe_text(node, &owners)
+            {
+                clean.push_str(&text[start..node.range().start]);
+                start = node.range().end;
+            }
+        }
+        if start != 0 {
+            clean.push_str(&text[start..]);
+            *bytes = clean.into_bytes().into();
+        }
+    }
+    Ok(())
 }

@@ -2,20 +2,12 @@
 
 mod details;
 
-use self::details::Details;
+use self::details::{Details, text};
 use reference_domain::{Author, Reference, ReferenceKind, public_link};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 const INVALID: &str = "Invalid Word source or field options";
-
-fn text(value: &str) -> bool {
-    !value.trim().is_empty()
-        && value.len() <= 16384
-        && !value
-            .chars()
-            .any(|c| c.is_control() || matches!(c, '\u{fffe}' | '\u{ffff}'))
-}
 
 /// Public native fields and the additional public data needed by CSL.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -153,7 +145,7 @@ impl Work {
                 Author::Organization(name) => work.authors.push((name.clone(), String::new())),
             }
         }
-        work.details = Details::collect(&work, b);
+        work.details = Details::collect(b, work.native_kind(), work.container().is_some());
         work.validate()?;
         Ok((work, conflict))
     }
@@ -180,7 +172,9 @@ impl Work {
                         Some(Link::Resolver(_)) => true,
                     }
             })
-            || !self.details.valid(self)
+            || !self
+                .details
+                .valid(&self.authors, self.container().is_some())
             || self.authors.len() > 1000
             || self
                 .authors
@@ -221,12 +215,22 @@ fn links(b: &reference_domain::Bibliography) -> (Option<&str>, Option<&str>, boo
             conflict = true;
             continue;
         }
-        match classify(f.value.trim()) {
+        let value = f.value.trim();
+        match classify(value) {
             Some(Link::Publisher(url)) if publisher.is_none() => publisher = Some(url),
             Some(Link::Resolver(doi)) => {
                 conflict |= public_link::resolver_conflicts(explicit, doi);
                 if identifier(doi) == Some(doi) {
                     resolver.get_or_insert(doi);
+                }
+            }
+            // A rejected parameter (e.g. an email address) must not hide
+            // an otherwise recognisable DOI conflict or become exportable.
+            None => {
+                if let Some((base, _)) = value.split_once(['?', '#'])
+                    && let Some(Link::Resolver(path)) = classify(base)
+                {
+                    conflict |= public_link::resolver_conflicts(explicit, path);
                 }
             }
             _ => {}

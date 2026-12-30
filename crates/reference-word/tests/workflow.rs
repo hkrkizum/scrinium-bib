@@ -225,6 +225,7 @@ fn resolver_comparison_ignores_query_and_fragment_without_exporting_them()
 -> Result<(), &'static str> {
     for (url, expected) in [
         ("https://doi.org.:443/10.1000/old?query", true),
+        ("https://doi.org/10.1000/old?source=a@b", true),
         ("http://dx.doi.org/10.1000/old#fragment", true),
         ("https://DOI.org/10.1000/NEW?query", false),
         ("https://doi.org/10.1000/new#fragment", false),

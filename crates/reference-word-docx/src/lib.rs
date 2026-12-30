@@ -1,120 +1,66 @@
 //! Read closed DOCX and ODT packages and publish independent, validated copies.
 //! Native Word fields and the displayed CSL result have separate lifetimes.
+mod docx;
 pub mod draft;
 mod fields;
+mod model;
 mod odt;
 mod package;
 mod privacy;
 pub use self::privacy::PrivacyField;
 pub mod review;
+mod scan;
 mod state;
+mod syntax;
 
-use self::fields::Output;
+pub use self::model::{Error, Field, Inventory, Rendered, Run};
+use self::{fields::Output, model::Result, syntax::Syntax};
 use reference_word::xml;
-use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
 };
 
-/// Failures are deliberately free of manuscript contents and paths.
-#[derive(Debug, thiserror::Error, Clone, Copy, PartialEq, Eq)]
-pub enum Error {
-    /// Could not read or write a file.
-    #[error("Document I/O failure")]
-    Io,
-    /// Missing, duplicate or malformed package data.
-    #[error("Invalid document structure")]
-    Invalid,
-    /// Unsafe edit context, unsupported field or unexpected content.
-    #[error("Unsupported document or field structure")]
-    Unsupported,
-    /// An unmanaged citation or another citation engine was detected.
-    #[error("References from another citation manager")]
-    Foreign,
-    /// Citation without an unambiguous matching source.
-    #[error("Missing or ambiguous Word source")]
-    Unresolved,
-    /// Locked display, code or source no longer matches its saved version.
-    #[error("Manually changed Word field or source")]
-    Edited,
-    /// Resource limit reached.
-    #[error("Document exceeds processing limits")]
-    TooLarge,
-    /// Output already exists or is not a matching destination.
-    #[error("A new destination with the original file type is required")]
-    Destination,
-    /// The file changed after it was opened.
-    #[error("Source document changed during review")]
-    Changed,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Format {
+    Docx,
+    Odt,
 }
 
-type Result<T> = std::result::Result<T, Error>;
+impl Format {
+    fn for_path(path: &Path) -> Option<Self> {
+        let ext = path.extension()?;
+        if ext.eq_ignore_ascii_case("docx") {
+            Some(Self::Docx)
+        } else if ext.eq_ignore_ascii_case("odt") {
+            Some(Self::Odt)
+        } else {
+            None
+        }
+    }
 
-/// A citation or bibliography in the main story.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Field {
-    /// Original complete instruction, including switches.
-    pub code: String,
-    /// Document-local source tags in citation order. Empty for a bibliography.
-    pub tags: Vec<String>,
-    /// Plain display, with line breaks between bibliography entries.
-    pub text: String,
-    /// Word's field lock, independent of the document protection state.
-    pub locked: bool,
+    fn stored_first(self) -> Option<&'static str> {
+        (self == Self::Odt).then_some(odt::MIMETYPE)
+    }
 }
 
-/// Inspection is also available for documents with unresolved references.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct Inventory {
-    /// Every citation in document order, retaining repeated works.
-    pub citations: Vec<Field>,
-    /// The one existing Word bibliography, if present.
-    pub bibliography: Option<Field>,
-    /// Standalone source XML including the inherited bibliography namespace.
-    pub sources: Vec<String>,
-    /// Application-owned public snapshot for reformatting on another computer.
-    pub state: Option<String>,
-    /// Draft-only per-work locators keyed by zero-based citation position.
-    /// Word fields cannot represent multiple pages per group or a chapter/section label.
-    pub group_pages: std::collections::BTreeMap<usize, Vec<String>>,
-}
-
-/// One text span in a preformatted CSL result.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct Run {
-    /// Plain text, never interpreted as XML or a Word field code.
-    pub text: String,
-    /// Italic text.
-    pub italic: bool,
-    /// Bold text.
-    pub bold: bool,
-    /// Raised text.
-    pub superscript: bool,
-    /// Lowered text.
-    pub subscript: bool,
-}
-
-/// Fully formatted output in the same order as the inspected document.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct Rendered {
-    /// One group of runs per citation, including repeated works.
-    pub citations: Vec<Vec<Run>>,
-    /// One group of runs per bibliography entry.
-    pub bibliography: Vec<Vec<Run>>,
+struct Original {
+    parts: package::Parts,
+    concealed: bool,
 }
 
 /// Immutable input snapshot. Reopen after any external edit.
 pub struct Document {
     path: PathBuf,
-    syntax: draft::Syntax,
+    format: Format,
+    syntax: Syntax,
     digest: [u8; 32],
     parts: package::Parts,
     inventory: Inventory,
     spans: Vec<fields::Span>,
     state: state::Store,
-    draft_parts: Option<draft::Original>,
-    odt_cuts: Option<Vec<draft::Cut>>,
+    draft_parts: Option<Original>,
+    odt_cuts: Vec<scan::Cut>,
     publish_guard: Option<Box<dyn Fn() -> bool + Send + Sync>>,
 }
 
@@ -122,7 +68,7 @@ impl Document {
     /// Open a bounded, non-macro, unprotected DOCX or ODT without starting an editor.
     /// Managed DOCX files use their saved notation. Older files default to Standard.
     pub fn open(path: &Path) -> Result<Self> {
-        let mut doc = Self::open_with(path, &draft::Syntax::Standard)?;
+        let mut doc = Self::open_with(path, &Syntax::Standard)?;
         if let Some(syntax) = doc.state.syntax() {
             doc.syntax = syntax.clone();
         }
@@ -131,31 +77,38 @@ impl Document {
 
     /// Keep the selected notation for hidden-marker checks and later draft reads.
     /// A conflict with a managed file's saved notation prevents formatting.
-    pub fn open_with(path: &Path, syntax: &draft::Syntax) -> Result<Self> {
+    pub fn open_with(path: &Path, syntax: &Syntax) -> Result<Self> {
         if !syntax.valid() {
             return Err(Error::Unsupported);
         }
-        let (parts, digest) = package::open(path, syntax)?;
-        if odt::filename(path) {
-            return Ok(Self {
-                path: path.into(),
-                syntax: syntax.clone(),
-                digest,
-                parts,
-                inventory: Inventory::default(),
-                spans: Vec::new(),
-                state: state::Store::default(),
-                draft_parts: None,
-                odt_cuts: Some(Vec::new()),
-                publish_guard: None,
-            });
+        let format = Format::for_path(path).ok_or(Error::Invalid)?;
+        let (parts, digest) = package::open(path)?;
+        let mut doc = Self {
+            path: path.into(),
+            format,
+            syntax: syntax.clone(),
+            digest,
+            parts,
+            inventory: Inventory::default(),
+            spans: Vec::new(),
+            state: state::Store::default(),
+            draft_parts: None,
+            odt_cuts: Vec::new(),
+            publish_guard: None,
+        };
+        match format {
+            Format::Odt => odt::validate(&doc.parts, syntax)?,
+            Format::Docx => {
+                docx::validate(&doc.parts)?;
+                doc.refresh_word()?;
+            }
         }
-        Self::from_parts(path.into(), parts, digest, syntax.clone())
+        Ok(doc)
     }
 
     /// Whether this is an OpenDocument manuscript, with no native Word fields.
     pub fn is_odt(&self) -> bool {
-        self.odt_cuts.is_some()
+        self.format == Format::Odt
     }
 
     fn require_word(&self) -> Result<()> {
@@ -165,30 +118,19 @@ impl Document {
         Ok(())
     }
 
-    fn from_parts(
-        path: PathBuf,
-        parts: package::Parts,
-        digest: [u8; 32],
-        syntax: draft::Syntax,
-    ) -> Result<Self> {
+    // Binding changes Word fields and sources in memory. Keep the original
+    // file fingerprint and project guard attached to the reviewed snapshot.
+    fn refresh_word(&mut self) -> Result<()> {
         let mut inventory = Inventory::default();
-        let spans = fields::scan(&parts, &mut inventory)?;
-        let state = state::Store::read(&parts, &mut inventory)?;
+        let spans = fields::scan(&self.parts, &mut inventory)?;
+        let state = state::Store::read(&self.parts, &mut inventory)?;
         if state.syntax().is_some() && inventory.citations.is_empty() {
             return Err(Error::Invalid);
         }
-        Ok(Self {
-            path,
-            syntax,
-            digest,
-            parts,
-            inventory,
-            spans,
-            state,
-            draft_parts: None,
-            odt_cuts: None,
-            publish_guard: None,
-        })
+        self.inventory = inventory;
+        self.spans = spans;
+        self.state = state;
+        Ok(())
     }
 
     /// Check an external project snapshot immediately before publishing
@@ -200,6 +142,36 @@ impl Document {
     ) -> Self {
         self.publish_guard = Some(Box::new(current));
         self
+    }
+
+    /// Revalidate the source and project immediately before publishing any
+    /// derived output, including a potentially slow PDF conversion.
+    pub fn check_publication(&self) -> Result<()> {
+        self.check_current()?;
+        if self.publish_guard.as_ref().is_some_and(|check| !check()) {
+            return Err(Error::Changed);
+        }
+        Ok(())
+    }
+
+    /// Refuse to export any reviewed data after the file on disk changed.
+    pub fn check_current(&self) -> Result<()> {
+        package::check_current(&self.path, self.digest)
+    }
+
+    fn publish(&self, target: &Path, parts: &package::Parts) -> Result<()> {
+        if Format::for_path(target) != Some(self.format) {
+            return Err(Error::Destination);
+        }
+        package::publish(target, parts, self.format.stored_first(), || {
+            self.check_publication()
+        })
+    }
+
+    /// Check conventional DOCX or ODT metadata paths in this validated snapshot.
+    /// An empty result does not prove the absence of personal information.
+    pub fn privacy_fields(&self) -> Result<Vec<PrivacyField>> {
+        privacy::fields(&self.parts, self.is_odt())
     }
 
     /// Inspect fields even if a selected tag is unresolved.
@@ -266,13 +238,22 @@ impl Document {
         self.state.verify(info)
     }
 
+    fn has_markers(&self) -> Result<bool> {
+        let saved = self.state.saved_results(&self.inventory, &self.spans)?;
+        Ok(
+            !docx::reading::scan(&self.parts, &self.syntax, None, &saved)?
+                .sites
+                .is_empty(),
+        )
+    }
+
     /// Reject additional typed citations in a managed manuscript before
     /// rendering. An exact, unmodified standard archive can still be copied.
     pub fn verify_for_formatting(&self) -> Result<()> {
         self.verify()?;
         if !self.is_odt()
             && self.draft_parts.is_none()
-            && (self.state.syntax().is_some_and(|s| s != &self.syntax) || draft::has_markers(self)?)
+            && (self.state.syntax().is_some_and(|s| s != &self.syntax) || self.has_markers()?)
         {
             return Err(Error::Unsupported);
         }
@@ -288,7 +269,7 @@ impl Document {
         let info = fields::rewrite(&mut parts, &self.spans, Output::Locked(rendered))?;
         self.state
             .update(&mut parts, &self.syntax, &info, Some(state))?;
-        package::publish(self, destination, &parts)
+        self.publish(destination, &parts)
     }
 
     /// Display a formatted draft with editable Word fields. Word may apply
@@ -302,7 +283,7 @@ impl Document {
         let mut parts = self.parts.clone();
         let info = fields::rewrite(&mut parts, &self.spans, Output::Editable(rendered))?;
         self.state.update(&mut parts, &self.syntax, &info, None)?;
-        package::publish(self, destination, &parts)
+        self.publish(destination, &parts)
     }
 
     /// Freeze the selected style directly, without exposing an intermediate file.
@@ -323,31 +304,39 @@ impl Document {
     pub fn submission_bytes(&self, rendered: &Rendered) -> Result<Vec<u8>> {
         let mut parts = self.frozen_parts(Some(rendered))?;
         if !self.is_odt() && self.draft_parts.as_ref().is_none_or(|d| d.concealed) {
-            draft::mask_concealed(&mut parts)?;
+            docx::visibility::mask_concealed(&mut parts)?;
         }
-        let data = package::encode(std::io::Cursor::new(Vec::new()), &parts)?;
+        let data = package::encode(
+            std::io::Cursor::new(Vec::new()),
+            &parts,
+            self.format.stored_first(),
+        )?;
         self.check_publication()?;
         Ok(data.into_inner())
     }
 
     fn freeze(&self, destination: &Path, rendered: Option<&Rendered>) -> Result<()> {
-        package::publish(self, destination, &self.frozen_parts(rendered)?)
+        self.publish(destination, &self.frozen_parts(rendered)?)
     }
 
     fn frozen_parts(&self, rendered: Option<&Rendered>) -> Result<package::Parts> {
         self.verify_for_formatting()?;
         let mut parts = self.parts.clone();
-        if let Some(cuts) = &self.odt_cuts {
-            odt::rewrite(&mut parts, cuts, rendered.ok_or(Error::Unsupported)?)?;
+        if self.is_odt() {
+            odt::write::rewrite(
+                &mut parts,
+                &self.odt_cuts,
+                rendered.ok_or(Error::Unsupported)?,
+            )?;
             return Ok(parts);
         }
         fields::rewrite(&mut parts, &self.spans, Output::Static(rendered))?;
         if let Some(original) = &self.draft_parts {
             // A draft never had a Word source store. Retain the original
             // relationships and content types, including any unrelated XML.
-            let body = parts.remove(package::DOC).ok_or(Error::Invalid)?;
+            let body = parts.remove(docx::DOC).ok_or(Error::Invalid)?;
             parts = original.parts.clone();
-            parts.insert(package::DOC.into(), body);
+            parts.insert(docx::DOC.into(), body);
         } else {
             self.state.remove(&mut parts)?;
         }
@@ -366,16 +355,9 @@ impl Document {
             let mut parts = self.parts.clone();
             self.state
                 .update(&mut parts, &self.syntax, &self.inventory, None)?;
-            package::publish(self, destination, &parts)
+            self.publish(destination, &parts)
         } else {
-            package::publish(self, destination, &self.parts)
+            self.publish(destination, &self.parts)
         }
     }
-}
-
-fn digest(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
 }

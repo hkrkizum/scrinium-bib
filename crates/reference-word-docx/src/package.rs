@@ -1,5 +1,5 @@
-//! Bounded ZIP and OPC handling. No package paths are extracted to disk.
-use crate::{Document, Error, Result, odt};
+//! Bounded ZIP and XML handling. No package paths are extracted to disk.
+use crate::model::{Error, Result};
 use roxmltree::{Document as Xml, ParsingOptions};
 use sha2::{Digest, Sha256};
 use std::{
@@ -12,33 +12,18 @@ use std::{
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 pub(super) type Parts = BTreeMap<String, Arc<[u8]>>;
-pub(super) const DOC: &str = "word/document.xml";
-pub(super) const RELS: &str = "word/_rels/document.xml.rels";
 pub(super) const TYPES: &str = "[Content_Types].xml";
 pub(super) const REL_NS: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
 pub(super) const OFFICE: &str =
     "http://schemas.openxmlformats.org/officeDocument/2006/relationships/";
-pub(super) const CONTENT: &str = "http://schemas.openxmlformats.org/package/2006/content-types";
 const MIB: usize = 1024 * 1024;
 const TOTAL: usize = 160 * MIB;
 const MAX_FILE: usize = 64 * MIB;
 pub(super) const MAX_XML: usize = 16 * MIB;
 
-// OPC part names compare ASCII case-insensitively. Scan and mask the same
-// parts even when the archive uses noncanonical casing for a secondary story.
-pub(super) fn word_xml(path: &str) -> bool {
-    let lower = path.to_ascii_lowercase();
-    lower.starts_with("word/") && lower.ends_with(".xml")
-}
-
-fn filename(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|s| s.eq_ignore_ascii_case("docx"))
-}
-
 fn bounded(path: &Path) -> Result<std::io::Take<File>> {
     let meta = path.symlink_metadata().map_err(|_| Error::Io)?;
-    if !meta.is_file() || !(filename(path) || odt::filename(path)) {
+    if !meta.is_file() {
         return Err(Error::Invalid);
     }
     if meta.len() > MAX_FILE as u64 {
@@ -112,15 +97,18 @@ pub(super) fn replace(parts: &mut Parts, name: &str, data: String) -> Result<()>
     Ok(())
 }
 
-pub(super) fn open(path: &Path, syntax: &crate::draft::Syntax) -> Result<(Parts, [u8; 32])> {
+pub(super) fn escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('\r', "&#13;")
+}
+
+pub(super) fn open(path: &Path) -> Result<(Parts, [u8; 32])> {
     let input = bytes(path)?;
     let hash = Sha256::digest(&input).into();
-    let parts = if odt::filename(path) {
-        odt::unpack(&input, syntax)?
-    } else {
-        unpack(&input)?
-    };
-    Ok((parts, hash))
+    Ok((archive(&input)?, hash))
 }
 
 pub(super) fn archive(input: &[u8]) -> Result<Parts> {
@@ -185,67 +173,7 @@ pub(super) fn archive(input: &[u8]) -> Result<Parts> {
     Ok(parts)
 }
 
-pub(super) fn unpack(input: &[u8]) -> Result<Parts> {
-    let parts = archive(input)?;
-    let types = parse(text(&parts, TYPES)?)?;
-    if !types.root_element().has_tag_name((CONTENT, "Types")) {
-        return Err(Error::Invalid);
-    }
-    let mut main = 0;
-    let mut names = HashSet::new();
-    let mut defaults = HashSet::new();
-    for node in types.root_element().children().filter(|n| n.is_element()) {
-        let ty = node.attribute("ContentType").ok_or(Error::Invalid)?;
-        if node.has_tag_name((CONTENT, "Override")) {
-            let path = node
-                .attribute("PartName")
-                .and_then(|s| s.strip_prefix('/'))
-                .ok_or(Error::Invalid)?;
-            if !names.insert(path.to_ascii_lowercase()) || !parts.contains_key(path) {
-                return Err(Error::Invalid);
-            }
-        } else if node.has_tag_name((CONTENT, "Default")) {
-            let ext = node
-                .attribute("Extension")
-                .ok_or(Error::Invalid)?
-                .to_ascii_lowercase();
-            if !defaults.insert(ext) {
-                return Err(Error::Invalid);
-            }
-        } else {
-            return Err(Error::Invalid);
-        }
-        if ty.to_ascii_lowercase().contains("macroenabled") {
-            return Err(Error::Unsupported);
-        }
-        if node.attribute("PartName") == Some("/word/document.xml") {
-            if ty
-                != "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"
-            {
-                return Err(Error::Unsupported);
-            }
-            main += 1;
-        }
-    }
-    let rels = parse(text(&parts, "_rels/.rels")?)?;
-    let docs = rels
-        .root_element()
-        .children()
-        .filter(|n| n.attribute("Type") == Some(&format!("{OFFICE}officeDocument")))
-        .filter_map(|n| n.attribute("Target"))
-        .collect::<Vec<_>>();
-    if !defaults.contains("xml")
-        || !defaults.contains("rels")
-        || !parts.contains_key(DOC)
-        || main != 1
-        || docs.len() != 1
-        || docs[0].trim_start_matches('/') != DOC
-    {
-        return Err(Error::Invalid);
-    }
-    Ok(parts)
-}
-
+// Apply the same restrictions to OPC relationships in any archive.
 fn validate_rels(doc: &Xml<'_>) -> Result<()> {
     if !doc.root_element().has_tag_name((REL_NS, "Relationships")) {
         return Err(Error::Invalid);
@@ -273,13 +201,13 @@ fn validate_rels(doc: &Xml<'_>) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn publish(doc: &Document, target: &Path, parts: &Parts) -> Result<()> {
-    let correct_type = if doc.is_odt() {
-        odt::filename(target)
-    } else {
-        filename(target)
-    };
-    if !correct_type || target.try_exists().map_err(|_| Error::Io)? {
+pub(super) fn publish(
+    target: &Path,
+    parts: &Parts,
+    stored_first: Option<&str>,
+    check: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    if target.try_exists().map_err(|_| Error::Io)? {
         return Err(Error::Destination);
     }
     let parent = target
@@ -287,32 +215,34 @@ pub(super) fn publish(doc: &Document, target: &Path, parts: &Parts) -> Result<()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let temp = tempfile::NamedTempFile::new_in(parent).map_err(|_| Error::Io)?;
-    let temp = encode(temp, parts)?;
+    let temp = encode(temp, parts, stored_first)?;
     temp.as_file().sync_all().map_err(|_| Error::Io)?;
-    doc.check_publication()?;
+    check()?;
     temp.persist_noclobber(target)
         .map_err(|_| Error::Destination)?;
     Ok(())
 }
 
-pub(super) fn encode<W: Write + Seek>(writer: W, parts: &Parts) -> Result<W> {
+pub(super) fn encode<W: Write + Seek>(
+    writer: W,
+    parts: &Parts,
+    stored_first: Option<&str>,
+) -> Result<W> {
     if parts.len() > 2048 || parts.values().map(|p| p.len()).sum::<usize>() > TOTAL {
         return Err(Error::TooLarge);
     }
     let mut zip = ZipWriter::new(writer);
-    // ODF 1.3 Part 2: place the uncompressed MIME declaration first, with
-    // no extra field. A DOCX might also have an unrelated part of this name.
-    let odt = !parts.contains_key(TYPES) && parts.contains_key("mimetype");
-    if odt {
+    if let Some(name) = stored_first {
+        let data = parts.get(name).ok_or(Error::Invalid)?;
         zip.start_file(
-            "mimetype",
+            name,
             SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored),
         )
         .map_err(|_| Error::Io)?;
-        zip.write_all(&parts["mimetype"]).map_err(|_| Error::Io)?;
+        zip.write_all(data).map_err(|_| Error::Io)?;
     }
     for (path, content) in parts {
-        if odt && path == "mimetype" {
+        if Some(path.as_str()) == stored_first {
             continue;
         }
         zip.start_file(path, SimpleFileOptions::default())
@@ -324,21 +254,4 @@ pub(super) fn encode<W: Write + Seek>(writer: W, parts: &Parts) -> Result<W> {
         return Err(Error::TooLarge);
     }
     Ok(writer)
-}
-
-impl Document {
-    /// Revalidate the source and project immediately before publishing any
-    /// derived output, including a potentially slow PDF conversion.
-    pub fn check_publication(&self) -> Result<()> {
-        self.check_current()?;
-        if self.publish_guard.as_ref().is_some_and(|check| !check()) {
-            return Err(Error::Changed);
-        }
-        Ok(())
-    }
-
-    /// Refuse to export any reviewed data after the file on disk changed.
-    pub fn check_current(&self) -> Result<()> {
-        check_current(&self.path, self.digest)
-    }
 }

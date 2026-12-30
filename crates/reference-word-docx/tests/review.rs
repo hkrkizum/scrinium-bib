@@ -93,6 +93,40 @@ fn manuscript(path: &std::path::Path, odt: bool) -> Test {
 }
 
 #[test]
+fn binding_preserves_the_publication_guard_and_file_type_of_both_formats() -> Test {
+    use reference_word_docx::{Document, Error, draft::Draft};
+    use std::fs;
+    let dir = tempfile::tempdir()?;
+    let style = Catalog::open(dir.path().join("styles"))?.resolve(AUTHOR)?;
+    let work = Work::new(&"a".repeat(32), &Review::read(&data()?)?.references[0])?;
+    let works = std::collections::HashMap::from([("A".into(), work)]);
+    for (odt, name, wrong) in [(true, "draft.ODT", "docx"), (false, "draft.DOCX", "odt")] {
+        let source = dir.path().join(name);
+        let target = dir.path().join(format!("copy-{name}"));
+        manuscript(&source, odt)?;
+        let original = fs::read(&source)?;
+        let input = Document::open(&source)?.with_publish_guard(|| false);
+        let doc = Draft::from_document(input)?.bind(&works)?;
+        let layout = Review::read(doc.inventory())?.render(&style, "en-US")?;
+        for invalid in [&source, &target.with_extension(wrong)] {
+            assert_eq!(
+                doc.submission_rendered_copy(invalid, &layout.rendered),
+                Err(Error::Destination)
+            );
+        }
+        assert_eq!(
+            doc.submission_rendered_copy(&target, &layout.rendered),
+            Err(Error::Changed),
+            "{name}"
+        );
+        assert_eq!(doc.submission_bytes(&layout.rendered), Err(Error::Changed));
+        assert!(!target.exists());
+        assert_eq!(fs::read(&source)?, original);
+    }
+    Ok(())
+}
+
+#[test]
 fn doi_and_publisher_url_survive_docx_and_odt_reviews_and_managed_reopening() -> Test {
     use reference_domain::MetadataField;
     use reference_word_docx::{Document, draft::Draft};
@@ -185,6 +219,31 @@ fn render_in_document_order_and_recompute_after_moves_and_deletions() -> Test {
     let one = Review::read(&doc)?.render(&author, "en-US")?;
     assert!(!text(&one.rendered.citations[0]).contains("2025a"));
     assert_eq!(one.rendered.bibliography.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn native_suppress_author_switch_requires_a_single_supported_citation() -> Test {
+    let dir = tempfile::tempdir()?;
+    let catalog = Catalog::open(dir.path())?;
+    let apa = catalog.resolve(AUTHOR)?;
+    let numeric = catalog.resolve(NUMBER)?;
+    let mut doc = data()?;
+    doc.citations[0].code = r"CITATION B \n".into();
+    let review = Review::read(&doc)?;
+    let output = review.render(&apa, "en-US")?;
+    assert!(!text(&output.rendered.citations[0]).contains("Rowan"));
+    assert!(text(&output.rendered.citations[2]).contains("Rowan"));
+    assert!(matches!(
+        review.render(&numeric, "en-US"),
+        Err(Issue::Suppressed)
+    ));
+    doc.citations[0].tags.push("A".into());
+    doc.citations[0].code = r"CITATION B \m A \n".into();
+    assert!(matches!(
+        Review::read(&doc)?.render(&apa, "en-US"),
+        Err(Issue::Suppressed)
+    ));
     Ok(())
 }
 

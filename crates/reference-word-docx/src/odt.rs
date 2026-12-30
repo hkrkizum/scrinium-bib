@@ -1,18 +1,18 @@
 //! ODF text packages. Patch only content.xml and remove Writer's stale preview.
 //! Do not convert through OOXML or interpret extension-specific reference marks.
-mod reading;
-mod write;
-
-pub(crate) use self::reading::scan;
-pub(crate) use self::write::rewrite;
+pub(crate) mod reading;
+pub(crate) mod write;
 
 use crate::{
-    Error, Result,
+    model::{Error, Result},
     package::{self, Parts},
+    syntax::Syntax,
 };
 use roxmltree::Node;
-use std::{io::Cursor, path::Path};
+use std::io::Cursor;
 
+// ODF 1.3 Part 2 requires this part first and uncompressed.
+pub(super) const MIMETYPE: &str = "mimetype";
 const MIME: &str = "application/vnd.oasis.opendocument.text";
 const CONTENT: &str = "content.xml";
 const THUMBNAIL: &str = "Thumbnails/thumbnail.png";
@@ -25,11 +25,6 @@ const MANIFEST: &str = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0";
 const XLINK: &str = "http://www.w3.org/1999/xlink";
 const BAD: Error = Error::Unsupported;
 
-pub(super) fn filename(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("odt"))
-}
-
 pub(super) fn proof(input: Vec<u8>) -> Result<Vec<u8>> {
     // Repack nonstandard archives for renderers that sniff the first local header.
     if input.get(30..38) == Some(b"mimetype")
@@ -40,7 +35,7 @@ pub(super) fn proof(input: Vec<u8>) -> Result<Vec<u8>> {
     // Proof::read already checked the digest of this exact validated package.
     // Repacking it must not reapply a different project's delimiter rules.
     let parts = package::archive(&input)?;
-    Ok(package::encode(Cursor::new(Vec::new()), &parts)?.into_inner())
+    Ok(package::encode(Cursor::new(Vec::new()), &parts, Some(MIMETYPE))?.into_inner())
 }
 
 fn forbidden_path(name: &str) -> bool {
@@ -161,16 +156,35 @@ fn body<'a>(root: Node<'a, 'a>) -> Result<Node<'a, 'a>> {
     Ok(text)
 }
 
-pub(super) fn unpack(input: &[u8], syntax: &crate::draft::Syntax) -> Result<Parts> {
+fn paragraph(n: Node<'_, '_>) -> bool {
+    n.has_tag_name((TEXT, "p")) || n.has_tag_name((TEXT, "h"))
+}
+
+// Only ordinary spans and hyperlink labels are part of the paragraph's
+// selectable text. An annotation, note or drawing owns a separate subtree,
+// even when its metadata consists of bare text rather than paragraphs.
+fn inline(n: Node<'_, '_>) -> bool {
+    n.has_tag_name((TEXT, "span")) || n.has_tag_name((TEXT, "a"))
+}
+
+// Keep the package-level guard in sync with the projection. Any text node
+// excluded here still needs to be checked for unsupported markers.
+fn scanned_text(n: Node<'_, '_>) -> bool {
+    n.ancestors()
+        .skip(1)
+        .find(|&a| !inline(a))
+        .is_some_and(paragraph)
+}
+
+pub(super) fn validate(parts: &Parts, syntax: &Syntax) -> Result<()> {
     let (open, _) = syntax.delimiters();
-    let parts = package::archive(input)?;
     if parts.contains_key(package::TYPES)
-        || package::text(&parts, "mimetype")? != MIME
+        || package::text(parts, MIMETYPE)? != MIME
         || !parts.contains_key(CONTENT)
     {
         return Err(Error::Invalid);
     }
-    manifest(&parts)?;
+    manifest(parts)?;
     for name in parts.keys() {
         if forbidden_path(name) {
             return Err(BAD);
@@ -178,7 +192,7 @@ pub(super) fn unpack(input: &[u8], syntax: &crate::draft::Syntax) -> Result<Part
         if !name.ends_with(".xml") {
             continue;
         }
-        let xml = package::text(&parts, name)?;
+        let xml = package::text(parts, name)?;
         let doc = package::parse(xml)?;
         if name == CONTENT {
             // A merged CDATA/text node has no single reliable source range.
@@ -193,12 +207,12 @@ pub(super) fn unpack(input: &[u8], syntax: &crate::draft::Syntax) -> Result<Part
                 if node.ancestors().nth(128).is_some() {
                     return Err(Error::TooLarge);
                 }
-                check_element(node, &parts)?;
+                check_element(node, parts)?;
             }
             if node.is_text() {
                 // Hidden inline metadata may split one delimiter across
                 // many descendants, including outside content.xml.
-                if name == CONTENT && reading::scanned_text(node) {
+                if name == CONTENT && scanned_text(node) {
                     if hidden.contains(open) {
                         return Err(BAD);
                     }
@@ -212,5 +226,5 @@ pub(super) fn unpack(input: &[u8], syntax: &crate::draft::Syntax) -> Result<Part
             return Err(BAD);
         }
     }
-    Ok(parts)
+    Ok(())
 }

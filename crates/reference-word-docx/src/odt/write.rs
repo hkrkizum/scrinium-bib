@@ -2,10 +2,9 @@
 //! paragraphs, metadata, pictures and style sheets are not regenerated.
 use super::{BAD, CONTENT, DIRECTORY, FO, MANIFEST, OFFICE, STYLE, TEXT, THUMBNAIL, body};
 use crate::{
-    Error, Rendered, Result, Run,
-    draft::Cut,
-    fields::escape,
-    package::{self, Parts},
+    model::{Error, Rendered, Result, Run},
+    package::{self, Parts, escape},
+    scan::Cut,
 };
 use roxmltree::Node;
 use std::collections::{BTreeSet, HashSet};

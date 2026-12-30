@@ -1,7 +1,6 @@
 //! Public CSL inputs that cannot be represented losslessly as native Word fields.
 //! This allowlist must also be enforced when reading an untrusted document.
 
-use super::{Work, text};
 use reference_domain::{Author, Bibliography, MetadataField, ReferenceKind};
 use serde::{Deserialize, Serialize};
 
@@ -45,14 +44,23 @@ const FIELDS: &[&str] = &[
     "isbn",
 ];
 
+pub(crate) fn text(value: &str) -> bool {
+    !value.trim().is_empty()
+        && value.len() <= 16384
+        && !value
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\u{fffe}' | '\u{ffff}'))
+}
+
 impl Details {
-    pub(super) fn collect(work: &Work, b: &Bibliography) -> Self {
+    pub(crate) fn collect(
+        b: &Bibliography,
+        native_kind: ReferenceKind,
+        has_container: bool,
+    ) -> Self {
         let mut details = Self {
-            kind: (b.kind != work.native_kind()).then(|| b.kind.as_str().to_owned()),
-            container: b
-                .container_title
-                .clone()
-                .filter(|_| work.container().is_none()),
+            kind: (b.kind != native_kind).then(|| b.kind.as_str().to_owned()),
+            container: b.container_title.clone().filter(|_| !has_container),
             pmid: b.pmid.clone(),
             ..Self::default()
         };
@@ -80,18 +88,18 @@ impl Details {
         self == &Self::default()
     }
 
-    pub(super) fn valid(&self, work: &Work) -> bool {
+    pub(crate) fn valid(&self, authors: &[(String, String)], has_container: bool) -> bool {
         self.kind
             .as_deref()
             .is_none_or(|k| ReferenceKind::from_code(k).is_some())
             && self
                 .container
                 .as_deref()
-                .is_none_or(|s| work.container().is_none() && text(s))
+                .is_none_or(|s| !has_container && text(s))
             && self.pmid.as_deref().is_none_or(text)
             && self.groups.windows(2).all(|w| w[0] < w[1])
             && self.groups.iter().all(|index| {
-                work.authors
+                authors
                     .get(*index)
                     .is_some_and(|(_, given)| given.is_empty())
             })
@@ -118,7 +126,7 @@ impl Details {
         }
     }
 
-    pub(super) fn apply(&self, b: &mut Bibliography) {
+    pub(crate) fn apply(&self, b: &mut Bibliography) {
         if let Some(kind) = self.kind.as_deref().and_then(ReferenceKind::from_code) {
             b.kind = kind;
         }

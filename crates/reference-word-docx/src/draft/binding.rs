@@ -1,10 +1,13 @@
 //! Convert approved ranges to in-memory field codes and native Word sources.
 //! Never reinterpret a project alias as a Word instruction or as XML.
-use super::{BAD, Cut, Draft, Error, Result, Site, W, kind};
+use super::Draft;
 use crate::{
-    Document, Field,
-    fields::escape,
-    package::{self, DOC},
+    Document, Original,
+    docx::{DOC, W, kind},
+    model::{Error, Field, Result},
+    package::{self, escape},
+    scan::Cut,
+    syntax::Site,
 };
 use reference_word::{
     field::Citation,
@@ -12,6 +15,8 @@ use reference_word::{
 };
 use roxmltree::Node;
 use std::collections::{HashMap, HashSet};
+
+const BAD: Error = Error::Unsupported;
 
 impl Draft {
     /// Resolve every key against one project's public records. The resulting
@@ -97,7 +102,7 @@ impl Draft {
                     locked: false,
                 });
             }
-            doc.odt_cuts = Some(self.scan.cuts);
+            doc.odt_cuts = self.scan.cuts;
             doc.verify()?;
             return Ok(doc);
         }
@@ -128,17 +133,17 @@ impl Draft {
         package::replace(&mut doc.parts, DOC, out)?;
         doc.state
             .insert_sources(&mut doc.parts, &sources.concat())?;
-        let mut result = Document::from_parts(doc.path, doc.parts, doc.digest, doc.syntax)?;
-        result.draft_parts = Some(super::Original {
+        doc.refresh_word()?;
+        doc.draft_parts = Some(Original {
             parts: original,
             concealed: self.scan.concealed,
         });
-        result.inventory.group_pages = locators;
-        result.verify()?;
-        if result.inventory.citations.len() != sites.len() {
+        doc.inventory.group_pages = locators;
+        doc.verify()?;
+        if doc.inventory.citations.len() != sites.len() {
             return Err(BAD);
         }
-        Ok(result)
+        Ok(doc)
     }
 }
 
