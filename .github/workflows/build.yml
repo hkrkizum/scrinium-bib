@@ -260,6 +260,7 @@ jobs:
           sha256sum --check ./*.zip.sha256
           python -m zipfile -e ./*.zip package
           python tests/test_distribution.py package
+          python tests/windows_startup.py package/scrinium-bib.exe
       - name: Verify user install, reinstall and safe removal
         shell: bash
         run: |
