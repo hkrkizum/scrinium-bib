@@ -56,6 +56,26 @@ fn selected_ranges_include_the_original_diacritics() {
     assert_eq!(matched_text(source, "\u{306f}"), None);
 }
 
+#[test]
+fn halfwidth_kana_include_the_original_voicing_marks_in_copy_ranges() {
+    for (raw, normalized) in [
+        ("\u{ff76}\u{ff9e}", "\u{30ac}"),
+        ("\u{ff8a}\u{ff9f}", "\u{30d1}"),
+        ("\u{ff23}\u{ff33}\u{ff2c}", "csl"),
+        ("\u{304b}\u{3099}", "\u{304c}"),
+    ] {
+        let source = format!("a{raw}b");
+        let hit = matched_text(&source, normalized).and_then(|range| source.get(range));
+        assert_eq!(hit, Some(raw));
+        assert_eq!(matched_text(normalized, raw), Some(0..normalized.len()));
+    }
+    assert_eq!(matched_text("\u{ff76}\u{ff9e}", "\u{30ab}"), None);
+    assert_eq!(
+        matched_text("\u{ff76}\u{ff9e}\n\u{ff8a}\u{ff9f}", "\u{30ac}\u{30d1}"),
+        Some(0..13)
+    );
+}
+
 pub(super) fn pdf(objects: &[String]) -> Vec<u8> {
     let mut bytes = String::from("%PDF-1.7\n");
     let count = objects.len() + 1;

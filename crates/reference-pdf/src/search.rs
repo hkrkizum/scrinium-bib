@@ -1,6 +1,7 @@
 //! Search a PDF text layer while preserving the original copy range.
 use std::ops::Range;
-use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
+use unicode_normalization::UnicodeNormalization;
+use unicode_segmentation::UnicodeSegmentation;
 
 fn cjk(ch: char) -> bool {
     matches!(ch, '\u{3000}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}'
@@ -12,8 +13,10 @@ fn fold(source: &str, join_hyphens: bool) -> (String, Vec<usize>) {
     let mut original = Vec::new();
     let mut space = None;
     let mut newline = false;
-    let mut chars = source.char_indices().peekable();
-    while let Some((index, ch)) = chars.next() {
+    for (index, cluster) in source.grapheme_indices(true) {
+        let Some(ch) = cluster.chars().next() else {
+            continue;
+        };
         if ch.is_whitespace() {
             if !folded.is_empty() {
                 space.get_or_insert(index);
@@ -28,7 +31,7 @@ fn fold(source: &str, join_hyphens: bool) -> (String, Vec<usize>) {
             let hyphen = newline && folded.ends_with('-') && ch.is_alphabetic();
             let join = newline
                 && ((source[..start].ends_with('\u{ad}') && ch.is_alphabetic())
-                    || (folded.ends_with(cjk) && cjk(ch)));
+                    || (folded.ends_with(cjk) && cluster.nfkc().next().is_some_and(cjk)));
             if hyphen && join_hyphens {
                 folded.pop();
                 original.pop();
@@ -38,10 +41,9 @@ fn fold(source: &str, join_hyphens: bool) -> (String, Vec<usize>) {
             }
             newline = false;
         }
-        // Compose base characters with their accents before matching.
-        while chars.next_if(|(_, c)| is_combining_mark(*c)).is_some() {}
-        let end = chars.peek().map_or(source.len(), |&(i, _)| i);
-        for c in source[index..end].nfkc().flat_map(char::to_lowercase) {
+        // A halfwidth kana and its voicing mark are one grapheme even though
+        // the latter does not have a combining character category.
+        for c in cluster.nfkc().flat_map(char::to_lowercase) {
             original.extend(std::iter::repeat_n(index, c.len_utf8()));
             folded.push(c);
         }
@@ -65,14 +67,9 @@ pub fn matched_text(text: &str, term: &str) -> Option<Range<usize>> {
         if let Some(i) = folded.find(&needle) {
             let start = *offsets.get(i)?;
             let end = *offsets.get(i + needle.len() - 1)?;
-            let mut chars = text.get(end..)?.chars();
-            let base = chars.next()?.len_utf8();
-            let marks = chars
-                .take_while(|ch| is_combining_mark(*ch))
-                .map(char::len_utf8)
-                .sum::<usize>();
+            let cluster = text.get(end..)?.graphemes(true).next()?;
             if first.as_ref().is_none_or(|range| start < range.start) {
-                first = Some(start..end + base + marks);
+                first = Some(start..end + cluster.len());
             }
             if start == 0 {
                 break;
