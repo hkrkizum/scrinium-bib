@@ -1,4 +1,5 @@
-use crate::{ImportedRecord, person, tagged::Fields};
+use crate::record::{ImportedRecord, person};
+use crate::tagged::Fields;
 use reference_domain::{Author, ReferenceKind};
 
 pub(super) fn record(raw: &str, fields: Fields<'_>) -> ImportedRecord {

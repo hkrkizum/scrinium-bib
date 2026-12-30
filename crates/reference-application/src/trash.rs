@@ -2,7 +2,7 @@ use reference_domain::ReferenceId;
 pub use reference_domain::TrashEntry;
 use thiserror::Error;
 
-use crate::{Library, ReferenceStore};
+use crate::library::{Library, ReferenceStore};
 
 /// Reason why the selected batch could not be changed.
 #[derive(Debug, Error)]

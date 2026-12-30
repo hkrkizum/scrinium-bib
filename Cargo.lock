@@ -627,6 +627,7 @@ version = "0.11.3"
 name = "reference-import"
 version = "0.11.3"
 dependencies = [
+ "reference-application",
  "reference-domain",
  "roxmltree",
  "thiserror",

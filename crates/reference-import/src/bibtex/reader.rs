@@ -1,5 +1,5 @@
 //! Iterative token reader. Nested braces do not consume the call stack.
-use crate::ParseError::{self, Malformed};
+use crate::record::ParseError::{self, Malformed};
 use std::collections::HashMap;
 
 pub(super) struct Reader<'a> {

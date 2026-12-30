@@ -1,6 +1,8 @@
 use reference_domain::{Label, LabelId, Reference, ReferenceId};
 
-use crate::{Library, ReferenceStore, SearchSort, TrashEntry};
+use crate::library::{Library, ReferenceStore};
+use crate::sort::SearchSort;
+use reference_domain::TrashEntry;
 
 /// Select works by one public field.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

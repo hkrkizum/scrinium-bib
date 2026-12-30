@@ -385,9 +385,10 @@ name = "cli"
 paths = ["crates/reference-cli/src/**"]
 
 [[layers]]
-allow = ["domain"]
+allow = ["application", "domain"]
 dependency_mode = "opt-in"
 external_allow = [
+  "reference_application",
   "reference_domain",
   "roxmltree",
   "thiserror",
