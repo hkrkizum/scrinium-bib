@@ -151,6 +151,9 @@ impl Render for Panel {
                 .gap_1()
                 .py_2()
                 .child(link.path.display().to_string())
+                .when(link.waiting.is_some(), |row| {
+                    row.child(label("repair36-waiting"))
+                })
                 .child(
                     h_flex()
                         .gap_2()

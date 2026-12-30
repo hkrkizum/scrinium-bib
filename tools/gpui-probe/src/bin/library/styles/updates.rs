@@ -72,6 +72,17 @@ pub(super) struct Link {
     format: Format,
     digest: String,
     keys: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    waiting: Option<Revision>,
+}
+
+// Both sides of a single interrupted replacement, scoped to a link already
+// bound to this database and destination. Never grants write permission.
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Revision {
+    digest: String,
+    keys: Vec<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -96,7 +107,10 @@ pub(crate) fn tracked_uses(db: &Path, works: &[Reference; 2]) -> Option<[usize; 
         return Some([0, 0]);
     }
     let instance = SqliteStore::export_identity(&registry.db).ok()?;
-    if links.iter().any(|link| link.instance != instance) {
+    if links
+        .iter()
+        .any(|link| link.instance != instance || link.waiting.is_some())
+    {
         return None;
     }
     Some(works.each_ref().map(|work| {
@@ -204,7 +218,10 @@ impl Registry {
             .try_exists()
             .map_err(|_| LOCAL)?
         {
-            return Self::read(&self.file);
+            let links = Self::read(&self.file)?;
+            if links.iter().all(|link| link.waiting.is_none()) {
+                return Ok(links);
+            }
         }
         let _lock = self.lock()?;
         self.recover()
@@ -213,33 +230,60 @@ impl Registry {
     // Under the registry lock, resolve a crash between replacing the output and
     // publishing its new digest. Never replay a write to the user's document.
     fn recover(&self) -> Outcome<Vec<Link>> {
-        let previous = Self::read(&self.file)?;
+        let mut previous = Self::read(&self.file)?;
         let staged = self.file.with_extension("pending");
-        if !staged.try_exists().map_err(|_| LOCAL)? {
-            return Ok(previous);
+        let interrupted = staged.try_exists().map_err(|_| LOCAL)?;
+        if interrupted {
+            let next = Self::read(&staged)?;
+            if next.len() != previous.len() {
+                return Err(LOCAL);
+            }
+            let mut changes = previous
+                .iter_mut()
+                .zip(next)
+                .filter(|(old, new)| **old != *new);
+            let (old, new) = changes.next().ok_or(LOCAL)?;
+            if changes.next().is_some()
+                || old.instance != new.instance
+                || old.source != new.source
+                || old.path != new.path
+                || old.format != new.format
+                || old.digest == new.digest
+                || new.waiting.is_some()
+            {
+                return Err(LOCAL);
+            }
+            let revision = Revision {
+                digest: new.digest,
+                keys: new.keys,
+            };
+            if old.waiting.as_ref().is_some_and(|held| held != &revision) {
+                return Err(LOCAL);
+            }
+            old.waiting = Some(revision);
+            // Commit the recovery evidence first. A crash before unlinking
+            // leaves the same revision on both sides and is idempotent.
+            self.persist(&previous, &self.file)?;
+            fs::remove_file(staged).map_err(|_| LOCAL)?;
         }
-        let next = Self::read(&staged)?;
-        if next.len() != previous.len() {
-            return Err(LOCAL);
+        let mut changed = false;
+        for link in &mut previous {
+            if link.waiting.is_some()
+                && let Ok(actual) = file_digest(&link.path)
+                && let Some(revision) = link.waiting.take()
+            {
+                if actual == revision.digest {
+                    link.digest = revision.digest;
+                    link.keys = revision.keys;
+                }
+                // Old and third-party bytes keep the old seal. The latter
+                // will fail unchanged(), even on an automatic update.
+                changed = true;
+            }
         }
-        let mut changes = previous.iter().zip(&next).filter(|(old, new)| old != new);
-        let (old, new) = changes.next().ok_or(LOCAL)?;
-        if changes.next().is_some()
-            || old.instance != new.instance
-            || old.source != new.source
-            || old.path != new.path
-            || old.format != new.format
-            || old.digest == new.digest
-        {
-            return Err(LOCAL);
+        if changed {
+            self.persist(&previous, &self.file)?;
         }
-        if file_digest(&old.path)? == new.digest {
-            fs::rename(staged, &self.file).map_err(|_| LOCAL)?;
-            return Ok(next);
-        }
-        // Keep the last known digest. A third version will fail unchanged()
-        // on the next update without blocking other registered exports.
-        fs::remove_file(staged).map_err(|_| LOCAL)?;
         Ok(previous)
     }
 
@@ -320,6 +364,7 @@ impl Registry {
             format: export.format(),
             digest: digest(export.content().as_bytes()),
             keys: keys(works),
+            waiting: None,
         };
         self.edit(|links| {
             if links.iter().any(|old| old.path == link.path) || projects::owns(self, &link.path)? {
@@ -347,7 +392,14 @@ impl Registry {
     }
 
     fn run(&self, link: &Link, approval: Option<&str>) -> Outcome<Status> {
-        if !self.list()?.contains(link) {
+        let links = self.list()?;
+        if links
+            .iter()
+            .any(|item| item.path == link.path && item.waiting.is_some())
+        {
+            return Err("repair36-waiting");
+        }
+        if !links.contains(link) {
             return Err(LOCAL);
         }
         self.verify_library(link)?;
