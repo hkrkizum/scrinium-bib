@@ -149,11 +149,19 @@ def save(desktop):
     desktop.wait("persisted manuscript", entry)
     if entry()["page"] != "144" or entry()["key"] != "ridge":
         raise AssertionError("Incorrect locator or key in the saved paper")
+
+    # The editor can show the previous value while rebinding the new paper.
+    # Confirm both the title and the active selection before replacing it.
+    def saved_paper():
+        if preview_enabled(desktop) and dark(desktop, 371, 68, 60, 15):
+            return desktop.pixels(371, 68, 89, 15)
+        return None
+
+    wait_for_control(desktop, "saved paper header", saved_paper)
     desktop.copy("waiting")
     desktop.wait("dialog closed", lambda: copied_page(desktop, "144"))
-    desktop.click(1540, 108)
-    desktop.key("ctrl+a")
-    desktop.type("145")
+    # copied_page leaves the entire locator selected. Keep that focus.
+    desktop.key("ctrl+a", "1", "4", "5")
     desktop.wait("new locator", lambda: copied_page(desktop))
     guard(desktop, main, native=True)
     desktop.click(808, 497)  # Save, then close
