@@ -26,7 +26,7 @@ fn candidates(tx: &Transaction<'_>, filter: SearchFilter<'_>) -> Result<(String,
         SearchFilter::ContainerContains(s) => ("container", index::normalized(s)),
         SearchFilter::AbstractContains(s) => ("summary", index::normalized(s)),
         SearchFilter::Doi(s) => ("doi", index::doi(s)),
-        SearchFilter::Pmid(s) => ("pmid", index::trimmed(s)),
+        SearchFilter::Pmid(s) => ("pmid", index::pmid(s)),
         SearchFilter::Year(year) => {
             return Ok((
                 "SELECT id FROM works WHERE CAST(year AS TEXT) = ?1".into(),

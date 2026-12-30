@@ -171,7 +171,9 @@ fn publication(item: &mut Entry, fields: &Fields<'_>, warn: &mut impl FnMut(&str
         item.set_pmcid(value.into());
     }
     if let Some(value) = work.pmid.as_deref().and_then(nonempty) {
-        item.set_pmid(value.into());
+        item.set_pmid(
+            reference_domain::public_link::numeric_pmid(value).unwrap_or_else(|| value.to_owned()),
+        );
     }
     if let Some(value) = work.doi.as_deref().and_then(nonempty) {
         if reference_domain::public_link::has_credentials(value) {

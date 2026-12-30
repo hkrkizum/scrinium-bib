@@ -245,6 +245,9 @@ fn links(b: &reference_domain::Bibliography) -> (Option<&str>, Option<&str>, boo
 }
 
 fn identifier(value: &str) -> Option<&str> {
+    if public_link::has_credentials(value) {
+        return None;
+    }
     let doi = public_link::bare_doi(value);
     let (registry, suffix) = doi.strip_prefix("10.")?.split_once('/')?;
     if doi.len() > 16384 - "https://doi.org/".len()

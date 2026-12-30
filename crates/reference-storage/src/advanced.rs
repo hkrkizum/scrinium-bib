@@ -472,6 +472,7 @@ impl Builder {
         }
         let arg = self.bind(match name {
             "doi" => index::doi(value),
+            "pmid" => index::pmid(value),
             "issn" | "orcid" | "isbn" => index::number(value),
             "key" => value.to_owned(),
             _ => normalized.clone(),

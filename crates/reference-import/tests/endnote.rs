@@ -162,3 +162,31 @@ fn repeated_identifiers_compare_as_they_do_in_library_search() -> Result<(), Par
     assert_eq!(rows[0].raw, xml);
     Ok(())
 }
+
+#[test]
+fn width_and_labels_are_consistent_for_accessions_and_explicit_pmids() -> Result<(), ParseError> {
+    for tag in ["pmid", "accession-num"] {
+        let xml = format!(
+            "<record><title>Study</title><{tag}>PMID: \u{ff10}\u{ff11}23</{tag}><doi>https://doi.org.:443/10.1234/a?source=journal</doi></record>"
+        );
+        let rows = parse(Format::EndNoteXml, xml.as_bytes())?;
+        assert_eq!(rows[0].work.pmid.as_deref(), Some("\u{ff10}\u{ff11}23"));
+        assert_eq!(
+            rows[0].work.doi.as_deref(),
+            Some("https://doi.org.:443/10.1234/a?source=journal")
+        );
+        assert_eq!(rows[0].raw, xml);
+    }
+    for fields in [
+        "<pmid>123</pmid><accession-num>\u{ff14}56</accession-num>",
+        "<accession-num>\u{ff14}56</accession-num><pmid>123</pmid>",
+    ] {
+        let rows = parse(
+            Format::EndNoteXml,
+            format!("<record><title>Study</title>{fields}</record>").as_bytes(),
+        )?;
+        assert_eq!(rows[0].work.pmid.as_deref(), Some("123"));
+        assert!(rows[0].warnings.iter().any(|w| w == "Conflicting PMIDs"));
+    }
+    Ok(())
+}

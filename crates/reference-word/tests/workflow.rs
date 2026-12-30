@@ -561,3 +561,26 @@ fn new_public_sources_reject_private_publisher_links_but_keep_explicit_doi()
     );
     Ok(())
 }
+
+#[test]
+fn doi_field_uses_resolver_path_without_tracking_or_secret_data() -> Result<(), &'static str> {
+    let mut item = linked("https://doi.org/10.1000/a")?;
+    for url in [
+        "https://doi.org/10.1000/A?source=journal",
+        "http://dx.doi.org/10.1000/A#page",
+        "https://doi.org.:443/10.1000/A",
+    ] {
+        item.bibliography.doi = Some(url.into());
+        let (work, conflict) = Work::for_review(&"a".repeat(32), &item)?;
+        assert!(!conflict);
+        assert_eq!(
+            work.reference(ReferenceId(1))?.bibliography.doi.as_deref(),
+            Some("10.1000/A")
+        );
+    }
+    item.bibliography.doi = Some("https://doi.org/10.1000/A?token=SECRET".into());
+    let (work, conflict) = Work::for_review(&"a".repeat(32), &item)?;
+    assert!(conflict);
+    assert_eq!(work.reference(ReferenceId(1))?.bibliography.doi, None);
+    Ok(())
+}

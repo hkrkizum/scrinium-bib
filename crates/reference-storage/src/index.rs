@@ -1,6 +1,6 @@
 //! Persistent, rebuildable search data. Originals stay untouched.
 
-pub(super) use reference_application::identifiers::{doi, normalized, trimmed};
+pub(super) use reference_application::identifiers::{doi, normalized, pmid, trimmed};
 use reference_domain::Bibliography;
 use rusqlite::{Connection, Transaction, functions::FunctionFlags};
 
@@ -8,22 +8,22 @@ use crate::{Result, schema, sort_keys};
 
 pub(super) const SCHEMA: &str = include_str!("search_index.sql");
 // Bump when normalization rules change, independently of the source schema.
-const REVISION: i64 = 1;
+const REVISION: i64 = 2;
 
 /// Return the same normalized identifiers used by exact search.
 pub(crate) fn identifiers(work: &Bibliography) -> (String, String) {
     (
         doi(work.doi.as_deref().unwrap_or_default()),
-        trimmed(work.pmid.as_deref().unwrap_or_default()),
+        pmid(work.pmid.as_deref().unwrap_or_default()),
     )
 }
 
 /// Any retained secondary identifier that contradicts its primary requires review.
 pub(crate) fn contradictory(work: &Bibliography) -> bool {
-    let (primary_doi, pmid) = identifiers(work);
+    let (primary_doi, primary_pmid) = identifiers(work);
     work.metadata.iter().any(|field| match field.name.as_str() {
         "doi" => doi(&field.value) != primary_doi,
-        "pmid" => trimmed(&field.value) != pmid,
+        "pmid" => pmid(&field.value) != primary_pmid,
         _ => false,
     })
 }
@@ -69,7 +69,7 @@ pub(super) fn register_functions(db: &Connection) -> Result<()> {
         ("search_author", author),
         ("search_doi", doi),
         ("search_number", number),
-        ("search_pmid", trimmed),
+        ("search_pmid", pmid),
     ] {
         db.create_scalar_function(name, 1, flags, move |ctx| {
             Ok(ctx.get::<Option<String>>(0)?.as_deref().map(normalize))
