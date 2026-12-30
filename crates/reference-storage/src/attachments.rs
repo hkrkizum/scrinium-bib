@@ -653,13 +653,20 @@ impl SqliteStore {
             if !old.missing {
                 drop(tx);
                 let expected = old.sha256.as_deref().ok_or(Invalid)?;
-                let hash = checked_pdf_while(source, cancel)?;
-                if let Some(review) = import
-                    && review.approved() != Some(hash.as_str())
-                {
-                    return Err(review.changed());
+                // Only a retry of this exact source row may reuse a completed
+                // copy without its source. Always rehash the managed file.
+                if !missing || !import.is_some_and(|review| review.confirms_copy(old)) {
+                    let hash = checked_pdf_while(source, cancel)?;
+                    if let Some(review) = import
+                        && review.approved() != Some(hash.as_str())
+                    {
+                        return Err(review.changed());
+                    }
+                    if hash != expected {
+                        return Err(StorageError::AttachmentHashMismatch);
+                    }
                 }
-                if hash != expected || checked_pdf_while(&old.path, cancel)? != expected {
+                if checked_pdf_while(&old.path, cancel)? != expected {
                     return Err(StorageError::AttachmentHashMismatch);
                 }
                 let read = self.db.transaction()?;

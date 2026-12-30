@@ -1,7 +1,7 @@
 //! Continue a reviewed input without assigning identities from a different
 //! file. Each retry is an independent receipt; row numbers always refer to
 //! the original input, including when a retry itself is interrupted.
-use super::{Action, CONFLICT, Input, Preview, Result, Status, format_name, read_only};
+use super::{Action, CONFLICT, Input, Preview, Result, Status, copies, format_name, read_only};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 const SCHEMA: &str = "CREATE TABLE scrinium_import_progress (
@@ -12,15 +12,19 @@ const SCHEMA: &str = "CREATE TABLE scrinium_import_progress (
 ) STRICT";
 
 pub(super) fn installed(db: &Connection) -> Result<bool> {
+    has_schema(db, "scrinium_import_progress", SCHEMA)
+}
+
+pub(super) fn has_schema(db: &Connection, name: &str, expected: &str) -> Result<bool> {
     let schema: Option<String> = db
         .query_row(
-            "SELECT sql FROM sqlite_schema WHERE name='scrinium_import_progress' COLLATE NOCASE",
-            [],
+            "SELECT sql FROM sqlite_schema WHERE name=?1 COLLATE NOCASE",
+            [name],
             |row| row.get(0),
         )
         .optional()?;
     match schema.as_deref() {
-        Some(SCHEMA) => Ok(true),
+        Some(actual) if actual == expected => Ok(true),
         None => Ok(false),
         _ => Err(CONFLICT),
     }
@@ -30,6 +34,7 @@ pub(super) fn installed(db: &Connection) -> Result<bool> {
 pub(super) struct Continuation {
     parent: i64,
     rows: Vec<(usize, bool)>,
+    copies: copies::Receipts,
 }
 
 impl Preview {
@@ -49,9 +54,11 @@ impl Preview {
         } else {
             "SELECT ?1"
         };
+        let has_copies = copies::installed(&tx)?;
+        let mut copies = copies::Receipts::new();
         let mut statement = tx.prepare(&format!(
             "WITH RECURSIVE lineage(batch) AS ({lineage})
-             SELECT position,missing,work_id,origin,fingerprint FROM import_lines
+             SELECT position,missing,work_id,origin,fingerprint,batch FROM import_lines
              WHERE batch IN (SELECT batch FROM lineage) ORDER BY batch DESC"
         ))?;
         // The most recent decision for each position supersedes its parent.
@@ -77,6 +84,9 @@ impl Preview {
                 {
                     return Err(CONFLICT);
                 }
+                if has_copies {
+                    copies::read(&tx, record.get(5)?, pos, &mut copies)?;
+                }
             }
             *slot = Some(missing);
         }
@@ -99,6 +109,7 @@ impl Preview {
         self.retry = Some(Continuation {
             parent: batch,
             rows,
+            copies,
         });
         Ok(self)
     }
@@ -114,6 +125,12 @@ impl Preview {
             .as_ref()
             .and_then(|r| r.rows.get(index))
             .is_some_and(|&(_, pdf)| pdf)
+    }
+
+    pub(super) fn prior_copy(&self, row: usize, slot: usize) -> Option<&copies::Receipt> {
+        let retry = self.retry.as_ref()?;
+        let (position, _) = retry.rows.get(row)?;
+        retry.copies.get(&(*position, slot))
     }
 
     pub(super) fn position(&self, index: usize, action: Action) -> Result<usize> {
@@ -143,6 +160,7 @@ pub(super) fn start(tx: &Transaction<'_>, plan: &Preview) -> Result<i64> {
     if let Some(parent) = plan.resumed_from() {
         require_latest(tx, plan, parent)?;
     }
+    copies::installed(tx)?;
     if !installed(tx)? {
         tx.execute_batch(SCHEMA)?;
     }

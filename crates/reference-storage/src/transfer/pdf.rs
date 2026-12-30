@@ -29,6 +29,12 @@ impl PdfReview<'_> {
         self.plan.rows[self.row].pdfs[self.slot].as_deref()
     }
 
+    pub(crate) fn confirms_copy(&self, item: &crate::Attachment) -> bool {
+        self.plan
+            .prior_copy(self.row, self.slot)
+            .is_some_and(|r| r.matches(item))
+    }
+
     pub(crate) fn changed(&self) -> StorageError {
         StorageError::ImportAttachmentChanged {
             row: self.row,

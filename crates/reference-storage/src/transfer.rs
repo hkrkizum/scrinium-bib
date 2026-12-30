@@ -1,5 +1,6 @@
 //! Import previews use a read-only connection. Each accepted bibliography and
 //! its import provenance are committed together before copying attachments.
+mod copies;
 mod fields;
 mod matching;
 mod pdf;
@@ -152,6 +153,8 @@ pub struct Summary {
     pub pending: usize,
     /// Available managed files in the batch.
     pub attached: usize,
+    /// Verified copies counted in attached without rereading a missing source.
+    pub reused: usize,
     /// Unavailable or rejected file references.
     pub missing: usize,
     /// Hash mismatches within `missing`, unknown for legacy runs.
@@ -350,6 +353,11 @@ pub fn history(db: &Path) -> Result<Vec<Summary>> {
 }
 
 fn history_on(conn: &Connection) -> Result<Vec<Summary>> {
+    let reused = if copies::installed(conn)? {
+        "(SELECT count(*) FROM scrinium_import_copies c WHERE c.batch=r.batch AND c.reused=1)"
+    } else {
+        "0"
+    };
     let progress = if resume::installed(conn)? {
         "scrinium_import_progress"
     } else {
@@ -361,7 +369,7 @@ fn history_on(conn: &Connection) -> Result<Vec<Summary>> {
          count(*) FILTER(WHERE decision IN ('update','merge-update')),
          count(*) FILTER(WHERE decision='review'),count(*) FILTER(WHERE decision='fail'),
          coalesce(sum(attached),0),coalesce(sum(missing),0),
-         count(*) FILTER(WHERE decision='skip'),p.parent,p.stopped,p.mismatched,r.source,r.started
+         count(*) FILTER(WHERE decision='skip'),p.parent,p.stopped,p.mismatched,r.source,r.started,{reused}
          FROM import_runs r LEFT JOIN import_lines l ON l.batch=r.batch
          LEFT JOIN {progress} p ON p.batch=r.batch
          GROUP BY r.batch ORDER BY r.batch DESC",
@@ -378,6 +386,7 @@ fn history_on(conn: &Connection) -> Result<Vec<Summary>> {
             review: r.get::<_, u32>(5)? as usize,
             failed: r.get::<_, u32>(6)? as usize,
             attached: r.get::<_, u32>(7)? as usize,
+            reused: r.get::<_, u32>(15)? as usize,
             missing: r.get::<_, u32>(8)? as usize,
             skipped: r.get::<_, u32>(9)? as usize,
             resumed_from: r.get(10)?,
@@ -595,7 +604,7 @@ pub fn apply_with_fields(
             confirmation.recheck = true;
         }
         if let (Some(id), Some(root)) = (files, plan.root.as_ref()) {
-            let mut attached = 0usize;
+            let mut completed = copies::Completed::default();
             let mut mismatched = 0i64;
             for (i, path) in r.record.attachments.iter().enumerate() {
                 if cancel.load(Ordering::Relaxed) {
@@ -621,7 +630,7 @@ pub fn apply_with_fields(
                             cancel,
                         }),
                     ) {
-                        Ok(item) => attached += usize::from(!item.missing),
+                        Ok(item) => completed.add(i, item, plan.recheck_copy(n, i))?,
                         Err(StorageError::AttachmentHashMismatch) => mismatched += 1,
                         // Invalid or unavailable PDFs stay in the missing count.
                         Err(StorageError::Attachment | StorageError::Backup(_)) => {}
@@ -631,8 +640,10 @@ pub fn apply_with_fields(
             }
             if expected > 0 {
                 crate::writers::yield_to_foreground(&store.db);
+                let attached = completed.count();
                 stopped |= cancel.load(Ordering::Relaxed) && expected > attached;
                 let tx = confirmation.reserve(&mut store.db)?;
+                completed.record(&tx, batch, position, expected)?;
                 tx.execute(
                     "UPDATE import_lines SET attached=?3,missing=?4 WHERE batch=?1 AND position=?2",
                     params![

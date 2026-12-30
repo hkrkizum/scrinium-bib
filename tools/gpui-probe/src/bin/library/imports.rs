@@ -632,6 +632,9 @@ fn summary(row: &Summary) -> Div {
             bar.child(caption("recovery36-stopped").text_color(rgb(WARNING)))
         })
         .children(stats.map(|(key, count)| div().child(format!("{} {}", label(key), count))))
+        .when(row.reused > 0, |bar| {
+            bar.child(format!("{} {}", label("import-reused"), row.reused))
+        })
         .when_some(mismatch_notice(row.mismatched), |row, message| {
             row.child(div().text_color(rgb(WARNING)).child(message))
         })
@@ -1107,12 +1110,16 @@ impl ImportView {
                 label("import-missing"),
                 row.missing
             )))
-            .children(
-                item.attachments
-                    .iter()
-                    .cloned()
-                    .map(|path| div().text_color(rgb(MUTED)).child(path)),
-            )
+            .children(item.attachments.iter().enumerate().map(|(slot, path)| {
+                let verify = self
+                    .plan
+                    .as_ref()
+                    .is_some_and(|p| p.recheck_copy(selected, slot));
+                div()
+                    .text_color(rgb(MUTED))
+                    .child(path.clone())
+                    .when(verify, |item| item.child(caption("import-verify-copy")))
+            }))
             .children(item.warnings.iter().map(|msg| {
                 div()
                     .text_color(rgb(WARNING))

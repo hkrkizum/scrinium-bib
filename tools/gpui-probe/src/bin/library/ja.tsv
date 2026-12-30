@@ -174,6 +174,8 @@ import-open	取込
 duplicates	重複の確認
 database-busy	SQLite がロックされています。他の処理が終わってから再試行してください。
 database-open-busy	SQLite がロックされています。他の処理が終わってからライブラリを開き直してください。
+import-reused	管理コピーで再確認（元ファイルなし）
+import-verify-copy	元ファイルを確認できません。再開時に前回の管理コピーを照合します。
 import-pdf-changed	添付がプレビュー後に変更されました。履歴で処理済みの文献を確認し，再度プレビューしてください。
 import-target-changed	取込先のライブラリを確認できません。目的のライブラリを開き直し，再度プレビューしてください。
 import-stale	取込元または対象の文献が変更されました。履歴を確認し，再度プレビューしてください。
