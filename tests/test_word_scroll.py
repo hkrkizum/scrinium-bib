@@ -69,7 +69,17 @@ def exercise_pages(desktop, path, original):
     library = desktop.window()
     open_preview()
     desktop.wait("first sheet", first)
-    desktop.key("ctrl+g", "3", "Return")
+    # The page image may be visible a frame before the number input can
+    # receive keys. Wait for the actual preselected number, not a fixed delay.
+    desktop.copy("pending")
+    desktop.key("ctrl+g")
+
+    def selected_page():
+        desktop.key("ctrl+c")
+        return desktop.clipboard() == "1"
+
+    desktop.wait("current page selected in number input", selected_page)
+    desktop.key("3", "Return")
     desktop.wait("page number jump", third)
     desktop.key("Page_Up")
     desktop.wait("up one sheet", second)
