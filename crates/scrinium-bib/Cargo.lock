@@ -6446,7 +6446,7 @@ dependencies = [
 
 [[package]]
 name = "reference-application"
-version = "0.1.0"
+version = "0.11.3"
 dependencies = [
  "reference-domain",
  "thiserror 2.0.21",
@@ -6454,7 +6454,7 @@ dependencies = [
 
 [[package]]
 name = "reference-citation"
-version = "0.1.0"
+version = "0.11.3"
 dependencies = [
  "hayagriva",
  "reference-domain",
@@ -6470,11 +6470,11 @@ dependencies = [
 
 [[package]]
 name = "reference-domain"
-version = "0.1.0"
+version = "0.11.3"
 
 [[package]]
 name = "reference-import"
-version = "0.1.0"
+version = "0.11.3"
 dependencies = [
  "reference-domain",
  "roxmltree",
@@ -6484,7 +6484,7 @@ dependencies = [
 
 [[package]]
 name = "reference-pdf"
-version = "0.1.0"
+version = "0.11.3"
 dependencies = [
  "fontdb 0.24.0",
  "hayro",
@@ -6495,7 +6495,7 @@ dependencies = [
 
 [[package]]
 name = "reference-storage"
-version = "0.1.0"
+version = "0.11.3"
 dependencies = [
  "reference-application",
  "reference-domain",
@@ -6515,7 +6515,7 @@ dependencies = [
 
 [[package]]
 name = "reference-word"
-version = "0.1.0"
+version = "0.11.3"
 dependencies = [
  "reference-domain",
  "roxmltree",
@@ -6526,7 +6526,7 @@ dependencies = [
 
 [[package]]
 name = "reference-word-docx"
-version = "0.1.0"
+version = "0.11.3"
 dependencies = [
  "reference-citation",
  "reference-domain",
@@ -6948,7 +6948,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "scrinium-bib"
-version = "0.0.0"
+version = "0.11.3"
 dependencies = [
  "async-channel",
  "clipboard-win",

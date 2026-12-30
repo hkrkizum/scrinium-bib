@@ -47,6 +47,9 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
+      # Validate before looking up a previous build, even when QA is reused.
+      - name: Check workspace, installer and distribution versions
+        run: python3 -B scripts/release_version.py check
       - id: diff
         name: Classify the tested changes
         env:

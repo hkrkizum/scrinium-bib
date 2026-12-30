@@ -3,13 +3,13 @@ edition.workspace = true
 license.workspace = true
 name              = "reference-import"
 publish.workspace = true
-version           = "0.1.0"
+version.workspace = true
 
 [lints]
 workspace = true
 
 [dependencies]
-reference-domain      = { path = "../reference-domain", version = "0.1.0" }
+reference-domain      = { path = "../reference-domain" }
 roxmltree             = "0.21"
 thiserror             = "2"
 unicode-normalization = "0.1"

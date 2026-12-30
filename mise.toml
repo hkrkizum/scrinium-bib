@@ -245,6 +245,7 @@ hide = true
 run = [
   "python3 -B tests/test_ci_scope.py",
   "python3 -B tests/test_ci_release.py",
+  "python3 -B tests/test_release_version.py",
   "python3 -B tests/test_ui_catalogs.py",
   "python3 -B tests/test_e2e_runner.py",
   "python3 -B tests/test_documentation.py",
@@ -344,8 +345,18 @@ depends     = ["deny:local", "audit"]
 description = "Run all cargo-deny checks including advisories"
 hide        = true
 
+[tasks."version:check"]
+description = "Check release versions across manifests and lockfiles"
+run         = "python3 -B scripts/release_version.py check"
+
+[tasks."version:bump"]
+description = "Synchronize the release version without upgrading dependencies"
+run         = "python3 -B scripts/release_version.py bump $env.usage_version"
+usage       = 'arg "<version>" help="Release number without the v prefix"'
+
 [tasks."lint:dist"]
 alias       = "dist:plan"
+depends     = ["version:check"]
 description = "Validate the release tag, archive names and planned contents"
 run         = "nu --no-config-file scripts/test-dist.nu"
 
@@ -359,15 +370,15 @@ run         = "nu --no-config-file scripts/dist.nu linux"
 
 [tasks."fmt:python"]
 hide = true
-run  = "ruff format --no-cache --check tests crates/scrinium-bib/notices.py crates/pdf-compare"
+run  = "ruff format --no-cache --check tests scripts/release_version.py crates/scrinium-bib/notices.py crates/pdf-compare"
 
 [tasks."fmt-write:python"]
 hide = true
-run  = "ruff format --no-cache tests crates/scrinium-bib/notices.py crates/pdf-compare"
+run  = "ruff format --no-cache tests scripts/release_version.py crates/scrinium-bib/notices.py crates/pdf-compare"
 
 [tasks."lint:python"]
 hide = true
-run  = "ruff check --no-cache tests crates/scrinium-bib/notices.py crates/pdf-compare"
+run  = "ruff check --no-cache tests scripts/release_version.py crates/scrinium-bib/notices.py crates/pdf-compare"
 
 [tasks.PR]
 description = "Check a branch and open a GitHub pull request"

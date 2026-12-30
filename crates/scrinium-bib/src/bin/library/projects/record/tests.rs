@@ -224,6 +224,10 @@ fn link_copy_by_actual_bytes_and_revision_without_storing_paths() -> Test {
         let mut verified = snap.clone();
         verified.associate(dir.path(), &out)?;
         assert_eq!(
+            verified.evidence.receipt,
+            Some(receipts::Match::Unique(env!("CARGO_PKG_VERSION").into()))
+        );
+        assert_eq!(
             verified.evidence.effective.as_ref().ok_or(BAD)?.id,
             "sample"
         );

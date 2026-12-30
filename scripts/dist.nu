@@ -1,15 +1,12 @@
 def release-tag []: nothing -> string {
-    let version = try {
-        open dist-workspace.toml | get package.version
-    } catch {|err|
-        error make --unspanned $"Cannot read release version: ($err.msg)"
+    let result = python3 -B scripts/release_version.py check | complete
+    if $result.exit_code != 0 {
+        error make --unspanned ($result.stderr | str trim)
     }
-    if $version !~ '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$' {
-        error make --unspanned "Expected a release or pre-release version"
-    }
+    let version = $result.stdout | str trim
     let tag = $"v($version)"
     if $env.GITHUB_REF_TYPE? == tag and $env.GITHUB_REF_NAME? != $tag {
-        error make --unspanned $"Release tag must match dist-workspace.toml: ($tag)"
+        error make --unspanned $"Release tag must match the workspace version: ($tag)"
     }
     $tag
 }

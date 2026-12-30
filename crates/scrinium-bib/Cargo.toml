@@ -7,7 +7,7 @@ default-run = "scrinium-bib"
 edition     = "2024"
 name        = "scrinium-bib"
 publish     = false
-version     = "0.0.0"
+version     = "0.11.3"
 
 # This standalone workspace cannot inherit the root workspace lints.
 [lints.rust]
@@ -90,14 +90,14 @@ gpui = "=0.3.0"
 gpui-kit = { optional = true, version = "=1.0.0" }
 gpui_platform = { features = ["wayland", "x11"], version = "=0.3.0" }
 image = { default-features = false, optional = true, version = "0.25" }
-reference-application = { optional = true, path = "../../crates/reference-application", version = "0.1.0" }
-reference-citation = { optional = true, path = "../../crates/reference-citation", version = "0.1.0" }
-reference-domain = { optional = true, path = "../../crates/reference-domain", version = "0.1.0" }
-reference-import = { optional = true, path = "../../crates/reference-import", version = "0.1.0" }
-reference-pdf = { optional = true, path = "../../crates/reference-pdf", version = "0.1.0" }
-reference-storage = { optional = true, path = "../../crates/reference-storage", version = "0.1.0" }
-reference-word = { optional = true, path = "../../crates/reference-word", version = "0.1.0" }
-reference-word-docx = { optional = true, path = "../../crates/reference-word-docx", version = "0.1.0" }
+reference-application = { optional = true, path = "../reference-application" }
+reference-citation = { optional = true, path = "../reference-citation" }
+reference-domain = { optional = true, path = "../reference-domain" }
+reference-import = { optional = true, path = "../reference-import" }
+reference-pdf = { optional = true, path = "../reference-pdf" }
+reference-storage = { optional = true, path = "../reference-storage" }
+reference-word = { optional = true, path = "../reference-word" }
+reference-word-docx = { optional = true, path = "../reference-word-docx" }
 reqwest = { default-features = false, features = [
   "blocking",
   "rustls-tls-native-roots",

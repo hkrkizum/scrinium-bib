@@ -233,7 +233,11 @@ Linux ではパッケージ作成時に，Windows では Actions の Windows ラ
 
 ### 検証済みのコミットにタグを付ける
 
-1. 開発ブランチで [dist-workspace.toml](../dist-workspace.toml) の `[package].version` を更新し，`mise run dist:plan` を実行します。配布バージョンはデスクトップ用クレートのバージョンと独立しています。
+版番号の基準はルートの [Cargo.toml](../Cargo.toml) にある `[workspace.package].version` です。本体の各クレートはこの値を継承します。デスクトップ版，PDF レンダラー，[cargo-dist](../dist-workspace.toml) の版番号と各 `Cargo.lock` のローカルパッケージは [更新タスク](../scripts/release_version.py) で同期します。比較ツール自身は `0.0.0` のままです。外部依存は更新しません。
+
+GitHub Actions は検証済みの成果物を再利用する前にも版番号を照合します。不一致があれば，目的の版番号で更新タスクを再実行し，差分を確認してください。タスクはタグの作成や push を行いません。
+
+1. 開発ブランチで `mise run version:bump 0.11.4` のように，先頭の `v` を除いた新しい版番号を指定します。`mise run version:check` と `mise run dist:plan` を実行し，変更されたマニフェストとロックファイルをまとめてコミットしてください。
 2. [プルリクエスト](development-ja.md#プルリクエストを作成する)を通して `main` にマージします。対象の `main` で配布ジョブが省略された場合は，手動で全検査を実行してください。両 OS の配布物を確認できたコミットの SHA を控えます。
 3. Nushell で次を実行し，検証したコミットの SHA を入力します。タグ名はそのコミットの配布バージョンから取得します。実行前に，その版が未公開であることを確認してください。
 
@@ -245,7 +249,7 @@ do {
         error make {msg: "Expected the full commit SHA from GitHub"}
     }
     git merge-base --is-ancestor $sha origin/main
-    let version = git show $"($sha):dist-workspace.toml" | from toml | get package.version
+    let version = git show $"($sha):Cargo.toml" | from toml | get workspace.package.version
     let tag = $"v($version)"
     git tag -a $tag -m $"Release ($tag)" $sha
     git push --no-follow-tags origin $"refs/tags/($tag)"

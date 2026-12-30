@@ -161,18 +161,7 @@ pub(super) fn remember(
     destination: &Path,
     revision: &Revision,
 ) -> Outcome<()> {
-    // The GPUI probe uses a fixed development package version. Distribution
-    // versions come from the same manifest as the release tag.
-    let dist = toml::from_str::<toml::Value>(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../dist-workspace.toml"
-    )))
-    .map_err(|_| BAD)?;
-    let application = dist
-        .get("package")
-        .and_then(|p| p.get("version"))
-        .and_then(|v| v.as_str())
-        .ok_or(BAD)?;
+    let application = env!("CARGO_PKG_VERSION");
     let receipt = Receipt {
         source: snapshot.target_sha256.clone(),
         output: store::fingerprint(destination)?,
