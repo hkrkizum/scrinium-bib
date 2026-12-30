@@ -501,3 +501,21 @@ fn public_csl_details_are_checked_with_the_word_source() -> Result<(), &'static 
     }
     Ok(())
 }
+
+#[test]
+fn unsafe_explicit_doi_never_inherits_an_unrelated_resolver() -> Result<(), &'static str> {
+    let mut reference = linked("https://doi.org/10.1111/old")?;
+    for bad in [
+        "10.1111/../private",
+        "10.1111/a?token=private",
+        "10.1111/%2E%2e/private",
+    ] {
+        reference.bibliography.doi = Some(bad.into());
+        let (work, conflict) = Work::for_review(&"a".repeat(32), &reference)?;
+        assert!(conflict);
+        assert!(work.reference(ReferenceId(1))?.bibliography.doi.is_none());
+        let source = export(&reference)?;
+        assert!(!source.contains("old") && !source.contains("private"));
+    }
+    Ok(())
+}

@@ -119,10 +119,13 @@ impl Work {
                 fields.entry(dest.into()).or_insert_with(|| f.value.clone());
             }
         }
-        let explicit = b.doi.as_deref().and_then(identifier);
+        let supplied = b.doi.as_deref().filter(|v| !v.trim().is_empty());
+        let explicit = supplied.and_then(identifier);
         let mut publisher = None;
         let mut resolver = None;
-        let mut conflict = false;
+        // An unusable explicit identifier is not permission to publish an
+        // unrelated resolver. Show a warning even when no replacement is safe.
+        let mut conflict = supplied.is_some() && explicit.is_none();
         for f in b
             .metadata
             .iter()
@@ -137,9 +140,17 @@ impl Work {
                 _ => {}
             }
         }
-        let doi = explicit.or(resolver);
+        let doi = if supplied.is_some() {
+            explicit
+        } else {
+            resolver
+        };
         let separate = if let Some(url) = publisher {
             fields.insert("URL".into(), url.to_owned());
+            doi.map(str::to_owned)
+        } else if doi.is_some_and(|v| v.contains(['<', '>'])) {
+            // Legacy identifiers can contain literal angle brackets. Keep
+            // the public identifier in the escaped marker, never a raw URL.
             doi.map(str::to_owned)
         } else {
             if let Some(value) = doi {
@@ -188,10 +199,11 @@ impl Work {
             || self.fields.get("URL").is_some_and(|v| link(v).is_none())
             || self.doi.as_deref().is_some_and(|doi| {
                 identifier(doi) != Some(doi)
-                    || !matches!(
-                        self.fields.get("URL").and_then(|url| link(url)),
-                        Some(Link::Publisher(_))
-                    )
+                    || match self.fields.get("URL").and_then(|url| link(url)) {
+                        Some(Link::Publisher(_)) => false,
+                        None => !doi.contains(['<', '>']),
+                        Some(Link::Resolver(_)) => true,
+                    }
             })
             || !self.details.valid(self)
             || self.authors.len() > 1000
@@ -231,16 +243,46 @@ fn identifier(value: &str) -> Option<&str> {
     if doi.len() > 16384 - "https://doi.org/".len()
         || !(4..=9).contains(&registry.len())
         || !registry.bytes().all(|b| b.is_ascii_digit())
-        || suffix
-            .split('/')
-            .any(|segment| matches!(segment, "" | "." | ".."))
-        || !suffix
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:/".contains(&b))
+        || !valid_suffix(suffix)
     {
         return None;
     }
     Some(doi)
+}
+
+// Keep encoded separators verbatim. Reject malformed escapes, traversal
+// (including an encoded dot or slash), controls and nested encoding.
+fn valid_suffix(mut value: &str) -> bool {
+    let mut segment = String::new();
+    while let Some(&b) = value.as_bytes().first() {
+        if !b.is_ascii() {
+            return false;
+        }
+        value = &value[1..];
+        let ch = if b == b'%' {
+            let Some((digits, rest)) = value.split_at_checked(2) else {
+                return false;
+            };
+            let Ok(decoded) = u8::from_str_radix(digits, 16) else {
+                return false;
+            };
+            value = rest;
+            decoded
+        } else {
+            b
+        };
+        if ch == b'/' {
+            if matches!(segment.as_str(), "" | "." | "..") {
+                return false;
+            }
+            segment.clear();
+        } else if ch.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:<>".contains(&ch) {
+            segment.push(char::from(ch));
+        } else {
+            return false;
+        }
+    }
+    !matches!(segment.as_str(), "" | "." | "..")
 }
 
 enum Link<'a> {

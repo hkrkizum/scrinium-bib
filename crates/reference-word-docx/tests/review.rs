@@ -352,3 +352,40 @@ fn csl_details_match_direct_rendering_in_drafts_and_reopened_copies() -> Test {
     }
     Ok(())
 }
+
+#[test]
+fn manuscript_doi_overrides_stale_resolver_even_without_a_native_link() -> Test {
+    use reference_domain::MetadataField;
+    use reference_word_docx::draft::Draft;
+    let dir = tempfile::tempdir()?;
+    let style = Catalog::open(dir.path().join("styles"))?.resolve(AUTHOR)?;
+    let mut reference = Review::read(&data()?)?.references.remove(0);
+    reference.bibliography.metadata.push(MetadataField {
+        name: "url".into(),
+        value: "https://doi.org/10.1000/old".into(),
+        author: None,
+    });
+    for (odt, name) in [(true, "draft.odt"), (false, "draft.docx")] {
+        let path = dir.path().join(name);
+        manuscript(&path, odt)?;
+        for doi in [
+            "10.1000/new%2Fdoi",
+            "10.1000/(SICI)1234<3::AID-X>3.0.CO;2-Z",
+        ] {
+            reference.bibliography.doi = Some(doi.into());
+            let (work, conflict) = Work::for_review(&"a".repeat(32), &reference)?;
+            assert!(conflict, "{doi}");
+            let works = std::collections::HashMap::from([("A".into(), work)]);
+            let doc = Draft::open(&path)?.bind(&works)?;
+            let review = Review::read(doc.inventory())?;
+            assert_eq!(review.references[0].bibliography.doi.as_deref(), Some(doi));
+            let layout = review.render(&style, "en-US")?;
+            let bibliography = text(&layout.rendered.bibliography[0]);
+            assert!(
+                bibliography.contains(doi) && !bibliography.contains("old"),
+                "{bibliography}"
+            );
+        }
+    }
+    Ok(())
+}
