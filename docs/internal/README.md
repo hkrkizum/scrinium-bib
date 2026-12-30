@@ -4,6 +4,9 @@
 
 ## v0.10.x の保守
 
+- [v0.10.5 の検索・執筆・安定化と計測](v0.10.5-results-ja.md) · [依存ライブラリの保守状況](v0.10.5-dependencies-ja.md)
+- [v0.10.4 の保全とキーボード操作](v0.10.4-plan-ja.md) · [v0.10.3 の再レビューとロードマップ](v0.10.3-review-ja.md)
+
 - [GitHub Actions の実行時間とキャッシュの効果](ci-31-ja.md)
 - [v0.10.2 の Linux 配布と起動試験](linux-29-runtime-ja.md)
 - [v0.10.1 の再レビュー，修正と残課題](v0.10.1-review-ja.md)
