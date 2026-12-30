@@ -54,6 +54,10 @@ struct Row {
 struct Snapshot {
     rows: Vec<Row>,
     cited: usize,
+    positions: usize,
+    distinct: usize,
+    complete: bool,
+    bibliography: scan::BibliographyStatus,
     missing: usize,
     uncited: Option<usize>,
     forced: usize,
@@ -63,8 +67,48 @@ struct Snapshot {
 
 impl Snapshot {
     fn new(report: scan::Report) -> Self {
-        let uncited = report.complete().then_some(report.uncited.len());
+        let complete = report.complete();
+        let checked = report.bibliography != scan::BibliographyStatus::Unresolved;
+        let uncited = (complete && checked).then_some(report.uncited.len());
         let mut rows = Vec::new();
+        let mut declared = HashSet::new();
+        for decl in &report.declarations {
+            declared.insert(decl.source.as_path());
+            let kind = match decl.target.as_ref() {
+                None => "manuscript-unsupported",
+                Some(target) if Some(target) == report.expected.as_ref() => "manuscript-matches",
+                _ => "manuscript-different",
+            };
+            let target = decl.target.as_deref().map_or_else(
+                || label("manuscript-no-target").to_owned(),
+                |path| path.display().to_string(),
+            );
+            rows.push(Row {
+                kind,
+                key: String::new(),
+                location: format!(
+                    "{} {}{}   {}",
+                    decl.source
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy(),
+                    decl.line,
+                    label("manuscript-line"),
+                    target
+                ),
+                file: Some(decl.source.clone()),
+            });
+        }
+        for file in report.unverified {
+            if !declared.contains(file.as_path()) && !report.incomplete.contains(&file) {
+                rows.push(Row {
+                    kind: "manuscript-unspecified",
+                    key: String::new(),
+                    location: file.display().to_string(),
+                    file: Some(file),
+                });
+            }
+        }
         for file in report.incomplete {
             rows.push(Row {
                 kind: "manuscript-omitted",
@@ -122,6 +166,10 @@ impl Snapshot {
         Self {
             rows,
             cited,
+            positions: report.positions,
+            distinct: counts.len(),
+            complete,
+            bibliography: report.bibliography,
             missing: missing.len(),
             uncited,
             forced: report.occurrences.len() - cited,
@@ -133,14 +181,31 @@ impl Snapshot {
     fn summary(&self) -> String {
         let time = self.checked;
         format!(
-            "{} {} {:02}:{:02}:{:02} UTC    {} {}    {} {}    {} {}    {} {}",
+            "{} {} {:02}:{:02}:{:02} UTC    {}    {}    {}\n{} {}    {} {}    {} {}    {} {}    {} {}    {} {}",
             label("manuscript-time"),
             time.date(),
             time.hour(),
             time.minute(),
             time.second(),
-            label("manuscript-cited"),
+            label(if self.complete {
+                "manuscript-scanned"
+            } else {
+                "manuscript-incomplete"
+            }),
+            label(
+                if self.bibliography == scan::BibliographyStatus::Confirmed {
+                    "manuscript-confirmed"
+                } else {
+                    "manuscript-unverified"
+                }
+            ),
+            label("manuscript-unrendered"),
+            label("manuscript-positions"),
+            self.positions,
+            label("manuscript-occurrences"),
             self.cited,
+            label("manuscript-distinct"),
+            self.distinct,
             label("manuscript-nocite"),
             if self.all {
                 "*".to_owned()
@@ -157,7 +222,14 @@ impl Snapshot {
     fn row(&self, index: usize) -> Option<Div> {
         let row = self.rows.get(index)?;
         let key = row.key.clone();
-        let warning = matches!(row.kind, "manuscript-unknown" | "manuscript-omitted");
+        let warning = matches!(
+            row.kind,
+            "manuscript-unknown"
+                | "manuscript-omitted"
+                | "manuscript-unsupported"
+                | "manuscript-different"
+                | "manuscript-unspecified"
+        );
         Some(
             h_flex()
                 .w_full()
@@ -186,7 +258,7 @@ impl Snapshot {
                     )
                 })
                 .when_some(row.file.as_ref(), |line, file| {
-                    let path = file.display().to_string();
+                    let path = format!("{}\n{}", file.display(), row.location);
                     line.child(
                         div()
                             .flex_1()
@@ -318,7 +390,7 @@ impl Panel {
         let db = self.db.clone();
         let project = self.project.clone();
         let job = cx.background_spawn(async move {
-            let report = scan::check(&paths, &project.all_keys());
+            let report = scan::check_project(&paths, &project.all_keys(), &project.path);
             if !store::load(&db)?.projects.contains(&project) {
                 return Err("project-changed");
             }
@@ -408,7 +480,7 @@ impl Render for Panel {
                     }),
                 )
                 .w_full()
-                .h((window.viewport_size().height - px(448.)).clamp(px(78.), px(320.)));
+                .h((window.viewport_size().height - px(472.)).clamp(px(78.), px(320.)));
                 panel
                     .child(
                         div()
@@ -434,6 +506,30 @@ impl Render for Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wrong_bibliography_is_visible_and_suppresses_absence_even_on_complete_scans()
+    -> std::io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let chapter = directory.path().join("intro.qmd");
+        let output = directory.path().join("refs.json");
+        std::fs::write(
+            &chapter,
+            "---\nbibliography: other.json\n---\n[@A; @B] [@A]",
+        )?;
+        let report = Snapshot::new(scan::check_project(
+            &[chapter],
+            &["A".into(), "B".into(), "C".into()],
+            &output,
+        ));
+        assert!(report.uncited.is_none());
+        assert_eq!(report.rows[0].kind, "manuscript-different");
+        assert!(report.rows[0].location.contains("other.json"));
+        assert_eq!(report.cited, 3);
+        assert_eq!(report.positions, 2);
+        assert_eq!(report.distinct, 2);
+        Ok(())
+    }
 
     #[test]
     fn manual_selection_keeps_explicit_chapters_and_optional_config_only() {

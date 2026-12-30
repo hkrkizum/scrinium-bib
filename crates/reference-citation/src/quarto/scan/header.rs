@@ -6,6 +6,7 @@ use std::io::{self, ErrorKind};
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Field {
     Bibliography,
+    BibliographyStart,
     Nocite,
     Prose,
     Chapter,
@@ -24,11 +25,16 @@ impl Purpose {
             return (top && name == "bibliography").then_some(Field::Bibliography);
         }
         match name {
+            "bibliography" if top => Some(Field::Bibliography),
             "nocite" if top => Some(Field::Nocite),
-            "title" | "subtitle" | "abstract" | "description" if top => Some(Field::Prose),
+            "title" | "subtitle" | "abstract" | "description" | "keywords" if top => {
+                Some(Field::Prose)
+            }
             "chapters" | "appendices" | "render" => Some(Field::Chapter),
             "metadata-files" | "metadata-file" => Some(Field::Settings),
-            "nocite" | "abstract" | "profile" | "<<" => Some(Field::Uncertain),
+            "bibliography" | "references" | "nocite" | "abstract" | "profile" | "<<" => {
+                Some(Field::Uncertain)
+            }
             "project" | "book" | "format" if value.starts_with('{') => Some(Field::Uncertain),
             _ => None,
         }
@@ -102,6 +108,9 @@ pub(super) fn visit(
             let name = name.trim().trim_matches(['\'', '"']);
             let value = content.trim();
             active = purpose.field(name, value, indent == 0);
+            if active == Some(Field::Bibliography) && matches!(purpose, Purpose::Check) {
+                accept(Field::BibliographyStart, i + 1, "")?;
+            }
             if active == Some(Field::Uncertain) {
                 accept(Field::Uncertain, i + 1, "")?;
                 active = None;
