@@ -239,6 +239,14 @@ run         = "nu --no-config-file scripts/yomiyasu.nu"
 hide = true
 run  = "python3 -B tests/test_rust_policy.py"
 
+[tasks."lint:ci"]
+description = "Test CI scope selection, documentation links and sample files"
+hide = true
+run = [
+  "python3 -B tests/test_ci_scope.py",
+  "python3 -B tests/test_documentation.py",
+]
+
 [tasks."lint:rust"]
 hide = true
 run  = "cargo clippy --locked --workspace --all-targets -- -D warnings"

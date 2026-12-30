@@ -1,0 +1,116 @@
+"""Regressions for workflow changesets, including ref and rename boundaries."""
+
+import os
+import subprocess
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from ci_scope import classify, scope
+
+
+class Scope(unittest.TestCase):
+    def test_lanes(self):
+        docs = [
+            "README.md",
+            "docs/writing-ja.md",
+            "docs/images/test.png",
+            "docs/examples/forest.bib",
+        ]
+        self.assertEqual(classify(docs), "docs")
+        self.assertEqual(
+            classify(docs + ["crates/reference-domain/src/lib.rs"]), "core"
+        )
+        for file in [
+            "tools/gpui-probe/src/bin/library/main.rs",
+            "crates/reference-pdf/src/lib.rs",
+            "tests/test_word_drafts.py",
+            "crates/reference-word-docx/src/draft.rs",
+        ]:
+            with self.subTest(file=file):
+                self.assertEqual(
+                    classify([file, *docs, "crates/reference-cli/src/main.rs"]),
+                    "desktop",
+                )
+
+    def test_uncertain_changes_require_all_platforms(self):
+        self.assertEqual(classify([]), "full")
+        for file in [
+            "tools/gpui-probe/Cargo.lock",
+            "Cargo.toml",
+            "flake.nix",
+            "tests/test_distribution.py",
+            "crates/reference-domain/build.rs",
+            "tools/gpui-probe/build.rs",
+            "docs/other.py",
+            "tests/test_linux_startup.py",
+            ".github/actions/setup/action.yml",
+            "unknown",
+            "crates/reference-new/src/main.rs",
+            "tests/other.py",
+        ]:
+            with self.subTest(file=file):
+                self.assertEqual(classify(["README.md", file]), "full")
+
+    def test_compare_and_safe_fallbacks(self):
+        with TemporaryDirectory() as tmp:
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+
+            def git(*args):
+                return (
+                    subprocess.check_output(
+                        [
+                            "git",
+                            "-c",
+                            "user.name=CI",
+                            "-c",
+                            "user.email=ci@example.invalid",
+                            "-c",
+                            "commit.gpgsign=false",
+                            *args,
+                        ],
+                        cwd=tmp,
+                        env=env,
+                    )
+                    .decode()
+                    .strip()
+                )
+
+            git("init", "-q")
+
+            def commit(name):
+                git("add", ".")
+                git("commit", "-qm", name)
+                return git("rev-parse", "HEAD")
+
+            readme = Path(tmp, "README.md")
+            readme.write_text("guide")
+            Path(tmp, "Cargo.lock").write_text("lock")
+            base = commit("before")
+            readme.write_text("edit")
+            commit("docs")
+            branch = "refs/heads/main"
+            self.assertEqual(scope("push", branch, base, tmp), "docs")
+            self.assertEqual(
+                scope("pull_request", "refs/pull/1/merge", base, tmp), "docs"
+            )
+            self.assertEqual(scope("push", "refs/tags/v1.0", base, tmp), "full")
+            self.assertEqual(scope("workflow_dispatch", branch, base, tmp), "full")
+            self.assertEqual(
+                scope("workflow_dispatch", branch, base, tmp, last_commit=True), "docs"
+            )
+            for bad in ["", "0" * 64, "--stat", "deadbeef" * 8]:
+                self.assertEqual(scope("push", branch, bad, tmp), "full")
+            Path(tmp, "docs").mkdir()
+            Path(tmp, "Cargo.lock").rename(Path(tmp, "docs/guide.md"))
+            commit("rename")
+            readme.write_text("another")
+            commit("more docs")
+            self.assertEqual(
+                scope("pull_request", "refs/pull/2/merge", base, tmp), "full"
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
