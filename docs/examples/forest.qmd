@@ -1,0 +1,9 @@
+---
+title: "森林調査"
+format: html
+bibliography: references.json
+---
+
+林内の光を測定しました 【引用】。
+
+## 参考文献
