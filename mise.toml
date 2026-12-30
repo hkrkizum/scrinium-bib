@@ -47,18 +47,18 @@ install -Dm755 scripts/git-hooks/prepare-commit-msg $hook
 depends = ["setup:desktop"]
 description = "Open a GPUI window and report its renderer"
 run = [
-  "cargo build --locked --manifest-path tools/gpui-probe/Cargo.toml",
-  "timeout 30s cargo run --locked --manifest-path tools/gpui-probe/Cargo.toml",
+  "cargo build --locked --manifest-path crates/scrinium-bib/Cargo.toml --no-default-features --bin scrinium-gpui-probe",
+  "timeout 30s cargo run --locked --manifest-path crates/scrinium-bib/Cargo.toml --no-default-features --bin scrinium-gpui-probe",
 ]
 
 [tasks.library]
 depends     = ["setup:desktop"]
 description = "Open the local reference library"
-run         = "cargo run --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib"
+run         = "cargo run --locked --manifest-path crates/scrinium-bib/Cargo.toml --features library --bin scrinium-bib"
 
 [tasks."library:build"]
 description = "Build the scrinium-bib desktop app without launching it"
-run         = "cargo build --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib"
+run         = "cargo build --locked --manifest-path crates/scrinium-bib/Cargo.toml --features library --bin scrinium-bib"
 
 [tasks."library:build:linux"]
 description = "Build the Linux x64 desktop app with mold and dynamic graphics support"
@@ -74,13 +74,13 @@ run         = "cargo run --locked --release -p reference-cli -- benchmark"
 
 [tasks."perf:styles"]
 description = "Measure citation previews on 100,000 synthetic references"
-run         = "cargo run --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --example citation_performance"
+run         = "cargo run --locked --manifest-path crates/scrinium-bib/Cargo.toml --features library --example citation_performance"
 
 [tasks."library:e2e"]
 depends = ["library:build"]
 description = "Exercise two private desktops (SCRINIUM_E2E_JOBS=1 for serial execution)"
 run = '''
-let dir = cargo metadata --locked --no-deps --format-version 1 --manifest-path tools/gpui-probe/Cargo.toml | from json | get target_directory
+let dir = cargo metadata --locked --no-deps --format-version 1 --manifest-path crates/scrinium-bib/Cargo.toml | from json | get target_directory
 python3 tests/test_library_e2e.py ($dir | path join debug scrinium-bib)
 '''
 
@@ -95,9 +95,9 @@ run = [
 depends = ["pdf:check"]
 description = "Test, lint and audit the interactive library"
 run = [
-  "cargo nextest run --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib --example citation_performance --test dbus --run-ignored all",
-  "cargo clippy --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib --example citation_performance --tests -- -D warnings",
-  "cargo deny --locked --manifest-path tools/gpui-probe/Cargo.toml --features library check --warn unmaintained --hide-inclusion-graph advisories sources",
+  "cargo nextest run --locked --manifest-path crates/scrinium-bib/Cargo.toml --features library --bin scrinium-bib --example citation_performance --test dbus --run-ignored all",
+  "cargo clippy --locked --manifest-path crates/scrinium-bib/Cargo.toml --features library --bin scrinium-bib --example citation_performance --tests -- -D warnings",
+  "cargo deny --locked --manifest-path crates/scrinium-bib/Cargo.toml --features library check --warn unmaintained --hide-inclusion-graph advisories sources",
 ]
 
 [tasks."gpu:info"]
@@ -108,9 +108,9 @@ run         = "vulkaninfo --summary"
 description = "Lint the optional GPUI probe and audit its dependencies"
 hide = true
 run = [
-  "cargo clippy --locked --manifest-path tools/gpui-probe/Cargo.toml --all-targets -- -D warnings",
+  "cargo clippy --locked --manifest-path crates/scrinium-bib/Cargo.toml --no-default-features --bin scrinium-gpui-probe -- -D warnings",
   # Report unmaintained transitive crates in this diagnostic tool as warnings.
-  "cargo deny --locked --manifest-path tools/gpui-probe/Cargo.toml check --warn unmaintained --hide-inclusion-graph advisories sources",
+  "cargo deny --locked --manifest-path crates/scrinium-bib/Cargo.toml --no-default-features check --warn unmaintained --hide-inclusion-graph advisories sources",
 ]
 
 [tasks."gpu:wayland"]
@@ -161,7 +161,7 @@ run  = "cargo fmt --all -- --check"
 
 [tasks."fmt:gpui"]
 hide = true
-run  = "cargo fmt --manifest-path tools/gpui-probe/Cargo.toml -- --check"
+run  = "cargo fmt --manifest-path crates/scrinium-bib/Cargo.toml -- --check"
 
 [tasks."fmt:pdf"]
 hide = true
@@ -197,7 +197,7 @@ run  = "cargo fmt --all"
 
 [tasks."fmt-write:gpui"]
 hide = true
-run  = "cargo fmt --manifest-path tools/gpui-probe/Cargo.toml"
+run  = "cargo fmt --manifest-path crates/scrinium-bib/Cargo.toml"
 
 [tasks."fmt-write:pdf"]
 hide = true
@@ -354,15 +354,15 @@ run         = "nu --no-config-file scripts/dist.nu linux"
 
 [tasks."fmt:python"]
 hide = true
-run  = "ruff format --no-cache --check tests tools/gpui-probe/notices.py tools/pdf-compare"
+run  = "ruff format --no-cache --check tests crates/scrinium-bib/notices.py crates/pdf-compare"
 
 [tasks."fmt-write:python"]
 hide = true
-run  = "ruff format --no-cache tests tools/gpui-probe/notices.py tools/pdf-compare"
+run  = "ruff format --no-cache tests crates/scrinium-bib/notices.py crates/pdf-compare"
 
 [tasks."lint:python"]
 hide = true
-run  = "ruff check --no-cache tests tools/gpui-probe/notices.py tools/pdf-compare"
+run  = "ruff check --no-cache tests crates/scrinium-bib/notices.py crates/pdf-compare"
 
 [tasks.PR]
 description = "Check a branch and open a GitHub pull request"

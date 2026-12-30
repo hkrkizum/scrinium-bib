@@ -3,9 +3,9 @@
 
 [package]
 autobins    = false
-default-run = "scrinium-gpui-probe"
+default-run = "scrinium-bib"
 edition     = "2024"
-name        = "scrinium-gpui-probe"
+name        = "scrinium-bib"
 publish     = false
 version     = "0.0.0"
 
@@ -29,6 +29,7 @@ path              = "src/bin/library/main.rs"
 required-features = ["library"]
 
 [features]
+default = ["library"]
 library = [
   "dep:async-channel",
   "dep:dirs",

@@ -61,7 +61,7 @@ direnv reload
 
 direnv でプロジェクトに入ったときや `./scripts/dev.nu` で対話シェルを開いたときに，[起動バナー](../scripts/welcome.nu) が表示されます。もう一度見るには `mise run welcome` を実行してください。
 
-Rust，Python，Nushell，SQLite のバージョンは起動した環境から取得します。GPUI と wgpu は[デスクトップ版の Cargo.lock](../tools/gpui-probe/Cargo.lock) に記録されたバージョンです。デスクトップ用シェルでは Vulkan ローダーと Wayland クライアントのバージョンも表示します。
+Rust，Python，Nushell，SQLite のバージョンは起動した環境から取得します。GPUI と wgpu は[デスクトップ版の Cargo.lock](../crates/scrinium-bib/Cargo.lock) に記録されたバージョンです。デスクトップ用シェルでは Vulkan ローダーと Wayland クライアントのバージョンも表示します。
 
 ### SHA-256 形式の Git リポジトリでの起動
 
@@ -150,7 +150,7 @@ cargo nextest run --locked --workspace
 cargo test --locked --workspace --doc
 ```
 
-[本体](../Cargo.toml)，[デスクトップ](../tools/gpui-probe/Cargo.toml)，[`reference-pdf`](../crates/reference-pdf/Cargo.toml) では，テストを含めて `unsafe` をビルド時に禁止します。Clippy では `unwrap()`，`expect()`，`panic!()`，`unreachable!()` も禁止します。いずれも `forbid` に設定しているため，`#[allow(...)]` で解除できません。本体にクレートを追加するときは，その `Cargo.toml` の `[lints]` に `workspace = true` を指定します。
+[本体](../Cargo.toml)，[デスクトップ](../crates/scrinium-bib/Cargo.toml)，[`reference-pdf`](../crates/reference-pdf/Cargo.toml) では，テストを含めて `unsafe` をビルド時に禁止します。Clippy では `unwrap()`，`expect()`，`panic!()`，`unreachable!()` も禁止します。いずれも `forbid` に設定しているため，`#[allow(...)]` で解除できません。本体にクレートを追加するときは，その `Cargo.toml` の `[lints]` に `workspace = true` を指定します。
 
 | コマンド | 用途 |
 | --- | --- |
@@ -201,8 +201,8 @@ Linux または WSLg で `./scripts/dev.nu desktop` を開き，`mise run librar
 mise run library:build
 let sample = mktemp --directory | str trim | path expand
 with-env { SCRINIUM_CONFIG_DIR: ($sample | path join config) } {
-    tools/gpui-probe/target/debug/scrinium-bib ($sample | path join library.sqlite3)
-    tools/gpui-probe/target/debug/scrinium-bib --open-existing ($sample | path join library.sqlite3)
+    crates/scrinium-bib/target/debug/scrinium-bib ($sample | path join library.sqlite3)
+    crates/scrinium-bib/target/debug/scrinium-bib --open-existing ($sample | path join library.sqlite3)
 }
 ```
 
@@ -211,7 +211,7 @@ with-env { SCRINIUM_CONFIG_DIR: ($sample | path join config) } {
 デスクトップ用シェルの `mise run library:check` は PDF と GUI の Rust テスト，Clippy，依存監査を実行します。`reference-pdf` の描画，文字選択，検索のテストと Clippy だけを実行するには `mise run pdf:check` を使います。GUI のメインバイナリの Rust テストだけを実行する場合は次のコマンドを使います。
 
 ```sh
-cargo nextest run --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib
+cargo nextest run --locked --manifest-path crates/scrinium-bib/Cargo.toml --features library --bin scrinium-bib
 ```
 
 ### 実際のウィンドウで一連の操作を検査する
@@ -262,7 +262,7 @@ Pandoc の citeproc を直接試す場合は，`cargo build --locked -p referenc
 
 ```nu
 with-env {SCRINIUM_TEST_LOOKUP: "1"} {
-    cargo nextest run --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib opt_in_live_lookup
+    cargo nextest run --locked --manifest-path crates/scrinium-bib/Cargo.toml --features library --bin scrinium-bib opt_in_live_lookup
 }
 ```
 
@@ -274,8 +274,8 @@ Linux または WSL2 の標準シェルで次のタスクを実行すると，Ni
 | --- | --- |
 | `mise run build:linux` | `target/x86_64-unknown-linux-musl/release/reference-cli` |
 | `mise run build:windows` | `target/x86_64-pc-windows-gnu/release/reference-cli.exe` |
-| `mise run library:build:linux` | `tools/gpui-probe/target/x86_64-unknown-linux-gnu/release/scrinium-bib` |
-| `mise run library:build:windows` | `tools/gpui-probe/target/x86_64-pc-windows-gnu/release/scrinium-bib.exe` |
+| `mise run library:build:linux` | `crates/scrinium-bib/target/x86_64-unknown-linux-gnu/release/scrinium-bib` |
+| `mise run library:build:windows` | `crates/scrinium-bib/target/x86_64-pc-windows-gnu/release/scrinium-bib.exe` |
 
 **配布には [cargo-dist による検証済みアーカイブ](distribution-ja.md#開発環境で検証する) を使ってください。** 配布対象は GUI の実行ファイル 1 個です。PDF の閲覧や原稿のページ表示，PDF 出力には，同じ実行ファイルを別プロセスで起動します。フォントが埋め込まれていない日本語の PDF には，OS にインストールされた日本語フォントを使います。`reference-cli` は開発用に残してあり，`mise run perf:library` で性能を計測できます。
 
@@ -297,7 +297,7 @@ mise run setup:desktop
 mise run gpu:gpui
 ```
 
-[描画診断とデスクトップ版](../tools/gpui-probe/Cargo.toml)は同じ Cargo ワークスペースの別々のバイナリです。初回は依存の取得にネットワークが必要です。メモリが足りない場合は `CARGO_BUILD_JOBS=4 mise run gpu:gpui` で並列数を抑えてください。起動後は日本語を含む小さなウィンドウを約 1 秒表示し，端末に GPUI が選んだデバイスを出力します。`software = true` は CPU 描画です。デバイス情報を取得できない場合は GPU 利用を未確認とします。
+[描画診断とデスクトップ版](../crates/scrinium-bib/Cargo.toml)は同じ Cargo ワークスペースの別々のバイナリです。初回は依存の取得にネットワークが必要です。メモリが足りない場合は `CARGO_BUILD_JOBS=4 mise run gpu:gpui` で並列数を抑えてください。起動後は日本語を含む小さなウィンドウを約 1 秒表示し，端末に GPUI が選んだデバイスを出力します。`software = true` は CPU 描画です。デバイス情報を取得できない場合は GPU 利用を未確認とします。
 
 | 切り分けたいこと | コマンド |
 | --- | --- |
@@ -321,7 +321,7 @@ cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo nextest run --locked --workspace
 cargo test --locked --workspace --doc
-cargo run --locked --manifest-path tools/gpui-probe/Cargo.toml
+cargo run --locked --manifest-path crates/scrinium-bib/Cargo.toml --no-default-features --bin scrinium-gpui-probe
 ```
 
 Windows ネイティブでの GPU・IME の確認は別途行います。WSL2 での描画結果と未検証項目は[開発環境の検証記録](internal/environment.md)にまとめています。
@@ -336,15 +336,15 @@ Windows ネイティブでの GPU・IME の確認は別途行います。WSL2 �
 
 ```sh
 mise run library:build
-python3 -B tests/test_odt_drafts.py tools/gpui-probe/target/debug/scrinium-bib
+python3 -B tests/test_odt_drafts.py crates/scrinium-bib/target/debug/scrinium-bib
 ```
 
 LibreOffice がある場合は次の追加試験で，Writer が作成した DOCX と ODT を処理し，各形式を再度 Writer で開きます。試験専用の一時プロファイルを使用します。必要に応じて `--soffice` で実行ファイルを指定してください。
 
 ```sh
 mise run library:build
-python3 tests/test_word_drafts.py tools/gpui-probe/target/debug/scrinium-bib
-python3 -B tests/test_odt_drafts.py tools/gpui-probe/target/debug/scrinium-bib --soffice soffice
+python3 tests/test_word_drafts.py crates/scrinium-bib/target/debug/scrinium-bib
+python3 -B tests/test_odt_drafts.py crates/scrinium-bib/target/debug/scrinium-bib --soffice soffice
 ```
 
 ### 原稿のページ更新を計測する
@@ -355,25 +355,25 @@ Linux のデスクトップ開発シェルで次のコマンドを実行しま�
 
 ```sh
 mise run library:build
-python3 -B tests/bench_word_preview.py tools/gpui-probe/target/debug/scrinium-bib
-python3 -B tests/bench_word_preview.py tools/gpui-probe/target/debug/scrinium-bib --odt
-python3 -B tests/bench_word_screen.py tools/gpui-probe/target/debug/scrinium-bib
-python3 -B tests/bench_word_screen.py tools/gpui-probe/target/debug/scrinium-bib --odt
+python3 -B tests/bench_word_preview.py crates/scrinium-bib/target/debug/scrinium-bib
+python3 -B tests/bench_word_preview.py crates/scrinium-bib/target/debug/scrinium-bib --odt
+python3 -B tests/bench_word_screen.py crates/scrinium-bib/target/debug/scrinium-bib
+python3 -B tests/bench_word_screen.py crates/scrinium-bib/target/debug/scrinium-bib --odt
 ```
 
 - [描画プロセス](../tests/bench_word_preview.py) は，既定で DOCX，`--odt` を付けると ODT を読み込みます。起動から最初のページの画像が届くまでの時間と，同じ版の再描画時間を測ります。`--full-resolution` で高解像度を選べます。ここには引用スタイルの処理や GPUI の描画時間は含まれません。
 - [画面の計測](../tests/bench_word_screen.py) は同じ内容の DOCX と ODT（`--odt`）を使います。仮想画面に幅 540 ピクセルのウィンドウを開き，10 ページと 100 ページの原稿をそれぞれ計測します。原稿を置き換えてから最初のページの文字が変わるまで，読み込み済みのページへの移動，100% 表示への変更を既定で各 3 回測ります。`--saves 30` は置き換えだけを各 30 回に増やします。表示までの時間は入力と画面の検出を含む上限値です。JSON には各回の値，中央値，p95（30 回なら小さい順に 29 番目）をミリ秒で記録します。
 - メモリの単位は MiB です。ライブラリだけの状態（`library_anon_mib`），表示後の待機中（`idle_anon_mib`），最後の保存が反映された直後（`updated_anon_mib`），隣のページを読み込んだ後（`preview_anon_mib`），プレビューを閉じて 1 秒後（`closed_anon_mib`）に，アプリと直接の子プロセスの `RssAnon` を合計します。更新中の `saving_app_anon_mib` は計測負荷を抑えるため本体だけを約 50 ミリ秒ごとに読み取った最大値です。これらの値は GPU メモリを含まず，瞬間的なピークを捉えられないことがあります。
-- 配布候補の実行ファイルを測るときは，最初の引数をそのパスに替えます。画面の計測にはさらに `--fixture-binary tools/gpui-probe/target/debug/scrinium-bib` を指定します。試験用の執筆先を作るコマンドはデバッグ版にだけ含まれます。比較時は他のビルドを止め，画面幅，フォント，ビルド種別を揃えます。
+- 配布候補の実行ファイルを測るときは，最初の引数をそのパスに替えます。画面の計測にはさらに `--fixture-binary crates/scrinium-bib/target/debug/scrinium-bib` を指定します。試験用の執筆先を作るコマンドはデバッグ版にだけ含まれます。比較時は他のビルドを止め，画面幅，フォント，ビルド種別を揃えます。
 
 上の手順でデバッグ版を用意すると，次のコマンドでリリース版を計測できます。
 
 ```sh
-cargo build --locked --release --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib
-python3 -B tests/bench_word_preview.py tools/gpui-probe/target/release/scrinium-bib
-python3 -B tests/bench_word_preview.py tools/gpui-probe/target/release/scrinium-bib --odt
-python3 -B tests/bench_word_screen.py tools/gpui-probe/target/release/scrinium-bib --fixture-binary tools/gpui-probe/target/debug/scrinium-bib --saves 30
-python3 -B tests/bench_word_screen.py tools/gpui-probe/target/release/scrinium-bib --fixture-binary tools/gpui-probe/target/debug/scrinium-bib --saves 30 --odt
+cargo build --locked --release --manifest-path crates/scrinium-bib/Cargo.toml --features library --bin scrinium-bib
+python3 -B tests/bench_word_preview.py crates/scrinium-bib/target/release/scrinium-bib
+python3 -B tests/bench_word_preview.py crates/scrinium-bib/target/release/scrinium-bib --odt
+python3 -B tests/bench_word_screen.py crates/scrinium-bib/target/release/scrinium-bib --fixture-binary crates/scrinium-bib/target/debug/scrinium-bib --saves 30
+python3 -B tests/bench_word_screen.py crates/scrinium-bib/target/release/scrinium-bib --fixture-binary crates/scrinium-bib/target/debug/scrinium-bib --saves 30 --odt
 ```
 
 ### 原稿プレビューのメモリを調べる
@@ -385,8 +385,8 @@ Windows の通常時は，一覧・詳細を表示して 60 秒間の Private Wo
 Linux ではデスクトップ用の Nix シェルで実行します。前節の手順でデバッグ版と計測する配布版を用意します。次の 2 条件を，DOCX と，末尾に `--odt` を付けた ODT で繰り返します。
 
 ```nu
-let binary = 'tools/gpui-probe/target/release/scrinium-bib'
-let fixture = 'tools/gpui-probe/target/debug/scrinium-bib'
+let binary = 'crates/scrinium-bib/target/release/scrinium-bib'
+let fixture = 'crates/scrinium-bib/target/debug/scrinium-bib'
 python3 -B tests/bench_word_screen.py $binary --fixture-binary $fixture --pages 100 --saves 1 --cycles 32 --idle 60
 python3 -B tests/bench_word_screen.py $binary --fixture-binary $fixture --pages 100 --saves 1 --cycles 32 --idle 60 --allocator-control
 ```
@@ -401,7 +401,7 @@ python3 -B tests/bench_word_screen.py $binary --fixture-binary $fixture --pages 
 
 ```sh
 mise run library:build
-python3 tests/test_word_documents.py tools/gpui-probe/target/debug/scrinium-bib
+python3 tests/test_word_documents.py crates/scrinium-bib/target/debug/scrinium-bib
 ```
 
 Windows の COM 試作は v0.9.0 で終了しました。[登録解除の手順](distribution-ja.md#旧試験版の-word-アドインを解除する)と[旧試験の記録](internal/word-21-results-ja.md)を参照してください。DOCX の処理は Windows と Linux で共通です。
@@ -421,12 +421,12 @@ python3 -B tests/test_word_ooxml.py --check trial.docx
 
 Linux 配布版の検査方法は[配布手順](distribution-ja.md#リリースを公開する)と[リンク方式の比較](internal/linux-29-runtime-ja.md)を参照してください。キーボード処理に使うライブラリの権利表示は [third_party/licenses](../third_party/licenses/) から Linux 版に取り込みます。
 
-GUI のビルド時に [notices.py](../tools/gpui-probe/notices.py) が，対象 OS の Cargo 依存関係をオフラインで読み，権利表示を圧縮して実行ファイルに組み込みます。GUI を起動せずに `scrinium-bib --licenses-json` の標準出力からも取得できます。
+GUI のビルド時に [notices.py](../crates/scrinium-bib/notices.py) が，対象 OS の Cargo 依存関係をオフラインで読み，権利表示を圧縮して実行ファイルに組み込みます。GUI を起動せずに `scrinium-bib --licenses-json` の標準出力からも取得できます。
 
 `mise run dist:plan` は[権利表示のテスト](../tests/test_notices.py)と引用スタイルの帰属表示の照合を行います。配布候補では[実行ファイルからの読み出し](distribution-ja.md#実行ファイル単体で検査する)も確認します。
 
-- WordCraft と craft-libs の更新時は，デスクトップ版の [Cargo.toml](../tools/gpui-probe/Cargo.toml) で固定したリビジョンと `notices.py` の `WORKSPACES` を照合します。両プロジェクトのライセンスと `NOTICE`，WordCraft の同梱フォント 4 系統の OFL，krilla のライセンスと ICC プロファイルの表示を確認します。
+- WordCraft と craft-libs の更新時は，デスクトップ版の [Cargo.toml](../crates/scrinium-bib/Cargo.toml) で固定したリビジョンと `notices.py` の `WORKSPACES` を照合します。両プロジェクトのライセンスと `NOTICE`，WordCraft の同梱フォント 4 系統の OFL，krilla のライセンスと ICC プロファイルの表示を確認します。
 - 本体の `LICENSE` と CSL の `NOTICE.txt` を収録します。Hayro を更新するときは，各クレートのライセンスに加えて，Foxit 標準フォント，Adobe CMap，ICC プロファイルの出典と権利表示を確認します。Kurbo 由来のコードや PDF.js，Apache PDFBox，OpenJPEG からの移植部分の表示も見直し，[権利表示のテスト](../tests/test_notices.py)と[配布物の検査](../tests/test_distribution.py)を更新します。
-- Rust の通常依存をたどり，ビルド専用と手続きマクロを除きます。各クレートのルートにあるライセンス，権利表示，manifest で指定したファイルを収録します。本文が見つからない場合は [supplemental.json](../tools/gpui-probe/supplemental.json) の同名・同版の記録を使います。登録がなければビルドが失敗するので，公開元の該当版の原文と URL を確認して追加します。
+- Rust の通常依存をたどり，ビルド専用と手続きマクロを除きます。各クレートのルートにあるライセンス，権利表示，manifest で指定したファイルを収録します。本文が見つからない場合は [supplemental.json](../crates/scrinium-bib/supplemental.json) の同名・同版の記録を使います。登録がなければビルドが失敗するので，公開元の該当版の原文と URL を確認して追加します。
 - MPL 2.0 の第 3.2 条に対応するため，`option-ext` はライセンスに加えて同じ版のソース，元の Cargo マニフェスト，配布元の URL を収録します。更新時はソースの構成を再確認します。
 - `mac 0.1.1` と `seahash 4.1.0` には個別の本文が含まれません。Cargo の著者情報と SPDX の標準文であることを明記しています。依存の更新時は個別の著作権表示，内部に同梱された別のソフトウェア，フォント等の追加条件も確認します。

@@ -18,7 +18,7 @@ dependency_mode = "opt-in"
 external_allow  = ["gpui", "gpui_platform"]
 external_mode   = "opt-in"
 name            = "gpui-probe"
-paths           = ["tools/gpui-probe/src/main.rs"]
+paths           = ["crates/scrinium-bib/src/main.rs"]
 
 [[layers]]
 allow = [
@@ -69,7 +69,7 @@ external_allow = [
 ]
 external_mode = "opt-in"
 name = "library"
-paths = ["tools/gpui-probe/src/bin/library/**"]
+paths = ["crates/scrinium-bib/src/bin/library/**"]
 
 [[layers]]
 allow           = ["domain"]

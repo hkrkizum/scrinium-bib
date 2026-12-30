@@ -26,7 +26,7 @@ def classify(paths):
         # The desktop app is a separate consumer of all shared libraries.
         elif (
             shared
-            or re.fullmatch(r"tools/gpui-probe/(src|tests)/.+\.rs", name)
+            or re.fullmatch(r"crates/scrinium-bib/(src|tests)/.+\.rs", name)
             or re.fullmatch(
                 r"crates/reference-(pdf|word|word-docx)/(src|tests)/.+\.rs", name
             )

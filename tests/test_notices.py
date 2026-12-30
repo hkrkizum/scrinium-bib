@@ -9,7 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/gpui-probe"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "crates/scrinium-bib"))
 import notices
 
 

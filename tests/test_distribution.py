@@ -111,7 +111,7 @@ def check_citation_styles(gui, work):
 
 def check_notices(gui, work):
     source = Path(__file__).resolve().parents[1]
-    sys.path.insert(0, str(source / "tools/gpui-probe"))
+    sys.path.insert(0, str(source / "crates/scrinium-bib"))
     import notices
 
     check_attribution(source / "crates/reference-citation/assets")

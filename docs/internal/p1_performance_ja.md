@@ -18,7 +18,7 @@ Windows では Developer PowerShell で `cargo run --locked --release -p referen
 
 ```sh
 cargo run --locked --release -p reference-cli -- benchmark --keep perf-sample
-cargo run --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib -- perf-sample/library.sqlite3
+cargo run --locked --manifest-path crates/scrinium-bib/Cargo.toml --features library --bin scrinium-bib -- perf-sample/library.sqlite3
 ```
 
 ## 測定条件

@@ -26,7 +26,7 @@ class Scope(unittest.TestCase):
         for file in [
             "crates/reference-domain/src/lib.rs",
             "crates/reference-storage/src/advanced.rs",
-            "tools/gpui-probe/src/bin/library/main.rs",
+            "crates/scrinium-bib/src/bin/library/main.rs",
             "crates/reference-pdf/src/lib.rs",
             "tests/test_word_drafts.py",
             "crates/reference-word-docx/src/draft.rs",
@@ -40,13 +40,13 @@ class Scope(unittest.TestCase):
     def test_uncertain_changes_require_all_platforms(self):
         self.assertEqual(classify([]), "full")
         for file in [
-            "tools/gpui-probe/Cargo.lock",
+            "crates/scrinium-bib/Cargo.lock",
             "Cargo.toml",
             "flake.nix",
             "tests/test_distribution.py",
             "crates/reference-domain/build.rs",
-            "tools/gpui-probe/build.rs",
-            "tools/gpui-probe/src/manifest.xml",
+            "crates/scrinium-bib/build.rs",
+            "crates/scrinium-bib/src/manifest.xml",
             "docs/other.py",
             "tests/test_linux_startup.py",
             ".github/actions/setup/action.yml",

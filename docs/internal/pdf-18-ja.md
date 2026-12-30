@@ -4,7 +4,7 @@
 
 Windows と Linux でそれぞれ GUI の実行ファイルだけを配布する。PDF を開くと，同じ実行ファイルを子プロセスとして起動する。PDF の解析や描画が失敗しても，文献の編集中に本体ごと終了するリスクを下げる。これは OS のサンドボックスではない。
 
-[reference-pdf](../../crates/reference-pdf/) から Hayro 0.10.0 の公開 API を使う。独自の変更を文字の配置，検索，フォントの補完，部分描画に限定すると，上流の修正を Cargo で取り込める。旧 PDFium の取得処理は[比較用ツール](../../tools/pdf-compare/)に隔離した。
+[reference-pdf](../../crates/reference-pdf/) から Hayro 0.10.0 の公開 API を使う。独自の変更を文字の配置，検索，フォントの補完，部分描画に限定すると，上流の修正を Cargo で取り込める。旧 PDFium の取得処理は[比較用ツール](../../crates/pdf-compare/)に隔離した。
 
 - ページの回転と切り抜きを反映した同じ座標系で，描画と文字選択を処理する。拡大時はプレビューに加えて必要な領域を描く。キャッシュはページや描画倍率が変わると作り直す。
 - 文字の送り幅と書字方向を使って，単語間の空白と改行を補う。太字のために同じ場所に描いた文字の重複を抑える。検索では正規化した文字列から元の文字範囲に戻し，紙面上の強調とテキスト欄の選択に使う。コピーには元の表記を使う。
@@ -35,7 +35,7 @@ PDF 内の描画順が複雑な段組みでは読み順が崩れることがあ�
 
 ```bash
 mise run library:build
-python3 -B tools/pdf-compare/check_viewer.py tools/gpui-probe/target/debug/scrinium-bib target/pdf-compare/in
+python3 -B crates/pdf-compare/check_viewer.py crates/scrinium-bib/target/debug/scrinium-bib target/pdf-compare/in
 ```
 
 配布時は [GitHub Actions](../../.github/workflows/build.yml) が各 OS で [単独起動の試験](../../tests/test_distribution.py)を実行する。試験には外部資料を必要としない。Linux の GUI では `mise run library:e2e` が「OSSライセンス」でフォントの権利表示を検索し，コピーできることも確認する。

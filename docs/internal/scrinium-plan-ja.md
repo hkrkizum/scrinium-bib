@@ -18,9 +18,9 @@
 
 | 現在 | 変更後 |
 | --- | --- |
-| [文献タイプは 5 種](../../crates/reference-domain/src/lib.rs#L53)。雑誌論文が既定で，[フォーム](../../tools/gpui-probe/src/bin/library/view.rs#L243)はほぼ共通 | 標準タイプを日本語・原語で検索して選べる。役割や入力欄が連動し，種類を変えても元の値を残す |
+| [文献タイプは 5 種](../../crates/reference-domain/src/lib.rs#L53)。雑誌論文が既定で，[フォーム](../../crates/scrinium-bib/src/bin/library/view.rs#L243)はほぼ共通 | 標準タイプを日本語・原語で検索して選べる。役割や入力欄が連動し，種類を変えても元の値を残す |
 | [接続固有の一時索引](../../crates/reference-storage/src/index.rs#L78)が接続の開き直しや別接続での変更時に全件更新される | 索引と版情報を保存し，変更された ID だけを更新する。再生成が必要な場合は理由と進捗を示す |
-| [1 行約 90 px](../../tools/gpui-probe/src/bin/library/view.rs#L534)，[1 ページ 50 件](../../tools/gpui-probe/src/bin/library/pagination.rs#L4)で，ページ内だけ可視行を描く | 表形式の高密度な一覧に変更し，全件の位置へ移動できるようにする。一覧用データと詳細を分ける |
+| [1 行約 90 px](../../crates/scrinium-bib/src/bin/library/view.rs#L534)，[1 ページ 50 件](../../crates/scrinium-bib/src/bin/library/pagination.rs#L4)で，ページ内だけ可視行を描く | 表形式の高密度な一覧に変更し，全件の位置へ移動できるようにする。一覧用データと詳細を分ける |
 | [従来の計測](../../crates/reference-cli/src/main.rs#L47)は索引再構築後の速度を測る | 構築，再利用，別接続での変更後，画面表示を独立に測り，待ち時間の移動も検出する |
 
 ## 3　機能単位の開発順と判定基準

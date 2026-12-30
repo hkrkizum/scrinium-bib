@@ -54,7 +54,7 @@ runs:
         workspaces: |
           ${{ inputs.profile == 'desktop' && '.' || '' }}
           ${{ inputs.lane == 'desktop' && 'crates/reference-pdf' || '' }}
-          ${{ inputs.lane != 'core' && 'tools/gpui-probe' || '' }}
+          ${{ inputs.lane != 'core' && 'crates/scrinium-bib' || '' }}
         cache-directories: >-
           ${{ inputs.lane == 'linux' && 'target/linux-downloads' || '' }}
         cache-bin: "false"
