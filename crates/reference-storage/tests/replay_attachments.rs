@@ -186,3 +186,77 @@ fn replay_after_partial_restore_requires_the_original_pdf_even_after_another_bac
     );
     Ok(())
 }
+
+#[test]
+fn approved_pdf_bytes_and_positions_must_match_before_starting_a_batch()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let db = root.join("library.sqlite3");
+    drop(SqliteStore::open(&db)?);
+    let file = root.join("source.ris");
+    let a = root.join("a.pdf");
+    let b = root.join("b.pdf");
+    let cancel = AtomicBool::new(false);
+    fs::write(
+        &file,
+        "TY  - JOUR\nTI  - Article\nL1  - a.pdf\nL1  - b.pdf\nER  -\n",
+    )?;
+    fs::write(&a, b"%PDF-1.7 A")?;
+    let preview = || transfer::preview(&db, &file, Format::Ris, "source", Some(root));
+    let plan = preview()?;
+    let apply = |plan| transfer::apply(&db, plan, &[Action::Insert], &cancel, |_| {});
+    fs::write(&a, b"%PDF-1.7 B")?;
+    assert!(apply(&plan).is_err_and(|e| e.is_stale_import()));
+    fs::rename(&a, &b)?;
+    assert_eq!(preview()?.rows[0].missing, plan.rows[0].missing);
+    assert!(apply(&plan).is_err_and(|e| e.is_stale_import()));
+    assert!(transfer::history(&db)?.is_empty());
+    assert!(!root.join("library.sqlite3.files").exists());
+    assert_eq!(apply(&preview()?)?.attached, 1);
+    Ok(())
+}
+
+#[test]
+fn changed_pdf_after_one_commit_cannot_be_published_or_silently_reassigned()
+-> Result<(), Box<dyn std::error::Error>> {
+    use reference_domain::ReferenceId;
+    for originally_missing in [false, true] {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let db = root.join("library.sqlite3");
+        let store = SqliteStore::open(&db)?;
+        let file = root.join("source.ris");
+        let paper = root.join("paper.pdf");
+        fs::write(
+            &file,
+            "TY  - JOUR\nTI  - A\nER  -\nTY  - JOUR\nTI  - B\nL1  - paper.pdf\nER  -\n",
+        )?;
+        if !originally_missing {
+            fs::write(&paper, b"%PDF-1.7 A")?;
+        }
+        let cancel = AtomicBool::new(false);
+        let plan = transfer::preview(&db, &file, Format::Ris, "source", Some(root))?;
+        let result = transfer::apply(&db, &plan, &[Action::Insert; 2], &cancel, |done| {
+            if done == 1 {
+                assert!(fs::write(&paper, b"%PDF-1.7 B").is_ok());
+            }
+        });
+        assert!(result.is_err_and(|e| e.is_stale_import()));
+        assert!(store.attachments(ReferenceId(2))?.is_empty());
+        let summary = &transfer::history(&db)?[0];
+        assert!(summary.stopped);
+        assert_eq!((summary.attached, summary.missing), (0, 1));
+        let next = transfer::preview(&db, &file, Format::Ris, "source", Some(root))?
+            .resume(summary.batch)?;
+        assert_eq!(
+            transfer::apply(&db, &next, &[Action::Keep], &cancel, |_| {})?.attached,
+            1
+        );
+        assert_eq!(
+            fs::read(&store.attachments(ReferenceId(2))?[0].path)?,
+            b"%PDF-1.7 B"
+        );
+    }
+    Ok(())
+}

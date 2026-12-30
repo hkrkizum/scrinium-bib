@@ -203,6 +203,7 @@ impl SqliteStore {
             mode: item.mode,
             origin: None,
             replacing: Some(review),
+            import: None,
             template: "",
             cancel: &UNINTERRUPTED,
         })

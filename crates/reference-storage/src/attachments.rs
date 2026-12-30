@@ -184,7 +184,7 @@ pub(super) fn digest(path: &Path) -> Result<String> {
     staging::digest(path, &UNINTERRUPTED)
 }
 
-fn checked_pdf(path: &Path) -> Result<String> {
+pub(super) fn checked_pdf(path: &Path) -> Result<String> {
     checked_pdf_while(path, &UNINTERRUPTED)
 }
 
@@ -387,6 +387,7 @@ struct Change<'a> {
     mode: AttachmentMode,
     origin: Option<&'a str>,
     replacing: Option<&'a RelinkReview>,
+    import: Option<&'a crate::transfer::PdfReview<'a>>,
     template: &'a str,
     cancel: &'a AtomicBool,
 }
@@ -514,6 +515,7 @@ impl SqliteStore {
             mode,
             origin: None,
             replacing: None,
+            import: None,
             template,
             cancel: &UNINTERRUPTED,
         })
@@ -528,7 +530,7 @@ impl SqliteStore {
         relative: impl AsRef<Path>,
         role: AttachmentRole,
     ) -> Result<Attachment> {
-        self.import_attachment_named(work, root, relative, role, "", &UNINTERRUPTED)
+        self.import_attachment_named(work, root, relative, role, None)
     }
 
     pub(super) fn import_attachment_named(
@@ -537,8 +539,7 @@ impl SqliteStore {
         root: impl AsRef<Path>,
         relative: impl AsRef<Path>,
         role: AttachmentRole,
-        template: &str,
-        cancel: &AtomicBool,
+        import: Option<&crate::transfer::PdfReview<'_>>,
     ) -> Result<Attachment> {
         let (origin, path) = relative_source(root.as_ref(), relative.as_ref())?;
         self.change(Change {
@@ -548,8 +549,9 @@ impl SqliteStore {
             mode: AttachmentMode::Managed,
             origin: Some(&origin),
             replacing: None,
-            template,
-            cancel,
+            import,
+            template: import.map_or("", |review| review.template()),
+            cancel: import.map_or(&UNINTERRUPTED, |review| review.cancel),
         })
     }
 
@@ -626,6 +628,7 @@ impl SqliteStore {
             mode,
             origin,
             replacing: review,
+            import,
             template,
             cancel,
         } = change;
@@ -633,17 +636,30 @@ impl SqliteStore {
         checkpoint(cancel)?;
         let tx = crate::writers::foreground(&mut self.db)?;
         check_schema(&tx, false)?;
+        if let Some(review) = import {
+            review.check_target(&tx)?;
+        }
         let prior = change.prior(&tx)?;
         let missing = local_entry(source)?.is_none();
+        if let Some(review) = import
+            && missing
+            && review.approved().is_some()
+        {
+            return Err(review.changed());
+        }
         if origin.is_some()
             && let Some(old) = &prior
         {
             if !old.missing {
                 drop(tx);
                 let expected = old.sha256.as_deref().ok_or(Invalid)?;
-                if checked_pdf_while(source, cancel)? != expected
-                    || checked_pdf_while(&old.path, cancel)? != expected
+                let hash = checked_pdf_while(source, cancel)?;
+                if let Some(review) = import
+                    && review.approved() != Some(hash.as_str())
                 {
+                    return Err(review.changed());
+                }
+                if hash != expected || checked_pdf_while(&old.path, cancel)? != expected {
                     return Err(StorageError::AttachmentHashMismatch);
                 }
                 let read = self.db.transaction()?;
@@ -668,7 +684,18 @@ impl SqliteStore {
             }
             // Neither a read snapshot nor a write lock spans the slow I/O.
             drop(tx);
-            let hash = checked_pdf_while(source, cancel)?;
+            // Staged::copy hashes the actual staged bytes before publication.
+            // An approved digest already implies the PDF signature was checked.
+            let hash = match import {
+                Some(review) => match review.approved() {
+                    Some(approved) => approved.to_owned(),
+                    None => {
+                        checked_pdf_while(source, cancel)?;
+                        return Err(review.changed());
+                    }
+                },
+                None => checked_pdf_while(source, cancel)?,
+            };
             if review.is_some_and(|r| r.candidate != hash) {
                 return Err(StorageError::AttachmentHashMismatch);
             }
@@ -681,7 +708,11 @@ impl SqliteStore {
                 return Err(StorageError::AttachmentHashMismatch);
             }
             let path = if let Some(copy) = &mut staged {
-                copy.copy(source, &hash, cancel)?
+                copy.copy(source, &hash, cancel)
+                    .map_err(|error| match (import, error) {
+                        (Some(review), StorageError::AttachmentHashMismatch) => review.changed(),
+                        (_, error) => error,
+                    })?
             } else {
                 text(&std::path::absolute(source)?)?.to_owned()
             };
@@ -694,6 +725,9 @@ impl SqliteStore {
             }
             let tx = crate::writers::foreground(&mut self.db)?;
             check_schema(&tx, false)?;
+            if let Some(review) = import {
+                review.check_target(&tx)?;
+            }
             if change.prior(&tx)? != prior || source_stamp(source)? != stamp {
                 return Err(Invalid);
             }

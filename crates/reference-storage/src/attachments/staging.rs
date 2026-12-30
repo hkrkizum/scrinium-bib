@@ -121,7 +121,7 @@ impl Staged {
         self.file.flush()?;
         self.file.as_file().sync_all()?;
         if digest(self.file.path(), cancel)? != expected {
-            return Err(Invalid);
+            return Err(crate::StorageError::AttachmentHashMismatch);
         }
         Ok(file_name(&self.target)?.to_owned())
     }

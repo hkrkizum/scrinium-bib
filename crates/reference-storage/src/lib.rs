@@ -54,6 +54,14 @@ pub enum StorageError {
     /// A replayed PDF or the current copy differs from the recorded SHA-256.
     #[error("attachment does not match the recorded PDF hash")]
     AttachmentHashMismatch,
+    /// A source PDF no longer matches the reviewed import.
+    #[error("import attachment has changed")]
+    ImportAttachmentChanged {
+        /// Zero-based position in the displayed preview.
+        row: usize,
+        /// Zero-based attachment position within that row.
+        slot: usize,
+    },
     /// The reviewed library has moved or been replaced.
     #[error("import destination has changed")]
     ImportTargetChanged,
@@ -81,7 +89,9 @@ impl StorageError {
     pub fn is_stale_import(&self) -> bool {
         matches!(
             self,
-            Self::InvalidField(Self::STALE_IMPORT) | Self::ImportTargetChanged
+            Self::InvalidField(Self::STALE_IMPORT)
+                | Self::ImportTargetChanged
+                | Self::ImportAttachmentChanged { .. }
         )
     }
 }

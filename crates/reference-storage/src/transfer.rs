@@ -2,6 +2,8 @@
 //! its import provenance are committed together before copying attachments.
 mod fields;
 mod matching;
+mod pdf;
+pub(crate) use pdf::PdfReview;
 mod resume;
 mod target;
 pub use self::fields::{Choice, Effect, Field, Selection, Selections, fill_missing};
@@ -76,6 +78,7 @@ pub struct PreviewRow {
     pub key: String,
     /// Unavailable or untrusted attachment paths.
     pub missing: usize,
+    pdfs: Vec<Option<String>>,
     // Preserve the database match before in-file duplicate and key checks.
     matched: Status,
     merged: Option<(String, i64)>,
@@ -307,18 +310,12 @@ fn preview_input(
             .by_ref()
             .take(64)
             .map(|record| {
-                let missing = record
+                let pdfs = record
                     .attachments
                     .iter()
-                    .filter(|v| {
-                        root.zip(attachment_path(v))
-                            .and_then(|(base, relative)| {
-                                crate::attachments::relative_source(base, &relative).ok()
-                            })
-                            .is_none_or(|(_, p)| !p.is_file())
-                    })
-                    .count();
-                (record, missing)
+                    .map(|v| pdf::fingerprint(root, v))
+                    .collect();
+                (record, pdfs)
             })
             .collect::<Vec<_>>();
         let tx = conn.transaction()?;
@@ -328,8 +325,8 @@ fn preview_input(
             crate::migration::check_preview(&tx)?;
             checked = Some(epoch);
         }
-        for (record, missing) in group {
-            rows.push(seen.compare(&tx, record, format, source, missing, key_template)?);
+        for (record, pdfs) in group {
+            rows.push(seen.compare(&tx, record, format, source, pdfs, key_template)?);
         }
         tx.commit()?;
     }
@@ -556,7 +553,11 @@ pub fn apply_with_fields(
         Some(batch) => current.resume(batch)?,
         None => current,
     };
-    if current.digest != plan.digest || current.rows != plan.rows || current.retry != plan.retry {
+    if current.digest != plan.digest || current.retry != plan.retry {
+        return Err(CONFLICT);
+    }
+    plan.check_pdfs(&current)?;
+    if current.rows != plan.rows {
         return Err(CONFLICT);
     }
     drop(current);
@@ -613,8 +614,12 @@ pub fn apply_with_fields(
                         root,
                         relative,
                         role,
-                        &plan.pdf_template,
-                        cancel,
+                        Some(&PdfReview {
+                            plan,
+                            row: n,
+                            slot: i,
+                            cancel,
+                        }),
                     ) {
                         Ok(item) => attached += usize::from(!item.missing),
                         Err(StorageError::AttachmentHashMismatch) => mismatched += 1,
