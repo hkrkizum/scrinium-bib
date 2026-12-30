@@ -53,6 +53,8 @@ pub(super) const PDF: &str = "(SELECT max(CASE WHEN path IS NULL THEN 1
 pub(super) fn ensure_indexes(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(&format!(
         "CREATE INDEX IF NOT EXISTS search_sort_normal_title ON search_index({TITLE},id);
+         CREATE INDEX IF NOT EXISTS search_sort_id_year ON works(id,year);
+         CREATE INDEX IF NOT EXISTS search_sort_compact ON search_index(id,{LEAD},{TITLE});
          CREATE INDEX IF NOT EXISTS search_sort_lead ON search_index({LEAD},id);
          CREATE INDEX IF NOT EXISTS search_sort_publication ON search_index({PUBLICATION},id);
          CREATE INDEX IF NOT EXISTS search_sort_year_asc ON works(year,id);
@@ -200,11 +202,35 @@ pub(super) fn projection(
         let from = source(tx, sort)?;
         let by = order(sort, false);
         if let Some(version) = refresh_version(tx, &by)? {
+            // A common bibliography order otherwise repeatedly reads the wide
+            // works and search rows (including abstracts) in author order.
+            // Read both covering indexes in ID order for good locality.
+            // Without a year column we only need the search table.
+            let rules = sort.rules();
+            let narrow = rules.iter().any(|(c, _)| *c == Year)
+                && rules.iter().all(|(c, _)| matches!(c, Lead | Title | Year))
+                && tx
+                    .prepare(
+                        "SELECT count(*) FROM sqlite_schema WHERE type='index'
+                     AND name IN ('search_sort_compact','search_sort_id_year')
+                     HAVING count(*)=2",
+                    )?
+                    .exists([])?;
+            let query = if narrow {
+                let qualified = by.replace(TITLE, &TITLE.replace("title", "s.title"));
+                format!(
+                    "SELECT w.id FROM search_index s INDEXED BY search_sort_compact
+                    CROSS JOIN works w INDEXED BY search_sort_id_year ON w.id=s.id
+                    ORDER BY {qualified}"
+                )
+            } else {
+                format!("SELECT w.id FROM {from} w ORDER BY {by}")
+            };
             // CREATE TABLE AS assigns rowids in SELECT order. Cache only that
             // rank and the ID, not copies of titles, authors or tag lists.
             tx.execute_batch(&format!(
                 "DROP TABLE IF EXISTS temp.grid_sort_keys;
-                 CREATE TEMP TABLE grid_sort_keys AS SELECT w.id FROM {from} w ORDER BY {by};"
+                 CREATE TEMP TABLE grid_sort_keys AS {query};"
             ))?;
             remember(tx, &by, version)?;
         }

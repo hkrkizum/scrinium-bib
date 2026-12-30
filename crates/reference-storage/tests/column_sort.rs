@@ -439,3 +439,44 @@ fn all_thirteen_columns_can_be_combined_including_a_natural_number_and_a_missing
     );
     Ok(())
 }
+
+#[test]
+fn compound_order_uses_narrow_keys_and_rechecks_external_edits() -> TestResult {
+    use SortColumn::*;
+    use SortDirection::*;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("sort.sqlite3");
+    let mut library = Library::new(SqliteStore::open(&path)?);
+    let db = rusqlite::Connection::open(&path)?;
+    db.execute_batch("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<2100)
+        INSERT INTO works(citation_key,kind,title,year) SELECT printf('k%05d',i),'report',printf('Study %05d',i),2000+i%21 FROM n;")?;
+    let order =
+        SearchSort::from_rules(&[(Lead, Ascending), (Year, Descending), (Title, Ascending)])
+            .ok_or("invalid sort")?;
+    let sorted = library.list_index(request(order), ListScope::Active(None))?;
+    assert_eq!(sorted.ids.len(), 2100);
+    assert_eq!(sorted.ids[0].0, 20);
+    let names = db.query_row(
+        "SELECT count(*) FROM sqlite_schema WHERE type='index' AND name IN ('search_sort_compact','search_sort_id_year')",
+        [],
+        |r| r.get::<_, i64>(0),
+    )?;
+    assert_eq!(names, 2);
+    db.execute_batch("UPDATE works SET title='Aardvark' WHERE id=41")?;
+    assert_eq!(
+        library
+            .list_index(request(order), ListScope::Active(None))?
+            .ids[0]
+            .0,
+        41
+    );
+    db.execute_batch("UPDATE works SET year=2030 WHERE id=7")?;
+    assert_eq!(
+        library
+            .list_index(request(order), ListScope::Active(None))?
+            .ids[0]
+            .0,
+        7
+    );
+    Ok(())
+}
