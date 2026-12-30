@@ -1,7 +1,7 @@
 //! Offset-based edits on the original XML, without a serialize/parse cycle.
 
+use super::options::unsupported;
 use crate::Result;
-use crate::editor::unsupported;
 use roxmltree::{Document, Node};
 use std::ops::Range;
 

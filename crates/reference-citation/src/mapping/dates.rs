@@ -1,7 +1,7 @@
 //! Accept verified single dates only. NBIB uses month names for DP and compact digits for DEP.
 use hayagriva::types::Date;
 
-use super::Fields;
+use super::fields::Fields;
 
 const MONTHS: [&str; 12] = [
     "January",

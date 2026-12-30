@@ -1,13 +1,16 @@
 //! Identify the exact journal and separator slots of each supported layout.
 
-use crate::editor::{
-    Layout, Options, metadata,
-    patch::{Changes, suppress},
-    unsupported,
-};
+use super::options::{Layout, Options, unsupported};
+use super::patch::{Changes, suppress};
 use crate::{BUILTINS, Result};
 use roxmltree::{Document, Node};
 use std::sync::OnceLock;
+
+pub(super) fn metadata<'a, 'i>(root: Node<'a, 'i>) -> Result<Node<'a, 'i>> {
+    root.first_element_child()
+        .filter(|n| n.has_tag_name("info"))
+        .ok_or_else(unsupported)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Template {

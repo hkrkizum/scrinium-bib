@@ -6,7 +6,7 @@ use std::{ops::Range, thread};
 use hayagriva::citationberg::Style;
 use roxmltree::Node;
 
-use super::{Resolved, StyleInfo, digest, invalid};
+use super::model::{Resolved, StyleInfo, digest, invalid};
 use crate::{Result, validation};
 
 fn metadata<'a, 'i>(style: Node<'a, 'i>) -> Result<Node<'a, 'i>> {

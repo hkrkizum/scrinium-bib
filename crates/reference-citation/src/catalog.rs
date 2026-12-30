@@ -1,9 +1,12 @@
 //! Offline CSL catalog. An index references immutable, content-addressed CSL
 //! originals; the only publication step is replacing the complete index.
 
+mod model;
 mod store;
 mod xml;
 
+use self::model::{Index, Objects, digest, invalid};
+pub use self::model::{Resolved, StyleInfo};
 pub use self::store::valid_revision;
 
 use std::{
@@ -12,10 +15,8 @@ use std::{
     sync::OnceLock,
 };
 
-use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-
-use crate::{BUILTINS, Error, Result, validation};
+use crate::{BUILTINS, LOCALES, Result, validation};
+use serde_json::json;
 
 const PERSONAL_PREFIX: &str = "urn:scrinium:style:";
 pub(crate) const MAX_BATCH: usize = 128;
@@ -44,85 +45,6 @@ fn bounded_xml(text: &str) -> Result<String> {
     Ok(text.to_owned())
 }
 
-fn invalid(message: impl Into<String>) -> Error {
-    Error::Invalid(message.into())
-}
-fn digest(text: &str) -> String {
-    Sha256::digest(text.as_bytes())
-        .iter()
-        .map(|v| format!("{v:02x}"))
-        .collect()
-}
-
-/// Searchable metadata. Child styles inherit missing formatting metadata from
-/// their independent parent, but retain their own identity and revision.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct StyleInfo {
-    /// Stable CSL identifier. Never interpreted as a path or fetched.
-    pub id: String,
-    /// Style or journal title.
-    pub title: String,
-    /// Alternative short title.
-    pub short: Option<String>,
-    /// Declared citation category, such as numeric or author-date.
-    pub format: Option<String>,
-    /// Subject categories.
-    pub fields: Vec<String>,
-    /// ISSN, eISSN and linking identifiers.
-    pub issn: Vec<String>,
-    /// Independent parent required by this style.
-    pub parent: Option<String>,
-    /// Effective default locale if specified.
-    pub locale: Option<String>,
-    /// Timestamp reported by the style.
-    pub updated: Option<String>,
-    /// Digest of the original, unmodified XML.
-    pub revision: String,
-    /// Whether this style ships read-only with the application.
-    pub builtin: bool,
-}
-
-impl StyleInfo {
-    /// Search names, IDs, subject categories and ISSNs, ignoring case and
-    /// optional hyphens in serial numbers.
-    pub fn matches(&self, text: &str) -> bool {
-        let query = text.trim().to_lowercase();
-        if [
-            Some(&self.id),
-            Some(&self.title),
-            self.short.as_ref(),
-            self.parent.as_ref(),
-        ]
-        .into_iter()
-        .flatten()
-        .chain(&self.fields)
-        .any(|field| field.to_lowercase().contains(&query))
-        {
-            return true;
-        }
-        let serial = query.replace(['-', ' '], "");
-        !serial.is_empty()
-            && self.issn.iter().any(|value| {
-                value
-                    .to_lowercase()
-                    .replace(['-', ' '], "")
-                    .contains(&serial)
-            })
-    }
-}
-
-/// Renderable local style for a pinned selection.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Resolved {
-    /// Metadata of the selected style, including its own ID.
-    pub info: StyleInfo,
-    /// Independent XML with the child locale applied when present.
-    pub xml: String,
-    /// Effective revision, also tracking changes to the parent.
-    pub revision: String,
-}
-
 /// One proposed addition or change, presented before publishing a batch.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Change {
@@ -133,8 +55,6 @@ pub struct Change {
     /// IDs of affected dependent styles.
     pub children: Vec<String>,
 }
-
-type Objects = BTreeMap<String, String>;
 
 /// Verified staged data. Dropping this value cancels the whole import.
 #[derive(Clone, Debug)]
@@ -151,25 +71,6 @@ impl ImportPlan {
     /// Resolve proposed styles, including parents from this batch, for trial rendering.
     pub fn resolve(&self, id: &str) -> Result<Resolved> {
         self.next.resolve_with(id, &self.pending)
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Index {
-    version: u8,
-    generation: u64,
-    // Each list is newest first. The head is the current revision.
-    revisions: BTreeMap<String, Vec<StyleInfo>>,
-}
-
-impl Default for Index {
-    fn default() -> Self {
-        Self {
-            version: 1,
-            generation: 0,
-            revisions: BTreeMap::new(),
-        }
     }
 }
 
@@ -513,6 +414,44 @@ impl Catalog {
     /// Write a portable folder containing originals, required parent, locales
     /// and provenance. Returns the primary CSL path for external editing.
     pub fn export(&self, id: &str, destination: &Path) -> Result<PathBuf> {
-        store::export(self, id, destination)
+        let resolved = self.resolve(id)?;
+        let source = resolved
+            .info
+            .parent
+            .as_deref()
+            .map(|p| self.required(p))
+            .transpose()?;
+        // A dependent style exports its untouched original and independent parent,
+        // never the locale-adjusted XML used to render a citation.
+        let (style, parent) = if let Some(info) = source {
+            let pending = Objects::new();
+            (
+                self.original(id, &pending)?,
+                Some(self.original(&info.id, &pending)?),
+            )
+        } else {
+            (resolved.xml, None)
+        };
+        let mut files = BTreeMap::new();
+        files.insert("style.csl".into(), style.as_str());
+        if let Some(xml) = parent.as_deref() {
+            files.insert("parent.csl".into(), xml);
+        }
+        let mut locales = BTreeMap::new();
+        for (tag, xml) in LOCALES {
+            let name = format!("locales-{tag}.xml");
+            files.insert(name.clone(), *xml);
+            locales.insert(name, digest(xml));
+        }
+        files.insert("NOTICE.txt".into(), include_str!("../assets/NOTICE.txt"));
+        let record = json!({
+            "version": 1, "style": resolved.info, "parent": source, "locales": locales,
+            "effectiveRevision": resolved.revision,
+            "attribution": "See NOTICE.txt and the original CSL info sections for authors, contributors, sources and licenses."
+        });
+        let manifest = serde_json::to_string_pretty(&record)
+            .map_err(|_| invalid("Cannot encode CSL provenance"))?;
+        files.insert("provenance.json".into(), &manifest);
+        Ok(store::export(destination, &files)?.join("style.csl"))
     }
 }

@@ -1,6 +1,6 @@
 //! Serialize only the shared, public CSL fields. Never pass an input value
 //! through as TeX markup or a field name.
-use super::Format;
+use super::format::Format;
 use crate::Warning;
 use reference_domain::{Reference, ReferenceKind as K};
 use serde_json::{Map, Value};

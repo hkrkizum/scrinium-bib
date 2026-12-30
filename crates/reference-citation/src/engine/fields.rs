@@ -1,7 +1,7 @@
 //! Journal advisories are conditional on the actual bibliography branch.
 
-use super::locales;
-use crate::{Result, Warning};
+use super::style::locales;
+use crate::{Result, Warning, mapping};
 use hayagriva::{
     BibliographyDriver, BibliographyRequest, CitationItem, CitationRequest, Entry,
     citationberg::{IndependentStyle, LocaleCode},
@@ -61,7 +61,7 @@ pub(super) fn check(
             parent.set_title(FormatString::with_short(title.value.to_str(), marker));
         }
         copy.set_parents(parents);
-        advise(copy, marker, "Missing journal abbreviation");
+        advise(copy, marker, mapping::MISSING_ABBREVIATION);
     }
     if entry.doi().is_none() {
         let mut copy = entry.clone();

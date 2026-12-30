@@ -7,11 +7,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use serde_json::json;
 use tempfile::NamedTempFile;
 
-use super::{Catalog, Index, Objects, StyleInfo, digest, invalid, xml};
-use crate::{LOCALES, Result, validation};
+use super::model::{Index, Objects, StyleInfo, digest, invalid};
+use super::xml;
+use crate::{Result, validation};
 
 const INDEX: &str = "catalog.json";
 const MAX_INDEX: usize = 8 * 1024 * 1024;
@@ -182,7 +182,7 @@ fn write(folder: &Path, name: &str, content: &str) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn export(catalog: &Catalog, id: &str, destination: &Path) -> Result<PathBuf> {
+pub(super) fn export(destination: &Path, files: &BTreeMap<String, &str>) -> Result<PathBuf> {
     let target = std::path::absolute(destination)?;
     if entry(&target)?.is_some() && fs::read_dir(&target)?.next().is_some() {
         return Err(invalid("Choose a new or empty export folder"));
@@ -191,44 +191,13 @@ pub(super) fn export(catalog: &Catalog, id: &str, destination: &Path) -> Result<
         .parent()
         .ok_or_else(|| invalid("Invalid export folder"))?;
     let folder = tempfile::tempdir_in(parent)?;
-    let info = catalog.required(id)?;
-    let pending = Objects::new();
-    write(folder.path(), "style.csl", &catalog.original(id, &pending)?)?;
-    let source = info
-        .parent
-        .as_deref()
-        .map(|p| catalog.required(p))
-        .transpose()?;
-    if let Some(parent) = source {
-        write(
-            folder.path(),
-            "parent.csl",
-            &catalog.original(&parent.id, &pending)?,
-        )?;
+    for (name, content) in files {
+        write(folder.path(), name, content)?;
     }
-    let mut locales = BTreeMap::new();
-    for (tag, xml) in LOCALES {
-        let name = format!("locales-{tag}.xml");
-        write(folder.path(), &name, xml)?;
-        locales.insert(name, digest(xml));
-    }
-    write(
-        folder.path(),
-        "NOTICE.txt",
-        include_str!("../../assets/NOTICE.txt"),
-    )?;
-    let record = json!({
-        "version":1, "style":info, "parent":source,"locales":locales,
-        "effectiveRevision":catalog.resolve(id)?.revision,
-        "attribution":"See NOTICE.txt and the original CSL info sections for authors, contributors, sources and licenses."
-    });
-    let manifest = serde_json::to_string_pretty(&record)
-        .map_err(|_| invalid("Cannot encode CSL provenance"))?;
-    write(folder.path(), "provenance.json", &manifest)?;
     #[cfg(windows)]
     if entry(&target)?.is_some() {
         fs::remove_dir(&target)?;
     }
     fs::rename(folder.path(), &target)?;
-    Ok(target.join("style.csl"))
+    Ok(target)
 }

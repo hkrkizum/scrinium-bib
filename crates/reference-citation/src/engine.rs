@@ -2,22 +2,28 @@
 
 mod fields;
 mod locator;
-pub(crate) use self::locator::HIDDEN_PAGE;
 mod runs;
+mod style;
 mod suffix;
 
+use self::locator::page;
+use self::style::{locales, mismatch, parse};
+
 use crate::{Cite, Error, LOCALES, Rendered, Result, Warning, mapping, validation};
-use hayagriva::citationberg::{
-    Collapse, IndependentStyle, LayoutRenderingElement, Locale, LocaleCode, LocaleFile, NamesChild,
-};
+use hayagriva::citationberg::{Collapse, IndependentStyle, LocaleCode};
 use hayagriva::{
     BibliographyDriver, BibliographyRequest, CitationItem, CitationRequest, Entry, LocatorPayload,
     SpecificLocator,
 };
 use reference_domain::{Reference, ReferenceId};
 use std::collections::HashMap;
-use std::sync::OnceLock;
 use std::thread;
+
+/// Whether a group can omit its author in the selected independent style.
+/// The processor still verifies that the rendered item has an author to remove.
+pub fn supports_author_suppression(xml: &str, group_size: usize) -> bool {
+    group_size == 1 && xml == crate::BUILTINS[1]
+}
 
 /// Format all citation sites using one independent style and the requested locale.
 /// An empty locale follows the style. Only cited records enter the bibliography.
@@ -27,7 +33,15 @@ pub fn render(
     references: &[Reference],
     clusters: &[Vec<Cite>],
 ) -> Result<Rendered> {
-    render_sites(xml, locale, references, clusters, &[])
+    match render_sites(xml, locale, references, clusters, &[])? {
+        Checked::Complete(output) | Checked::HiddenPage(output) => Ok(output),
+    }
+}
+
+// A preview can display a warning where a document must reject the output.
+pub(crate) enum Checked {
+    Complete(Rendered),
+    HiddenPage(Rendered),
 }
 
 pub(crate) fn render_sites(
@@ -35,8 +49,8 @@ pub(crate) fn render_sites(
     locale: &str,
     references: &[Reference],
     clusters: &[Vec<Cite>],
-    sites: &[crate::document::Site],
-) -> Result<Rendered> {
+    suppress_author: &[bool],
+) -> Result<Checked> {
     if clusters.is_empty() || clusters.iter().any(Vec::is_empty) {
         return Err(Error::Invalid("Empty citation group".into()));
     }
@@ -49,43 +63,12 @@ pub(crate) fn render_sites(
     thread::scope(|scope| {
         thread::Builder::new()
             .stack_size(16 * 1024 * 1024)
-            .spawn_scoped(scope, || session(xml, locale, references, clusters, sites))?
+            .spawn_scoped(scope, || {
+                session(xml, locale, references, clusters, suppress_author)
+            })?
             .join()
             .map_err(|_| Error::Invalid("Style processor failed".into()))?
     })
-}
-
-fn locales() -> Result<&'static [Locale]> {
-    static PARSED: OnceLock<Option<Vec<Locale>>> = OnceLock::new();
-    PARSED
-        .get_or_init(|| {
-            LOCALES
-                .iter()
-                .map(|(_, xml)| LocaleFile::from_xml(xml).ok().map(Locale::from))
-                .collect()
-        })
-        .as_deref()
-        .ok_or_else(|| Error::Invalid("Invalid bundled locale".into()))
-}
-
-fn parse(xml: &str) -> Result<IndependentStyle> {
-    let mut style = IndependentStyle::from_xml(xml)
-        .map_err(|_| Error::Invalid("Invalid independent style".into()))?;
-    let bibliography = style.bibliography.as_mut().ok_or_else(mismatch)?;
-    // A tie in the citation's name/year sort is broken in bibliography
-    // order, so the suffixed years in a single group read a, b, ...
-    if style.citation.collapse == Some(Collapse::Year)
-        && style.citation.disambiguate_add_year_suffix
-        && let (Some(cite), Some(bib)) = (&mut style.citation.sort, &bibliography.sort)
-    {
-        cite.keys.extend_from_slice(&bib.keys);
-    }
-    expand_names(&mut bibliography.layout.elements);
-    expand_names(&mut style.citation.layout.elements);
-    for m in &mut style.macros {
-        expand_names(&mut m.children);
-    }
-    Ok(style)
 }
 
 fn session(
@@ -93,8 +76,8 @@ fn session(
     locale: &str,
     references: &[Reference],
     clusters: &[Vec<Cite>],
-    sites: &[crate::document::Site],
-) -> Result<Rendered> {
+    suppress_author: &[bool],
+) -> Result<Checked> {
     let style = parse(xml)?;
     let locale = (!locale.is_empty()).then(|| LocaleCode(locale.into()));
     let mut warnings = Vec::new();
@@ -103,18 +86,14 @@ fn session(
         return Err(Error::Invalid("Conflicting reference IDs".into()));
     }
     let mut entries = HashMap::new();
-    let mut metadata = Vec::new();
     for cite in clusters.iter().flatten() {
         if let std::collections::hash_map::Entry::Vacant(slot) = entries.entry(cite.id) {
             let work = sources.get(&cite.id).ok_or_else(mismatch)?;
-            let entry = slot.insert(mapping::entry(work, &mut metadata)?);
-            // The mapper reports absent metadata without knowing the style.
-            // Only raise this advisory if its abbreviation will be used.
-            warnings.extend(
-                metadata
-                    .drain(..)
-                    .filter(|w| w.message != "Missing journal abbreviation"),
-            );
+            let entry = slot.insert(mapping::entry_with(
+                work,
+                &mut warnings,
+                mapping::AbbreviationCheck::DeferToStyle,
+            )?);
             fields::check(&style, locale.as_ref(), cite.id, entry, &mut warnings)?;
         }
     }
@@ -138,13 +117,15 @@ fn session(
         }
         result = process(&compat, locale.clone(), &entries, clusters, probe.is_some())?;
     }
-    if with_pages {
+    let hidden_page = if with_pages {
         let audit = probe
             .as_ref()
             .map(|probe| process(probe, locale, &entries, clusters, true))
             .transpose()?;
-        locator::check(clusters, &result, audit.as_ref(), &mut warnings);
-    }
+        locator::warn_hidden(clusters, &result, audit.as_ref(), &mut warnings)
+    } else {
+        false
+    };
     let bibliography = result.bibliography.ok_or_else(mismatch)?;
     if bibliography.items.len() != entries.len() || result.citations.len() != clusters.len() {
         return Err(mismatch());
@@ -158,8 +139,8 @@ fn session(
         if style.citation.collapse == Some(Collapse::Year) {
             runs::year_delimiters(&style.citation, &mut citation.citation);
         }
-        let text = if sites.get(index).is_some_and(|site| site.suppress_author) {
-            if xml != crate::BUILTINS[1] || clusters[index].len() != 1 {
+        let text = if suppress_author.get(index) == Some(&true) {
+            if !supports_author_suppression(xml, clusters[index].len()) {
                 return Err(mismatch());
             }
             runs::without_apa_author(citation.citation)?
@@ -184,63 +165,11 @@ fn session(
         output.bibliography_ids.push(id);
         output.bibliography.push(text);
     }
-    Ok(output)
-}
-
-fn mismatch() -> Error {
-    Error::Invalid("Incomplete citation or bibliography".into())
-}
-
-// CSL permits an implicit cs:name. Hayagriva 0.10 will suppress a group
-// containing authors when cs:names has only cs:label or cs:substitute.
-// Expand that default only in memory; a bare substitute inherits its parent.
-fn expand_names(elements: &mut [LayoutRenderingElement]) {
-    visit(elements, &mut |element| {
-        if let LayoutRenderingElement::Names(names) = element
-            && names.name().is_none()
-            && !names.children.is_empty()
-        {
-            names
-                .children
-                .insert(0, NamesChild::Name(Default::default()));
-        }
-    });
-}
-
-fn visit(
-    elements: &mut [LayoutRenderingElement],
-    action: &mut impl FnMut(&mut LayoutRenderingElement),
-) {
-    for element in elements {
-        action(element);
-        match element {
-            LayoutRenderingElement::Names(names) => {
-                for child in &mut names.children {
-                    if let NamesChild::Substitute(s) = child {
-                        visit(&mut s.children, action);
-                    }
-                }
-            }
-            LayoutRenderingElement::Group(group) => visit(&mut group.children, action),
-            LayoutRenderingElement::Choose(choice) => {
-                visit(&mut choice.if_.children, action);
-                for branch in &mut choice.else_if {
-                    visit(&mut branch.children, action);
-                }
-                if let Some(branch) = &mut choice.otherwise {
-                    visit(&mut branch.children, action);
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-fn page(cite: &Cite) -> Option<&str> {
-    cite.page
-        .as_deref()
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
+    Ok(if hidden_page {
+        Checked::HiddenPage(output)
+    } else {
+        Checked::Complete(output)
+    })
 }
 
 fn process(

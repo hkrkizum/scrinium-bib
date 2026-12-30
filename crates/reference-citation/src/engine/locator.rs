@@ -1,5 +1,5 @@
 //! Verify the chosen CSL branch for each locator, after citation sorting.
-use super::{page, visit};
+use super::style::visit;
 use crate::{Cite, Warning};
 use hayagriva::citationberg::{
     IndependentStyle, LayoutRenderingElement, TextTarget,
@@ -8,7 +8,12 @@ use hayagriva::citationberg::{
 use hayagriva::{ElemMeta, Rendered};
 use std::collections::HashSet;
 
-pub(crate) const HIDDEN_PAGE: &str = "Style omits page locator";
+pub(super) fn page(cite: &Cite) -> Option<&str> {
+    cite.page
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+}
 
 // Different evidence for a value and its unit. A hardcoded "p." cannot
 // identify a chapter or section, even if it prints the requested number.
@@ -72,12 +77,12 @@ pub(super) fn probe(original: &IndependentStyle) -> Option<IndependentStyle> {
     found.then_some(style)
 }
 
-pub(super) fn check(
+pub(super) fn warn_hidden(
     clusters: &[Vec<Cite>],
     output: &Rendered,
     probe: Option<&Rendered>,
     warnings: &mut Vec<Warning>,
-) {
+) -> bool {
     let mut warned = HashSet::new();
     for (index, cluster) in clusters.iter().enumerate() {
         for (item, cite) in cluster
@@ -109,9 +114,10 @@ pub(super) fn check(
             if !printed && warned.insert(cite.id) {
                 warnings.push(Warning {
                     id: cite.id,
-                    message: HIDDEN_PAGE.into(),
+                    message: "Style omits page locator".into(),
                 });
             }
         }
     }
+    !warned.is_empty()
 }

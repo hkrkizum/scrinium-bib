@@ -209,8 +209,24 @@ fn export_is_portable_reimportable_and_never_overwrites() -> TestResult {
         fs::read_to_string(target.join("parent.csl"))?,
         parent("Version 1")
     );
-    let provenance = fs::read_to_string(target.join("provenance.json"))?;
-    assert!(provenance.contains(PARENT) && provenance.contains(CHILD));
+    let provenance: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(target.join("provenance.json"))?)?;
+    assert_eq!(provenance["style"]["id"], CHILD);
+    assert_eq!(provenance["parent"]["id"], PARENT);
+    assert_eq!(
+        provenance["effectiveRevision"],
+        catalog.resolve(CHILD)?.revision
+    );
+    let independent = root.path().join("independent");
+    catalog.export(PARENT, &independent)?;
+    assert!(!independent.join("parent.csl").exists());
+    let provenance: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(independent.join("provenance.json"))?)?;
+    assert!(provenance["parent"].is_null());
+    assert_eq!(
+        provenance["effectiveRevision"],
+        catalog.resolve(PARENT)?.revision
+    );
     for (locale, xml) in LOCALES {
         assert_eq!(
             fs::read_to_string(target.join(format!("locales-{locale}.xml")))?,

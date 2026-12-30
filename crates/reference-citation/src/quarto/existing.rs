@@ -5,8 +5,9 @@ mod bib;
 #[cfg(test)]
 mod tests;
 
-use super::{Format, valid_key};
-use crate::{Error, Result};
+use super::format::{Format, invalid_bibliography as invalid};
+use super::valid_key;
+use crate::Result;
 use serde::{
     Deserialize,
     de::{self, Error as _},
@@ -16,10 +17,6 @@ use std::collections::HashSet;
 /// Upper bound on both the source and the combined UTF-8 bibliography.
 pub const MAX_BYTES: usize = 32 * 1024 * 1024;
 const MAX_RECORDS: usize = 65_536;
-
-fn invalid() -> Error {
-    Error::Invalid("Invalid or ambiguous existing bibliography".into())
-}
 
 fn bounded(len: usize) -> Result<()> {
     (len <= MAX_BYTES).then_some(()).ok_or_else(invalid)

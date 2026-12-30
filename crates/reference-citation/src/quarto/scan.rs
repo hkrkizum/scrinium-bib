@@ -5,6 +5,10 @@ mod coverage;
 mod header;
 mod markdown;
 
+pub use self::coverage::Declaration;
+use self::coverage::suffix;
+use self::limits::{MAX_BYTES, MAX_KEY_BYTES, MAX_REFERENCES};
+
 use std::{
     collections::HashSet,
     fs::{self, File},
@@ -12,9 +16,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const MAX_BYTES: u64 = 16 * 1024 * 1024;
-const MAX_REFERENCES: usize = 25_000;
-const MAX_KEY_BYTES: usize = 1024;
+mod limits {
+    pub(super) const MAX_BYTES: u64 = 16 * 1024 * 1024;
+    pub(super) const MAX_REFERENCES: usize = 25_000;
+    pub(super) const MAX_KEY_BYTES: usize = 1024;
+}
 
 /// True for one complete, bounded source token, including legacy non-ASCII
 /// spellings. Only for recording unresolved observations, never publication.
@@ -38,17 +44,6 @@ pub enum BibliographyStatus {
     Confirmed,
     /// Missing, conflicting or unsupported declarations, or partial inputs.
     Unresolved,
-}
-
-/// One selected source's bibliography declaration.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Declaration {
-    /// Source containing the declaration.
-    pub source: PathBuf,
-    /// One-based line in the source.
-    pub line: usize,
-    /// Local path resolved from the source, if supported.
-    pub target: Option<PathBuf>,
 }
 
 /// One citation in the source or one explicit YAML nocite reference.
@@ -330,11 +325,6 @@ fn local_target(source: &Path, value: &str) -> io::Result<Option<PathBuf>> {
         rest = tail;
     }
     Ok(Some(base.join(rest)))
-}
-
-fn suffix(path: &Path, suffix: &str) -> bool {
-    path.extension()
-        .is_some_and(|s| s.eq_ignore_ascii_case(suffix))
 }
 
 // Never follow include directives, execute code, or open a FIFO as a chapter.

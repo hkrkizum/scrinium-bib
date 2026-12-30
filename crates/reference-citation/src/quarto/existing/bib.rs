@@ -1,7 +1,8 @@
 //! Boundary reader for existing .bib files. No macro expansion, TeX
 //! interpretation, attachment resolution or conversion of external records.
 
-use super::{Result, invalid};
+use crate::Result;
+use crate::quarto::format::invalid_bibliography as invalid;
 
 pub(super) fn read(source: &str, mut collect: impl FnMut(String) -> Result<()>) -> Result<()> {
     let mut input = Input(source);
