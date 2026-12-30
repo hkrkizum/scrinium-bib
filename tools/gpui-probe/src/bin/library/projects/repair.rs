@@ -267,7 +267,8 @@ impl LibraryView {
             };
             if let Some(audit) = ready {
                 for key in audit.plan.targets.keys() {
-                    view.picked.insert(key.clone(), label("repair-plan").into());
+                    view.picked
+                        .insert(key.clone(), label("record-match").into());
                 }
                 view.audit = audit;
                 view.filter = "repair-all";
@@ -287,11 +288,6 @@ impl LibraryView {
                 .on_ok(|_, _, _| false)
                 .on_cancel(move |_, _, cx| {
                     guard.update(cx, |view, cx| {
-                        if view.selected.take().is_some() {
-                            view.error = None;
-                            cx.notify();
-                            return false;
-                        }
                         if view.audit.plan.targets.is_empty()
                             || view.error == Some("repair-unsaved")
                         {
@@ -690,5 +686,49 @@ impl Render for Panel {
                         })),
                     ),
             )
+    }
+}
+
+impl LibraryView {
+    /// Propose links from an inspected project record. Missing matches are
+    /// unresolved choices and can never be translated into a removal request.
+    pub(super) fn review_record(
+        &mut self,
+        project: store::Project,
+        source: (PathBuf, String),
+        entries: Vec<(String, Option<ReferenceId>)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.writing.displayed() != Some(&project) || self.writing.busy() {
+            self.results.notice = Some(CHANGED);
+            cx.notify();
+            return;
+        }
+        let mut audit = Audit {
+            complete: true,
+            wildcard: true,
+            ..Audit::default()
+        };
+        audit.plan.inputs.push(source);
+        for (key, candidate) in entries {
+            if let Some(id) = candidate {
+                if !project
+                    .keys
+                    .iter()
+                    .zip(&project.ids)
+                    .any(|(k, n)| k == &key && *n == id)
+                {
+                    audit.plan.targets.insert(key.clone(), Some(id));
+                    if !project.keys.contains(&key) {
+                        audit.missing.insert(key);
+                    }
+                }
+            } else {
+                audit.missing.insert(key);
+            }
+        }
+        audit.reorder(&project);
+        self.open_audit(project, Some(audit), window, cx);
     }
 }

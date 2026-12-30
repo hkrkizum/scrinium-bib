@@ -424,6 +424,7 @@ impl LibraryView {
                 .disabled(busy || frozen)
                 .on_click(cx.listener(|this, _, window, cx| this.inspect_citations(window, cx))),
         );
+        body = body.child(self.record_button(p, busy, cx));
         let enabled = p.auto;
         body = body
             .child(

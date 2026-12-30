@@ -2,6 +2,7 @@
 mod check;
 mod dialog;
 mod panel;
+mod record;
 mod repair;
 #[cfg(test)]
 mod tests;
