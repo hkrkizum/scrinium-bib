@@ -1,0 +1,60 @@
+[project]
+languages = ["rust"]
+name      = "reference-import"
+root      = "."
+
+[[layers]]
+allow           = ["record"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain", "unicode_normalization"]
+external_mode   = "opt-in"
+name            = "bibtex"
+paths           = ["src/bibtex.rs", "src/bibtex/**"]
+
+[[layers]]
+allow           = ["record"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain", "roxmltree"]
+external_mode   = "opt-in"
+name            = "endnote"
+paths           = ["src/endnote.rs"]
+
+[[layers]]
+allow           = ["bibtex", "endnote", "nbib", "record", "ris", "tagged"]
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "root"
+paths           = ["src/lib.rs"]
+
+[[layers]]
+allow           = ["record", "tagged"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain"]
+external_mode   = "opt-in"
+name            = "nbib"
+paths           = ["src/nbib.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["reference_application", "reference_domain", "thiserror"]
+external_mode   = "opt-in"
+name            = "record"
+paths           = ["src/record.rs"]
+
+[[layers]]
+allow           = ["record", "tagged"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain"]
+external_mode   = "opt-in"
+name            = "ris"
+paths           = ["src/ris.rs"]
+
+[[layers]]
+allow           = ["record"]
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "tagged"
+paths           = ["src/tagged.rs"]

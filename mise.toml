@@ -335,7 +335,7 @@ run         = "python3 -B tests/test_architecture.py"
 [tasks."lint:architecture"]
 depends = ["lint:coverage"]
 hide    = true
-run     = "mille check --fail-on warning"
+run     = "python3 -B tests/architecture.py mille"
 
 [tasks."lint:nu"]
 hide = true
@@ -473,5 +473,5 @@ python3 tests/test_quarto.py ($dir | path join debug examples quarto_fixture)
 
 [tasks."architecture:check"]
 depends     = ["lint:architecture"]
-description = "Check the isolated domain and full desktop application with Mille and cargo-bylaw"
+description = "Check all crates and the isolated desktop model with Mille and cargo-bylaw"
 run         = "nu --no-config-file scripts/check-architecture.nu"

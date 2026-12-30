@@ -6,6 +6,7 @@ def main []: nothing -> nothing {
 
     try {
         cargo nextest run --locked --manifest-path crates/scrinium-bib/Cargo.toml --no-default-features --lib --test architecture
+        python3 -B tests/architecture.py bylaw
         cargo bylaw check --config bylaw.toml
         cargo bylaw check --config bylaw-desktop.toml
     } catch {|err|

@@ -1,0 +1,76 @@
+[project]
+languages = ["rust"]
+name      = "reference-application"
+root      = "."
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain", "unicode_normalization"]
+external_mode   = "opt-in"
+name            = "identifiers"
+paths           = ["src/identifiers.rs"]
+
+[[layers]]
+allow           = ["library"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain", "thiserror"]
+external_mode   = "opt-in"
+name            = "labels"
+paths           = ["src/labels.rs"]
+
+[[layers]]
+allow           = ["labels", "library", "search", "sort", "trash", "viewport"]
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "root"
+paths           = ["src/lib.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain", "thiserror"]
+external_mode   = "opt-in"
+name            = "library"
+paths           = ["src/library.rs"]
+
+[[layers]]
+allow           = ["library", "sort"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain"]
+external_mode   = "opt-in"
+name            = "search"
+paths           = ["src/search.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "sort"
+paths           = ["src/sort.rs"]
+
+[[layers]]
+allow           = ["library"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain", "thiserror"]
+external_mode   = "opt-in"
+name            = "trash"
+paths           = ["src/trash.rs"]
+
+[[layers]]
+allow           = ["library", "search"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain"]
+external_mode   = "opt-in"
+name            = "viewport"
+paths           = ["src/viewport.rs"]
+
+[[layers]]
+allow           = ["library"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain", "sha2", "unicode_normalization"]
+external_mode   = "opt-in"
+name            = "naming"
+paths           = ["src/naming.rs"]

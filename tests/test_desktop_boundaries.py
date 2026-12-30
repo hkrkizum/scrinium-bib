@@ -50,18 +50,24 @@ class DesktopBoundaries(unittest.TestCase):
                 self.assertTrue(config["analysis"]["no_default_features"])
             else:
                 self.assertIn("library", config["analysis"]["features"])
+                self.assertTrue(
+                    any(
+                        rule["kind"] == "forbid-dependencies"
+                        and rule.get("from") == "config"
+                        and "storage" in rule["to"]
+                        for rule in config["rule"]
+                    )
+                )
 
     def test_mille_layer_directions(self):
         layers = {
             layer["name"]: layer
-            for layer in tomllib.loads(Path("mille.toml").read_text())["layers"]
+            for layer in tomllib.loads((GUI / "mille.toml").read_text())["layers"]
         }
         self.assertEqual(
             layers["desktop-domain"]["external_allow"], ["reference_domain"]
         )
-        self.assertEqual(layers["desktop-domain"]["allow"], ["domain"])
-        self.assertEqual(layers["domain"]["allow"], [])
-        self.assertEqual(layers["domain"]["external_allow"], [])
+        self.assertEqual(layers["desktop-domain"]["allow"], [])
         for name in (
             "contracts",
             "policy",

@@ -1,0 +1,117 @@
+[project]
+languages = ["rust"]
+name      = "reference-word-docx"
+root      = "."
+
+[[layers]]
+allow           = ["model", "package", "scan", "syntax"]
+dependency_mode = "opt-in"
+external_allow  = ["roxmltree"]
+external_mode   = "opt-in"
+name            = "docx"
+paths           = ["src/docx.rs", "src/docx/**"]
+
+[[layers]]
+allow           = ["docx", "model", "odt", "package", "root", "scan", "syntax"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_word", "roxmltree"]
+external_mode   = "opt-in"
+name            = "draft"
+paths           = ["src/draft.rs", "src/draft/**"]
+
+[[layers]]
+allow           = ["docx", "model", "package"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_word", "roxmltree"]
+external_mode   = "opt-in"
+name            = "fields"
+paths           = ["src/fields.rs"]
+
+[[layers]]
+allow = [
+  "docx",
+  "fields",
+  "model",
+  "odt",
+  "package",
+  "privacy",
+  "state",
+  "syntax",
+  "scan",
+]
+dependency_mode = "opt-in"
+external_allow = ["reference_word"]
+external_mode = "opt-in"
+name = "root"
+paths = ["src/lib.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["thiserror"]
+external_mode   = "opt-in"
+name            = "model"
+paths           = ["src/model.rs"]
+
+[[layers]]
+allow           = ["model", "package", "scan", "syntax"]
+dependency_mode = "opt-in"
+external_allow  = ["roxmltree"]
+external_mode   = "opt-in"
+name            = "odt"
+paths           = ["src/odt.rs", "src/odt/**"]
+
+[[layers]]
+allow           = ["model"]
+dependency_mode = "opt-in"
+external_allow  = ["roxmltree", "sha2", "tempfile", "zip"]
+external_mode   = "opt-in"
+name            = "package"
+paths           = ["src/package.rs"]
+
+[[layers]]
+allow           = ["model", "package"]
+dependency_mode = "opt-in"
+external_allow  = ["roxmltree"]
+external_mode   = "opt-in"
+name            = "privacy"
+paths           = ["src/privacy.rs"]
+
+[[layers]]
+allow = ["model"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_citation",
+  "reference_domain",
+  "reference_word",
+  "serde",
+  "serde_json",
+  "thiserror",
+]
+external_mode = "opt-in"
+name = "review"
+paths = ["src/review.rs"]
+
+[[layers]]
+allow           = ["model", "syntax"]
+dependency_mode = "opt-in"
+external_allow  = ["roxmltree"]
+external_mode   = "opt-in"
+name            = "scan"
+paths           = ["src/scan.rs"]
+
+[[layers]]
+allow           = ["docx", "fields", "model", "package", "syntax"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_word", "roxmltree", "serde_json", "sha2"]
+external_mode   = "opt-in"
+name            = "state"
+paths           = ["src/state.rs"]
+
+[[layers]]
+allow           = ["model"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_citation", "reference_word", "serde"]
+external_mode   = "opt-in"
+name            = "syntax"
+paths           = ["src/syntax.rs"]

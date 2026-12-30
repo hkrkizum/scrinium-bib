@@ -1,0 +1,310 @@
+[project]
+languages = ["rust"]
+name      = "scrinium-bib"
+root      = "."
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["gpui", "gpui_platform"]
+external_mode   = "opt-in"
+name            = "gpui-probe"
+paths           = ["src/bin/scrinium-gpui-probe.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain"]
+external_mode   = "opt-in"
+name            = "desktop-domain"
+paths           = ["src/domain/**"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["reference_application", "reference_domain", "serde"]
+external_mode   = "opt-in"
+name            = "desktop-contracts"
+paths           = ["src/contracts/**"]
+
+[[layers]]
+allow           = ["desktop-contracts"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_application", "reference_domain", "serde"]
+external_mode   = "opt-in"
+name            = "desktop-policy"
+paths           = ["src/policy/**"]
+
+[[layers]]
+allow = ["desktop-policy"]
+dependency_mode = "opt-in"
+external_allow = [
+  "async_channel",
+  "dirs",
+  "reference_application",
+  "reference_citation",
+  "reference_domain",
+  "serde",
+  "tempfile",
+  "toml",
+]
+external_mode = "opt-in"
+name = "desktop-config"
+paths = [
+  "src/config/mod.rs",
+  "src/config/legacy.rs",
+  "src/config/shortcuts.rs",
+  "src/config/changes.rs",
+  "src/config/validation.rs",
+]
+
+[[layers]]
+allow = ["desktop-config"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_application",
+  "reference_storage",
+  "tempfile",
+  "toml",
+]
+external_mode = "opt-in"
+name = "desktop-config-tests"
+paths = ["src/config/tests.rs"]
+
+[[layers]]
+allow           = ["desktop-policy"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain"]
+external_mode   = "opt-in"
+name            = "desktop-i18n"
+paths           = ["src/i18n.rs"]
+
+[[layers]]
+allow = ["desktop-contracts"]
+dependency_mode = "opt-in"
+external_allow = [
+  "async_channel",
+  "reference_application",
+  "reference_domain",
+  "reference_storage",
+  "tempfile",
+]
+external_mode = "opt-in"
+name = "desktop-worker"
+paths = ["src/services/worker.rs", "src/services/worker/**"]
+
+[[layers]]
+allow = []
+dependency_mode = "opt-in"
+external_allow = [
+  "craft_odf",
+  "wordcraft_doc",
+  "wordcraft_docx",
+  "wordcraft_fonts",
+  "wordcraft_layout",
+  "wordcraft_pdf",
+  "wordcraft_render",
+]
+external_mode = "opt-in"
+name = "desktop-pages"
+paths = ["src/services/word_pages.rs", "src/services/word_pages/**"]
+
+[[layers]]
+allow = ["desktop-i18n", "desktop-pages"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_citation",
+  "reference_domain",
+  "reference_word",
+  "reference_word_docx",
+  "tempfile",
+]
+external_mode = "opt-in"
+name = "desktop-documents"
+paths = ["src/services/word_documents.rs", "src/services/word_documents/**"]
+
+[[layers]]
+allow           = ["desktop-policy"]
+dependency_mode = "opt-in"
+external_allow  = ["gpui", "gpui_kit"]
+external_mode   = "opt-in"
+name            = "desktop-widgets"
+paths           = ["src/widgets/**"]
+
+[[layers]]
+allow = ["desktop-papers"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_domain",
+  "reference_application",
+  "tempfile",
+  "toml",
+]
+external_mode = "opt-in"
+name = "desktop-paper-tests"
+paths = ["src/services/papers/tests.rs"]
+
+[[layers]]
+allow = ["desktop-config"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_domain",
+  "reference_citation",
+  "reference_storage",
+  "getrandom",
+  "sha2",
+]
+external_mode = "opt-in"
+name = "desktop-papers"
+paths = ["src/services/papers.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain", "reference_storage"]
+external_mode   = "opt-in"
+name            = "desktop-snapshot"
+paths           = ["src/services/snapshot.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain", "reference_citation"]
+external_mode   = "opt-in"
+name            = "desktop-samples"
+paths           = ["src/services/samples.rs"]
+
+[[layers]]
+allow = [
+  "desktop-policy",
+  "desktop-config",
+  "desktop-contracts",
+  "desktop-domain",
+  "desktop-papers",
+]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_domain",
+  "reference_storage",
+  "scrinium_model",
+  "tempfile",
+]
+external_mode = "opt-in"
+name = "desktop-batch"
+paths = ["src/services/batch.rs", "src/services/batch/**"]
+
+[[layers]]
+allow = [
+  "desktop-contracts",
+  "desktop-policy",
+  "desktop-config",
+  "desktop-batch",
+  "desktop-papers",
+  "desktop-samples",
+  "desktop-snapshot",
+  "desktop-i18n",
+]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_domain",
+  "reference_application",
+  "reference_storage",
+  "reference_citation",
+  "reference_word",
+  "reference_word_docx",
+  "serde",
+  "serde_json",
+  "sha2",
+  "tempfile",
+]
+external_mode = "opt-in"
+name = "desktop-publishing"
+paths = ["src/services/publishing.rs", "src/services/publishing/**"]
+
+[[layers]]
+allow = [
+  "desktop-widgets",
+  "desktop-config",
+  "desktop-policy",
+  "desktop-contracts",
+  "desktop-papers",
+  "desktop-snapshot",
+  "desktop-samples",
+  "desktop-batch",
+  "desktop-publishing",
+  "desktop-worker",
+  "desktop-documents",
+  "desktop-pages",
+  "desktop-i18n",
+  "desktop-domain",
+]
+dependency_mode = "opt-in"
+external_allow = [
+  "async_channel",
+  "clipboard_win",
+  "craft_odf",
+  "dirs",
+  "flate2",
+  "fs4",
+  "gpui",
+  "gpui_kit",
+  "image",
+  "notify",
+  "reference_application",
+  "reference_citation",
+  "reference_domain",
+  "reference_import",
+  "reference_pdf",
+  "reference_storage",
+  "reference_word",
+  "reference_word_docx",
+  "reqwest",
+  "scrinium_model",
+  "serde",
+  "serde_json",
+  "sha2",
+  "tempfile",
+  "time",
+  "toml",
+  "unicode_normalization",
+  "unicode_segmentation",
+  "wordcraft_doc",
+  "wordcraft_docx",
+  "wordcraft_layout",
+]
+external_mode = "opt-in"
+name = "desktop-ui"
+paths = ["src/ui/**"]
+
+[[layers]]
+allow = [
+  "desktop-papers",
+  "desktop-snapshot",
+  "desktop-samples",
+  "desktop-batch",
+  "desktop-publishing",
+  "desktop-worker",
+  "desktop-documents",
+  "desktop-pages",
+]
+dependency_mode = "opt-in"
+external_allow = []
+external_mode = "opt-in"
+name = "desktop-services"
+paths = ["src/services/mod.rs"]
+
+[[layers]]
+allow = [
+  "desktop-ui",
+  "desktop-services",
+  "desktop-widgets",
+  "desktop-contracts",
+  "desktop-i18n",
+  "desktop-config",
+  "desktop-policy",
+]
+dependency_mode = "opt-in"
+external_allow = []
+external_mode = "opt-in"
+name = "desktop-main"
+paths = ["src/main.rs"]

@@ -79,6 +79,13 @@ scope = "actual"
 to    = ["config", "services", "localization", "storage"]
 
 [[rule]]
+from  = "config"
+id    = "config-does-not-need-sqlite"
+kind  = "forbid-dependencies"
+scope = "actual"
+to    = ["storage"]
+
+[[rule]]
 grouping = "slices"
 id = "desktop-acyclic"
 kind = "no-cycles"

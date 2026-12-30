@@ -1,0 +1,69 @@
+[project]
+languages = ["rust"]
+name      = "reference-cli"
+root      = "."
+
+[[layers]]
+allow = ["metrics"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_application",
+  "reference_domain",
+  "reference_storage",
+]
+external_mode = "opt-in"
+name = "fixture"
+paths = ["src/fixture.rs"]
+
+[[layers]]
+allow = ["fixture", "metrics", "skew", "viewport"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_application",
+  "reference_domain",
+  "reference_storage",
+  "tempfile",
+]
+external_mode = "opt-in"
+name = "root"
+paths = ["src/main.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["reference_application", "reference_domain"]
+external_mode   = "opt-in"
+name            = "metrics"
+paths           = ["src/metrics.rs"]
+
+[[layers]]
+allow = ["metrics"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_application",
+  "reference_domain",
+  "reference_storage",
+]
+external_mode = "opt-in"
+name = "skew"
+paths = ["src/skew.rs"]
+
+[[layers]]
+allow           = ["metrics", "root", "viewport"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_application", "reference_domain", "tempfile"]
+external_mode   = "opt-in"
+name            = "tests"
+paths           = ["src/tests.rs"]
+
+[[layers]]
+allow = ["fixture", "metrics"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_application",
+  "reference_domain",
+  "reference_storage",
+]
+external_mode = "opt-in"
+name = "viewport"
+paths = ["src/viewport.rs"]

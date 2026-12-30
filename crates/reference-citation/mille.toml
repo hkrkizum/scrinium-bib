@@ -1,0 +1,127 @@
+[project]
+languages = ["rust"]
+name      = "reference-citation"
+root      = "."
+
+[[layers]]
+allow = ["root", "validation"]
+dependency_mode = "opt-in"
+external_allow = [
+  "hayagriva",
+  "roxmltree",
+  "serde",
+  "serde_json",
+  "sha2",
+  "tempfile",
+]
+external_mode = "opt-in"
+name = "catalog"
+paths = ["src/catalog.rs", "src/catalog/**"]
+
+[[layers]]
+allow           = ["engine", "root"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain", "thiserror"]
+external_mode   = "opt-in"
+name            = "document"
+paths           = ["src/document.rs"]
+
+[[layers]]
+allow = ["catalog", "root", "validation"]
+dependency_mode = "opt-in"
+external_allow = ["roxmltree"]
+external_mode = "opt-in"
+name = "editor"
+paths = [
+  "src/editor.rs",
+  "src/editor/options.rs",
+  "src/editor/patch.rs",
+  "src/editor/template.rs",
+]
+
+[[layers]]
+allow           = ["editor", "layout", "mapping", "root", "validation"]
+dependency_mode = "opt-in"
+external_allow  = ["hayagriva", "reference_domain", "url"]
+external_mode   = "opt-in"
+name            = "engine"
+paths           = ["src/engine.rs", "src/engine/**"]
+
+[[layers]]
+allow           = ["catalog", "editor", "root", "validation"]
+dependency_mode = "opt-in"
+external_allow  = ["roxmltree", "serde", "serde_json"]
+external_mode   = "opt-in"
+name            = "layout"
+paths           = ["src/layout.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain", "thiserror"]
+external_mode   = "opt-in"
+name            = "root"
+paths           = ["src/lib.rs"]
+
+[[layers]]
+allow           = ["root"]
+dependency_mode = "opt-in"
+external_allow  = ["hayagriva", "reference_domain", "url"]
+external_mode   = "opt-in"
+name            = "mapping"
+paths           = ["src/mapping.rs", "src/mapping/**"]
+
+[[layers]]
+allow           = ["root"]
+dependency_mode = "opt-in"
+external_allow  = ["tempfile", "url"]
+external_mode   = "opt-in"
+name            = "output"
+paths           = ["src/output.rs", "src/output/**"]
+
+[[layers]]
+allow           = ["catalog", "root", "validation"]
+dependency_mode = "opt-in"
+external_allow  = ["serde", "serde_json", "time"]
+external_mode   = "opt-in"
+name            = "public"
+paths           = ["src/public.rs"]
+
+[[layers]]
+allow = ["mapping", "root"]
+dependency_mode = "opt-in"
+external_allow = [
+  "hayagriva",
+  "reference_domain",
+  "serde",
+  "serde_json",
+  "sha2",
+  "tempfile",
+]
+external_mode = "opt-in"
+name = "quarto"
+paths = ["src/quarto.rs", "src/quarto/**"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "similarity"
+paths           = ["src/similarity.rs"]
+
+[[layers]]
+allow           = ["root"]
+dependency_mode = "opt-in"
+external_allow  = ["roxmltree"]
+external_mode   = "opt-in"
+name            = "validation"
+paths           = ["src/validation.rs"]
+
+[[layers]]
+allow           = ["catalog", "editor", "layout"]
+dependency_mode = "opt-in"
+external_allow  = ["tempfile"]
+external_mode   = "opt-in"
+name            = "editor-tests"
+paths           = ["src/editor/tests.rs"]

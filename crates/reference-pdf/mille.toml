@@ -1,0 +1,60 @@
+[project]
+languages = ["rust"]
+name      = "reference-pdf"
+root      = "."
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["fontdb", "hayro"]
+external_mode   = "opt-in"
+name            = "fonts"
+paths           = ["src/fonts.rs"]
+
+[[layers]]
+allow           = ["fonts", "raster", "search", "text", "types"]
+dependency_mode = "opt-in"
+external_allow  = ["hayro"]
+external_mode   = "opt-in"
+name            = "root"
+paths           = ["src/lib.rs"]
+
+[[layers]]
+allow           = ["fonts", "types"]
+dependency_mode = "opt-in"
+external_allow  = ["hayro"]
+external_mode   = "opt-in"
+name            = "raster"
+paths           = ["src/raster.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["unicode_normalization", "unicode_segmentation"]
+external_mode   = "opt-in"
+name            = "search"
+paths           = ["src/search.rs"]
+
+[[layers]]
+allow           = ["fonts", "raster", "root", "search", "text", "types"]
+dependency_mode = "opt-in"
+external_allow  = ["hayro"]
+external_mode   = "opt-in"
+name            = "tests"
+paths           = ["src/tests.rs", "src/raster/tests.rs", "src/text/tests.rs"]
+
+[[layers]]
+allow           = ["fonts", "types"]
+dependency_mode = "opt-in"
+external_allow  = ["hayro", "unicode_normalization"]
+external_mode   = "opt-in"
+name            = "text"
+paths           = ["src/text.rs", "src/text/layout.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["serde"]
+external_mode   = "opt-in"
+name            = "types"
+paths           = ["src/types.rs"]

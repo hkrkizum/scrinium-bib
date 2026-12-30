@@ -3,7 +3,11 @@
 import subprocess
 import tomllib
 import unittest
+from graphlib import TopologicalSorter
 from pathlib import Path
+from unittest.mock import patch
+
+from architecture import bylaw_config, check_modules, check_workspace, workspaces
 
 
 def assign(layers, files):
@@ -87,8 +91,112 @@ class Architecture(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "same_file"):
             check_dependencies(manifest, allowed)
 
+    def test_every_crate_has_an_acyclic_internal_policy(self):
+        workspace = tomllib.loads(Path("mille.toml").read_text())["layers"]
+        crates = {
+            Path(layer["paths"][0]).parents[1].name.replace("-", "_"): layer["name"]
+            for layer in workspace
+            if layer["paths"][0].endswith("/src/**")
+        }
+        domain = next(layer for layer in workspace if layer["name"] == "domain")
+        self.assertEqual(domain["allow"], [])
+        self.assertEqual(domain["external_allow"], [])
+        for manifest in Path("crates").glob("*/Cargo.toml"):
+            directory = manifest.parent
+            with self.subTest(crate=directory):
+                layers = tomllib.loads((directory / "mille.toml").read_text())["layers"]
+                owners = assign(
+                    layers,
+                    [
+                        p.relative_to(directory).as_posix()
+                        for p in (directory / "src").rglob("*.rs")
+                    ],
+                )
+                outer = next(
+                    layer
+                    for layer in workspace
+                    if f"{directory.as_posix()}/src/**" in layer["paths"]
+                )
+                self.assertGreater(len({layer["name"] for layer in owners.values()}), 1)
+                self.assertEqual(
+                    {crates[dep] for dep in outer["external_allow"] if dep in crates}
+                    - {outer["name"]},
+                    set(outer["allow"]),
+                )
+                for layer in layers:
+                    self.assertEqual(layer["dependency_mode"], "opt-in")
+                    self.assertEqual(layer["external_mode"], "opt-in")
+                self.assertEqual(
+                    {dep for layer in layers for dep in layer["external_allow"]},
+                    set(outer["external_allow"]),
+                )
+                dependencies = {layer["name"]: layer["allow"] for layer in layers}
+                self.assertEqual(
+                    set(TopologicalSorter(dependencies).static_order()),
+                    set(dependencies),
+                )
+
+    def test_bylaw_rejects_even_a_cycle_within_one_mille_layer(self):
+        def edge(origin, target, *evidence):
+            return {
+                "origin": {"id": f"test::sample::{origin}"},
+                "target": {"id": f"test::sample::{target}"},
+                "evidence": [{"kind": k, "description": d} for k, d in evidence],
+            }
+
+        down = edge("parser", "parser::item", ("call", "item::read"))
+        up = edge(
+            "parser::item", "parser", ("re-export", "super::Item"), ("path", "super")
+        )
+        self.assertEqual(check_modules("sample", [down, up], {"parser": []}), 1)
+        up["evidence"].append({"kind": "path", "description": "super::Context"})
+        with self.assertRaisesRegex(ValueError, "cycle.*parser"):
+            check_modules("sample", [down, up], {"parser": []})
+        with self.assertRaisesRegex(ValueError, "parser -> io"):
+            check_modules(
+                "sample",
+                [edge("parser", "io", ("call", "read"))],
+                {"parser": [], "io": []},
+            )
+        with self.assertRaisesRegex(ValueError, "No module edges"):
+            check_modules("sample", [], {})
+
+    def test_failed_analysis_is_not_parsed_as_a_report(self):
+        failure = subprocess.CompletedProcess(["cargo", "bylaw"], 1, stdout=b"")
+        with (
+            patch("architecture.subprocess.run", return_value=failure),
+            self.assertRaises(subprocess.CalledProcessError),
+        ):
+            check_workspace(Path("Cargo.toml"), ["reference-domain"])
+
+    def test_bylaw_covers_all_headless_manifests(self):
+        expected = {p.parent.name for p in Path("crates").glob("*/Cargo.toml")} - {
+            "scrinium-bib"
+        }
+        seen = []
+        for manifest, names in workspaces():
+            config = tomllib.loads(bylaw_config(manifest, names))
+            self.assertEqual(config["analysis"]["incomplete"], "deny")
+            self.assertEqual(set(config["selectors"]), set(names))
+            for name in names:
+                self.assertIn(f"{name}-edges", {r["id"] for r in config["rule"]})
+            seen.extend(names)
+        self.assertCountEqual(seen, expected)
+        self.assertIn(
+            "python3 -B tests/architecture.py bylaw",
+            Path("scripts/check-architecture.nu").read_text(),
+        )
+        tasks = tomllib.loads(Path("mise.toml").read_text())["tasks"]
+        self.assertEqual(
+            tasks["lint:architecture"]["run"], "python3 -B tests/architecture.py mille"
+        )
+
     def test_repository(self):
         layers = tomllib.loads(Path("mille.toml").read_text())["layers"]
+        dependencies = {layer["name"]: layer["allow"] for layer in layers}
+        self.assertEqual(
+            set(TopologicalSorter(dependencies).static_order()), set(dependencies)
+        )
         for layer in layers:
             self.assertEqual(layer["dependency_mode"], "opt-in", layer["name"])
             self.assertEqual(layer["external_mode"], "opt-in", layer["name"])
