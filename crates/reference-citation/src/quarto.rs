@@ -20,11 +20,11 @@ use std::{
     path::Path,
 };
 
-/// A stable alias for existing non-ASCII keys. Only the original spelling
+/// A stable alias for non-portable keys. Only the original spelling
 /// participates, so edits, selection order and output format cannot change it.
 /// The export checks for collisions with both aliases and literal ASCII keys.
 pub fn citation_key(original: &str) -> Cow<'_, str> {
-    if original.is_ascii() {
+    if reference_domain::portable_citation_key(original) {
         return Cow::Borrowed(original);
     }
     let digest: String = Sha256::digest(original.as_bytes())
@@ -35,31 +35,7 @@ pub fn citation_key(original: &str) -> Cow<'_, str> {
     Cow::Owned(format!("q2{digest}"))
 }
 
-/// Whether the key can be pasted literally in a bracketed Q2 citation.
-/// Consecutive or trailing punctuation can truncate a bare citation. Quarto
-/// also reserves prefixes such as "fig-" for its own cross-references.
-pub fn valid_key(key: &str) -> bool {
-    const RESERVED: &[&str] = &[
-        "fig", "tbl", "lst", "sec", "eq", "nte", "wrn", "cau", "tip", "imp", "prf", "rem", "sol",
-        "thm", "lem", "cor", "prp", "cnj", "def", "exm", "exr", "alg",
-    ];
-    if let Some((prefix, _)) = key.split_once('-')
-        && RESERVED.iter().any(|p| prefix.eq_ignore_ascii_case(p))
-    {
-        return false;
-    }
-    let mut word = false;
-    for ch in key.chars() {
-        if ch.is_ascii_alphanumeric() || ch == '_' {
-            word = true;
-        } else if word && ":.#$%&-+?<>~/".contains(ch) {
-            word = false;
-        } else {
-            return false;
-        }
-    }
-    word
-}
+pub use reference_domain::valid_quarto_key as valid_key;
 
 /// UTF-8 bibliography formats accepted by Quarto.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -166,6 +142,20 @@ pub fn prepare(works: &[Reference]) -> Result<Export> {
 
 /// Prepare one record per selected work using the same public field policy.
 pub fn prepare_as(works: &[Reference], format: Format) -> Result<Export> {
+    prepare_keys(works, format, citation_key)
+}
+
+/// Keep project-approved spellings exact, including existing CSL-only keys.
+/// Reject incompatible keys instead of rewriting the manuscript's bindings.
+pub fn prepare_published(works: &[Reference], format: Format) -> Result<Export> {
+    prepare_keys(works, format, |key| Cow::Borrowed(key))
+}
+
+fn prepare_keys(
+    works: &[Reference],
+    format: Format,
+    resolve: impl Fn(&str) -> Cow<'_, str>,
+) -> Result<Export> {
     if works.is_empty() {
         return Err(Error::Invalid("No selected references".into()));
     }
@@ -173,7 +163,7 @@ pub fn prepare_as(works: &[Reference], format: Format) -> Result<Export> {
     let mut ids = HashMap::new();
     let resolved: Vec<_> = works
         .iter()
-        .map(|work| citation_key(work.citation_key.as_str()))
+        .map(|work| resolve(work.citation_key.as_str()))
         .collect();
     for (work, key) in works.iter().zip(&resolved) {
         *keys.entry(format.comparable_key(key)).or_insert(0) += 1;
@@ -194,7 +184,7 @@ pub fn prepare_as(works: &[Reference], format: Format) -> Result<Export> {
         for (failed, message) in [
             (!valid_key(key), "Invalid Quarto key"),
             (
-                format != Format::CslJson && key.contains(['#', '%', '$', '&', '~']),
+                format != Format::CslJson && !reference_domain::portable_citation_key(key),
                 "Invalid BibTeX key",
             ),
             (

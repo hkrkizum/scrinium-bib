@@ -121,13 +121,19 @@ pub fn key_stem(template: &str, work: &Bibliography) -> Option<String> {
     key_parts(template, work).map(|(stem, _)| stem)
 }
 
-// Keep the readable ASCII portion of a mixed template. Kanji do not have a
+// Keep the readable ASCII portion of a non-portable template. Kanji do not have a
 // unique reading. The digest distinguishes different spellings, while the
 // existing reservation loop still resolves equal stems and hash collisions.
 pub(super) fn key_parts(template: &str, work: &Bibliography) -> Option<(String, char)> {
     let stem = render(template, work, None)?;
-    if stem.is_ascii() {
-        return Some((stem, '-'));
+    if reference_domain::portable_citation_key(&stem) {
+        // A reserved prefix by itself (e.g. "fig") is valid, but "fig-2" is not.
+        let separator = if reference_domain::valid_quarto_key(&format!("{stem}-2")) {
+            '-'
+        } else {
+            'n'
+        };
+        return Some((stem, separator));
     }
     let readable: String = stem
         .nfkd()
