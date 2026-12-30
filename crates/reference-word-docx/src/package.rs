@@ -36,7 +36,7 @@ fn filename(path: &Path) -> bool {
         .is_some_and(|s| s.eq_ignore_ascii_case("docx"))
 }
 
-fn bytes(path: &Path) -> Result<Vec<u8>> {
+fn bounded(path: &Path) -> Result<std::io::Take<File>> {
     let meta = path.symlink_metadata().map_err(|_| Error::Io)?;
     if !meta.is_file() || !(filename(path) || odt::filename(path)) {
         return Err(Error::Invalid);
@@ -44,14 +44,41 @@ fn bytes(path: &Path) -> Result<Vec<u8>> {
     if meta.len() > MAX_FILE as u64 {
         return Err(Error::TooLarge);
     }
-    let mut bytes = Vec::new();
     File::open(path)
-        .and_then(|f| f.take(MAX_FILE as u64 + 1).read_to_end(&mut bytes))
+        .map(|file| file.take(MAX_FILE as u64 + 1))
+        .map_err(|_| Error::Io)
+}
+
+fn bytes(path: &Path) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    bounded(path)?
+        .read_to_end(&mut bytes)
         .map_err(|_| Error::Io)?;
     if bytes.len() > MAX_FILE {
         return Err(Error::TooLarge);
     }
     Ok(bytes)
+}
+
+// Automatic idle checks need only the digest, never the complete ZIP in RAM.
+pub(super) fn check_current(path: &Path, expected: [u8; 32]) -> Result<()> {
+    let mut file = bounded(path)?;
+    let mut block = [0u8; 16 * 1024];
+    let mut hash = Sha256::new();
+    loop {
+        let n = file.read(&mut block).map_err(|_| Error::Io)?;
+        if n == 0 {
+            break;
+        }
+        if file.limit() == 0 {
+            return Err(Error::TooLarge);
+        }
+        hash.update(&block[..n]);
+    }
+    if <[u8; 32]>::from(hash.finalize()) != expected {
+        return Err(Error::Changed);
+    }
+    Ok(())
 }
 
 pub(super) fn checked_bytes(path: &Path, expected: [u8; 32]) -> Result<Vec<u8>> {
@@ -312,6 +339,6 @@ impl Document {
 
     /// Refuse to export any reviewed data after the file on disk changed.
     pub fn check_current(&self) -> Result<()> {
-        checked_bytes(&self.path, self.digest).map(drop)
+        check_current(&self.path, self.digest)
     }
 }

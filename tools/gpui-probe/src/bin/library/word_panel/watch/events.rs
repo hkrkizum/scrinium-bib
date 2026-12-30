@@ -17,9 +17,18 @@ pub(super) fn subscribe(
     path: &Path,
     tx: async_channel::Sender<Instant>,
 ) -> Option<RecommendedWatcher> {
+    #[cfg(debug_assertions)]
+    if std::env::var("SCRINIUM_TEST_NO_WATCH").as_deref() == Ok("1") {
+        return None;
+    }
     let source = path.to_owned();
     let mut watcher = notify::recommended_watcher(move |result: notify::Result<Event>| {
-        if result.is_ok_and(|event| affects(&source, &event)) {
+        let Ok(event) = result else {
+            // Let the subscription owner rearm after a backend error.
+            tx.close();
+            return;
+        };
+        if affects(&source, &event) {
             // The receiver closes when the user changes files or closes the panel.
             let _ = tx.force_send(Instant::now());
         }

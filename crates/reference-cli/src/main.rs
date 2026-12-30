@@ -1,6 +1,7 @@
 //! Reproducible, offline measurements on a new synthetic library.
 
 mod fixture;
+mod skew;
 #[cfg(test)]
 mod tests;
 mod viewport;
@@ -19,23 +20,32 @@ use crate::fixture::{SEED, seed, slot};
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 const PAGE: u32 = 50;
 
-fn main() -> Result {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let (output, rich) = options(&args)?;
-    run(output, 100_000, 30, rich)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Profile {
+    Standard,
+    Rich,
+    Skew,
 }
 
-fn options(args: &[OsString]) -> Result<(Option<&Path>, bool)> {
-    const USAGE: &str = "usage: reference-cli benchmark [--rich] [--keep NEW_DIRECTORY]";
+fn main() -> Result {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let (output, profile) = options(&args)?;
+    run(output, 100_000, 30, profile)
+}
+
+fn options(args: &[OsString]) -> Result<(Option<&Path>, Profile)> {
+    const USAGE: &str = "usage: reference-cli benchmark [--rich | --skew] [--keep NEW_DIRECTORY]";
     let mut args = args.iter();
     if args.next().is_none_or(|arg| arg != "benchmark") {
         return Err(USAGE.into());
     }
     let mut output = None;
-    let mut rich = false;
+    let mut profile = Profile::Standard;
     while let Some(arg) = args.next() {
-        if arg == "--rich" && !rich {
-            rich = true;
+        if arg == "--rich" && profile == Profile::Standard {
+            profile = Profile::Rich;
+        } else if arg == "--skew" && profile == Profile::Standard {
+            profile = Profile::Skew;
         } else if arg == "--keep" && output.is_none() {
             let dir = args
                 .next()
@@ -46,20 +56,24 @@ fn options(args: &[OsString]) -> Result<(Option<&Path>, bool)> {
             return Err(USAGE.into());
         }
     }
-    Ok((output, rich))
+    Ok((output, profile))
 }
 
-fn run(output: Option<&Path>, count: u32, repeats: u32, rich: bool) -> Result {
+fn run(output: Option<&Path>, count: u32, repeats: u32, profile: Profile) -> Result {
     if let Some(dir) = output {
         std::fs::create_dir(dir)?;
     }
     // SQLite only opens our own temporary file, never a caller-supplied path.
     let temporary = tempfile::tempdir()?;
     let path = std::path::absolute(temporary.path())?.join("library.sqlite3");
-    let profile = if rich { "rich" } else { "standard" };
-    println!("works={count} seed={SEED} samples={repeats} page={PAGE} profile={profile}");
+    let name = match profile {
+        Profile::Standard => "standard",
+        Profile::Rich => "rich",
+        Profile::Skew => "skew",
+    };
+    println!("works={count} seed={SEED} samples={repeats} page={PAGE} profile={name}");
     let start = Instant::now();
-    let tag = seed(&path, count, rich)?;
+    let tag = seed(&path, count, profile)?;
     println!(
         "seed_ms={:.3} bytes={}",
         ms(start.elapsed()),
@@ -74,11 +88,15 @@ fn run(output: Option<&Path>, count: u32, repeats: u32, rich: bool) -> Result {
         path.metadata()?.len()
     );
     drop(library);
-    let mut library = measure_reopen(&path, count)?;
-    measure(&mut library, count, repeats, tag, rich)?;
-    exercise_edits(&mut library, &path, count, repeats)?;
-    viewport::measure(&mut library, count, repeats, rich)?;
-    drop(library);
+    if profile == Profile::Skew {
+        skew::measure(&path, count, repeats)?;
+    } else {
+        let rich = profile == Profile::Rich;
+        let mut library = measure_reopen(&path, count)?;
+        measure(&mut library, count, repeats, tag, rich)?;
+        exercise_edits(&mut library, &path, count, repeats)?;
+        viewport::measure(&mut library, count, repeats, rich)?;
+    }
     if let Some(dir) = output {
         let mut saved = File::create_new(dir.join("library.sqlite3"))?;
         std::io::copy(&mut File::open(path)?, &mut saved)?;

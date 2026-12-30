@@ -149,6 +149,48 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn repeated_citations_cross_portrait_and_landscape_sections_without_false_jumps()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use wordcraft_doc::{Document, Path, StoryRef};
+
+        let first = "\u{8ad6} (1)";
+        let mut doc = Document::from_text(&[first; 3].join("\n"));
+        let mut landscape = doc.last_section.clone();
+        landscape.landscape = true;
+        std::mem::swap(&mut landscape.page_w, &mut landscape.page_h);
+        doc.para_mut(StoryRef::Body, &Path::top(0))?.section = Some(Box::default());
+        doc.para_mut(StoryRef::Body, &Path::top(1))?.section = Some(Box::new(landscape));
+        let doc = wordcraft_docx::read(&wordcraft_docx::write(&doc)?)?;
+        let layout = wordcraft_layout::layout(&doc, &mut Default::default(), &Default::default());
+        let atlas = Atlas::from_layout(&doc, &layout);
+        let range = first.len() - 3..first.len();
+        let body = Body {
+            paragraphs: (0..3)
+                .map(|index| Paragraph {
+                    text: first.into(),
+                    spans: vec![Span {
+                        range: range.clone(),
+                        site: Some(index),
+                        ..Default::default()
+                    }],
+                })
+                .collect(),
+        };
+        let aligned = atlas.align(&body);
+        assert_eq!(atlas.pages.len(), 3);
+        for index in 0..3 {
+            let (page, glyph) =
+                locate(&atlas, &aligned, index, Some(&range)).ok_or("missing target")?;
+            assert_eq!(page, index);
+            let sheet = &atlas.pages[page];
+            assert_eq!(sheet.width > sheet.height, page == 1);
+            let k = at(sheet, glyph.x + 0.5 * glyph.w, glyph.y + 0.5 * glyph.h).ok_or("miss")?;
+            assert_eq!(site(&sheet.runs[k], &aligned, &body), Some(index));
+        }
+        Ok(())
+    }
+
     fn piece(paragraph: usize, x: f32, start: usize, end: usize) -> Run {
         Run {
             paragraph,

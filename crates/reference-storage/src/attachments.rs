@@ -2,20 +2,23 @@
 
 use std::{
     fs::{self, File},
-    io::{self, Read, Write},
+    io::{self, Read},
     path::{Path, PathBuf},
+    sync::atomic::AtomicBool,
 };
 
+use self::staging::{Staged, UNINTERRUPTED, checkpoint};
 use reference_domain::{CitationKey, ReferenceId};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
-use sha2::{Digest, Sha256};
-use tempfile::{Builder, NamedTempFile, TempDir};
 
 use crate::StorageError::Attachment as Invalid;
 use crate::{Result, SqliteStore, StorageError, check_schema};
 
 mod audit;
 pub(crate) mod missing;
+mod staging;
+#[cfg(test)]
+mod staging_tests;
 pub use self::audit::{AttachmentAudit, AttachmentHealth, AttachmentMatch};
 
 /// Purpose of a PDF within a work.
@@ -173,20 +176,14 @@ pub(super) fn managed_path(root: &Path, name: &str) -> Result<PathBuf> {
 }
 
 pub(super) fn digest(path: &Path) -> Result<String> {
-    let mut file = File::open(path)?;
-    let mut sha = Sha256::new();
-    let mut buf = [0u8; 64 * 1024];
-    loop {
-        let n = file.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        sha.update(&buf[..n]);
-    }
-    Ok(sha.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    staging::digest(path, &UNINTERRUPTED)
 }
 
 fn checked_pdf(path: &Path) -> Result<String> {
+    checked_pdf_while(path, &UNINTERRUPTED)
+}
+
+fn checked_pdf_while(path: &Path, cancel: &AtomicBool) -> Result<String> {
     if !local_entry(path)?.is_some_and(|meta| meta.is_file()) {
         return Err(Invalid);
     }
@@ -195,7 +192,7 @@ fn checked_pdf(path: &Path) -> Result<String> {
     if &header != b"%PDF-" {
         return Err(Invalid);
     }
-    digest(path)
+    staging::digest(path, cancel)
 }
 
 fn require_active(db: &Connection, work: ReferenceId) -> Result<()> {
@@ -223,52 +220,22 @@ fn ensure_dir(path: &Path) -> Result<()> {
     Ok(())
 }
 
-// Keep the marker directory until commit. On power loss its name identifies
-// exactly one possible orphan, without scanning the full attachment collection.
-struct Staged {
-    marker: TempDir,
-    file: NamedTempFile,
-    target: PathBuf,
+// Detect a changed or redirected source while hashing outside the writer.
+// The managed copy also undergoes byte-for-byte fingerprint verification.
+fn source_stamp(path: &Path) -> Result<(PathBuf, u64, Option<std::time::SystemTime>)> {
+    let meta = local_entry(path)?
+        .filter(fs::Metadata::is_file)
+        .ok_or(Invalid)?;
+    Ok((path.canonicalize()?, meta.len(), meta.modified().ok()))
 }
 
-impl Staged {
-    fn copy(db: &Connection, source: &Path, expected: &str) -> Result<Self> {
-        let root = managed_dir(db)?;
-        let pending = staging_dir(db)?;
-        ensure_dir(&root)?;
-        ensure_dir(&pending)?;
-        let marker = Builder::new()
-            .prefix("pdf-")
-            .rand_bytes(24)
-            .tempdir_in(pending)?;
-        let target = root.join(format!("{}.pdf", file_name(marker.path())?));
-        let mut file = NamedTempFile::new_in(marker.path())?;
-        io::copy(&mut File::open(source)?, file.as_file_mut())?;
-        file.flush()?;
-        file.as_file().sync_all()?;
-        if digest(file.path())? != expected {
+fn reject_owned_source(db: &Connection, canonical: &Path) -> Result<()> {
+    for root in [managed_dir(db)?, staging_dir(db)?] {
+        if local_entry(&root)?.is_some() && canonical.starts_with(root.canonicalize()?) {
             return Err(Invalid);
         }
-        Ok(Self {
-            marker,
-            file,
-            target,
-        })
     }
-
-    fn publish(self, tx: Transaction<'_>) -> Result<()> {
-        self.file
-            .persist_noclobber(&self.target)
-            .map_err(|error| error.error)?;
-        #[cfg(unix)]
-        File::open(self.target.parent().ok_or(Invalid)?)?.sync_all()?;
-        if let Err(error) = tx.commit() {
-            fs::remove_file(&self.target)?;
-            return Err(error.into());
-        }
-        drop(self.marker);
-        Ok(())
-    }
+    Ok(())
 }
 
 fn retryable(error: &io::Error) -> bool {
@@ -336,6 +303,9 @@ pub(super) fn recover(tx: &Transaction<'_>) -> Result<()> {
             let marker = entry?.path();
             let token = file_name(&marker)?;
             if valid_token(token) && local_entry(&marker)?.is_some_and(|meta| meta.is_dir()) {
+                if staging::in_use(&marker)? {
+                    continue;
+                }
                 let name = format!("{token}.pdf");
                 if !remove_unused(tx, &name)? {
                     tx.execute(
@@ -345,7 +315,11 @@ pub(super) fn recover(tx: &Transaction<'_>) -> Result<()> {
                     // Keep the marker too, in case the open transaction rolls back.
                     continue;
                 }
-                fs::remove_dir_all(marker)?;
+                if let Err(e) = fs::remove_dir_all(marker)
+                    && e.kind() != io::ErrorKind::NotFound
+                {
+                    return Err(e.into());
+                }
             }
         }
     }
@@ -426,6 +400,30 @@ struct Change<'a> {
     origin: Option<&'a str>,
     replacing: Option<&'a Attachment>,
     template: &'a str,
+    cancel: &'a AtomicBool,
+}
+
+impl Change<'_> {
+    fn prior(&self, db: &Connection) -> Result<Option<Attachment>> {
+        require_active(db, self.work)?;
+        if let Some(item) = self.replacing {
+            if load(db, item.id)? != *item {
+                return Err(Invalid);
+            }
+            return Ok(Some(item.clone()));
+        }
+        let Some(origin) = self.origin else {
+            return Ok(None);
+        };
+        let id = db
+            .query_row(
+                "SELECT id FROM attachments WHERE work_id=?1 AND role=?2 AND origin=?3",
+                params![self.work.0, self.role.code(), origin],
+                |row| row.get(0),
+            )
+            .optional()?;
+        id.map(|id| load(db, id)).transpose()
+    }
 }
 
 impl SqliteStore {
@@ -530,6 +528,7 @@ impl SqliteStore {
             origin: None,
             replacing: None,
             template,
+            cancel: &UNINTERRUPTED,
         })
     }
 
@@ -542,7 +541,7 @@ impl SqliteStore {
         relative: impl AsRef<Path>,
         role: AttachmentRole,
     ) -> Result<Attachment> {
-        self.import_attachment_named(work, root, relative, role, "")
+        self.import_attachment_named(work, root, relative, role, "", &UNINTERRUPTED)
     }
 
     pub(super) fn import_attachment_named(
@@ -552,6 +551,7 @@ impl SqliteStore {
         relative: impl AsRef<Path>,
         role: AttachmentRole,
         template: &str,
+        cancel: &AtomicBool,
     ) -> Result<Attachment> {
         let (origin, path) = relative_source(root.as_ref(), relative.as_ref())?;
         self.change(Change {
@@ -562,6 +562,7 @@ impl SqliteStore {
             origin: Some(&origin),
             replacing: None,
             template,
+            cancel,
         })
     }
 
@@ -586,6 +587,7 @@ impl SqliteStore {
             origin: None,
             replacing: Some(item),
             template: "",
+            cancel: &UNINTERRUPTED,
         })
     }
 
@@ -598,14 +600,19 @@ impl SqliteStore {
     /// Record an intentional external edit only for the displayed association.
     pub fn refresh_if_unchanged(&mut self, original: &Attachment) -> Result<Attachment> {
         let id = original.id;
+        let current = load(&self.db, id)?;
+        if current != *original {
+            return Err(Invalid);
+        }
+        let stamp = source_stamp(&current.path)?;
+        let sha = checked_pdf(&current.path)?;
         let tx = crate::writers::foreground(&mut self.db)?;
         check_schema(&tx, false)?;
         let mut item = load(&tx, id)?;
-        if item != *original {
+        if item != *original || source_stamp(&item.path)? != stamp {
             return Err(Invalid);
         }
         require_active(&tx, item.work_id)?;
-        let sha = checked_pdf(&item.path)?;
         tx.execute(
             "UPDATE attachments SET sha256=?1 WHERE id=?2",
             params![sha, id],
@@ -656,87 +663,84 @@ impl SqliteStore {
             role,
             mode,
             origin,
-            replacing,
+            replacing: _,
             template,
+            cancel,
         } = change;
         local_path(source)?;
+        checkpoint(cancel)?;
         let tx = crate::writers::foreground(&mut self.db)?;
         check_schema(&tx, false)?;
-        require_active(&tx, work)?;
-        if let Some(item) = replacing
-            && load(&tx, item.id)? != *item
-        {
-            return Err(Invalid);
-        }
-        let mut replacing = replacing.map(|item| item.id);
+        let prior = change.prior(&tx)?;
         let missing = local_entry(source)?.is_none();
-        let mut recovery_hash = None;
-        if let Some(key) = origin {
-            replacing = tx
-                .query_row(
-                    "SELECT id FROM attachments WHERE work_id=?1 AND role=?2 AND origin=?3",
-                    params![work.0, role.code(), key],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            if let Some(id) = replacing {
-                let old = load(&tx, id)?;
-                if !old.missing {
-                    // Different libraries can use the same relative filename.
-                    // Release the writer while checking both copies and reject
-                    // stale associations before crediting this replay.
-                    drop(tx);
-                    let expected = old.sha256.as_deref().ok_or(Invalid)?;
-                    if checked_pdf(source)? != expected || checked_pdf(&old.path)? != expected {
-                        return Err(StorageError::AttachmentHashMismatch);
-                    }
-                    let read = self.db.transaction()?;
-                    require_active(&read, work)?;
-                    if load(&read, id)? != old {
-                        return Err(Invalid);
-                    }
-                    return Ok(old);
+        if origin.is_some()
+            && let Some(old) = &prior
+        {
+            if !old.missing {
+                drop(tx);
+                let expected = old.sha256.as_deref().ok_or(Invalid)?;
+                if checked_pdf_while(source, cancel)? != expected
+                    || checked_pdf_while(&old.path, cancel)? != expected
+                {
+                    return Err(StorageError::AttachmentHashMismatch);
                 }
-                if missing {
-                    return Ok(old);
+                let read = self.db.transaction()?;
+                if change.prior(&read)? != prior {
+                    return Err(Invalid);
                 }
-                recovery_hash = old.sha256;
+                return Ok(old.clone());
+            }
+            if missing {
+                return Ok(old.clone());
             }
         }
+
+        let mut staged = None;
+        let (tx, path, sha) = if missing && origin.is_some() {
+            (tx, None, None)
+        } else {
+            let stamp = source_stamp(source)?;
+            reject_owned_source(&tx, &stamp.0)?;
+            if mode == AttachmentMode::Managed {
+                staged = Some(Staged::reserve(&tx)?);
+            }
+            // Neither a read snapshot nor a write lock spans the slow I/O.
+            drop(tx);
+            let hash = checked_pdf_while(source, cancel)?;
+            if origin.is_some()
+                && prior
+                    .as_ref()
+                    .and_then(|old| old.sha256.as_ref())
+                    .is_some_and(|expected| *expected != hash)
+            {
+                return Err(StorageError::AttachmentHashMismatch);
+            }
+            let path = if let Some(copy) = &mut staged {
+                copy.copy(source, &hash, cancel)?
+            } else {
+                text(&std::path::absolute(source)?)?.to_owned()
+            };
+            checkpoint(cancel)?;
+            if origin.is_some() {
+                crate::writers::yield_to_foreground(&self.db);
+            }
+            let tx = crate::writers::foreground(&mut self.db)?;
+            check_schema(&tx, false)?;
+            if change.prior(&tx)? != prior || source_stamp(source)? != stamp {
+                return Err(Invalid);
+            }
+            reject_owned_source(&tx, &stamp.0)?;
+            (tx, Some(path), Some(hash))
+        };
+        let replacing = prior.map(|item| item.id);
         let original = file_name(source)?;
+        // Name collisions and metadata edits are resolved at publication time.
         let name = if replacing.is_some() || template.is_empty() {
             original.to_owned()
         } else {
             crate::naming::available_pdf_name(&tx, work, template, original)?
         };
-        let mut staged = None;
-        let (path, sha) = if missing && origin.is_some() {
-            (None, None)
-        } else {
-            // Library-owned files can disappear on relink or purge. Never treat
-            // one as an original, including a relink to the same managed copy.
-            let root = managed_dir(&tx)?;
-            if local_entry(&root)?.is_some()
-                && source.canonicalize()?.starts_with(root.canonicalize()?)
-            {
-                return Err(Invalid);
-            }
-            let hash = checked_pdf(source)?;
-            // A lost managed copy can be recovered only from matching bytes.
-            // An unresolved first import has no recorded digest yet.
-            if recovery_hash.is_some_and(|expected| expected != hash) {
-                return Err(StorageError::AttachmentHashMismatch);
-            }
-            let path = if mode == AttachmentMode::Managed {
-                let copy = Staged::copy(&tx, source, &hash)?;
-                let filename = file_name(&copy.target)?.to_owned();
-                staged = Some(copy);
-                filename
-            } else {
-                text(&std::path::absolute(source)?)?.to_owned()
-            };
-            (Some(path), Some(hash))
-        };
+        checkpoint(cancel)?;
         let id = if let Some(id) = replacing {
             queue_managed_copy(&tx, id)?;
             missing::forget(&tx, id)?;
@@ -763,6 +767,7 @@ impl SqliteStore {
                 params![format!(":manual:{id}:{original}"), id],
             )?;
         }
+        checkpoint(cancel)?;
         if let Some(copy) = staged {
             copy.publish(tx)?;
         } else {

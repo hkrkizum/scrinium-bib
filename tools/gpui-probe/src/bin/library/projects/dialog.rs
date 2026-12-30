@@ -16,6 +16,7 @@ use gpui_kit::component::{
 };
 use std::cell::Cell;
 
+mod impact;
 mod markers;
 use self::markers::MarkerFields;
 
@@ -45,6 +46,7 @@ struct Create {
     mode: Mode,
     editing: Option<store::Project>,
     markers: MarkerFields,
+    impact: Option<impact::Impact>,
     seed: Option<store::Seed>,
     candidates: Vec<PathBuf>,
     busy: bool,
@@ -141,6 +143,7 @@ impl LibraryView {
                 mode,
                 editing,
                 markers,
+                impact: None,
                 seed: None,
                 candidates: Vec::new(),
                 busy: false,
@@ -292,6 +295,7 @@ impl Create {
             return;
         }
         let editing = self.editing.clone();
+        let approved = self.impact.take();
         self.busy = true;
         self.error = None;
         cx.notify();
@@ -303,6 +307,19 @@ impl Create {
         let seed = self.seed.clone();
         let job = cx.background_spawn(async move {
             if let Some(p) = editing {
+                if syntax != p.syntax {
+                    if let Some(review) = approved.filter(|i| i.syntax == syntax) {
+                        review
+                            .proof
+                            .check_current()
+                            .map_err(|_| "project-syntax-stale")?;
+                    } else {
+                        let review = impact::compare(&p.path, &p.syntax, syntax.clone())?;
+                        if !review.rows.is_empty() {
+                            return Ok(Decision::Impact(review));
+                        }
+                    }
+                }
                 return store::set_syntax(&db, &p, syntax).map(Decision::Done);
             }
             if mode == Mode::Manuscript {
@@ -333,6 +350,10 @@ impl Create {
             let _ = view.update_in(cx, |this, window, cx| {
                 this.busy = false;
                 match result {
+                    Ok(Decision::Impact(review)) => {
+                        this.impact = Some(review);
+                        cx.notify();
+                    }
                     Ok(Decision::Confirm(seed)) => {
                         this.seed = Some(seed);
                         this.path.update(cx, |input, cx| input.focus(window, cx));
@@ -384,7 +405,29 @@ impl Render for Create {
         } else {
             form = form.child(self.destination(cx));
         }
-        if self.mode == Mode::Manuscript {
+        if let Some(review) = &self.impact {
+            form = form
+                .child(div().text_color(rgb(ERROR)).child(format!(
+                    "{} {}{}",
+                    label("project-syntax-effects"),
+                    review.rows.len(),
+                    label("project-syntax-sites")
+                )))
+                .child(
+                    div()
+                        .id("marker-differences")
+                        .h(px(156.))
+                        .overflow_y_scroll()
+                        .child(
+                            v_flex().gap_1().children(
+                                review
+                                    .rows
+                                    .iter()
+                                    .map(|change| div().flex_none().child(change.description())),
+                            ),
+                        ),
+                );
+        } else if self.mode == Mode::Manuscript {
             form = form.child(self.markers.controls(self.busy, cx));
         }
         let invalid = self.mode == Mode::Manuscript && !self.markers.value(cx).valid();
@@ -398,7 +441,9 @@ impl Render for Create {
                 .child(
                     Button::new("project-create")
                         .primary()
-                        .label(label(if self.editing.is_some() {
+                        .label(label(if self.impact.is_some() {
+                            "project-syntax-confirm"
+                        } else if self.editing.is_some() {
                             "project-syntax-save"
                         } else if self.mode != Mode::Existing {
                             "project-create"
@@ -516,24 +561,34 @@ impl Create {
             )
             .when(self.mode != Mode::Manuscript, |d| {
                 d.child(
-                    h_flex().gap_2().children(
-                        [Format::CslJson, Format::BibTex, Format::BibLaTex]
-                            .into_iter()
-                            .map(|format| {
-                                let button = Button::new(format.label())
-                                    .small()
-                                    .label(format.label())
-                                    .disabled(self.busy)
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.select(format, window, cx)
-                                    }));
-                                if self.format == format {
-                                    button.primary()
-                                } else {
-                                    button.outline()
-                                }
-                            }),
-                    ),
+                    h_flex()
+                        .gap_2()
+                        .children(
+                            [Format::CslJson, Format::BibTex, Format::BibLaTex]
+                                .into_iter()
+                                .map(|format| {
+                                    let button = Button::new(format.label())
+                                        .small()
+                                        .label(format.label())
+                                        .disabled(self.busy)
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.select(format, window, cx)
+                                        }));
+                                    if self.format == format {
+                                        button.primary()
+                                    } else {
+                                        button.outline()
+                                    }
+                                }),
+                        )
+                        .when(self.format != Format::CslJson, |row| {
+                            row.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(ACCENT))
+                                    .child(label("project-eid-note")),
+                            )
+                        }),
                 )
             })
             .when(!self.candidates.is_empty(), |d| {
@@ -671,6 +726,7 @@ impl LibraryView {
 }
 
 enum Decision {
+    Impact(impact::Impact),
     Confirm(store::Seed),
     Choose(Vec<PathBuf>),
     Done(store::Catalog),

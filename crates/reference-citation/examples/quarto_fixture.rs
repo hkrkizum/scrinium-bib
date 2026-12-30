@@ -11,10 +11,11 @@ use std::path::PathBuf;
 fn main() -> TestResult {
     let mut args = std::env::args_os().skip(1);
     let path = PathBuf::from(args.next().ok_or("Missing destination")?);
-    let corrected = match args.next().as_deref().and_then(|arg| arg.to_str()) {
-        Some("original") => false,
-        Some("corrected") => true,
-        _ => return Err("Expected original or corrected".into()),
+    let (corrected, locators) = match args.next().as_deref().and_then(|arg| arg.to_str()) {
+        Some("original") => (false, false),
+        Some("corrected") => (true, false),
+        Some("locators") => (false, true),
+        _ => return Err("Expected original, corrected or locators".into()),
     };
 
     let format = match args.next() {
@@ -30,6 +31,20 @@ fn main() -> TestResult {
         let mut bibliography = fixture.bibliography();
         if corrected && fixture.id == "study2024a" {
             bibliography.title.push_str(" (Revised)");
+        }
+        if locators && matches!(fixture.id.as_str(), "study2024a" | "study2024b") {
+            let mut add = |name: &str, value: &str| {
+                bibliography.metadata.push(MetadataField {
+                    name: name.into(),
+                    value: value.into(),
+                    author: None,
+                });
+            };
+            add("article-number", "e12345");
+            if fixture.id == "study2024b" {
+                add("issue", "3");
+                add("pages", "85-90");
+            }
         }
         bibliography.metadata.push(MetadataField {
             name: "research-notes".into(),

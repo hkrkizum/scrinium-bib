@@ -116,6 +116,11 @@ pub struct Proof {
 }
 
 impl Proof {
+    /// Verify a saved draft without constructing or rendering the proof.
+    pub fn check_current(&self) -> Result<()> {
+        package::check_current(&self.path, self.digest)
+    }
+
     /// Read the original draft for a local page proof. No source is opened
     /// a second time after the fingerprint check. Concealed text is removed
     /// in memory since renderers differ on Word's visibility overrides.

@@ -1,11 +1,13 @@
 //! A source-position preserving subset of Pandoc's Markdown citation syntax.
 
+mod blocks;
+
 use super::super::valid_key;
 use std::io::{self, ErrorKind};
 
 #[derive(Default)]
 pub(super) struct Document {
-    fence: Option<(char, usize)>,
+    blocks: blocks::Blocks,
     ticks: usize,
     comment: bool,
     include: bool,
@@ -13,38 +15,10 @@ pub(super) struct Document {
 
 impl Document {
     pub(super) fn finish(&self) -> io::Result<()> {
-        if self.fence.is_some() || self.comment || self.ticks > 0 || self.include {
+        if self.blocks.unfinished() || self.comment || self.ticks > 0 || self.include {
             return Err(ErrorKind::InvalidData.into());
         }
         Ok(())
-    }
-
-    fn block(&mut self, line: &str) -> bool {
-        if self.comment || self.ticks > 0 {
-            return false;
-        }
-        if line.starts_with("    ") || line.starts_with('\t') {
-            return true;
-        }
-        let mut text = line.trim_start();
-        while let Some(inner) = text.strip_prefix('>') {
-            text = inner.trim_start();
-        }
-        let Some(marker @ ('`' | '~')) = text.chars().next() else {
-            return self.fence.is_some();
-        };
-        let count = run(text, marker);
-        if let Some((opening, size)) = self.fence {
-            if marker == opening && count >= size && text[count..].trim().is_empty() {
-                self.fence = None;
-            }
-            return true;
-        }
-        if count >= 3 && (marker == '~' || !text[count..].contains(marker)) {
-            self.fence = Some((marker, count));
-            return true;
-        }
-        false
     }
 
     pub(super) fn scan(
@@ -52,9 +26,13 @@ impl Document {
         line: &str,
         mut emit: impl FnMut(&str) -> io::Result<()>,
     ) -> io::Result<()> {
-        if self.block(line) {
+        let line = if self.comment || self.ticks > 0 {
+            line
+        } else if let Some(prose) = self.blocks.prose(line)? {
+            prose
+        } else {
             return Ok(());
-        }
+        };
         let mut text = line;
         while let Some(ch) = text.chars().next() {
             if self.comment {

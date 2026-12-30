@@ -6490,6 +6490,7 @@ dependencies = [
  "hayro",
  "serde",
  "unicode-normalization",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -6975,6 +6976,8 @@ dependencies = [
  "tempfile",
  "time",
  "toml 1.2.3+spec-1.1.0",
+ "unicode-normalization",
+ "unicode-segmentation",
  "wordcraft-doc",
  "wordcraft-docx",
  "wordcraft-fonts",

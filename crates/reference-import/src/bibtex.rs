@@ -128,6 +128,7 @@ fn assign(row: &mut ImportedRecord, name: &str, raw: &str) {
         }
         "number" if row.work.kind == ReferenceKind::Report => row.field("report-number", v),
         "number" => row.field("issue", v),
+        "eid" if row.work.kind == ReferenceKind::JournalArticle => row.field("article-number", v),
         "school" => row.field("university", v),
         "address" | "location" => row.field("place", v),
         "note" => row.field("notes", v),

@@ -147,6 +147,42 @@ def render(renderer, use_pandoc, directory, env, records, bibliography):
         )
 
 
+def read_locators(exporter, pandoc, directory, env):
+    """Read the exports with Pandoc's actual bibliographic readers."""
+    for dialect, reader, filename in (
+        ("csl_json", "csljson", "locations.json"),
+        ("bib_latex", "biblatex", "locations-biblatex.bib"),
+        ("bib_tex", "bibtex", "locations-bibtex.bib"),
+    ):
+        path = directory / filename
+        subprocess.run(
+            [exporter, path, "locators", dialect],
+            cwd=directory,
+            env=env,
+            timeout=30,
+            check=True,
+        )
+        output = subprocess.check_output(
+            [pandoc, "--from", reader, "--to", "csljson", "--fail-if-warnings", path],
+            cwd=directory,
+            env=env,
+            timeout=30,
+        )
+        articles = {row["id"]: row for row in json.loads(output)}
+        for key, issue, page in [
+            ("study2024a", None, None),
+            ("study2024b", "3", "85-90"),
+        ]:
+            row = articles[key]
+            if (row.get("issue"), row.get("page")) != (issue, page):
+                raise AssertionError(f"Changed issue or page in {dialect}: {row}")
+            # Some Pandoc versions ignore eid. CSL JSON is lossless.
+            allowed = ("e12345",) if reader == "csljson" else ("e12345", None)
+            if row.get("number") not in allowed:
+                raise AssertionError(f"Changed article number in {dialect}: {row}")
+        print(f"{dialect}: Pandoc issue and page semantics verified")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exporter", type=Path)
@@ -176,6 +212,8 @@ def main():
             XDG_CONFIG_HOME=tmp,
             XDG_DATA_HOME=tmp,
         )
+        if args.pandoc:
+            read_locators(exporter, renderer, Path(tmp), env)
         for edition in ("original", "corrected"):
             if edition == "corrected":
                 expected[0]["title"] += " (Revised)"

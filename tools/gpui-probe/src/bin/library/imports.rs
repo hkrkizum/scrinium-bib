@@ -476,7 +476,7 @@ impl ImportView {
                     }
                     Ok(Reply::Completed(summary)) => {
                         this.reset();
-                        this.message = completion_label(summary.pending, stopped);
+                        this.message = completion_label(summary.pending + summary.missing, stopped);
                         this.events.update(cx, |_, cx| {
                             cx.emit(Applied::Complete(
                                 summary.clone(),
@@ -1425,7 +1425,7 @@ fn import_notice(
     enabled: bool,
     threshold: u64,
 ) -> Option<(&'static str, String)> {
-    let title = if stopped && summary.pending > 0 {
+    let title = if stopped && (summary.pending > 0 || summary.missing > 0) {
         "import-stopped"
     } else if summary.failed + summary.review + summary.missing > 0 {
         "import-issues"
@@ -1557,6 +1557,14 @@ mod tests {
         };
         assert!(
             import_notice(&partial, true, fast, false, 2)
+                .is_some_and(|(title, _)| title == "import-stopped")
+        );
+        let interrupted_pdf = Summary {
+            missing: 1,
+            ..Default::default()
+        };
+        assert!(
+            import_notice(&interrupted_pdf, true, fast, false, 2)
                 .is_some_and(|(title, _)| title == "import-stopped")
         );
         let issues = Summary {

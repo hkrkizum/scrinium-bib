@@ -45,7 +45,7 @@ def odt(last="Alpha", styles=None, *, extra=""):
 
 def check_odt_worker(binary):
     """A real ODT page with a searchable split marker, and PDF from the same input."""
-    data = odt()
+    data = odt(extra='<text:p>A<text:s text:c="3"/><text:tab/>[[cite:Beta]]</text:p>')
 
     def render(mode, source):
         return subprocess.run(
@@ -62,6 +62,8 @@ def check_odt_worker(binary):
     atlas = stream.read(length)
     if b"First [[cite:Alpha]] end" not in atlas:
         raise AssertionError("Missing ODT text or split citation")
+    if b"A   \t[[cite:Beta]]" not in atlas:
+        raise AssertionError("ODT spacing changed the citation offset")
     count, width, height, _ = struct.unpack("<IIIf", stream.read(16))
     raster = stream.read()
     if count != 1 or len(raster) != width * height * 4 or min(raster) >= 160:

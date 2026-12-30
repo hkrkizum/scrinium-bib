@@ -3,6 +3,7 @@
 import os
 import time
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from test_library_e2e import xdo
 from test_word_drafts import write_draft
@@ -22,7 +23,11 @@ def exercise_scroll(desktop, root):
             ),
         )
         with (
-            patch.dict(os.environ, SCRINIUM_CONFIG_DIR=str(root / "config")),
+            patch.dict(
+                os.environ,
+                SCRINIUM_CONFIG_DIR=str(root / "config"),
+                SCRINIUM_TEST_NO_WATCH="1",
+            ),
             desktop.start(path=root / "library.sqlite3"),
         ):
             exercise_pages(desktop, path, original)
@@ -64,7 +69,17 @@ def exercise_pages(desktop, path, original):
     library = desktop.window()
     open_preview()
     desktop.wait("first sheet", first)
-    desktop.key("ctrl+g", "3", "Return")
+    # The page image may be visible a frame before the number input can
+    # receive keys. Wait for the actual preselected number, not a fixed delay.
+    desktop.copy("pending")
+    desktop.key("ctrl+g")
+
+    def selected_page():
+        desktop.key("ctrl+c")
+        return desktop.clipboard() == "1"
+
+    desktop.wait("current page selected in number input", selected_page)
+    desktop.key("3", "Return")
     desktop.wait("page number jump", third)
     desktop.key("Page_Up")
     desktop.wait("up one sheet", second)
@@ -85,6 +100,19 @@ def exercise_pages(desktop, path, original):
     desktop.wait("fit width", third)
     saved = path.with_name("shorter.docx")
     saved.write_bytes(original)
+    # Simulate an atomic save on a filesystem with no event delivery and a
+    # coarse clock. Pad only the ZIP comment so the original XML stays intact.
+    meta = path.stat()
+    with ZipFile(saved, "a") as archive:
+        archive.comment = b" " * (meta.st_size - len(original))
+    os.utime(saved, ns=(meta.st_atime_ns, meta.st_mtime_ns))
     saved.replace(path)
+    if (path.stat().st_size, path.stat().st_mtime_ns) != (
+        meta.st_size,
+        meta.st_mtime_ns,
+    ):
+        raise AssertionError(
+            "Replacement must preserve both size and modification time"
+        )
     desktop.wait("shorter revision returns to first sheet", first)
     close_preview()

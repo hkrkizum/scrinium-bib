@@ -6,7 +6,7 @@ use reference_application::Library;
 use reference_domain::{Author, Bibliography, LabelId, LabelKind, MetadataField, ReferenceKind};
 use reference_storage::SqliteStore;
 
-use crate::Result;
+use crate::{Profile, Result};
 
 pub(super) const SEED: u32 = 17;
 
@@ -15,14 +15,18 @@ pub(super) fn slot(number: u32) -> usize {
     ((u64::from(number) * 48_271 + u64::from(SEED)) % 100_000) as usize
 }
 
-pub(super) fn seed(path: &Path, count: u32, rich: bool) -> Result<LabelId> {
+pub(super) fn seed(path: &Path, count: u32, profile: Profile) -> Result<LabelId> {
     let mut library = Library::new(SqliteStore::open(path)?);
     let mut topics = [const { Vec::new() }; 10];
     let mut stages = [const { Vec::new() }; 2];
     for number in 1..=count {
         let slot = slot(number);
         let topic = slot % topics.len();
-        let work = bibliography(number, rich);
+        let mut work = bibliography(number, profile == Profile::Rich);
+        if profile == Profile::Skew {
+            work.title = "Repeated Study".into();
+            work.year = Some(2024);
+        }
         let id = library.register(&format!("ref{number:06}"), &work)?;
         topics[topic].push(id);
         stages[slot / 10 % 2].push(id);

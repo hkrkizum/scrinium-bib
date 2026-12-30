@@ -331,3 +331,21 @@ fn edit_refreshes_opted_in_destinations_and_reports_conflicts_without_losing_oth
     assert!(fs::read_to_string(dir.path().join("Auto.bib"))?.contains("Corrected"));
     Ok(())
 }
+
+#[test]
+fn stale_members_are_reported_together_without_changing_the_bibliography() -> Test {
+    let dir = tempfile::tempdir()?;
+    let (store, a, b) = fixture(dir.path())?;
+    let path = dir.path().join("one.json");
+    store.create("One", &path, Format::CslJson)?;
+    let before = store.publish("One", &[a, b])?.catalog.projects.remove(0);
+    let db = &store.registry.db;
+    let bytes = fs::read(&path)?;
+    assert_eq!(before.stale_keys(db)?, Vec::<String>::new());
+    let mut library = Library::new(SqliteStore::open_existing(db)?);
+    library.move_to_trash(&[a, b])?;
+    assert_eq!(before.stale_keys(db)?, before.keys);
+    assert!(store.preview(&before, Change::Remove(a)).is_err());
+    assert_eq!(fs::read(path)?, bytes);
+    Ok(())
+}

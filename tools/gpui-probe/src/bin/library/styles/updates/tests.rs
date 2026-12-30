@@ -253,3 +253,48 @@ fn an_existing_unicode_export_needs_approval_before_switching_to_an_alias() -> T
     assert!(fs::read_to_string(&path)?.contains("q266d8055c0b1dd795"));
     Ok(())
 }
+
+#[test]
+fn interrupted_tracking_recovers_only_the_exact_new_bibliography() -> Test {
+    for version in ["old", "new", "external", "other-link"] {
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("library.sqlite3");
+        let path = dir.path().join("tracked.json");
+        let mut library = Library::new(SqliteStore::open(&db)?);
+        let first = library.register("alpha", &samples(None)?[0].bibliography)?;
+        let works = SqliteStore::read_selection(&db, &[first])?;
+        let export = quarto::prepare(&works)?;
+        export.save(&path)?;
+        let registry = Registry::at(dir.path(), &db)?;
+        let old = registry.track(&path, Source::Fixed(vec![first.0]), &works, &export)?;
+        let mut next = old.clone();
+        next.digest = digest(b"new output");
+        next.keys = vec!["revised".into()];
+        if version == "other-link" {
+            next.source = Source::Fixed(vec![first.0 + 1]);
+        }
+        // Crash after staging the new tracking file, on either side of persist.
+        let pending = registry.file.with_extension("pending");
+        fs::write(&pending, serde_json::to_vec(&[&next])?)?;
+        match version {
+            "old" => {}
+            "external" => fs::write(&path, b"author edits")?,
+            _ => fs::write(&path, b"new output")?,
+        }
+        let content = fs::read(&path)?;
+        let restarted = Registry::at(dir.path(), &db)?;
+        if version == "other-link" {
+            assert_eq!(restarted.list(), Err(LOCAL));
+        } else {
+            let expected = if version == "new" { next } else { old };
+            assert_eq!(restarted.list()?, std::slice::from_ref(&expected));
+            assert!(!pending.exists());
+            assert_eq!(restarted.list()?, std::slice::from_ref(&expected));
+            if version == "external" {
+                assert_eq!(restarted.run(&expected, None), Err(EXTERNAL));
+            }
+        }
+        assert_eq!(fs::read(&path)?, content);
+    }
+    Ok(())
+}

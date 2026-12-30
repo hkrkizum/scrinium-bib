@@ -440,3 +440,31 @@ fn odt_checks_only_selected_markers_in_split_metadata_and_visible_text() -> Test
     }
     Ok(())
 }
+
+#[test]
+fn odt_explicit_spaces_and_tabs_preserve_offsets_and_order_after_publication() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("spaced.odt");
+    let dest = dir.path().join("formatted.odt");
+    let gap = r#"<t:s t:c="3"/><t:tab/>"#;
+    odt(
+        &path,
+        &format!("<t:p>&#x8ad6;{gap}[[cite:B]]{gap}[[cite:Alias-A]]</t:p>"),
+        &[],
+    )?;
+    let (draft, lines) = Draft::preview(&path)?;
+    assert_eq!(
+        lines[0].text,
+        "\u{8ad6}   \t[[cite:B]]   \t[[cite:Alias-A]]"
+    );
+    assert_eq!(lines[0].sites, [(7..17, 0), (21..37, 1)]);
+    let bound = draft.bind(&binding::library()?)?;
+    let review = Review::read(bound.inventory())?;
+    let catalog = reference_citation::catalog::Catalog::open(dir.path().join("styles"))?;
+    let layout = review.render(&catalog.resolve(binding::NLM)?, "en-US")?;
+    bound.submission_rendered_copy(&dest, &layout.rendered)?;
+    assert_eq!(binding::part(&dest, XML)?.matches(gap).count(), 2);
+    let (_, lines) = Draft::preview(&dest)?;
+    assert_eq!(lines[0].text, "\u{8ad6}   \t(1)   \t(2)");
+    Ok(())
+}

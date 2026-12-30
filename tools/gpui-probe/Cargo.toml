@@ -38,6 +38,8 @@ library = [
   "dep:time",
   "dep:sha2",
   "dep:toml",
+  "dep:unicode-normalization",
+  "dep:unicode-segmentation",
   "dep:gpui-kit",
   "dep:image",
   "dep:reference-pdf",
@@ -106,6 +108,9 @@ tempfile = { optional = true, version = "3" }
 sha2 = { optional = true, version = "0.11" }
 time = { optional = true, version = "0.3" }
 toml = { optional = true, version = "1" }
+
+unicode-normalization = { optional = true, version = "0.1" }
+unicode-segmentation  = { optional = true, version = "1" }
 
 [profile.dev]
 debug       = 0

@@ -1,5 +1,7 @@
 //! Search an immutable manuscript in original UTF-8 coordinates.
 use std::{collections::HashMap, ops::Range};
+use unicode_normalization::UnicodeNormalization;
+use unicode_segmentation::UnicodeSegmentation;
 
 pub(super) type Hit = (usize, Range<usize>);
 type Index = HashMap<String, Vec<Hit>>;
@@ -36,13 +38,14 @@ impl Results {
                 continue;
             }
             let folded = fold(text);
-            // Case folding can change byte lengths. Walk only as far as each
-            // match, without allocating a per-character offset table.
+            // Normalization can merge code points or expand a ligature. Only
+            // return whole original graphemes. Scan as far as each match so a
+            // large paragraph needs no table of all of its byte offsets.
             let mut boundaries = text
-                .char_indices()
-                .scan(0, |pos, (i, ch)| {
+                .grapheme_indices(true)
+                .scan(0, |pos, (i, cluster)| {
                     let start = *pos;
-                    *pos += ch.to_lowercase().map(char::len_utf8).sum::<usize>();
+                    *pos += normalized(cluster).map(char::len_utf8).sum::<usize>();
                     Some((start, i))
                 })
                 .chain(std::iter::once((folded.len(), text.len())))
@@ -92,8 +95,15 @@ impl Results {
     }
 }
 
+fn normalized(text: &str) -> impl Iterator<Item = char> {
+    text.nfkc().flat_map(char::to_lowercase)
+}
+
 fn fold(text: &str) -> String {
-    text.chars().flat_map(char::to_lowercase).collect()
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
+    normalized(text).collect()
 }
 
 pub(super) fn unused(keys: &[String], index: &Index) -> Vec<String> {
@@ -147,6 +157,38 @@ mod tests {
         let line = "\u{130} \u{212a}\u{00d6}LN";
         let mut matches = Results::search([line], &HashMap::new(), "k\u{00f6}ln");
         assert_eq!(matches.step(true), Some((0, 3..line.len())));
+    }
+
+    #[test]
+    fn matches_compatibility_forms_and_selects_whole_original_clusters() {
+        let line = "a\u{ff23}\u{ff33}\u{ff2c} \u{304b}\u{3099} \u{ff76}\u{ff9e} o\u{fb03}ce!";
+        let keys = HashMap::new();
+        for (term, raw) in [
+            ("csl", "\u{ff23}\u{ff33}\u{ff2c}"),
+            ("\u{304c}", "\u{304b}\u{3099}"),
+            ("\u{30ac}", "\u{ff76}\u{ff9e}"),
+            ("OFFICE", "o\u{fb03}ce"),
+        ] {
+            let mut result = Results::search([line], &keys, term);
+            let hit = result.step(false).and_then(|(_, range)| line.get(range));
+            assert_eq!(hit, Some(raw));
+            assert_eq!(
+                Results::search([term], &keys, raw).position(),
+                (0, 1, false)
+            );
+        }
+        for partial in ["\u{304b}", "\u{30ab}"] {
+            assert!(
+                Results::search([line], &keys, partial)
+                    .step(false)
+                    .is_none()
+            );
+        }
+        let sites = HashMap::from([("CSL".to_owned(), vec![(0, 1..10)])]);
+        assert_eq!(
+            Results::search([line], &sites, "@\u{ff23}\u{ff33}\u{ff2c}").step(false),
+            None
+        );
     }
 
     #[test]

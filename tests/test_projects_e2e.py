@@ -304,6 +304,26 @@ def word_project(desktop, kind="word"):
                 word.key("ctrl+a", "ctrl+v", "Return")
                 syntax = {"custom": {"open": "{{ref:", "close": "}}"}}
                 citation = "{{ref:Alpha}}"
+
+            # Both fixtures contain three standard sites. Switching to Pandoc
+            # additionally interprets the example comment as a site. Neither
+            # change may be saved before the separate approval button appears.
+            def approve_impact():
+                if catalog()["projects"][0] != project:
+                    raise AssertionError(
+                        "Notation applied without reviewing changed sites"
+                    )
+                # Find the solid primary button below the scrollable change list.
+                rgb = word.pixels(950, 592, 8, 84)
+                rows = [
+                    i for i in range(84) if max(rgb[i * 24 : (i + 1) * 24 : 3]) < 35
+                ]
+                if len(rows) < 6:
+                    return False
+                word.click(959, 592 + (rows[0] + rows[-1]) // 2)
+                return True
+
+            word.wait("approve notation impact", approve_impact)
             word.wait(
                 "project notation saved",
                 lambda: catalog()["projects"][0]["syntax"] == syntax,

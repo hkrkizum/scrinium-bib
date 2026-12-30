@@ -168,7 +168,53 @@ impl Registry {
     }
 
     fn list(&self) -> Outcome<Vec<Link>> {
-        let Some(json) = config::legacy_text(&self.file, LIMIT).map_err(|_| LOCAL)? else {
+        if !self
+            .file
+            .with_extension("pending")
+            .try_exists()
+            .map_err(|_| LOCAL)?
+        {
+            return Self::read(&self.file);
+        }
+        let _lock = self.lock()?;
+        self.recover()
+    }
+
+    // Under the registry lock, resolve a crash between replacing the output and
+    // publishing its new digest. Never replay a write to the user's document.
+    fn recover(&self) -> Outcome<Vec<Link>> {
+        let previous = Self::read(&self.file)?;
+        let staged = self.file.with_extension("pending");
+        if !staged.try_exists().map_err(|_| LOCAL)? {
+            return Ok(previous);
+        }
+        let next = Self::read(&staged)?;
+        if next.len() != previous.len() {
+            return Err(LOCAL);
+        }
+        let mut changes = previous.iter().zip(&next).filter(|(old, new)| old != new);
+        let (old, new) = changes.next().ok_or(LOCAL)?;
+        if changes.next().is_some()
+            || old.instance != new.instance
+            || old.source != new.source
+            || old.path != new.path
+            || old.format != new.format
+            || old.digest == new.digest
+        {
+            return Err(LOCAL);
+        }
+        if unchanged(&old.path, &new.digest).is_ok() {
+            fs::rename(staged, &self.file).map_err(|_| LOCAL)?;
+            return Ok(next);
+        }
+        // Keep the last known digest. A third version will fail unchanged()
+        // on the next update without blocking other registered exports.
+        fs::remove_file(staged).map_err(|_| LOCAL)?;
+        Ok(previous)
+    }
+
+    fn read(file: &Path) -> Outcome<Vec<Link>> {
+        let Some(json) = config::legacy_text(file, LIMIT).map_err(|_| LOCAL)? else {
             return Ok(Vec::new());
         };
         let links: Vec<Link> = serde_json::from_str(&json).map_err(|_| LOCAL)?;
@@ -200,9 +246,14 @@ impl Registry {
 
     fn edit<T>(&self, change: impl FnOnce(&mut Vec<Link>) -> Outcome<T>) -> Outcome<T> {
         let _lock = self.lock()?;
-        let parent = self.file.parent().ok_or(LOCAL)?;
-        let mut links = self.list()?;
+        let mut links = self.recover()?;
         let result = change(&mut links)?;
+        self.persist(&links, &self.file)?;
+        Ok(result)
+    }
+
+    fn persist(&self, links: &[Link], path: &Path) -> Outcome<()> {
+        let parent = self.file.parent().ok_or(LOCAL)?;
         let data = serde_json::to_vec(&links).map_err(|_| LOCAL)?;
         if data.len() as u64 > LIMIT {
             return Err(LOCAL);
@@ -210,8 +261,8 @@ impl Registry {
         let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|_| LOCAL)?;
         temp.write_all(&data).map_err(|_| LOCAL)?;
         temp.as_file().sync_all().map_err(|_| LOCAL)?;
-        temp.persist(&self.file).map_err(|_| LOCAL)?;
-        Ok(result)
+        temp.persist(path).map_err(|_| LOCAL)?;
+        Ok(())
     }
 
     pub(super) fn track(
@@ -295,17 +346,19 @@ impl Registry {
         if !removed.is_empty() && approval != Some(&digest) {
             return Ok(Status::Review { digest, removed });
         }
-        self.edit(|links| {
-            let current = links.iter_mut().find(|old| *old == link).ok_or(LOCAL)?;
-            if ids != current.source.ids(&self.db)? || !super::writing::unchanged(&self.db, &works)
-            {
-                return Err(SOURCE);
-            }
-            self.verify_library(current)?;
-            replace(&current.path, &current.digest, |file| file.write_all(data))?;
-            current.digest = digest;
-            current.keys = next_keys;
-            Ok(Status::Updated)
-        })
+        let _lock = self.lock()?;
+        let mut links = self.recover()?;
+        let current = links.iter_mut().find(|old| *old == link).ok_or(LOCAL)?;
+        if ids != current.source.ids(&self.db)? || !super::writing::unchanged(&self.db, &works) {
+            return Err(SOURCE);
+        }
+        self.verify_library(current)?;
+        current.digest = digest;
+        current.keys = next_keys;
+        let staged = self.file.with_extension("pending");
+        self.persist(&links, &staged)?;
+        replace(&link.path, &link.digest, |file| file.write_all(data))?;
+        fs::rename(staged, &self.file).map_err(|_| LOCAL)?;
+        Ok(Status::Updated)
     }
 }

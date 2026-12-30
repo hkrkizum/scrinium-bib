@@ -34,6 +34,8 @@ allow = [
 dependency_mode = "opt-in"
 external_allow = [
   "async_channel",
+  "unicode_normalization",
+  "unicode_segmentation",
   "notify",
   "wordcraft_doc",
   "wordcraft_docx",
@@ -145,12 +147,18 @@ name = "citation"
 paths = ["crates/reference-citation/src/**"]
 
 [[layers]]
-allow           = []
+allow = []
 dependency_mode = "opt-in"
-external_allow  = ["fontdb", "hayro", "serde", "unicode_normalization"]
-external_mode   = "opt-in"
-name            = "pdf"
-paths           = ["crates/reference-pdf/src/**"]
+external_allow = [
+  "fontdb",
+  "hayro",
+  "serde",
+  "unicode_normalization",
+  "unicode_segmentation",
+]
+external_mode = "opt-in"
+name = "pdf"
+paths = ["crates/reference-pdf/src/**"]
 
 [[layers]]
 allow = ["domain"]

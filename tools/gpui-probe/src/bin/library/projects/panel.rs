@@ -93,11 +93,42 @@ impl LibraryView {
         self.writing.review = None;
         self.writing.message = None;
         self.writing.page = 0;
+        self.check_project_keys(cx);
         self.reveal_inspector(cx);
         cx.notify();
     }
 
+    fn check_project_keys(&mut self, cx: &mut Context<Self>) {
+        self.writing.stale.clear();
+        self.writing.check_keys = None;
+        let Some(project) = self
+            .writing
+            .displayed()
+            .filter(|p| !p.ids.is_empty())
+            .cloned()
+        else {
+            return;
+        };
+        let db = self.database.clone();
+        self.writing.check_keys = Some(cx.spawn(async move |view, cx| {
+            let found = cx
+                .background_spawn(async move { project.stale_keys(&db) })
+                .await;
+            // Closing the tab cancels this check. A closed view needs no result.
+            let _ = view.update(cx, |this, cx| {
+                match found {
+                    Ok(keys) => this.writing.stale = keys,
+                    Err(key) if this.writing.message.is_none() => this.writing.message = Some(key),
+                    Err(_) => {}
+                }
+                cx.notify();
+            });
+        }));
+    }
+
     pub(crate) fn close_project_tab(&mut self) {
+        self.writing.check_keys = None;
+        self.writing.stale.clear();
         self.writing.showing = None;
         self.writing.review = None;
     }
@@ -216,6 +247,9 @@ impl LibraryView {
                         this.results.notice = Some(key);
                     }
                     Ok(Update::Review(_)) => {}
+                }
+                if visible && w.review.is_none() {
+                    this.check_project_keys(cx);
                 }
                 cx.notify();
             });
@@ -434,6 +468,14 @@ impl LibraryView {
             })
             .when_some(w.message, |d, key| {
                 d.child(div().text_color(rgb(ERROR)).child(label(key)))
+            })
+            .when(!w.stale.is_empty(), |d| {
+                d.child(div().flex_none().text_color(rgb(ERROR)).child(format!(
+                    "{} ({}): {}",
+                    label("project-stale-keys"),
+                    w.stale.len(),
+                    w.stale.join(", ")
+                )))
             })
             .when(p.count() == 0, |d| d.child(label("project-empty")));
         let page = w.page.min(p.count().saturating_sub(1) / PAGE);
