@@ -136,6 +136,7 @@ jobs:
           retention-days: 14
           compression-level: 0
           path: |
+            target/distrib/*-setup.exe
             target/distrib/*.zip
             target/distrib/*.tar.gz
             target/distrib/*.sha256
@@ -197,6 +198,12 @@ jobs:
           sha256sum --check ./*.zip.sha256
           python -m zipfile -e ./*.zip package
           python tests/test_distribution.py package
+      - name: Verify user install, reinstall and safe removal
+        shell: bash
+        run: |
+          setup=scrinium-bib-x86_64-pc-windows-gnu-setup.exe
+          sha256sum --check "$setup.sha256"
+          python tests/test_windows_installer.py "$setup" package
   publish:
     needs: [checks, package, linux, windows]
     if: >-
@@ -221,8 +228,9 @@ jobs:
             --jq '.merge_base_commit.sha')
           test "$base" = "$GITHUB_SHA"
           win=scrinium-bib-x86_64-pc-windows-gnu.zip
+          setup=scrinium-bib-x86_64-pc-windows-gnu-setup.exe
           linux=scrinium-bib-x86_64-unknown-linux-gnu.tar.gz
-          sha256sum --check "$win.sha256" "$linux.sha256"
+          sha256sum --check "$win.sha256" "$setup.sha256" "$linux.sha256"
           flags=()
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then
             flags+=(--prerelease)
@@ -232,4 +240,5 @@ jobs:
           test "$tag_sha" = "$GITHUB_SHA"
           gh release create "$GITHUB_REF_NAME" --repo "$repo" \
             --verify-tag --generate-notes "${flags[@]}" \
-            "$win" "$win.sha256" "$linux" "$linux.sha256"
+            "$win" "$win.sha256" "$setup" "$setup.sha256" \
+            "$linux" "$linux.sha256"
