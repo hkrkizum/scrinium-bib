@@ -230,3 +230,84 @@ fn quoted_fences_and_mailto_targets_are_not_references() -> io::Result<()> {
     assert_eq!(result.missing, ["cited"]);
     Ok(())
 }
+
+#[test]
+fn distinguishes_nested_lists_quotes_and_paragraphs_from_indented_code() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("nested.qmd");
+    let draft = concat!(
+        "- A\n",
+        "    - [@Aoki2024]\n",
+        "        1. [@inner]\n",
+        "\n",
+        "               [@code]\n",
+        "\n",
+        "    - > [@quoted]\n",
+        "      >\n",
+        "      >     [@code]\n",
+        "\n",
+        "> 1. First\n",
+        ">     - [@quote-list]\n",
+        "\n",
+        "Paragraph\n",
+        "    [@continuation]\n",
+        "\n",
+        "    - [@code]\n",
+        "\n",
+        "* First\n",
+        "\t- [@tab]\n",
+    );
+    fs::write(&path, draft)?;
+    let result = check(&[path], &["Aoki2024".into(), "not-cited".into()]);
+    assert!(result.complete());
+    assert_eq!(
+        result
+            .occurrences
+            .iter()
+            .map(|hit| (hit.key.as_str(), hit.line))
+            .collect::<Vec<_>>(),
+        [
+            ("Aoki2024", 2),
+            ("inner", 3),
+            ("quoted", 7),
+            ("quote-list", 12),
+            ("continuation", 15),
+            ("tab", 20)
+        ]
+    );
+    assert_eq!(result.uncited, ["not-cited"]);
+    Ok(())
+}
+
+#[test]
+fn fences_inside_lists_do_not_hide_later_evidence_or_expand_includes() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("nested.qmd");
+    let draft = concat!(
+        "- A\n",
+        "\n",
+        "    ```{r}\n",
+        "    [@code]\n",
+        "    {{< include hidden.qmd >}}\n",
+        "    ```\n",
+        "    - [@read]\n",
+        "\n",
+        "> - ~~~\n",
+        ">   [@code]\n",
+        ">   ~~~\n",
+        "> - [@visible]\n",
+    );
+    fs::write(&path, draft)?;
+    let result = check(std::slice::from_ref(&path), &[]);
+    assert!(result.complete());
+    assert_eq!(result.missing, ["read", "visible"]);
+    fs::write(
+        &path,
+        format!("{draft}\n- A\n    - {{{{< include omitted.qmd >}}}}\n- [@after]"),
+    )?;
+    let partial = check(&[path], &["omitted".into()]);
+    assert!(!partial.complete());
+    assert!(partial.uncited.is_empty());
+    assert_eq!(partial.missing, ["read", "visible", "after"]);
+    Ok(())
+}

@@ -5,7 +5,7 @@ def exercise_scan(desktop, bibliography):
     folder = bibliography.parent
     before = bibliography.read_bytes()
     chapters = {
-        folder / "chapter.qmd": b"[@ridge, p. 4]\n<!-- @hidden -->\n",
+        folder / "chapter.qmd": b"- A\n    - [@ridge, p. 4]\n<!-- @hidden -->\n",
         folder / "appendix.qmd": b"[-@unlisted]\n@ridge\n",
     }
     for chapter, content in chapters.items():
