@@ -585,7 +585,7 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "reference-application"
-version = "0.11.4"
+version = "0.11.5"
 dependencies = [
  "reference-domain",
  "sha2",
@@ -595,7 +595,7 @@ dependencies = [
 
 [[package]]
 name = "reference-citation"
-version = "0.11.4"
+version = "0.11.5"
 dependencies = [
  "hayagriva",
  "reference-domain",
@@ -612,7 +612,7 @@ dependencies = [
 
 [[package]]
 name = "reference-cli"
-version = "0.11.4"
+version = "0.11.5"
 dependencies = [
  "reference-application",
  "reference-domain",
@@ -622,11 +622,11 @@ dependencies = [
 
 [[package]]
 name = "reference-domain"
-version = "0.11.4"
+version = "0.11.5"
 
 [[package]]
 name = "reference-import"
-version = "0.11.4"
+version = "0.11.5"
 dependencies = [
  "reference-application",
  "reference-domain",
@@ -637,7 +637,7 @@ dependencies = [
 
 [[package]]
 name = "reference-storage"
-version = "0.11.4"
+version = "0.11.5"
 dependencies = [
  "reference-application",
  "reference-domain",
@@ -657,7 +657,7 @@ dependencies = [
 
 [[package]]
 name = "reference-word"
-version = "0.11.4"
+version = "0.11.5"
 dependencies = [
  "reference-domain",
  "roxmltree",
@@ -668,7 +668,7 @@ dependencies = [
 
 [[package]]
 name = "reference-word-docx"
-version = "0.11.4"
+version = "0.11.5"
 dependencies = [
  "reference-citation",
  "reference-domain",
