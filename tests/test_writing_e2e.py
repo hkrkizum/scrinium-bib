@@ -40,9 +40,36 @@ def guard(desktop, main, *, native=False, escape=False):
     desktop.wait("manuscript save, discard or stay", confirmation)
 
 
+def wait_for_control(desktop, description, capture):
+    # A single frame can still be part of the opening transition. Require
+    # two matching samples of the enabled control before sending one click.
+    previous = None
+
+    def ready():
+        nonlocal previous
+        current = capture()
+        stable = current is not None and current == previous
+        previous = current
+        return stable
+
+    desktop.wait(description, ready)
+
+
 def site_action(desktop, y):
+    def option():
+        return desktop.pixels(585, y - 5, 105, 10)
+
+    # The style heading behind the menu may already contain dark text.
+    before = option()
+
+    def opened():
+        row = option()
+        if row != before and dark(desktop, 560, 135, 220, 15):
+            return row
+        return None
+
     desktop.click(606, 108)
-    desktop.wait("citation site menu", lambda: dark(desktop, 560, 135, 220, 15))
+    wait_for_control(desktop, "citation site menu", opened)
     desktop.click(642, y)
 
 
@@ -157,9 +184,17 @@ def reopen(desktop, *, track=False):
     desktop.type("177")
     desktop.wait("independent page", lambda: copied_page(desktop, "177"))
 
+    def export_button():
+        # Look for solid primary fill, including the hover color, above or
+        # below the label. Text behind the dialog cannot satisfy this check.
+        pixels = desktop.pixels(975, 581, 70, 20)
+        if any(bytes.fromhex(color) * 45 in pixels for color in ("00468b", "003c78")):
+            return pixels
+        return None
+
     dest = desktop.db.with_name("references.json")
     desktop.click(1282, 863)
-    desktop.wait("CSL JSON review", lambda: dark(desktop, 975, 584, 70, 14))
+    wait_for_control(desktop, "CSL JSON review", export_button)
     desktop.click(508, 593)
     desktop.wait("Quarto citation", lambda: desktop.clipboard() == "[@ridge]")
     if track:
@@ -176,9 +211,11 @@ def reopen(desktop, *, track=False):
     if json.loads(before) != expected:
         raise AssertionError("Incorrect bibliography or leaked locator")
 
-    desktop.wait("closed export", lambda: preview_enabled(desktop))
+    desktop.wait(
+        "closed export", lambda: preview_enabled(desktop) and export_button() is None
+    )
     desktop.click(1282, 863)
-    desktop.wait("second export", lambda: dark(desktop, 975, 584, 70, 14))
+    wait_for_control(desktop, "second export", export_button)
     desktop.click(993, 594)
     desktop.wait("existing file warning", lambda: dark(desktop, 456, 569, 200, 12))
     if dest.read_bytes() != before:
