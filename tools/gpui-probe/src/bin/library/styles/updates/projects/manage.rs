@@ -225,17 +225,7 @@ impl Store {
             if !next.valid_keys() || !next.consistent() {
                 return Err(KEY);
             }
-            let mut published = works.clone();
-            for (work, key) in published.iter_mut().zip(&next.keys) {
-                if next.bindings.contains_key(key) {
-                    work.citation_key = reference_domain::CitationKey::new(key).ok_or(KEY)?;
-                }
-            }
-            let export =
-                quarto::prepare_as(&published, next.format.bibliography()?).map_err(|_| SOURCE)?;
-            if !export.errors().is_empty() {
-                return Err(KEY);
-            }
+            let export = next.export(&works)?;
             if !writing::unchanged(&self.registry.db, &works) {
                 return Err(SOURCE);
             }
@@ -301,6 +291,54 @@ impl Store {
 }
 
 impl Project {
+    fn export(&self, works: &[reference_domain::Reference]) -> Outcome<quarto::Export> {
+        let mut published = works.to_vec();
+        for (work, key) in published.iter_mut().zip(&self.keys) {
+            if self.bindings.contains_key(key) {
+                work.citation_key = reference_domain::CitationKey::new(key).ok_or(KEY)?;
+            }
+        }
+        let export =
+            quarto::prepare_as(&published, self.format.bibliography()?).map_err(|_| SOURCE)?;
+        if !export.errors().is_empty() {
+            return Err(KEY);
+        }
+        Ok(export)
+    }
+
+    /// Compare the actual published bytes, including aliases and the owner's prefix.
+    pub(crate) fn matches_publication(
+        &self,
+        works: &[reference_domain::Reference],
+    ) -> Outcome<bool> {
+        if self.is_manuscript() || self.ids.is_empty() {
+            return Ok(true);
+        }
+        if works.iter().map(|r| r.id).ne(self.ids.iter().copied()) {
+            return Ok(false);
+        }
+        let output = self.compose(self.export(works)?.content().to_owned())?;
+        Ok(digest(output.as_bytes()) == self.digest)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn archived(
+        root: &Path,
+        db: &Path,
+        id: ReferenceId,
+        format: Format,
+    ) -> Outcome<Self> {
+        let store = Store::at(root, db)?;
+        let dest = root.join("references").with_extension(format.extension());
+        store.create("Paper", &dest, format)?;
+        let published = store.publish("Paper", &[id])?;
+        let catalog = store.configure(
+            published.catalog.active().ok_or(LOCAL)?,
+            Setting::Stage(Stage::Archived),
+        )?;
+        catalog.active().cloned().ok_or(LOCAL)
+    }
+
     /// Collect missing, trashed and renamed references in publication order.
     /// Seeded keys belong to the author and have no local reference ID.
     pub(crate) fn stale_keys(&self, db: &Path) -> Outcome<Vec<String>> {

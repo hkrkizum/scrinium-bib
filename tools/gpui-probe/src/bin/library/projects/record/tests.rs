@@ -97,3 +97,47 @@ fn same_title_and_doi_never_choose_between_duplicate_candidates() -> Test {
     assert_eq!(match_entries(&db, &[entry])?, [("OldA".into(), None)]);
     Ok(())
 }
+
+#[test]
+fn archived_output_and_locators_do_not_claim_a_false_match() -> Test {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let mut lib = Library::new(SqliteStore::open(&db)?);
+    let id = lib.register("alpha", &item())?;
+    let target = dir.path().join("references.json");
+    let project = &store::Project::archived(dir.path(), &db, id, Format::CslJson)?;
+    let chapter = dir.path().join("body.qmd");
+    let put = |text: &str| {
+        std::fs::write(
+            &chapter,
+            format!("---\nbibliography: references.json\n---\n{text}\n"),
+        )
+    };
+    let get = || {
+        collect(
+            &db,
+            project,
+            Style::default(),
+            std::slice::from_ref(&chapter),
+            false,
+        )
+    };
+    put("[@alpha, p. 45]")?;
+    let base = get()?;
+    let original = std::fs::read(&target)?;
+
+    put("[@alpha, p. 99]")?;
+    let changed = get()?;
+    assert!(changed.compare(&base).contains(label("record-sites")));
+    put("[@missing]")?;
+    assert_eq!(get(), Err("record-unresolved"));
+    put("[@alpha, p. 45]")?;
+    let old = SqliteStore::read_selection(&db, &[id])?.remove(0);
+    let mut edited = old.bibliography.clone();
+    edited.title = "Unpublished title".into();
+    lib.edit(&old, &edited)?;
+
+    assert_eq!(get(), Err("record-drift"));
+    assert_eq!(std::fs::read(&target)?, original);
+    Ok(())
+}

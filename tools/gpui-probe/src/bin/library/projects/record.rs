@@ -59,7 +59,7 @@ fn positions(p: &store::Project, files: &[PathBuf]) -> Outcome<Option<Vec<Positi
     } else {
         use reference_citation::quarto::scan;
         let report = scan::check_project(files, &p.all_keys(), &p.path);
-        if report.bibliography != scan::BibliographyStatus::Confirmed {
+        if !report.complete() || report.bibliography != scan::BibliographyStatus::Confirmed {
             return Err(INCOMPLETE);
         }
         for hit in report.occurrences {
@@ -68,7 +68,7 @@ fn positions(p: &store::Project, files: &[PathBuf]) -> Outcome<Option<Vec<Positi
                 line: hit.line,
                 ordinal: hit.position,
                 key: hit.key,
-                page: None,
+                page: hit.locator,
             });
         }
     }
@@ -76,6 +76,20 @@ fn positions(p: &store::Project, files: &[PathBuf]) -> Outcome<Option<Vec<Positi
 }
 
 fn capture(
+    db: &Path,
+    p: &store::Project,
+    style: Style,
+    files: &[PathBuf],
+    allow_missing: bool,
+) -> Outcome<Snapshot> {
+    let snapshot = collect(db, p, style, files, allow_missing)?;
+    if !store::load(db)?.projects.contains(p) {
+        return Err(CHANGED);
+    }
+    Ok(snapshot)
+}
+
+fn collect(
     db: &Path,
     p: &store::Project,
     mut style: Style,
@@ -96,6 +110,14 @@ fn capture(
         .map(|path| store::fingerprint(path))
         .collect::<Outcome<Vec<_>>>()?;
     let positions = positions(p, files)?;
+    let keys = p.all_keys();
+    if positions
+        .iter()
+        .flatten()
+        .any(|pos| !keys.contains(&pos.key))
+    {
+        return Err("record-unresolved");
+    }
     let works = SqliteStore::read_available(db, &p.ids)
         .map_err(|_| "sync-library")?
         .into_iter()
@@ -114,8 +136,17 @@ fn capture(
             _ => return Err(BAD),
         }
     }
-    if let Ok(resolved) =
-        Catalog::open(crate::styles::catalog_dir()).and_then(|c| c.resolve(&style.id))
+    if !p.matches_publication(
+        &p.ids
+            .iter()
+            .filter_map(|id| works.get(id).cloned())
+            .collect::<Vec<_>>(),
+    )? {
+        return Err("record-drift");
+    }
+    if !style.id.is_empty()
+        && let Ok(resolved) =
+            Catalog::open(crate::styles::catalog_dir()).and_then(|c| c.resolve(&style.id))
     {
         style.revision = resolved.revision;
     }
@@ -124,7 +155,6 @@ fn capture(
             .iter()
             .zip(stamps)
             .any(|(path, digest)| store::fingerprint(path) != Ok(digest))
-        || !store::load(db)?.projects.contains(p)
     {
         return Err(CHANGED);
     }

@@ -29,3 +29,5 @@ record-filename	JSON の絶対パスを選ぶか直接入力してください�
 record-new	新規保存先を選択
 record-open	以前の JSON を選択
 record-bytes	書誌ファイルまたは保存済み原稿の内容が変わりました。
+record-unresolved	原稿に未登録の引用があります。引用の点検で対応先を確認してください。
+record-drift	書誌ファイルと現在の文献情報が一致しません。書誌の更新状況を確認してください。
