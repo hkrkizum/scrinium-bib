@@ -30,6 +30,9 @@ pub(super) fn check_schema(tx: &Transaction<'_>, initialize: bool) -> Result<()>
         (APPLICATION_ID, SCHEMA_VERSION) => {
             if initialize || !index::same_schema(tx)? {
                 let missing = validate(tx, version)?;
+                if initialize {
+                    crate::backup::retention::initialize(tx)?;
+                }
                 if missing || !index::aligned(tx)? {
                     index::rebuild(tx)?;
                 } else {
@@ -60,6 +63,7 @@ pub(super) fn check_schema(tx: &Transaction<'_>, initialize: bool) -> Result<()>
         }
     }
     crate::sort::ensure_indexes(tx)?;
+    crate::backup::retention::initialize(tx)?;
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     index::remember_schema(tx)?;
     Ok(())

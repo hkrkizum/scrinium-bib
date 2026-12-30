@@ -32,7 +32,7 @@ pub struct BackupStats {
     pub partial: bool,
     /// Creation time in UTC seconds since the Unix epoch.
     pub created: i64,
-    /// Hash of the canonical library location.
+    /// Hash of lineage and location, or of location alone for old snapshots.
     pub library_id: String,
     /// Hash of the SQLite image and per-library settings.
     pub fingerprint: String,
@@ -79,7 +79,7 @@ pub(super) struct Archive {
     pub attachments: Vec<Pdf>,
 }
 
-fn hash(bytes: &[u8]) -> String {
+pub(super) fn hash(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -172,7 +172,7 @@ impl Archive {
             database_bytes: fs::metadata(&image)?.len(),
             automatic: op == Operation::Automatic,
             created: time::OffsetDateTime::now_utc().unix_timestamp(),
-            library_id: SqliteStore::backup_identity(database)?,
+            library_id: super::retention::for_image(database, &image)?,
             fingerprint: fingerprint(&files)?,
             ..Default::default()
         };
@@ -346,7 +346,7 @@ impl Archive {
 }
 
 impl SqliteStore {
-    /// Stable location identifier for retention, without exposing the path.
+    /// Stable location identifier for legacy recovery and source review.
     pub fn backup_identity(path: &Path) -> Result<String> {
         let canonical = fs::canonicalize(path)?;
         Ok(hash(canonical.as_os_str().as_encoded_bytes()))

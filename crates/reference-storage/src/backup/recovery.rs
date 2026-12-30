@@ -36,7 +36,12 @@ struct Sources {
 }
 
 impl Sources {
-    fn new(source: &Path, options: &RestoreOptions, archive: &Archive) -> Result<Self> {
+    fn new(
+        source: &Path,
+        options: &RestoreOptions,
+        archive: &Archive,
+        database: &Path,
+    ) -> Result<Self> {
         let mut by_digest = BTreeMap::new();
         let mut index_copies = |folder: &Path, verified: &Archive| -> Result<()> {
             for item in &verified.attachments {
@@ -83,8 +88,14 @@ impl Sources {
             // Only trust external paths from a matching live library.
             let scratch = tempfile::tempdir()?;
             let image = scratch.path().join(DATABASE);
-            if SqliteStore::backup_identity(live).ok().as_ref() == Some(&archive.stats.library_id)
-                && super::copy_database(live, &image).is_ok()
+            if super::copy_database(live, &image).is_ok()
+                && super::retention::rescue_matches(
+                    live,
+                    &image,
+                    database,
+                    &archive.stats.library_id,
+                )
+                .unwrap_or(false)
                 && let Ok(current) = Catalog::read(&image, false)
             {
                 for item in current.pdfs {
@@ -137,8 +148,8 @@ impl Archive {
         commit: bool,
     ) -> Result<BackupReview> {
         self.verify(source, staged)?;
-        let sources = Sources::new(source, options, self)?;
         let database = staged.join(DATABASE);
+        let sources = Sources::new(source, options, self, &database)?;
         let managed = sibling(&database, ".files");
         let mut missing = Vec::new();
         let mut linked = Vec::new();
@@ -212,6 +223,7 @@ impl Archive {
             }
         }
         if commit {
+            super::retention::fork(&tx)?;
             crate::migration::verify_snapshot(&tx)?;
             tx.commit()?;
             #[cfg(unix)]

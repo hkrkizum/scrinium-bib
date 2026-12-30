@@ -213,3 +213,49 @@ fn idle_timer_skips_work_without_missing_the_next_reminder_or_auto_backup() {
         Some((app.backup.clone(), false))
     );
 }
+
+#[test]
+fn reused_database_name_does_not_suppress_idle_backup_or_prune_another_library() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let receipts = dir.path().join("history");
+    let prefs = BackupConfig {
+        directory: dir.path().to_owned(),
+        daily: 1,
+        weekly: 0,
+        monthly: 0,
+        ..Default::default()
+    };
+    let before = SqliteStore::open(&db)?;
+    let history = History::open(&db, &receipts)?;
+    let first = history
+        .automatic(&before, &prefs, Trigger::Change, now())?
+        .ok_or("first")?;
+    let manual = dir.path().join("manual");
+    before.full_backup(&manual, false, |_, _| {})?;
+    history.record_full(&manual, &SqliteStore::verify_backup(&manual)?)?;
+    drop(before);
+    drop(history);
+    std::fs::rename(&db, dir.path().join("previous.db"))?;
+    let after = SqliteStore::open(&db)?;
+    let history = History::open(&db, &receipts)?;
+    let idle = history
+        .automatic(&after, &prefs, Trigger::Idle, now())?
+        .ok_or("idle")?;
+    assert_ne!(idle.parent(), first.parent());
+    assert!(
+        history
+            .status(&after.backup_preflight()?)?
+            .full_path
+            .is_none()
+    );
+    std::fs::write(dir.path().join("library.toml"), b"version = 1")?;
+    history
+        .automatic(&after, &prefs, Trigger::Change, now())?
+        .ok_or("change")?;
+    assert!(!idle.exists());
+    assert!(SqliteStore::verify_backup(&first)?.automatic);
+    SqliteStore::restore_from(&first, dir.path().join("restored"))?;
+    assert!(!SqliteStore::verify_backup(&manual)?.automatic);
+    Ok(())
+}
