@@ -22,7 +22,7 @@ def --wrapped main [
         cd ($env.FILE_PWD | path dirname)
         mkdir ($flake | path join nix) ($flake | path join scripts)
         cp flake.nix flake.lock rust-toolchain.toml $flake
-        cp nix/dev-tools.nix nix/mille.nix ($flake | path join nix)
+        cp nix/*.nix ($flake | path join nix)
         cp scripts/check-setup.nu scripts/welcome.nu ($flake | path join scripts)
 
         if $mode == flake-path {

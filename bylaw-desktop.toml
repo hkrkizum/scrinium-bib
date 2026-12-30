@@ -1,0 +1,122 @@
+# Also check the actual, feature-enabled desktop binary with semantic resolution.
+version = 1
+
+[analysis]
+features      = ["library"]
+incomplete    = "deny"
+manifest_path = "crates/scrinium-bib/Cargo.toml"
+packages      = ["scrinium-bib"]
+target_kinds  = ["library", "binary"]
+
+[selectors.model]
+modules = ["scrinium_model::**"]
+
+[selectors.domain]
+external_crates = ["reference_domain"]
+
+[selectors.ui]
+modules = ["scrinium_bib::ui::**"]
+
+[selectors.services]
+modules = ["scrinium_bib::services::**"]
+
+[selectors.config]
+modules = ["scrinium_bib::config::**"]
+
+[selectors.contracts]
+modules = ["scrinium_bib::contracts::**"]
+
+[selectors.localization]
+modules = ["scrinium_bib::i18n::**"]
+
+[selectors.policy]
+modules = ["scrinium_bib::policy::**"]
+
+[selectors.widgets]
+modules = ["scrinium_bib::widgets::**"]
+
+[selectors.storage]
+external_crates = ["reference_storage"]
+
+[selectors.rendering]
+external_crates = ["gpui", "gpui_platform", "gpui_kit"]
+
+[[rule]]
+allow_self      = false
+allow_toolchain = true
+allowed         = ["model", "domain"]
+from            = "model"
+id              = "model-only-depends-on-domain"
+kind            = "only-dependencies"
+scope           = "actual"
+
+[[rule]]
+grouping = "modules"
+id       = "model-acyclic"
+kind     = "no-cycles"
+scope    = "actual"
+within   = "model"
+
+[[rule]]
+from  = ["contracts", "config", "services", "localization", "policy"]
+id    = "no-inward-ui"
+kind  = "forbid-dependencies"
+scope = "actual"
+to    = ["ui", "widgets", "rendering"]
+
+[[rule]]
+from  = "contracts"
+id    = "contracts-are-data"
+kind  = "forbid-dependencies"
+scope = "actual"
+to    = ["config", "services", "localization", "policy", "storage"]
+
+[[rule]]
+from  = "policy"
+id    = "policy-is-independent-of-storage-and-services"
+kind  = "forbid-dependencies"
+scope = "actual"
+to    = ["config", "services", "localization", "storage"]
+
+[[rule]]
+grouping = "slices"
+id = "desktop-acyclic"
+kind = "no-cycles"
+scope = "actual"
+within = [
+  "contracts",
+  "config",
+  "services",
+  "ui",
+  "localization",
+  "policy",
+  "widgets",
+]
+
+[[rule.slices]]
+name     = "contracts"
+selector = "contracts"
+
+[[rule.slices]]
+name     = "config"
+selector = "config"
+
+[[rule.slices]]
+name     = "services"
+selector = "services"
+
+[[rule.slices]]
+name     = "localization"
+selector = "localization"
+
+[[rule.slices]]
+name     = "ui"
+selector = "ui"
+
+[[rule.slices]]
+name     = "policy"
+selector = "policy"
+
+[[rule.slices]]
+name     = "widgets"
+selector = "widgets"

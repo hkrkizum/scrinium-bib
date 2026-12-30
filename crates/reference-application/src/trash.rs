@@ -1,16 +1,8 @@
 use reference_domain::ReferenceId;
+pub use reference_domain::TrashEntry;
 use thiserror::Error;
 
 use crate::{Library, ReferenceStore};
-
-/// Identifies one particular move of a work to the trash.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct TrashEntry {
-    /// Permanent library identity of the work.
-    pub work_id: ReferenceId,
-    /// Unique receipt, renewed if the work is restored and trashed again.
-    pub id: i64,
-}
 
 /// Reason why the selected batch could not be changed.
 #[derive(Debug, Error)]

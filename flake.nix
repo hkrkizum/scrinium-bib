@@ -18,6 +18,12 @@
         overlays = [ rust-overlay.overlays.default ];
       };
       rust = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
+      cargoBylaw = pkgs.callPackage ./nix/cargo-bylaw.nix {
+        rustPlatform = pkgs.makeRustPlatform {
+          cargo = rust;
+          rustc = rust;
+        };
+      };
       crossRust = rust.override {
         targets = [
           "x86_64-unknown-linux-musl"
@@ -61,6 +67,7 @@
       };
     in
     {
+      packages.${system}.cargo-bylaw = cargoBylaw;
       devShells.${system} = {
         default = pkgs.mkShell common;
         cross = pkgs.mkShell (
@@ -100,6 +107,7 @@
             ]
             ++ pkgs.lib.remove pkgs.python3 nativeBuildInputs;
             packages = tools ++ [
+              cargoBylaw
               pkgs.dwm
               pkgs.fontconfig.bin
               pkgs.imagemagick

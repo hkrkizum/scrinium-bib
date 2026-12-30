@@ -41,7 +41,7 @@ mise run QA-full
 | LIB-02 | [LABEL-01](../../crates/reference-storage/tests/labels.rs) | 複数所属，改名，重複名，別接続の変更，対象の欠落，未対応のスキーマを検査する | 5 件合格。所属解除後も他の所属と書誌を保持し，改名の競合と一部だけの保存を防いだ | 合格 |
 | DATA-03 | [LABEL-02](../../crates/reference-storage/tests/migration.rs) | 新規作成，移行と復旧，書き込み失敗，同時起動，未知の版，補助ファイルとの衝突を試す | Linux で 9 件合格。WAL にある確定済みの変更を復旧でき，移行失敗後に元のファイルで再試行できた | 合格 |
 | LIB-02，FIND-01・02 | [LABEL-03](../../crates/reference-storage/tests/search.rs) | 同名のコレクションとタグを区別し，改名後に短語，部分一致，引用キーで検索する | 追加した 2 件合格。絞り込み後にページを分割し，そのページの所属だけを取得した | 合格 |
-| LIB-02 | [LABEL-04](../../crates/scrinium-bib/src/bin/library/worker.rs)，[LABEL-05](../../crates/scrinium-bib/src/bin/library/selection.rs) | 一括更新後の再取得，エラー通知，選択対象の変化を検査する | 追加した 4 件合格。表示から外れた文献を除き，付与済みと未付与が混在する場合は選択した全 ID を送った | 合格 |
+| LIB-02 | [LABEL-04](../../crates/scrinium-bib/src/services/worker.rs)，[LABEL-05](../../crates/scrinium-bib/src/domain/selection.rs) | 一括更新後の再取得，エラー通知，選択対象の変化を検査する | 追加した 4 件合格。表示から外れた文献を除き，付与済みと未付与が混在する場合は選択した全 ID を送った | 合格 |
 
 ## オフラインでの画面試験
 

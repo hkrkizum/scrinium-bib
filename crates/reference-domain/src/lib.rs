@@ -10,6 +10,15 @@ pub use crate::kind::{ReferenceKind, field_name_ja, metadata_keys};
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct ReferenceId(pub i64);
 
+/// Identifies one particular move of a work to the trash.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TrashEntry {
+    /// Permanent library identity of the work.
+    pub work_id: ReferenceId,
+    /// Unique receipt, renewed if the work is restored and trashed again.
+    pub id: i64,
+}
+
 /// A stable identifier shared by all members of a tag or collection.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct LabelId(pub i64);

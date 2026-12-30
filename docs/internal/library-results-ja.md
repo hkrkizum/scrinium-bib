@@ -11,7 +11,7 @@
 | [NBIB](../../crates/reference-import/tests/nbib.rs) | 著者 10 人，所属，2 種類の ISSN，出版物種別 2 件，MeSH 22 件，物質 7 件，キーワード 5 件と出版履歴 5 件を復元した。識別子の先頭ゼロや入力表記を残した |
 | [取込と復元](../../crates/reference-storage/tests/roundtrip.rs) | EndNote XML，RIS，NBIB，BibTeX のそれぞれで初回 3 件，2 回目の新規 0 件。XML では管理 PDF 3 件と欠落 1 件。元資料を参照できない場所へ復元し，書誌，引用キー，履歴，検索結果，ファイルの SHA-256 が一致した |
 | [上書きと中断](../../crates/reference-storage/tests/transfer.rs) | 読取専用プレビュー，取消，行単位の再開，別接続の変更検出，削除済み ID，手修正の保持，矛盾する識別子，再取込時の原文共有を検証した |
-| [オフラインの一覧](../../crates/scrinium-bib/src/bin/library/table.rs) | Linux，Xvfb の開発ビルドで，第 5 版の 10 万件を移行し，順位 49 から 51 に移動した。第 50,000 件と第 100,000 件を F2 で開き，約 4,600 文字の抄録を含むレコードの ID とキーを照合した |
+| [オフラインの一覧](../../crates/scrinium-bib/src/ui/table.rs) | Linux，Xvfb の開発ビルドで，第 5 版の 10 万件を移行し，順位 49 から 51 に移動した。第 50,000 件と第 100,000 件を F2 で開き，約 4,600 文字の抄録を含むレコードの ID とキーを照合した |
 | キーボードと表示設定 | 起動直後の Ctrl+F から検索して ↓ と Ctrl+C でキーを取得できた。末尾から逆順に選んだ 3 件を `[@ref100000; @ref099999; @ref099998]` の順でコピーできた。再起動後も左ペインと PDF 列の幅を維持した |
 | 取込画面 | Linux のオフライン環境で NBIB のプレビュー時は DB 0 件，確定後は 3 件。画面を閉じた直後の範囲表示が「1–3 / 3」に更新された。再取込プレビュー，前回原文の表示，取消も確認した |
 | PDF | Linux のオフライン環境で一覧から P，添付から「閲覧」を選び，内蔵画面で文書が描画された。複数ページでスクロール，検索，日本語表示，テキストのコピーも検証した |
@@ -103,7 +103,7 @@ Linux の仮想画面でネットワーク接続を切り，試験用の文献 3
 | ファイル選択の代替操作 | OS のファイル選択画面を開けない環境で，空白を含む絶対パスを引用符付きで貼り付けた。Enter で選んだ文献に本文が追加された |
 | 文字選択 | 文献詳細から直接 PDF を開いた。英文 1 行と逆向きに選んだ複数行を Ctrl+C でコピーし，クリップボードの内容が読み順と一致した。日本語，拡大後のスクロール，コピーボタンも確認した |
 
-[選択と下書き](../../crates/scrinium-bib/src/bin/library/inspector.rs)，[幅の保存](../../crates/scrinium-bib/src/bin/library/layout.rs)，[文字位置とコピー](../../crates/scrinium-bib/src/bin/library/viewer/selection.rs)，[回転・切り抜きのある PDF](../../crates/scrinium-bib/src/bin/library/viewer/renderer.rs)の自動試験は `mise run library:check` に含まれる。実画面の操作試験は別に実施した。
+[選択と下書き](../../crates/scrinium-bib/src/ui/inspector.rs)，[幅の保存](../../crates/scrinium-bib/src/ui/layout.rs)，[文字位置とコピー](../../crates/scrinium-bib/src/ui/viewer/selection.rs)，[回転・切り抜きのある PDF](../../crates/scrinium-bib/src/ui/viewer/renderer.rs)の自動試験は `mise run library:check` に含まれる。実画面の操作試験は別に実施した。
 
 ## PDF の絞り込みと待機中のメモリ
 

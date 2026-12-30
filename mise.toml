@@ -47,8 +47,8 @@ install -Dm755 scripts/git-hooks/prepare-commit-msg $hook
 depends = ["setup:desktop"]
 description = "Open a GPUI window and report its renderer"
 run = [
-  "cargo build --locked --manifest-path crates/scrinium-bib/Cargo.toml --no-default-features --bin scrinium-gpui-probe",
-  "timeout 30s cargo run --locked --manifest-path crates/scrinium-bib/Cargo.toml --no-default-features --bin scrinium-gpui-probe",
+  "cargo build --locked --manifest-path crates/scrinium-bib/Cargo.toml --no-default-features --features probe --bin scrinium-gpui-probe",
+  "timeout 30s cargo run --locked --manifest-path crates/scrinium-bib/Cargo.toml --no-default-features --features probe --bin scrinium-gpui-probe",
 ]
 
 [tasks.library]
@@ -97,14 +97,14 @@ run         = "cargo nextest run --locked --manifest-path crates/reference-pdf/C
 hide = true
 run = [
   "cargo clippy --locked --manifest-path crates/scrinium-bib/Cargo.toml --all-targets -- -D warnings",
-  "cargo clippy --locked --manifest-path crates/scrinium-bib/Cargo.toml --no-default-features --bin scrinium-gpui-probe -- -D warnings",
+  "cargo clippy --locked --manifest-path crates/scrinium-bib/Cargo.toml --no-default-features --features probe --bin scrinium-gpui-probe -- -D warnings",
 ]
 
 [tasks."library:check"]
 depends = ["pdf:check", "clippy:desktop"]
 description = "Test, lint and audit the interactive library"
 run = [
-  "cargo nextest run --locked --manifest-path crates/scrinium-bib/Cargo.toml --features library --bin scrinium-bib --example citation_performance --test dbus --run-ignored all",
+  "cargo nextest run --locked --manifest-path crates/scrinium-bib/Cargo.toml --features library --lib --bin scrinium-bib --example citation_performance --test architecture --test dbus --run-ignored all",
   "cargo deny --locked --manifest-path crates/scrinium-bib/Cargo.toml --features library check --warn unmaintained --hide-inclusion-graph advisories sources",
 ]
 
@@ -132,9 +132,9 @@ run         = "vulkaninfo --summary"
 description = "Lint the optional GPUI probe and audit its dependencies"
 hide = true
 run = [
-  "cargo clippy --locked --manifest-path crates/scrinium-bib/Cargo.toml --no-default-features --bin scrinium-gpui-probe -- -D warnings",
+  "cargo clippy --locked --manifest-path crates/scrinium-bib/Cargo.toml --no-default-features --features probe --bin scrinium-gpui-probe -- -D warnings",
   # Report unmaintained transitive crates in this diagnostic tool as warnings.
-  "cargo deny --locked --manifest-path crates/scrinium-bib/Cargo.toml --no-default-features check --warn unmaintained --hide-inclusion-graph advisories sources",
+  "cargo deny --locked --manifest-path crates/scrinium-bib/Cargo.toml --no-default-features --features probe check --warn unmaintained --hide-inclusion-graph advisories sources",
 ]
 
 [tasks."gpu:wayland"]
@@ -315,6 +315,7 @@ run = [
   "python3 -B tests/test_ci_release.py",
   "python3 -B tests/test_release_version.py",
   "python3 -B tests/test_ui_catalogs.py",
+  "python3 -B tests/test_desktop_boundaries.py",
   "python3 -B tests/test_e2e_runner.py",
   "python3 -B tests/test_documentation.py",
 ]
@@ -469,3 +470,12 @@ cargo build --locked -p reference-citation --example quarto_fixture
 let dir = cargo metadata --locked --no-deps --format-version 1 | from json | get target_directory
 python3 tests/test_quarto.py ($dir | path join debug examples quarto_fixture)
 '''
+
+[tasks."architecture:check"]
+depends = ["lint:architecture"]
+description = "Check the isolated domain and full desktop application with Mille and cargo-bylaw"
+run = [
+  "cargo nextest run --locked --manifest-path crates/scrinium-bib/Cargo.toml --no-default-features --lib --test architecture",
+  "cargo bylaw check --config bylaw.toml",
+  "cargo bylaw check --config bylaw-desktop.toml",
+]

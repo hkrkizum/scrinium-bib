@@ -220,7 +220,7 @@ Linux ではパッケージ作成時に，Windows では Actions の Windows ラ
 
 ## リリースを公開する
 
-[Build ワークフロー](../.github/workflows/build.yml)の全検査では，Ubuntu 24.04 で `QA-full`，`compare:check`，`library:check`，[画面の E2E](development-ja.md#実際のウィンドウで一連の操作を検査する)を順に実行します。並行して Windows・Linux 版をビルドします。Linux 版は実際の配布ファイルを Ubuntu 22.04・24.04 のコンテナに渡し，どちらも `libxkbcommon-x11.so.0` がない状態で，初回画面を表示して Esc で終了するまでを[検査](../tests/test_linux_startup.py)します。Windows 版は `windows-2025` で検査します。[インストール試験](../tests/test_windows_installer.py)では ZIP とのバイト単位の一致，起動，スタートメニューと削除用の登録，再インストール，削除後の利用者データの保持を確認します。
+[Build ワークフロー](../.github/workflows/build.yml)の全検査では，Ubuntu 24.04 で `QA-full`，`compare:check`，`architecture:check`，`library:check`，[画面の E2E](development-ja.md#実際のウィンドウで一連の操作を検査する)を順に実行します。並行して Windows・Linux 版をビルドします。Linux 版は実際の配布ファイルを Ubuntu 22.04・24.04 のコンテナに渡し，どちらも `libxkbcommon-x11.so.0` がない状態で，初回画面を表示して Esc で終了するまでを[検査](../tests/test_linux_startup.py)します。Windows 版は `windows-2025` で検査します。[インストール試験](../tests/test_windows_installer.py)では ZIP とのバイト単位の一致，起動，スタートメニューと削除用の登録，再インストール，削除後の利用者データの保持を確認します。
 
 | 実行のきっかけ | コードと画面の検査 | 配布物の作成と検査 | GitHub Releases で公開 |
 | --- | --- | --- | --- |

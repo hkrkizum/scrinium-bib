@@ -117,7 +117,10 @@ class Architecture(unittest.TestCase):
                         allowed[section].update(layer["external_allow"])
                 manifest = tomllib.loads(path.read_text())
                 # A binary can import its own library (e.g. pdf_compare).
-                allowed["src"].discard(manifest["package"]["name"].replace("-", "_"))
+                lib_name = manifest.get("lib", {}).get(
+                    "name", manifest["package"]["name"]
+                )
+                allowed["src"].discard(lib_name.replace("-", "_"))
                 check_dependencies(manifest, allowed)
 
 

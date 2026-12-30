@@ -19,18 +19,24 @@ panic       = "forbid"
 unreachable = "forbid"
 unwrap_used = "forbid"
 
+[lib]
+name = "scrinium_model"
+path = "src/domain/mod.rs"
+
 [[bin]]
-name = "scrinium-gpui-probe"
-path = "src/main.rs"
+name              = "scrinium-gpui-probe"
+path              = "src/bin/scrinium-gpui-probe.rs"
+required-features = ["probe"]
 
 [[bin]]
 name              = "scrinium-bib"
-path              = "src/bin/library/main.rs"
+path              = "src/main.rs"
 required-features = ["library"]
 
 [features]
 default = ["library"]
 library = [
+  "probe",
   "dep:async-channel",
   "dep:dirs",
   "dep:flate2",
@@ -50,7 +56,6 @@ library = [
   "dep:reference-citation",
   "dep:reqwest",
   "dep:clipboard-win",
-  "dep:reference-domain",
   "dep:reference-import",
   "dep:reference-storage",
   "dep:reference-word",
@@ -65,6 +70,7 @@ library = [
   "dep:wordcraft-pdf",
   "dep:wordcraft-fonts",
 ]
+probe = ["dep:gpui", "dep:gpui_platform"]
 
 [build-dependencies]
 embed-resource = "3"
@@ -86,13 +92,16 @@ dirs = { optional = true, version = "6" }
 flate2 = { optional = true, version = "1" }
 fs4 = { optional = true, version = "0.13" }
 getrandom = { optional = true, version = "0.4" }
-gpui = "=0.3.0"
+gpui = { optional = true, version = "=0.3.0" }
 gpui-kit = { optional = true, version = "=1.0.0" }
-gpui_platform = { features = ["wayland", "x11"], version = "=0.3.0" }
+gpui_platform = { features = [
+  "wayland",
+  "x11",
+], optional = true, version = "=0.3.0" }
 image = { default-features = false, optional = true, version = "0.25" }
 reference-application = { optional = true, path = "../reference-application" }
 reference-citation = { optional = true, path = "../reference-citation" }
-reference-domain = { optional = true, path = "../reference-domain" }
+reference-domain = { path = "../reference-domain" }
 reference-import = { optional = true, path = "../reference-import" }
 reference-pdf = { optional = true, path = "../reference-pdf" }
 reference-storage = { optional = true, path = "../reference-storage" }
@@ -125,6 +134,11 @@ clipboard-win = { optional = true, version = "=5.5.0" }
 # WordCraft PDF export relies on the upstream font subsetter fixes.
 citationberg = { git = "https://github.com/typst/citationberg", rev = "06a591e2f237d25e1dfdedac3f3d1494c496c52d" }
 krilla       = { git = "https://github.com/storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+
+[dev-dependencies]
+serde = { features = ["derive"], version = "1" }
+syn   = { features = ["full", "visit"], version = "2" }
+toml  = "1"
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 zbus = { default-features = false, features = ["async-io"], version = "5.19.2" }

@@ -18,7 +18,230 @@ dependency_mode = "opt-in"
 external_allow  = ["gpui", "gpui_platform"]
 external_mode   = "opt-in"
 name            = "gpui-probe"
-paths           = ["crates/scrinium-bib/src/main.rs"]
+paths           = ["crates/scrinium-bib/src/bin/scrinium-gpui-probe.rs"]
+
+# The desktop domain is also compiled as a separate library.
+[[layers]]
+allow           = ["domain"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain"]
+external_mode   = "opt-in"
+name            = "desktop-domain"
+paths           = ["crates/scrinium-bib/src/domain/**"]
+
+[[layers]]
+allow           = ["domain", "application"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_application", "reference_domain", "serde"]
+external_mode   = "opt-in"
+name            = "desktop-contracts"
+paths           = ["crates/scrinium-bib/src/contracts/**"]
+
+[[layers]]
+allow           = ["domain", "application", "desktop-contracts"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_application", "reference_domain", "serde"]
+external_mode   = "opt-in"
+name            = "desktop-policy"
+paths           = ["crates/scrinium-bib/src/policy/**"]
+
+[[layers]]
+allow = ["domain", "application", "storage", "citation", "desktop-policy"]
+dependency_mode = "opt-in"
+external_allow = [
+  "async_channel",
+  "dirs",
+  "reference_application",
+  "reference_citation",
+  "reference_domain",
+  "reference_storage",
+  "serde",
+  "tempfile",
+  "toml",
+]
+external_mode = "opt-in"
+name = "desktop-config"
+paths = ["crates/scrinium-bib/src/config/**"]
+
+[[layers]]
+allow           = ["domain", "desktop-policy"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain"]
+external_mode   = "opt-in"
+name            = "desktop-i18n"
+paths           = ["crates/scrinium-bib/src/i18n.rs"]
+
+[[layers]]
+allow = ["domain", "application", "storage", "desktop-contracts"]
+dependency_mode = "opt-in"
+external_allow = [
+  "async_channel",
+  "reference_application",
+  "reference_domain",
+  "reference_storage",
+  "tempfile",
+]
+external_mode = "opt-in"
+name = "desktop-worker"
+paths = [
+  "crates/scrinium-bib/src/services/worker.rs",
+  "crates/scrinium-bib/src/services/worker/**",
+]
+
+[[layers]]
+allow = []
+dependency_mode = "opt-in"
+external_allow = [
+  "craft_odf",
+  "wordcraft_doc",
+  "wordcraft_docx",
+  "wordcraft_fonts",
+  "wordcraft_layout",
+  "wordcraft_pdf",
+  "wordcraft_render",
+]
+external_mode = "opt-in"
+name = "desktop-pages"
+paths = [
+  "crates/scrinium-bib/src/services/word_pages.rs",
+  "crates/scrinium-bib/src/services/word_pages/**",
+]
+
+[[layers]]
+allow = [
+  "domain",
+  "word",
+  "word-docx",
+  "citation",
+  "desktop-i18n",
+  "desktop-pages",
+]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_citation",
+  "reference_domain",
+  "reference_word",
+  "reference_word_docx",
+  "tempfile",
+]
+external_mode = "opt-in"
+name = "desktop-documents"
+paths = [
+  "crates/scrinium-bib/src/services/word_documents.rs",
+  "crates/scrinium-bib/src/services/word_documents/**",
+]
+
+[[layers]]
+allow           = ["desktop-policy"]
+dependency_mode = "opt-in"
+external_allow  = ["gpui", "gpui_kit"]
+external_mode   = "opt-in"
+name            = "desktop-widgets"
+paths           = ["crates/scrinium-bib/src/widgets/**"]
+
+[[layers]]
+allow = ["domain", "application", "desktop-papers"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_domain",
+  "reference_application",
+  "tempfile",
+  "toml",
+]
+external_mode = "opt-in"
+name = "desktop-paper-tests"
+paths = ["crates/scrinium-bib/src/services/papers/tests.rs"]
+
+[[layers]]
+allow = ["domain", "citation", "storage", "desktop-config"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_domain",
+  "reference_citation",
+  "reference_storage",
+  "getrandom",
+  "sha2",
+]
+external_mode = "opt-in"
+name = "desktop-papers"
+paths = ["crates/scrinium-bib/src/services/papers.rs"]
+
+[[layers]]
+allow           = ["domain", "storage"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain", "reference_storage"]
+external_mode   = "opt-in"
+name            = "desktop-snapshot"
+paths           = ["crates/scrinium-bib/src/services/snapshot.rs"]
+
+[[layers]]
+allow           = ["domain", "citation"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain", "reference_citation"]
+external_mode   = "opt-in"
+name            = "desktop-samples"
+paths           = ["crates/scrinium-bib/src/services/samples.rs"]
+
+[[layers]]
+allow = [
+  "domain",
+  "storage",
+  "desktop-policy",
+  "desktop-config",
+  "desktop-contracts",
+  "desktop-domain",
+  "desktop-papers",
+]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_domain",
+  "reference_storage",
+  "scrinium_model",
+  "tempfile",
+]
+external_mode = "opt-in"
+name = "desktop-batch"
+paths = [
+  "crates/scrinium-bib/src/services/batch.rs",
+  "crates/scrinium-bib/src/services/batch/**",
+]
+
+[[layers]]
+allow = [
+  "domain",
+  "application",
+  "storage",
+  "citation",
+  "word",
+  "word-docx",
+  "desktop-contracts",
+  "desktop-policy",
+  "desktop-config",
+  "desktop-batch",
+  "desktop-papers",
+  "desktop-samples",
+  "desktop-snapshot",
+  "desktop-i18n",
+]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_domain",
+  "reference_application",
+  "reference_storage",
+  "reference_citation",
+  "reference_word",
+  "reference_word_docx",
+  "serde",
+  "serde_json",
+  "sha2",
+  "tempfile",
+]
+external_mode = "opt-in"
+name = "desktop-publishing"
+paths = [
+  "crates/scrinium-bib/src/services/publishing.rs",
+  "crates/scrinium-bib/src/services/publishing/**",
+]
 
 [[layers]]
 allow = [
@@ -30,47 +253,92 @@ allow = [
   "pdf",
   "word",
   "word-docx",
+  "desktop-widgets",
+  "desktop-config",
+  "desktop-policy",
+  "desktop-contracts",
+  "desktop-papers",
+  "desktop-snapshot",
+  "desktop-samples",
+  "desktop-batch",
+  "desktop-publishing",
+  "desktop-worker",
+  "desktop-documents",
+  "desktop-pages",
+  "desktop-i18n",
+  "desktop-domain",
 ]
 dependency_mode = "opt-in"
 external_allow = [
   "async_channel",
-  "unicode_normalization",
-  "unicode_segmentation",
-  "notify",
-  "wordcraft_doc",
-  "wordcraft_docx",
-  "wordcraft_layout",
-  "wordcraft_render",
-  "wordcraft_pdf",
-  "wordcraft_fonts",
   "clipboard_win",
-  "reqwest",
-  "reference_citation",
+  "craft_odf",
   "dirs",
   "flate2",
   "fs4",
-  "craft_odf",
   "getrandom",
-  "time",
-  "sha2",
-  "toml",
   "gpui",
   "gpui_kit",
   "image",
-  "reference_pdf",
-  "reference_word",
-  "reference_word_docx",
-  "serde",
-  "serde_json",
+  "notify",
   "reference_application",
+  "reference_citation",
   "reference_domain",
   "reference_import",
+  "reference_pdf",
   "reference_storage",
+  "reference_word",
+  "reference_word_docx",
+  "reqwest",
+  "scrinium_model",
+  "serde",
+  "serde_json",
+  "sha2",
   "tempfile",
+  "time",
+  "toml",
+  "unicode_normalization",
+  "unicode_segmentation",
+  "wordcraft_doc",
+  "wordcraft_docx",
+  "wordcraft_layout",
 ]
 external_mode = "opt-in"
-name = "library"
-paths = ["crates/scrinium-bib/src/bin/library/**"]
+name = "desktop-ui"
+paths = ["crates/scrinium-bib/src/ui/**"]
+
+[[layers]]
+allow = [
+  "desktop-papers",
+  "desktop-snapshot",
+  "desktop-samples",
+  "desktop-batch",
+  "desktop-publishing",
+  "desktop-worker",
+  "desktop-documents",
+  "desktop-pages",
+]
+dependency_mode = "opt-in"
+external_allow = []
+external_mode = "opt-in"
+name = "desktop-services"
+paths = ["crates/scrinium-bib/src/services/mod.rs"]
+
+[[layers]]
+allow = [
+  "desktop-ui",
+  "desktop-services",
+  "desktop-widgets",
+  "desktop-contracts",
+  "desktop-i18n",
+  "desktop-config",
+  "desktop-policy",
+]
+dependency_mode = "opt-in"
+external_allow = []
+external_mode = "opt-in"
+name = "desktop-main"
+paths = ["crates/scrinium-bib/src/main.rs"]
 
 [[layers]]
 allow           = ["domain"]
@@ -247,7 +515,7 @@ paths           = ["tests/fixtures/**"]
 [[layers]]
 allow           = []
 dependency_mode = "opt-in"
-external_allow  = ["zbus"]
+external_allow  = ["serde", "syn", "toml", "zbus"]
 external_mode   = "opt-in"
 name            = "library-tests"
 paths           = ["crates/scrinium-bib/tests/**"]

@@ -26,7 +26,7 @@ class Scope(unittest.TestCase):
         for file in [
             "crates/reference-domain/src/lib.rs",
             "crates/reference-storage/src/advanced.rs",
-            "crates/scrinium-bib/src/bin/library/main.rs",
+            "crates/scrinium-bib/src/main.rs",
             "crates/reference-pdf/src/lib.rs",
             "tests/test_word_drafts.py",
             "crates/reference-word-docx/src/draft.rs",
@@ -49,7 +49,7 @@ class Scope(unittest.TestCase):
                 self.assertEqual(
                     classify([path, "crates/reference-cli/src/main.rs"]), "compare"
                 )
-                gui = "crates/scrinium-bib/src/bin/library/main.rs"
+                gui = "crates/scrinium-bib/src/main.rs"
                 self.assertEqual(classify([gui, path]), "desktop")
                 self.assertEqual(classify([path, gui]), "desktop")
                 self.assertEqual(classify([path, "Cargo.toml"]), "full")

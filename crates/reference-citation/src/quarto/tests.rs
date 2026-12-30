@@ -27,3 +27,10 @@ fn partial_writes_and_bad_staged_data_leave_no_output_or_temp_files() -> io::Res
     assert_eq!(fs::read_dir(dir.path())?.count(), 1);
     Ok(())
 }
+
+#[test]
+fn citation_cluster_preserves_selection_order_for_all_desktop_consumers() {
+    assert_eq!(super::citation(&["b".into(), "a".into()]), "[@b; @a]");
+    assert_eq!(super::citation(&["one".into()]), "[@one]");
+    assert_eq!(super::citation(&[]), "");
+}

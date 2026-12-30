@@ -82,6 +82,7 @@ direnv も同じスクリプトで作った flake を使います。nix-direnv �
 ```sh
 mise run QA-full
 mise run compare:check
+mise run architecture:check
 mise run library:check
 mise run library:e2e
 ```
@@ -99,7 +100,7 @@ mise run library:e2e
 | `docs` | README，マニュアル，画面例，練習用ファイル | 文書の表記，リンク，画像，引用例，検査範囲の回帰テスト。Nix は起動しません |
 | `core` | CLI の Rust コード，ドメイン・ストレージ・取込・引用などの結合テスト | `mise run QA-full`。文書検査，Clippy，nextest，依存関係の監査を含みます |
 | `compare` | DOCX・PDF の比較ツール | `core` に加え `compare:check`。デスクトップ版のビルドや画面操作は省略します |
-| `desktop` | GUI から使う共通コード，GPUI，PDF，Word・Writer の原稿処理，画面の E2E | `compare` に加え Quarto の書誌出力検査，`library:check` と `library:e2e` |
+| `desktop` | GUI から使う共通コード，GPUI，PDF，Word・Writer の原稿処理，画面の E2E | `compare` に加え Quarto の書誌出力検査，`architecture:check`，`library:check` と `library:e2e` |
 | `full` | ビルド設定，依存関係，CI，OS 別の処理を含むアプリのソース，分類できない変更 | `desktop` に加え [Linux・Windows の配布と起動の検査](distribution-ja.md#リリースを公開する) |
 
 複数の範囲にまたがる場合は広い方を選びます。差分が空の場合や比較元を取得できない場合は全検査に進みます。ローカルで分類と文書リンクを確認するには `mise run lint:ci` を実行してください。
@@ -169,6 +170,31 @@ cargo test --locked --workspace --doc
 ```
 
 すべてのワークスペースで，テストを含めて `unsafe` をビルド時に禁止します。Clippy では `unwrap()`，`expect()`，`panic!()`，`unreachable!()` も禁止します。いずれも `forbid` に設定しているため，`#[allow(...)]` で解除できません。本体にクレートを追加するときは，その `Cargo.toml` の `[lints]` に `workspace = true` を指定します。
+
+### デスクトップ版の依存方向
+
+[起動処理](../crates/scrinium-bib/src/main.rs)から各モジュールを組み合わせます。文献そのものの規則は共通の [reference-domain](../crates/reference-domain/src/lib.rs) に置きます。デスクトップ版で入力欄の値を文献に変換する処理や，選択と削除の規則は独立したライブラリ [scrinium_model](../crates/scrinium-bib/src/domain/mod.rs) に置きます。このライブラリが通常の依存先として使えるのは `reference-domain` だけです。
+
+| 変更したい内容 | 配置先 | 依存の扱い |
+| --- | --- | --- |
+| 入力の検証，引用の選択順，ページ位置，削除の確認 | `src/domain/` | 画面や DB のハンドルを受け取らず，値と判定結果を返す |
+| 検索条件やコピー結果などの受け渡し | `src/contracts/` | 画面とサービスの両方から参照できる型を定義する |
+| キー割り当て，保存ビュー，設定値の規則 | `src/policy/` | 設定ファイルの読み書きは `src/config/` に任せる |
+| 文献の検索・更新，書誌の出力，原稿の解析とページ描画 | `src/services/` | 画面を参照せず，処理結果を呼び出し元に返す。原稿の処理からページ描画を利用できる |
+| 翻訳と表示部品 | `src/i18n.rs`，`src/widgets/` | 共通の文言や配色を個々の画面に置かない |
+| 操作と画面の更新 | `src/ui/` | 画面からモデルやサービスを呼び出す。画面間の相互参照は作らない |
+
+例として，選択した文献を並べる規則は [picks.rs](../crates/scrinium-bib/src/domain/picks.rs) にあります。一覧は選択操作を伝え，読み取り専用の ID 列を取り出します。Quarto の引用文字列は [reference-citation](../crates/reference-citation/src/quarto.rs) で組み立てます。
+
+**依存方向を検査する**にはデスクトップ用の開発環境で `mise run architecture:check` を実行します。
+
+1. [Mille](../mille.toml) で Rust ファイルごとの依存先を制限します。[構文検査](../crates/scrinium-bib/tests/architecture.rs)も同じ設定を使い，グループ化したインポート，`crate::` や `super::` から始まる参照，実行環境では無効な条件付きコードを確認します。`ui` 直下の機能同士については，明示したモジュール参照の循環も検出します。
+2. 既定の機能を無効にしてモデルのテストを実行します。画面への依存を追加すると，この構成ではコンパイルできません。
+3. cargo-bylaw で [モデル単独](../bylaw.toml)と [GUI を有効にした構成](../bylaw-desktop.toml)の名前を解決し，モデル内の循環，画面への逆依存，層をまたぐ循環を検査します。解析が不完全な場合も失敗します。別のファイルで実装した同じ型のメソッド間の呼び出しまで，すべての循環を検出できるわけではありません。
+
+[デスクトップ用シェル](../flake.nix)に [cargo-bylaw v0.1.1](https://github.com/danielgerlag/cargo-bylaw/tree/v0.1.1) が含まれます。[Nix のパッケージ定義](../nix/cargo-bylaw.nix)でソースと依存関係のハッシュを固定し，アプリと同じ Rust ツールチェーンでビルドします。初回は時間がかかります。次回からは Nix ストアの成果物を再利用します。GitHub Actions も既存のデスクトップ用 Nix キャッシュを使います。配布物には含めません。
+
+モデルだけを短時間で確認するには `cargo bylaw check --config bylaw.toml`，GUI を含めるには `cargo bylaw check --config bylaw-desktop.toml` をリポジトリのルートで実行します。
 
 ### クレートや依存を追加するとき
 
@@ -351,7 +377,7 @@ cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo nextest run --locked --workspace
 cargo test --locked --workspace --doc
-cargo run --locked --manifest-path crates/scrinium-bib/Cargo.toml --no-default-features --bin scrinium-gpui-probe
+cargo run --locked --manifest-path crates/scrinium-bib/Cargo.toml --no-default-features --features probe --bin scrinium-gpui-probe
 ```
 
 Windows ネイティブでの GPU・IME の確認は別途行います。WSL2 での描画結果と未検証項目は[開発環境の検証記録](internal/environment.md)にまとめています。

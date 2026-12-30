@@ -122,6 +122,11 @@ jobs:
             --example quarto_fixture
           python3 -B tests/test_quarto.py \
             target/debug/examples/quarto_fixture --pandoc
+      - name: Check desktop dependency boundaries with Mille and cargo-bylaw
+        if: env.SCOPE == 'desktop' || env.SCOPE == 'full'
+        run: >-
+          nix develop --no-update-lock-file "$FLAKE#desktop"
+          -c mise run architecture:check
       - name: Test the desktop app and embedded PDF viewer
         if: env.SCOPE == 'desktop' || env.SCOPE == 'full'
         run: >-

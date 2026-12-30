@@ -35,6 +35,15 @@ pub fn citation_key(original: &str) -> Cow<'_, str> {
     Cow::Owned(format!("q2{digest}"))
 }
 
+/// Format an ordered group of already resolved Quarto keys.
+/// An empty selection must never create a placeholder citation.
+pub fn citation(keys: &[String]) -> String {
+    if keys.is_empty() {
+        return String::new();
+    }
+    format!("[@{}]", keys.join("; @"))
+}
+
 pub use reference_domain::valid_quarto_key as valid_key;
 
 /// UTF-8 bibliography formats accepted by Quarto.
