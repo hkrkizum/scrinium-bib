@@ -58,6 +58,11 @@ impl Preview {
         Ok(())
     }
 
+    /// Forget approvals for a row when the user chooses to skip it.
+    pub fn clear_row_approvals(&mut self, row: usize) {
+        self.approvals.retain(|&(index, _)| index != row);
+    }
+
     /// Discard individual approvals when resetting the preview.
     pub fn clear_approvals(&mut self) {
         self.approvals.clear();

@@ -40,3 +40,11 @@ lookup-error	Could not retrieve reference. Check connection and retry.
 lookup-not-found	Reference missing. Check identifier and destination.
 lookup-later	Rate limit reached. Try again later.
 lookup-invalid	Could not verify response format, size, count or identifier. Nothing was added.
+review-id-held	PDFs awaiting approval
+review-id-comparison	Matching value
+review-id-private	Private link hidden
+review-id-matching	Matching identifiers
+review-id-conflict	Identifiers conflict. Keep existing preserves your edits and holds new PDFs unless you approve each file below.
+review-id-attach	On hold. Check to attach to the current reference.
+review-id-approved	Approved for the current reference
+review-id-review-count	Review conflicting records before attaching PDFs

@@ -249,7 +249,8 @@ impl Request {
                     .count();
                 plan.check_destination(db)
                     .map_err(|error| import_error(error, "import-write-error"))?;
-                crate::ui::backups::before_import(db, count).map_err(|_| "profile-backup-error")?;
+                let _operation = crate::ui::backups::before_import(db, count)
+                    .map_err(|_| "profile-backup-error")?;
                 let result =
                     transfer::apply_with_fields(db, &plan, &actions, &fields, cancel, |count| {
                         // Intermediate counts can be dropped while the UI is busy.
@@ -505,6 +506,8 @@ impl ImportView {
                         this.fields.clear();
                         this.counts =
                             Counts::from_rows(plan.rows.iter().map(|r| (r.status, r.missing)));
+                        this.counts.conflicts =
+                            plan.rows.iter().filter(|r| r.identifier_conflict()).count();
                         this.plan = Some(plan);
                         this.history.clear();
                     }
@@ -631,6 +634,13 @@ fn summary(row: &Summary) -> Div {
             bar.child(caption("recovery36-stopped").text_color(rgb(WARNING)))
         })
         .children(stats.map(|(key, count)| div().child(format!("{} {}", label(key), count))))
+        .when(row.held > 0, |bar| {
+            bar.child(div().text_color(rgb(WARNING)).child(format!(
+                "{} {}",
+                label("review-id-held"),
+                row.held
+            )))
+        })
         .when(row.reused > 0, |bar| {
             bar.child(format!("{} {}", label("import-reused"), row.reused))
         })
@@ -667,6 +677,25 @@ pub(super) fn fields(work: &Bibliography) -> BTreeMap<String, String> {
             values.insert(name.into(), value.clone());
         }
     }
+    for (name, value, normalize) in [
+        (
+            "DOI",
+            &work.doi,
+            reference_application::identifiers::doi as fn(&str) -> String,
+        ),
+        ("PMID", &work.pmid, reference_application::identifiers::pmid),
+    ] {
+        if let Some(value) = value {
+            if reference_domain::public_link::has_credentials(value) {
+                values.insert(name.into(), label("review-id-private").into());
+            } else {
+                let key = normalize(value);
+                if key != *value {
+                    values.insert(format!("{} {name}", label("review-id-comparison")), key);
+                }
+            }
+        }
+    }
     for field in &work.metadata {
         let mut name = crate::i18n::field_name(&field.name).to_owned();
         if let Some(i) = field.author {
@@ -676,9 +705,46 @@ pub(super) fn fields(work: &Bibliography) -> BTreeMap<String, String> {
         if !entry.is_empty() {
             entry.push('\n');
         }
-        entry.push_str(&field.value);
+        entry.push_str(redact(&field.value));
     }
     values
+}
+
+fn redact(value: &str) -> &str {
+    if reference_domain::public_link::has_credentials(value) {
+        label("review-id-private")
+    } else {
+        value
+    }
+}
+
+fn match_reason(row: &PreviewRow) -> Option<String> {
+    let current = &row.existing.as_ref()?.bibliography;
+    let incoming = &row.record.work;
+    let mut matching = Vec::new();
+    for (name, local, value, normalize) in [
+        (
+            "DOI",
+            &current.doi,
+            &incoming.doi,
+            reference_application::identifiers::doi as fn(&str) -> String,
+        ),
+        (
+            "PMID",
+            &current.pmid,
+            &incoming.pmid,
+            reference_application::identifiers::pmid,
+        ),
+    ] {
+        if let (Some(a), Some(b)) = (local, value)
+            && !a.trim().is_empty()
+            && normalize(a) == normalize(b)
+        {
+            matching.push(name);
+        }
+    }
+    (!matching.is_empty())
+        .then(|| format!("{}  {}", label("review-id-matching"), matching.join(" / ")))
 }
 
 fn comparison(row: &PreviewRow, proposed: Option<&Bibliography>) -> Div {
@@ -1010,7 +1076,8 @@ impl ImportView {
 
     fn row(&self, index: usize, row: &PreviewRow, cx: &Context<Self>) -> impl IntoElement + use<> {
         let action = self.actions.get(index).copied().unwrap_or(Action::Skip);
-        let review = row.missing > 0 || !row.record.warnings.is_empty();
+        let review =
+            row.missing > 0 || !row.record.warnings.is_empty() || row.identifier_conflict();
         h_flex()
             .id(("import-row", index))
             .h(px(42.))
@@ -1080,6 +1147,11 @@ impl ImportView {
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(choice) = this.actions.get_mut(selected) {
                             *choice = action;
+                            if action == Action::Skip
+                                && let Some(plan) = &mut this.plan
+                            {
+                                Arc::make_mut(plan).clear_row_approvals(selected);
+                            }
                             this.fields.remove(&selected);
                         }
                         this.confirm = false;
@@ -1106,8 +1178,18 @@ impl ImportView {
                     &row.key
                 },
                 label("import-record"),
-                item.source_id.as_deref().unwrap_or("-")
+                redact(item.source_id.as_deref().unwrap_or("-"))
             ))
+            .when_some(match_reason(row), |panel, message| {
+                panel.child(div().text_color(rgb(MUTED)).child(message))
+            })
+            .when(row.identifier_conflict(), |panel| {
+                panel.child(
+                    div()
+                        .text_color(rgb(WARNING))
+                        .child(label("review-id-conflict")),
+                )
+            })
             .child(caption("import-links").child(format!(
                 " {}     {} {}",
                 item.attachments.len(),
@@ -1119,10 +1201,67 @@ impl ImportView {
                     .plan
                     .as_ref()
                     .is_some_and(|p| p.recheck_copy(selected, slot));
-                div()
+                let ask = self
+                    .plan
+                    .as_ref()
+                    .is_some_and(|p| p.requires_approval(selected, slot));
+                let approved = self
+                    .plan
+                    .as_ref()
+                    .is_some_and(|p| p.attachment_approved(selected, slot));
+                v_flex()
+                    .gap_1()
                     .text_color(rgb(MUTED))
-                    .child(path.clone())
+                    .child(redact(path).to_owned())
                     .when(verify, |item| item.child(caption("import-verify-copy")))
+                    .when(ask, |item| {
+                        item.child(
+                            h_flex()
+                                .gap_2()
+                                .child(
+                                    gpui_kit::component::checkbox::Checkbox::new((
+                                        "approve-pdf",
+                                        slot,
+                                    ))
+                                    .accessibility_label(format!(
+                                        "{} {}",
+                                        label("review-id-attach"),
+                                        redact(path)
+                                    ))
+                                    .disabled(
+                                        self.busy
+                                            || self.actions.get(selected) != Some(&Action::Keep),
+                                    )
+                                    .checked(approved)
+                                    .on_change(cx.listener(move |this, checked: &bool, _, cx| {
+                                        if this.busy
+                                            || this.selected != selected
+                                            || this.actions.get(selected) != Some(&Action::Keep)
+                                        {
+                                            return;
+                                        }
+                                        if let Some(plan) = &mut this.plan
+                                            && Arc::make_mut(plan)
+                                                .approve_attachment(selected, slot, *checked)
+                                                .is_err()
+                                        {
+                                            this.message = "import-stale";
+                                        }
+                                        this.confirm = false;
+                                        cx.notify();
+                                    })),
+                                )
+                                .child(
+                                    div()
+                                        .text_color(rgb(if approved { ACCENT } else { WARNING }))
+                                        .child(label(if approved {
+                                            "review-id-approved"
+                                        } else {
+                                            "review-id-attach"
+                                        })),
+                                ),
+                        )
+                    })
             }))
             .children(item.warnings.iter().map(|msg| {
                 div()
@@ -1173,7 +1312,7 @@ impl ImportView {
                         div()
                             .text_size(px(13.))
                             .text_color(rgb(MUTED))
-                            .child(text.clone()),
+                            .child(redact(text).to_owned()),
                     )
                 });
         }
@@ -1212,7 +1351,7 @@ impl ImportView {
                         div()
                             .text_size(px(13.))
                             .flex_shrink_0()
-                            .child(item.raw.clone()),
+                            .child(redact(&item.raw).to_owned()),
                     ),
             )
     }
@@ -1339,6 +1478,13 @@ impl ImportView {
             .gap_3()
             .child(div().text_color(rgb(MUTED)).truncate().child(summary))
             .child(self.counts.summary())
+            .when(self.counts.conflicts > 0, |panel| {
+                panel.child(div().text_color(rgb(WARNING)).child(format!(
+                    "{} {}",
+                    label("review-id-review-count"),
+                    self.counts.conflicts
+                )))
+            })
             .child(
                 h_flex()
                     .items_stretch()
@@ -1362,7 +1508,8 @@ impl ImportView {
                                             .outline()
                                             .disabled(self.busy)
                                             .on_click(cx.listener(|this, _, _, cx| {
-                                                if let Some(plan) = &this.plan {
+                                                if let Some(plan) = &mut this.plan {
+                                                    Arc::make_mut(plan).clear_approvals();
                                                     this.fields.clear();
                                                     this.actions = plan
                                                         .rows
@@ -1380,6 +1527,9 @@ impl ImportView {
                                             .disabled(self.busy)
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.actions.fill(Action::Skip);
+                                                if let Some(plan) = &mut this.plan {
+                                                    Arc::make_mut(plan).clear_approvals();
+                                                }
                                                 this.fields.clear();
                                                 this.confirm = false;
                                                 cx.notify();
@@ -1472,6 +1622,7 @@ struct Counts {
     review: usize,
     invalid: usize,
     missing: usize,
+    conflicts: usize,
 }
 
 impl Counts {
@@ -1549,6 +1700,7 @@ fn import_notice(
         ("import-review", summary.review),
         ("import-failed", summary.failed),
         ("import-missing", summary.missing),
+        ("review-id-held", summary.held),
         ("recovery36-skipped", summary.skipped),
         ("import-pending", summary.pending),
     ]
@@ -1619,9 +1771,38 @@ mod tests {
                 existing: 1,
                 invalid: 1,
                 review: 4,
-                missing: 5
+                missing: 5,
+                conflicts: 0
             }
         );
+    }
+
+    #[test]
+    fn held_pdfs_and_normalized_identifiers_are_visible_without_secrets()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let issues = Summary {
+            held: 1,
+            missing: 2,
+            ..Default::default()
+        };
+        let notice =
+            import_notice(&issues, false, Duration::ZERO, false, 2).ok_or("missing notice")?;
+        assert_eq!(notice.0, "import-issues");
+        assert!(notice.1.contains(&format!("{} 1", label("review-id-held"))));
+        let xml = "<record><title>Study</title><pmid>PMID: \u{ff10}123</pmid><doi>https://doi.org/10.1000/A?source=journal</doi></record>";
+        let mut work = reference_import::parse(Format::EndNoteXml, xml.as_bytes())?
+            .remove(0)
+            .work;
+        let values = fields(&work);
+        assert!(values.values().any(|value| value.contains("10.1000/a")));
+        assert!(values.values().any(|value| value.contains("0123")));
+        work.doi = Some("https://doi.org/10.1000/a?token=SECRET".into());
+        assert!(
+            fields(&work)
+                .values()
+                .all(|value| !value.contains("SECRET"))
+        );
+        Ok(())
     }
 
     #[test]

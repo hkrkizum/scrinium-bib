@@ -40,3 +40,11 @@ lookup-error	書誌を取得できません。通信環境を確認してから�
 lookup-not-found	該当する文献が見つかりません。識別子と送信先を確認してください。
 lookup-later	送信先が利用を制限しています。しばらく待ってから再試行してください。
 lookup-invalid	取得した書誌の形式，サイズ，件数，または識別子を確認できませんでした。登録は行っていません。
+review-id-held	確認待ちの PDF
+review-id-comparison	照合用
+review-id-private	認証情報を含むリンクは非表示
+review-id-matching	一致した識別子
+review-id-conflict	識別子が一致しません。「既存を保持」では編集内容を残し，下で承認した PDF だけを添付します。
+review-id-attach	保留中。確認してこの文献に添付する
+review-id-approved	この文献への添付を承認済み
+review-id-review-count	識別子が異なる文献があります。PDF の添付先を確認してください。該当件数
