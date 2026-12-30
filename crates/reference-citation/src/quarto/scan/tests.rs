@@ -577,7 +577,7 @@ fn detects_both_adjacent_citations_without_confusing_email_or_hyphenated_keys() 
         &path,
         concat!(
             "---\nbibliography: refs.json\n---\n",
-            "@alpha-@Unknown and @alpha-@{beta} and [@alpha-@beta].\n",
+            "@alpha-@Unknown and @alpha-@{beta} and [@alpha; -@beta].\n",
             "@alpha-beta, [-@known] a-@example.org `@a-@b` $@c-@d$ <!-- @x-@y --> @fig-a\n",
         ),
     )?;
@@ -660,5 +660,26 @@ fn never_confirm_a_truncated_multiline_locator() -> io::Result<()> {
         assert!(report.uncited.is_empty());
         assert!(report.occurrences.iter().all(|hit| hit.locator.is_none()));
     }
+    Ok(())
+}
+
+#[test]
+fn unseparated_bracketed_citations_preserve_evidence_but_require_review() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("paper.qmd");
+    fs::write(&path, "Intro\n[@alpha-@beta]\n[@later]")?;
+    let report = check(
+        std::slice::from_ref(&path),
+        &["alpha".into(), "uncited".into()],
+    );
+    assert_eq!(report.missing, ["beta", "later"]);
+    assert!(!report.complete());
+    assert!(report.uncited.is_empty());
+    assert_eq!(report.interrupted.get(&path), Some(&2));
+    fs::write(&path, "Intro\n[@alpha; -@beta]\n[@later]")?;
+    let fixed = check(&[path], &["alpha".into(), "uncited".into()]);
+    assert!(fixed.complete());
+    assert_eq!(fixed.uncited, ["uncited"]);
+    assert_eq!(fixed.missing, ["beta", "later"]);
     Ok(())
 }

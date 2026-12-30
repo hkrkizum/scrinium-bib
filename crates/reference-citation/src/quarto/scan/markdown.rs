@@ -15,6 +15,7 @@ pub(super) struct Document {
     skip: usize,
     display_math: bool,
     bracket: Option<Group>,
+    ambiguous_group: bool,
 }
 
 #[derive(Default)]
@@ -52,14 +53,18 @@ pub(super) fn body(
         }
         document.blocks.examples = index.blocks.examples;
     }
+    let mut ambiguous_line = None;
     for (index, (line, tail)) in lines() {
         document
             .line(line, tail, |key, fresh, locator| {
                 emit(index + 1, key, fresh, locator)
             })
             .map_err(|_| Some(index + 1))?;
+        if document.ambiguous_group {
+            ambiguous_line.get_or_insert(index + 1);
+        }
     }
-    document.finish().map_err(|_| None)
+    document.finish().map_err(|_| ambiguous_line)
 }
 
 impl Document {
@@ -70,6 +75,7 @@ impl Document {
             || self.raw.is_some()
             || self.include
             || self.display_math
+            || self.ambiguous_group
         {
             return Err(ErrorKind::InvalidData.into());
         }
@@ -211,6 +217,16 @@ impl Document {
                 if let Some(key) = key
                     && (self.bracket.is_some() || !self.blocks.examples.contains(key))
                 {
+                    // Quarto 1 and q2 can link different works for [@a-@b].
+                    // Retain both observations and the rest of the source, but
+                    // require a semicolon before certifying this group.
+                    if self.bracket.is_some()
+                        && prefix
+                            .strip_suffix('-')
+                            .is_some_and(|before| last_key == Some(before.len()))
+                    {
+                        self.ambiguous_group = true;
+                    }
                     last_key = Some(line.len() - rest.len());
                     let fresh = if key == "*" {
                         false
