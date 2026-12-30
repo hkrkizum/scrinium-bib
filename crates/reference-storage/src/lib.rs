@@ -15,7 +15,6 @@ mod migration;
 /// Portable citation keys and attachment naming.
 pub mod naming;
 mod predicates;
-mod reconcile;
 mod records;
 mod schema;
 mod search;

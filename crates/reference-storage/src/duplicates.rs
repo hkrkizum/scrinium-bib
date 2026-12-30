@@ -7,12 +7,11 @@ use crate::index::{contradictory, identifiers};
 use crate::{
     Result, SqliteStore, index,
     migration::check_schema,
-    reconcile,
     records::{read_records, replace_in},
     writers,
 };
 use reference_application::EditOutcome;
-use reference_domain::{Bibliography, Reference, ReferenceId};
+use reference_domain::{Bibliography, Reference, ReferenceId, reconcile};
 use rusqlite::{Transaction, params};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap};

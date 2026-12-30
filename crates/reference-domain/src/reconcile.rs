@@ -1,5 +1,5 @@
 //! Bibliography reconciliation shared by duplicate merges and import decisions.
-use reference_domain::{Author, Bibliography, ReferenceKind};
+use crate::{Author, Bibliography, ReferenceKind};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// One selectable field. Metadata indices refer to the unchanged incoming row.
@@ -47,12 +47,10 @@ pub struct Choice {
 
 /// The fields approved for one record.
 pub type Selection = BTreeSet<Field>;
-/// Explicit selections, keyed by zero-based preview row.
-pub type Selections = BTreeMap<usize, Selection>;
 
-pub(super) struct Projection {
-    pub(super) choices: Vec<Choice>,
-    pub(super) result: Bibliography,
+struct Projection {
+    choices: Vec<Choice>,
+    result: Bibliography,
 }
 
 fn corresponding(from: &[Author], to: &[Author], i: usize) -> Option<usize> {
@@ -90,11 +88,7 @@ fn singleton(name: &str) -> bool {
     )
 }
 
-pub(super) fn project(
-    old: &Bibliography,
-    new: &Bibliography,
-    selected: Option<&Selection>,
-) -> Projection {
+fn project(old: &Bibliography, new: &Bibliography, selected: Option<&Selection>) -> Projection {
     let mut result = old.clone();
     let mut choices = Vec::new();
     let mut take = |field, effect| {
@@ -161,7 +155,7 @@ pub(super) fn project(
         result.authors.clone_from(&new.authors);
     }
     // Build slots against the original destination so choosing one repeat
-    // does not change the meaning of other checkboxes.
+    // does not change the meaning of other selections.
     let mut slots = BTreeMap::new();
     for (i, m) in result.metadata.iter().enumerate() {
         slots
@@ -246,6 +240,44 @@ pub(super) fn project(
         }
     }
     Projection { choices, result }
+}
+
+/// List the changes available for this selection. Taking the incoming author
+/// order can make additional author-linked metadata available.
+pub fn choices(
+    current: &Bibliography,
+    incoming: &Bibliography,
+    selected: &Selection,
+) -> Vec<Choice> {
+    project(current, incoming, Some(selected)).choices
+}
+
+/// Select only fields that fill gaps without replacing or appending values.
+pub fn fill_blanks(current: &Bibliography, incoming: &Bibliography) -> Selection {
+    project(current, incoming, None)
+        .choices
+        .into_iter()
+        .filter(|choice| choice.effect == Effect::Fill)
+        .map(|choice| choice.field)
+        .collect()
+}
+
+/// Apply the entire selection or return None for empty or unavailable choices.
+pub fn apply(
+    current: &Bibliography,
+    incoming: &Bibliography,
+    selected: &Selection,
+) -> Option<Bibliography> {
+    if selected.is_empty() {
+        return None;
+    }
+    let projected = project(current, incoming, Some(selected));
+    let available = projected
+        .choices
+        .iter()
+        .filter(|choice| selected.contains(&choice.field))
+        .count();
+    (available == selected.len()).then_some(projected.result)
 }
 
 /// Enrich a work without replacing a supplied value, a note or an author list.

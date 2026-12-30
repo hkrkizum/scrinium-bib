@@ -14,7 +14,7 @@ use self::{
     plan::{CONFLICT, Input, digest},
     target::read_only,
 };
-pub use crate::reconcile::{Choice, Effect, Field, Selection, Selections, fill_missing};
+pub use reference_domain::reconcile::{Choice, Effect, Field, Selection, fill_missing};
 
 use crate::{
     AttachmentRole, Result, SqliteStore, StorageError,
@@ -30,6 +30,9 @@ use std::{
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
 };
+
+/// Explicit selections, keyed by zero-based preview row.
+pub type Selections = std::collections::BTreeMap<usize, Selection>;
 
 /// Counters for a completed, cancelled or interrupted batch.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
