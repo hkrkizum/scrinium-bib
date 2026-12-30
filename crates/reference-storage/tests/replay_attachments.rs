@@ -89,3 +89,86 @@ fn same_relative_pdf_path_after_consolidation_does_not_prove_matching_contents()
     assert_eq!(fs::read(&recovered[0].path)?, second);
     Ok(())
 }
+
+#[test]
+fn replay_after_partial_restore_requires_the_original_pdf_even_after_another_backup()
+-> Result<(), Box<dyn std::error::Error>> {
+    use reference_domain::ReferenceId;
+    use reference_storage::RestoreOptions;
+
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let db = root.join("library.sqlite3");
+    let store = SqliteStore::open(&db)?;
+    let xml = root.join("input.xml");
+    fs::write(
+        &xml,
+        r#"<xml><records><record>
+        <rec-number>1</rec-number><ref-type name="Journal Article"/>
+        <titles><title>Study</title></titles>
+        <urls><pdf-urls><url>internal-pdf://paper.pdf</url></pdf-urls></urls>
+        </record></records></xml>"#,
+    )?;
+    let pdf = root.join("paper.pdf");
+    let original = b"%PDF-1.7 original";
+    fs::write(&pdf, original)?;
+    let apply = |path: &std::path::Path, action| -> Result<_, Box<dyn std::error::Error>> {
+        let plan = transfer::preview(path, &xml, Format::EndNoteXml, "A", Some(root))?;
+        assert_eq!(
+            plan.rows[0].status,
+            if action == Action::Insert {
+                Status::New
+            } else {
+                Status::Existing
+            }
+        );
+        let result = transfer::apply(path, &plan, &[action], &AtomicBool::new(false), |_| {})?;
+        Ok((result.attached, result.missing))
+    };
+    assert_eq!(apply(&db, Action::Insert)?, (1, 0));
+    let work = ReferenceId(1);
+    let before = &store.attachments(work)?[0];
+    let full = root.join("full");
+    store.full_backup(&full, false, |_, _| {})?;
+    let auto = root.join("automatic");
+    store.automatic_backup(&auto)?;
+    fs::remove_file(&before.path)?;
+    let partial = RestoreOptions {
+        allow_partial: true,
+        ..Default::default()
+    };
+    let dest = root.join("first");
+    let restored = SqliteStore::restore_snapshot(&auto, &dest, &partial)?;
+    fs::write(&pdf, b"%PDF-1.7 unrelated")?;
+    assert_eq!(apply(&restored.database, Action::Keep)?, (0, 1));
+    let first = SqliteStore::open_existing(&restored.database)?;
+    let file = &first.attachments(work)?[0];
+    assert!(file.missing && file.path.as_os_str().is_empty());
+    assert_eq!(file.sha256, before.sha256);
+    assert_eq!(first.review_backup()?.missing()[0].sha256, before.sha256);
+    let snapshot = root.join("partial");
+    first.full_backup(&snapshot, true, |_, _| {})?;
+    assert_eq!(SqliteStore::verify_backup(&snapshot)?.missing, 1);
+    let second = SqliteStore::restore_snapshot(&snapshot, &root.join("second"), &partial)?;
+    assert_eq!(apply(&second.database, Action::Keep)?, (0, 1));
+    fs::write(&pdf, original)?;
+    assert_eq!(apply(&second.database, Action::Keep)?, (1, 0));
+    let reopened = SqliteStore::open_existing(second.database)?;
+    let recovered = &reopened.attachments(work)?[0];
+    assert_eq!(recovered.id, before.id);
+    assert_eq!(fs::read(&recovered.path)?, original);
+    assert_eq!(reopened.full_backup_preflight()?.missing, 0);
+
+    // A later rescue archive can supply the bytes even without a live path.
+    let rescue = RestoreOptions {
+        rescue: Some(full),
+        ..Default::default()
+    };
+    let all = SqliteStore::restore_snapshot(&snapshot, &root.join("all"), &rescue)?;
+    assert_eq!((all.missing, all.managed), (0, 1));
+    assert_eq!(
+        fs::read(&SqliteStore::open_existing(all.database)?.attachments(work)?[0].path)?,
+        original
+    );
+    Ok(())
+}

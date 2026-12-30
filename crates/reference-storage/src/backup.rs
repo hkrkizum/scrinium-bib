@@ -206,8 +206,10 @@ fn copy_contents(
     let target_files = sibling(&staged_db, ".files");
     fs::create_dir(&target_files)?;
     let mut missing = Vec::new();
-    let mut query =
-        tx.prepare("SELECT mode,path,sha256,id,work_id,name FROM attachments ORDER BY work_id,id")?;
+    let digest = crate::attachments::missing::digest_column(&tx)?;
+    let mut query = tx.prepare(&format!(
+        "SELECT mode,path,{digest},id,work_id,name FROM attachments a ORDER BY work_id,id"
+    ))?;
     let mut rows = query.query([])?;
     while let Some(row) = rows.next()? {
         let path: Option<String> = row.get(1)?;
@@ -223,7 +225,7 @@ fn copy_contents(
                 manifest.managed += 1;
                 continue;
             }
-            ("managed", None, None) => manifest.unresolved += 1,
+            ("managed", None, _) => manifest.unresolved += 1,
             ("external", Some(name), Some(expected_hash)) => {
                 let file = Path::new(&name);
                 local_path(file)?;

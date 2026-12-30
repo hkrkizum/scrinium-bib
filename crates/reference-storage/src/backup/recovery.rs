@@ -11,7 +11,7 @@ use rusqlite::{Connection, OpenFlags, config::DbConfig, params};
 use sha2::{Digest, Sha256};
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
-use crate::attachments::{digest, local_path, relative_source};
+use crate::attachments::{digest, local_path, missing, relative_source};
 use crate::backup::{
     BackupReport, BackupReview, BackupStats, DATABASE, MANIFEST, MissingPdf, RestoreOptions,
     catalog::{Catalog, Pdf},
@@ -174,6 +174,9 @@ impl Archive {
                          origin=coalesce(origin, 'backup-missing:' || id) WHERE id=?1",
                         [pdf.id],
                     )?;
+                    if let Some(hash) = &pdf.sha256 {
+                        missing::remember(&tx, pdf.id, hash)?;
+                    }
                 }
                 continue;
             };
@@ -189,18 +192,22 @@ impl Archive {
             }
             stats.managed += 1;
             if commit {
-                let name = if pdf.external {
+                // Recovered links and earlier partial restores have no
+                // managed token to reuse. Allocate one in this new library.
+                let new_path = pdf.external || pdf.original.is_none();
+                let name = if new_path {
                     // Unique per attachment, even for repeated identical PDFs.
                     format!("pdf-{:024x}.pdf", pdf.id)
                 } else {
                     pdf.original.as_ref().ok_or(Snapshot)?.clone()
                 };
                 copy_checked(&file, &managed.join(&name), hash)?;
-                if pdf.external {
+                if new_path {
                     tx.execute(
-                        "UPDATE attachments SET mode='managed',path=?1 WHERE id=?2",
-                        params![name, pdf.id],
+                        "UPDATE attachments SET mode='managed',path=?1,sha256=?2 WHERE id=?3",
+                        params![name, hash, pdf.id],
                     )?;
+                    missing::forget(&tx, pdf.id)?;
                 }
             }
         }

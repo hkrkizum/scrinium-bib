@@ -15,6 +15,7 @@ use crate::StorageError::Attachment as Invalid;
 use crate::{Result, SqliteStore, StorageError, check_schema};
 
 mod audit;
+pub(crate) mod missing;
 pub use self::audit::{AttachmentAudit, AttachmentHealth, AttachmentMatch};
 
 /// Purpose of a PDF within a work.
@@ -75,7 +76,7 @@ pub struct Attachment {
     pub path: PathBuf,
     /// No usable local file is available.
     pub missing: bool,
-    /// SHA-256 when last copied or linked.
+    /// SHA-256 when last copied or linked, even after partial recovery.
     pub sha256: Option<String>,
 }
 
@@ -328,6 +329,7 @@ fn cleanup(tx: &Transaction<'_>) -> Result<()> {
 
 /// A writer lock excludes concurrent publishers while cleaning incomplete copies.
 pub(super) fn recover(tx: &Transaction<'_>) -> Result<()> {
+    missing::installed(tx)?;
     let pending = staging_dir(tx)?;
     if local_entry(&pending)?.is_some() {
         for entry in fs::read_dir(pending)? {
@@ -351,9 +353,10 @@ pub(super) fn recover(tx: &Transaction<'_>) -> Result<()> {
 }
 
 fn load(db: &Connection, id: i64) -> Result<Attachment> {
-    let mut query = db.prepare(
-        "SELECT work_id, name, role, mode, path, sha256, origin FROM attachments WHERE id=?1",
-    )?;
+    let digest = missing::digest_column(db)?;
+    let mut query = db.prepare(&format!(
+        "SELECT work_id, name, role, mode, path, {digest}, origin FROM attachments a WHERE id=?1"
+    ))?;
     let mut rows = query.query([id])?;
     let row = rows.next()?.ok_or(Invalid)?;
     read_attachment(db, id, row)
@@ -460,13 +463,14 @@ impl SqliteStore {
     }
 
     fn review(&self, include_all: bool) -> Result<Vec<AttachmentReview>> {
-        let mut query = self.db.prepare(
-            "SELECT a.work_id, a.name, a.role, a.mode, a.path, a.sha256,
+        let digest = missing::digest_column(&self.db)?;
+        let mut query = self.db.prepare(&format!(
+            "SELECT a.work_id, a.name, a.role, a.mode, a.path, {digest},
                     a.id, w.citation_key, t.work_id IS NOT NULL, a.origin
              FROM attachments a JOIN works w ON w.id=a.work_id
              LEFT JOIN trash t ON t.work_id=w.id
-             ORDER BY w.citation_key, a.id",
-        )?;
+             ORDER BY w.citation_key, a.id"
+        ))?;
         let mut rows = query.query([])?;
         let mut review = Vec::new();
         while let Some(row) = rows.next()? {
@@ -484,10 +488,11 @@ impl SqliteStore {
 
     /// List all associations, including missing files.
     pub fn attachments(&self, work: ReferenceId) -> Result<Vec<Attachment>> {
-        let mut query = self.db.prepare(
-            "SELECT work_id, name, role, mode, path, sha256, id, origin
-             FROM attachments WHERE work_id=?1 ORDER BY id",
-        )?;
+        let digest = missing::digest_column(&self.db)?;
+        let mut query = self.db.prepare(&format!(
+            "SELECT work_id, name, role, mode, path, {digest}, id, origin
+             FROM attachments a WHERE work_id=?1 ORDER BY id"
+        ))?;
         let mut rows = query.query([work.0])?;
         let mut items = Vec::new();
         while let Some(row) = rows.next()? {
@@ -734,6 +739,7 @@ impl SqliteStore {
         };
         let id = if let Some(id) = replacing {
             queue_managed_copy(&tx, id)?;
+            missing::forget(&tx, id)?;
             if tx.execute(
                 "UPDATE attachments SET path=?2,sha256=?3 WHERE id=?1 AND work_id=?4",
                 params![id, path, sha, work.0],
