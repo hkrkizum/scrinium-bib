@@ -1,5 +1,7 @@
 """Check manuscript declarations, key occurrences and repair without writing."""
 
+import time
+
 
 def exercise_scan(desktop, bibliography):
     folder = bibliography.parent
@@ -20,10 +22,29 @@ def exercise_scan(desktop, bibliography):
         # warning, not orange subpixel antialiasing on a filename.
         return any(red - green > 125 for red, green in zip(rgb[::3], rgb[1::3]))
 
+    def open_panel(y, ready, description):
+        # A closing overlay can still receive pointer events after the first
+        # undimmed frame. Only retry the launcher on the project tab, never
+        # inside the next dialog or after entering text.
+        retry_after = 0.0
+
+        def opened():
+            nonlocal retry_after
+            if desktop.toolbar_background() != toolbar:
+                return ready()
+            if (
+                time.monotonic() >= retry_after
+                and min(desktop.pixels(1370, y - 7, 64, 14)) < 100
+            ):
+                desktop.click(1390, y)
+                retry_after = time.monotonic() + 1
+            return False
+
+        desktop.wait(description, opened)
+
     def scan(paths):
-        desktop.click(1390, 181)
-        desktop.wait(
-            "chapter input", lambda: min(desktop.pixels(435, 367, 120, 14)) < 90
+        open_panel(
+            181, lambda: min(desktop.pixels(435, 367, 120, 14)) < 90, "chapter input"
         )
         desktop.copy(paths)
         desktop.key("ctrl+a", "ctrl+v")
@@ -63,9 +84,8 @@ def exercise_scan(desktop, bibliography):
     copy_row(467, "ridge")
     dismiss()
 
-    desktop.click(1390, 211)
-    desktop.wait(
-        "repair candidates", lambda: min(desktop.pixels(440, 353, 80, 15)) < 90
+    open_panel(
+        211, lambda: min(desktop.pixels(440, 353, 80, 15)) < 90, "repair candidates"
     )
     desktop.click(482, 360)
     desktop.wait("lookup result", lambda: min(desktop.pixels(1098, 346, 64, 15)) < 90)
