@@ -2,7 +2,7 @@
 
 Scrinium Bib は，論文や書籍の書誌情報と PDF を手元の PC で管理する，Windows・Linux 向けの文献管理アプリです。Word・LibreOffice Writer では原稿を保存するたびに引用と文献一覧を確認でき，Quarto では引用をコピーするとプロジェクトの書誌が更新されます。
 
-[配布版をダウンロード](https://github.com/hkrkizum/scrinium-bib/releases/latest) · [利用者向けマニュアル](docs/README.md) · [開発に参加する](docs/development-ja.md) · [不具合の報告・機能の提案](https://github.com/hkrkizum/scrinium-bib/issues)
+[配布版をダウンロード](https://github.com/hkrkizum/scrinium-bib/releases/latest) · [はじめての Scrinium Bib](docs/getting-started-ja.md) · [マニュアル一覧](docs/README.md) · [開発に参加する](docs/development-ja.md) · [不具合の報告・機能の提案](https://github.com/hkrkizum/scrinium-bib/issues)
 
 > このページは v0.10.2 向けです。[v0.9.0 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.9.0/docs)には旧 Writer 拡張機能の手順があります。旧拡張で挿入した引用は自動変換されません。[更新前の注意点](docs/distribution-ja.md#旧版からの更新)をご確認ください。
 
@@ -22,6 +22,8 @@ PDF ビューアーと原稿プレビューは本体に組み込まれていま�
 Linux 版はキーボード処理を内蔵しています。実行には glibc 2.35 以降，システムの XCB と描画環境を使います。[Ubuntu・WSL2 の起動手順](docs/distribution-ja.md#linux)を確認してください。
 
 ## 最初の文献を登録して引用する
+
+[画面を見ながら練習する](docs/getting-started-ja.md)ときは，見本の論文「森林の観察」を使えます。手入力と [BibTeX ファイルの取込](docs/getting-started-ja.md#ファイルから試す)のどちらでも，参考文献を 1 件コピーするところまで試せます。
 
 1. 起動画面で「新規作成」を選び，ライブラリの保存場所を指定して「作成して開く」を押します。
 2. 「文献を登録」で表題を入力し，「登録する」を押します。引用キーを空欄にすると自動生成されます。手元の文献データは「取込」から[まとめて登録](docs/library-guide-ja.md)できます。

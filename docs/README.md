@@ -1,8 +1,16 @@
 # Scrinium Bib マニュアル
 
-このマニュアルは v0.10.2 向けです。初めて使う場合は，[配布版を入手して起動](distribution-ja.md)し，[文献を 1 件登録して引用](../README.md#最初の文献を登録して引用する)します。更新する場合は，[旧版からの変更点](distribution-ja.md#旧版からの更新)を確認してください。
+このマニュアルは v0.10.2 向けです。[配布版の入手と起動](distribution-ja.md) · [旧版からの更新](distribution-ja.md#旧版からの更新)
 
 [v0.9.0 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.9.0/docs) · [v0.9.0 の Writer 拡張機能](https://github.com/hkrkizum/scrinium-bib/blob/v0.9.0/docs/writer-ja.md)
+
+## はじめて使う
+
+[はじめての Scrinium Bib](getting-started-ja.md) では，架空の論文「森林の観察」を使い，登録から引用までを画面付きで案内します。手元に論文や PDF がなくても始められます。
+
+1. [ライブラリを作る](getting-started-ja.md#ライブラリを作る) → [手入力またはファイルから登録する](getting-started-ja.md#文献を登録する)
+2. [登録した論文を検索し，参考文献をメモ帳に貼り付ける](getting-started-ja.md#参考文献をコピーする)
+3. [Word・Writer で仮引用を整形する](getting-started-ja.md#word-と-writer-で引用する) または [Quarto で書誌を自動更新する](getting-started-ja.md#quarto-で引用する)
 
 ## 原稿に引用を入れる
 

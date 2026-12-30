@@ -2,6 +2,8 @@
 
 Quarto，Word，LibreOffice Writer で論文を書くときは，最初に画面上部の「執筆先」を設定します。一覧で文献を選び，Ctrl+Shift+C で引用をコピーして，本文に貼り付けてください。
 
+[見本文献で試す](getting-started-ja.md) · [コピーした文字列の違いを確認する](getting-started-ja.md#原稿に引用を入れる)
+
 | したいこと | 使う機能 |
 | --- | --- |
 | 研究テーマ別に候補を集める | [コレクションとタグ](library-guide-ja.md) |
