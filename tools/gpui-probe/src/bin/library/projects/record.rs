@@ -2,6 +2,7 @@
 mod evidence;
 use self::evidence::Evidence;
 mod portable;
+mod receipts;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -286,5 +287,5 @@ pub(crate) fn rendered(
 ) -> Outcome<impl FnOnce(&Path) -> Outcome<()> + use<>> {
     let snapshot = capture(db, p, Style::default(), &[], false)?;
     let revision = revision.clone();
-    Ok(move |path: &Path| evidence::remember(&evidence::receipts(), &snapshot, path, &revision))
+    Ok(move |path: &Path| receipts::remember(&evidence::receipts(), &snapshot, path, &revision))
 }

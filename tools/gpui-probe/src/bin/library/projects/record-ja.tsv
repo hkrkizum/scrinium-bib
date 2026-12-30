@@ -54,3 +54,5 @@ record-generated	生成物
 record-gaps	照合できない項目があります。要確認の項目を点検してください。
 record-required	Quarto の章を選んでください。章を指定しない場合は作業用として保存できます。
 record-hide-names	章名を番号に置換
+record-ambiguous	同じ内容を生成した出力設定が複数あります。適用条件は未確定です。候補数
+record-receipt-old	旧形式の出力履歴には整形に使った文献の情報が不足しています。適用条件は確認できません。

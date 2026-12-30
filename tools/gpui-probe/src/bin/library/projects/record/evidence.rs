@@ -1,10 +1,8 @@
 //! Evidence for one selected submission, separate from local defaults and write permissions.
 use super::*;
-use reference_word_docx::review::Revision;
 use sha2::{Digest, Sha256};
-use std::{fs, io::Write};
 
-fn hash(bytes: &[u8]) -> String {
+pub(super) fn hash(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -25,18 +23,11 @@ pub(super) struct Evidence {
     pub conflicts: Vec<String>,
     pub output_sha256: Option<String>,
     pub effective: Option<Style>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt: Option<receipts::Match>,
     pub metadata_warning: bool,
     pub external_sha256: Option<String>,
     pub working: bool,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Receipt {
-    source: String,
-    output: String,
-    references: String,
-    style: Style,
 }
 
 impl Evidence {
@@ -57,6 +48,10 @@ impl Evidence {
                 .chain(&self.conflicts)
                 .all(|k| quarto::valid_key(k))
             && self
+                .receipt
+                .as_ref()
+                .is_none_or(|r| self.output_sha256.is_some() && r.valid(self.effective.as_ref()))
+            && self
                 .effective
                 .as_ref()
                 .is_none_or(|style| style.valid() && self.output_sha256.is_some())
@@ -68,7 +63,7 @@ impl Evidence {
 }
 
 impl Snapshot {
-    fn references_digest(&self) -> Outcome<String> {
+    pub(super) fn references_digest(&self) -> Outcome<String> {
         Ok(hash(
             &serde_json::to_vec(&(&self.entries, &self.syntax)).map_err(|_| BAD)?,
         ))
@@ -79,29 +74,21 @@ impl Snapshot {
         if sha == self.target_sha256 || self.evidence.sources.iter().any(|(_, s)| s == &sha) {
             return Err("record-output-error");
         }
-        let receipt = crate::config::legacy_text(&root.join(format!("{sha}.json")), 32 * 1024)
-            .map_err(|_| BAD)?
-            .and_then(|s| serde_json::from_str::<Receipt>(&s).ok());
         let is_doc = store::ProjectFormat::manuscript(file).is_some();
         if is_doc {
             self.evidence.metadata_warning |= crate::word_documents::inspect_privacy(file)
                 .map_or(true, |result| result.is_some());
         }
-        if !matches!(self.format, store::ProjectFormat::Quarto(_))
-            && let Some(saved) = receipt
-        {
-            if saved.output != sha
-                || saved.source != self.target_sha256
-                || saved.references != self.references_digest()?
-                || !saved.style.valid()
-            {
-                return Err("record-output-error");
-            }
-            self.evidence.effective = Some(saved.style);
-        }
+        let (receipt, effective) = if matches!(self.format, store::ProjectFormat::Quarto(_)) {
+            (None, None)
+        } else {
+            receipts::lookup(root, &sha, self)?
+        };
         if store::fingerprint(file)? != sha {
             return Err(CHANGED);
         }
+        self.evidence.receipt = receipt;
+        self.evidence.effective = effective;
         self.evidence.output_sha256 = Some(sha);
         Ok(())
     }
@@ -162,6 +149,9 @@ impl Snapshot {
         } else {
             lines.push(label("record-not-rendered").into());
         }
+        if let Some(receipt) = &ev.receipt {
+            receipt.describe(&mut lines);
+        }
         if let Some(sha) = &ev.output_sha256 {
             lines.push(format!("SHA-256  {sha}"));
         }
@@ -171,34 +161,4 @@ impl Snapshot {
 
 pub(super) fn receipts() -> PathBuf {
     crate::config::config_dir().join("submission-receipts")
-}
-
-// Store only checksums and the actual style. No local paths or private source text.
-pub(super) fn remember(
-    root: &Path,
-    snapshot: &Snapshot,
-    destination: &Path,
-    revision: &Revision,
-) -> Outcome<()> {
-    let receipt = Receipt {
-        source: snapshot.target_sha256.clone(),
-        output: store::fingerprint(destination)?,
-        references: snapshot.references_digest()?,
-        style: Style {
-            id: revision.id.clone(),
-            revision: revision.revision.clone(),
-            locale: revision.locale.clone(),
-        },
-    };
-    if !receipt.style.valid() {
-        return Err(BAD);
-    }
-    fs::create_dir_all(root).map_err(|_| WRITE)?;
-    let mut temp = tempfile::NamedTempFile::new_in(root).map_err(|_| WRITE)?;
-    temp.write_all(&serde_json::to_vec(&receipt).map_err(|_| BAD)?)
-        .map_err(|_| WRITE)?;
-    temp.as_file().sync_all().map_err(|_| WRITE)?;
-    temp.persist(root.join(format!("{}.json", receipt.output)))
-        .map_err(|_| WRITE)?;
-    Ok(())
 }

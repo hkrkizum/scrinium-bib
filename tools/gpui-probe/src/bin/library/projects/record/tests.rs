@@ -220,7 +220,7 @@ fn link_copy_by_actual_bytes_and_revision_without_storing_paths() -> Test {
             revision: "2".into(),
             locale: "ja-JP".into(),
         };
-        evidence::remember(dir.path(), &snap, &out, &actual)?;
+        receipts::remember(dir.path(), &snap, &out, &actual)?;
         let mut verified = snap.clone();
         verified.associate(dir.path(), &out)?;
         assert_eq!(
@@ -235,5 +235,98 @@ fn link_copy_by_actual_bytes_and_revision_without_storing_paths() -> Test {
         snap.associate(dir.path(), &out)?;
         assert!(snap.evidence.effective.is_none());
     }
+    Ok(())
+}
+
+fn manuscript_record() -> Snapshot {
+    Snapshot {
+        schema: VERSION.into(),
+        saved: 1,
+        name: "Article".into(),
+        target: "paper.odt".into(),
+        target_sha256: "a".repeat(64),
+        format: store::ProjectFormat::Odt,
+        syntax: Syntax::Pandoc,
+        style: Style::default(),
+        entries: vec![Entry {
+            key: "alpha".into(),
+            csl: serde_json::json!({"id":"alpha","title":"Publication"}),
+        }],
+        external: Vec::new(),
+        positions: Some(vec![Position {
+            source: "paper.odt".into(),
+            line: 1,
+            ordinal: Some(1),
+            key: "alpha".into(),
+            page: None,
+        }]),
+        evidence: Evidence::default(),
+    }
+}
+
+#[test]
+fn identical_output_bytes_do_not_override_another_source_or_language() -> Test {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join("receipts");
+    let file = dir.path().join("first.odt");
+    let copy = dir.path().join("second.odt");
+    std::fs::write(&file, b"same content")?;
+    std::fs::copy(&file, &copy)?;
+    let a = manuscript_record();
+    let mut b = a.clone();
+    b.target_sha256 = "b".repeat(64);
+    let revision = |locale: &str| reference_word_docx::review::Revision {
+        id: "apa".into(),
+        revision: "2".into(),
+        locale: locale.into(),
+    };
+    let inspect = |source: &Snapshot| -> Outcome<Snapshot> {
+        let mut fresh = source.clone();
+        fresh.associate(&root, &file)?;
+        Ok(fresh)
+    };
+    receipts::remember(&root, &a, &file, &revision("en-US"))?;
+    receipts::remember(&root, &b, &copy, &revision("en-GB"))?;
+    assert_eq!(inspect(&a)?.evidence.effective.ok_or(BAD)?.locale, "en-US");
+    assert_eq!(inspect(&b)?.evidence.effective.ok_or(BAD)?.locale, "en-GB");
+    receipts::remember(&root, &a, &copy, &revision("en-US"))?;
+    assert!(inspect(&a)?.evidence.effective.is_some());
+    receipts::remember(&root, &a, &copy, &revision("en-GB"))?;
+    let mut ambiguous = inspect(&a)?;
+    assert!(ambiguous.evidence.effective.is_none());
+    let report = ambiguous.summary();
+    assert!(report.contains(label("record-ambiguous")));
+    assert!(report.contains("en-US") && report.contains("en-GB"));
+    assert_eq!(inspect(&b)?.evidence.effective.ok_or(BAD)?.locale, "en-GB");
+    let saved = dir.path().join("review.json");
+    ambiguous.save(&saved)?;
+    assert_eq!(Snapshot::load(&saved)?.summary(), report);
+    assert!(!std::fs::read_to_string(&saved)?.contains("first.odt"));
+    std::fs::write(&copy, b"external content")?;
+    ambiguous.associate(&root, &copy)?;
+    assert!(!ambiguous.summary().contains(label("record-ambiguous")));
+    Ok(())
+}
+
+#[test]
+fn old_receipts_lacking_render_inputs_cannot_confirm_a_style() -> Test {
+    let dir = tempfile::tempdir()?;
+    let mut source = manuscript_record();
+    let file = dir.path().join("copy.odt");
+    std::fs::write(&file, b"same content")?;
+    let sha = store::fingerprint(&file)?;
+    let receipt = serde_json::json!({
+        "source":source.target_sha256,
+        "references":"b".repeat(64),
+        "output":sha,
+        "style":{"id":"apa","revision":"2","locale":"en-US"}
+    });
+    std::fs::write(
+        dir.path().join(format!("{sha}.json")),
+        serde_json::to_vec(&receipt)?,
+    )?;
+    source.associate(dir.path(), &file)?;
+    assert!(source.evidence.effective.is_none());
+    assert!(source.summary().contains(label("record-receipt-old")));
     Ok(())
 }

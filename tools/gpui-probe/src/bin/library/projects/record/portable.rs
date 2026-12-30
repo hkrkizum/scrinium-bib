@@ -13,7 +13,7 @@ const LIMIT: u64 = 8 * 1024 * 1024;
 pub(super) const VERSION: &str = "scrinium-project-2";
 const LEGACY: &str = "scrinium-project-1";
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Style {
     pub(super) id: String,
@@ -330,7 +330,10 @@ impl Snapshot {
             if a.external_sha256 != b.external_sha256 && old.external == self.external {
                 lines.push(label("record-external").into());
             }
-            if a.output_sha256 != b.output_sha256 || a.effective != b.effective {
+            if a.output_sha256 != b.output_sha256
+                || a.effective != b.effective
+                || a.receipt != b.receipt
+            {
                 lines.push(label("record-effective").into());
             }
             if a.conflicts != b.conflicts
