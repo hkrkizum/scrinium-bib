@@ -57,3 +57,28 @@ fn unknown_type_and_missing_end_marker_are_flagged_without_guessing() -> Result<
     );
     Ok(())
 }
+
+#[test]
+fn hyphenated_terms_continue_an_abstract_without_opening_or_ending_tags() -> Result<(), ParseError>
+{
+    let first = "TY  - JOUR\nTI  - Study\nAB  - Change in\nIL-6 levels\nER-positive disease\nTNF-alpha\nKW - marker\nER  -\n";
+    let input = format!("{first}TY - BOOK\nTI - Second\nER -");
+    let rows = parse(Format::Ris, input.as_bytes())?;
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].raw, first);
+    assert_eq!(
+        rows[0].work.abstract_text.as_deref(),
+        Some("Change in IL-6 levels ER-positive disease TNF-alpha")
+    );
+    assert_eq!(values(&rows[0], "keyword"), ["marker"]);
+    assert_eq!(rows[1].work.title, "Second");
+    Ok(())
+}
+
+#[test]
+fn compact_ris_exports_selected_by_the_record_header_remain_readable() -> Result<(), ParseError> {
+    let rows = parse(Format::Ris, b"TY-JOUR\nTI-Title\nAB-Example\nER-")?;
+    assert_eq!(rows[0].work.title, "Title");
+    assert_eq!(rows[0].work.abstract_text.as_deref(), Some("Example"));
+    Ok(())
+}
