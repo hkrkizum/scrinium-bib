@@ -9,3 +9,5 @@ feedback-opened	画面を開きました
 feedback-copy-failed	コピーできる引用キーがありません
 feedback-save-blocked	入力を確定してから保存してください
 feedback-open-failed	画面を開けませんでした
+feedback-edit-pending	別の文献を編集中です。「編集に戻る」で保存またはキャンセルしてください。
+feedback-edit-composing	入力中の文字を確定してから，編集に移ってください。
