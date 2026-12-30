@@ -147,21 +147,21 @@ Linux ではパッケージ作成時に，Windows では Actions の Windows ラ
 
 ## リリースを公開する
 
-[Build ワークフロー](../.github/workflows/build.yml)は Ubuntu 24.04 で `QA-full`，`library:check`，[画面の E2E](development-ja.md#実際のウィンドウで一連の操作を検査する)を順に実行します。Linux 版は実際の配布ファイルを Ubuntu 22.04・24.04 のコンテナに渡します。どちらも `libxkbcommon-x11.so.0` がない状態で，初回画面を表示して Esc で終了するまでを[検査](../tests/test_linux_startup.py)します。Windows 版は `windows-2025` で検査します。
+[Build ワークフロー](../.github/workflows/build.yml)の全検査では，Ubuntu 24.04 で `QA-full`，`library:check`，[画面の E2E](development-ja.md#実際のウィンドウで一連の操作を検査する)を順に実行します。並行して Windows・Linux 版をビルドします。Linux 版は実際の配布ファイルを Ubuntu 22.04・24.04 のコンテナに渡し，どちらも `libxkbcommon-x11.so.0` がない状態で，初回画面を表示して Esc で終了するまでを[検査](../tests/test_linux_startup.py)します。Windows 版は `windows-2025` で検査します。
 
 | 実行のきっかけ | コードと画面の検査 | 配布物の作成と検査 | GitHub Releases で公開 |
 | --- | --- | --- | --- |
-| 開発ブランチへの push | 実施 | なし | なし |
-| プルリクエスト | 実施 | Linux 版のみ | なし |
-| `main` への push，手動実行 | 実施 | 実施 | なし |
+| 開発ブランチへの push | PR を作成・更新したときに実施 | 同左 | なし |
+| プルリクエスト，`main` への push | [変更範囲に応じて選択](development-ja.md#github-actions-の検査範囲) | 全検査のときに両 OS | なし |
+| 手動実行（既定） | 実施 | 両 OS | なし |
 | `v` で始まるタグの push | 実施 | 実施 | すべての検査に合格した場合のみ |
 
-**タグを付けずに配布候補を試す場合**は，[Actions の Build](https://github.com/hkrkizum/scrinium-bib/actions/workflows/build.yml) で「Run workflow」から対象ブランチを選びます。成果物は `scrinium-bib-windows-x64` と `scrinium-bib-linux-x64` で，保存期間は 14 日間です。ダウンロードした外側の ZIP を展開すると，OS ごとのアーカイブと `.sha256` が入っています。
+**タグを付けずに配布候補を試す場合**は，[Actions の Build](https://github.com/hkrkizum/scrinium-bib/actions/workflows/build.yml) で「Run workflow」から対象ブランチを選び，直前のコミットだけを調べる選択肢はオフのまま実行します。成果物は `scrinium-bib-windows-x64` と `scrinium-bib-linux-x64` で，保存期間は 14 日間です。ダウンロードした外側の ZIP を展開すると，OS ごとのアーカイブと `.sha256` が入っています。
 
 ### 検証済みのコミットにタグを付ける
 
 1. 開発ブランチで [dist-workspace.toml](../dist-workspace.toml) の `[package].version` を更新し，`mise run dist:plan` を実行します。配布バージョンはデスクトップ用クレートのバージョンと独立しています。
-2. [プルリクエスト](development-ja.md#プルリクエストを作成する)を通して `main` にマージします。`main` で Build が成功し，両 OS の配布物を確認できたコミットの SHA を控えます。
+2. [プルリクエスト](development-ja.md#プルリクエストを作成する)を通して `main` にマージします。対象の `main` で配布ジョブが省略された場合は，手動で全検査を実行してください。両 OS の配布物を確認できたコミットの SHA を控えます。
 3. Nushell で次を実行し，検証したコミットの SHA を入力します。タグ名はそのコミットの配布バージョンから取得します。実行前に，その版が未公開であることを確認してください。
 
 ```nu

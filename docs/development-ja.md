@@ -75,7 +75,7 @@ direnv も同じスクリプトで作った flake を使います。nix-direnv �
 
 [開発規約](../AGENTS.md) に沿って作業ブランチを作成し，先に失敗するテストか再現手順を用意します。テストデータには架空の文献を使ってください。
 
-**`QA-full` だけでは GUI と PDF のテストや画面操作の E2E は実行されません。** [GitHub Actions の Build](../.github/workflows/build.yml) の checks ジョブと同じ検査を行うには，デスクトップ用シェルで次の順に実行します。CI では日本語 PDF の検査用に `fonts-noto-cjk` もインストールします。
+**`QA-full` だけでは GUI と PDF のテストや画面操作の E2E は実行されません。** [GitHub Actions の Build](../.github/workflows/build.yml) で全検査を選んだときの checks ジョブを再現するには，デスクトップ用シェルで次の順に実行します。CI では日本語 PDF の検査用に `fonts-noto-cjk` もインストールします。
 
 ```sh
 mise run QA-full
@@ -84,6 +84,29 @@ mise run library:e2e
 ```
 
 文書だけを変更したときは `mise run QA` で表記や書式を確認できます。Quarto CLI による[実際の出力試験](#quarto-で文献の対応を確認する)や，LibreOffice による[原稿の再読込](#原稿ファイルを検証する)は個別に実行します。
+
+### GitHub Actions の検査範囲
+
+作業ブランチの自動検査は PR の作成時と更新時に走ります。同じ PR に続けて push すると古い実行を中止します。`main` の更新時はマージした変更を改めて検査します。PR の作成前に試すには [Build](https://github.com/hkrkizum/scrinium-bib/actions/workflows/build.yml) の「Run workflow」でブランチを選択してください。
+
+最初の changes ジョブが[変更ファイルを分類](../tests/ci_scope.py)します。PR はマージ先からの差分全体を調べるので，最後のコミットが文書だけでも，先に変更したコードが検査対象に残ります。
+
+| ログの表示 | 変更例 | 実行する検査 |
+| --- | --- | --- |
+| `docs` | README，マニュアル，画面例，練習用ファイル | 文書の表記，リンク，画像，引用例，検査範囲の回帰テスト。Nix は起動しません |
+| `core` | CLI の Rust コード，ドメイン・ストレージ・取込・引用などの結合テスト | `mise run QA-full`。文書検査，Clippy，nextest，依存関係の監査を含みます |
+| `desktop` | GUI から使う共通コード，GPUI，PDF，Word・Writer の原稿処理，画面の E2E | `core` に加え `library:check` と `library:e2e` |
+| `full` | ビルド設定，依存関係，CI，OS 別の処理を含むアプリのソース，分類できない変更 | `desktop` に加え [Linux・Windows の配布と起動の検査](distribution-ja.md#リリースを公開する) |
+
+複数の範囲にまたがる場合は広い方を選びます。差分が空の場合や比較元を取得できない場合は全検査に進みます。ローカルで分類と文書リンクを確認するには `mise run lint:ci` を実行してください。
+
+手動実行は既定で全検査です。ブランチで `last_commit` を有効にした場合だけ，直前の 1 コミットを対象に範囲を選びます。`v` で始まるタグの push では常に全検査を実行し，成功した場合だけ公開します。
+
+### キャッシュの再利用
+
+[環境の準備](../.github/actions/setup/action.yml)では，Nix の開発環境をデスクトップ用と配布用に分けます。配布用は Linux 版と Windows 版で共有し，Linux のジョブが保存します。Rust の依存関係は本体の検査，画面を含む検査，Linux 配布，Windows 配布の 4 種類に分けます。Nix の設定や Rust のバージョンが変わると保存先のキーも変わります。
+
+保存するのは `main` の更新時とブランチの手動実行時です。PR とリリースタグでは読み出しだけを行います。GitHub は[参照できるキャッシュをブランチごとに制限](https://docs.github.com/actions/reference/workflows-and-actions/dependency-caching#restrictions-for-accessing-a-cache)します。作業ブランチで保存したキャッシュを `main` から参照することはできません。キャッシュがない場合も通常どおりビルドします。
 
 ### コミット前の検査
 

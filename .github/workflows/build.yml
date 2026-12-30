@@ -2,18 +2,48 @@
 name: Build
 "on":
   push:
-    branches: ["**"]
+    # Development branches run on PRs, not again on every push.
+    branches: [main]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      last_commit:
+        description: "Only check changes in the last commit (branches only)"
+        type: boolean
+        default: false
+concurrency:
+  group: build-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions:
   contents: read
 env:
   CARGO_BUILD_JOBS: 2
   CARGO_TERM_COLOR: always
 jobs:
-  checks:
+  changes:
     if: github.event.deleted != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      scope: ${{ steps.diff.outputs.scope }}
+    steps:
+      # A merged PR's first parent is the base; no history or API token needed.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: diff
+        name: Classify the tested changes
+        env:
+          BASE_SHA: >-
+            ${{ github.event.pull_request.base.sha || github.event.before }}
+          LAST_COMMIT: ${{ inputs.last_commit }}
+        run: python3 -B tests/ci_scope.py
+  checks:
+    needs: changes
+    env:
+      SCOPE: ${{ needs.changes.outputs.scope }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -21,39 +51,51 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Check changeset policy, documentation links and practice files
+        run: |
+          python3 -B tests/test_ci_scope.py
+          python3 -B tests/test_documentation.py
+      - name: Lint manuals without a development shell
+        if: env.SCOPE == 'docs'
+        shell: bash
+        run: |
+          git ls-files -z -- README.md AGENTS.md 'docs/*.md' |
+            xargs -0 -n1 -P2 python3 -B \
+            .agents/skills/yomiyasu/scripts/yomiyasu_lint.py --fail-on error --
       - uses: ./.github/actions/setup
+        if: env.SCOPE != 'docs'
+        with:
+          profile: desktop
+          lane: ${{ env.SCOPE == 'core' && 'core' || 'desktop' }}
       - name: Check formatting, lints, tests and dependency policy
+        if: env.SCOPE != 'docs'
         run: |
           nix develop --no-update-lock-file "$FLAKE#desktop" -c mise trust
           nix develop --no-update-lock-file "$FLAKE#desktop" -c mise run QA-full
       - name: Install Japanese fonts for the PDF rendering test
+        if: env.SCOPE == 'desktop' || env.SCOPE == 'full'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends fonts-noto-cjk
       - name: Test the desktop app and embedded PDF viewer
+        if: env.SCOPE == 'desktop' || env.SCOPE == 'full'
         run: >-
           nix develop --no-update-lock-file "$FLAKE#desktop"
           -c mise run library:check
       - name: Exercise the native library on a private X server
+        if: env.SCOPE == 'desktop' || env.SCOPE == 'full'
         run: >-
           nix develop --no-update-lock-file "$FLAKE#desktop"
           -c mise run library:e2e
   package:
-    if: >-
-      github.event.deleted != true &&
-      (github.event_name == 'workflow_dispatch' ||
-       github.ref == 'refs/heads/main' ||
-       github.event_name == 'pull_request' ||
-       startsWith(github.ref, 'refs/tags/v'))
+    needs: changes
+    if: needs.changes.outputs.scope == 'full'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
-        # Test the actual Linux archive before merging or publishing.
-        platform: >-
-          ${{ fromJSON(github.event_name == 'pull_request' &&
-             '["linux"]' || '["linux", "windows"]') }}
+        platform: [linux, windows]
     env:
       CARGO_BUILD_JOBS: 4
     steps:
@@ -62,6 +104,9 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup
+        with:
+          profile: cross
+          lane: ${{ matrix.platform }}
       - name: Install Linux build tools
         if: matrix.platform == 'linux'
         run: |
@@ -125,7 +170,6 @@ jobs:
             python3 -B tests/test_linux_startup.py "$stem/scrinium-bib"
   windows:
     needs: package
-    if: github.event_name != 'pull_request'
     runs-on: windows-2025
     timeout-minutes: 10
     steps:

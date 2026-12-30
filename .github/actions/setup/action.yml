@@ -1,6 +1,13 @@
 ---
 name: Scrinium environment
-description: Prepare the locked Nix flake and cache Cargo downloads
+description: Restore the pinned Nix environment and compiled Rust dependencies
+inputs:
+  profile:
+    description: Nix shell (desktop or cross)
+    required: true
+  lane:
+    description: Dependency cache (core, desktop, linux or windows)
+    required: true
 runs:
   using: composite
   steps:
@@ -14,10 +21,41 @@ runs:
         git archive HEAD flake.nix flake.lock rust-toolchain.toml nix scripts |
           tar -x -C "$RUNNER_TEMP/flake"
         echo "FLAKE=path:$RUNNER_TEMP/flake" >> "$GITHUB_ENV"
-    # actions/cache v6.1.0
-    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+    - id: cache
+      shell: bash
+      env:
+        KEY: >-
+          ${{ hashFiles('flake.lock', 'flake.nix', 'nix/**',
+          'rust-toolchain.toml', 'scripts/welcome.nu') }}
+        SAVE: >-
+          ${{ github.ref == 'refs/heads/main' ||
+          (github.event_name == 'workflow_dispatch' &&
+          github.ref_type == 'branch') }}
+      run: |
+        test -n "$KEY"
+        echo "key=ubuntu24-${{ runner.arch }}-$KEY" >> "$GITHUB_OUTPUT"
+        echo "save=$SAVE" >> "$GITHUB_OUTPUT"
+    # nix-community/cache-nix-action v7.0.2. Both cross jobs use the same
+    # environment. Only Linux saves it. PRs and tags only restore caches.
+    - uses: >-
+        nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569
       with:
-        path: |
-          ~/.cargo/registry/cache
-          ~/.cargo/registry/index
-        key: cargo-${{ runner.os }}-${{ hashFiles('**/Cargo.lock') }}
+        primary-key: nix-v1-${{ inputs.profile }}-${{ steps.cache.outputs.key }}
+        save: >-
+          ${{ steps.cache.outputs.save == 'true' && inputs.lane != 'windows' }}
+    # Swatinem/rust-cache v2.9.3. Keep only dependencies, not the local
+    # crates, staged executables, packages or Nix's Cargo tools.
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      with:
+        shared-key: ${{ inputs.lane }}-${{ steps.cache.outputs.key }}
+        cmd-format: >-
+          nix develop --no-update-lock-file
+          path:${{ runner.temp }}/flake#${{ inputs.profile }} -c {0}
+        workspaces: |
+          ${{ inputs.profile == 'desktop' && '.' || '' }}
+          ${{ inputs.lane == 'desktop' && 'crates/reference-pdf' || '' }}
+          ${{ inputs.lane != 'core' && 'tools/gpui-probe' || '' }}
+        cache-directories: >-
+          ${{ inputs.lane == 'linux' && 'target/linux-downloads' || '' }}
+        cache-bin: "false"
+        save-if: ${{ steps.cache.outputs.save }}

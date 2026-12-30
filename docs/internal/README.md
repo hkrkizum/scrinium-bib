@@ -4,6 +4,7 @@
 
 ## v0.10.x の保守
 
+- [GitHub Actions の実行時間とキャッシュの効果](ci-31-ja.md)
 - [v0.10.2 の Linux 配布と起動試験](linux-29-runtime-ja.md)
 - [v0.10.1 の再レビュー，修正と残課題](v0.10.1-review-ja.md)
 
