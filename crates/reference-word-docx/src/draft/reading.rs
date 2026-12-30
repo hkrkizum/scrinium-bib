@@ -161,7 +161,7 @@ impl<'a> Line<'a> {
         // Suppressing a private run inside a delimiter can manufacture a
         // visible opener that the raw scan cannot see. Use the same check
         // in strict mode, where no preview paragraph is retained.
-        if main && self.chunks.iter().any(|c| c.visible_offset.is_none()) {
+        if self.chunks.iter().any(|c| c.visible_offset.is_none()) {
             let visible = self
                 .chunks
                 .iter()
@@ -330,7 +330,10 @@ pub(super) fn scan(
             if name == "t" {
                 let concealed = styles.unsafe_text(node, &hidden);
                 scan.concealed |= concealed;
-                line.append(node, !in_field && body_run(node) && !concealed, style);
+                // Outside the main story, check the text left after masking
+                // concealed runs, even though it has no preview paragraph.
+                let visible = !concealed && (!main || (!in_field && body_run(node)));
+                line.append(node, visible, style);
             }
         }
         line.finish(

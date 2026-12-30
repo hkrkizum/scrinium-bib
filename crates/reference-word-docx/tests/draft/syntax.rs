@@ -220,3 +220,21 @@ fn removing_hidden_text_cannot_create_a_marker_in_the_published_body() -> Test {
     }
     Ok(())
 }
+
+#[test]
+fn removing_hidden_text_cannot_create_a_marker_in_a_header() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("hidden.docx");
+    let header = format!(
+        r#"<w:hdr xmlns:w="{W}"><w:p><w:r><w:t>[[ci</w:t></w:r><w:r><w:rPr><w:vanish/></w:rPr><w:t>private</w:t></w:r><w:r><w:t>te:B]]</w:t></w:r></w:p></w:hdr>"#
+    );
+    draft(
+        &path,
+        &paragraph("[[cite:Alias-A]]"),
+        &[("word/header1.xml", &header)],
+    )?;
+    assert!(Draft::open(&path).is_err());
+    assert!(Draft::preview(&path).is_err());
+    assert!(Draft::preview_with(&path, &Syntax::Pandoc).is_ok());
+    Ok(())
+}
