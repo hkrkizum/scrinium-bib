@@ -544,3 +544,27 @@ fn uncertain_prose_suppresses_absence_even_when_bibliography_matches() -> io::Re
     }
     Ok(())
 }
+
+#[test]
+fn author_citations_are_not_reported_as_unused_or_confused_with_email() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("paper.qmd");
+    for author in [
+        "author: \"Text by @alpha\"",
+        "author:\n  - name: \"@alpha\"\n    email: name@example.org",
+    ] {
+        fs::write(
+            &path,
+            format!("---\nbibliography: refs.json\n{author}\n---\nBody"),
+        )?;
+        let report = super::check_project(
+            std::slice::from_ref(&path),
+            &["alpha".into(), "beta".into()],
+            &dir.path().join("refs.json"),
+        );
+        assert!(report.complete());
+        assert_eq!(report.uncited, ["beta"]);
+        assert!(report.missing.is_empty());
+    }
+    Ok(())
+}
