@@ -15,12 +15,13 @@ Scrinium Bib は，論文や書籍の書誌情報と PDF を手元の PC で管�
 
 ## ダウンロードと起動
 
-[GitHub Releases](https://github.com/hkrkizum/scrinium-bib/releases/latest) から，お使いの OS に合うアーカイブと，名前の末尾に `.sha256` が付いた検証用ファイルを取得します。[SHA-256 を確認](docs/distribution-ja.md#アプリを起動する)し，アーカイブを展開して起動します。
+[GitHub Releases](https://github.com/hkrkizum/scrinium-bib/releases/latest) から，お使いの OS に合う配布ファイルと，名前の末尾に `.sha256` が付いた検証用ファイルを取得します。[SHA-256 を確認](docs/distribution-ja.md#アプリを起動する)してください。Windows ではインストーラと ZIP のどちらかを選べます。v0.11.2 以前の Windows 版は ZIP のみです。
 
-| 対象 | アーカイブ | 実行ファイル |
+| 対象 | 配布ファイル | 起動方法 |
 | --- | --- | --- |
-| [Windows 11 x64](docs/distribution-ja.md#windows) | `scrinium-bib-x86_64-pc-windows-gnu.zip` | `scrinium-bib.exe` |
-| [Ubuntu 22.04・24.04 x64](docs/distribution-ja.md#linux) | `scrinium-bib-x86_64-unknown-linux-gnu.tar.gz` | `scrinium-bib` |
+| [Windows 11 x64・インストーラ](docs/distribution-ja.md#windows) | `scrinium-bib-x86_64-pc-windows-gnu-setup.exe` | インストール後，スタートメニューから起動 |
+| [Windows 11 x64・単体版](docs/distribution-ja.md#windows) | `scrinium-bib-x86_64-pc-windows-gnu.zip` | 展開して `scrinium-bib.exe` を起動 |
+| [Ubuntu 22.04・24.04 x64](docs/distribution-ja.md#linux) | `scrinium-bib-x86_64-unknown-linux-gnu.tar.gz` | 展開して `scrinium-bib` を起動 |
 
 PDF ビューアーと原稿プレビューは本体に組み込まれています。Word のアドインも LibreOffice の拡張機能も不要です。
 

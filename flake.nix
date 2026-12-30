@@ -74,6 +74,7 @@
               pkgs.meson
               pkgs.ninja
               pkgs.mold
+              pkgs.nsis
               pkgs.vkd3d
               # windres invokes the prefixed GCC by name when embedding GPUI's manifest.
               win.stdenv.cc

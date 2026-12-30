@@ -4,22 +4,40 @@
 
 ## アプリを起動する
 
-[GitHub Releases](https://github.com/hkrkizum/scrinium-bib/releases/latest) の Assets から，利用する OS のアーカイブと，ファイル名の末尾に `.sha256` が付いた検証用ファイルを取得します。両方を同じフォルダーに保存してください。更新する場合は，先に[旧版からの更新](#旧版からの更新)を確認してください。
+[GitHub Releases](https://github.com/hkrkizum/scrinium-bib/releases/latest) の Assets から，利用する OS の配布ファイルと，ファイル名の末尾に `.sha256` が付いた検証用ファイルを取得します。両方を同じフォルダーに保存してください。更新する場合は，先に[旧版からの更新](#旧版からの更新)を確認してください。
 
-| 対象 | アーカイブ | 展開後の実行ファイル |
+| 対象 | 配布ファイル | 起動方法 |
 | --- | --- | --- |
-| [Windows 11 x64](#windows) | `scrinium-bib-x86_64-pc-windows-gnu.zip` | `scrinium-bib.exe` |
+| [Windows 11 x64・インストーラ](#windows) | `scrinium-bib-x86_64-pc-windows-gnu-setup.exe` | スタートメニューの「Scrinium Bib」 |
+| [Windows 11 x64・単体版](#windows) | `scrinium-bib-x86_64-pc-windows-gnu.zip` | `scrinium-bib.exe` |
 | [Ubuntu 22.04・24.04 x64](#linux) | `scrinium-bib-x86_64-unknown-linux-gnu.tar.gz` | `scrinium-bib` |
 
-**この手順は v0.11.2 向けです。** 初回起動で「ライブラリを選択」が開いたら，[はじめての Scrinium Bib](getting-started-ja.md#ライブラリを作る) に進みます。
+**v0.11.2 以前の Windows 版は ZIP のみです。** 初回起動で「ライブラリを選択」が開いたら，[はじめての Scrinium Bib](getting-started-ja.md#ライブラリを作る) に進みます。
 
 [v0.9.0](https://github.com/hkrkizum/scrinium-bib/releases/tag/v0.9.0) で Linux 版 Writer を使う場合は，[当時の拡張機能の手順](https://github.com/hkrkizum/scrinium-bib/blob/v0.9.0/docs/writer-ja.md)を参照してください。v0.10.0 以降は [Word の DOCX](writing-ja.md#保存した-docx-と-odt-を整形する) と [Writer の ODT](writer-ja.md) を本体で読み込みます。
 
-どちらの OS でも展開後は実行ファイル 1 個を移して使えます。PDF ビューア，原稿プレビュー，標準の引用スタイルと言語データを内蔵しています。ライブラリや添付 PDF の保存場所は[設定](settings-ja.md)で変更できます。
+ZIP または tar.gz を展開した場合は実行ファイル 1 個を移して使えます。PDF ビューア，原稿プレビュー，標準の引用スタイルと言語データを内蔵しています。ライブラリや添付 PDF の保存場所は[設定](settings-ja.md)で変更できます。
 
 ### Windows
 
-両ファイルの保存先で PowerShell を開き，次のコマンドを実行します。チェックサムが一致したら，新しいフォルダーに展開して起動します。実行ファイルにはコード署名を付けていません。
+アプリ本体はどちらも同じです。実行ファイルとインストーラにはコード署名を付けていません。選んだファイルと対応する `.sha256` の保存先で PowerShell を開き，次のいずれかを実行します。
+
+#### スタートメニューから起動したい場合
+
+```powershell
+$setup = "scrinium-bib-x86_64-pc-windows-gnu-setup.exe"
+$expected = ((Get-Content "$setup.sha256" -Raw -ErrorAction Stop) -split "\s+")[0]
+if ((Get-FileHash $setup -Algorithm SHA256 -ErrorAction Stop).Hash -ne $expected) {
+    throw "Checksum mismatch"
+}
+Start-Process -FilePath ".\$setup" -Wait
+```
+
+画面の指示に従うと，現在のユーザーの `%LOCALAPPDATA%\Programs\Scrinium Bib` にインストールされます。管理者権限は不要です。更新するときはアプリを閉じて新版のインストーラを実行します。Windows の「設定」→「アプリ」→「インストールされているアプリ」から削除できます。ライブラリ，PDF，設定は残ります。
+
+#### 好きなフォルダーで使いたい場合
+
+ZIP を展開して，実行ファイル 1 個で使えます。スタートメニューへの登録はありません。
 
 ```powershell
 $zip = "scrinium-bib-x86_64-pc-windows-gnu.zip"
@@ -77,7 +95,7 @@ Terminal=false
 ## 旧版からの更新
 
 1. アプリ上部の「バックアップ」で[完全バックアップ](settings-ja.md#自動保存と完全バックアップ)を作ります。**端末の設定，執筆先の登録情報，作業中の原稿，書誌ファイルは別に保管してください。** 追加した CSL も[端末の設定フォルダー](settings-ja.md#端末の設定とライブラリの設定)にあります。
-2. アプリを終了してから，[Windows](#windows) または [Linux](#linux) の手順で新版を別の場所に展開します。旧版の実行ファイルを残す場合は，どちらの版を起動しているか確認してください。
+2. アプリを終了してから，[Windows](#windows) または [Linux](#linux) の手順で新版をインストールするか，別の場所に展開します。旧版の実行ファイルを残す場合は，どちらの版を起動しているか確認してください。
 3. 下の表で執筆先の引き継ぎ方法を確認してから，新版を起動します。以前のライブラリが開かない場合は「既存のライブラリ」で元の SQLite ファイルを指定してください。文献，添付 PDF，執筆先を確認します。
 
 | 更新前の状態 | 執筆先の引き継ぎ |
@@ -168,7 +186,7 @@ mise run dist:linux
 
 - `dist:plan` は [cargo-dist の設定](../dist-workspace.toml)と[配布計画](../scripts/test-dist.nu)を照合します。タグ，両アーカイブの名前と内容，チェックサムの名前，権利表示，Windows の DLL の許可リストを確認します。両 OS の実行ファイルはビルドしません。
 - `dist:windows` と `dist:linux` は Nix の `cross` シェルで [dist.nu](../scripts/dist.nu) から [build.nu](../scripts/build.nu) を呼び，デスクトップ版をビルドします。作業用の `target/dist-stage/` を共有するため，同じ作業ツリーでは順番に実行してください。
-- 出力先は `target/distrib/` です。アーカイブの SHA-256 と，展開したファイルがステージングした実行ファイル 1 個と一致することを確認します。Linux 版はシステムのローダーと共有ライブラリで動作することも検査します。
+- 出力先は `target/distrib/` です。アーカイブの SHA-256 と，展開したファイルがステージングした実行ファイル 1 個と一致することを確認します。Windows 版のインストーラは，照合済みの EXE を [NSIS の定義](../scripts/windows-installer.nsi)で包みます。Linux 版はシステムのローダーと共有ライブラリで動作することも検査します。
 
 ### 実行ファイル単体で検査する
 
@@ -190,7 +208,7 @@ Linux ではパッケージ作成時に，Windows では Actions の Windows ラ
 
 ## リリースを公開する
 
-[Build ワークフロー](../.github/workflows/build.yml)の全検査では，Ubuntu 24.04 で `QA-full`，`library:check`，[画面の E2E](development-ja.md#実際のウィンドウで一連の操作を検査する)を順に実行します。並行して Windows・Linux 版をビルドします。Linux 版は実際の配布ファイルを Ubuntu 22.04・24.04 のコンテナに渡し，どちらも `libxkbcommon-x11.so.0` がない状態で，初回画面を表示して Esc で終了するまでを[検査](../tests/test_linux_startup.py)します。Windows 版は `windows-2025` で検査します。
+[Build ワークフロー](../.github/workflows/build.yml)の全検査では，Ubuntu 24.04 で `QA-full`，`library:check`，[画面の E2E](development-ja.md#実際のウィンドウで一連の操作を検査する)を順に実行します。並行して Windows・Linux 版をビルドします。Linux 版は実際の配布ファイルを Ubuntu 22.04・24.04 のコンテナに渡し，どちらも `libxkbcommon-x11.so.0` がない状態で，初回画面を表示して Esc で終了するまでを[検査](../tests/test_linux_startup.py)します。Windows 版は `windows-2025` で検査します。[インストール試験](../tests/test_windows_installer.py)では ZIP とのバイト単位の一致，起動，スタートメニューと削除用の登録，再インストール，削除後の利用者データの保持を確認します。
 
 | 実行のきっかけ | コードと画面の検査 | 配布物の作成と検査 | GitHub Releases で公開 |
 | --- | --- | --- | --- |
@@ -222,6 +240,6 @@ do {
 }
 ```
 
-タグの push 後に再ビルドと検査を行います。タグ名が配布バージョンと一致しない場合はビルドが失敗します。公開ジョブは，タグが検査したコミットを指し，そのコミットが `main` の履歴に含まれることと，両アーカイブの SHA-256 を再確認します。
+タグの push 後に再ビルドと検査を行います。タグ名が配布バージョンと一致しない場合はビルドが失敗します。公開ジョブは，タグが検査したコミットを指し，そのコミットが `main` の履歴に含まれることと，両アーカイブと Windows インストーラの SHA-256 を再確認します。
 
-公開ジョブだけが書き込み権限を持ち，GitHub Releases に両アーカイブと対応する `.sha256` の計 4 ファイルを登録します。`v0.11.0-rc.1` のように版名にハイフンがある場合はプレリリースになります。タグの自動作成や既存リリースの上書きは行いません。
+公開ジョブだけが書き込み権限を持ち，GitHub Releases に両アーカイブ，Windows インストーラ，それぞれに対応する `.sha256` の計 6 ファイルを登録します。`v0.11.0-rc.1` のように版名にハイフンがある場合はプレリリースになります。タグの自動作成や既存リリースの上書きは行いません。

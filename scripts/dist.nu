@@ -77,6 +77,17 @@ def verify [platform: string]: nothing -> nothing {
     }
 }
 
+# Build only from the staged executable compared byte-for-byte with the ZIP.
+def windows-installer [tag: string]: nothing -> nothing {
+    let version = $tag | str substring 1..
+    let numeric = $version | split row "-" | first
+    makensis -V2 -WX -NOCD $"-DVERSION=($version)" $"-DPRODUCT_VERSION=($numeric).0" scripts/windows-installer.nsi
+    cd target/distrib
+    let setup = "scrinium-bib-x86_64-pc-windows-gnu-setup.exe"
+    sha256sum $setup | save --raw --force $"($setup).sha256"
+    sha256sum --check $"($setup).sha256"
+}
+
 def main [
     platform: string # Target operating system (linux or windows).
 ]: nothing -> nothing {
@@ -104,6 +115,7 @@ def main [
         }
         dist build --artifacts=local --target $target --tag $tag
         verify $platform
+        if $platform == windows { windows-installer $tag }
     } finally {
         if ("target/dist-stage" | path exists) {
             rm --recursive target/dist-stage
