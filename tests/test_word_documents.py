@@ -205,22 +205,28 @@ def exercise_panel(desktop):
     """Open the header menu on an empty library and read a real comparison."""
     import time
 
+    from test_writing_e2e import wait_for_control
+
     path = Path.home() / "preview.docx"
     write_document(path)
     original = path.read_bytes()
     with desktop.start():
         library = desktop.window()
         desktop.open_manuscript_preview(library)
+
         # The path input is disabled until the style catalog has loaded.
-        desktop.wait(
-            "Word style selector",
-            lambda: len(set(desktop.pixels(119, 148, 183, 22))) > 16,
-        )
+        def catalog_ready():
+            region = desktop.pixels(119, 148, 183, 22)
+            return region if len(set(region)) > 16 else None
+
+        def focused():
+            # The focus border is outside the blinking insertion caret.
+            border = desktop.pixels(99, 107, 8, 30)
+            return border if min(border[::3]) < 70 else None
+
+        wait_for_control(desktop, "Word style selector", catalog_ready)
         desktop.click(205, 121)
-        desktop.wait(
-            "manuscript path focus",
-            lambda: min(desktop.pixels(99, 107, 8, 30)[::3]) < 70,
-        )
+        wait_for_control(desktop, "manuscript path focus", focused)
         desktop.copy(str(path))
         desktop.wait("path on clipboard", lambda: desktop.clipboard() == str(path))
         desktop.key("ctrl+a", "ctrl+v")
