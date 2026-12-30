@@ -115,11 +115,17 @@ pub struct Document {
 
 impl Document {
     /// Open a bounded, non-macro, unprotected DOCX or ODT without starting an editor.
+    /// Managed DOCX files use their saved notation. Older files default to Standard.
     pub fn open(path: &Path) -> Result<Self> {
-        Self::open_with(path, &draft::Syntax::Standard)
+        let mut doc = Self::open_with(path, &draft::Syntax::Standard)?;
+        if let Some(syntax) = doc.state.syntax() {
+            doc.syntax = syntax.clone();
+        }
+        Ok(doc)
     }
 
     /// Keep the selected notation for hidden-marker checks and later draft reads.
+    /// A conflict with a managed file's saved notation prevents formatting.
     pub fn open_with(path: &Path, syntax: &draft::Syntax) -> Result<Self> {
         if !syntax.valid() {
             return Err(Error::Unsupported);
@@ -163,6 +169,9 @@ impl Document {
         let mut inventory = Inventory::default();
         let spans = fields::scan(&parts, &mut inventory)?;
         let state = state::Store::read(&parts, &mut inventory)?;
+        if state.syntax().is_some() && inventory.citations.is_empty() {
+            return Err(Error::Invalid);
+        }
         Ok(Self {
             path,
             syntax,
@@ -251,7 +260,7 @@ impl Document {
         self.verify()?;
         if !self.is_odt()
             && self.draft_parts.is_none()
-            && draft::has_markers(&self.parts, &self.syntax)?
+            && (self.state.syntax().is_some_and(|s| s != &self.syntax) || draft::has_markers(self)?)
         {
             return Err(Error::Unsupported);
         }
@@ -265,7 +274,8 @@ impl Document {
         self.verify_for_formatting()?;
         let mut parts = self.parts.clone();
         let info = fields::rewrite(&mut parts, &self.spans, Output::Locked(rendered))?;
-        self.state.update(&mut parts, &info, state)?;
+        self.state
+            .update(&mut parts, &self.syntax, &info, Some(state))?;
         package::publish(self, destination, &parts)
     }
 
@@ -278,7 +288,8 @@ impl Document {
             return Err(Error::Unsupported);
         }
         let mut parts = self.parts.clone();
-        fields::rewrite(&mut parts, &self.spans, Output::Editable(rendered))?;
+        let info = fields::rewrite(&mut parts, &self.spans, Output::Editable(rendered))?;
+        self.state.update(&mut parts, &self.syntax, &info, None)?;
         package::publish(self, destination, &parts)
     }
 
@@ -331,15 +342,22 @@ impl Document {
         Ok(parts)
     }
 
-    /// Copy a verified, unlocked Word document without changing its parts.
-    /// Preserve editable citation fields and the document's source list.
+    /// Copy an unlocked Word document unchanged. A newly bound draft also
+    /// carries its selected notation alongside the editable fields and sources.
     pub fn word_standard_copy(&self, destination: &Path) -> Result<()> {
         self.require_word()?;
         self.verify()?;
         if self.inventory.state.is_some() {
             return Err(Error::Unsupported);
         }
-        package::publish(self, destination, &self.parts)
+        if self.draft_parts.is_some() {
+            let mut parts = self.parts.clone();
+            self.state
+                .update(&mut parts, &self.syntax, &self.inventory, None)?;
+            package::publish(self, destination, &parts)
+        } else {
+            package::publish(self, destination, &self.parts)
+        }
     }
 }
 

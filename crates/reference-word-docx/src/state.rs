@@ -2,7 +2,8 @@
 //! ownership solely from this part. Verify the native Word sources as well.
 use crate::{
     Error, Field, Inventory, Result, digest,
-    fields::escape,
+    draft::Syntax,
+    fields::{Span, escape},
     package::{self, CONTENT, OFFICE, Parts, REL_NS, RELS, TYPES},
 };
 use reference_word::{field::Citation, xml};
@@ -29,6 +30,8 @@ struct Snapshot {
     part: String,
     props: String,
     rels: String,
+    syntax: Option<Syntax>,
+    locked: bool,
     fields: Vec<(String, String)>,
 }
 
@@ -87,26 +90,39 @@ fn source(n: Node<'_, '_>, ns: &str, out: &mut String, depth: u32) -> Result<()>
     Ok(())
 }
 
+// Version 1 covered only a CSL payload. Version 2 binds the chosen notation
+// to that payload, or to an empty payload for editable native fields.
+fn state_digest(syntax: Option<&str>, payload: Option<&str>) -> String {
+    let hash = digest(payload.unwrap_or_default().as_bytes());
+    match syntax {
+        Some(json) => digest(format!("{hash}:{json}").as_bytes()),
+        None => hash,
+    }
+}
+
 fn read_state(
     n: Node<'_, '_>,
     part: &str,
     parts: &Parts,
     info: &mut Inventory,
 ) -> Result<Snapshot> {
-    if n.tag_name().name() != "state" || n.attribute("version") != Some("1") {
+    if n.tag_name().name() != "state" {
         return Err(Error::Unsupported);
     }
+    let version = n.attribute("version").ok_or(BAD)?;
+    if !matches!(version, "1" | "2") {
+        return Err(Error::Unsupported);
+    }
+    let mut notation = None;
     let mut fields = vec![];
     for item in n.children().filter(|n| n.is_element()) {
         if item.children().any(|n| n.is_element()) {
             return Err(BAD);
         }
-        if item.has_tag_name((NS, "payload")) && info.state.is_none() {
-            let payload = item.text().ok_or(BAD)?;
-            if n.attribute("digest") != Some(&digest(payload.as_bytes())) {
-                return Err(Error::Edited);
-            }
-            info.state = Some(payload.to_owned());
+        if item.has_tag_name((NS, "syntax")) && version == "2" && notation.is_none() {
+            notation = Some(item.text().ok_or(BAD)?);
+        } else if item.has_tag_name((NS, "payload")) && info.state.is_none() {
+            info.state = Some(item.text().ok_or(BAD)?.to_owned());
         } else if item.has_tag_name((NS, "field")) {
             let key = item.attribute("code").ok_or(BAD)?;
             let result = item.attribute("result").ok_or(BAD)?;
@@ -121,7 +137,19 @@ fn read_state(
             return Err(BAD);
         }
     }
-    if info.state.is_none() || fields.is_empty() {
+    if (version == "2") != notation.is_some()
+        || fields.is_empty()
+        || (info.state.is_none() && notation.is_none())
+    {
+        return Err(BAD);
+    }
+    if n.attribute("digest") != Some(&state_digest(notation, info.state.as_deref())) {
+        return Err(Error::Edited);
+    }
+    let syntax = notation
+        .map(|s| serde_json::from_str::<Syntax>(s).map_err(|_| BAD))
+        .transpose()?;
+    if syntax.as_ref().is_some_and(|s| !s.valid()) {
         return Err(BAD);
     }
     let rels = rels(part)?;
@@ -178,6 +206,8 @@ fn read_state(
         part: part.into(),
         props,
         rels,
+        syntax,
+        locked: info.state.is_some(),
         fields,
     })
 }
@@ -217,6 +247,10 @@ fn append(parts: &mut Parts, path: &str, element: &str) -> Result<()> {
 }
 
 impl Store {
+    pub(super) fn syntax(&self) -> Option<&Syntax> {
+        self.snapshot.as_ref()?.syntax.as_ref()
+    }
+
     pub(super) fn read(parts: &Parts, info: &mut Inventory) -> Result<Self> {
         let mut store = Self::default();
         let mut links = HashSet::new();
@@ -295,9 +329,34 @@ impl Store {
         )
     }
 
+    // An unmodified generated result can look like a marker, e.g. "(1)".
+    // Never exempt an edited native result or any text outside these fields.
+    pub(super) fn saved_results(
+        &self,
+        info: &Inventory,
+        spans: &[Span],
+    ) -> Result<Vec<Range<usize>>> {
+        let Some(snapshot) = &self.snapshot else {
+            return Ok(Vec::new());
+        };
+        let saved = snapshot.fields.iter().collect::<HashSet<_>>();
+        let mut results = Vec::new();
+        for span in spans {
+            let field = match span.citation {
+                Some(i) => info.citations.get(i),
+                None => info.bibliography.as_ref(),
+            }
+            .ok_or(BAD)?;
+            if saved.contains(&mark(field)?) {
+                results.push(span.result.clone());
+            }
+        }
+        Ok(results)
+    }
+
     pub(super) fn verify(&self, info: &Inventory) -> Result<()> {
         let mut remaining = HashMap::<_, usize>::new();
-        if let Some(snapshot) = &self.snapshot {
+        if let Some(snapshot) = self.snapshot.as_ref().filter(|s| s.locked) {
             for pair in &snapshot.fields {
                 *remaining.entry(pair).or_default() += 1;
             }
@@ -321,17 +380,27 @@ impl Store {
         Ok(())
     }
 
-    pub(super) fn update(&self, parts: &mut Parts, info: &Inventory, payload: &str) -> Result<()> {
-        if payload.trim().is_empty() {
+    pub(super) fn update(
+        &self,
+        parts: &mut Parts,
+        syntax: &Syntax,
+        info: &Inventory,
+        payload: Option<&str>,
+    ) -> Result<()> {
+        if payload.is_some_and(|p| p.trim().is_empty()) {
             return Err(BAD);
         }
-        let hash = digest(payload.as_bytes());
+        let json = serde_json::to_string(syntax).map_err(|_| BAD)?;
+        let hash = state_digest(Some(&json), payload);
         let mut xml = format!(
-            r#"<state xmlns="{NS}" version="1" digest="{hash}"><payload>{}</payload>"#,
-            escape(payload)
+            r#"<state xmlns="{NS}" version="2" digest="{hash}"><syntax>{}</syntax>"#,
+            escape(&json)
         );
+        if let Some(payload) = payload {
+            xml.push_str(&format!("<payload>{}</payload>", escape(payload)));
+        }
         for field in info.citations.iter().chain(&info.bibliography) {
-            if !field.locked {
+            if field.locked != payload.is_some() {
                 return Err(BAD);
             }
             let (code, result) = mark(field)?;
@@ -346,7 +415,7 @@ impl Store {
         package::replace(parts, &part, xml)?;
         let mut reloaded = Inventory::default();
         let written = Self::read(parts, &mut reloaded)?;
-        if reloaded.state.as_deref() != Some(payload) {
+        if reloaded.state.as_deref() != payload || written.syntax() != Some(syntax) {
             return Err(BAD);
         }
         written.verify(info)
