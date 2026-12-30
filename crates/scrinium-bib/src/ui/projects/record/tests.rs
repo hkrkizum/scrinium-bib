@@ -300,7 +300,9 @@ fn identical_output_bytes_do_not_override_another_source_or_language() -> Test {
     assert!(ambiguous.evidence.effective.is_none());
     let report = ambiguous.summary();
     assert!(report.contains(label("record-ambiguous")));
-    assert!(report.contains("en-US") && report.contains("en-GB"));
+    let alternatives = ambiguous.options();
+    assert!(alternatives.iter().any(|line| line.contains("en-US")));
+    assert!(alternatives.iter().any(|line| line.contains("en-GB")));
     assert_eq!(inspect(&b)?.evidence.effective.ok_or(BAD)?.locale, "en-GB");
     let saved = dir.path().join("review.json");
     ambiguous.save(&saved)?;
@@ -463,5 +465,91 @@ fn working_copy_preserves_literal_unresolved_keys_only_at_observed_positions() -
     work.positions.as_mut().ok_or(BAD)?[0].key = missing.into();
     work.evidence.missing.clear();
     assert!(work.save(&invalid).is_err());
+    Ok(())
+}
+
+#[test]
+fn every_changed_position_is_searchable_even_beyond_the_first_twenty() -> Test {
+    let mut before = manuscript_record();
+    let mut after = before.clone();
+    let site = before.positions.take().ok_or(BAD)?.remove(0);
+    before.positions = Some(vec![site.clone(), site.clone()]);
+    let mut many = vec![site.clone()];
+    for n in 1..=60 {
+        many.push(Position {
+            source: format!("part{n}.qmd"),
+            line: n,
+            key: format!("Title{n}"),
+            page: Some(format!("pp. {n}")),
+            ..site.clone()
+        });
+    }
+    after.positions = Some(many);
+    let report = after.compare(&before);
+    assert!(report.contains("part60.qmd"));
+    let mut list = view::Listing::new(Vec::new(), &report);
+    assert!(!list.visible().any(|(_, s)| s.contains("part60.qmd")));
+    while list.advance() {}
+    assert!(list.visible().any(|(_, s)| s.contains("part60.qmd")));
+    list.filter("part60 + TITLE60");
+    assert_eq!(list.count(), 1);
+    assert!(list.visible().any(|(_, s)| s.contains("part60.qmd")));
+    assert_eq!(report.lines().filter(|s| s.starts_with("- ")).count(), 1);
+    assert_eq!(report.lines().filter(|s| s.starts_with("+ ")).count(), 60);
+    Ok(())
+}
+
+#[test]
+fn final_submission_requires_all_keys_and_complete_page_lists() -> Test {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let mut lib = Library::new(SqliteStore::open(&db)?);
+    let id = lib.register("alpha", &item())?;
+    let project = store::Project::archived(dir.path(), &db, id, Format::CslJson)?;
+    let files = [dir.path().join("paper.qmd")];
+    for (source, expected) in [
+        ("@alpha-@unknown", "record-unresolved"),
+        ("[@alpha, pp. 3,\n4", INCOMPLETE),
+    ] {
+        std::fs::write(
+            &files[0],
+            format!("---\nbibliography: references.json\n---\n{source}"),
+        )?;
+        assert_eq!(
+            collect(&db, &project, Style::default(), &files, false),
+            Err(expected)
+        );
+        let mut draft = collect(&db, &project, Style::default(), &files, true)?;
+        assert!(draft.evidence.blocked());
+        draft.evidence.working = true;
+        let file = dir.path().join(format!("{expected}.json"));
+        draft.save(&file)?;
+        assert_eq!(Snapshot::load(&file)?, draft);
+    }
+    Ok(())
+}
+
+#[test]
+fn output_candidates_past_the_first_twenty_can_be_inspected() -> Test {
+    let dir = tempfile::tempdir()?;
+    let mut source = manuscript_record();
+    let copy = dir.path().join("output.pdf");
+    std::fs::write(&copy, b"rendered")?;
+    for n in 0..28 {
+        let revision = reference_word_docx::review::Revision {
+            id: format!("Style-{n:02}"),
+            revision: "4".into(),
+            locale: "en-US".into(),
+        };
+        receipts::remember(dir.path(), &source, &copy, &revision)?;
+    }
+    source.associate(dir.path(), &copy)?;
+    let mut list = view::Listing::new(source.options(), "");
+    assert_eq!(list.count(), 28);
+    list.filter("style-27 EN-us");
+    assert_eq!(list.count(), 1);
+    assert!(list.visible().any(|(_, line)| line.contains("Style-27")));
+    list.filter("style-27 404");
+    assert_eq!(list.count(), 0);
     Ok(())
 }

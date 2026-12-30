@@ -1,6 +1,6 @@
 //! Local IDs, file permissions and absolute paths never cross this boundary.
 use super::*;
-use reference_application::identifiers::{doi as normalized_doi, trimmed};
+use reference_application::identifiers::{doi as normalized_doi, pmid as normalized_pmid};
 use reference_domain::Reference;
 use serde_json::Value;
 use std::{
@@ -95,14 +95,13 @@ pub(super) struct Position {
     pub(super) page: Option<String>,
 }
 
-// Limit the dialog to a readable sample, even for a manuscript with thousands
-// of moves. Count equal occurrences instead of pairing unrelated rows by offset.
+// Collect every changed site for filtering and page the resulting rows in the UI.
+// Count equal occurrences instead of pairing unrelated rows by offset.
 fn sites(lines: &mut Vec<String>, sign: &str, items: &[Position], other: &[Position]) {
     let mut counts = HashMap::new();
     for site in other {
         *counts.entry(site).or_insert(0usize) += 1;
     }
-    let mut changes = 0;
     for site in items {
         if let Some(n) = counts.get_mut(site)
             && *n > 0
@@ -110,19 +109,13 @@ fn sites(lines: &mut Vec<String>, sign: &str, items: &[Position], other: &[Posit
             *n -= 1;
             continue;
         }
-        changes += 1;
-        if changes <= 20 {
-            lines.push(format!(
-                "{sign} {}  L{}   @{}  {}",
-                site.source,
-                site.line,
-                site.key,
-                site.page.as_deref().unwrap_or_default()
-            ));
-        }
-    }
-    if changes > 20 {
-        lines.push(format!("{sign} ... +{}", changes - 20));
+        lines.push(format!(
+            "{sign} {}  L{}   @{}  {}",
+            site.source,
+            site.line,
+            site.key,
+            site.page.as_deref().unwrap_or_default()
+        ));
     }
 }
 
@@ -312,7 +305,6 @@ impl Snapshot {
                         .collect::<Vec<_>>();
                     fields.sort();
                     fields.dedup();
-                    fields.truncate(12);
                     lines.push(format!(
                         "{}  {key}    {}",
                         label("record-edited"),
@@ -421,10 +413,9 @@ pub(super) fn match_entries(db: &Path, entries: &[Entry]) -> Outcome<Vec<Candida
             {
                 continue;
             }
-            if data["PMID"]
-                .as_str()
-                .is_some_and(|expected| Some(trimmed(expected)) != pmid.map(trimmed))
-            {
+            if data["PMID"].as_str().is_some_and(|expected| {
+                Some(normalized_pmid(expected)) != pmid.map(normalized_pmid)
+            }) {
                 continue;
             }
             matched[i] = Some(if matched[i].is_some() { None } else { Some(id) });

@@ -58,3 +58,7 @@ record-ambiguous	同じ内容を生成した出力設定が複数あります。
 record-receipt-old	旧形式の出力履歴には整形に使った文献の情報が不足しています。適用条件は確認できません。
 record-input-edited	整形に使う文献情報が変わりました。DOI・URL・誌名などを確認してください。
 record-needs-review	要確認・文献情報や出力条件を点検してください。
+record-filter	章・キー・変更内容・出力条件で絞り込み
+record-previous	前へ
+record-next	次へ
+record-showing	{hits} / {total} 行

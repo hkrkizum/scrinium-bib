@@ -54,15 +54,6 @@ impl Match {
             Self::Unique(app) => lines.push(format!("Scrinium Bib {app}")),
             Self::Ambiguous(editions) => {
                 lines.push(format!("{}  {}", label("record-ambiguous"), editions.len()));
-                for e in editions.iter().take(20) {
-                    lines.push(format!(
-                        "{}  {}  {}  Scrinium Bib {}",
-                        e.style.id, e.style.revision, e.style.locale, e.application
-                    ));
-                }
-                if editions.len() > 20 {
-                    lines.push(format!("... +{}", editions.len() - 20));
-                }
             }
         }
     }
@@ -200,5 +191,23 @@ pub(super) fn remember(
             Ok(())
         }
         _ => Err(WRITE),
+    }
+}
+
+impl Edition {
+    fn caption(&self) -> String {
+        format!(
+            "{}  {}  {}  Scrinium Bib {}",
+            self.style.id, self.style.revision, self.style.locale, self.application
+        )
+    }
+}
+
+impl Snapshot {
+    pub(super) fn options(&self) -> Vec<String> {
+        if let Some(Match::Ambiguous(editions)) = &self.evidence.receipt {
+            return editions.iter().map(Edition::caption).collect();
+        }
+        Vec::new()
     }
 }

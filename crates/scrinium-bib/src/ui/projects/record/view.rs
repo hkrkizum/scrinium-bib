@@ -26,11 +26,72 @@ enum Pick {
     Output,
 }
 
+// Render only a small page, but filter the full comparison, including the
+// candidate settings for byte-identical output. Indices refer to the source
+// rows and never to the position within a filtered page.
+#[derive(Default)]
+pub(super) struct Listing {
+    rows: Vec<String>,
+    matches: Vec<usize>,
+    start: usize,
+}
+
+impl Listing {
+    const PAGE: usize = 10;
+
+    pub(super) fn new(mut options: Vec<String>, report: &str) -> Self {
+        options.extend(report.lines().map(str::to_owned));
+        Self {
+            matches: (0..options.len()).collect(),
+            rows: options,
+            start: 0,
+        }
+    }
+
+    pub(super) fn filter(&mut self, text: &str) {
+        let query = text.to_lowercase();
+        let terms = query.split_whitespace().collect::<Vec<_>>();
+        self.matches.clear();
+        self.start = 0;
+        for (index, row) in self.rows.iter().enumerate() {
+            if !terms.is_empty() {
+                let text = row.to_lowercase();
+                if !terms.iter().all(|term| text.contains(term)) {
+                    continue;
+                }
+            }
+            self.matches.push(index);
+        }
+    }
+
+    pub(super) fn count(&self) -> usize {
+        self.matches.len()
+    }
+
+    pub(super) fn visible(&self) -> impl Iterator<Item = (usize, &str)> {
+        self.matches
+            .iter()
+            .skip(self.start)
+            .take(Self::PAGE)
+            .map(|&i| (i, self.rows[i].as_str()))
+    }
+
+    pub(super) fn advance(&mut self) -> bool {
+        if self.start + Self::PAGE >= self.count() {
+            return false;
+        }
+        self.start += Self::PAGE;
+        true
+    }
+}
+
 struct Dialog {
     output: Option<PathBuf>,
     owner: Entity<LibraryView>,
     project: store::Project,
     file: Entity<InputState>,
+    query: Entity<InputState>,
+    listing: Listing,
     chapters: Vec<PathBuf>,
     hide_names: bool,
     busy: bool,
@@ -86,10 +147,19 @@ impl LibraryView {
                 .default_value(inputs.filename)
                 .placeholder(label("record-filename"))
         });
+        let query = cx.new(|cx| InputState::new(window, cx).placeholder(label("record-filter")));
         let form = cx.new(|cx| {
+            cx.subscribe(&query, |this: &mut Dialog, input, event, cx| {
+                if matches!(event, gpui_kit::component::input::InputEvent::Change) {
+                    this.listing.filter(input.read(cx).value().as_str());
+                    cx.notify();
+                }
+            })
+            .detach();
             cx.subscribe(&file, |this: &mut Dialog, _, event, cx| {
                 if matches!(event, gpui_kit::component::input::InputEvent::Change) {
                     this.comparison = None;
+                    this.listing = Listing::default();
                     this.status.clear();
                     cx.notify();
                 }
@@ -100,6 +170,8 @@ impl LibraryView {
                 owner,
                 project: project.clone(),
                 file,
+                query,
+                listing: Listing::default(),
                 chapters: inputs.chapters,
                 hide_names: inputs.hide_names,
                 busy: false,
@@ -138,6 +210,7 @@ impl Dialog {
         }
         self.busy = true;
         self.comparison = None;
+        self.listing = Listing::default();
         self.status.clear();
         cx.notify();
         if pick == Pick::New {
@@ -228,6 +301,7 @@ impl Dialog {
         self.busy = true;
         self.status.clear();
         self.comparison = None;
+        self.listing = Listing::default();
         cx.notify();
         let output = self.output.clone();
         let hide_names = self.hide_names;
@@ -240,6 +314,7 @@ impl Dialog {
                 snapshot.hide_chapter_names()?;
             }
             let mut status = snapshot.summary();
+            let options = snapshot.options();
             match task {
                 Task::Save | Task::Working => {
                     if task == Task::Save && snapshot.positions.is_none() {
@@ -258,11 +333,12 @@ impl Dialog {
                 }
                 Task::Check => {}
                 Task::Compare => {
-                    let result = compare(&db, &p, &snapshot, &path)?;
-                    return Ok((format!("{}\n{status}", result.report), Some(result)));
+                    let mut result = compare(&db, &p, &snapshot, &path)?;
+                    let listing = Listing::new(options, &std::mem::take(&mut result.report));
+                    return Ok((status, Some(result), listing));
                 }
             }
-            Ok((status, None))
+            Ok((status, None, Listing::new(options, "")))
         });
         cx.spawn(async move |view, cx| {
             let result = job.await;
@@ -270,7 +346,9 @@ impl Dialog {
                 this.busy = false;
                 match result {
                     Err(key) => this.status = label(key).into(),
-                    Ok((message, report)) => {
+                    Ok((message, report, mut listing)) => {
+                        listing.filter(this.query.read(cx).value().as_str());
+                        this.listing = listing;
                         this.status = message;
                         this.comparison = report;
                     }
@@ -279,6 +357,55 @@ impl Dialog {
             });
         })
         .detach();
+    }
+
+    fn results(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let start = self.listing.start;
+        let hits = self.listing.count();
+        let total = self.listing.rows.len();
+        let count = label("record-showing")
+            .replace("{hits}", &hits.to_string())
+            .replace("{total}", &total.to_string());
+        let page = format!(
+            "{} / {}",
+            start / Listing::PAGE + 1,
+            hits.div_ceil(Listing::PAGE)
+        );
+        v_flex()
+            .gap_1()
+            .child(Input::new(&self.query).disabled(self.busy))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .flex_wrap()
+                    .child(count)
+                    .when(hits > Listing::PAGE, |row| {
+                        row.child(button("record-previous").disabled(start == 0).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.listing.start =
+                                    this.listing.start.saturating_sub(Listing::PAGE);
+                                cx.notify();
+                            }),
+                        ))
+                        .child(page)
+                        .child(
+                            button("record-next")
+                                .disabled(start + Listing::PAGE >= hits)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.listing.advance();
+                                    cx.notify();
+                                })),
+                        )
+                    }),
+            )
+            .child(gpui_kit::base::SelectableText::new(
+                "record-page",
+                self.listing
+                    .visible()
+                    .map(|(_, s)| s)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ))
     }
 
     fn review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -331,7 +458,8 @@ impl Render for Dialog {
                                     "record-diff",
                                     self.status.clone(),
                                 ))
-                            }),
+                            })
+                            .when(!self.listing.rows.is_empty(), |v| v.child(self.results(cx))),
                     ),
             )
             .when(!self.project.is_manuscript(), |v| {
@@ -356,6 +484,7 @@ impl Render for Dialog {
                                     this.hide_names = *value;
                                     this.status.clear();
                                     this.comparison = None;
+                                    this.listing = Listing::default();
                                     cx.notify();
                                 })),
                         ),
@@ -378,6 +507,7 @@ impl Render for Dialog {
                                     this.output = None;
                                     this.status.clear();
                                     this.comparison = None;
+                                    this.listing = Listing::default();
                                     cx.notify();
                                 })),
                         )
