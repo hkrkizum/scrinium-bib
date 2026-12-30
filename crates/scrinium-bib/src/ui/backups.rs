@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         LazyLock, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -66,12 +66,13 @@ fn protect(db: &Path, prefs: &BackupConfig) -> Result<(), StorageError> {
     Ok(())
 }
 
-pub(super) fn before_import(db: &Path, count: usize) -> Result<(), StorageError> {
+pub(super) fn before_import(db: &Path, count: usize) -> Result<Operation, StorageError> {
+    let guard = Operation::begin(&IMPORTS);
     let prefs = config::app()?.backup;
     if prefs.before_bulk_import && count >= prefs.bulk_import_threshold {
         protect(db, &prefs)?;
     }
-    Ok(())
+    Ok(guard)
 }
 
 pub(super) fn before_change(db: &Path) -> Result<(), StorageError> {
@@ -307,11 +308,147 @@ fn idle_request(
         .then(|| (prefs.clone(), reminder))
 }
 
+// One library per process. Its read-only windows never own an operation.
+// Hold a guard for the entire import, including cancellation, or while a
+// restore source is selected. The on-disk receipt lock remains authoritative.
+static IMPORTS: AtomicUsize = AtomicUsize::new(0);
+static RESTORES: AtomicUsize = AtomicUsize::new(0);
+
+#[must_use]
+pub(super) struct Operation(&'static AtomicUsize);
+
+impl Operation {
+    fn begin(counter: &'static AtomicUsize) -> Self {
+        counter.fetch_add(1, Ordering::AcqRel);
+        Self(counter)
+    }
+
+    pub(super) fn restore() -> Self {
+        Self::begin(&RESTORES)
+    }
+}
+
+impl Drop for Operation {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Blocker {
+    Writing,
+    Import,
+    Restore,
+}
+
+fn blocked(view: &LibraryView) -> Option<Blocker> {
+    if RESTORES.load(Ordering::Acquire) != 0 {
+        Some(Blocker::Restore)
+    } else if IMPORTS.load(Ordering::Acquire) != 0 {
+        Some(Blocker::Import)
+    } else if view.unavailable
+        || view.editor.saving
+        || view.classification.busy()
+        || view.copying > 0
+        || view.writing.busy()
+        || view.verifying_index
+    {
+        Some(Blocker::Writing)
+    } else {
+        None
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum IdleStatus {
+    Waiting,
+    Deferred(Blocker),
+    Retry(Instant),
+    Running,
+}
+
+impl gpui::Global for IdleStatus {}
+
+impl IdleStatus {
+    fn display(self, cx: &mut gpui::App) {
+        if cx.try_global::<Self>() != Some(&self) {
+            cx.set_global(self);
+        }
+    }
+
+    pub(super) fn message(self) -> Option<String> {
+        let key = match self {
+            Self::Waiting => return None,
+            Self::Deferred(Blocker::Writing) => "idle-writing",
+            Self::Deferred(Blocker::Import) => "idle-import",
+            Self::Deferred(Blocker::Restore) => "idle-restore",
+            Self::Running => "idle-running",
+            Self::Retry(deadline) => {
+                let delay = deadline.saturating_duration_since(Instant::now());
+                let at = OffsetDateTime::now_utc() + delay;
+                return Some(format!(
+                    "{}  {} {:02}:{:02}:{:02} UTC",
+                    word("idle-retry"),
+                    at.date(),
+                    at.hour(),
+                    at.minute(),
+                    at.second()
+                ));
+            }
+        };
+        Some(word(key).to_owned())
+    }
+}
+
+#[derive(Default)]
+struct Schedule {
+    checked: Option<(i64, Instant)>,
+    retry: Option<Instant>,
+    failures: u32,
+}
+
+impl Schedule {
+    fn check(
+        &self,
+        day: i64,
+        input: Instant,
+        now: Instant,
+        blocker: Option<Blocker>,
+    ) -> IdleStatus {
+        if self.checked == Some((day, input)) {
+            IdleStatus::Waiting
+        } else if let Some(deadline) = self.retry.filter(|at| now < *at) {
+            IdleStatus::Retry(deadline)
+        } else if let Some(reason) = blocker {
+            IdleStatus::Deferred(reason)
+        } else {
+            IdleStatus::Running
+        }
+    }
+
+    // A failed attempt must not consume the idle slot. Notify only on the
+    // first failure; keep the next attempt visible in the backup window.
+    fn failed(&mut self, now: Instant) -> bool {
+        let seconds = (60u64 << self.failures.min(5)).min(1800);
+        self.retry = Some(now + Duration::from_secs(seconds));
+        self.failures = self.failures.saturating_add(1);
+        self.failures == 1
+    }
+
+    fn done(&mut self, day: i64, input: Instant) {
+        *self = Self {
+            checked: Some((day, input)),
+            ..Self::default()
+        };
+    }
+}
+
 pub(super) fn start(db: PathBuf, window: &Window, cx: &mut Context<LibraryView>) {
     activity();
+    IdleStatus::Waiting.display(cx);
     cx.observe_keystrokes(|_, _, _, _| activity()).detach();
     cx.spawn_in(window, async move |view, cx| {
-        let mut checked = None;
+        let mut schedule = Schedule::default();
         let mut reminded = None;
         loop {
             cx.background_executor()
@@ -321,27 +458,31 @@ pub(super) fn start(db: PathBuf, window: &Window, cx: &mut Context<LibraryView>)
                 return;
             };
             let day = now().div_euclid(86400);
-            let Ok(prefs) = view.update(cx, |this, cx| {
-                if checked == Some((day, input))
-                    || this.unavailable
-                    || this.editor.saving
-                    || this.classification.busy()
-                    || this.copying > 0
-                    || cx.windows().len() > 1
+            let Ok(request) = view.update(cx, |this, cx| {
+                let app = &this.prefs.app;
+                let due = idle_request(app, input.elapsed(), reminded == Some(day));
+                let status = if due.is_some() {
+                    schedule.check(day, input, Instant::now(), blocked(this))
+                } else if let Some(retry) = schedule.retry
+                    && (configured(&app.backup) || (app.notifications && app.backup.reminder))
                 {
-                    return None;
-                }
-                idle_request(&this.prefs.app, input.elapsed(), reminded == Some(day))
+                    // User activity can postpone the retry until the next idle period.
+                    let idle_at = input + Duration::from_secs(app.backup.idle_minutes * 60);
+                    IdleStatus::Retry(retry.max(idle_at))
+                } else {
+                    IdleStatus::Waiting
+                };
+                status.display(cx);
+                due.filter(|_| status == IdleStatus::Running)
             }) else {
                 return;
             };
-            let Some((prefs, reminder)) = prefs else {
+            let Some((prefs, reminder)) = request else {
                 continue;
             };
             if ACTIVE.swap(true, Ordering::AcqRel) {
                 continue;
             }
-            checked = Some((day, input));
             let database = db.clone();
             let result = cx
                 .background_executor()
@@ -349,15 +490,27 @@ pub(super) fn start(db: PathBuf, window: &Window, cx: &mut Context<LibraryView>)
                 .await;
             ACTIVE.store(false, Ordering::Release);
             let notice = match result {
-                Ok(Some(msg)) => {
-                    reminded = Some(day);
-                    crate::ui::feedback::Toast::warning(msg)
+                Ok(message) => {
+                    schedule.done(day, input);
+                    message.map(|msg| {
+                        reminded = Some(day);
+                        crate::ui::feedback::Toast::warning(msg)
+                    })
                 }
-                Ok(None) => continue,
-                Err(_) => crate::ui::feedback::Toast::error(text("auto-failed")),
+                Err(_) => schedule
+                    .failed(Instant::now())
+                    .then(|| crate::ui::feedback::Toast::error(text("auto-failed"))),
             };
+            let status = schedule
+                .retry
+                .map_or(IdleStatus::Waiting, IdleStatus::Retry);
             if view
-                .update_in(cx, |_, window, cx| window.push_notification(notice, cx))
+                .update_in(cx, |_, window, cx| {
+                    status.display(cx);
+                    if let Some(notice) = notice {
+                        window.push_notification(notice, cx);
+                    }
+                })
                 .is_err()
             {
                 return;
