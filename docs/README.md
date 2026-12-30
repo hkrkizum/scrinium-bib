@@ -1,6 +1,6 @@
 # Scrinium Bib マニュアル
 
-このマニュアルは v0.10.2 向けです。[配布版の入手と起動](distribution-ja.md) · [旧版からの更新](distribution-ja.md#旧版からの更新)
+このマニュアルは開発中の Alpha 版向けです。[v0.10.2 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/44697d3281248fa5dbf4c02ccdd55501a887bbc9c2cce16893ec7b05558b84f5/docs) · [配布版の入手と起動](distribution-ja.md) · [旧版からの更新](distribution-ja.md#旧版からの更新)
 
 [v0.9.0 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.9.0/docs) · [v0.9.0 の Writer 拡張機能](https://github.com/hkrkizum/scrinium-bib/blob/v0.9.0/docs/writer-ja.md)
 
@@ -15,6 +15,8 @@
 ## 原稿に引用を入れる
 
 原稿ごとに文献を管理するには，画面上部で「執筆先」を選びます。[一覧で文献の行を選んで Ctrl+Shift+C](library-guide-ja.md#一覧から原稿に引用する) を押し，原稿に貼り付けます。入力済みの仮引用や書誌を使う場合は，下の表から該当する手順を開いてください。
+
+Word・Writer の新しい原稿では `[[cite:Aoki2024]]` を使います。以前の原稿の `[@Aoki2024]` を引き続き使うには，[仮引用の記法](writing-ja.md#仮引用の記法を選ぶ)で「Pandoc 互換」を選びます。Quarto の書き方は変わりません。
 
 | 使うアプリ | 始める | 確認して提出する |
 | --- | --- | --- |
