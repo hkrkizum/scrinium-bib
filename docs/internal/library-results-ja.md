@@ -146,17 +146,33 @@ PDF の閲覧中は別に PDFium の子プロセスが 1 個動く。閲覧時�
 $samples = 1..60 | ForEach-Object {
     $rows = Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter "Name LIKE 'scrinium-bib%'" -ErrorAction Stop
     if (!$rows) { throw "Scrinium Bib is not running" }
-    ($rows | Measure-Object -Property WorkingSetPrivate -Sum).Sum
+    [pscustomobject]@{
+        Sample = $_
+        Resident = ($rows | Measure-Object -Property WorkingSetPrivate -Sum).Sum
+        Committed = ($rows | Measure-Object -Property PrivateBytes -Sum).Sum
+        Processes = @($rows | ForEach-Object {
+            [pscustomobject]@{
+                Id = $_.IDProcess
+                PrivateMB = [math]::Round($_.WorkingSetPrivate / 1e6, 1)
+                CommittedMB = [math]::Round($_.PrivateBytes / 1e6, 1)
+            }
+        })
+    }
     Start-Sleep -Seconds 1
 }
-$sorted = $samples | Sort-Object
+$sorted = $samples.Resident | Sort-Object
+$committed = $samples.Committed | Sort-Object
 [pscustomobject]@{
     MedianMB = [math]::Round(($sorted[29] + $sorted[30]) / 2e6, 1)
     PeakMB = [math]::Round($sorted[-1] / 1e6, 1)
+    CommittedMedianMB = [math]::Round(($committed[29] + $committed[30]) / 2e6, 1)
 }
+$samples[-1].Processes
 ```
 
 同名の補助プロセスも合計する。単位は 1 MB を 1,000,000 バイトとする。起動直後の空の一覧や，PDF を繰り返し開閉した後も別々に計測すると，常駐分と操作に伴う増加を区別できる。
+
+250 MB の目安に使うのは `MedianMB`。補助指標の `CommittedMedianMB` はプロセス固有のコミット量で，常駐していない領域も含む。`$samples` に各回のプロセス別の値が残る。同じ原稿を 8，16，32，64 回開閉した各時点で，ウィンドウを閉じて同じ時間待ち，アプリを終了せず再計測する。終了したはずの補助プロセスが残るか，初回の増加が落ち着くかを確認する。増え続ける場合は Windows Performance Recorder のヒープ記録で割当て元と未解放分を比較する。コミット量も解放済みの領域を含み得るため，これだけではリークと判断しない。
 
 ## 閲覧エンジンの選定
 

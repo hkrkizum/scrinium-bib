@@ -361,6 +361,8 @@ python3 -B tests/bench_word_screen.py tools/gpui-probe/target/release/scrinium-b
 
 ### 原稿プレビューのメモリを調べる
 
+[配布版での測定例](internal/memory-37-ja.md)に，DOCX と ODT を開閉したときの常駐量，使用中のヒープ，解放済み領域を掲載しています。
+
 Windows の通常時は，一覧・詳細を表示して 60 秒間の Private Working Set を集計します。中央値の目安は 250 MB です。ピーク値と補助プロセスの内訳も残します。[Windows での測定方法](internal/library-results-ja.md)を参照してください。
 
 Linux ではデスクトップ用の Nix シェルで実行します。前節の手順でデバッグ版と計測する配布版を用意します。次の 2 条件を，DOCX と，末尾に `--odt` を付けた ODT で繰り返します。
