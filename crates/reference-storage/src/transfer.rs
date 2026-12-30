@@ -538,6 +538,9 @@ pub fn apply_with_fields(
         if let (Some(id), Some(root)) = (id, plan.root.as_ref()) {
             let mut attached = 0usize;
             for (i, path) in r.record.attachments.iter().enumerate() {
+                if cancel.load(Ordering::Relaxed) {
+                    break;
+                }
                 let role = if i == 0 {
                     AttachmentRole::Main
                 } else {
@@ -551,6 +554,7 @@ pub fn apply_with_fields(
                         relative,
                         role,
                         &plan.pdf_template,
+                        cancel,
                     ) {
                         Ok(item) => attached += usize::from(!item.missing),
                         Err(StorageError::AttachmentHashMismatch) => mismatched += 1,
