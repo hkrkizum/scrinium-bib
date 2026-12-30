@@ -1233,3 +1233,146 @@ fn one_downloaded_record_uses_the_normal_preview_without_writing_a_source_file()
     assert_eq!(library.list()?[0].bibliography, local);
     Ok(())
 }
+
+#[test]
+fn deliberate_skip_is_not_pending_or_resumed_after_restart() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("db");
+    let file = tmp.path().join("input.ris");
+    drop(SqliteStore::open(&db)?);
+    fs::write(&file, ITEMS)?;
+    let result = transfer::apply(
+        &db,
+        &preview(&db, &file)?,
+        &[Action::Insert, Action::Skip],
+        &AtomicBool::new(false),
+        |_| {},
+    )?;
+    assert_eq!(result.pending, 0);
+    assert_eq!(transfer::history(&db)?, [result]);
+    Ok(())
+}
+#[test]
+fn resume_only_previews_unfinished_rows_and_rechecks_the_source_and_batch() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("db");
+    let file = tmp.path().join("input.ris");
+    let library = Library::new(SqliteStore::open(&db)?);
+    let third = "TY  - JOUR\nID  - C\nTI  - Study three\nER  -\n";
+    let input = format!("{ITEMS}{third}");
+    fs::write(&file, &input)?;
+    let cancel = AtomicBool::new(false);
+    let first = transfer::apply(
+        &db,
+        &preview(&db, &file)?,
+        &[Action::Insert, Action::Skip, Action::Insert],
+        &cancel,
+        |n| cancel.store(n == 2, Ordering::Relaxed),
+    )?;
+    assert_eq!((first.added, first.skipped, first.pending), (1, 1, 1));
+    assert!(first.stopped);
+    assert_eq!(first.source, "test");
+    assert!(!first.started.is_empty());
+    assert_eq!(transfer::history(&db)?, std::slice::from_ref(&first));
+    let resume = preview(&db, &file)?.resume(first.batch)?;
+    assert_eq!(resume.rows.len(), 1);
+    assert_eq!(resume.rows[0].record.work.title, "Study three");
+    assert!(
+        transfer::preview(&db, &file, Format::Ris, "other", None)?
+            .resume(first.batch)
+            .is_err()
+    );
+    fs::write(&file, input.replace("two", "changed"))?;
+    assert!(preview(&db, &file)?.resume(first.batch).is_err());
+    assert!(
+        transfer::apply(
+            &db,
+            &resume,
+            &[Action::Insert],
+            &AtomicBool::new(false),
+            |_| {}
+        )
+        .is_err()
+    );
+    fs::write(&file, &input)?;
+    let second = transfer::apply(&db, &resume, &[Action::Insert], &cancel, |_| {})?;
+    assert_eq!(second.resumed_from, Some(first.batch));
+    assert_eq!(second.pending, 1);
+    assert!(preview(&db, &file)?.resume(first.batch).is_err());
+    let last = preview(&db, &file)?.resume(second.batch)?;
+    assert_eq!(last.rows.len(), 1);
+    assert_eq!(last.rows[0].record.work.title, "Study three");
+    cancel.store(false, Ordering::Relaxed);
+    let done = transfer::apply(&db, &last, &[Action::Insert], &cancel, |_| {})?;
+    assert_eq!(
+        (done.total, done.added, done.pending, done.skipped),
+        (1, 1, 0, 0)
+    );
+    assert!(!done.stopped);
+    assert_eq!(library.list()?.len(), 2);
+    assert!(preview(&db, &file)?.resume(done.batch).is_err());
+    Ok(())
+}
+
+#[test]
+fn pdf_only_resume_keeps_local_edits_and_ignores_completed_records() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("db");
+    let file = tmp.path().join("input.ris");
+    let mut library = Library::new(SqliteStore::open(&db)?);
+    fs::write(&file, ITEMS.replacen("ER  -", "L1  - a.pdf\nER  -", 1))?;
+    let cancel = AtomicBool::new(false);
+    let initial = transfer::apply(
+        &db,
+        &preview(&db, &file)?,
+        &[Action::Insert; 2],
+        &cancel,
+        |_| {},
+    )?;
+    assert_eq!((initial.added, initial.missing), (2, 1));
+    let row = library.list()?.remove(0);
+    let mut work = row.bibliography.clone();
+    work.title = "Local revision".into();
+    library.edit(&row, &work)?;
+    fs::write(tmp.path().join("a.pdf"), b"%PDF-1.5 recovered")?;
+    let resumed = transfer::preview(&db, &file, Format::Ris, "test", Some(tmp.path()))?
+        .resume(initial.batch)?;
+    assert_eq!(resumed.rows.len(), 1);
+    assert!(resumed.pdf_retry(0));
+    assert!(transfer::apply(&db, &resumed, &[Action::Update], &cancel, |_| {}).is_err());
+    let done = transfer::apply(&db, &resumed, &[Action::Keep], &cancel, |_| {})?;
+    assert_eq!((done.added, done.attached, done.pending), (0, 1, 0));
+    assert_eq!(library.list()?[0].bibliography, work);
+    assert_eq!(library.list()?.len(), 2);
+    Ok(())
+}
+
+#[test]
+fn legacy_history_preserves_skip_and_marks_pdf_outcomes_unknown() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("db");
+    let file = tmp.path().join("input.ris");
+    drop(SqliteStore::open(&db)?);
+    fs::write(&file, ITEMS)?;
+    let cancel = AtomicBool::new(false);
+    let initial = transfer::apply(
+        &db,
+        &preview(&db, &file)?,
+        &[Action::Skip, Action::Insert],
+        &cancel,
+        |_| {
+            cancel.store(true, Ordering::Relaxed);
+        },
+    )?;
+    let conn = rusqlite::Connection::open(&db)?;
+    conn.execute_batch("DROP TABLE scrinium_import_progress")?;
+    let legacy = transfer::history(&db)?.remove(0);
+    assert!(legacy.legacy);
+    assert_eq!((legacy.skipped, legacy.pending), (1, 1));
+    let resumed = preview(&db, &file)?.resume(initial.batch)?;
+    assert_eq!(resumed.rows.len(), 1);
+    cancel.store(false, Ordering::Relaxed);
+    let completion = transfer::apply(&db, &resumed, &[Action::Insert], &cancel, |_| {})?;
+    assert_eq!(transfer::history(&db)?, [completion, legacy]);
+    Ok(())
+}
