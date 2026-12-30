@@ -113,3 +113,50 @@ fn publication_requires_a_new_path_of_the_expected_kind() -> std::io::Result<()>
     assert!(fresh(&odt, &source.with_extension("formatted.ODT"), "odt").is_ok());
     std::fs::remove_file(source)
 }
+
+#[test]
+fn save_supersedes_background_work_before_the_debounce_expires() -> Result<(), &'static str> {
+    use std::sync::atomic::Ordering;
+    let mut session = Session::default();
+    let first = session.begin(Trigger::Poll).ok_or("first")?;
+    let cancel = session.cancellation();
+    assert!(!cancel.load(Ordering::Acquire));
+    for _ in 0..8 {
+        session.changed_on_disk();
+        assert!(cancel.load(Ordering::Acquire));
+        assert!(!session.due());
+    }
+    session.settled();
+    assert!(session.begin(Trigger::Poll).is_none());
+    assert!(!session.finish(first, true));
+    let next = session.begin(Trigger::Poll).ok_or("next")?;
+    let next_cancel = session.cancellation();
+    assert!(!next_cancel.load(Ordering::Acquire));
+    assert!(cancel.load(Ordering::Acquire));
+    assert!(session.finish(next, true));
+    Ok(())
+}
+
+#[test]
+fn old_reads_are_cancelled_when_changing_style_pausing_saving_or_closing()
+-> Result<(), &'static str> {
+    use std::sync::atomic::Ordering;
+    let mut session = Session::default();
+    session.begin(Trigger::Changed).ok_or("style")?;
+    let old = session.cancellation();
+    session.begin(Trigger::Changed).ok_or("new")?;
+    assert!(old.load(Ordering::Acquire));
+    let current = session.cancellation();
+    session.select(Mode::Hold);
+    assert!(current.load(Ordering::Acquire));
+    session.resume();
+    session.begin(Trigger::Refresh).ok_or("refresh")?;
+    let refresh = session.cancellation();
+    session.stop_poll();
+    assert!(refresh.load(Ordering::Acquire));
+    session.begin(Trigger::Poll).ok_or("poll")?;
+    let pending = session.cancellation();
+    drop(session);
+    assert!(pending.load(Ordering::Acquire));
+    Ok(())
+}

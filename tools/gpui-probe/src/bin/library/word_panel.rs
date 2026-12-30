@@ -478,15 +478,24 @@ impl Panel {
         let target = self.target.as_ref().filter(|t| t.path == path).cloned();
         let locale = self.locale.clone();
         if trigger != Trigger::Poll {
+            self.pages.supersede(cx);
             self.notify(label("reading"), false, cx);
         }
         let executor = cx.background_executor().clone();
+        let cancel = self.session.cancellation();
         let task = cx.background_spawn(async move {
+            let cancelled = || cancel.load(std::sync::atomic::Ordering::Acquire);
             let load = || {
+                if cancelled() {
+                    return Ok(None);
+                }
                 let before = Observation::read(&path, target.as_ref())?;
                 if Some(&before) == baseline.as_ref()
                     && (!verify || snapshot.as_ref().is_some_and(|p| p.source_current()))
                 {
+                    return Ok(None);
+                }
+                if cancelled() {
                     return Ok(None);
                 }
                 let loaded = if let Some((t, p)) = target.as_ref().zip(before.project.clone()) {
@@ -494,6 +503,9 @@ impl Panel {
                 } else {
                     inspect(&path, &style, &locale)
                 };
+                if cancelled() {
+                    return Ok(None);
+                }
                 if Observation::read(&path, target.as_ref())? != before {
                     return Err(label("changed"));
                 }
@@ -501,9 +513,10 @@ impl Panel {
             };
             match load() {
                 Err(e) | Ok(Some((_, Err(e))))
-                    if ["missing", "changed", "io", "invalid-doc"]
-                        .map(label)
-                        .contains(&e) =>
+                    if !cancelled()
+                        && ["missing", "changed", "io", "invalid-doc"]
+                            .map(label)
+                            .contains(&e) =>
                 {
                     executor.timer(Duration::from_millis(200)).await;
                     load()

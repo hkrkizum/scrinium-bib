@@ -78,9 +78,13 @@ impl Pages {
         proof.fetching = true;
         let cancel = ticket.clone();
         let work = cx.background_spawn(async move {
-            book.sized(n, &cancel, compact, cap)
-                .map_err(|_| label("page-error"))
-                .and_then(Raster::decode)
+            let page = book
+                .sized(n, &cancel, compact, cap)
+                .map_err(|_| label("page-error"))?;
+            if cancel.load(std::sync::atomic::Ordering::Acquire) {
+                return Err(label("page-error"));
+            }
+            Raster::decode(page)
         });
         cx.spawn_in(window, async move |view, cx| {
             let answer = work.await;
