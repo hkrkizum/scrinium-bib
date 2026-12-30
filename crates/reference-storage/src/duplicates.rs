@@ -230,6 +230,55 @@ pub struct Undo {
     keep: usize,
 }
 
+// Walk the three existing indexes in key/rowid order. Only a title
+// needs a year lookup. No ordered group_concat or text-encoded ID lists.
+const SIGNALS: [&str; 3] = [
+    "SELECT s.title,w.year,s.id FROM search_index s CROSS JOIN works w ON w.id=s.id
+     WHERE s.title>'' AND w.year IS NOT NULL AND s.id NOT IN (SELECT work_id FROM trash)
+     ORDER BY s.title,s.id",
+    "SELECT pmid,0,id FROM search_index WHERE pmid>'' AND id NOT IN (SELECT work_id FROM trash)
+     ORDER BY pmid,id",
+    "SELECT doi,0,id FROM search_index WHERE doi>'' AND id NOT IN (SELECT work_id FROM trash)
+     ORDER BY doi,id",
+];
+
+fn append_groups(tx: &Transaction<'_>, sql: &str, groups: &mut Vec<Vec<i64>>) -> Result<()> {
+    let first = groups.len();
+    let mut statement = tx.prepare(sql)?;
+    let mut rows = statement.query([])?;
+    let mut previous = Vec::new();
+    let mut years = HashMap::<i64, Vec<i64>>::new();
+    let mut single = None;
+    while let Some(row) = rows.next()? {
+        let rusqlite::types::ValueRef::Text(key) = row.get_ref(0)? else {
+            return Err(STALE);
+        };
+        let year: i64 = row.get(1)?;
+        let id: i64 = row.get(2)?;
+        if key != previous {
+            groups.extend(
+                years
+                    .drain()
+                    .map(|(_, ids)| ids)
+                    .filter(|ids| ids.len() > 1),
+            );
+            previous.clear();
+            previous.extend_from_slice(key);
+            // Most identifiers occur just once. Defer allocation until a repeat.
+            single = Some((year, id));
+        } else {
+            if let Some((first_year, first_id)) = single.take() {
+                years.entry(first_year).or_default().push(first_id);
+            }
+            years.entry(year).or_default().push(id);
+        }
+    }
+    groups.extend(years.into_values().filter(|ids| ids.len() > 1));
+    // The cursor pops from the end: prefer the earliest work within a signal.
+    groups[first..].sort_unstable_by_key(|ids| std::cmp::Reverse(ids[0]));
+    Ok(())
+}
+
 impl SqliteStore {
     /// Find matching identifiers and titles without reading abstracts or PDFs.
     pub fn duplicate_scan(&mut self) -> Result<Scan> {
@@ -245,25 +294,8 @@ impl SqliteStore {
         let tx = self.db.transaction()?;
         crate::migration::sync_index(&tx)?;
         let mut groups = Vec::new();
-        for (key, filter) in [
-            ("s.title,w.year", "w.year IS NOT NULL AND s.title<>''"),
-            ("s.pmid", "s.pmid IS NOT NULL AND s.pmid<>''"),
-            ("s.doi", "s.doi IS NOT NULL AND s.doi<>''"),
-        ]
-        .into_iter()
-        .skip(usize::from(!titles))
-        {
-            let sql=format!("SELECT group_concat(s.id ORDER BY s.id) FROM search_index s JOIN works w ON w.id=s.id
-             WHERE s.id NOT IN (SELECT work_id FROM trash) AND {filter} GROUP BY {key} HAVING count(*)>1 ORDER BY min(s.id) DESC");
-            let mut stmt = tx.prepare(&sql)?;
-            let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
-            for row in rows {
-                let ids = row?
-                    .split(',')
-                    .map(|s| s.parse::<i64>().map_err(|_| STALE))
-                    .collect::<Result<Vec<_>>>()?;
-                groups.push(ids);
-            }
+        for sql in SIGNALS.into_iter().skip(usize::from(!titles)) {
+            append_groups(&tx, sql, &mut groups)?;
         }
         tx.commit()?;
         Ok(Scan {
@@ -362,7 +394,7 @@ impl SqliteStore {
 
 #[cfg(test)]
 mod tests {
-    use super::Scan;
+    use super::*;
 
     #[test]
     fn overlapping_groups_preserve_priority_without_retaining_every_pair() {
@@ -383,5 +415,28 @@ mod tests {
         assert_eq!(scan.next_ids(), Some([1, 513]));
         assert_eq!(scan.next_ids(), None);
         assert!(scan.seen.len() <= 513);
+    }
+
+    #[test]
+    fn duplicate_preparation_needs_no_sqlite_sort_or_concatenated_group() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let mut store = SqliteStore::open(directory.path().join("large"))?;
+        let tx = store.db.transaction()?;
+        tx.execute_batch("WITH RECURSIVE nums(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM nums WHERE i < 4096)
+        INSERT INTO works(citation_key,kind,title,year) SELECT 'k'||i,'report','Study',2000+i%3 FROM nums;")?;
+        crate::migration::sync_index(&tx)?;
+        tx.commit()?;
+        let mut scan = store.duplicate_scan()?;
+        assert_eq!(scan.group_len(), 1366);
+        let pair = scan.next_pair(&mut store, &BTreeSet::new())?.ok_or(STALE)?;
+        assert_eq!(pair.works().each_ref().map(|w| w.id.0), [1, 4]);
+        for sql in SIGNALS {
+            let mut stmt = store.db.prepare(sql)?;
+            let mut rows = stmt.query([])?;
+            while rows.next()?.is_some() {}
+            drop(rows);
+            assert_eq!(stmt.get_status(rusqlite::StatementStatus::Sort), 0);
+        }
+        Ok(())
     }
 }
