@@ -2,12 +2,13 @@
 
 use super::*;
 
-const SAMPLES: [&str; 5] = [
+const SAMPLES: [&str; 6] = [
     "style-article",
     "style-book",
     "style-chapter",
     "style-japanese",
     "style-group",
+    "style-bilingual",
 ];
 
 pub(super) fn selection_locked(busy: bool, reviewing: bool) -> bool {

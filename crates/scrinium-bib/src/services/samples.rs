@@ -27,7 +27,10 @@ pub(crate) fn samples(one: Option<usize>) -> Result<Vec<Reference>> {
         (K::JournalArticle,"\u{67b6}\u{7a7a}\u{306e}\u{6708}\u{9762}\u{8cc7}\u{6599}\u{3092}\u{5206}\u{985e}\u{3059}\u{308b}"),
         (K::Report,"Synthetic research report"),
     ].into_iter().enumerate(){
-        if one.is_some_and(|index|index!=i){continue;}
+        // The mixed example pairs the existing English and Japanese journals.
+        if one.is_some_and(|index| if index == 5 { !matches!(i, 0 | 3) } else { index != i }) {
+            continue;
+        }
         let mut work=Bibliography {
             kind,title:title.into(),authors:vec![person("Vale","Theo")],year:Some(2024),
             container_title:None,doi:None,pmid:None,abstract_text:None,metadata:Vec::new()
