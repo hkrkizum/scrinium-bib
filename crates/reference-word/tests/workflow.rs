@@ -180,6 +180,129 @@ fn export(reference: &Reference) -> Result<String, &'static str> {
         .map_err(|_| "encode")
 }
 
+fn linked(url: &str) -> Result<Reference, &'static str> {
+    let mut reference = sample()?;
+    reference.bibliography.metadata.push(MetadataField {
+        name: "url".into(),
+        value: url.into(),
+        author: None,
+    });
+    Ok(reference)
+}
+
+#[test]
+fn publisher_url_and_doi_survive_xml_and_a_doi_change_invalidates_the_work()
+-> Result<(), &'static str> {
+    let url = "https://example.org/article?volume=1&issue=2";
+    let mut reference = linked(url)?;
+    reference.bibliography.doi = Some("DOI: 10.1111/Test:A&B".into());
+    let original = Work::new(&"a".repeat(32), &reference)?;
+    let source = export(&reference)?;
+    assert_eq!(source.matches("<b:URL>").count(), 1);
+    assert!(!source.contains("private"));
+    let read = xml::work(&source).map_err(|_| "unreadable")?;
+    assert_eq!(read, original);
+    let b = read.reference(ReferenceId(1))?.bibliography;
+    assert_eq!(b.doi.as_deref(), Some("10.1111/Test:A&B"));
+    assert!(b.metadata.iter().any(|f| f.name == "url" && f.value == url));
+    reference.bibliography.doi = Some("10.1111/correction".into());
+    let corrected = Work::new(&"a".repeat(32), &reference)?;
+    assert_ne!(original, corrected);
+    assert_ne!(
+        original.record().fingerprint,
+        corrected.record().fingerprint
+    );
+    assert_eq!(
+        xml::work(&source.replace("Test:A", "Test:B")),
+        Err(Blocked::SourceChanged)
+    );
+    assert!(xml::work(&source.replace("10.1111/Test", "file:///secret")).is_err());
+    Ok(())
+}
+
+#[test]
+fn explicit_doi_overrides_conflicting_resolvers_and_unsafe_links() -> Result<(), &'static str> {
+    for url in [
+        "https://doi.org/10.2222/old",
+        "http://DX.DOI.ORG/10.2222/old",
+        "https://doi.org/10.2222/old?private=1",
+        "https://user:private@example.org",
+        "https:///private",
+        "https://host with spaces/private",
+        "https://example.org\\private",
+    ] {
+        let source = export(&linked(url)?)?;
+        assert!(
+            !source.contains("private") && !source.contains("old"),
+            "{url}"
+        );
+        let original = xml::work(&source).map_err(|_| "resolve")?;
+        assert_eq!(
+            original
+                .reference(ReferenceId(1))?
+                .bibliography
+                .doi
+                .as_deref(),
+            Some("10.1111/test")
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn invalid_identifiers_never_hitch_a_ride_on_a_valid_public_url() -> Result<(), &'static str> {
+    let mut reference = linked("https://example.org/paper")?;
+    for bad in [
+        "10.1111/../private",
+        "file:///private",
+        "10.1111/a?token=private",
+    ] {
+        reference.bibliography.doi = Some(bad.into());
+        let source = export(&reference)?;
+        assert!(source.contains("<b:URL>https://example.org/paper</b:URL>"));
+        assert!(!source.contains("private"));
+        let read = xml::work(&source).map_err(|_| "read")?;
+        assert!(read.reference(ReferenceId(1))?.bibliography.doi.is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn conflict_reporting_distinguishes_equivalent_links_from_different_dois()
+-> Result<(), &'static str> {
+    for (url, conflict) in [
+        ("https://doi.org/10.1111/TEST", false),
+        ("http://DX.doi.org/10.1111/test", false),
+        ("https://example.org/path", false),
+        ("https://doi.org/10.1111/other", true),
+    ] {
+        let r = linked(url)?;
+        let (work, differs) = Work::for_review(&"a".repeat(32), &r)?;
+        assert_eq!(differs, conflict, "{url}");
+        assert_eq!(
+            work.reference(ReferenceId(1))?.bibliography.doi,
+            r.bibliography.doi
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn invalid_resolver_links_never_supply_doi_or_url_without_an_explicit_identifier()
+-> Result<(), &'static str> {
+    for url in [
+        "https://doi.org/10.1234/paper?token=private",
+        "https://DX.DOI.ORG/10.1234/../private",
+        "https://doi.org/not-a-doi",
+        "https://doi.org:443/10.1234/paper#private",
+    ] {
+        let mut reference = linked(url)?;
+        reference.bibliography.doi = None;
+        assert!(!export(&reference)?.contains("<b:URL>"));
+    }
+    Ok(())
+}
+
 #[test]
 fn word_keeps_standard_numbers_and_uses_doi_as_a_fallback_url() -> Result<(), &'static str> {
     let mut reference = sample()?;

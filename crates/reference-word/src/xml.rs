@@ -11,7 +11,6 @@ const NS: &str = "http://schemas.openxmlformats.org/officeDocument/2006/bibliogr
 // Word's Automation documentation also returns this pre-OOXML namespace.
 // New sources always use the current OOXML namespace.
 const LEGACY_NS: &str = "http://schemas.microsoft.com/office/word/2004/10/bibliography";
-const PREFIX: &str = "Scrinium:1";
 const BAD: Blocked = Blocked::AmbiguousSource;
 
 fn hex(bytes: &[u8]) -> String {
@@ -55,6 +54,10 @@ impl Work {
             item(key);
             item(value);
         }
+        if let Some(doi) = &self.doi {
+            item("DOI");
+            item(doi);
+        }
         item("");
         for (family, given) in &self.authors {
             item(family);
@@ -76,13 +79,20 @@ impl Work {
         if !tag_ok(tag) || previous.is_some_and(|s| !tag_ok(s) || tag.eq_ignore_ascii_case(s)) {
             return Err(BAD);
         }
-        let marker = format!(
-            "{PREFIX}:{}:{}:{}:{tag}:{}",
+        // Keep version 1 byte-for-byte when the URL slot suffices. Version 2
+        // adds a final validated DOI without inventing a Word XML element.
+        let version = if self.doi.is_some() { 2 } else { 1 };
+        let mut marker = format!(
+            "Scrinium:{version}:{}:{}:{}:{tag}:{}",
             self.library,
             self.id,
             self.record().fingerprint,
             previous.unwrap_or_default()
         );
+        if let Some(doi) = &self.doi {
+            marker.push(':');
+            marker.push_str(doi);
+        }
         let mut out = format!("<b:Source xmlns:b=\"{NS}\">{}", element("Tag", tag));
         for (key, value) in &self.fields {
             out.push_str(&element(key, value));
@@ -211,9 +221,25 @@ fn read(xml: &str) -> Result<(Source, Option<Work>, Option<String>), Blocked> {
             None,
         ));
     }
-    let pieces = comment.split(':').collect::<Vec<_>>();
-    let ["Scrinium", "1", library, id, original, bound, previous] = pieces.as_slice() else {
+    // The DOI suffix itself may include colons.
+    let pieces = comment.splitn(8, ':').collect::<Vec<_>>();
+    let [
+        "Scrinium",
+        version,
+        library,
+        id,
+        original,
+        bound,
+        previous,
+        extra @ ..,
+    ] = pieces.as_slice()
+    else {
         return Err(BAD);
+    };
+    let doi = match (*version, extra) {
+        ("1", []) => None,
+        ("2", [doi]) => Some((*doi).to_owned()),
+        _ => return Err(BAD),
     };
     if *bound != tag
         || !tag_ok(&tag)
@@ -229,6 +255,7 @@ fn read(xml: &str) -> Result<(Source, Option<Work>, Option<String>), Blocked> {
         authors: vec![],
         corporate: None,
         fields: BTreeMap::new(),
+        doi,
     };
     for node in root.children().filter(|n| n.is_element()) {
         match node.tag_name().name() {
