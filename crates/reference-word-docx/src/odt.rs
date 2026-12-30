@@ -37,7 +37,9 @@ pub(super) fn proof(input: Vec<u8>) -> Result<Vec<u8>> {
     {
         return Ok(input);
     }
-    let parts = unpack(&input)?;
+    // Proof::read already checked the digest of this exact validated package.
+    // Repacking it must not reapply a different project's delimiter rules.
+    let parts = package::archive(&input)?;
     Ok(package::encode(Cursor::new(Vec::new()), &parts)?.into_inner())
 }
 
@@ -159,7 +161,8 @@ fn body<'a>(root: Node<'a, 'a>) -> Result<Node<'a, 'a>> {
     Ok(text)
 }
 
-pub(super) fn unpack(input: &[u8]) -> Result<Parts> {
+pub(super) fn unpack(input: &[u8], syntax: &crate::draft::Syntax) -> Result<Parts> {
+    let (open, _) = syntax.delimiters();
     let parts = package::archive(input)?;
     if parts.contains_key(package::TYPES)
         || package::text(&parts, "mimetype")? != MIME
@@ -184,7 +187,7 @@ pub(super) fn unpack(input: &[u8]) -> Result<Parts> {
             }
             body(doc.root_element())?;
         }
-        let mut bracket = false;
+        let mut hidden = String::new();
         for node in doc.descendants() {
             if node.is_element() {
                 if node.ancestors().nth(128).is_some() {
@@ -193,17 +196,20 @@ pub(super) fn unpack(input: &[u8]) -> Result<Parts> {
                 check_element(node, &parts)?;
             }
             if node.is_text() {
-                // Hidden inline metadata is outside the visible paragraph.
+                // Hidden inline metadata may split one delimiter across
+                // many descendants, including outside content.xml.
                 if name == CONTENT && reading::scanned_text(node) {
-                    bracket = false;
-                    continue;
+                    if hidden.contains(open) {
+                        return Err(BAD);
+                    }
+                    hidden.clear();
+                } else {
+                    hidden.push_str(node.text().unwrap_or_default());
                 }
-                let value = node.text().unwrap_or_default();
-                if value.contains("[@") || (bracket && value.starts_with('@')) {
-                    return Err(BAD);
-                }
-                bracket = value.ends_with('[');
             }
+        }
+        if hidden.contains(open) {
+            return Err(BAD);
         }
     }
     Ok(parts)

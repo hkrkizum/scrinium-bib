@@ -21,7 +21,11 @@ fn word_native_and_static_copies_have_visible_results_and_exactly_one_bibliograp
     let input = dir.path().join("draft.docx");
     let word = dir.path().join("native.docx");
     let submission = dir.path().join("submit.docx");
-    draft(&input, &paragraph("[@Alias-A] [@B] [@Alias-A]"), &[])?;
+    draft(
+        &input,
+        &paragraph("[[cite:Alias-A]] [[cite:B]] [[cite:Alias-A]]"),
+        &[],
+    )?;
     let saved = fs::read(&input)?;
     let (doc, layout) = prepared(&input, &library()?)?;
     doc.word_rendered_copy(&word, &layout.rendered)?;
@@ -59,7 +63,7 @@ fn word_native_and_static_copies_have_visible_results_and_exactly_one_bibliograp
         let xml = part(path, DOC)?;
         assert_eq!(xml.matches("Study 7").count(), 1);
         assert_eq!(xml.matches("Study 3").count(), 1);
-        assert!(!xml.contains("[@"));
+        assert!(!xml.contains("[[cite:"));
         assert!(xml.find("Study 3") < xml.find("<w:sectPr"));
     }
     let plain = part(&submission, DOC)?;
@@ -87,7 +91,7 @@ fn draft_exports_never_clobber_or_publish_stale_results() -> Test {
     let dir = tempfile::tempdir()?;
     let input = dir.path().join("draft.docx");
     let output = dir.path().join("existing.docx");
-    draft(&input, &paragraph("[@B]"), &[])?;
+    draft(&input, &paragraph("[[cite:B]]"), &[])?;
     let (doc, layout) = prepared(&input, &library()?)?;
     fs::write(&output, b"keep me")?;
     assert_eq!(
@@ -122,7 +126,7 @@ fn rechecks_project_after_staging_before_every_publication() -> Test {
     let dir = tempfile::tempdir()?;
     let source = dir.path().join("author.docx");
     let dest = dir.path().join("target.docx");
-    draft(&source, &paragraph("[@Alias-A]"), &[])?;
+    draft(&source, &paragraph("[[cite:Alias-A]]"), &[])?;
     let (document, layout) = prepared(&source, &library()?)?;
     let live = Arc::new(AtomicBool::new(true));
     let check = live.clone();
@@ -157,9 +161,18 @@ fn managed_copy_with_new_unresolved_marker_cannot_be_submitted() -> Test {
     let original = dir.path().join("mixed.docx");
     let sample = dir.path().join("draft.docx");
     let standard = dir.path().join("standard.docx");
-    draft(&sample, &paragraph("[@Alias-A]"), &[])?;
+    draft(
+        &sample,
+        &paragraph("[[cite:Alias-A]] [@somthing-comment]"),
+        &[],
+    )?;
     let (doc, layout) = prepared(&sample, &library()?)?;
     doc.word_rendered_copy(&standard, &layout.rendered)?;
+    Document::open(&standard)?.verify_for_formatting()?;
+    assert_eq!(
+        Document::open_with(&standard, &Syntax::Pandoc)?.verify_for_formatting(),
+        Err(Error::Unsupported)
+    );
     let mut source = zip::ZipArchive::new(fs::File::open(standard)?)?;
     let mut writer = ZipWriter::new(fs::File::create(&original)?);
     for i in 0..source.len() {
@@ -173,7 +186,7 @@ fn managed_copy_with_new_unresolved_marker_cannot_be_submitted() -> Test {
             writer.write_all(
                 text.replace(
                     "<w:body>",
-                    "<w:body><w:p><w:r><w:t>[</w:t></w:r><w:r><w:t>@B]</w:t></w:r></w:p>",
+                    "<w:body><w:p><w:r><w:t>[</w:t></w:r><w:r><w:t>[cite:B]]</w:t></w:r></w:p>",
                 )
                 .as_bytes(),
             )?;

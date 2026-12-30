@@ -95,7 +95,7 @@ impl Draft {
         package::replace(&mut doc.parts, DOC, out)?;
         doc.state
             .insert_sources(&mut doc.parts, &sources.concat())?;
-        let mut result = Document::from_parts(doc.path, doc.parts, doc.digest)?;
+        let mut result = Document::from_parts(doc.path, doc.parts, doc.digest, doc.syntax)?;
         result.draft_parts = Some(super::Original {
             parts: original,
             concealed: self.scan.concealed,

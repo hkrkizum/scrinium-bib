@@ -1,7 +1,7 @@
 //! Keep decoded marker offsets independent of the visible text projection.
 //! A hidden run must not leak via a diagnostic or get spliced into a key.
 use super::{
-    BAD, Cut, DOC, Error, MAX_MARKER_BYTES, MAX_SITES, Parts, Range, Result, Scan, W, kind, marker,
+    BAD, Cut, DOC, Error, MAX_MARKER_BYTES, MAX_SITES, Parts, Range, Result, Scan, Syntax, W, kind,
     package, visibility,
 };
 
@@ -152,23 +152,47 @@ impl<'a> Line<'a> {
     pub(crate) fn finish(
         &mut self,
         check_range: impl Fn(&[Chunk<'_>]) -> Result<()>,
+        syntax: &Syntax,
         scan: &mut Scan,
         preview: Option<&mut Vec<Paragraph>>,
         main: bool,
     ) -> Result<()> {
+        let (open, close) = syntax.delimiters();
+        // Suppressing a private run inside a delimiter can manufacture a
+        // visible opener that the raw scan cannot see. Use the same check
+        // in strict mode, where no preview paragraph is retained.
+        if main && self.chunks.iter().any(|c| c.visible_offset.is_none()) {
+            let visible = self
+                .chunks
+                .iter()
+                .filter(|c| c.visible_offset.is_some())
+                .map(|c| &self.raw[c.range.clone()])
+                .collect::<String>();
+            if visible.matches(open).count() != self.raw.matches(open).count() {
+                return Err(BAD);
+            }
+        }
         let mut offset = 0;
-        while let Some(index) = self.raw[offset..].find("[@") {
+        while let Some(index) = self.raw[offset..].find(open) {
             if !main {
                 return Err(BAD);
             }
             let start = offset + index;
-            // If a closing bracket is missing, resync at the next opening
-            // bracket. Never rescan the remaining text for every bad marker.
-            let boundary = self.raw[start + 2..]
-                .find(['[', ']'])
-                .map_or(self.raw.len(), |i| start + 2 + i);
-            let closed = self.raw.as_bytes().get(boundary) == Some(&b']');
-            let end = boundary + usize::from(closed);
+            // A new opening delimiter before the closer restarts parsing.
+            // Stop at the first boundary to keep malformed inputs linear.
+            let after_open = start + open.len();
+            let tail = &self.raw[after_open..];
+            let boundary = tail
+                .char_indices()
+                .take_while(|&(i, _)| i <= MAX_MARKER_BYTES)
+                .find(|&(i, _)| tail[i..].starts_with(close) || tail[i..].starts_with(open))
+                .map_or(self.raw.len(), |(i, _)| after_open + i);
+            let closed = self.raw[boundary..].starts_with(close);
+            let end = if closed {
+                boundary + close.len()
+            } else {
+                boundary
+            };
             if scan.sites.len() + scan.issues >= MAX_SITES || end - start > MAX_MARKER_BYTES {
                 return Err(Error::TooLarge);
             }
@@ -184,7 +208,7 @@ impl<'a> Line<'a> {
             let range = project(chunks.first().ok_or(BAD)?, start)?
                 ..project(chunks.last().ok_or(BAD)?, end)?;
             let parsed = if closed {
-                check_range(chunks).and_then(|()| marker(&self.raw[start..end]))
+                check_range(chunks).and_then(|()| syntax.marker(&self.raw[start..end]))
             } else {
                 Err(BAD)
             };
@@ -242,7 +266,11 @@ fn in_body_paragraph(run: Node<'_, '_>) -> bool {
     parent.is_some_and(body_paragraph)
 }
 
-pub(super) fn scan(parts: &Parts, mut preview: Option<&mut Vec<Paragraph>>) -> Result<Scan> {
+pub(super) fn scan(
+    parts: &Parts,
+    syntax: &Syntax,
+    mut preview: Option<&mut Vec<Paragraph>>,
+) -> Result<Scan> {
     let styles = visibility::Visibility::read(parts)?;
     let mut scan = Scan::default();
     for path in parts.keys().filter(|p| package::word_xml(p)) {
@@ -289,6 +317,7 @@ pub(super) fn scan(parts: &Parts, mut preview: Option<&mut Vec<Paragraph>>) -> R
             if current != parent {
                 line.finish(
                     |chunks| check(&nodes, chunks),
+                    syntax,
                     &mut scan,
                     preview.as_deref_mut(),
                     main,
@@ -306,6 +335,7 @@ pub(super) fn scan(parts: &Parts, mut preview: Option<&mut Vec<Paragraph>>) -> R
         }
         line.finish(
             |chunks| check(&nodes, chunks),
+            syntax,
             &mut scan,
             preview.as_deref_mut(),
             main,

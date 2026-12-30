@@ -102,6 +102,7 @@ pub struct Rendered {
 /// Immutable input snapshot. Reopen after any external edit.
 pub struct Document {
     path: PathBuf,
+    syntax: draft::Syntax,
     digest: [u8; 32],
     parts: package::Parts,
     inventory: Inventory,
@@ -115,10 +116,19 @@ pub struct Document {
 impl Document {
     /// Open a bounded, non-macro, unprotected DOCX or ODT without starting an editor.
     pub fn open(path: &Path) -> Result<Self> {
-        let (parts, digest) = package::open(path)?;
+        Self::open_with(path, &draft::Syntax::Standard)
+    }
+
+    /// Keep the selected notation for hidden-marker checks and later draft reads.
+    pub fn open_with(path: &Path, syntax: &draft::Syntax) -> Result<Self> {
+        if !syntax.valid() {
+            return Err(Error::Unsupported);
+        }
+        let (parts, digest) = package::open(path, syntax)?;
         if odt::filename(path) {
             return Ok(Self {
                 path: path.into(),
+                syntax: syntax.clone(),
                 digest,
                 parts,
                 inventory: Inventory::default(),
@@ -129,7 +139,7 @@ impl Document {
                 publish_guard: None,
             });
         }
-        Self::from_parts(path.into(), parts, digest)
+        Self::from_parts(path.into(), parts, digest, syntax.clone())
     }
 
     /// Whether this is an OpenDocument manuscript, with no native Word fields.
@@ -144,12 +154,18 @@ impl Document {
         Ok(())
     }
 
-    fn from_parts(path: PathBuf, parts: package::Parts, digest: [u8; 32]) -> Result<Self> {
+    fn from_parts(
+        path: PathBuf,
+        parts: package::Parts,
+        digest: [u8; 32],
+        syntax: draft::Syntax,
+    ) -> Result<Self> {
         let mut inventory = Inventory::default();
         let spans = fields::scan(&parts, &mut inventory)?;
         let state = state::Store::read(&parts, &mut inventory)?;
         Ok(Self {
             path,
+            syntax,
             digest,
             parts,
             inventory,
@@ -233,7 +249,10 @@ impl Document {
     /// rendering. An exact, unmodified standard archive can still be copied.
     pub fn verify_for_formatting(&self) -> Result<()> {
         self.verify()?;
-        if !self.is_odt() && self.draft_parts.is_none() && draft::has_markers(&self.parts)? {
+        if !self.is_odt()
+            && self.draft_parts.is_none()
+            && draft::has_markers(&self.parts, &self.syntax)?
+        {
             return Err(Error::Unsupported);
         }
         Ok(())

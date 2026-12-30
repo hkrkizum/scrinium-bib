@@ -10,7 +10,7 @@ fn hidden_text_can_never_be_promoted_to_a_visible_citation() -> Test {
     let path = dir.path().join("paper.docx");
     for flag in ["vanish", "webHidden", "specVanish"] {
         for attr in ["", r#" w:val="true""#, r#" w:val="1""#, r#" w:val="on""#] {
-            for (first, last) in [("", "[@B]"), ("[@", "B]"), ("[@B", "]")] {
+            for (first, last) in [("", "[[cite:B]]"), ("[[cite:", "B]]"), ("[[cite:B", "]]")] {
                 let xml = format!(
                     "<w:p><w:r><w:t>{first}</w:t></w:r><w:r><w:rPr><w:{flag}{attr}/></w:rPr><w:t>{last}</w:t></w:r></w:p>"
                 );
@@ -22,7 +22,7 @@ fn hidden_text_can_never_be_promoted_to_a_visible_citation() -> Test {
             }
         }
         let xml = format!(
-            r#"<w:p><w:r><w:rPr><w:{flag}/></w:rPr><w:t>hidden prose</w:t></w:r><w:r><w:rPr><w:{flag} w:val="false"/></w:rPr><w:t>[@B]</w:t></w:r></w:p>"#
+            r#"<w:p><w:r><w:rPr><w:{flag}/></w:rPr><w:t>hidden prose</w:t></w:r><w:r><w:rPr><w:{flag} w:val="false"/></w:rPr><w:t>[[cite:B]]</w:t></w:r></w:p>"#
         );
         draft(&path, &xml, &[])?;
         assert_eq!(Draft::open(&path)?.sites().len(), 1);
@@ -40,7 +40,7 @@ fn formatting_one_table_cell_preserves_pictures_notes_comments_math_and_section_
     let note = r#"<w:r><w:footnoteReference w:id="3"/></w:r>"#;
     let table = format!(
         r#"<w:tbl><w:tblPr/><w:tr><w:tc><w:tcPr/>{}</w:tc></w:tr></w:tbl>"#,
-        paragraph("[@B]")
+        paragraph("[[cite:B]]")
     );
     let section =
         r#"<w:p><w:pPr><w:sectPr><w:pgSz w:w="12000" w:h="16000"/></w:sectPr></w:pPr></w:p>"#;
@@ -111,7 +111,10 @@ fn formatting_one_table_cell_preserves_pictures_notes_comments_math_and_section_
 fn word_xml_part_casing_cannot_hide_markers_or_revision_settings() -> Test {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("paper.docx");
-    let notes = format!(r#"<w:hdr xmlns:w="{W}">{}</w:hdr>"#, paragraph("[@B]"));
+    let notes = format!(
+        r#"<w:hdr xmlns:w="{W}">{}</w:hdr>"#,
+        paragraph("[[cite:B]]")
+    );
     let settings = format!(r#"<w:settings xmlns:w="{W}"><w:trackRevisions/></w:settings>"#);
     let styles = format!(
         r#"<w:styles xmlns:w="{W}"><w:docDefaults><w:rPrDefault><w:rPr><w:vanish/></w:rPr></w:rPrDefault></w:docDefaults></w:styles>"#
@@ -121,7 +124,7 @@ fn word_xml_part_casing_cannot_hide_markers_or_revision_settings() -> Test {
         ("Word/settings.xml", settings),
         ("WORD/styles.Xml", styles),
     ] {
-        draft(&path, &paragraph("[@Alias-A]"), &[(part, &data)])?;
+        draft(&path, &paragraph("[[cite:Alias-A]]"), &[(part, &data)])?;
         assert!(
             matches!(Draft::preview(&path), Err(Error::Unsupported)),
             "{part}"
@@ -139,9 +142,9 @@ fn disabled_tracking_and_protection_allow_only_clean_manuscripts() -> Test {
             r#"<w:settings xmlns:w="{W}"><w:trackRevisions w:val="{value}"/><w:documentProtection w:edit="readOnly" w:enforcement="{value}"/></w:settings>"#
         );
         let extra = [("word/settings.xml", settings.as_str())];
-        draft(&path, &paragraph("[@B]"), &extra)?;
+        draft(&path, &paragraph("[[cite:B]]"), &extra)?;
         Draft::open(&path)?.bind(&library()?)?.verify()?;
-        let changed = format!("<w:p><w:ins/></w:p>{}", paragraph("[@B]"));
+        let changed = format!("<w:p><w:ins/></w:p>{}", paragraph("[[cite:B]]"));
         draft(&path, &changed, &extra)?;
         assert!(matches!(Draft::open(&path), Err(Error::Unsupported)));
     }
@@ -155,7 +158,7 @@ fn disabled_tracking_and_protection_allow_only_clean_manuscripts() -> Test {
         let settings = format!(r#"<w:settings xmlns:w="{W}">{option}</w:settings>"#);
         draft(
             &path,
-            &paragraph("[@B]"),
+            &paragraph("[[cite:B]]"),
             &[("word/settings.xml", &settings)],
         )?;
         assert!(
@@ -173,7 +176,7 @@ fn tracked_cell_changes_cannot_be_bound_as_ordinary_table_text() -> Test {
     for change in ["cellIns", "cellDel", "cellMerge"] {
         let body = format!(
             r#"<w:tbl><w:tr><w:tc><w:tcPr><w:{change} w:id="1" w:author="Author"/></w:tcPr>{}</w:tc></w:tr></w:tbl>"#,
-            paragraph("[@B]")
+            paragraph("[[cite:B]]")
         );
         draft(&path, &body, &[])?;
         assert!(
@@ -191,13 +194,13 @@ fn rejects_mixed_markers_hidden_by_revisions_or_noneditable_document_stories() -
     for unsafe_part in [
         "<w:p><w:del><w:r><w:delText>old</w:delText></w:r></w:del></w:p>",
         "<w:p><w:r><w:rPr><w:rPrChange/></w:rPr><w:t>old</w:t></w:r></w:p>",
-        "<w:p><w:r><w:t>[@</w:t></w:r><w:bookmarkStart w:id=\"0\"/><w:r><w:t>B]</w:t></w:r></w:p>",
-        "<w:txbxContent><w:p><w:r><w:t>[@B]</w:t></w:r></w:p></w:txbxContent>",
-        "<w:sdt><w:sdtContent><w:p><w:r><w:t>[@B]</w:t></w:r></w:p></w:sdtContent></w:sdt>",
+        "<w:p><w:r><w:t>[[cite:</w:t></w:r><w:bookmarkStart w:id=\"0\"/><w:r><w:t>B]]</w:t></w:r></w:p>",
+        "<w:txbxContent><w:p><w:r><w:t>[[cite:B]]</w:t></w:r></w:p></w:txbxContent>",
+        "<w:sdt><w:sdtContent><w:p><w:r><w:t>[[cite:B]]</w:t></w:r></w:p></w:sdtContent></w:sdt>",
     ] {
         draft(
             &path,
-            &format!("{}{unsafe_part}", paragraph("[@Alias-A]")),
+            &format!("{}{unsafe_part}", paragraph("[[cite:Alias-A]]")),
             &[],
         )?;
         assert!(
@@ -216,10 +219,11 @@ fn inherited_visibility_is_checked_for_every_fragment_and_default_style() -> Tes
         r#"<w:style w:type="character" w:styleId="Private"><w:rPr><w:vanish/></w:rPr></w:style>"#;
     let derived =
         r#"<w:style w:type="character" w:styleId="Child"><w:basedOn w:val="Private"/></w:style>"#;
-    let plain = paragraph("[@B]");
-    let split = r#"<w:p><w:r><w:t>[@</w:t></w:r><w:r><w:rPr><w:rStyle w:val="Child"/></w:rPr><w:t>B]</w:t></w:r></w:p>"#;
-    let styled = r#"<w:p><w:pPr><w:pStyle w:val="Child"/></w:pPr><w:r><w:t>[@B]</w:t></w:r></w:p>"#;
-    let table = r#"<w:tbl><w:tblPr><w:tblStyle w:val="Child"/></w:tblPr><w:tr><w:tc><w:p><w:r><w:t>[@B]</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#;
+    let plain = paragraph("[[cite:B]]");
+    let split = r#"<w:p><w:r><w:t>[[cite:</w:t></w:r><w:r><w:rPr><w:rStyle w:val="Child"/></w:rPr><w:t>B]]</w:t></w:r></w:p>"#;
+    let styled =
+        r#"<w:p><w:pPr><w:pStyle w:val="Child"/></w:pPr><w:r><w:t>[[cite:B]]</w:t></w:r></w:p>"#;
+    let table = r#"<w:tbl><w:tblPr><w:tblStyle w:val="Child"/></w:tblPr><w:tr><w:tc><w:p><w:r><w:t>[[cite:B]]</w:t></w:r></w:p></w:tc></w:tr></w:tbl>"#;
     let defaults = r#"<w:docDefaults><w:rPrDefault><w:rPr><w:webHidden/></w:rPr></w:rPrDefault></w:docDefaults>"#;
     let mut styles = format!("{derived}{hidden}");
     for (scope, body) in [
@@ -252,7 +256,8 @@ fn inherited_visibility_is_checked_for_every_fragment_and_default_style() -> Tes
 fn cyclic_styles_terminate_and_a_hidden_ancestor_is_never_ignored() -> Test {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("paper.docx");
-    let body = r#"<w:p><w:r><w:rPr><w:rStyle w:val="S0"/></w:rPr><w:t>[@B]</w:t></w:r></w:p>"#;
+    let body =
+        r#"<w:p><w:r><w:rPr><w:rStyle w:val="S0"/></w:rPr><w:t>[[cite:B]]</w:t></w:r></w:p>"#;
     let mut markup = format!(r#"<w:styles xmlns:w="{W}">"#);
     for i in 0..300 {
         markup.push_str(&format!(

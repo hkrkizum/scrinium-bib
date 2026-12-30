@@ -52,7 +52,7 @@ pub(super) fn part(path: &Path, name: &str) -> Result<String, Box<dyn std::error
 fn binds_group_page_occurrences_by_project_alias_and_skips_unused_records() -> Test {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("paper.docx");
-    let original = paragraph("[@Alias-A; @B] [@B, pp. 3-5] [@Alias-A]");
+    let original = paragraph("[[cite:Alias-A; B]] [[cite:B, pp. 3-5]] [[cite:Alias-A]]");
     draft(&path, &original, &[])?;
     let before = fs::read(&path)?;
     let doc = Draft::open(&path)?.bind(&library()?)?;
@@ -60,7 +60,7 @@ fn binds_group_page_occurrences_by_project_alias_and_skips_unused_records() -> T
     let info = doc.inventory();
     assert_eq!(info.sources.len(), 2);
     assert_eq!(info.citations.len(), 3);
-    assert_eq!(info.citations[0].text, "[@Alias-A; @B]");
+    assert_eq!(info.citations[0].text, "[[cite:Alias-A; B]]");
     assert_eq!(info.citations[0].tags, ["SCR7", "SCR3"]);
     let second = Citation::parse(&info.citations[1].code).map_err(|_| "invalid code")?;
     assert_eq!(second.options.page, "3-5");
@@ -73,7 +73,7 @@ fn binds_group_page_occurrences_by_project_alias_and_skips_unused_records() -> T
 fn refuses_unknown_or_mismatched_records_instead_of_partial_output() -> Test {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("paper.docx");
-    draft(&path, &paragraph("[@Alias-A] [@B]"), &[])?;
+    draft(&path, &paragraph("[[cite:Alias-A]] [[cite:B]]"), &[])?;
     let mut data = library()?;
     data.remove("B");
     assert!(matches!(
@@ -101,7 +101,7 @@ fn reuses_an_empty_bibliography_store_and_preserves_unrelated_custom_parts() -> 
     let empty = format!(r#"<b:Sources xmlns:b="{B}" StyleName="Existing"/>"#);
     draft(
         &path,
-        &paragraph("[@B]"),
+        &paragraph("[[cite:B]]"),
         &[
             (RELS, &rels),
             ("customXml/item1.xml", user),
@@ -124,7 +124,7 @@ fn reuses_an_empty_bibliography_store_and_preserves_unrelated_custom_parts() -> 
 fn nlm_roundtrip_with_multiple_markers_per_run_and_split_xml_keeps_surrounding_prose() -> Test {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("paper.docx");
-    let body = r#"<w:p><w:r w:rsidR="00000000"><w:rPr><w:i/></w:rPr><w:t>&#x8ad6;&amp; [@Al</w:t><w:t>ias</w:t></w:r><w:proofErr w:type="spellStart"/><w:r><w:rPr><w:b/></w:rPr><w:t>-A] &#x524d; [@B][@Alias-A] &lt;tail&gt;</w:t></w:r></w:p>"#;
+    let body = r#"<w:p><w:r w:rsidR="00000000"><w:rPr><w:i/></w:rPr><w:t>&#x8ad6;&amp; [[cite:Al</w:t><w:t>ias</w:t></w:r><w:proofErr w:type="spellStart"/><w:r><w:rPr><w:b/></w:rPr><w:t>-A]] &#x524d; [[cite:B]][[cite:Alias-A]] &lt;tail&gt;</w:t></w:r></w:p>"#;
     draft(&path, body, &[])?;
     let doc = Draft::open(&path)?.bind(&library()?)?;
     let style = Catalog::open(dir.path())?.resolve(NLM)?;
@@ -139,7 +139,7 @@ fn nlm_roundtrip_with_multiple_markers_per_run_and_split_xml_keeps_surrounding_p
     let check = Review::read(reopened.inventory())?.render(&style, "en-US")?;
     assert_eq!(layout.rendered, check.rendered);
     let document = part(&out, DOC)?;
-    assert!(!document.contains("[@"));
+    assert!(!document.contains("[[cite:"));
     let xml = roxmltree::Document::parse(&document)?;
     let prose = xml
         .descendants()
