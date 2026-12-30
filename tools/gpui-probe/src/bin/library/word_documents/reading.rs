@@ -56,12 +56,15 @@ impl Reading {
             .map(|site| {
                 site.keys
                     .iter()
-                    .map(|k| keys.get(k.as_str()).map(|id| (k.clone(), *id)))
-                    .collect::<Option<Vec<_>>>()
-                    .unwrap_or_default()
+                    .filter_map(|k| keys.get(k.as_str()).map(|id| (k.clone(), *id)))
+                    .collect::<Vec<_>>()
             })
             .collect::<Vec<_>>();
-        let known = resolved.iter().map(|s| !s.is_empty()).collect::<Vec<_>>();
+        let known = resolved
+            .iter()
+            .zip(sites)
+            .map(|(s, site)| !s.is_empty() && s.len() == site.keys.len())
+            .collect::<Vec<_>>();
         let mut issues = vec![];
         let mut source = Vec::with_capacity(paragraphs.len());
         let mut positions = Positions::new();
@@ -269,7 +272,8 @@ mod tests {
             None,
         );
         assert_eq!(missing.positions["A"], [(0, 0..4), (0, 5..13)]);
-        assert!(missing.sites[1].is_empty());
+        assert_eq!(missing.sites[1], [("A".to_string(), ReferenceId(1))]);
+        assert!(missing.body.paragraphs[0].spans.iter().any(|s| s.error));
         assert_eq!(full.source, missing.source);
     }
 

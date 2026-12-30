@@ -218,7 +218,11 @@ impl Project {
             .collect::<Vec<_>>();
         let works = SqliteStore::read_selection(db, &unique).map_err(|_| SOURCE)?;
         let offered = keys(&works);
-        let known = self.ids.iter().zip(&self.keys).collect::<HashMap<_, _>>();
+        let known = self
+            .ids
+            .iter()
+            .zip(self.keys.iter().map(|k| self.source_key(k)))
+            .collect::<HashMap<_, _>>();
         for (work, key) in works.iter().zip(&offered) {
             if known.get(&work.id).is_some_and(|prior| *prior != key) {
                 return Err(KEY);

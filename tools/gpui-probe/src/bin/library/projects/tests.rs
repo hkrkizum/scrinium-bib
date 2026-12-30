@@ -105,3 +105,58 @@ fn project_dialog_describes_both_manuscript_types() {
         assert!(!label(key).contains("Word"));
     }
 }
+
+#[test]
+fn repair_audit_keeps_position_counts_and_protects_cited_sources()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("paper.qmd");
+    let target = dir.path().join("refs.json");
+    std::fs::write(&file, "---\nbibliography: refs.json\n---\n[@A; @B] [@A]\n")?;
+    let mut audit = repair::Audit::default();
+    audit.quarto(
+        std::slice::from_ref(&file),
+        &["A".into(), "C".into()],
+        &target,
+    )?;
+    assert_eq!(audit.positions, 2);
+    assert_eq!(audit.sites["A"].len(), 2);
+    assert!(audit.missing.contains("B"));
+    assert!(!audit.can_remove("A"));
+    assert!(audit.can_remove("C"));
+    assert!(audit.inputs_current());
+    std::fs::write(&file, "---\nbibliography: other.json\n---\n[@B]")?;
+    assert!(!audit.inputs_current());
+    Ok(())
+}
+
+#[test]
+fn audit_blocks_partly_repaired_quarto_sources_and_keeps_confirmed_choices() {
+    let mut audit = repair::Audit::default();
+    audit.missing.extend(["A".to_string(), "B".to_string()]);
+    audit.choose("A", ReferenceId(1));
+    assert_eq!(audit.unresolved(), 1);
+    audit.choose("B", ReferenceId(2));
+    assert_eq!(audit.unresolved(), 0);
+}
+
+#[test]
+fn candidate_lookup_finds_title_and_doi_without_a_writable_connection()
+-> Result<(), Box<dyn std::error::Error>> {
+    use reference_application::Library;
+    use reference_storage::SqliteStore;
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("review.sqlite3");
+    crate::document_samples::seed(&db)?;
+    let mut library = Library::new(SqliteStore::open_existing(&db)?);
+    let mut sample = SqliteStore::read_selection(&db, &[ReferenceId(1)])?
+        .remove(0)
+        .bibliography;
+    sample.title = "Audited work".into();
+    sample.doi = Some("10.1010/repair".into());
+    let id = library.register("PaperKey", &sample)?;
+    for term in ["PaperKey", "Audited", "10.1010/repair"] {
+        assert_eq!(repair::search(&db, term)?[0].id, id);
+    }
+    Ok(())
+}

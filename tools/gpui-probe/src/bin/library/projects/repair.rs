@@ -1,0 +1,694 @@
+//! Inspect selected inputs, then hand one reviewed change to the project store.
+use super::{panel::button, *};
+use gpui::{Entity, PathPromptOptions, div};
+use gpui_kit::component::{
+    input::{Input, InputState},
+    v_flex,
+};
+use reference_application::{PdfFilter, SearchFilter, SearchRequest, SearchSort};
+use reference_citation::quarto::scan;
+use reference_domain::{Author, Reference};
+use reference_storage::SqliteStore;
+use std::collections::{BTreeMap, BTreeSet};
+
+type Outcome<T> = Result<T, &'static str>;
+const CHANGED: &str = "project-changed";
+
+#[derive(Default)]
+pub(super) struct Audit {
+    pub(super) positions: usize,
+    pub(super) sites: BTreeMap<String, Vec<String>>,
+    pub(super) missing: BTreeSet<String>,
+    keys: Vec<String>,
+    stale: BTreeSet<String>,
+    complete: bool,
+    wildcard: bool,
+    plan: store::Repairs,
+}
+
+impl Audit {
+    pub(super) fn inputs_current(&self) -> bool {
+        self.plan
+            .inputs
+            .iter()
+            .all(|(f, d)| store::fingerprint(f).as_ref() == Ok(d))
+    }
+
+    pub(super) fn can_remove(&self, key: &str) -> bool {
+        !self.wildcard
+            && !self.sites.contains_key(key)
+            && (self.complete || self.plan.inputs.is_empty())
+    }
+
+    pub(super) fn quarto(
+        &mut self,
+        files: &[PathBuf],
+        keys: &[String],
+        path: &Path,
+    ) -> Outcome<()> {
+        for file in files {
+            let file = file.canonicalize().map_err(|_| CHANGED)?;
+            self.plan
+                .inputs
+                .push((file.clone(), store::fingerprint(&file)?));
+        }
+        let report = scan::check_project(files, keys, path);
+        self.positions = report.positions;
+        self.complete = report.bibliography == scan::BibliographyStatus::Confirmed;
+        self.wildcard = report.all;
+        self.missing.extend(report.missing);
+        for item in report.occurrences {
+            let title = item.file.file_name().unwrap_or_default().to_string_lossy();
+            self.sites.entry(item.key).or_default().push(format!(
+                "{}{} {}",
+                title,
+                if item.nocite { " (nocite)" } else { "" },
+                item.line
+            ));
+        }
+        if !self.inputs_current() {
+            return Err(CHANGED);
+        }
+        Ok(())
+    }
+
+    fn inspect(db: &Path, p: &store::Project, files: &[PathBuf]) -> Outcome<Self> {
+        p.verify_output()?;
+        let mut audit = Self {
+            stale: p.stale_keys(db)?.into_iter().collect(),
+            ..Self::default()
+        };
+        if p.is_manuscript() {
+            audit
+                .plan
+                .inputs
+                .push((p.path.clone(), store::fingerprint(&p.path)?));
+            let (draft, paragraphs) =
+                reference_word_docx::draft::Draft::preview_with(&p.path, &p.syntax)
+                    .map_err(|_| "project-document-unsupported")?;
+            audit.complete = paragraphs.iter().all(|p| p.issues.is_empty());
+            audit.positions = draft.sites().len();
+            for (i, para) in paragraphs.iter().enumerate() {
+                for (range, n) in &para.sites {
+                    let snippet = para
+                        .text
+                        .get(..range.start)
+                        .ok_or(CHANGED)?
+                        .chars()
+                        .rev()
+                        .take(16)
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .rev()
+                        .collect::<String>();
+                    for key in &draft.sites().get(*n).ok_or(CHANGED)?.keys {
+                        audit.sites.entry(key.clone()).or_default().push(format!(
+                            "{} {}  {}{}",
+                            label("project-syntax-paragraph"),
+                            i + 1,
+                            snippet,
+                            draft.sites()[*n].text
+                        ));
+                        if !p.keys.contains(key) {
+                            audit.missing.insert(key.clone());
+                        }
+                    }
+                }
+            }
+        } else if !files.is_empty() {
+            audit.quarto(files, &p.all_keys(), &p.path)?;
+        }
+        if !audit.inputs_current() {
+            return Err(CHANGED);
+        }
+        audit.reorder(p);
+        Ok(audit)
+    }
+
+    pub(super) fn choose(&mut self, key: &str, id: ReferenceId) {
+        self.plan.targets.insert(key.to_owned(), Some(id));
+    }
+
+    pub(super) fn unresolved(&self) -> usize {
+        self.stale
+            .union(&self.missing)
+            .filter(|key| !self.plan.targets.contains_key(*key))
+            .count()
+    }
+
+    fn reorder(&mut self, p: &store::Project) {
+        self.keys = self
+            .stale
+            .union(&self.missing)
+            .cloned()
+            .chain(
+                p.keys
+                    .iter()
+                    .filter(|k| !self.stale.contains(*k) && !self.missing.contains(*k))
+                    .cloned(),
+            )
+            .collect();
+    }
+}
+
+fn describe(work: &Reference) -> String {
+    let b = &work.bibliography;
+    let author = match b.authors.first() {
+        Some(Author::Organization(name) | Author::Person { family: name, .. }) => name.as_str(),
+        None => "",
+    };
+    format!(
+        "{}  {}  {}  {}  {}",
+        work.citation_key.as_str(),
+        author,
+        b.year.map(|n| n.to_string()).unwrap_or_default(),
+        b.title,
+        b.doi.as_deref().unwrap_or_default()
+    )
+}
+
+pub(super) fn search(db: &Path, term: &str) -> Outcome<Vec<Reference>> {
+    if term.trim().is_empty() {
+        return Err("repair-query");
+    }
+    let mut ids = Vec::new();
+    let mut broad = false;
+    for filter in [
+        SearchFilter::CitationKey(term),
+        SearchFilter::Doi(term),
+        SearchFilter::Pmid(term),
+        SearchFilter::TitleContains(term),
+        SearchFilter::AuthorContains(term),
+    ] {
+        let request = SearchRequest {
+            filter,
+            sort: SearchSort::Registration,
+            offset: 0,
+            limit: 50,
+            generation: 0,
+        };
+        match SqliteStore::read_batch_index(db, request, None, PdfFilter::All) {
+            Ok(Some(list)) => {
+                for id in list.ids {
+                    if !ids.contains(&id) && ids.len() < 50 {
+                        ids.push(id);
+                    }
+                }
+            }
+            Ok(None) => broad = true,
+            Err(_) => return Err("sync-library"),
+        }
+    }
+    if ids.is_empty() {
+        return Err(if broad { "repair-query" } else { "repair-none" });
+    }
+    SqliteStore::read_selection(db, &ids).map_err(|_| CHANGED)
+}
+
+struct Panel {
+    owner: Entity<LibraryView>,
+    project: store::Project,
+    db: PathBuf,
+    input: Entity<InputState>,
+    audit: Audit,
+    filter: &'static str,
+    page: usize,
+    selected: Option<String>,
+    choices: Vec<Reference>,
+    picked: BTreeMap<String, String>,
+    busy: bool,
+    error: Option<&'static str>,
+}
+
+impl LibraryView {
+    pub(crate) fn audit_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(name) = self.writing.catalog.active.clone() {
+            self.show_project(&name, cx);
+            self.inspect_citations(window, cx);
+        } else {
+            self.results.notice = Some("repair-no-project");
+            cx.notify();
+        }
+    }
+
+    pub(super) fn inspect_citations(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(p) = self.writing.displayed().cloned() {
+            self.open_audit(p, None, window, cx);
+        }
+    }
+
+    fn open_audit(
+        &self,
+        project: store::Project,
+        ready: Option<Audit>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if window.has_active_dialog(cx) {
+            return;
+        }
+        let owner = cx.entity();
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(label("repair-hint")));
+        let title = format!("{}    {}", label("repair-title"), project.name);
+        let panel = cx.new(|cx| {
+            let mut view = Panel {
+                owner,
+                project,
+                db: self.database.clone(),
+                input,
+                audit: Audit::default(),
+                filter: "repair-issues",
+                page: 0,
+                selected: None,
+                choices: vec![],
+                picked: BTreeMap::new(),
+                busy: false,
+                error: None,
+            };
+            if let Some(audit) = ready {
+                for key in audit.plan.targets.keys() {
+                    view.picked.insert(key.clone(), label("repair-plan").into());
+                }
+                view.audit = audit;
+                view.filter = "repair-all";
+            } else {
+                view.scan(vec![], cx);
+            }
+            view
+        });
+        window.open_dialog(cx, move |dialog, window, _| {
+            let guard = panel.clone();
+            dialog
+                .centered()
+                .w(px(f32::from(window.viewport_size().width)
+                    .clamp(320., 800.)
+                    - 28.))
+                .title(title.clone())
+                .on_ok(|_, _, _| false)
+                .on_cancel(move |_, _, cx| {
+                    guard.update(cx, |view, cx| {
+                        if view.selected.take().is_some() {
+                            view.error = None;
+                            cx.notify();
+                            return false;
+                        }
+                        if view.audit.plan.targets.is_empty()
+                            || view.error == Some("repair-unsaved")
+                        {
+                            return true;
+                        }
+                        view.error = Some("repair-unsaved");
+                        cx.notify();
+                        false
+                    })
+                })
+                .child(panel.clone())
+        });
+    }
+}
+
+impl Panel {
+    fn scan(&mut self, files: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let db = self.db.clone();
+        let project = self.project.clone();
+        self.busy = true;
+        self.error = None;
+        cx.spawn(async move |panel, cx| {
+            let result = cx
+                .background_spawn(async move { Audit::inspect(&db, &project, &files) })
+                .await;
+            let _ = panel.update(cx, |this, cx| {
+                this.busy = false;
+                match result {
+                    Ok(report) => {
+                        this.filter = if report.stale.is_empty() && report.missing.is_empty() {
+                            "repair-all"
+                        } else {
+                            "repair-issues"
+                        };
+                        this.audit = report;
+                        this.page = 0;
+                    }
+                    Err(e) => this.error = Some(e),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn browse(&mut self, cx: &mut Context<Self>) {
+        let pick = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some(label("manuscript-source").into()),
+        });
+        cx.spawn(async move |panel, cx| {
+            if let Ok(Ok(Some(files))) = pick.await {
+                let _ = panel.update(cx, |this, cx| {
+                    if files.iter().all(|p| {
+                        p.extension().is_some_and(|ext| {
+                            ["qmd", "yml", "yaml"]
+                                .iter()
+                                .any(|e| ext.eq_ignore_ascii_case(e))
+                        })
+                    }) && files.iter().any(|p| {
+                        p.extension()
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("qmd"))
+                    }) {
+                        this.scan(files, cx);
+                    } else {
+                        this.error = Some("manuscript-invalid");
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn lookup(&mut self, cx: &mut Context<Self>) {
+        let term = self.input.read(cx).value().trim().to_owned();
+        let db = self.db.clone();
+        self.busy = true;
+        self.choices.clear();
+        self.error = None;
+        cx.spawn(async move |panel, cx| {
+            let result = cx.background_spawn(async move { search(&db, &term) }).await;
+            let _ = panel.update(cx, |this, cx| {
+                this.busy = false;
+                match result {
+                    Ok(rows) => this.choices = rows,
+                    Err(e) => this.error = Some(e),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let main = self.owner.read(cx);
+        if main.writing.displayed() != Some(&self.project)
+            || main.writing.busy()
+            || main.database != self.db
+        {
+            self.error = Some(CHANGED);
+            cx.notify();
+            return;
+        }
+        let change = store::Change::Repair(self.audit.plan.clone());
+        let project = self.project.clone();
+        let db = self.db.clone();
+        self.busy = true;
+        self.error = None;
+        cx.notify();
+        let job = cx.background_spawn(async move { store::preview(&db, &project, change) });
+        cx.spawn_in(window, async move |panel, cx| {
+            let result = job.await;
+            let _ = panel.update_in(cx, |this, window, cx| {
+                this.busy = false;
+                match result {
+                    Err(error) => this.error = Some(error),
+                    Ok(review) => {
+                        let main = this.owner.read(cx);
+                        if main.writing.displayed() != Some(&this.project)
+                            || main.writing.busy()
+                            || main.database != this.db
+                        {
+                            this.error = Some(CHANGED);
+                        } else {
+                            this.owner.update(cx, |main, cx| {
+                                main.writing.review = Some(review);
+                                cx.notify();
+                            });
+                            window.close_dialog(cx);
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn filtered(&self, key: &str) -> bool {
+        match self.filter {
+            "repair-issues" => self.audit.missing.contains(key) || self.audit.stale.contains(key),
+            "manuscript-cited" => self.audit.sites.contains_key(key),
+            "manuscript-unused" => self.audit.complete && self.audit.can_remove(key),
+            "repair-plan" => self.audit.plan.targets.contains_key(key),
+            _ => true,
+        }
+    }
+}
+
+impl Render for Panel {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let plan = &self.audit.plan;
+        let blocked = self.busy || self.project.stage == store::Stage::Archived;
+        let chosen = self.selected.is_some();
+        let mut controls = h_flex().flex_wrap().gap_1();
+        let mut body = v_flex()
+            .id("repair-rows")
+            .gap_2()
+            .overflow_y_scroll()
+            .h(px(
+                (f32::from(window.viewport_size().height) - 370.).clamp(120., 360.)
+            ));
+        if let Some(selected) = self.selected.clone() {
+            controls = controls
+                .child(div().flex_1().min_w_0().child(Input::new(&self.input)))
+                .child(
+                    button("repair-search")
+                        .disabled(self.busy)
+                        .on_click(cx.listener(|this, _, _, cx| this.lookup(cx))),
+                );
+            body = body.child(format!("{}   {}", label("repair-target"), selected));
+            for (i, row) in self.choices.iter().enumerate() {
+                let key = selected.clone();
+                let id = row.id;
+                let caption = describe(row);
+                body = body.child(
+                    h_flex()
+                        .flex_none()
+                        .gap_2()
+                        .child(div().min_w_0().flex_1().child(caption.clone()))
+                        .child(
+                            Button::new(("assign", i))
+                                .small()
+                                .label(label("repair-assign"))
+                                .disabled(blocked)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.audit.choose(&key, id);
+                                    this.picked.insert(key.clone(), caption.clone());
+                                    this.selected = None;
+                                    this.error = None;
+                                    cx.notify();
+                                })),
+                        ),
+                );
+            }
+        } else {
+            for key in [
+                "repair-issues",
+                "manuscript-cited",
+                "manuscript-unused",
+                "repair-plan",
+                "repair-all",
+            ] {
+                controls = controls.child(
+                    button(key)
+                        .when(key == self.filter, |b| b.primary())
+                        .disabled(self.busy)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.filter = key;
+                            this.page = 0;
+                            cx.notify();
+                        })),
+                );
+            }
+            let rows = self
+                .audit
+                .keys
+                .iter()
+                .filter(|k| self.filtered(k))
+                .collect::<Vec<_>>();
+            if rows.is_empty() && !self.busy {
+                body = body.child(label("repair-empty"));
+            }
+            let pages = rows.len().div_ceil(24);
+            let page = self.page.min(pages.saturating_sub(1));
+            for (i, key) in rows.into_iter().enumerate().skip(page * 24).take(24) {
+                let status = if self.audit.stale.contains(key) {
+                    "repair-stale"
+                } else if self.audit.missing.contains(key) {
+                    "manuscript-unknown"
+                } else {
+                    "project-tab"
+                };
+                let locations = self.audit.sites.get(key);
+                let display = locations.map_or_else(
+                    || key.clone(),
+                    |v| {
+                        format!(
+                            "{}  ({})  {}",
+                            key,
+                            v.len(),
+                            v.iter().take(4).cloned().collect::<Vec<_>>().join(" / ")
+                        )
+                    },
+                );
+                let remove = key.clone();
+                let clear = key.clone();
+                let current = key.clone();
+                let mut row = h_flex().gap_1().flex_wrap().child(
+                    Button::new(("change-binding", i))
+                        .small()
+                        .outline()
+                        .label(label("repair-find"))
+                        .disabled(blocked)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.input.update(cx, |input, cx| {
+                                input.set_value(current.clone(), window, cx)
+                            });
+                            this.selected = Some(current.clone());
+                            this.lookup(cx);
+                        })),
+                );
+                if self.audit.can_remove(key) && self.project.keys.contains(key) {
+                    row = row.child(
+                        Button::new(("drop-key", i))
+                            .small()
+                            .ghost()
+                            .label(label("project-remove"))
+                            .disabled(blocked)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.audit.plan.targets.insert(remove.clone(), None);
+                                this.picked
+                                    .insert(remove.clone(), label("project-remove").into());
+                                cx.notify();
+                            })),
+                    );
+                }
+                if plan.targets.contains_key(key) {
+                    row = row.child(
+                        Button::new(("undo-key", i))
+                            .small()
+                            .ghost()
+                            .label(label("repair-reset"))
+                            .disabled(blocked)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.audit.plan.targets.remove(&clear);
+                                this.picked.remove(&clear);
+                                cx.notify();
+                            })),
+                    );
+                }
+                body = body.child(
+                    v_flex()
+                        .flex_none()
+                        .gap_1()
+                        .child(format!("{}   {}", label(status), display))
+                        .when_some(self.picked.get(key), |d, text| {
+                            d.child(format!("-> {text}"))
+                        })
+                        .child(row),
+                );
+            }
+            if pages > 1 {
+                controls = controls
+                    .child(
+                        button("project-prev")
+                            .disabled(page == 0)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.page = page.saturating_sub(1);
+                                cx.notify();
+                            })),
+                    )
+                    .child(format!("{}/{}", page + 1, pages))
+                    .child(button("project-next").disabled(page + 1 >= pages).on_click(
+                        cx.listener(move |this, _, _, cx| {
+                            this.page = page + 1;
+                            cx.notify();
+                        }),
+                    ));
+            }
+        }
+        let a = &self.audit;
+        let summary = format!(
+            "{} {}    {} {}    {} {}    {} {}",
+            label("repair-issues"),
+            a.unresolved(),
+            label("repair-positions"),
+            a.positions,
+            label("repair-mentions"),
+            a.sites.values().map(Vec::len).sum::<usize>(),
+            label("repair-plan"),
+            plan.targets.len()
+        );
+        v_flex()
+            .gap_2()
+            .w_full()
+            .text_size(px(13.))
+            .child(summary)
+            .when(!chosen && !self.project.is_manuscript(), |v| {
+                v.child(
+                    button("manuscript-source")
+                        .disabled(self.busy || !plan.targets.is_empty())
+                        .on_click(cx.listener(|this, _, _, cx| this.browse(cx))),
+                )
+            })
+            .when(!a.complete && !self.busy, |v| {
+                v.child(label(if a.plan.inputs.is_empty() {
+                    "repair-no-input"
+                } else {
+                    "repair-partial"
+                }))
+            })
+            .child(controls)
+            .child(body)
+            .when(self.busy, |v| v.child(label("manuscript-scan")))
+            .when_some(self.error, |v, key| v.child(label(key)))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .flex_wrap()
+                    .when(!chosen, |v| {
+                        v.child(
+                            button("repair-review")
+                                .primary()
+                                .disabled(
+                                    blocked
+                                        || plan.targets.is_empty()
+                                        || a.unresolved() > 0
+                                        || (!a.complete && !plan.inputs.is_empty()),
+                                )
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.preview(window, cx)),
+                                ),
+                        )
+                    })
+                    .child(
+                        button(if chosen {
+                            "repair-back"
+                        } else if plan.targets.is_empty() {
+                            "manuscript-close"
+                        } else {
+                            "repair-discard"
+                        })
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            if this.selected.take().is_some() {
+                                this.error = None;
+                                cx.notify();
+                            } else {
+                                window.close_dialog(cx);
+                            }
+                        })),
+                    ),
+            )
+    }
+}
