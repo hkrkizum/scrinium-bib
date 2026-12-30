@@ -341,10 +341,12 @@ mise run library:build
 python3 -B tests/bench_word_preview.py tools/gpui-probe/target/debug/scrinium-bib
 python3 -B tests/bench_word_preview.py tools/gpui-probe/target/debug/scrinium-bib --odt
 python3 -B tests/bench_word_screen.py tools/gpui-probe/target/debug/scrinium-bib
+python3 -B tests/bench_word_screen.py tools/gpui-probe/target/debug/scrinium-bib --odt
 ```
 
 - [描画プロセス](../tests/bench_word_preview.py) は，既定で DOCX，`--odt` を付けると ODT を読み込みます。起動から最初のページの画像が届くまでの時間と，同じ版の再描画時間を測ります。`--full-resolution` で高解像度を選べます。ここには引用スタイルの処理や GPUI の描画時間は含まれません。
-- [画面の計測](../tests/bench_word_screen.py) は DOCX を使います。仮想画面に幅 540 ピクセルのウィンドウを開き，原稿の置き換えから文字の変化まで，読み込み済みのページへの移動，100% 表示への変更を各 3 回測ります。表示までの時間は入力と画面の検出を含む上限値です。メモリは Linux が報告するアプリと直接の子プロセスの `RssAnon` 合計の増分で，総使用量やピーク値とは異なります。
+- [画面の計測](../tests/bench_word_screen.py) は同じ内容の DOCX と ODT（`--odt`）を使います。仮想画面に幅 540 ピクセルのウィンドウを開き，10 ページと 100 ページの原稿をそれぞれ計測します。原稿を置き換えてから最初のページの文字が変わるまで，読み込み済みのページへの移動，100% 表示への変更を既定で各 3 回測ります。`--saves 30` は置き換えだけを各 30 回に増やします。表示までの時間は入力と画面の検出を含む上限値です。JSON には各回の値，中央値，p95（30 回なら小さい順に 29 番目）をミリ秒で記録します。
+- メモリの単位は MiB です。ライブラリだけの状態（`library_anon_mib`），表示後の待機中（`idle_anon_mib`），最後の保存が反映された直後（`updated_anon_mib`），隣のページを読み込んだ後（`preview_anon_mib`），プレビューを閉じて 1 秒後（`closed_anon_mib`）に，アプリと直接の子プロセスの `RssAnon` を合計します。更新中の `saving_app_anon_mib` は計測負荷を抑えるため本体だけを約 50 ミリ秒ごとに読み取った最大値です。これらの値は GPU メモリを含まず，瞬間的なピークを捉えられないことがあります。
 - 配布候補の実行ファイルを測るときは，最初の引数をそのパスに替えます。画面の計測にはさらに `--fixture-binary tools/gpui-probe/target/debug/scrinium-bib` を指定します。試験用の執筆先を作るコマンドはデバッグ版にだけ含まれます。比較時は他のビルドを止め，画面幅，フォント，ビルド種別を揃えます。
 
 上の手順でデバッグ版を用意すると，次のコマンドでリリース版を計測できます。
@@ -353,7 +355,8 @@ python3 -B tests/bench_word_screen.py tools/gpui-probe/target/debug/scrinium-bib
 cargo build --locked --release --manifest-path tools/gpui-probe/Cargo.toml --features library --bin scrinium-bib
 python3 -B tests/bench_word_preview.py tools/gpui-probe/target/release/scrinium-bib
 python3 -B tests/bench_word_preview.py tools/gpui-probe/target/release/scrinium-bib --odt
-python3 -B tests/bench_word_screen.py tools/gpui-probe/target/release/scrinium-bib --fixture-binary tools/gpui-probe/target/debug/scrinium-bib
+python3 -B tests/bench_word_screen.py tools/gpui-probe/target/release/scrinium-bib --fixture-binary tools/gpui-probe/target/debug/scrinium-bib --saves 30
+python3 -B tests/bench_word_screen.py tools/gpui-probe/target/release/scrinium-bib --fixture-binary tools/gpui-probe/target/debug/scrinium-bib --saves 30 --odt
 ```
 
 ### 保存した Word 原稿を比較する

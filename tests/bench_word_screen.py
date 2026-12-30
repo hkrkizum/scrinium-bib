@@ -3,6 +3,7 @@
 Run in the desktop shell with the scrinium-bib executable to measure.
 When measuring a release build, add --fixture-binary PATH_TO_DEBUG_BUILD
 to create the test project with the debug-only draft exercise.
+Use --odt to measure Writer and --saves 30 to estimate the save p95.
 The timings are upper bounds that include input and screen capture overhead.
 No real library, desktop or clipboard is used. Only JSON records go to stdout.
 """
@@ -22,6 +23,7 @@ from unittest.mock import patch
 
 from bench_word_preview import memory
 from test_library_e2e import Desktop, output, private_display, running, xdo
+from test_odt_drafts import odt, publish
 from test_word_drafts import exercise_drafts, write_draft
 
 SAMPLES = 3
@@ -46,20 +48,40 @@ def sample(path, count, revised):
         if revised
         else "Original."
     )
-    extra = [f"<w:p><w:r><w:t>{lead}</w:t></w:r></w:p>"]
+    native_odt = path.suffix == ".odt"
+
+    def paragraph(text, *, page_break=False):
+        if native_odt:
+            style = ' text:style-name="Next"' if page_break else ""
+            return f"<text:p{style}>{text}</text:p>"
+        props = "<w:pPr><w:pageBreakBefore/></w:pPr>" if page_break else ""
+        return f"<w:p>{props}<w:r><w:t>{text}</w:t></w:r></w:p>"
+
+    extra = [paragraph(lead)]
     for page in range(1, count + 1):
         if page > 1:
             extra.append(
-                "<w:p><w:pPr><w:pageBreakBefore/></w:pPr><w:r><w:t>"
-                f"Page {page} starts with a broad heading for the screen test."
-                "</w:t></w:r></w:p>"
+                paragraph(
+                    f"Page {page} starts with a broad heading for the screen test.",
+                    page_break=True,
+                )
             )
         for n in range(6):
             extra.append(
-                f"<w:p><w:r><w:t>Paragraph {page}.{n + 1} with text in two scripts. "
-                "&#21407;&#31295;&#12398;&#30906;&#35469;.</w:t></w:r></w:p>"
+                paragraph(
+                    f"Paragraph {page}.{n + 1} with text in two scripts. "
+                    "&#21407;&#31295;&#12398;&#30906;&#35469;."
+                )
             )
-    write_draft(path, extra="".join(extra))
+    if native_odt:
+        path.write_bytes(odt(extra="".join(extra)))
+    else:
+        write_draft(path, extra="".join(extra))
+
+
+def p95(samples):
+    """Nearest rank. Keep the individual samples in the report as well."""
+    return sorted(samples)[(len(samples) * 95 - 1) // 100]
 
 
 def check_page_count(binary, path, count):
@@ -76,7 +98,7 @@ def check_page_count(binary, path, count):
         raise ValueError("The fixture overflowed its intended number of pages")
 
 
-def screen(pixels):
+def screen(pixels, native_odt):
     # Xvfb writes an XWD header followed by a colormap and the visible
     # framebuffer. Read it directly to avoid process startup on every poll.
     header = struct.unpack_from(">25I", pixels)
@@ -86,10 +108,10 @@ def screen(pixels):
     offset = header[0] + 12 * header[19]
     # The floating preview is placed at 50,60 with a one-pixel dwm border.
     offset += 61 * stride + 51 * 4
-    return lambda: frame(pixels, offset, stride)
+    return lambda: frame(pixels, offset, stride, native_odt)
 
 
-def frame(pixels, offset, stride):
+def frame(pixels, offset, stride, native_odt):
     def ink(x, y, width, height):
         for row in range(y, y + height):
             start = offset + row * stride + 4 * x
@@ -97,24 +119,35 @@ def frame(pixels, offset, stride):
                 return True
         return False
 
-    if ink(23, 145, 40, 26):
+    # Native ODT defaults to no page margins. On page 2 the heading
+    # extends well beyond the shorter first line of page 1 in both formats.
+    x, first, lead = (10, 52, 103) if native_odt else (71, 112, 199)
+    if ink(23, 220 if native_odt else 145, 40, 26):
         return "actual-size"
-    if ink(198, 110, 95, 22):
+    if ink(x + 190, first, 55, 11):
         return "next-page"
-    if ink(70, 110, 60, 22) and ink(70, 198, 50, 16):
-        return "revised" if ink(225, 198, 80, 16) else "original"
+    if ink(x, first, 60, 11) and ink(x, lead, 35, 11):
+        return "revised" if ink(x + 160, lead, 80, 11) else "original"
     return None
 
 
-def measure(desktop, path, count, read):
-    def until(target, action):
+def measure(desktop, path, count, read, save_count):
+    def until(target, action, app_samples=None):
         start = perf_counter()
         action()
+        next_sample = start + 0.05
         while perf_counter() - start < 120:
             if desktop.app.poll() is not None:
                 raise RuntimeError("Preview exited")
             if read() == target:
                 return round((perf_counter() - start) * 1000, 1)
+            if app_samples is not None and perf_counter() >= next_sample:
+                # Scanning /proc for all children can take longer than the
+                # entire reload. Sample the main process alone on this path.
+                value = memory(desktop.app.pid)["worker_anon_mib"]
+                if value is not None:
+                    app_samples.append(value)
+                next_sample += 0.05
             sleep(0.005)
         raise TimeoutError(f"Never saw the {target} text")
 
@@ -123,13 +156,16 @@ def measure(desktop, path, count, read):
         xdo("key", "--delay", "1", name)
 
     desktop.wait("fit manuscript width", lambda: read() == "original")
+    sleep(1)
+    idle = anon_mib(desktop.app.pid)
     capture = []
     saves = []
+    during = []
     turns = []
     zooms = []
     state = "original"
-    saved = path.with_name("pending.docx")
-    for i in range(SAMPLES):
+    saved = path.with_name("pending" + path.suffix)
+    for i in range(save_count):
         start = perf_counter()
         if read() != state:
             raise AssertionError("The baseline frame changed unexpectedly")
@@ -137,7 +173,8 @@ def measure(desktop, path, count, read):
         revised = i % 2 == 0
         sample(saved, count, revised)
         state = "revised" if revised else "original"
-        saves.append(until(state, lambda: saved.replace(path)))
+        saves.append(until(state, lambda: saved.replace(path), during))
+    updated = anon_mib(desktop.app.pid)
 
     # Warm both adjacent pages before measuring a keyboard turn.
     until("next-page", lambda: key("Page_Down"))
@@ -157,16 +194,21 @@ def measure(desktop, path, count, read):
         "zoom_to_100": zooms,
     }
     return {
+        "format": path.suffix[1:],
         "pages": count,
+        "idle_anon_mib": idle,
+        "saving_app_anon_mib": max(during, default=None),
+        "updated_anon_mib": updated,
         "width_px": 540,
         "preview_anon_mib": after,
         "samples_ms": timings,
         "median_ms": {k: median(v) for k, v in timings.items()},
+        "p95_ms": {k: p95(v) for k, v in timings.items()},
     }
 
 
-def exercise(desktop, root, count):
-    path = root / "original.docx"
+def exercise(desktop, path, count, save_count):
+    root = path.parent
     sample(path, count, False)
     check_page_count(desktop.binary, path, count)
     with (
@@ -191,7 +233,9 @@ def exercise(desktop, root, count):
             (Path.home() / "Xvfb_screen0").open("rb") as raw,
             mmap.mmap(raw.fileno(), 0, access=mmap.ACCESS_READ) as pixels,
         ):
-            result = measure(desktop, path, count, screen(pixels))
+            result = measure(
+                desktop, path, count, screen(pixels, path.suffix == ".odt"), save_count
+            )
         after = result["preview_anon_mib"]
         result["library_anon_mib"] = before
         result["anon_delta_mib"] = (
@@ -199,14 +243,23 @@ def exercise(desktop, root, count):
         )
         desktop.key("Escape")
         desktop.wait("closed", lambda: desktop.window() == library)
+        sleep(1)
+        result["closed_anon_mib"] = anon_mib(desktop.app.pid)
     return result
 
 
-def run(binary, fixture_binary):
+def run(binary, fixture_binary, native_odt, save_count):
     desktop = Desktop(binary)
     root = Path.home() / "bench"
     with redirect_stdout(sys.stderr):
-        exercise_drafts(fixture_binary, root)
+        if native_odt:
+            root.mkdir()
+            path = root / "original.odt"
+            path.write_bytes(odt())
+            publish(fixture_binary, path)
+        else:
+            path = root / "original.docx"
+            exercise_drafts(fixture_binary, root)
     if b"window id" in output("xprop", "-root", "_NET_SUPPORTING_WM_CHECK"):
         raise RuntimeError("Refusing to use an existing window manager")
     with running("dwm"):
@@ -218,7 +271,7 @@ def run(binary, fixture_binary):
         )
         desktop.key("alt+m")
         for count in (10, 100):
-            print(json.dumps(exercise(desktop, root, count)), flush=True)
+            print(json.dumps(exercise(desktop, path, count, save_count)), flush=True)
 
 
 if __name__ == "__main__":
@@ -229,13 +282,23 @@ if __name__ == "__main__":
         type=Path,
         help="Debug executable for project setup only (defaults to binary)",
     )
+    parser.add_argument("--saves", type=int, default=SAMPLES)
+    parser.add_argument("--odt", action="store_true")
     args = parser.parse_args()
+    if args.saves <= 0:
+        parser.error("--saves must be positive")
     fixture = (args.fixture_binary or args.binary).resolve(strict=True)
     sys.exit(
         private_display(
             args.binary,
-            lambda: run(args.binary, fixture),
+            lambda: run(args.binary, fixture, args.odt, args.saves),
             framebuffer=True,
-            extra_args=("--fixture-binary", fixture),
+            extra_args=(
+                "--fixture-binary",
+                fixture,
+                "--saves",
+                str(args.saves),
+                *(["--odt"] if args.odt else []),
+            ),
         )
     )
