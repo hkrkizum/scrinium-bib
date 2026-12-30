@@ -18,10 +18,13 @@ class Scope(unittest.TestCase):
             "docs/examples/forest.bib",
         ]
         self.assertEqual(classify(docs), "docs")
+        self.assertEqual(classify(docs + ["crates/reference-cli/src/main.rs"]), "core")
         self.assertEqual(
-            classify(docs + ["crates/reference-domain/src/lib.rs"]), "core"
+            classify(docs + ["crates/reference-domain/tests/keys.rs"]), "core"
         )
         for file in [
+            "crates/reference-domain/src/lib.rs",
+            "crates/reference-storage/src/advanced.rs",
             "tools/gpui-probe/src/bin/library/main.rs",
             "crates/reference-pdf/src/lib.rs",
             "tests/test_word_drafts.py",
@@ -42,6 +45,7 @@ class Scope(unittest.TestCase):
             "tests/test_distribution.py",
             "crates/reference-domain/build.rs",
             "tools/gpui-probe/build.rs",
+            "tools/gpui-probe/src/manifest.xml",
             "docs/other.py",
             "tests/test_linux_startup.py",
             ".github/actions/setup/action.yml",
@@ -110,6 +114,20 @@ class Scope(unittest.TestCase):
             self.assertEqual(
                 scope("pull_request", "refs/pull/2/merge", base, tmp), "full"
             )
+
+            source = Path(tmp, "crates/reference-storage/src/backup.rs")
+            source.parent.mkdir(parents=True)
+            source.write_text("pub fn save() {}")
+            before = commit("add shared code")
+            source.write_text("pub fn store() {}")
+            plain = commit("rename shared function")
+            self.assertEqual(scope("push", branch, before, tmp), "desktop")
+            source.write_text('#[cfg(target_os = "windows")]\npub fn store() {}')
+            platform = commit("add platform-specific code")
+            self.assertEqual(scope("push", branch, plain, tmp), "full")
+            source.unlink()
+            commit("remove platform-specific code")
+            self.assertEqual(scope("push", branch, platform, tmp), "full")
 
 
 if __name__ == "__main__":

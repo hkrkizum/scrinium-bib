@@ -16,15 +16,17 @@ def classify(paths):
             name.startswith("docs/") and path.suffix in {".md", ".png", ".bib", ".qmd"}
         ):
             continue
-        if re.fullmatch(
+        shared = re.fullmatch(
             r"crates/reference-(application|domain|cli|import|storage|citation)/(src|tests)/.+\.rs",
             name,
-        ):
+        )
+        if shared and (shared[1] == "cli" or shared[2] == "tests"):
             if level == "docs":
                 level = "core"
-        # The PDF workspace is separate. Draft changes require the GUI round trip.
+        # The desktop app is a separate consumer of all shared libraries.
         elif (
-            name.startswith(("tools/gpui-probe/src/", "tools/gpui-probe/tests/"))
+            shared
+            or re.fullmatch(r"tools/gpui-probe/(src|tests)/.+\.rs", name)
             or re.fullmatch(
                 r"crates/reference-(pdf|word|word-docx)/(src|tests)/.+\.rs", name
             )
@@ -55,7 +57,33 @@ def scope(event, ref, base, directory=".", *, last_commit=False):
     )
     if diff.returncode:
         return "full"
-    return classify([os.fsdecode(p) for p in diff.stdout.split(b"\0") if p])
+    paths = [os.fsdecode(p) for p in diff.stdout.split(b"\0") if p]
+    level = classify(paths)
+    sources = [p for p in paths if "/src/" in p and p.endswith(".rs")]
+    if level == "desktop" and sources:
+        # Inspect both trees so removing a platform-specific module is covered.
+        # Only a clean no-match (exit 1) permits skipping the cross-build.
+        try:
+            found = subprocess.run(
+                [
+                    "git",
+                    "--literal-pathspecs",
+                    "grep",
+                    "-qwE",
+                    "windows|unix|target_os|target_family",
+                    base,
+                    "HEAD",
+                    "--",
+                    *sources,
+                ],
+                cwd=directory,
+                check=False,
+            )
+        except OSError:
+            return "full"
+        if found.returncode != 1:
+            return "full"
+    return level
 
 
 if __name__ == "__main__":
