@@ -46,7 +46,10 @@ pub(super) fn check_schema(tx: &Transaction<'_>, initialize: bool) -> Result<()>
             let missing = validate(tx, version)?;
             check_integrity(tx)?;
             backup(tx, version)?;
-            if missing {
+            // A complete index can still use an earlier normalization rule.
+            // Earlier schemas without search get a fresh index in the loop below.
+            let has_index = SCHEMA_STEPS[..version as usize].contains(&index::SCHEMA);
+            if missing || (has_index && !index::aligned(tx)?) {
                 index::rebuild(tx)?;
             }
         }

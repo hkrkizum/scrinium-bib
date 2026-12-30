@@ -531,12 +531,17 @@ fn intermediate_library_versions_retain_ordered_metadata_and_external_files() ->
              INSERT INTO work_metadata VALUES(42,1,'keyword','Topic',NULL);"
         )?;
         if version >= 6 {
-            // The early persistent search schema did not have sort or ID indexes.
             db.execute_batch(include_str!("../src/search_index.sql"))?;
+            if version == 6 {
+                // Older libraries can lack indexes. Version 7 exercises a
+                // complete schema with a stale normalization revision.
+                db.execute_batch(
+                    "DROP INDEX search_sort_title; DROP INDEX search_sort_year;
+                     DROP INDEX search_doi_idx; DROP INDEX search_pmid_idx;",
+                )?;
+            }
             db.execute_batch(
-                "DROP INDEX search_sort_title; DROP INDEX search_sort_year;
-                 DROP INDEX search_doi_idx; DROP INDEX search_pmid_idx;
-                 INSERT INTO search_index(id,title) VALUES(42,'first');
+                "INSERT INTO search_index(id,title) VALUES(42,'first');
                  DELETE FROM search_dirty;
                  INSERT INTO search_state VALUES(1,1);",
             )?;
