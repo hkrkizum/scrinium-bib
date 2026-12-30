@@ -15,3 +15,4 @@ missing-more	新たな欠落
 missing-less	欠落一覧から除外
 missing-change	保存元または復元条件が変わりました。
 missing-rest	ほか
+checkpoints	操作前の直近 3 回分を暦の世代と別に保護（記録済み）

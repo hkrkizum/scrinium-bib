@@ -232,6 +232,15 @@ pub(super) fn status(db: &Path) -> Result<Status, StorageError> {
             check.message()
         ));
     }
+    if status.checkpoints > 0 {
+        message.push_str(&format!(
+            "\n{}  {}{}  DB {}",
+            word("checkpoints"),
+            status.checkpoints,
+            text("unit"),
+            size(status.checkpoint_bytes)
+        ));
+    }
     let pending = store.pending_attachment_cleanup()?;
     if pending > 0 {
         message.push('\n');

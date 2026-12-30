@@ -96,7 +96,9 @@ fn an_event_can_protect_a_same_day_edit_but_idle_does_not_duplicate_it() -> Test
         .ok_or("second")?;
     assert_ne!(first, second);
     assert!(second.exists());
-    assert!(!first.exists());
+    // Reusing this idle copy before a change promoted it to a recovery point.
+    assert!(first.exists());
+    assert_eq!(history.status(&store.backup_preflight()?)?.checkpoints, 3);
     Ok(())
 }
 
@@ -297,5 +299,43 @@ fn verified_archive_is_not_proof_of_current_pdf_coverage() -> TestResult {
     );
     let error = crate::worker::Failure::from(StorageError::AttachmentHashMismatch);
     assert_eq!(error.message("failed"), "recovery36-edited-pdf");
+    Ok(())
+}
+
+#[test]
+fn consecutive_changes_keep_three_distinct_restore_points_even_on_the_same_day() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let store = SqliteStore::open(&db)?;
+    let history = History::open(&db, &dir.path().join("history"))?;
+    let prefs = BackupConfig {
+        directory: dir.path().to_path_buf(),
+        daily: 1,
+        weekly: 0,
+        monthly: 0,
+        ..Default::default()
+    };
+    let mut paths = Vec::new();
+    for i in 1..=4 {
+        std::fs::write(dir.path().join("library.toml"), format!("version = {i}"))?;
+        paths.push(
+            history
+                .automatic(&store, &prefs, Trigger::Change, now())?
+                .ok_or("snapshot")?,
+        );
+    }
+    assert!(!paths[0].exists());
+    let status = history.status(&store.backup_preflight()?)?;
+    assert_eq!(status.checkpoints, 3);
+    assert!(status.checkpoint_bytes > 0);
+    for (index, path) in paths.iter().enumerate().skip(1) {
+        assert!(SqliteStore::verify_backup(path)?.automatic);
+        let restore = dir.path().join(format!("restore-{index}"));
+        SqliteStore::restore_from(path, &restore)?;
+        assert_eq!(
+            std::fs::read_to_string(restore.join("library.toml"))?,
+            format!("version = {}", index + 1)
+        );
+    }
     Ok(())
 }
