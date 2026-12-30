@@ -683,3 +683,52 @@ fn unseparated_bracketed_citations_preserve_evidence_but_require_review() -> io:
     assert_eq!(fixed.missing, ["beta", "later"]);
     Ok(())
 }
+
+#[test]
+fn wrapped_narrative_group_preserves_ordinal_across_just_one_soft_break() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("paper.qmd");
+    for (source, positions) in [
+        ("@alpha\n[p. 32; @beta]", 1),
+        ("@alpha  \r\n   [p. 32; @beta]", 1),
+        ("@alpha\n\n[p. 32; @beta]", 2),
+        ("@alpha and\n[p. 32; @beta]", 2),
+        ("@alpha\ntext [p. 32; @beta]", 2),
+        ("@alpha\n- [p. 32; @beta]", 2),
+        ("@alpha\n[link](https://example.org) [@beta]", 2),
+    ] {
+        fs::write(&path, source)?;
+        let report = check(std::slice::from_ref(&path), &[]);
+        assert!(report.complete(), "{source}");
+        assert_eq!(report.positions, positions, "{source}");
+        assert_eq!(report.occurrences[1].position, Some(positions), "{source}");
+        assert_eq!(
+            report.occurrences[0].locator.as_deref(),
+            (positions == 1).then_some("p. 32"),
+            "{source}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn unfinished_citation_group_does_not_hide_later_evidence_or_infer_absence() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("paper.qmd");
+    for tail in ["", "\n\nAfter [@later]", "\n  \nAfter [@later]"] {
+        fs::write(&path, format!("Intro\n[@alpha, p. 32; @beta{tail}"))?;
+        let report = check(std::slice::from_ref(&path), &["other".into()]);
+        assert!(!report.complete());
+        assert!(report.uncited.is_empty());
+        assert_eq!(report.interrupted.get(&path), Some(&2));
+        assert_eq!(&report.missing[..2], ["alpha", "beta"]);
+        if !tail.is_empty() {
+            assert_eq!(report.missing[2], "later");
+        }
+    }
+    fs::write(&path, "Intro [a literal\n\nAfter [@known]")?;
+    let clean = check(&[path], &["other".into()]);
+    assert!(clean.complete());
+    assert_eq!(clean.uncited, ["other"]);
+    Ok(())
+}

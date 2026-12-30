@@ -15,11 +15,13 @@ pub(super) struct Document {
     skip: usize,
     display_math: bool,
     bracket: Option<Group>,
-    ambiguous_group: bool,
+    pending_locator: bool,
+    uncertain: Option<usize>,
 }
 
 #[derive(Default)]
 struct Group {
+    cited_on: Option<usize>,
     seen: bool,
     continues: bool,
 }
@@ -47,27 +49,32 @@ pub(super) fn body(
     if text.contains("(@") {
         let mut index = Document::default();
         for (_, (line, tail)) in lines() {
-            if index.line(line, tail, |_, _, _| Ok(())).is_err() {
+            if index.line(0, line, tail, |_, _, _| Ok(())).is_err() {
                 break;
             }
         }
         document.blocks.examples = index.blocks.examples;
     }
-    let mut ambiguous_line = None;
     for (index, (line, tail)) in lines() {
         document
-            .line(line, tail, |key, fresh, locator| {
+            .line(index + 1, line, tail, |key, fresh, locator| {
                 emit(index + 1, key, fresh, locator)
             })
             .map_err(|_| Some(index + 1))?;
-        if document.ambiguous_group {
-            ambiguous_line.get_or_insert(index + 1);
-        }
     }
-    document.finish().map_err(|_| ambiguous_line)
+    document.finish().map_err(|_| document.problem_line())
 }
 
 impl Document {
+    fn problem_line(&self) -> Option<usize> {
+        self.uncertain.or_else(|| self.bracket.as_ref()?.cited_on)
+    }
+
+    fn end_group_without_close(&mut self) {
+        self.uncertain = self.problem_line();
+        self.bracket = None;
+    }
+
     pub(super) fn finish(&self) -> io::Result<()> {
         if self.blocks.unfinished()
             || self.comment
@@ -75,7 +82,7 @@ impl Document {
             || self.raw.is_some()
             || self.include
             || self.display_math
-            || self.ambiguous_group
+            || self.problem_line().is_some()
         {
             return Err(ErrorKind::InvalidData.into());
         }
@@ -87,17 +94,22 @@ impl Document {
         line: &str,
         emit: impl FnMut(&str, bool, Option<String>) -> io::Result<()>,
     ) -> io::Result<()> {
-        self.line(line, "", emit)
+        self.line(0, line, "", emit)
     }
 
     fn line(
         &mut self,
+        number: usize,
         line: &str,
         tail: &str,
         mut emit: impl FnMut(&str, bool, Option<String>) -> io::Result<()>,
     ) -> io::Result<()> {
+        // Only a direct continuation of a narrative citation can start a
+        // locator. Check the raw line before removing list and quote prefixes.
+        let mut locator =
+            std::mem::take(&mut self.pending_locator) && line.trim_start().starts_with('[');
         if line.trim().is_empty() {
-            self.bracket = None;
+            self.end_group_without_close();
         }
         let line = if self.skip != 0 {
             line.get(std::mem::take(&mut self.skip)..)
@@ -110,7 +122,6 @@ impl Document {
             return Ok(());
         };
         let mut text = line;
-        let mut locator = false;
         let mut last_key = None;
         while let Some(ch) = text.chars().next() {
             let prefix = &line[..line.len() - text.len()];
@@ -191,7 +202,9 @@ impl Document {
                 text = text
                     .trim_start_matches(|c: char| !c.is_whitespace() && !matches!(c, '[' | ']'));
             } else if ch == '[' {
+                self.end_group_without_close();
                 self.bracket = Some(Group {
+                    cited_on: None,
                     seen: following,
                     continues: following,
                 });
@@ -225,29 +238,33 @@ impl Document {
                             .strip_suffix('-')
                             .is_some_and(|before| last_key == Some(before.len()))
                     {
-                        self.ambiguous_group = true;
+                        self.uncertain.get_or_insert(number);
                     }
                     last_key = Some(line.len() - rest.len());
                     let fresh = if key == "*" {
                         false
                     } else if let Some(group) = &mut self.bracket {
+                        group.cited_on.get_or_insert(number);
                         group.seen = true;
                         !std::mem::take(&mut group.continues)
                     } else {
                         locator = true;
                         true
                     };
-                    emit(
-                        key,
-                        fresh,
-                        numeric_locator(rest, tail, self.bracket.is_some())?,
-                    )?;
+                    let page =
+                        numeric_locator(rest, tail, self.bracket.is_some()).unwrap_or_else(|_| {
+                            // Keep the observed key, never a partially parsed page.
+                            self.uncertain.get_or_insert(number);
+                            None
+                        });
+                    emit(key, fresh, page)?;
                 }
                 text = rest;
             } else {
                 text = &text[ch.len_utf8()..];
             }
         }
+        self.pending_locator = locator && !tail.is_empty();
         Ok(())
     }
 }
