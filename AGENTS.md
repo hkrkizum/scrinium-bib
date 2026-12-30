@@ -37,4 +37,4 @@
 - 作業完了時，`mise.toml`に定義されたQAタスクを実行すること
   - `mise run QA` でフォーマットとリントを検査する。ドキュメントのみの変更ではこの検査でよい。
   - 実装を変更した場合は `mise run test` で本体のテストも実行する。デスクトップ版の変更は `mise run library:check` で検査する。
-  - 大幅な変更時には [CI と同じ検査](docs/development-ja.md#変更を提出する) を実行する。デスクトップ用シェルで `mise run QA-full`，`mise run compare:check`，`mise run architecture:check`，`mise run library:check`，`mise run library:e2e` を順に実行すること。
+  - 大幅な変更時には [CI と同じ検査](docs/development-ja.md#変更を提出する) を実行する。デスクトップ用シェルで `mise run QA-full`，`mise run compare:check`，`mise run library:check`，`mise run library:e2e` を順に実行すること。`QA-full` は `architecture:check` を含む。

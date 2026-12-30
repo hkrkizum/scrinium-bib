@@ -102,19 +102,30 @@ class DesktopBoundaries(unittest.TestCase):
         )
         self.assertEqual(len(order), len(layers))
 
-    def test_by_law_and_mille_run_on_desktop_changes(self):
+    def test_full_qa_runs_architecture_once_and_keeps_commit_checks_light(self):
         tasks = tomllib.loads(Path("mise.toml").read_text())["tasks"]
+        self.assertIn("architecture:check", tasks["QA-full"]["depends"])
+        self.assertEqual(tasks["QA-full"]["alias"], "QA-ci")
+        for name in ("QA", "lint"):
+            self.assertNotIn("architecture:check", tasks[name]["depends"])
         self.assertIn("lint:architecture", tasks["architecture:check"]["depends"])
         self.assertIn("--test architecture", " ".join(tasks["library:check"]["run"]))
         workflow = Path(".github/workflows/build.yml").read_text()
-        self.assertIn("mise run architecture:check", workflow)
+        self.assertEqual(workflow.count("mise run QA-full"), 1)
+        self.assertNotIn("mise run architecture:check", workflow)
+        self.assertNotIn("cargo bylaw check", workflow)
 
     def test_architecture_tool_is_provided_by_the_desktop_flake(self):
         task = tomllib.loads(Path("mise.toml").read_text())["tasks"][
             "architecture:check"
         ]
+        self.assertEqual(
+            task["run"], "nu --no-config-file scripts/check-architecture.nu"
+        )
+        script = Path("scripts/check-architecture.nu").read_text()
+        self.assertIn("exec ./scripts/dev.nu desktop -c", script)
         for path in ("bylaw.toml", "bylaw-desktop.toml"):
-            self.assertIn(f"cargo bylaw check --config {path}", task["run"])
+            self.assertEqual(script.count(f"cargo bylaw check --config {path}"), 1)
         flake = Path("flake.nix").read_text()
         self.assertIn("nix/cargo-bylaw.nix", flake)
         self.assertIn("cargoBylaw", flake.split("desktop = pkgs.mkShell")[1])

@@ -97,7 +97,7 @@ jobs:
         with:
           profile: desktop
           lane: ${{ env.SCOPE == 'full' && 'desktop' || env.SCOPE }}
-      - name: Check formatting, lints, tests and dependency policy
+      - name: Check formatting, lints, tests, dependency policy and architecture
         if: env.SCOPE != 'docs'
         run: |
           nix develop --no-update-lock-file "$FLAKE#desktop" -c mise trust
@@ -122,11 +122,6 @@ jobs:
             --example quarto_fixture
           python3 -B tests/test_quarto.py \
             target/debug/examples/quarto_fixture --pandoc
-      - name: Check desktop dependency boundaries with Mille and cargo-bylaw
-        if: env.SCOPE == 'desktop' || env.SCOPE == 'full'
-        run: >-
-          nix develop --no-update-lock-file "$FLAKE#desktop"
-          -c mise run architecture:check
       - name: Test the desktop app and embedded PDF viewer
         if: env.SCOPE == 'desktop' || env.SCOPE == 'full'
         run: >-

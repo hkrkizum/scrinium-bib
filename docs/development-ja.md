@@ -8,7 +8,7 @@ Scrinium Bib は Quarto の書誌ファイルを更新し，Word や Writer で�
 
 | 目的 | Nix のシェル | 主なコマンド |
 | --- | --- | --- |
-| 本体のテストと監査 | `default` または `desktop` | `mise run QA-full` |
+| 本体のテスト，依存方向の検査と監査 | `default` または `desktop` | `mise run QA-full` |
 | 全ワークスペースの Clippy 検査 | `desktop` | `mise run lint:rust` |
 | DOCX・PDF の比較ツールを検査する | `desktop` | `mise run compare:check` |
 | アプリを起動する | `desktop` | `mise run library` |
@@ -77,12 +77,11 @@ direnv も同じスクリプトで作った flake を使います。nix-direnv �
 
 [開発規約](../AGENTS.md) に沿って作業ブランチを作成し，先に失敗するテストか再現手順を用意します。テストデータには架空の文献を使ってください。
 
-**`QA-full` は本体とリポジトリ共通の検査を担当します。** [GitHub Actions の Build](../.github/workflows/build.yml) で全検査を選んだときの checks ジョブを再現するには，デスクトップ用シェルで次の順に実行します。CI では日本語 PDF の検査用に `fonts-noto-cjk` もインストールします。
+**`QA-full` は本体の検査と監査に加え，`architecture:check` で依存方向も調べます。** [GitHub Actions の Build](../.github/workflows/build.yml) で全検査を選んだときの checks ジョブを再現するには，デスクトップ用シェルで次の順に実行します。CI では日本語 PDF の検査用に `fonts-noto-cjk` もインストールします。
 
 ```sh
 mise run QA-full
 mise run compare:check
-mise run architecture:check
 mise run library:check
 mise run library:e2e
 ```
@@ -98,9 +97,9 @@ mise run library:e2e
 | ログの表示 | 変更例 | 実行する検査 |
 | --- | --- | --- |
 | `docs` | README，マニュアル，画面例，練習用ファイル | 文書の表記，リンク，画像，引用例，検査範囲の回帰テスト。Nix は起動しません |
-| `core` | CLI の Rust コード，ドメイン・ストレージ・取込・引用などの結合テスト | `mise run QA-full`。文書検査，Clippy，nextest，依存関係の監査を含みます |
+| `core` | CLI の Rust コード，ドメイン・ストレージ・取込・引用などの結合テスト | `mise run QA-full`。文書検査，Clippy，nextest，Mille と cargo-bylaw による依存方向の検査，依存関係の監査を含みます |
 | `compare` | DOCX・PDF の比較ツール | `core` に加え `compare:check`。デスクトップ版のビルドや画面操作は省略します |
-| `desktop` | GUI から使う共通コード，GPUI，PDF，Word・Writer の原稿処理，画面の E2E | `compare` に加え Quarto の書誌出力検査，`architecture:check`，`library:check` と `library:e2e` |
+| `desktop` | GUI から使う共通コード，GPUI，PDF，Word・Writer の原稿処理，画面の E2E | `compare` に加え Quarto の書誌出力検査，`library:check` と `library:e2e` |
 | `full` | ビルド設定，依存関係，CI，OS 別の処理を含むアプリのソース，分類できない変更 | `desktop` に加え [Linux・Windows の配布と起動の検査](distribution-ja.md#リリースを公開する) |
 
 複数の範囲にまたがる場合は広い方を選びます。差分が空の場合や比較元を取得できない場合は全検査に進みます。ローカルで分類と文書リンクを確認するには `mise run lint:ci` を実行してください。
@@ -186,7 +185,7 @@ cargo test --locked --workspace --doc
 
 例として，選択した文献を並べる規則は [picks.rs](../crates/scrinium-bib/src/domain/picks.rs) にあります。一覧は選択操作を伝え，読み取り専用の ID 列を取り出します。Quarto の引用文字列は [reference-citation](../crates/reference-citation/src/quarto.rs) で組み立てます。
 
-**依存方向を検査する**にはデスクトップ用の開発環境で `mise run architecture:check` を実行します。
+**依存方向だけを検査する**には `mise run architecture:check` を実行します。`mise run QA-full` にも同じ検査が含まれます。標準シェルから実行すると，[検査スクリプト](../scripts/check-architecture.nu) がモデルのテストと cargo-bylaw の実行時だけデスクトップ用シェルに切り替えます。コミット時の `mise run QA` では Mille と設定の検査までを実行します。
 
 1. [Mille](../mille.toml) で Rust ファイルごとの依存先を制限します。[構文検査](../crates/scrinium-bib/tests/architecture.rs)も同じ設定を使い，グループ化したインポート，`crate::` や `super::` から始まる参照，実行環境では無効な条件付きコードを確認します。`ui` 直下の機能同士については，明示したモジュール参照の循環も検出します。
 2. 既定の機能を無効にしてモデルのテストを実行します。画面への依存を追加すると，この構成ではコンパイルできません。
@@ -194,7 +193,7 @@ cargo test --locked --workspace --doc
 
 [デスクトップ用シェル](../flake.nix)に [cargo-bylaw v0.1.1](https://github.com/danielgerlag/cargo-bylaw/tree/v0.1.1) が含まれます。[Nix のパッケージ定義](../nix/cargo-bylaw.nix)でソースと依存関係のハッシュを固定し，アプリと同じ Rust ツールチェーンでビルドします。初回は時間がかかります。次回からは Nix ストアの成果物を再利用します。GitHub Actions も既存のデスクトップ用 Nix キャッシュを使います。配布物には含めません。
 
-モデルだけを短時間で確認するには `cargo bylaw check --config bylaw.toml`，GUI を含めるには `cargo bylaw check --config bylaw-desktop.toml` をリポジトリのルートで実行します。
+デスクトップ用シェルでモデルだけを短時間で確認するには `cargo bylaw check --config bylaw.toml`，GUI を含めるには `cargo bylaw check --config bylaw-desktop.toml` をリポジトリのルートで実行します。
 
 ### クレートや依存を追加するとき
 
@@ -220,7 +219,7 @@ cargo test --locked --workspace --doc
 | `cargo nextest run --locked -p reference-storage --test advanced --test persistent_index` | 詳細検索，PDF の有無による絞り込み，索引の永続化と更新を検査 |
 | `mise run perf:library` | [合成文献 10 万件で検索と一覧取得を計測](internal/library-results-ja.md)。一時ファイルを使い，各条件を 30 回ずつ実行 |
 | `mise run perf:styles` | デスクトップ用シェルで[引用と文献表の整形時間](internal/style-performance-ja.md)を計測 |
-| `mise run QA-full`（旧名 `QA-ci` も使用可） | `check` と `deny` を実行。本体の依存ポリシーと `audit` による RustSec 勧告・公開撤回の検査を含む。ネットワークが必要 |
+| `mise run QA-full`（旧名 `QA-ci` も使用可） | `check`，`deny`，`architecture:check` を実行。本体の依存ポリシーと `audit` による RustSec 勧告・公開撤回の検査を含む。ネットワークが必要 |
 | `mise run fmt` | Rust，Python，Nushell，TOML，YAML，Nix を整形して書き戻す |
 | `mise run build` | 本体のワークスペースをホスト向けにリリースビルド |
 | `./scripts/dev.nu check` | ディスプレイを使わず，Nix 内でツール，SQLite，描画ライブラリ，日本語フォント，WSL 用ドライバー定義を検査 |

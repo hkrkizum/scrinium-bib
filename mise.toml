@@ -161,8 +161,8 @@ description = "Check formatting and run linters"
 
 [tasks.QA-full]
 alias       = "QA-ci"
-depends     = ["check", "deny"]
-description = "Run application checks and audits"
+depends     = ["check", "deny", "architecture:check"]
+description = "Run application checks, dependency audits and architecture checks"
 
 [tasks.QA-fix]
 depends = ["fix:*"]
@@ -472,10 +472,6 @@ python3 tests/test_quarto.py ($dir | path join debug examples quarto_fixture)
 '''
 
 [tasks."architecture:check"]
-depends = ["lint:architecture"]
+depends     = ["lint:architecture"]
 description = "Check the isolated domain and full desktop application with Mille and cargo-bylaw"
-run = [
-  "cargo nextest run --locked --manifest-path crates/scrinium-bib/Cargo.toml --no-default-features --lib --test architecture",
-  "cargo bylaw check --config bylaw.toml",
-  "cargo bylaw check --config bylaw-desktop.toml",
-]
+run         = "nu --no-config-file scripts/check-architecture.nu"
