@@ -29,11 +29,7 @@ use std::{
 };
 
 pub(crate) fn label(name: &'static str) -> &'static str {
-    include_str!("word_panel/ja.tsv")
-        .lines()
-        .filter_map(|line| line.split_once('\t'))
-        .find_map(|(key, text)| (key == name).then_some(text))
-        .unwrap_or(name)
+    crate::i18n::word(name).unwrap_or(name)
 }
 
 impl crate::LibraryView {

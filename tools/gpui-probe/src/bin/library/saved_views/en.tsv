@@ -1,0 +1,10 @@
+saved-views	Saved views
+view-help	Save scope, filters, PDF presence, sort order, columns and widths.
+view-current	Current view
+view-selected	Saved view
+view-no-filter	No filters
+view-apply	Open view
+view-missing	Missing collection or tag. Pick a new scope and choose Update.
+view-invalid	Invalid search. Correct it and choose Update.
+view-submit	Search before saving. Opening another view replaces unsubmitted text.
+view-not-ready	Wait for results before saving.

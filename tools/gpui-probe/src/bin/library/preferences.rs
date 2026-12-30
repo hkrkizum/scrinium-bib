@@ -145,6 +145,11 @@ impl LibraryView {
         if old.library.default_kind != self.prefs.library.default_kind
             && self.editing.is_none()
             && self.editor.pristine(cx)
+        if old.app.language != self.prefs.app.language {
+            self.prefs.app.language.install();
+            self.refresh_language(window, cx);
+            cx.refresh_windows();
+        }
             && Some(self.editor.kind) == old.library.blank().kind
         {
             self.editor = Editor::new(

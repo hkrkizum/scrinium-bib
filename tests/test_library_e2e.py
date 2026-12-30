@@ -316,6 +316,7 @@ def capture_failure():
 def run(binary, suite):
     from test_commands_e2e import exercise_commands
     from test_font_e2e import exercise_font
+    from test_language_e2e import exercise_language
     from test_licenses_e2e import exercise_licenses
     from test_odt_drafts import exercise_odt
     from test_output_e2e import exercise_output
@@ -370,6 +371,7 @@ def run(binary, suite):
             exercise_licenses(desktop)
             exercise_theme(desktop)
             exercise_font(desktop)
+            exercise_language(desktop)
 
 
 def private_display(binary, run_tests, *, framebuffer=False, extra_args=()):

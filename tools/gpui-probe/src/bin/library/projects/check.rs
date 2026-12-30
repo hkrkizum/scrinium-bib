@@ -87,13 +87,12 @@ impl Snapshot {
                 kind,
                 key: String::new(),
                 location: format!(
-                    "{} {}{}   {}",
+                    "{} {}   {}",
                     decl.source
                         .file_name()
                         .unwrap_or_default()
                         .to_string_lossy(),
-                    decl.line,
-                    label("manuscript-line"),
+                    label("manuscript-line").replace("{line}", &decl.line.to_string()),
                     target
                 ),
                 file: Some(decl.source.clone()),
@@ -143,9 +142,8 @@ impl Snapshot {
                 kind,
                 key: hit.key.clone(),
                 location: format!(
-                    "{usage}   {}{}   {}",
-                    hit.line,
-                    label("manuscript-line"),
+                    "{usage}   {}   {}",
+                    label("manuscript-line").replace("{line}", &hit.line.to_string()),
                     hit.file.file_name().unwrap_or_default().to_string_lossy()
                 ),
                 file: Some(hit.file.clone()),

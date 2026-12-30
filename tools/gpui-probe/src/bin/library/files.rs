@@ -30,12 +30,7 @@ use reference_storage::{
 };
 
 pub(super) fn text(key: &'static str) -> &'static str {
-    include_str!("files-ja.tsv")
-        .lines()
-        .chain(include_str!("files/integrity-ja.tsv").lines())
-        .filter_map(|line| line.split_once('\t'))
-        .find_map(|(name, value)| (name == key).then_some(value))
-        .unwrap_or(key)
+    crate::i18n::files(key).unwrap_or(key)
 }
 
 pub(super) fn cleanup_warning(count: usize) -> String {

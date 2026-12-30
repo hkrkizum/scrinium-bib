@@ -10,7 +10,7 @@ manuscript-time	照合時刻
 manuscript-cited	本文中
 manuscript-unknown	登録外キー
 manuscript-unused	書誌のみ
-manuscript-line	行目
+manuscript-line	{line}行目
 manuscript-nocite	nocite 指定
 manuscript-all	nocite で書誌全体が指定されています。
 manuscript-partial	一部を照合できません。書誌だけにある文献の判定を保留しました。

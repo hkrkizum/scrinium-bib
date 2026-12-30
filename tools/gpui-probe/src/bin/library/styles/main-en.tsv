@@ -1,0 +1,36 @@
+styles-menu	Citations
+styles-keys	Citation keys (Quarto and more)
+detail-output	Output
+detail-output-open	Preview citation and bibliography
+detail-output-scope	Preview with only this reference cited.
+detail-output-local	Only in this tab
+detail-output-follow	Use current output settings
+detail-output-once	Next copy only
+detail-output-change	Change style for this tab
+detail-output-retry	Retry
+styles-header	Style manager
+styles-quick	Number this selection only
+styles-view	Preview and export...
+styles-manage	Manage styles...
+styles-pick	Could not load references. Check the trash and your selection, then select the references again if needed.
+styles-changed	References or selection changed. Click Reload to check what will be exported.
+styles-reload-blocked	Output selection is unchanged. Try again after processing or editing finishes.
+styles-open	Could not open the style manager.
+styles-catalog	Could not load styles. Check settings and storage.
+styles-preview	Could not apply the style.
+styles-config	Could not read or write the settings file.
+styles-missing	Default style or requested version not found. Check available styles and select a new default.
+styles-updated	Style set as the library default.
+styles-once	This style applies only to the next copy from the reference list.
+styles-copied	Copied.
+styles-warning	Copied. Some items need review.
+styles-plain	Copied as plain text. Save as HTML to preserve formatting.
+styles-recent-error	Copied, but could not save to history.
+styles-failed	Could not copy. Check the style manager.
+styles-copying	Formatting...
+styles-copying-file	Exporting...
+styles-edited	Save or cancel your edits before opening the style manager.
+styles-correcting	Save or cancel your edits, then click Reload here. Citation order and page numbers will be kept.
+styles-compare-failed	Could not load the style for comparison.
+styles-restore	Review the style and reset the default if needed.
+styles-cancel-once	Cancel one-time selection

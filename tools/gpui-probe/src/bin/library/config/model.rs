@@ -32,6 +32,8 @@ pub(crate) struct AppConfig {
     /// Omit the original light theme to keep older settings readable.
     #[serde(skip_serializing_if = "crate::theme::Mode::is_light")]
     pub(crate) theme: crate::theme::Mode,
+    #[serde(skip_serializing_if = "crate::i18n::Language::is_japanese")]
+    pub(crate) language: crate::i18n::Language,
     pub(crate) font_size: u16,
     pub(crate) row_height: u16,
     pub(crate) paged: bool,
@@ -54,6 +56,7 @@ impl Default for AppConfig {
             recent_limit: 10,
             font_family: String::new(),
             theme: crate::theme::Mode::default(),
+            language: crate::i18n::Language::default(),
             font_size: 14,
             row_height: 32,
             paged: false,

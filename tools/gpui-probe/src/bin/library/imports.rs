@@ -17,7 +17,7 @@ use gpui_kit::component::{
     notification::Notification,
     v_flex,
 };
-use reference_domain::{Author, Bibliography, ReferenceId, field_name_ja};
+use reference_domain::{Author, Bibliography, ReferenceId};
 use reference_import::Format;
 use reference_storage::{
     StorageError,
@@ -643,7 +643,10 @@ fn summary(row: &Summary) -> Div {
 /// Readable field names and grouped repeated values for side-by-side review.
 pub(super) fn fields(work: &Bibliography) -> BTreeMap<String, String> {
     let mut values = BTreeMap::new();
-    values.insert(label("type").into(), work.kind.name_ja().into());
+    values.insert(
+        label("type").into(),
+        crate::i18n::kind_name(work.kind).into(),
+    );
     values.insert(label("title").into(), work.title.clone());
     for (i, author) in work.authors.iter().enumerate() {
         let name = match author {
@@ -666,7 +669,7 @@ pub(super) fn fields(work: &Bibliography) -> BTreeMap<String, String> {
         }
     }
     for field in &work.metadata {
-        let mut name = field_name_ja(&field.name).to_owned();
+        let mut name = crate::i18n::field_name(&field.name).to_owned();
         if let Some(i) = field.author {
             name = format!("{name} ({} {})", label("author"), i + 1);
         }

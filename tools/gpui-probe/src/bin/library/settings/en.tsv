@@ -1,0 +1,118 @@
+prefs-heading	Settings
+prefs-general	General
+prefs-backups	Backups
+prefs-alerts	Notifications
+prefs-files	PDF & citations
+prefs-display	Display & find
+prefs-theme	Color theme
+prefs-light	Light
+prefs-dark	Dark
+prefs-transfer	Settings file
+prefs-save	Save settings
+prefs-reset	Reset defaults
+prefs-manage	Manage libraries
+prefs-save-first	Save or discard changes before managing libraries.
+prefs-root	New library location
+prefs-browse	Browse...
+prefs-open-last	Open the last library on startup
+prefs-recent	Recent libraries
+prefs-library	Current library
+prefs-kind	Default type
+prefs-general-hint	Changing this folder leaves existing libraries in place.
+prefs-backup-dir	Automatic backup folder
+prefs-backup-hint	Automatic backups include references and settings. Full backups include PDFs.
+prefs-no-folder	Choose a folder to enable automatic backups.
+prefs-auto	Automatic backups
+prefs-idle	Idle time
+prefs-minutes	min
+prefs-retain	Copies to keep
+prefs-daily	Daily
+prefs-weekly	Weekly
+prefs-monthly	Monthly
+prefs-before-import	Back up before bulk imports
+prefs-bulk	Import threshold
+prefs-more	items or more
+prefs-before-delete	Back up before bulk deletion
+prefs-zip	Also create a ZIP for manual backups
+prefs-notice	Show import and backup notifications
+prefs-delay	Notify after
+prefs-seconds	s or more
+prefs-notice-hint	Errors and interruptions always appear.
+prefs-remind	Remind me to make a full backup
+prefs-remind-hint	Warn if the previous backup is missing or any threshold is reached.
+prefs-days	Since last backup
+prefs-days-unit	days
+prefs-count	Unprotected PDFs
+prefs-count-unit	items
+prefs-size	Total size
+prefs-viewer	PDF viewer
+prefs-internal	Built-in viewer
+prefs-external	External app
+prefs-mode	Attachments
+prefs-managed	Managed copy
+prefs-link	External link
+prefs-format	Copy citation as
+prefs-copy	key
+prefs-at	@key
+prefs-quarto	[@key]
+prefs-key	Citation key pattern
+prefs-pdf	PDF display name
+prefs-sample	Example
+prefs-tokens	{author} {year} {title} {titleword} {journal} {doi} {pmid}
+prefs-tokens-pdf	PDFs also support {key} and {original}. Existing names stay the same.
+prefs-family	UI font
+prefs-default-font	Default font
+prefs-missing-font	Missing
+prefs-font-fallback	This font is unavailable here. Using the default font and keeping your preference.
+prefs-font-preview	Sample
+prefs-font-sample	References and citations 2026 Aa 0123
+prefs-font	Font size
+prefs-row	Row height
+prefs-list	List mode
+prefs-sort	Sort by
+prefs-search	Search field
+prefs-initial	Startup
+prefs-config	Device settings folder
+prefs-reveal	Open folder
+prefs-exchange	Transfer settings
+prefs-exchange-path	Full path to settings file
+prefs-exchange-hint	Leave blank to choose a file. Use a new file name for export.
+prefs-exclusions	Excludes references, PDFs, saved searches and import profiles.
+prefs-import	Import...
+prefs-export	Export...
+prefs-imported	Settings imported. Check folders before saving.
+prefs-exported	Settings exported.
+prefs-defaulted	Defaults restored. Save to apply.
+prefs-restore	Undo changes
+prefs-read-failed	Could not load settings. Check the file and its contents.
+prefs-save-failed	Could not save. Check settings and destination.
+prefs-stale	Settings changed elsewhere. Reopen settings.
+prefs-load-failed	Could not load saved settings.
+prefs-export-failed	Could not export. Check the destination.
+prefs-exists	File already exists. Choose another name.
+prefs-path-error	Enter a full file path.
+prefs-picker-error	File picker unavailable. Enter a path directly.
+prefs-root-error	Enter a full folder path.
+prefs-recent-error	Keep 1 to 50 recent libraries.
+prefs-backup-error	Enter a full backup folder path.
+prefs-idle-error	Set idle time to 1 to 1,440 minutes.
+prefs-daily-error	Keep 1 to 90 daily copies.
+prefs-weekly-error	Keep 0 to 52 weekly copies.
+prefs-monthly-error	Keep 0 to 120 monthly copies.
+prefs-bulk-error	Enter 1 to 1,000,000 items.
+prefs-days-error	Enter 1 to 3,650 days.
+prefs-count-error	Enter 1 to 1,000,000 PDFs.
+prefs-size-error	Enter 1 to 1,000,000 MiB.
+prefs-delay-error	Enter 0 to 3,600 seconds.
+prefs-key-error	Check the citation key pattern (up to 128 bytes).
+prefs-pdf-error	Check the PDF naming pattern (up to 128 bytes).
+prefs-font-error	Choose a font size from 12 to 20.
+prefs-row-error	Choose a row height from 24 to 56.
+prefs-invalid	Check settings.
+prefs-working	Working...
+prefs-restored	Saved settings restored.
+prefs-styles	Output styles
+prefs-styles-tip	Manage styles and journal names in a separate window without losing unsaved settings.
+prefs-language	Language
+prefs-lang-ja	日本語
+prefs-lang-en	English

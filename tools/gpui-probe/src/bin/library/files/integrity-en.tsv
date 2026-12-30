@@ -1,0 +1,22 @@
+cleanup-pending	Deletion deferred. Unverified copies will remain on disk after restart. Pending
+remove-changed	The library copy changed. Check the attachment and save a separate copy or apply your changes before deleting.
+attachment-check-failed	Unable to update the attachment. Reload and check the link and PDF.
+audit	Check attachments
+audit-time	Checked
+audit-verified	Verified
+audit-unavailable	Inaccessible
+audit-unresolved	Unresolved since import
+audit-changed	Contents changed
+audit-folder	Choose new folder
+audit-drop	You can also drop a folder here to search for matching files.
+audit-exact	SHA-256 match
+audit-none	No match. Select the citation key to review this attachment.
+audit-ambiguous	Multiple matches. Select the citation key to review this attachment.
+audit-checking	Checking PDF contents...
+audit-failed	Unable to check PDFs. Check the folder and access permissions.
+audit-updating	Verifying matching files...
+audit-repair	Repair external links
+audit-question	Repair the matching external links?
+audit-scope	Repairs broken links with exactly one matching PDF by SHA-256. Skips Trash and library copies.
+audit-stale	Unable to repair links. Reload and review attachments and matches.
+audit-done	External links repaired

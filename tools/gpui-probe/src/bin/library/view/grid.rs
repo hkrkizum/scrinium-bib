@@ -66,7 +66,7 @@ impl LibraryView {
             "key" => row.key.clone(),
             "DOI" => row.doi.clone(),
             "PMID" => row.pmid.clone(),
-            "type" => row.kind.name_ja().into(),
+            "type" => crate::i18n::kind_name(row.kind).into(),
             "volume" => row.volume.clone(),
             "issue" => row.issue.clone(),
             "pages" => row.pages.clone(),

@@ -1,0 +1,10 @@
+advanced-export	Export query
+advanced-export-choosing	Choose a destination.
+advanced-export-saving	Saving query...
+advanced-export-saved	Query saved as a text file.
+advanced-export-path	Save to (relative to library)
+advanced-export-invalid	Enter a destination path.
+advanced-export-query	Check the query.
+advanced-export-exists	File exists. Choose another name.
+advanced-export-failed	Could not save. Check destination.
+advanced-export-save	Save

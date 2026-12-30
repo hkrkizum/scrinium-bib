@@ -1,0 +1,32 @@
+title	Find public styles
+refresh	Refresh catalog
+privacy	Search runs locally. Scrinium connects to Zotero only to refresh the catalog or download selected styles.
+dependencies	Required parent styles are downloaded for preview. Reference data and search terms stay on this device.
+search	Search by style, journal, field, ID or installed ISSN
+all	All
+installed	Installed
+updates	Updates
+selected	Selected
+clear	Clear selection
+builtin	Built-in
+local	Local only
+available	Not installed
+dependent	Has parent
+empty	No matching styles.
+loading	Loading saved catalog...
+refreshing	Fetching the catalog from Zotero...
+offline	No catalog yet. Click Refresh catalog to get it.
+cache-error	Could not load the saved catalog. Click Refresh catalog to download it again.
+refresh-error	Could not fetch the catalog. You can still use the current list.
+removed	style(s) removed from the catalog and deselected.
+cached	Saved catalog
+updated	Catalog updated.
+count	style(s)
+results	Results
+published	Public version
+working	Downloading and validating styles...
+failed	Download or validation failed. No changes made.
+close	Close
+use	Show installed version
+review	Download and review selection
+limit	Select up to 128 styles at a time.

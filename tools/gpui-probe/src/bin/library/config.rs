@@ -317,6 +317,9 @@ fn save_in(
     } else if old.theme.is_light() && !next.app.theme.is_light() {
         preserve_settings(&app_file, ".before-theme")?;
     }
+    if old.language.is_japanese() && !next.app.language.is_japanese() {
+        preserve_settings(&app_file, ".before-language")?;
+    }
     app.persist(&app_file)?;
     if let Err(error) = scoped.persist(&library_file) {
         if let Some(backup) = previous {

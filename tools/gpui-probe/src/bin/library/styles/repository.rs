@@ -4,7 +4,7 @@ mod panel;
 #[cfg(test)]
 mod tests;
 
-use std::{cell::Cell, collections::HashMap, rc::Rc, sync::LazyLock};
+use std::{cell::Cell, rc::Rc};
 
 use gpui::{
     Context, Entity, ScrollStrategy, UniformListScrollHandle, WeakEntity, Window, prelude::*, px,
@@ -19,13 +19,7 @@ use self::list::{Kind, List, Scope};
 use super::{contract::Manager, feed};
 
 fn label(key: &'static str) -> &'static str {
-    static TEXT: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| {
-        include_str!("repository/ja.tsv")
-            .lines()
-            .filter_map(|line| line.split_once('\t'))
-            .collect()
-    });
-    TEXT.get(key).copied().unwrap_or(key)
+    crate::i18n::repository(key).unwrap_or(key)
 }
 
 impl Manager {

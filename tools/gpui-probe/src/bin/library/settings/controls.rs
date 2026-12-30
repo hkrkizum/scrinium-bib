@@ -103,12 +103,7 @@ impl Controls {
             .into();
         let kinds = ReferenceKind::ALL
             .iter()
-            .map(|kind| {
-                Choice(
-                    kind.as_str().into(),
-                    format!("{} / {}", kind.name_ja(), kind.name_en()),
-                )
-            })
+            .map(|kind| Choice(kind.as_str().into(), crate::i18n::kind_choice(*kind)))
             .collect();
         let search = [
             ("title", label("title")),

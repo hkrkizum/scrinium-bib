@@ -1,0 +1,48 @@
+csl-pick-import	Select CSL files
+csl-pick-export	Select an empty export folder
+csl-picking	Choose a destination or file.
+csl-processing	Checking files and styles...
+csl-duplicate-prompt	Enter a different name for the duplicate.
+csl-duplicate-ok	Added an independent personal style.
+csl-save-ok	Preview saved.
+csl-save-lossy	Saved as plain text. Use HTML or RTF to preserve italics, superscripts and other formatting.
+csl-citation-rtf	Save citation as RTF
+csl-bibliography-rtf	Save bibliography as RTF
+csl-citation-print	Print citation...
+csl-bibliography-print	Print bibliography...
+csl-print-title	Save an HTML file for printing?
+csl-print-info	The file will be saved where you choose and opened in your browser's print dialog. Delete it when you no longer need it.
+csl-print-choose	Choose destination
+csl-print-saved	Print file saved. If the print dialog did not open, open the file in your browser and press Ctrl+P.
+csl-save-extension	Choose a file extension that matches the output format.
+csl-save-existing	File already exists. Choose a different name.
+csl-picker-failed	Could not open the file picker.
+csl-export-ok	Exported the style, required parent styles, locale files and credits.
+csl-import-none	All styles are already installed and unchanged.
+csl-review	style(s) previewed. Review them before applying all changes.
+csl-applied	Reviewed styles applied.
+csl-cancelled	Style changes canceled.
+csl-failed	Could not complete the operation.
+csl-failed-trial	Preview failed. No changes applied.
+csl-no-history	No earlier versions of this style.
+csl-delete-title	Delete style?
+csl-delete-info	This removes the installed style and its earlier versions from this device. Source files are kept.
+csl-delete-ok	Style deleted. The library default is now selected.
+csl-delete-parent	Other styles depend on this parent style.
+csl-delete-default	This is the library default. Set a different default first.
+csl-delete-builtin	Built-in styles cannot be deleted.
+csl-recent-failed	File saved, but could not update recent styles.
+csl-path-title	Enter path manually
+csl-path-import	Enter one CSL file path per line.
+csl-path-export	Enter a new or empty folder for the exported styles.
+csl-path-save	Enter the path for the file to save.
+csl-path-go	Run
+csl-path-invalid	Check the path and try again.
+csl-delete-confirm	Delete
+csl-no-result	Check the preview before continuing.
+csl-history	Compare an earlier version
+csl-history-hint	Newest first. The current version stays in use until you apply changes after comparison.
+csl-parent-needed	 requires the following parent style. Add it at the same time.
+csl-protected	Built-in styles cannot be updated. Duplicate the style to create a personal copy.
+csl-extension	Select a style file with the .csl extension.
+csl-stale	Another window made changes. Reload and review them.

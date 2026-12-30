@@ -15,6 +15,7 @@ mod files;
 mod fonts;
 mod form;
 mod imports;
+mod i18n;
 mod inspector;
 mod layout;
 mod libraries;
@@ -44,7 +45,7 @@ mod word_pages;
 mod word_panel;
 mod worker;
 
-use std::{collections::HashMap, path::PathBuf, sync::LazyLock};
+use std::path::PathBuf;
 
 use gpui::{
     App, Bounds, Context, Entity, KeyDownEvent, ScrollStrategy, UniformListScrollHandle, Window,
@@ -64,30 +65,7 @@ use crate::form::{Draft, FormError};
 use crate::inspector::{Inspector, Intent, Panel, Preview, Reply};
 use crate::worker::{Command, Event, Failure, Query, Scope, SearchField, Worker};
 
-fn label(key: &'static str) -> &'static str {
-    static TEXT: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| {
-        include_str!("ja.tsv")
-            .lines()
-            .chain(include_str!("editor-ja.tsv").lines())
-            .chain(include_str!("naming/ja.tsv").lines())
-            .chain(include_str!("projects/ja.tsv").lines())
-            .chain(include_str!("projects/record-ja.tsv").lines())
-            .chain(include_str!("projects/check-ja.tsv").lines())
-            .chain(include_str!("libraries/ja.tsv").lines())
-            .chain(include_str!("settings/ja.tsv").lines())
-            .chain(include_str!("saved_views/ja.tsv").lines())
-            .chain(include_str!("styles/main-ja.tsv").lines())
-            .chain(include_str!("styles/file-ja.tsv").lines())
-            .chain(include_str!("imports/ja.tsv").lines())
-            .chain(include_str!("layout/ja.tsv").lines())
-            .chain(include_str!("table/ja.tsv").lines())
-            .chain(include_str!("view/advanced/ja.tsv").lines())
-            .chain(include_str!("view/advanced/export-ja.tsv").lines())
-            .filter_map(|line| line.split_once('\t'))
-            .collect()
-    });
-    TEXT.get(key).copied().unwrap_or(key)
-}
+use crate::i18n::label;
 
 struct TextField {
     input: Entity<InputState>,
@@ -1020,7 +998,9 @@ fn launch() -> Result<(), &'static str> {
             // Use the monochrome glyph pass on Windows to avoid invisible subpixel text.
             #[cfg(target_os = "windows")]
             cx.set_text_rendering_mode(gpui::TextRenderingMode::Grayscale);
-            theme::install(&config::app().unwrap_or_default(), cx);
+            let preferences = config::app().unwrap_or_default();
+            preferences.language.install();
+            theme::install(&preferences, cx);
             match path {
                 Some(path) if existing => libraries::startup_existing(path, cx),
                 path => libraries::startup(path, cx),

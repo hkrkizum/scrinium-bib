@@ -1,0 +1,119 @@
+volume	Volume
+issue	Issue
+pages	Pages
+part	Part
+supplement	Supplement
+article-number	Article number
+start-page	Start page
+publication-date	Publication date
+epub-date	Online publication date
+print-date	Print publication date
+accepted-date	Accepted date
+publication-history	Publication history
+publication-type	Publication type
+journal-abbreviation	Journal abbreviation
+issn	ISSN
+nlm-id	NLM ID
+pmcid	PMCID
+nihmsid	NIHMSID
+pii	PII
+accession-number	Accession number
+mesh	MeSH
+substance	Substance
+grant	Funding
+conflict-of-interest	Conflict of interest
+orcid	ORCID
+affiliation	Affiliation
+keyword	Keyword
+author-id	Author ID
+author-abbreviation	Author abbreviation
+language	Language
+translated-title	Translated title
+short-title	Short title
+translated-author	Translated author
+errata	Errata
+original-publication	Original publication
+reprint-edition	Reprint edition
+reviewed-item	Reviewed item
+legal-note	Legal note
+call-number	Call number
+label	Label
+notes	Notes
+research-notes	Research notes
+url	URL
+access-date	Access date
+database-name	Database name
+database-provider	Database provider
+copyright	Copyright
+publisher	Publisher
+editor	Editor
+edition	Edition
+section	Section
+place	Place of publication
+isbn	ISBN
+translator	Translator
+series	Series
+series-editor	Series editor
+chapter	Chapter
+conference-name	Conference name
+conference-location	Conference location
+conference-date	Conference date
+proceedings-title	Proceedings title
+presentation-type	Presentation type
+university	University
+department	Department
+degree	Degree
+advisor	Advisor
+institution	Institution
+report-number	Report number
+document-number	Document number
+manuscript-type	Manuscript type
+publication-status	Publication status
+investigator	Investigator
+grant-number	Grant number
+repository	Repository
+version	Version
+identifier	Identifier
+published-version	Published version
+distributor	Distributor
+programming-language	Programming language
+inventor	Inventor
+applicant	Applicant
+application-number	Application number
+application-date	Application date
+publication-number	Publication number
+registration-number	Registration number
+registration-date	Registration date
+jurisdiction	Jurisdiction
+standard-number	Standard number
+legislative-body	Legislative body
+bill-number	Bill number
+session	Session
+court	Court
+docket-number	Docket number
+decision-date	Decision date
+committee	Committee
+enactment-date	Enactment date
+statute-number	Statute number
+archive	Archive
+website-title	Website title
+recipient	Recipient
+medium	Medium
+interviewer	Interviewer
+interviewee	Interviewee
+director	Director
+performer	Performer
+duration	Duration
+producer	Producer
+composer	Composer
+episode-number	Episode number
+caption	Caption
+scale	Scale
+source-type	Source type
+citation	Citation
+record-number	Record number
+library-id	Library ID
+rights	Rights
+role	Role
+figure	Figure
+file-attachments	File attachments

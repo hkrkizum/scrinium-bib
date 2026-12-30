@@ -32,11 +32,7 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 static LAST_INPUT: LazyLock<Mutex<Instant>> = LazyLock::new(|| Mutex::new(Instant::now()));
 
 pub(super) fn word(key: &'static str) -> &'static str {
-    include_str!("backups/ja.tsv")
-        .lines()
-        .filter_map(|line| line.split_once('\t'))
-        .find_map(|(name, value)| (name == key).then_some(value))
-        .unwrap_or(key)
+    crate::i18n::backups(key).unwrap_or(key)
 }
 
 pub(super) fn busy() -> bool {

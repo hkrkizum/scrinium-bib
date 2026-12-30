@@ -21,7 +21,7 @@ impl SelectItem for KindChoice {
     }
 
     fn title(&self) -> SharedString {
-        format!("{}  /  {}", self.0.name_ja(), self.0.name_en()).into()
+        crate::i18n::kind_choice(self.0).into()
     }
 
     fn matches(&self, query: &str) -> bool {

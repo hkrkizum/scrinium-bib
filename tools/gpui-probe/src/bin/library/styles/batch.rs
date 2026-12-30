@@ -5,11 +5,7 @@ mod tests;
 mod view;
 pub(super) use self::identity::{rebind, targets};
 
-use std::{
-    collections::HashMap,
-    path::{Path, PathBuf},
-    sync::LazyLock,
-};
+use std::path::{Path, PathBuf};
 
 use gpui::{App, Context, Entity, WeakEntity, Window, prelude::*, px};
 use gpui_kit::component::{
@@ -28,13 +24,7 @@ use crate::{
 const LIMIT: u32 = 1_000;
 
 pub(super) fn text(key: &'static str) -> &'static str {
-    static TEXT: LazyLock<HashMap<&str, &str>> = LazyLock::new(|| {
-        include_str!("batch/ja.tsv")
-            .lines()
-            .filter_map(|line| line.split_once('\t'))
-            .collect()
-    });
-    TEXT.get(key).copied().unwrap_or(key)
+    crate::i18n::batch(key).unwrap_or(key)
 }
 
 #[derive(Clone)]

@@ -2,17 +2,10 @@
 use super::*;
 use gpui_kit::component::checkbox::Checkbox;
 use reference_storage::transfer::{Choice, Effect, Field, Selection};
-use std::sync::LazyLock;
 
 /// Localized import field prompts.
 pub(super) fn text(key: &'static str) -> &'static str {
-    static STRINGS: LazyLock<BTreeMap<&str, &str>> = LazyLock::new(|| {
-        include_str!("reconcile-ja.tsv")
-            .lines()
-            .filter_map(|s| s.split_once('\t'))
-            .collect()
-    });
-    STRINGS.get(key).copied().unwrap_or(key)
+    crate::i18n::reconcile(key).unwrap_or(key)
 }
 
 #[derive(Clone, Copy)]
@@ -60,7 +53,10 @@ fn author(value: &Author) -> String {
 
 fn describe(work: &Bibliography, field: Field) -> Option<(String, String)> {
     Some(match field {
-        Field::Kind => (label("type").into(), work.kind.name_ja().into()),
+        Field::Kind => (
+            label("type").into(),
+            crate::i18n::kind_name(work.kind).into(),
+        ),
         Field::Title => (label("title").into(), work.title.clone()),
         Field::Year => (label("year").into(), work.year?.to_string()),
         Field::Container => (label("container").into(), work.container_title.clone()?),
@@ -77,7 +73,7 @@ fn describe(work: &Bibliography, field: Field) -> Option<(String, String)> {
         ),
         Field::Metadata(index) => {
             let field = work.metadata.get(index)?;
-            let mut name = field_name_ja(&field.name).to_owned();
+            let mut name = crate::i18n::field_name(&field.name).to_owned();
             if let Some(i) = field.author
                 && let Some(person) = work.authors.get(i)
             {

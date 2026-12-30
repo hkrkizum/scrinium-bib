@@ -1,0 +1,5 @@
+key-auto	Generate on save if blank
+panel-original	Original file name
+panel-rule-main	Add main PDF using library settings.
+panel-rule-supplement	Add supplement using library settings.
+key-suggestion	Suggested key (number added if taken)

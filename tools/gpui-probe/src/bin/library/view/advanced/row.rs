@@ -35,7 +35,7 @@ impl Field {
             "doi" => "DOI",
             "pmid" => "PMID",
             "key" | "tag" | "abstract" | "title" | "year" | "author" => label(self.key),
-            key => reference_domain::field_name_ja(key),
+            key => crate::i18n::field_name(key),
         }
     }
 
