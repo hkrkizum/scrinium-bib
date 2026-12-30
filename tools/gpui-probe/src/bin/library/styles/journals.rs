@@ -26,7 +26,20 @@ fn label(key: &'static str) -> &'static str {
 
 /// Apply the current device policy to temporary renderer inputs only.
 pub(super) fn apply(works: &mut [Reference]) -> reference_citation::Result<Vec<Warning>> {
-    let table = storage::load(&storage::path()).map_err(|key| Error::Invalid(label(key).into()))?;
+    apply_at(&path(), works)
+}
+
+/// Return the same dictionary for previews and manuscript snapshots.
+pub(crate) fn path() -> std::path::PathBuf {
+    storage::path()
+}
+
+/// Resolve public metadata on a clone before binding manuscript sources.
+pub(crate) fn apply_at(
+    path: &std::path::Path,
+    works: &mut [Reference],
+) -> reference_citation::Result<Vec<Warning>> {
+    let table = storage::load(path).map_err(|key| Error::Invalid(label(key).into()))?;
     Ok(table.apply(works))
 }
 

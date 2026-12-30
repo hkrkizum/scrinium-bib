@@ -1,7 +1,10 @@
 //! A manuscript project authorizes lookup by its own published keys, never by a
 //! free-form search of the current library or by a path embedded in the document.
 use super::{Preview, Result, comparison, label, message, prepare, reading::Reading};
-use crate::styles::projects::{self, Project};
+use crate::styles::{
+    journals,
+    projects::{self, Project},
+};
 use reference_citation::quarto;
 use reference_storage::SqliteStore;
 use reference_word::protocol::Work;
@@ -18,6 +21,7 @@ pub(crate) struct Target {
     pub(crate) name: String,
     pub(crate) path: PathBuf,
     identity: String,
+    dictionary: PathBuf,
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -25,6 +29,7 @@ struct Resolution {
     works: HashMap<String, Work>,
     conflicts: BTreeSet<String>,
     requested: BTreeSet<String>,
+    journal_notes: BTreeSet<String>,
 }
 
 impl Target {
@@ -35,6 +40,7 @@ impl Target {
             name: project.name,
             path: project.path,
             identity: project.word_identity?,
+            dictionary: journals::path(),
         })
     }
 
@@ -77,7 +83,16 @@ impl Target {
             requested: keys.clone(),
             ..Resolution::default()
         };
-        for reference in SqliteStore::read_available(&self.db, &ids).map_err(|_| err)? {
+        let mut records = SqliteStore::read_available(&self.db, &ids).map_err(|_| err)?;
+        let notes = journals::apply_at(&self.dictionary, &mut records)
+            .map_err(|_| label("journal-error"))?;
+        for note in notes {
+            let key = selected.get(&note.id).ok_or(err)?;
+            resolved
+                .journal_notes
+                .insert(format!("{key}  {}", note.message));
+        }
+        for reference in records {
             let key = *selected.get(&reference.id).ok_or(err)?;
             if quarto::citation_key(reference.citation_key.as_str()) != key {
                 continue;
@@ -144,6 +159,10 @@ impl Target {
                 label("doi-conflict"),
                 list(&project.syntax, &conflicts)?
             ));
+        }
+        for note in &resolved.journal_notes {
+            summary.push('\n');
+            summary.push_str(note);
         }
         if keys.is_empty() || !missing.is_empty() || issues > 0 {
             let mut after = if issues > 0 && missing.is_empty() {
@@ -296,6 +315,54 @@ mod tests {
         assert_ne!(before.works, after.works);
         assert_eq!(after.conflicts, keys);
         assert_ne!(label("doi-conflict"), "doi-conflict");
+        Ok(())
+    }
+
+    #[test]
+    fn journal_policy_is_applied_to_drafts_and_rechecked_without_writing_the_library()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let db = folder.path().join("library.sqlite3");
+        crate::document_samples::seed(&db)?;
+        let project: Project = serde_json::from_value(serde_json::json!({
+            "name":"Test", "format":"word", "syntax":"standard", "path":folder.path().join("paper.docx"),
+            "word_identity":SqliteStore::bind_word(&db)?, "digest":"",
+            "ids":[1], "keys":["Alpha"]
+        }))?;
+        let mut target = Target::new(db.clone(), project.clone()).ok_or("project")?;
+        target.dictionary = folder.path().join("journals.toml");
+        let keys = BTreeSet::from(["Alpha".into()]);
+        let before = target.resolve(&project, &keys)?;
+        std::fs::write(
+            &target.dictionary,
+            r#"version=1
+[dictionary]
+variant="nlm"
+[[dictionary.entries]]
+title="Sample Journal"
+issn=""
+aliases=""
+nlm="Sample J"
+iso=""
+custom=""
+"#,
+        )?;
+        let after = target.resolve(&project, &keys)?;
+        assert_ne!(before.works, after.works);
+        let output = after
+            .works
+            .get("Alpha")
+            .ok_or("work")?
+            .reference(ReferenceId(1))?;
+        assert!(
+            output
+                .bibliography
+                .metadata
+                .iter()
+                .any(|f| f.name == "journal-abbreviation" && f.value == "Sample J")
+        );
+        let source = SqliteStore::read_selection(&db, &[ReferenceId(1)])?.remove(0);
+        assert!(source.bibliography.metadata.is_empty());
         Ok(())
     }
 }
