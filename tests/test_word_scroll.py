@@ -56,10 +56,7 @@ def exercise_pages(desktop, path, original):
 
     def open_preview():
         time.sleep(0.5)
-        desktop.click(1250, 30)
-        time.sleep(0.45)
-        desktop.click(1290, 185)
-        desktop.wait("Word preview", lambda: desktop.window() != library)
+        desktop.open_manuscript_preview(library)
         time.sleep(0.5)
 
     def close_preview():

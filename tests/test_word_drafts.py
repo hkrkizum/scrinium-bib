@@ -243,10 +243,7 @@ def exercise_draft_panel(desktop, root):
     ):
         library = desktop.window()
         time.sleep(0.5)
-        desktop.click(1250, 30)
-        time.sleep(0.45)
-        desktop.click(1290, 185)
-        desktop.wait("draft comparison window", lambda: desktop.window() != library)
+        desktop.open_manuscript_preview(library)
         time.sleep(0.5)
 
         def ink(x, y, w=92, h=21):

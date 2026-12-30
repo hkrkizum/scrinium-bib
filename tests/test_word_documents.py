@@ -210,10 +210,7 @@ def exercise_panel(desktop):
     original = path.read_bytes()
     with desktop.start():
         library = desktop.window()
-        desktop.click(1250, 30)
-        time.sleep(0.45)
-        desktop.click(1290, 185)
-        desktop.wait("Word comparison window", lambda: desktop.window() != library)
+        desktop.open_manuscript_preview(library)
         # The path input is disabled until the style catalog has loaded.
         desktop.wait(
             "Word style selector",

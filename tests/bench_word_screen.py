@@ -240,10 +240,7 @@ def measure(desktop, path, count, read, save_count):
 
 
 def open_preview(desktop, library):
-    desktop.click(1250, 30)
-    sleep(0.45)
-    desktop.click(1290, 185)
-    desktop.wait("preview", lambda: desktop.window() != library)
+    desktop.open_manuscript_preview(library)
     sleep(0.5)
     preview = desktop.window()
     xdo("mousemove", "--window", preview, "140", "200")
