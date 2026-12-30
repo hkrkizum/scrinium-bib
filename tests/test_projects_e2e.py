@@ -332,6 +332,11 @@ def word_project(desktop, kind="word"):
                 "project notation saved",
                 lambda: catalog()["projects"][0]["syntax"] == syntax,
             )
+            # The save reaches disk before the modal releases the close action.
+            word.wait(
+                "notation review dismissed",
+                lambda: word.toolbar_background() == toolbar,
+            )
 
         with word.start(path=word.db):
             word.copy("pending")
