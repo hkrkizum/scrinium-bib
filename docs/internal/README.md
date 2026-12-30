@@ -4,6 +4,8 @@
 
 ## v0.11.x の開発
 
+- [コマンドの実行結果と通知の視認性](notifications-41-ja.md)
+
 - [Windows 単体版とインストーラの配布](windows-installer-39-ja.md) · [同意画面，インストール先と設定の削除](windows-installer-41-ja.md)
 
 - [v0.10.5 の再レビュー](v0.10.5-review-ja.md) · [データ保全と引用管理の実装計画](v0.11.x-plan-ja.md)

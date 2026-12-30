@@ -659,10 +659,7 @@ impl LibraryView {
     pub(super) fn locator_dialog(&self, window: &mut Window, cx: &mut Context<Self>) {
         let ids = self.results.picks.ids.clone();
         if ids.len() != 1 || self.in_trash() || !self.results.ready {
-            window.push_notification(
-                gpui_kit::component::notification::Notification::warning(label("project-one")),
-                cx,
-            );
+            window.push_notification(crate::feedback::Toast::warning(label("project-one")), cx);
             return;
         }
         let active = self.writing.catalog.active.clone();
@@ -698,7 +695,12 @@ impl LibraryView {
                                         return;
                                     }
                                     let Some(page) = super::page_locator(&input.value()) else {
-                                        window.push_notification(gpui_kit::component::notification::Notification::warning(label("project-invalid-page")),cx);
+                                        window.push_notification(
+                                            crate::feedback::Toast::warning(label(
+                                                "project-invalid-page",
+                                            )),
+                                            cx,
+                                        );
                                         return;
                                     };
                                     owner.update(cx, |this, cx| {

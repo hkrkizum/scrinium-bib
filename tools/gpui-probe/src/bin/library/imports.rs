@@ -14,7 +14,6 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent, InputState},
-    notification::Notification,
     v_flex,
 };
 use reference_domain::{Author, Bibliography, ReferenceId};
@@ -72,9 +71,9 @@ pub(super) fn open_import(db: PathBuf, library: &Window, cx: &mut Context<Librar
         };
         if let Some((title, message)) = notice {
             let toast = match title {
-                "import-done" => Notification::success(message),
-                "import-incomplete" => Notification::error(message),
-                _ => Notification::warning(message),
+                "import-done" => crate::feedback::Toast::success(message),
+                "import-incomplete" => crate::feedback::Toast::error(message),
+                _ => crate::feedback::Toast::warning(message),
             };
             // Do not let a foreground import window hide a five-second toast.
             let active = window.is_window_active();
@@ -95,12 +94,7 @@ pub(super) fn open_import(db: PathBuf, library: &Window, cx: &mut Context<Librar
         window.set_window_title(label("import-title"));
         cx.new(|cx| ImportView::new(db, events, window, cx))
     });
-    cx.spawn(async move |_, _| {
-        if task.await.is_err() {
-            eprintln!("Import window unavailable.");
-        }
-    })
-    .detach();
+    crate::feedback::observe_window(cx.weak_entity(), crate::commands::Action::Import, task, cx);
 }
 
 // First option is the default. Only an explicit decision may replace a record.

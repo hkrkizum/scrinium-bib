@@ -54,6 +54,7 @@ pub(super) fn show(
     error: Option<&'static str>,
     cx: &mut App,
 ) {
+    let caller = owner.clone();
     let startup = owner.is_none();
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
@@ -141,12 +142,18 @@ pub(super) fn show(
             }
         })
     });
+    if let Some(caller) = caller {
+        return crate::feedback::observe_window(
+            caller,
+            crate::commands::Action::Library,
+            opening,
+            cx,
+        );
+    }
     cx.spawn(async move |cx| {
         if opening.await.is_err() {
             eprintln!("Library chooser unavailable.");
-            if startup {
-                cx.update(|cx| cx.quit());
-            }
+            cx.update(|cx| cx.quit());
         }
     })
     .detach();

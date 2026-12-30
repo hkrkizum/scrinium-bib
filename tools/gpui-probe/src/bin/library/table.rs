@@ -265,6 +265,7 @@ impl LibraryView {
         }
         self.list_focus.focus(window, cx);
         self.results.notice = None;
+        self.feedback = None;
         self.results
             .picks
             .pick(&self.results.ids, index, extend, toggle);
@@ -310,6 +311,8 @@ impl LibraryView {
             self.results.notice = Some("keys-copied");
         } else if !keys.is_empty() {
             self.results.notice = Some("project-conflicting-keys");
+        } else {
+            self.results.notice = Some("feedback-copy-failed");
         }
     }
 

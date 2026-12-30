@@ -13,9 +13,9 @@ def exercise_sidebar(desktop):
         desktop.right_click(89, 101)  # All works
         desktop.wait("create tag menu", lambda: dark(108, 176, 70, 10))
         desktop.click(142, 181)
-        desktop.wait("new tag form", lambda: dark(32, 852, 14, 8))
+        desktop.wait("new tag form", lambda: dark(32, 828, 14, 8))
         desktop.type(name)
-        desktop.click(64, 862)
+        desktop.click(64, 838)
         # The old Projects "+" can occupy the future pencil position while
         # the saved tags are reloading. Wait for the new tag icon as well.
         desktop.wait(
@@ -34,7 +34,7 @@ def exercise_sidebar(desktop):
         desktop.right_click(24, 198)
         desktop.wait("rename on rail menu", lambda: dark(38, 256, 66, 12))
         desktop.click(67, 262)
-        desktop.wait("reopened rename form", lambda: dark(32, 852, 14, 8))
+        desktop.wait("reopened rename form", lambda: dark(32, 828, 14, 8))
 
     def saved_order():
         path = desktop.db.with_name("library.toml")
@@ -65,7 +65,7 @@ def exercise_sidebar(desktop):
         edit_first_from_rail()
         desktop.key("ctrl+a")
         desktop.type("review")
-        desktop.click(64, 862)
+        desktop.click(64, 838)
         desktop.wait("renamed tag keeps assignment", lambda: assigned("review"))
         desktop.wait("rename complete", lambda: dark(188, 344, 22, 21))
         print("Sidebar create, assign and rail rename context menus passed")
@@ -84,7 +84,7 @@ def exercise_sidebar(desktop):
         desktop.copy("pending")
         desktop.key("ctrl+a", "ctrl+c")
         desktop.wait("ordered tag on rail", lambda: desktop.clipboard() == "zebra")
-        desktop.click(172, 862)  # Cancel rename
+        desktop.click(172, 838)  # Cancel rename
         desktop.wait("sidebar expanded", lambda: dark(188, 384, 22, 21))
         desktop.right_click(82, 353)
         desktop.wait("reset to name order menu", lambda: dark(94, 657, 112, 12))

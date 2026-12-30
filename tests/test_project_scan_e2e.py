@@ -65,7 +65,7 @@ def exercise_scan(desktop, bibliography):
         )
 
     # Paths resolve relative to the active project, not the library root.
-    desktop.click(1440, 870)
+    desktop.click(1440, 846)
     desktop.wait("project tab", lambda: min(desktop.pixels(1370, 174, 64, 14)) < 100)
     toolbar = desktop.toolbar_background()
     scan("chapter.qmd\nappendix.qmd")
@@ -166,7 +166,7 @@ def exercise_repair(parent):
 
         with desktop.start(path=desktop.db):
             select("cedar")
-            desktop.click(1440, 870)
+            desktop.click(1440, 846)
             desktop.wait("project tab for repair", lambda: text(1360, 212))
             # Start in the submission dialog with a stale key. Only a
             # successful repair should come back to a completed check.

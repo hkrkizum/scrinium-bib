@@ -17,7 +17,7 @@ macro_rules! actions {
         pub(crate) enum Action { $($action),+ }
         const ALL: &[Action] = &[$(Action::$action),+];
         impl Action {
-            fn text(self) -> &'static str {match self { $(Self::$action => $text),+ }}
+            pub(crate) fn text(self) -> &'static str {match self { $(Self::$action => $text),+ }}
             fn default_key(self) -> &'static str {match self { $(Self::$action => $key),+ }}
             fn aliases(self) -> &'static str {match self { $(Self::$action => $aliases),+ }}
         }

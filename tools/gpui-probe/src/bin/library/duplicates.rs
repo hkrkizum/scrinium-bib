@@ -252,12 +252,12 @@ impl LibraryView {
                 dialog
             })
         });
-        cx.spawn(async move |_, _| {
-            if task.await.is_err() {
-                eprintln!("Duplicate review window unavailable.");
-            }
-        })
-        .detach();
+        crate::feedback::observe_window(
+            cx.weak_entity(),
+            crate::commands::Action::Duplicates,
+            task,
+            cx,
+        );
     }
 }
 

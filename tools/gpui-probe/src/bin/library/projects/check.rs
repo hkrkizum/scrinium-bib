@@ -10,7 +10,6 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{InputEvent, Textarea, TextareaState},
-    notification::Notification,
     tooltip::Tooltip,
     v_flex,
 };
@@ -249,7 +248,7 @@ impl Snapshot {
                             .on_click(move |_, window, cx| {
                                 style_clipboard::plain(key.clone(), cx);
                                 window.push_notification(
-                                    Notification::success(label("manuscript-key-copied"))
+                                    crate::feedback::Toast::success(label("manuscript-key-copied"))
                                         .id::<super::ProjectCopy>(),
                                     cx,
                                 );

@@ -11,11 +11,12 @@ mod dismiss;
 mod document_samples;
 mod duplicates;
 mod editor_settings;
+mod feedback;
 mod files;
 mod fonts;
 mod form;
-mod imports;
 mod i18n;
+mod imports;
 mod inspector;
 mod layout;
 mod libraries;
@@ -54,7 +55,6 @@ use gpui::{
 use gpui_kit::component::{
     WindowExt as _,
     input::{InputEvent, InputState, TextareaState},
-    notification::Notification,
 };
 
 use reference_domain::{Author, Reference, ReferenceId, ReferenceKind};
@@ -309,6 +309,7 @@ struct LibraryView {
     list_scroll: UniformListScrollHandle,
     query: Query,
     results: table::Table,
+    feedback: Option<feedback::Flash>,
     layout: layout::Layout,
     list_focus: gpui::FocusHandle,
     selected: Option<ReferenceId>,
@@ -439,6 +440,7 @@ impl LibraryView {
                 limit: pagination::PAGE_SIZE,
                 generation: 0,
             },
+            feedback: None,
             results: table::Table {
                 paged: prefs.app.paged,
                 ..Default::default()
@@ -483,6 +485,7 @@ impl LibraryView {
         self.results.pending = false;
         self.inspector.refresh(self.selected, self.edit_id());
         self.results.notice = None;
+        self.feedback = None;
         self.results.rows.clear();
         self.search_error = self.send(Command::Index(self.query.clone())).err();
         if self.search_error.is_some() {
@@ -530,13 +533,13 @@ impl LibraryView {
         });
     }
 
-    fn open_files(&self, cx: &mut App) {
+    fn open_files(&self, cx: &mut Context<Self>) {
         let selected = self.attachment_target().or_else(|| {
             self.selected.filter(|&id| {
                 !self.in_trash() && self.results.ready && self.results.rank(id).is_some()
             })
         });
-        files::open_files(self.database.clone(), selected, cx);
+        files::open_for_library(self.database.clone(), selected, Some(cx.weak_entity()), cx);
     }
 
     fn search(&mut self, cx: &mut Context<Self>) {
@@ -602,6 +605,7 @@ impl LibraryView {
             .is_err()
         {
             self.inspector.failed();
+            self.results.notice = Some("action-failed");
         }
     }
 
@@ -706,6 +710,7 @@ impl LibraryView {
             .input
             .update(cx, |input, cx| input.focus(window, cx));
         self.inspector.show(Panel::Editing);
+        self.results.notice = Some("feedback-editing");
         self.editing = Some(EditSession {
             original,
             registration: std::mem::replace(&mut self.editor, editor),
@@ -816,13 +821,17 @@ impl LibraryView {
                 if matches!(error, Failure::Conflict | Failure::NotFound) {
                     self.load(self.query.offset, cx);
                 }
+                self.results.notice = self.editor.message;
             }
             Event::Cleanup(count) => {
                 let warning = match count {
                     Ok(n) => files::cleanup_warning(n),
                     Err(_) => label("cleanup-unreadable").to_owned(),
                 };
-                window.push_notification(Notification::warning(warning).autohide(false), cx);
+                window.push_notification(
+                    crate::feedback::Toast::warning(warning).autohide(false),
+                    cx,
+                );
             }
             Event::LabelSaved(result) => self.action_done(result.map(|_| ()), cx),
             // Refresh removes departed rows while preserving newer checks.
@@ -831,8 +840,14 @@ impl LibraryView {
             }
 
             Event::Index { generation, result } if generation == self.query.generation => {
+                let reordered = self.results.reordering;
                 self.results.reordering = false;
                 if let Ok(index) = result {
+                    if reordered
+                        && self.query.sort == reference_application::SearchSort::Registration
+                    {
+                        self.results.notice = Some("feedback-sorted");
+                    }
                     if !self.opened {
                         self.on_opened(window, cx);
                     }
@@ -925,9 +940,10 @@ impl LibraryView {
                             self.inspector.show(Panel::Preview(Preview::new(&saved)));
                         }
                     } else {
-                        if let Err(error) = result {
-                            self.results.notice = Some(error.message("action-failed"));
-                        }
+                        self.results.notice = Some(match result {
+                            Err(error) => error.message("action-failed"),
+                            Ok(_) => "not-found",
+                        });
                         self.inspector.failed();
                     }
                 }

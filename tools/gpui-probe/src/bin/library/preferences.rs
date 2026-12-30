@@ -2,7 +2,7 @@
 use std::{io, path::Path};
 
 use gpui::{App, Context, Window};
-use gpui_kit::component::{WindowExt as _, notification::Notification};
+use gpui_kit::component::WindowExt as _;
 use reference_application::SearchSort;
 use reference_domain::ReferenceKind;
 
@@ -71,7 +71,10 @@ impl LibraryConfig {
 }
 
 fn warn(window: &mut Window, cx: &mut App) {
-    window.push_notification(Notification::warning(label("settings-warning")), cx);
+    window.push_notification(
+        crate::feedback::Toast::warning(label("settings-warning")),
+        cx,
+    );
 }
 impl Preferences {
     pub(super) fn read_or_warn(
@@ -142,14 +145,14 @@ impl LibraryView {
         let mut next = config::save(&self.database, shown, prefs)?;
         next.library = next.library.for_window();
         let old = std::mem::replace(&mut self.prefs, next);
-        if old.library.default_kind != self.prefs.library.default_kind
-            && self.editing.is_none()
-            && self.editor.pristine(cx)
         if old.app.language != self.prefs.app.language {
             self.prefs.app.language.install();
             self.refresh_language(window, cx);
             cx.refresh_windows();
         }
+        if old.library.default_kind != self.prefs.library.default_kind
+            && self.editing.is_none()
+            && self.editor.pristine(cx)
             && Some(self.editor.kind) == old.library.blank().kind
         {
             self.editor = Editor::new(

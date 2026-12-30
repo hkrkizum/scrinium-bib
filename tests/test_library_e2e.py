@@ -15,13 +15,13 @@ from tempfile import TemporaryDirectory, mkdtemp
 def register(desktop, title, key):
     # Wait for the primary button and then the active preview tab after saving.
     desktop.wait(
-        "registration button", lambda: min(desktop.pixels(1208, 810, 40, 8)) < 100
+        "registration button", lambda: min(desktop.pixels(1208, 786, 40, 8)) < 100
     )
     desktop.click(1270, 261)
     desktop.type(title)
     desktop.click(1270, 327)
     desktop.type(key)
-    desktop.click(1294, 817)
+    desktop.click(1294, 793)
 
     with closing(sqlite3.connect(desktop.db.as_uri() + "?mode=ro", uri=True)) as db:
         sql = "SELECT citation_key FROM works WHERE title = ?"

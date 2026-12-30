@@ -10,7 +10,6 @@ use gpui_kit::component::{
     Disableable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
-    notification::Notification,
 };
 use reference_domain::{Reference, ReferenceKind};
 
@@ -169,7 +168,7 @@ impl LibraryView {
                 } else {
                     "leave-busy"
                 };
-                window.push_notification(Notification::warning(label(key)), cx);
+                window.push_notification(crate::feedback::Toast::warning(label(key)), cx);
             }
             Decision::Ask(subject) => {
                 let more = leaving

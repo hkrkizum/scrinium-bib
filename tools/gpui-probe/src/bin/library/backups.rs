@@ -15,7 +15,7 @@ use std::{
 };
 
 use gpui::{Context, Window};
-use gpui_kit::component::{WindowExt as _, notification::Notification};
+use gpui_kit::component::WindowExt as _;
 use reference_storage::{
     BackupReport, BackupReview, BackupStats, RestoreOptions, SqliteStore, StorageError,
 };
@@ -351,10 +351,10 @@ pub(super) fn start(db: PathBuf, window: &Window, cx: &mut Context<LibraryView>)
             let notice = match result {
                 Ok(Some(msg)) => {
                     reminded = Some(day);
-                    Notification::warning(msg)
+                    crate::feedback::Toast::warning(msg)
                 }
                 Ok(None) => continue,
-                Err(_) => Notification::error(text("auto-failed")),
+                Err(_) => crate::feedback::Toast::error(text("auto-failed")),
             };
             if view
                 .update_in(cx, |_, window, cx| window.push_notification(notice, cx))

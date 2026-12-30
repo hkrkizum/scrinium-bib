@@ -875,6 +875,15 @@ impl Render for Files {
 
 /// Open attachments for a fixed selection or audit links without a selection.
 pub(super) fn open_files(db: PathBuf, selected: Option<ReferenceId>, cx: &mut App) {
+    open_for_library(db, selected, None, cx);
+}
+
+pub(super) fn open_for_library(
+    db: PathBuf,
+    selected: Option<ReferenceId>,
+    owner: Option<gpui::WeakEntity<crate::LibraryView>>,
+    cx: &mut App,
+) {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
@@ -912,6 +921,9 @@ pub(super) fn open_files(db: PathBuf, selected: Option<ReferenceId>, cx: &mut Ap
             panel
         })
     });
+    if let Some(owner) = owner {
+        return crate::feedback::observe_window(owner, crate::commands::Action::Files, opening, cx);
+    }
     cx.spawn(async move |_| {
         if opening.await.is_err() {
             eprintln!("File window unavailable.");

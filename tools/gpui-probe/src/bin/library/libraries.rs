@@ -7,7 +7,7 @@ mod tests;
 use std::path::{Path, PathBuf};
 
 use gpui::{App, Context, WeakEntity, Window, prelude::*};
-use gpui_kit::component::{WindowExt as _, notification::Notification};
+use gpui_kit::component::WindowExt as _;
 use reference_storage::{SqliteStore, StorageError};
 
 use self::paths::{automatic, create, existing, explicit, relocate};
@@ -34,7 +34,7 @@ impl LibraryView {
         struct Checking;
         self.verifying_index = true;
         window.push_notification(
-            Notification::info(label("library-index-verifying"))
+            crate::feedback::Toast::info(label("library-index-verifying"))
                 .id::<Checking>()
                 .autohide(false),
             cx,
@@ -49,13 +49,13 @@ impl LibraryView {
                 let notice = match result {
                     Ok(true) => {
                         this.reload_in_place(cx);
-                        Notification::success(label("library-index-repaired"))
+                        crate::feedback::Toast::success(label("library-index-repaired"))
                     }
-                    Ok(false) => Notification::success(label("library-index-verified")),
+                    Ok(false) => crate::feedback::Toast::success(label("library-index-verified")),
                     Err(err) if err.is_busy() => {
-                        Notification::warning(crate::label("database-busy"))
+                        crate::feedback::Toast::warning(crate::label("database-busy"))
                     }
-                    Err(_) => Notification::error(label("library-index-verify-failed")),
+                    Err(_) => crate::feedback::Toast::error(label("library-index-verify-failed")),
                 };
                 window.push_notification(notice.id::<Checking>(), cx);
                 cx.notify();

@@ -1,7 +1,7 @@
 //! Output permissions are specific to the exact preview shown in this window.
 use super::*;
 use crate::styles::projects::ProjectFormat;
-use gpui_kit::component::{WindowExt as _, notification::Notification};
+use gpui_kit::component::WindowExt as _;
 
 type Choice = (Output, &'static str, &'static str);
 
@@ -83,7 +83,7 @@ impl Panel {
                     Ok(None) => {}
                     Err(error) => {
                         // Auto-refresh can immediately replace the inline status.
-                        window.push_notification(Notification::warning(error), cx);
+                        window.push_notification(crate::feedback::Toast::warning(error), cx);
                         this.notify(error, true, cx);
                     }
                 }

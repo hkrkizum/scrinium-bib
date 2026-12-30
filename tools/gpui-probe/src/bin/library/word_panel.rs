@@ -42,7 +42,11 @@ impl crate::LibraryView {
     }
 }
 
-fn open(prefs: &crate::config::LibraryConfig, target: Option<Target>, cx: &mut App) {
+fn open(
+    prefs: &crate::config::LibraryConfig,
+    target: Option<Target>,
+    cx: &mut Context<crate::LibraryView>,
+) {
     let preferred = prefs.style_id.clone();
     let locale = prefs.style_locale.clone();
     let mut bounds = Bounds::centered(None, size(px(680.), px(800.)), cx);
@@ -64,12 +68,12 @@ fn open(prefs: &crate::config::LibraryConfig, target: Option<Target>, cx: &mut A
         window.set_window_title(label("title"));
         cx.new(|cx| Panel::new(preferred, locale, target, window, cx))
     });
-    cx.spawn(async move |_| {
-        if opening.await.is_err() {
-            eprintln!("Cannot open manuscript preview.");
-        }
-    })
-    .detach();
+    crate::feedback::observe_window(
+        cx.weak_entity(),
+        crate::commands::Action::Preview,
+        opening,
+        cx,
+    );
 }
 
 #[derive(Clone)]

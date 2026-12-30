@@ -5,6 +5,9 @@ use gpui_kit::component::{Theme, ThemeMode};
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
 
+pub(super) const TOAST_SURFACE: u32 = 0xeaf3ff;
+pub(super) const TOAST_BORDER: u32 = 0x73889f;
+
 /// Device preference. Existing configurations always start in light mode.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -58,6 +61,8 @@ pub(crate) fn rgb(light: u32) -> Rgba {
     // Each group represents one role in the existing light palette. Avoid
     // inverting bytes: dark backgrounds need independent, brighter text.
     raw(match light {
+        TOAST_SURFACE => 0x253b53,
+        TOAST_BORDER => 0x89a6c4,
         0xffffff => 0x1b2735,            // Panels and cards
         0xf5f8fa | 0xdce4e7 => 0x111a25, // Window and document surround
         0xf9fbfb | 0xeaf0f3 => 0x202e3d, // Toolbars and tracks
@@ -144,6 +149,19 @@ mod tests {
         let (x, y) = (luminance(a), luminance(b));
         let ratio = (x.max(y) + 0.05) / (x.min(y) + 0.05);
         assert!(ratio >= minimum, "contrast {ratio} for {a:?}, {b:?}");
+    }
+
+    #[test]
+    fn feedback_toast_has_a_distinct_edge_and_readable_content_in_both_modes() {
+        for mode in [Mode::Light, Mode::Dark] {
+            mode.activate();
+            let surface = rgb(TOAST_SURFACE);
+            assert_ne!(surface, rgb(0xffffff));
+            assert_contrast(rgb(view::INK), surface, 4.5);
+            assert_contrast(rgb(TOAST_BORDER), surface, 3.);
+            assert_contrast(rgb(TOAST_BORDER), rgb(0xffffff), 3.);
+        }
+        Mode::Light.activate();
     }
 
     #[test]

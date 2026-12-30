@@ -79,7 +79,7 @@ fn original_path(current: &Path, value: &str) -> Option<PathBuf> {
 }
 
 /// Open the active library's backups independent of the reference selection.
-pub(crate) fn open_backup(db: PathBuf, cx: &mut App) {
+pub(crate) fn open_backup(db: PathBuf, cx: &mut Context<crate::LibraryView>) {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
             None,
@@ -126,12 +126,12 @@ pub(crate) fn open_backup(db: PathBuf, cx: &mut App) {
             this
         })
     });
-    cx.spawn(async move |_| {
-        if opening.await.is_err() {
-            eprintln!("Backup window unavailable.");
-        }
-    })
-    .detach();
+    crate::feedback::observe_window(
+        cx.weak_entity(),
+        crate::commands::Action::Backup,
+        opening,
+        cx,
+    );
 }
 
 impl Wizard {

@@ -20,7 +20,6 @@ use gpui_kit::{
         button::{Button, ButtonVariants as _},
         h_flex,
         menu::{DropdownMenu as _, PopupMenuItem},
-        notification::Notification,
     },
 };
 use reference_citation::quarto::Format;
@@ -249,25 +248,25 @@ impl LibraryView {
                         "project-added"
                     };
                     self.results.notice = Some(key);
-                    let message = if output.added == 0 {
-                        format!("{}  {}", request.target, label(key))
-                    } else {
-                        format!(
+                    if output.added > 0 {
+                        let message = format!(
                             "{}  {}{}  {}",
                             request.target,
                             output.added,
                             label("count"),
                             label(key)
-                        )
-                    };
-                    // A burst of copies must not cover the project controls.
-                    window
-                        .push_notification(Notification::success(message).id::<ProjectCopy>(), cx);
+                        );
+                        // A burst of copies must not cover the project controls.
+                        window.push_notification(
+                            crate::feedback::Toast::success(message).id::<ProjectCopy>(),
+                            cx,
+                        );
+                    }
                 }
             }
             Err(key) if current => {
                 self.results.notice = Some(key);
-                window.push_notification(Notification::warning(label(key)), cx);
+                window.push_notification(crate::feedback::Toast::warning(label(key)), cx);
             }
             // Obsolete feedback must not replace a newer action's notice.
             Err(_) => {}
