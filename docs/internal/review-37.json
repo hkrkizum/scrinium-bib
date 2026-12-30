@@ -1,0 +1,1200 @@
+{
+  "repository": "https://github.com/hkrkizum/scrinium-bib",
+  "revision": "9848973e476216033758a5d7e9bf0a77a5c51bea12d2e91ec4e373f822e525ae",
+  "version": "v0.11.1",
+  "scope": "Linux，隔離した合成データ。個別処理の試験を実施。リリースされた GUI の再操作は対象外。投稿記録の試験では設定・周辺の型を簡略化し，実際の原稿・生成物の指紋を使用した。",
+  "markdown": {
+    "version": "pandoc 3.1.11.1",
+    "method": [
+      "pandoc -f markdown -t json CASE.qmd",
+      "pandoc -f markdown --citeproc -t html CASE.qmd"
+    ],
+    "notes": "app は検出した書誌内のキー，missing は未解決，uncited は書誌のみ，status は参照書誌の状態，pandoc は AST の Cite に入る ID。抽出の仕様差があるため差分総数を不具合数として使わない。HTML は代表例のみ。",
+    "bibliography": [
+      {
+        "id": "alpha",
+        "type": "article-journal",
+        "title": "alpha"
+      },
+      {
+        "id": "beta",
+        "type": "article-journal",
+        "title": "beta"
+      }
+    ],
+    "samples": [
+      {
+        "case": "a_title",
+        "source": "---\nbibliography: references.json\ntitle: \"Study [@alpha]\"\n---\n\nBody\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "absolute",
+        "source": "---\nbibliography: references.json\n\n---\n\n- [@alpha] [p. 52]\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "after_header",
+        "source": "---\nbibliography: references.json\n\n---\n\n## Section\n    [@alpha]\n",
+        "status": "Confirmed",
+        "app": [],
+        "uncited": [
+          "alpha",
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[]",
+        "pandoc": []
+      },
+      {
+        "case": "basic",
+        "source": "---\nbibliography: references.json\n\n---\n\nSee [@alpha].\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [
+          "alpha"
+        ],
+        "rendered_html": "<p>See <span class=\"citation\" data-cites=\"alpha\">(<span>“Alpha,”</span>\nn.d.)</span>.</p>\n<div id=\"refs\" class=\"references csl-bib-body hanging-indent\"\ndata-entry-spacing=\"0\" role=\"list\">\n<div id=\"ref-alpha\" class=\"csl-entry\" role=\"listitem\">\n<span>“Alpha.”</span> n.d.\n</div>\n</div>"
+      },
+      {
+        "case": "caption",
+        "source": "---\nbibliography: references.json\n\n---\n\n![Study @alpha](figure.png)\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [
+          "alpha",
+          "alpha"
+        ]
+      },
+      {
+        "case": "coauthor",
+        "source": "---\nbibliography: references.json\n\n---\n\nAuthor +@alpha; author/@beta\n",
+        "status": "Confirmed",
+        "app": [],
+        "uncited": [
+          "alpha",
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[]",
+        "pandoc": [
+          "alpha",
+          "beta"
+        ]
+      },
+      {
+        "case": "code",
+        "source": "---\nbibliography: references.json\n\n---\n\n~~~\n[@alpha]\n~~~\n",
+        "status": "Confirmed",
+        "app": [],
+        "uncited": [
+          "alpha",
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[]",
+        "pandoc": []
+      },
+      {
+        "case": "comment",
+        "source": "---\nbibliography: references.json\n\n---\n\n<!-- hidden [@alpha] -->\n",
+        "status": "Confirmed",
+        "app": [],
+        "uncited": [
+          "alpha",
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[]",
+        "pandoc": []
+      },
+      {
+        "case": "complex",
+        "source": "---\nbibliography: references.json\n---\n\nResults [@alpha] and [@beta, pp. 26, 31-32].\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha",
+          "beta"
+        ],
+        "uncited": [],
+        "missing": [],
+        "locators": "[None, Some(\"pp. 26\")]",
+        "pandoc": [
+          "alpha",
+          "beta"
+        ],
+        "rendered_html": "<p>Results <span class=\"citation\"\ndata-cites=\"alpha\">(<span>“Alpha,”</span> n.d.)</span> and <span\nclass=\"citation\" data-cites=\"beta\">(<span>“Beta,”</span> n.d., 26,\n31–32)</span>.</p>\n<div id=\"refs\" class=\"references csl-bib-body hanging-indent\"\ndata-entry-spacing=\"0\" role=\"list\">\n<div id=\"ref-alpha\" class=\"csl-entry\" role=\"listitem\">\n<span>“Alpha.”</span> n.d.\n</div>\n<div id=\"ref-beta\" class=\"csl-entry\" role=\"listitem\">\n<span>“Beta.”</span> n.d.\n</div>\n</div>"
+      },
+      {
+        "case": "csv",
+        "source": "---\nbibliography: references.json\n\n---\n\nText.\n\n    Email [@alpha]\n\n",
+        "status": "Confirmed",
+        "app": [],
+        "uncited": [
+          "alpha",
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[]",
+        "pandoc": []
+      },
+      {
+        "case": "def",
+        "source": "---\nbibliography: references.json\n\n---\n\nSee example\n\n:    text\n\n     [@alpha]\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "div",
+        "source": "---\nbibliography: references.json\n\n---\n\n:::{.content-hidden}\n[@alpha]\n:::\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "escaped",
+        "source": "---\nbibliography: references.json\n\n---\n\nSee \\[@alpha\\].\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "example",
+        "source": "---\nbibliography: references.json\n\n---\n\n(@ex) see [@alpha].\n\nSee (@ex).\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha",
+          "ex"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [
+          "ex"
+        ],
+        "locators": "[None, None]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "flanking",
+        "source": "---\nbibliography: references.json\n\n---\n\nUse +@alpha notation\n",
+        "status": "Confirmed",
+        "app": [],
+        "uncited": [
+          "alpha",
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "foot",
+        "source": "---\nbibliography: references.json\n\n---\n\nThis is a note.[^n]\n\n[^n]: first.\n\n    [@alpha]\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "foot_in_list",
+        "source": "---\nbibliography: references.json\n\n---\n\n- Example[^a]\n\n    [^a]: Note.\n\n        [@alpha]\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "gap",
+        "source": "---\nbibliography: references.json\n\n---\n\n$5.00 and [@alpha] costs 10$\n",
+        "status": "Confirmed",
+        "app": [],
+        "uncited": [
+          "alpha",
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[]",
+        "pandoc": []
+      },
+      {
+        "case": "hang",
+        "source": "---\nbibliography: references.json\n\n---\n\nterm\n\n~   text\n\n    [@alpha]\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "href",
+        "source": "---\nbibliography: references.json\n\n---\n\nClick [here](https://example.com?tag=@alpha).\n",
+        "status": "Confirmed",
+        "app": [],
+        "uncited": [
+          "alpha",
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[]",
+        "pandoc": []
+      },
+      {
+        "case": "html",
+        "source": "---\nbibliography: references.json\n\n---\n\n<span data-mail=\"@alpha\">plain</span>\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": []
+      },
+      {
+        "case": "html_attr",
+        "source": "---\nbibliography: references.json\n\n---\n\n![Figure](figure.png){fig-alt=\"[@alpha]\"}\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": []
+      },
+      {
+        "case": "html_code",
+        "source": "---\nbibliography: references.json\n\n---\n\n<code>[@alpha]</code>\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "html_skip",
+        "source": "---\nbibliography: references.json\n\n---\n\n<pre>\n[@alpha]\n</pre>\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [],
+        "rendered_html": "<pre>\n[@alpha]\n</pre>"
+      },
+      {
+        "case": "inline_math",
+        "source": "---\nbibliography: references.json\n\n---\n\n$x @alpha$\n",
+        "status": "Confirmed",
+        "app": [],
+        "uncited": [
+          "alpha",
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[]",
+        "pandoc": []
+      },
+      {
+        "case": "inlines",
+        "source": "---\nbibliography: references.json\n\n---\n\nSome text ^[See @alpha].\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "inlist",
+        "source": "---\nbibliography: references.json\n---\n\nOne\n\n   -   item\n\n    [@alpha]\n",
+        "status": "Confirmed",
+        "app": [],
+        "uncited": [
+          "alpha",
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[]",
+        "pandoc": []
+      },
+      {
+        "case": "ipa",
+        "source": "---\nbibliography: references.json\n\n---\n\nCites @alpha, [@alpha] and @alpha\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha",
+          "alpha",
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None, None, None]",
+        "pandoc": [
+          "alpha",
+          "alpha",
+          "alpha"
+        ]
+      },
+      {
+        "case": "item",
+        "source": "---\nbibliography: references.json\n\n---\n\n1.  Example\n\n    [@alpha]\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "japanese",
+        "source": "---\nbibliography: references.json\n\n---\n\n（@alpha）参照。\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "jpn2",
+        "source": "---\nbibliography: references.json\n---\n\n[@alpha，p. 8]\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "js",
+        "source": "---\nbibliography: references.json\n\n---\n\n<script>let s = \"[@alpha]\"</script>\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": []
+      },
+      {
+        "case": "linebreak",
+        "source": "---\nbibliography: references.json\n\n---\n\n[@alpha,\n p. 52]\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "link",
+        "source": "---\nbibliography: references.json\n\n---\n\nText [link](https://example.com/)[@alpha]\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "link_def",
+        "source": "---\nbibliography: references.json\n\n---\n\n[link][a]\n\n[a]: https://doi.org/x?val=@alpha\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": []
+      },
+      {
+        "case": "link_label",
+        "source": "---\nbibliography: references.json\n\n---\n\n[@alpha](https://example.org/)\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "listtab",
+        "source": "---\nbibliography: references.json\n\n---\n\n* text\n\n\t[@alpha]\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "markdown",
+        "source": "---\nbibliography: references.json\n\n---\n\na *special* [@alpha]\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "math",
+        "source": "---\nbibliography: references.json\n\n---\n\nA $a\n + @alpha$ and more.\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": []
+      },
+      {
+        "case": "math2",
+        "source": "---\nbibliography: references.json\n---\n\n$x\n+ @alpha$ and [@beta].\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha",
+          "beta"
+        ],
+        "uncited": [],
+        "missing": [],
+        "locators": "[None, None]",
+        "pandoc": [
+          "beta"
+        ],
+        "rendered_html": "<p><span\nclass=\"math inline\"><em>x</em> + @<em>a</em><em>l</em><em>p</em><em>h</em><em>a</em></span>\nand <span class=\"citation\" data-cites=\"beta\">(<span>“Beta,”</span>\nn.d.)</span>.</p>\n<div id=\"refs\" class=\"references csl-bib-body hanging-indent\"\ndata-entry-spacing=\"0\" role=\"list\">\n<div id=\"ref-beta\" class=\"csl-entry\" role=\"listitem\">\n<span>“Beta.”</span> n.d.\n</div>\n</div>"
+      },
+      {
+        "case": "multiline",
+        "source": "---\nbibliography: references.json\nabstract: >-\n  Authors\n  cite [@alpha]\n---\n\nBody\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "narrative",
+        "source": "---\nbibliography: references.json\n\n---\n\n@alpha [pp. 10-13]\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[Some(\"pp. 10-13\")]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "nested",
+        "source": "---\nbibliography: references.json\n\n---\n\n[[a] @alpha, p. 52]\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "nextline",
+        "source": "---\nbibliography: references.json\n\n---\n\n@alpha\n [p. 52]\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "nocite",
+        "source": "---\nbibliography: references.json\nnocite: |\n  @alpha\n---\n\nno citations\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "onecolon",
+        "source": "---\nbibliography: references.json\n\n---\n\nDefinition\n:   Citation\n\n    [@alpha]\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "pair",
+        "source": "---\nbibliography: references.json\n---\n\nResults by @alpha/@beta.\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [
+          "alpha",
+          "beta"
+        ],
+        "rendered_html": "<p>Results by <span class=\"citation\"\ndata-cites=\"alpha\"><span>“Alpha”</span> (n.d.)</span>/<span\nclass=\"citation\" data-cites=\"beta\"><span>“Beta”</span>\n(n.d.)</span>.</p>\n<div id=\"refs\" class=\"references csl-bib-body hanging-indent\"\ndata-entry-spacing=\"0\" role=\"list\">\n<div id=\"ref-alpha\" class=\"csl-entry\" role=\"listitem\">\n<span>“Alpha.”</span> n.d.\n</div>\n<div id=\"ref-beta\" class=\"csl-entry\" role=\"listitem\">\n<span>“Beta.”</span> n.d.\n</div>\n</div>"
+      },
+      {
+        "case": "pair2",
+        "source": "---\nbibliography: references.json\n---\n\nResults by @alpha+@beta.\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [
+          "alpha",
+          "beta"
+        ],
+        "rendered_html": "<p>Results by <span class=\"citation\"\ndata-cites=\"alpha\"><span>“Alpha”</span> (n.d.)</span>+<span\nclass=\"citation\" data-cites=\"beta\"><span>“Beta”</span>\n(n.d.)</span>.</p>\n<div id=\"refs\" class=\"references csl-bib-body hanging-indent\"\ndata-entry-spacing=\"0\" role=\"list\">\n<div id=\"ref-alpha\" class=\"csl-entry\" role=\"listitem\">\n<span>“Alpha.”</span> n.d.\n</div>\n<div id=\"ref-beta\" class=\"csl-entry\" role=\"listitem\">\n<span>“Beta.”</span> n.d.\n</div>\n</div>"
+      },
+      {
+        "case": "pair3",
+        "source": "---\nbibliography: references.json\n---\n\n[@alpha; @beta]\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha",
+          "beta"
+        ],
+        "uncited": [],
+        "missing": [],
+        "locators": "[None, None]",
+        "pandoc": [
+          "alpha",
+          "beta"
+        ],
+        "rendered_html": "<p><span class=\"citation\" data-cites=\"alpha beta\">(<span>“Alpha,”</span>\nn.d.; <span>“Beta,”</span> n.d.)</span></p>\n<div id=\"refs\" class=\"references csl-bib-body hanging-indent\"\ndata-entry-spacing=\"0\" role=\"list\">\n<div id=\"ref-alpha\" class=\"csl-entry\" role=\"listitem\">\n<span>“Alpha.”</span> n.d.\n</div>\n<div id=\"ref-beta\" class=\"csl-entry\" role=\"listitem\">\n<span>“Beta.”</span> n.d.\n</div>\n</div>"
+      },
+      {
+        "case": "pair4",
+        "source": "---\nbibliography: references.json\n---\n\n(@s1) All participants [@alpha].\n\nSee (@s1) above.\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha",
+          "s1"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [
+          "s1"
+        ],
+        "locators": "[None, None]",
+        "pandoc": [
+          "alpha"
+        ],
+        "rendered_html": "<ol class=\"example\" type=\"1\">\n<li>All participants <span class=\"citation\"\ndata-cites=\"alpha\">(<span>“Alpha,”</span> n.d.)</span>.</li>\n</ol>\n<p>See (1) above.</p>\n<div id=\"refs\" class=\"references csl-bib-body hanging-indent\"\ndata-entry-spacing=\"0\" role=\"list\">\n<div id=\"ref-alpha\" class=\"csl-entry\" role=\"listitem\">\n<span>“Alpha.”</span> n.d.\n</div>\n</div>"
+      },
+      {
+        "case": "pipe",
+        "source": "---\nbibliography: references.json\n\n---\n\n| Table | Name |\n|---|---|\n| Example | [@alpha] |\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "pre",
+        "source": "---\nbibliography: references.json\n---\n\n<pre>[@alpha]</pre>\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [],
+        "rendered_html": "<pre>[@alpha]</pre>"
+      },
+      {
+        "case": "price",
+        "source": "---\nbibliography: references.json\n\n---\n\nCases $40, [@alpha] and $100 in dollars.\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "quote",
+        "source": "---\nbibliography: references.json\n\n---\n\n> See [@alpha].\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "refs",
+        "source": "---\nbibliography: references.json\n\n---\n\n[@fig-a] and [@alpha]\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [
+          "fig-a",
+          "alpha"
+        ]
+      },
+      {
+        "case": "rule",
+        "source": "---\nbibliography: references.json\n\n---\n\n___\n\n    [@alpha]\n",
+        "status": "Confirmed",
+        "app": [],
+        "uncited": [
+          "alpha",
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[]",
+        "pandoc": []
+      },
+      {
+        "case": "short",
+        "source": "---\nbibliography: references.json\n\n---\n\nSee {{< var sample >}}.\n",
+        "status": "Confirmed",
+        "app": [],
+        "uncited": [
+          "alpha",
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[]",
+        "pandoc": []
+      },
+      {
+        "case": "stacked_note",
+        "source": "---\nbibliography: references.json\n\n---\n\nNotes.[^a]\n\n[^a]: A\n\n    > [@alpha]\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "suffix",
+        "source": "---\nbibliography: references.json\n\n---\n\n[@alpha, pp. 45,\n 55]\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[Some(\"pp. 45\")]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "table",
+        "source": "---\nbibliography: references.json\n\n---\n\n+-------------------+\n| Sources           |\n+===================+\n|   [@alpha]        |\n+-------------------+\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "tablecontinuation",
+        "source": "---\nbibliography: references.json\n\n---\n\nTitle\n\n: [@alpha].\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "unfinished",
+        "source": "---\nbibliography: references.json\n\n---\n\n[broken] here\n\n[see @alpha\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "unused_note",
+        "source": "---\nbibliography: references.json\n\n---\n\nBody\n\n[^x]: [@alpha]\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": []
+      },
+      {
+        "case": "valid",
+        "source": "---\nbibliography: references.json\n\n---\n\n[@alpha, pp. 2-5, 11]\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[Some(\"pp. 2-5\")]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "yaml1",
+        "source": "---\nbibliography: references.json\nauthor: \"Text by @alpha\"\n---\n\nBody\n",
+        "status": "Confirmed",
+        "app": [],
+        "uncited": [
+          "alpha",
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "yaml2",
+        "source": "---\nbibliography: references.json\nabstract: |\n  [@alpha]\n---\n\nparagraph\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "yaml3",
+        "source": "---\nbibliography: references.json\nauthor:\n  - name: \"@alpha\"\n---\n\nBody\n",
+        "status": "Confirmed",
+        "app": [],
+        "uncited": [
+          "alpha",
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[]",
+        "pandoc": [
+          "alpha"
+        ]
+      },
+      {
+        "case": "yan",
+        "source": "---\nbibliography: references.json\n---\n\nText = @alpha /@beta.\n",
+        "status": "Confirmed",
+        "app": [
+          "alpha"
+        ],
+        "uncited": [
+          "beta"
+        ],
+        "missing": [],
+        "locators": "[None]",
+        "pandoc": [
+          "alpha",
+          "beta"
+        ]
+      }
+    ]
+  },
+  "odt": {
+    "description": "source0 は [[cite:sample1]]，source1 は [[cite:sample1 ]]。out0・out1 は同じ番号の原稿を APA で変換したファイル。en-US，en-GB，ja-JP，既定値の 4 設定。",
+    "sha256": {
+      "out0-.odt": "838ed58dd0cc178aa6b39e8a341f9893a2666bf88c1500368d6c231c9fafd62b",
+      "out0-en-GB.odt": "838ed58dd0cc178aa6b39e8a341f9893a2666bf88c1500368d6c231c9fafd62b",
+      "out0-en-US.odt": "838ed58dd0cc178aa6b39e8a341f9893a2666bf88c1500368d6c231c9fafd62b",
+      "out0-ja-JP.odt": "2406799c4e2904b6f29a147f561cc5439b279db16533d6f44f56afc50bece252",
+      "out1-.odt": "838ed58dd0cc178aa6b39e8a341f9893a2666bf88c1500368d6c231c9fafd62b",
+      "out1-en-GB.odt": "838ed58dd0cc178aa6b39e8a341f9893a2666bf88c1500368d6c231c9fafd62b",
+      "out1-en-US.odt": "838ed58dd0cc178aa6b39e8a341f9893a2666bf88c1500368d6c231c9fafd62b",
+      "out1-ja-JP.odt": "2406799c4e2904b6f29a147f561cc5439b279db16533d6f44f56afc50bece252",
+      "source0.odt": "0d8dcdb82a607ac93f97a7e0df63881bc08191f4aecd7a27c0e98203d3cdf8b8",
+      "source1.odt": "3663a2cfaacebf85e65c2b8431b638e283b190be3d45fd225b8294b5209d8185"
+    }
+  },
+  "component_tests": {
+    "notes": [
+      "Read A は A 米国 → A 英国 → B 英国 を記録するたび，A 米国のファイルを指定した結果。",
+      "ASCII=false は山田2024。private はテスト用の値。",
+      "legacy と full は元のパスへの復元と同日内の自動保存。replacement は RIS の宛先と PDF の置換。",
+      "Alpha と OldKey を同じ ID に対応付け，Beta を対照とした。",
+      "CSL JSON prior_matches は直前の例との比較。最後の 3 行は未解決キーを含む原稿の解析結果。"
+    ],
+    "log": [
+      "Read A: result=Ok(()) locale=Some(\"en-US\")",
+      "Read A: result=Ok(()) locale=Some(\"en-GB\")",
+      "Read A: result=Err(\"record-output-error\") locale=None",
+      "Working record ASCII=true save=Ok(())",
+      "Working record ASCII=false save=Err(\"record-error\")",
+      "No chapters: record-clear   format   references.json   record-refs  1",
+      "record-unscanned",
+      "record-not-rendered",
+      "Two URLs same portable record=true association=Ok(())",
+      "record contains query=true",
+      "kind=legacy old_identity_reused=true previous_exists=false current_exists=true",
+      "kind=full old_identity_reused=false previous_exists=true current_exists=true",
+      "sample PDFs A=1296 B=1296 B-different=true",
+      "replacement different=true added=1 history=1",
+      "replacement different=true updated=1 history=2",
+      "replacement of source seen as mismatch=0 stored B=true",
+      "initial attached/missing=1/1 second attached/missing=1/1 actual available=2 A-ok=true B-ok=true retry=true",
+      "legacy same identity=true retention-id=64",
+      "Smith {author}{year} => Smith2024, copy=Some(\"[@Smith2024]\"), errors=[]",
+      "U.S. Department of Health {author}{year} => U.S.-Department-of-Health2024, copy=Some(\"[@U.S.-Department-of-Health2024]\"), errors=[Warning { id: ReferenceId(1), message: \"Invalid Quarto key\" }]",
+      "Smith fig-{author}{year} => fig-Smith2024, copy=Some(\"[@fig-Smith2024]\"), errors=[Warning { id: ReferenceId(1), message: \"Invalid Quarto key\" }]",
+      "Smith {author}{year} => A,B, copy=Some(\"[@A,B]\"), errors=[Warning { id: ReferenceId(1), message: \"Invalid Quarto key\" }]",
+      "registered [\"Alpha\", \"Beta\", \"U.S.-Department-of-Health2024\", \"A,B\"]",
+      "keys=[\"Alpha\", \"Beta\"] site=Alpha matches=true",
+      "keys=[\"Alpha\", \"Beta\"] site=Beta matches=true",
+      "keys=[\"Alpha\", \"Beta\"] site=OldKey matches=false",
+      "keys=[\"Alpha\", \"Beta\", \"OldKey\"] site=Alpha matches=false",
+      "keys=[\"Alpha\", \"Beta\", \"OldKey\"] site=Beta matches=true",
+      "keys=[\"Alpha\", \"Beta\", \"OldKey\"] site=OldKey matches=false",
+      "Word APA Rowan, M. (2024). Publication. Journal of Fictional Archives, 8, 142–149. https://doi.org/10.1111/old / conflict=false",
+      "CSL JSON prior_matches=false private_query=false ",
+      "Word APA Rowan, M. (2024). Publication. Journal of Fictional Archives, 8, 142–149. https://doi.org/10.1111/new / conflict=false",
+      "CSL JSON prior_matches=true private_query=false ",
+      "Word APA Rowan, M. (2024). Publication. Journal of Fictional Archives, 8, 142–149. / conflict=false",
+      "CSL JSON prior_matches=false private_query=true ",
+      "complete=true bibliography=Confirmed missing=1 valid=true",
+      "complete=true bibliography=Confirmed missing=1 valid=false",
+      "complete=true bibliography=Confirmed missing=1 valid=true"
+    ]
+  },
+  "performance": {
+    "source": "Scrinium-Bib-v0.11.1-benchmark.json",
+    "method": "公開時の数値を再集計。3 組，各 30 回。p95 は昇順 29 番目。over は個々の試行で目標を超えた回数。",
+    "summary": {
+      "Elm": {
+        "total": 90,
+        "p95_ms": [
+          273.5,
+          230.8,
+          167.1
+        ],
+        "threshold_ms": 200,
+        "over": 5
+      },
+      "Waterfall": {
+        "total": 90,
+        "p95_ms": [
+          167.1,
+          165.1,
+          183.6
+        ],
+        "threshold_ms": 200,
+        "over": 3
+      },
+      "docx": {
+        "total": 90,
+        "p95_ms": [
+          670.7,
+          1413.7,
+          885.1
+        ],
+        "threshold_ms": 1000,
+        "over": 4
+      },
+      "odt": {
+        "total": 90,
+        "p95_ms": [
+          799.0,
+          1515.9,
+          1159.8
+        ],
+        "threshold_ms": 1000,
+        "over": 10
+      }
+    }
+  }
+}
