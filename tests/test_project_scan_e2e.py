@@ -168,7 +168,13 @@ def exercise_repair(parent):
             select("cedar")
             desktop.click(1440, 870)
             desktop.wait("project tab for repair", lambda: text(1360, 212))
-            desktop.click(1390, 211)
+            # Start in the submission dialog with a stale key. Only a
+            # successful repair should come back to a completed check.
+            desktop.click(1390, 244)
+            desktop.wait(
+                "preflight for repair", lambda: submission_primary(desktop, False)
+            )
+            desktop.click(660, submission_primary(desktop, False))
             desktop.wait("stale binding", lambda: text(440, 360))
             desktop.click(482, 360)
             desktop.wait("empty lookup", lambda: text(440, 676))
@@ -185,6 +191,11 @@ def exercise_repair(parent):
                 raise AssertionError("Preview applied a repair without approval")
             desktop.click(1250, 824)
             desktop.wait("published alias", lambda: bindings() == {"forest": "cedar"})
+            desktop.wait(
+                "automatic recheck after approval",
+                lambda: submission_primary(desktop, True),
+            )
+            desktop.key("Escape")
 
         with desktop.start(path=desktop.db):
             select("cedar")
@@ -213,32 +224,32 @@ def exercise_repair(parent):
     print("Repair approval, restart, alias copy and manuscript recheck passed")
 
 
-def exercise_submission(desktop, target):
-    """Open the active project from the palette, check and close without writing."""
-    from test_library_e2e import xdo
-
+def submission_primary(desktop, short):
     # The summary's height depends on the platform font and scan result.
     # Find the primary outline in the dialog body. Its label changes from
     # the seven-character check command to a three-character retry command.
-    def primary(short):
-        width = 100
-        data = desktop.pixels(517, 324, width, 334)
-        navy = bytes((0, 70, 139))
-        tint = bytes((229, 236, 243))
-        borders = []
-        for row in range(334):
-            line = data[row * width * 3 : (row + 1) * width * 3]
-            if not line.startswith(navy * 25) or line.startswith(navy * 69) == short:
-                continue
-            # Ignore the navy focus ring on a different, white button.
-            if any(
-                data.startswith(tint * 20, (row + offset) * width * 3)
-                for offset in (-1, 1)
-            ):
-                borders.append(row)
-        if len(borders) == 2 and 19 <= borders[1] - borders[0] <= 27:
-            return 324 + sum(borders) // 2
-        return None
+    width = 100
+    data = desktop.pixels(517, 324, width, 334)
+    navy = bytes((0, 70, 139))
+    tint = bytes((229, 236, 243))
+    borders = []
+    for row in range(334):
+        line = data[row * width * 3 : (row + 1) * width * 3]
+        if not line.startswith(navy * 25) or line.startswith(navy * 69) == short:
+            continue
+        # Ignore the navy focus ring on a different, white button.
+        if any(
+            data.startswith(tint * 20, (row + offset) * width * 3) for offset in (-1, 1)
+        ):
+            borders.append(row)
+    if len(borders) == 2 and 19 <= borders[1] - borders[0] <= 27:
+        return 324 + sum(borders) // 2
+    return None
+
+
+def exercise_submission(desktop, target):
+    """Open the active project from the palette, check and close without writing."""
+    from test_library_e2e import xdo
 
     before = target.read_bytes()
     toolbar = desktop.toolbar_background()
@@ -249,10 +260,23 @@ def exercise_submission(desktop, target):
     )
     desktop.type("submission")
     desktop.key("Return")
-    desktop.wait("submission preflight", lambda: primary(False))
-    desktop.click(524, primary(False))
+    desktop.wait("submission preflight", lambda: submission_primary(desktop, False))
+    desktop.click(524, submission_primary(desktop, False))
     xdo("mousemove", "--window", desktop.window(), "300", "160")
-    desktop.wait("submission check completed", lambda: primary(True))
+    desktop.wait(
+        "submission check completed", lambda: submission_primary(desktop, True)
+    )
+    # Enter the issue list from the completed check, then return to it.
+    # The normal repair entry point closes to the project instead.
+    desktop.click(625, submission_primary(desktop, True))
+    desktop.wait(
+        "inspect from preflight", lambda: min(desktop.pixels(440, 352, 72, 16)) < 100
+    )
+    desktop.click(570, 704)
+    xdo("mousemove", "--window", desktop.window(), "300", "160")
+    desktop.wait(
+        "same submission checked again", lambda: submission_primary(desktop, True)
+    )
     desktop.key("Escape")
     desktop.wait("preflight closed", lambda: desktop.toolbar_background() == toolbar)
     if target.read_bytes() != before:

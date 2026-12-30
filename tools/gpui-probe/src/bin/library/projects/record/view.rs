@@ -1,4 +1,5 @@
 use super::*;
+use crate::projects::Submission;
 use crate::projects::panel::button;
 use gpui::{Context, Entity, PathPromptOptions, Window, div, prelude::*, px};
 use gpui_kit::component::{
@@ -61,11 +62,30 @@ impl LibraryView {
     }
 
     fn open_record(&self, project: store::Project, window: &mut Window, cx: &mut Context<Self>) {
-        if self.writing.busy() || window.has_active_dialog(cx) {
+        self.open_submission(project, None, window, cx);
+    }
+
+    pub(in crate::projects) fn open_submission(
+        &self,
+        project: store::Project,
+        returning: Option<Submission>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.writing.busy()
+            || window.has_active_dialog(cx)
+            || self.writing.displayed() != Some(&project)
+        {
             return;
         }
         let owner = cx.entity();
-        let file = cx.new(|cx| InputState::new(window, cx).placeholder(label("record-filename")));
+        let recheck = returning.is_some();
+        let inputs = returning.unwrap_or_default();
+        let file = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value(inputs.filename)
+                .placeholder(label("record-filename"))
+        });
         let form = cx.new(|cx| {
             cx.subscribe(&file, |this: &mut Dialog, _, event, cx| {
                 if matches!(event, gpui_kit::component::input::InputEvent::Change) {
@@ -76,17 +96,24 @@ impl LibraryView {
             })
             .detach();
             Dialog {
-                output: None,
+                output: inputs.output,
                 owner,
                 project: project.clone(),
                 file,
-                chapters: Vec::new(),
-                hide_names: false,
+                chapters: inputs.chapters,
+                hide_names: inputs.hide_names,
                 busy: false,
                 status: String::new(),
                 comparison: None,
             }
         });
+        if recheck {
+            // Reading the owner is only safe after its update returns.
+            let pending = form.downgrade();
+            window.defer(cx, move |_, cx| {
+                let _ = pending.update(cx, |this, cx| this.run(Task::Check, cx));
+            });
+        }
         window.open_dialog(cx, move |dialog, window, _| {
             let check = form.clone();
             dialog
@@ -374,10 +401,25 @@ impl Render for Dialog {
                         button("record-open-repair")
                             .disabled(self.busy)
                             .on_click(cx.listener(|this, _, window, cx| {
-                                if this.owner.read(cx).writing.displayed() == Some(&this.project) {
+                                let main = this.owner.read(cx);
+                                if main.writing.displayed() == Some(&this.project)
+                                    && !main.writing.busy()
+                                {
+                                    let inputs = Submission {
+                                        chapters: this.chapters.clone(),
+                                        output: this.output.clone(),
+                                        hide_names: this.hide_names,
+                                        filename: this.file.read(cx).value().to_string(),
+                                    };
                                     window.close_dialog(cx);
-                                    this.owner
-                                        .update(cx, |main, cx| main.inspect_citations(window, cx));
+                                    this.owner.update(cx, |main, cx| {
+                                        main.inspect_submission(
+                                            this.project.clone(),
+                                            inputs,
+                                            window,
+                                            cx,
+                                        )
+                                    });
                                 }
                             })),
                     ),
