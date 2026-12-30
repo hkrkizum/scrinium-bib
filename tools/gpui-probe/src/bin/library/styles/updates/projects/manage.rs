@@ -292,14 +292,19 @@ impl Store {
 
 impl Project {
     fn export(&self, works: &[reference_domain::Reference]) -> Outcome<quarto::Export> {
+        if works.len() != self.keys.len() {
+            return Err(KEY);
+        }
         let mut published = works.to_vec();
         for (work, key) in published.iter_mut().zip(&self.keys) {
-            if self.bindings.contains_key(key) {
-                work.citation_key = reference_domain::CitationKey::new(key).ok_or(KEY)?;
+            // A manually approved key must not be aliased again during publication.
+            if quarto::citation_key(work.citation_key.as_str()) != self.source_key(key) {
+                return Err(KEY);
             }
+            work.citation_key = reference_domain::CitationKey::new(key).ok_or(KEY)?;
         }
-        let export =
-            quarto::prepare_as(&published, self.format.bibliography()?).map_err(|_| SOURCE)?;
+        let export = quarto::prepare_published(&published, self.format.bibliography()?)
+            .map_err(|_| SOURCE)?;
         if !export.errors().is_empty() {
             return Err(KEY);
         }
