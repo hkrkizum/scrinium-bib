@@ -90,6 +90,7 @@ pub(super) fn register_functions(db: &Connection) -> Result<()> {
     })?;
     for (name, normalize) in [
         ("search_text", normalized as fn(&str) -> String),
+        ("search_field", trimmed),
         ("search_author", author),
         ("search_doi", doi),
         ("search_number", number),

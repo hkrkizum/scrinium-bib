@@ -97,11 +97,7 @@ impl Builder {
                 test("name"),
                 test("value")
             ),
-            _ => format!(
-                "w.id IN (SELECT work_id FROM work_metadata WHERE name={} AND {})",
-                self.bind(field.to_owned()),
-                test("value")
-            ),
+            _ => format!("w.id IN ({})", self.metadata_rows(field, &test("value"))),
         })
     }
 }

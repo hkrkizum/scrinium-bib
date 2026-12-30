@@ -678,3 +678,51 @@ fn malformed_expressions_and_oversized_compiled_patterns_are_rejected() -> TestR
     }
     Ok(())
 }
+
+#[test]
+fn stored_nbib_fields_share_lookup_names_but_keep_original_keys_and_values() -> TestResult {
+    use reference_import::{Format, parse};
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("library");
+    let source = b"PMID- 12345\nSTAT- MEDLINE\nTI  - Exercise\n";
+    let mut records = parse(Format::Nbib, source)?;
+    let original = records.remove(0).work;
+    let mut lib = Library::new(SqliteStore::open(&db)?);
+    lib.register("nbib", &original)?;
+    lib.register("plain", &fixtures()?[0].bibliography())?;
+    drop(lib);
+
+    let mut lib = Library::new(SqliteStore::open_existing(&db)?);
+    for query in [
+        "title:Exercise",
+        "STAT:MEDLINE",
+        "sTaT:medline",
+        "STAT:/^MEDLINE$/",
+        r#"NOT STAT:"""#,
+        "stat:med AND STAT:/LINE$/",
+    ] {
+        assert_eq!(keys(&mut lib, query)?, ["nbib"], "{query}");
+        let saved = inspect(query)?.ok_or("flat query")?.to_string();
+        assert_eq!(keys(&mut lib, &saved)?, ["nbib"], "{saved}");
+    }
+    assert_eq!(keys(&mut lib, r#"STAT:"""#)?, ["plain"]);
+    assert_eq!(keys(&mut lib, "NOT stat:/MED/")?, ["plain"]);
+    assert!(keys(&mut lib, "stat:/medline/")?.is_empty());
+    let saved = lib.list()?.remove(0).bibliography;
+    assert_eq!(saved, original);
+    assert!(saved.metadata.iter().any(|f| f.name == "STAT"));
+
+    // Ordinary SQLite edits use no application-defined functions. Reuse
+    // the same reader to catch stale or case-sensitive field dictionaries.
+    let other = rusqlite::Connection::open(&db)?;
+    other.execute(
+        "INSERT INTO work_metadata VALUES (2, 0, ?1, 'LOCAL', NULL)",
+        [" \u{ff33}TaT\t"],
+    )?;
+    assert_eq!(keys(&mut lib, "STAT:LOCAL")?, ["plain"]);
+    assert_eq!(keys(&mut lib, "stat:/^LOCAL$/")?, ["plain"]);
+    assert!(keys(&mut lib, r#"stat:"""#)?.is_empty());
+    other.execute("UPDATE work_metadata SET name='Other' WHERE work_id=2", [])?;
+    assert_eq!(keys(&mut lib, r#"stat:"""#)?, ["plain"]);
+    Ok(())
+}

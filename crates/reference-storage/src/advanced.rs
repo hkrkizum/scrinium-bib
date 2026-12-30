@@ -251,6 +251,22 @@ fn scoped_groups(tokens: &[Token]) -> Vec<usize> {
     if scoped { groups } else { Vec::new() }
 }
 
+// Jump to the next distinct spelling using the metadata_name B-tree. A
+// SELECT DISTINCT scan would touch every row (e.g. every author affiliation).
+// Normalize just this dictionary, once per query snapshot, then seek the
+// original names in the same index. No SQLite schema functions or rewrite
+// of existing NBIB metadata are needed, even after out-of-app edits.
+const FIELD_NAMES: &str = "
+    WITH RECURSIVE spellings(raw) AS (
+        SELECT min(name) FROM work_metadata
+        UNION ALL
+        SELECT (SELECT min(name) FROM work_metadata WHERE name > raw)
+          FROM spellings WHERE raw IS NOT NULL
+    ), fields AS MATERIALIZED (
+        SELECT raw, search_field(raw) AS normalized FROM spellings WHERE raw IS NOT NULL
+    )
+";
+
 fn compile(text: &str, tx: Option<&Transaction<'_>>) -> Result<Compiled> {
     let mut builder = Builder::default();
     let tokens = tokenize(text)?;
@@ -313,6 +329,9 @@ fn compile(text: &str, tx: Option<&Transaction<'_>>) -> Result<Compiled> {
         return Err(INVALID);
     }
     sql.push(')');
+    if builder.metadata {
+        sql.insert_str(0, FIELD_NAMES);
+    }
     Ok(Compiled {
         sql,
         args: builder.args,
@@ -342,6 +361,7 @@ pub(super) fn candidates(tx: &Transaction<'_>, text: &str) -> Result<(String, St
 
 #[derive(Default)]
 struct Builder {
+    metadata: bool,
     args: Vec<String>,
     patterns: Patterns,
 }
@@ -351,6 +371,15 @@ impl Builder {
         self.args.push(value);
         format!("(?1 ->> {i})")
     }
+    fn metadata_rows(&mut self, name: &str, test: &str) -> String {
+        self.metadata = true;
+        let key = self.bind(name.to_owned());
+        format!(
+            "SELECT work_id FROM work_metadata
+                 WHERE name IN (SELECT raw FROM fields WHERE normalized={key}) AND {test}"
+        )
+    }
+
     fn condition(
         &mut self,
         name: &str,
@@ -439,8 +468,7 @@ impl Builder {
                     "pmcid"|"pii"|"nihmsid"|"arxiv"|"nlm-id" => format!("search_text(value)={arg}"),
                     _ => format!("instr(search_text(value),{arg})>0"),
                 };
-                let key=self.bind(name.to_owned());
-                has(format!("SELECT work_id FROM work_metadata WHERE name={key} AND {test}"))
+                has(self.metadata_rows(name, &test))
             }
         };
         Ok(predicate)
@@ -450,4 +478,29 @@ impl Builder {
 /// Normalize a DOI with the same Unicode, resolver and case rules as search.
 pub fn normalized_doi(text: &str) -> String {
     index::doi(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::candidates;
+    use crate::{Result, SqliteStore};
+
+    #[test]
+    fn named_search_seeks_distinct_labels_and_uses_the_existing_index() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut store = SqliteStore::open(dir.path().join("library"))?;
+        let tx = store.db.transaction()?;
+        for query in ["sTaT:medline", "STAT:/MED/", r#"NOT STAT:"""#] {
+            let (sql, params) = candidates(&tx, query)?;
+            let plan = tx
+                .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?
+                .query_map([params], |row| row.get::<_, String>(3))?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+                .join("\n");
+            assert!(plan.contains("metadata_name (name>?)"), "{plan}");
+            assert!(plan.contains("metadata_name (name=?)"), "{plan}");
+            assert!(!plan.contains("SCAN work_metadata"), "{plan}");
+        }
+        Ok(())
+    }
 }
