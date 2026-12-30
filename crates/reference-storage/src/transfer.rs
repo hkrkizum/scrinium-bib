@@ -1,5 +1,6 @@
 //! Import previews use a read-only connection. Each accepted bibliography and
 //! its import provenance are committed together before copying attachments.
+mod accession;
 mod copies;
 mod fields;
 mod matching;
@@ -8,6 +9,7 @@ mod plan;
 mod resume;
 mod target;
 
+pub use self::accession::{Accession, next_accession};
 pub use self::plan::{Action, Preview, PreviewRow, Status};
 use self::{
     pdf::attachment_path,
