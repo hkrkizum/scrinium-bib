@@ -4,7 +4,10 @@ Scrinium Bib は，論文や書籍の書誌情報と PDF を手元の PC で管�
 
 [配布版をダウンロード](https://github.com/hkrkizum/scrinium-bib/releases/latest) · [はじめての Scrinium Bib](docs/getting-started-ja.md) · [マニュアル一覧](docs/README.md) · [開発に参加する](docs/development-ja.md) · [不具合の報告・機能の提案](https://github.com/hkrkizum/scrinium-bib/issues)
 
-> このページは v0.10.2 向けです。[v0.9.0 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.9.0/docs)には旧 Writer 拡張機能の手順があります。旧拡張で挿入した引用は自動変換されません。[更新前の注意点](docs/distribution-ja.md#旧版からの更新)をご確認ください。
+> [!WARNING]
+> **Scrinium Bib は現在 Alpha 版です。** 破壊的変更を継続しており，更新後に従来の設定やプロジェクト，仮引用の記法をそのまま使えなくなる場合があります。更新前に[完全バックアップ](docs/settings-ja.md#手動で完全保存する)を作成し，対象外の原稿や設定も[別途保管](docs/settings-ja.md#原稿と執筆先を移す)してください。
+
+このページは v0.10.3 向けです。旧版の執筆先は引き継げません。更新前に[プロジェクトの保存形式の変更](docs/distribution-ja.md#旧版からの更新)をご確認ください。[旧 Writer 拡張機能](https://github.com/hkrkizum/scrinium-bib/tree/v0.9.0/docs)で挿入した引用は自動変換されません。
 
 ![コレクションとタグ，複数列で並べ替えた文献一覧，選択した論文の著者・掲載誌・DOI・抄録](docs/images/library-lancet.png)
 
@@ -32,7 +35,9 @@ Linux 版はキーボード処理を内蔵しています。実行には glibc 2
 
 ### プロジェクトで引用を管理する
 
-画面上部の「執筆先」→「新規プロジェクト…」（Ctrl+Shift+P）でプロジェクトを作成します。文献の行を選んで **Ctrl+Shift+C** を押し，原稿の引用位置に Ctrl+V で `[@Aoki2024]` のような引用を貼り付けます。
+画面上部の「執筆先」→「新規プロジェクト…」（Ctrl+Shift+P）でプロジェクトを作成します。文献の行を選んで **Ctrl+Shift+C** を押し，原稿の引用位置に Ctrl+V で貼り付けます。
+
+Word・Writer の既定は `[[cite:Aoki2024]]` です。`[@memo]` のようなメモはそのまま残ります。「執筆先」→「仮引用の記法…」で[プロジェクトごとの記法](docs/writing-ja.md#仮引用の記法を選ぶ)を変更できます。Quarto には `[@Aoki2024]` を貼り付けます。
 
 | 執筆環境 | 作成時に指定するもの | 引用の確認方法 |
 | --- | --- | --- |

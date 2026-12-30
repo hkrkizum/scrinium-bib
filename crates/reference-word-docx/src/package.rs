@@ -85,11 +85,11 @@ pub(super) fn replace(parts: &mut Parts, name: &str, data: String) -> Result<()>
     Ok(())
 }
 
-pub(super) fn open(path: &Path) -> Result<(Parts, [u8; 32])> {
+pub(super) fn open(path: &Path, syntax: &crate::draft::Syntax) -> Result<(Parts, [u8; 32])> {
     let input = bytes(path)?;
     let hash = Sha256::digest(&input).into();
     let parts = if odt::filename(path) {
-        odt::unpack(&input)?
+        odt::unpack(&input, syntax)?
     } else {
         unpack(&input)?
     };

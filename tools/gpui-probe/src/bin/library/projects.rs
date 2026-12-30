@@ -70,12 +70,9 @@ pub(super) struct ProjectCopy {
 
 impl ProjectCopy {
     pub(super) fn publish(&self) -> Result<store::Published, &'static str> {
-        if let Some(page) = &self.locator {
-            store::publish_with(&self.db, &self.target, &self.ids, |text| {
-                located(&text, page).ok_or("project-invalid-page")
-            })
-        } else {
-            store::publish(&self.db, &self.target, &self.ids)
+        match self.locator.as_deref() {
+            Some(page) => store::publish_with(&self.db, &self.target, &self.ids, Some(page)),
+            None => store::publish(&self.db, &self.target, &self.ids),
         }
     }
 
@@ -363,6 +360,20 @@ impl LibraryView {
                                 view.update(cx, |this, cx| this.open_word_manuscript(cx))
                             },
                         ));
+                        let owner = owner.clone();
+                        menu =
+                            menu.item(PopupMenuItem::new(label("project-syntax-edit")).on_click(
+                                move |_, window, cx| {
+                                    owner.update(cx, |this, cx| {
+                                        if let Some(p) = this.writing.catalog.active() {
+                                            // The popup disappears as the dialog opens.
+                                            // Restore shortcuts to the list on dismissal.
+                                            this.list_focus.focus(window, cx);
+                                            this.edit_syntax(p, window, cx);
+                                        }
+                                    });
+                                },
+                            ));
                     }
                     let pane = owner.clone();
                     let name = p.name.clone();
@@ -452,11 +463,7 @@ impl LibraryView {
     }
 }
 
-fn located(citation: &str, page: &str) -> Option<String> {
-    let key = citation.strip_prefix("[@")?.strip_suffix(']')?;
-    if !reference_citation::quarto::valid_key(key) {
-        return None;
-    }
+fn page_locator(page: &str) -> Option<String> {
     let mut pages = page.trim().split(['-', '\u{2013}']);
     let first = pages.next()?.trim().parse::<u32>().ok()?;
     if first == 0 {
@@ -471,5 +478,5 @@ fn located(citation: &str, page: &str) -> Option<String> {
     } else {
         format!("p. {first}")
     };
-    Some(format!("[@{key}, {locator}]"))
+    Some(locator)
 }

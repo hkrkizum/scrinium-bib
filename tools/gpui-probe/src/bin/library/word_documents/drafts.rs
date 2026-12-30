@@ -5,7 +5,7 @@ use crate::styles::projects::{self, Project};
 use reference_citation::quarto;
 use reference_storage::SqliteStore;
 use reference_word::protocol::Work;
-use reference_word_docx::draft::Draft;
+use reference_word_docx::draft::{Draft, Syntax};
 use std::{
     collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
@@ -82,7 +82,8 @@ impl Target {
     }
 
     pub(crate) fn inspect(&self, project: Project, style: &str, locale: &str) -> Result<Preview> {
-        let (draft, paragraphs) = Draft::preview(&self.path).map_err(message)?;
+        let (draft, paragraphs) =
+            Draft::preview_with(&self.path, &project.syntax).map_err(message)?;
         let keys = draft
             .sites()
             .iter()
@@ -112,13 +113,13 @@ impl Target {
             label("unused"),
             unused.len()
         );
-        let unused_names = list(&unused);
-        let syntax = paragraphs.iter().map(|p| p.issues.len()).sum::<usize>();
-        if syntax > 0 {
-            summary.push_str(&format!("    {} {syntax}", label("marker-error")));
+        let unused_names = list(&project.syntax, &unused)?;
+        let issues = paragraphs.iter().map(|p| p.issues.len()).sum::<usize>();
+        if issues > 0 {
+            summary.push_str(&format!("    {} {issues}", label("marker-error")));
         }
-        if keys.is_empty() || !missing.is_empty() || syntax > 0 {
-            let mut after = if syntax > 0 && missing.is_empty() {
+        if keys.is_empty() || !missing.is_empty() || issues > 0 {
+            let mut after = if issues > 0 && missing.is_empty() {
                 label("marker-help").to_owned()
             } else if keys.is_empty() {
                 label("draft-empty").to_owned()
@@ -126,7 +127,7 @@ impl Target {
                 format!(
                     "{}\n{}\n\n{}",
                     label("unknown"),
-                    list(&missing),
+                    list(&project.syntax, &missing)?,
                     label("resolve-help")
                 )
             };
@@ -175,16 +176,20 @@ impl Target {
     }
 }
 
-fn list(keys: &[&String]) -> String {
+fn list(syntax: &Syntax, keys: &[&String]) -> Result<String> {
     let mut names = keys
         .iter()
         .take(50)
-        .map(|s| format!("@{s}"))
-        .collect::<Vec<_>>();
+        .map(|&s| {
+            syntax
+                .format(std::slice::from_ref(s), None)
+                .map_err(message)
+        })
+        .collect::<Result<Vec<_>>>()?;
     if names.len() < keys.len() {
         names.push("...".to_owned());
     }
-    names.join("  ")
+    Ok(names.join("  "))
 }
 
 pub(super) struct Binding {

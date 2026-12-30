@@ -8,17 +8,17 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from test_word_documents import MAIN, SCHEMAS, W, paragraphs, relationship
 
-HEADER = "\u539f\u7a3f & form"
+HEADER = "\u539f\u7a3f & form [@somthing-comment]"
 TITLES = ("Alpha sample", "Beta sample")
 
 
 def write_draft(path, last="Alpha", *, extra=""):
     body = f"""
-    <w:p><w:r><w:t>&#21407;&#31295; &amp; form</w:t></w:r></w:p>
-    <w:p><w:r><w:t>First [@Al</w:t></w:r>
-    <w:r><w:rPr><w:i/></w:rPr><w:t>pha] end</w:t></w:r></w:p>
-    <w:p><w:r><w:t>Second [@Beta]</w:t></w:r></w:p>
-    <w:p><w:r><w:t>Repeat [@{last}]</w:t></w:r></w:p>{extra}"""
+    <w:p><w:r><w:t>&#21407;&#31295; &amp; form [@somthing-comment]</w:t></w:r></w:p>
+    <w:p><w:r><w:t>First [[cite:Al</w:t></w:r>
+    <w:r><w:rPr><w:i/></w:rPr><w:t>pha]] end</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Second [[cite:Beta]]</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Repeat [[cite:{last}]]</w:t></w:r></w:p>{extra}"""
     parts = {
         "[Content_Types].xml": f"""<Types xmlns="{SCHEMAS}package/2006/content-types">
             <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
@@ -287,10 +287,10 @@ def exercise_draft_panel(desktop, root):
         write_draft(
             saved,
             "NotInProject",
-            extra="<w:p><w:r><w:t>Invalid marker [@A;</w:t></w:r></w:p>",
+            extra="<w:p><w:r><w:t>Invalid marker [[cite:A;</w:t></w:r></w:p>",
         )
         saved.replace(path)
-        desktop.wait("newly missing work", lambda: contains("@NotInProject"))
+        desktop.wait("newly missing work", lambda: contains("[[cite:NotInProject]]"))
         desktop.click(290, 20)
         desktop.wait("two localized diagnostics", lambda: ink(44, 217))
         desktop.click(1560, 196)
@@ -311,7 +311,7 @@ def exercise_draft_panel(desktop, root):
         desktop.click(154, 197)
         desktop.wait("jump to highlighted paragraph", lambda: ink(487, 172, 172))
         desktop.click(154, 20)
-        desktop.wait("unresolved after jump", lambda: contains("@NotInProject"))
+        desktop.wait("unresolved after jump", lambda: contains("[[cite:NotInProject]]"))
         exercise_narrow_diagnostics(desktop, ink)
         desktop.click(154, 20)
         path.write_bytes(original)
@@ -344,7 +344,7 @@ def exercise_writer(binary, soffice, root):
 
     text = root / "original.txt"
     text.write_text(
-        f"{HEADER}\nFirst [@Alpha] end\nSecond [@Beta]\nRepeat [@Alpha]",
+        f"{HEADER}\nFirst [[cite:Alpha]] end\nSecond [[cite:Beta]]\nRepeat [[cite:Alpha]]",
         encoding="utf-8-sig",
     )
     convert("docx", text)

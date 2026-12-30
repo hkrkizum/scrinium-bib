@@ -3,7 +3,7 @@ use super::{BAD, CONTENT, FO, OFFICE, STYLE, TEXT, body};
 use crate::{
     Error, Result,
     draft::{
-        Emphasis, Paragraph, Scan,
+        Emphasis, Paragraph, Scan, Syntax,
         reading::{Chunk, Line},
     },
     package::{self, Parts},
@@ -145,7 +145,11 @@ fn spacing(n: Node<'_, '_>, budget: &mut usize) -> Result<String> {
     Ok(" ".repeat(count))
 }
 
-pub(crate) fn scan(parts: &Parts, mut preview: Option<&mut Vec<Paragraph>>) -> Result<Scan> {
+pub(crate) fn scan(
+    parts: &Parts,
+    syntax: &Syntax,
+    mut preview: Option<&mut Vec<Paragraph>>,
+) -> Result<Scan> {
     let doc = package::parse(package::text(parts, CONTENT)?)?;
     let body = body(doc.root_element())?;
     let mut formatting = HashMap::new();
@@ -211,6 +215,7 @@ pub(crate) fn scan(parts: &Parts, mut preview: Option<&mut Vec<Paragraph>>) -> R
         }
         line.finish(
             |chunks| check(chunks, p, &barriers),
+            syntax,
             &mut scan,
             preview.as_deref_mut(),
             main,

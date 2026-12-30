@@ -11,7 +11,7 @@
 | [Windows 11 x64](#windows) | `scrinium-bib-x86_64-pc-windows-gnu.zip` | `scrinium-bib.exe` |
 | [Ubuntu 22.04・24.04 x64](#linux) | `scrinium-bib-x86_64-unknown-linux-gnu.tar.gz` | `scrinium-bib` |
 
-**この手順は v0.10.2 向けです。** 初回起動で「ライブラリを選択」が開いたら，[はじめての Scrinium Bib](getting-started-ja.md#ライブラリを作る) に進みます。
+**この手順は v0.10.3 向けです。** 初回起動で「ライブラリを選択」が開いたら，[はじめての Scrinium Bib](getting-started-ja.md#ライブラリを作る) に進みます。
 
 [v0.9.0](https://github.com/hkrkizum/scrinium-bib/releases/tag/v0.9.0) で Linux 版 Writer を使う場合は，[当時の拡張機能の手順](https://github.com/hkrkizum/scrinium-bib/blob/v0.9.0/docs/writer-ja.md)を参照してください。v0.10.0 以降は [Word の DOCX](writing-ja.md#保存した-docx-と-odt-を整形する) と [Writer の ODT](writer-ja.md) を本体で読み込みます。
 
@@ -44,7 +44,7 @@ sha256sum --check scrinium-bib-x86_64-unknown-linux-gnu.tar.gz.sha256 &&
 ### Ubuntu・WSL2 で起動できないとき
 
 - **旧版で `libxkbcommon-x11.so.0` が見つからない**　v0.10.2 以降の実行ファイルに入れ替えます。複数のコピーがあるときは展開先で `./scrinium-bib` を実行します。
-- **共有ライブラリの不足**　`ldd ./scrinium-bib` で `not found` の行を確認します。v0.10.2 は glibc 2.35 以降，GCC のランタイムと `libxcb.so.1` を使用します。Ubuntu 20.04 など古い環境では OS を更新してください。
+- **共有ライブラリの不足**　`ldd ./scrinium-bib` で `not found` の行を確認します。v0.10.3 は glibc 2.35 以降，GCC のランタイムと `libxcb.so.1` を使用します。Ubuntu 20.04 など古い環境では OS を更新してください。
 - **ウィンドウを表示できない**　X11 または Wayland，グラフィックスドライバー，フォントを確認します。WSL2 では Windows 側で [WSLg の動作条件](https://learn.microsoft.com/ja-jp/windows/wsl/tutorials/gui-apps)を確認します。ドライバーも Windows 側で更新します。
 
 最小構成の Ubuntu で描画環境や日本語フォントが不足している場合の例です。GPU を使用するときは機器に対応したドライバーを選びます。
@@ -79,6 +79,10 @@ Terminal=false
 1. アプリ上部の「バックアップ」で[完全バックアップ](settings-ja.md#自動保存と完全バックアップ)を作ります。**端末の設定，執筆先の登録情報，作業中の原稿，書誌ファイルは別に保管してください。** 追加した CSL も[端末の設定フォルダー](settings-ja.md#端末の設定とライブラリの設定)にあります。
 2. アプリを終了してから，[Windows](#windows) または [Linux](#linux) の手順で新版を別の場所に展開します。旧版の実行ファイルを残す場合は，どちらの版を起動しているか確認してください。
 3. 新版でライブラリを開き，文献，添付 PDF，執筆先を確認します。以前のファイルが開かない場合は「既存のライブラリ」で元の SQLite ファイルを指定してください。
+
+**v0.10.3 でプロジェクトの保存形式が変わりました。** 旧版の執筆先の登録情報は読み込めません。旧版で執筆先を登録した場合は，[端末の設定フォルダー](settings-ja.md#端末の設定とライブラリの設定)を保管し，環境変数 `SCRINIUM_CONFIG_DIR` に新しい空のフォルダーの絶対パスを指定して起動します。元のライブラリを開き，[執筆先を登録し直します](settings-ja.md#原稿と執筆先を移す)。執筆先を作成したことがなければ，この操作は不要です。
+
+DOCX・ODT の[仮引用の記法](writing-ja.md#仮引用の記法を選ぶ)はプロジェクトごとに選びます。原稿の記法は自動判定されず，本文も自動変換されません。Quarto の引用記法は変わりません。
 
 ### Writer 拡張機能を使っていた場合
 

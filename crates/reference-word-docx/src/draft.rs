@@ -2,16 +2,17 @@
 //! Offsets always refer to decoded UTF-8 text, never to escaped XML bytes.
 mod binding;
 pub(super) mod reading;
+mod syntax;
 mod visibility;
 
 pub use self::reading::{Emphasis, Paragraph};
+pub use self::syntax::{Syntax, valid_locator};
 use crate::{
     Document, Error, Result,
     fields::{W, kind},
     odt,
     package::{self, DOC, Parts},
 };
-use reference_citation::quarto::valid_key;
 use std::{ops::Range, path::Path};
 
 const BAD: Error = Error::Unsupported;
@@ -42,15 +43,25 @@ pub struct Draft {
 impl Draft {
     /// Inspect project markers without starting Word or opening a library.
     pub fn open(path: &Path) -> Result<Self> {
-        Self::from_document(Document::open(path)?)
+        Self::open_with(path, &Syntax::Standard)
+    }
+
+    /// Read only the selected notation, rejecting any malformed markers.
+    pub fn open_with(path: &Path, syntax: &Syntax) -> Result<Self> {
+        Self::from_document(Document::open_with(path, syntax)?)
     }
 
     /// Return the readable body and the corresponding unbound snapshot.
     /// Syntax issues are localized, but prevent binding even if ignored.
     /// Hidden markers and unsupported stories remain hard errors.
     pub fn preview(path: &Path) -> Result<(Self, Vec<Paragraph>)> {
+        Self::preview_with(path, &Syntax::Standard)
+    }
+
+    /// Preview one project notation. Text using other delimiters remains prose.
+    pub fn preview_with(path: &Path, syntax: &Syntax) -> Result<(Self, Vec<Paragraph>)> {
         let mut paragraphs = Vec::new();
-        let draft = Self::read(Document::open(path)?, Some(&mut paragraphs))?;
+        let draft = Self::read(Document::open_with(path, syntax)?, Some(&mut paragraphs))?;
         Ok((draft, paragraphs))
     }
 
@@ -69,9 +80,9 @@ impl Draft {
             return Err(Error::Foreign);
         }
         let scan = if document.is_odt() {
-            odt::scan(&document.parts, preview)?
+            odt::scan(&document.parts, &document.syntax, preview)?
         } else {
-            reading::scan(&document.parts, preview)?
+            reading::scan(&document.parts, &document.syntax, preview)?
         };
         Ok(Self { document, scan })
     }
@@ -159,53 +170,6 @@ pub(super) fn mask_concealed(parts: &mut Parts) -> Result<()> {
     Ok(())
 }
 
-fn page(value: &str) -> Result<String> {
-    let number = |s: &str| {
-        let s = s.trim();
-        if !s.bytes().all(|b| b.is_ascii_digit()) {
-            return Err(BAD);
-        }
-        s.parse::<u32>().ok().filter(|&n| n != 0).ok_or(BAD)
-    };
-    let locator = value.trim();
-    if let Some(n) = locator.strip_prefix("p.") {
-        return Ok(number(n)?.to_string());
-    }
-    let (first, last) = locator
-        .strip_prefix("pp.")
-        .and_then(|s| s.split_once(['-', '\u{2013}']))
-        .ok_or(BAD)?;
-    let (first, last) = (number(first)?, number(last)?);
-    if last < first {
-        return Err(BAD);
-    }
-    Ok(format!("{first}-{last}"))
-}
-
-fn marker(text: &str) -> Result<Site> {
-    let body = &text[1..text.len() - 1];
-    let (names, page) = match body.split_once(',') {
-        Some((names, locator)) => (names, Some(page(locator)?)),
-        None => (body, None),
-    };
-    let mut keys = vec![];
-    for item in names.split(';') {
-        let key = item.trim().strip_prefix('@').ok_or(BAD)?;
-        if keys.len() >= MAX_GROUP || !valid_key(key) || keys.iter().any(|k| k == key) {
-            return Err(BAD);
-        }
-        keys.push(key.to_owned());
-    }
-    if keys.len() > 1 && page.is_some() {
-        return Err(BAD);
-    }
-    Ok(Site {
-        text: text.into(),
-        keys,
-        page,
-    })
-}
-
 #[derive(Default)]
 pub(super) struct Scan {
     sites: Vec<Site>,
@@ -222,6 +186,6 @@ pub(super) struct Cut {
     pub(super) insert: Option<usize>,
 }
 
-pub(super) fn has_markers(parts: &Parts) -> Result<bool> {
-    Ok(!reading::scan(parts, None)?.sites.is_empty())
+pub(super) fn has_markers(parts: &Parts, syntax: &Syntax) -> Result<bool> {
+    Ok(!reading::scan(parts, syntax, None)?.sites.is_empty())
 }

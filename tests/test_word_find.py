@@ -19,7 +19,7 @@ def saved_revision(path):
     )
     with ZipFile(saved) as source:
         parts = {name: source.read(name) for name in source.namelist()}
-    parts[MAIN] = parts[MAIN].replace(b"[@Beta]", b"[@Alpha]")
+    parts[MAIN] = parts[MAIN].replace(b"[[cite:Beta]]", b"[[cite:Alpha]]")
     with ZipFile(saved, "w", ZIP_DEFLATED) as target:
         for name, data in parts.items():
             target.writestr(name, data)

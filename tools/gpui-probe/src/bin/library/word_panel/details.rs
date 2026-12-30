@@ -269,7 +269,7 @@ mod tests {
         let db = folder.path().join("library.sqlite3");
         crate::document_samples::seed(&db)?;
         let mut project: Project = serde_json::from_value(serde_json::json!({
-            "name":"Test", "format":"word", "path":folder.path().join("paper.docx"),
+            "name":"Test", "format":"word", "syntax":"standard", "path":folder.path().join("paper.docx"),
             "word_identity":SqliteStore::bind_word(&db)?, "digest":"",
             "ids":[1,2], "keys":["Alpha","Beta"]
         }))?;

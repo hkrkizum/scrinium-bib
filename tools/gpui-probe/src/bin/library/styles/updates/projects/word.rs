@@ -3,6 +3,7 @@
 use super::*;
 
 pub(super) const MANUSCRIPT: &str = "project-word-path-error";
+pub(super) const SYNTAX: &str = "project-syntax-error";
 
 /// Keep the legacy plain JSON format names and distinguish manuscript inputs from
 /// all formats that can be written to by Quarto.
@@ -39,6 +40,14 @@ impl ProjectFormat {
         matches!(self, Self::Word | Self::Odt)
     }
 
+    pub(super) fn accepts(self, syntax: &Syntax) -> bool {
+        if self.is_manuscript() {
+            syntax.valid()
+        } else {
+            *syntax == Syntax::Pandoc
+        }
+    }
+
     /// Short destination label for the project picker.
     pub(crate) fn label(self) -> &'static str {
         match self {
@@ -70,9 +79,17 @@ pub(super) fn opening_error(error: reference_word_docx::Error) -> &'static str {
 /// Create and activate a read-only manuscript project. Check the package once at enrollment.
 /// Copies thereafter only check the input path; the formatter independently
 /// opens each saved revision and verifies it before producing an output.
-pub(crate) fn create_manuscript(db: &Path, name: &str, path: &Path) -> Outcome<Catalog> {
+pub(crate) fn create_manuscript_with(
+    db: &Path,
+    name: &str,
+    path: &Path,
+    syntax: Syntax,
+) -> Outcome<Catalog> {
     let format = ProjectFormat::manuscript(path).ok_or(MANUSCRIPT)?;
-    let doc = reference_word_docx::Document::open(path).map_err(opening_error)?;
+    if !syntax.valid() {
+        return Err(SYNTAX);
+    }
+    let doc = reference_word_docx::Document::open_with(path, &syntax).map_err(opening_error)?;
     let info = doc.inventory();
     if !info.citations.is_empty()
         || info.bibliography.is_some()
@@ -81,7 +98,33 @@ pub(crate) fn create_manuscript(db: &Path, name: &str, path: &Path) -> Outcome<C
     {
         return Err("project-word-managed");
     }
-    Store::at(&config::config_dir(), db)?.enroll(name, path, format, None)
+    Store::at(&config::config_dir(), db)?.enroll(name, path, format, None, syntax)
+}
+
+/// Change how one manuscript is read and copied without editing the source.
+pub(crate) fn set_syntax(db: &Path, expected: &Project, syntax: Syntax) -> Outcome<Catalog> {
+    Store::at(&config::config_dir(), db)?.set_syntax(expected, syntax)
+}
+
+impl Store {
+    pub(super) fn set_syntax(&self, expected: &Project, syntax: Syntax) -> Outcome<Catalog> {
+        if !expected.is_manuscript() || !syntax.valid() {
+            return Err(SYNTAX);
+        }
+        let _lock = self.lock()?;
+        let file = self.catalog_path()?;
+        let mut catalog = self.read(&file)?;
+        if !catalog.projects.contains(expected) {
+            return Err(CHANGED);
+        }
+        let mut next = expected.clone();
+        next.syntax = syntax;
+        // Reject a longer delimiter if any existing key no longer fits.
+        let entries = next.word_entries()?;
+        next.digest = digest(entries.as_bytes());
+        self.write_output(&file, &mut catalog, next, &entries, None)?;
+        Ok(catalog)
+    }
 }
 
 pub(super) fn regular_manuscript(path: &Path, format: ProjectFormat) -> bool {
@@ -97,6 +140,9 @@ impl Project {
     }
 
     pub(super) fn valid_target(&self) -> bool {
+        if !self.format.accepts(&self.syntax) {
+            return false;
+        }
         match self.format {
             ProjectFormat::Word | ProjectFormat::Odt => {
                 ProjectFormat::manuscript(&self.path) == Some(self.format)
@@ -106,7 +152,9 @@ impl Project {
                     && self.word_identity.as_ref().is_some_and(|id| {
                         id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
                     })
-                    && self.digest == digest(self.word_entries().as_bytes())
+                    && self
+                        .word_entries()
+                        .is_ok_and(|entries| self.digest == digest(entries.as_bytes()))
             }
             ProjectFormat::Quarto(format) => {
                 self.word_identity.is_none() && valid_path(&self.path, format)
@@ -114,8 +162,35 @@ impl Project {
         }
     }
 
-    pub(super) fn word_entries(&self) -> String {
-        self.keys.iter().map(|key| format!("@{key}\n")).collect()
+    /// Format selected keys using the same grammar as manuscript preview.
+    pub(crate) fn citation(&self, keys: &[String], locator: Option<&str>) -> Outcome<String> {
+        if keys.is_empty() {
+            return Err(SOURCE);
+        }
+        if locator.is_some_and(|s| keys.len() != 1 || !reference_word_docx::draft::valid_locator(s))
+        {
+            return Err("project-invalid-page");
+        }
+        if self.is_manuscript() {
+            return self
+                .syntax
+                .format(keys, locator)
+                .map_err(|_| "project-word-length");
+        }
+        // Quarto has no manuscript marker length or group size cap.
+        Ok(match locator {
+            Some(page) => format!("[@{}, {page}]", keys[0]),
+            None => table::citation(keys),
+        })
+    }
+
+    pub(super) fn word_entries(&self) -> Outcome<String> {
+        let mut entries = String::new();
+        for key in &self.keys {
+            entries.push_str(&self.citation(std::slice::from_ref(key), None)?);
+            entries.push('\n');
+        }
+        Ok(entries)
     }
 
     /// Check the displayed key against the exact output or its current Word source.
@@ -147,9 +222,6 @@ impl Project {
         for (work, key) in works.iter().zip(&offered) {
             if known.get(&work.id).is_some_and(|prior| *prior != key) {
                 return Err(KEY);
-            }
-            if key.len() + 3 > reference_word_docx::draft::MAX_MARKER_BYTES {
-                return Err("project-word-length");
             }
             reference_word::protocol::Work::new(identity, work)
                 .map_err(|_| "project-word-metadata")?;

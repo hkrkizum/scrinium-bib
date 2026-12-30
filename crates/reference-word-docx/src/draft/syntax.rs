@@ -1,0 +1,169 @@
+//! Delimiters, key lists and page locators shared by both manuscript formats.
+use super::{BAD, Error, MAX_GROUP, MAX_MARKER_BYTES, Result, Site};
+use reference_citation::quarto::valid_key;
+use serde::{Deserialize, Serialize};
+
+/// One project-specific manuscript notation. No fallback or autodetection.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Syntax {
+    /// Explicit Scrinium citations such as `[[cite:Key; Other]]`.
+    #[default]
+    Standard,
+    /// Pandoc-style citations such as `[@Key; @Other]`.
+    Pandoc,
+    /// A plain key list between user-defined delimiters.
+    Custom {
+        /// Opening delimiter, e.g. "{{ref:".
+        open: String,
+        /// Closing delimiter, e.g. "}}".
+        close: String,
+    },
+}
+
+// Neither a key nor a page locator can contain these characters. Two
+// consecutive angle brackets are safe too, unlike single '<' or '>'.
+fn delimiter(value: &str) -> bool {
+    const BRACKETS: &str = concat!(
+        "[]{}()!*^|=",
+        "\u{3008}\u{3009}\u{300a}\u{300b}\u{300c}\u{300d}\u{300e}\u{300f}",
+        "\u{3010}\u{3011}\u{3014}\u{3015}\u{3016}\u{3017}\u{3018}\u{3019}\u{301a}\u{301b}",
+        "\u{ff08}\u{ff09}\u{ff3b}\u{ff3d}\u{ff5b}\u{ff5d}\u{ab}\u{bb}\u{2039}\u{203a}"
+    );
+    value.len() <= 64
+        && value.chars().count() <= 16
+        && (value.starts_with("<<")
+            || value.starts_with(">>")
+            || value.starts_with(|c: char| BRACKETS.contains(c)))
+        && value.chars().all(|c| {
+            c.is_alphanumeric()
+                || BRACKETS.contains(c)
+                || c.is_ascii_punctuation() && !matches!(c, '@' | ',' | ';')
+        })
+}
+
+impl Syntax {
+    /// Check for bounded, distinct delimiters that cannot split a valid key.
+    pub fn valid(&self) -> bool {
+        match self {
+            Self::Standard | Self::Pandoc => true,
+            Self::Custom { open, close } => {
+                delimiter(open)
+                    && delimiter(close)
+                    && open.chars().next() != close.chars().next()
+                    && !open.contains(close)
+                    && !close.contains(open)
+            }
+        }
+    }
+
+    pub(crate) fn delimiters(&self) -> (&str, &str) {
+        match self {
+            Self::Standard => ("[[cite:", "]]"),
+            Self::Pandoc => ("[@", "]"),
+            Self::Custom { open, close } => (open, close),
+        }
+    }
+
+    /// Format ordered project keys and an optional locator like "pp. 2-4".
+    /// Groups cannot carry a locator or repeat a key.
+    pub fn format(&self, keys: &[String], locator: Option<&str>) -> Result<String> {
+        if !self.valid() {
+            return Err(BAD);
+        }
+        check_keys(keys, locator.is_some())?;
+        let (open, close) = self.delimiters();
+        let mut text = String::from(open);
+        for (index, key) in keys.iter().enumerate() {
+            if index > 0 {
+                text.push_str(if *self == Self::Pandoc { "; @" } else { "; " });
+            }
+            text.push_str(key);
+            if text.len() > MAX_MARKER_BYTES {
+                return Err(Error::TooLarge);
+            }
+        }
+        if let Some(value) = locator {
+            if !valid_locator(value) {
+                return Err(BAD);
+            }
+            text.push_str(", ");
+            text.push_str(value);
+        }
+        text.push_str(close);
+        if text.len() > MAX_MARKER_BYTES {
+            return Err(Error::TooLarge);
+        }
+        Ok(text)
+    }
+
+    pub(super) fn marker(&self, text: &str) -> Result<Site> {
+        let (open, close) = self.delimiters();
+        let body = text
+            .strip_prefix(open)
+            .and_then(|s| s.strip_suffix(close))
+            .ok_or(BAD)?;
+        let (names, page) = match body.split_once(',') {
+            Some((names, locator)) => (names, Some(page(locator)?)),
+            None => (body, None),
+        };
+        let mut keys = Vec::new();
+        for item in names.split(';') {
+            if keys.len() >= MAX_GROUP {
+                return Err(BAD);
+            }
+            let key = match self {
+                Self::Pandoc if keys.is_empty() => item.trim_end(),
+                Self::Pandoc => item.trim().strip_prefix('@').ok_or(BAD)?,
+                _ => item.trim(),
+            };
+            keys.push(key.into());
+        }
+        check_keys(&keys, page.is_some())?;
+        Ok(Site {
+            text: text.into(),
+            keys,
+            page,
+        })
+    }
+}
+
+fn check_keys(keys: &[String], has_page: bool) -> Result<()> {
+    if keys.is_empty() || keys.len() > MAX_GROUP || (keys.len() > 1 && has_page) {
+        return Err(BAD);
+    }
+    for (index, key) in keys.iter().enumerate() {
+        if key.len() > MAX_MARKER_BYTES || !valid_key(key) || keys[..index].contains(key) {
+            return Err(BAD);
+        }
+    }
+    Ok(())
+}
+
+/// Whether a page locator can be copied into a single citation.
+pub fn valid_locator(value: &str) -> bool {
+    value.len() <= MAX_MARKER_BYTES && !value.chars().any(char::is_control) && page(value).is_ok()
+}
+
+fn page(value: &str) -> Result<String> {
+    let number = |s: &str| {
+        let s = s.trim();
+        if !s.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(BAD);
+        }
+        s.parse::<u32>().ok().filter(|&n| n != 0).ok_or(BAD)
+    };
+    let locator = value.trim();
+    if let Some(n) = locator.strip_prefix("p.") {
+        return Ok(number(n)?.to_string());
+    }
+    let (first, last) = locator
+        .strip_prefix("pp.")
+        .and_then(|s| s.split_once(['-', '\u{2013}']))
+        .ok_or(BAD)?;
+    let (first, last) = (number(first)?, number(last)?);
+    if last < first {
+        return Err(BAD);
+    }
+    Ok(format!("{first}-{last}"))
+}

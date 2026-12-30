@@ -16,6 +16,9 @@ use gpui_kit::component::{
 };
 use std::cell::Cell;
 
+mod markers;
+use self::markers::MarkerFields;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
     New,
@@ -40,6 +43,8 @@ struct Create {
     path: Entity<InputState>,
     format: Format,
     mode: Mode,
+    editing: Option<store::Project>,
+    markers: MarkerFields,
     seed: Option<store::Seed>,
     candidates: Vec<PathBuf>,
     busy: bool,
@@ -58,16 +63,34 @@ impl LibraryView {
     ) {
         self.project_dialog(
             if existing { Mode::Existing } else { Mode::New },
+            None,
             window,
             cx,
         );
     }
 
     pub(super) fn create_manuscript_project(&self, window: &mut Window, cx: &mut Context<Self>) {
-        self.project_dialog(Mode::Manuscript, window, cx);
+        self.project_dialog(Mode::Manuscript, None, window, cx);
     }
 
-    fn project_dialog(&self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn edit_syntax(
+        &self,
+        p: &store::Project,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if p.is_manuscript() {
+            self.project_dialog(Mode::Manuscript, Some(p.clone()), window, cx);
+        }
+    }
+
+    fn project_dialog(
+        &self,
+        mode: Mode,
+        editing: Option<store::Project>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.opened || self.unavailable || self.writing.busy() || window.has_active_dialog(cx) {
             return;
         }
@@ -108,6 +131,7 @@ impl LibraryView {
                 },
             )
             .detach();
+            let markers = MarkerFields::new(editing.as_ref().map(|p| &p.syntax), window, cx);
             Create {
                 owner,
                 db: self.database.clone(),
@@ -115,6 +139,8 @@ impl LibraryView {
                 path,
                 format: Format::CslJson,
                 mode,
+                editing,
+                markers,
                 seed: None,
                 candidates: Vec::new(),
                 busy: false,
@@ -123,7 +149,7 @@ impl LibraryView {
         });
         let first = Cell::new(true);
         window.open_dialog(cx, move |dialog, window, cx| {
-            if first.replace(false) {
+            if first.replace(false) && form.read(cx).editing.is_none() {
                 form.read(cx)
                     .name
                     .clone()
@@ -132,6 +158,7 @@ impl LibraryView {
             let busy = form.read(cx).busy;
             dialog
                 .title(label(match form.read(cx).mode {
+                    Mode::Manuscript if form.read(cx).editing.is_some() => "project-syntax-title",
                     Mode::New => "project-title",
                     Mode::Existing => "project-existing-title",
                     Mode::Manuscript => "project-word-title",
@@ -257,6 +284,14 @@ impl Create {
         if self.busy || self.path.read(cx).is_composing() || self.name.read(cx).is_composing() {
             return;
         }
+        if self.mode == Mode::Manuscript && self.markers.composing(cx) {
+            return;
+        }
+        let syntax = self.markers.value(cx);
+        if self.mode == Mode::Manuscript && !syntax.valid() {
+            return;
+        }
+        let editing = self.editing.clone();
         self.busy = true;
         self.error = None;
         cx.notify();
@@ -267,8 +302,12 @@ impl Create {
         let mode = self.mode;
         let seed = self.seed.clone();
         let job = cx.background_spawn(async move {
+            if let Some(p) = editing {
+                return store::set_syntax(&db, &p, syntax).map(Decision::Done);
+            }
             if mode == Mode::Manuscript {
-                return store::create_manuscript(&db, &name, &path).map(Decision::Done);
+                return store::create_manuscript_with(&db, &name, &path, syntax)
+                    .map(Decision::Done);
             }
             if mode == Mode::New {
                 return store::create(&db, &name, &path, format).map(Decision::Done);
@@ -308,7 +347,11 @@ impl Create {
                             owner.update(cx, |main, cx| {
                                 if main.database == this.db {
                                     main.writing.accept(catalog);
-                                    main.results.notice = Some("project-created");
+                                    main.results.notice = Some(if this.editing.is_some() {
+                                        "project-syntax-saved"
+                                    } else {
+                                        "project-created"
+                                    });
                                     cx.notify();
                                 }
                             });
@@ -329,6 +372,57 @@ impl Create {
 
 impl Render for Create {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut form = v_flex().w_full().gap_2().text_size(px(14.));
+        if let Some(p) = &self.editing {
+            form = form
+                .child(div().truncate().text_color(rgb(ACCENT)).child(format!(
+                    "{}    {}",
+                    p.name,
+                    p.format.label()
+                )))
+                .child(label("project-syntax-note"));
+        } else {
+            form = form.child(self.destination(cx));
+        }
+        if self.mode == Mode::Manuscript {
+            form = form.child(self.markers.controls(self.busy, cx));
+        }
+        let invalid = self.mode == Mode::Manuscript && !self.markers.value(cx).valid();
+        form.when_some(self.error, |panel, key| {
+            panel.child(div().text_color(rgb(ERROR)).child(label(key)))
+        })
+        .child(
+            h_flex()
+                .gap_2()
+                .justify_end()
+                .child(
+                    Button::new("project-create")
+                        .primary()
+                        .label(label(if self.editing.is_some() {
+                            "project-syntax-save"
+                        } else if self.mode != Mode::Existing {
+                            "project-create"
+                        } else if self.seed.is_some() {
+                            "project-adopt"
+                        } else {
+                            "project-inspect"
+                        }))
+                        .disabled(self.busy || invalid)
+                        .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
+                )
+                .child(
+                    Button::new("project-cancel")
+                        .outline()
+                        .label(label("cancel"))
+                        .disabled(self.busy)
+                        .on_click(|_, window, cx| window.close_dialog(cx)),
+                ),
+        )
+    }
+}
+
+impl Create {
+    fn destination(&self, cx: &mut Context<Self>) -> gpui::Div {
         let path = self.path.read(cx).value();
         let suggestion = yaml(Path::new(path.as_str()));
         let unavailable = suggestion.is_none();
@@ -503,34 +597,6 @@ impl Render for Create {
                         ),
                 )
             })
-            .when_some(self.error, |panel, key| {
-                panel.child(div().text_color(rgb(ERROR)).child(label(key)))
-            })
-            .child(
-                h_flex()
-                    .gap_2()
-                    .justify_end()
-                    .child(
-                        Button::new("project-create")
-                            .primary()
-                            .label(label(if self.mode != Mode::Existing {
-                                "project-create"
-                            } else if self.seed.is_some() {
-                                "project-adopt"
-                            } else {
-                                "project-inspect"
-                            }))
-                            .disabled(self.busy)
-                            .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
-                    )
-                    .child(
-                        Button::new("project-cancel")
-                            .outline()
-                            .label(label("cancel"))
-                            .disabled(self.busy)
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
-                    ),
-            )
     }
 }
 
@@ -570,11 +636,14 @@ impl LibraryView {
                                 .primary()
                                 .label(label("copy-citation"))
                                 .on_click(move |_, window, cx| {
-                                    let page=locator.read(cx).value().to_string();
-                                    if locator.read(cx).is_composing() || super::located("[@key]",&page).is_none(){
-                                        window.push_notification(gpui_kit::component::notification::Notification::warning(label("project-invalid-page")),cx);
+                                    let input = locator.read(cx);
+                                    if input.is_composing() {
                                         return;
                                     }
+                                    let Some(page) = super::page_locator(&input.value()) else {
+                                        window.push_notification(gpui_kit::component::notification::Notification::warning(label("project-invalid-page")),cx);
+                                        return;
+                                    };
                                     owner.update(cx, |this, cx| {
                                         if this.writing.catalog.active == active
                                             && this.results.picks.ids == ids

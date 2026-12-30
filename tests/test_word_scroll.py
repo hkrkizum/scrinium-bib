@@ -42,7 +42,9 @@ def exercise_pages(desktop, path, original):
         return ink(185, 223, 210, 91) and not first() and not third()
 
     def third():
-        return ink(680, 223, 135, 91)
+        # Only the third sheet extends beyond the center. The first sheet
+        # also has a literal Pandoc-like comment ending near x=710.
+        return ink(920, 223, 150, 91)
 
     def third_at_actual_size():
         return ink(758, 136, 139, 63)

@@ -81,7 +81,13 @@ impl Store {
             return Err(EXTERNAL);
         }
         let (path, _) = current.preview.take().ok_or(INVALID)?;
-        self.enroll(name, &path, ProjectFormat::Quarto(format), Some(current))
+        self.enroll(
+            name,
+            &path,
+            ProjectFormat::Quarto(format),
+            Some(current),
+            Syntax::Pandoc,
+        )
     }
 
     // Keep local configuration, all libraries' export registrations, and

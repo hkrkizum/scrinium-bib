@@ -18,10 +18,10 @@ def odt(last="Alpha", styles=None, *, extra=""):
       <style:style style:name="Next" style:family="paragraph">
       <style:paragraph-properties fo:break-before="page"/></style:style></office:automatic-styles>
       <office:body><office:text>
-      <text:p>&#21407;&#31295; &amp; form</text:p>
-      <text:p>First [@Al<text:span text:style-name="T1">pha]</text:span> end</text:p>
-      <text:p>Second [@Beta]</text:p>
-      <text:p>Repeat [@{last}]</text:p>{extra}
+      <text:p>&#21407;&#31295; &amp; form [@somthing-comment]</text:p>
+      <text:p>First [[cite:Al<text:span text:style-name="T1">pha]]</text:span> end</text:p>
+      <text:p>Second [[cite:Beta]]</text:p>
+      <text:p>Repeat [[cite:{last}]]</text:p>{extra}
       </office:text></office:body></office:document-content>"""
     manifest = f"""<manifest:manifest xmlns:manifest="{ODF}manifest:1.0" manifest:version="1.3">
       <manifest:file-entry manifest:full-path="/" manifest:media-type="{MIME}"/>
@@ -60,7 +60,7 @@ def check_odt_worker(binary):
     stream = BytesIO(render("stream", frame))
     (length,) = struct.unpack("<I", stream.read(4))
     atlas = stream.read(length)
-    if b"First [@Alpha] end" not in atlas:
+    if b"First [[cite:Alpha]] end" not in atlas:
         raise AssertionError("Missing ODT text or split citation")
     count, width, height, _ = struct.unpack("<IIIf", stream.read(16))
     raster = stream.read()
@@ -180,7 +180,7 @@ def exercise_odt(desktop, root):
         revision = root / "saving.tmp"
         revision.write_bytes(odt("MissingKey"))
         revision.replace(path)
-        desktop.wait("ODT unknown key", lambda: contains("@MissingKey"))
+        desktop.wait("ODT unknown key", lambda: contains("[[cite:MissingKey]]"))
         path.write_bytes(original)
         desktop.wait("ODT restored", lambda: contains("Beta sample"))
         desktop.key("Escape")
@@ -212,7 +212,7 @@ def exercise_writer(binary, soffice, root):
 
     text = root / "original.txt"
     text.write_text(
-        f"{HEADER}\nFirst [@Alpha] end\nSecond [@Beta]\nRepeat [@Alpha]",
+        f"{HEADER}\nFirst [[cite:Alpha]] end\nSecond [[cite:Beta]]\nRepeat [[cite:Alpha]]",
         encoding="utf-8-sig",
     )
     convert("odt", text)

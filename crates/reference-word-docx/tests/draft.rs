@@ -1,5 +1,8 @@
 //! Unmanaged DOCX input authored with bracketed project keys.
-use reference_word_docx::{Error, draft::Draft};
+use reference_word_docx::{
+    Error,
+    draft::{Draft, Syntax},
+};
 use std::{fs, io::Write, path::Path};
 use zip::{ZipWriter, write::SimpleFileOptions};
 
@@ -45,7 +48,7 @@ fn reads_split_unicode_context_groups_page_ranges_and_entities_in_order() -> Tes
         paragraph("[@Key, p. 75]")
     );
     draft(&path, &body, &[])?;
-    let doc = Draft::open(&path)?;
+    let doc = Draft::open_with(&path, &Syntax::Pandoc)?;
     let sites = doc.sites();
     assert_eq!(sites.len(), 4);
     assert_eq!(sites[0].text, "[@Aoki2024]");
@@ -64,8 +67,8 @@ fn check_reflow(path: &Path, piece: &str, hint: &str) -> Test {
         .with_file_name("formatted")
         .with_extension(path.extension().ok_or("extension")?);
     let (_, lines) = Draft::preview(path)?;
-    assert_eq!(lines[0].text, "See [@Alias-A].");
-    assert_eq!(lines[0].sites, [(4..14, 0)]);
+    assert_eq!(lines[0].text, "See [[cite:Alias-A]].");
+    assert_eq!(lines[0].sites, [(4..20, 0)]);
     let rendered = Rendered {
         citations: vec![vec![Run {
             text: "(1)".into(),
@@ -88,7 +91,7 @@ fn docx_automatic_reflow_preserves_citations() -> Test {
     let hint = "<w:lastRenderedPageBreak/>";
     draft(
         &path,
-        &paragraph(&format!("See [@Ali</w:t>{hint}<w:t>as-A].")),
+        &paragraph(&format!("See [[cite:Ali</w:t>{hint}<w:t>as-A]].")),
         &[],
     )?;
     check_reflow(&path, DOC, hint)
@@ -99,7 +102,7 @@ fn ignores_plain_prose_but_refuses_malformed_or_ambiguous_markers() -> Test {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("paper.docx");
     draft(&path, &paragraph("a@b.test [1] and @something"), &[])?;
-    assert!(Draft::open(&path)?.sites().is_empty());
+    assert!(Draft::open_with(&path, &Syntax::Pandoc)?.sites().is_empty());
     for invalid in [
         "[@a",
         "[@]",
@@ -115,7 +118,10 @@ fn ignores_plain_prose_but_refuses_malformed_or_ambiguous_markers() -> Test {
     ] {
         draft(&path, &paragraph(&format!("[@ok] {invalid}")), &[])?;
         assert!(
-            matches!(Draft::open(&path), Err(Error::Unsupported)),
+            matches!(
+                Draft::open_with(&path, &Syntax::Pandoc),
+                Err(Error::Unsupported)
+            ),
             "{invalid}"
         );
     }
@@ -127,23 +133,23 @@ fn rejects_unsafe_boundaries_and_markers_in_secondary_stories() -> Test {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("paper.docx");
     for bad in [
-        "<w:p><w:r><w:t>[@a</w:t><w:br/><w:t>b]</w:t></w:r></w:p>",
-        "<w:p><w:ins><w:r><w:t>[@a]</w:t></w:r></w:ins></w:p>",
-        "<w:p><w:hyperlink><w:r><w:t>[@a]</w:t></w:r></w:hyperlink></w:p>",
-        r#"<w:p><w:fldSimple w:instr=" PAGE "><w:r><w:t>[@a]</w:t></w:r></w:fldSimple></w:p>"#,
-        r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>PAGE</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>[@a]</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+        "<w:p><w:r><w:t>[[cite:a</w:t><w:br/><w:t>b]]</w:t></w:r></w:p>",
+        "<w:p><w:ins><w:r><w:t>[[cite:a]]</w:t></w:r></w:ins></w:p>",
+        "<w:p><w:hyperlink><w:r><w:t>[[cite:a]]</w:t></w:r></w:hyperlink></w:p>",
+        r#"<w:p><w:fldSimple w:instr=" PAGE "><w:r><w:t>[[cite:a]]</w:t></w:r></w:fldSimple></w:p>"#,
+        r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText>PAGE</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>[[cite:a]]</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
         r#"<w:p><w:fldSimple w:instr=" CITATION Other "><w:r><w:t>[1]</w:t></w:r></w:fldSimple></w:p>"#,
     ] {
-        draft(&path, &format!("{}{bad}", paragraph("[@OK]")), &[])?;
+        draft(&path, &format!("{}{bad}", paragraph("[[cite:OK]]")), &[])?;
         assert!(Draft::open(&path).is_err(), "{bad}");
     }
     let notes = format!(
         r#"<w:footnotes xmlns:w="{W}"><w:footnote>{}</w:footnote></w:footnotes>"#,
-        paragraph("[@Other]")
+        paragraph("[[cite:Other]]")
     );
     draft(
         &path,
-        &paragraph("[@OK]"),
+        &paragraph("[[cite:OK]]"),
         &[("word/footnotes.xml", &notes)],
     )?;
     assert!(matches!(Draft::open(&path), Err(Error::Unsupported)));
@@ -154,7 +160,7 @@ fn rejects_unsafe_boundaries_and_markers_in_secondary_stories() -> Test {
 fn page_proof_reads_only_the_checked_draft_even_before_binding() -> Test {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("edited.docx");
-    for body in ["", "[@Unknown]", "[@Incomplete"] {
+    for body in ["", "[[cite:Unknown]]", "[[cite:Incomplete"] {
         draft(&path, &paragraph(body), &[])?;
         let bytes = fs::read(&path)?;
         let (draft, _) = Draft::preview(&path)?;
@@ -175,14 +181,14 @@ fn raw_proof_excludes_concealed_prose_even_when_the_renderer_ignores_word_flags(
     use std::io::{Cursor, Read};
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("hidden.docx");
-    let body = "<w:p><w:r><w:rPr><w:webHidden/></w:rPr><w:t>secret</w:t></w:r><w:r><w:t>readable [@Unknown]</w:t></w:r></w:p>";
+    let body = "<w:p><w:r><w:rPr><w:webHidden/></w:rPr><w:t>secret</w:t></w:r><w:r><w:t>readable [[cite:Unknown]]</w:t></w:r></w:p>";
     draft(&path, body, &[])?;
     let original = fs::read(&path)?;
     let (draft, _) = Draft::preview(&path)?;
     let mut zip = zip::ZipArchive::new(Cursor::new(draft.proof().read()?))?;
     let mut text = String::new();
     zip.by_name(DOC)?.read_to_string(&mut text)?;
-    assert!(text.contains("readable [@Unknown]") && !text.contains("secret"));
+    assert!(text.contains("readable [[cite:Unknown]]") && !text.contains("secret"));
     assert_eq!(fs::read(&path)?, original);
     Ok(())
 }
@@ -194,7 +200,7 @@ fn rendering_masks_hidden_text_without_removing_it_from_submission_copies() -> T
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("original.docx");
     let output = dir.path().join("submission.docx");
-    let body = "<w:p><w:r><w:rPr><w:specVanish/></w:rPr><w:t>secret</w:t></w:r><w:r><w:t>readable [@B]</w:t></w:r></w:p>";
+    let body = "<w:p><w:r><w:rPr><w:specVanish/></w:rPr><w:t>secret</w:t></w:r><w:r><w:t>readable [[cite:B]]</w:t></w:r></w:p>";
     draft(&path, body, &[])?;
     let doc = Draft::open(&path)?.bind(&binding::library()?)?;
     let run = |text: &str| {
@@ -230,7 +236,10 @@ fn enforces_the_same_group_size_as_word_copy() -> Test {
             .collect::<Vec<_>>()
             .join("; ");
         draft(&path, &paragraph(&format!("[{keys}]")), &[])?;
-        assert_eq!(Draft::open(&path).is_ok(), count == MAX_GROUP);
+        assert_eq!(
+            Draft::open_with(&path, &Syntax::Pandoc).is_ok(),
+            count == MAX_GROUP
+        );
     }
     Ok(())
 }
@@ -246,3 +255,6 @@ mod preview;
 
 #[path = "draft/odt.rs"]
 mod odt;
+
+#[path = "draft/syntax.rs"]
+mod syntax;

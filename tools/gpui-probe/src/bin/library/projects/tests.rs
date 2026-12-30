@@ -49,19 +49,26 @@ fn context_copy_follows_the_clicked_work_and_suppresses_late_results() {
 }
 
 #[test]
-fn pages_apply_to_one_work_only_and_cannot_inject_an_extra_citation() {
-    assert_eq!(
-        located("[@alpha]", " 45 ").as_deref(),
-        Some("[@alpha, p. 45]")
-    );
-    assert_eq!(
-        located("[@alpha]", "45-47").as_deref(),
-        Some("[@alpha, pp. 45-47]")
-    );
+fn page_input_is_independent_of_marker_syntax_and_cannot_inject_an_extra_citation() {
+    assert_eq!(page_locator(" 45 ").as_deref(), Some("p. 45"));
+    assert_eq!(page_locator("45-47").as_deref(), Some("pp. 45-47"));
     for bad in ["", "4-", "45; @b", "3]", "-1", "2-1", "0", "1\n9"] {
-        assert!(located("[@alpha]", bad).is_none());
+        assert!(page_locator(bad).is_none());
     }
-    assert!(located("[@a; @b]", "3").is_none());
+}
+
+#[test]
+fn marker_picker_explains_its_choices_and_invalid_delimiters() {
+    for key in [
+        "project-syntax-edit",
+        "project-syntax-standard",
+        "project-syntax-pandoc",
+        "project-syntax-custom",
+        "project-syntax-error",
+        "project-syntax-note",
+    ] {
+        assert_ne!(label(key), key);
+    }
 }
 
 #[test]

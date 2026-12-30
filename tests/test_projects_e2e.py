@@ -187,8 +187,7 @@ def word_project(desktop, kind="word"):
             word.copy("pending")
             word.wait("Word library ready", select)
             word.key("ctrl+shift+p")
-            # The centered dialog moves when the Quarto-only controls leave.
-            # Wait for the selected button at each position before typing.
+            # Wait for each selected mode before typing.
             word.wait(
                 "new project dialog",
                 lambda: max(word.pixels(777, 334, 8, 2)) < 175,
@@ -196,7 +195,7 @@ def word_project(desktop, kind="word"):
             word.click(1042, 344)
             word.wait(
                 "Word manuscript mode",
-                lambda: max(word.pixels(1013, 362, 8, 2)) < 175,
+                lambda: max(word.pixels(1013, 334, 8, 2)) < 175,
             )
             word.type("Draft")
             word.key("ctrl+a", "ctrl+c")
@@ -206,13 +205,13 @@ def word_project(desktop, kind="word"):
             # DOCX or ODT badge before asking the application to enroll it.
             word.wait(
                 "manuscript path focus",
-                lambda: min(word.pixels(550, 458, 50, 9)[::3]) < 128,
+                lambda: min(word.pixels(550, 430, 50, 9)[::3]) < 128,
             )
             word.copy(str(target))
             word.key("ctrl+a", "ctrl+v")
             word.wait(
                 f"{kind} path recognized",
-                lambda: min(word.pixels(1030, 433, 58, 20)) < 100,
+                lambda: min(word.pixels(1030, 405, 58, 20)) < 100,
             )
             word.key("Return")
             word.wait(
@@ -221,8 +220,10 @@ def word_project(desktop, kind="word"):
             # Persistence finishes before GPUI dismisses the dialog.
             word.wait(
                 "manuscript dialog closed",
-                lambda: min(word.pixels(1013, 362, 8, 2)) > 175,
+                lambda: min(word.pixels(1013, 334, 8, 2)) > 175,
             )
+            if catalog()["projects"][0].get("syntax") != "standard":
+                raise AssertionError("Manuscripts must default to Scrinium markers")
             if catalog()["projects"][0]["path"] != str(target):
                 raise AssertionError("Unexpected Word manuscript path")
             if target.read_bytes() != original:
@@ -233,10 +234,92 @@ def word_project(desktop, kind="word"):
 
             word.wait("Word project restart", select)
             word.key("ctrl+shift+c")
-            word.wait("Word citation copy", lambda: word.clipboard() == "[@Alpha]")
+            word.wait(
+                "Word citation copy", lambda: word.clipboard() == "[[cite:Alpha]]"
+            )
             project = catalog()["projects"][0]
             if project["format"] != kind or project["keys"] != ["Alpha"]:
                 raise AssertionError("Clipboard copy skipped Word project registration")
             if target.read_bytes() != original:
                 raise AssertionError("Citation copy changed the manuscript")
-    print(f"{kind} manuscript project, restart and read-only citation copy passed")
+
+            toolbar = word.toolbar_background()
+
+            def edit_markers():
+                word.click(775, 31)
+                word.wait(
+                    "notation menu item",
+                    lambda: min(word.pixels(698, 149, 72, 14)) < 100,
+                )
+                word.click(750, 155)
+                word.wait(
+                    "standard notation selected",
+                    lambda: max(word.pixels(613, 448, 8, 2)) < 175,
+                )
+
+            def select_pandoc():
+                word.click(782, 457)
+                word.wait(
+                    "Pandoc selected",
+                    lambda: max(word.pixels(745, 448, 8, 2)) < 175,
+                )
+
+            edit_markers()
+            if kind == "word":
+                # The button fades before the dialog releases pointer input.
+                # Wait for the backdrop to clear and verify the actual copy.
+                select_pandoc()
+                word.key("Escape")
+                word.wait(
+                    "notation dialog dismissed",
+                    lambda: word.toolbar_background() == toolbar,
+                )
+                word.copy("pending")
+                word.key("ctrl+shift+c")  # Escape must return focus to the list.
+                word.wait(
+                    "unchanged notation after cancellation",
+                    lambda: word.clipboard() == "[[cite:Alpha]]",
+                )
+                edit_markers()
+                select_pandoc()
+                word.click(967, 541)
+                syntax, citation = "pandoc", "[@Alpha]"
+            else:
+                word.click(875, 457)
+                word.wait(
+                    "custom delimiter inputs",
+                    lambda: max(word.pixels(862, 428, 8, 2)) < 175,
+                )
+                # An invalid delimiter cannot be committed with Enter.
+                word.copy("abc")
+                word.key("ctrl+a", "ctrl+v", "Return")
+                word.copy("pending")
+                word.key("ctrl+a", "ctrl+c")
+                word.wait(
+                    "invalid delimiter retained", lambda: word.clipboard() == "abc"
+                )
+                if catalog()["projects"][0] != project:
+                    raise AssertionError("Invalid notation changed the project")
+                word.copy("{{ref:")
+                word.key("ctrl+a", "ctrl+v", "Return")
+                syntax = {"custom": {"open": "{{ref:", "close": "}}"}}
+                citation = "{{ref:Alpha}}"
+            word.wait(
+                "project notation saved",
+                lambda: catalog()["projects"][0]["syntax"] == syntax,
+            )
+
+        with word.start(path=word.db):
+            word.copy("pending")
+            word.wait("edited project restart", select)
+            word.key("ctrl+shift+c")
+            word.wait("edited citation copy", lambda: word.clipboard() == citation)
+            if target.read_bytes() != original or catalog()["projects"][0]["keys"] != [
+                "Alpha"
+            ]:
+                raise AssertionError(
+                    "Changing notation modified the manuscript or keys"
+                )
+    print(
+        f"{kind} manuscript project, notation change and read-only citation copy passed"
+    )
