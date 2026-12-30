@@ -7,7 +7,7 @@ Scrinium Bib は，論文や書籍の書誌情報と PDF を手元の PC で管�
 > [!WARNING]
 > **Scrinium Bib は現在 Alpha 版です。** 破壊的変更を継続しており，更新後に従来の設定やプロジェクト，仮引用の記法をそのまま使えなくなる場合があります。更新前に[完全バックアップ](docs/settings-ja.md#手動で完全保存する)を作成し，対象外の原稿や設定も[別途保管](docs/settings-ja.md#原稿と執筆先を移す)してください。
 
-このページは v0.11.2 向けです。v0.10.3〜v0.11.1 の執筆先はそのまま使えます。v0.10.2 以前から更新する場合や，旧版でも原稿を開く場合は，[更新手順と互換性](docs/distribution-ja.md#旧版からの更新)をご確認ください。[旧 Writer 拡張機能](https://github.com/hkrkizum/scrinium-bib/tree/v0.9.0/docs)で挿入した引用は自動変換されません。
+このページは v0.11.3 向けです。v0.10.3〜v0.11.2 の執筆先はそのまま使えます。v0.10.2 以前から更新する場合や，旧版でも原稿を開く場合は，[更新手順と互換性](docs/distribution-ja.md#旧版からの更新)をご確認ください。[旧 Writer 拡張機能](https://github.com/hkrkizum/scrinium-bib/tree/v0.9.0/docs)で挿入した引用は自動変換されません。
 
 ![コレクションとタグ，複数列で並べ替えた文献一覧，選択した論文の著者・掲載誌・DOI・抄録](docs/images/library-lancet.png)
 
