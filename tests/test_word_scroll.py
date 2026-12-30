@@ -3,6 +3,7 @@
 import os
 import time
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from test_library_e2e import xdo
 from test_word_drafts import write_draft
@@ -22,7 +23,11 @@ def exercise_scroll(desktop, root):
             ),
         )
         with (
-            patch.dict(os.environ, SCRINIUM_CONFIG_DIR=str(root / "config")),
+            patch.dict(
+                os.environ,
+                SCRINIUM_CONFIG_DIR=str(root / "config"),
+                SCRINIUM_TEST_NO_WATCH="1",
+            ),
             desktop.start(path=root / "library.sqlite3"),
         ):
             exercise_pages(desktop, path, original)
@@ -85,6 +90,19 @@ def exercise_pages(desktop, path, original):
     desktop.wait("fit width", third)
     saved = path.with_name("shorter.docx")
     saved.write_bytes(original)
+    # Simulate an atomic save on a filesystem with no event delivery and a
+    # coarse clock. Pad only the ZIP comment so the original XML stays intact.
+    meta = path.stat()
+    with ZipFile(saved, "a") as archive:
+        archive.comment = b" " * (meta.st_size - len(original))
+    os.utime(saved, ns=(meta.st_atime_ns, meta.st_mtime_ns))
     saved.replace(path)
+    if (path.stat().st_size, path.stat().st_mtime_ns) != (
+        meta.st_size,
+        meta.st_mtime_ns,
+    ):
+        raise AssertionError(
+            "Replacement must preserve both size and modification time"
+        )
     desktop.wait("shorter revision returns to first sheet", first)
     close_preview()

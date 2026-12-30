@@ -466,9 +466,14 @@ impl Panel {
             }
             return;
         };
-        if self.session.mode == Mode::Auto {
-            self.watch.listen(&path, window, cx);
-        }
+        let verify = self.session.mode == Mode::Auto && self.watch.listen(&path, window, cx);
+        // A failed parse must be retried even if the last visible preview
+        // happens to match the file again after the user repairs it.
+        let snapshot = self
+            .comparison
+            .as_ref()
+            .filter(|_| verify && self.session.current)
+            .map(|c| c.preview.clone());
         let baseline = self.observed.clone();
         let target = self.target.as_ref().filter(|t| t.path == path).cloned();
         let locale = self.locale.clone();
@@ -479,7 +484,9 @@ impl Panel {
         let task = cx.background_spawn(async move {
             let load = || {
                 let before = Observation::read(&path, target.as_ref())?;
-                if Some(&before) == baseline.as_ref() {
+                if Some(&before) == baseline.as_ref()
+                    && (!verify || snapshot.as_ref().is_some_and(|p| p.source_current()))
+                {
                     return Ok(None);
                 }
                 let loaded = if let Some((t, p)) = target.as_ref().zip(before.project.clone()) {

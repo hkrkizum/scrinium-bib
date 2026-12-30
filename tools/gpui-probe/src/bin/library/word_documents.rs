@@ -324,6 +324,16 @@ fn prepare(
 }
 
 impl Preview {
+    /// Compare the file with the exact bytes read for this preview.
+    pub(crate) fn source_current(&self) -> bool {
+        if let Some(doc) = &self.doc {
+            return doc.check_current().is_ok();
+        }
+        self.original
+            .as_ref()
+            .is_some_and(|proof| proof.check_current().is_ok())
+    }
+
     /// A proof of literal draft markers must never be offered as a PDF.
     pub(crate) fn unformatted(&self) -> bool {
         self.original.is_some()

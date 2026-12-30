@@ -2,30 +2,75 @@
 mod events;
 
 use super::*;
+use std::time::Instant;
+
+const RETRY: Duration = Duration::from_secs(10);
+const SAFETY_CHECK: Duration = Duration::from_secs(60);
+
+#[derive(Default)]
+struct Schedule {
+    retry_at: Option<Instant>,
+    verify_at: Option<Instant>,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Tick {
+    install: bool,
+    verify: bool,
+}
+
+impl Schedule {
+    fn poll(&mut self, now: Instant) -> Tick {
+        let retry = self.retry_at.is_some_and(|when| now >= when);
+        let install = retry || self.verify_at.is_none();
+        let verify = retry || self.verify_at.is_some_and(|when| now >= when);
+        if install {
+            self.retry_at = None;
+        }
+        if install || verify {
+            self.verify_at = Some(now + SAFETY_CHECK);
+        }
+        Tick { install, verify }
+    }
+
+    fn failed(&mut self, now: Instant) {
+        self.retry_at = Some(now + RETRY);
+    }
+}
 
 /// Retains one subscription per preview window.
 #[derive(Default)]
 pub(super) struct Watch {
     path: PathBuf,
+    schedule: Schedule,
     _task: Option<gpui::Task<()>>,
 }
 
 impl Watch {
-    /// Replace the previous task only when switching to a different source.
-    pub(super) fn listen(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Panel>) {
-        if self.path == path {
-            return;
+    /// Return true when content must be checked even with identical metadata.
+    pub(super) fn listen(
+        &mut self,
+        path: &Path,
+        window: &mut Window,
+        cx: &mut Context<Panel>,
+    ) -> bool {
+        if self.path != path {
+            self.path = path.to_owned();
+            self.schedule = Schedule::default();
         }
-        self.path = path.to_owned();
+        let tick = self.schedule.poll(Instant::now());
+        if !tick.install {
+            return tick.verify;
+        }
         let source = self.path.clone();
         let (tx, rx) = async_channel::bounded(1);
         let install = cx.background_spawn(async move { events::subscribe(&source, tx) });
         let path = self.path.clone();
         self._task = Some(cx.spawn_in(window, async move |panel, cx| {
-            let Some(_guard) = install.await else {
-                return; // Polling remains active on unsupported file systems.
-            };
-            while let Ok(mut last) = rx.recv().await {
+            let guard = install.await;
+            while guard.is_some()
+                && let Ok(mut last) = rx.recv().await
+            {
                 let marked = panel.update_in(cx, |this, _, cx| {
                     if this.source.as_ref() != Some(&path) || this.session.mode != Mode::Auto {
                         return false;
@@ -57,6 +102,82 @@ impl Watch {
                     }
                 });
             }
+            // A failed install or disconnected event source needs a new
+            // subscription. A closed panel no longer needs a retry.
+            let _ = panel.update_in(cx, |this, _, _| {
+                if this.watch.path == path {
+                    this.watch.schedule.failed(Instant::now());
+                }
+            });
         }));
+        tick.verify
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_watcher_retries_at_intervals_and_recovers_without_an_event() {
+        let mut schedule = Schedule::default();
+        let start = Instant::now();
+        assert_eq!(
+            schedule.poll(start),
+            Tick {
+                install: true,
+                verify: false
+            }
+        );
+        schedule.failed(start);
+        for seconds in [1, 3, 9] {
+            assert_eq!(
+                schedule.poll(start + Duration::from_secs(seconds)),
+                Tick::default()
+            );
+        }
+        for seconds in [10, 20] {
+            let now = start + Duration::from_secs(seconds);
+            assert_eq!(
+                schedule.poll(now),
+                Tick {
+                    install: true,
+                    verify: true
+                }
+            );
+            if seconds == 10 {
+                schedule.failed(now);
+            }
+        }
+        // The second retry succeeded; a quiet watcher should not be reinstalled.
+        assert_eq!(
+            schedule.poll(start + Duration::from_secs(30)),
+            Tick::default()
+        );
+        assert_eq!(
+            schedule.poll(start + Duration::from_secs(80)),
+            Tick {
+                install: false,
+                verify: true
+            }
+        );
+    }
+
+    #[test]
+    fn a_lost_watcher_after_success_rearms_the_fallback() {
+        let mut schedule = Schedule::default();
+        let start = Instant::now();
+        assert!(schedule.poll(start).install);
+        assert!(!schedule.poll(start + Duration::from_secs(59)).verify);
+        let lost = start + Duration::from_secs(60);
+        assert!(schedule.poll(lost).verify);
+        schedule.failed(lost);
+        assert_eq!(
+            schedule.poll(lost + RETRY),
+            Tick {
+                install: true,
+                verify: true
+            }
+        );
     }
 }

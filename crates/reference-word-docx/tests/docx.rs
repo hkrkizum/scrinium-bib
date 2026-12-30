@@ -497,3 +497,29 @@ fn malformed_packages_and_ambiguously_linked_snapshots_are_never_rewritten() -> 
     }
     Ok(())
 }
+
+#[test]
+fn publication_rechecks_bytes_even_if_an_atomic_save_preserves_length_and_time() -> Test {
+    let dir = tempfile::tempdir()?;
+    let input = dir.path().join("source.docx");
+    let saved = dir.path().join("replacement.docx");
+    let output = dir.path().join("out.docx");
+    save(&input, &fixture()?)?;
+    let doc = Document::open(&input)?;
+    let meta = input.metadata()?;
+    let mut bytes = fs::read(&input)?;
+    let first = bytes.first_mut().ok_or("empty package")?;
+    *first ^= 1;
+    fs::write(&saved, bytes)?;
+    fs::File::options()
+        .write(true)
+        .open(&saved)?
+        .set_modified(meta.modified()?)?;
+    fs::rename(&saved, &input)?;
+    assert_eq!(input.metadata()?.modified()?, meta.modified()?);
+    assert_eq!(input.metadata()?.len(), meta.len());
+    assert_eq!(doc.check_publication(), Err(Error::Changed));
+    assert_eq!(doc.word_standard_copy(&output), Err(Error::Changed));
+    assert!(!output.exists());
+    Ok(())
+}
