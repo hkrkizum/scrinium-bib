@@ -1,13 +1,15 @@
 //! The snapshot is a separate, versioned custom XML part. Never infer field
 //! ownership solely from this part. Verify the native Word sources as well.
 use crate::{
-    Error, Field, Inventory, Result, digest,
-    draft::Syntax,
-    fields::{Span, escape},
-    package::{self, CONTENT, OFFICE, Parts, REL_NS, RELS, TYPES},
+    docx::{CONTENT, RELS},
+    fields::Span,
+    model::{Error, Field, Inventory, Result},
+    package::{self, OFFICE, Parts, REL_NS, TYPES, escape},
+    syntax::Syntax,
 };
 use reference_word::{field::Citation, xml};
 use roxmltree::Node;
+use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
     ops::Range,
@@ -55,6 +57,13 @@ fn target(s: &str) -> &str {
     s.strip_prefix("../")
         .or_else(|| s.strip_prefix('/'))
         .unwrap_or(s)
+}
+
+fn digest(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
 }
 
 fn mark(field: &Field) -> Result<(String, String)> {

@@ -112,6 +112,28 @@ class RunnerTests(unittest.TestCase):
         capture.assert_called_once()
         self.assertIn("Screenshot unavailable", errors.getvalue())
 
+    def test_project_dialog_waits_for_the_target_after_the_overlay_changes(self):
+        from test_project_scan_e2e import open_panel
+
+        desktop = Mock()
+        # The outgoing sheet has dark text in the same position. A delayed
+        # overlay between sampling the button and clicking must cancel the click.
+        desktop.toolbar_background.side_effect = [
+            b"fading",
+            b"normal",
+            b"fading",
+            b"normal",
+            b"normal",
+            b"open",
+            b"open",
+        ]
+        desktop.pixels.return_value = bytes([20])
+        desktop.wait.side_effect = lambda _, ready: self.assertEqual(
+            [ready() for _ in range(5)], [False] * 4 + [True]
+        )
+        open_panel(desktop, b"normal", 211, (440, 353, 80, 15), "repair candidates")
+        desktop.click.assert_called_once_with(1390, 211)
+
     def test_wait_discards_transient_frames(self):
         from test_writing_e2e import wait_for_control
 

@@ -3,13 +3,15 @@
 use regex::{Regex, RegexBuilder};
 use rusqlite::{Transaction, functions::FunctionFlags};
 
-use super::{Builder, INVALID, Result};
+use crate::{Result, StorageError};
+
+pub(super) const INVALID: StorageError = StorageError::InvalidField("query");
 
 #[derive(Default)]
 pub(super) struct Patterns(Vec<Regex>);
 
 impl Patterns {
-    fn slot(&mut self, pattern: &str) -> Result<usize> {
+    pub(super) fn slot(&mut self, pattern: &str) -> Result<usize> {
         if let Some(i) = self.0.iter().position(|re| re.as_str() == pattern) {
             return Ok(i);
         }
@@ -44,60 +46,5 @@ impl Patterns {
                 .is_some_and(|(re, value)| re.is_match(value)))
         })?;
         Ok(())
-    }
-}
-
-impl Builder {
-    pub(super) fn regex_condition(&mut self, field: &str, value: &str) -> Result<String> {
-        if field == "pdf" {
-            // Attachment status is an enumerated filter, not a text field.
-            return Err(INVALID);
-        }
-        let slot = self.patterns.slot(value)?;
-        let test = |column: &str| format!("query_regex({slot},{column})");
-        let author = test("coalesce(organization, trim(family || ' ' || given_name))");
-        let labels = format!(
-            "SELECT wl.work_id FROM work_labels wl JOIN labels l ON wl.label_id=l.id WHERE {}",
-            test("l.name")
-        );
-        // Test each author, label and metadata value separately so anchors
-        // apply to a single value and a match cannot cross record boundaries.
-        Ok(match field {
-            "title" => test("w.title"),
-            "author" => format!("w.id IN (SELECT work_id FROM authors WHERE {author})"),
-            "journal" | "container" => test("w.container_title"),
-            "doi" => test("w.doi"),
-            "kind" | "type" => test("w.kind"),
-            "key" => test("w.citation_key"),
-            "year" => test("CAST(w.year AS TEXT)"),
-            "abstract" | "pmid" => {
-                let column = if field == "abstract" {
-                    "abstract_text"
-                } else {
-                    "pmid"
-                };
-                format!(
-                    "w.id IN (SELECT work_id FROM work_details WHERE {})",
-                    test(column)
-                )
-            }
-            "tag" | "collection" => format!("w.id IN ({labels} AND l.kind='{field}')"),
-            "any" => format!(
-                "{} OR {} OR {} OR {} OR w.id IN (
-                   SELECT work_id FROM authors WHERE {author}
-                   UNION ALL SELECT work_id FROM work_details WHERE {} OR {}
-                   UNION ALL SELECT work_id FROM work_metadata WHERE {} OR {}
-                   UNION ALL {labels})",
-                test("w.title"),
-                test("w.citation_key"),
-                test("w.container_title"),
-                test("w.doi"),
-                test("abstract_text"),
-                test("pmid"),
-                test("name"),
-                test("value")
-            ),
-            _ => format!("w.id IN ({})", self.metadata_rows(field, &test("value"))),
-        })
     }
 }

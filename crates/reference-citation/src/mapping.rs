@@ -1,6 +1,7 @@
 //! Translate selected records to native Hayagriva entries. Only named public
 //! fields participate; unknown and author-specific metadata stay in the library.
 mod dates;
+mod fields;
 mod kinds;
 
 use hayagriva::{
@@ -13,71 +14,10 @@ use hayagriva::{
 use reference_domain::{Author, Bibliography, Reference, ReferenceKind as K};
 use std::str::FromStr;
 
+pub(crate) use self::fields::{AbbreviationCheck, MISSING_ABBREVIATION};
+use self::fields::{Fields, nonempty, title};
 pub use self::kinds::{Mapping, classification};
 use crate::{Error, Result, Warning};
-
-struct Fields<'a>(&'a Bibliography);
-
-fn nonempty(value: &str) -> Option<&str> {
-    let text = value.trim();
-    (!text.is_empty()).then_some(text)
-}
-
-impl<'a> Fields<'a> {
-    fn values(&self, key: &str) -> impl Iterator<Item = &'a str> {
-        self.0
-            .metadata
-            .iter()
-            .filter(move |f| f.author.is_none() && f.name == key)
-            .filter_map(|f| nonempty(&f.value))
-    }
-
-    fn first(&self, key: &str) -> Option<&'a str> {
-        self.values(key).next()
-    }
-
-    fn container(&self, kind: T, warn: &mut impl FnMut(&str)) -> Option<FormatString> {
-        let mut short = None;
-        if kind == T::Periodical {
-            let mut candidates = self.values("journal-abbreviation");
-            short = candidates.next();
-            if short.is_none() {
-                warn("Missing journal abbreviation");
-            } else if candidates.any(|v| Some(v) != short) {
-                warn("Ambiguous journal abbreviation");
-            }
-        }
-        let fallback = match kind {
-            T::Book => self.first("book-title"),
-            T::Proceedings => self.first("proceedings-title"),
-            T::Web | T::Thread | T::Blog => self.first("website-title"),
-            T::Repository => self.first("repository"),
-            _ => None,
-        };
-        let long = self
-            .0
-            .container_title
-            .as_deref()
-            .and_then(nonempty)
-            .or(fallback);
-        if long.is_none()
-            && matches!(
-                kind,
-                T::Periodical | T::Book | T::Proceedings | T::Newspaper
-            )
-        {
-            warn("Missing container");
-        }
-        long.or(short).map(|value| title(value, short))
-    }
-}
-
-fn title(long: &str, short: Option<&str>) -> FormatString {
-    match short {
-        Some(short) => FormatString::with_short(long, short),
-        None => FormatString::with_value(long),
-    }
-}
 
 fn person(name: &str, given: Option<&str>) -> Person {
     Person {
@@ -111,24 +51,7 @@ fn typed<T: FromStr>(value: &str) -> MaybeTyped<T> {
         .unwrap_or_else(|_| MaybeTyped::String(value.to_owned()))
 }
 
-/// Extract a DOI from a resolver URL or a prefixed identifier.
-pub(crate) fn bare_doi(value: &str) -> &str {
-    [
-        "https://doi.org/",
-        "http://doi.org/",
-        "https://dx.doi.org/",
-        "http://dx.doi.org/",
-        "doi:",
-    ]
-    .iter()
-    .find_map(|prefix| {
-        value
-            .get(..prefix.len())
-            .filter(|s| s.eq_ignore_ascii_case(prefix))
-            .map(|_| value[prefix.len()..].trim())
-    })
-    .unwrap_or(value)
-}
+pub(crate) use reference_domain::public_link::bare_doi;
 
 // Export a single public link. Prefer a publisher link over a redundant
 // resolver. Do not allow an old resolver to override a corrected DOI in
@@ -137,7 +60,7 @@ pub(crate) fn public_url<'a>(
     work: &'a Bibliography,
     warn: &mut impl FnMut(&str),
 ) -> Option<&'a str> {
-    let doi = work.doi.as_deref().and_then(nonempty).map(bare_doi);
+    let doi = work.doi.as_deref().and_then(nonempty);
     let mut publisher = None;
     let mut resolver = None;
     let mut invalid = false;
@@ -161,19 +84,17 @@ pub(crate) fn public_url<'a>(
             invalid = true;
             continue;
         }
-        match url.host_str().map(|host| host.trim_end_matches('.')) {
-            Some("doi.org" | "dx.doi.org") => {
-                if doi
-                    .is_some_and(|id| !url.path().trim_start_matches('/').eq_ignore_ascii_case(id))
-                {
-                    conflict = true;
-                } else {
-                    resolver.get_or_insert(value);
-                }
+        if url
+            .host_str()
+            .is_some_and(reference_domain::public_link::is_doi_resolver)
+        {
+            if reference_domain::public_link::resolver_conflicts(doi, url.path()) {
+                conflict = true;
+            } else {
+                resolver.get_or_insert(value);
             }
-            _ => {
-                publisher.get_or_insert(value);
-            }
+        } else {
+            publisher.get_or_insert(value);
         }
     }
     if confidential {
@@ -287,6 +208,14 @@ fn publication(item: &mut Entry, fields: &Fields<'_>, warn: &mut impl FnMut(&str
 /// Build one public record for the formatting session. The internal ID links
 /// citation occurrences; the permanent manuscript key is never rewritten.
 pub fn entry(reference: &Reference, warnings: &mut Vec<Warning>) -> Result<Entry> {
+    entry_with(reference, warnings, AbbreviationCheck::Immediate)
+}
+
+pub(crate) fn entry_with(
+    reference: &Reference,
+    warnings: &mut Vec<Warning>,
+    abbreviation: AbbreviationCheck,
+) -> Result<Entry> {
     let work = &reference.bibliography;
     let fields = Fields(work);
     let key = reference.id.0.to_string();
@@ -340,7 +269,7 @@ pub fn entry(reference: &Reference, warnings: &mut Vec<Warning>) -> Result<Entry
     let mut parents = Vec::new();
     if let Some(parent_kind) = parent {
         let mut container = Entry::new(&key, parent_kind);
-        if let Some(title) = fields.container(parent_kind, &mut warn) {
+        if let Some(title) = fields.container(parent_kind, abbreviation, &mut warn) {
             container.set_title(title);
         }
         parents.push(container);

@@ -1,0 +1,10 @@
+//! Background work and manuscript processing without UI dependencies.
+
+pub(crate) mod batch;
+pub(crate) mod papers;
+pub(crate) mod publishing;
+pub(crate) mod samples;
+pub(crate) mod snapshot;
+pub(crate) mod word_documents;
+pub(crate) mod word_pages;
+pub(crate) mod worker;

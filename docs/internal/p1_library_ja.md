@@ -20,7 +20,7 @@ mise run library
 
 ```sh
 mise run library:build
-tools/gpui-probe/target/debug/scrinium-bib ./p1-test.sqlite3
+crates/scrinium-bib/target/debug/scrinium-bib ./p1-test.sqlite3
 ```
 
 ## 操作
@@ -35,11 +35,11 @@ tools/gpui-probe/target/debug/scrinium-bib ./p1-test.sqlite3
 
 登録した文献は一覧で選び，「文献詳細」の「編集」から入力欄を開ける。操作方法と試験結果は[書誌編集](p1_edit_ja.md)，[タグ・コレクション](p1_labels_ja.md)，[ごみ箱と復元](p1_trash_ja.md)にまとめた。
 
-[画面](../../tools/gpui-probe/src/bin/library/main.rs)は入力を検証し，[専用スレッド](../../tools/gpui-probe/src/bin/library/worker.rs)に処理を依頼する。取込と添付操作は個別の接続を使う。[一覧](../../tools/gpui-probe/src/bin/library/view.rs)は検索結果の ID と可視範囲の行を分けて取得する。保存中は二重登録を防ぎ，検索中の入力は保存完了後も保持する。
+[画面](../../crates/scrinium-bib/src/ui/mod.rs)は入力を検証し，[専用スレッド](../../crates/scrinium-bib/src/services/worker.rs)に処理を依頼する。取込と添付操作は個別の接続を使う。[一覧](../../crates/scrinium-bib/src/ui/view.rs)は検索結果の ID と可視範囲の行を分けて取得する。保存中は二重登録を防ぎ，検索中の入力は保存完了後も保持する。
 
 ## 試験環境
 
-Debian 13 x86_64，Rust 1.100.1，GPUI 0.3.0，GPUI Kit 1.0.0，rusqlite 0.44.0。バージョンは[専用のロックファイル](../../tools/gpui-probe/Cargo.lock)に固定した。
+Debian 13 x86_64，Rust 1.100.1，GPUI 0.3.0，GPUI Kit 1.0.0，rusqlite 0.44.0。バージョンは[専用のロックファイル](../../crates/scrinium-bib/Cargo.lock)に固定した。
 
 ## 自動テスト
 
@@ -47,10 +47,10 @@ Debian 13 x86_64，Rust 1.100.1，GPUI 0.3.0，GPUI Kit 1.0.0，rusqlite 0.44.0�
 
 | 要件 ID | 試験 ID と証跡 | 操作と期待値 | 実測値 | 判定 |
 | --- | --- | --- | --- | --- |
-| LIB-01 | [FORM-01・02](../../tools/gpui-probe/src/bin/library/form.rs) | 未入力や不正な年を拒否し，個人と団体を区別する | 2 件合格。年の省略，原題，掲載誌，DOI も照合 | 合格 |
-| LIB-01，DATA-01 | [WORKER-01・02](../../tools/gpui-probe/src/bin/library/worker.rs) | 重複・不正キーの後も検索でき，終了時の登録が残る | 再起動後も同じ ID を取得。画面を閉じた場合も受け付けた 2 件を保存 | 合格 |
-| FIND-01・02 | [WORKER-03](../../tools/gpui-probe/src/bin/library/worker.rs) | キー欄を空にして 2 件目だけを取得する | 2 件目のキーは `second`，総件数は 2 件 | 合格 |
-| PRIV-01 | [WORKER-04](../../tools/gpui-probe/src/bin/library/worker.rs) | ディレクトリを保存先に指定し，パスを返さずに失敗を通知する | `OpenFailed` を受信。以降の登録を拒否 | 合格 |
+| LIB-01 | [FORM-01・02](../../crates/scrinium-bib/src/domain/form.rs) | 未入力や不正な年を拒否し，個人と団体を区別する | 2 件合格。年の省略，原題，掲載誌，DOI も照合 | 合格 |
+| LIB-01，DATA-01 | [WORKER-01・02](../../crates/scrinium-bib/src/services/worker.rs) | 重複・不正キーの後も検索でき，終了時の登録が残る | 再起動後も同じ ID を取得。画面を閉じた場合も受け付けた 2 件を保存 | 合格 |
+| FIND-01・02 | [WORKER-03](../../crates/scrinium-bib/src/services/worker.rs) | キー欄を空にして 2 件目だけを取得する | 2 件目のキーは `second`，総件数は 2 件 | 合格 |
+| PRIV-01 | [WORKER-04](../../crates/scrinium-bib/src/services/worker.rs) | ディレクトリを保存先に指定し，パスを返さずに失敗を通知する | `OpenFailed` を受信。以降の登録を拒否 | 合格 |
 
 依存監査では，描画診断と同じく保守終了を警告として扱った。間接依存の `paste`，`ttf-parser`，`zvariant`，`zbus_names`，`zvariant_derive` に警告が残る。GPUI と GPUI Kit を更新する際に改めて確認する。
 
@@ -88,7 +88,7 @@ cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo nextest run --locked --workspace
 cargo test --locked --workspace --doc
-$manifest = "tools/gpui-probe/Cargo.toml"
+$manifest = "crates/scrinium-bib/Cargo.toml"
 cargo fmt --manifest-path $manifest -- --check
 cargo nextest run --locked --manifest-path $manifest --features library --bin scrinium-bib
 cargo clippy --locked --manifest-path $manifest --features library --bin scrinium-bib --tests -- -D warnings
@@ -99,7 +99,7 @@ $db = Join-Path $env:TEMP ("scrinium-" + [guid]::NewGuid() + ".sqlite3")
 外部ネットワークを遮断し，次のコマンドで起動する。再起動時は同じ PowerShell で同じ `$db` を使う。
 
 ```powershell
-.\tools\gpui-probe\target\debug\scrinium-bib.exe $db
+.\crates\scrinium-bib\target\debug\scrinium-bib.exe $db
 ```
 
 上記の操作に加えて，表示倍率 100% と 150% で IME の変換確定，取消，連続入力を試す。変換確定の Enter で登録件数が増えないことを確認する。[10 万件での検証](p1_performance_ja.md)は Linux で実施した。Windows 実機の入力と描画性能，AT-10 のうち PDF，Word，ファイル出力は未実施。

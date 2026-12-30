@@ -1,6 +1,6 @@
 //! Preserve a byte-exact record alongside its unfolded, ordered fields.
 
-use crate::{ImportedRecord, ParseError};
+use crate::record::{ImportedRecord, ParseError};
 
 pub(super) type Fields<'a> = Vec<(&'a str, String)>;
 

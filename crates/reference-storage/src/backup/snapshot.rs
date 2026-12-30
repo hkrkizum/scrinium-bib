@@ -5,63 +5,15 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 
-use crate::backup::{BackupReport, BackupReview};
 use crate::{Result, SqliteStore, StorageError::Snapshot};
-
-/// Counts include works in the trash. Byte sizes exclude directory overhead.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct BackupStats {
-    /// Total references.
-    pub works: u64,
-    /// Subset currently in the trash.
-    pub trashed: u64,
-    /// Library-owned PDF associations.
-    pub managed: u64,
-    /// External PDF associations.
-    pub external: u64,
-    /// Unavailable PDFs, including unresolved imports.
-    pub missing: u64,
-    /// Bytes in available PDFs.
-    pub bytes: u64,
-    /// Bytes in the SQLite image.
-    pub database_bytes: u64,
-    /// The snapshot intentionally omits all PDFs.
-    pub automatic: bool,
-    /// A manual snapshot explicitly omitted one or more unavailable PDFs.
-    pub partial: bool,
-    /// Creation time in UTC seconds since the Unix epoch.
-    pub created: i64,
-    /// Hash of lineage and location, or of location alone for old snapshots.
-    pub library_id: String,
-    /// Hash of the SQLite image and per-library settings.
-    pub fingerprint: String,
-    /// Recorded PDF digests, or verified captured digests for manual backups.
-    pub pdf_hashes: Vec<String>,
-    /// Bytes for each digest in PDF order, zero when unavailable.
-    pub pdf_sizes: Vec<u64>,
-}
-
-/// Recovery sources and explicit exceptions to complete managed recovery.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct RestoreOptions {
-    /// Live library database whose PDF files may be used.
-    pub library: Option<PathBuf>,
-    /// Another full backup containing matching PDFs.
-    pub rescue: Option<PathBuf>,
-    /// Keep verified original external links instead of making managed copies.
-    pub relink: bool,
-    /// Retain unresolved attachments when their bytes cannot be recovered.
-    pub allow_partial: bool,
-}
 
 use crate::attachments::{digest, library_path, local_entry, relative_source};
 use crate::backup::{
-    DATABASE, MANIFEST,
+    BackupReport, BackupReview, BackupStats, DATABASE, MANIFEST, RestoreOptions,
     catalog::{self, Catalog, Pdf, Source},
-    copy_checked, copy_database, copy_settings, publish, require_file, settings, stage_in_parent,
+    copy_checked, copy_database, copy_settings, fingerprint, hash, publish, require_file,
+    stage_in_parent,
 };
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
@@ -77,21 +29,6 @@ pub(super) struct Archive {
     pub stats: BackupStats,
     pub files: BTreeMap<String, String>,
     pub attachments: Vec<Pdf>,
-}
-
-pub(super) fn hash(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
-
-pub(super) fn fingerprint(files: &BTreeMap<String, String>) -> Result<String> {
-    let mut components = vec![files.get(DATABASE).ok_or(Snapshot)?.clone()];
-    for (name, _) in settings(Path::new(DATABASE)) {
-        components.push(files.get(name).cloned().unwrap_or_default());
-    }
-    Ok(hash(components.join("/").as_bytes()))
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -216,7 +153,7 @@ impl Archive {
             attachments: pdfs,
         };
         if full || op == Operation::Automatic {
-            let html = catalog::readme(&archive, &works)?;
+            let html = catalog::readme(&archive.stats, &archive.attachments, &works)?;
             let mut readme = File::create_new(staged.join(README))?;
             readme.write_all(html.as_bytes())?;
             readme.sync_all()?;
@@ -346,12 +283,6 @@ impl Archive {
 }
 
 impl SqliteStore {
-    /// Stable location identifier for legacy recovery and source review.
-    pub fn backup_identity(path: &Path) -> Result<String> {
-        let canonical = fs::canonicalize(path)?;
-        Ok(hash(canonical.as_os_str().as_encoded_bytes()))
-    }
-
     fn inspect_live(&self, op: Operation<'_>) -> Result<BackupStats> {
         let tmp = tempfile::tempdir()?;
         Ok(Archive::create(library_path(&self.db)?, tmp.path(), op, |_, _| {})?.stats)
@@ -415,7 +346,7 @@ impl SqliteStore {
             Operation::Check,
             |_, _| {},
         )?;
-        Ok(BackupReview::backup(&archive))
+        Ok(BackupReview::backup(&archive.stats, &archive.attachments))
     }
 
     fn snapshot(
@@ -428,7 +359,7 @@ impl SqliteStore {
         let staged = stage_in_parent(&target)?;
         let archive = Archive::create(library_path(&self.db)?, staged.path(), op, progress)?;
         if let Operation::Full(Some(review)) = op {
-            review.confirm(&BackupReview::backup(&archive))?;
+            review.confirm(&BackupReview::backup(&archive.stats, &archive.attachments))?;
         }
         publish(staged, &target)?;
         Ok(archive.report(&target))

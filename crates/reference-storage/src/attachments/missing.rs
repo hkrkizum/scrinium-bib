@@ -2,7 +2,7 @@
 //! The original schema requires both path and digest to be NULL for unresolved
 //! files. This optional table is created only in a private restore image.
 use crate::{Result, StorageError};
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, Transaction, params};
 
 const SCHEMA: &str = "CREATE TABLE scrinium_missing_pdf (
     attachment_id INTEGER PRIMARY KEY REFERENCES attachments(id) ON DELETE CASCADE,
@@ -11,17 +11,12 @@ const SCHEMA: &str = "CREATE TABLE scrinium_missing_pdf (
 ) STRICT";
 
 pub(super) fn installed(db: &Connection) -> Result<bool> {
-    let sql: Option<String> = db
-        .prepare_cached(
-            "SELECT sql FROM sqlite_schema WHERE name='scrinium_missing_pdf' COLLATE NOCASE",
-        )?
-        .query_row([], |r| r.get(0))
-        .optional()?;
-    match sql.as_deref() {
-        None => Ok(false),
-        Some(SCHEMA) => Ok(true),
-        Some(_) => Err(StorageError::InvalidField("missing PDF schema")),
-    }
+    crate::schema::optional_table(
+        db,
+        "scrinium_missing_pdf",
+        SCHEMA,
+        StorageError::InvalidField("missing PDF schema"),
+    )
 }
 
 // All callers use the same alias. Keep the original query plan on libraries

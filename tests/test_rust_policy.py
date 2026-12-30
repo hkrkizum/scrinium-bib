@@ -11,8 +11,54 @@ FFI = Path("crates/reference-word-ffi")
 
 
 class RustPolicy(unittest.TestCase):
+    def test_workspace_layout(self):
+        # A new package outside crates/ could bypass our workspace checks.
+        files = subprocess.check_output(
+            ["git", "ls-files", "--", "*Cargo.toml"], text=True
+        ).splitlines()
+        for name in files:
+            if name != "Cargo.toml":
+                self.assertEqual(Path(name).parent.parent, Path("crates"), name)
+
+        for package in ("scrinium-bib", "docx-compare", "pdf-compare"):
+            path = Path("crates", package, "Cargo.toml")
+            manifest = tomllib.loads(path.read_text(encoding="utf-8"))
+            self.assertIn("workspace", manifest)
+            self.assertEqual(manifest["package"]["name"], package)
+            if package == "scrinium-bib":
+                self.assertEqual(manifest["package"]["default-run"], package)
+                self.assertIn("library", manifest["features"]["default"])
+
+    def test_workspace_lints(self):
+        tasks = tomllib.loads(Path("mise.toml").read_text())["tasks"]
+        # A lightweight commit hook still covers every non-desktop lint.
+        required = {name for name in tasks if name.startswith("lint:")}
+        required.remove("lint:rust")
+        self.assertLessEqual(required, set(tasks["lint"]["depends"]))
+        self.assertIn("clippy:core", tasks["lint"]["depends"])
+        for prefix, flag in (
+            ("fmt:", "cargo fmt"),
+            ("clippy:", "cargo clippy --locked"),
+        ):
+            commands = [
+                line
+                for name, task in tasks.items()
+                if name.startswith(prefix)
+                for line in (
+                    [task["run"]]
+                    if isinstance(task.get("run"), str)
+                    else task.get("run", [])
+                )
+                if line.startswith(flag)
+            ]
+            for manifest in Path("crates").glob("*/Cargo.toml"):
+                if "workspace" in tomllib.loads(manifest.read_text()):
+                    self.assertTrue(
+                        any(str(manifest) in cmd for cmd in commands), manifest
+                    )
+
     def test_dbus_uses_audited_registry_dependencies(self):
-        lock = Path("tools/gpui-probe/Cargo.lock").read_text(encoding="utf-8")
+        lock = Path("crates/scrinium-bib/Cargo.lock").read_text(encoding="utf-8")
         for pkg in tomllib.loads(lock)["package"]:
             if pkg["name"] in ("zbus", "zvariant"):
                 with self.subTest(name=pkg["name"], version=pkg["version"]):
@@ -38,7 +84,7 @@ class RustPolicy(unittest.TestCase):
                 check_source(path, source)
 
     def test_no_add_in_build(self):
-        desktop = tomllib.loads(Path("tools/gpui-probe/Cargo.toml").read_text())
+        desktop = tomllib.loads(Path("crates/scrinium-bib/Cargo.toml").read_text())
         self.assertNotIn("word", desktop["features"])
         self.assertNotIn("word-preview", desktop.get("profile", {}))
         self.assertNotIn("reference-word-ffi", desktop.get("dependencies", {}))

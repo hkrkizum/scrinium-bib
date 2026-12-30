@@ -1,39 +1,16 @@
 //! Read bracketed project citations directly from a saved, unmodified DOCX or ODT.
 //! Offsets always refer to decoded UTF-8 text, never to escaped XML bytes.
 mod binding;
-pub(super) mod reading;
-mod syntax;
-mod visibility;
 
-pub use self::reading::{Emphasis, Paragraph};
-pub use self::syntax::{Syntax, valid_locator};
+pub use crate::scan::{Emphasis, Paragraph};
+pub use crate::syntax::{MAX_GROUP, MAX_MARKER_BYTES, Site, Syntax, valid_locator};
 use crate::{
-    Document, Error, Result,
-    fields::{W, kind},
-    odt,
-    package::{self, DOC, Parts},
+    Document, Format, docx,
+    model::{Error, Result},
+    odt, package,
+    scan::Scan,
 };
-use std::{ops::Range, path::Path};
-
-const BAD: Error = Error::Unsupported;
-const MAX_SITES: usize = 10_000;
-/// Maximum project references in one native Word CITATION group.
-pub const MAX_GROUP: usize = 20;
-/// Maximum UTF-8 length of one bracketed citation, including delimiters.
-pub const MAX_MARKER_BYTES: usize = 8192;
-
-/// One marker in reading order, before project resolution.
-#[derive(Debug, Clone, Eq, PartialEq)]
-pub struct Site {
-    /// Literal marker, including the brackets, without surrounding prose.
-    pub text: String,
-    /// Project aliases in the requested citation order.
-    pub keys: Vec<String>,
-    /// Page range or labeled chapter/section, only for a single citation.
-    pub page: Option<String>,
-    /// Local prefix, suffix and author suppression, never the cited page.
-    pub modifiers: reference_word::protocol::Options,
-}
+use std::path::Path;
 
 /// A manuscript snapshot with zero or more unbound sites.
 /// An incomplete preview cannot be bound to a project.
@@ -88,9 +65,9 @@ impl Draft {
             return Err(Error::Foreign);
         }
         let scan = if document.is_odt() {
-            odt::scan(&document.parts, &document.syntax, preview)?
+            odt::reading::scan(&document.parts, &document.syntax, preview)?
         } else {
-            reading::scan(&document.parts, &document.syntax, preview, &[])?
+            docx::reading::scan(&document.parts, &document.syntax, preview, &[])?
         };
         Ok(Self { document, scan })
     }
@@ -105,6 +82,7 @@ impl Draft {
     pub fn proof(&self) -> Proof {
         Proof {
             path: self.document.path.clone(),
+            format: self.document.format,
             digest: self.document.digest,
             concealed: self.scan.concealed,
         }
@@ -119,6 +97,7 @@ impl Draft {
 /// A read-only handle bound to the exact bytes of a validated draft.
 pub struct Proof {
     path: std::path::PathBuf,
+    format: Format,
     digest: [u8; 32],
     concealed: bool,
 }
@@ -134,75 +113,21 @@ impl Proof {
     /// in memory since renderers differ on Word's visibility overrides.
     pub fn read(&self) -> Result<Vec<u8>> {
         let input = package::checked_bytes(&self.path, self.digest)?;
-        if odt::filename(&self.path) {
+        if self.format == Format::Odt {
             return odt::proof(input);
         }
         if !self.concealed {
             return Ok(input);
         }
-        let mut parts = package::unpack(&input)?;
+        let mut parts = package::archive(&input)?;
+        docx::validate(&parts)?;
         drop(input);
-        mask_concealed(&mut parts)?;
-        Ok(package::encode(std::io::Cursor::new(Vec::new()), &parts)?.into_inner())
+        docx::visibility::mask_concealed(&mut parts)?;
+        Ok(package::encode(
+            std::io::Cursor::new(Vec::new()),
+            &parts,
+            self.format.stored_first(),
+        )?
+        .into_inner())
     }
-}
-
-pub(super) struct Original {
-    pub(super) parts: Parts,
-    pub(super) concealed: bool,
-}
-
-// Only renderer input is scrubbed. Word copies keep the original run properties.
-pub(super) fn mask_concealed(parts: &mut Parts) -> Result<()> {
-    let styles = visibility::Visibility::read(parts)?;
-    for (name, bytes) in parts {
-        if !package::word_xml(name) {
-            continue;
-        }
-        let text = std::str::from_utf8(bytes).map_err(|_| BAD)?;
-        let tree = package::parse(text)?;
-        let nodes = tree
-            .descendants()
-            .filter(|n| n.is_element())
-            .collect::<Vec<_>>();
-        let owners = styles.owners(&nodes);
-        let mut clean = String::new();
-        let mut start = 0;
-        for node in nodes {
-            if kind(node) == "t" && node.range().start >= start && styles.unsafe_text(node, &owners)
-            {
-                clean.push_str(&text[start..node.range().start]);
-                start = node.range().end;
-            }
-        }
-        if start != 0 {
-            clean.push_str(&text[start..]);
-            *bytes = clean.into_bytes().into();
-        }
-    }
-    Ok(())
-}
-
-#[derive(Default)]
-pub(super) struct Scan {
-    sites: Vec<Site>,
-    group_pages: std::collections::BTreeMap<usize, Vec<String>>,
-    cuts: Vec<Cut>,
-    issues: usize,
-    concealed: bool,
-}
-
-// Each cut touches exactly one source text fragment. Only the first cut of a
-// fragmented marker receives the field. Other cuts remove continuation text.
-pub(super) struct Cut {
-    pub(super) element: usize,
-    pub(super) local: Range<usize>,
-    pub(super) insert: Option<usize>,
-}
-
-pub(super) fn has_markers(doc: &Document) -> Result<bool> {
-    let saved = doc.state.saved_results(&doc.inventory, &doc.spans)?;
-    Ok(!reading::scan(&doc.parts, &doc.syntax, None, &saved)?
-        .sites
-        .is_empty())
 }

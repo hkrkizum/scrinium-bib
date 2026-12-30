@@ -3,14 +3,14 @@ edition.workspace = true
 license.workspace = true
 name              = "reference-citation"
 publish.workspace = true
-version           = "0.1.0"
+version.workspace = true
 
 [lints]
 workspace = true
 
 [dependencies]
 hayagriva        = { default-features = false, version = "=0.10.1" }
-reference-domain = { path = "../reference-domain", version = "0.1.0" }
+reference-domain = { path = "../reference-domain" }
 roxmltree        = "0.21"
 serde            = { features = ["derive"], version = "1" }
 serde_json       = "1"
@@ -21,4 +21,4 @@ time             = { features = ["parsing"], version = "0.3" }
 url              = "2"
 
 [dev-dependencies]
-reference-import = { path = "../reference-import", version = "0.1.0" }
+reference-import = { path = "../reference-import" }

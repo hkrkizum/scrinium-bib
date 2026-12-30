@@ -1,0 +1,36 @@
+[project]
+languages = ["rust"]
+name      = "reference-word"
+root      = "."
+
+[[layers]]
+allow           = ["protocol", "root"]
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "field"
+paths           = ["src/field.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain"]
+external_mode   = "opt-in"
+name            = "root"
+paths           = ["src/lib.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain", "serde"]
+external_mode   = "opt-in"
+name            = "protocol"
+paths           = ["src/protocol.rs", "src/protocol/**"]
+
+[[layers]]
+allow           = ["protocol", "root"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain", "roxmltree", "serde_json", "sha2"]
+external_mode   = "opt-in"
+name            = "xml"
+paths           = ["src/xml.rs"]

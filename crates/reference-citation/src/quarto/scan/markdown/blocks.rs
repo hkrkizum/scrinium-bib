@@ -1,6 +1,7 @@
 //! A four-space code indent is relative to an enclosing list item or quote.
 //! Keep the required prefixes, not a copy of the manuscript or an expanded AST.
 
+use crate::quarto::scan::limits::{MAX_KEY_BYTES, MAX_REFERENCES};
 use std::io::{self, ErrorKind};
 
 enum Prefix {
@@ -41,7 +42,7 @@ impl Blocks {
             matched += 1;
         }
         if let Some((marker, size)) = self.fence {
-            let count = super::run(text, marker);
+            let count = run(text, marker);
             if matched == self.stack.len()
                 && indent < 4
                 && count >= size
@@ -62,9 +63,7 @@ impl Blocks {
                 // Notes, definitions and examples use the next tab stop,
                 // independent of the marker's (possibly long) label.
                 if let Some((label, _)) = text.strip_prefix("(@").and_then(|s| s.split_once(')')) {
-                    if self.examples.len() >= super::super::MAX_REFERENCES
-                        || label.len() > super::super::MAX_KEY_BYTES
-                    {
+                    if self.examples.len() >= MAX_REFERENCES || label.len() > MAX_KEY_BYTES {
                         return Err(ErrorKind::FileTooLarge.into());
                     }
                     self.examples.insert(label.to_owned());
@@ -91,7 +90,7 @@ impl Blocks {
             return Ok(None);
         }
         if let Some(marker @ ('`' | '~')) = text.chars().next() {
-            let count = super::run(text, marker);
+            let count = run(text, marker);
             if count >= 3 && (marker == '~' || !text[count..].contains(marker)) {
                 self.fence = Some((marker, count));
                 return Ok(None);
@@ -99,12 +98,16 @@ impl Blocks {
         }
         // A heading does not start a paragraph. An immediately following
         // indented line can be code even without an intervening blank.
-        let marks = super::run(text, '#');
+        let marks = run(text, '#');
         let heading = (1..=6).contains(&marks)
             && (text.len() == marks || text[marks..].starts_with([' ', '\t']));
         self.paragraph = continued || !heading;
         Ok(Some(text))
     }
+}
+
+pub(super) fn run(text: &str, marker: char) -> usize {
+    text.chars().take_while(|&ch| ch == marker).count()
 }
 
 fn spaces(text: &str) -> (usize, &str) {

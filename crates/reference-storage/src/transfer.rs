@@ -4,121 +4,35 @@ mod copies;
 mod fields;
 mod matching;
 mod pdf;
-pub(crate) use self::pdf::PdfReview;
+mod plan;
 mod resume;
 mod target;
-pub use self::fields::{Choice, Effect, Field, Selection, Selections, fill_missing};
+
+pub use self::plan::{Action, Preview, PreviewRow, Status};
+use self::{
+    pdf::attachment_path,
+    plan::{CONFLICT, Input, digest},
+    target::read_only,
+};
+pub use reference_domain::reconcile::{Choice, Effect, Field, Selection, fill_missing};
 
 use crate::{
-    AttachmentRole, EditOutcome, Result, SqliteStore, StorageError, check_schema, insert_in,
-    replace_in,
+    AttachmentRole, Result, SqliteStore, StorageError,
+    migration::check_schema,
+    records::{insert_in, replace_in},
 };
-use reference_domain::{Bibliography, CitationKey, Reference, ReferenceId};
-use reference_import::{Format, ImportedRecord, parse};
+use reference_application::EditOutcome;
+use reference_domain::{Bibliography, CitationKey, ReferenceId};
+use reference_import::{Format, parse};
 use rusqlite::{Connection, OpenFlags, TransactionBehavior, params};
-use sha2::{Digest, Sha256};
 use std::{
     fs,
-    path::{Path, PathBuf},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
 };
 
-const CONFLICT: StorageError = StorageError::InvalidField(StorageError::STALE_IMPORT);
-
-/// Conservative outcome of matching a single source row.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Status {
-    /// No competing record or reserved key.
-    New,
-    /// Already imported or exactly identical.
-    Existing,
-    /// The same source identifier now contains a different record.
-    Changed,
-    /// Uncertain match, conflicting identifiers or repeated input.
-    Ambiguous,
-    /// Explicitly consolidated original. Never write without field approval.
-    Merged,
-    /// Already deleted. Never silently recreate it.
-    Trashed,
-    /// Incomplete bibliography.
-    Invalid,
-    /// The requested citation key is reserved.
-    KeyConflict,
-}
-
-/// Decision confirmed by the user for one preview row.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Action {
-    /// Ignore this row for now.
-    Skip,
-    /// Register a new work.
-    Insert,
-    /// Replace the displayed original, preserving the key.
-    Update,
-    /// Apply only explicitly selected fields on a verified match.
-    Reconcile,
-    /// Keep local edits and reconcile previously missing files.
-    Keep,
-    /// Explicitly register a separate publication using the proposed key.
-    Separate,
-}
-
-/// One editable decision in a read-only preview.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PreviewRow {
-    /// Original record and structured fields.
-    pub record: ImportedRecord,
-    /// Match at preview time.
-    pub status: Status,
-    /// Current bibliography for comparison.
-    pub existing: Option<Reference>,
-    /// Proposed citation key.
-    pub key: String,
-    /// Unavailable or untrusted attachment paths.
-    pub missing: usize,
-    pdfs: Vec<Option<String>>,
-    // Preserve the database match before in-file duplicate and key checks.
-    matched: Status,
-    merged: Option<(String, i64)>,
-    verified: bool,
-    associations: Option<String>,
-    origin: String,
-    fingerprint: String,
-}
-
-impl PreviewRow {
-    /// Original citation key when a user-approved consolidation is still active.
-    pub fn merged_from(&self) -> Option<&str> {
-        self.merged.as_ref().map(|(key, _)| key.as_str())
-    }
-}
-
-// Keep downloaded bytes immutable for the local confirmation pass. Applying
-// an import must neither fetch again nor depend on a temporary file.
-#[derive(Clone, Debug)]
-enum Input {
-    File(PathBuf),
-    Download(Arc<[u8]>),
-}
-
-/// A source and its target snapshot. Changes invalidate confirmation.
-#[derive(Clone, Debug)]
-pub struct Preview {
-    /// Records in input order.
-    pub rows: Vec<PreviewRow>,
-    target: target::Target,
-    input: Input,
-    format: Format,
-    source: String,
-    root: Option<PathBuf>,
-    digest: String,
-    key_template: String,
-    pdf_template: String,
-    retry: Option<resume::Continuation>,
-}
+/// Explicit selections, keyed by zero-based preview row.
+pub type Selections = std::collections::BTreeMap<usize, Selection>;
 
 /// Counters for a completed, cancelled or interrupted batch.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -159,49 +73,6 @@ pub struct Summary {
     pub missing: usize,
     /// Hash mismatches within `missing`, unknown for legacy runs.
     pub mismatched: usize,
-}
-
-fn read_only(path: &Path) -> Result<Connection> {
-    Ok(Connection::open_with_flags(
-        path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY,
-    )?)
-}
-
-fn digest(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
-
-fn format_name(format: Format) -> &'static str {
-    match format {
-        Format::Nbib => "nbib",
-        Format::Ris => "ris",
-        Format::EndNoteXml => "endnote",
-        Format::BibTex => "bibtex",
-    }
-}
-
-// EndNote encodes managed PDF filenames as internal-pdf://folder/name.pdf.
-// Decode before the attachment boundary checks for path traversal.
-fn attachment_path(input: &str) -> Option<PathBuf> {
-    let Some(s) = input.strip_prefix("internal-pdf://") else {
-        return Some(input.into());
-    };
-    let mut bytes = Vec::new();
-    let mut iter = s.bytes();
-    while let Some(b) = iter.next() {
-        if b == b'%' {
-            let a = char::from(iter.next()?).to_digit(16)?;
-            let b = char::from(iter.next()?).to_digit(16)?;
-            bytes.push((a * 16 + b) as u8);
-        } else {
-            bytes.push(b)
-        }
-    }
-    Some(String::from_utf8(bytes).ok()?.into())
 }
 
 /// Parse, validate and compare without updating the source or destination.
@@ -266,8 +137,9 @@ fn preview_input(
     key_template: &str,
     pdf_template: &str,
 ) -> Result<Preview> {
-    if !key_template.is_empty() && !crate::naming::valid_key_template(key_template)
-        || !pdf_template.is_empty() && !crate::naming::valid_pdf_template(pdf_template)
+    if !key_template.is_empty() && !reference_application::naming::valid_key_template(key_template)
+        || !pdf_template.is_empty()
+            && !reference_application::naming::valid_pdf_template(pdf_template)
     {
         return Err(StorageError::InvalidField("naming template"));
     }
@@ -623,10 +495,13 @@ pub fn apply_with_fields(
                         root,
                         relative,
                         role,
-                        Some(&PdfReview {
-                            plan,
+                        Some(&crate::attachments::Approval {
+                            approved: r.pdfs.get(i).ok_or(CONFLICT)?.as_deref(),
+                            prior: plan.prior_copy(n, i),
+                            check_target: &|tx| plan.target.check(tx),
                             row: n,
                             slot: i,
+                            template: &plan.pdf_template,
                             cancel,
                         }),
                     ) {

@@ -24,7 +24,7 @@ def validate_tag(tag, version, sha, merge_base):
         not re.fullmatch(r"\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?", version)
         or tag != f"v{version}"
     ):
-        raise ValueError("Tag does not match the dist-workspace.toml release version")
+        raise ValueError("Tag does not match the workspace release version")
     if merge_base != sha:
         raise ValueError("Tag commit is not on main")
 
@@ -100,9 +100,9 @@ def main():
     if os.environ["GITHUB_EVENT_NAME"] == "push":
         mode = "release"
         sha = os.environ["GITHUB_SHA"]
-        version = tomllib.loads(
-            Path("dist-workspace.toml").read_text(encoding="utf-8")
-        )["package"]["version"]
+        version = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8"))[
+            "workspace"
+        ]["package"]["version"]
         base = api(f"repos/{repo}/compare/{sha}...main")["merge_base_commit"]["sha"]
         validate_tag(os.environ["GITHUB_REF_NAME"], version, sha, base)
     else:

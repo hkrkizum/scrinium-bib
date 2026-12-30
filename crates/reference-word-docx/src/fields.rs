@@ -1,13 +1,13 @@
 //! Keep the original XML outside the checked field intervals.
 use crate::{
-    Error, Field, Inventory, Rendered, Result, Run,
-    package::{self, DOC, Parts},
+    docx::{DOC, W, kind, word_xml},
+    model::{Error, Field, Inventory, Rendered, Result, Run},
+    package::{self, Parts, escape},
 };
 use reference_word::field::Citation;
 use roxmltree::Node;
 use std::ops::Range;
 
-pub(super) const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const BAD: Error = Error::Unsupported;
 
 pub(super) struct Span {
@@ -16,14 +16,6 @@ pub(super) struct Span {
     lock: (Range<usize>, String),
     pub(super) citation: Option<usize>,
     control: Option<[Range<usize>; 2]>,
-}
-
-pub(super) fn kind<'a>(node: Node<'a, 'a>) -> &'a str {
-    if node.tag_name().namespace() == Some(W) {
-        node.tag_name().name()
-    } else {
-        ""
-    }
 }
 
 fn run<'a>(node: Node<'a, 'a>) -> Result<Node<'a, 'a>> {
@@ -160,7 +152,7 @@ fn control(begin: Node<'_, '_>, bibliography: bool) -> Result<Option<[Range<usiz
 
 pub(super) fn scan(parts: &Parts, info: &mut Inventory) -> Result<Vec<Span>> {
     let mut spans = vec![];
-    for path in parts.keys().filter(|p| package::word_xml(p)) {
+    for path in parts.keys().filter(|p| word_xml(p)) {
         let xml = package::text(parts, path)?;
         let doc = package::parse(xml)?;
         if path == DOC
@@ -309,14 +301,6 @@ pub(super) fn scan(parts: &Parts, info: &mut Inventory) -> Result<Vec<Span>> {
         }
     }
     Ok(spans)
-}
-
-pub(super) fn escape(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('\r', "&#13;")
 }
 
 fn emit(out: &mut String, line: &[Run]) -> Result<()> {

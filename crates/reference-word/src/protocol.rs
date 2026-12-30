@@ -2,20 +2,12 @@
 
 mod details;
 
-use self::details::Details;
-use reference_domain::{Author, Reference, ReferenceKind};
+use self::details::{Details, text};
+use reference_domain::{Author, Reference, ReferenceKind, public_link};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 const INVALID: &str = "Invalid Word source or field options";
-
-fn text(value: &str) -> bool {
-    !value.trim().is_empty()
-        && value.len() <= 16384
-        && !value
-            .chars()
-            .any(|c| c.is_control() || matches!(c, '\u{fffe}' | '\u{ffff}'))
-}
 
 /// Public native fields and the additional public data needed by CSL.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -153,7 +145,7 @@ impl Work {
                 Author::Organization(name) => work.authors.push((name.clone(), String::new())),
             }
         }
-        work.details = Details::collect(&work, b);
+        work.details = Details::collect(b, work.native_kind(), work.container().is_some());
         work.validate()?;
         Ok((work, conflict))
     }
@@ -180,7 +172,9 @@ impl Work {
                         Some(Link::Resolver(_)) => true,
                     }
             })
-            || !self.details.valid(self)
+            || !self
+                .details
+                .valid(&self.authors, self.container().is_some())
             || self.authors.len() > 1000
             || self
                 .authors
@@ -221,11 +215,23 @@ fn links(b: &reference_domain::Bibliography) -> (Option<&str>, Option<&str>, boo
             conflict = true;
             continue;
         }
-        match link(f.value.trim()) {
+        let value = f.value.trim();
+        match classify(value) {
             Some(Link::Publisher(url)) if publisher.is_none() => publisher = Some(url),
             Some(Link::Resolver(doi)) => {
-                conflict |= explicit.is_some_and(|value| !value.eq_ignore_ascii_case(doi));
-                resolver.get_or_insert(doi);
+                conflict |= public_link::resolver_conflicts(explicit, doi);
+                if identifier(doi) == Some(doi) {
+                    resolver.get_or_insert(doi);
+                }
+            }
+            // A rejected parameter (e.g. an email address) must not hide
+            // an otherwise recognisable DOI conflict or become exportable.
+            None => {
+                if let Some((base, _)) = value.split_once(['?', '#'])
+                    && let Some(Link::Resolver(path)) = classify(base)
+                {
+                    conflict |= public_link::resolver_conflicts(explicit, path);
+                }
             }
             _ => {}
         }
@@ -239,20 +245,7 @@ fn links(b: &reference_domain::Bibliography) -> (Option<&str>, Option<&str>, boo
 }
 
 fn identifier(value: &str) -> Option<&str> {
-    let value = value.trim();
-    let doi = [
-        "https://doi.org/",
-        "http://doi.org/",
-        "https://dx.doi.org/",
-        "http://dx.doi.org/",
-        "doi:",
-    ]
-    .into_iter()
-    .find_map(|prefix| {
-        let (head, tail) = value.split_at_checked(prefix.len())?;
-        head.eq_ignore_ascii_case(prefix).then(|| tail.trim())
-    })
-    .unwrap_or(value);
+    let doi = public_link::bare_doi(value);
     let (registry, suffix) = doi.strip_prefix("10.")?.split_once('/')?;
     if doi.len() > 16384 - "https://doi.org/".len()
         || !(4..=9).contains(&registry.len())
@@ -307,6 +300,15 @@ enum Link<'a> {
 // Accept ordinary public HTTP(S) links only. A malformed resolver is never
 // treated as an unrelated publisher link, even if it contains a query string.
 fn link(value: &str) -> Option<Link<'_>> {
+    match classify(value)? {
+        Link::Resolver(path) if identifier(path) != Some(path) => None,
+        accepted => Some(accepted),
+    }
+}
+
+// Preserve the complete path for conflict checks before applying native
+// Word's more restrictive rules for embedding a DOI as a link.
+fn classify(value: &str) -> Option<Link<'_>> {
     let (scheme, rest) = value.split_once("://")?;
     if !(scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http"))
         || !text(value)
@@ -337,9 +339,9 @@ fn link(value: &str) -> Option<Link<'_>> {
     {
         return None;
     }
-    if host.eq_ignore_ascii_case("doi.org") || host.eq_ignore_ascii_case("dx.doi.org") {
+    if public_link::is_doi_resolver(host) {
         let path = rest.strip_prefix(authority)?.strip_prefix('/')?;
-        return (identifier(path) == Some(path)).then_some(Link::Resolver(path));
+        return Some(Link::Resolver(path));
     }
     Some(Link::Publisher(value))
 }

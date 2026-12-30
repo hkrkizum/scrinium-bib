@@ -1,5 +1,5 @@
 //! Reconstruct the selectable text layer in PDF content-stream order.
-use crate::{Error, Glyph};
+use crate::types::{Error, Glyph};
 use hayro::hayro_interpret::font::{Glyph as FontGlyph, GlyphRun, OutlineGlyph};
 use hayro::hayro_interpret::hayro_cmap::{BfString, WritingMode};
 use hayro::hayro_interpret::util::TransformExt;
@@ -33,7 +33,7 @@ pub fn extract(page: &Page<'_>, size: (u32, u32)) -> Result<Vec<Glyph>, Error> {
         Rect::new(0., 0., width, height),
         &InterpreterCache::new(),
         page.xref(),
-        crate::settings(),
+        crate::fonts::settings(),
     );
     let mut device = TextDevice {
         layout: Layout::new(size),

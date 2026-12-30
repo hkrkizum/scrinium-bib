@@ -26,7 +26,7 @@ class Scope(unittest.TestCase):
         for file in [
             "crates/reference-domain/src/lib.rs",
             "crates/reference-storage/src/advanced.rs",
-            "tools/gpui-probe/src/bin/library/main.rs",
+            "crates/scrinium-bib/src/main.rs",
             "crates/reference-pdf/src/lib.rs",
             "tests/test_word_drafts.py",
             "crates/reference-word-docx/src/draft.rs",
@@ -37,16 +37,33 @@ class Scope(unittest.TestCase):
                     "desktop",
                 )
 
+    def test_comparisons_do_not_package_the_application(self):
+        for path in [
+            "crates/docx-compare/src/bin/wordcraft.rs",
+            "crates/pdf-compare/test-pdfium.nu",
+            "crates/docx-compare/test_compare.py",
+            "crates/pdf-compare/Cargo.lock",
+        ]:
+            with self.subTest(path=path):
+                self.assertEqual(classify([path, "README.md"]), "compare")
+                self.assertEqual(
+                    classify([path, "crates/reference-cli/src/main.rs"]), "compare"
+                )
+                gui = "crates/scrinium-bib/src/main.rs"
+                self.assertEqual(classify([gui, path]), "desktop")
+                self.assertEqual(classify([path, gui]), "desktop")
+                self.assertEqual(classify([path, "Cargo.toml"]), "full")
+
     def test_uncertain_changes_require_all_platforms(self):
         self.assertEqual(classify([]), "full")
         for file in [
-            "tools/gpui-probe/Cargo.lock",
+            "crates/scrinium-bib/Cargo.lock",
             "Cargo.toml",
             "flake.nix",
             "tests/test_distribution.py",
             "crates/reference-domain/build.rs",
-            "tools/gpui-probe/build.rs",
-            "tools/gpui-probe/src/manifest.xml",
+            "crates/scrinium-bib/build.rs",
+            "crates/scrinium-bib/src/manifest.xml",
             "docs/other.py",
             "tests/test_linux_startup.py",
             ".github/actions/setup/action.yml",

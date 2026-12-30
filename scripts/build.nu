@@ -148,7 +148,7 @@ def main [
     }
 
     let manifest = if $library {
-        ["--manifest-path" tools/gpui-probe/Cargo.toml "--features" library]
+        ["--manifest-path" crates/scrinium-bib/Cargo.toml "--features" library]
     } else {
         []
     }

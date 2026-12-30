@@ -3,6 +3,36 @@
 import time
 
 
+def open_panel(desktop, toolbar, y, region, description):
+    from test_writing_e2e import wait_for_control
+
+    # A closing sheet and its successor can both have text in this region.
+    # Require a launch followed by two matching samples of the new control.
+    retry_after = None
+
+    def sample():
+        nonlocal retry_after
+        shade = desktop.toolbar_background()
+        if shade != toolbar:
+            if retry_after is not None:
+                pixels = desktop.pixels(*region)
+                if min(pixels) < 90:
+                    return shade, pixels
+            return None
+        # Sampling the launcher takes a separate screenshot. Check the overlay
+        # again before clicking so a delayed dialog never receives the retry.
+        if (
+            (retry_after is None or time.monotonic() >= retry_after)
+            and min(desktop.pixels(1370, y - 7, 64, 14)) < 100
+            and desktop.toolbar_background() == toolbar
+        ):
+            desktop.click(1390, y)
+            retry_after = time.monotonic() + 1
+        return None
+
+    wait_for_control(desktop, description, sample)
+
+
 def exercise_scan(desktop, bibliography):
     folder = bibliography.parent
     before = bibliography.read_bytes()
@@ -22,30 +52,8 @@ def exercise_scan(desktop, bibliography):
         # warning, not orange subpixel antialiasing on a filename.
         return any(red - green > 125 for red, green in zip(rgb[::3], rgb[1::3]))
 
-    def open_panel(y, ready, description):
-        # A closing overlay can still receive pointer events after the first
-        # undimmed frame. Only retry the launcher on the project tab, never
-        # inside the next dialog or after entering text.
-        retry_after = 0.0
-
-        def opened():
-            nonlocal retry_after
-            if desktop.toolbar_background() != toolbar:
-                return ready()
-            if (
-                time.monotonic() >= retry_after
-                and min(desktop.pixels(1370, y - 7, 64, 14)) < 100
-            ):
-                desktop.click(1390, y)
-                retry_after = time.monotonic() + 1
-            return False
-
-        desktop.wait(description, opened)
-
     def scan(paths):
-        open_panel(
-            181, lambda: min(desktop.pixels(435, 367, 120, 14)) < 90, "chapter input"
-        )
+        open_panel(desktop, toolbar, 181, (435, 367, 120, 14), "chapter input")
         desktop.copy(paths)
         desktop.key("ctrl+a", "ctrl+v")
         desktop.wait(
@@ -84,9 +92,7 @@ def exercise_scan(desktop, bibliography):
     copy_row(467, "ridge")
     dismiss()
 
-    open_panel(
-        211, lambda: min(desktop.pixels(440, 353, 80, 15)) < 90, "repair candidates"
-    )
+    open_panel(desktop, toolbar, 211, (440, 353, 80, 15), "repair candidates")
     desktop.click(482, 360)
     desktop.wait("lookup result", lambda: min(desktop.pixels(1098, 346, 64, 15)) < 90)
     desktop.click(500, 291)

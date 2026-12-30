@@ -1,0 +1,363 @@
+use super::*;
+use crate::services::samples::samples;
+use reference_application::Library;
+use reference_citation::quarto::Format;
+
+type Test = Result<(), Box<dyn std::error::Error>>;
+
+#[test]
+fn replacing_the_database_at_the_same_path_never_inherits_export_consent() -> Test {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let path = dir.path().join("original.json");
+    let mut library = Library::new(SqliteStore::open(&db)?);
+    let mut b = samples(None)?[0].bibliography.clone();
+    let first = library.register("alpha", &b)?;
+    drop(library);
+    let works = SqliteStore::read_selection(&db, &[first])?;
+    let export = quarto::prepare(&works)?;
+    export.save(&path)?;
+    let set = Registry::at(dir.path(), &db)?;
+    let link = set.track(&path, Source::Fixed(vec![first.0]), &works, &export)?;
+    assert_eq!(SqliteStore::enable_tracked_exports(&db)?, link.instance);
+    let backup = dir.path().join("backup");
+    SqliteStore::open_existing(&db)?.backup_to(&backup)?;
+    assert_eq!(SqliteStore::export_identity(&db)?, link.instance);
+    fs::rename(&db, dir.path().join("old.sqlite3"))?;
+    let mut other = Library::new(SqliteStore::open(&db)?);
+    b.title = "Other library with the same key".into();
+    assert_eq!(other.register("alpha", &b)?, first);
+    drop(other);
+    let reopened = Registry::at(dir.path(), &db)?;
+    assert_eq!(reopened.run(&link, None), Err(LIBRARY));
+    assert_ne!(SqliteStore::enable_tracked_exports(&db)?, link.instance);
+    assert_eq!(reopened.run(&link, None), Err(LIBRARY));
+    assert_eq!(fs::read_to_string(&path)?, export.content());
+
+    let restored = SqliteStore::restore_from(&backup, dir.path().join("recovered"))?;
+    fs::copy(restored.database, &db)?;
+    Library::new(SqliteStore::open_existing(&db)?).edit(&works[0], &b)?;
+    assert_eq!(reopened.run(&link, None), Err(LIBRARY));
+    assert_eq!(fs::read_to_string(&path)?, export.content());
+    reopened.stop(&link)?;
+    Ok(())
+}
+
+#[test]
+fn updates_require_registration_and_never_resume_after_stop() -> Test {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let path = dir.path().join("paper.bib");
+    let mut library = Library::new(SqliteStore::open(&db)?);
+    let set = Registry::at(dir.path(), &db)?;
+    let first = library.register("alpha", &samples(None)?[0].bibliography)?;
+    let works = SqliteStore::read_selection(&db, &[first])?;
+    let export = quarto::prepare_as(&works, Format::BibLaTex)?;
+    export.save(&path)?;
+    assert!(set.list()?.is_empty());
+    let link = set.track(&path, Source::Fixed(vec![first.0]), &works, &export)?;
+    assert_eq!(set.list()?.as_slice(), std::slice::from_ref(&link));
+    assert!(
+        set.track(&path, Source::Fixed(vec![first.0]), &works, &export)
+            .is_err()
+    );
+    let mut b = works[0].bibliography.clone();
+    b.title = "Important correction".into();
+    library.edit(&works[0], &b)?;
+    assert_eq!(set.run(&link, None)?, Status::Updated);
+    assert!(fs::read_to_string(&path)?.contains("Important correction"));
+    let current = set.list()?.remove(0);
+    assert_eq!(set.run(&current, None)?, Status::Same);
+    assert!(set.stop(&link).is_err());
+    set.stop(&current)?;
+    assert!(set.list()?.is_empty());
+    assert!(set.run(&current, None).is_err());
+    assert!(path.is_file());
+    Ok(())
+}
+
+#[test]
+fn deletion_needs_confirmation_for_the_exact_reviewed_snapshot() -> Test {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let path = dir.path().join("paper.json");
+    let mut library = Library::new(SqliteStore::open(&db)?);
+    let set = Registry::at(dir.path(), &db)?;
+    let b = samples(None)?[0].bibliography.clone();
+    let a = library.register("alpha", &b)?;
+    let z = library.register("beta", &b)?;
+    let rows = SqliteStore::read_selection(&db, &[a, z])?;
+    let export = quarto::prepare(&rows)?;
+    export.save(&path)?;
+    let mut paper = crate::services::papers::sample_paper();
+    let id = crate::services::papers::new_identity()?;
+    paper.identity = Some(id.clone());
+    paper.entries[0].id = a.0;
+    paper.entries[0].key = "alpha".into();
+    let mut more = paper.entries[0].clone();
+    more.id = z.0;
+    more.key = "beta".into();
+    paper.entries.push(more);
+    config::update_library(&db, |s| {
+        s.papers.insert("A".into(), paper.clone());
+        Ok(())
+    })?;
+    let link = set.track(&path, Source::Paper(id), &rows, &export)?;
+    paper.entries.pop();
+    config::update_library(&db, |s| {
+        s.papers.insert("A".into(), paper.clone());
+        Ok(())
+    })?;
+    let Status::Review { digest, removed } = set.run(&link, None)? else {
+        return Err("no review".into());
+    };
+    assert_eq!(removed, ["beta"]);
+    assert_eq!(fs::read_to_string(&path)?, export.content());
+    let mut changed = b;
+    changed.title = "New revision".into();
+    library.edit(&rows[0], &changed)?;
+    let Status::Review { digest, .. } = set.run(&link, Some(&digest))? else {
+        return Err("stale review accepted".into());
+    };
+    assert_eq!(set.run(&link, Some(&digest))?, Status::Updated);
+    let latest = set.list()?.remove(0);
+    paper.identity = Some(crate::services::papers::new_identity()?);
+    config::update_library(&db, |s| {
+        s.papers.insert("A".into(), paper);
+        Ok(())
+    })?;
+    assert!(set.run(&latest, None).is_err());
+    assert!(!fs::read_to_string(&path)?.contains("beta"));
+    Ok(())
+}
+
+#[test]
+fn modified_missing_or_failed_destinations_preserve_the_previous_file() -> Test {
+    let dir = tempfile::tempdir()?;
+    let dest = dir.path().join("refs.json");
+    let expected = digest(b"before");
+    fs::write(&dest, "before")?;
+    let failed = replace(&dest, &expected, |temp| {
+        temp.write_all(b"partial")?;
+        Err(io::ErrorKind::StorageFull.into())
+    });
+    assert!(failed.is_err());
+    assert_eq!(fs::read(&dest)?, b"before");
+    assert_eq!(
+        replace(&dest, &expected, |temp| {
+            temp.write_all(b"next")?;
+            fs::write(&dest, "concurrent editor")
+        }),
+        Err("sync-external")
+    );
+    assert_eq!(fs::read(&dest)?, b"concurrent editor");
+    fs::remove_file(&dest)?;
+    assert_eq!(replace(&dest, &expected, |_| Ok(())), Err("sync-external"));
+    assert!(!dest.exists());
+    Ok(())
+}
+
+#[test]
+fn tracked_search_follows_rename_and_additions_but_refuses_a_recreated_name() -> Test {
+    use crate::{
+        contracts::{Query, Scope, SearchField},
+        policy::Filters,
+    };
+    use reference_application::{PdfFilter, SearchSort};
+
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("library.sqlite3");
+    let dest = tmp.path().join("sources.json");
+    let mut app = Library::new(SqliteStore::open(&db)?);
+    let registry = Registry::at(tmp.path(), &db)?;
+    let mut b = samples(None)?[0].bibliography.clone();
+    b.title = "Review one".into();
+    let first = app.register("alpha", &b)?;
+    let rows = SqliteStore::read_selection(&db, &[first])?;
+    let export = quarto::prepare(&rows)?;
+    let id = crate::services::papers::new_identity()?;
+    config::update_library(&db, |cfg| {
+        cfg.searches.insert("A".into(), "title:review".into());
+        cfg.search_ids.insert("A".into(), id.clone());
+        Ok(())
+    })?;
+    let query = Query {
+        field: SearchField::Advanced,
+        term: String::new(),
+        scope: Scope::All,
+        sort: SearchSort::Registration,
+        pdf: PdfFilter::All,
+        limit: 50,
+        offset: 0,
+        generation: 0,
+    };
+    let origin = Origin::NamedSearch {
+        id: id.clone(),
+        name: "A".into(),
+        filters: Filters::capture(&query, None)?,
+    };
+    export.save(&dest)?;
+    let link = registry.track(&dest, Source::Live(origin), &rows, &export)?;
+    config::update_library(&db, |cfg| {
+        cfg.searches.insert("B".into(), "title:review".into());
+        cfg.search_ids.remove("A");
+        cfg.search_ids.insert("B".into(), id);
+        cfg.search_ids
+            .insert("A".into(), crate::services::papers::new_identity()?);
+        cfg.searches.insert("A".into(), "title:other".into());
+        Ok(())
+    })?;
+    b.title = "Review two".into();
+    app.register("beta", &b)?;
+    assert_eq!(registry.run(&link, None)?, Status::Updated);
+    assert_eq!(registry.list()?[0].keys, ["alpha", "beta"]);
+    config::update_library(&db, |cfg| {
+        cfg.search_ids
+            .insert("B".into(), crate::services::papers::new_identity()?);
+        Ok(())
+    })?;
+    assert_eq!(registry.run(&registry.list()?[0], None), Err(SOURCE));
+    Ok(())
+}
+
+#[test]
+fn an_existing_unicode_export_needs_approval_before_switching_to_an_alias() -> Test {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let path = dir.path().join("legacy.json");
+    let mut library = Library::new(SqliteStore::open(&db)?);
+    let old = "\u{5c71}\u{7530}2024";
+    let first = library.register(old, &samples(None)?[0].bibliography)?;
+    let set = Registry::at(dir.path(), &db)?;
+    let original = format!(r#"[{{"id":"{old}"}}]"#);
+    fs::write(&path, &original)?;
+    let link = Link {
+        instance: SqliteStore::enable_tracked_exports(&db)?,
+        path: path.canonicalize()?,
+        source: Source::Fixed(vec![first.0]),
+        format: Format::CslJson,
+        digest: digest(original.as_bytes()),
+        keys: vec![old.into()],
+        waiting: None,
+    };
+    set.edit(|links| {
+        links.push(link.clone());
+        Ok(())
+    })?;
+    let Status::Review { digest, removed } = set.run(&link, None)? else {
+        return Err("replacing a published key requires confirmation".into());
+    };
+    assert_eq!(removed, [old]);
+    assert_eq!(fs::read_to_string(&path)?, original);
+    assert_eq!(set.run(&link, Some(&digest))?, Status::Updated);
+    assert_eq!(set.list()?[0].keys, ["q266d8055c0b1dd795"]);
+    assert!(fs::read_to_string(&path)?.contains("q266d8055c0b1dd795"));
+    Ok(())
+}
+
+#[test]
+fn interrupted_tracking_recovers_only_the_exact_new_bibliography() -> Test {
+    for version in ["old", "new", "external", "other-link", "offline"] {
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("library.sqlite3");
+        let path = dir.path().join("tracked.json");
+        let mut library = Library::new(SqliteStore::open(&db)?);
+        let first = library.register("alpha", &samples(None)?[0].bibliography)?;
+        let works = SqliteStore::read_selection(&db, &[first])?;
+        let export = quarto::prepare(&works)?;
+        export.save(&path)?;
+        let registry = Registry::at(dir.path(), &db)?;
+        let old = registry.track(&path, Source::Fixed(vec![first.0]), &works, &export)?;
+        let mut next = old.clone();
+        next.digest = digest(b"new output");
+        next.keys = vec!["revised".into()];
+        if version == "other-link" {
+            next.source = Source::Fixed(vec![first.0 + 1]);
+        }
+        // Crash after staging the new tracking file, on either side of persist.
+        let pending = registry.file.with_extension("pending");
+        fs::write(&pending, serde_json::to_vec(&[&next])?)?;
+        match version {
+            "old" => {}
+            "external" => fs::write(&path, b"author edits")?,
+            _ => fs::write(&path, b"new output")?,
+        }
+        let content = fs::read(&path)?;
+        let restarted = Registry::at(dir.path(), &db)?;
+        if version == "offline" {
+            fs::remove_file(&path)?;
+            let suspended = restarted.list()?;
+            assert!(suspended[0].waiting.is_some());
+            assert_eq!(restarted.run(&suspended[0], None), Err("repair36-waiting"));
+            assert!(!pending.exists());
+            fs::write(&path, &content)?;
+        }
+        if version == "other-link" {
+            assert_eq!(restarted.list(), Err(LOCAL));
+        } else {
+            let expected = if matches!(version, "new" | "offline") {
+                next
+            } else {
+                old
+            };
+            assert_eq!(restarted.list()?, std::slice::from_ref(&expected));
+            assert!(!pending.exists());
+            assert_eq!(restarted.list()?, std::slice::from_ref(&expected));
+            if version == "external" {
+                assert_eq!(restarted.run(&expected, None), Err(EXTERNAL));
+            }
+        }
+        assert_eq!(fs::read(&path)?, content);
+    }
+    Ok(())
+}
+
+#[test]
+fn offline_pending_export_does_not_block_another_update_or_stop() -> Test {
+    for version in ["old", "new", "external"] {
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("library.sqlite3");
+        let mut library = Library::new(SqliteStore::open(&db)?);
+        let first = library.register("alpha", &samples(None)?[0].bibliography)?;
+        let works = SqliteStore::read_selection(&db, &[first])?;
+        let export = quarto::prepare(&works)?;
+        let set = Registry::at(dir.path(), &db)?;
+        let register = |name: &str| -> Result<Link, Box<dyn std::error::Error>> {
+            let path = dir.path().join(name);
+            export.save(&path)?;
+            Ok(set.track(&path, Source::Fixed(vec![first.0]), &works, &export)?)
+        };
+        let a = register("a.json")?;
+        let b = register("b.json")?;
+        let mut next = a.clone();
+        next.digest = digest(b"new");
+        fs::write(
+            set.file.with_extension("pending"),
+            serde_json::to_vec(&[&next, &b])?,
+        )?;
+        fs::remove_file(&a.path)?;
+        let mut changed = works[0].bibliography.clone();
+        changed.title = "New title".into();
+        library.edit(&works[0], &changed)?;
+        assert_eq!(set.list()?.len(), 2);
+        assert_eq!(set.run(&b, None)?, Status::Updated);
+        set.stop(&set.list()?[1])?;
+        assert!(!a.path.exists());
+        let text = if version == "old" {
+            export.content()
+        } else {
+            version
+        };
+        fs::write(&a.path, text)?;
+        let reopened = Registry::at(dir.path(), &db)?;
+        assert_eq!(
+            reopened.list()?,
+            vec![if version == "new" { next } else { a.clone() }]
+        );
+        if version == "external" {
+            assert_eq!(reopened.run(&a, None), Err(EXTERNAL));
+        }
+        assert_eq!(fs::read_to_string(&a.path)?, text);
+    }
+    Ok(())
+}

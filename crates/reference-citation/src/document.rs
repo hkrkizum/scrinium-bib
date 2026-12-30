@@ -63,17 +63,15 @@ pub fn render(
         |item| item.id,
     )
     .ok_or(Error::InvalidSite)?;
-    let result = engine::render_sites(style, locale, sources, &plan.groups, sites)?;
+    let suppress_author: Vec<_> = sites.iter().map(|site| site.suppress_author).collect();
+    let engine::Checked::Complete(result) =
+        engine::render_sites(style, locale, sources, &plan.groups, &suppress_author)?
+    else {
+        return Err(Error::HiddenPage);
+    };
     // CSL may sort the entries but must still emit one per distinct work.
     if result.bibliography_ids.len() != plan.first_use.len() {
         return Err(Error::InvalidSite);
-    }
-    if result
-        .warnings
-        .iter()
-        .any(|w| w.message == engine::HIDDEN_PAGE)
-    {
-        return Err(Error::HiddenPage);
     }
     let citations = sites
         .iter()

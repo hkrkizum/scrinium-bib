@@ -1,8 +1,8 @@
 //! A reviewed destination binds the SQLite lineage and the actual file.
 //! A copied database can have exactly the same rows and lineage.
-use super::{Preview, Result, read_only};
-use crate::{StorageError::ImportTargetChanged, backup::retention};
-use rusqlite::{Connection, Transaction};
+use crate::Result;
+use crate::{StorageError::ImportTargetChanged, lineage};
+use rusqlite::{Connection, OpenFlags, Transaction};
 use std::path::{Path, PathBuf};
 
 #[cfg(unix)]
@@ -34,7 +34,7 @@ pub(super) struct Target {
 }
 
 fn lineage(db: &Connection) -> Result<String> {
-    retention::existing(db)?.ok_or(ImportTargetChanged)
+    lineage::existing(db)?.ok_or(ImportTargetChanged)
 }
 
 impl Target {
@@ -68,13 +68,9 @@ impl Target {
     }
 }
 
-impl Preview {
-    /// Check the destination read-only before any pre-import backup.
-    /// Apply independently checks again on the actual write connection.
-    pub fn check_destination(&self, path: &Path) -> Result<()> {
-        self.target.check_file(path)?;
-        let mut db = read_only(path)?;
-        let tx = db.transaction()?;
-        self.target.check(&tx)
-    }
+pub(super) fn read_only(path: &Path) -> Result<Connection> {
+    Ok(Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?)
 }

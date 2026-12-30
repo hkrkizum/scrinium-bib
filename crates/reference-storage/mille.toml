@@ -1,0 +1,300 @@
+[project]
+languages = ["rust"]
+name      = "reference-storage"
+root      = "."
+
+[[layers]]
+allow           = ["index", "predicates", "store"]
+dependency_mode = "opt-in"
+external_allow  = ["regex", "rusqlite", "tempfile"]
+external_mode   = "opt-in"
+name            = "advanced"
+paths           = ["src/advanced.rs", "src/advanced/**"]
+
+[[layers]]
+allow = ["migration", "naming", "schema", "store", "writers"]
+dependency_mode = "opt-in"
+external_allow = ["reference_domain", "rusqlite", "sha2", "tempfile", "time"]
+external_mode = "opt-in"
+name = "attachments"
+paths = [
+  "src/attachments.rs",
+  "src/attachments/audit.rs",
+  "src/attachments/missing.rs",
+  "src/attachments/paths.rs",
+  "src/attachments/records.rs",
+  "src/attachments/relink.rs",
+  "src/attachments/retire.rs",
+  "src/attachments/staging.rs",
+]
+
+[[layers]]
+allow = ["attachments", "exports", "lineage", "migration", "store"]
+dependency_mode = "opt-in"
+external_allow = [
+  "rusqlite",
+  "serde",
+  "serde_json",
+  "sha2",
+  "tempfile",
+  "time",
+  "unicode_normalization",
+  "zip",
+]
+external_mode = "opt-in"
+name = "backup"
+paths = ["src/backup.rs", "src/backup/**"]
+
+[[layers]]
+allow           = ["attachments", "index", "migration", "store", "writers"]
+dependency_mode = "opt-in"
+external_allow  = ["rusqlite"]
+external_mode   = "opt-in"
+name            = "connection"
+paths           = ["src/connection.rs"]
+
+[[layers]]
+allow = [
+  "attachments",
+  "index",
+  "migration",
+  "records",
+  "schema",
+  "store",
+  "writers",
+]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_application",
+  "reference_domain",
+  "rusqlite",
+  "sha2",
+]
+external_mode = "opt-in"
+name = "duplicates"
+paths = ["src/duplicates.rs", "src/duplicates/**"]
+
+[[layers]]
+allow           = ["index", "migration", "store", "writers"]
+dependency_mode = "opt-in"
+external_allow  = ["rusqlite"]
+external_mode   = "opt-in"
+name            = "exports"
+paths           = ["src/exports.rs"]
+
+[[layers]]
+allow           = ["schema", "sort_keys", "store"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_application", "reference_domain", "rusqlite"]
+external_mode   = "opt-in"
+name            = "index"
+paths           = ["src/index.rs"]
+
+[[layers]]
+allow           = ["migration", "store", "writers"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_application", "reference_domain", "rusqlite"]
+external_mode   = "opt-in"
+name            = "labels"
+paths           = ["src/labels.rs"]
+
+[[layers]]
+allow           = ["attachments", "backup", "store"]
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "root"
+paths           = ["src/lib.rs"]
+
+[[layers]]
+allow           = ["schema", "store"]
+dependency_mode = "opt-in"
+external_allow  = ["rusqlite"]
+external_mode   = "opt-in"
+name            = "lineage"
+paths           = ["src/lineage.rs"]
+
+[[layers]]
+allow           = ["store"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain", "rusqlite"]
+external_mode   = "opt-in"
+name            = "metadata"
+paths           = ["src/metadata.rs"]
+
+[[layers]]
+allow           = ["index", "lineage", "schema", "sort_keys", "store"]
+dependency_mode = "opt-in"
+external_allow  = ["rusqlite", "tempfile"]
+external_mode   = "opt-in"
+name            = "migration"
+paths           = ["src/migration.rs"]
+
+[[layers]]
+allow = ["records", "store"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_application",
+  "reference_domain",
+  "rusqlite",
+]
+external_mode = "opt-in"
+name = "naming"
+paths = ["src/naming.rs"]
+
+[[layers]]
+allow           = ["store"]
+dependency_mode = "opt-in"
+external_allow  = ["rusqlite"]
+external_mode   = "opt-in"
+name            = "predicates"
+paths           = ["src/predicates.rs"]
+
+[[layers]]
+allow           = ["index", "metadata", "migration", "store", "writers"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_application", "reference_domain", "rusqlite"]
+external_mode   = "opt-in"
+name            = "records"
+paths           = ["src/records.rs"]
+
+[[layers]]
+allow           = ["store"]
+dependency_mode = "opt-in"
+external_allow  = ["rusqlite"]
+external_mode   = "opt-in"
+name            = "schema"
+paths           = ["src/schema.rs"]
+
+[[layers]]
+allow = [
+  "advanced",
+  "index",
+  "labels",
+  "migration",
+  "predicates",
+  "records",
+  "sort",
+  "store",
+]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_application",
+  "reference_domain",
+  "rusqlite",
+  "tempfile",
+]
+external_mode = "opt-in"
+name = "search"
+paths = ["src/search.rs"]
+
+[[layers]]
+allow           = ["migration", "sort_keys", "store"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_application", "rusqlite"]
+external_mode   = "opt-in"
+name            = "sort"
+paths           = ["src/sort.rs"]
+
+[[layers]]
+allow           = ["store"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_application", "reference_domain", "rusqlite"]
+external_mode   = "opt-in"
+name            = "sort_keys"
+paths           = ["src/sort_keys.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["rusqlite", "thiserror"]
+external_mode   = "opt-in"
+name            = "store"
+paths           = ["src/store.rs"]
+
+[[layers]]
+allow = [
+  "attachments",
+  "connection",
+  "duplicates",
+  "index",
+  "lineage",
+  "migration",
+  "records",
+  "schema",
+  "store",
+  "writers",
+]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_application",
+  "reference_domain",
+  "reference_import",
+  "rusqlite",
+  "same_file",
+  "sha2",
+]
+external_mode = "opt-in"
+name = "transfer"
+paths = ["src/transfer.rs", "src/transfer/**"]
+
+[[layers]]
+allow = ["attachments", "index", "migration", "store", "writers"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_application",
+  "reference_domain",
+  "rusqlite",
+  "tempfile",
+]
+external_mode = "opt-in"
+name = "trash"
+paths = ["src/trash.rs"]
+
+[[layers]]
+allow = [
+  "index",
+  "labels",
+  "migration",
+  "records",
+  "search",
+  "sort_keys",
+  "store",
+]
+dependency_mode = "opt-in"
+external_allow = ["reference_application", "reference_domain", "rusqlite"]
+external_mode = "opt-in"
+name = "viewport"
+paths = ["src/viewport.rs", "src/viewport/**"]
+
+[[layers]]
+allow           = ["migration", "store", "writers"]
+dependency_mode = "opt-in"
+external_allow  = ["rusqlite"]
+external_mode   = "opt-in"
+name            = "word"
+paths           = ["src/word.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["reference_application", "rusqlite", "tempfile", "time"]
+external_mode   = "opt-in"
+name            = "writers"
+paths           = ["src/writers.rs"]
+
+[[layers]]
+allow           = ["attachments", "store", "transfer"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_import", "tempfile", "time"]
+external_mode   = "opt-in"
+name            = "staging-tests"
+paths           = ["src/attachments/staging_tests.rs"]
+
+[[layers]]
+allow           = ["search", "sort", "store"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_application", "rusqlite", "tempfile"]
+external_mode   = "opt-in"
+name            = "sort-tests"
+paths           = ["src/sort/tests.rs"]

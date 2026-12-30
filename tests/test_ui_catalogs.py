@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-UI = ROOT / "tools/gpui-probe/src/bin/library"
+UI = ROOT / "crates/scrinium-bib/src/ui"
 
 
 def strings(path):

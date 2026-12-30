@@ -1,33 +1,17 @@
 //! Suspend a transfer at a known copy boundary. A separate connection with
 //! no busy timeout must finish writing before the transfer may continue.
+use super::paths::managed_dir;
+use super::staging::copy_hook::on_copy;
 use super::*;
 use crate::transfer::{Action, apply, preview};
 use reference_import::Format;
 use std::{
-    cell::RefCell,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
-
-type Hook = Box<dyn FnOnce() -> Result<()>>;
-
-thread_local! {
-    static PAUSE: RefCell<Option<Hook>> = const { RefCell::new(None) };
-}
-
-fn on_copy(f: impl FnOnce() -> Result<()> + 'static) {
-    PAUSE.set(Some(Box::new(f)));
-}
-
-pub(super) fn pause() -> Result<()> {
-    if let Some(callback) = PAUSE.take() {
-        callback()?;
-    }
-    Ok(())
-}
 
 fn seeded(root: &Path) -> Result<(SqliteStore, Connection)> {
     let path = root.join("library");

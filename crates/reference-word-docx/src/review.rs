@@ -1,6 +1,8 @@
 //! Prepare a deterministic, library-independent CSL session from verified Word sources.
-use crate::{Inventory, Rendered, Run};
-use reference_citation::{Cite, RichText, catalog::Resolved, document};
+use crate::model::{Inventory, Rendered, Run};
+use reference_citation::{
+    Cite, RichText, catalog::Resolved, document, engine::supports_author_suppression,
+};
 use reference_domain::{Reference, ReferenceId};
 use reference_word::{field::Citation, protocol::Work, xml};
 use serde::{Deserialize, Serialize};
@@ -171,7 +173,7 @@ impl Review {
             if opts.suppress_year
                 || opts.suppress_title
                 || (opts.suppress_author
-                    && (site.tags.len() != 1 || style.xml != reference_citation::BUILTINS[1]))
+                    && !supports_author_suppression(&style.xml, site.tags.len()))
             {
                 return Err(Issue::Suppressed);
             }

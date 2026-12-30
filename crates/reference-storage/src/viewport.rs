@@ -7,7 +7,9 @@ use reference_domain::{LabelId, Reference, ReferenceId, ReferenceKind};
 use rusqlite::{Connection, OpenFlags, Transaction, params, params_from_iter};
 use std::{collections::HashMap, path::Path};
 
-use crate::{Result, SqliteStore, StorageError, index, labels, migration, read_records, search};
+use crate::{
+    Result, SqliteStore, StorageError, index, labels, migration, records::read_records, search,
+};
 
 fn ordered_ids(
     tx: &Transaction<'_>,
@@ -141,7 +143,7 @@ impl ListStore for SqliteStore {
 
     fn list_rows(&mut self, ids: &[ReferenceId], trash: bool) -> Result<Vec<ListRow>> {
         let tx = self.db.transaction()?;
-        let pdf = crate::sort::PDF;
+        let pdf = crate::sort_keys::PDF;
         let mut rows = tx.prepare(&format!(
             "SELECT w.citation_key, w.kind, w.title, coalesce(w.year || '', ''),
                 coalesce(a.organization, trim(a.family || ' ' || a.given_name), ''),

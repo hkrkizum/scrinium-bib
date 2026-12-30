@@ -1,5 +1,7 @@
 //! Lightweight ordered identifiers and bounded table projections.
-use crate::{Library, ReferenceStore, SearchRequest, TrashEntry};
+use crate::library::{Library, ReferenceStore};
+use crate::search::SearchRequest;
+use reference_domain::TrashEntry;
 use reference_domain::{Label, LabelId, Reference, ReferenceId, ReferenceKind};
 
 /// Library scope before text filtering.

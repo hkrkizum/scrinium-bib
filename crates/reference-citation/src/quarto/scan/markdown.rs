@@ -134,7 +134,7 @@ impl Document {
                 self.comment = false;
                 text = rest;
             } else if ch == '`' {
-                let ticks = run(text, ch);
+                let ticks = blocks::run(text, ch);
                 if self.ticks == 0 {
                     self.ticks = ticks;
                 } else if self.ticks == ticks {
@@ -323,10 +323,6 @@ fn after_link(destination: &str) -> io::Result<&str> {
         }
     }
     Err(ErrorKind::InvalidData.into())
-}
-
-fn run(text: &str, marker: char) -> usize {
-    text.chars().take_while(|&ch| ch == marker).count()
 }
 
 // A hyphen in -@key suppresses the author, not the citation. An email

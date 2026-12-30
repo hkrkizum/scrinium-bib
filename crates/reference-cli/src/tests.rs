@@ -1,6 +1,8 @@
 use super::*;
+use reference_application::SearchSort;
 use reference_domain::ReferenceId;
 use std::fs;
+use std::time::Duration;
 
 #[test]
 fn reopened_search_checks_membership_even_before_explicit_index_rebuild() -> Result<()> {

@@ -2,7 +2,7 @@
 #[path = "../../../tests/fixtures/references.rs"]
 mod references;
 
-use reference_citation::{BUILTINS, Cite, RichText, document, document::Site};
+use reference_citation::{BUILTINS, Cite, RichText, document, document::Site, engine};
 use reference_domain::{CitationKey, Reference, ReferenceId};
 use references::{TestResult, fixtures};
 
@@ -35,6 +35,32 @@ fn site(id: u64, work: i64) -> Site {
 
 fn plain(runs: &RichText) -> String {
     runs.iter().map(|run| run.text.as_str()).collect()
+}
+
+#[test]
+fn author_suppression_is_local_to_single_work_apa_sites() -> TestResult {
+    let sources = works()?;
+    let mut sites = [site(8, 1), site(1, 1), site(5, 1)];
+    sites[1].suppress_author = true;
+    let apa = BUILTINS[1];
+    assert!(engine::supports_author_suppression(apa, 1));
+    assert!(!engine::supports_author_suppression(apa, 0));
+    assert!(!engine::supports_author_suppression(&format!("{apa} "), 1));
+    let layout = document::render(apa, "en-US", &sources, &sites)?;
+    assert_eq!(plain(&layout.citations[1].1), "(2024)");
+    assert_ne!(layout.citations[0].1, layout.citations[1].1);
+    assert_eq!(layout.citations[0].1, layout.citations[2].1);
+    assert_eq!(layout.bibliography.len(), 1);
+
+    assert!(!engine::supports_author_suppression(BUILTINS[0], 1));
+    assert!(document::render(BUILTINS[0], "", &sources, &sites).is_err());
+    sites[1].items.push(Cite {
+        id: ReferenceId(2),
+        page: None,
+    });
+    assert!(!engine::supports_author_suppression(apa, 2));
+    assert!(document::render(apa, "", &sources, &sites).is_err());
+    Ok(())
 }
 
 #[test]

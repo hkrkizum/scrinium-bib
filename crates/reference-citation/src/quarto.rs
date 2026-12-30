@@ -3,8 +3,10 @@
 
 mod bib;
 pub mod existing;
+mod format;
 mod record;
 pub mod scan;
+pub use self::format::Format;
 pub use self::record::public_field;
 #[cfg(test)]
 mod tests;
@@ -35,49 +37,16 @@ pub fn citation_key(original: &str) -> Cow<'_, str> {
     Cow::Owned(format!("q2{digest}"))
 }
 
+/// Format an ordered group of already resolved Quarto keys.
+/// An empty selection must never create a placeholder citation.
+pub fn citation(keys: &[String]) -> String {
+    if keys.is_empty() {
+        return String::new();
+    }
+    format!("[@{}]", keys.join("; @"))
+}
+
 pub use reference_domain::valid_quarto_key as valid_key;
-
-/// UTF-8 bibliography formats accepted by Quarto.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-pub enum Format {
-    /// Pandoc's Citation Style Language JSON.
-    #[default]
-    #[serde(rename = "csl_json")]
-    CslJson,
-    /// Modern .bib dialect, including ISO publication dates.
-    #[serde(rename = "bib_latex")]
-    BibLaTex,
-    /// Traditional .bib entries for legacy BibTeX tools.
-    #[serde(rename = "bib_tex")]
-    BibTex,
-}
-
-impl Format {
-    /// File suffix without a leading dot.
-    pub fn extension(self) -> &'static str {
-        match self {
-            Self::CslJson => "json",
-            Self::BibLaTex | Self::BibTex => "bib",
-        }
-    }
-
-    /// Display name for the selected bibliography dialect.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::CslJson => "CSL JSON",
-            Self::BibLaTex => "BibLaTeX",
-            Self::BibTex => "BibTeX",
-        }
-    }
-
-    fn comparable_key(self, key: &str) -> std::borrow::Cow<'_, str> {
-        if self == Self::BibTex {
-            key.to_ascii_lowercase().into()
-        } else {
-            key.into()
-        }
-    }
-}
 
 /// An immutable preview of the exact UTF-8 data to be saved.
 #[derive(Clone, Debug)]

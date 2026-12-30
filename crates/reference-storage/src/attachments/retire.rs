@@ -1,10 +1,12 @@
 //! Deletion receipts carry the approved digest through a crash or sharing
 //! violation. A legacy path by itself never authorizes unlinking a file.
 use super::{
-    Invalid, Result, StorageError, Transaction, digest, local_entry, managed_dir, managed_path,
-    remove_unused,
+    paths::{local_entry, managed_dir, managed_path},
+    staging::digest,
 };
-use rusqlite::{OptionalExtension, params};
+use crate::{Result, StorageError, StorageError::Attachment as Invalid};
+use rusqlite::{OptionalExtension, Transaction, params};
+use std::{fs, io};
 
 const SCHEMA: &str = "CREATE TABLE scrinium_cleanup_digest (
     path TEXT PRIMARY KEY REFERENCES attachment_cleanup(path) ON DELETE CASCADE,
@@ -12,18 +14,7 @@ const SCHEMA: &str = "CREATE TABLE scrinium_cleanup_digest (
 ) STRICT";
 
 fn installed(tx: &Transaction<'_>) -> Result<bool> {
-    let schema: Option<String> = tx
-        .query_row(
-            "SELECT sql FROM sqlite_schema WHERE name='scrinium_cleanup_digest' COLLATE NOCASE",
-            [],
-            |row| row.get(0),
-        )
-        .optional()?;
-    match schema.as_deref() {
-        Some(SCHEMA) => Ok(true),
-        None => Ok(false),
-        _ => Err(Invalid),
-    }
+    crate::schema::optional_table(tx, "scrinium_cleanup_digest", SCHEMA, Invalid)
 }
 
 pub(super) fn queue(tx: &Transaction<'_>, attachment: i64) -> Result<()> {
@@ -82,4 +73,47 @@ pub(super) fn cleanup(tx: &Transaction<'_>) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn retryable(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::PermissionDenied
+            | io::ErrorKind::ReadOnlyFilesystem
+            | io::ErrorKind::ResourceBusy
+            | io::ErrorKind::WouldBlock
+    ) || cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33))
+}
+
+// Only the unlink of a validated, unreferenced regular file can be deferred.
+// Reject malformed paths, links and unexpected directories even on retry.
+pub(super) fn remove_unused(
+    tx: &Transaction<'_>,
+    filename: &str,
+    receipt: Option<&str>,
+) -> Result<bool> {
+    let file = managed_path(&managed_dir(tx)?, filename)?;
+    if tx
+        .prepare("SELECT 1 FROM attachments WHERE path=?1 AND mode='managed'")?
+        .exists([filename])?
+    {
+        return Ok(true);
+    }
+    let Some(meta) = local_entry(&file)? else {
+        return Ok(true);
+    };
+    if !meta.is_file() {
+        return Err(Invalid);
+    }
+    if let Some(expected) = receipt
+        && !digest(&file).is_ok_and(|actual| actual == expected)
+    {
+        return Ok(false);
+    }
+    match fs::remove_file(file) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(true),
+        Err(e) if retryable(&e) => Ok(false),
+        Err(e) => Err(e.into()),
+    }
 }

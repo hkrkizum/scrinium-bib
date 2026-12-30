@@ -1,7 +1,7 @@
 use reference_domain::{Label, LabelId, LabelKind, ReferenceId};
 use thiserror::Error;
 
-use crate::{Library, ReferenceStore};
+use crate::library::{Library, ReferenceStore};
 
 /// Reason why a change to a tag or collection failed.
 #[derive(Debug, Error)]

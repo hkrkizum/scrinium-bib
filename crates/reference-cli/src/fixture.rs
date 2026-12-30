@@ -6,14 +6,7 @@ use reference_application::Library;
 use reference_domain::{Author, Bibliography, LabelId, LabelKind, MetadataField, ReferenceKind};
 use reference_storage::SqliteStore;
 
-use crate::{Profile, Result};
-
-pub(super) const SEED: u32 = 17;
-
-// A coprime stride permutes all 100,000 slots.
-pub(super) fn slot(number: u32) -> usize {
-    ((u64::from(number) * 48_271 + u64::from(SEED)) % 100_000) as usize
-}
+use crate::metrics::{Profile, Result, slot};
 
 pub(super) fn seed(path: &Path, count: u32, profile: Profile) -> Result<LabelId> {
     let mut library = Library::new(SqliteStore::open(path)?);

@@ -1,8 +1,10 @@
 //! The immutable trash receipt distinguishes a merge from a subsequent
 //! manual restore and deletion. History grants no authority over files.
-use super::{Result, STALE, SqliteStore};
+use crate::{Result, SqliteStore, StorageError};
 use reference_domain::Reference;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
+
+pub(super) const STALE: StorageError = StorageError::InvalidField("stale duplicate decision");
 
 const SCHEMA: &str = "CREATE TABLE scrinium_merges (
     receipt INTEGER PRIMARY KEY,
@@ -16,17 +18,7 @@ const SCHEMA: &str = "CREATE TABLE scrinium_merges (
 ) STRICT";
 
 fn installed(db: &Connection) -> Result<bool> {
-    let sql: Option<String> = db
-        .prepare_cached(
-            "SELECT sql FROM sqlite_schema WHERE name='scrinium_merges' COLLATE NOCASE",
-        )?
-        .query_row([], |row| row.get(0))
-        .optional()?;
-    match sql.as_deref() {
-        None => Ok(false),
-        Some(SCHEMA) => Ok(true),
-        Some(_) => Err(STALE),
-    }
+    crate::schema::optional_table(db, "scrinium_merges", SCHEMA, STALE)
 }
 
 pub(super) fn record(

@@ -3,15 +3,15 @@ edition.workspace = true
 license.workspace = true
 name              = "reference-storage"
 publish.workspace = true
-version           = "0.1.0"
+version.workspace = true
 
 [lints]
 workspace = true
 
 [dependencies]
-reference-application = { path = "../reference-application", version = "0.1.0" }
-reference-domain      = { path = "../reference-domain", version = "0.1.0" }
-reference-import      = { path = "../reference-import", version = "0.1.0" }
+reference-application = { path = "../reference-application" }
+reference-domain      = { path = "../reference-domain" }
+reference-import      = { path = "../reference-import" }
 regex                 = "1"
 rusqlite              = { features = ["backup", "bundled", "functions"], version = "0.44" }
 serde                 = { features = ["derive"], version = "1" }

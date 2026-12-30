@@ -47,6 +47,9 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
+      # Validate before looking up a previous build, even when QA is reused.
+      - name: Check workspace, installer and distribution versions
+        run: python3 -B scripts/release_version.py check
       - id: diff
         name: Classify the tested changes
         env:
@@ -93,12 +96,19 @@ jobs:
         if: env.SCOPE != 'docs'
         with:
           profile: desktop
-          lane: ${{ env.SCOPE == 'core' && 'core' || 'desktop' }}
-      - name: Check formatting, lints, tests and dependency policy
+          lane: ${{ env.SCOPE == 'full' && 'desktop' || env.SCOPE }}
+      - name: Check formatting, lints, tests, dependency policy and architecture
         if: env.SCOPE != 'docs'
         run: |
           nix develop --no-update-lock-file "$FLAKE#desktop" -c mise trust
           nix develop --no-update-lock-file "$FLAKE#desktop" -c mise run QA-full
+      - name: Check isolated DOCX and PDF comparison tools
+        if: >-
+          env.SCOPE == 'compare' || env.SCOPE == 'desktop' ||
+          env.SCOPE == 'full'
+        run: >-
+          nix develop --no-update-lock-file "$FLAKE#desktop"
+          -c mise run compare:check
       - name: Install Pandoc and Japanese fonts for document tests
         if: env.SCOPE == 'desktop' || env.SCOPE == 'full'
         run: |

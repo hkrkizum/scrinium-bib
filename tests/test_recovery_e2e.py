@@ -3,7 +3,9 @@
 import hashlib
 import json
 import sqlite3
+import tomllib
 from contextlib import closing
+from pathlib import Path
 
 
 def records(path):
@@ -133,6 +135,13 @@ def exercise_recovery(desktop):
         confirm(420, manifest)
         copy_location(desktop, 134, snapshot)
         close_dialog(library)
+        release = Path(__file__).resolve().parents[1] / "dist-workspace.toml"
+        version = tomllib.loads(release.read_text(encoding="utf-8"))["package"][
+            "version"
+        ]
+        catalog = (snapshot / "README.html").read_text(encoding="utf-8")
+        if f"Scrinium Bib {version} " not in catalog.replace("\u3000", " "):
+            raise AssertionError("Backup catalog does not identify this release")
         summary = json.loads(manifest.read_text(encoding="utf-8"))["stats"]
         if (
             summary["automatic"]

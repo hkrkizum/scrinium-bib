@@ -12,7 +12,7 @@ def main []: nothing -> nothing {
     let host = if $nu.os-info.kernel_version =~ '(?i)wsl2' { "WSL2" } else { "Linux" }
     # Read pinned crate versions without resolving or building the GPU probe.
     let probe = try {
-        open --raw tools/gpui-probe/Cargo.lock
+        open --raw crates/scrinium-bib/Cargo.lock
         | from toml
         | get package
         | where name in [gpui wgpu]

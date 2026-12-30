@@ -1,0 +1,31 @@
+# Check the desktop domain with only its production dependencies enabled.
+version = 1
+
+[analysis]
+incomplete          = "deny"
+manifest_path       = "crates/scrinium-bib/Cargo.toml"
+no_default_features = true
+packages            = ["scrinium-bib"]
+target_kinds        = ["library"]
+
+[selectors.model]
+modules = ["scrinium_model::**"]
+
+[selectors.domain]
+external_crates = ["reference_domain"]
+
+[[rule]]
+allow_self      = false
+allow_toolchain = true
+allowed         = ["model", "domain"]
+from            = "model"
+id              = "model-only-depends-on-domain"
+kind            = "only-dependencies"
+scope           = "actual"
+
+[[rule]]
+grouping = "modules"
+id       = "model-acyclic"
+kind     = "no-cycles"
+scope    = "actual"
+within   = "model"

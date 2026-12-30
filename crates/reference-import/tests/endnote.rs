@@ -149,3 +149,16 @@ fn refuse_entities_malformed_xml_and_misleading_encodings() {
         Err(ParseError::InvalidEncoding)
     );
 }
+
+#[test]
+fn repeated_identifiers_compare_as_they_do_in_library_search() -> Result<(), ParseError> {
+    let xml = "<record><ref-type>17</ref-type><title>Paper</title>
+    <pmid>\u{ff11}23</pmid><accession-num>123</accession-num>
+    <doi>DOI:10.1000/Study</doi><doi>https://doi.org/10.1000/study</doi></record>";
+    let rows = parse(Format::EndNoteXml, xml.as_bytes())?;
+    assert!(rows[0].warnings.is_empty(), "{:?}", rows[0].warnings);
+    assert_eq!(rows[0].work.pmid.as_deref(), Some("\u{ff11}23"));
+    assert_eq!(rows[0].work.doi.as_deref(), Some("DOI:10.1000/Study"));
+    assert_eq!(rows[0].raw, xml);
+    Ok(())
+}

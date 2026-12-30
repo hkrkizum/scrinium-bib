@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::attachments::{local_path, managed_path};
-use crate::backup::{sibling, snapshot::Archive};
+use crate::backup::{BackupStats, sibling};
 use crate::{Result, StorageError::Snapshot};
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -218,8 +218,7 @@ fn escape(value: &str) -> String {
         .replace('\'', "&#39;")
 }
 
-pub(super) fn readme(archive: &Archive, works: &[Work]) -> Result<String> {
-    let s = &archive.stats;
+pub(super) fn readme(s: &BackupStats, pdfs: &[Pdf], works: &[Work]) -> Result<String> {
     // Inline the shared favicon so the catalog works offline without another
     // file in the archive. Only this fixed asset goes into the data URL.
     let icon = include_str!("../../../../assets/favicon.svg")
@@ -256,7 +255,7 @@ pub(super) fn readme(archive: &Archive, works: &[Work]) -> Result<String> {
             },
         );
     if !s.automatic {
-        let mut files = archive.attachments.iter().peekable();
+        let mut files = pdfs.iter().peekable();
         html.push_str("<tbody>");
         for work in works {
             html.push_str(&format!(

@@ -5,15 +5,18 @@ pub(crate) mod history;
 pub use self::history::Merge;
 use crate::index::{contradictory, identifiers};
 use crate::{
-    EditOutcome, Result, SqliteStore, StorageError, check_schema, index, read_records, replace_in,
-    transfer, writers,
+    Result, SqliteStore, index,
+    migration::check_schema,
+    records::{read_records, replace_in},
+    writers,
 };
-use reference_domain::{Bibliography, Reference, ReferenceId};
+use reference_application::EditOutcome;
+use reference_domain::{Bibliography, Reference, ReferenceId, reconcile};
 use rusqlite::{Transaction, params};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap};
 
-const STALE: StorageError = StorageError::InvalidField("stale duplicate decision");
+use self::history::STALE;
 
 /// Independent matching signals, including contradictory known identifiers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,7 +135,7 @@ impl Pair {
         if proof.conflict || !(proof.doi || proof.pmid || proof.title_year) {
             return None;
         }
-        Some(transfer::fill_missing(
+        Some(reconcile::fill_missing(
             &self.works[k].bibliography,
             &self.works[1 - k].bibliography,
         ))
@@ -240,7 +243,7 @@ impl SqliteStore {
 
     fn scan_groups(&mut self, titles: bool) -> Result<Scan> {
         let tx = self.db.transaction()?;
-        index::sync(&tx)?;
+        crate::migration::sync_index(&tx)?;
         let mut groups = Vec::new();
         for (key, filter) in [
             ("s.title,w.year", "w.year IS NOT NULL AND s.title<>''"),

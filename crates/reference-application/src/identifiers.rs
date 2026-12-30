@@ -1,0 +1,35 @@
+//! Stable comparison keys for lookup, duplicate review and publication.
+//! Preserve the original spelling and significant leading zeros in the record.
+
+use unicode_normalization::UnicodeNormalization;
+
+/// Normalize compatibility forms and letter case without folding separators.
+pub fn normalized(text: &str) -> String {
+    text.nfkc().flat_map(char::to_lowercase).collect()
+}
+
+/// Compare exact fields, including PMIDs, without surrounding whitespace.
+pub fn trimmed(text: &str) -> String {
+    normalized(text).trim().to_owned()
+}
+
+/// Compare DOI values independently of the common resolver and label prefixes.
+pub fn doi(text: &str) -> String {
+    reference_domain::public_link::bare_doi(&normalized(text)).to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn equivalent_identifiers_share_a_key_without_erasing_leading_zeros() {
+        assert_eq!(trimmed(" \u{ff11}23 "), trimmed("123"));
+        assert_ne!(trimmed("0123"), trimmed("123"));
+        assert_eq!(trimmed("\u{3000}"), "");
+        assert_eq!(
+            doi(" HTTPS://DX.DOI.ORG/10.1234/AbC "),
+            doi("doi:10.1234/abc")
+        );
+    }
+}

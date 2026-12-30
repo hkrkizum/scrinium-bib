@@ -3,7 +3,6 @@ languages = ["rust"]
 name      = "scrinium-bib"
 root      = "."
 
-# The domain must remain usable without a display, Office or SQLite.
 [[layers]]
 allow           = []
 dependency_mode = "opt-in"
@@ -13,71 +12,71 @@ name            = "domain"
 paths           = ["crates/reference-domain/src/**"]
 
 [[layers]]
-allow           = []
-dependency_mode = "opt-in"
-external_allow  = ["gpui", "gpui_platform"]
-external_mode   = "opt-in"
-name            = "gpui-probe"
-paths           = ["tools/gpui-probe/src/main.rs"]
-
-[[layers]]
 allow = [
   "application",
+  "citation",
   "domain",
   "import",
-  "storage",
-  "citation",
   "pdf",
+  "storage",
   "word",
   "word-docx",
 ]
 dependency_mode = "opt-in"
 external_allow = [
   "async_channel",
-  "unicode_normalization",
-  "unicode_segmentation",
-  "notify",
-  "wordcraft_doc",
-  "wordcraft_docx",
-  "wordcraft_layout",
-  "wordcraft_render",
-  "wordcraft_pdf",
-  "wordcraft_fonts",
   "clipboard_win",
-  "reqwest",
-  "reference_citation",
+  "craft_odf",
   "dirs",
   "flate2",
   "fs4",
   "getrandom",
-  "time",
-  "sha2",
-  "toml",
   "gpui",
   "gpui_kit",
+  "gpui_platform",
   "image",
-  "reference_pdf",
-  "reference_word",
-  "reference_word_docx",
-  "serde",
-  "serde_json",
+  "notify",
   "reference_application",
+  "reference_citation",
   "reference_domain",
   "reference_import",
+  "reference_pdf",
   "reference_storage",
+  "reference_word",
+  "reference_word_docx",
+  "reqwest",
+  "scrinium_model",
+  "serde",
+  "serde_json",
+  "sha2",
   "tempfile",
+  "time",
+  "toml",
+  "unicode_normalization",
+  "unicode_segmentation",
+  "wordcraft_doc",
+  "wordcraft_docx",
+  "wordcraft_fonts",
+  "wordcraft_layout",
+  "wordcraft_pdf",
+  "wordcraft_render",
 ]
 external_mode = "opt-in"
-name = "library"
-paths = ["tools/gpui-probe/src/bin/library/**"]
+name = "desktop"
+paths = ["crates/scrinium-bib/src/**"]
 
 [[layers]]
-allow           = ["domain"]
+allow = ["domain"]
 dependency_mode = "opt-in"
-external_allow  = ["reference_domain", "thiserror"]
-external_mode   = "opt-in"
-name            = "application"
-paths           = ["crates/reference-application/src/**"]
+external_allow = [
+  "reference_domain",
+  "sha2",
+  "thiserror",
+  "unicode_normalization",
+]
+external_mode = "opt-in"
+name = "application"
+paths = ["crates/reference-application/src/**"]
 
 [[layers]]
 allow = ["application", "domain", "import"]
@@ -88,6 +87,7 @@ external_allow = [
   "reference_import",
   "regex",
   "rusqlite",
+  "same_file",
   "serde",
   "serde_json",
   "sha2",
@@ -115,9 +115,10 @@ name = "cli"
 paths = ["crates/reference-cli/src/**"]
 
 [[layers]]
-allow = ["domain"]
+allow = ["application", "domain"]
 dependency_mode = "opt-in"
 external_allow = [
+  "reference_application",
   "reference_domain",
   "roxmltree",
   "thiserror",
@@ -180,7 +181,6 @@ dependency_mode = "opt-in"
 external_allow = [
   "reference_domain",
   "reference_word",
-  "reference_word_docx",
   "reference_citation",
   "serde",
   "serde_json",
@@ -192,4 +192,151 @@ external_allow = [
 ]
 external_mode = "opt-in"
 name = "word-docx"
-paths = ["crates/reference-word-docx/**"]
+paths = ["crates/reference-word-docx/src/**"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["embed_resource"]
+external_mode   = "opt-in"
+name            = "library-build"
+paths           = ["crates/scrinium-bib/build.rs"]
+
+[[layers]]
+allow = ["domain", "application", "storage", "citation"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_application",
+  "reference_domain",
+  "reference_citation",
+  "reference_storage",
+  "tempfile",
+]
+external_mode = "opt-in"
+name = "library-bench"
+paths = ["crates/scrinium-bib/examples/**"]
+
+[[layers]]
+allow           = ["word-docx"]
+dependency_mode = "opt-in"
+external_allow  = ["craft_docx", "reference_word_docx"]
+external_mode   = "opt-in"
+name            = "docx-compare"
+paths           = ["crates/docx-compare/src/**"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["pdf_compare", "hayro", "pdfium_render", "serde_json"]
+external_mode   = "opt-in"
+name            = "pdf-compare"
+paths           = ["crates/pdf-compare/src/**"]
+
+[[layers]]
+allow           = ["domain"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain", "serde", "serde_json"]
+external_mode   = "opt-in"
+name            = "fixtures"
+paths           = ["tests/fixtures/**"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["serde", "syn", "toml", "zbus"]
+external_mode   = "opt-in"
+name            = "library-tests"
+paths           = ["crates/scrinium-bib/tests/**"]
+
+[[layers]]
+allow           = ["domain"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain"]
+external_mode   = "opt-in"
+name            = "domain-tests"
+paths           = ["crates/reference-domain/tests/**"]
+
+[[layers]]
+allow = ["domain", "citation", "import", "fixtures"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_domain",
+  "reference_citation",
+  "reference_import",
+  "hayagriva",
+  "roxmltree",
+  "serde_json",
+  "tempfile",
+  "references",
+]
+external_mode = "opt-in"
+name = "citation-tests"
+paths = [
+  "crates/reference-citation/tests/**",
+  "crates/reference-citation/examples/**",
+]
+
+[[layers]]
+allow           = ["domain", "import"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain", "reference_import", "common"]
+external_mode   = "opt-in"
+name            = "import-tests"
+paths           = ["crates/reference-import/tests/**"]
+
+[[layers]]
+allow = ["domain", "application", "import", "storage", "fixtures"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_application",
+  "reference_domain",
+  "reference_import",
+  "reference_storage",
+  "rusqlite",
+  "sha2",
+  "tempfile",
+  "time",
+  "zip",
+  "references",
+  "support",
+  "transfer",
+  "SearchFilter",
+  "SortColumn",
+  "SortDirection",
+]
+external_mode = "opt-in"
+name = "storage-tests"
+paths = ["crates/reference-storage/tests/**"]
+
+[[layers]]
+allow           = ["domain", "word"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain", "reference_word"]
+external_mode   = "opt-in"
+name            = "word-tests"
+paths           = ["crates/reference-word/tests/**"]
+
+[[layers]]
+allow = ["domain", "word", "word-docx", "citation"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_word",
+  "reference_word_docx",
+  "reference_domain",
+  "reference_citation",
+  "roxmltree",
+  "serde_json",
+  "tempfile",
+  "zip",
+]
+external_mode = "opt-in"
+name = "word-docx-tests"
+paths = ["crates/reference-word-docx/tests/**"]
+
+[[layers]]
+allow           = ["application", "domain"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_application", "reference_domain"]
+external_mode   = "opt-in"
+name            = "application-tests"
+paths           = ["crates/reference-application/tests/**"]

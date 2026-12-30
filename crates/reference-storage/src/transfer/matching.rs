@@ -1,6 +1,6 @@
-use super::{CONFLICT, PreviewRow, Status, digest, format_name};
+use super::plan::{CONFLICT, PreviewRow, Status, digest, format_name};
 use crate::index::{contradictory, identifiers};
-use crate::{Result, index, read_records};
+use crate::{Result, index, records::read_records};
 use reference_domain::{Bibliography, CitationKey, Reference, ReferenceKind};
 use reference_import::{Format, ImportedRecord};
 use rusqlite::{Connection, params};
@@ -396,12 +396,12 @@ impl Seen {
             let (stem, separator) = if template.is_empty() {
                 (format!("ref{}", &fingerprint[..12]), '-')
             } else {
-                crate::naming::key_parts(template, &record.work)
+                reference_application::naming::key_parts(template, &record.work)
                     .ok_or(crate::StorageError::InvalidField("citation template"))?
             };
             let number = self.next.entry(stem.clone()).or_insert(1);
             loop {
-                let candidate = crate::naming::candidate(&stem, separator, *number);
+                let candidate = reference_application::naming::candidate(&stem, separator, *number);
                 *number += 1;
                 if !self.requested.contains(&candidate)
                     && !self.keys.contains(&candidate)

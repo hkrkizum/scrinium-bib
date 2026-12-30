@@ -1,5 +1,8 @@
 //! Read-only submission checks. No property values leave this module.
-use crate::{Document, Result, package};
+use crate::{
+    model::Result,
+    package::{self, Parts},
+};
 use roxmltree::Node;
 use std::collections::BTreeSet;
 
@@ -26,43 +29,38 @@ pub enum PrivacyField {
     Thumbnail,
 }
 
-impl Document {
-    /// Check conventional DOCX or ODT metadata paths in this validated snapshot.
-    /// An empty result does not prove the absence of personal information.
-    pub fn privacy_fields(&self) -> Result<Vec<PrivacyField>> {
-        let mut fields = BTreeSet::new();
-        let odt = self.is_odt();
-        for name in self.parts.keys() {
-            let lower = name.to_ascii_lowercase();
-            match (odt, lower.as_str()) {
-                (true, "meta.xml")
-                | (false, "docprops/core.xml" | "docprops/app.xml" | "docprops/custom.xml") => {
-                    let xml = package::parse(package::text(&self.parts, name)?)?;
-                    let properties = if odt {
-                        xml.root_element().children().find(|child| {
-                            child.has_tag_name((
-                                "urn:oasis:names:tc:opendocument:xmlns:office:1.0",
-                                "meta",
-                            ))
-                        })
-                    } else {
-                        Some(xml.root_element())
-                    };
-                    if let Some(properties) = properties {
-                        fields.extend(properties.children().filter_map(|node| property(node, odt)));
-                    }
+pub(super) fn fields(parts: &Parts, odt: bool) -> Result<Vec<PrivacyField>> {
+    let mut fields = BTreeSet::new();
+    for name in parts.keys() {
+        let lower = name.to_ascii_lowercase();
+        match (odt, lower.as_str()) {
+            (true, "meta.xml")
+            | (false, "docprops/core.xml" | "docprops/app.xml" | "docprops/custom.xml") => {
+                let xml = package::parse(package::text(parts, name)?)?;
+                let properties = if odt {
+                    xml.root_element().children().find(|child| {
+                        child.has_tag_name((
+                            "urn:oasis:names:tc:opendocument:xmlns:office:1.0",
+                            "meta",
+                        ))
+                    })
+                } else {
+                    Some(xml.root_element())
+                };
+                if let Some(properties) = properties {
+                    fields.extend(properties.children().filter_map(|node| property(node, odt)));
                 }
-                (true, "thumbnails/thumbnail.png") => {
-                    fields.insert(PrivacyField::Thumbnail);
-                }
-                (false, path) if path.starts_with("docprops/thumbnail.") => {
-                    fields.insert(PrivacyField::Thumbnail);
-                }
-                _ => {}
             }
+            (true, "thumbnails/thumbnail.png") => {
+                fields.insert(PrivacyField::Thumbnail);
+            }
+            (false, path) if path.starts_with("docprops/thumbnail.") => {
+                fields.insert(PrivacyField::Thumbnail);
+            }
+            _ => {}
         }
-        Ok(fields.into_iter().collect())
     }
+    Ok(fields.into_iter().collect())
 }
 
 fn property(node: Node<'_, '_>, odt: bool) -> Option<PrivacyField> {

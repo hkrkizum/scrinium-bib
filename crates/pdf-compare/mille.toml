@@ -1,0 +1,28 @@
+[project]
+languages = ["rust"]
+name      = "pdf-compare"
+root      = "."
+
+[[layers]]
+allow           = ["root"]
+dependency_mode = "opt-in"
+external_allow  = ["hayro", "pdf_compare"]
+external_mode   = "opt-in"
+name            = "probe-hayro"
+paths           = ["src/bin/probe-hayro.rs"]
+
+[[layers]]
+allow           = ["root"]
+dependency_mode = "opt-in"
+external_allow  = ["pdf_compare", "pdfium_render"]
+external_mode   = "opt-in"
+name            = "probe-pdfium"
+paths           = ["src/bin/probe-pdfium.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["serde_json"]
+external_mode   = "opt-in"
+name            = "root"
+paths           = ["src/lib.rs"]

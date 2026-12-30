@@ -76,6 +76,13 @@ fn journal_advisories_follow_bibliography_branches() -> TestResult {
         .metadata
         .retain(|f| f.name != "journal-abbreviation");
     work.bibliography.doi = None;
+    let mut metadata = Vec::new();
+    reference_citation::mapping::entry(&work, &mut metadata)?;
+    assert!(
+        metadata
+            .iter()
+            .any(|w| w.message == "Missing journal abbreviation")
+    );
     let mut short = BUILTINS[2].to_owned();
     let layout = short.find("<bibliography").ok_or("bibliography")?;
     short.truncate(layout);
@@ -98,11 +105,13 @@ fn journal_advisories_follow_bibliography_branches() -> TestResult {
     )?;
     for code in ["Missing DOI", "Missing journal abbreviation"] {
         assert!(!absent.warnings.iter().any(|w| w.message == code), "{code}");
-        assert!(
+        assert_eq!(
             present
                 .warnings
                 .iter()
-                .any(|w| w.id == work.id && w.message == code),
+                .filter(|w| w.id == work.id && w.message == code)
+                .count(),
+            1,
             "{code}"
         );
     }

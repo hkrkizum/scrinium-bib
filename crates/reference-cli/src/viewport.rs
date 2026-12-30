@@ -11,7 +11,8 @@ use reference_application::{
 use reference_domain::ReferenceId;
 use reference_storage::SqliteStore;
 
-use crate::{PAGE, Result, SEED, fixture::bibliography, ms, p95, request, slot};
+use crate::fixture::bibliography;
+use crate::metrics::{PAGE, Result, SEED, ms, p95, request, slot, verify};
 
 const QUERY: &str = r#"year:2018..2023 AND (title:PHQ-9 OR tag:"Topic 1")"#;
 const SPARSE: &str = r#"title:"study 000" OR abstract:"record 000003""#;
@@ -286,7 +287,7 @@ fn columns(library: &mut Library<SqliteStore>, all: &[ReferenceId], repeats: u32
             let result = library.browse(query, None)?;
             pages.push(start.elapsed());
             let end = (offset + PAGE as usize).min(all.len());
-            crate::verify(
+            verify(
                 &result,
                 all.len() as u32,
                 &expected[offset..end],

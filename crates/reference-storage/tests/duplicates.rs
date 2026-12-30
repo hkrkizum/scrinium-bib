@@ -25,6 +25,39 @@ fn seeded(path: &Path) -> TestResult<SqliteStore> {
 }
 
 #[test]
+fn duplicate_scan_matches_mixed_width_pmids_without_dropping_leading_zeros() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut store = SqliteStore::open(dir.path().join("db"))?;
+    let mut work = fixtures()?[0].bibliography();
+    work.doi = None;
+    let pmids = ["0027373", " \u{ff10}027373 ", "27373"];
+    for (key, pmid) in ["ascii", "mixed", "short"].into_iter().zip(pmids) {
+        work.title = key.into();
+        work.pmid = Some(pmid.into());
+        store.insert(&CitationKey::new(key).ok_or("bad key")?, &work)?;
+    }
+    let mut scan = store.duplicate_scan()?;
+    let pair = scan
+        .next_pair(&mut store, &BTreeSet::new())?
+        .ok_or("missing PMID pair")?;
+    assert!(pair.evidence().pmid && !pair.evidence().conflict);
+    assert_eq!(
+        pair.works().each_ref().map(|r| r.citation_key.as_str()),
+        ["ascii", "mixed"]
+    );
+    assert!(scan.next_pair(&mut store, &BTreeSet::new())?.is_none());
+    let saved = store.list()?;
+    assert_eq!(
+        saved
+            .iter()
+            .filter_map(|r| r.bibliography.pmid.as_deref())
+            .collect::<Vec<_>>(),
+        pmids
+    );
+    Ok(())
+}
+
+#[test]
 fn aliases_and_title_matches_are_not_offered_twice_and_dismissal_expires_on_edit() -> TestResult {
     let dir = tempfile::tempdir()?;
     let db = dir.path().join("db");

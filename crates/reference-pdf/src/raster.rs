@@ -1,5 +1,5 @@
 //! Rasterization of a page or a visible crop in viewer pixels.
-use crate::Error;
+use crate::types::Error;
 use hayro::hayro_interpret::util::TransformExt;
 use hayro::hayro_syntax::page::Page;
 use hayro::kurbo::Affine;
@@ -46,7 +46,7 @@ pub(super) fn render<'a>(
     render_into(
         page,
         cache,
-        &crate::settings(),
+        &crate::fonts::settings(),
         &RenderSettings::default(),
         &mut scene,
         transform,

@@ -1,6 +1,6 @@
 # Scrinium Bib マニュアル
 
-このマニュアルは v0.11.3（Alpha 版）向けです。[配布版の入手と起動](distribution-ja.md) · [旧版からの更新](distribution-ja.md#旧版からの更新) · [v0.10.4 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.10.4/docs) · [v0.10.3 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.10.3/docs) · [v0.10.2 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/44697d3281248fa5dbf4c02ccdd55501a887bbc9c2cce16893ec7b05558b84f5/docs)
+このマニュアルは v0.11.4（Alpha 版）向けです。[配布版の入手と起動](distribution-ja.md) · [旧版からの更新](distribution-ja.md#旧版からの更新) · [v0.10.4 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.10.4/docs) · [v0.10.3 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.10.3/docs) · [v0.10.2 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/44697d3281248fa5dbf4c02ccdd55501a887bbc9c2cce16893ec7b05558b84f5/docs)
 
 [v0.9.0 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.9.0/docs) · [v0.9.0 の Writer 拡張機能](https://github.com/hkrkizum/scrinium-bib/blob/v0.9.0/docs/writer-ja.md)
 
@@ -46,6 +46,7 @@ Word・Writer の新しい原稿では `[[cite:Aoki2024]]` を使います。以
 
 ## 開発に参加する
 
+- [各クレートの役割と依存方向](architecture-ja.md)
 - [開発環境の準備とテスト](development-ja.md) · [変更の提出とプルリクエスト](development-ja.md#変更を提出する)
 - [デスクトップ版の E2E テスト](development-ja.md#実際のウィンドウで一連の操作を検査する) · [DOCX・ODT の検証](development-ja.md#原稿ファイルを検証する)
 - [配布物の検査](distribution-ja.md#開発環境で検証する) · [リリース手順](distribution-ja.md#リリースを公開する)

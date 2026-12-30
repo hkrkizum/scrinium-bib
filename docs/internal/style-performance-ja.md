@@ -1,6 +1,6 @@
 # 10 万件のライブラリでの文献の整形時間とメモリ使用量
 
-[出力スタイル管理の実装計画](scrinium-style-plan-ja.md)の手順 05 に沿って，[計測用プログラム](../../tools/gpui-probe/examples/citation_performance.rs)で文献の読み取りと整形にかかる時間を測った。別の試験で，出力スタイルの画面を繰り返し開閉した後のメモリ使用量を調べた。
+[出力スタイル管理の実装計画](scrinium-style-plan-ja.md)の手順 05 に沿って，[計測用プログラム](../../crates/scrinium-bib/examples/citation_performance.rs)で文献の読み取りと整形にかかる時間を測った。別の試験で，出力スタイルの画面を繰り返し開閉した後のメモリ使用量を調べた。
 
 ## 計測条件
 
@@ -96,6 +96,6 @@ Linux の `/proc/self/status` を使用した。各組み合わせについて�
 デスクトップ開発環境で，リポジトリのルートから 1 行目で動作を確認し，2 行目を 3 回実行する。データ生成では開発環境に入っている `sqlite3` コマンドを使用する。利用中のライブラリや個人設定は使わない。
 
 ```sh
-cargo nextest run --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --example citation_performance
-cargo run --locked --manifest-path tools/gpui-probe/Cargo.toml --features library --example citation_performance
+cargo nextest run --locked --manifest-path crates/scrinium-bib/Cargo.toml --features library --example citation_performance
+cargo run --locked --manifest-path crates/scrinium-bib/Cargo.toml --features library --example citation_performance
 ```

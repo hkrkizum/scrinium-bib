@@ -1,13 +1,28 @@
 //! A path mentioned by a selected file is evidence of missing coverage, never
 //! permission to open it. Do not enumerate directories or expand globs.
 
-use super::{Declaration, suffix};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     fs,
     io::{self, ErrorKind},
     path::{Path, PathBuf},
 };
+
+/// One selected source's bibliography declaration.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Declaration {
+    /// Source containing the declaration.
+    pub source: PathBuf,
+    /// One-based line in the source.
+    pub line: usize,
+    /// Local path resolved from the source, if supported.
+    pub target: Option<PathBuf>,
+}
+
+pub(super) fn suffix(path: &Path, suffix: &str) -> bool {
+    path.extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case(suffix))
+}
 
 pub(super) struct Coverage<'a> {
     selected: HashSet<&'a Path>,

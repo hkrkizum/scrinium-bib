@@ -1,0 +1,44 @@
+[project]
+languages = ["rust"]
+name      = "reference-domain"
+root      = "."
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "citation_sites"
+paths           = ["src/citation_sites.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "kind"
+paths           = ["src/kind.rs"]
+
+[[layers]]
+allow           = ["kind"]
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "root"
+paths           = ["src/lib.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "public_link"
+paths           = ["src/public_link.rs"]
+
+[[layers]]
+allow           = ["root", "kind"]
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "reconcile"
+paths           = ["src/reconcile.rs"]

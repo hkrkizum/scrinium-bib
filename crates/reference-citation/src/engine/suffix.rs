@@ -1,5 +1,6 @@
 //! Compatibility with the explicit year-suffix nodes in the bundled APA style.
 
+use super::style::{mismatch, parse};
 use crate::{
     BUILTINS, Result, Warning, editor, layout,
     mapping::{self, Mapping},
@@ -10,8 +11,6 @@ use hayagriva::{Entry, Rendered};
 use reference_domain::{Reference, ReferenceId};
 use std::collections::HashMap;
 use std::ops::Range;
-
-use crate::engine::{mismatch, parse};
 
 struct Template {
     xml: String,

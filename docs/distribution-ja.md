@@ -68,7 +68,7 @@ sha256sum --check scrinium-bib-x86_64-unknown-linux-gnu.tar.gz.sha256 &&
 ### Ubuntu・WSL2 で起動できないとき
 
 - **旧版で `libxkbcommon-x11.so.0` が見つからない**　v0.10.2 以降の実行ファイルに入れ替えます。複数のコピーがあるときは展開先で `./scrinium-bib` を実行します。
-- **共有ライブラリの不足**　`ldd ./scrinium-bib` で `not found` の行を確認します。v0.11.3 は glibc 2.35 以降，GCC のランタイムと `libxcb.so.1` を使用します。Ubuntu 20.04 など古い環境では OS を更新してください。
+- **共有ライブラリの不足**　`ldd ./scrinium-bib` で `not found` の行を確認します。v0.11.4 は glibc 2.35 以降，GCC のランタイムと `libxcb.so.1` を使用します。Ubuntu 20.04 など古い環境では OS を更新してください。
 - **ウィンドウを表示できない**　X11 または Wayland，グラフィックスドライバー，フォントを確認します。WSL2 では Windows 側で [WSLg の動作条件](https://learn.microsoft.com/ja-jp/windows/wsl/tutorials/gui-apps)を確認します。ドライバーも Windows 側で更新します。
 
 最小構成の Ubuntu で描画環境や日本語フォントが不足している場合の例です。GPU を使用するときは機器に対応したドライバーを選びます。
@@ -106,11 +106,20 @@ Terminal=false
 
 | 更新前の状態 | 執筆先の引き継ぎ |
 | --- | --- |
-| v0.10.3〜v0.11.2 で登録済み | 同じ端末で設定とライブラリの場所が変わらなければ，プロジェクトと仮引用の記法をそのまま使えます。 |
+| v0.10.3〜v0.11.3 で登録済み | 同じ端末で設定とライブラリの場所が変わらなければ，プロジェクトと仮引用の記法をそのまま使えます。 |
 | v0.10.2 以前で登録済み | v0.10.3 でプロジェクトの保存形式が変わり，以前の登録情報は読み込めません。環境変数 `SCRINIUM_CONFIG_DIR` に新しい空のフォルダーの絶対パスを指定して起動します。元のライブラリを開き，[執筆先を登録し直します](settings-ja.md#原稿と執筆先を移す)。 |
 | 執筆先の登録なし | 設定フォルダーを変える必要はありません。 |
 
 DOCX・ODT の本文で `[@Aoki2024]` のように引用していた場合は，[仮引用の記法](writing-ja.md#仮引用の記法を選ぶ)で「Pandoc 互換」を選びます。元の原稿の記法は自動判定されず，本文も自動変換されません。Quarto の引用記法は変わりません。
+
+### v0.11.4 で確認すること
+
+v0.11.3 のライブラリはそのまま使えます。文献の再取込は不要です。
+
+- 取込と提出前の確認では，全角と半角の数字で書かれた同じ PMID を重複として扱います。先頭のゼロは区別し，登録済みの表記は保ちます。
+- DOI と DOI リンクの指す文献が異なる場合，Word と CSL JSON の両方で不一致を確認できます。既存の原稿は自動で書き換えません。
+- 設定で日本語と英語を切り替えられます。[コマンドパレット](library-guide-ja.md#コマンドパレットで操作を探す)では，どちらの言語でも操作を検索できます。
+- Windows の新規インストールでは MIT ライセンスの確認後に保存先を選べます。更新時は登録済みの場所を使います。[設定を削除する場合の注意](#windows)もご確認ください。
 
 ### v0.11.3 で Windows インストーラに切り替える場合
 
@@ -220,7 +229,7 @@ Linux ではパッケージ作成時に，Windows では Actions の Windows ラ
 
 ## リリースを公開する
 
-[Build ワークフロー](../.github/workflows/build.yml)の全検査では，Ubuntu 24.04 で `QA-full`，`library:check`，[画面の E2E](development-ja.md#実際のウィンドウで一連の操作を検査する)を順に実行します。並行して Windows・Linux 版をビルドします。Linux 版は実際の配布ファイルを Ubuntu 22.04・24.04 のコンテナに渡し，どちらも `libxkbcommon-x11.so.0` がない状態で，初回画面を表示して Esc で終了するまでを[検査](../tests/test_linux_startup.py)します。Windows 版は `windows-2025` で検査します。[インストール試験](../tests/test_windows_installer.py)では ZIP とのバイト単位の一致，起動，スタートメニューと削除用の登録，再インストール，削除後の利用者データの保持を確認します。
+[Build ワークフロー](../.github/workflows/build.yml)の全検査では，Ubuntu 24.04 で `QA-full`（依存方向の検査を含む），`compare:check`，`library:check`，[画面の E2E](development-ja.md#実際のウィンドウで一連の操作を検査する)を順に実行します。並行して Windows・Linux 版をビルドします。Linux 版は実際の配布ファイルを Ubuntu 22.04・24.04 のコンテナに渡し，どちらも `libxkbcommon-x11.so.0` がない状態で，初回画面を表示して Esc で終了するまでを[検査](../tests/test_linux_startup.py)します。Windows 版は `windows-2025` で検査します。[インストール試験](../tests/test_windows_installer.py)では ZIP とのバイト単位の一致，起動，スタートメニューと削除用の登録，再インストール，削除後の利用者データの保持を確認します。
 
 | 実行のきっかけ | コードと画面の検査 | 配布物の作成と検査 | GitHub Releases で公開 |
 | --- | --- | --- | --- |
@@ -233,7 +242,13 @@ Linux ではパッケージ作成時に，Windows では Actions の Windows ラ
 
 ### 検証済みのコミットにタグを付ける
 
-1. 開発ブランチで [dist-workspace.toml](../dist-workspace.toml) の `[package].version` を更新し，`mise run dist:plan` を実行します。配布バージョンはデスクトップ用クレートのバージョンと独立しています。
+版番号の基準はルートの [Cargo.toml](../Cargo.toml) にある `[workspace.package].version` です。本体の各クレートはこの値を継承します。デスクトップ版，PDF レンダラー，[cargo-dist](../dist-workspace.toml) の版番号と各 `Cargo.lock` のローカルパッケージは [更新タスク](../scripts/release_version.py) で同期します。比較ツール自身は `0.0.0` のままです。外部依存は更新しません。
+
+版番号には `0.11.4` や `0.11.4-rc.1` のような形式を使います。Windows のバージョン情報に合わせて各数値は 0 から 65535，投稿記録に合わせて全体で 128 文字以内とします。ビルドメタデータ（`+build` など）は使えません。
+
+GitHub Actions は検証済みの成果物を再利用する前にも版番号を照合します。不一致があれば，目的の版番号で更新タスクを再実行し，差分を確認してください。タスクはタグの作成や push を行いません。
+
+1. 開発ブランチで `mise run version:bump 0.11.4` のように，先頭の `v` を除いた新しい版番号を指定します。`mise run version:check` と `mise run dist:plan` を実行し，変更されたマニフェストとロックファイルをまとめてコミットしてください。
 2. [プルリクエスト](development-ja.md#プルリクエストを作成する)を通して `main` にマージします。対象の `main` で配布ジョブが省略された場合は，手動で全検査を実行してください。両 OS の配布物を確認できたコミットの SHA を控えます。
 3. Nushell で次を実行し，検証したコミットの SHA を入力します。タグ名はそのコミットの配布バージョンから取得します。実行前に，その版が未公開であることを確認してください。
 
@@ -245,7 +260,7 @@ do {
         error make {msg: "Expected the full commit SHA from GitHub"}
     }
     git merge-base --is-ancestor $sha origin/main
-    let version = git show $"($sha):dist-workspace.toml" | from toml | get package.version
+    let version = git show $"($sha):Cargo.toml" | from toml | get workspace.package.version
     let tag = $"v($version)"
     git tag -a $tag -m $"Release ($tag)" $sha
     git push --no-follow-tags origin $"refs/tags/($tag)"
