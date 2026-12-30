@@ -72,7 +72,7 @@ external_allow = [
 ]
 external_mode = "opt-in"
 name = "duplicates"
-paths = ["src/duplicates.rs", "src/duplicates/**"]
+paths = ["src/duplicates.rs", "src/duplicates/history.rs"]
 
 [[layers]]
 allow           = ["index", "migration", "store", "writers"]
@@ -298,3 +298,11 @@ external_allow  = ["reference_application", "rusqlite", "tempfile"]
 external_mode   = "opt-in"
 name            = "sort-tests"
 paths           = ["src/sort/tests.rs"]
+
+[[layers]]
+allow           = ["duplicates", "migration", "store"]
+dependency_mode = "opt-in"
+external_allow  = ["rusqlite", "tempfile"]
+external_mode   = "opt-in"
+name            = "duplicate-tests"
+paths           = ["src/duplicates/tests.rs"]
