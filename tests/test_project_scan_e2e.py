@@ -186,10 +186,11 @@ def exercise_repair(parent):
             desktop.click(1120, 346)
             desktop.wait("replacement decision", lambda: text(445, 386))
             desktop.click(464, 704)
-            desktop.wait("final review", lambda: text(1230, 824))
+            review_y = 800  # Above the attachment controls and status bar.
+            desktop.wait("final review", lambda: text(1230, review_y))
             if bindings() or before != target.read_bytes():
                 raise AssertionError("Preview applied a repair without approval")
-            desktop.click(1250, 824)
+            desktop.click(1250, review_y)
             desktop.wait("published alias", lambda: bindings() == {"forest": "cedar"})
             desktop.wait(
                 "automatic recheck after approval",
