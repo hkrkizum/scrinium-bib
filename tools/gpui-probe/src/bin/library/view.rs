@@ -4,7 +4,7 @@ mod advanced;
 mod grid;
 mod metadata;
 mod preview;
-mod shortcuts;
+pub(crate) mod shortcuts;
 mod sidebar;
 pub(crate) mod sort;
 
@@ -33,9 +33,9 @@ use crate::{
 };
 
 pub(super) const ACCENT: u32 = 0x00468b;
-const INK: u32 = 0x1c303f;
-const MUTED: u32 = 0x566976;
-const LINE: u32 = 0xdce3e8;
+pub(super) const INK: u32 = 0x1c303f;
+pub(super) const MUTED: u32 = 0x566976;
+pub(super) const LINE: u32 = 0xdce3e8;
 pub(super) const TINT: u32 = 0xe5f0fc;
 pub(super) const HOVER: u32 = 0xf1f6fd;
 pub(super) const HANDLE: u32 = 0xbad4f1;
@@ -129,17 +129,22 @@ fn header(
                         })),
                 ),
         )
-        .child(
-            h_flex()
-                .flex_1()
-                .min_w_0()
-                .justify_center()
-                .child(view.project_menu(window, cx)),
-        )
+        .child(h_flex().flex_1().min_w_0().justify_center().map(|bar| {
+            if let Some(message) = view.shortcuts.waiting() {
+                bar.child(
+                    div()
+                        .text_color(rgb(ACCENT))
+                        .text_sm()
+                        .truncate()
+                        .child(message),
+                )
+            } else {
+                bar.child(view.project_menu(window, cx))
+            }
+        }))
         .child(
             h_flex()
                 .gap_1()
-                .child(shortcuts::button(window))
                 .when(!view.in_trash(), |bar| bar.child(view.style_menu(None, cx)))
                 .child(
                     Button::new("styles-header")
@@ -154,12 +159,23 @@ fn header(
         )
         .child(separator())
         .child(
-            Button::new("prefs-heading")
-                .small()
-                .ghost()
-                .icon(IconName::Settings)
-                .label(label("prefs-heading"))
-                .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx))),
+            h_flex()
+                .gap_1()
+                .child(shortcuts::button(view, true, cx))
+                .child(
+                    Button::new("prefs-heading")
+                        .small()
+                        .ghost()
+                        .icon(IconName::Settings)
+                        .when(!LibraryView::narrow(window), |b| {
+                            b.label(label("prefs-heading"))
+                        })
+                        .tooltip(label("prefs-heading"))
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.open_settings(window, cx)),
+                        ),
+                )
+                .child(shortcuts::button(view, false, cx)),
         )
         .when(!view.in_trash(), |bar| {
             bar.child(view.pane_toggle(Side::Right, window, cx))
@@ -1029,9 +1045,13 @@ impl Render for LibraryView {
         self.track_resize(v_flex(), cx)
             .size_full()
             .capture_key_down(cx.listener(Self::shortcut))
-            .on_mouse_down(gpui::MouseButton::Left, |_, _, _| {
-                crate::backups::activity()
-            })
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.cancel_chord(cx);
+                    crate::backups::activity()
+                }),
+            )
             .on_scroll(|_, _, _| crate::backups::activity())
             .text_color(rgb(INK))
             .text_size(px(f32::from(self.prefs.app.font_size)))

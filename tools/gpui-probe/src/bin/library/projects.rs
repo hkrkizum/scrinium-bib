@@ -91,7 +91,7 @@ impl ProjectCopy {
 }
 
 impl Writing {
-    fn busy(&self) -> bool {
+    pub(crate) fn busy(&self) -> bool {
         self.changing || self.pending > 0
     }
 
@@ -398,22 +398,34 @@ impl LibraryView {
                 let new = owner.clone();
                 let reload = owner.clone();
                 let existing = owner.clone();
-                menu.item(PopupMenuItem::new(label("project-new")).on_click(
-                    move |_, window, cx| {
+                menu.item(
+                    PopupMenuItem::new(
+                        owner
+                            .read(cx)
+                            .shortcuts
+                            .hint("project-new", crate::commands::Action::Project),
+                    )
+                    .on_click(move |_, window, cx| {
                         new.update(cx, |this, cx| this.create_project(window, cx));
-                    },
-                ))
+                    }),
+                )
                 .item(PopupMenuItem::new(label("project-word-start")).on_click(
                     move |_, window, cx| {
                         manuscript
                             .update(cx, |this, cx| this.create_manuscript_project(window, cx));
                     },
                 ))
-                .item(PopupMenuItem::new(label("project-existing")).on_click(
-                    move |_, window, cx| {
+                .item(
+                    PopupMenuItem::new(
+                        owner
+                            .read(cx)
+                            .shortcuts
+                            .hint("project-existing", crate::commands::Action::Existing),
+                    )
+                    .on_click(move |_, window, cx| {
                         existing.update(cx, |this, cx| this.start_project(true, window, cx));
-                    },
-                ))
+                    }),
+                )
                 .item(
                     PopupMenuItem::new(label("project-reload")).on_click(move |_, _, cx| {
                         reload.update(cx, |this, cx| this.load_projects(cx));
@@ -434,7 +446,10 @@ impl LibraryView {
                             b.label(label("project-new-button"))
                         })
                         .disabled(!enabled)
-                        .tooltip(label("project-new"))
+                        .tooltip(
+                            self.shortcuts
+                                .hint("project-new", crate::commands::Action::Project),
+                        )
                         .on_click(
                             cx.listener(|this, _, window, cx| this.create_project(window, cx)),
                         ),
@@ -446,11 +461,14 @@ impl LibraryView {
                         .small()
                         .primary()
                         .label(label("copy-citation"))
-                        .tooltip(label(if manuscript {
-                            "project-word-copy"
-                        } else {
-                            "project-copy-help"
-                        }))
+                        .tooltip(self.shortcuts.hint(
+                            if manuscript {
+                                "project-word-copy"
+                            } else {
+                                "project-copy-help"
+                            },
+                            crate::commands::Action::Cite,
+                        ))
                         .disabled(
                             !enabled || !self.results.ready || self.results.picks.ids.is_empty(),
                         )

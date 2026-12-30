@@ -42,7 +42,7 @@ def check_shortcuts(desktop):
         return desktop.pixels(310, 300, 120, 30)
 
     original = background()
-    desktop.click(1168, 31)
+    desktop.click(1544, 31)
     desktop.wait("keyboard shortcuts dialog", visible)
     desktop.key("Escape")
     desktop.wait("keyboard shortcuts dismissed", lambda: background() == original)
@@ -273,6 +273,7 @@ def check_retired_commands(binary):
 
 
 def run():
+    from test_commands_e2e import exercise_commands
     from test_font_e2e import exercise_font
     from test_licenses_e2e import exercise_licenses
     from test_odt_drafts import exercise_odt
@@ -302,6 +303,7 @@ def run():
             raise AssertionError("Failed to launch an isolated window manager")
         desktop.key("alt+m")  # Give the app and each dialog the full 1600x890.
         exercise_panel(desktop)
+        exercise_commands(desktop)
         exercise(desktop)
         exercise_projects(desktop)
         exercise_documents(desktop.binary, Path.home())

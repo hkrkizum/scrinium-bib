@@ -69,7 +69,7 @@ impl LibraryView {
         );
     }
 
-    pub(super) fn create_manuscript_project(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn create_manuscript_project(&self, window: &mut Window, cx: &mut Context<Self>) {
         self.project_dialog(Mode::Manuscript, None, window, cx);
     }
 

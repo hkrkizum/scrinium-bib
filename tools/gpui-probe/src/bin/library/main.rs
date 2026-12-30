@@ -4,6 +4,7 @@
 
 mod backups;
 mod classification;
+mod commands;
 mod config;
 mod dismiss;
 #[cfg(any(debug_assertions, test))]
@@ -266,6 +267,7 @@ struct EditSession {
 }
 
 struct LibraryView {
+    shortcuts: commands::Shortcuts,
     writing: projects::Writing,
     after_save: Option<(unsaved::Subject, unsaved::Leave)>,
     style_session: styles::Session,
@@ -388,6 +390,7 @@ impl LibraryView {
         })
         .detach();
         let mut this = Self {
+            shortcuts: commands::Shortcuts::load(window, cx),
             writing: projects::Writing::default(),
             after_save: None,
             style_session: styles::Session::default(),
@@ -543,52 +546,25 @@ impl LibraryView {
     }
 
     fn shortcut(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if window.has_active_prompt() || window.has_active_dialog(cx) {
+        if window.has_active_prompt()
+            || window.has_active_dialog(cx)
+            || event.prefer_character_input
+            || self.search.read(cx).is_composing()
+            || self.page_input.read(cx).is_composing()
+            || self.editor.composing(cx)
+            || self
+                .classification
+                .form
+                .as_ref()
+                .is_some_and(|form| form.input.read(cx).is_composing())
+        {
+            self.cancel_chord(cx);
             return;
         }
-        let key = &event.keystroke;
-        let narrow = Self::narrow(window);
-        if self.copy_preview_selection(event, window, cx) || self.table_key(event, window, cx) {
+        if self.mapped_key(event, window, cx) || self.table_key(event, window, cx) {
             window.prevent_default();
             cx.stop_propagation();
-            return;
         }
-        if event.is_held
-            || self.in_trash()
-            || event.prefer_character_input
-            || self.page_input.read(cx).is_composing()
-            || self.search.read(cx).is_composing()
-            || self.editor.saving
-            || (self.classification.form.is_some() && self.sidebar_visible(window))
-        {
-            return;
-        }
-        if key.key == "f2" && !key.modifiers.modified() && !self.inspector.editing() {
-            let Some(page) = self.results.current() else {
-                return;
-            };
-            let visible = page.ids.get(page.visible.clone()).unwrap_or_default();
-            let id = selection::edit_target(self.selected, page.total(), visible.iter().copied());
-            if let Some(id) = id
-                && !self.search.read(cx).is_composing()
-                && !self.editor.composing(cx)
-            {
-                self.begin_edit(id, window, cx);
-            }
-        } else if key.key == "s"
-            && key.modifiers == gpui::Modifiers::control()
-            && self.inspector.edit_visible(
-                !self.inspector_visible(window),
-                narrow,
-                self.show_editor,
-            )
-        {
-            self.save(cx);
-        } else {
-            return;
-        }
-        window.prevent_default();
-        cx.stop_propagation();
     }
 
     fn request_detail(&mut self, id: ReferenceId, intent: Intent) {

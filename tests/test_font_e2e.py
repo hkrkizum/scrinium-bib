@@ -20,7 +20,7 @@ def exercise_font(desktop):
         return min(desktop.pixels(414, 401, 3, 3)) < 20
 
     def choose():
-        desktop.click(1520, 31)
+        desktop.click(1492, 31)
         desktop.wait(
             "settings dialog", lambda: min(desktop.pixels(414, 254, 3, 3)) < 20
         )

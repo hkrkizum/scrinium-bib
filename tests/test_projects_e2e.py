@@ -32,7 +32,7 @@ def exercise_projects(desktop):
 
     with desktop.start(path=desktop.db):
         first_row()
-        desktop.key("ctrl+shift+p")
+        desktop.key("ctrl+shift+n")
         desktop.wait(
             "project name and file inputs",
             lambda: min(desktop.pixels(514, 407, 222, 17)) < 100,
@@ -186,7 +186,7 @@ def word_project(desktop, kind="word"):
         with word.start(path=word.db):
             word.copy("pending")
             word.wait("Word library ready", select)
-            word.key("ctrl+shift+p")
+            word.key("ctrl+shift+n")
             # Wait for each selected mode before typing.
             word.wait(
                 "new project dialog",

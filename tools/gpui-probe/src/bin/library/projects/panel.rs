@@ -45,7 +45,10 @@ impl LibraryView {
                             .small()
                             .ghost()
                             .icon(IconName::Plus)
-                            .tooltip(label("project-new"))
+                            .tooltip(
+                                self.shortcuts
+                                    .hint("project-new", crate::commands::Action::Project),
+                            )
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.create_project(window, cx)),
                             ),

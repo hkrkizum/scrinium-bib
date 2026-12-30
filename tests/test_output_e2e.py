@@ -22,7 +22,7 @@ def cancel_style_edit(desktop):
         rgb = desktop.pixels(840, 468, 75, 50)
         return any(red > blue + 150 for red, blue in zip(rgb[::3], rgb[2::3]))
 
-    desktop.click(1415, 26)
+    desktop.click(1358, 31)
     desktop.wait("style editor", lambda: max(desktop.pixels(26, 808, 4, 4)) < 155)
     desktop.click(86, 218)
     desktop.key("ctrl+a")
@@ -85,7 +85,7 @@ def exercise_output(desktop):
         # Leave the manager open after duplicating NLM. The selected row
         # and its APA trial must survive the change to the list of styles.
         main = desktop.window()
-        desktop.click(1410, 31)
+        desktop.click(1358, 31)
         manager(desktop, main)
         cancel_style_edit(desktop)
         desktop.click(55, 861)
