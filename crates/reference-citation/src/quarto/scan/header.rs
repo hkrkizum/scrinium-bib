@@ -27,7 +27,7 @@ impl Purpose {
         match name {
             "bibliography" if top => Some(Field::Bibliography),
             "nocite" if top => Some(Field::Nocite),
-            "title" | "subtitle" | "abstract" | "description" | "keywords" if top => {
+            "title" | "subtitle" | "abstract" | "description" | "keywords" | "thanks" if top => {
                 Some(Field::Prose)
             }
             "chapters" | "appendices" | "render" => Some(Field::Chapter),
@@ -36,6 +36,9 @@ impl Purpose {
                 Some(Field::Uncertain)
             }
             "project" | "book" | "format" if value.starts_with('{') => Some(Field::Uncertain),
+            // Pandoc may render citations in custom metadata. A field
+            // outside the supported set cannot prove a work unused.
+            _ if value.contains("[@") || value.contains("[-@") => Some(Field::Uncertain),
             _ => None,
         }
     }

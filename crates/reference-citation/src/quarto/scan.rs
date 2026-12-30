@@ -55,6 +55,8 @@ pub struct Occurrence {
     pub nocite: bool,
     /// One-based citation group across selected files, absent for nocite.
     pub position: Option<usize>,
+    /// Recognized page, section or chapter locator, never arbitrary suffix prose.
+    pub locator: Option<String>,
 }
 
 /// Snapshot of the selected sources only. Never removes bibliography entries.
@@ -158,11 +160,11 @@ impl Report {
         let mut bib_line = None;
         let body = header::visit(&text, qmd, header::Purpose::Check, |field, line, value| {
             match field {
-                Field::Nocite => {
-                    forced.scan(value, |key, _| self.record(path, line, key, true, false))?
-                }
-                Field::Prose => prose.scan(value, |key, fresh| {
-                    self.record(path, line, key, false, fresh)
+                Field::Nocite => forced.scan(value, |key, _, _| {
+                    self.record(path, line, key, true, false, None)
+                })?,
+                Field::Prose => prose.scan(value, |key, fresh, locator| {
+                    self.record(path, line, key, false, fresh, locator)
                 })?,
                 Field::Chapter | Field::Settings => {
                     certain &= coverage.declared(path, value, field == Field::Chapter)?;
@@ -217,8 +219,8 @@ impl Report {
         if qmd {
             let mut document = markdown::Document::default();
             for (i, line) in text.lines().enumerate().skip(body) {
-                document.scan(line, |key, fresh| {
-                    self.record(path, i + 1, key, false, fresh)
+                document.scan(line, |key, fresh, locator| {
+                    self.record(path, i + 1, key, false, fresh, locator)
                 })?;
             }
             self.scanned = true;
@@ -239,6 +241,7 @@ impl Report {
         key: &str,
         nocite: bool,
         fresh: bool,
+        locator: Option<String>,
     ) -> io::Result<()> {
         if key == "*" {
             self.all |= nocite;
@@ -255,6 +258,7 @@ impl Report {
                 line,
                 nocite,
                 position: (!nocite).then_some(self.positions),
+                locator,
             });
         }
         Ok(())
