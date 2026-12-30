@@ -138,7 +138,7 @@ def save(desktop):
 def reopen(desktop, *, track=False):
     desktop.copy("waiting")
     main = desktop.window()
-    desktop.click(1358, 31)
+    desktop.open_style_manager()
     manager(desktop, main)
     desktop.click(123, 863)
     desktop.wait("saved paper", lambda: dark(desktop, 1019, 378, 83, 19))
@@ -237,7 +237,7 @@ def transfer_list(desktop):
             and preview_enabled(desktop)
         ),
     )
-    desktop.click(1358, 31)
+    desktop.click(1390, 26)
     desktop.wait("list shelf", lambda: dark(desktop, 1019, 378, 83, 19))
     desktop.click(1052, 387)
     desktop.wait("review saved list", lambda: dark(desktop, 1024, 590, 62, 15))

@@ -182,6 +182,10 @@ class Desktop:
     def window(self):
         return xdo("getactivewindow")
 
+    def open_style_manager(self):
+        # The library header, distinct from the editor and citation list toolbars.
+        self.click(1358, 31)
+
     def toolbar_background(self):
         # Above the buttons, independent of the active project loading or
         # changing its caption during startup.
