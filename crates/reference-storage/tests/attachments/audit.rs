@@ -127,7 +127,12 @@ fn a_stale_second_row_rolls_back_every_link_and_unsafe_roots_are_refused() -> Te
     assert_eq!(preview.repairable(), 2);
     let other = dir.path().join("other.pdf");
     fs::write(&other, b"%PDF-1.7 second")?;
-    let revised = SqliteStore::open_existing(&db)?.relink_attachment(second.id, &other)?;
+    let mut writer = SqliteStore::open_existing(&db)?;
+    let displayed = writer.attachments(work)?.remove(1);
+    assert_eq!(displayed.id, second.id);
+    let plan = writer.review_relink(&displayed, &other)?;
+    assert!(plan.requires_confirmation());
+    let revised = writer.relink_reviewed(&plan)?;
     assert!(store.repair_external_links(&preview).is_err());
     let items = store.attachments(work)?;
     assert_eq!(items[0].path, first.path);

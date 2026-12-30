@@ -62,6 +62,7 @@ fn removal_checks_the_confirmed_version_and_only_deletes_managed_copies() -> Tes
     let first = store.attach(work, &source, Role::Main, Mode::Managed)?;
     let link = store.attach(work, &source, Role::Other, Mode::External)?;
     let pending = store.import_attachment(work, root, "missing.pdf", Role::Supplement)?;
+    fs::remove_file(&first.path)?;
     let revised = SqliteStore::open(&path)?.relink_attachment(first.id, &source)?;
     assert!(store.remove_attachment(&first).is_err());
     assert!(revised.path.is_file());
@@ -86,8 +87,10 @@ fn stale_relink_or_refresh_does_not_replace_another_editors_managed_pdf() -> Tes
     fs::write(&source, PDF)?;
     let first = store.attach(work, &source, Role::Main, Mode::Managed)?;
     let mut other = SqliteStore::open_existing(&path)?;
-    // Even a replacement with identical bytes changes the managed path.
-    let second = other.relink_if_unchanged(&first, &source)?;
+    // Reconnecting a missing file creates a fresh managed path.
+    fs::remove_file(&first.path)?;
+    let missing = other.attachments(work)?.remove(0);
+    let second = other.relink_if_unchanged(&missing, &source)?;
     assert_ne!(second.path, first.path);
     fs::write(&source, b"%PDF-1.6 replacement")?;
     assert!(store.relink_if_unchanged(&first, &source).is_err());
@@ -422,5 +425,127 @@ fn file_open_without_delete_sharing_does_not_block_cleanup_of_another_copy() -> 
     );
     assert!(!first.path.exists());
     assert_eq!(fs::read(source)?, PDF);
+    Ok(())
+}
+
+#[test]
+fn managed_relink_never_silently_loses_edited_or_different_content() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db.sqlite");
+    let (mut store, work) = seeded(&path)?;
+    let source = dir.path().join("source.pdf");
+    fs::write(&source, PDF)?;
+    let managed = store.attach(work, &source, Role::Main, Mode::Managed)?;
+    let edits = b"%PDF-1.7 annotated in external editor";
+    fs::write(&managed.path, edits)?;
+    assert!(store.relink_if_unchanged(&managed, &source).is_err());
+    assert_eq!(fs::read(&managed.path)?, edits);
+    assert_eq!(store.attachments(work)?, std::slice::from_ref(&managed));
+    let updated = store.refresh_if_unchanged(&managed)?;
+    assert!(store.relink_if_unchanged(&updated, &source).is_err());
+    drop(store);
+    let reopened = SqliteStore::open_existing(&path)?;
+    assert_eq!(reopened.attachments(work)?, [updated]);
+    assert_eq!(reopened.pending_attachment_cleanup()?, 0);
+    assert_eq!(fs::read(&managed.path)?, edits);
+    assert_eq!(fs::read(&source)?, PDF);
+    Ok(())
+}
+
+#[test]
+fn reviewed_replacement_keeps_the_exact_edited_copy_and_can_export_without_overwriting()
+-> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db.sqlite");
+    let (mut store, work) = seeded(&path)?;
+    let source = dir.path().join("source.pdf");
+    fs::write(&source, PDF)?;
+    let managed = store.attach(work, &source, Role::Main, Mode::Managed)?;
+    assert_eq!(store.relink_if_unchanged(&managed, &source)?, managed);
+    let edits = b"%PDF-1.7 with notes";
+    fs::write(&managed.path, edits)?;
+    let review = store.review_relink(&managed, &source)?;
+    assert!(review.requires_confirmation());
+    assert!(review.preserves_copy());
+    let target = dir.path().join("edits.pdf");
+    assert!(store.save_previous_pdf(&review, &source).is_err());
+    store.save_previous_pdf(&review, &target)?;
+    assert_eq!(fs::read(&target)?, edits);
+    assert_eq!(fs::read(&source)?, PDF);
+    assert_eq!(store.attachments(work)?, std::slice::from_ref(&managed));
+    let replacement = store.relink_reviewed(&review)?;
+    assert_eq!(replacement.id, managed.id);
+    assert_eq!(fs::read(&replacement.path)?, PDF);
+    assert!(store.relink_reviewed(&review).is_err());
+    drop(store);
+    let store = SqliteStore::open_existing(&path)?;
+    let files = store.attachments(work)?;
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0], replacement);
+    assert_eq!(files[1].path, managed.path);
+    assert_eq!(files[1].role, Role::Other);
+    assert_ne!(files[1].name, managed.name);
+    assert_ne!(files[1].sha256, files[0].sha256);
+    assert_eq!(fs::read(&files[1].path)?, edits);
+    assert_eq!(store.pending_attachment_cleanup()?, 0);
+    let snapshot = dir.path().join("backup");
+    store.full_backup(&snapshot, false, |_, _| {})?;
+    assert_eq!(SqliteStore::verify_backup(&snapshot)?.managed, 2);
+    Ok(())
+}
+
+#[test]
+fn reviewed_replacement_refuses_changed_bytes_and_rolls_back_a_failed_publication() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db.sqlite");
+    let (mut store, work) = seeded(&path)?;
+    let source = dir.path().join("source.pdf");
+    fs::write(&source, PDF)?;
+    let first = store.attach(work, &source, Role::Main, Mode::Managed)?;
+    fs::write(&source, b"%PDF-1.7 replacement")?;
+    let review = store.review_relink(&first, &source)?;
+    fs::write(&source, b"%PDF-1.7 unexpected!")?;
+    assert!(store.relink_reviewed(&review).is_err());
+    let review = store.review_relink(&first, &source)?;
+    fs::write(&first.path, b"%PDF-1.7 edit")?;
+    assert!(store.relink_reviewed(&review).is_err());
+    assert!(
+        store
+            .save_previous_pdf(&review, &dir.path().join("unsafe.pdf"))
+            .is_err()
+    );
+    assert!(!dir.path().join("unsafe.pdf").exists());
+    let review = store.review_relink(&first, &source)?;
+    let other = Connection::open(&path)?;
+    other.execute_batch("CREATE TRIGGER stop BEFORE INSERT ON attachments BEGIN SELECT RAISE(ABORT, 'failed'); END;")?;
+    assert!(store.relink_reviewed(&review).is_err());
+    assert_eq!(fs::read(&first.path)?, b"%PDF-1.7 edit");
+    assert_eq!(
+        fs::read_dir(first.path.parent().ok_or("managed path")?)?.count(),
+        1
+    );
+    assert_eq!(store.attachments(work)?, [first]);
+    assert_eq!(store.pending_attachment_cleanup()?, 0);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn relink_refuses_redirected_managed_path_even_when_it_looks_missing() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library");
+    let (mut store, work) = seeded(&db)?;
+    let source = dir.path().join("original.pdf");
+    fs::write(&source, PDF)?;
+    let old = store.attach(work, &source, Role::Main, Mode::Managed)?;
+    fs::remove_file(&old.path)?;
+    let displayed = store.attachments(work)?.remove(0);
+    let review = store.review_relink(&displayed, &source)?;
+    std::os::unix::fs::symlink(&source, &old.path)?;
+    assert!(store.review_relink(&displayed, &source).is_err());
+    assert!(store.relink_reviewed(&review).is_err());
+    assert_eq!(store.attachments(work)?, [displayed]);
+    assert!(old.path.is_symlink());
+    assert_eq!(fs::read(&source)?, PDF);
     Ok(())
 }

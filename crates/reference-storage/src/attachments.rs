@@ -16,6 +16,8 @@ use crate::{Result, SqliteStore, StorageError, check_schema};
 
 mod audit;
 pub(crate) mod missing;
+mod relink;
+pub use self::relink::RelinkReview;
 mod staging;
 #[cfg(test)]
 mod staging_tests;
@@ -398,7 +400,7 @@ struct Change<'a> {
     role: AttachmentRole,
     mode: AttachmentMode,
     origin: Option<&'a str>,
-    replacing: Option<&'a Attachment>,
+    replacing: Option<&'a RelinkReview>,
     template: &'a str,
     cancel: &'a AtomicBool,
 }
@@ -406,10 +408,9 @@ struct Change<'a> {
 impl Change<'_> {
     fn prior(&self, db: &Connection) -> Result<Option<Attachment>> {
         require_active(db, self.work)?;
-        if let Some(item) = self.replacing {
-            if load(db, item.id)? != *item {
-                return Err(Invalid);
-            }
+        if let Some(review) = self.replacing {
+            let item = review.original();
+            relink::check_original(db, item)?;
             return Ok(Some(item.clone()));
         }
         let Some(origin) = self.origin else {
@@ -566,31 +567,6 @@ impl SqliteStore {
         })
     }
 
-    /// Replace the PDF while retaining its attachment ID, mode and original label.
-    pub fn relink_attachment(&mut self, id: i64, path: impl AsRef<Path>) -> Result<Attachment> {
-        let item = load(&self.db, id)?;
-        self.relink_if_unchanged(&item, path)
-    }
-
-    /// Replace only the displayed association. Another editor's replacement,
-    /// hash refresh or deletion invalidates this request.
-    pub fn relink_if_unchanged(
-        &mut self,
-        item: &Attachment,
-        path: impl AsRef<Path>,
-    ) -> Result<Attachment> {
-        self.change(Change {
-            work: item.work_id,
-            source: path.as_ref(),
-            role: item.role,
-            mode: item.mode,
-            origin: None,
-            replacing: Some(item),
-            template: "",
-            cancel: &UNINTERRUPTED,
-        })
-    }
-
     /// Recompute the fingerprint after an intentional edit in another application.
     pub fn refresh_attachment(&mut self, id: i64) -> Result<Attachment> {
         let item = load(&self.db, id)?;
@@ -663,7 +639,7 @@ impl SqliteStore {
             role,
             mode,
             origin,
-            replacing: _,
+            replacing: review,
             template,
             cancel,
         } = change;
@@ -707,6 +683,9 @@ impl SqliteStore {
             // Neither a read snapshot nor a write lock spans the slow I/O.
             drop(tx);
             let hash = checked_pdf_while(source, cancel)?;
+            if review.is_some_and(|r| r.candidate != hash) {
+                return Err(StorageError::AttachmentHashMismatch);
+            }
             if origin.is_some()
                 && prior
                     .as_ref()
@@ -721,6 +700,9 @@ impl SqliteStore {
                 text(&std::path::absolute(source)?)?.to_owned()
             };
             checkpoint(cancel)?;
+            if let Some(plan) = review {
+                plan.check_previous()?;
+            }
             if origin.is_some() {
                 crate::writers::yield_to_foreground(&self.db);
             }
@@ -742,7 +724,8 @@ impl SqliteStore {
         };
         checkpoint(cancel)?;
         let id = if let Some(id) = replacing {
-            queue_managed_copy(&tx, id)?;
+            // Relink and retry never unlink a previous file. A present copy
+            // gets its own row; a missing file could reappear after commit.
             missing::forget(&tx, id)?;
             if tx.execute(
                 "UPDATE attachments SET path=?2,sha256=?3 WHERE id=?1 AND work_id=?4",
@@ -750,6 +733,9 @@ impl SqliteStore {
             )? != 1
             {
                 return Err(Invalid);
+            }
+            if let Some(plan) = review {
+                plan.keep_previous(&tx)?;
             }
             id
         } else {
@@ -772,9 +758,6 @@ impl SqliteStore {
             copy.publish(tx)?;
         } else {
             tx.commit()?;
-        }
-        if replacing.is_some() {
-            self.cleanup_attachments()?;
         }
         load(&self.db, id)
     }

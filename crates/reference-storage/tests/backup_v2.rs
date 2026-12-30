@@ -755,7 +755,11 @@ fn partial_recovery_preserves_expected_digests_until_manual_relink_or_removal() 
     let mut relocated = SqliteStore::open_existing(&moved.database)?;
     assert_eq!(relocated.attachments(id)?, files);
     fs::write(&source, LINK)?;
-    let changed = relocated.relink_if_unchanged(&files[0], &source)?;
+    assert!(relocated.relink_if_unchanged(&files[0], &source).is_err());
+    let relink = relocated.review_relink(&files[0], &source)?;
+    assert!(relink.requires_confirmation());
+    assert!(!relink.preserves_copy());
+    let changed = relocated.relink_reviewed(&relink)?;
     assert_ne!(changed.sha256, linked.sha256);
     assert_eq!(fs::read(changed.path)?, LINK);
     relocated.remove_attachment(&files[1])?;

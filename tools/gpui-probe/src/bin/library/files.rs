@@ -4,6 +4,7 @@
 mod audit;
 mod backup;
 mod panel;
+mod relink;
 
 pub(super) use self::backup::open_backup;
 pub(super) use crate::files::panel::{AttachmentPanel, AttachmentsChanged};
@@ -24,8 +25,8 @@ use gpui_kit::component::{
 };
 use reference_domain::ReferenceId;
 use reference_storage::{
-    Attachment, AttachmentMode, AttachmentReview, AttachmentRole, BackupReport, SqliteStore,
-    StorageError,
+    Attachment, AttachmentMode, AttachmentReview, AttachmentRole, BackupReport, RelinkReview,
+    SqliteStore, StorageError,
 };
 
 pub(super) fn text(key: &'static str) -> &'static str {
@@ -115,6 +116,8 @@ enum Action {
     Add(Vec<PathBuf>, AttachmentRole, AttachmentMode),
     AttachPdf(PathBuf),
     Relink(Attachment, PathBuf),
+    Replace(RelinkReview),
+    SavePrevious(RelinkReview, PathBuf),
     Remove(Attachment),
     Refresh(Attachment),
     Open(i64, bool),
@@ -127,6 +130,7 @@ fn confirmed_removal(file: &Attachment, answer: Option<usize>) -> Option<Action>
 #[derive(Default)]
 struct Outcome {
     items: Option<Vec<Attachment>>,
+    relink: Option<RelinkReview>,
     review: Option<Vec<AttachmentReview>>,
     audit: Option<audit::Report>,
     message: String,
@@ -259,8 +263,33 @@ fn run_configured(
             return Err(StorageError::Attachment);
         }
         Action::Relink(item, path) => {
-            store.relink_if_unchanged(&item, path)?;
+            let review = store.review_relink(&item, path)?;
+            if review.requires_confirmation() {
+                return Ok(Outcome {
+                    relink: Some(review),
+                    ..Default::default()
+                });
+            }
+            store.relink_reviewed(&review)?;
             text("updated").to_owned()
+        }
+        Action::Replace(review) | Action::SavePrevious(review, _)
+            if review.original().work_id != id =>
+        {
+            return Err(StorageError::Attachment);
+        }
+        Action::Replace(review) => {
+            store.relink_reviewed(&review)?;
+            text(if review.preserves_copy() {
+                "relink-preserved"
+            } else {
+                "updated"
+            })
+            .to_owned()
+        }
+        Action::SavePrevious(review, path) => {
+            store.save_previous_pdf(&review, &path)?;
+            text("relink-saved").to_owned()
         }
         Action::Refresh(item) => {
             store.refresh_if_unchanged(&item)?;
@@ -330,7 +359,10 @@ impl Files {
             Action::Repair(_) => ("audit-updating", "audit-stale"),
             Action::Review => ("reviewing", "review-failed"),
             Action::Remove(_) => ("busy", "remove-failed"),
-            Action::Relink(..) | Action::Refresh(_) => ("busy", "attachment-check-failed"),
+            Action::Relink(..) | Action::Replace(_) | Action::Refresh(_) => {
+                ("busy", "attachment-check-failed")
+            }
+            Action::SavePrevious(..) => ("busy", "relink-save-error"),
             _ => ("busy", "failed"),
         };
         self.message = text(progress).to_owned();
@@ -347,11 +379,15 @@ impl Files {
         cx.spawn_in(window, async move |view, cx| {
             let result = task.await;
             // A closed window has no recipient for the completed task.
-            let _ = view.update_in(cx, |this, _, cx| {
+            let _ = view.update_in(cx, |this, window, cx| {
                 this.busy = false;
                 match result {
                     Ok(outcome) => {
                         this.message = outcome.message;
+                        if let Some(review) = outcome.relink {
+                            this.confirm_relink(review, window, cx);
+                            return;
+                        }
                         if repairing || outcome.audit.is_some() {
                             this.audit = outcome.audit;
                         }
@@ -901,6 +937,8 @@ mod tests {
         std::fs::write(&pdf, b"%PDF-1.7 version")?;
         let mut store = SqliteStore::open_existing(&db)?;
         let item = store.attach(id, &pdf, AttachmentRole::Main, AttachmentMode::Managed)?;
+        std::fs::remove_file(&item.path)?;
+        let item = store.attachments(id)?.remove(0);
         let relink = || Action::Relink(item.clone(), pdf.clone());
         let refresh = || Action::Refresh(item.clone());
         let wrong = Some(ReferenceId(id.0 + 1));
@@ -910,6 +948,29 @@ mod tests {
         assert!(run(&db, Some(id), relink()).is_err());
         assert!(run(&db, Some(id), refresh()).is_err());
         assert_eq!(store.attachments(id)?, changed);
+        Ok(())
+    }
+
+    #[test]
+    fn unconfirmed_relink_does_not_replace_an_edited_managed_copy() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("library.sqlite3");
+        let id = seed_work(&db)?;
+        let pdf = dir.path().join("paper.pdf");
+        std::fs::write(&pdf, b"%PDF-1.7 version")?;
+        let mut store = SqliteStore::open_existing(&db)?;
+        let item = store.attach(id, &pdf, AttachmentRole::Main, AttachmentMode::Managed)?;
+        std::fs::write(&item.path, b"%PDF-1.7 edited")?;
+        let outcome = run(&db, Some(id), Action::Relink(item.clone(), pdf))?;
+        let review = outcome.relink.ok_or("missing warning")?;
+        assert!(review.preserves_copy());
+        assert!(outcome.items.is_none());
+        assert_eq!(store.attachments(id)?, std::slice::from_ref(&item));
+        assert_eq!(std::fs::read(&item.path)?, b"%PDF-1.7 edited");
+        assert!(run(&db, None, Action::Replace(review.clone())).is_err());
+        let changed = run(&db, Some(id), Action::Replace(review))?;
+        assert_eq!(changed.items.ok_or("missing list")?.len(), 2);
+        assert_eq!(std::fs::read(item.path)?, b"%PDF-1.7 edited");
         Ok(())
     }
 
