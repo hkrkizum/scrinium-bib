@@ -8,7 +8,7 @@
 | 登録した論文をメールや資料に載せる | [参考文献をコピーする](#参考文献をコピーする) |
 | 原稿の引用と文献一覧をまとめて整える | [Word・LibreOffice Writer](#word-と-writer-で引用する) または [Quarto](#quarto-で引用する) |
 
-以下は v0.11.1 の初期設定での手順です。画面例の一部は v0.10.2 のものです。旧版をお使いの方は [v0.10.5](https://github.com/hkrkizum/scrinium-bib/blob/v0.10.5/docs/getting-started-ja.md)，[v0.10.3](https://github.com/hkrkizum/scrinium-bib/blob/v0.10.3/docs/getting-started-ja.md) または [v0.10.2](https://github.com/hkrkizum/scrinium-bib/blob/44697d3281248fa5dbf4c02ccdd55501a887bbc9c2cce16893ec7b05558b84f5/docs/getting-started-ja.md) の手順をご覧ください。
+以下は v0.11.2 の初期設定での手順です。画面例の一部は v0.10.2 のものです。旧版をお使いの方は [v0.10.5](https://github.com/hkrkizum/scrinium-bib/blob/v0.10.5/docs/getting-started-ja.md)，[v0.10.3](https://github.com/hkrkizum/scrinium-bib/blob/v0.10.3/docs/getting-started-ja.md) または [v0.10.2](https://github.com/hkrkizum/scrinium-bib/blob/44697d3281248fa5dbf4c02ccdd55501a887bbc9c2cce16893ec7b05558b84f5/docs/getting-started-ja.md) の手順をご覧ください。
 
 登録済みの文献で試す場合は，検索語と表題を手元のものに読み替え，原稿にはアプリがコピーした仮引用をそのまま貼り付けてください。日本語を含むキーには，Word や Writer でも英数字の[「Quarto 用キー」](writing-ja.md#日本語文献を-quarto-2-で使う)が使われます。
 
