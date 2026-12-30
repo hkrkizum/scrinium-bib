@@ -119,32 +119,7 @@ impl Work {
                 fields.entry(dest.into()).or_insert_with(|| f.value.clone());
             }
         }
-        let supplied = b.doi.as_deref().filter(|v| !v.trim().is_empty());
-        let explicit = supplied.and_then(identifier);
-        let mut publisher = None;
-        let mut resolver = None;
-        // An unusable explicit identifier is not permission to publish an
-        // unrelated resolver. Show a warning even when no replacement is safe.
-        let mut conflict = supplied.is_some() && explicit.is_none();
-        for f in b
-            .metadata
-            .iter()
-            .filter(|f| f.author.is_none() && f.name == "url")
-        {
-            match link(f.value.trim()) {
-                Some(Link::Publisher(url)) if publisher.is_none() => publisher = Some(url),
-                Some(Link::Resolver(doi)) => {
-                    conflict |= explicit.is_some_and(|value| !value.eq_ignore_ascii_case(doi));
-                    resolver.get_or_insert(doi);
-                }
-                _ => {}
-            }
-        }
-        let doi = if supplied.is_some() {
-            explicit
-        } else {
-            resolver
-        };
+        let (doi, publisher, conflict) = links(b);
         let separate = if let Some(url) = publisher {
             fields.insert("URL".into(), url.to_owned());
             doi.map(str::to_owned)
@@ -224,6 +199,41 @@ impl Work {
 
 // Only construct links from unambiguous DOI paths. Reject query strings,
 // fragments and relative segments instead of changing the identifier.
+/// Whether the selected DOI cannot be linked or contradicts a resolver URL.
+pub fn doi_conflict(b: &reference_domain::Bibliography) -> bool {
+    links(b).2
+}
+
+fn links(b: &reference_domain::Bibliography) -> (Option<&str>, Option<&str>, bool) {
+    let supplied = b.doi.as_deref().filter(|v| !v.trim().is_empty());
+    let explicit = supplied.and_then(identifier);
+    let mut publisher = None;
+    let mut resolver = None;
+    // An unusable explicit identifier is not permission to publish an
+    // unrelated resolver. Show a warning even when no replacement is safe.
+    let mut conflict = supplied.is_some() && explicit.is_none();
+    for f in b
+        .metadata
+        .iter()
+        .filter(|f| f.author.is_none() && f.name == "url")
+    {
+        match link(f.value.trim()) {
+            Some(Link::Publisher(url)) if publisher.is_none() => publisher = Some(url),
+            Some(Link::Resolver(doi)) => {
+                conflict |= explicit.is_some_and(|value| !value.eq_ignore_ascii_case(doi));
+                resolver.get_or_insert(doi);
+            }
+            _ => {}
+        }
+    }
+    let doi = if supplied.is_some() {
+        explicit
+    } else {
+        resolver
+    };
+    (doi, publisher, conflict)
+}
+
 fn identifier(value: &str) -> Option<&str> {
     let value = value.trim();
     let doi = [

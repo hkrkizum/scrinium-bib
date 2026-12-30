@@ -9,7 +9,23 @@ use gpui_kit::component::{
     v_flex,
 };
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Task {
+    Check,
+    Save,
+    Working,
+    Compare,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pick {
+    New,
+    Previous,
+    Chapters,
+    Output,
+}
+
 struct Dialog {
+    output: Option<PathBuf>,
     owner: Entity<LibraryView>,
     project: store::Project,
     file: Entity<InputState>,
@@ -29,48 +45,60 @@ impl LibraryView {
         let project = p.clone();
         button("record-title")
             .disabled(disabled)
-            .on_click(cx.listener(move |this, _, window, cx| {
-                if this.writing.busy() || window.has_active_dialog(cx) {
-                    return;
+            .on_click(cx.listener(move |this, _, w, cx| this.open_record(project.clone(), w, cx)))
+    }
+
+    pub(crate) fn check_submission(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(p) = self.writing.catalog.active().cloned() {
+            self.show_project(&p.name, cx);
+            self.open_record(p, window, cx);
+        } else {
+            self.results.notice = Some("repair-no-project");
+            cx.notify();
+        }
+    }
+
+    fn open_record(&self, project: store::Project, window: &mut Window, cx: &mut Context<Self>) {
+        if self.writing.busy() || window.has_active_dialog(cx) {
+            return;
+        }
+        let owner = cx.entity();
+        let file = cx.new(|cx| InputState::new(window, cx).placeholder(label("record-filename")));
+        let form = cx.new(|cx| {
+            cx.subscribe(&file, |this: &mut Dialog, _, event, cx| {
+                if matches!(event, gpui_kit::component::input::InputEvent::Change) {
+                    this.comparison = None;
+                    this.status.clear();
+                    cx.notify();
                 }
-                let owner = cx.entity();
-                let file =
-                    cx.new(|cx| InputState::new(window, cx).placeholder(label("record-filename")));
-                let form = cx.new(|cx| {
-                    cx.subscribe(&file, |this: &mut Dialog, _, event, cx| {
-                        if matches!(event, gpui_kit::component::input::InputEvent::Change) {
-                            this.comparison = None;
-                            this.status.clear();
-                            cx.notify();
-                        }
-                    })
-                    .detach();
-                    Dialog {
-                        owner,
-                        project: project.clone(),
-                        file,
-                        chapters: Vec::new(),
-                        busy: false,
-                        status: String::new(),
-                        comparison: None,
-                    }
-                });
-                window.open_dialog(cx, move |dialog, window, _| {
-                    dialog
-                        .title(label("record-title"))
-                        .centered()
-                        .w(px(f32::from(window.viewport_size().width)
-                            .clamp(330., 650.)
-                            - 26.))
-                        .on_ok(|_, _, _| false)
-                        .child(form.clone())
-                });
-            }))
+            })
+            .detach();
+            Dialog {
+                output: None,
+                owner,
+                project: project.clone(),
+                file,
+                chapters: Vec::new(),
+                busy: false,
+                status: String::new(),
+                comparison: None,
+            }
+        });
+        window.open_dialog(cx, move |dialog, window, _| {
+            dialog
+                .title(label("record-title"))
+                .centered()
+                .w(px(f32::from(window.viewport_size().width)
+                    .clamp(330., 650.)
+                    - 26.))
+                .on_ok(|_, _, _| false)
+                .child(form.clone())
+        });
     }
 }
 
 impl Dialog {
-    fn pick(&mut self, save: bool, chapters: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn pick(&mut self, pick: Pick, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
@@ -78,7 +106,7 @@ impl Dialog {
         self.comparison = None;
         self.status.clear();
         cx.notify();
-        if save {
+        if pick == Pick::New {
             let folder = self.project.path.parent().unwrap_or(Path::new("."));
             let picker = cx.prompt_for_new_path(folder, Some("scrinium-project.json"));
             cx.spawn_in(window, async move |view, cx| {
@@ -96,6 +124,7 @@ impl Dialog {
             .detach();
             return;
         }
+        let chapters = pick == Pick::Chapters;
         let picker = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -103,6 +132,8 @@ impl Dialog {
             prompt: Some(
                 label(if chapters {
                     "manuscript-source"
+                } else if pick == Pick::Output {
+                    "record-output"
                 } else {
                     "record-load"
                 })
@@ -116,7 +147,11 @@ impl Dialog {
                 match choice {
                     Ok(Ok(Some(paths))) if chapters => this.chapters = paths,
                     Ok(Ok(Some(mut paths))) if paths.len() == 1 => {
-                        this.select_file(paths.remove(0), window, cx)
+                        if pick == Pick::Output {
+                            this.output = paths.pop();
+                        } else {
+                            this.select_file(paths.remove(0), window, cx)
+                        }
                     }
                     Ok(Ok(None)) => {}
                     _ => this.status = label("record-filename").into(),
@@ -136,7 +171,7 @@ impl Dialog {
         }
     }
 
-    fn run(&mut self, save: bool, cx: &mut Context<Self>) {
+    fn run(&mut self, task: Task, cx: &mut Context<Self>) {
         if self.busy || self.file.read(cx).is_composing() {
             return;
         }
@@ -160,13 +195,36 @@ impl Dialog {
         self.status.clear();
         self.comparison = None;
         cx.notify();
+        let output = self.output.clone();
         let job = cx.background_spawn(async move {
-            if save {
-                capture(&db, &p, style, &files, false)?.save(&path)?;
-                Ok(None)
-            } else {
-                compare(&db, &p, style, &files, &path).map(Some)
+            let mut snapshot = capture(&db, &p, style, &files, task != Task::Save)?;
+            if let Some(file) = output {
+                snapshot.associate(&evidence::receipts(), &file)?;
             }
+            let mut status = snapshot.summary();
+            match task {
+                Task::Save | Task::Working => {
+                    if task == Task::Save && snapshot.positions.is_none() {
+                        return Err("record-required");
+                    }
+                    snapshot.evidence.working = task == Task::Working;
+                    snapshot.save(&path)?;
+                    status = format!(
+                        "{}\n{status}",
+                        label(if task == Task::Working {
+                            "record-stored"
+                        } else {
+                            "record-saved"
+                        })
+                    );
+                }
+                Task::Check => {}
+                Task::Compare => {
+                    let result = compare(&db, &p, &snapshot, &path)?;
+                    return Ok((format!("{}\n{status}", result.report), Some(result)));
+                }
+            }
+            Ok((status, None))
         });
         cx.spawn(async move |view, cx| {
             let result = job.await;
@@ -174,10 +232,9 @@ impl Dialog {
                 this.busy = false;
                 match result {
                     Err(key) => this.status = label(key).into(),
-                    Ok(None) => this.status = label("record-saved").into(),
-                    Ok(Some(report)) => {
-                        this.status = report.report.clone();
-                        this.comparison = Some(report);
+                    Ok((message, report)) => {
+                        this.status = message;
+                        this.comparison = report;
                     }
                 }
                 cx.notify();
@@ -219,16 +276,18 @@ impl Render for Dialog {
             .child(
                 div()
                     .id("record-summary")
-                    .max_h(px(f32::from(window.viewport_size().height) * 0.35))
+                    .max_h(px(f32::from(window.viewport_size().height) * 0.28))
                     .overflow_y_scroll()
                     .child(
                         v_flex()
                             .w_full()
                             .gap_1()
                             .child(self.project.name.clone())
-                            .child(label("record-info"))
-                            .child(label("record-location"))
-                            .child(label("record-privacy"))
+                            .when(self.status.is_empty(), |v| {
+                                v.child(label("record-info"))
+                                    .child(label("record-location"))
+                                    .child(label("record-privacy"))
+                            })
                             .when(!self.status.is_empty(), |v| {
                                 v.child(gpui_kit::base::SelectableText::new(
                                     "record-diff",
@@ -241,11 +300,9 @@ impl Render for Dialog {
                 v.child(
                     h_flex()
                         .gap_1()
-                        .child(
-                            button("manuscript-source").disabled(self.busy).on_click(
-                                cx.listener(|this, _, w, cx| this.pick(false, true, w, cx)),
-                            ),
-                        )
+                        .child(button("manuscript-source").disabled(self.busy).on_click(
+                            cx.listener(|this, _, w, cx| this.pick(Pick::Chapters, w, cx)),
+                        ))
                         .child(format!(
                             "{}  {}",
                             label("record-selected"),
@@ -253,6 +310,54 @@ impl Render for Dialog {
                         )),
                 )
             })
+            .child(
+                h_flex()
+                    .gap_1()
+                    .flex_wrap()
+                    .child(
+                        button("record-output")
+                            .disabled(self.busy)
+                            .on_click(cx.listener(|this, _, w, cx| this.pick(Pick::Output, w, cx))),
+                    )
+                    .when_some(self.output.as_ref(), |v, path| {
+                        v.child(basename(path).unwrap_or_default()).child(
+                            button("record-detach")
+                                .disabled(self.busy)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.output = None;
+                                    this.status.clear();
+                                    this.comparison = None;
+                                    cx.notify();
+                                })),
+                        )
+                    }),
+            )
+            .child(
+                h_flex()
+                    .gap_1()
+                    .flex_wrap()
+                    .child(
+                        button(if self.status.is_empty() {
+                            "record-verify"
+                        } else {
+                            "record-check-again"
+                        })
+                        .primary()
+                        .disabled(self.busy)
+                        .on_click(cx.listener(|this, _, _, cx| this.run(Task::Check, cx))),
+                    )
+                    .child(
+                        button("record-open-repair")
+                            .disabled(self.busy)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                if this.owner.read(cx).writing.displayed() == Some(&this.project) {
+                                    window.close_dialog(cx);
+                                    this.owner
+                                        .update(cx, |main, cx| main.inspect_citations(window, cx));
+                                }
+                            })),
+                    ),
+            )
             .child(Input::new(&self.file).disabled(self.busy))
             .child(
                 h_flex()
@@ -261,12 +366,12 @@ impl Render for Dialog {
                     .child(
                         button("record-new")
                             .disabled(self.busy)
-                            .on_click(cx.listener(|this, _, w, cx| this.pick(true, false, w, cx))),
+                            .on_click(cx.listener(|this, _, w, cx| this.pick(Pick::New, w, cx))),
                     )
                     .child(
-                        button("record-open")
-                            .disabled(self.busy)
-                            .on_click(cx.listener(|this, _, w, cx| this.pick(false, false, w, cx))),
+                        button("record-open").disabled(self.busy).on_click(
+                            cx.listener(|this, _, w, cx| this.pick(Pick::Previous, w, cx)),
+                        ),
                     ),
             )
             .child(
@@ -276,12 +381,17 @@ impl Render for Dialog {
                     .child(
                         button("record-save")
                             .disabled(self.busy)
-                            .on_click(cx.listener(|this, _, _, cx| this.run(true, cx))),
+                            .on_click(cx.listener(|this, _, _, cx| this.run(Task::Save, cx))),
+                    )
+                    .child(
+                        button("record-working")
+                            .disabled(self.busy)
+                            .on_click(cx.listener(|this, _, _, cx| this.run(Task::Working, cx))),
                     )
                     .child(
                         button("record-load")
                             .disabled(self.busy)
-                            .on_click(cx.listener(|this, _, _, cx| this.run(false, cx))),
+                            .on_click(cx.listener(|this, _, _, cx| this.run(Task::Compare, cx))),
                     ),
             )
             .child(

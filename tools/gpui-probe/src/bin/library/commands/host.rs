@@ -166,7 +166,7 @@ impl LibraryView {
                     && self.results.ready
                     && !self.results.picks.ids.is_empty()
             }
-            Project | Existing | Manuscript | InspectCitations => {
+            Project | Existing | Manuscript | InspectCitations | Preflight => {
                 self.opened && ready && !self.writing.busy()
             }
             Duplicates => ready && !self.classification.busy(),
@@ -212,6 +212,7 @@ impl LibraryView {
             Project | Existing => self.start_project(action == Existing, window, cx),
             Manuscript => self.create_manuscript_project(window, cx),
             Preview => self.open_word_manuscript(cx),
+            Preflight => self.check_submission(window, cx),
             InspectCitations => self.audit_active(window, cx),
             Lists => self.open_citation_lists(window, cx),
             Import => imports::open_import(self.database.clone(), window, cx),

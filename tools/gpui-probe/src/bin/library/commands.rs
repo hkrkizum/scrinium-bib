@@ -36,6 +36,7 @@ actions! {
     Project => ("project-new-button", "Ctrl+Shift+N", "new project quarto"),
     Existing => ("project-existing-title", "Ctrl+Shift+O", "open existing project bib json"),
     Manuscript => ("cmd-manuscript", "", "new project word writer docx odt"),
+    Preflight => ("record-verify", "", "submission record check project revision"),
     InspectCitations => ("repair-title", "", "check repair citations project"),
     Preview => ("cmd-preview", "", "preview manuscript word writer docx odt"),
     Lists => ("cmd-lists", "", "citation lists"),

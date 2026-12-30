@@ -43,6 +43,7 @@ fn portable_versions_do_not_restore_local_ids_or_write_permissions() -> Test {
         entries: vec![entry],
         external: vec!["Adopted".into()],
         positions: None,
+        evidence: Evidence::default(),
     };
     let file = dir.path().join("old.json");
     old.save(&file)?;
@@ -139,5 +140,87 @@ fn archived_output_and_locators_do_not_claim_a_false_match() -> Test {
 
     assert_eq!(get(), Err("record-drift"));
     assert_eq!(std::fs::read(&target)?, original);
+    Ok(())
+}
+
+#[test]
+fn evidence_tracks_chapter_edits_unknown_coverage_and_output_style() -> Test {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let mut lib = Library::new(SqliteStore::open(&db)?);
+    let id = lib.register("alpha", &item())?;
+    let project = store::Project::archived(dir.path(), &db, id, Format::CslJson)?;
+    let files = ["first", "second"].map(|folder| dir.path().join(folder).join("text.qmd"));
+    let put = |path: &Path, s: &str| {
+        std::fs::write(
+            path,
+            format!("---\nbibliography: ../references.json\n---\n{s}\n"),
+        )
+    };
+    for path in &files {
+        std::fs::create_dir(path.parent().ok_or(BAD)?)?;
+        put(path, "Company secret [@alpha]")?;
+    }
+    let get = || collect(&db, &project, Style::default(), &files, false);
+    let old = get()?;
+    let rows = old.positions.as_ref().ok_or(BAD)?;
+    assert_ne!(rows[0].source, rows[1].source);
+    let file = dir.path().join("submission.json");
+    old.save(&file)?;
+    let serialized = std::fs::read_to_string(&file)?;
+    assert!(!serialized.contains("Company secret") && !serialized.contains("first/"));
+    put(&files[1], "Revised [@alpha]")?;
+    let now = get()?;
+    let diff = now.compare(&Snapshot::load(&file)?);
+    assert!(diff.contains(label("record-sources")));
+    assert!(!diff.contains(label("record-sites")));
+    let mut v1: serde_json::Value = serde_json::from_str(&serialized)?;
+    v1["schema"] = "scrinium-project-1".into();
+    v1.as_object_mut().ok_or(BAD)?.remove("evidence");
+    std::fs::write(&file, serde_json::to_vec(&v1)?)?;
+    let prior = Snapshot::load(&file)?;
+    assert!(old.compare(&prior).contains(label("record-legacy")));
+    assert!(!old.compare(&prior).contains(label("record-same")));
+    put(&files[1], "[@missing]")?;
+    let working = collect(&db, &project, Style::default(), &files, true)?;
+    assert!(serde_json::to_string(&working)?.contains("missing"));
+    assert!(!working.compare(&working).contains(label("record-same")));
+    Ok(())
+}
+
+#[test]
+fn link_copy_by_actual_bytes_and_revision_without_storing_paths() -> Test {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let mut lib = Library::new(SqliteStore::open(&db)?);
+    let id = lib.register("alpha", &item())?;
+    for format in [Format::BibTex, Format::BibLaTex] {
+        let base = tempfile::tempdir()?;
+        let project = store::Project::archived(base.path(), &db, id, format)?;
+        let mut snap = collect(&db, &project, Style::default(), &[], false)?;
+        assert!(snap.associate(dir.path(), &project.path).is_err());
+        snap.format = store::ProjectFormat::Word;
+        let out = base.path().join("formatted.pdf");
+        std::fs::write(&out, b"example output")?;
+        let actual = reference_word_docx::review::Revision {
+            id: "sample".into(),
+            revision: "2".into(),
+            locale: "ja-JP".into(),
+        };
+        evidence::remember(dir.path(), &snap, &out, &actual)?;
+        let mut verified = snap.clone();
+        verified.associate(dir.path(), &out)?;
+        assert_eq!(
+            verified.evidence.effective.as_ref().ok_or(BAD)?.id,
+            "sample"
+        );
+        assert!(verified.compare(&snap).contains(label("record-effective")));
+        let mut changed = snap.clone();
+        changed.entries[0].csl["title"] = "another".into();
+        assert!(changed.associate(dir.path(), &out).is_err());
+        std::fs::write(&out, b"external rendering")?;
+        snap.associate(dir.path(), &out)?;
+        assert!(snap.evidence.effective.is_none());
+    }
     Ok(())
 }
