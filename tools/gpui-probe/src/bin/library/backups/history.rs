@@ -105,6 +105,27 @@ fn real_dir(path: &Path) -> Result<()> {
     Ok(())
 }
 
+pub(super) struct Generation {
+    pub(super) path: PathBuf,
+    pub(super) created: i64,
+    pub(super) database_bytes: u64,
+    pub(super) rotates: bool,
+}
+
+fn retention(config: &BackupConfig, entries: impl Iterator<Item = (i64, bool)>) -> Vec<bool> {
+    let (times, changes): (Vec<_>, Vec<_>) = entries.unzip();
+    let mut retained = rotation::keep(&times, [config.daily, config.weekly, config.monthly]);
+    for (keep, _) in retained
+        .iter_mut()
+        .zip(changes)
+        .filter(|(_, change)| *change)
+        .take(RECENT_CHANGES)
+    {
+        *keep = true;
+    }
+    retained
+}
+
 impl History {
     pub(super) fn open(db: &Path, directory: &Path) -> Result<Self> {
         let id = SqliteStore::retention_identity(db)?;
@@ -205,6 +226,33 @@ impl History {
             .then(|| config.directory.join(format!("Scrinium-{}", self.id)))
     }
 
+    /// Estimate the next distinct pre-change snapshot from receipts only.
+    /// Never use this estimate to authorize a deletion or a restore.
+    pub(super) fn forecast(&self, config: &BackupConfig, now: i64) -> Result<Vec<Generation>> {
+        let Some(root) = self.automatic_root(config) else {
+            return Ok(Vec::new());
+        };
+        let mut records = self.read()?.automatic;
+        records.retain(|r| owns(&root, &r.path));
+        records.sort_by_key(|r| std::cmp::Reverse(r.created));
+        let active = config.enabled && records.first().is_none_or(|r| r.created <= now);
+        let keep = retention(
+            config,
+            std::iter::once((now, true))
+                .chain(records.iter().map(|r| (r.created, r.before_change))),
+        );
+        Ok(records
+            .into_iter()
+            .zip(keep.into_iter().skip(1))
+            .map(|(r, keep)| Generation {
+                path: r.path,
+                created: r.created,
+                database_bytes: r.database_bytes,
+                rotates: active && !keep,
+            })
+            .collect())
+    }
+
     pub(super) fn automatic(
         &self,
         store: &SqliteStore,
@@ -278,16 +326,10 @@ impl History {
         // copy. Suspend pruning until wall time catches up.
         let backward = latest.is_some_and(|r| r.created > first.created);
         candidates.insert(0, first);
-        let times = candidates.iter().map(|r| r.created).collect::<Vec<_>>();
-        let mut retain = rotation::keep(&times, [config.daily, config.weekly, config.monthly]);
-        for (keep, _) in retain
-            .iter_mut()
-            .zip(&candidates)
-            .filter(|(_, record)| record.before_change)
-            .take(RECENT_CHANGES)
-        {
-            *keep = true;
-        }
+        let retain = retention(
+            config,
+            candidates.iter().map(|r| (r.created, r.before_change)),
+        );
         // The next restore may be using an older generation as its source.
         let (kept, stale): (Vec<_>, Vec<_>) = candidates
             .into_iter()

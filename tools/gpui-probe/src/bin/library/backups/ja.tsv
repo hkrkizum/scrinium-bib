@@ -16,3 +16,7 @@ missing-less	欠落一覧から除外
 missing-change	保存元または復元条件が変わりました。
 missing-rest	ほか
 checkpoints	操作前の直近 3 回分を暦の世代と別に保護（記録済み）
+generation-prune	整理候補
+generation-keep	保持予定
+generation-list	自動保存の履歴（新しい順）。今，操作前に新しい世代を保存した場合の目安です。整理前に保存先を検証します。
+generation-select	復元元に指定
