@@ -75,8 +75,8 @@ pub struct Inventory {
     pub sources: Vec<String>,
     /// Application-owned public snapshot for reformatting on another computer.
     pub state: Option<String>,
-    /// Draft-only per-work pages keyed by zero-based citation position.
-    /// Native Word fields cannot represent more than one page locator.
+    /// Draft-only per-work locators keyed by zero-based citation position.
+    /// Word fields cannot represent multiple pages per group or a chapter/section label.
     pub group_pages: std::collections::BTreeMap<usize, Vec<String>>,
 }
 

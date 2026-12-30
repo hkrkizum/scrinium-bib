@@ -94,3 +94,32 @@ pub(super) fn punctuation_conflict(text: &RichText, title: &str) -> bool {
         .split_once(&title.to_lowercase())
         .is_some_and(|(_, suffix)| suffix.starts_with(['.', ',', ':', ';', '\u{3002}', '\u{3001}']))
 }
+
+// Apply after disambiguation and locator checks. Only remove the CSL
+// author node, preserving the rendered year suffix and the bibliography.
+// Require the exact punctuation of the bundled APA citation layout.
+pub(super) fn without_apa_author(mut body: ElemChildren) -> Result<RichText> {
+    use hayagriva::citationberg::taxonomy::NameVariable;
+    let invalid = || Error::Invalid("Cannot isolate APA citation author".into());
+    let [_, ElemChild::Elem(item), _] = body.0.as_mut_slice() else {
+        return Err(invalid());
+    };
+    let [ElemChild::Elem(names), ElemChild::Text(delimiter), ..] = item.children.0.as_slice()
+    else {
+        return Err(invalid());
+    };
+    // APA's composer fallback may enclose the author. Require a real
+    // rendered author node, not a substituted title, editor or publisher.
+    if item.meta != Some(ElemMeta::Entry(0))
+        || !matches!(names.meta, Some(ElemMeta::Names(_)))
+        || names
+            .children
+            .find_meta(&ElemMeta::Name(NameVariable::Author, 0))
+            .is_none()
+        || delimiter.text != ", "
+    {
+        return Err(invalid());
+    }
+    item.children.0.drain(..2);
+    convert(None, body)
+}

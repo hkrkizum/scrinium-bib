@@ -76,10 +76,18 @@ impl Draft {
             tags.insert(key.as_str(), tag);
         }
         let mut doc = self.document;
+        // Word has only a page switch. Keep chapter and section locators
+        // out of it and use the same static-only route as multi-item pages.
+        let mut locators = self.scan.group_pages;
+        for (index, site) in sites.iter().enumerate() {
+            if let Some(value) = site.page.as_ref().filter(|value| non_page(value)) {
+                locators.insert(index, vec![value.clone()]);
+            }
+        }
         if doc.is_odt() {
             // The same verified CSL input as DOCX, never written to an ODT.
             doc.inventory.sources = sources;
-            doc.inventory.group_pages = self.scan.group_pages;
+            doc.inventory.group_pages = locators;
             for site in sites {
                 let cite = citation(site, &tags)?;
                 doc.inventory.citations.push(Field {
@@ -125,13 +133,17 @@ impl Draft {
             parts: original,
             concealed: self.scan.concealed,
         });
-        result.inventory.group_pages = self.scan.group_pages;
+        result.inventory.group_pages = locators;
         result.verify()?;
         if result.inventory.citations.len() != sites.len() {
             return Err(BAD);
         }
         Ok(result)
     }
+}
+
+fn non_page(value: &str) -> bool {
+    value.starts_with("chap. ") || value.starts_with("sec. ")
 }
 
 fn citation(site: &Site, tags: &HashMap<&str, String>) -> Result<Citation> {
@@ -145,8 +157,12 @@ fn citation(site: &Site, tags: &HashMap<&str, String>) -> Result<Citation> {
         }
     }
     let options = Options {
-        page: site.page.clone().unwrap_or_default(),
-        ..Options::default()
+        page: site
+            .page
+            .clone()
+            .filter(|v| !non_page(v))
+            .unwrap_or_default(),
+        ..site.modifiers.clone()
     };
     Citation::new(unique, options).map_err(|_| BAD)
 }

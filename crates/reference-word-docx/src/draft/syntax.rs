@@ -1,6 +1,7 @@
 //! Delimiters, key lists and page locators shared by both manuscript formats.
 use super::{BAD, Error, MAX_GROUP, MAX_MARKER_BYTES, Result, Site};
 use reference_citation::quarto::valid_key;
+use reference_word::protocol::Options;
 use serde::{Deserialize, Serialize};
 
 /// One project-specific manuscript notation. No fallback or autodetection.
@@ -103,6 +104,22 @@ impl Syntax {
             .strip_prefix(open)
             .and_then(|s| s.strip_suffix(close))
             .ok_or(BAD)?;
+        let mut parts = body.split('|');
+        let body = parts.next().ok_or(BAD)?;
+        let mut modifiers = Options::default();
+        for option in parts {
+            match option.trim() {
+                "suppress-author" if !modifiers.suppress_author => modifiers.suppress_author = true,
+                arg if arg.starts_with("prefix=") && modifiers.prefix.is_empty() => {
+                    modifiers.prefix = format!("{} ", affix(&arg["prefix=".len()..])?)
+                }
+                arg if arg.starts_with("suffix=") && modifiers.suffix.is_empty() => {
+                    modifiers.suffix = format!(" {}", affix(&arg["suffix=".len()..])?)
+                }
+                _ => return Err(BAD),
+            }
+        }
+        modifiers.validate().map_err(|_| BAD)?;
         let mut keys = Vec::new();
         let mut pages = Vec::new();
         for item in body.split(';') {
@@ -125,7 +142,9 @@ impl Syntax {
         check_keys(&keys, false)?;
         // Ambiguous trailing page numbers must not become group locators.
         // Require every member to have its own explicit locator, or none.
-        if !pages.is_empty() && pages.len() != keys.len() {
+        if (!pages.is_empty() && pages.len() != keys.len())
+            || (modifiers.suppress_author && keys.len() != 1)
+        {
             return Err(BAD);
         }
         let page = if keys.len() == 1 { pages.pop() } else { None };
@@ -134,10 +153,19 @@ impl Syntax {
                 text: text.into(),
                 keys,
                 page,
+                modifiers,
             },
             pages,
         ))
     }
+}
+
+fn affix(value: &str) -> Result<&str> {
+    let text = value.trim();
+    if text.is_empty() || text.contains([';', '@', '[', ']']) {
+        return Err(BAD);
+    }
+    Ok(text)
 }
 
 fn check_keys(keys: &[String], has_page: bool) -> Result<()> {
@@ -152,7 +180,7 @@ fn check_keys(keys: &[String], has_page: bool) -> Result<()> {
     Ok(())
 }
 
-/// Whether a page locator can be copied into a single citation.
+/// Whether a page, chapter or section locator can be copied into a single citation.
 pub fn valid_locator(value: &str) -> bool {
     value.len() <= MAX_MARKER_BYTES && !value.chars().any(char::is_control) && page(value).is_ok()
 }
@@ -166,6 +194,18 @@ fn page(value: &str) -> Result<String> {
         s.parse::<u32>().ok().filter(|&n| n != 0).ok_or(BAD)
     };
     let locator = value.trim();
+    for label in ["chap. ", "sec. "] {
+        if let Some(n) = locator.strip_prefix(label) {
+            let n = n.trim();
+            if n.len() > 64
+                || n.split('.')
+                    .any(|part| part.trim() != part || number(part).is_err())
+            {
+                return Err(BAD);
+            }
+            return Ok(format!("{label}{n}"));
+        }
+    }
     if let Some(n) = locator.strip_prefix("p.") {
         return Ok(number(n)?.to_string());
     }

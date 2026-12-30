@@ -235,11 +235,13 @@ mod tests {
                 text: "[@A]".into(),
                 keys: vec!["A".into()],
                 page: None,
+                modifiers: Default::default(),
             },
             draft::Site {
                 text: "[@A; @B]".into(),
                 keys: vec!["A".into(), "B".into()],
                 page: None,
+                modifiers: Default::default(),
             },
         ];
         let ids = HashMap::from([("A", ReferenceId(1)), ("B", ReferenceId(2))]);

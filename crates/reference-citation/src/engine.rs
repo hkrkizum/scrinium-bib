@@ -7,7 +7,6 @@ mod runs;
 mod suffix;
 
 use crate::{Cite, Error, LOCALES, Rendered, Result, Warning, mapping, validation};
-use hayagriva::citationberg::taxonomy::Locator;
 use hayagriva::citationberg::{
     Collapse, IndependentStyle, LayoutRenderingElement, Locale, LocaleCode, LocaleFile, NamesChild,
 };
@@ -28,6 +27,16 @@ pub fn render(
     references: &[Reference],
     clusters: &[Vec<Cite>],
 ) -> Result<Rendered> {
+    render_sites(xml, locale, references, clusters, &[])
+}
+
+pub(crate) fn render_sites(
+    xml: &str,
+    locale: &str,
+    references: &[Reference],
+    clusters: &[Vec<Cite>],
+    sites: &[crate::document::Site],
+) -> Result<Rendered> {
     if clusters.is_empty() || clusters.iter().any(Vec::is_empty) {
         return Err(Error::Invalid("Empty citation group".into()));
     }
@@ -40,7 +49,7 @@ pub fn render(
     thread::scope(|scope| {
         thread::Builder::new()
             .stack_size(16 * 1024 * 1024)
-            .spawn_scoped(scope, || session(xml, locale, references, clusters))?
+            .spawn_scoped(scope, || session(xml, locale, references, clusters, sites))?
             .join()
             .map_err(|_| Error::Invalid("Style processor failed".into()))?
     })
@@ -84,6 +93,7 @@ fn session(
     locale: &str,
     references: &[Reference],
     clusters: &[Vec<Cite>],
+    sites: &[crate::document::Site],
 ) -> Result<Rendered> {
     let style = parse(xml)?;
     let locale = (!locale.is_empty()).then(|| LocaleCode(locale.into()));
@@ -144,13 +154,19 @@ fn session(
         warnings,
         ..Default::default()
     };
-    for mut citation in result.citations {
+    for (index, mut citation) in result.citations.into_iter().enumerate() {
         if style.citation.collapse == Some(Collapse::Year) {
             runs::year_delimiters(&style.citation, &mut citation.citation);
         }
-        output
-            .citations
-            .push(runs::convert(None, citation.citation)?);
+        let text = if sites.get(index).is_some_and(|site| site.suppress_author) {
+            if xml != crate::BUILTINS[1] || clusters[index].len() != 1 {
+                return Err(mismatch());
+            }
+            runs::without_apa_author(citation.citation)?
+        } else {
+            runs::convert(None, citation.citation)?
+        };
+        output.citations.push(text);
     }
     for item in bibliography.items {
         let id = ReferenceId(item.key.parse().map_err(|_| mismatch())?);
@@ -241,8 +257,10 @@ fn process(
         let mut items = Vec::with_capacity(cluster.len());
         for cite in cluster {
             let entry = entries.get(&cite.id).ok_or_else(mismatch)?;
-            let locator =
-                page(cite).map(|text| SpecificLocator(Locator::Page, LocatorPayload::Str(text)));
+            let locator = page(cite).map(|text| {
+                let (label, value) = locator::split(text);
+                SpecificLocator(label, LocatorPayload::Str(value))
+            });
             items.push(CitationItem::with_locator(entry, locator));
         }
         // Range collapse would discard a locator on a middle number.

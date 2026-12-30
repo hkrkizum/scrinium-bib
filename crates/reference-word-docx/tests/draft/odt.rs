@@ -533,3 +533,28 @@ fn odt_privacy_flags_distinguish_first_and_last_author_and_custom_metadata() -> 
     );
     Ok(())
 }
+
+#[test]
+fn odt_keeps_affixes_on_one_citation_and_disambiguates_years_before_suppression() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("author.odt");
+    let output = dir.path().join("submission.odt");
+    let catalog = reference_citation::catalog::Catalog::open(dir.path().join("styles"))?;
+    let style = catalog.resolve("http://www.zotero.org/styles/apa")?;
+    odt(
+        &path,
+        "<t:p>[[cite:B, sec. 2.1 | suppress-author | prefix=see | suffix=here]] [[cite:Alias-A, chap. 3]]</t:p>",
+        &[],
+    )?;
+    let before = fs::read(&path)?;
+    let doc = Draft::open(&path)?.bind(&binding::library()?)?;
+    let layout = Review::read(doc.inventory())?.render(&style, "en-US")?;
+    doc.submission_rendered_copy(&output, &layout.rendered)?;
+    let displayed = Draft::preview(&output)?.1.remove(0).text;
+    assert_eq!(
+        displayed,
+        "see (2020a, Section 2.1) here (Rowan, 2020b, Chapter 3)"
+    );
+    assert_eq!(fs::read(&path)?, before);
+    Ok(())
+}

@@ -43,9 +43,9 @@ project-unchanged	書誌は最新です。
 project-diff	書誌の変更を確認
 project-excerpt	最初の変更箇所の抜粋
 project-confirm-remove	この書誌から除外します。本文の引用とライブラリの文献は残ります。
-project-locator	ページを指定して引用をコピー
+project-locator	ページ・章・節を指定して引用をコピー
 project-one	文献を 1 件選択してください。
-project-invalid-page	ページ番号または範囲を入力してください。
+project-invalid-page	ページ番号，範囲，章（chap. 3）または節（sec. 2.1）を入力してください。
 project-find	一覧で選択
 project-outside	現在の検索範囲にない文献です。絞り込みを解除してください。
 project-prev	前へ

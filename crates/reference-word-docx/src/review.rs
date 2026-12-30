@@ -168,7 +168,11 @@ impl Review {
         // DOCX is an immutable snapshot; its positions are local to this review.
         for (position, site) in self.sites.iter().enumerate() {
             let opts = &site.options;
-            if opts.suppress_author || opts.suppress_year || opts.suppress_title {
+            if opts.suppress_year
+                || opts.suppress_title
+                || (opts.suppress_author
+                    && (site.tags.len() != 1 || style.xml != reference_citation::BUILTINS[1]))
+            {
                 return Err(Issue::Suppressed);
             }
             let page = (!opts.page.is_empty()).then(|| opts.page.clone());
@@ -193,6 +197,7 @@ impl Review {
             sites.push(document::Site {
                 id: position as u64 + 1,
                 items: group,
+                suppress_author: opts.suppress_author,
                 prefix: opts.prefix.clone(),
                 suffix: opts.suffix.clone(),
             });
