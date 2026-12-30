@@ -241,7 +241,7 @@ impl Store {
             if output.is_manuscript() || changed.next().is_some() {
                 return Err(LOCAL);
             }
-            if unchanged(&output.path, &output.digest).is_ok() {
+            if super::file_digest(&output.path)? == output.digest {
                 fs::rename(pending, path).map_err(|_| LOCAL)?;
                 return Ok(next);
             }
@@ -375,7 +375,7 @@ impl Store {
         // Acquire the same locks in the same order as Registry::track.
         let _exports = self.registry.lock()?;
         self.check_output_path(&path)?;
-        if self.registry.list()?.iter().any(|p| p.path == path) {
+        if self.registry.recover()?.iter().any(|p| p.path == path) {
             return Err("quarto-exists");
         }
         SqliteStore::enable_tracked_exports(&self.registry.db).map_err(|_| LIBRARY)?;

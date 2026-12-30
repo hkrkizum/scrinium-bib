@@ -86,7 +86,11 @@ impl Store {
         if !valid_path(&path, format)
             || self.check_output_path(&path).is_err()
             || catalog.projects.iter().any(|p| p.path == path)
-            || self.registry.list()?.iter().any(|link| link.path == path)
+            || self
+                .registry
+                .recover()?
+                .iter()
+                .any(|link| link.path == path)
         {
             return Err(CONFLICT);
         }

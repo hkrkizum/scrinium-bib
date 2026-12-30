@@ -99,6 +99,15 @@ fn digest(bytes: &[u8]) -> String {
 }
 
 fn unchanged(path: &Path, expected: &str) -> Outcome<()> {
+    if file_digest(path)? == expected {
+        Ok(())
+    } else {
+        Err(EXTERNAL)
+    }
+}
+
+// An offline destination is not evidence of a failed write.
+fn file_digest(path: &Path) -> Outcome<String> {
     let meta = path.symlink_metadata().map_err(|_| EXTERNAL)?;
     if !meta.is_file() || path.canonicalize().map_err(|_| EXTERNAL)? != path {
         return Err(EXTERNAL);
@@ -114,10 +123,7 @@ fn unchanged(path: &Path, expected: &str) -> Outcome<()> {
         hash.update(&buffer[..n]);
     }
     let current: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    if current != expected {
-        return Err(EXTERNAL);
-    }
-    Ok(())
+    Ok(current)
 }
 
 // Do not truncate the target. Verify the old contents again immediately
@@ -203,7 +209,7 @@ impl Registry {
         {
             return Err(LOCAL);
         }
-        if unchanged(&old.path, &new.digest).is_ok() {
+        if file_digest(&old.path)? == new.digest {
             fs::rename(staged, &self.file).map_err(|_| LOCAL)?;
             return Ok(next);
         }

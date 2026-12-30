@@ -256,7 +256,7 @@ fn an_existing_unicode_export_needs_approval_before_switching_to_an_alias() -> T
 
 #[test]
 fn interrupted_tracking_recovers_only_the_exact_new_bibliography() -> Test {
-    for version in ["old", "new", "external", "other-link"] {
+    for version in ["old", "new", "external", "other-link", "offline"] {
         let dir = tempfile::tempdir()?;
         let db = dir.path().join("library.sqlite3");
         let path = dir.path().join("tracked.json");
@@ -283,10 +283,20 @@ fn interrupted_tracking_recovers_only_the_exact_new_bibliography() -> Test {
         }
         let content = fs::read(&path)?;
         let restarted = Registry::at(dir.path(), &db)?;
+        if version == "offline" {
+            fs::remove_file(&path)?;
+            assert!(restarted.list().is_err());
+            assert!(pending.exists());
+            fs::write(&path, &content)?;
+        }
         if version == "other-link" {
             assert_eq!(restarted.list(), Err(LOCAL));
         } else {
-            let expected = if version == "new" { next } else { old };
+            let expected = if matches!(version, "new" | "offline") {
+                next
+            } else {
+                old
+            };
             assert_eq!(restarted.list()?, std::slice::from_ref(&expected));
             assert!(!pending.exists());
             assert_eq!(restarted.list()?, std::slice::from_ref(&expected));

@@ -31,6 +31,11 @@ fn retry_recovers_confirmed_output_after_the_final_catalog_rename_fails() -> Tes
     fs::remove_dir(&catalog)?;
     fs::rename(&old, &catalog)?;
     let reopened = Store::at(dir.path(), &store.registry.db)?;
+    let output = fs::read(&path)?;
+    fs::remove_file(&path)?;
+    assert!(reopened.load().is_err());
+    assert!(catalog.with_extension("pending").exists());
+    fs::write(&path, output)?;
     assert_eq!(reopened.load()?, after);
     assert_eq!(reopened.publish("Paper", &[a, b])?.added, 1);
     Ok(())
