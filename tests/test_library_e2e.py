@@ -182,6 +182,18 @@ class Desktop:
     def window(self):
         return xdo("getactivewindow")
 
+    def open_manuscript_preview(self, library):
+        # The menu is rendered asynchronously. Its first two label characters
+        # are over an empty gutter when the menu is closed.
+        def visible():
+            return len(set(self.pixels(1180, 179, 33, 16))) > 16
+
+        self.wait("library ready for the menu", lambda: not visible())
+        self.click(1250, 30)
+        self.wait("manuscript preview menu item", visible)
+        self.click(1290, 185)
+        self.wait("manuscript preview window", lambda: self.window() != library)
+
     def open_style_manager(self):
         # The library header, distinct from the editor and citation list toolbars.
         self.click(1358, 31)

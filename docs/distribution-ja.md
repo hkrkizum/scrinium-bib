@@ -11,7 +11,7 @@
 | [Windows 11 x64](#windows) | `scrinium-bib-x86_64-pc-windows-gnu.zip` | `scrinium-bib.exe` |
 | [Ubuntu 22.04・24.04 x64](#linux) | `scrinium-bib-x86_64-unknown-linux-gnu.tar.gz` | `scrinium-bib` |
 
-**この手順は v0.11.1 向けです。** 初回起動で「ライブラリを選択」が開いたら，[はじめての Scrinium Bib](getting-started-ja.md#ライブラリを作る) に進みます。
+**この手順は v0.11.2 向けです。** 初回起動で「ライブラリを選択」が開いたら，[はじめての Scrinium Bib](getting-started-ja.md#ライブラリを作る) に進みます。
 
 [v0.9.0](https://github.com/hkrkizum/scrinium-bib/releases/tag/v0.9.0) で Linux 版 Writer を使う場合は，[当時の拡張機能の手順](https://github.com/hkrkizum/scrinium-bib/blob/v0.9.0/docs/writer-ja.md)を参照してください。v0.10.0 以降は [Word の DOCX](writing-ja.md#保存した-docx-と-odt-を整形する) と [Writer の ODT](writer-ja.md) を本体で読み込みます。
 
@@ -44,7 +44,7 @@ sha256sum --check scrinium-bib-x86_64-unknown-linux-gnu.tar.gz.sha256 &&
 ### Ubuntu・WSL2 で起動できないとき
 
 - **旧版で `libxkbcommon-x11.so.0` が見つからない**　v0.10.2 以降の実行ファイルに入れ替えます。複数のコピーがあるときは展開先で `./scrinium-bib` を実行します。
-- **共有ライブラリの不足**　`ldd ./scrinium-bib` で `not found` の行を確認します。v0.11.1 は glibc 2.35 以降，GCC のランタイムと `libxcb.so.1` を使用します。Ubuntu 20.04 など古い環境では OS を更新してください。
+- **共有ライブラリの不足**　`ldd ./scrinium-bib` で `not found` の行を確認します。v0.11.2 は glibc 2.35 以降，GCC のランタイムと `libxcb.so.1` を使用します。Ubuntu 20.04 など古い環境では OS を更新してください。
 - **ウィンドウを表示できない**　X11 または Wayland，グラフィックスドライバー，フォントを確認します。WSL2 では Windows 側で [WSLg の動作条件](https://learn.microsoft.com/ja-jp/windows/wsl/tutorials/gui-apps)を確認します。ドライバーも Windows 側で更新します。
 
 最小構成の Ubuntu で描画環境や日本語フォントが不足している場合の例です。GPU を使用するときは機器に対応したドライバーを選びます。
@@ -82,11 +82,17 @@ Terminal=false
 
 | 更新前の状態 | 執筆先の引き継ぎ |
 | --- | --- |
-| v0.10.3〜v0.11.0 で登録済み | 同じ端末で設定とライブラリの場所が変わらなければ，プロジェクトと仮引用の記法をそのまま使えます。 |
+| v0.10.3〜v0.11.1 で登録済み | 同じ端末で設定とライブラリの場所が変わらなければ，プロジェクトと仮引用の記法をそのまま使えます。 |
 | v0.10.2 以前で登録済み | v0.10.3 でプロジェクトの保存形式が変わり，以前の登録情報は読み込めません。環境変数 `SCRINIUM_CONFIG_DIR` に新しい空のフォルダーの絶対パスを指定して起動します。元のライブラリを開き，[執筆先を登録し直します](settings-ja.md#原稿と執筆先を移す)。 |
 | 執筆先の登録なし | 設定フォルダーを変える必要はありません。 |
 
 DOCX・ODT の本文で `[@Aoki2024]` のように引用していた場合は，[仮引用の記法](writing-ja.md#仮引用の記法を選ぶ)で「Pandoc 互換」を選びます。元の原稿の記法は自動判定されず，本文も自動変換されません。Quarto の引用記法は変わりません。
+
+### v0.11.2 で確認すること
+
+- v0.11.1 までの投稿記録は引き続き比較できます。新しい記録には出力時の照合情報が加わるため，旧版で開けない場合があります。以前の記録を残し，複数の端末で比較するときはアプリの版をそろえてください。
+- ライブラリや添付 PDF を入れ替えた場合は，[取込履歴](library-guide-ja.md#同じ入力を取り込み直す)で処理済みの文献を確認し，再度プレビューしてください。旧版の履歴から添付を再確認する際に，元の PDF が必要になる場合があります。
+- 既存の引用キーや原稿は自動変換されません。書誌に使えないキーがある場合は，[引用の点検・修復](writing-ja.md#引用をまとめて点検して修復する)で文献との対応を確認してください。
 
 ### v0.11.1 で確認すること
 

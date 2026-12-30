@@ -326,7 +326,7 @@ impl Seen {
         record: ImportedRecord,
         format: Format,
         source: &str,
-        missing: usize,
+        pdfs: Vec<Option<String>>,
         template: &str,
     ) -> Result<PreviewRow> {
         let fingerprint = fingerprint(&record);
@@ -425,7 +425,8 @@ impl Seen {
                 && record.work.kind != ReferenceKind::Other,
             record,
             associations,
-            missing,
+            missing: pdfs.iter().filter(|pdf| pdf.is_none()).count(),
+            pdfs,
             origin,
             fingerprint,
         })

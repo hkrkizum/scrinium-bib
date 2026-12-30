@@ -68,8 +68,8 @@ impl Work {
         Self::for_review(library, reference).map(|(work, _)| work)
     }
 
-    /// Create a public work and report if an explicit DOI superseded a different
-    /// DOI resolver link. Do not carry the superseded URL into the document.
+    /// Create a public work and flag DOI problems or credential-bearing links.
+    /// Never include superseded or private URLs in a new manuscript source.
     pub fn for_review(library: &str, reference: &Reference) -> Result<(Self, bool), &'static str> {
         use reference_domain::ReferenceKind::*;
         let b = &reference.bibliography;
@@ -199,7 +199,7 @@ impl Work {
 
 // Only construct links from unambiguous DOI paths. Reject query strings,
 // fragments and relative segments instead of changing the identifier.
-/// Whether the selected DOI cannot be linked or contradicts a resolver URL.
+/// Whether a DOI or URL requires review before publication.
 pub fn doi_conflict(b: &reference_domain::Bibliography) -> bool {
     links(b).2
 }
@@ -217,6 +217,10 @@ fn links(b: &reference_domain::Bibliography) -> (Option<&str>, Option<&str>, boo
         .iter()
         .filter(|f| f.author.is_none() && f.name == "url")
     {
+        if reference_domain::public_link::has_credentials(f.value.trim()) {
+            conflict = true;
+            continue;
+        }
         match link(f.value.trim()) {
             Some(Link::Publisher(url)) if publisher.is_none() => publisher = Some(url),
             Some(Link::Resolver(doi)) => {

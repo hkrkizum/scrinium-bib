@@ -359,6 +359,25 @@ python3 -B tests/bench_word_screen.py tools/gpui-probe/target/release/scrinium-b
 python3 -B tests/bench_word_screen.py tools/gpui-probe/target/release/scrinium-bib --fixture-binary tools/gpui-probe/target/debug/scrinium-bib --saves 30 --odt
 ```
 
+### 原稿プレビューのメモリを調べる
+
+[配布版での測定例](internal/memory-37-ja.md)に，DOCX と ODT を開閉したときの常駐量，使用中のヒープ，解放済み領域を掲載しています。
+
+Windows の通常時は，一覧・詳細を表示して 60 秒間の Private Working Set を集計します。中央値の目安は 250 MB です。ピーク値と補助プロセスの内訳も残します。[Windows での測定方法](internal/library-results-ja.md)を参照してください。
+
+Linux ではデスクトップ用の Nix シェルで実行します。前節の手順でデバッグ版と計測する配布版を用意します。次の 2 条件を，DOCX と，末尾に `--odt` を付けた ODT で繰り返します。
+
+```nu
+let binary = 'tools/gpui-probe/target/release/scrinium-bib'
+let fixture = 'tools/gpui-probe/target/debug/scrinium-bib'
+python3 -B tests/bench_word_screen.py $binary --fixture-binary $fixture --pages 100 --saves 1 --cycles 32 --idle 60
+python3 -B tests/bench_word_screen.py $binary --fixture-binary $fixture --pages 100 --saves 1 --cycles 32 --idle 60 --allocator-control
+```
+
+`app_after_each_close_mib` は各回の終了 1 秒後の本体の匿名メモリ，`children_after_each_close` は子プロセス数です。最後の待機後も別に記録します。16 回以上のとき，最初の 4 分の 1 を除き，残る 3 区間の本体の中央値を比較します。差の幅が 2 MiB 以内を `stable`，それを超えて連続して増える場合を `growing`，その他を `variable` とします。回数不足や欠測は `insufficient` です。小さな増加も長い反復で確認してください。
+
+`--allocator-control` は試験中だけ glibc のアリーナを 2 個までとし，解放と個別マッピングの閾値を 128 KiB に固定します。配布時の設定は変えません。常駐量の差は解放済み領域を含みます。増加が続くときは，子プロセスの残留と，ヒープ計測で使用中の割当てが増え続けるかを別々に確認します。プロセスの常駐量だけでリークの有無は断定できません。
+
 ### 保存した Word 原稿を比較する
 
 `mise run test:docx` は Office に依存しない試験を実行します。旧試験版で問題になった，引用が A → B → A のときに文献一覧が 3 件になるケースも検査します。[書き出しの比較試験](../tests/test_word_documents.py)では，整形済み原稿を Word 標準版として複製し，原稿の部品と照合します。

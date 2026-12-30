@@ -214,3 +214,16 @@ fn repair_recheck_distinguishes_selected_sources_and_registration_only()
     assert_eq!(repair::recheck(&db, project, &[file]), "repair36-checked");
     Ok(())
 }
+
+#[test]
+fn submission_repair_blocks_unread_prose_even_with_the_right_bibliography()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("body.qmd");
+    let target = dir.path().join("refs.json");
+    std::fs::write(&file, "---\nbibliography: refs.json\n---\n<pre>[@a]")?;
+    let mut audit = repair::Audit::default();
+    audit.quarto(&[file], &["a".into()], &target)?;
+    assert!(!audit.can_remove("a"));
+    Ok(())
+}

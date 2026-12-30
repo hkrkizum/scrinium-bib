@@ -54,7 +54,8 @@ impl Audit {
         }
         let report = scan::check_project(files, keys, path);
         self.positions = report.positions;
-        self.complete = report.bibliography == scan::BibliographyStatus::Confirmed;
+        self.complete =
+            report.complete() && report.bibliography == scan::BibliographyStatus::Confirmed;
         self.wildcard = report.all;
         self.missing.extend(report.missing);
         for item in report.occurrences {
@@ -231,6 +232,7 @@ pub(super) fn candidates(db: &Path, ids: &[ReferenceId], page: usize) -> Outcome
 }
 
 struct Panel {
+    submission: Option<Submission>,
     owner: Entity<LibraryView>,
     project: store::Project,
     db: PathBuf,
@@ -290,14 +292,25 @@ impl LibraryView {
 
     pub(super) fn inspect_citations(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(p) = self.writing.displayed().cloned() {
-            self.open_audit(p, None, window, cx);
+            self.open_audit(p, None, None, window, cx);
         }
+    }
+
+    pub(super) fn inspect_submission(
+        &self,
+        project: store::Project,
+        inputs: Submission,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_audit(project, None, Some(inputs), window, cx);
     }
 
     fn open_audit(
         &self,
         project: store::Project,
         ready: Option<Audit>,
+        submission: Option<Submission>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -315,6 +328,7 @@ impl LibraryView {
             })
             .detach();
             let mut view = Panel {
+                submission,
                 owner,
                 project,
                 db: self.database.clone(),
@@ -339,7 +353,12 @@ impl LibraryView {
                 view.audit = audit;
                 view.filter = "repair-all";
             } else {
-                view.scan(vec![], cx);
+                let files = view
+                    .submission
+                    .as_ref()
+                    .map(|s| s.chapters.clone())
+                    .unwrap_or_default();
+                view.scan(files, cx);
             }
             view
         });
@@ -375,6 +394,8 @@ impl Panel {
         let project = self.project.clone();
         self.busy = true;
         self.error = None;
+        self.audit = Audit::default();
+        let selection = files.clone();
         cx.spawn(async move |panel, cx| {
             let result = cx
                 .background_spawn(async move { Audit::inspect(&db, &project, &files) })
@@ -383,6 +404,9 @@ impl Panel {
                 this.busy = false;
                 match result {
                     Ok(report) => {
+                        if let Some(inputs) = &mut this.submission {
+                            inputs.chapters = selection;
+                        }
                         this.filter = if report.stale.is_empty() && report.missing.is_empty() {
                             "repair-all"
                         } else {
@@ -508,7 +532,7 @@ impl Panel {
                             this.error = Some(CHANGED);
                         } else {
                             this.owner.update(cx, |main, cx| {
-                                main.writing.review = Some(review);
+                                main.writing.review = Some((review, this.submission.take()));
                                 cx.notify();
                             });
                             window.close_dialog(cx);
@@ -788,6 +812,8 @@ impl Render for Panel {
                     .child(
                         button(if chosen {
                             "repair-back"
+                        } else if self.submission.is_some() && plan.targets.is_empty() {
+                            "record-check-again"
                         } else if plan.targets.is_empty() {
                             "manuscript-close"
                         } else {
@@ -799,6 +825,18 @@ impl Render for Panel {
                                 cx.notify();
                             } else {
                                 window.close_dialog(cx);
+                                if let Some(inputs) = this.submission.take() {
+                                    this.owner.update(cx, |owner, cx| {
+                                        if owner.database == this.db {
+                                            owner.open_submission(
+                                                this.project.clone(),
+                                                Some(inputs),
+                                                window,
+                                                cx,
+                                            );
+                                        }
+                                    });
+                                }
                             }
                         })),
                     ),
@@ -846,6 +884,33 @@ impl LibraryView {
             }
         }
         audit.reorder(&project);
-        self.open_audit(project, Some(audit), window, cx);
+        self.open_audit(project, Some(audit), None, window, cx);
     }
+}
+
+#[test]
+fn submission_repair_preserves_both_chapters_and_rejects_a_changed_input()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    crate::document_samples::seed(&db)?;
+    let path = dir.path().join("refs.json");
+    let catalog = store::create(&db, "Article", &path, Format::CslJson)?;
+    let p = catalog.active().ok_or("project")?;
+    let chapters = [dir.path().join("one.qmd"), dir.path().join("two.qmd")];
+    for (file, key) in chapters.iter().zip(["alias", "other"]) {
+        std::fs::write(file, format!("---\nbibliography: refs.json\n---\n[@{key}]"))?;
+    }
+    let original = std::fs::read(&path)?;
+    let mut audit = Audit::default();
+    audit.quarto(&chapters, &[], &path)?;
+    assert_eq!(audit.unresolved(), 2);
+    audit.choose("alias", ReferenceId(1));
+    audit.choose("other", ReferenceId(2));
+    let review = store::preview(&db, p, store::Change::Repair(audit.plan))?;
+    assert_eq!(review.repair_inputs().as_deref(), Some(chapters.as_slice()));
+    std::fs::write(&chapters[1], "changed")?;
+    assert!(store::apply(&db, &review).is_err());
+    assert_eq!(std::fs::read(&path)?, original);
+    Ok(())
 }

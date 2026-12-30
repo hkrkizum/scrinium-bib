@@ -87,7 +87,9 @@ fn identifiers(work: &Bibliography, row: &mut Row, warn: &mut impl FnMut(&str)) 
         row.insert("PMID".into(), pmid.into());
     }
     if let Some(doi) = text(work.doi.as_deref()).map(mapping::bare_doi) {
-        if let Some((prefix, suffix)) = doi.split_once('/')
+        if reference_domain::public_link::has_credentials(doi) {
+            warn("Private URL omitted");
+        } else if let Some((prefix, suffix)) = doi.split_once('/')
             && let Some(registrant) = prefix.strip_prefix("10.")
             && !registrant.is_empty()
             && registrant.bytes().all(|b| b.is_ascii_digit())

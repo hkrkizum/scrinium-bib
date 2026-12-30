@@ -39,7 +39,7 @@ record-applied	出力時のスタイル・版・言語
 record-block	要修正・作業用
 record-clear	照合範囲内に未解決の引用はありません
 record-metadata	文書属性の確認が必要です。投稿前に作成者情報を点検してください。
-record-conflicts	要確認・DOI と URL
+record-conflicts	要確認・DOI と URL（認証情報を含む可能性がある URL は除外）
 record-output-error	選択した生成物が現在の原稿・文献と対応していません。出力し直してください。
 record-effective	生成物または実際の適用スタイルが変わりました。
 record-warning-change	警告の内容が変わりました。
@@ -54,3 +54,7 @@ record-generated	生成物
 record-gaps	照合できない項目があります。要確認の項目を点検してください。
 record-required	Quarto の章を選んでください。章を指定しない場合は作業用として保存できます。
 record-hide-names	章名を番号に置換
+record-ambiguous	同じ内容を生成した出力設定が複数あります。適用条件は未確定です。候補数
+record-receipt-old	旧形式の出力履歴には整形に使った文献の情報が不足しています。適用条件は確認できません。
+record-input-edited	整形に使う文献情報が変わりました。DOI・URL・誌名などを確認してください。
+record-needs-review	要確認・文献情報や出力条件を点検してください。

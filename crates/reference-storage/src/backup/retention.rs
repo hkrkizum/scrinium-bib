@@ -63,10 +63,15 @@ pub(super) fn fork(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
+// Callers that already hold a snapshot must query that same connection.
+pub(crate) fn existing(db: &Connection) -> Result<Option<String>> {
+    installed(db)?.then(|| token(db)).transpose()
+}
+
 fn read(image: &Path) -> Result<Option<String>> {
     let db = Connection::open_with_flags(image, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     db.pragma_update(None, "trusted_schema", false)?;
-    installed(&db)?.then(|| token(&db)).transpose()
+    existing(&db)
 }
 
 // Derive the identity from the coherent SQLite image, not a second read

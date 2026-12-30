@@ -13,7 +13,7 @@ const LIMIT: u64 = 8 * 1024 * 1024;
 pub(super) const VERSION: &str = "scrinium-project-2";
 const LEGACY: &str = "scrinium-project-1";
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Style {
     pub(super) id: String,
@@ -151,6 +151,25 @@ impl Snapshot {
 
     fn valid(&self) -> bool {
         let mut keys = HashSet::new();
+        // A literal legacy token may be retained as an unresolved source
+        // observation. Never let it authorize a published key or a binding.
+        let missing = self.evidence.missing.iter().collect::<HashSet<_>>();
+        let legacy = missing
+            .iter()
+            .copied()
+            .filter(|k| !quarto::valid_key(k))
+            .collect::<HashSet<_>>();
+        if !legacy.is_empty() {
+            let observed = self
+                .positions
+                .iter()
+                .flatten()
+                .map(|row| &row.key)
+                .collect::<HashSet<_>>();
+            if !legacy.is_subset(&observed) {
+                return false;
+            }
+        }
         (self.schema == VERSION || (self.schema == LEGACY && self.evidence == Evidence::default()))
             && self.evidence.valid()
             && basename(&self.target)
@@ -169,7 +188,8 @@ impl Snapshot {
             && self.entries.iter().all(|e| {
                 (e.valid()
                     || (self.evidence.working
-                        && self.evidence.missing.contains(&e.key)
+                        && quarto::valid_key(&e.key)
+                        && missing.contains(&e.key)
                         && e.csl.is_null()))
                     && keys.insert(&e.key)
             })
@@ -178,7 +198,8 @@ impl Snapshot {
                     && items.iter().all(|row| {
                         basename(&row.source)
                             && row.line > 0
-                            && quarto::valid_key(&row.key)
+                            && (quarto::valid_key(&row.key)
+                                || (self.evidence.working && missing.contains(&row.key)))
                             && row
                                 .page
                                 .as_ref()
@@ -330,8 +351,18 @@ impl Snapshot {
             if a.external_sha256 != b.external_sha256 && old.external == self.external {
                 lines.push(label("record-external").into());
             }
-            if a.output_sha256 != b.output_sha256 || a.effective != b.effective {
+            if a.output_sha256 != b.output_sha256
+                || a.effective != b.effective
+                || a.receipt != b.receipt
+            {
                 lines.push(label("record-effective").into());
+            }
+            if let (Some(previous), Some(current)) = (&a.inputs, &b.inputs) {
+                for (key, sha) in current {
+                    if previous.get(key).is_some_and(|before| before != sha) {
+                        lines.push(format!("{}  {key}", label("record-input-edited")));
+                    }
+                }
             }
             if a.conflicts != b.conflicts
                 || a.metadata_warning != b.metadata_warning

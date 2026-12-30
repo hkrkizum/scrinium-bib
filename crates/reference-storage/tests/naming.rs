@@ -335,3 +335,34 @@ fn imported_japanese_authors_share_the_registration_rule_and_reserve_keys() -> T
     assert_eq!(plan.rows[1].key, "ref2024x66d8055c0bn2");
     Ok(())
 }
+
+#[test]
+fn generated_stems_and_duplicate_suffixes_remain_portable() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let mut library = Library::new(SqliteStore::open(dir.path().join("db"))?);
+    let mut work = fixtures()?[0].bibliography();
+    for (name, template) in [
+        ("U.S. Department of Health", "{author}{year}"),
+        ("Group", "fig-{author}{year}"),
+        ("fig", "{author}"),
+        ("Group", "{author}--{year}"),
+    ] {
+        work.authors = vec![Author::Organization(name.into())];
+        let stem = key_stem(template, &work).ok_or("missing stem")?;
+        for index in 0..2 {
+            let id = register(&mut library, "", &work, template)?;
+            let key = library
+                .list()?
+                .into_iter()
+                .find(|work| work.id == id)
+                .ok_or("missing work")?
+                .citation_key;
+            if index == 0 {
+                assert_eq!(key.as_str(), stem);
+            }
+            assert!(!key.as_str().contains(".-") && !key.as_str().contains("--"));
+            assert!(!key.as_str().starts_with("fig-"));
+        }
+    }
+    Ok(())
+}

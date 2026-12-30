@@ -27,7 +27,10 @@ impl Purpose {
         match name {
             "bibliography" if top => Some(Field::Bibliography),
             "nocite" if top => Some(Field::Nocite),
-            "title" | "subtitle" | "abstract" | "description" | "keywords" | "thanks" if top => {
+            "title" | "subtitle" | "author" | "abstract" | "description" | "keywords"
+            | "thanks"
+                if top =>
+            {
                 Some(Field::Prose)
             }
             "chapters" | "appendices" | "render" => Some(Field::Chapter),

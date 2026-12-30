@@ -505,6 +505,10 @@ impl LibraryView {
                                     editor.field("year", &editor.year).flex_none().w(px(102.)),
                                 ),
                             )
+                            .when_some(
+                                editor.key_preview(cx, &self.prefs.library.key_template),
+                                |v, (hint, key)| v.child(caption(hint).child(format!("  @{key}"))),
+                            )
                     }))
                     .child(self.editor_group(
                         Section::Authors,

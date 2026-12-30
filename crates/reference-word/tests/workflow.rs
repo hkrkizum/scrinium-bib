@@ -519,3 +519,17 @@ fn unsafe_explicit_doi_never_inherits_an_unrelated_resolver() -> Result<(), &'st
     }
     Ok(())
 }
+
+#[test]
+fn new_public_sources_reject_private_publisher_links_but_keep_explicit_doi()
+-> Result<(), &'static str> {
+    let r = linked("https://example.org/paper?ACCESS_token=PRIVATE")?;
+    let (source, warning) = Work::for_review(&"a".repeat(32), &r)?;
+    assert!(warning);
+    assert!(!export(&r)?.contains("PRIVATE"));
+    assert_eq!(
+        source.reference(ReferenceId(1))?.bibliography.doi,
+        r.bibliography.doi
+    );
+    Ok(())
+}

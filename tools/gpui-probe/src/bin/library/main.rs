@@ -92,16 +92,31 @@ fn label(key: &'static str) -> &'static str {
 struct TextField {
     input: Entity<InputState>,
     original: String,
+    _key_preview: gpui::Subscription,
 }
 
 impl TextField {
-    fn new(hint: &'static str, original: String, window: &mut Window, cx: &mut App) -> Self {
+    fn new(
+        hint: &'static str,
+        original: String,
+        window: &mut Window,
+        cx: &mut Context<LibraryView>,
+    ) -> Self {
         let input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(label(hint))
                 .default_value(form::single_line(&original))
         });
-        Self { input, original }
+        let preview = cx.subscribe_in(&input, window, |_, _, event: &InputEvent, _, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
+        Self {
+            input,
+            original,
+            _key_preview: preview,
+        }
     }
 
     fn value(&self, cx: &App) -> String {
@@ -118,7 +133,7 @@ struct AuthorFields {
 }
 
 impl AuthorFields {
-    fn new(author: Option<Author>, window: &mut Window, cx: &mut App) -> Self {
+    fn new(author: Option<Author>, window: &mut Window, cx: &mut Context<LibraryView>) -> Self {
         let saved = author.is_some();
         let organization = matches!(author, Some(Author::Organization(_)));
         let (family, given, group) = match author {
@@ -212,6 +227,32 @@ impl Editor {
             message: None,
             saving: false,
         }
+    }
+
+    // Key templates use at most one author and no unbounded abstract or metadata.
+    fn key_preview(&self, cx: &App, template: &str) -> Option<(&'static str, String)> {
+        let key = self.key.value(cx);
+        let mut draft = Draft {
+            key,
+            ..Default::default()
+        };
+        if draft.key.is_empty() {
+            draft.title = self.title.value(cx);
+            if draft.title.trim().is_empty() {
+                return None;
+            }
+            draft.year = self.year.value(cx);
+            draft.container_title = self.container.value(cx);
+            draft.doi = self.doi.value(cx);
+            draft.pmid = self.pmid.value(cx);
+            for row in &self.authors {
+                if let Some(author) = row.author(cx).ok()? {
+                    draft.authors.push(author);
+                    break;
+                }
+            }
+        }
+        naming::preview(&draft, template)
     }
 
     fn draft(&self, cx: &App) -> Result<Draft, FormError> {

@@ -308,6 +308,8 @@ impl LibraryView {
         if let Some(value) = crate::naming::copy_text(&request.format, &keys, request.formatted) {
             style_clipboard::plain(value, cx);
             self.results.notice = Some("keys-copied");
+        } else if !keys.is_empty() {
+            self.results.notice = Some("project-conflicting-keys");
         }
     }
 

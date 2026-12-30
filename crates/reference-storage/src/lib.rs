@@ -54,6 +54,17 @@ pub enum StorageError {
     /// A replayed PDF or the current copy differs from the recorded SHA-256.
     #[error("attachment does not match the recorded PDF hash")]
     AttachmentHashMismatch,
+    /// A source PDF no longer matches the reviewed import.
+    #[error("import attachment has changed")]
+    ImportAttachmentChanged {
+        /// Zero-based position in the displayed preview.
+        row: usize,
+        /// Zero-based attachment position within that row.
+        slot: usize,
+    },
+    /// The reviewed library has moved or been replaced.
+    #[error("import destination has changed")]
+    ImportTargetChanged,
     /// A snapshot is incomplete, inconsistent or has an unsafe target.
     #[error("invalid library snapshot or nonempty destination")]
     Snapshot,
@@ -76,7 +87,12 @@ impl StorageError {
 
     /// Whether the confirmed source or a matching decision needs a new preview.
     pub fn is_stale_import(&self) -> bool {
-        matches!(self, Self::InvalidField(Self::STALE_IMPORT))
+        matches!(
+            self,
+            Self::InvalidField(Self::STALE_IMPORT)
+                | Self::ImportTargetChanged
+                | Self::ImportAttachmentChanged { .. }
+        )
     }
 }
 
@@ -106,13 +122,22 @@ impl SqliteStore {
         Self::connect(db, false)
     }
 
-    fn connect(mut db: Connection, create: bool) -> Result<Self> {
+    fn connect(db: Connection, create: bool) -> Result<Self> {
+        Self::connect_checked(db, create, |_| Ok(()))
+    }
+
+    fn connect_checked(
+        mut db: Connection,
+        create: bool,
+        check: impl FnOnce(&rusqlite::Transaction<'_>) -> Result<()>,
+    ) -> Result<Self> {
         if db.path() == Some("") {
             return Err(StorageError::TemporaryDatabase);
         }
         db.pragma_update(None, "foreign_keys", true)?;
         index::register_functions(&db)?;
         let tx = writers::foreground(&mut db)?;
+        check(&tx)?;
         if !create && tx.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))? == 0
         {
             return Err(StorageError::UnsupportedSchema(0));

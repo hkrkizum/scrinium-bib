@@ -25,14 +25,16 @@ fn records(db: &Path, project: &Project, works: &[Work]) -> Option<Vec<Reference
         .ids
         .iter()
         .zip(&project.keys)
-        .collect::<std::collections::HashMap<_, _>>();
-    if works.iter().any(|(key, id)| known.get(id) != Some(&key)) {
+        .collect::<std::collections::HashSet<_>>();
+    if works.iter().any(|(key, id)| !known.contains(&(id, key))) {
         return None;
     }
     let ids = works.iter().map(|(_, id)| *id).collect::<Vec<_>>();
     let found = SqliteStore::read_selection(db, &ids).ok()?;
     for (work, (key, id)) in found.iter().zip(works) {
-        if work.id != *id || quarto::citation_key(work.citation_key.as_str()) != key.as_str() {
+        if work.id != *id
+            || quarto::citation_key(work.citation_key.as_str()) != project.source_key(key)
+        {
             return None;
         }
     }
@@ -286,6 +288,36 @@ mod tests {
         assert!(records(&db, &project, &[("Old".into(), ReferenceId(2))]).is_none());
         project.word_identity = Some("other".into());
         assert!(records(&db, &project, &works[1..]).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn published_keys_and_approved_aliases_can_open_the_same_record_in_any_order()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let db = folder.path().join("library.sqlite3");
+        crate::document_samples::seed(&db)?;
+        let other = folder.path().join("other.sqlite3");
+        crate::document_samples::seed(&other)?;
+        SqliteStore::bind_word(&other)?;
+        for format in ["word", "odt"] {
+            for keys in [["Alpha", "OldKey"], ["OldKey", "Alpha"]] {
+                let mut project: Project = serde_json::from_value(serde_json::json!({
+                    "name":"Test", "format":format, "syntax":"standard", "path":folder.path().join("paper"),
+                    "word_identity":SqliteStore::bind_word(&db)?, "digest":"",
+                    "ids":[1,1], "keys":keys, "bindings":{"OldKey":"Alpha"}
+                }))?;
+                let works = keys.map(|key| (key.to_owned(), ReferenceId(1)));
+                let result = records(&db, &project, &works).ok_or("missing alias")?;
+                assert_eq!(result.len(), 2);
+                assert_eq!(result[0], result[1]);
+                assert!(records(&other, &project, &works).is_none());
+                assert!(records(&db, &project, &[("Unknown".into(), ReferenceId(1))]).is_none());
+                assert!(records(&db, &project, &[("OldKey".into(), ReferenceId(2))]).is_none());
+                project.bindings.insert("OldKey".into(), "Beta".into());
+                assert!(records(&db, &project, &works).is_none());
+            }
+        }
         Ok(())
     }
 }

@@ -141,8 +141,13 @@ pub(crate) fn public_url<'a>(
     let mut publisher = None;
     let mut resolver = None;
     let mut invalid = false;
+    let mut confidential = false;
     let mut conflict = false;
     for value in Fields(work).values("url") {
+        if reference_domain::public_link::has_credentials(value) {
+            confidential = true;
+            continue;
+        }
         let Ok(url) = url::Url::parse(value) else {
             invalid = true;
             continue;
@@ -170,6 +175,9 @@ pub(crate) fn public_url<'a>(
                 publisher.get_or_insert(value);
             }
         }
+    }
+    if confidential {
+        warn("Private URL omitted");
     }
     if invalid {
         warn("Unsafe or invalid URL");
@@ -245,8 +253,11 @@ fn publication(item: &mut Entry, fields: &Fields<'_>, warn: &mut impl FnMut(&str
         item.set_pmid(value.into());
     }
     if let Some(value) = work.doi.as_deref().and_then(nonempty) {
-        let bare = bare_doi(value);
-        item.set_doi(bare.into());
+        if reference_domain::public_link::has_credentials(value) {
+            warn("Private URL omitted");
+        } else {
+            item.set_doi(bare_doi(value).into());
+        }
     }
     if let Some(value) = fields.first("language") {
         let language = match value {

@@ -1,8 +1,12 @@
 //! Import previews use a read-only connection. Each accepted bibliography and
 //! its import provenance are committed together before copying attachments.
+mod copies;
 mod fields;
 mod matching;
+mod pdf;
+pub(crate) use self::pdf::PdfReview;
 mod resume;
+mod target;
 pub use self::fields::{Choice, Effect, Field, Selection, Selections, fill_missing};
 
 use crate::{
@@ -75,6 +79,7 @@ pub struct PreviewRow {
     pub key: String,
     /// Unavailable or untrusted attachment paths.
     pub missing: usize,
+    pdfs: Vec<Option<String>>,
     // Preserve the database match before in-file duplicate and key checks.
     matched: Status,
     merged: Option<(String, i64)>,
@@ -104,7 +109,7 @@ enum Input {
 pub struct Preview {
     /// Records in input order.
     pub rows: Vec<PreviewRow>,
-    db: PathBuf,
+    target: target::Target,
     input: Input,
     format: Format,
     source: String,
@@ -148,6 +153,8 @@ pub struct Summary {
     pub pending: usize,
     /// Available managed files in the batch.
     pub attached: usize,
+    /// Verified copies counted in attached without rereading a missing source.
+    pub reused: usize,
     /// Unavailable or rejected file references.
     pub missing: usize,
     /// Hash mismatches within `missing`, unknown for legacy runs.
@@ -294,7 +301,7 @@ fn preview_input(
         record.attachments.clear();
     }
     let fingerprint = digest(bytes);
-    let mut conn = read_only(db)?;
+    let (target, mut conn) = target::Target::read(db)?;
     let mut seen = matching::Seen::in_file(&records);
     let mut rows = Vec::with_capacity(records.len());
     let mut records = records.into_iter();
@@ -306,33 +313,28 @@ fn preview_input(
             .by_ref()
             .take(64)
             .map(|record| {
-                let missing = record
+                let pdfs = record
                     .attachments
                     .iter()
-                    .filter(|v| {
-                        root.zip(attachment_path(v))
-                            .and_then(|(base, relative)| {
-                                crate::attachments::relative_source(base, &relative).ok()
-                            })
-                            .is_none_or(|(_, p)| !p.is_file())
-                    })
-                    .count();
-                (record, missing)
+                    .map(|v| pdf::fingerprint(root, v))
+                    .collect();
+                (record, pdfs)
             })
             .collect::<Vec<_>>();
         let tx = conn.transaction()?;
         let epoch = version(&tx)?;
         if checked != Some(epoch) {
+            target.check(&tx)?;
             crate::migration::check_preview(&tx)?;
             checked = Some(epoch);
         }
-        for (record, missing) in group {
-            rows.push(seen.compare(&tx, record, format, source, missing, key_template)?);
+        for (record, pdfs) in group {
+            rows.push(seen.compare(&tx, record, format, source, pdfs, key_template)?);
         }
         tx.commit()?;
     }
     Ok(Preview {
-        db: db.to_owned(),
+        target,
         input,
         rows,
         format,
@@ -347,8 +349,16 @@ fn preview_input(
 
 /// Most recent batches first. A missing line after interruption stays pending.
 pub fn history(db: &Path) -> Result<Vec<Summary>> {
-    let conn = read_only(db)?;
-    let progress = if resume::installed(&conn)? {
+    history_on(&read_only(db)?)
+}
+
+fn history_on(conn: &Connection) -> Result<Vec<Summary>> {
+    let reused = if copies::installed(conn)? {
+        "(SELECT count(*) FROM scrinium_import_copies c WHERE c.batch=r.batch AND c.reused=1)"
+    } else {
+        "0"
+    };
+    let progress = if resume::installed(conn)? {
         "scrinium_import_progress"
     } else {
         "(SELECT NULL AS batch,NULL AS parent,NULL AS stopped,NULL AS mismatched WHERE 0)"
@@ -359,7 +369,7 @@ pub fn history(db: &Path) -> Result<Vec<Summary>> {
          count(*) FILTER(WHERE decision IN ('update','merge-update')),
          count(*) FILTER(WHERE decision='review'),count(*) FILTER(WHERE decision='fail'),
          coalesce(sum(attached),0),coalesce(sum(missing),0),
-         count(*) FILTER(WHERE decision='skip'),p.parent,p.stopped,p.mismatched,r.source,r.started
+         count(*) FILTER(WHERE decision='skip'),p.parent,p.stopped,p.mismatched,r.source,r.started,{reused}
          FROM import_runs r LEFT JOIN import_lines l ON l.batch=r.batch
          LEFT JOIN {progress} p ON p.batch=r.batch
          GROUP BY r.batch ORDER BY r.batch DESC",
@@ -376,6 +386,7 @@ pub fn history(db: &Path) -> Result<Vec<Summary>> {
             review: r.get::<_, u32>(5)? as usize,
             failed: r.get::<_, u32>(6)? as usize,
             attached: r.get::<_, u32>(7)? as usize,
+            reused: r.get::<_, u32>(15)? as usize,
             missing: r.get::<_, u32>(8)? as usize,
             skipped: r.get::<_, u32>(9)? as usize,
             resumed_from: r.get(10)?,
@@ -447,15 +458,17 @@ fn version(db: &Connection) -> Result<i64> {
 
 // Observe external commits on the connection that will save each row. A
 // change can affect any remaining decision, so keep rechecking through EOF.
-struct Confirmation {
+struct Confirmation<'p> {
+    target: &'p target::Target,
     version: i64,
     recheck: bool,
 }
 
-impl Confirmation {
+impl Confirmation<'_> {
     fn reserve<'a>(&mut self, db: &'a mut Connection) -> Result<rusqlite::Transaction<'a>> {
         crate::writers::yield_to_foreground(db);
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        self.target.check(&tx)?;
         check_schema(&tx, false)?;
         let current = version(&tx)?;
         if current != self.version {
@@ -507,8 +520,8 @@ pub fn apply_with_fields(
     cancel: &AtomicBool,
     progress: impl Fn(usize),
 ) -> Result<Summary> {
-    if db != plan.db
-        || actions.len() != plan.rows.len()
+    plan.target.check_file(db)?;
+    if actions.len() != plan.rows.len()
         || plan.conflicting_targets(actions).is_some()
         || fields.len() != actions.iter().filter(|a| **a == Action::Reconcile).count()
     {
@@ -526,11 +539,10 @@ pub fn apply_with_fields(
         partials.insert(index, result);
     }
     // The preview was for an existing library. Never recreate a moved target.
-    let mut store = SqliteStore::from_connection(Connection::open_with_flags(
-        db,
-        OpenFlags::SQLITE_OPEN_READ_WRITE,
-    )?)?;
+    let writer = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    let mut store = SqliteStore::connect_checked(writer, false, |tx| plan.target.check(tx))?;
     let mut confirmation = Confirmation {
+        target: &plan.target,
         version: version(&store.db)?,
         recheck: false,
     };
@@ -543,11 +555,18 @@ pub fn apply_with_fields(
         &plan.key_template,
         &plan.pdf_template,
     )?;
+    if current.target != plan.target {
+        return Err(StorageError::ImportTargetChanged);
+    }
     let current = match plan.resumed_from() {
         Some(batch) => current.resume(batch)?,
         None => current,
     };
-    if current.digest != plan.digest || current.rows != plan.rows || current.retry != plan.retry {
+    if current.digest != plan.digest || current.retry != plan.retry {
+        return Err(CONFLICT);
+    }
+    plan.check_pdfs(&current)?;
+    if current.rows != plan.rows {
         return Err(CONFLICT);
     }
     drop(current);
@@ -585,7 +604,7 @@ pub fn apply_with_fields(
             confirmation.recheck = true;
         }
         if let (Some(id), Some(root)) = (files, plan.root.as_ref()) {
-            let mut attached = 0usize;
+            let mut completed = copies::Completed::default();
             let mut mismatched = 0i64;
             for (i, path) in r.record.attachments.iter().enumerate() {
                 if cancel.load(Ordering::Relaxed) {
@@ -604,10 +623,14 @@ pub fn apply_with_fields(
                         root,
                         relative,
                         role,
-                        &plan.pdf_template,
-                        cancel,
+                        Some(&PdfReview {
+                            plan,
+                            row: n,
+                            slot: i,
+                            cancel,
+                        }),
                     ) {
-                        Ok(item) => attached += usize::from(!item.missing),
+                        Ok(item) => completed.add(i, item, plan.recheck_copy(n, i))?,
                         Err(StorageError::AttachmentHashMismatch) => mismatched += 1,
                         // Invalid or unavailable PDFs stay in the missing count.
                         Err(StorageError::Attachment | StorageError::Backup(_)) => {}
@@ -617,8 +640,10 @@ pub fn apply_with_fields(
             }
             if expected > 0 {
                 crate::writers::yield_to_foreground(&store.db);
+                let attached = completed.count();
                 stopped |= cancel.load(Ordering::Relaxed) && expected > attached;
                 let tx = confirmation.reserve(&mut store.db)?;
+                completed.record(&tx, batch, position, expected)?;
                 tx.execute(
                     "UPDATE import_lines SET attached=?3,missing=?4 WHERE batch=?1 AND position=?2",
                     params![
@@ -637,12 +662,15 @@ pub fn apply_with_fields(
         progress(n + 1);
     }
     if !stopped {
-        store.db.execute(
+        let tx = confirmation.reserve(&mut store.db)?;
+        tx.execute(
             "UPDATE scrinium_import_progress SET stopped=0 WHERE batch=?1",
             [batch],
         )?;
+        tx.commit()?;
     }
-    history(db)?
+    plan.target.check_file(db)?;
+    history_on(&store.db)?
         .into_iter()
         .find(|s| s.batch == batch)
         .ok_or(CONFLICT)

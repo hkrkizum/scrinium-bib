@@ -396,3 +396,36 @@ fn next_change_forecast_matches_cleanup_without_pruning_the_restore_source() -> 
     assert!(history.forecast(&prefs, now())?.is_empty());
     Ok(())
 }
+
+#[test]
+fn same_day_rotation_after_legacy_restore_preserves_the_old_idle_copy() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let work = root.join("work");
+    std::fs::create_dir(&work)?;
+    let db = work.join("library.sqlite3");
+    let receipts = root.join("history");
+    let prefs = BackupConfig {
+        directory: root.to_owned(),
+        ..Default::default()
+    };
+    let time = now();
+    let mut original = SqliteStore::open(&db)?;
+    let prior = History::open(&db, &receipts)?
+        .automatic(&original, &prefs, Trigger::Idle, time)?
+        .ok_or("old idle snapshot")?;
+    let archive = root.join("legacy");
+    original.backup_to(&archive)?;
+    drop(original);
+    std::fs::rename(&work, root.join("prior"))?;
+    SqliteStore::restore_from(&archive, &work)?;
+    let restored = SqliteStore::open_existing(&db)?;
+    std::fs::write(work.join("library.toml"), b"version = 1")?;
+    let current = History::open(&db, &receipts)?
+        .automatic(&restored, &prefs, Trigger::Change, time)?
+        .ok_or("new change snapshot")?;
+    assert_ne!(prior.parent(), current.parent());
+    assert!(SqliteStore::verify_backup(&prior)?.automatic);
+    assert!(SqliteStore::verify_backup(&current)?.automatic);
+    Ok(())
+}

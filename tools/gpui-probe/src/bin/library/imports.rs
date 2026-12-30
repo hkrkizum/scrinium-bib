@@ -178,6 +178,7 @@ enum Request {
 enum Reply {
     Preview(Arc<Preview>),
     Completed(Summary),
+    AttachmentChanged(String),
     History(Vec<Summary>),
     Original(ReferenceId, Option<String>),
 }
@@ -189,6 +190,8 @@ fn import_error(error: StorageError, fallback: &'static str) -> &'static str {
         } else {
             "database-busy"
         }
+    } else if matches!(error, StorageError::ImportTargetChanged) {
+        "import-target-changed"
     } else if error.is_stale_import() {
         "import-stale"
     } else {
@@ -245,13 +248,26 @@ impl Request {
                     .iter()
                     .filter(|&&action| action != Action::Skip)
                     .count();
+                plan.check_destination(db)
+                    .map_err(|error| import_error(error, "import-write-error"))?;
                 crate::backups::before_import(db, count).map_err(|_| "profile-backup-error")?;
-                transfer::apply_with_fields(db, &plan, &actions, &fields, cancel, |count| {
-                    // Intermediate counts can be dropped while the UI is busy.
-                    let _ = progress.try_send(count);
-                })
-                .map(Reply::Completed)
-                .map_err(|error| import_error(error, "import-write-error"))
+                let result =
+                    transfer::apply_with_fields(db, &plan, &actions, &fields, cancel, |count| {
+                        // Intermediate counts can be dropped while the UI is busy.
+                        let _ = progress.try_send(count);
+                    });
+                match result {
+                    Ok(summary) => Ok(Reply::Completed(summary)),
+                    Err(StorageError::ImportAttachmentChanged { row, slot }) => {
+                        let path = plan
+                            .rows
+                            .get(row)
+                            .and_then(|r| r.record.attachments.get(slot))
+                            .ok_or("import-stale")?;
+                        Ok(Reply::AttachmentChanged(format!("#{}  {path}", row + 1)))
+                    }
+                    Err(error) => Err(import_error(error, "import-write-error")),
+                }
             }
             Self::Original(id) => transfer::original(db, id)
                 .map(|text| Reply::Original(id, text))
@@ -282,6 +298,7 @@ struct ImportView {
     counts: Counts,
     history: Vec<Summary>,
     message: &'static str,
+    changed_pdf: Option<String>,
     confirm: bool,
     busy: bool,
     applying: Option<Arc<AtomicBool>>,
@@ -344,6 +361,7 @@ impl ImportView {
             history: Vec::new(),
             counts: Counts::default(),
             message: "",
+            changed_pdf: None,
             confirm: false,
             busy: false,
             applying: None,
@@ -450,6 +468,7 @@ impl ImportView {
         }
         self.busy = true;
         self.message = "";
+        self.changed_pdf = None;
         self.progress = 0;
         self.confirm = false;
         let cancel = Arc::new(AtomicBool::new(false));
@@ -489,6 +508,13 @@ impl ImportView {
                             Counts::from_rows(plan.rows.iter().map(|r| (r.status, r.missing)));
                         this.plan = Some(plan);
                         this.history.clear();
+                    }
+                    Ok(Reply::AttachmentChanged(file)) => {
+                        this.reset();
+                        this.message = "import-pdf-changed";
+                        this.changed_pdf = Some(file);
+                        this.events
+                            .update(cx, |_, cx| cx.emit(Applied::Failed("import-pdf-changed")));
                     }
                     Ok(Reply::Completed(summary)) => {
                         this.reset();
@@ -606,6 +632,9 @@ fn summary(row: &Summary) -> Div {
             bar.child(caption("recovery36-stopped").text_color(rgb(WARNING)))
         })
         .children(stats.map(|(key, count)| div().child(format!("{} {}", label(key), count))))
+        .when(row.reused > 0, |bar| {
+            bar.child(format!("{} {}", label("import-reused"), row.reused))
+        })
         .when_some(mismatch_notice(row.mismatched), |row, message| {
             row.child(div().text_color(rgb(WARNING)).child(message))
         })
@@ -933,7 +962,12 @@ impl ImportView {
                         } else {
                             WARNING
                         }))
-                        .child(label(self.message)),
+                        .child(label(self.message))
+                        .when(self.message == "import-pdf-changed", |alert| {
+                            alert.when_some(self.changed_pdf.clone(), |alert, file| {
+                                alert.child(div().truncate().child(file))
+                            })
+                        }),
                 )
             })
             .when(!self.history.is_empty(), |panel| {
@@ -1076,12 +1110,16 @@ impl ImportView {
                 label("import-missing"),
                 row.missing
             )))
-            .children(
-                item.attachments
-                    .iter()
-                    .cloned()
-                    .map(|path| div().text_color(rgb(MUTED)).child(path)),
-            )
+            .children(item.attachments.iter().enumerate().map(|(slot, path)| {
+                let verify = self
+                    .plan
+                    .as_ref()
+                    .is_some_and(|p| p.recheck_copy(selected, slot));
+                div()
+                    .text_color(rgb(MUTED))
+                    .child(path.clone())
+                    .when(verify, |item| item.child(caption("import-verify-copy")))
+            }))
             .children(item.warnings.iter().map(|msg| {
                 div()
                     .text_color(rgb(WARNING))
@@ -1697,6 +1735,40 @@ mod tests {
         assert_eq!(retry.resumed_from(), Some(prior.batch));
         std::fs::write(&file, raw.replace("One", "Different"))?;
         assert!(matches!(request(), Err("recovery36-source-mismatch")));
+        Ok(())
+    }
+
+    #[test]
+    fn import_worker_names_changed_pdf_and_stops_on_destination_replacement()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let db = root.join("library.sqlite3");
+        let file = root.join("study.ris");
+        let pdf = root.join("article.pdf");
+        drop(reference_storage::SqliteStore::open(&db)?);
+        std::fs::write(&file, "TY  - JOUR\nTI  - Study\nL1  - article.pdf\nER  -\n")?;
+        std::fs::write(&pdf, b"%PDF-1.7 A")?;
+        let plan = Arc::new(transfer::preview(
+            &db,
+            &file,
+            Format::Ris,
+            "study",
+            Some(root),
+        )?);
+        let apply = || {
+            Request::Apply(plan.clone(), vec![Action::Insert], Selections::new()).run(
+                &db,
+                &AtomicBool::new(false),
+                async_channel::bounded(1).0,
+            )
+        };
+        std::fs::write(&pdf, b"%PDF-1.7 B")?;
+        assert!(matches!(apply(), Ok(Reply::AttachmentChanged(name)) if name == "#1  article.pdf"));
+        std::fs::rename(&db, root.join("old"))?;
+        drop(reference_storage::SqliteStore::open(&db)?);
+        assert!(matches!(apply(), Err("import-target-changed")));
+        assert!(transfer::history(&db)?.is_empty());
         Ok(())
     }
 

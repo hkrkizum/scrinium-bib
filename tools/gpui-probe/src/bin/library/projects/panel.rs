@@ -189,6 +189,15 @@ impl LibraryView {
     }
 
     pub(super) fn action_on_project(&mut self, action: Action, cx: &mut Context<Self>) {
+        self.update_project(action, None, cx);
+    }
+
+    fn update_project(
+        &mut self,
+        action: Action,
+        returning: Option<(gpui::AnyWindowHandle, Submission)>,
+        cx: &mut Context<Self>,
+    ) {
         if self.writing.busy() {
             return;
         }
@@ -197,6 +206,8 @@ impl LibraryView {
         };
         let name = p.name.clone();
         let db = self.database.clone();
+        let origin = db.clone();
+        let target = p.path.clone();
         let settings = matches!(action, Action::Set(_));
         let manuscript = p.is_manuscript();
         self.writing.changing = true;
@@ -226,8 +237,12 @@ impl LibraryView {
         });
         cx.spawn(async move |view, cx| {
             let result = job.await;
-            // The local registry outlives a dismissed panel.
+            // A successful write still stands if the window or inputs went away.
+            let repaired = matches!(&result, Ok(Update::Saved(_, Some(_))));
             let _ = view.update(cx, |this, cx| {
+                if this.database != origin {
+                    return;
+                }
                 let w = &mut this.writing;
                 w.changing = false;
                 let visible = w.showing.as_ref() == Some(&name);
@@ -235,7 +250,7 @@ impl LibraryView {
                 match result {
                     Ok(Update::Review(review)) if visible => {
                         if review.changed() {
-                            w.review = Some(*review);
+                            w.review = Some((*review, None));
                         } else {
                             w.message = Some(if manuscript {
                                 "project-word-unchanged"
@@ -272,6 +287,19 @@ impl LibraryView {
                 }
                 cx.notify();
             });
+            if repaired && let Some((handle, inputs)) = returning {
+                let _ = handle.update(cx, |_, window, cx| {
+                    let _ = view.update(cx, |owner, cx| {
+                        if owner.database == origin
+                            && let Some(p) = owner.writing.displayed()
+                            && p.name == name
+                            && p.path == target
+                        {
+                            owner.open_submission(p.clone(), Some(inputs), window, cx);
+                        }
+                    });
+                });
+            }
         })
         .detach();
         cx.notify();
@@ -337,7 +365,7 @@ impl LibraryView {
                         })),
                     ),
             );
-        if let Some(review) = &w.review {
+        if let Some((review, _)) = &w.review {
             let before = review.before.all_keys();
             let removed = before
                 .iter()
@@ -395,15 +423,18 @@ impl LibraryView {
                         })
                         .primary()
                         .disabled(busy || frozen)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(review) = this.writing.review.take() {
-                                this.action_on_project(Action::Write(Box::new(review)), cx);
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            if let Some((review, inputs)) = this.writing.review.take() {
+                                let returning = inputs.map(|s| (window.window_handle(), s));
+                                this.update_project(Action::Write(Box::new(review)), returning, cx);
                             }
                         })),
                     )
                     .child(button("cancel").disabled(busy).on_click(cx.listener(
-                        |this, _, _, cx| {
-                            this.writing.review = None;
+                        |this, _, window, cx| {
+                            if let Some((review, Some(inputs))) = this.writing.review.take() {
+                                this.open_submission(review.before, Some(inputs), window, cx);
+                            }
                             cx.notify();
                         },
                     ))),

@@ -46,6 +46,15 @@ fn yaml(path: &Path) -> Option<String> {
     Some(format!("bibliography: {value}"))
 }
 
+// Owned by the active repair dialog or its one pending approval. Never persisted.
+#[derive(Default)]
+struct Submission {
+    chapters: Vec<PathBuf>,
+    output: Option<PathBuf>,
+    hide_names: bool,
+    filename: String,
+}
+
 #[derive(Default)]
 pub(super) struct Writing {
     catalog: store::Catalog,
@@ -53,7 +62,7 @@ pub(super) struct Writing {
     changing: bool,
     pending: usize,
     showing: Option<String>,
-    review: Option<store::Review>,
+    review: Option<(store::Review, Option<Submission>)>,
     waiting: Vec<String>,
     stale: Vec<String>,
     check_keys: Option<gpui::Task<()>>,

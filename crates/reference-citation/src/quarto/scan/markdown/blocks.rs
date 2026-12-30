@@ -11,6 +11,7 @@ enum Prefix {
 #[derive(Default)]
 pub(super) struct Blocks {
     stack: Vec<Prefix>,
+    pub(super) examples: std::collections::HashSet<String>,
     paragraph: bool,
     fence: Option<(char, usize)>,
 }
@@ -60,6 +61,14 @@ impl Blocks {
             } else if let Some(rest) = continuation(text) {
                 // Notes, definitions and examples use the next tab stop,
                 // independent of the marker's (possibly long) label.
+                if let Some((label, _)) = text.strip_prefix("(@").and_then(|s| s.split_once(')')) {
+                    if self.examples.len() >= super::super::MAX_REFERENCES
+                        || label.len() > super::super::MAX_KEY_BYTES
+                    {
+                        return Err(ErrorKind::FileTooLarge.into());
+                    }
+                    self.examples.insert(label.to_owned());
+                }
                 self.stack.push(Prefix::List(4));
                 text = rest.trim_start();
                 indent = 0;

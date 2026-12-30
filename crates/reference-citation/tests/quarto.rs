@@ -1,5 +1,5 @@
 //! Public CSL JSON keeps the source spelling and omits local data.
-use reference_citation::quarto::{prepare, valid_key};
+use reference_citation::quarto::{prepare, prepare_published, valid_key};
 use reference_domain::{
     Author, Bibliography, CitationKey, MetadataField, Reference, ReferenceId, ReferenceKind as K,
 };
@@ -138,13 +138,16 @@ fn key_rules_match_plain_citation_copy_without_silent_rewrites() -> Test {
     }
     let mut blank = work(2, "good")?;
     blank.bibliography.title = "   ".into();
-    let export = prepare(&[
-        work(1, "key")?,
-        blank,
-        work(3, "key")?,
-        work(4, "broken;")?,
-        work(4, "ok")?,
-    ])?;
+    let export = prepare_published(
+        &[
+            work(1, "key")?,
+            blank,
+            work(3, "key")?,
+            work(4, "broken;")?,
+            work(4, "ok")?,
+        ],
+        Format::CslJson,
+    )?;
     let errors = export.errors();
     for (id, msg) in [
         (1, "Duplicate Quarto key"),
@@ -455,7 +458,7 @@ fn bib_formats_require_safe_unique_keys_and_fresh_bib_paths() -> Test {
     for fmt in [Format::BibLaTex, Format::BibTex] {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("references.BIB");
-        let invalid = prepare_as(&[work(3, "key%1")?], fmt)?;
+        let invalid = prepare_published(&[work(3, "key%1")?], fmt)?;
         assert!(!invalid.errors().is_empty());
         assert!(invalid.save(&path).is_err());
         let good = prepare_as(&works[..1], fmt)?;
@@ -637,6 +640,43 @@ fn integrity_bib_verbatim_identifiers_round_trip_without_tex_changes() -> Test {
         .work;
         assert_eq!(roundtrip.doi, r.bibliography.doi);
         assert_eq!(url(&roundtrip), url(&r.bibliography));
+    }
+    Ok(())
+}
+
+#[test]
+fn unsafe_ascii_and_reserved_spellings_get_the_same_portable_alias_in_every_output() -> Test {
+    use reference_citation::quarto::citation_key;
+    for original in [
+        "U.S.-Department-of-Health2024",
+        "A,B",
+        "fig-A",
+        "bad--name",
+        "x%1",
+    ] {
+        let saved = work(1, original)?;
+        let alias = citation_key(original);
+        assert!(valid_key(&alias) && alias.chars().all(|c| c.is_ascii_alphanumeric()));
+        assert_ne!(alias, original);
+        for fmt in [Format::CslJson, Format::BibLaTex, Format::BibTex] {
+            let export = prepare_as(std::slice::from_ref(&saved), fmt)?;
+            assert!(export.errors().is_empty());
+            assert!(
+                export
+                    .warnings()
+                    .iter()
+                    .any(|w| w.message == "Quarto key alias")
+            );
+            assert!(export.content().contains(alias.as_ref()));
+            let conflict = prepare_as(&[saved.clone(), work(2, alias.as_ref())?], fmt)?;
+            assert!(
+                conflict
+                    .errors()
+                    .iter()
+                    .any(|w| w.message == "Duplicate Quarto key")
+            );
+        }
+        assert_eq!(saved.citation_key.as_str(), original);
     }
     Ok(())
 }

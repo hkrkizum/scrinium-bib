@@ -2,6 +2,7 @@
 
 pub mod citation_sites;
 mod kind;
+pub mod public_link;
 
 pub use crate::kind::{ReferenceKind, field_name_ja, metadata_keys};
 
@@ -51,6 +52,39 @@ impl CitationKey {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+}
+
+/// Whether the key can be pasted literally in a bracketed Q2 citation.
+/// Consecutive or trailing punctuation can truncate a bare citation. Quarto
+/// also reserves prefixes such as "fig-" for its own cross-references.
+pub fn valid_quarto_key(key: &str) -> bool {
+    const RESERVED: &[&str] = &[
+        "fig", "tbl", "lst", "sec", "eq", "nte", "wrn", "cau", "tip", "imp", "prf", "rem", "sol",
+        "thm", "lem", "cor", "prp", "cnj", "def", "exm", "exr", "alg",
+    ];
+    if let Some((prefix, _)) = key.split_once('-')
+        && RESERVED.iter().any(|p| prefix.eq_ignore_ascii_case(p))
+    {
+        return false;
+    }
+    let mut word = false;
+    for ch in key.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            word = true;
+        } else if word && ":.#$%&-+?<>~/".contains(ch) {
+            word = false;
+        } else {
+            return false;
+        }
+    }
+    word
+}
+
+/// A spelling shared by bare Quarto citations, both Bib dialects and
+/// manuscript placeholders. Keep the literal spelling of existing keys in
+/// the library even when an output-only alias is needed.
+pub fn portable_citation_key(key: &str) -> bool {
+    valid_quarto_key(key) && !key.contains(['#', '%', '$', '&', '~'])
 }
 
 /// A single occurrence of a bibliographic field in source order.

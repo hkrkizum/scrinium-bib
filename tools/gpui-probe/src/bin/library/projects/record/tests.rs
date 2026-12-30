@@ -220,7 +220,7 @@ fn link_copy_by_actual_bytes_and_revision_without_storing_paths() -> Test {
             revision: "2".into(),
             locale: "ja-JP".into(),
         };
-        evidence::remember(dir.path(), &snap, &out, &actual)?;
+        receipts::remember(dir.path(), &snap, &out, &actual)?;
         let mut verified = snap.clone();
         verified.associate(dir.path(), &out)?;
         assert_eq!(
@@ -235,5 +235,229 @@ fn link_copy_by_actual_bytes_and_revision_without_storing_paths() -> Test {
         snap.associate(dir.path(), &out)?;
         assert!(snap.evidence.effective.is_none());
     }
+    Ok(())
+}
+
+fn manuscript_record() -> Snapshot {
+    Snapshot {
+        schema: VERSION.into(),
+        saved: 1,
+        name: "Article".into(),
+        target: "paper.odt".into(),
+        target_sha256: "a".repeat(64),
+        format: store::ProjectFormat::Odt,
+        syntax: Syntax::Pandoc,
+        style: Style::default(),
+        entries: vec![Entry {
+            key: "alpha".into(),
+            csl: serde_json::json!({"id":"alpha","title":"Publication"}),
+        }],
+        external: Vec::new(),
+        positions: Some(vec![Position {
+            source: "paper.odt".into(),
+            line: 1,
+            ordinal: Some(1),
+            key: "alpha".into(),
+            page: None,
+        }]),
+        evidence: Evidence::default(),
+    }
+}
+
+#[test]
+fn identical_output_bytes_do_not_override_another_source_or_language() -> Test {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join("receipts");
+    let file = dir.path().join("first.odt");
+    let copy = dir.path().join("second.odt");
+    std::fs::write(&file, b"same content")?;
+    std::fs::copy(&file, &copy)?;
+    let a = manuscript_record();
+    let mut b = a.clone();
+    b.target_sha256 = "b".repeat(64);
+    let revision = |locale: &str| reference_word_docx::review::Revision {
+        id: "apa".into(),
+        revision: "2".into(),
+        locale: locale.into(),
+    };
+    let inspect = |source: &Snapshot| -> Outcome<Snapshot> {
+        let mut fresh = source.clone();
+        fresh.associate(&root, &file)?;
+        Ok(fresh)
+    };
+    receipts::remember(&root, &a, &file, &revision("en-US"))?;
+    receipts::remember(&root, &b, &copy, &revision("en-GB"))?;
+    assert_eq!(inspect(&a)?.evidence.effective.ok_or(BAD)?.locale, "en-US");
+    assert_eq!(inspect(&b)?.evidence.effective.ok_or(BAD)?.locale, "en-GB");
+    receipts::remember(&root, &a, &copy, &revision("en-US"))?;
+    assert!(inspect(&a)?.evidence.effective.is_some());
+    receipts::remember(&root, &a, &copy, &revision("en-GB"))?;
+    let mut ambiguous = inspect(&a)?;
+    assert!(ambiguous.evidence.effective.is_none());
+    let report = ambiguous.summary();
+    assert!(report.contains(label("record-ambiguous")));
+    assert!(report.contains("en-US") && report.contains("en-GB"));
+    assert_eq!(inspect(&b)?.evidence.effective.ok_or(BAD)?.locale, "en-GB");
+    let saved = dir.path().join("review.json");
+    ambiguous.save(&saved)?;
+    assert_eq!(Snapshot::load(&saved)?.summary(), report);
+    assert!(!std::fs::read_to_string(&saved)?.contains("first.odt"));
+    std::fs::write(&copy, b"external content")?;
+    ambiguous.associate(&root, &copy)?;
+    assert!(!ambiguous.summary().contains(label("record-ambiguous")));
+    Ok(())
+}
+
+#[test]
+fn old_receipts_lacking_render_inputs_cannot_confirm_a_style() -> Test {
+    let dir = tempfile::tempdir()?;
+    let mut source = manuscript_record();
+    let file = dir.path().join("copy.odt");
+    std::fs::write(&file, b"same content")?;
+    let sha = store::fingerprint(&file)?;
+    let receipt = serde_json::json!({
+        "source":source.target_sha256,
+        "references":"b".repeat(64),
+        "output":sha,
+        "style":{"id":"apa","revision":"2","locale":"en-US"}
+    });
+    std::fs::write(
+        dir.path().join(format!("{sha}.json")),
+        serde_json::to_vec(&receipt)?,
+    )?;
+    source.associate(dir.path(), &file)?;
+    assert!(source.evidence.effective.is_none());
+    assert!(source.summary().contains(label("record-receipt-old")));
+    Ok(())
+}
+
+#[test]
+fn output_tracks_cited_word_metadata_even_with_multiple_urls() -> Test {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let path = dir.path().join("paper.odt");
+    let mut odt = craft_odf::PackageWriter::new(craft_odf::mime::TEXT);
+    odt.file("content.xml", "text/xml", br#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:text><text:p>[[cite:Alpha]]</text:p></office:text></office:body></office:document-content>"#);
+    std::fs::write(&path, odt.finish()?)?;
+    crate::document_samples::seed(&db)?;
+    let project: store::Project = serde_json::from_value(serde_json::json!({
+        "name":"Paper","format":"odt","syntax":"standard","path":path,
+        "word_identity":SqliteStore::bind_word(&db)?,"digest":"",
+        "ids":[1,2],"keys":["Alpha","Beta"]
+    }))?;
+    let mut lib = Library::new(SqliteStore::open_existing(&db)?);
+    let mut set_url = |id: i64, doi: &str| -> Test {
+        let row = SqliteStore::read_selection(&db, &[ReferenceId(id)])?.remove(0);
+        let mut data = row.bibliography.clone();
+        data.metadata = [
+            "https://example.net/article".to_owned(),
+            format!("https://doi.org/10.1111/{doi}"),
+        ]
+        .map(|value| MetadataField {
+            name: "url".into(),
+            value,
+            author: None,
+        })
+        .into();
+        lib.edit(&row, &data)?;
+        Ok(())
+    };
+    let capture = || collect(&db, &project, Style::default(), &[], false);
+    set_url(1, "old")?;
+    let original = capture()?;
+    assert_eq!(original.positions.as_ref().ok_or(BAD)?.len(), 1);
+    let out = dir.path().join("submission.pdf");
+    std::fs::write(&out, b"synthetic")?;
+    let style = reference_word_docx::review::Revision {
+        id: "apa".into(),
+        revision: "2".into(),
+        locale: "en-US".into(),
+    };
+    receipts::remember(dir.path(), &original, &out, &style)?;
+    set_url(2, "unrelated")?;
+    let mut other = capture()?;
+    other.associate(dir.path(), &out)?;
+    assert_eq!(other.evidence.effective.as_ref().ok_or(BAD)?.id, "apa");
+    set_url(1, "new")?;
+    let mut changed = capture()?;
+    assert_eq!(
+        changed.associate(dir.path(), &out),
+        Err("record-output-error")
+    );
+    assert!(changed.compare(&original).contains("Alpha"));
+    Ok(())
+}
+
+#[test]
+fn sharing_a_record_omits_private_urls_without_altering_library_fields() -> Test {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let mut lib = Library::new(SqliteStore::open(&db)?);
+    let mut data = item();
+    let secret = "https://doi.org/10.1234/sample?token=PRIVATE";
+    data.metadata.push(MetadataField {
+        name: "url".into(),
+        value: secret.into(),
+        author: None,
+    });
+    let id = lib.register("alpha", &data)?;
+    let project = store::Project::archived(dir.path(), &db, id, Format::CslJson)?;
+    let snapshot = collect(&db, &project, Style::default(), &[], true)?;
+    assert_eq!(snapshot.evidence.conflicts, ["alpha"]);
+    let save = dir.path().join("review.json");
+    snapshot.save(&save)?;
+    for file in [save, project.path] {
+        let text = std::fs::read_to_string(&file)?;
+        assert!(!text.contains("PRIVATE"));
+        assert!(text.contains("10.1234/sample"));
+    }
+    let source = SqliteStore::read_selection(&db, &[id])?.remove(0);
+    assert!(
+        source
+            .bibliography
+            .metadata
+            .iter()
+            .any(|f| f.value == secret)
+    );
+    Ok(())
+}
+
+#[test]
+fn working_copy_preserves_literal_unresolved_keys_only_at_observed_positions() -> Test {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let mut lib = Library::new(SqliteStore::open(&db)?);
+    let id = lib.register("alpha", &item())?;
+    let project = store::Project::archived(dir.path(), &db, id, Format::CslJson)?;
+    let file = dir.path().join("body.qmd");
+    let missing = "\u{5c71}\u{7530}2024";
+    std::fs::write(
+        &file,
+        format!("---\nbibliography: references.json\n---\n[@{missing}]\n"),
+    )?;
+    let files = [file];
+    let empty = collect(&db, &project, Style::default(), &[], true)?;
+    assert!(!empty.summary().contains(label("record-clear")));
+    assert!(empty.summary().contains(label("record-unscanned")));
+    assert_eq!(
+        collect(&db, &project, Style::default(), &files, false),
+        Err("record-unresolved")
+    );
+    let mut work = collect(&db, &project, Style::default(), &files, true)?;
+    assert_eq!(work.evidence.missing, [missing]);
+    let save = dir.path().join("working.json");
+    assert!(work.save(&save).is_err());
+    work.evidence.working = true;
+    work.save(&save)?;
+    assert_eq!(Snapshot::load(&save)?, work);
+    let invalid = dir.path().join("invalid.json");
+    for token in ["missing key", "line\nbreak", &"k".repeat(1025), "*"] {
+        work.positions.as_mut().ok_or(BAD)?[0].key = token.into();
+        work.evidence.missing[0] = token.into();
+        assert!(work.save(&invalid).is_err());
+    }
+    work.positions.as_mut().ok_or(BAD)?[0].key = missing.into();
+    work.evidence.missing.clear();
+    assert!(work.save(&invalid).is_err());
     Ok(())
 }

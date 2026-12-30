@@ -487,3 +487,32 @@ fn offline_pending_project_keeps_unrelated_membership_and_active_selection() -> 
     assert_eq!(reopened.projects[1].ids, [b]);
     Ok(())
 }
+
+#[test]
+fn explicit_csl_binding_keeps_its_key_and_bib_rejects_it_without_writing() -> Test {
+    for format in [Format::CslJson, Format::BibTex, Format::BibLaTex] {
+        let dir = tempfile::tempdir()?;
+        let (store, id, _) = fixture(dir.path())?;
+        let path = dir.path().join(format!("refs.{}", format.extension()));
+        let before = store.create("Review", &path, format)?.projects.remove(0);
+        let bytes = fs::read(&path)?;
+        let change = Change::Repair(Repairs {
+            targets: [("raw%1".to_owned(), Some(id))].into(),
+            ..Repairs::default()
+        });
+        let review = store.preview(&before, change);
+        if format == Format::CslJson {
+            let after = store.apply(&review?)?.projects.remove(0);
+            assert_eq!(after.keys, ["raw%1"]);
+            assert_eq!(store.publish("Review", &[id])?.text, "[@raw%1]");
+            assert_eq!(
+                quarto::existing::keys(format, &fs::read_to_string(&path)?)?,
+                after.keys
+            );
+        } else {
+            assert!(review.is_err());
+            assert_eq!(fs::read(path)?, bytes);
+        }
+    }
+    Ok(())
+}

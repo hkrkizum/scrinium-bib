@@ -52,7 +52,7 @@ impl Entries {
         let mut collect = |key: String, primary: bool| {
             if self.seen.len() >= MAX_RECORDS
                 || !valid_key(&key)
-                || (format != Format::CslJson && key.contains(['#', '%', '$', '&', '~']))
+                || (format != Format::CslJson && !reference_domain::portable_citation_key(&key))
                 || !self.seen.insert(format.comparable_key(&key).into_owned())
             {
                 return Err(invalid());

@@ -91,6 +91,7 @@ Missing journal abbreviation	略誌名がないため正式名を使用します
 Ambiguous journal abbreviation	略誌名の候補が複数あります。
 Missing container	掲載誌・収録書が未入力です。
 Invalid access date	閲覧日を確認してください。
+Private URL omitted	認証情報を含む可能性がある URL を除外しました。公開用の DOI や URL を確認してください。
 Unsafe or invalid URL	URL の形式またはリンク先を確認してください。
 Unsupported type	未対応の文献タイプです。
 Missing author	著者が未入力です。

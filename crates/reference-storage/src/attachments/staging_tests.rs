@@ -177,3 +177,38 @@ fn edits_to_an_existing_copy_during_relink_are_never_queued_for_removal() -> Res
     assert_eq!(store.pending_attachment_cleanup()?, 0);
     Ok(())
 }
+
+#[test]
+fn changed_lineage_during_import_staging_keeps_the_managed_directory_empty() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let db = root.join("library");
+    let store = SqliteStore::open(&db)?;
+    let other = Connection::open(&db)?;
+    let input = root.join("paper.ris");
+    fs::write(
+        &input,
+        "TY  - JOUR\nTI  - Article\nL1  - paper.pdf\nER  -\n",
+    )?;
+    fs::write(root.join("paper.pdf"), b"%PDF-1.7 paper")?;
+    let plan = preview(&db, &input, Format::Ris, "source", Some(root))?;
+    on_copy(move || {
+        other.execute(
+            "UPDATE scrinium_backup_lineage SET token=randomblob(16)",
+            [],
+        )?;
+        Ok(())
+    });
+    let result = apply(
+        &db,
+        &plan,
+        &[Action::Insert],
+        &AtomicBool::new(false),
+        |_| {},
+    );
+    assert!(result.is_err_and(|e| e.is_stale_import()));
+    assert!(store.attachments(ReferenceId(1))?.is_empty());
+    assert_eq!(fs::read_dir(managed_dir(&store.db)?)?.count(), 0);
+    assert_eq!(fs::read_dir(staging_dir(&store.db)?)?.count(), 0);
+    Ok(())
+}
