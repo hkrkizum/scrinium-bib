@@ -280,6 +280,32 @@ fn distinguishes_nested_lists_quotes_and_paragraphs_from_indented_code() -> io::
 }
 
 #[test]
+fn respects_fancy_lists_lazy_continuations_and_heading_boundaries() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("nested.qmd");
+    for (text, count) in [
+        ("a. Intro\n\n    - [@nested]", 1),
+        ("A.  Intro\n\n    - [@nested]", 1),
+        ("(1) Intro\n\n    - [@nested]", 1),
+        ("iv. Intro\n\n    - [@nested]", 1),
+        ("> Intro\n    [@nested]", 1),
+        ("1.   Intro\n    [@nested]", 1),
+        ("A. Initial\n\n    [@code]", 0),
+        ("## Header\n    [@code]", 0),
+        ("Intro\n# continuation\n    [@nested]", 1),
+        ("> Intro\n\n    [@code]", 0),
+    ] {
+        fs::write(&path, text)?;
+        let report = check(std::slice::from_ref(&path), &["nested".into()]);
+        assert!(report.complete(), "{text}");
+        assert_eq!(report.occurrences.len(), count, "{text}");
+        assert!(report.missing.is_empty(), "{text}");
+        assert_eq!(report.uncited.is_empty(), count == 1, "{text}");
+    }
+    Ok(())
+}
+
+#[test]
 fn fences_inside_lists_do_not_hide_later_evidence_or_expand_includes() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("nested.qmd");

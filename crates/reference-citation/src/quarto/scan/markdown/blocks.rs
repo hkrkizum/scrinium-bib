@@ -50,10 +50,9 @@ impl Blocks {
             }
             return Ok(None);
         }
-        if matched < self.stack.len() {
-            self.stack.truncate(matched);
-            continued = false;
-        }
+        // Pandoc allows a paragraph to continue without its list or quote
+        // prefix until a blank line or the start of a new block.
+        self.stack.truncate(matched);
         while indent < 4 {
             if text.starts_with('>') {
                 self.stack.push(Prefix::Quote);
@@ -83,8 +82,12 @@ impl Blocks {
                 return Ok(None);
             }
         }
-        // A paragraph can continue with indentation without a preceding blank.
-        self.paragraph = true;
+        // A heading does not start a paragraph. An immediately following
+        // indented line can be code even without an intervening blank.
+        let marks = super::run(text, '#');
+        let heading = (1..=6).contains(&marks)
+            && (text.len() == marks || text[marks..].starts_with([' ', '\t']));
+        self.paragraph = continued || !heading;
         Ok(Some(text))
     }
 }
@@ -110,9 +113,28 @@ fn list_marker(text: &str) -> Option<usize> {
     let width = if text.starts_with(['-', '+', '*']) {
         1
     } else {
-        let end = text.find(['.', ')'])?;
-        let token = &text[..end];
-        if !(token == "#" || (1..=9).contains(&end) && token.bytes().all(|b| b.is_ascii_digit())) {
+        let end = if text.starts_with('(') {
+            text.find(')')?
+        } else {
+            text.find(['.', ')'])?
+        };
+        let token = text[..end].trim_start_matches('(');
+        let decimal = (1..=9).contains(&token.len()) && token.bytes().all(|b| b.is_ascii_digit());
+        let letter = token.len() == 1 && token.as_bytes()[0].is_ascii_alphabetic();
+        let roman = (2..=15).contains(&token.len())
+            && token
+                .bytes()
+                .all(|b| b"ivxlcdm".contains(&b.to_ascii_lowercase()));
+        if !(token == "#" || decimal || letter || roman) {
+            return None;
+        }
+        // "A. Initial" is ordinary prose. Pandoc requires two spaces
+        // after a capital letter followed by a period.
+        if letter
+            && token.as_bytes()[0].is_ascii_uppercase()
+            && text[end..].starts_with(". ")
+            && !text[end + 2..].starts_with([' ', '\t'])
+        {
             return None;
         }
         end + 1
