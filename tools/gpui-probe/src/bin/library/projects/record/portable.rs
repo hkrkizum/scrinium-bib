@@ -336,6 +336,13 @@ impl Snapshot {
             {
                 lines.push(label("record-effective").into());
             }
+            if let (Some(previous), Some(current)) = (&a.inputs, &b.inputs) {
+                for (key, sha) in current {
+                    if previous.get(key).is_some_and(|before| before != sha) {
+                        lines.push(format!("{}  {key}", label("record-input-edited")));
+                    }
+                }
+            }
             if a.conflicts != b.conflicts
                 || a.metadata_warning != b.metadata_warning
                 || a.missing != b.missing

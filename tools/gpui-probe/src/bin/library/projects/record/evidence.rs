@@ -25,6 +25,8 @@ pub(super) struct Evidence {
     pub effective: Option<Style>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub receipt: Option<receipts::Match>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inputs: Option<std::collections::BTreeMap<String, String>>,
     pub metadata_warning: bool,
     pub external_sha256: Option<String>,
     pub working: bool,
@@ -47,6 +49,12 @@ impl Evidence {
                 .iter()
                 .chain(&self.conflicts)
                 .all(|k| quarto::valid_key(k))
+            && self.inputs.as_ref().is_none_or(|map| {
+                map.len() <= crate::papers::MAX_WORKS
+                    && map
+                        .iter()
+                        .all(|(key, sha)| quarto::valid_key(key) && digest(sha))
+            })
             && self
                 .receipt
                 .as_ref()
@@ -64,9 +72,12 @@ impl Evidence {
 
 impl Snapshot {
     pub(super) fn references_digest(&self) -> Outcome<String> {
-        Ok(hash(
-            &serde_json::to_vec(&(&self.entries, &self.syntax)).map_err(|_| BAD)?,
-        ))
+        let raw = match &self.evidence.inputs {
+            Some(inputs) => serde_json::to_vec(&(inputs, &self.syntax)),
+            None => serde_json::to_vec(&(&self.entries, &self.syntax)),
+        }
+        .map_err(|_| BAD)?;
+        Ok(hash(&raw))
     }
 
     pub(super) fn associate(&mut self, root: &Path, file: &Path) -> Outcome<()> {

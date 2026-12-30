@@ -114,6 +114,7 @@ fn collect(
     allow_missing: bool,
 ) -> Outcome<Snapshot> {
     p.verify_output()?;
+    p.verify_identity(db)?;
     let before = store::fingerprint(&p.path)?;
     if files.iter().any(|path| {
         !path
@@ -148,8 +149,9 @@ fn collect(
     };
     let keys = p.all_keys();
     let registered = keys.iter().collect::<std::collections::HashSet<_>>();
+    let mut cited = std::collections::HashSet::new();
     for row in positions.iter().flatten() {
-        if !registered.contains(&row.key) && !evidence.missing.contains(&row.key) {
+        if cited.insert(row.key.as_str()) && !registered.contains(&row.key) {
             evidence.missing.push(row.key.clone());
         }
     }
@@ -165,10 +167,31 @@ fn collect(
         .into_iter()
         .map(|r| (r.id, r))
         .collect::<std::collections::HashMap<_, _>>();
+    let mut inputs = std::collections::BTreeMap::new();
     let mut entries = Vec::new();
     for (id, key) in p.ids.iter().zip(&p.keys) {
         match works.get(id) {
             Some(work) if quarto::citation_key(work.citation_key.as_str()) == p.source_key(key) => {
+                // The Word/Writer resolver considers every URL, while CSL can
+                // describe only one. Fingerprint the exact public work the
+                // renderer uses after applying the journal dictionary.
+                if p.is_manuscript() && cited.contains(key.as_str()) {
+                    let identity = p.word_identity.as_deref().ok_or(BAD)?;
+                    match reference_word::protocol::Work::new(identity, work) {
+                        Ok(resolved) => {
+                            // Changing alias groups can change bibliography
+                            // cardinality even with identical public fields.
+                            let identity = serde_json::to_vec(&(
+                                p.source_key(key),
+                                resolved.record().fingerprint,
+                            ))
+                            .map_err(|_| BAD)?;
+                            inputs.insert(key.clone(), evidence::hash(&identity));
+                        }
+                        Err(_) if allow_missing => evidence.missing.push(key.clone()),
+                        Err(_) => return Err("record-unresolved"),
+                    }
+                }
                 if reference_word::protocol::doi_conflict(&work.bibliography) {
                     evidence.conflicts.push(key.clone());
                 }
@@ -183,6 +206,9 @@ fn collect(
             }
             _ => return Err(BAD),
         }
+    }
+    if p.is_manuscript() {
+        evidence.inputs = Some(inputs);
     }
     if !p.matches_publication(
         &p.ids

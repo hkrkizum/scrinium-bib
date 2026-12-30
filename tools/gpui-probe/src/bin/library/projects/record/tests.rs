@@ -330,3 +330,94 @@ fn old_receipts_lacking_render_inputs_cannot_confirm_a_style() -> Test {
     assert!(source.summary().contains(label("record-receipt-old")));
     Ok(())
 }
+
+#[test]
+fn output_tracks_cited_word_metadata_even_with_multiple_urls() -> Test {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let path = dir.path().join("paper.odt");
+    let mut odt = craft_odf::PackageWriter::new(craft_odf::mime::TEXT);
+    odt.file("content.xml", "text/xml", br#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:text><text:p>[[cite:Alpha]]</text:p></office:text></office:body></office:document-content>"#);
+    std::fs::write(&path, odt.finish()?)?;
+    crate::document_samples::seed(&db)?;
+    let project: store::Project = serde_json::from_value(serde_json::json!({
+        "name":"Paper","format":"odt","syntax":"standard","path":path,
+        "word_identity":SqliteStore::bind_word(&db)?,"digest":"",
+        "ids":[1,2],"keys":["Alpha","Beta"]
+    }))?;
+    let mut lib = Library::new(SqliteStore::open_existing(&db)?);
+    let mut set_url = |id: i64, doi: &str| -> Test {
+        let row = SqliteStore::read_selection(&db, &[ReferenceId(id)])?.remove(0);
+        let mut data = row.bibliography.clone();
+        data.metadata = [
+            "https://example.net/article".to_owned(),
+            format!("https://doi.org/10.1111/{doi}"),
+        ]
+        .map(|value| MetadataField {
+            name: "url".into(),
+            value,
+            author: None,
+        })
+        .into();
+        lib.edit(&row, &data)?;
+        Ok(())
+    };
+    let capture = || collect(&db, &project, Style::default(), &[], false);
+    set_url(1, "old")?;
+    let original = capture()?;
+    assert_eq!(original.positions.as_ref().ok_or(BAD)?.len(), 1);
+    let out = dir.path().join("submission.pdf");
+    std::fs::write(&out, b"synthetic")?;
+    let style = reference_word_docx::review::Revision {
+        id: "apa".into(),
+        revision: "2".into(),
+        locale: "en-US".into(),
+    };
+    receipts::remember(dir.path(), &original, &out, &style)?;
+    set_url(2, "unrelated")?;
+    let mut other = capture()?;
+    other.associate(dir.path(), &out)?;
+    assert_eq!(other.evidence.effective.as_ref().ok_or(BAD)?.id, "apa");
+    set_url(1, "new")?;
+    let mut changed = capture()?;
+    assert_eq!(
+        changed.associate(dir.path(), &out),
+        Err("record-output-error")
+    );
+    assert!(changed.compare(&original).contains("Alpha"));
+    Ok(())
+}
+
+#[test]
+fn sharing_a_record_omits_private_urls_without_altering_library_fields() -> Test {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let mut lib = Library::new(SqliteStore::open(&db)?);
+    let mut data = item();
+    let secret = "https://doi.org/10.1234/sample?token=PRIVATE";
+    data.metadata.push(MetadataField {
+        name: "url".into(),
+        value: secret.into(),
+        author: None,
+    });
+    let id = lib.register("alpha", &data)?;
+    let project = store::Project::archived(dir.path(), &db, id, Format::CslJson)?;
+    let snapshot = collect(&db, &project, Style::default(), &[], true)?;
+    assert_eq!(snapshot.evidence.conflicts, ["alpha"]);
+    let save = dir.path().join("review.json");
+    snapshot.save(&save)?;
+    for file in [save, project.path] {
+        let text = std::fs::read_to_string(&file)?;
+        assert!(!text.contains("PRIVATE"));
+        assert!(text.contains("10.1234/sample"));
+    }
+    let source = SqliteStore::read_selection(&db, &[id])?.remove(0);
+    assert!(
+        source
+            .bibliography
+            .metadata
+            .iter()
+            .any(|f| f.value == secret)
+    );
+    Ok(())
+}
