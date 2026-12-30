@@ -21,6 +21,14 @@ pub(crate) enum Language {
 static ENGLISH: AtomicBool = AtomicBool::new(false);
 
 impl Language {
+    fn current() -> Self {
+        if ENGLISH.load(Ordering::Relaxed) {
+            Self::En
+        } else {
+            Self::Ja
+        }
+    }
+
     pub(crate) fn is_japanese(&self) -> bool {
         *self == Self::Ja
     }
@@ -34,12 +42,8 @@ impl Language {
     }
 }
 
-fn english() -> bool {
-    ENGLISH.load(Ordering::Relaxed)
-}
-
 pub(crate) fn kind_name(kind: ReferenceKind) -> &'static str {
-    if english() {
+    if Language::current() == Language::En {
         kind.name_en()
     } else {
         kind.name_ja()
@@ -47,7 +51,7 @@ pub(crate) fn kind_name(kind: ReferenceKind) -> &'static str {
 }
 
 pub(crate) fn kind_choice(kind: ReferenceKind) -> String {
-    if english() {
+    if Language::current() == Language::En {
         kind.name_en().to_owned()
     } else {
         format!("{} / {}", kind.name_ja(), kind.name_en())
@@ -55,7 +59,7 @@ pub(crate) fn kind_choice(kind: ReferenceKind) -> String {
 }
 
 pub(crate) fn field_name(key: &str) -> &str {
-    if english() {
+    if Language::current() == Language::En {
         static FIELDS: LazyLock<Dictionary> =
             LazyLock::new(|| dictionary(&[include_str!("fields-en.tsv")]));
         FIELDS.get(key).copied().unwrap_or(key)
@@ -78,11 +82,16 @@ fn dictionary(files: &[&'static str]) -> Dictionary {
 // Cache only the dictionaries used and select the language at lookup time.
 macro_rules! catalog {
     ($name:ident, $($prefix:literal),+ $(,)?) => {
+        impl Language {
+            fn $name(self, key: &str) -> Option<&'static str> {
+                static JA: LazyLock<Dictionary> = LazyLock::new(|| dictionary(&[$(include_str!(concat!($prefix, "ja.tsv"))),+]));
+                static EN: LazyLock<Dictionary> = LazyLock::new(|| dictionary(&[$(include_str!(concat!($prefix, "en.tsv"))),+]));
+                let active = match self { Self::Ja => &JA, Self::En => &EN };
+                active.get(key).copied()
+            }
+        }
         pub(crate) fn $name(key: &str) -> Option<&'static str> {
-            static JA: LazyLock<Dictionary> = LazyLock::new(|| dictionary(&[$(include_str!(concat!($prefix, "ja.tsv"))),+]));
-            static EN: LazyLock<Dictionary> = LazyLock::new(|| dictionary(&[$(include_str!(concat!($prefix, "en.tsv"))),+]));
-            let active = if english() { &EN } else { &JA };
-            active.get(key).copied()
+            Language::current().$name(key)
         }
     };
 }
@@ -119,6 +128,11 @@ catalog!(batch, "styles/batch/");
 catalog!(journals, "styles/journals/");
 catalog!(recommend, "styles/recommend/");
 catalog!(repository, "styles/repository/");
+
+/// Resolve both captions without switching the running application's language.
+pub(crate) fn translations(key: &'static str) -> [&'static str; 2] {
+    [Language::Ja, Language::En].map(|lang| lang.shared(key).unwrap_or(key))
+}
 
 pub(crate) fn label(key: &'static str) -> &'static str {
     shared(key).unwrap_or(key)

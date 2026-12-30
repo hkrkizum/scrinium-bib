@@ -1,6 +1,7 @@
 //! Library actions share a single list across key dispatch, help and search.
 mod dialog;
 mod host;
+mod search;
 pub(crate) use self::host::Shortcuts;
 use crate::label;
 use serde::{Deserialize, Serialize};
@@ -33,7 +34,7 @@ actions! {
     Files => ("shortcuts-files", "P", "files pdf attach"),
     Cite => ("shortcuts-cite", "Ctrl+Shift+C", "copy cite citation project"),
     Keys => ("shortcuts-copy", "Ctrl+C", "copy key"),
-    Project => ("project-new-button", "Ctrl+Shift+N", "new project quarto"),
+    Project => ("cmd-create-project", "Ctrl+Shift+N", "new project quarto"),
     Existing => ("project-existing-title", "Ctrl+Shift+O", "open existing project bib json"),
     Manuscript => ("cmd-manuscript", "", "new project word writer docx odt"),
     Preflight => ("record-verify", "", "submission record check project revision"),
@@ -200,17 +201,5 @@ impl Keymap {
             }
         }
         hit
-    }
-
-    fn filter(&self, query: &str) -> Vec<Action> {
-        let query = query.to_lowercase();
-        ALL.iter()
-            .copied()
-            .filter(|a| {
-                let text =
-                    format!("{} {} {}", label(a.text()), a.aliases(), self.get(*a)).to_lowercase();
-                query.split_whitespace().all(|w| text.contains(w))
-            })
-            .collect()
     }
 }

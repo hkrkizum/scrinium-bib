@@ -340,6 +340,7 @@ shortcuts-dialog	メニューとダイアログ
 shortcuts-tab	確認画面のボタンを切り替え
 shortcuts-close	手前の画面を閉じる
 cmd-palette	コマンドパレット
+cmd-create-project	新規プロジェクトの作成
 cmd-manuscript	原稿ファイルから開始
 cmd-preview	原稿プレビューを開く
 cmd-lists	引用リストを編集
@@ -348,7 +349,7 @@ cmd-commands	基本操作
 cmd-bindings	キー割り当てを編集
 cmd-unbound	未割り当て
 cmd-custom	追加した割り当て
-cmd-filter	操作名やキーで検索
+cmd-filter	日本語・英語の操作名やキーであいまい検索
 cmd-device	ライブラリ画面の割り当ては，この端末に保存されます。
 cmd-disabled	現在は使えません
 cmd-waiting	次のキーを入力（Esc で中止）

@@ -340,6 +340,7 @@ shortcuts-dialog	Menus and dialogs
 shortcuts-tab	Switch confirmation buttons
 shortcuts-close	Close front window
 cmd-palette	Command palette
+cmd-create-project	Create new project
 cmd-manuscript	Start from a draft
 cmd-preview	Open draft preview
 cmd-lists	Edit citation lists
@@ -348,7 +349,7 @@ cmd-commands	Basic commands
 cmd-bindings	Edit shortcuts
 cmd-unbound	Unassigned
 cmd-custom	Custom
-cmd-filter	Search commands or keys
+cmd-filter	Find commands in English or Japanese, or enter a shortcut
 cmd-device	Library shortcuts are saved on this device.
 cmd-disabled	Unavailable
 cmd-waiting	Press next key (Esc to cancel)

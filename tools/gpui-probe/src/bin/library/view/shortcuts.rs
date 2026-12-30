@@ -67,7 +67,7 @@ const WRITING: &[Group<'static>] = &[
         "shortcuts-project",
         &[
             ("shortcuts-cite", "Ctrl+Shift+C"),
-            ("project-new-button", "Ctrl+Shift+N"),
+            ("cmd-create-project", "Ctrl+Shift+N"),
             ("project-existing-title", "Ctrl+Shift+O"),
         ],
     ),

@@ -120,3 +120,84 @@ fn list_only_prefix_does_not_consume_typing_outside_the_list() {
         Hit::Run(Action::Settings)
     );
 }
+
+#[test]
+fn palette_matches_project_phrases_initials_and_skipped_characters() {
+    let keys = Keymap::default();
+    for query in [
+        "create new pro",
+        "create new pro...",
+        "CNP",
+        "nwprj",
+        "nEw prj",
+        "project new",
+        "crte \u{3000}prj",
+        "\u{ff23}\u{ff2e}\u{ff30}",
+        "\u{65b0}\u{898f}\u{30d7}\u{30ed}\u{30b8}\u{30a7}\u{30af}\u{30c8}\u{306e}\u{4f5c}\u{6210}",
+        "\u{65b0}\u{30d7}\u{4f5c}",
+        "\u{65b0}\u{898f} prj",
+    ] {
+        assert_eq!(
+            keys.filter(query).first(),
+            Some(&Action::Project),
+            "{query}"
+        );
+    }
+}
+
+#[test]
+fn palette_prioritizes_labels_and_respects_updated_chords() {
+    let mut keys = Keymap::default();
+    for (query, action) in [
+        ("settings", Action::Settings),
+        ("edit shortcuts", Action::Bindings),
+        ("cmdplt", Action::Palette),
+        ("subm chk", Action::Preflight),
+        ("bkprstr", Action::Backup),
+        ("remap", Action::Bindings),
+        ("search find focus", Action::Find),
+        ("Ctrl+Shift+N", Action::Project),
+    ] {
+        assert_eq!(keys.filter(query).first(), Some(&action), "{query}");
+    }
+    assert_eq!(keys.assign(Action::Import, "Ctrl+K I"), Ok(()));
+    assert_eq!(keys.filter("ctrl+k i").first(), Some(&Action::Import));
+    assert_eq!(keys.assign(Action::Import, ""), Ok(()));
+    assert!(!keys.filter("ctrl+k i").contains(&Action::Import));
+}
+
+#[test]
+fn palette_keeps_default_order_and_requires_each_token() {
+    let keys = Keymap::default();
+    assert_eq!(keys.filter("  \t "), ALL);
+    assert!(keys.filter("create new pro zzq").is_empty());
+    assert!(keys.filter("prj new").contains(&Action::Project));
+    assert!(!keys.filter("prjwne").contains(&Action::Project));
+    let results = keys.filter("proj");
+    assert_eq!(results.len(), results.iter().collect::<HashSet<_>>().len());
+    assert_eq!(results, keys.filter("proj"));
+}
+
+#[test]
+fn every_command_can_be_found_by_either_complete_caption() {
+    let keys = Keymap::default();
+    for &action in ALL {
+        for title in crate::i18n::translations(action.text()) {
+            assert_ne!(title, action.text());
+            assert_eq!(keys.filter(title).first(), Some(&action), "{title}");
+        }
+    }
+}
+
+#[test]
+fn compact_titles_beat_incidental_matches_in_longer_actions() {
+    let keys = Keymap::default();
+    for query in ["project", "prj", "project new", "crte prj"] {
+        assert_eq!(
+            keys.filter(query).first(),
+            Some(&Action::Project),
+            "{query}"
+        );
+    }
+    assert!(keys.filter("...").is_empty());
+}
