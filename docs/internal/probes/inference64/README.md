@@ -52,3 +52,18 @@ CARGO_TARGET_DIR を指定した場合は BIN をビルド先に合わせる。�
 ### バッチ幅の単独試験
 
 前節の bench.py コマンドで --pdf，--mixed，--reference，--save を取り除き，--sweep を指定する。FP32 は --batch 16，INT8 は --batch 1。起動後，検索語 36 件を 1 件ずつ処理してから，先頭 16 論文の中央の断片を各 1 件，合計 16 件で測定する。FP32 の要求幅は 1，4，8，16 の順，逆順，正順の 3 周。実際の forward はエンジン内でさらに分割される場合がある。初回の単件出力に対する cos を毎回確認する。検索順位の判定には前節の全件試験を使う。
+
+### 全行の入力照合
+
+Python 版の tokenizers で作った特殊トークン込みの ID を，Rust の比較クレートが推論時に使うトークナイザーと突き合わせる。現行の Candle も同じ重みハッシュ，ライブラリ版，切詰め規則で，パディングを後から付ける。本文を含む一時ファイルは外部に共有せず，実行終了時に削除する。
+
+```sh
+export OA_DB E5_DIR
+python3 -B docs/internal/probes/inference64/token_ids.py
+```
+
+### 記録の読み方
+
+- results.jsonl は全件測定，solo.jsonl はビルドや別エンジンの推論との重複を避けた書誌・各論文の中央断片の測定。後者は --pdf の代わりに --sample --mixed を指定し，FP32 は --batch 4，INT8 は --batch 1。--reference は同じエンジンの全件測定で出力した 186 行を使う。
+- rankings.jsonl は全件測定で保存した 186 行の比較。上位 10 件の順序一致が order，集合一致が set，首位一致が first。初回の動的 INT8 は単件でも互換性条件を満たさない場合があるため別世代で測った。
+- sweep.jsonl は単独のバッチ幅試験。エンジン名は測定を通して共通で，candle4 の 4 は試験名の一部。各送信の要求幅は requested，設定した上限は batch。時刻の単位は ms，メモリは MiB。

@@ -58,6 +58,16 @@ fn load(name: &str, bytes: Vec<u8>, threads: usize) -> Result<Forward> {
     }
 }
 
+fn configured_tokenizer(path: &Value) -> Result<Tokenizer> {
+    let mut tokenizer = Tokenizer::from_bytes(verified(path, TOK, 32 << 20)?)?;
+    tokenizer.with_padding(None);
+    tokenizer.with_truncation(Some(TruncationParams {
+        max_length: 512,
+        ..Default::default()
+    }))?;
+    Ok(tokenizer)
+}
+
 fn main() -> Result<()> {
     if cfg!(all(feature = "ort-dynamic", feature = "ort-static")) {
         return Err("Build exactly one native ORT mode".into());
@@ -83,12 +93,7 @@ fn main() -> Result<()> {
     {
         return Err("Invalid profile".into());
     }
-    let mut tokenizer = Tokenizer::from_bytes(verified(&config["tokenizer"], TOK, 32 << 20)?)?;
-    tokenizer.with_padding(None);
-    tokenizer.with_truncation(Some(TruncationParams {
-        max_length: 512,
-        ..Default::default()
-    }))?;
+    let tokenizer = configured_tokenizer(&config["tokenizer"])?;
     let mut forward = load(&name, verified(&config["model"], hash, 512 << 20)?, threads)?;
     let mut encode = |texts: &[String]| -> Result<Vec<Vec<f32>>> {
         if texts.len() > batch || texts.iter().any(|s| s.trim().is_empty()) {
@@ -127,6 +132,28 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "requires local OA150 texts and Python tokenizer fixture"]
+    fn matches_all_python_ids() -> Result<()> {
+        let path = std::env::var("E5_DIR")?;
+        let tokenizer = configured_tokenizer(&json!(format!("{path}/tokenizer.json")))?;
+        let samples = std::fs::File::open(std::env::var("TOKEN_FIXTURE")?)?;
+        let mut rows = 0;
+        let mut tokens = 0;
+        for line in io::BufReader::new(samples).lines() {
+            let (text, ids): (String, Vec<u32>) = serde_json::from_str(&line?)?;
+            let encoded = tokenizer.encode(text, true)?;
+            rows += 1;
+            tokens += ids.len();
+            if encoded.get_ids() != ids || !(1..=512).contains(&ids.len()) {
+                return Err(format!("Mismatch at row {rows}").into());
+            }
+        }
+        assert_eq!(rows, 150 + 36 + 21442);
+        println!("Matched {rows} rows and {tokens} tokens");
+        Ok(())
+    }
+
     #[test]
     fn masked_pool_checks_shape_and_padding() -> Result<()> {
         let batch = Input::new(&[&[1, 2], &[3]])?;
