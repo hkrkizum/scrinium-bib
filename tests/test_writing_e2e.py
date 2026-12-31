@@ -258,6 +258,7 @@ def transfer_list(desktop, ridge):
     output = tracked.read_bytes()
     main = desktop.window()
     desktop.wait("library ready", lambda: dark(desktop, 500, 255, 42, 17))
+    toolbar = desktop.toolbar_background()
     desktop.key("ctrl+shift+n")
     desktop.wait("project inputs", lambda: dark(desktop, 514, 407, 222, 17))
     desktop.type("Transfer")
@@ -265,6 +266,10 @@ def transfer_list(desktop, ridge):
     desktop.copy(str(target))
     desktop.key("ctrl+a", "ctrl+v", "Return")
     desktop.wait("new empty project file", target.is_file)
+    desktop.wait(
+        "transfer project dialog dismissed",
+        lambda: desktop.toolbar_background() == toolbar,
+    )
 
     def selected():
         desktop.key("ctrl+f", "Down", "ctrl+c")
@@ -294,6 +299,7 @@ def transfer_list(desktop, ridge):
         lambda: dark(desktop, 18, 187, 78, 18) and preview_enabled(desktop),
     )
     desktop.copy("untouched")
+    editor_toolbar = desktop.toolbar_background()
     desktop.click(100, 862)
     # The project path can wrap, moving the footer of the centered dialog.
     # Locate the enabled Update button by its solid navy fill above/below
@@ -321,7 +327,21 @@ def transfer_list(desktop, ridge):
         raise AssertionError("Published before confirming")
     desktop.click(965, button_y)
     desktop.wait("one distinct work", lambda: bool(json.loads(target.read_bytes())))
-    desktop.wait("list still open", lambda: preview_enabled(desktop))
+
+    # The file is published before the confirmation overlay fades away.
+    # The Copy button is dark even behind that overlay. Wait for two frames
+    # of the unobscured editor and the newly rendered transfer status.
+    def transferred():
+        if desktop.toolbar_background() != editor_toolbar or not preview_enabled(
+            desktop
+        ):
+            return None
+        status = desktop.pixels(16, 812, 280, 17)
+        if any(r - b > 90 for r, b in zip(status[::3], status[2::3], strict=True)):
+            return status
+        return None
+
+    wait_for_control(desktop, "list editor after project transfer", transferred)
     if target.read_bytes() != output or tracked.read_bytes() != output:
         raise AssertionError("Incorrect project file or tracked bibliography changed")
     if desktop.clipboard() != "untouched":
