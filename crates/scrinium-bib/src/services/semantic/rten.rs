@@ -65,7 +65,7 @@ impl Small {
             return Err("Unexpected E5 output shape".into());
         }
         let mut row = vec![0f32; 384];
-        for token in hidden.into_data().chunks_exact(384) {
+        for token in hidden.into_data().as_chunks::<384>().0 {
             for (sum, value) in row.iter_mut().zip(token) {
                 *sum += value;
             }
