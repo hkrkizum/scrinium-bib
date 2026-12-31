@@ -38,13 +38,39 @@ pub(crate) fn draft(path: &Path, dir: &Path) -> Check {
     {
         return Err("An unresolved draft must have a read-only proof".into());
     }
+    let [alpha, beta] = crate::ui::document_samples::keys(&db)?;
     let result = projects::publish(&db, project, &[ReferenceId(1), ReferenceId(2)])?;
-    if result.text != "[[cite:Alpha; Beta]]"
+    if result.text != format!("[[cite:{alpha}--Alpha; {beta}--Beta]]")
         || projects::publish_with(&db, project, &[ReferenceId(1)], Some("p. 45"))?.text
-            != "[[cite:Alpha, p. 45]]"
+            != format!("[[cite:{alpha}--Alpha, p. 45]]")
     {
         return Err("Copy produced different project keys".into());
     }
+    // The input files deliberately predate public IDs. Even if their keys
+    // match local names, publishing a work cannot authorize an old marker.
+    if !read()?.allowed.is_empty() {
+        return Err("Legacy markers resolved without explicit approval".into());
+    }
+    let repair = |targets| -> Check {
+        let plan = projects::Repairs {
+            targets,
+            inputs: vec![(path.to_path_buf(), projects::fingerprint(path)?)],
+        };
+        let review = projects::preview(&db, &target.current()?, projects::Change::Repair(plan))?;
+        projects::apply(&db, &review)?;
+        Ok(())
+    };
+    // Leave only the aliases used by the fixture in the project, so its
+    // unused-key diagnostics and follow-up UI checks remain meaningful.
+    repair(
+        [
+            (alpha, None),
+            (beta, None),
+            ("Alpha".into(), Some(ReferenceId(1))),
+            ("Beta".into(), Some(ReferenceId(2))),
+        ]
+        .into(),
+    )?;
     let failed = target.inspect(&target.current()?, "missing-test-style", "en-US")?;
     if !failed.unformatted()
         || !failed.allowed.is_empty()
@@ -167,7 +193,7 @@ pub(crate) fn draft(path: &Path, dir: &Path) -> Check {
     {
         return Err("Stale project authorized a publication".into());
     }
-    projects::publish(&db, project, &[ReferenceId(2)])?;
+    repair([("Beta".into(), Some(ReferenceId(2)))].into())?;
     if read()?.after != preview.after {
         return Err("Reinstated project work changed the layout".into());
     }

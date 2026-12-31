@@ -30,7 +30,6 @@ pub(super) fn seed(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// The two public IDs issued to the sample records in this library.
-#[cfg(test)]
 pub(super) fn keys(path: &Path) -> Result<[String; 2], Box<dyn std::error::Error>> {
     use reference_domain::ReferenceId;
     let samples = SqliteStore::read_selection(path, &[ReferenceId(1), ReferenceId(2)])?;
