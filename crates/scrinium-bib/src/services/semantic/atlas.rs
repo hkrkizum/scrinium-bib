@@ -65,7 +65,7 @@ pub(crate) fn compute(
         let points = analysis::analyze(&rows, &labels, groups).ok_or("Invalid analysis input")?;
         Ok(Output::Plot { space, points })
     } else {
-        let candidates = relations::duplicates(&papers, Some(&rows));
+        let candidates = reference_application::identifiers::duplicates(&papers, Some(&rows));
         let identifiers = papers
             .iter()
             .map(|p| {

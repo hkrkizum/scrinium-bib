@@ -4,6 +4,7 @@ pub mod analysis;
 pub mod appraisal;
 pub mod citation_sites;
 pub mod discovery;
+pub mod identity;
 mod kind;
 pub mod public_link;
 pub mod reconcile;

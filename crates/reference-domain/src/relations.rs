@@ -1,6 +1,7 @@
 //! Evidence within one caller-supplied set of reports. No external resolution.
 use crate::{
-    Author, Reference, ReferenceId, citation_token,
+    Author, Bibliography, Reference, ReferenceId, citation_token,
+    identity::Identity,
     public_link::{bare_doi, numeric_pmid},
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -343,13 +344,13 @@ enum Block {
     Byline(Option<i32>, Credit),
 }
 
-fn blocks(paper: &Reference) -> Vec<Block> {
+fn blocks(paper: &Reference, identity: &Identity) -> Vec<Block> {
     let b = &paper.bibliography;
     let mut keys = Vec::new();
-    if let Some(id) = b.doi.as_deref().and_then(doi) {
+    if let Some(id) = doi(&identity.doi) {
         keys.push(Block::Doi(id));
     }
-    if let Some(id) = b.pmid.as_deref().and_then(numeric_pmid) {
+    if let Some(id) = numeric_pmid(&identity.pmid) {
         keys.push(Block::Pmid(id));
     }
     let title: String = crate::discovery::fold(&b.title)
@@ -386,9 +387,18 @@ fn cosine(x: &[f32], y: &[f32]) -> Option<f32> {
 /// last route requires cosine >= 0.95. Each record is compared to at most
 /// 16 earlier neighbors per block; return at most 20,000 candidate pairs.
 /// Supply one vector per paper, all from the same model and input format.
-pub fn duplicates(papers: &[Reference], vectors: Option<&[Vec<f32>]>) -> Candidates {
+pub fn duplicates_by(
+    papers: &[Reference],
+    vectors: Option<&[Vec<f32>]>,
+    identity: fn(&Bibliography) -> Identity,
+) -> Candidates {
     let vectors = vectors.filter(|v| v.len() == papers.len());
-    let features: Vec<_> = papers.iter().map(blocks).collect();
+    let identities: Vec<_> = papers.iter().map(|p| identity(&p.bibliography)).collect();
+    let features: Vec<_> = papers
+        .iter()
+        .zip(&identities)
+        .map(|(p, id)| blocks(p, id))
+        .collect();
     let mut groups = BTreeMap::new();
     for (i, keys) in features.iter().enumerate() {
         for key in keys {
@@ -422,17 +432,11 @@ pub fn duplicates(papers: &[Reference], vectors: Option<&[Vec<f32>]>) -> Candida
                 if matches!(key, Block::Byline(..)) && !score.is_some_and(|s| s >= 0.95) {
                     continue;
                 }
-                let evidence = |is: fn(&Block) -> bool| {
-                    let first = a.iter().find(|k| is(k));
-                    let second = b.iter().find(|k| is(k));
-                    (
-                        first.is_some() && first == second,
-                        first.is_some() && second.is_some() && first != second,
-                    )
-                };
-                let (doi, diff_doi) = evidence(|k| matches!(k, Block::Doi(_)));
-                let (pmid, diff_pmid) = evidence(|k| matches!(k, Block::Pmid(_)));
-                let (title, _) = evidence(|k| matches!(k, Block::Title(_)));
+                let shared =
+                    |is: fn(&Block) -> bool| a.iter().any(|key| is(key) && b.contains(key));
+                let doi = shared(|k| matches!(k, Block::Doi(_)));
+                let pmid = shared(|k| matches!(k, Block::Pmid(_)));
+                let title = shared(|k| matches!(k, Block::Title(_)));
                 let author = matches!((a.last(),b.last()), (Some(Block::Byline(_,x)), Some(Block::Byline(_,y))) if x==y);
                 let year = papers[i]
                     .bibliography
@@ -446,7 +450,7 @@ pub fn duplicates(papers: &[Reference], vectors: Option<&[Vec<f32>]>) -> Candida
                     title,
                     author,
                     year,
-                    conflict: diff_doi || diff_pmid,
+                    conflict: identities[i].conflicts(&identities[j]),
                     cosine: score,
                 });
             }
@@ -469,6 +473,16 @@ pub fn duplicates(papers: &[Reference], vectors: Option<&[Vec<f32>]>) -> Candida
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn duplicates(papers: &[Reference], vectors: Option<&[Vec<f32>]>) -> Candidates {
+        duplicates_by(papers, vectors, |b| {
+            Identity::of(
+                b,
+                |s| bare_doi(s).to_lowercase(),
+                |s| numeric_pmid(s).unwrap_or_default(),
+            )
+        })
+    }
     use crate::{Bibliography, CitationKey, MetadataField, ReferenceKind};
 
     fn paper(id: u8, title: &str) -> Option<Reference> {
