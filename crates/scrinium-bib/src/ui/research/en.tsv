@@ -346,7 +346,9 @@ model-manual	Enter the path manually.
 model-threads	CPU threads
 model-batch	Batch size
 model-pdf	Include indexed PDF text
-model-privacy	Inference runs locally. No automatic downloads. ONNX models require Python, NumPy, tokenizers and ONNX Runtime.
+model-privacy	Inference runs locally. No automatic downloads. Only ORT and custom profiles require Python, NumPy, tokenizers and ONNX Runtime.
+model-standard	RTen E5 small INT8 (default)
+model-rten	Built-in Rust engine. No Python required. One input at a time. About 129 MiB of files, 519 MiB peak memory on Linux. Switching from ORT creates a separate index.
 model-candle	Rust inference without Python. Official E5 small FP32 only (MIT, about 465 MiB).
 model-info	Multilingual search and recommendations, MIT. Files and peak memory
 model-cpu	CPU only. INT8 targets AVX-512 VNNI. Peak memory measured on Linux. Test your system below.

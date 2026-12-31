@@ -113,12 +113,22 @@
 「語句」と BM25 には準備が要りません。意味検索や推薦を利用する場合は，次の手順でモデルを選びます。
 
 1. 「設定」→「検索・推薦」または文献検索の「検索・推薦の設定」を開きます。初期設定はライブラリごとに「使用しない」です。アプリはモデルを自動取得しません。
-2. Python を使わずに試すには **Candle E5 small FP32** を選びます。「公式配布元を開く」から[指定版のモデル](https://huggingface.co/intfloat/multilingual-e5-small/tree/614241f622f53c4eeff9890bdc4f31cfecc418b3)の `model.safetensors` と `tokenizer.json` を同じフォルダに保存します。ファイルは合わせて約 465 MiB です。
-3. 両方が入ったフォルダを指定します。別の版や ONNX の重みを指定すると検証で止まります。
+2. 初めて設定する場合は **RTen E5 small INT8（標準）** が選ばれています。アプリに内蔵した Rust の推論エンジンで動きます。Python や推論用 DLL のインストールは不要です。
+3. [指定版の配布元](https://huggingface.co/intfloat/multilingual-e5-small/tree/614241f622f53c4eeff9890bdc4f31cfecc418b3) で [model_qint8_avx512_vnni.onnx](https://huggingface.co/intfloat/multilingual-e5-small/resolve/614241f622f53c4eeff9890bdc4f31cfecc418b3/onnx/model_qint8_avx512_vnni.onnx) と [tokenizer.json](https://huggingface.co/intfloat/multilingual-e5-small/resolve/614241f622f53c4eeff9890bdc4f31cfecc418b3/tokenizer.json) を同じフォルダに保存します。合計約 129 MiB です。「参照」でそのフォルダを選びます。アプリが両ファイルの SHA-256 を検証します。
 4. まずタイトル・抄録だけで「検証・試行」を押します。試行時間，ピークメモリ，必要な追加容量の目安を確認し，「索引を作成・再開して有効化」を押します。完了すると新しい設定に切り替わります。中断後は同じ設定で試行し，作成を再開します。
 5. 「索引済みの PDF 本文も含める」を選ぶと既に読み取った本文も先に計算します。選ばなくても PDF の検索時に必要な分を計算します。初回は件数やページ数によって時間がかかるため，研究やビューで対象を絞ると便利です。
 
-大量の索引を短時間で作成する場合や base を使いたい場合は，[ONNX Runtime の準備](internal/research-4-onnx-ja.md)に従い，Python，NumPy，tokenizers，ONNX Runtime を用意します。`SCRINIUM_EMBEDDING_PYTHON` に Python の絶対パスを設定して起動し，手順 2 で small または base と INT8 または FP32 を選び，同じ版の ONNX ファイルと `tokenizer.json` を指定します。INT8 は AVX-512 VNNI 向けです。「手元のモデル」は [ONNX 用の TOML](internal/research-4-onnx-ja.md#手元のモデルを登録する) を受け付けます。
+RTen INT8 は，前後の入力によって結果が変わらないように 1 件ずつ処理します。CPU スレッド数は変更できます。ピークメモリは Linux で約 519 MiB でした。端末ごとの負荷は「検証・試行」で確認してください。
+
+既に有効なモデルはそのまま使えます。ORT E5 small INT8 から切り替えるときは，同じモデルファイルを使えます。「RTen E5 small INT8（標準）」を選び，手順 4 を実行してください。エンジンによってベクトルが異なるため別の索引を作成します。切替が完了するまで既存の索引を使えます。
+
+#### ほかのモデルを選ぶ
+
+日本語で英語の文献を探す際に精度を優先する場合は，FP32 も試してください。**Candle E5 small FP32** は Python を使わず，同じ指定版の `model.safetensors` と `tokenizer.json` を読み込みます。合計約 465 MiB です。
+
+**ORT** で始まる選択肢と「手元のモデル」には，[ONNX Runtime の準備](internal/research-4-onnx-ja.md)に従い，Python，NumPy，tokenizers，ONNX Runtime を用意します。`SCRINIUM_EMBEDDING_PYTHON` に Python の絶対パスを設定して起動し，small または base と INT8 または FP32 を選びます。「手元のモデル」は [ONNX 用の TOML](internal/research-4-onnx-ja.md#手元のモデルを登録する) を受け付けます。
+
+#### 負荷と自動更新を設定する
 
 「執筆優先」「バランス」「高速処理」で，利用できる CPU 数に応じてスレッド数を入力できます。数値の直接指定も可能です。執筆中は「執筆優先」を試してください。CPU が 4 個なら順に 2，3，4 スレッドです。
 

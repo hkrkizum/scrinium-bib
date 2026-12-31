@@ -17,7 +17,12 @@ struct Inputs {
 }
 impl Inputs {
     fn resolve(&self) -> Result<Model, String> {
-        let mut m = Model::load(self.choice, &self.path, self.threads, self.batch)?;
+        let batch = if self.choice == Model::STANDARD {
+            1
+        } else {
+            self.batch
+        };
+        let mut m = Model::load(self.choice, &self.path, self.threads, batch)?;
         m.automatic = self.automatic;
         m.include_pdf = self.pdf;
         Ok(m)
@@ -29,7 +34,6 @@ struct Preview {
     probe: Probe,
 }
 
-#[derive(Default)]
 pub(super) struct Panel {
     choice: usize,
     automatic: bool,
@@ -40,6 +44,22 @@ pub(super) struct Panel {
     preview: Option<Preview>,
     confirm: bool,
     running: String,
+}
+
+impl Default for Panel {
+    fn default() -> Self {
+        Self {
+            choice: Model::STANDARD,
+            automatic: false,
+            pdf: false,
+            active: String::new(),
+            loading: false,
+            unavailable: false,
+            preview: None,
+            confirm: false,
+            running: String::new(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -334,16 +354,14 @@ impl Panel {
         }
         let mut row = h_flex().gap_1().flex_wrap();
         for (i, name) in [
-            "E5 small INT8",
-            "E5 small FP32",
-            "E5 base INT8",
-            "E5 base FP32",
-            t("model-local"),
-            "Candle E5 small FP32",
-        ]
-        .into_iter()
-        .enumerate()
-        {
+            (Model::STANDARD, t("model-standard")),
+            (5, "Candle E5 small FP32"),
+            (0, "ORT E5 small INT8"),
+            (1, "ORT E5 small FP32"),
+            (2, "ORT E5 base INT8"),
+            (3, "ORT E5 base FP32"),
+            (4, t("model-local")),
+        ] {
             row = row.child(
                 button(("preset", i), name, cx, move |d, _, cx| {
                     if let Mode::Models(p) = &mut d.mode {
@@ -357,51 +375,45 @@ impl Panel {
             );
         }
         panel = panel.child(row).child(muted(t("model-privacy")));
-        if self.choice == 5 {
-            if let Ok(model) = Model::preset(5, std::path::Path::new("")) {
-                let url = format!(
-                    "https://huggingface.co/{}/tree/{}",
-                    model.name, model.revision
-                );
-                panel = panel.child(muted(t("model-candle"))).child(
-                    h_flex()
-                        .gap_2()
-                        .child(button("source", t("model-source"), cx, move |_, _, cx| {
-                            cx.open_url(&url)
-                        }))
-                        .child(muted("model.safetensors + tokenizer.json")),
-                );
-            }
-        } else if self.choice < 4 {
-            let resource = [
-                "129 MiB / 669 MiB",
-                "465 MiB / 1,671 MiB",
-                "282 MiB / 1,124 MiB",
-                "1,075 MiB / 3,510 MiB",
-            ][self.choice];
-            panel = panel
-                .child(muted(format!("{}   {resource}", t("model-info"))))
-                .child(muted(t("model-cpu")));
-            if let Ok(model) = Model::preset(self.choice, std::path::Path::new("")) {
-                let url = format!(
-                    "https://huggingface.co/{}/tree/{}/onnx",
-                    model.name, model.revision
-                );
-                panel = panel.child(
-                    h_flex()
-                        .gap_2()
-                        .child(button("source", t("model-source"), cx, move |_, _, cx| {
-                            cx.open_url(&url)
-                        }))
-                        .child(muted(if self.choice.is_multiple_of(2) {
-                            "model_qint8_avx512_vnni.onnx + tokenizer.json"
-                        } else {
-                            "model.onnx + tokenizer.json"
-                        })),
-                );
-            }
-        } else {
+        if self.choice == 4 {
             panel = panel.child(muted(t("model-contract")));
+        } else if let Ok(model) = Model::preset(self.choice, std::path::Path::new("")) {
+            let files = if model.candle {
+                panel = panel.child(muted(t("model-candle")));
+                "model.safetensors + tokenizer.json"
+            } else {
+                if model.rten {
+                    panel = panel.child(muted(t("model-rten")));
+                } else {
+                    let resource = [
+                        "129 MiB / 669 MiB",
+                        "465 MiB / 1,671 MiB",
+                        "282 MiB / 1,124 MiB",
+                        "1,075 MiB / 3,510 MiB",
+                    ][self.choice];
+                    panel = panel
+                        .child(muted(format!("{}   {resource}", t("model-info"))))
+                        .child(muted(t("model-cpu")));
+                }
+                if model.precision == "int8" {
+                    "model_qint8_avx512_vnni.onnx + tokenizer.json"
+                } else {
+                    "model.onnx + tokenizer.json"
+                }
+            };
+            let folder = if model.candle { "" } else { "/onnx" };
+            let url = format!(
+                "https://huggingface.co/{}/tree/{}{folder}",
+                model.name, model.revision
+            );
+            panel = panel.child(
+                h_flex()
+                    .gap_2()
+                    .child(button("source", t("model-source"), cx, move |_, _, cx| {
+                        cx.open_url(&url)
+                    }))
+                    .child(muted(files)),
+            );
         }
         panel = panel
             .child(
@@ -425,7 +437,9 @@ impl Panel {
                     .gap_2()
                     .items_end()
                     .child(div().w(px(165.)).child(d.input(1, "model-threads")))
-                    .child(div().w(px(165.)).child(d.input(2, "model-batch")))
+                    .when(self.choice != Model::STANDARD, |row| {
+                        row.child(div().w(px(165.)).child(d.input(2, "model-batch")))
+                    })
                     .child(
                         button("pdf", t("model-pdf"), cx, |d, _, cx| {
                             if let Mode::Models(p) = &mut d.mode {
@@ -551,6 +565,32 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_library_offers_rten_without_enabling_or_reusing_a_previous_batch() -> Result<(), String>
+    {
+        let panel = Panel::default();
+        assert_eq!(panel.choice, Model::STANDARD);
+        assert!(panel.active.is_empty());
+        assert!(!panel.automatic);
+        let mut values = Inputs {
+            choice: panel.choice,
+            path: std::env::temp_dir(),
+            threads: 2,
+            batch: 8,
+            automatic: false,
+            pdf: false,
+        };
+        let model = values.resolve()?;
+        assert!(model.rten);
+        assert_eq!(model.batch, 1);
+        values.choice = 0;
+        let ort = values.resolve()?;
+        assert!(!ort.rten);
+        assert_eq!(ort.preset_index(), Some(0));
+        assert_eq!(ort.batch, 8);
+        Ok(())
+    }
 
     #[test]
     fn changing_batch_or_source_invalidates_the_previous_trial() {

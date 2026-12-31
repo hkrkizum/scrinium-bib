@@ -86,7 +86,7 @@ DOI と解決先 URL の不一致は[共通のリンク判定](../crates/referen
 
 [スキーマ 17](../crates/reference-storage/src/observation_revisions.sql) は観測値とその根拠の変更を同じ版に反映します。値を消去した後も版を残します。テーマを確定するときは，モデル選択の世代を確認し，書込トランザクション内で分析時の所属文献，書誌，判定，項目定義，ビューと観測値の版を照合します。明示された引用関係を描くネットワークはモデル索引を参照しません。
 
-[検索の順位付け](../crates/reference-domain/src/discovery.rs)は BM25，コサイン類似度と順位統合を担当します。[検索サービス](../crates/scrinium-bib/src/services/semantic.rs)が対象を絞ってから文献や本文断片を比較します。有効なモデルごとに [推論プロセス](../crates/scrinium-bib/src/services/semantic/engine.rs) の起動方法を決めます。Candle は同じ実行ファイルの [Rust 実装](../crates/scrinium-bib/src/services/semantic/candle.rs) で指定版の Safetensors を読みます。ONNX Runtime は [組み込みスクリプト](../crates/scrinium-bib/embedding.py) をローカルの Python で実行します。どちらも子プロセスを同時に一つまでに制限し，重みやエンジンが違えばベクトルの世代を分けます。ビルド，通常検索，研究記録の復元にモデルは必要ありません。
+[検索の順位付け](../crates/reference-domain/src/discovery.rs)は BM25，コサイン類似度と順位統合を担当します。[検索サービス](../crates/scrinium-bib/src/services/semantic.rs)が対象を絞ってから文献や本文断片を比較します。有効なモデルごとに [推論プロセス](../crates/scrinium-bib/src/services/semantic/engine.rs) の起動方法を決めます。標準の [RTen](../crates/scrinium-bib/src/services/semantic/rten.rs) は E5 small INT8 の ONNX を単件で処理し，[Candle](../crates/scrinium-bib/src/services/semantic/candle.rs) は E5 small FP32 の SafeTensors を読みます。どちらも同じ実行ファイルの [Rust ワーカー](../crates/scrinium-bib/src/services/semantic/native.rs) で固定版の重みとトークナイザーを検証します。ONNX Runtime は [組み込みスクリプト](../crates/scrinium-bib/embedding.py) をローカルの Python で実行します。各経路で子プロセスを同時に一つまでに制限し，重みやエンジンが違えばベクトルの世代を分けます。ビルド，通常検索，研究記録の復元にモデルは必要ありません。
 
 [BM25 のキャッシュ](../crates/reference-storage/src/terms.rs) は添付ごとに区切った本文断片の語頻度を保持します。検索時に対象集合に合わせて順位を計算します。
 

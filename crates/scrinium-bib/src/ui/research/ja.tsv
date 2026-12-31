@@ -346,7 +346,9 @@ model-manual	パスを直接入力してください。
 model-threads	CPU スレッド数
 model-batch	バッチ件数
 model-pdf	索引済みの PDF 本文も含める
-model-privacy	文献・PDF の推論はこの端末で行います。モデルの自動取得はありません。ONNX 版には Python，NumPy，tokenizers，ONNX Runtime が必要です。
+model-privacy	文献・PDF の推論はこの端末で行います。自動取得はありません。ORT と手元のモデルには Python，NumPy，tokenizers，ONNX Runtime が必要です。
+model-standard	RTen E5 small INT8（標準）
+model-rten	Rust 内蔵・Python 不要。1 件ずつ処理します。ファイル約 129 MiB，ピークメモリ約 519 MiB（Linux 実測）。ORT から切り替えると別の索引を作成します。
 model-candle	Rust で推論します。Python は不要です。公式の E5 small FP32 専用です（MIT，約 465 MiB）。
 model-info	日英ほか多言語の検索と推薦・MIT ／ ファイル容量・ピークメモリ目安
 model-cpu	INT8 は AVX-512 VNNI 向けです。メモリは Linux での測定例です。下の試行で実際の負荷を確認してください。
