@@ -38,6 +38,10 @@ default = ["library"]
 library = [
   "probe",
   "dep:async-channel",
+  "dep:candle-core",
+  "dep:candle-nn",
+  "dep:candle-transformers",
+  "dep:tokenizers",
   "dep:dirs",
   "dep:flate2",
   "dep:fs4",
@@ -76,10 +80,16 @@ probe = ["dep:gpui", "dep:gpui_platform"]
 embed-resource = "3"
 
 [dependencies]
+candle-core = { optional = true, version = "=0.9.2" }
+candle-nn = { optional = true, version = "=0.9.2" }
+candle-transformers = { optional = true, version = "=0.9.2" }
 craft-odf = { features = [
   "text",
 ], git = "https://github.com/storytold/craft-libs", optional = true, rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
 notify = { optional = true, version = "9" }
+tokenizers = { default-features = false, features = [
+  "fancy-regex",
+], optional = true, version = "=0.22.2" }
 wordcraft-doc = { git = "https://github.com/storytold/wordcraft", optional = true, rev = "e059dd7ec2d5477a367195d7789ad085a39a8368" }
 wordcraft-docx = { git = "https://github.com/storytold/wordcraft", optional = true, rev = "e059dd7ec2d5477a367195d7789ad085a39a8368" }
 wordcraft-fonts = { git = "https://github.com/storytold/wordcraft", optional = true, rev = "e059dd7ec2d5477a367195d7789ad085a39a8368" }

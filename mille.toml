@@ -25,6 +25,9 @@ allow = [
 dependency_mode = "opt-in"
 external_allow = [
   "async_channel",
+  "candle_core",
+  "candle_nn",
+  "candle_transformers",
   "clipboard_win",
   "craft_odf",
   "dirs",
@@ -51,6 +54,7 @@ external_allow = [
   "sha2",
   "tempfile",
   "time",
+  "tokenizers",
   "toml",
   "unicode_normalization",
   "unicode_segmentation",

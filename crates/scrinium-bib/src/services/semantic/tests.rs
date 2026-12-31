@@ -714,3 +714,21 @@ fn bm25_blocks_bind_order_and_boundaries_and_reject_missing_rows() -> Test {
     assert!(super::unpack(&[255; 4], 1).is_none());
     Ok(())
 }
+
+#[test]
+fn candle_profile_is_pinned_and_separate_from_onnx() -> Test {
+    let dir = tempfile::tempdir()?;
+    let model = Model::load(5, dir.path(), 2, 1)?;
+    assert_eq!(model.model, dir.path().join("model.safetensors"));
+    assert!(model.label().contains("Candle"));
+    let onnx = Model::load(1, dir.path(), 2, 1)?;
+    assert_ne!(onnx.generation()?, model.generation()?);
+    assert!(!serde_json::to_string(&onnx)?.contains("candle"));
+    let mut changed = model.clone();
+    changed.dimension = 768;
+    assert!(changed.validate().is_err());
+    changed = model;
+    changed.model_sha256 = onnx.model_sha256;
+    assert!(changed.validate().is_err());
+    Ok(())
+}

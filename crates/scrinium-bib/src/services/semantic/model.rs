@@ -3,9 +3,11 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Model {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub candle: bool,
     pub name: String,
     pub revision: String,
     pub model: PathBuf,
@@ -51,6 +53,14 @@ pub(super) fn unit(v: &[f32], dimension: usize) -> bool {
 
 impl Model {
     pub(crate) fn preset(i: usize, root: &Path) -> Result<Self, String> {
+        if i == 5 {
+            let mut profile = Self::preset(1, root)?;
+            profile.candle = true;
+            profile.model = root.join("model.safetensors");
+            profile.model_sha256 =
+                "1a55775f53449dac10a2bcbc312469fac40b96d53198c407081a831f81c98477".into();
+            return Ok(profile);
+        }
         let (name, revision, tokenizer, dimension) = match i {
             0 | 1 => (
                 "intfloat/multilingual-e5-small",
@@ -75,6 +85,7 @@ impl Model {
         let quantized = i.is_multiple_of(2);
         let int8 = root.join("model_qint8_avx512_vnni.onnx");
         Ok(Self {
+            candle: false,
             name: name.into(),
             revision: revision.into(),
             dimension,
@@ -117,6 +128,9 @@ impl Model {
             let mut spec: Self =
                 toml::from_str(&std::fs::read_to_string(path).map_err(|e| e.to_string())?)
                     .map_err(|e| e.to_string())?;
+            if spec.candle {
+                return Err("Use the built-in Candle preset".into());
+            }
             let parent = path.parent().ok_or("Missing parent directory")?;
             spec.model = parent.join(spec.model);
             spec.tokenizer = parent.join(spec.tokenizer);
@@ -131,6 +145,16 @@ impl Model {
     }
 
     pub(crate) fn validate(&self) -> Result<(), String> {
+        if self.candle {
+            let mut pinned = Self::preset(5, self.model.parent().ok_or("Missing model folder")?)?;
+            pinned.threads = self.threads;
+            pinned.batch = self.batch;
+            pinned.automatic = self.automatic;
+            pinned.include_pdf = self.include_pdf;
+            if self != &pinned {
+                return Err("Unsupported Candle profile".into());
+            }
+        }
         let hash = |s: &str| {
             s.len() == 64
                 && s.bytes()
@@ -185,7 +209,8 @@ impl Model {
 
     pub(crate) fn label(&self) -> String {
         format!(
-            "{} {} / {}D / {}",
+            "{}{} {} / {}D / {}",
+            if self.candle { "Candle " } else { "" },
             self.name,
             self.precision.to_ascii_uppercase(),
             self.dimension,
@@ -202,8 +227,12 @@ impl Model {
         canonical.batch = 1;
         canonical.model.clear();
         canonical.tokenizer.clear();
-        let key = serde_json::to_vec(&("onnx-cpu/text-v1/pdf-chunks-v1", canonical))
-            .map_err(|e| e.to_string())?;
+        let engine = if self.candle {
+            "candle-bert-cpu-v1/text-v1/pdf-chunks-v1"
+        } else {
+            "onnx-cpu/text-v1/pdf-chunks-v1"
+        };
+        let key = serde_json::to_vec(&(engine, canonical)).map_err(|e| e.to_string())?;
         Ok(digest(key))
     }
 }

@@ -368,6 +368,9 @@ allow = ["desktop-contracts"]
 dependency_mode = "opt-in"
 external_allow = [
   "async_channel",
+  "candle_core",
+  "candle_nn",
+  "candle_transformers",
   "fs4",
   "reference_application",
   "reference_domain",
@@ -376,6 +379,7 @@ external_allow = [
   "serde_json",
   "sha2",
   "tempfile",
+  "tokenizers",
   "toml",
 ]
 external_mode = "opt-in"
