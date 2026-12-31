@@ -770,7 +770,7 @@ fn details(paper: &Paper, comparison: &Comparison) -> Div {
     let added = review
         .added
         .iter()
-        .map(|work| work.citation_key.as_str().to_owned())
+        .map(|work| work.citation_key.publication().to_owned())
         .collect::<Vec<_>>();
     for (key, items) in [
         ("paper-missing", &review.missing),

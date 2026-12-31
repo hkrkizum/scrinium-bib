@@ -532,3 +532,38 @@ fn key_only_registry_needs_one_review_and_does_not_rewrite_unchanged_output() ->
     assert_eq!(path.metadata()?.modified()?, before);
     Ok(())
 }
+
+#[test]
+fn a_paper_pointing_to_another_public_id_cannot_refresh_a_tracked_bibliography() -> Test {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let path = dir.path().join("paper.json");
+    let mut library = Library::new(SqliteStore::open(&db)?);
+    let b = samples(None)?[0].bibliography.clone();
+    let id = library.register("article", &b)?;
+    let rows = SqliteStore::read_selection(&db, &[id])?;
+    let export = quarto::prepare(&rows)?;
+    export.save(&path)?;
+    let mut paper = crate::services::papers::sample_paper();
+    let identity = crate::services::papers::new_identity()?;
+    paper.identity = Some(identity.clone());
+    paper.entries[0].id = id.0;
+    paper.entries[0].key = rows[0].citation_key.publication().into();
+    config::update_library(&db, |cfg| {
+        cfg.papers.insert("A".into(), paper.clone());
+        Ok(())
+    })?;
+    let registry = Registry::at(dir.path(), &db)?;
+    let link = registry.track(&path, Source::Paper(identity), &rows, &export)?;
+    let mut edited = b;
+    edited.title = "Updated title".into();
+    library.edit(&rows[0], &edited)?;
+    paper.entries[0].key = reference_domain::citation_id([7; 16]);
+    config::update_library(&db, |cfg| {
+        cfg.papers.insert("A".into(), paper);
+        Ok(())
+    })?;
+    assert_eq!(registry.run(&link, None), Err(SOURCE));
+    assert_eq!(fs::read_to_string(&path)?, export.content());
+    Ok(())
+}

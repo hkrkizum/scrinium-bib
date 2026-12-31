@@ -1,6 +1,6 @@
 //! Explicit output links, with external edit detection and scoped consent.
 pub(crate) mod projects;
-use super::{batch, snapshot};
+use super::batch;
 use crate::{config, policy::Origin};
 use reference_citation::quarto::{self, Format};
 use reference_domain::{Reference, ReferenceId};
@@ -34,7 +34,8 @@ pub(crate) enum Source {
 }
 
 impl Source {
-    fn ids(&self, db: &Path) -> Outcome<Vec<ReferenceId>> {
+    fn records(&self, db: &Path) -> Outcome<Vec<Reference>> {
+        let mut expected = BTreeMap::new();
         let mut ids = match self {
             Self::Fixed(ids) => ids.iter().copied().map(ReferenceId).collect(),
             Self::Live(origin) => batch::live_ids(db, origin).map_err(|_| SOURCE)?,
@@ -42,13 +43,17 @@ impl Source {
                 let cfg = config::library(db).map_err(|_| SOURCE)?;
                 let paper = cfg
                     .papers
-                    .values()
+                    .into_values()
                     .find(|p| p.identity.as_ref() == Some(id))
                     .ok_or(SOURCE)?;
                 paper
                     .entries
-                    .iter()
-                    .map(|entry| ReferenceId(entry.id))
+                    .into_iter()
+                    .map(|entry| {
+                        let id = ReferenceId(entry.id);
+                        expected.insert(id, entry.key);
+                        id
+                    })
                     .collect()
             }
         };
@@ -57,7 +62,19 @@ impl Source {
         if !(1..=1000).contains(&ids.len()) {
             return Err(SOURCE);
         }
-        Ok(ids)
+        let works = SqliteStore::read_selection(db, &ids).map_err(|_| SOURCE)?;
+        // Automatic refresh must not reassign a saved citation. For an older
+        // paper accept only its exact local key until the user saves again.
+        for work in &works {
+            if let Some(key) = expected.get(&work.id)
+                && key != work.citation_key.publication()
+                && (reference_domain::citation_token(key).is_some()
+                    || key != work.citation_key.as_str())
+            {
+                return Err(SOURCE);
+            }
+        }
+        Ok(works)
     }
 }
 
@@ -447,11 +464,16 @@ impl Registry {
             return Err(LOCAL);
         }
         let path = path.canonicalize().map_err(|_| LOCAL)?;
-        let mut ids = source.ids(&self.db)?;
-        let mut actual = works.iter().map(|work| work.id).collect::<Vec<_>>();
-        ids.sort_unstable_by_key(|id| id.0);
-        actual.sort_unstable_by_key(|id| id.0);
-        if ids != actual || !snapshot::unchanged(&self.db, works) {
+        let current = source.records(&self.db)?;
+        let selected = works
+            .iter()
+            .map(|work| (work.id, work))
+            .collect::<BTreeMap<_, _>>();
+        if current.len() != works.len()
+            || current
+                .iter()
+                .any(|work| selected.get(&work.id) != Some(&work))
+        {
             return Err(SOURCE);
         }
         let keys = keys(works);
@@ -510,8 +532,7 @@ impl Registry {
             return Err(LOCAL);
         }
         unchanged(&link.path, &link.digest)?;
-        let ids = link.source.ids(&self.db)?;
-        let works = SqliteStore::read_selection(&self.db, &ids).map_err(|_| SOURCE)?;
+        let works = link.source.records(&self.db)?;
         let export = quarto::prepare_as(&works, link.format).map_err(|_| SOURCE)?;
         if !export.errors().is_empty() {
             return Err(SOURCE);
@@ -544,7 +565,7 @@ impl Registry {
         let _lock = self.lock()?;
         let mut links = self.recover()?;
         let current = links.iter_mut().find(|old| *old == link).ok_or(LOCAL)?;
-        if ids != current.source.ids(&self.db)? || !snapshot::unchanged(&self.db, &works) {
+        if works != current.source.records(&self.db)? {
             return Err(SOURCE);
         }
         self.verify_library(current)?;

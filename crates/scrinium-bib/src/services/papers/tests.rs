@@ -80,8 +80,8 @@ fn review_after_restart_keeps_the_22nd_reference_and_page_even_after_reordering(
     works[0].bibliography = updated;
     assert_eq!(reviewed.works, works);
     assert_eq!(reviewed.pages, pages);
-    assert_eq!(reviewed.changed, ["key22"]);
-    assert_eq!(reviewed.departed, ["key1"]);
+    assert_eq!(reviewed.changed, [works[0].citation_key.publication()]);
+    assert_eq!(reviewed.departed, [works[21].citation_key.publication()]);
     assert_eq!(reviewed.added, [new]);
     assert!(reviewed.renamed.is_empty() && reviewed.missing.is_empty());
     assert_eq!(saved.review(&path, Some(&live))?, reviewed);
@@ -111,7 +111,7 @@ fn merge_and_permanent_deletion_never_reassign_page_locators() -> Test {
         .ok_or("pair")?;
     let undo = db.merge_duplicate(&pair, works[0].id)?;
     let merged = paper.review(&path, None)?;
-    assert_eq!(merged.missing, ["duplicate"]);
+    assert_eq!(merged.missing, [works[1].citation_key.publication()]);
     assert_eq!(merged.pages, ["iii"]);
     assert_eq!(merged.works.len(), 1);
     assert!(paper.review(&path, Some(&[works[1].id])).is_err());
@@ -127,9 +127,12 @@ fn merge_and_permanent_deletion_never_reassign_page_locators() -> Test {
     let mut renamed = paper;
     renamed.entries[1].key = "old-key".into();
     let review = renamed.review(&path, None)?;
-    assert_eq!(review.missing, ["original"]);
+    assert_eq!(review.missing, [works[0].citation_key.publication()]);
     assert_eq!(review.pages, ["206"]);
-    assert_eq!(review.renamed, [("old-key".into(), "duplicate".into())]);
+    assert_eq!(
+        review.renamed,
+        [("old-key".into(), works[1].citation_key.publication().into())]
+    );
     assert!(review.changed.is_empty());
     Ok(())
 }
@@ -210,5 +213,40 @@ fn invalid_manuscripts_never_hide_a_truncated_selection() -> Test {
     assert!(paper.valid());
     paper.entries[0].fingerprint.clear();
     assert!(!paper.valid());
+    Ok(())
+}
+
+#[test]
+fn a_replacement_with_the_same_row_key_and_content_cannot_inherit_a_saved_locator() -> Test {
+    let dir = tempfile::tempdir()?;
+    let original = dir.path().join("original.sqlite3");
+    let replacement = dir.path().join("replacement.sqlite3");
+    let key = CitationKey::new("registered").ok_or("key")?;
+    let entry = bibliographic_data();
+    for file in [&original, &replacement] {
+        let mut db = SqliteStore::open(file)?;
+        assert_eq!(db.insert(&key, &entry)?, Some(ReferenceId(1)));
+    }
+    let works = SqliteStore::read_selection(&original, &[ReferenceId(1)])?;
+    let token = works[0].citation_key.public_id().ok_or("public id")?;
+    let saved = capture(&works, &["37".into()]).ok_or("capture")?;
+    assert!(saved.review(&replacement, None).is_err());
+    assert_eq!(saved.entries[0].key, token);
+    let mut db = SqliteStore::open_existing(&original)?;
+    assert!(matches!(
+        db.replace(&works[0], &entry, "Updated label")?,
+        EditOutcome::Updated
+    ));
+    let review = saved.review(&original, None)?;
+    assert!(review.renamed.is_empty() && review.changed.is_empty());
+    assert_eq!(review.pages, ["37"]);
+
+    // Old settings contain the local spelling. A review is read-only.
+    let mut legacy = saved;
+    legacy.entries[0].key = "registered".into();
+    let review = legacy.review(&original, None)?;
+    assert_eq!(review.renamed, [("registered".into(), token.into())]);
+    assert_eq!(legacy.entries[0].key, "registered");
+    assert_eq!(review.pages, ["37"]);
     Ok(())
 }

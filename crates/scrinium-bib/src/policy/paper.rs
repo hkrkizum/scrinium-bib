@@ -18,7 +18,8 @@ pub(crate) struct Paper {
     pub(crate) origin: Option<Origin>,
 }
 
-/// The ID is the only join key. The spelling is retained for review.
+/// The row locates a candidate. Its public ID protects the saved locator.
+/// Older snapshots retain their registration spelling until reviewed and saved.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Entry {

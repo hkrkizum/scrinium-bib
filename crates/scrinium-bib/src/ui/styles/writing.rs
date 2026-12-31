@@ -108,7 +108,7 @@ impl Checkpoint {
         Self {
             rows: works
                 .iter()
-                .map(|work| (work.id, work.citation_key.as_str().to_owned()))
+                .map(|work| (work.id, work.citation_key.publication().to_owned()))
                 .collect(),
             pages: pages.to_vec(),
             sites: sites.clone(),
@@ -169,8 +169,8 @@ impl Checkpoint {
             || !self
                 .rows
                 .iter()
-                .map(|(id, _)| *id)
-                .eq(works.iter().map(|w| w.id))
+                .map(|(id, key)| (*id, key.as_str()))
+                .eq(works.iter().map(|w| (w.id, w.citation_key.publication())))
     }
 }
 
