@@ -308,6 +308,7 @@ impl SqliteStore {
 
     /// Fill the survivor's gaps, add memberships, reparent PDFs, and trash the
     /// other record without recycling its key or erasing its import history.
+    /// Refuse to discard a report still under review in any research project.
     pub fn merge_duplicate(&mut self, pair: &Pair, keep: ReferenceId) -> Result<Undo> {
         let combined = pair.combined(keep).ok_or(STALE)?;
         let k = usize::from(pair.works[1].id == keep);
@@ -315,6 +316,7 @@ impl SqliteStore {
         let tx = writers::foreground(&mut self.db)?;
         check_schema(&tx, false)?;
         pair.validate(&tx)?;
+        crate::research::ensure_detached(&tx, other)?;
         if pair.links.iter().any(|l| l.trash.is_some())
             || !matches!(
                 replace_in(&tx, &pair.works[k], &combined)?,

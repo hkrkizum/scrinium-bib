@@ -17,6 +17,9 @@ pub enum StorageError {
     /// The requested attachment cannot be read, stored or changed safely.
     #[error("invalid or unavailable attachment")]
     Attachment,
+    /// Merging this record away would hide an active project membership.
+    #[error("the duplicate to be removed is still in a research project")]
+    ResearchMembership,
     /// A replayed PDF or the current copy differs from the recorded SHA-256.
     #[error("attachment does not match the recorded PDF hash")]
     AttachmentHashMismatch,

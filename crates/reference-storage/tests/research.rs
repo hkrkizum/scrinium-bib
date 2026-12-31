@@ -1,9 +1,9 @@
 //! AT-01: membership, decisions and audit history are local to a research project.
 mod support;
 
-use reference_application::{Library, ResearchError, TrashEntry};
+use reference_application::{Library, ResearchError, ResearchStore, TrashEntry};
 use reference_domain::research::{Assessment, Decision, ProjectSpec, ReportId, ResearchAction};
-use reference_storage::{AttachmentMode, AttachmentRole, SqliteStore};
+use reference_storage::{AttachmentMode, AttachmentRole, SqliteStore, StorageError};
 use rusqlite::Connection;
 use support::{TestResult, fixtures};
 
@@ -172,6 +172,51 @@ fn membership_is_atomic_and_rechecks_identity_and_trash_before_writing() -> Test
 }
 
 #[test]
+fn a_merge_cannot_hide_an_enrolled_donor_even_after_the_pair_was_reviewed() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("live");
+    let mut lib = Library::new(SqliteStore::open(&path)?);
+    let [a, _, _] = fixtures()?;
+    let keep = lib.register("keep", &a.bibliography())?;
+    let donor = lib.register("donor", &a.bibliography())?;
+    let mut store = SqliteStore::open_existing(&path)?;
+    let pair = store
+        .duplicate_scan()?
+        .next_pair(&mut store, &Default::default())?
+        .ok_or("missing pair")?;
+    let id = |work| {
+        pair.works()
+            .iter()
+            .find(|r| r.id == work)
+            .and_then(|r| ReportId::of(&r.citation_key))
+            .ok_or("missing report")
+    };
+    let project = lib.create_research_project(project("Exercise")?)?.id;
+    lib.add_reports(project, &[id(donor)?])?;
+    assert!(matches!(
+        store.merge_duplicate(&pair, keep),
+        Err(StorageError::ResearchMembership)
+    ));
+    let row = lib.research_rows(project, None, 10)?.remove(0);
+    assert_eq!(row.work, donor);
+    let screen = lib.screen_report(&row.latest, decision(Decision::Hold, "Read PDF")?)?;
+    lib.add_reports(project, &[id(keep)?])?;
+    assert!(matches!(
+        store.merge_duplicate(&pair, keep),
+        Err(StorageError::ResearchMembership)
+    ));
+    assert_eq!(lib.research_rows(project, None, 10)?.len(), 2);
+    let removed = lib.remove_report(&screen)?;
+    store.merge_duplicate(&pair, keep)?;
+    assert_eq!(lib.research_rows(project, None, 10)?[0].work, keep);
+    assert_eq!(
+        lib.research_history(project, id(donor)?)?,
+        [row.latest, screen, removed]
+    );
+    Ok(())
+}
+
+#[test]
 fn a_hundred_reports_page_once_and_survive_both_backup_modes() -> TestResult {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("live");
@@ -193,6 +238,12 @@ fn a_hundred_reports_page_once_and_survive_both_backup_modes() -> TestResult {
     assert!(lib.research_rows(project.id, None, u32::MAX).is_err());
     ids.sort();
     let store = SqliteStore::open_existing(&path)?;
+    for limit in [0, 501, u32::MAX] {
+        assert!(matches!(
+            store.members(project.id, None, limit),
+            Err(ResearchError::InvalidLimit)
+        ));
+    }
     for full in [false, true] {
         let snapshot = dir.path().join(format!("snapshot-{full}"));
         if full {

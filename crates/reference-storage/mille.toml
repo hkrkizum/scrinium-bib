@@ -59,6 +59,7 @@ allow = [
   "index",
   "migration",
   "records",
+  "research",
   "schema",
   "store",
   "writers",

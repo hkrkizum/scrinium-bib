@@ -760,3 +760,67 @@ fn v9_does_not_replace_foreign_research_tables() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn v9_full_archive_restores_offline_and_enrolls_the_original_report_with_its_pdf() -> TestResult {
+    use reference_domain::research::{ProjectSpec, ReportId};
+    use reference_storage::{AttachmentMode, AttachmentRole};
+
+    const PDF: &[u8] = b"%PDF-1.7\ntrial data\n%%EOF\n";
+    let source = tempfile::tempdir()?;
+    let path = source.path().join("live.sqlite3");
+    let db = version_nine(&path)?;
+    let report = ReportId(db.query_row(
+        "SELECT token FROM citation_ids WHERE work_id=1",
+        [],
+        |r| r.get(0),
+    )?);
+    drop(db);
+    let mut store = SqliteStore::open_existing(&path)?;
+    let pdf = source.path().join("trial.pdf");
+    std::fs::write(&pdf, PDF)?;
+    let attached = store.attach(
+        ReferenceId(1),
+        &pdf,
+        AttachmentRole::Main,
+        AttachmentMode::Managed,
+    )?;
+    // Opening a writer installs v10. Restore the fixture's v9 schema before
+    // capture, keeping the actual managed copy, digest and backup lineage.
+    Connection::open(&path)?.execute_batch(
+        "DROP TABLE research_events; DROP TABLE research_projects; PRAGMA user_version=9;",
+    )?;
+    let dir = tempfile::tempdir()?;
+    let archive = dir.path().join("archive");
+    let backup = store.full_backup(&archive, false, |_, _| {})?;
+    drop(store);
+    source.close()?;
+    assert_eq!(SqliteStore::verify_backup(&archive)?.managed, 1);
+
+    let target = dir.path().join("restored");
+    let copy = SqliteStore::restore_from(&archive, &target)?;
+    assert_eq!(version(&Connection::open(&copy.database)?)?, 9);
+    let mut lib = Library::new(SqliteStore::open_existing(&copy.database)?);
+    assert_eq!(
+        version(&Connection::open(&copy.database)?)?,
+        CURRENT_VERSION
+    );
+    let spec = ProjectSpec::new("Trials", "Eligibility").ok_or("invalid project")?;
+    let project = lib.create_research_project(spec)?;
+    assert_eq!(lib.add_reports(project.id, &[report])?, 1);
+    let rows = lib.research_rows(project.id, None, 1)?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].latest.report, report);
+    assert_eq!(rows[0].work, attached.work_id);
+    let files = SqliteStore::open_existing(&copy.database)?.attachments(rows[0].work)?;
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].mode, AttachmentMode::Managed);
+    assert_eq!(files[0].sha256, attached.sha256);
+    assert!(files[0].path.starts_with(&target));
+    assert_eq!(std::fs::read(&files[0].path)?, PDF);
+    let archived =
+        Connection::open_with_flags(&backup.database, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    assert_eq!(version(&archived)?, 9);
+    SqliteStore::verify_backup(&archive)?;
+    Ok(())
+}

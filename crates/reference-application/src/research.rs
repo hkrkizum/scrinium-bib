@@ -44,7 +44,8 @@ pub trait ResearchStore: ReferenceStore {
         reports: &[ReportId],
     ) -> Result<usize, ResearchError<Self::Error>>;
 
-    /// Read a bounded page in stable report identity order, excluding inactive works.
+    /// Read active members in stable report identity order. Reject limits outside
+    /// 1..=500 with InvalidLimit before loading rows.
     fn members(
         &self,
         project: ProjectId,
@@ -98,9 +99,6 @@ impl<S: ResearchStore> Library<S> {
         after: Option<ReportId>,
         limit: u32,
     ) -> Result<Vec<ResearchRow>, ResearchError<S::Error>> {
-        if !(1..=500).contains(&limit) {
-            return Err(ResearchError::InvalidLimit);
-        }
         self.0.members(project, after, limit)
     }
 

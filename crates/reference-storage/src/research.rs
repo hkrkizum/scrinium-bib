@@ -48,6 +48,27 @@ fn require_active(db: &Connection, report: ReportId) -> Result<()> {
     }
 }
 
+// Recheck inside the merge transaction, even when the pair was chosen before
+// enrollment. A project may deliberately keep an excluded report in its ledger.
+pub(super) fn ensure_detached(tx: &Transaction<'_>, work: ReferenceId) -> crate::Result<()> {
+    let enrolled: bool = tx.query_row(
+        "SELECT EXISTS(
+            SELECT 1 FROM citation_ids c JOIN research_projects p
+            WHERE c.work_id=?1 AND (
+                SELECT action FROM research_events
+                WHERE project_id=p.id AND token=c.token
+                ORDER BY seq DESC LIMIT 1
+            ) <> 'remove'
+        )",
+        [work.0],
+        |row| row.get(0),
+    )?;
+    if enrolled {
+        return Err(StorageError::ResearchMembership);
+    }
+    Ok(())
+}
+
 fn event(row: &Row<'_>) -> Result<ResearchEvent> {
     let raw: String = row.get("action").map_err(storage)?;
     let note: String = row.get("note").map_err(storage)?;
@@ -174,6 +195,9 @@ impl ResearchStore for SqliteStore {
         after: Option<ReportId>,
         limit: u32,
     ) -> Result<Vec<ResearchRow>> {
+        if !(1..=500).contains(&limit) {
+            return Err(Error::InvalidLimit);
+        }
         let tx = self.db.unchecked_transaction().map_err(storage)?;
         project_exists(&tx, project)?;
         // Token order supports keyset pagination over the project index. The
