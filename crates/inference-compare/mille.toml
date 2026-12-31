@@ -20,9 +20,17 @@ name            = "rt"
 paths           = ["src/rt.rs"]
 
 [[layers]]
-allow           = ["input", "rt"]
+allow           = ["input"]
 dependency_mode = "opt-in"
-external_allow  = ["serde", "serde_json", "sha2", "tokenizers"]
+external_allow  = ["burn", "safetensors"]
+external_mode   = "opt-in"
+name            = "bert"
+paths           = ["src/bert.rs"]
+
+[[layers]]
+allow           = ["input", "rt", "bert"]
+dependency_mode = "opt-in"
+external_allow  = ["burn", "serde", "serde_json", "sha2", "tokenizers"]
 external_mode   = "opt-in"
 name            = "root"
 paths           = ["src/main.rs"]

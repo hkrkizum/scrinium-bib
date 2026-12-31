@@ -4,6 +4,8 @@ use sha2::{Digest, Sha256};
 use std::io::{self, BufRead, Read, Write};
 use tokenizers::{Tokenizer, TruncationParams};
 
+#[cfg(any(feature = "flex", feature = "gpu"))]
+mod bert;
 #[cfg(feature = "rten")]
 mod rt;
 
@@ -12,6 +14,7 @@ use crate::input::{Forward, Input, Result};
 
 const FP: &str = "ca456c06b3a9505ddfd9131408916dd79290368331e7d76bb621f1cba6bc8665";
 const INT: &str = "dd476dd0c2514e9b9be83aeb3853fac0763e0bdf4a71645407587d77c48a2d88";
+const SAFE: &str = "1a55775f53449dac10a2bcbc312469fac40b96d53198c407081a831f81c98477";
 const TOK: &str = "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39";
 
 fn verified(path: &Value, expected: &str, limit: u64) -> Result<Vec<u8>> {
@@ -37,6 +40,10 @@ fn load(name: &str, bytes: Vec<u8>, threads: usize) -> Result<Forward> {
     match (name, bytes, threads) {
         #[cfg(feature = "rten")]
         ("rten", data, _) => rt::load(data),
+        #[cfg(feature = "flex")]
+        ("flex", data, _) => bert::load(data, burn::tensor::Device::flex()),
+        #[cfg(feature = "gpu")]
+        ("gpu", data, _) => bert::gpu(data),
         _ => Err("Backend unavailable in this build".into()),
     }
 }
@@ -51,6 +58,7 @@ fn main() -> Result<()> {
     let batch = config["batch"].as_u64().ok_or("Missing batch")? as usize;
     let threads = config["threads"].as_u64().ok_or("Missing threads")? as usize;
     let hash = match (config["precision"].as_str(), name.as_str()) {
+        (Some("fp32"), "flex" | "gpu") => SAFE,
         (Some("fp32"), _) => FP,
         (Some("int8"), "ort" | "rten" | "tract") if batch == 1 => INT,
         _ => return Err("Unsupported precision or dynamic INT8 batch".into()),

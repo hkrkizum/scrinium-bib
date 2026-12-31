@@ -29,6 +29,36 @@ impl Input {
             width,
         })
     }
+    // Only split before dispatch. Unexpected allocation failures or device
+    // loss terminate the probe and must never be reported as successful rows.
+    #[cfg(any(test, feature = "gpu"))]
+    pub(super) fn bounded(
+        &self,
+        bytes: usize,
+        run: &mut impl FnMut(&Input) -> Result<Vec<f32>>,
+    ) -> Result<Vec<f32>> {
+        if limits(true, bytes, self.n, self.width).is_ok() {
+            return run(self);
+        }
+        if self.n <= 1 {
+            return Err("Insufficient GPU buffer".into());
+        }
+        let middle = self.n / 2;
+        let mut result = Vec::new();
+        for range in [0..middle, middle..self.n] {
+            let rows = range.len();
+            let span = range.start * self.width..range.end * self.width;
+            let part = Self {
+                ids: self.ids[span.clone()].to_vec(),
+                mask: self.mask[span].to_vec(),
+                n: rows,
+                width: self.width,
+            };
+            result.extend(part.bounded(bytes, run)?);
+        }
+        Ok(result)
+    }
+
     pub(super) fn pool(&self, hidden: &[f32]) -> Result<Vec<Vec<f32>>> {
         if self.ids.len() != self.n * self.width || hidden.len() != self.n * self.width * 384 {
             return Err("Invalid shape".into());
@@ -61,5 +91,72 @@ impl Input {
             }
         }
         Ok(out)
+    }
+}
+
+// The largest single table sent to the device is a projection matrix.
+// Restrict the two largest activations as well. This is a per-binding
+// ceiling, not a claim about available VRAM across all allocations.
+#[cfg(any(test, feature = "gpu"))]
+pub(super) fn limits(
+    hardware: bool,
+    bytes: usize,
+    n: usize,
+    width: usize,
+) -> std::result::Result<(), &'static str> {
+    if !hardware {
+        return Err("Physical GPU required");
+    }
+    if !(1..=64).contains(&n)
+        || !(1..=512).contains(&width)
+        || n * width > 2048
+        || n * width * width > 1_048_576
+    {
+        return Err("Reduce GPU batch");
+    }
+    if (384 * 1536)
+        .max(n * width * 1536)
+        .max(n * width * width * 12)
+        * 4
+        > bytes
+    {
+        return Err("Binding exceeds GPU buffer limit");
+    }
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn oversized_gpu_batch_splits_without_reordering() -> Result<()> {
+        let ids = (1..=5).map(|i| vec![i; 512]).collect::<Vec<_>>();
+        let input = Input::new(&ids.iter().map(Vec::as_slice).collect::<Vec<_>>())?;
+        let mut sizes = Vec::new();
+        let mut run = |b: &Input| {
+            sizes.push(b.n);
+            Ok(b.ids
+                .chunks(b.width)
+                .map(|row| row[0] as f32)
+                .collect::<Vec<_>>())
+        };
+        assert_eq!(
+            input.bounded(128 << 20, &mut run)?,
+            vec![1., 2., 3., 4., 5.]
+        );
+        assert_eq!(sizes, vec![2, 3]);
+        let mut lost = |_: &Input| Err("Device lost".into());
+        assert!(input.bounded(128 << 20, &mut lost).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn gpu_limits_refuse_fallback_and_excessive_buffers() {
+        assert!(limits(false, 128 << 20, 4, 512).is_err());
+        assert!(limits(true, 1 << 20, 1, 512).is_err());
+        assert!(limits(true, 128 << 20, 4, 512).is_ok());
+        assert!(limits(true, 128 << 20, 5, 512).is_err());
+        assert!(limits(true, 128 << 20, 16, 128).is_ok());
+        assert!(limits(true, 128 << 20, 17, 128).is_err());
+        assert!(limits(true, 128 << 20, 0, 128).is_err());
     }
 }

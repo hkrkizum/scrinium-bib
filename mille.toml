@@ -233,8 +233,10 @@ paths           = ["crates/docx-compare/src/**"]
 allow = []
 dependency_mode = "opt-in"
 external_allow = [
+  "burn",
   "rten",
   "rten_tensor",
+  "safetensors",
   "serde",
   "serde_json",
   "sha2",
