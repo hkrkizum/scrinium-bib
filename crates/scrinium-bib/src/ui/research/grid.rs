@@ -3,7 +3,7 @@
 use super::workspace::verdict;
 use super::*;
 
-const PAGE: usize = 32;
+pub(super) const PAGE: usize = 32;
 
 impl Book {
     pub(super) fn visible(&self, spec: &ViewSpec) -> Vec<ResearchRow> {
@@ -18,7 +18,7 @@ impl Book {
         self.fields.iter().find(|f| f.id == id)
     }
 
-    fn shown(&self, col: Column) -> bool {
+    pub(super) fn shown(&self, col: Column) -> bool {
         match col {
             Column::Field(id) => self.field(id).is_some_and(|f| !f.spec.hidden),
             _ => true,
@@ -64,7 +64,7 @@ impl Book {
         }
     }
 
-    fn datum(
+    pub(super) fn datum(
         &self,
         index: usize,
         row: &ResearchRow,
@@ -251,10 +251,11 @@ impl Desk {
             .or_else(|| book.views.first())
     }
 
-    pub(super) fn rebuild(&mut self) {
+    pub(super) fn rebuild(&mut self, cx: &mut Context<Self>) {
         let Some(book) = &self.data.book else {
             self.rows.clear();
             self.dash_summary = None;
+            self.load_analysis(cx);
             return;
         };
         self.rows = if let Some(view) = self.active_view() {
@@ -268,6 +269,7 @@ impl Desk {
             .map(|view| dashboard::Dashboard::distribution(book, &self.rows, &view.spec, None));
         self.page = self.page.min(self.rows.len().saturating_sub(1) / PAGE);
         self.scroll = gpui::ScrollHandle::new();
+        self.load_analysis(cx);
     }
 
     pub(super) fn browse(&self, book: &Book, cx: &Context<Self>) -> Div {
@@ -281,7 +283,8 @@ impl Desk {
                 button(("view", i), v.spec.name.clone(), cx, move |d, _, cx| {
                     d.active = Some(id);
                     d.page = 0;
-                    d.rebuild();
+                    d.atlas.quick = None;
+                    d.rebuild(cx);
                     cx.notify();
                 })
                 .when(current.is_some_and(|v| v.id == id), |b| b.primary()),
@@ -332,7 +335,17 @@ impl Desk {
                 v.child(muted(book.project.spec.objective().to_owned()))
             })
             .child(tabs);
-        if let Some(dash) = &self.dash_summary {
+        let kind = self.presentation();
+        let analytical = explore::VIEWS.iter().any(|(k, _)| *k == kind);
+        let panel = if analytical {
+            panel.child(self.analysis_tabs(cx))
+        } else {
+            panel
+        };
+        if analytical && kind != ViewKind::Gallery {
+            return panel.child(self.analysis_view(cx));
+        }
+        if !analytical && let Some(dash) = &self.dash_summary {
             return panel.child(self.dashboard(dash, cx));
         }
         let mut tools = h_flex().gap_2().flex_wrap().child(muted(format!(
@@ -350,6 +363,7 @@ impl Desk {
                     button("prev", "<", cx, move |d, _, cx| {
                         d.scroll = gpui::ScrollHandle::new();
                         d.page = page.saturating_sub(1);
+                        d.load_gallery(cx);
                         cx.notify();
                     })
                     .disabled(page == 0),
@@ -359,10 +373,19 @@ impl Desk {
                     button("next", ">", cx, move |d, _, cx| {
                         d.scroll = gpui::ScrollHandle::new();
                         d.page = page + 1;
+                        d.load_gallery(cx);
                         cx.notify();
                     })
                     .disabled(end == total),
                 );
+        }
+        if kind == ViewKind::Gallery && total > 0 {
+            return panel.child(tools).child(self.gallery_cards(
+                book,
+                &self.rows[first..end],
+                spec,
+                cx,
+            ));
         }
         for (key, delta) in [("left", 260.), ("right", -260.)] {
             tools = tools.child(

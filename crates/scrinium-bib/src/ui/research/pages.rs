@@ -88,10 +88,17 @@ mod tests {
         let found = load(&path, &target, None)?;
         assert_eq!(found.location(), (2, Some(4..16)));
         assert!(!found.stale);
+        let card = Place::thumbnail(id, a.id, src.sha256.ok_or("digest")?, 2);
+        let page = load(&path, &card, None)?;
+        assert_eq!(page.location(), (2, None));
+        assert!(page.target.hit.is_none() && page.target.mark.is_none());
         std::fs::write(file, b"%PDF-1.5\ny\n%%EOF")?;
         let replaced = load(&path, &target, None)?;
         assert!(replaced.stale);
         assert_eq!(replaced.location(), (1, None));
+        let changed = load(&path, &card, None)?;
+        assert!(changed.stale);
+        assert_eq!(changed.location(), (1, None));
         Ok(())
     }
 }
@@ -109,6 +116,7 @@ pub(super) struct Place {
     pub mark: Option<Evidence>,
     pub hit: Option<usize>,
     appraisal: Option<(i64, i64)>,
+    thumbnail: Option<(String, usize)>,
 }
 
 impl Place {
@@ -120,12 +128,19 @@ impl Place {
             mark: None,
             hit: None,
             appraisal: None,
+            thumbnail: None,
         }
     }
     pub(super) fn file(work: ReferenceId, id: i64) -> Self {
         Self {
             attachment: Some(id),
             ..Self::paper(work, None)
+        }
+    }
+    pub(super) fn thumbnail(work: ReferenceId, id: i64, digest: String, page: usize) -> Self {
+        Self {
+            thumbnail: Some((digest, page)),
+            ..Self::file(work, id)
         }
     }
     pub(super) fn hit(index: usize, h: &PdfHit) -> Self {
@@ -175,6 +190,11 @@ pub(super) struct Material {
 }
 impl Material {
     pub(super) fn location(&self) -> (usize, Option<Range<usize>>) {
+        if let Some((_, page)) = &self.target.thumbnail
+            && !self.stale
+        {
+            return (*page, None);
+        }
         if let Some(mark) = &self.target.mark
             && !self.stale
         {
@@ -235,7 +255,9 @@ pub(super) fn load(
     {
         return Err(t("stale").into());
     }
-    let stale = if let Some(mark) = &target.mark {
+    let stale = if let Some((digest, _)) = &target.thumbnail {
+        active.as_ref().and_then(|a| a.sha256.as_ref()) != Some(digest)
+    } else if let Some(mark) = &target.mark {
         if active.as_ref().and_then(|a| a.sha256.as_ref()) != Some(&mark.sha256) {
             true
         } else if let Some((id, revision)) = target.appraisal {

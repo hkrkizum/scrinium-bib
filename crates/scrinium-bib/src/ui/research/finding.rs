@@ -355,7 +355,7 @@ impl Search {
 // A second research window can change membership or decisions while an
 // encoder is running. Validate the source both before and after ranking.
 #[derive(PartialEq, Eq)]
-struct ScopeStamp {
+pub(super) struct ScopeStamp {
     project: ProjectId,
     rows: Vec<(ReferenceId, ReportId, i64)>,
     full: Vec<i64>,
@@ -371,7 +371,7 @@ struct ViewSnapshot {
 }
 
 impl ScopeStamp {
-    fn capture(book: &Book, visible: bool) -> Self {
+    pub(super) fn capture(book: &Book, visible: bool) -> Self {
         Self {
             project: book.project.id,
             rows: book
@@ -398,7 +398,7 @@ impl ScopeStamp {
         }
     }
 
-    fn verify(&self, path: &Path) -> Result<(), String> {
+    pub(super) fn verify(&self, path: &Path) -> Result<(), String> {
         let book = execute(path, Some(self.project), Operation::Select)?
             .book
             .ok_or(t("stale"))?;

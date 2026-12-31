@@ -356,3 +356,50 @@ model-unknown	Unavailable
 model-docs	Papers
 model-space	Estimated storage
 model-time	Trial
+gallery-hint	Select a title for the abstract and decision. Use the arrows to browse figures and tables, then click a preview to open the page.
+gallery-loading	Loading...
+gallery-damaged	Preview unavailable
+gallery-missing	PDF file missing
+gallery-none	No PDF attached
+gallery-open	Open PDF
+gallery	Gallery
+atlas-open	Explore research
+atlas-net	Network
+atlas-map	Map
+atlas-themes	Themes
+atlas-pairs	Possible duplicates
+atlas-priority	Screening priority
+atlas-back	Back to view
+atlas-copy	Copy results
+atlas-copied	Rows copied
+atlas-auto	Use available model
+atlas-lexical	Use TF-IDF
+atlas-fallback	Index incomplete, stale or unavailable. Using TF-IDF for all papers.
+atlas-conflict	Identifier conflict
+atlas-author	First author
+atlas-none	No results in this view.
+atlas-all	All
+atlas-cites	Citations
+atlas-shared	Shared authors
+atlas-links	Project links
+atlas-bylines	Coauthors
+atlas-origin	Arrows point from a citing or linking paper to its target. Different authors may share a name.
+atlas-truncated	Limit reached. Narrow the view to see omitted results.
+atlas-unresolved	Missing or ambiguous targets
+atlas-check	Review the matching evidence. Similarity is a hint. No paper is merged or deleted.
+atlas-pca	Principal components of titles and abstracts. Colors suggest groups, numbers identify papers. Proximity does not imply citation.
+atlas-queue	Unscreened papers ranked by first-stage decisions. Scores are not inclusion probabilities. Each decision updates the ranking.
+atlas-need-labels	This view needs at least one inclusion and one exclusion at first screening.
+atlas-noise	Unassigned
+atlas-kmeans	k-means
+atlas-density	Dense regions
+atlas-density-help	Groups adjacent dense map cells. Isolated papers stay unassigned.
+atlas-group-help	Choose the maximum number of groups. Select a suggestion to name and save it.
+atlas-assign	Save theme
+atlas-protected	Toggle papers to exclude them. Existing values, missing and not applicable are protected.
+atlas-new	New field
+atlas-name	Theme name
+atlas-column	New text field name
+atlas-existing	Protected
+atlas-skip	Skip
+atlas-apply	Selected

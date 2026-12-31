@@ -213,7 +213,7 @@ impl Desk {
                 d.mode = Mode::Browse;
                 d.inputs.clear();
                 d.data = result;
-                d.rebuild();
+                d.rebuild(cx);
                 if d.project() == project
                     && let Some(b) = &d.data.book
                 {

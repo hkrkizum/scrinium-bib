@@ -356,3 +356,50 @@ model-unknown	未計測
 model-docs	文献数
 model-space	推定追加容量
 model-time	試行時間
+gallery-hint	表題から抄録と判定を，サムネイルから表示中のページを開きます。矢印で図表のあるページを探せます。
+gallery-loading	読み込み中…
+gallery-damaged	プレビューを表示できません
+gallery-missing	PDF のリンク切れ
+gallery-none	PDF なし
+gallery-open	PDF を開く
+gallery	ギャラリー
+atlas-open	研究分析
+atlas-net	ネットワーク
+atlas-map	文献マップ
+atlas-themes	テーマ分類
+atlas-pairs	重複候補
+atlas-priority	選別支援
+atlas-back	元のビュー
+atlas-copy	結果をコピー
+atlas-copied	コピーした行数
+atlas-auto	モデルを自動選択
+atlas-lexical	TF-IDF に切替
+atlas-fallback	索引が未完成，更新前，または読込不能のため，全件に TF-IDF を使用
+atlas-conflict	識別子に矛盾あり
+atlas-author	筆頭著者
+atlas-none	該当する結果がありません。
+atlas-all	すべて
+atlas-cites	引用
+atlas-shared	共通の著者
+atlas-links	文献参照
+atlas-bylines	共著者の組
+atlas-origin	矢印は引用元・参照元から対象へ向きます。著者名の一致には同姓同名を含む場合があります。
+atlas-truncated	処理上限に達したため一部のみ表示しています。ビューの条件を絞ってください。
+atlas-unresolved	対象が見つからないか，一意に決まらない参照
+atlas-check	一致した情報を確認してください。類似度は参考値です。文献の自動統合や削除は行いません。
+atlas-pca	タイトルと抄録の主成分を表示します。色はテーマ候補，番号は文献です。近さは引用関係を示しません。
+atlas-queue	一次判定を学習し，未判定の文献を確認する順に表示します。スコアは採用確率ではありません。判定後に再計算します。
+atlas-need-labels	このビューに一次判定の採用と除外が各1件以上必要です。
+atlas-noise	未分類
+atlas-kmeans	k-means
+atlas-density	高密度領域
+atlas-density-help	マップ上で文献が集中する隣接区画をまとめます。孤立した文献は未分類です。
+atlas-group-help	グループ数の上限を指定し，候補を選ぶと名前を付けて保存できます。
+atlas-assign	テーマを保存
+atlas-protected	対象を確認し，除きたい文献はボタンで外してください。入力済みの値，欠損，該当なしは変更しません。
+atlas-new	新しい項目
+atlas-name	テーマ名
+atlas-column	新しいテキスト項目名
+atlas-existing	入力済み
+atlas-skip	対象外
+atlas-apply	保存対象

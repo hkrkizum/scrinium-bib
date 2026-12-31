@@ -261,7 +261,7 @@ impl Desk {
                         if let Some(b) = &mut d.data.book {
                             b.cells.insert(key, saved);
                         }
-                        d.rebuild();
+                        d.rebuild(cx);
                         let failed = links.is_err();
                         if let Some(r) = &mut d.reading {
                             r.material.evidence = links.unwrap_or_default();

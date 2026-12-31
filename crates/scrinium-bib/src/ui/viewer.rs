@@ -47,6 +47,11 @@ fn preview_size(width: u32, height: u32, target: RenderTarget) -> (u32, u32) {
     }
 }
 
+const THUMBNAIL: RenderTarget = RenderTarget {
+    width: 504,
+    max_height: Some(320),
+};
+
 fn page_index(input: &str, total: usize) -> Option<usize> {
     input
         .trim()
@@ -332,6 +337,35 @@ impl Drop for Reader {
     fn drop(&mut self) {
         self.process.stop();
     }
+}
+
+/// Render one physical page of a verified snapshot in the isolated worker.
+/// The caller runs this off the UI thread. Do not retain the PDF or its text.
+pub(crate) fn thumbnail(bytes: &[u8], page: usize) -> Result<(image::RgbaImage, usize), Failure> {
+    let process = Process::default();
+    let result = Session::from_bytes(bytes, &process).and_then(|mut session| {
+        let index = page
+            .checked_sub(1)
+            .filter(|i| *i < session.count)
+            .ok_or(Failure::Damaged)?;
+        let req = Request::Page {
+            index,
+            target: THUMBNAIL,
+        };
+        let (Reply::Image { width, height, .. }, pixels) = session.request(req, |n| {
+            if n > 504 * 320 * 4 {
+                return Err(Failure::TooLarge);
+            }
+            Ok(Vec::with_capacity(n))
+        })?
+        else {
+            return Err(Failure::Damaged);
+        };
+        let image = image::RgbaImage::from_raw(width, height, pixels).ok_or(Failure::Damaged)?;
+        Ok((image, session.count))
+    });
+    process.stop();
+    result
 }
 
 /// Open a validated, existing local PDF in its own reading window.
@@ -1116,6 +1150,16 @@ impl Render for Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gallery_thumbnails_fit_portrait_and_landscape_without_tiles() {
+        for (width, height) in [(612., 792.), (792., 612.), (800., 5000.)] {
+            let size = pixel_size(width, height, THUMBNAIL);
+            assert!(size.is_some_and(|(w, h)| w <= 504
+                && h <= 320
+                && preview_size(w, h, THUMBNAIL) == (w, h)));
+        }
+    }
 
     #[test]
     fn search_stops_on_cancel_and_rejects_a_late_hit_after_restart() {

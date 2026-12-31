@@ -87,6 +87,10 @@ impl Desk {
             .as_ref()
             .map(|v| v.spec.clone())
             .unwrap_or_else(|| {
+                let kind = self.presentation();
+                if explore::VIEWS.iter().any(|&(k, _)| k == kind) {
+                    return explore::draft_analysis(self.active_view().map(|v| &v.spec), kind);
+                }
                 let mut spec = ViewSpec::new("", ViewKind::Table);
                 if let Some(book) = &self.data.book {
                     spec.columns.extend(
@@ -132,7 +136,10 @@ impl Desk {
             (ViewKind::Board, "board"),
             (ViewKind::Matrix, "matrix"),
             (ViewKind::Dashboard, "dashboard"),
-        ] {
+        ]
+        .into_iter()
+        .chain(explore::VIEWS)
+        {
             bar = bar.child(
                 button(id, t(id), cx, move |d, _, cx| {
                     if let Mode::Layout(editor) = &mut d.mode {

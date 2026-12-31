@@ -7,6 +7,7 @@ use std::path::Path;
 
 pub(super) enum Operation {
     Open(Vec<ReferenceId>),
+    Theme(Option<Field>, String, Vec<ResearchEvent>, String),
     Select,
     Create(ProjectSpec, usize, Vec<ReportId>),
     Add(Vec<ReportId>),
@@ -120,6 +121,11 @@ pub(super) fn execute(
     let mut result = Catalog::default();
     let project = || active.ok_or(t("stale"));
     match action {
+        Operation::Theme(field, name, members, label) => {
+            lib.assign_theme(project()?, field.as_ref(), &name, &members, &label)
+                .map_err(explain)?;
+            result.message = format!("{}  {}", t("saved"), members.len());
+        }
         Operation::Open(ids) => result.chosen = Some(candidates(path, &ids)?),
         Operation::Select => (),
         Operation::Create(spec, starter, ids) => {

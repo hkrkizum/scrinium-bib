@@ -5,8 +5,10 @@ mod candidate;
 mod dashboard;
 mod data;
 mod editor;
+mod explore;
 mod extraction;
 mod finding;
+mod gallery;
 mod grid;
 mod indexing;
 mod layout_editor;
@@ -62,6 +64,7 @@ fn t(key: &'static str) -> &'static str {
 
 enum Mode {
     Browse,
+    Assign(Box<explore::Assignment>),
     Find,
     Models(Box<models::Panel>),
     Fields,
@@ -86,6 +89,8 @@ struct Desk {
     owner: WeakEntity<LibraryView>,
     data: Catalog,
     mode: Mode,
+    gallery: gallery::Gallery,
+    atlas: explore::Panel,
     dash_summary: Option<dashboard::Dashboard>,
     search: finding::Search,
     reading: Option<extraction::Reading>,
@@ -165,7 +170,9 @@ impl LibraryView {
                     if desk.reading.is_some() {
                         desk.leave_page(cx);
                     } else if !desk.appraisal_back(cx) {
-                        if matches!(desk.mode, Mode::Browse) {
+                        if matches!(desk.mode, Mode::Browse) && desk.atlas.quick.is_some() {
+                            desk.switch_analysis(None, cx);
+                        } else if matches!(desk.mode, Mode::Browse) {
                             window.remove_window()
                         } else {
                             desk.cancel(cx)
@@ -177,6 +184,8 @@ impl LibraryView {
                     owner,
                     data: Catalog::default(),
                     mode: Mode::Browse,
+                    gallery: Default::default(),
+                    atlas: Default::default(),
                     dash_summary: None,
                     search: finding::Search::default(),
                     reading: None,
@@ -285,15 +294,17 @@ impl Desk {
                             if id != desk.project() || matches!(desk.mode, Mode::Create) {
                                 desk.page = 0;
                                 desk.active = None;
+                                desk.atlas = Default::default();
                             }
                             desk.mode = Mode::Browse;
                             desk.inputs.clear();
                             if let Some(selected) = data.saved_view {
                                 desk.active = Some(selected);
+                                desk.atlas.quick = None;
                                 desk.page = 0;
                             }
                             desk.data = data;
-                            desk.rebuild();
+                            desk.rebuild(cx);
                         }
                     }
                 }

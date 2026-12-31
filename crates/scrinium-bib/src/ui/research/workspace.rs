@@ -76,6 +76,12 @@ impl Desk {
         }
         list = list
             .child(entries)
+            .child(
+                button("atlas-open", t("atlas-open"), cx, |d, _, cx| {
+                    d.switch_analysis(Some(ViewKind::Gallery), cx)
+                })
+                .disabled(locked || self.project().is_none()),
+            )
             .child(button("find", t("find"), cx, |d, w, cx| d.lookup(w, cx)).disabled(locked))
             .child(muted(t("separate")));
         list.child(button("close", t("close"), cx, |_, w, _| w.remove_window()).disabled(locked))
@@ -192,6 +198,7 @@ impl Desk {
 
     fn main_panel(&self, cx: &Context<Self>) -> Div {
         match &self.mode {
+            Mode::Assign(draft) => draft.render(self, cx),
             Mode::Find => self.finder(cx),
             Mode::Models(panel) => panel.render(self, cx),
             Mode::Fields => self.fields(cx),
