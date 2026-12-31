@@ -164,7 +164,7 @@ scope-all	Library
 scope-chosen	Selection
 scope-project	This project
 scope-view	Current view
-scope-included	Included
+scope-included	First pass
 scope-filter	Apply library filters
 scope-help	Set a collection or advanced search in the main window to combine it with this scope.
 fulltext	PDF text
@@ -199,3 +199,48 @@ memo-field	Text field for the quote
 prev-paper	Previous paper
 next-paper	Next paper
 no-file	No PDF attached.
+screening	Screening
+s-first	Title and abstract
+s-full	Full text
+s-unavailable	Not retrieved
+s-empty	No reports in this view.
+s-reason	Reason (required for exclusion)
+s-note	Full-text review notes
+s-study	Study ID within this project
+s-group-hint	Use the same study ID to group included reports. Leave it blank for a separate study.
+s-study-only	Only included reports can be grouped. Clear the study ID before changing the decision.
+s-draft	Save or return to discard the draft.
+s-advance	Advance after saving
+s-full-help	Not retrieved is separate from exclusion.
+s-first-help	Include to advance to full-text screening.
+s-abstract-empty	No abstract on file.
+s-reconfirm	Editing the primary decision or its note returns the full-text decision to pending. Prior judgments remain in history.
+log-source	Source (required)
+log-date	Search date (YYYY-MM-DD)
+log-query	Search expression
+log-target	Fields and scope
+log-method	Search or import method
+log-model	Model and precision, if used
+log-version	Index or extraction version
+log-reason	Duplicate handling and reason
+log-same	Same report ID, counted once for screening
+log-invalid	Enter the source, valid date and duplicate reason. A search with no records needs a query.
+log-outsiders	Enroll all matching reports before recording these results, or narrow the scope to the project.
+log-title	Search log
+log-add	Record a search or import
+log-saved	Records logged
+log-records	Records
+log-dups	Duplicates
+log-repeat	Duplicate
+log-original	First occurrence
+log-guide	Open a source for the original records. Only saved searches count here. Project members without a source appear separately.
+log-pick	Choose a set of enrolled reports, then adjust the number of occurrences with + and −.
+log-zero	This will record a search with no results.
+log-untracked	No source yet
+log-clear	Clear all
+log-captured	Each matching report counts once. Repeating this save records another search.
+log-result	Record results
+scope-final	Included after full text
+prev	Previous
+next	Next
+log-selected	Last refreshed selection

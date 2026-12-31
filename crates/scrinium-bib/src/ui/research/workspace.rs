@@ -12,7 +12,7 @@ pub(super) fn verdict(action: &ResearchAction) -> &'static str {
     })
 }
 
-fn note(event: &ResearchEvent) -> &str {
+pub(super) fn note(event: &ResearchEvent) -> &str {
     if let ResearchAction::Screened(a) = &event.action {
         a.note()
     } else {
@@ -190,66 +190,6 @@ impl Desk {
         .child(items)
     }
 
-    pub(super) fn review(&mut self, row: ResearchRow, w: &mut Window, cx: &mut Context<Self>) {
-        let original = note(&row.latest).to_owned();
-        self.form(Mode::Review(row), &[&original], w, cx);
-    }
-
-    fn decision(&self, row: &ResearchRow, cx: &Context<Self>) -> Div {
-        let removed = row.clone();
-        let report = row.latest.report;
-        v_flex()
-            .gap_3()
-            .child(heading(row.title.clone()))
-            .child(muted(report.citation_id()))
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(verdict(&row.latest.action))
-                    .child(button("history", t("history"), cx, move |d, _, cx| {
-                        d.run(Operation::History(report), cx)
-                    })),
-            )
-            .child(self.input(0, "reason"))
-            .child(
-                h_flex()
-                    .gap_2()
-                    .flex_wrap()
-                    .children(
-                        [
-                            ("include", Decision::Include),
-                            ("hold", Decision::Hold),
-                            ("exclude", Decision::Exclude),
-                        ]
-                        .map(|(key, value)| {
-                            let latest = row.latest.clone();
-                            button(key, t(key), cx, move |d, _, cx| {
-                                if let Some(a) = Assessment::new(value, &d.value(0, cx)) {
-                                    d.run(Operation::Screen(latest.clone(), a), cx);
-                                } else {
-                                    d.fail(
-                                        t(if value == Decision::Exclude {
-                                            "required"
-                                        } else {
-                                            "invalid"
-                                        }),
-                                        cx,
-                                    );
-                                }
-                            })
-                            .when(value == Decision::Include, |b| b.primary())
-                        }),
-                    )
-                    .child(back(cx)),
-            )
-            .child(muted(t("detach-note")))
-            .child(
-                h_flex().child(button("detach", t("detach"), cx, move |d, w, cx| {
-                    d.form(Mode::Remove(removed.clone()), &[], w, cx)
-                })),
-            )
-    }
-
     fn main_panel(&self, cx: &Context<Self>) -> Div {
         match &self.mode {
             Mode::Find => self.finder(cx),
@@ -292,7 +232,9 @@ impl Desk {
                 }
             }
             Mode::Add | Mode::Create => self.enrollment(matches!(self.mode, Mode::Create), cx),
-            Mode::Review(row) => self.decision(row, cx),
+            Mode::Review(panel) => panel.render(self, cx),
+            Mode::Batches(index, page) => self.batches(*index, *page, cx),
+            Mode::Batch(draft) => draft.render(self, cx),
             Mode::Remove(row) => {
                 let event = row.latest.clone();
                 v_flex()
@@ -322,25 +264,21 @@ impl Desk {
                         d.run(Operation::History(id), cx)
                     })
                 })),
-            Mode::History(events) => v_flex()
-                .gap_2()
-                .child(heading(t("history")))
-                .child(h_flex().child(back(cx)))
-                .children(events.iter().rev().map(|e| {
-                    v_flex()
-                        .p_2()
-                        .border_b_1()
-                        .border_color(rgb(LINE))
-                        .child(format!(
-                            "#{}   {}   {}",
-                            e.revision,
-                            verdict(&e.action),
-                            e.report.citation_id()
-                        ))
-                        .child(note(e).to_owned())
-                })),
+            Mode::History(events) => self.review_trail(events, cx),
         }
     }
+}
+
+pub(super) fn tools(cx: &Context<Desk>) -> Div {
+    h_flex()
+        .gap_1()
+        .flex_wrap()
+        .child(button("screening", t("screening"), cx, |d, w, cx| {
+            d.start_screen(w, cx)
+        }))
+        .child(button("sources", t("log-title"), cx, |d, _, cx| {
+            d.open_batches(cx)
+        }))
 }
 
 impl Render for Desk {

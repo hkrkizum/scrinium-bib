@@ -42,3 +42,108 @@ fn every_starter_creates_editable_fields_and_three_distinct_persisted_views() ->
     }
     Ok(())
 }
+
+#[test]
+fn full_review_and_batch_round_trip_from_the_window_without_changing_first_screening() -> Test {
+    use reference_domain::review::{FullAssessment, FullDecision, SearchSpec};
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("review");
+    crate::ui::document_samples::seed(&path)?;
+    let paper = SqliteStore::open_existing(&path)?.list()?.remove(0);
+    let id = ReportId::of(&paper.citation_key).ok_or("paper")?;
+    let spec = ProjectSpec::new("Trial", "").ok_or("project")?;
+    let book = execute(&path, None, Operation::Create(spec, 3, vec![id]))?
+        .book
+        .ok_or("create")?;
+    let project = Some(book.project.id);
+    let search = SearchSpec {
+        source: "MEDLINE".into(),
+        query: "Exercise".into(),
+        date: "2024-02-29".into(),
+        target: "abstract".into(),
+        method: "literal".into(),
+        model: "none".into(),
+        index_version: "2".into(),
+        duplicate_reason: "same report".into(),
+    };
+    let batch = Operation::Log(Box::new(search.clone()), vec![id, id]);
+    execute(&path, project, batch)?;
+    let next = Assessment::new(Decision::Include, "ok").ok_or("include")?;
+    let screened = execute(
+        &path,
+        project,
+        Operation::Screen(book.rows[0].latest.clone(), next),
+    )?
+    .book
+    .ok_or("screen")?;
+    let event = &screened.rows[0].latest;
+    let full = |reason: &str| {
+        Operation::Full(
+            event.clone(),
+            None,
+            FullAssessment {
+                decision: FullDecision::Exclude,
+                reason: reason.into(),
+                note: "see p.3".into(),
+                study: String::new(),
+            },
+        )
+    };
+    assert!(execute(&path, project, full("")).is_err());
+    execute(&path, project, full("Protocol"))?;
+    assert!(execute(&path, project, full("Stale")).is_err());
+    let restored = execute(&path, project, Operation::Select)?
+        .book
+        .ok_or("reopened")?;
+    assert_eq!(&restored.rows[0].latest, event);
+    assert_eq!(
+        restored.review.current(event).ok_or("full")?.value.reason,
+        "Protocol"
+    );
+    assert_eq!(restored.review.batches[0].spec, search);
+    let (primary, second) = execute(&path, project, Operation::History(id))?
+        .history
+        .ok_or("trail")?;
+    assert_eq!(primary.last(), Some(event));
+    assert_eq!(second.last(), restored.review.current(event));
+    let flow = restored.review.flow(&restored.rows);
+    assert_eq!(flow.duplicates, [id]);
+    assert_eq!(flow.full_excluded, [id]);
+    Ok(())
+}
+
+#[test]
+fn untouched_reports_precede_holds_and_a_saved_full_decision_leaves_the_queue() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("queue");
+    crate::ui::document_samples::seed(&path)?;
+    let works = SqliteStore::open_existing(&path)?.list()?;
+    let ids = works
+        .iter()
+        .take(3)
+        .map(|p| ReportId::of(&p.citation_key).ok_or("id"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let p = ProjectSpec::new("Queue", "").ok_or("project")?;
+    let mut book = execute(&path, None, Operation::Create(p, 3, ids))?
+        .book
+        .ok_or("book")?;
+    book.rows[0].latest.action =
+        ResearchAction::Screened(Assessment::new(Decision::Hold, "").ok_or("hold")?);
+    assert_eq!(
+        screening::next(&book.rows, &book, None, false),
+        Some(book.rows[1].clone())
+    );
+    let accepted = ResearchAction::Screened(Assessment::new(Decision::Include, "").ok_or("yes")?);
+    for row in &mut book.rows[1..] {
+        row.latest.action = accepted.clone();
+    }
+    assert!(screening::next(&book.rows, &book, None, false).is_none());
+    assert_eq!(
+        screening::next(&book.rows, &book, None, true),
+        Some(book.rows[1].clone())
+    );
+    book.rows[1].latest.action =
+        ResearchAction::Screened(Assessment::new(Decision::Exclude, "Age").ok_or("no")?);
+    assert!(screening::next(&book.rows[..2], &book, None, true).is_none());
+    Ok(())
+}

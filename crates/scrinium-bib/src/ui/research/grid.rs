@@ -243,7 +243,7 @@ fn header(label: String, width: u16) -> Div {
 }
 
 impl Desk {
-    fn active_view(&self) -> Option<&View> {
+    pub(super) fn active_view(&self) -> Option<&View> {
         let book = self.data.book.as_ref()?;
         book.views
             .iter()
@@ -371,7 +371,8 @@ impl Desk {
                             d.jump_work(first, w, cx)
                         })
                         .disabled(total == 0),
-                    ),
+                    )
+                    .child(super::workspace::tools(cx)),
             )
             .when(!book.project.spec.objective().is_empty(), |v| {
                 v.child(muted(book.project.spec.objective().to_owned()))

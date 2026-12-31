@@ -1,4 +1,5 @@
 //! A research window is pinned to one library. It never publishes citations.
+mod batches;
 mod candidate;
 mod data;
 mod editor;
@@ -8,6 +9,8 @@ mod grid;
 mod indexing;
 mod layout_editor;
 mod pages;
+mod review_list;
+mod screening;
 use self::editor::{Definition, Edit};
 use self::layout_editor::Layout;
 use self::pages::Place;
@@ -64,9 +67,11 @@ enum Mode {
     DeleteView(Box<View>),
     Create,
     Add,
-    Review(ResearchRow),
+    Review(Box<screening::Panel>),
+    Batches(Option<usize>, usize),
+    Batch(Box<batches::Draft>),
     Remove(ResearchRow),
-    History(Vec<ResearchEvent>),
+    History(data::Trail),
     Past(Vec<ReportId>),
 }
 
@@ -233,7 +238,10 @@ impl Desk {
                 match result {
                     Err(reason) => desk.error = reason,
                     Ok(mut data) => {
-                        if let Some(history) = data.history.take() {
+                        if data.reload_failed {
+                            desk.cancel(cx);
+                            desk.fail(t("refresh-error"), cx);
+                        } else if let Some(history) = data.history.take() {
                             desk.mode = Mode::History(history);
                         } else if let Some(reports) = data.past.take() {
                             desk.mode = Mode::Past(reports);

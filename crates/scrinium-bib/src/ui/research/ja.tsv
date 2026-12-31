@@ -164,7 +164,7 @@ scope-all	ライブラリ全体
 scope-chosen	選択文献
 scope-project	この研究
 scope-view	表示中のビュー
-scope-included	採用済み
+scope-included	一次採用
 scope-filter	一覧の書誌絞り込みを併用
 scope-help	コレクションや詳細検索を併用するには，メイン画面で絞り込んでから検索します。
 fulltext	PDF 本文
@@ -199,3 +199,48 @@ memo-field	原文を引用するテキスト項目
 prev-paper	前の文献
 next-paper	次の文献
 no-file	この文献には PDF がありません。
+screening	選別
+s-first	一次判定
+s-full	全文判定
+s-unavailable	未入手
+s-empty	このビューに判定対象の報告がありません。
+s-reason	理由（全文除外の場合は必須）
+s-note	全文判定メモ
+s-study	このプロジェクト内の研究 ID
+s-group-hint	同じ研究の主報と追跡報告には同じ ID を入力します。空欄は独立した研究として集計します。
+s-study-only	研究 ID は全文採用時に使用します。他の判定に変えるには ID を空にしてください。
+s-draft	判定で保存します。「戻る」で変更を破棄します。
+s-advance	保存して次へ進む
+s-full-help	未入手は全文除外と別に集計します。
+s-first-help	一次採用後に全文判定に進めます。
+s-abstract-empty	抄録が登録されていません。
+s-reconfirm	一次判定やメモの変更後は全文の再判定が必要です。以前の判定は履歴に残ります。
+log-source	検索元・取込元（必須）
+log-date	検索日（YYYY-MM-DD）
+log-query	検索式
+log-target	検索対象・絞り込み
+log-method	検索方式・取込形式
+log-model	使用モデル・精度（任意）
+log-version	索引・抽出版
+log-reason	重複の処理・理由
+log-same	同じ報告 ID のため選別は1回
+log-invalid	検索元，日付，重複時の理由を確認してください。0件の場合は検索式が必要です。
+log-outsiders	研究外の文献が含まれます。先に研究に追加するか，検索範囲を研究内に絞ってください。
+log-title	検索・取込履歴
+log-add	検索・取込を記録
+log-saved	記録したレコード数
+log-records	取得件数
+log-dups	重複
+log-repeat	重複
+log-original	初出
+log-guide	検索元を開くと各レコードを確認できます。保存した検索だけを集計し，検索元の記録がない文献は別に表示します。
+log-pick	研究内で取得した文献の範囲を選び，＋と－で各報告の取得回数を調整します。
+log-zero	このまま保存すると取得0件の検索として記録します。
+log-untracked	検索元未記録
+log-clear	全解除
+log-captured	一致箇所が複数でも1報につき1件です。再度保存した場合は新しい検索として記録します。
+log-result	検索結果を記録
+scope-final	全文採用
+prev	前へ
+next	次へ
+log-selected	前回読込時の選択文献

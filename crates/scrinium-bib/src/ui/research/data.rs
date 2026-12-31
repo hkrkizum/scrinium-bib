@@ -1,6 +1,7 @@
 //! The background job owns its connection. No file handle crosses into GPUI.
 use super::*;
 use reference_application::{Library, ResearchError};
+use reference_domain::review::{FullAssessment, Review, SearchSpec};
 use reference_storage::StorageError;
 use std::path::Path;
 
@@ -10,6 +11,8 @@ pub(super) enum Operation {
     Create(ProjectSpec, usize, Vec<ReportId>),
     Add(Vec<ReportId>),
     Screen(ResearchEvent, Assessment),
+    Full(ResearchEvent, Option<i64>, FullAssessment),
+    Log(Box<SearchSpec>, Vec<ReportId>),
     Remove(ResearchEvent),
     History(ReportId),
     Past,
@@ -24,11 +27,14 @@ pub(super) struct Catalog {
     pub projects: Vec<ResearchProject>,
     pub book: Option<Book>,
     pub chosen: Option<Vec<(ReportId, String)>>,
-    pub history: Option<Vec<ResearchEvent>>,
+    pub history: Option<Trail>,
+    pub reload_failed: bool,
     pub past: Option<Vec<ReportId>>,
     pub message: String,
     pub saved_view: Option<ViewId>,
 }
+
+pub(super) type Trail = (Vec<ResearchEvent>, Vec<reference_domain::review::FullEvent>);
 
 pub(super) struct Book {
     pub project: ResearchProject,
@@ -36,6 +42,7 @@ pub(super) struct Book {
     pub fields: Vec<Field>,
     pub views: Vec<View>,
     pub cells: Cells,
+    pub review: Review,
 }
 
 pub(super) fn selection(
@@ -95,6 +102,7 @@ fn load(lib: &Library<SqliteStore>, project: ResearchProject) -> Result<Book, St
         }
     }
     Ok(Book {
+        review: lib.review(id).map_err(explain)?,
         project,
         rows,
         cells,
@@ -152,12 +160,32 @@ pub(super) fn execute(
             lib.screen_report(&event, assessment).map_err(explain)?;
             result.message = t("saved").to_string();
         }
+        Operation::Full(first, revision, assessment) => {
+            if first.project != project()? {
+                return Err(t("stale").into());
+            }
+            lib.screen_full(&first, revision, &assessment)
+                .map_err(explain)?;
+            result.message = t("saved").into();
+        }
+        Operation::Log(spec, ids) => {
+            lib.record_batch(project()?, &spec, &ids).map_err(explain)?;
+            result.message = format!("{} {}", t("log-saved"), ids.len());
+        }
         Operation::Remove(event) => {
             lib.remove_report(&event).map_err(explain)?;
             result.message = t("removed-info").into();
         }
         Operation::History(id) => {
-            result.history = Some(lib.research_history(project()?, id).map_err(explain)?);
+            let first = lib.research_history(project()?, id).map_err(explain)?;
+            let second = lib
+                .review(project()?)
+                .map_err(explain)?
+                .history
+                .into_iter()
+                .filter(|e| e.report == id)
+                .collect();
+            result.history = Some((first, second));
             return Ok(result);
         }
         Operation::Past => {
@@ -165,19 +193,30 @@ pub(super) fn execute(
             return Ok(result);
         }
     }
-    let failed = if result.message.is_empty() {
-        t("db-error")
-    } else {
-        t("refresh-error")
-    };
-    result.projects = lib.research_projects().map_err(|_| failed)?;
+    // Do not offer a second submission when only reloading the committed
+    // write failed. A search log is intentionally not idempotent.
+    if let Err(reason) = reload(&lib, active, &mut result) {
+        if result.message.is_empty() {
+            return Err(reason);
+        }
+        result.reload_failed = true;
+    }
+    Ok(result)
+}
+
+fn reload(
+    lib: &Library<SqliteStore>,
+    active: Option<ProjectId>,
+    result: &mut Catalog,
+) -> Result<(), String> {
+    result.projects = lib.research_projects().map_err(|_| t("db-error"))?;
     if let Some(p) = result
         .projects
         .iter()
         .find(|p| Some(p.id) == active)
         .or_else(|| result.projects.first())
     {
-        result.book = Some(load(&lib, p.clone()).map_err(|_| failed)?);
+        result.book = Some(load(lib, p.clone())?);
     }
-    Ok(result)
+    Ok(())
 }
