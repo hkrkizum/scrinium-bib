@@ -3,7 +3,9 @@ mod candidate;
 mod data;
 mod editor;
 mod extraction;
+mod finding;
 mod grid;
+mod indexing;
 mod layout_editor;
 mod pages;
 use self::editor::{Definition, Edit};
@@ -54,6 +56,7 @@ fn t(key: &'static str) -> &'static str {
 
 enum Mode {
     Browse,
+    Find,
     Fields,
     Definition(Box<Definition>),
     Value(Box<Edit>),
@@ -72,6 +75,7 @@ struct Desk {
     owner: WeakEntity<LibraryView>,
     data: Catalog,
     mode: Mode,
+    search: finding::Search,
     reading: Option<extraction::Reading>,
     panel_width: f32,
     resizing: bool,
@@ -105,7 +109,19 @@ impl LibraryView {
             window.set_window_title(t("title"));
             cx.new(|cx: &mut Context<Desk>| {
                 let close = cx.entity();
-                window.on_window_should_close(cx, move |_, cx| !close.read(cx).busy);
+                window.on_window_should_close(cx, move |_, cx| {
+                    close.update(cx, |desk, cx| {
+                        if desk.busy {
+                            return false;
+                        }
+                        if desk.reading.as_ref().is_some_and(|r| r.changed(desk, cx)) {
+                            desk.fail(t("finish"), cx);
+                            return false;
+                        }
+                        desk.search.stop();
+                        true
+                    })
+                });
                 crate::ui::dismiss::on_escape(window, cx, |desk, window, cx| {
                     if desk.busy
                         || desk
@@ -128,6 +144,7 @@ impl LibraryView {
                     owner,
                     data: Catalog::default(),
                     mode: Mode::Browse,
+                    search: finding::Search::default(),
                     reading: None,
                     panel_width: 365.,
                     resizing: false,
@@ -252,6 +269,10 @@ impl Desk {
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
+        if self.search.stop() {
+            return;
+        }
+        self.search = finding::Search::default();
         self.mode = Mode::Browse;
         self.inputs.clear();
         self.error.clear();

@@ -143,6 +143,42 @@ year	Year
 left	Left
 right	Right
 page-range	On this page
+find	Full-text search
+find-term	Phrase (leave blank to update the PDF index only)
+find-now	Search
+find-hint	Search indexes new and changed PDFs, including linked files.
+no-trash	Leave Trash before applying library filters.
+enter-text	Enter a phrase.
+indexing	Checking PDFs
+stopped	Stopped. Unfinished files will be retried on the next search.
+stop	Stop
+force	Rebuild and search
+pending	Pending
+processing	In progress
+ready	Indexed
+protected	Password required
+no-text	No text
+broken	Missing
+failed	Failed
+scope-all	Library
+scope-chosen	Selection
+scope-project	This project
+scope-view	Current view
+scope-included	Included
+scope-filter	Apply library filters
+scope-help	Set a collection or advanced search in the main window to combine it with this scope.
+fulltext	PDF text
+bibliographic	Bibliography
+brief	Title and abstract
+notebook	Notes and fields
+files	Coverage
+hits	Matches
+limited	Showing the first 1,000 matches. Narrow the scope or phrase.
+incomplete	Unindexed files
+blanks	Pages without text
+not-found	No matches in searchable content.
+back-hit	Previous match
+next-hit	Next match
 extract	Extraction
 open-source	Open PDF and evidence
 finish	Save or discard the pending changes first.

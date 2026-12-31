@@ -1,7 +1,6 @@
 //! A location binds physical pages and character offsets to one file revision.
 use super::*;
 use reference_domain::worksheet::Evidence;
-#[cfg(test)]
 use reference_storage::PdfHit;
 use std::path::Path;
 
@@ -69,7 +68,6 @@ impl Place {
             ..Self::paper(work, None)
         }
     }
-    #[cfg(test)]
     pub(super) fn hit(index: usize, h: &PdfHit) -> Self {
         let mark = Evidence {
             attachment_id: h.attachment_id,

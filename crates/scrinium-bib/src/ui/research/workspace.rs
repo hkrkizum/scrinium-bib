@@ -74,7 +74,10 @@ impl Desk {
                 }),
             );
         }
-        list = list.child(entries).child(muted(t("separate")));
+        list = list
+            .child(entries)
+            .child(button("find", t("find"), cx, |d, w, cx| d.lookup(w, cx)).disabled(locked))
+            .child(muted(t("separate")));
         list.child(button("close", t("close"), cx, |_, w, _| w.remove_window()).disabled(locked))
     }
 
@@ -249,6 +252,7 @@ impl Desk {
 
     fn main_panel(&self, cx: &Context<Self>) -> Div {
         match &self.mode {
+            Mode::Find => self.finder(cx),
             Mode::Fields => self.fields(cx),
             Mode::Definition(draft) => self.definition(draft, cx),
             Mode::Value(edit) => self.value_form(edit, cx),

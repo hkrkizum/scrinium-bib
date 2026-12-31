@@ -143,6 +143,42 @@ year	年
 left	左へ
 right	右へ
 page-range	このページ
+find	PDF 全文検索
+find-term	検索語句（PDF は空欄で索引の更新のみ）
+find-now	検索
+find-hint	検索時に新規・変更済み PDF を索引に追加します。リンク先のファイルも読み取ります。
+no-trash	ごみ箱を離れてから絞り込みを適用してください。
+enter-text	語句を入力してください。
+indexing	PDF を確認中
+stopped	中断しました。処理途中の添付は次回再開します。
+stop	中断
+force	再構築して検索
+pending	未処理
+processing	処理中
+ready	完了
+protected	パスワード保護
+no-text	文字情報なし
+broken	リンク切れ
+failed	抽出失敗
+scope-all	ライブラリ全体
+scope-chosen	選択文献
+scope-project	この研究
+scope-view	表示中のビュー
+scope-included	採用済み
+scope-filter	一覧の書誌絞り込みを併用
+scope-help	コレクションや詳細検索を併用するには，メイン画面で絞り込んでから検索します。
+fulltext	PDF 本文
+bibliographic	書誌
+brief	タイトル・抄録
+notebook	判定メモ・抽出項目
+files	添付の状態
+hits	一致箇所
+limited	先頭 1,000 件を表示。検索語句や範囲を絞ってください。
+incomplete	未索引の添付
+blanks	文字のないページ
+not-found	検索できた範囲では一致しませんでした。
+back-hit	前の一致
+next-hit	次の一致
 extract	データ抽出
 open-source	PDF・根拠を開く
 finish	候補や編集中の値を保存するか，取り消してください。

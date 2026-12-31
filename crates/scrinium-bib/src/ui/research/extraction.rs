@@ -515,7 +515,23 @@ impl Reading {
             .child(button("return", t("cancel"), cx, |d, _, cx| {
                 d.leave_page(cx)
             }));
-        if let Some(i) = d.rows.iter().position(|r| r.work == target.work) {
+        if let Some(i) = target.hit {
+            let total = d.search.count();
+            nav = nav
+                .child(
+                    button("previous-hit", t("back-hit"), cx, move |d, w, cx| {
+                        d.jump_hit(i.saturating_sub(1), w, cx)
+                    })
+                    .disabled(i == 0),
+                )
+                .child(format!("{} / {total}", i + 1))
+                .child(
+                    button("next-match", t("next-hit"), cx, move |d, w, cx| {
+                        d.jump_hit(i + 1, w, cx)
+                    })
+                    .disabled(i + 1 >= total),
+                );
+        } else if let Some(i) = d.rows.iter().position(|r| r.work == target.work) {
             let total = d.rows.len();
             nav = nav
                 .child(
@@ -663,6 +679,11 @@ impl Reading {
     }
 }
 impl Desk {
+    fn jump_hit(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(hit) = self.search.hit(i) {
+            self.open_page(Place::hit(i, hit), w, cx);
+        }
+    }
     pub(super) fn jump_work(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(row) = self.rows.get(i) {
             let field = self.reading.as_ref().and_then(|r| r.field);
