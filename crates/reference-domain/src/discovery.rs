@@ -144,37 +144,6 @@ fn bm25<'a>(term: &'a str, corpus: &[Passage<'_>]) -> Vec<Hit<'a>> {
         .collect()
 }
 
-fn cosine(query: &[f32], corpus: &[Passage<'_>]) -> Vec<Hit<'static>> {
-    let norm = query
-        .iter()
-        .map(|&x| f64::from(x).powi(2))
-        .sum::<f64>()
-        .sqrt();
-    if norm == 0.0 || !norm.is_finite() {
-        return Vec::new();
-    }
-    corpus
-        .iter()
-        .enumerate()
-        .filter_map(|(index, passage)| {
-            let vector = passage.vector.filter(|v| v.len() == query.len())?;
-            let mut dot = 0.0;
-            let mut squared = 0.0;
-            for (&x, &y) in vector.iter().zip(query) {
-                let x = f64::from(x);
-                dot += x * f64::from(y);
-                squared += x * x;
-            }
-            let score = dot / (norm * squared.sqrt());
-            score.is_finite().then(|| Hit {
-                index,
-                score: score.clamp(-1.0, 1.0),
-                terms: Vec::new(),
-            })
-        })
-        .collect()
-}
-
 #[derive(Default)]
 struct Report<'a> {
     direct: Option<usize>,
@@ -227,6 +196,52 @@ pub fn rank(
     corpus: &[Passage<'_>],
     limit: usize,
 ) -> Vec<Ranked> {
+    let query = query.unwrap_or_default();
+    let norm = query
+        .iter()
+        .map(|&x| f64::from(x).powi(2))
+        .sum::<f64>()
+        .sqrt();
+    rank_by(method, term, corpus, limit, |index| {
+        if norm == 0.0 || !norm.is_finite() {
+            return None;
+        }
+        let vector = corpus[index].vector.filter(|v| v.len() == query.len())?;
+        let mut dot = 0.0;
+        let mut squared = 0.0;
+        for (&x, &y) in vector.iter().zip(query) {
+            let x = f64::from(x);
+            dot += x * f64::from(y);
+            squared += x * x;
+        }
+        Some(dot / (norm * squared.sqrt()))
+    })
+}
+
+/// Rank passages whose cosines have been computed while streaming the index.
+/// Supply one slot per passage in corpus order, including missing vectors.
+/// A length mismatch discards the entire score stream. Passage vectors are
+/// ignored, so keyword search can still run without any model data.
+pub fn rank_scored(
+    method: Method,
+    term: &str,
+    scores: &[Option<f64>],
+    corpus: &[Passage<'_>],
+    limit: usize,
+) -> Vec<Ranked> {
+    let aligned = scores.len() == corpus.len();
+    rank_by(method, term, corpus, limit, |index| {
+        if aligned { scores[index] } else { None }
+    })
+}
+
+fn rank_by(
+    method: Method,
+    term: &str,
+    corpus: &[Passage<'_>],
+    limit: usize,
+    similarity: impl Fn(usize) -> Option<f64>,
+) -> Vec<Ranked> {
     if corpus.is_empty() || limit == 0 {
         return Vec::new();
     }
@@ -239,10 +254,19 @@ pub fn rank(
         normalized = fold(term);
         merge(bm25(&normalized, corpus), corpus, &mut reports, true);
     }
-    if method != Method::Keywords
-        && let Some(query) = query
-    {
-        merge(cosine(query, corpus), corpus, &mut reports, false);
+    if method != Method::Keywords {
+        // Normalized FP32 vectors can yield a cosine just beyond +/-1.
+        let hits = (0..corpus.len())
+            .filter_map(|index| {
+                let score = similarity(index)?;
+                (score.abs() <= 1.0 + 1e-5).then(|| Hit {
+                    index,
+                    score: score.clamp(-1.0, 1.0),
+                    terms: Vec::new(),
+                })
+            })
+            .collect();
+        merge(hits, corpus, &mut reports, false);
     }
     let mut sorted = reports.into_values().collect::<Vec<_>>();
     // Stable sort preserves report ID order when fusion scores tie.
@@ -380,6 +404,62 @@ mod tests {
         assert_eq!(hits[1].similarity, None);
         let hits = rank(Method::Hybrid, "sleep", None, &corpus, 10);
         assert_eq!(hits, rank(Method::Keywords, "sleep", None, &corpus, 10));
+    }
+
+    #[test]
+    fn streamed_cosines_reproduce_in_memory_rankings_including_missing_pages() {
+        let corpus = [
+            part(5, "sleep", &[]),
+            part(3, "sleep study", &[3.0, 4.0]),
+            part(3, "other page", &[1.0, 0.0]),
+            part(4, "control", &[0.0, 1.0]),
+        ];
+        let streamed = [
+            part(5, "sleep", &[]),
+            part(3, "sleep study", &[]),
+            part(3, "other page", &[]),
+            part(4, "control", &[]),
+        ];
+        let scores = [None, Some(0.6), Some(1.0), Some(0.0)];
+        for method in [Method::Keywords, Method::Semantic, Method::Hybrid] {
+            assert_eq!(
+                rank_scored(method, "sleep", &scores, &streamed, 4),
+                rank(method, "sleep", Some(&[1.0, 0.0]), &corpus, 4)
+            );
+        }
+    }
+
+    #[test]
+    fn streamed_scores_reject_nonfinite_values_and_allow_small_fp32_roundoff() {
+        let scores = [
+            Some(f64::NAN),
+            Some(f64::INFINITY),
+            Some(f64::NEG_INFINITY),
+            Some(-1.001),
+            Some(1.001),
+            Some(-1.0000002),
+            Some(1.0000001),
+            Some(0.0),
+            None,
+        ];
+        let corpus = (0..9).map(|n| part(n, "", &[])).collect::<Vec<_>>();
+        let hits = rank_scored(Method::Semantic, "", &scores, &corpus, 9);
+        assert_eq!(order(&hits), [6, 7, 5]);
+        assert_eq!(hits[0].similarity, Some(1.0));
+        assert_eq!(hits[2].similarity, Some(-1.0));
+    }
+
+    #[test]
+    fn a_misaligned_score_stream_does_not_apply_even_the_first_score() {
+        let corpus = [part(1, "", &[1.0]), part(2, "sleep", &[])];
+        let scores = [Some(1.0), None, Some(1.0)];
+        for invalid in [&scores[..1], &scores[..]] {
+            assert!(rank_scored(Method::Semantic, "", invalid, &corpus, 2).is_empty());
+            assert_eq!(
+                rank_scored(Method::Hybrid, "sleep", invalid, &corpus, 2),
+                rank(Method::Keywords, "sleep", None, &corpus, 2)
+            );
+        }
     }
 
     #[test]
