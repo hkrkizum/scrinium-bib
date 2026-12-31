@@ -2,7 +2,7 @@
 use super::{
     Failure,
     corpus::{self, Corpus, Item},
-    engine::{Encoder, Worker},
+    engine::Encoder,
     model::{Model, digest, unit},
 };
 use reference_domain::ReferenceId;
@@ -102,6 +102,7 @@ pub(crate) enum Change {
 }
 
 pub(crate) fn change(path: &Path, change: Change) -> Result<(), Failure> {
+    super::pool::clear();
     let mut cache = Cache::open(path)?;
     match change {
         Change::Disable => cache.disable()?,
@@ -173,12 +174,14 @@ pub(crate) fn prepare(
     let count = ids.len() + pages;
     let bytes = cost(m.dimension, count);
     let start = Instant::now();
-    let worker = Worker::start(m, stop)?;
+    let worker = super::pool::Lease::acquire(path, m, stop)?;
+    let peak = worker.peak();
+    worker.park();
     Ok(Probe {
         count,
         pages,
         bytes,
-        peak: worker.peak_mib,
+        peak,
         millis: start.elapsed().as_millis(),
     })
 }
@@ -192,7 +195,7 @@ fn fingerprints(items: &[Item], recommend: bool) -> Vec<(String, String)> {
 }
 
 pub(super) struct Session<'a> {
-    pub worker: Worker,
+    pub worker: super::pool::Lease,
     pub profile: &'a Model,
     cache: Cache,
     gen_id: String,
@@ -206,7 +209,7 @@ impl<'a> Session<'a> {
         // Snapshot the selection before loading weights. The cache checks it
         // under its write lock before each checkpoint and eventual activation.
         let cache = Cache::open(path).map_err(|e| e.to_string())?;
-        let worker = Worker::start(m, stop)?;
+        let worker = super::pool::Lease::acquire(path, m, stop)?;
         Ok(Self {
             worker,
             profile: m,
@@ -333,6 +336,7 @@ pub(crate) fn install(
     session
         .cache
         .activate(&session.gen_id, &profile, &expected)?;
+    session.worker.park();
     Ok(Stats {
         total: seen,
         reused,

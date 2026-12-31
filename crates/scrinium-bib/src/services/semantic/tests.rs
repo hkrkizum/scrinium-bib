@@ -592,3 +592,23 @@ fn cancellation_releases_the_page_reader_before_processing_a_batch() -> Test {
     assert!((1..257).contains(&seen));
     Ok(())
 }
+
+#[test]
+fn reused_worker_obeys_deadline_and_runtime_profile() -> Test {
+    use super::pool::{Key, valid};
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("lib");
+    let _ids = seed(&path)?;
+    let mut model = Model::preset(0, tmp.path())?;
+    std::fs::write(&model.model, b"abc")?;
+    std::fs::write(&model.tokenizer, b"xyz")?;
+    let key = Key::new(&path, &model)?;
+    assert!(valid(&key, &Key::new(&path, &model)?, 29));
+    assert!(!valid(&key, &key, 30));
+    model.threads += 1;
+    assert!(!valid(&key, &Key::new(&path, &model)?, 0));
+    model.threads -= 1;
+    std::fs::write(&model.model, b"replacement")?;
+    assert!(!valid(&key, &Key::new(&path, &model)?, 0));
+    Ok(())
+}

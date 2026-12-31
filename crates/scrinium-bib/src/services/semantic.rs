@@ -6,6 +6,7 @@ mod index;
 pub(crate) mod literal;
 mod model;
 pub(crate) mod pdf;
+mod pool;
 #[cfg(test)]
 mod tests;
 
@@ -382,7 +383,12 @@ pub(crate) fn run(
         }
         Err(error) => return Err(Failure::Model(error)),
     };
-    let (scores, reused) = dense.map(|d| (d.scores, d.reused)).unwrap_or_default();
+    let (scores, reused) = dense
+        .map(|d| {
+            d.session.worker.park();
+            (d.scores, d.reused)
+        })
+        .unwrap_or_default();
     let total = candidates.papers.len() + candidates.positions.len();
     let rows = candidates.finish(path, &files, &scores, stop)?;
     Ok(Output {

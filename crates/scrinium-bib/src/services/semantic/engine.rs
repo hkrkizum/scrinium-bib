@@ -1,5 +1,5 @@
 //! The executable ships a fixed worker program. Model files are data only.
-//! Each request owns its process, pipes and memory. Closing the window cancels it.
+//! Leases own the process and pipes. Failed requests drop their worker.
 use super::model::{Model, unit};
 use serde::Deserialize;
 use std::{
@@ -65,6 +65,9 @@ fn python() -> Result<PathBuf, String> {
 }
 
 impl Worker {
+    pub(super) fn alive(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
     pub fn start(m: &Model, stop: &AtomicBool) -> Result<Self, String> {
         m.validate()?;
         if stop.load(Ordering::Acquire) {
