@@ -92,3 +92,23 @@ fn reject_truncation_and_unbalanced_braces_without_recursion() {
         Err(ParseError::Malformed)
     );
 }
+
+#[test]
+fn individually_braced_name_parts_are_not_organizations() -> Result<(), ParseError> {
+    let row = parse(Format::BibTex, br#"@article{x,title={Trial},author={{Smith}, {Jane} and {Research and {Care}, Group} and {Joe} {Jones}}}"#)?.remove(0);
+    assert_eq!(
+        row.work.authors,
+        [
+            Author::Person {
+                family: "Smith".into(),
+                given: "Jane".into()
+            },
+            Author::Organization("Research and Care, Group".into()),
+            Author::Person {
+                family: "Jones".into(),
+                given: "Joe".into()
+            },
+        ]
+    );
+    Ok(())
+}
