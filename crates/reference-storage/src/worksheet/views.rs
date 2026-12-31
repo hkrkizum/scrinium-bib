@@ -4,8 +4,8 @@ use crate::{
     research::{Error, Result, storage},
 };
 use reference_domain::{
-    research::ProjectId,
-    worksheet::{Column, Field, FieldId, View, ViewId, ViewKind, ViewSpec},
+    research::{Decision, ProjectId},
+    worksheet::{CellState, Column, Condition, Field, FieldId, View, ViewId, ViewKind, ViewSpec},
 };
 use rusqlite::{Connection, Transaction};
 use serde::{Deserialize, Serialize};
@@ -16,6 +16,40 @@ struct Layout {
     columns: Vec<(i64, u16)>,
     sort: Vec<(i64, bool)>,
     group: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    condition: Option<(i64, String)>,
+}
+
+// The free-text column keeps its exact original bytes, including old filters
+// which happen to spell a translated label.
+fn encode(condition: Condition) -> (i64, String) {
+    let code = match condition {
+        Condition::Unreviewed => "unreviewed",
+        Condition::Decision(Decision::Include) => "include",
+        Condition::Decision(Decision::Exclude) => "exclude",
+        Condition::Decision(Decision::Hold) => "hold",
+        Condition::Cell(_, CellState::Empty) => "empty",
+        Condition::Cell(_, CellState::Missing) => "missing",
+        Condition::Cell(_, CellState::NotApplicable) => "na",
+        Condition::Cell(_, CellState::Check(true)) => "true",
+        Condition::Cell(_, CellState::Check(false)) => "false",
+    };
+    (key(condition.column()), code.into())
+}
+
+fn decode((id, code): (i64, String)) -> Result<Condition> {
+    Ok(match (column(id), code.as_str()) {
+        (Column::Decision, "unreviewed") => Condition::Unreviewed,
+        (Column::Decision, "include") => Condition::Decision(Decision::Include),
+        (Column::Decision, "exclude") => Condition::Decision(Decision::Exclude),
+        (Column::Decision, "hold") => Condition::Decision(Decision::Hold),
+        (Column::Field(id), "empty") => Condition::Cell(id, CellState::Empty),
+        (Column::Field(id), "missing") => Condition::Cell(id, CellState::Missing),
+        (Column::Field(id), "na") => Condition::Cell(id, CellState::NotApplicable),
+        (Column::Field(id), "true") => Condition::Cell(id, CellState::Check(true)),
+        (Column::Field(id), "false") => Condition::Cell(id, CellState::Check(false)),
+        _ => return Err(storage(StorageError::InvalidField("research condition"))),
+    })
 }
 
 // AUTOINCREMENT ensures all persisted user fields are positive.
@@ -40,6 +74,13 @@ fn column(key: i64) -> Column {
 // Resolve placeholders once, during project creation. After this point a
 // column never changes identity when its field is renamed or reordered.
 pub(super) fn template(mut spec: ViewSpec, fields: &[Field]) -> Result<ViewSpec> {
+    let resolve = |id: FieldId| -> Result<FieldId> {
+        let index = usize::try_from(id.0).map_err(|_| Error::InvalidValue)?;
+        Ok(fields.get(index).ok_or(Error::InvalidValue)?.id)
+    };
+    if let Some(Condition::Cell(id, _)) = &mut spec.condition {
+        *id = resolve(*id)?;
+    }
     for col in spec
         .columns
         .iter_mut()
@@ -48,14 +89,13 @@ pub(super) fn template(mut spec: ViewSpec, fields: &[Field]) -> Result<ViewSpec>
         .chain(spec.group.iter_mut())
     {
         if let Column::Field(id) = col {
-            let index = usize::try_from(id.0).map_err(|_| Error::InvalidValue)?;
-            *id = fields.get(index).ok_or(Error::InvalidValue)?.id;
+            *id = resolve(*id)?;
         }
     }
     Ok(spec)
 }
 
-pub(super) fn read(db: &Connection, project: ProjectId, fields: &[Field]) -> Result<Vec<View>> {
+pub(crate) fn read(db: &Connection, project: ProjectId, fields: &[Field]) -> Result<Vec<View>> {
     let mut sql = db
         .prepare_cached(
             "SELECT id,revision,name,kind,filter,layout FROM research_views
@@ -87,6 +127,7 @@ pub(super) fn read(db: &Connection, project: ProjectId, fields: &[Field]) -> Res
             name: row.get("name").map_err(storage)?,
             filter: row.get("filter").map_err(storage)?,
             group: layout.group.map(column),
+            condition: layout.condition.map(decode).transpose()?,
             sort: layout
                 .sort
                 .into_iter()
@@ -151,6 +192,7 @@ pub(super) fn save(
             .collect(),
         sort: spec.sort.iter().map(|&(c, desc)| (key(c), desc)).collect(),
         group: spec.group.map(key),
+        condition: spec.condition.map(encode),
     })
     .map_err(|_| Error::InvalidValue)?;
     let (id, revision) = if let Some(old) = previous {

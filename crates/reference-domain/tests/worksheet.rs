@@ -196,14 +196,10 @@ fn board_falls_back_to_decision_when_group_is_hidden_and_combines_numeric_aliase
     assert_eq!(rows.iter().map(|r| r.work.0).collect::<Vec<_>>(), [3, 1, 2]);
     assert!(group.same_group(&rows[1], &rows[2], &fields, &cells));
     assert!(!group.same_group(&rows[0], &rows[2], &fields, &cells));
-    spec.filter = "Eligible".into();
-    spec.apply_with_labels(&mut rows, &fields, &cells, |col, row| {
-        if col == Column::Decision && row.work == ReferenceId(2) {
-            Some("eligible".into())
-        } else {
-            None
-        }
-    });
+    spec.condition = Some(reference_domain::worksheet::Condition::Decision(
+        Decision::Include,
+    ));
+    spec.apply(&mut rows, &fields, &cells);
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].work, ReferenceId(2));
     Ok(())

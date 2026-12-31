@@ -106,3 +106,11 @@ external_allow  = []
 external_mode   = "opt-in"
 name            = "relations"
 paths           = ["src/relations.rs"]
+
+[[layers]]
+allow           = ["research", "review", "worksheet"]
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "project"
+paths           = ["src/project.rs"]

@@ -292,7 +292,7 @@ impl Column {
         }
     }
 
-    /// Canonical text used for substring filtering and grouping.
+    /// Canonical representation for display and grouping.
     pub fn display(self, row: &ResearchRow, cells: &Cells) -> String {
         match self {
             Self::Title => row.title.clone(),
@@ -313,6 +313,63 @@ impl Column {
                 Some(Cell::NotApplicable) => "n/a".into(),
                 _ => String::new(),
             },
+        }
+    }
+}
+
+/// Non-textual states of a single observation, independent of display language.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CellState {
+    /// An observation has not been made or was cleared.
+    Empty,
+    /// An explicit unknown measurement.
+    Missing,
+    /// The question does not apply to this report.
+    NotApplicable,
+    /// A typed checkbox, distinct from the words "true" and "false" in text.
+    Check(bool),
+}
+
+impl CellState {
+    fn matches(self, value: Option<&Cell>) -> bool {
+        match self {
+            Self::Empty => matches!(value, None | Some(Cell::Empty)),
+            Self::Missing => value == Some(&Cell::Missing),
+            Self::NotApplicable => value == Some(&Cell::NotApplicable),
+            Self::Check(checked) => {
+                matches!(value, Some(Cell::Value(v)) if v == if checked { "true" } else { "false" })
+            }
+        }
+    }
+}
+
+/// An exact predicate applied in addition to a view's free-text substring.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Condition {
+    /// No primary assessment for the current membership.
+    Unreviewed,
+    /// A particular first-pass outcome.
+    Decision(Decision),
+    /// A typed condition on a specific field.
+    Cell(FieldId, CellState),
+}
+
+impl Condition {
+    /// The source column, even if no rows are visible.
+    pub fn column(self) -> Column {
+        match self {
+            Self::Unreviewed | Self::Decision(_) => Column::Decision,
+            Self::Cell(id, _) => Column::Field(id),
+        }
+    }
+
+    fn matches(self, row: &ResearchRow, cells: &Cells) -> bool {
+        match self {
+            Self::Unreviewed => row.latest.action == ResearchAction::Joined,
+            Self::Decision(value) => {
+                matches!(&row.latest.action, ResearchAction::Screened(a) if a.decision() == value)
+            }
+            Self::Cell(id, state) => state.matches(cells.get(&(row.latest.report, id))),
         }
     }
 }
@@ -351,8 +408,10 @@ pub struct ViewSpec {
     pub kind: ViewKind,
     /// Ordered columns with logical pixel widths. The title is mandatory.
     pub columns: Vec<(Column, u16)>,
-    /// Case-insensitive substring of any visible cell.
+    /// Case-insensitive substring of visible text, numbers and dates.
     pub filter: String,
+    /// Optional exact decision or cell state, independent of presentation.
+    pub condition: Option<Condition>,
     /// Priority order and direction. True means descending.
     pub sort: Vec<(Column, bool)>,
     /// Primary grouping, applied before sort keys.
@@ -384,6 +443,7 @@ impl ViewSpec {
                 (Column::Decision, 130),
             ],
             filter: String::new(),
+            condition: None,
             sort: Vec::new(),
             group: None,
         }
@@ -404,6 +464,15 @@ impl ViewSpec {
                 valid(col) && (40..=2000).contains(&width) && columns.insert(col)
             })
             && columns.contains(&Column::Title)
+            && self.condition.is_none_or(|condition| {
+                columns.contains(&condition.column())
+                    && match condition {
+                        Condition::Cell(id, CellState::Check(_)) => fields
+                            .iter()
+                            .any(|f| f.id == id && f.spec.kind == FieldKind::Check),
+                        _ => true,
+                    }
+            })
             && self
                 .sort
                 .iter()
@@ -414,33 +483,42 @@ impl ViewSpec {
     /// Apply the saved filter, grouping and multi-key order to one project's rows.
     /// Sort the complete selection before slicing it for display.
     pub fn apply(&self, rows: &mut Vec<ResearchRow>, fields: &[Field], cells: &Cells) {
-        self.apply_with_labels(rows, fields, cells, |_, _| None);
-    }
-
-    /// Include localized display labels in the filter without changing saved values.
-    pub fn apply_with_labels(
-        &self,
-        rows: &mut Vec<ResearchRow>,
-        fields: &[Field],
-        cells: &Cells,
-        label: impl Fn(Column, &ResearchRow) -> Option<String>,
-    ) {
+        let shown_fields: BTreeMap<_, _> = fields
+            .iter()
+            .filter(|f| !f.spec.hidden)
+            .map(|f| (f.id, f.spec.kind))
+            .collect();
         let visible = |col: Column| match col {
-            Column::Field(id) => fields.iter().any(|f| f.id == id && !f.spec.hidden),
+            Column::Field(id) => shown_fields.contains_key(&id),
             _ => true,
         };
+        if let Some(condition) = self.condition {
+            // A hidden field cannot broaden the selection or leak an observation.
+            if !visible(condition.column()) || !self.is_valid(fields) {
+                rows.clear();
+                return;
+            }
+            rows.retain(|row| condition.matches(row, cells));
+        }
         let filter = self.filter.trim().to_lowercase();
         if !filter.is_empty() {
-            let columns: Vec<_> = self
+            let columns = self
                 .columns
                 .iter()
-                .map(|&(c, _)| c)
-                .filter(|&c| visible(c))
-                .collect();
+                .filter_map(|&(c, _)| match c {
+                    Column::Decision => None,
+                    Column::Field(id)
+                        if !visible(c) || shown_fields.get(&id) == Some(&FieldKind::Check) =>
+                    {
+                        None
+                    }
+                    _ => Some(c),
+                })
+                .collect::<Vec<_>>();
             rows.retain(|row| {
-                columns.iter().any(|c| {
-                    c.display(row, cells).to_lowercase().contains(&filter)
-                        || label(*c, row).is_some_and(|s| s.to_lowercase().contains(&filter))
+                columns.iter().any(|c| match *c {
+                    Column::Field(id) => matches!(cells.get(&(row.latest.report, id)), Some(Cell::Value(v)) if v.to_lowercase().contains(&filter)),
+                    _ => c.display(row, cells).to_lowercase().contains(&filter),
                 })
             });
         }

@@ -6,6 +6,7 @@ pub mod citation_sites;
 pub mod discovery;
 pub mod identity;
 mod kind;
+pub mod project;
 pub mod public_link;
 pub mod reconcile;
 pub mod relations;

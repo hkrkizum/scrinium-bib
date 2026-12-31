@@ -8,6 +8,7 @@ pub mod naming;
 mod research;
 mod review;
 mod search;
+mod snapshot;
 mod sort;
 mod trash;
 mod viewport;
@@ -23,6 +24,7 @@ pub use crate::review::ReviewStore;
 pub use crate::search::{
     BrowsePage, ReferenceSearch, SearchFilter, SearchPage, SearchRequest, SearchResults,
 };
+pub use crate::snapshot::ResearchSnapshotReader;
 pub use crate::sort::{SearchSort, SortColumn, SortDirection};
 pub use crate::trash::{TrashEntry, TrashError, TrashStore};
 pub use crate::viewport::{ListIndex, ListPdf, ListRow, ListScope, ListStore, PdfFilter};

@@ -22,6 +22,7 @@ mod research;
 mod review;
 mod schema;
 mod search;
+mod snapshot;
 mod sort;
 mod sort_keys;
 mod store;

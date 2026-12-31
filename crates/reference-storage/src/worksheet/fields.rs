@@ -113,10 +113,20 @@ pub(super) fn save(
     if !spec.is_valid() {
         return Err(Error::InvalidValue);
     }
-    if let Some(old) = previous
-        && (old.project != project || !read(tx, project)?.contains(old))
-    {
-        return Err(Error::Conflict);
+    if let Some(old) = previous {
+        let mut fields = read(tx, project)?;
+        let index = fields
+            .iter()
+            .position(|f| f == old)
+            .ok_or(Error::Conflict)?;
+        // Changing a checkbox to text must not invalidate a saved predicate.
+        if old.spec.kind != spec.kind {
+            let views = super::views::read(tx, project, &fields)?;
+            fields[index].spec = spec.clone();
+            if views.iter().any(|v| !v.spec.is_valid(&fields)) {
+                return Err(Error::InvalidValue);
+            }
+        }
     }
     let exists = tx
         .prepare_cached("SELECT 1 FROM research_fields WHERE project_id=?1 AND name=?2 AND id!=?3")

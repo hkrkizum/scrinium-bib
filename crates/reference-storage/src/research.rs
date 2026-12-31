@@ -3,12 +3,14 @@
 use reference_application::{ResearchError, ResearchStore};
 use reference_domain::{
     ReferenceId,
+    project::ContentStamps,
     research::{
         Assessment, Decision, ProjectId, ProjectSpec, ReportId, ResearchAction, ResearchEvent,
         ResearchProject, ResearchRow,
     },
 };
-use rusqlite::{Connection, OptionalExtension, Row, Transaction};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params_from_iter};
+use sha2::{Digest, Sha256};
 
 use crate::{SqliteStore, StorageError, migration::check_schema};
 
@@ -174,7 +176,104 @@ pub(super) fn enroll_in(
     Ok(count)
 }
 
+pub(super) fn project_row(row: &Row<'_>) -> crate::Result<ResearchProject> {
+    let spec = ProjectSpec::new(&row.get::<_, String>(1)?, &row.get::<_, String>(2)?)
+        .ok_or(StorageError::InvalidField("research project"))?;
+    Ok(ResearchProject {
+        id: ProjectId(row.get(0)?),
+        spec,
+    })
+}
+
+pub(super) fn members_in(
+    db: &Connection,
+    project: ProjectId,
+    after: Option<ReportId>,
+    limit: u32,
+) -> Result<Vec<ResearchRow>> {
+    // Token order supports keyset pagination over the project index. The
+    // empty BLOB sorts before every valid token, including sixteen zeroes.
+    let mut sql = db
+        .prepare_cached(
+            "SELECT e.*,w.id,w.title,w.year FROM research_events e
+                 JOIN citation_ids c ON c.token=e.token
+                 JOIN works w ON w.id=c.work_id
+                 WHERE e.project_id=?1 AND e.token>?2 AND e.action!='remove'
+                   AND e.seq=(SELECT max(seq) FROM research_events
+                              WHERE project_id=?1 AND token=e.token)
+                   AND NOT EXISTS(SELECT 1 FROM trash WHERE work_id=w.id)
+                 ORDER BY e.token LIMIT ?3",
+        )
+        .map_err(storage)?;
+    let start = after.as_ref().map_or(&[][..], |id| &id.0[..]);
+    let mut rows = sql.query((project.0, start, limit)).map_err(storage)?;
+    let mut result = Vec::new();
+    while let Some(row) = rows.next().map_err(storage)? {
+        result.push(ResearchRow {
+            latest: event(row)?,
+            work: ReferenceId(row.get("id").map_err(storage)?),
+            title: row.get("title").map_err(storage)?,
+            year: row.get("year").map_err(storage)?,
+        });
+    }
+    Ok(result)
+}
+
+// Hash one canonical, ordered representation per report. Do not retain the
+// abstracts in the project or confuse a new enrollment with an old one.
+pub(super) fn content(
+    db: &Connection,
+    project: ProjectId,
+    reports: &[ReportId],
+) -> Result<ContentStamps> {
+    let mut stamps = ContentStamps::new();
+    for page in reports.chunks(500) {
+        let marks = std::iter::repeat_n("?", page.len())
+            .collect::<Vec<_>>()
+            .join(",");
+        let mut sql = db.prepare_cached(&format!(
+            "SELECT e.token, json_array(
+                e.seq, (SELECT max(id) FROM review_decisions WHERE first=e.seq),
+                w.kind, w.title, w.year, w.container_title, w.doi, d.pmid, d.abstract_text,
+                (SELECT json_group_array(json_array(family, given_name, organization) ORDER BY position)
+                 FROM authors WHERE work_id=w.id),
+                (SELECT json_group_array(json_array(name, value, author) ORDER BY position)
+                 FROM work_metadata WHERE work_id=w.id))
+             FROM research_events e
+             JOIN citation_ids c ON c.token=e.token
+             JOIN works w ON w.id=c.work_id
+             LEFT JOIN work_details d ON d.work_id=w.id
+             WHERE e.project_id=?1 AND e.token IN ({marks}) AND e.action!='remove'
+               AND e.seq=(SELECT max(seq) FROM research_events WHERE project_id=?1 AND token=e.token)
+               AND NOT EXISTS(SELECT 1 FROM trash WHERE work_id=w.id)"
+        )).map_err(storage)?;
+        let params = std::iter::once(project.0).chain(page.iter().map(|id| id.0));
+        let mut rows = sql.query(params_from_iter(params)).map_err(storage)?;
+        while let Some(row) = rows.next().map_err(storage)? {
+            let report = ReportId(row.get(0).map_err(storage)?);
+            let input: String = row.get(1).map_err(storage)?;
+            stamps.insert(report, Sha256::digest(input.as_bytes()).into());
+        }
+    }
+    Ok(stamps)
+}
+
+#[cfg(test)]
+pub(super) fn verify_content(
+    db: &Connection,
+    project: ProjectId,
+    expected: &ContentStamps,
+) -> Result<()> {
+    let reports = expected.keys().copied().collect::<Vec<_>>();
+    if reports.is_empty() || content(db, project, &reports)? != *expected {
+        return Err(Error::Conflict);
+    }
+    Ok(())
+}
+
 impl ResearchStore for SqliteStore {
+    type Error = StorageError;
+
     fn create_project(&mut self, spec: ProjectSpec) -> Result<ResearchProject> {
         write(self, |tx| create_in(tx, spec))
     }
@@ -186,12 +285,7 @@ impl ResearchStore for SqliteStore {
         let mut rows = sql.query([])?;
         let mut result = Vec::new();
         while let Some(row) = rows.next()? {
-            let spec = ProjectSpec::new(&row.get::<_, String>(1)?, &row.get::<_, String>(2)?)
-                .ok_or(StorageError::InvalidField("research project"))?;
-            result.push(ResearchProject {
-                id: ProjectId(row.get(0)?),
-                spec,
-            });
+            result.push(project_row(row)?);
         }
         Ok(result)
     }
@@ -211,32 +305,7 @@ impl ResearchStore for SqliteStore {
         }
         let tx = self.db.unchecked_transaction().map_err(storage)?;
         project_exists(&tx, project)?;
-        // Token order supports keyset pagination over the project index. The
-        // empty BLOB sorts before every valid token, including sixteen zeroes.
-        let mut sql = tx
-            .prepare_cached(
-                "SELECT e.*,w.id,w.title,w.year FROM research_events e
-                 JOIN citation_ids c ON c.token=e.token
-                 JOIN works w ON w.id=c.work_id
-                 WHERE e.project_id=?1 AND e.token>?2 AND e.action!='remove'
-                   AND e.seq=(SELECT max(seq) FROM research_events
-                              WHERE project_id=?1 AND token=e.token)
-                   AND NOT EXISTS(SELECT 1 FROM trash WHERE work_id=w.id)
-                 ORDER BY e.token LIMIT ?3",
-            )
-            .map_err(storage)?;
-        let start = after.as_ref().map_or(&[][..], |id| &id.0[..]);
-        let mut rows = sql.query((project.0, start, limit)).map_err(storage)?;
-        let mut result = Vec::new();
-        while let Some(row) = rows.next().map_err(storage)? {
-            result.push(ResearchRow {
-                latest: event(row)?,
-                work: ReferenceId(row.get("id").map_err(storage)?),
-                title: row.get("title").map_err(storage)?,
-                year: row.get("year").map_err(storage)?,
-            });
-        }
-        Ok(result)
+        members_in(&tx, project, after, limit)
     }
 
     fn revise(

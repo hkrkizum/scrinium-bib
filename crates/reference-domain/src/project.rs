@@ -1,0 +1,148 @@
+//! The active report set and its project-local review and worksheet.
+//! History can mention inactive reports but cannot make them current again.
+use crate::{
+    research::{ReportId, ResearchAction, ResearchProject, ResearchRow},
+    review::{Flow, Review},
+    worksheet::{Cell, Cells, Field, Revisions, View, ViewSpec},
+};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Deref,
+};
+
+/// Fingerprints of the bibliography and current decisions used by an analysis.
+pub type ContentStamps = BTreeMap<ReportId, [u8; 32]>;
+
+/// A single coherent read, before checking project ownership and identity.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectData {
+    /// Project identity and objective at the time of the read.
+    pub project: ResearchProject,
+    /// One latest active event for each report, ordered by immutable ID.
+    pub rows: Vec<ResearchRow>,
+    /// All definitions, including hidden fields.
+    pub fields: Vec<Field>,
+    /// Saved layouts, in creation order.
+    pub views: Vec<View>,
+    /// Sparse observations of active reports.
+    pub cells: Cells,
+    /// Revisions for observations and previously cleared cells.
+    pub revisions: Revisions,
+    /// All search records and full-text decisions, including past memberships.
+    pub review: Review,
+    /// Inputs for detecting stale results without retaining every abstract.
+    pub content: ContentStamps,
+}
+
+/// An immutable, validated project. Read access never grants permission to write.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResearchSnapshot(ProjectData);
+
+impl Deref for ResearchSnapshot {
+    type Target = ProjectData;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+/// The scope is explicit even when the caller supplies no list of report IDs.
+#[derive(Clone, Copy, Debug)]
+pub enum ProjectScope<'a> {
+    /// Every active report in this project.
+    All,
+    /// The complete filtered and sorted view, before pagination.
+    Visible(&'a ViewSpec),
+    /// Passed title and abstract screening.
+    Included,
+    /// Included at full-text review under the current first decision.
+    Final,
+}
+
+impl ResearchSnapshot {
+    /// Reject mixed projects, duplicate identities, detached observations and
+    /// incomplete revision data before any report is offered to a caller.
+    pub fn new(data: ProjectData) -> Option<Self> {
+        let project = data.project.id;
+        let mut works = BTreeSet::new();
+        if !data
+            .content
+            .keys()
+            .copied()
+            .eq(data.rows.iter().map(|r| r.latest.report))
+            || data.rows.iter().any(|r| {
+                r.latest.project != project
+                    || r.latest.action == ResearchAction::Removed
+                    || !works.insert(r.work)
+            })
+        {
+            return None;
+        }
+        let mut fields = BTreeMap::new();
+        let mut views = BTreeSet::new();
+        if data.fields.iter().any(|f| {
+            f.project != project || !f.spec.is_valid() || fields.insert(f.id, &f.spec).is_some()
+        }) || data
+            .views
+            .iter()
+            .any(|v| v.project != project || !views.insert(v.id) || !v.spec.is_valid(&data.fields))
+        {
+            return None;
+        }
+        if data.revisions.iter().any(|((report, field), revision)| {
+            *revision <= 0 || !data.content.contains_key(report) || !fields.contains_key(field)
+        }) || data.cells.iter().any(|(key, value)| {
+            *value == Cell::Empty
+                || !data.revisions.contains_key(key)
+                || !fields.get(&key.1).is_some_and(|f| f.accepts(value))
+        }) {
+            return None;
+        }
+        Some(Self(data))
+    }
+
+    /// Project-wide PRISMA, independent of filters, grouping or page position.
+    pub fn flow(&self) -> Flow {
+        self.review.flow(&self.rows)
+    }
+
+    /// Intersect the scope with optional allowed IDs. An explicit empty list
+    /// never falls back to all reports. Unknown and inactive IDs cannot enter.
+    pub fn select(
+        &self,
+        scope: ProjectScope<'_>,
+        allowed: Option<&[ReportId]>,
+    ) -> Vec<ResearchRow> {
+        let allowed = allowed.map(|ids| ids.iter().copied().collect::<BTreeSet<_>>());
+        let selected = match scope {
+            ProjectScope::Included => Some(self.flow().sought),
+            ProjectScope::Final => Some(self.flow().included),
+            _ => None,
+        };
+        // Flow follows report order, so both sorted selections support lookup by ID.
+        let mut rows: Vec<_> = self
+            .rows
+            .iter()
+            .filter(|r| {
+                let id = r.latest.report;
+                allowed.as_ref().is_none_or(|ids| ids.contains(&id))
+                    && selected
+                        .as_ref()
+                        .is_none_or(|ids| ids.binary_search(&id).is_ok())
+            })
+            .cloned()
+            .collect();
+        if let ProjectScope::Visible(spec) = scope {
+            if !spec.is_valid(&self.fields) {
+                return Vec::new();
+            }
+            spec.apply(&mut rows, &self.fields, &self.cells);
+        }
+        rows
+    }
+
+    /// Rows used by every layout, including analysis and distribution views.
+    pub fn visible(&self, spec: &ViewSpec) -> Vec<ResearchRow> {
+        self.select(ProjectScope::Visible(spec), None)
+    }
+}

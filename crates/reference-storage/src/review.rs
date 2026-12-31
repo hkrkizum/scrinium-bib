@@ -114,23 +114,27 @@ fn identify(db: &Connection, project: ProjectId, reports: &[ReportId]) -> Result
     Ok(records)
 }
 
+pub(super) fn review_in(db: &Connection, project: ProjectId) -> Result<Review> {
+    let batches = batches(db, project)?;
+    let mut sql = db
+        .prepare_cached(
+            "SELECT d.*,e.token FROM research_events e JOIN review_decisions d ON d.first=e.seq
+             WHERE e.project_id=?1 ORDER BY d.id",
+        )
+        .map_err(storage)?;
+    let mut rows = sql.query([project.0]).map_err(storage)?;
+    let mut history = Vec::new();
+    while let Some(row) = rows.next().map_err(storage)? {
+        history.push(event(row, ReportId(row.get("token").map_err(storage)?))?);
+    }
+    Ok(Review { batches, history })
+}
+
 impl ReviewStore for SqliteStore {
     fn review(&self, project: ProjectId) -> Result<Review> {
         let tx = self.db.unchecked_transaction().map_err(storage)?;
         project_exists(&tx, project)?;
-        let batches = batches(&tx, project)?;
-        let mut sql = tx
-            .prepare_cached(
-                "SELECT d.*,e.token FROM research_events e JOIN review_decisions d ON d.first=e.seq
-             WHERE e.project_id=?1 ORDER BY d.id",
-            )
-            .map_err(storage)?;
-        let mut rows = sql.query([project.0]).map_err(storage)?;
-        let mut history = Vec::new();
-        while let Some(row) = rows.next().map_err(storage)? {
-            history.push(event(row, ReportId(row.get("token").map_err(storage)?))?);
-        }
-        Ok(Review { batches, history })
+        review_in(&tx, project)
     }
 
     fn record_batch(

@@ -4,7 +4,7 @@ use reference_domain::research::{
 };
 use thiserror::Error;
 
-use crate::library::{Library, ReferenceStore};
+use crate::library::Library;
 
 /// Failures a research client can display without parsing database errors.
 #[derive(Debug, Error)]
@@ -33,7 +33,10 @@ pub enum ResearchError<E> {
 }
 
 /// Persistence boundary for research operations within one library.
-pub trait ResearchStore: ReferenceStore {
+pub trait ResearchStore {
+    /// Failure reported by this project store.
+    type Error: std::error::Error + 'static;
+
     /// Insert a validated project and return its persistent identity.
     fn create_project(
         &mut self,

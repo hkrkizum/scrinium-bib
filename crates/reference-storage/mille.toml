@@ -309,12 +309,17 @@ name            = "duplicate-tests"
 paths           = ["src/duplicates/tests.rs"]
 
 [[layers]]
-allow           = ["migration", "store", "writers"]
+allow = ["migration", "store", "writers"]
 dependency_mode = "opt-in"
-external_allow  = ["reference_application", "reference_domain", "rusqlite"]
-external_mode   = "opt-in"
-name            = "research"
-paths           = ["src/research.rs"]
+external_allow = [
+  "reference_application",
+  "reference_domain",
+  "rusqlite",
+  "sha2",
+]
+external_mode = "opt-in"
+name = "research"
+paths = ["src/research.rs"]
 
 [[layers]]
 allow = ["attachments", "pdf_index", "research", "store"]
@@ -368,3 +373,16 @@ external_allow  = ["rusqlite", "sha2", "tempfile"]
 external_mode   = "opt-in"
 name            = "vectors"
 paths           = ["src/vectors.rs"]
+
+[[layers]]
+allow = ["research", "review", "store", "worksheet"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_application",
+  "reference_domain",
+  "rusqlite",
+  "tempfile",
+]
+external_mode = "opt-in"
+name = "snapshot"
+paths = ["src/snapshot.rs"]

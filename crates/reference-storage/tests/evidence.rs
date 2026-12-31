@@ -3,7 +3,7 @@ mod support;
 use reference_application::Library;
 use reference_domain::{
     research::{ProjectSpec, ReportId},
-    worksheet::{Cell, Evidence, FieldKind, FieldSpec},
+    worksheet::{Cell, Evidence, FieldKind, FieldSpec, Observation},
 };
 use reference_storage::{
     AttachmentMode as Mode, AttachmentRole as Role, PdfState as State, SqliteStore,
@@ -108,7 +108,8 @@ fn at03_quoted_value_is_atomic_project_local_and_survives_index_replacement() ->
         ..selection.clone()
     };
     let mut stale = Library::new(SqliteStore::open_existing(&path)?);
-    let observed = stale.research_observation(member, field)?;
+    let before = stale.research_snapshot(trial.id)?;
+    let observed = Observation::read(&before.cells, &before.revisions, member.report, field.id);
     assert_eq!(stale.research_evidence(member)?.len(), 1);
     lib.save_research_evidence(member, field, &observed, n.clone(), manual.clone())?;
     assert!(matches!(
@@ -118,6 +119,9 @@ fn at03_quoted_value_is_atomic_project_local_and_survives_index_replacement() ->
     let latest = lib.research_observation(member, field)?;
     assert_eq!(latest.value, observed.value);
     assert!(latest.revision > observed.revision);
+    let after = lib.research_snapshot(trial.id)?;
+    assert_eq!(before.cells, after.cells);
+    assert_eq!(after.revisions[&(member.report, field.id)], latest.revision);
     for attempted in [Cell::Value("121".into()), Cell::Empty] {
         assert!(matches!(
             stale.set_research_cell(member, field, &observed, attempted),
@@ -276,6 +280,9 @@ fn clearing_and_recreating_the_same_value_cannot_revive_an_old_edit() -> TestRes
     let cleared = writer.research_observation(member, field)?;
     assert_eq!(cleared.value, Cell::Empty);
     assert!(cleared.revision > saved.revision);
+    let snapshot = other.research_snapshot(project.id)?;
+    assert!(snapshot.cells.is_empty());
+    assert_eq!(snapshot.revisions[&(report, field.id)], cleared.revision);
     assert!(matches!(
         other.set_research_cell(member, field, &initial, value.clone()),
         Err(reference_application::ResearchError::Conflict)
@@ -286,6 +293,13 @@ fn clearing_and_recreating_the_same_value_cannot_revive_an_old_edit() -> TestRes
     assert!(recreated.revision > cleared.revision);
     assert!(matches!(
         other.set_research_cell(member, field, &saved, Cell::Empty),
+        Err(reference_application::ResearchError::Conflict)
+    ));
+    writer.set_research_cell(member, field, &recreated, Cell::Missing)?;
+    let missing = writer.research_observation(member, field)?;
+    writer.set_research_cell(member, field, &missing, value.clone())?;
+    assert!(matches!(
+        other.set_research_cell(member, field, &recreated, Cell::Empty),
         Err(reference_application::ResearchError::Conflict)
     ));
     assert_eq!(

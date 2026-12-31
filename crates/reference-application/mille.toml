@@ -27,6 +27,7 @@ allow = [
   "research",
   "review",
   "search",
+  "snapshot",
   "sort",
   "trash",
   "viewport",
@@ -117,3 +118,11 @@ external_allow  = ["reference_domain"]
 external_mode   = "opt-in"
 name            = "appraisal"
 paths           = ["src/appraisal.rs"]
+
+[[layers]]
+allow           = ["library", "research"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain"]
+external_mode   = "opt-in"
+name            = "snapshot"
+paths           = ["src/snapshot.rs"]
