@@ -20,7 +20,7 @@ name            = "labels"
 paths           = ["src/labels.rs"]
 
 [[layers]]
-allow           = ["labels", "library", "search", "sort", "trash", "viewport"]
+allow           = ["labels", "library", "research", "search", "sort", "trash", "viewport"]
 dependency_mode = "opt-in"
 external_allow  = []
 external_mode   = "opt-in"
@@ -74,3 +74,11 @@ external_allow  = ["reference_domain", "sha2", "unicode_normalization"]
 external_mode   = "opt-in"
 name            = "naming"
 paths           = ["src/naming.rs"]
+
+[[layers]]
+allow           = ["library"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain", "thiserror"]
+external_mode   = "opt-in"
+name            = "research"
+paths           = ["src/research.rs"]

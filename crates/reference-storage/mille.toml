@@ -306,3 +306,11 @@ external_allow  = ["rusqlite", "tempfile"]
 external_mode   = "opt-in"
 name            = "duplicate-tests"
 paths           = ["src/duplicates/tests.rs"]
+
+[[layers]]
+allow           = ["migration", "store", "writers"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_application", "reference_domain", "rusqlite"]
+external_mode   = "opt-in"
+name            = "research"
+paths           = ["src/research.rs"]

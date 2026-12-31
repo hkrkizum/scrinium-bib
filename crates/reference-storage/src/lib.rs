@@ -16,6 +16,7 @@ mod migration;
 pub mod naming;
 mod predicates;
 mod records;
+mod research;
 mod schema;
 mod search;
 mod sort;
