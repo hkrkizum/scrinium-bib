@@ -112,6 +112,7 @@ date-hint	Date (YYYY-MM-DD)
 ref-hint	Permanent citation ID or pick from the first 100 candidates below
 url-hint	URL (https:// or http://)
 multi-hint	Toggle the options or enter a comma-separated list
+cell-conflict	The value or its evidence changed. Your draft is still here. Review the latest version before saving.
 current	Current value
 yes	Yes
 no	No
@@ -122,7 +123,9 @@ missing	Missing
 layout	View settings
 new-layout	Add view
 view-name	View name
-filter	Filter (contains in visible columns)
+filter	Text in visible columns
+filter-state	State filter
+filter-hint	Click State filter to cycle through decisions or field states and back to off. One state can be combined with the text filter.
 filtered	Filtered
 no-matches	No matches. Change the filter in view settings.
 arrange-hint	Move columns up or down and adjust widths with + and -. Click Sort in priority order to cycle ascending, descending and off.

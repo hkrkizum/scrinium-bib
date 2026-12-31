@@ -176,7 +176,10 @@ impl Desk {
                                 return d.run(Operation::Add(ids), cx);
                             }
                             if let Some(spec) = ProjectSpec::new(&d.value(0, cx), &d.value(1, cx)) {
-                                d.run(Operation::Create(spec, d.starter, ids), cx);
+                                d.run(
+                                    Operation::Create(spec, STARTERS[d.starter].definitions(), ids),
+                                    cx,
+                                );
                             } else {
                                 d.fail(t("invalid"), cx);
                             }

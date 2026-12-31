@@ -1,6 +1,7 @@
 //! Project-local definition and cell forms. Validation also runs in SQLite's
 //! writer transaction, including values from reports detached since preview.
 use super::*;
+use reference_domain::worksheet::Observation;
 
 const KINDS: [(FieldKind, &str); 8] = [
     (FieldKind::Text, "text"),
@@ -30,18 +31,26 @@ pub(super) struct Definition {
 pub(super) struct Edit {
     pub event: ResearchEvent,
     pub field: Field,
-    pub previous: Cell,
+    pub previous: Observation,
     title: String,
 }
 
 impl Edit {
-    pub(super) fn new(row: &ResearchRow, field: &Field, previous: Cell) -> Self {
+    pub(super) fn new(row: &ResearchRow, field: &Field, book: &Book) -> Self {
         Self {
             event: row.latest.clone(),
             title: row.title.clone(),
             field: field.clone(),
-            previous,
+            previous: Observation::read(&book.cells, &book.revisions, row.latest.report, field.id),
         }
+    }
+
+    pub(super) fn request(&self) -> Box<data::CellEdit> {
+        Box::new(data::CellEdit {
+            event: self.event.clone(),
+            field: self.field.clone(),
+            previous: self.previous.clone(),
+        })
     }
 }
 
@@ -242,7 +251,7 @@ impl Desk {
     }
 
     pub(super) fn edit_cell(&mut self, edit: Edit, w: &mut Window, cx: &mut Context<Self>) {
-        let raw = match &edit.previous {
+        let raw = match &edit.previous.value {
             Cell::Value(s) => s.clone(),
             _ => String::new(),
         };
@@ -256,12 +265,12 @@ impl Desk {
         if !edit.field.spec.accepts(&value) {
             return self.fail(t("invalid"), cx);
         }
-        self.run(Operation::Cell(edit.clone(), value), cx);
+        self.run(Operation::Cell(edit.request(), value, None), cx);
     }
 
     pub(super) fn value_form(&self, edit: &Edit, cx: &Context<Self>) -> Div {
         let spec = &edit.field.spec;
-        let current = match &edit.previous {
+        let current = match &edit.previous.value {
             Cell::Empty => t("empty"),
             Cell::Missing => t("missing"),
             Cell::NotApplicable => t("na"),

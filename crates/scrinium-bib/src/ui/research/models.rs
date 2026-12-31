@@ -1,7 +1,6 @@
 //! Per-library model selection. Test local weights before changing the active index.
 use super::*;
 use crate::services::semantic::{self, Model, Probe};
-use reference_storage::vectors::Cache;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -31,6 +30,8 @@ pub(super) struct Panel {
     choice: usize,
     pdf: bool,
     active: String,
+    loading: bool,
+    unavailable: bool,
     preview: Option<Preview>,
     confirm: bool,
     running: String,
@@ -47,41 +48,63 @@ enum Step {
 
 enum Update {
     Preview(Box<Preview>),
-    Done(String),
+    Done(String, Result<String, String>),
 }
 
 impl Desk {
     pub(super) fn model_settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let mut panel = Panel::default();
-        let mut path = String::new();
-        let mut threads = "1".to_owned();
-        let mut batch = "1".to_owned();
-        let current = semantic::active(&self.path);
-        if let Ok(Some(m)) = &current {
-            panel.active = m.label();
-            if let Some(base) = m.model.parent() {
-                let preset = (0..4).find(|&i| {
-                    Model::preset(i, base).is_ok_and(|p| p.generation() == m.generation())
-                });
-                panel.choice = preset.unwrap_or(4);
-                path = if preset.is_some() {
-                    base.display().to_string()
-                } else {
-                    String::new()
-                };
-            }
-            threads = m.threads.to_string();
-            batch = m.batch.to_string();
-        }
         self.form(
-            Mode::Models(Box::new(panel)),
-            &[&path, &threads, &batch],
+            Mode::Models(Box::new(Panel {
+                loading: true,
+                ..Default::default()
+            })),
+            &["", "1", "1"],
             w,
             cx,
         );
-        if let Err(e) = current {
-            self.fail(&e, cx);
-        }
+        let field = self.inputs[0].clone();
+        let path = self.path.clone();
+        let task = cx.background_spawn(async move {
+            let mut panel = Panel::default();
+            let mut path_text = String::new();
+            let mut threads = "1".to_owned();
+            let mut batch = "1".to_owned();
+            let current = semantic::active(&path);
+            if let Ok(Some(m)) = &current {
+                panel.active = m.label();
+                if let Some(base) = m.model.parent() {
+                    let preset = (0..4).find(|&i| {
+                        Model::preset(i, base).is_ok_and(|p| p.generation() == m.generation())
+                    });
+                    panel.choice = preset.unwrap_or(4);
+                    if preset.is_some() {
+                        path_text = base.display().to_string();
+                    }
+                }
+                threads = m.threads.to_string();
+                batch = m.batch.to_string();
+            }
+            panel.unavailable = current.is_err();
+            (panel, [path_text, threads, batch], current.err())
+        });
+        cx.spawn_in(w, async move |desk, cx| {
+            let (panel, values, error) = task.await;
+            // A late read cannot replace another form, even a reopened model panel.
+            let _ = desk.update_in(cx, |d, w, cx| {
+                if d.inputs.first() != Some(&field) || !matches!(d.mode, Mode::Models(_)) {
+                    return;
+                }
+                d.mode = Mode::Models(Box::new(panel));
+                for (input, value) in d.inputs.iter().zip(values) {
+                    input.update(cx, |i, cx| i.set_value(value, w, cx));
+                }
+                if let Some(e) = error {
+                    d.fail(&e, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn model_picker(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -155,29 +178,25 @@ impl Desk {
         }
         let (tx, rx) = async_channel::bounded(1);
         let task = cx.background_spawn(async move {
-            let cache = || Cache::open(&path).map_err(|e| e.to_string());
-            match step {
-                Step::Disable => cache()?.disable().map_err(|e| e.to_string())?,
-                Step::Clear => cache()?.clear().map_err(|e| e.to_string())?,
+            let done = |message| {
+                Update::Done(
+                    message,
+                    semantic::active(&path).map(|m| m.map(|m| m.label()).unwrap_or_default()),
+                )
+            };
+            let change = match step {
+                Step::Disable => semantic::Change::Disable,
+                Step::Clear => semantic::Change::Clear,
                 Step::Discard => {
-                    let m = checked.ok_or(t("model-first"))?;
-                    let generation = m.generation()?;
-                    let mut store = cache()?;
-                    if store
-                        .active_generation()
-                        .map_err(|e| e.to_string())?
-                        .as_ref()
-                        == Some(&generation)
-                    {
-                        return Err(t("model-protect").to_owned());
-                    }
-                    store.discard(&generation).map_err(|e| e.to_string())?;
+                    semantic::Change::Discard(checked.ok_or(t("model-first"))?.generation()?)
                 }
                 Step::Try | Step::Install => {
-                    let ids = finding::resolve(&path, &query, None, false)?;
+                    let ids = semantic::literal::resolve(&path, &query, None, false)
+                        .map_err(indexing::explain)?;
                     let m = selection.resolve()?;
                     if step == Step::Try {
-                        let probe = semantic::prepare(&path, &m, &ids, selection.pdf, &stop)?;
+                        let probe = semantic::prepare(&path, &m, &ids, selection.pdf, &stop)
+                            .map_err(indexing::explain)?;
                         return Ok(Update::Preview(Box::new(Preview {
                             inputs: selection,
                             model: m,
@@ -190,9 +209,10 @@ impl Desk {
                     let stats =
                         semantic::install(&path, &m, &ids, selection.pdf, &stop, |n, total| {
                             // The renderer can skip progress updates between frames.
-                            let _ = tx.try_send(format!("{}  {n} / {total}", t("vector-progress")));
-                        })?;
-                    return Ok(Update::Done(format!(
+                            let _ = tx.try_send(indexing::progress(n, total));
+                        })
+                        .map_err(indexing::explain)?;
+                    return Ok(done(format!(
                         "{}  {}  {} / {}",
                         t("saved"),
                         t("reuse"),
@@ -200,8 +220,9 @@ impl Desk {
                         stats.total
                     )));
                 }
-            }
-            Ok::<_, String>(Update::Done(t("saved").into()))
+            };
+            semantic::change(&path, change).map_err(indexing::explain)?;
+            Ok::<_, String>(done(t("saved").into()))
         });
         cx.spawn(async move |desk, cx| {
             while let Ok(label) = rx.recv().await {
@@ -232,11 +253,12 @@ impl Desk {
                     Err(_) if interrupted => d.error = t("model-stopped").into(),
                     Err(e) => d.error = e,
                     Ok(Update::Preview(p)) => panel.preview = Some(*p),
-                    Ok(Update::Done(msg)) => {
+                    Ok(Update::Done(msg, current)) => {
                         panel.preview = None;
                         d.data.message = msg;
-                        match semantic::active(&d.path) {
-                            Ok(m) => panel.active = m.map(|m| m.label()).unwrap_or_default(),
+                        panel.unavailable = current.is_err();
+                        match current {
+                            Ok(label) => panel.active = label,
                             Err(e) => d.error = e,
                         }
                     }
@@ -260,7 +282,16 @@ impl Panel {
         }
     }
     pub(super) fn render(&self, d: &Desk, cx: &Context<Desk>) -> Div {
-        let active = if self.active.is_empty() {
+        if self.loading {
+            return v_flex()
+                .gap_2()
+                .child(heading(t("models")))
+                .child(muted(t("busy")))
+                .child(back(cx));
+        }
+        let active = if self.unavailable {
+            t("model-unknown")
+        } else if self.active.is_empty() {
             t("model-none")
         } else {
             &self.active

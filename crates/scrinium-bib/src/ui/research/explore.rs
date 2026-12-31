@@ -6,6 +6,8 @@ mod tests;
 mod theme;
 
 use super::*;
+use crate::contracts::research::{ModelSelection, Proposal};
+use crate::services::research::ScopeStamp;
 use crate::services::semantic::atlas::{self, Job, Output, Space};
 use reference_domain::{
     analysis::{Label, Point},
@@ -34,6 +36,7 @@ pub(super) fn draft_analysis(source: Option<&ViewSpec>, kind: ViewKind) -> ViewS
 pub(super) struct Panel {
     pub quick: Option<ViewKind>,
     ticket: Arc<()>,
+    source: Option<(ScopeStamp, ModelSelection)>,
     result: Option<Result<Output, String>>,
     positions: HashMap<ReferenceId, usize>,
     focus: Option<usize>,
@@ -51,6 +54,7 @@ impl Default for Panel {
         Self {
             quick: None,
             ticket: Arc::new(()),
+            source: None,
             result: None,
             positions: HashMap::new(),
             focus: None,
@@ -154,6 +158,7 @@ impl Desk {
         let p = &mut self.atlas;
         p.ticket = Arc::new(());
         p.result = None;
+        p.source = None;
         p.page = 0;
         p.focus = None;
         p.group = None;
@@ -175,21 +180,23 @@ impl Desk {
             },
             _ => return,
         };
-        let stamp = finding::ScopeStamp::capture(book, true);
+        let stamp = ScopeStamp::capture(book, true);
         let ids = self.rows.iter().map(|r| r.work).collect::<Vec<_>>();
         p.positions = ids.iter().enumerate().map(|(i, &id)| (id, i)).collect();
         let ticket = Arc::downgrade(&p.ticket);
         let lexical = p.lexical;
         let path = self.path.clone();
         let task = cx.background_spawn(async move {
-            stamp.verify(&path)?;
+            stamp.verify(&path).map_err(data::explain)?;
             if ticket.strong_count() == 0 {
                 return Err(t("stale").to_string());
             }
+            let model = ModelSelection::capture(&path, lexical).map_err(data::explain)?;
             let result =
                 atlas::compute(&path, &ids, job, lexical).map_err(|_| t("db-error").to_string())?;
-            stamp.verify(&path)?;
-            Ok(result)
+            stamp.verify(&path).map_err(data::explain)?;
+            model.verify(&path).map_err(data::explain)?;
+            Ok((result, stamp, model))
         });
         let ticket = Arc::downgrade(&p.ticket);
         cx.spawn(async move |desk, cx| {
@@ -202,7 +209,10 @@ impl Desk {
                 d.atlas.result = Some(if d.chosen_ids(cx).is_none() {
                     Err(t("library-changed").into())
                 } else {
-                    result
+                    result.map(|(result, stamp, model)| {
+                        d.atlas.source = Some((stamp, model));
+                        result
+                    })
                 });
                 cx.notify();
             });

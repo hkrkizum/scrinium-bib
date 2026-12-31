@@ -1,6 +1,7 @@
 //! A research window is pinned to one library. It never publishes citations.
 mod appraisal;
 mod batches;
+mod browse;
 mod dashboard;
 mod data;
 mod editor;
@@ -8,11 +9,13 @@ mod explore;
 mod extraction;
 mod finding;
 mod gallery;
+mod gallery_state;
 mod grid;
 mod indexing;
 mod layout_editor;
 mod models;
-mod pages;
+mod projection;
+use crate::services::research::pages;
 mod screening;
 use self::editor::{Definition, Edit};
 use self::layout_editor::Layout;
@@ -51,9 +54,8 @@ use reference_domain::{
         Assessment, Decision, ProjectId, ProjectSpec, ReportId, ResearchAction, ResearchEvent,
         ResearchProject, ResearchRow,
     },
-    worksheet::{Cells, Column, Field, FieldId, FieldKind, FieldSpec, View, ViewKind, ViewSpec},
+    worksheet::{Column, Field, FieldId, FieldKind, FieldSpec, View, ViewKind, ViewSpec},
 };
-use reference_storage::SqliteStore;
 use scrinium_model::{candidate, review_list};
 use std::{collections::BTreeSet, path::PathBuf};
 
@@ -88,7 +90,7 @@ struct Desk {
     owner: WeakEntity<LibraryView>,
     data: Catalog,
     mode: Mode,
-    gallery: gallery::Gallery,
+    gallery: gallery_state::Gallery,
     atlas: explore::Panel,
     dash_summary: Option<dashboard::Dashboard>,
     search: finding::Search,

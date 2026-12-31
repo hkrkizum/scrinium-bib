@@ -1,108 +1,18 @@
 //! Gallery is a projection of the current page, never an independent selection.
 //! Decode one page at a time in the isolated PDF worker, after metadata arrives.
-mod catalog;
+use crate::services::research::catalog;
 
+use super::gallery_state::{Card, Cover, Job};
 use super::*;
 use crate::ui::viewer;
 use gpui::{RenderImage, img};
-use std::{
-    collections::{BTreeMap, VecDeque},
-    path::Path,
-    sync::Arc,
-};
-
-#[derive(Default)]
-pub(super) struct Gallery {
-    cards: BTreeMap<ReferenceId, Card>,
-    queue: VecDeque<Job>,
-    generation: u64,
-    rendering: bool,
-    stale: bool,
-    initialized: bool,
-}
-
-struct Job {
-    work: ReferenceId,
-    attachment: i64,
-    page: usize,
-}
-
-struct Card {
-    paper: catalog::Card,
-    cover: Cover,
-}
-
-enum Cover {
-    Status(&'static str),
-    Ready {
-        place: Box<Place>,
-        page: usize,
-        count: usize,
-        image: Arc<RenderImage>,
-    },
-}
-
-impl Cover {
-    fn discard(self, cx: &mut App) {
-        if let Self::Ready { image, .. } = self {
-            cx.drop_image(image, None);
-        }
-    }
-}
-
-impl Gallery {
-    fn clear(&mut self, cx: &mut App) {
-        self.generation = self.generation.wrapping_add(1);
-        self.queue.clear();
-        self.stale = false;
-        for card in std::mem::take(&mut self.cards).into_values() {
-            card.cover.discard(cx);
-        }
-        // Keep the busy slot reserved until the previous worker returns.
-    }
-
-    fn fill(&mut self, papers: Vec<catalog::Card>) {
-        for paper in papers {
-            let work = paper.work;
-            let state = match &paper.file {
-                None => "gallery-none",
-                Some(a) if a.missing => "gallery-missing",
-                Some(a) => {
-                    self.queue.push_back(Job {
-                        work,
-                        attachment: a.id,
-                        page: 1,
-                    });
-                    "gallery-loading"
-                }
-            };
-            self.cards.insert(
-                work,
-                Card {
-                    paper,
-                    cover: Cover::Status(state),
-                },
-            );
-        }
-    }
-}
+use std::{path::Path, sync::Arc};
 
 fn decode(path: &Path, job: &Job) -> Option<Cover> {
-    let db = SqliteStore::open_existing(path).ok()?;
-    let source = db.pdf_source(job.attachment).ok()?;
-    if source.attachment.work_id != job.work {
-        return None;
-    }
-    let bytes = db.pdf_bytes(&source).ok()?;
-    drop(db);
+    let (bytes, digest) = catalog::thumbnail(path, job.work, job.attachment)?;
     let (data, count) = viewer::thumbnail(&bytes, job.page).ok()?;
     Some(Cover::Ready {
-        place: Box::new(Place::thumbnail(
-            job.work,
-            job.attachment,
-            source.sha256?,
-            job.page,
-        )),
+        place: Box::new(Place::thumbnail(job.work, job.attachment, digest, job.page)),
         page: job.page,
         count,
         image: Arc::new(RenderImage::new([image::Frame::new(data)])),
@@ -124,8 +34,8 @@ impl Desk {
         let slice: Vec<_> = self
             .rows
             .iter()
-            .skip(self.page * grid::PAGE)
-            .take(grid::PAGE)
+            .skip(self.page * projection::PAGE)
+            .take(projection::PAGE)
             .map(|row| (row.work, row.latest.report))
             .collect();
         let task = cx.background_spawn(async move { catalog::load(&path, &slice) });

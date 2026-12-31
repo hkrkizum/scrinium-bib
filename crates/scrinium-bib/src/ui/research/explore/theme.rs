@@ -82,7 +82,7 @@ impl Desk {
             })))
             .child(filters);
         if let Some(Some(group)) = p.group {
-            let members = visible.clone();
+            let members: Vec<_> = visible.iter().map(|&i| self.rows[i].clone()).collect();
             body = body.child(
                 h_flex().child(
                     button("atlas-assign", t("atlas-assign"), cx, move |d, w, cx| {
@@ -125,14 +125,25 @@ impl Desk {
         let selected = a
             .members
             .iter()
-            .filter(|&&i| a.available(book, &self.rows[i]) && !a.skip.contains(&i))
-            .map(|&i| self.rows[i].latest.clone())
+            .filter(|r| a.available(book, r) && !a.skip.contains(&r.latest.report))
+            .map(|r| r.latest.clone())
             .collect::<Vec<_>>();
         if selected.is_empty() || label.is_empty() || (a.target.is_none() && name.is_empty()) {
             return self.fail(t("invalid"), cx);
         }
+        let Some((source, model)) = &self.atlas.source else {
+            return self.fail(t("stale"), cx);
+        };
         self.run(
-            Operation::Theme(a.target.clone(), name, selected, label),
+            Operation::Theme(Box::new(Proposal {
+                field: a.target.clone(),
+                name,
+                members: selected,
+                label,
+                content: source.content.clone(),
+                revisions: book.revisions.clone(),
+                model: model.clone(),
+            })),
             cx,
         );
     }
@@ -141,8 +152,8 @@ impl Desk {
 pub(crate) struct Assignment {
     group: usize,
     target: Option<Field>,
-    members: Vec<usize>,
-    skip: BTreeSet<usize>,
+    members: Vec<ResearchRow>,
+    skip: BTreeSet<ReportId>,
     page: usize,
 }
 
@@ -195,7 +206,7 @@ impl Assignment {
         let n = self
             .members
             .iter()
-            .filter(|&&i| self.available(book, &d.rows[i]) && !self.skip.contains(&i))
+            .filter(|r| self.available(book, r) && !self.skip.contains(&r.latest.report))
             .count();
         let mut tools = h_flex()
             .gap_1()
@@ -228,8 +239,8 @@ impl Assignment {
             }
         }
         body = body.child(tools);
-        for &i in &self.members[start..end] {
-            let row = &d.rows[i];
+        for (index, row) in self.members[start..end].iter().enumerate() {
+            let i = row.latest.report;
             let can = self.available(book, row);
             let state = if !can {
                 "atlas-existing"
@@ -242,7 +253,7 @@ impl Assignment {
                 h_flex()
                     .gap_2()
                     .child(
-                        button(("member", i), t(state), cx, move |d, _, cx| {
+                        button(("member", start + index), t(state), cx, move |d, _, cx| {
                             if let Mode::Assign(a) = &mut d.mode {
                                 if !a.skip.insert(i) {
                                     a.skip.remove(&i);

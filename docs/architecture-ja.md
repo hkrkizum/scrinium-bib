@@ -68,11 +68,13 @@ DOI と解決先 URL の不一致は[共通のリンク判定](../crates/referen
 
 [研究のドメイン](../crates/reference-domain/src/research.rs)で研究の目的と一次判定を検証します。`ReportId` は登録済みの文献が持つ固定の引用 ID を表します。研究内で表示する判定は研究 ID と文献 ID の組で決まります。同じ研究を報告する複数の論文は個別の文献として扱います。
 
+[研究プロジェクトの読取モデル](../crates/reference-domain/src/project.rs)は，研究，参加中の報告，採否，独自項目，観測値の版，ビューを関連づけ，所有者と ID の一致を検査します。範囲は全体，表示中，一次採用，全文採用から選び，必要に応じて指定 ID との共通部分を取ります。空の指定は 0 件です。[読取契約](../crates/reference-application/src/snapshot.rs)には登録操作がなく，[SQLite 実装](../crates/reference-storage/src/snapshot.rs)は一つの読取トランザクションを完了してから結果を返します。推論中はトランザクションを保持しません。
+
 [Library と ResearchStore](../crates/reference-application/src/research.rs) は研究の作成，参加，判定，取り外し，履歴の参照を担当します。執筆先やファイルを渡す操作はありません。[SQLite 実装](../crates/reference-storage/src/research.rs) は[スキーマ 10](../crates/reference-storage/src/research.sql)で操作を追記します。書誌と PDF は複製せず，閲覧時に現行の文献を参照します。書込時には同じトランザクションで文献の有効性と直前に表示した判定の版を確認します。ごみ箱の文献は一覧から隠し，復元時には元の判定を表示します。
 
-[独自項目と表示条件](../crates/reference-domain/src/worksheet.rs)は型と値，変換，並べ替えを定義します。[WorksheetStore](../crates/reference-application/src/worksheet.rs) はプロジェクトの初期設定，項目定義，セル，名前付きビューの保存を担当します。[スキーマ 11](../crates/reference-storage/src/worksheet.sql) ではビューは列の ID と表示条件を持ち，値を複製しません。[SQLite 実装](../crates/reference-storage/src/worksheet.rs) が版と研究の所属を確認し，型変更では取り外した文献の値も同じトランザクションで検査します。[研究ウィンドウ](../crates/scrinium-bib/src/ui/research.rs)はライブラリの選択候補を取得し，[バックグラウンド処理](../crates/scrinium-bib/src/ui/research/data.rs)で専用の接続を開きます。
+[独自項目と表示条件](../crates/reference-domain/src/worksheet.rs)は型と値，変換，並べ替えを定義します。[WorksheetStore](../crates/reference-application/src/worksheet.rs) はプロジェクトの初期設定，項目定義，セル，名前付きビューの保存を担当します。[スキーマ 11](../crates/reference-storage/src/worksheet.sql) ではビューは列の ID と表示条件を持ち，値を複製しません。[SQLite 実装](../crates/reference-storage/src/worksheet.rs) が版と研究の所属を確認し，型変更では取り外した文献の値も同じトランザクションで検査します。[研究ウィンドウ](../crates/scrinium-bib/src/ui/research.rs)はライブラリの選択候補を取得し，[操作の契約](../crates/scrinium-bib/src/contracts/research.rs)に従って[研究サービス](../crates/scrinium-bib/src/services/research/commands.rs)に処理を依頼します。保存後の再読込だけが失敗した場合には，画面で再送を促さないようにします。
 
-[スキーマ 12](../crates/reference-storage/src/pdf_index.sql) は添付単位で再作成できるページ本文と FTS5 索引を持ちます。[PDF ワーカー](../crates/scrinium-bib/src/ui/viewer/renderer.rs)が描画と同じ文字列を抽出します。[検索](../crates/reference-storage/src/pdf_index.rs)は一致位置を正規化前の文字範囲に戻します。[研究ウィンドウ](../crates/scrinium-bib/src/ui/research/pages.rs)は確認済みのバイト列だけをビューアーに渡します。解析中に SQLite の書込ロックを保持しません。
+[スキーマ 12](../crates/reference-storage/src/pdf_index.sql) は添付単位で再作成できるページ本文と FTS5 索引を持ちます。[PDF ワーカー](../crates/scrinium-bib/src/ui/viewer/renderer.rs)が描画と同じ文字列を抽出します。[検索](../crates/reference-storage/src/pdf_index.rs)は一致位置を正規化前の文字範囲に戻します。[PDF の読込処理](../crates/scrinium-bib/src/services/research/pages.rs)は確認済みのバイト列だけをビューアーに渡します。解析中に SQLite の書込ロックを保持しません。
 
 [スキーマ 13](../crates/reference-storage/src/evidence.sql) では，確認した根拠をセルの子として保持します。[保存処理](../crates/reference-storage/src/worksheet/evidence.rs) は所属，値，項目，添付の所有者と版を照合します。根拠は全文索引の再構築や添付の削除から独立しています。
 
@@ -81,6 +83,8 @@ DOI と解決先 URL の不一致は[共通のリンク判定](../crates/referen
 [スキーマ 15](../crates/reference-storage/src/appraisal.sql) は同じ報告に反復測定と領域ごとのバイアス評価を保存します。[AppraisalStore](../crates/reference-application/src/appraisal.rs) は個々の記録の版と研究への参加を確認し，採用した根拠の写しを抽出項目の編集や索引の再作成から保護します。
 
 [スキーマ 16](../crates/reference-storage/src/analysis_views.sql) は研究ビューの形式を 4 種から 10 種に拡張します。移行時には保存内容と版に加え，削除済みのビューを含む発行済み ID の最大値を引き継ぎます。マップの座標や順位は保存しません。利用者が確定したテーマ名は独自項目の値になります。[保存処理](../crates/reference-storage/src/worksheet.rs)は対象の項目と一次判定の版，研究への参加，セルが未入力であることを照合して一括で書き込みます。
+
+[スキーマ 17](../crates/reference-storage/src/observation_revisions.sql) は観測値とその根拠の変更を同じ版に反映します。値を消去した後も版を残します。テーマを確定するときは，モデル選択の世代を確認し，書込トランザクション内で分析時の書誌と判定を照合します。
 
 [検索の順位付け](../crates/reference-domain/src/discovery.rs)は BM25，コサイン類似度と順位統合を担当します。[検索サービス](../crates/scrinium-bib/src/services/semantic.rs)が対象を絞ってから文献や本文断片を比較します。利用者が有効化した場合だけ，[組み込みの Python スクリプト](../crates/scrinium-bib/embedding.py)をローカルの Python で別プロセスとして起動し，ONNX Runtime で推論します。ビルド，通常検索，研究記録の復元にモデルは必要ありません。
 
@@ -113,6 +117,8 @@ DOI と解決先 URL の不一致は[共通のリンク判定](../crates/referen
 [ルートの Mille 設定](../mille.toml)はクレート間の依存先を，各クレートの `crates/<クレート名>/mille.toml` は `src/` 内の依存先を定めます。新しい Rust ファイルは，各設定の対象範囲で一つの層だけに割り当ててください。相互参照が必要に見えたら，両者が使う型や規則を独立させるか，呼び出し側から必要な値や判定関数を渡せるかを検討します。
 
 `mise run QA` で Mille の許可関係とファイルの割り当てを確認します。`mise run QA-full` に含まれる `mise run architecture:check` では，全クレートを対象とする cargo-bylaw の参照解析と [syn を使う構文検査](../crates/scrinium-bib/tests/architecture.rs)も行います。
+
+研究画面は，[Mille](../crates/scrinium-bib/mille.toml) で画面制御，集計，表，ギャラリーの依存先を分けています。表とギャラリーの共通処理は [projection](../crates/scrinium-bib/src/ui/research/projection.rs) に，切替は [browse](../crates/scrinium-bib/src/ui/research/browse.rs) に置きます。[cargo-bylaw](../bylaw-desktop.toml) は研究画面から保存層への依存と，表，ギャラリー，分析画面をまたぐ循環を調べます。構文検査では研究画面の下位モジュール間の参照も調べます。
 
 cargo-bylaw 0.1.1 は，再公開や `pub(super)` などの可視性指定だけでも参照を記録します。[検査プログラム](../tests/architecture.py)は，GUI 以外のクレート内の参照を報告用のルールで収集し，こうした参照だけで結ばれた辺を除いて循環と依存先を検査します。型や関数も参照している辺は検査対象です。循環が残ったら，互いに処理を呼んでいるのか，型を共有しているのかを参照元のコードで確認してください。
 

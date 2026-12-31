@@ -112,6 +112,7 @@ date-hint	日付（YYYY-MM-DD）
 ref-hint	固定の引用 ID，または下の候補から選択（先頭100件）
 url-hint	URL（https:// または http://）
 multi-hint	候補をクリックして選択・解除，または半角カンマ区切りで入力
+cell-conflict	値または根拠が変わりました。下書きは残っています。保存前に最新の状態を確認してください。
 current	現在の値
 yes	はい
 no	いいえ
@@ -122,7 +123,9 @@ missing	欠損
 layout	ビュー設定
 new-layout	ビューを追加
 view-name	ビュー名
-filter	絞り込み（表示列の部分一致）
+filter	表示列の文字列（部分一致）
+filter-state	状態で絞り込み
+filter-hint	「状態で絞り込み」を押すたびに，判定または項目の状態が順に切り替わり，最後に解除されます。文字列と一つの状態を組み合わせられます。
 filtered	絞り込み中
 no-matches	一致する文献がありません。ビュー設定から絞り込みを変更できます。
 arrange-hint	列を上下で並べ替え，＋／－で幅を調整します。並べ替えはクリック順に優先し，昇順・降順・解除を切り替えます。

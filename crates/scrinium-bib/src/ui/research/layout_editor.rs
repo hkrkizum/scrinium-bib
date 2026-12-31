@@ -1,4 +1,5 @@
 use super::*;
+use reference_domain::worksheet::{CellState, Condition};
 
 #[derive(Clone, Copy)]
 pub(super) enum Change {
@@ -9,11 +10,46 @@ pub(super) enum Change {
     Visible,
     Sort,
     Group,
+    Filter { checkbox: bool },
+}
+
+fn next_condition(current: Option<Condition>, column: Column, checkbox: bool) -> Option<Condition> {
+    let current = current.filter(|c| c.column() == column);
+    match column {
+        Column::Decision => match current {
+            None => Some(Condition::Unreviewed),
+            Some(Condition::Unreviewed) => Some(Condition::Decision(Decision::Include)),
+            Some(Condition::Decision(Decision::Include)) => {
+                Some(Condition::Decision(Decision::Exclude))
+            }
+            Some(Condition::Decision(Decision::Exclude)) => {
+                Some(Condition::Decision(Decision::Hold))
+            }
+            _ => None,
+        },
+        Column::Field(id) => {
+            let next = match current {
+                None => CellState::Empty,
+                Some(Condition::Cell(_, CellState::Empty)) => CellState::Missing,
+                Some(Condition::Cell(_, CellState::Missing)) => CellState::NotApplicable,
+                Some(Condition::Cell(_, CellState::NotApplicable)) if checkbox => {
+                    CellState::Check(true)
+                }
+                Some(Condition::Cell(_, CellState::Check(true))) => CellState::Check(false),
+                _ => return None,
+            };
+            Some(Condition::Cell(id, next))
+        }
+        _ => None,
+    }
 }
 
 pub(super) fn change(spec: &mut ViewSpec, column: Column, action: Change) {
     let pos = spec.columns.iter().position(|&(c, _)| c == column);
     match action {
+        Change::Filter { checkbox } => {
+            spec.condition = next_condition(spec.condition, column, checkbox);
+        }
         Change::Sort => match spec.sort.iter().position(|&(c, _)| c == column) {
             None => spec.sort.push((column, false)),
             Some(i) if !spec.sort[i].1 => spec.sort[i].1 = true,
@@ -31,6 +67,7 @@ pub(super) fn change(spec: &mut ViewSpec, column: Column, action: Change) {
         Change::Visible if column != Column::Title => {
             if let Some(i) = pos {
                 spec.columns.remove(i);
+                spec.condition = spec.condition.filter(|c| c.column() != column);
                 spec.sort.retain(|&(c, _)| c != column);
                 if spec.group == Some(column) {
                     spec.group = None;
@@ -177,6 +214,7 @@ impl Desk {
                     .child(self.input(1, "filter").flex_1()),
             )
             .child(actions)
+            .child(muted(t("filter-hint")))
             .child(muted(t(if spec.kind == ViewKind::Dashboard {
                 "dash-arrange"
             } else {
@@ -244,6 +282,22 @@ impl Desk {
                         adjust("group", i, t("group"), Change::Group, col, cx)
                             .when(spec.group == Some(col), |b| b.primary()),
                     );
+                if matches!(col, Column::Decision | Column::Field(_)) {
+                    let selected = spec.condition.filter(|c| c.column() == col);
+                    let label = selected.map_or_else(|| t("filter-state"), Book::condition_label);
+                    let checkbox = matches!(col, Column::Field(id) if book.field(id).is_some_and(|f| f.spec.kind == FieldKind::Check));
+                    line = line.child(
+                        adjust(
+                            "filter-state",
+                            i,
+                            label,
+                            Change::Filter { checkbox },
+                            col,
+                            cx,
+                        )
+                        .when(selected.is_some(), |b| b.primary()),
+                    );
+                }
             }
             panel = panel.child(line);
         }

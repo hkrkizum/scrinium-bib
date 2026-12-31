@@ -28,25 +28,43 @@ fn hidden_fields_and_targets_outside_the_scope_do_not_create_links()
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("project");
     crate::ui::document_samples::seed(&path)?;
-    use reference_application::ReferenceStore;
-    let ids: Vec<_> = SqliteStore::open_existing(&path)?
-        .list()?
+    let ids: Vec<_> = crate::services::research::test_records(&path)?
         .iter()
         .filter_map(|p| ReportId::of(&p.citation_key))
         .collect();
     let spec = ProjectSpec::new("Test", "").ok_or("spec")?;
-    let mut b = execute(&path, None, Operation::Create(spec, 0, ids))?
+    let b = execute(
+        &path,
+        None,
+        Operation::Create(spec, STARTERS[0].definitions(), ids),
+    )?
+    .book
+    .ok_or("book")?;
+    let project = Some(b.project.id);
+    let mut spec = b.fields[0].spec.clone();
+    spec.kind = FieldKind::Reference;
+    let b = execute(
+        &path,
+        project,
+        Operation::Field(Some(b.fields[0].clone()), spec.clone()),
+    )?
+    .book
+    .ok_or("field")?;
+    let edit = Edit::new(&b.rows[0], &b.fields[0], &b);
+    let link = Cell::Value(b.rows[1].latest.report.citation_id());
+    let b = execute(&path, project, Operation::Cell(edit.request(), link, None))?
         .book
-        .ok_or("book")?;
-    let field = &mut b.fields[0];
-    field.spec.kind = FieldKind::Reference;
-    b.cells.insert(
-        (b.rows[0].latest.report, field.id),
-        Cell::Value(b.rows[1].latest.report.citation_id()),
-    );
+        .ok_or("link")?;
     assert_eq!(connections(&b, &b.rows).len(), 1);
     assert!(connections(&b, &b.rows[..1]).is_empty());
-    b.fields[0].spec.hidden = true;
+    spec.hidden = true;
+    let b = execute(
+        &path,
+        project,
+        Operation::Field(Some(b.fields[0].clone()), spec),
+    )?
+    .book
+    .ok_or("hidden")?;
     assert!(connections(&b, &b.rows).is_empty());
     Ok(())
 }

@@ -104,7 +104,7 @@ impl Desk {
                 return self.show_screen(row, full, true, w, cx);
             }
         }
-        let flow = book.review.flow(&book.rows);
+        let flow = book.flow();
         let held = flow
             .first_pending
             .into_iter()
@@ -159,7 +159,7 @@ impl Desk {
         );
         let path = self.path.clone();
         let job = cx.background_spawn(async move {
-            SqliteStore::read_selection(&path, &[work])
+            crate::services::research::records(&path, &[work])
                 .ok()?
                 .pop()
                 .filter(|p| ReportId::of(&p.citation_key) == Some(event.report))

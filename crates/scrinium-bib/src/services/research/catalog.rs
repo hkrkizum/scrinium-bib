@@ -66,6 +66,19 @@ pub(crate) fn load(path: &Path, slice: &[(ReferenceId, ReportId)]) -> Option<Vec
         .collect()
 }
 
+pub(crate) fn thumbnail(
+    path: &Path,
+    work: ReferenceId,
+    attachment: i64,
+) -> Option<(Vec<u8>, String)> {
+    let db = SqliteStore::open_existing(path).ok()?;
+    let source = db.pdf_source(attachment).ok()?;
+    if source.attachment.work_id != work {
+        return None;
+    }
+    Some((db.pdf_bytes(&source).ok()?, source.sha256?))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -137,17 +150,4 @@ mod tests {
         assert_eq!(cards[1].file.as_ref().map(|f| f.id), Some(alt.id));
         Ok(())
     }
-}
-
-pub(crate) fn thumbnail(
-    path: &Path,
-    work: ReferenceId,
-    attachment: i64,
-) -> Option<(Vec<u8>, String)> {
-    let db = SqliteStore::open_existing(path).ok()?;
-    let source = db.pdf_source(attachment).ok()?;
-    if source.attachment.work_id != work {
-        return None;
-    }
-    Some((db.pdf_bytes(&source).ok()?, source.sha256?))
 }

@@ -194,10 +194,13 @@ def exercise_pdf(desktop, db, pdf):
         desktop.key("Escape")
         desktop.wait("library after extraction", lambda: desktop.window() == library)
 
-    def open_sample():
+    def open_sample(draft=None):
         visible("country in matrix", 417, 588)
         desktop.click(433, 414)
         visible("open PDF from sample size", 232, 286)
+        if draft is not None:
+            desktop.copy(draft)
+            desktop.key("ctrl+a", "ctrl+v")
         desktop.click(271, 291)
 
     with desktop.start(path=desktop.db):
@@ -243,8 +246,20 @@ def exercise_pdf(desktop, db, pdf):
     with desktop.start(path=desktop.db):
         library = project()
         desktop.click(346, 96)  # Matrix
-        open_sample()
+        open_sample("121")
         highlighted()
+        desktop.key("Escape")
+        visible("original sample editor", 232, 286)
+        desktop.copy("pending")
+        desktop.click(256, 202)
+        desktop.key("ctrl+a", "ctrl+c")
+        desktop.wait(
+            "uncommitted sample survives PDF", lambda: desktop.clipboard() == "121"
+        )
+        if not saved(db):
+            raise AssertionError(
+                "Visiting the PDF committed or discarded an observation"
+            )
         desktop.key("Escape")
         visible("matrix after reading", 417, 588)
         pdf.write_bytes(study("180 participants"))
@@ -254,6 +269,8 @@ def exercise_pdf(desktop, db, pdf):
         )
         if not saved(db):
             raise AssertionError("PDF replacement changed the saved value or source")
+        desktop.key("Escape")
+        visible("source editor after PDF replacement", 232, 286)
         desktop.key("Escape")
         visible("matrix after source change", 417, 588)
         close_project(library)

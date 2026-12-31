@@ -86,7 +86,7 @@ impl Dashboard {
     }
 
     fn prisma(book: &Book) -> Self {
-        let flow = book.review.flow(&book.rows);
+        let flow = book.flow();
         let consistent = flow.consistent();
         let mut lines = Vec::new();
         for (key, lane, reports) in [

@@ -3,8 +3,8 @@
 use super::*;
 use crate::ui::viewer::{self, Capture, CaptureEvent};
 use gpui::{MouseButton, MouseMoveEvent, MouseUpEvent, Subscription, canvas};
-use reference_application::Library;
 use reference_domain::worksheet::Evidence;
+use scrinium_model::worksheet::PageDraft;
 
 pub(super) struct Reading {
     material: pages::Material,
@@ -14,6 +14,7 @@ pub(super) struct Reading {
     pending: Option<Capture>,
     quoted: bool,
     notice: &'static str,
+    draft: PageDraft,
     value: Entity<InputState>,
     printed: Entity<InputState>,
 }
@@ -32,6 +33,15 @@ impl Desk {
             .find(|r| r.work == work)
     }
 
+    fn original_edit(&self, report: ReportId, field: FieldId) -> Option<&Edit> {
+        match &self.mode {
+            Mode::Value(edit) if edit.event.report == report && edit.field.id == field => {
+                Some(edit)
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn open_cell_source(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Mode::Value(edit) = &self.mode else {
             return;
@@ -45,7 +55,8 @@ impl Desk {
             return;
         };
         let place = Place::paper(row.work, Some(edit.field.id));
-        self.cancel(cx);
+        // Keep the form and its observed revision alive under the preview.
+        // Failed opens and Escape must leave even an empty draft untouched.
         self.open_page(place, w, cx);
     }
 
@@ -56,7 +67,7 @@ impl Desk {
         if self.chosen_ids(cx).is_none() {
             return self.fail(t("library-changed"), cx);
         }
-        if self.reading.as_ref().is_some_and(|r| r.changed(self, cx)) {
+        if self.reading.as_ref().is_some_and(|r| r.dirty(cx)) {
             return self.fail(t("finish"), cx);
         }
         let member = self.member(place.work).map(|r| r.latest.clone());
@@ -64,7 +75,9 @@ impl Desk {
         self.data.message.clear();
         self.busy = true;
         let path = self.path.clone();
-        let job = cx.background_spawn(async move { pages::load(&path, &place, member.as_ref()) });
+        let job = cx.background_spawn(async move {
+            pages::load(&path, &place, member.as_ref()).map_err(data::explain)
+        });
         cx.spawn_in(w, async move |view, cx| {
             let result = job.await;
             // An application shutdown may close the window during file I/O.
@@ -96,7 +109,7 @@ impl Desk {
                 let Some(r) = d.reading.as_ref() else {
                     return;
                 };
-                if d.busy || r.changed(d, cx) {
+                if d.busy || r.dirty(cx) {
                     return d.fail(t("finish"), cx);
                 }
                 let (src, quoted) = match event {
@@ -116,6 +129,7 @@ impl Desk {
             pending: None,
             quoted: false,
             notice: "",
+            draft: PageDraft::default(),
             value: cx.new(|cx| InputState::new(w, cx)),
             printed: cx.new(|cx| InputState::new(w, cx)),
         });
@@ -145,17 +159,22 @@ impl Desk {
             .and_then(|id| book.field(id))
             .filter(|f| !f.spec.hidden && (!quoted || f.spec.kind == FieldKind::Text));
         let mut notice = "";
-        let mut text = String::new();
+        let mut draft = PageDraft::default();
+        let mut candidate = None;
         if let Some(f) = field {
-            let old = book
-                .cells
-                .get(&(row.latest.report, f.id))
-                .map(cell_text)
-                .unwrap_or_default();
-            text = old.into();
+            let report = row.latest.report;
+            draft = if let Some(edit) = self.original_edit(report, f.id) {
+                let form = self.inputs[0].read(cx).value();
+                PageDraft::new(&edit.previous.value, Some(form.as_ref()))
+            } else {
+                let old = book.cells.get(&(report, f.id)).unwrap_or(&Cell::Empty);
+                PageDraft::new(old, None)
+            };
             if let Some(c) = &pending
                 && c.range.is_some()
+                && !draft.edited()
             {
+                let mut text = String::new();
                 if f.spec.kind == FieldKind::Number {
                     match candidate::number(&c.text, &f.spec.unit) {
                         Some((v, flag)) => {
@@ -166,7 +185,6 @@ impl Desk {
                         }
                         None => {
                             notice = "number-check";
-                            text.clear();
                         }
                     }
                 } else if !quoted
@@ -176,19 +194,21 @@ impl Desk {
                     )
                     && !f.spec.accepts(&Cell::Value(c.text.clone()))
                 {
-                    text.clear();
                     notice = "choose-value";
                 } else {
                     text = c.text.clone();
                 }
+                candidate = Some(text);
             }
         }
+        let text = draft.proposal(candidate.as_deref()).to_owned();
         let selected = field.map(|f| f.id);
         if let Some(r) = &mut self.reading {
             r.field = selected;
             r.pending = pending;
             r.quoted = quoted;
             r.notice = notice;
+            r.draft = draft;
             self.form_scroll = gpui::ScrollHandle::new();
             r.value.update(cx, |i, cx| i.set_value(text, w, cx));
             r.printed.update(cx, |i, cx| i.set_value("", w, cx));
@@ -207,7 +227,7 @@ impl Desk {
             return;
         };
         let value = if retain {
-            edit.previous.clone()
+            edit.previous.value.clone()
         } else {
             Cell::Value(r.value.read(cx).value().to_string())
         };
@@ -238,18 +258,9 @@ impl Desk {
         self.busy = true;
         self.error.clear();
         let key = (edit.event.report, edit.field.id);
-        let saved = value.clone();
-        let job = cx.background_spawn(async move {
-            let mut lib =
-                Library::new(SqliteStore::open_existing(&path).map_err(|_| t("db-error"))?);
-            if let Some(e) = source {
-                lib.save_research_evidence(&edit.event, &edit.field, &edit.previous, value, e)
-            } else {
-                lib.set_research_cell(&edit.event, &edit.field, &edit.previous, value)
-            }
-            .map_err(data::explain)?;
-            Ok::<_, String>(lib.research_evidence(&edit.event))
-        });
+        let project = edit.event.project;
+        let action = Operation::Cell(edit.request(), value, source.map(Box::new));
+        let job = cx.background_spawn(async move { execute(&path, Some(project), action) });
         cx.spawn_in(w, async move |this, cx| {
             let result = job.await;
             // Closing the application does not undo a completed transaction.
@@ -257,17 +268,23 @@ impl Desk {
                 d.busy = false;
                 match result {
                     Err(e) => d.error = e,
-                    Ok(links) => {
-                        if let Some(b) = &mut d.data.book {
-                            b.cells.insert(key, saved);
+                    Ok(mut data) => {
+                        if d.original_edit(key.0, key.1).is_some() {
+                            d.mode = Mode::Browse;
+                            d.inputs.clear();
                         }
-                        d.rebuild(cx);
-                        let failed = links.is_err();
+                        if data.reload_failed {
+                            d.reading = None;
+                            d.fail(t("refresh-error"), cx);
+                            return;
+                        }
                         if let Some(r) = &mut d.reading {
-                            r.material.evidence = links.unwrap_or_default();
+                            r.material.evidence = std::mem::take(&mut data.evidence);
                         }
+                        d.data = data;
+                        d.rebuild(cx);
                         d.propose(Some(key.1), None, false, w, cx);
-                        d.data.message = t(if failed { "refresh-error" } else { "saved" }).into();
+                        d.data.message = t("saved").into();
                     }
                 }
                 cx.notify();
@@ -283,18 +300,22 @@ impl Reading {
         let row = d.member(self.material.target.work)?;
         let b = d.data.book.as_ref()?;
         let f = b.field(self.field?)?;
-        let value = b
-            .cells
-            .get(&(row.latest.report, f.id))
-            .cloned()
-            .unwrap_or_default();
-        Some(Edit::new(row, f, value))
+        if let Some(edit) = d.original_edit(row.latest.report, f.id) {
+            return Some(edit.clone());
+        }
+        Some(Edit::new(row, f, b))
     }
+
+    fn dirty(&self, cx: &App) -> bool {
+        self.draft
+            .changed(self.value.read(cx).value().as_ref(), self.pending.is_some())
+    }
+
     pub(super) fn changed(&self, d: &Desk, cx: &App) -> bool {
-        self.pending.is_some()
-            || self
-                .edit(d)
-                .is_some_and(|e| self.value.read(cx).value().as_ref() != cell_text(&e.previous))
+        // Closing the whole window would also discard the form underneath it.
+        self.dirty(cx)
+            || matches!(&d.mode, Mode::Value(edit)
+            if d.inputs[0].read(cx).value().as_ref() != cell_text(&edit.previous.value))
     }
     fn links(&self, f: FieldId, cx: &Context<Desk>) -> Div {
         let mut list = v_flex().gap_1();
@@ -335,7 +356,7 @@ impl Reading {
     fn editor(&self, edit: &Edit, cx: &Context<Desk>) -> Div {
         let field = edit.field.id;
         let spec = &edit.field.spec;
-        let existing = !matches!(edit.previous, Cell::Empty);
+        let existing = !matches!(edit.previous.value, Cell::Empty);
         let mut form = v_flex()
             .gap_2()
             .child(heading(format!("{}  {}", spec.name, spec.unit)));
@@ -347,7 +368,7 @@ impl Reading {
                 .child(muted(format!(
                     "{}   {}",
                     t("current"),
-                    match &edit.previous {
+                    match &edit.previous.value {
                         Cell::Missing => t("missing"),
                         Cell::NotApplicable => t("na"),
                         other => cell_text(other),
@@ -407,7 +428,9 @@ impl Reading {
                     .primary(),
                 )
                 .when(
-                    self.pending.is_some() && matches!(edit.previous, Cell::Value(_)),
+                    self.pending.is_some()
+                        && !self.draft.edited()
+                        && matches!(edit.previous.value, Cell::Value(_)),
                     |v| {
                         v.child(button("only", t("add-source"), cx, |d, w, cx| {
                             d.save_source(true, w, cx)
@@ -493,7 +516,7 @@ impl Reading {
                     .child(muted(value).truncate())
                     .on_click(cx.listener(move |d, _, w, cx| {
                         if let Some(r) = &d.reading {
-                            if r.field.is_some() && r.changed(d, cx) {
+                            if r.field.is_some() && r.dirty(cx) {
                                 return d.fail(t("finish"), cx);
                             }
                             d.propose(Some(id), r.pending.clone(), r.quoted, w, cx);
@@ -691,7 +714,7 @@ impl Desk {
         }
     }
     pub(super) fn leave_page(&mut self, cx: &mut Context<Self>) {
-        if self.reading.as_ref().is_some_and(|r| r.changed(self, cx)) {
+        if self.reading.as_ref().is_some_and(|r| r.dirty(cx)) {
             return self.fail(t("finish"), cx);
         }
         self.reading = None;

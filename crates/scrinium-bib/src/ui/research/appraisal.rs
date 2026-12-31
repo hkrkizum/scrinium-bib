@@ -39,7 +39,7 @@ mod tests {
     }
 }
 
-use reference_application::{AppraisalStore, WorksheetStore};
+use crate::contracts::research::{Assess, Outcome};
 use reference_domain::{
     appraisal::{Appraisal, Entry},
     worksheet::SavedEvidence,
@@ -149,17 +149,6 @@ pub(super) struct Panel {
     state: State,
 }
 
-impl Panel {
-    fn load(row: ResearchRow, db: &SqliteStore) -> Result<Self, String> {
-        Ok(Self {
-            entries: db.appraisals(&row.latest).map_err(data::explain)?,
-            links: db.evidence(&row.latest).map_err(data::explain)?,
-            row,
-            state: State::Entries,
-        })
-    }
-}
-
 impl Desk {
     pub(super) fn open_appraisal(
         &mut self,
@@ -167,7 +156,7 @@ impl Desk {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.appraisal_job(row, w, cx, |_, _| Ok(false));
+        self.appraisal_job(row, w, cx, Assess::Read);
     }
 
     // Read the confirmed sources and check PDF digests off the UI thread.
@@ -177,7 +166,7 @@ impl Desk {
         row: ResearchRow,
         w: &mut Window,
         cx: &mut Context<Self>,
-        perform: impl FnOnce(&mut SqliteStore, &ResearchEvent) -> Result<bool, String> + Send + 'static,
+        action: Assess,
     ) {
         if self.busy {
             return;
@@ -189,29 +178,34 @@ impl Desk {
         self.busy = true;
         self.error.clear();
         self.data.message.clear();
+        let member = row.latest.clone();
         let job = cx.background_spawn(async move {
-            let mut db =
-                SqliteStore::open_existing(&path).map_err(|_| t("db-error").to_string())?;
-            let submitted = perform(&mut db, &row.latest)?;
-            Ok::<_, String>((submitted, Panel::load(row, &db)))
+            crate::services::research::assess(&path, &member, action)
         });
         cx.spawn_in(w, async move |desk, cx| {
             let result = job.await;
             // The window can close during an application shutdown.
             let _ = desk.update_in(cx, |d, w, cx| {
                 d.busy = false;
+                let changed = matches!(result, Ok(Outcome::Saved(_)));
                 match result {
-                    Ok((changed, Ok(panel))) => {
+                    Ok(Outcome::Saved(data) | Outcome::Read(data)) => {
+                        let panel = Panel {
+                            row,
+                            state: State::Entries,
+                            entries: data.entries,
+                            links: data.evidence,
+                        };
                         d.form(Mode::Appraisal(Box::new(panel)), &[], w, cx);
                         if changed {
                             d.data.message = t("saved").into();
                         }
                     }
-                    Ok((true, Err(_))) => {
+                    Ok(Outcome::RefreshRequired) => {
                         d.cancel(cx);
                         d.error = t("refresh-error").into();
                     }
-                    Ok((false, Err(reason))) | Err(reason) => d.error = reason,
+                    Err(reason) => d.error = data::explain(reason),
                 }
                 cx.notify();
             });
@@ -300,18 +294,11 @@ impl Desk {
                     Selection::Original => old.as_ref().and_then(|e| e.source.clone()),
                     Selection::Current(i) => Some(panel.links[i].clone()),
                 };
-                self.appraisal_job(row, w, cx, move |db, member| {
-                    db.save_appraisal(member, old.as_ref(), &value, source.as_ref())
-                        .map_err(data::explain)?;
-                    Ok(true)
-                });
+                self.appraisal_job(row, w, cx, Assess::Save(Box::new((old, value, source))));
             }
             State::Remove(i) => {
                 let old = panel.entries[*i].clone();
-                self.appraisal_job(row, w, cx, move |db, member| {
-                    db.delete_appraisal(member, &old).map_err(data::explain)?;
-                    Ok(true)
-                });
+                self.appraisal_job(row, w, cx, Assess::Delete(Box::new(old)));
             }
             State::Entries => (),
         }
