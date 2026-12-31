@@ -393,11 +393,18 @@ impl Panel {
             nav = nav.child(muted(format!("{} / {}", i + 1, d.rows.len())));
         }
         let work = self.row.work;
+        let row = self.row.clone();
         let full = self.full;
         let queued = self.queue;
         nav.child(button("s-pdf", t("open-source"), cx, move |d, w, cx| {
             d.open_page(Place::paper(work, None), w, cx)
         }))
+        .child(
+            button("s-assess", t("a-title"), cx, move |d, w, cx| {
+                d.open_appraisal(row.clone(), w, cx)
+            })
+            .disabled(locked),
+        )
         .child(
             button("s-advance", t("s-advance"), cx, move |d, _, cx| {
                 if let Mode::Review(p) = &mut d.mode {

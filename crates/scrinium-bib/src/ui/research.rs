@@ -1,4 +1,5 @@
 //! A research window is pinned to one library. It never publishes citations.
+mod appraisal;
 mod batches;
 mod candidate;
 mod data;
@@ -70,6 +71,7 @@ enum Mode {
     Review(Box<screening::Panel>),
     Batches(Option<usize>, usize),
     Batch(Box<batches::Draft>),
+    Appraisal(Box<appraisal::Panel>),
     Remove(ResearchRow),
     History(data::Trail),
     Past(Vec<ReportId>),
@@ -138,6 +140,8 @@ impl LibraryView {
                     }
                     if desk.reading.is_some() {
                         desk.leave_page(cx);
+                    } else if desk.appraisal_back(cx) {
+                        return;
                     } else if matches!(desk.mode, Mode::Browse) {
                         window.remove_window()
                     } else {

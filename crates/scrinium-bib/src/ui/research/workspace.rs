@@ -235,6 +235,7 @@ impl Desk {
             Mode::Review(panel) => panel.render(self, cx),
             Mode::Batches(index, page) => self.batches(*index, *page, cx),
             Mode::Batch(draft) => draft.render(self, cx),
+            Mode::Appraisal(panel) => panel.render(self, cx),
             Mode::Remove(row) => {
                 let event = row.latest.clone();
                 v_flex()

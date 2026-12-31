@@ -10,6 +10,64 @@ mod tests {
     use reference_application::ReferenceStore;
     use reference_storage::{AttachmentMode, AttachmentRole, PdfState};
     #[test]
+    fn appraisal_page_survives_worksheet_change_but_rejects_stale_appraisal()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use reference_domain::appraisal::Appraisal;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("db");
+        crate::ui::document_samples::seed(&path)?;
+        let file = dir.path().join("file.pdf");
+        std::fs::write(&file, b"%PDF-1.5\nx\n%%EOF")?;
+        let mut db = SqliteStore::open_existing(&path)?;
+        let paper = &db.list()?[0];
+        let mut lib = Library::new(SqliteStore::open_existing(&path)?);
+        let project = lib.start_research_project(
+            ProjectSpec::new("Trial", "").ok_or("spec")?,
+            &[ReportId::of(&paper.citation_key).ok_or("report")?],
+            &[FieldSpec::new("Note", FieldKind::Text)],
+            &[],
+        )?;
+        let member = &lib.research_rows(project.id, None, 1)?[0].latest;
+        let field = &lib.research_fields(project.id)?[0];
+        let a = db.attach(
+            paper.id,
+            &file,
+            AttachmentRole::Main,
+            AttachmentMode::External,
+        )?;
+        let source = Evidence {
+            attachment_id: a.id,
+            sha256: db.pdf_source(a.id)?.sha256.ok_or("hash")?,
+            page: 3,
+            printed_page: None,
+            range: Some(1..4),
+            quote: "120".into(),
+            bounds: None,
+        };
+        let cell = Cell::Value("120".into());
+        lib.save_research_evidence(member, field, &Cell::Empty, cell.clone(), source)?;
+        let link = &lib.research_evidence(member)?[0];
+        let data = Appraisal::Measurement {
+            group: "All".into(),
+            time: "Start".into(),
+            outcome: "N".into(),
+            value: "120".into(),
+            unit: String::new(),
+        };
+        db.save_appraisal(member, None, &data, Some(link))?;
+        let entry = &db.appraisals(member)?[0];
+        let place = Place::appraisal(paper.id, entry, link);
+        lib.set_research_cell(member, field, &cell, Cell::Empty)?;
+        assert_eq!(
+            load(&path, &place, Some(member))?.location(),
+            (3, Some(1..4))
+        );
+        db.delete_appraisal(member, entry)?;
+        assert!(load(&path, &place, Some(member))?.stale);
+        Ok(())
+    }
+
+    #[test]
     fn replacing_a_pdf_after_search_cannot_highlight_unrelated_text()
     -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempfile::tempdir()?;
@@ -38,7 +96,7 @@ mod tests {
     }
 }
 
-use reference_application::Library;
+use reference_application::{AppraisalStore, Library};
 use reference_domain::worksheet::SavedEvidence;
 use reference_storage::{Attachment, PdfSource};
 use std::{ops::Range, sync::Arc};
@@ -50,6 +108,7 @@ pub(super) struct Place {
     pub attachment: Option<i64>,
     pub mark: Option<Evidence>,
     pub hit: Option<usize>,
+    appraisal: Option<(i64, i64)>,
 }
 
 impl Place {
@@ -60,6 +119,7 @@ impl Place {
             attachment: None,
             mark: None,
             hit: None,
+            appraisal: None,
         }
     }
     pub(super) fn file(work: ReferenceId, id: i64) -> Self {
@@ -82,6 +142,17 @@ impl Place {
             hit: Some(index),
             mark: Some(mark),
             ..Self::file(h.work_id, h.attachment_id)
+        }
+    }
+    pub(super) fn appraisal(
+        work: ReferenceId,
+        entry: &reference_domain::appraisal::Entry,
+        link: &SavedEvidence,
+    ) -> Self {
+        Self {
+            mark: Some(link.source.clone()),
+            appraisal: Some((entry.id, entry.revision)),
+            ..Self::file(work, link.source.attachment_id)
         }
     }
     pub(super) fn evidence(work: ReferenceId, link: &SavedEvidence) -> Self {
@@ -164,13 +235,33 @@ pub(super) fn load(
     {
         return Err(t("stale").into());
     }
-    let stale = target.mark.as_ref().is_some_and(|m| {
-        active.as_ref().and_then(|a| a.sha256.as_ref()) != Some(&m.sha256)
-            || (target.hit.is_none()
+    let stale = if let Some(mark) = &target.mark {
+        if active.as_ref().and_then(|a| a.sha256.as_ref()) != Some(&mark.sha256) {
+            true
+        } else if let Some((id, revision)) = target.appraisal {
+            // A corrected worksheet can no longer verify an independent
+            // measurement. Re-read exactly the appraisal that was displayed.
+            let event = member.ok_or(t("stale"))?;
+            !db.appraisals(event)
+                .map_err(data::explain)?
+                .iter()
+                .any(|entry| {
+                    entry.id == id
+                        && entry.revision == revision
+                        && entry
+                            .source
+                            .as_ref()
+                            .is_some_and(|link| !link.stale && link.source == *mark)
+                })
+        } else {
+            target.hit.is_none()
                 && !evidence
                     .iter()
-                    .any(|e| !e.stale && e.source == *m && Some(e.field) == target.field))
-    });
+                    .any(|e| !e.stale && e.source == *mark && Some(e.field) == target.field)
+        }
+    } else {
+        false
+    };
     let bytes = active
         .as_ref()
         .filter(|s| s.sha256.is_some())

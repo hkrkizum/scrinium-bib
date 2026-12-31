@@ -243,4 +243,34 @@ log-result	Record results
 scope-final	Included after full text
 prev	Previous
 next	Next
+a-title	Measurements and bias
+a-method	Assessment method
+a-version	Version
+a-target	Assessment target
+a-domain	Domain
+a-judgment	Judgment
+a-reason	Rationale
+a-arm	Group or comparison
+a-time	Time point
+a-outcome	Outcome
+a-value	Estimate
+a-unit	Unit (optional)
+a-risk	Risk of bias
+a-measure	Measurement
+a-none	No PDF source
+a-original	Original source
+a-stale	Needs review
+a-remove	Delete
+a-page	Open source
+a-add-measure	Add measurement
+a-add-risk	Assess risk of bias
+a-extract	Record a PDF source
+a-reload	Reload
+a-hint	Record each group, time point, outcome or risk domain separately. Reload after adding a PDF source.
+a-risk-hint	Apply your own criteria to one domain at a time.
+a-measure-hint	Enter the reported estimate. You can include a standard error or confidence interval.
+a-sources	You can select one source confirmed during extraction. This record retains a copy of the quote even if its worksheet value changes.
+a-confirm	Delete this record?
+a-remove-hint	The record and its copy of the source will be removed. Extracted fields and PDFs are kept.
+a-invalid	Fill in all fields except the unit and shorten any long entries.
 log-selected	Last refreshed selection

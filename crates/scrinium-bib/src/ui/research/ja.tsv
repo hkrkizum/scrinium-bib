@@ -243,4 +243,34 @@ log-result	検索結果を記録
 scope-final	全文採用
 prev	前へ
 next	次へ
+a-title	測定値・バイアス評価
+a-method	評価手法
+a-version	版
+a-target	評価対象
+a-domain	領域
+a-judgment	判定
+a-reason	判定理由
+a-arm	群・比較対象
+a-time	測定時点
+a-outcome	アウトカム
+a-value	測定値
+a-unit	単位（任意）
+a-risk	バイアスリスク
+a-measure	測定値
+a-none	PDF の根拠なし
+a-original	元の根拠
+a-stale	要確認
+a-remove	削除
+a-page	根拠を開く
+a-add-measure	測定値を追加
+a-add-risk	バイアスを評価
+a-extract	PDF で根拠を記録
+a-reload	再読込
+a-hint	同じ報告の群・測定時点・アウトカムや評価領域を個別に記録します。PDF で根拠を追加したら「再読込」を押してください。
+a-risk-hint	ご自身の評価基準に沿って 1 領域ずつ判定してください。
+a-measure-hint	論文どおりの値を入力します。標準誤差や信頼区間も併記できます。
+a-sources	データ抽出で確認済みの PDF の根拠を 1 件選べます。項目の値を後で変更しても，ここで保存した原文は残ります。
+a-confirm	この記録を削除しますか。
+a-remove-hint	この記録と紐付けた根拠を削除します。抽出項目と PDF は残ります。
+a-invalid	単位以外をすべて入力し，長い記述は短くしてください。
 log-selected	前回読込時の選択文献
