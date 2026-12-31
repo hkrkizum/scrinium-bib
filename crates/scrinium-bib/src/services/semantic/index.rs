@@ -119,8 +119,10 @@ pub(super) struct Session<'a> {
 impl<'a> Session<'a> {
     pub fn open(path: &'a Path, m: &'a Model, stop: &'a AtomicBool) -> Result<Self, String> {
         let gen_id = m.generation()?;
-        let worker = Worker::start(m, stop)?;
+        // Snapshot the selection before loading weights. The cache checks it
+        // under its write lock before each checkpoint and eventual activation.
         let cache = Cache::open(path).map_err(|e| e.to_string())?;
+        let worker = Worker::start(m, stop)?;
         Ok(Self {
             worker,
             profile: m,
@@ -213,14 +215,11 @@ pub(crate) fn install(
     progress: impl FnMut(usize, usize),
 ) -> Result<Stats, String> {
     let mut session = Session::open(path, m, stop)?;
-    let previous = session.cache.active().map_err(|e| e.to_string())?;
     let items = all(path, m, ids, pdf, stop)?;
     let stats = session.scan(&items, false, progress, |_, _| {})?;
     let expected = fingerprints(&items, false);
     drop(items);
-    if session.cache.active().map_err(|e| e.to_string())? != previous
-        || expected != fingerprints(&all(path, m, ids, pdf, stop)?, false)
-    {
+    if expected != fingerprints(&all(path, m, ids, pdf, stop)?, false) {
         return Err("Library or model changed. Reload and resume.".into());
     }
     session.check()?;

@@ -119,10 +119,43 @@ fn read(
     Ok(valid(&values).then_some(values))
 }
 
+type Selection = Option<(String, String)>;
+
+fn selection(db: &Connection, owner: &str) -> Result<Selection> {
+    Ok(db
+        .query_row(
+            "SELECT generation,profile FROM selection WHERE owner=?1",
+            [owner],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?)
+}
+
+// Always leave a fresh marker even when a first build has no active model
+// yet. An empty profile cannot be activated and contains no model paths.
+fn disable(db: &Connection, owner: &str) -> Result<Selection> {
+    let id = db.query_row(
+        "INSERT OR REPLACE INTO selection VALUES(?1,hex(randomblob(16)),'') RETURNING generation",
+        [owner],
+        |r| r.get(0),
+    )?;
+    Ok(Some((id, String::new())))
+}
+
+fn require_selection(db: &Connection, owner: &str, expected: &Selection) -> Result<()> {
+    if &selection(db, owner)? != expected {
+        return Err(StorageError::InvalidField(
+            "model selection changed. Reload and resume",
+        ));
+    }
+    Ok(())
+}
+
 /// A handle to one library's active model profile and resumable generations.
 pub struct Cache {
     db: Connection,
     owner: String,
+    observed: Selection,
 }
 
 impl Cache {
@@ -141,7 +174,12 @@ impl Cache {
             initialize(&path)?;
         }
         let db = connect(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-        Ok(Self { db, owner })
+        let observed = selection(&db, &owner)?;
+        Ok(Self {
+            db,
+            owner,
+            observed,
+        })
     }
 
     /// Read the selected serialized model profile, if enabled.
@@ -149,7 +187,7 @@ impl Cache {
         Ok(self
             .db
             .query_row(
-                "SELECT profile FROM selection WHERE owner=?1",
+                "SELECT profile FROM selection WHERE owner=?1 AND profile<>''",
                 [&self.owner],
                 |r| r.get(0),
             )
@@ -161,7 +199,7 @@ impl Cache {
         Ok(self
             .db
             .query_row(
-                "SELECT generation FROM selection WHERE owner=?1",
+                "SELECT generation FROM selection WHERE owner=?1 AND profile<>''",
                 [&self.owner],
                 |r| r.get(0),
             )
@@ -186,7 +224,8 @@ impl Cache {
         )
     }
 
-    /// Durably checkpoint one FP32 result. No lock spans inference.
+    /// Durably checkpoint one FP32 result unless another window changed the
+    /// selection or cleared the cache since opening. No lock spans inference.
     pub fn put(
         &mut self,
         generation: &str,
@@ -206,6 +245,7 @@ impl Cache {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        require_selection(&tx, &self.owner, &self.observed)?;
         tx.prepare_cached("INSERT INTO spaces VALUES(?1,?2,?3) ON CONFLICT DO NOTHING")?
             .execute((&self.owner, generation, vector.len() as i64))?;
         let rows = tx
@@ -230,7 +270,8 @@ impl Cache {
         Ok(())
     }
 
-    /// Verify every required key and fingerprint before atomically switching.
+    /// Verify the selection seen at open, every required key and its fingerprint
+    /// in the same write transaction before atomically switching.
     /// The supplied profile is already validated by the inference provider.
     pub fn activate(
         &mut self,
@@ -244,6 +285,7 @@ impl Cache {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        require_selection(&tx, &self.owner, &self.observed)?;
         if !expected.is_empty() {
             let dimension: u32 = tx.query_row(
                 "SELECT dimension FROM spaces WHERE owner=?1 AND generation=?2",
@@ -273,13 +315,13 @@ impl Cache {
             (&self.owner, generation, profile),
         )?;
         tx.commit()?;
+        self.observed = Some((generation.into(), profile.into()));
         Ok(())
     }
 
     /// Stop using a model without losing any cached work.
     pub fn disable(&mut self) -> Result<()> {
-        self.db
-            .execute("DELETE FROM selection WHERE owner=?1", [&self.owner])?;
+        self.observed = disable(&self.db, &self.owner)?;
         Ok(())
     }
 
@@ -307,9 +349,45 @@ impl Cache {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute("DELETE FROM selection WHERE owner=?1", [&self.owner])?;
+        let observed = disable(&tx, &self.owner)?;
         tx.execute("DELETE FROM spaces WHERE owner=?1", [&self.owner])?;
         tx.commit()?;
+        self.observed = observed;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vectors_do_not_override_a_newer_model_choice()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("library");
+        SqliteStore::open(&file)?;
+        let mut settings = Cache::open(&file)?;
+        settings.activate("old", "small", &[])?;
+        let mut build = Cache::open(&file)?;
+        settings.disable()?;
+        assert!(build.activate("new", "base", &[]).is_err());
+        assert_eq!(settings.active()?, None);
+        let mut build = Cache::open(&file)?;
+        settings.activate("new", "base", &[])?;
+        assert!(build.activate("old", "small", &[]).is_err());
+        assert_eq!(settings.active()?.as_deref(), Some("base"));
+        let mut build = Cache::open(&file)?;
+        settings.clear()?;
+        assert!(build.put("new", "title", "v1", &[1.]).is_err());
+        assert!(build.activate("new", "base", &[]).is_err());
+        assert_eq!(settings.get("new", "title", "v1", 1)?, None);
+        assert_eq!(settings.active()?, None);
+        // Clear during a first installation matters even without an active model.
+        let mut initial = Cache::open(&file)?;
+        settings.clear()?;
+        assert!(initial.activate("old", "small", &[]).is_err());
+        assert_eq!(initial.active_generation()?, None);
         Ok(())
     }
 }
