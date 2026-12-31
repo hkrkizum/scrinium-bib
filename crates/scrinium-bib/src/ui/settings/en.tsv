@@ -113,6 +113,10 @@ prefs-working	Working...
 prefs-restored	Saved settings restored.
 prefs-styles	Output styles
 prefs-styles-tip	Manage styles and journal names in a separate window without losing unsaved settings.
+prefs-discovery	Search models
+prefs-discovery-tip	Choose an offline search and recommendation model for this library in a separate window.
+similar-open	Similar
+similar-open-tip	Find similar papers in this library
 prefs-language	Language
 prefs-lang-ja	日本語
 prefs-lang-en	English

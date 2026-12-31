@@ -143,7 +143,9 @@ year	Year
 left	Left
 right	Right
 page-range	On this page
-find	Full-text search
+find	Find papers & PDFs
+find-text	Search terms
+ranked	Candidates
 find-term	Phrase (leave blank to update the PDF index only)
 find-now	Search
 find-hint	Search indexes new and changed PDFs, including linked files.
@@ -308,3 +310,49 @@ a-confirm	Delete this record?
 a-remove-hint	The record and its copy of the source will be removed. Extracted fields and PDFs are kept.
 a-invalid	Fill in all fields except the unit and shorten any long entries.
 log-selected	Last refreshed selection
+models	Search models
+literal	Literal
+bm25	BM25
+meaning	Semantic
+hybrid	Hybrid
+similar	Similar to selection
+suggest	Suggest from included studies
+seed	Seed reports
+similar-info	Compare titles and abstracts in scope with the selected paper. Exclude the seed.
+suggest-info	Find papers outside this project using included reports. No papers are added automatically.
+need-included	Include at least one report at full-text review.
+need-one	Select one seed in the library.
+exact-id	Exact ID
+model-off	Enable a local model in Search models to use semantic search.
+literal-only	Use literal search for research notes and extracted fields.
+fallback	Showing BM25 results only.
+vector-progress	Checking vectors
+reuse	Cached vectors
+model-active	Active in this library
+model-none	Off
+model-local	Local model
+model-pick	Browse
+model-folder	Folder with official ONNX files (absolute path)
+model-toml	Model profile TOML (absolute path)
+model-contract	Use a token-level ONNX model and tokenizer.json. Declare revision, hashes, dimensions, prefixes, length and pooling in the profile.
+model-manual	Enter the path manually.
+model-threads	CPU threads
+model-batch	Batch size
+model-pdf	Include indexed PDF text
+model-privacy	Inference runs locally. No automatic downloads. Requires Python, NumPy, tokenizers and ONNX Runtime.
+model-info	Multilingual search and recommendations, MIT. Files and peak memory
+model-cpu	CPU only. INT8 targets AVX512 VNNI. * Earlier measurements. Test memory use below.
+model-source	Open official source
+model-keep	Resume with the same settings. Indexes live beside the library. Original weights and PDFs are preserved.
+model-clear-hint	Remove the selection and all vector generations for this library? References, evidence, PDFs and model files are kept.
+model-clear	Clear all vector indexes
+model-discard	Discard trial index
+model-protect	This index is active. Choose Off first.
+model-try	Test model
+model-first	Test the current settings first.
+model-install	Build or resume and activate
+model-stopped	Stopped. Test the same settings to resume.
+model-unknown	Unavailable
+model-docs	Papers
+model-space	Estimated storage
+model-time	Trial

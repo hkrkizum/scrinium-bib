@@ -2,6 +2,8 @@
 //! never widen the selected scope to the whole database.
 use super::*;
 use crate::contracts::{Query, Scope};
+use crate::services::semantic::{self, Corpus};
+use reference_domain::discovery::Method;
 use reference_domain::review::SearchSpec;
 use std::path::Path;
 
@@ -10,6 +12,74 @@ mod tests {
     use super::*;
     use crate::contracts::SearchField;
     use reference_application::{PdfFilter, SearchSort};
+
+    #[test]
+    fn changed_primary_decision_invalidates_a_ranked_scope()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("papers");
+        crate::ui::document_samples::seed(&path)?;
+        use reference_application::ReferenceStore;
+        let paper = SqliteStore::open_existing(&path)?.list()?.remove(0);
+        let report = data::candidates(&path, &[paper.id])?[0].0;
+        let spec = ProjectSpec::new("Scope", "").ok_or("project")?;
+        let book = execute(&path, None, Operation::Create(spec, 0, vec![report]))?
+            .book
+            .ok_or("project")?;
+        let stamp = ScopeStamp::capture(&book, false);
+        stamp.verify(&path)?;
+        execute(
+            &path,
+            Some(book.project.id),
+            Operation::Screen(
+                book.rows[0].latest.clone(),
+                Assessment::new(Decision::Exclude, "Other cohort").ok_or("decision")?,
+            ),
+        )?;
+        assert_eq!(stamp.verify(&path), Err(t("stale").to_owned()));
+        Ok(())
+    }
+
+    #[test]
+    fn no_model_hybrid_preserves_the_scoped_bm25_search_log()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("papers");
+        crate::ui::document_samples::seed(&path)?;
+        let query = Query {
+            field: SearchField::Title,
+            term: String::new(),
+            scope: Scope::All,
+            pdf: PdfFilter::All,
+            sort: SearchSort::YearDescending,
+            offset: 0,
+            limit: 1,
+            generation: 0,
+        };
+        let ids = resolve(&path, &query, None, false)?;
+        let request = Request {
+            snapshot: None,
+            path,
+            term: "sample".to_owned(),
+            target: Target::Paper,
+            query,
+            selection: Some(ids[..1].to_vec()),
+            filtered: true,
+            project: None,
+            force: false,
+            cache: Default::default(),
+            method: Some(Method::Hybrid),
+            seeds: vec![],
+            outside: vec![],
+        };
+        let out = request.run(&AtomicBool::new(false), async_channel::bounded(1).0)?;
+        assert_eq!(out.records.len(), 1);
+        assert_eq!(out.records[0].work, ids[0]);
+        assert_eq!(out.log.method, "BM25 (hybrid fallback)");
+        assert_eq!(out.log.model, "None");
+        assert!(!out.notice.is_empty());
+        Ok(())
+    }
 
     #[test]
     fn intersects_all_pages_with_the_selected_research_scope()
@@ -88,7 +158,7 @@ mod tests {
 use reference_domain::{Author, Reference};
 use std::collections::HashSet;
 
-fn resolve(
+pub(super) fn resolve(
     path: &Path,
     query: &Query,
     ids: Option<&[ReferenceId]>,
@@ -234,11 +304,14 @@ enum Target {
 #[derive(Default)]
 pub(super) struct Search {
     area: Area,
+    method: Option<Method>,
+    similar: Option<ReferenceId>,
+    suggest: bool,
     filtered: bool,
     target: Target,
     _watch: Option<gpui::Subscription>,
     pub(super) stop: Option<Arc<AtomicBool>>,
-    progress: String,
+    pub(super) progress: String,
     output: Option<Matches>,
     page: usize,
     files: bool,
@@ -246,6 +319,8 @@ pub(super) struct Search {
 #[derive(Default)]
 struct Matches {
     log: SearchSpec,
+    notice: String,
+    reasons: Vec<String>,
     records: Vec<Record>,
     hits: Vec<PdfHit>,
     files: Vec<PdfSource>,
@@ -277,7 +352,65 @@ impl Search {
     }
 }
 
+// A second research window can change membership or decisions while an
+// encoder is running. Validate the source both before and after ranking.
+#[derive(PartialEq, Eq)]
+struct ScopeStamp {
+    project: ProjectId,
+    rows: Vec<(ReferenceId, ReportId, i64)>,
+    full: Vec<i64>,
+    view: Option<ViewSnapshot>,
+}
+
+#[derive(PartialEq, Eq)]
+struct ViewSnapshot {
+    fields: Vec<Field>,
+    views: Vec<View>,
+    cells: Cells,
+    columns: Vec<(String, Option<i32>)>,
+}
+
+impl ScopeStamp {
+    fn capture(book: &Book, visible: bool) -> Self {
+        Self {
+            project: book.project.id,
+            rows: book
+                .rows
+                .iter()
+                .map(|r| (r.work, r.latest.report, r.latest.revision))
+                .collect(),
+            full: book
+                .review
+                .history
+                .iter()
+                .map(|event| event.revision)
+                .collect(),
+            view: visible.then(|| ViewSnapshot {
+                fields: book.fields.clone(),
+                views: book.views.clone(),
+                cells: book.cells.clone(),
+                columns: book
+                    .rows
+                    .iter()
+                    .map(|r| (r.title.clone(), r.year))
+                    .collect(),
+            }),
+        }
+    }
+
+    fn verify(&self, path: &Path) -> Result<(), String> {
+        let book = execute(path, Some(self.project), Operation::Select)?
+            .book
+            .ok_or(t("stale"))?;
+        if *self != Self::capture(&book, self.view.is_some()) {
+            return Err(t("stale").into());
+        }
+        Ok(())
+    }
+}
+
 struct Request {
+    snapshot: Option<ScopeStamp>,
     path: PathBuf,
     term: String,
     target: Target,
@@ -286,22 +419,80 @@ struct Request {
     selection: Option<Vec<ReferenceId>>,
     project: Option<ProjectId>,
     force: bool,
+    method: Option<Method>,
+    seeds: Vec<ReferenceId>,
+    outside: Vec<ReferenceId>,
     cache: indexing::Cache,
 }
 
 impl Request {
-    fn run(self, stop: &AtomicBool, tx: async_channel::Sender<String>) -> Result<Matches, String> {
+    fn run(
+        mut self,
+        stop: &AtomicBool,
+        tx: async_channel::Sender<String>,
+    ) -> Result<Matches, String> {
+        let Some(stamp) = self.snapshot.take() else {
+            return self.search(stop, tx);
+        };
+        let path = self.path.clone();
+        stamp.verify(&path)?;
+        let out = self.search(stop, tx)?;
+        stamp.verify(&path)?;
+        Ok(out)
+    }
+
+    fn search(
+        self,
+        stop: &AtomicBool,
+        tx: async_channel::Sender<String>,
+    ) -> Result<Matches, String> {
         let mut out = Matches {
             term: self.term,
             cache: self.cache,
             ..Default::default()
         };
-        let ids = resolve(
+        let mut ids = resolve(
             &self.path,
             &self.query,
             self.selection.as_deref(),
             self.filtered,
         )?;
+        if !self.outside.is_empty() {
+            let enrolled: HashSet<_> = self.outside.into_iter().collect();
+            ids.retain(|id| !enrolled.contains(id));
+        }
+        if let Some(method) = self.method {
+            let source = match self.target {
+                Target::Pdf => Corpus::Pages,
+                Target::Abstract => Corpus::Brief,
+                Target::Paper => Corpus::Metadata,
+                Target::Notes => return Err(t("literal-only").into()),
+            };
+            if source == Corpus::Pages {
+                let mut db = SqliteStore::open_existing(&self.path).map_err(|_| t("db-error"))?;
+                out.files =
+                    indexing::refresh(&mut db, &ids, self.force, stop, tx.clone(), &mut out.cache)?;
+            }
+            let plan = semantic::Plan {
+                method,
+                term: out.term.clone(),
+                source,
+                seeds: self.seeds,
+            };
+            let data = semantic::run(&self.path, &plan, &ids, stop, |done, total| {
+                // Skip obsolete progress when the previous frame is still queued.
+                let _ = tx.try_send(format!("{}  {done} / {total}", t("vector-progress")));
+            })
+            .map_err(|e| {
+                if e == "No active model" {
+                    t("model-off").to_owned()
+                } else {
+                    e
+                }
+            })?;
+            out.ranked(method, data);
+            return Ok(out);
+        }
         let needle = out.term.to_lowercase();
         match self.target {
             Target::Pdf => {
@@ -350,6 +541,67 @@ impl Request {
     }
 }
 
+impl Matches {
+    fn ranked(&mut self, method: Method, data: semantic::Output) {
+        self.log.method = match method {
+            Method::Keywords => "BM25",
+            Method::Semantic => "Cosine",
+            Method::Hybrid if data.fallback.is_some() => "BM25 (hybrid fallback)",
+            Method::Hybrid => "BM25 + cosine (RRF k=60)",
+        }
+        .into();
+        self.log.model = data.model.unwrap_or_else(|| "None".into());
+        self.notice = if let Some(reason) = data.fallback {
+            let why = if reason == "No active model" {
+                t("model-off")
+            } else {
+                &reason
+            };
+            format!("{}  {why}", t("fallback"))
+        } else if method == Method::Keywords {
+            String::new()
+        } else {
+            format!(
+                "{}  {} / {}   {}",
+                t("reuse"),
+                data.reused,
+                data.total,
+                self.log.model.split(" / ").next().unwrap_or_default()
+            )
+        };
+        self.truncated = data.rows.len() > MAX;
+        for result in data.rows.into_iter().take(MAX) {
+            let mut labels = Vec::new();
+            if result.direct {
+                labels.push(t("exact-id").into());
+            }
+            if let Some(score) = result.lexical {
+                let terms = result
+                    .terms
+                    .into_iter()
+                    .take(6)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                labels.push(format!("BM25 {score:.2} ({terms})"));
+            }
+            if let Some(score) = result.similarity {
+                labels.push(format!("cos {score:.3}"));
+            }
+            self.reasons.push(labels.join("   "));
+            if let Some(hit) = result.page {
+                self.hits.push(hit);
+            } else {
+                self.records.push(Record {
+                    work: result.work,
+                    title: result.title,
+                    detail: result.text,
+                    field: None,
+                });
+            }
+        }
+    }
+}
+
 impl Desk {
     pub(super) fn lookup(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.form(Mode::Find, &[""], w, cx);
@@ -370,6 +622,23 @@ impl Desk {
             _watch: Some(watch),
             ..Default::default()
         };
+    }
+
+    pub(super) fn similar_search(
+        &mut self,
+        work: ReferenceId,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let area = self.search.area;
+        let filtered = self.search.filtered;
+        self.lookup(w, cx);
+        self.search.target = Target::Abstract;
+        self.search.area = area;
+        self.search.filtered = filtered;
+        self.search.method = Some(Method::Hybrid);
+        self.search.similar = Some(work);
+        self.search_now(false, cx);
     }
 
     // Snapshot filters at execution, never when a user later opens the log.
@@ -461,10 +730,58 @@ impl Desk {
                 Some(ids)
             }
         };
-        let log = self.search_spec(&query, cx);
+        let mut log = self.search_spec(&query, cx);
+        let mut seeds = Vec::new();
+        let mut outside = Vec::new();
+        if let Some(work) = self.search.similar {
+            seeds.push(work);
+            log.target.push_str(" / similar papers");
+        } else if self.search.suggest {
+            let Some(book) = &self.data.book else {
+                return;
+            };
+            let included = book
+                .review
+                .flow(&book.rows)
+                .included
+                .into_iter()
+                .collect::<HashSet<_>>();
+            for row in &book.rows {
+                outside.push(row.work);
+                if included.contains(&row.latest.report) {
+                    seeds.push(row.work);
+                }
+            }
+            if seeds.is_empty() {
+                return self.fail(t("need-included"), cx);
+            }
+            log.target.push_str(" / outside project");
+        }
+        if !seeds.is_empty() {
+            log.query = format!(
+                "{}: {}",
+                t("seed"),
+                seeds
+                    .iter()
+                    .map(|id| id.0.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
+        }
+        let scoped =
+            self.search.suggest || !matches!(self.search.area, Area::Library | Area::Checked);
         let job = Request {
+            snapshot: self.data.book.as_ref().filter(|_| scoped).map(|book| {
+                ScopeStamp::capture(
+                    book,
+                    self.search.area == Area::Visible || self.search.target == Target::Notes,
+                )
+            }),
             path: self.path.clone(),
-            term: self.value(0, cx),
+            term: log.query.clone(),
+            method: self.search.method,
+            seeds,
+            outside,
             target: self.search.target,
             query,
             selection,
@@ -481,7 +798,7 @@ impl Desk {
                     .unwrap_or_default()
             },
         };
-        if job.term.is_empty() && job.target != Target::Pdf {
+        if job.term.is_empty() && (job.target != Target::Pdf || job.method.is_some()) {
             return self.fail(t("enter-text"), cx);
         }
         self.error.clear();
@@ -518,6 +835,11 @@ impl Desk {
                 } else {
                     match result {
                         Ok(mut out) => {
+                            if !out.log.method.is_empty() {
+                                log.method = out.log.method;
+                                log.model = out.log.model;
+                                log.index_version.push_str(" / search v1");
+                            }
                             out.log = log;
                             if !out.files.is_empty() {
                                 let n = out.files.len();
@@ -579,12 +901,42 @@ impl Desk {
                 button(key, t(key), cx, move |d, _, cx| {
                     d.search.reset();
                     d.search.target = target;
+                    d.search.similar = None;
+                    d.search.suggest = false;
                     if target == Target::Notes {
                         d.search.area = Area::Project;
+                        d.search.method = None;
                     }
                     cx.notify();
                 })
                 .when(search.target == target, |b| b.primary()),
+            );
+        }
+        sources = sources.child(
+            button("similar", t("similar"), cx, |d, w, cx| {
+                if let Some(ids) = d.chosen_ids(cx)
+                    && ids.len() == 1
+                {
+                    d.similar_search(ids[0], w, cx);
+                } else {
+                    d.fail(t("need-one"), cx);
+                }
+            })
+            .when(search.similar.is_some(), |b| b.primary()),
+        );
+        if self.project().is_some() {
+            sources = sources.child(
+                button("suggest", t("suggest"), cx, |d, _, cx| {
+                    d.search.reset();
+                    d.error.clear();
+                    d.search.similar = None;
+                    d.search.suggest = true;
+                    d.search.target = Target::Abstract;
+                    d.search.area = Area::Library;
+                    d.search.method = Some(Method::Hybrid);
+                    d.search_now(false, cx);
+                })
+                .when(search.suggest, |b| b.primary()),
             );
         }
         let mut scopes = h_flex().gap_1().flex_wrap();
@@ -607,6 +959,7 @@ impl Desk {
                 button(key, t(key), cx, move |d, _, cx| {
                     d.search.reset();
                     d.search.area = area;
+                    d.search.suggest = false;
                     cx.notify();
                 })
                 .when(search.area == area, |b| b.primary()),
@@ -624,7 +977,23 @@ impl Desk {
             .child(sources)
             .child(scopes)
             .when(search.filtered, |d| d.child(muted(t("scope-help"))))
-            .child(self.input(0, "find-term"))
+            .when(search.similar.is_none() && !search.suggest, |d| {
+                d.child(self.input(
+                    0,
+                    if search.target == Target::Pdf && search.method.is_none() {
+                        "find-term"
+                    } else {
+                        "find-text"
+                    },
+                ))
+            })
+            .when(search.similar.is_some() || search.suggest, |d| {
+                d.child(muted(t(if search.suggest {
+                    "suggest-info"
+                } else {
+                    "similar-info"
+                })))
+            })
             .child(
                 h_flex()
                     .gap_2()
@@ -637,7 +1006,35 @@ impl Desk {
                             d.search_now(true, cx)
                         }))
                     })
-                    .child(back(cx)),
+                    .child(back(cx))
+                    .flex_wrap()
+                    .when(search.target != Target::Notes, |row| {
+                        let mut row = row;
+                        for (method, key) in [
+                            (None, "literal"),
+                            (Some(Method::Keywords), "bm25"),
+                            (Some(Method::Semantic), "meaning"),
+                            (Some(Method::Hybrid), "hybrid"),
+                        ] {
+                            row = row.child(
+                                button(key, t(key), cx, move |d, _, cx| {
+                                    d.search.reset();
+                                    d.error.clear();
+                                    d.search.method = method;
+                                    if method.is_none() {
+                                        d.search.similar = None;
+                                        d.search.suggest = false;
+                                    }
+                                    cx.notify();
+                                })
+                                .when(search.method == method, |b| b.primary()),
+                            );
+                        }
+                        row
+                    })
+                    .child(button("models", t("models"), cx, |d, w, cx| {
+                        d.model_settings(w, cx)
+                    })),
             );
         if search.target == Target::Pdf {
             head = head.child(muted(t("find-hint")));
@@ -649,7 +1046,15 @@ impl Desk {
         let mut summary = h_flex().gap_2().flex_wrap().child(
             button(
                 "matches",
-                format!("{}  {count}   {}", t("hits"), out.term),
+                format!(
+                    "{}  {count}   {}",
+                    t(if search.method.is_some() {
+                        "ranked"
+                    } else {
+                        "hits"
+                    }),
+                    out.term
+                ),
                 cx,
                 |d, _, cx| {
                     d.search.page = 0;
@@ -724,6 +1129,9 @@ impl Desk {
         }
         head = head
             .child(summary)
+            .when(!out.notice.is_empty(), |d| {
+                d.child(muted(out.notice.clone()))
+            })
             .when(!search.files && out.truncated, |d| {
                 d.child(muted(t("limited")))
             })
@@ -766,6 +1174,13 @@ impl Desk {
                     row.detail.clone(),
                     Place::paper(row.work, row.field),
                 )
+            };
+            let detail = if !search.files
+                && let Some(reason) = out.reasons.get(i)
+            {
+                format!("{reason}    {detail}")
+            } else {
+                detail
             };
             if prior != Some(id) {
                 head = head.child(

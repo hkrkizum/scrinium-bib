@@ -193,6 +193,7 @@ impl Desk {
     fn main_panel(&self, cx: &Context<Self>) -> Div {
         match &self.mode {
             Mode::Find => self.finder(cx),
+            Mode::Models(panel) => panel.render(self, cx),
             Mode::Fields => self.fields(cx),
             Mode::Definition(draft) => self.definition(draft, cx),
             Mode::Value(edit) => self.value_form(edit, cx),

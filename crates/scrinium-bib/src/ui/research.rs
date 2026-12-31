@@ -10,6 +10,7 @@ mod finding;
 mod grid;
 mod indexing;
 mod layout_editor;
+mod models;
 mod pages;
 mod review_list;
 mod screening;
@@ -62,6 +63,7 @@ fn t(key: &'static str) -> &'static str {
 enum Mode {
     Browse,
     Find,
+    Models(Box<models::Panel>),
     Fields,
     Definition(Box<Definition>),
     Value(Box<Edit>),
@@ -102,8 +104,27 @@ struct Desk {
     scroll: gpui::ScrollHandle,
 }
 
+enum Entry {
+    Projects,
+    Settings,
+    Similar(ReferenceId),
+}
 impl LibraryView {
     pub(super) fn open_research(&self, cx: &mut Context<Self>) {
+        self.research_window(Entry::Projects, cx)
+    }
+
+    pub(crate) fn open_models(&self, cx: &mut Context<Self>) {
+        self.research_window(Entry::Settings, cx)
+    }
+
+    pub(crate) fn open_similar(&self, cx: &mut Context<Self>) {
+        if let Some(id) = self.selected {
+            self.research_window(Entry::Similar(id), cx);
+        }
+    }
+
+    fn research_window(&self, entry: Entry, cx: &mut Context<Self>) {
         let owner = cx.weak_entity();
         let path = self.database.clone();
         let options = WindowOptions {
@@ -173,7 +194,11 @@ impl LibraryView {
                     rows: Vec::new(),
                     scroll: gpui::ScrollHandle::new(),
                 };
-                desk.refresh(cx);
+                match entry {
+                    Entry::Projects => desk.refresh(cx),
+                    Entry::Settings => desk.model_settings(window, cx),
+                    Entry::Similar(id) => desk.similar_search(id, window, cx),
+                }
                 desk
             })
         });
@@ -287,6 +312,9 @@ impl Desk {
     fn cancel(&mut self, cx: &mut Context<Self>) {
         if self.search.stop() {
             return;
+        }
+        if matches!(self.mode, Mode::Models(_) | Mode::Find) && self.data.projects.is_empty() {
+            self.refresh(cx);
         }
         self.search = finding::Search::default();
         self.mode = Mode::Browse;
