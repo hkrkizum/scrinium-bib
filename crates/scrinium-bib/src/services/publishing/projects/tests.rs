@@ -93,6 +93,11 @@ fn fixture(root: &Path) -> Result<(Store, ReferenceId, ReferenceId), Box<dyn std
     Ok((Store::at(root, &db)?, a, b))
 }
 
+fn public_id(store: &Store, id: ReferenceId) -> Result<String, Box<dyn std::error::Error>> {
+    let rows = SqliteStore::read_selection(&store.registry.db, &[id])?;
+    Ok(rows[0].citation_key.public_id().ok_or(KEY)?.to_owned())
+}
+
 #[test]
 fn opening_is_read_only_and_new_projects_activate_without_touching_library_settings() -> Test {
     let dir = tempfile::tempdir()?;
@@ -111,13 +116,16 @@ fn opening_is_read_only_and_new_projects_activate_without_touching_library_setti
     assert_eq!(fs::read_to_string(&path)?, "[]\n");
     let published = store.publish("Review", &[b, a, b])?;
     assert_eq!(published.added, 2);
-    assert_eq!(published.text, "[@q266d8055c0b1dd795; @alpha]");
+    let first = public_id(&store, a)?;
+    let second = public_id(&store, b)?;
+    assert_ne!(first, second);
+    assert_eq!(published.text, format!("[@{second}; @{first}]"));
     let reopened = Store::at(dir.path(), db)?;
     let catalog = reopened.load()?;
     assert_eq!(catalog, published.catalog);
     let active = catalog.active().ok_or("project not restored")?;
     assert_eq!(active.ids, [b, a]);
-    assert_eq!(active.keys, ["q266d8055c0b1dd795", "alpha"]);
+    assert_eq!(active.keys, [second.as_str(), first.as_str()]);
     let output = fs::read(&path)?;
     let rows: Vec<serde_json::Value> = serde_json::from_slice(&output)?;
     assert_eq!(rows.len(), 2);
@@ -125,7 +133,7 @@ fn opening_is_read_only_and_new_projects_activate_without_touching_library_setti
         assert_eq!(row["id"], *key);
     }
     let repeated = reopened.publish("Review", &[a, b])?;
-    assert_eq!(repeated.text, "[@alpha; @q266d8055c0b1dd795]");
+    assert_eq!(repeated.text, format!("[@{first}; @{second}]"));
     assert_eq!(repeated.added, 0);
     assert_eq!(fs::read(&path)?, output);
     assert!(!config::library_path(db).exists());
@@ -143,10 +151,11 @@ fn switching_preserves_each_membership_and_rejects_an_old_copy_request() -> Test
     let next = dir.path().join("next.bib");
     store.create("Second", &next, Format::BibTex)?;
     assert!(store.publish("First", &[b]).is_err());
-    assert!(!fs::read_to_string(&file)?.contains("q266d"));
+    let second = public_id(&store, b)?;
+    assert!(!fs::read_to_string(&file)?.contains(&second));
     assert!(fs::read_to_string(&next)?.is_empty());
     assert_eq!(store.publish("Second", &[b])?.added, 1);
-    assert!(fs::read_to_string(&next)?.contains("q266d8055c0b1dd795"));
+    assert!(fs::read_to_string(&next)?.contains(&second));
     assert!(store.select(Some("Unknown")).is_err());
     let current = store.select(Some("First"))?;
     assert_eq!(current.active().ok_or("missing first")?.ids, [a]);
@@ -202,8 +211,9 @@ fn corrupt_state_and_a_busy_writer_never_mutate_the_bibliography() -> Test {
     let (store, a, b) = fixture(dir.path())?;
     let file = dir.path().join("refs.bib");
     store.create("Paper", &file, Format::BibLaTex)?;
-    assert_eq!(store.publish("Paper", &[b])?.text, "[@q266d8055c0b1dd795]");
-    assert!(fs::read_to_string(&file)?.contains("q266d8055c0b1dd795"));
+    let second = public_id(&store, b)?;
+    assert_eq!(store.publish("Paper", &[b])?.text, format!("[@{second}]"));
+    assert!(fs::read_to_string(&file)?.contains(&second));
     let bytes = fs::read(&file)?;
     let lock = store.lock()?;
     assert_eq!(store.publish("Paper", &[a]).err(), Some(LOCAL));
@@ -220,16 +230,19 @@ fn corrupt_state_and_a_busy_writer_never_mutate_the_bibliography() -> Test {
 }
 
 #[test]
-fn aliases_that_collide_and_missing_references_block_the_whole_copy() -> Test {
+fn local_aliases_no_longer_collide_and_missing_references_block_the_whole_copy() -> Test {
     let dir = tempfile::tempdir()?;
     let (store, a, b) = fixture(dir.path())?;
     let mut library = Library::new(SqliteStore::open_existing(&store.registry.db)?);
     let clash = library.register("q266d8055c0b1dd795", &samples(None)?[0].bibliography)?;
     let file = dir.path().join("refs.json");
     store.create("Paper", &file, Format::CslJson)?;
-    let original = store.publish("Paper", &[b])?.catalog;
+    let original = store.publish("Paper", &[b, clash])?.catalog;
+    let keys = &original.projects[0].keys;
+    assert_eq!(keys, &[public_id(&store, b)?, public_id(&store, clash)?]);
+    assert_ne!(keys[0], keys[1]);
     let bytes = fs::read(&file)?;
-    for ids in [vec![a, clash], vec![a, ReferenceId(777)], vec![]] {
+    for ids in [vec![a, ReferenceId(777)], vec![]] {
         assert!(store.publish("Paper", &ids).is_err());
         assert_eq!(store.load()?, original);
         assert_eq!(fs::read(&file)?, bytes);
@@ -287,8 +300,8 @@ fn reviewed_removal_is_scoped_and_revalidates_the_exact_output() -> Test {
     let before = store.publish("One", &[a, b])?.catalog.projects.remove(0);
     store.create("Two", &dir.path().join("two.json"), Format::CslJson)?;
     let review = store.preview(&before, Change::Remove(b))?;
-    assert_eq!(review.keys, ["alpha"]);
-    assert!(fs::read_to_string(&path)?.contains("q266d"));
+    assert_eq!(review.keys, [public_id(&store, a)?]);
+    assert!(fs::read_to_string(&path)?.contains(&public_id(&store, b)?));
     let mut library = Library::new(SqliteStore::open_existing(&store.registry.db)?);
     let old = SqliteStore::read_selection(&store.registry.db, &[a])?.remove(0);
     let mut edited = old.bibliography.clone();
@@ -369,8 +382,15 @@ fn batch_repairs_bind_old_keys_and_survive_copy_without_changing_library_keys() 
         let dir = tempfile::tempdir()?;
         let (store, a, b) = fixture(dir.path())?;
         let path = dir.path().join(format!("refs.{}", format.extension()));
-        store.create("Paper", &path, format)?;
-        let old = store.publish("Paper", &[a, b])?.catalog.projects.remove(0);
+        let empty = store.create("Paper", &path, format)?.projects.remove(0);
+        let legacy = store.preview(
+            &empty,
+            Change::Repair(Repairs {
+                targets: [("alpha".into(), Some(a)), ("beta".into(), Some(b))].into(),
+                ..Repairs::default()
+            }),
+        )?;
+        let old = store.apply(&legacy)?.projects.remove(0);
         let db = &store.registry.db;
         let mut library = Library::new(SqliteStore::open_existing(db)?);
         library.move_to_trash(&[a, b])?;
@@ -424,7 +444,7 @@ fn repair_rechecks_sources_and_removes_multiple_orphans_in_one_commit() -> Test 
         inputs: vec![(chapter.clone(), digest(b"No references"))],
     };
     let review = store.preview(&old, Change::Repair(changes))?;
-    fs::write(&chapter, "[@alpha]")?;
+    fs::write(&chapter, format!("[@{}]", old.keys[0]))?;
     assert!(store.apply(&review).is_err());
     assert_eq!(fs::read(&path)?, bytes);
     fs::write(&chapter, "No references")?;
@@ -438,8 +458,16 @@ fn manuscript_repair_preserves_two_markers_for_one_record_and_rechecks_the_draft
     let (store, a, b) = fixture(dir.path())?;
     let path = dir.path().join("paper.docx");
     fs::write(&path, b"saved")?;
-    store.enroll("Paper", &path, ProjectFormat::Word, None, Syntax::Standard)?;
-    let old = store.publish("Paper", &[a, b])?.catalog.projects.remove(0);
+    let empty = store.enroll("Paper", &path, ProjectFormat::Word, None, Syntax::Standard)?;
+    let legacy = store.preview(
+        empty.active().ok_or(LOCAL)?,
+        Change::Repair(Repairs {
+            targets: [("alpha".into(), Some(a))].into(),
+            ..Repairs::default()
+        }),
+    )?;
+    store.apply(&legacy)?;
+    let old = store.publish("Paper", &[b])?.catalog.projects.remove(0);
     let db = &store.registry.db;
     Library::new(SqliteStore::open_existing(db)?).move_to_trash(&[a])?;
     let review = store.preview(
@@ -514,6 +542,40 @@ fn explicit_csl_binding_keeps_its_key_and_bib_rejects_it_without_writing() -> Te
             assert!(review.is_err());
             assert_eq!(fs::read(path)?, bytes);
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn repair_never_reassigns_a_public_id_even_when_its_owner_is_missing() -> Test {
+    for manuscript in [false, true] {
+        let dir = tempfile::tempdir()?;
+        let (store, a, b) = fixture(dir.path())?;
+        let path = dir.path().join(if manuscript {
+            "draft.docx"
+        } else {
+            "refs.json"
+        });
+        if manuscript {
+            fs::write(&path, b"draft")?;
+            store.enroll("Paper", &path, ProjectFormat::Word, None, Syntax::Standard)?;
+        } else {
+            store.create("Paper", &path, Format::CslJson)?;
+        }
+        let original = store.publish("Paper", &[a])?.catalog;
+        let bytes = fs::read(&path)?;
+        let project = original.active().ok_or(LOCAL)?;
+        let patch = || {
+            Change::Repair(Repairs {
+                targets: [(project.keys[0].clone(), Some(b))].into(),
+                ..Repairs::default()
+            })
+        };
+        assert_eq!(store.preview(project, patch()).err(), Some(KEY));
+        Library::new(SqliteStore::open_existing(&store.registry.db)?).move_to_trash(&[a])?;
+        assert_eq!(store.preview(project, patch()).err(), Some(KEY));
+        assert_eq!(store.load()?, original);
+        assert_eq!(fs::read(&path)?, bytes);
     }
     Ok(())
 }

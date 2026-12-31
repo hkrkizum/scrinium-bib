@@ -33,12 +33,13 @@ fn an_adopted_bibliography_returns_to_its_exact_original_after_removal() -> Test
         assert_eq!(fs::read_to_string(&path)?, original);
         let added = store.publish("Review", &[a])?;
         assert_eq!(added.added, 1);
-        assert_eq!(added.text, "[@alpha]");
+        let key = public_id(&store, a)?;
+        assert_eq!(added.text, format!("[@{key}]"));
         let reopened = Store::at(dir.path(), &store.registry.db)?;
         let both = reopened.load()?;
         let project = both.active().ok_or(LOCAL)?;
         assert_eq!(project.count(), 2);
-        assert_eq!(project.all_keys(), ["42", "alpha"]);
+        assert_eq!(project.all_keys(), ["42", key.as_str()]);
         assert_eq!(project.ids, [a]);
         let current = fs::read_to_string(&path)?;
         assert_eq!(
@@ -142,8 +143,11 @@ fn collisions_external_edits_and_a_damaged_seed_block_updates() -> Test {
     let dir = tempfile::tempdir()?;
     let (store, a, b) = fixture(dir.path())?;
     let path = dir.path().join("external.bib");
-    let original = "@article{Alpha, title={A}}\n";
-    fs::write(&path, original)?;
+    let original = format!(
+        "@article{{{}, title={{A}}}}\n",
+        public_id(&store, a)?.to_ascii_uppercase()
+    );
+    fs::write(&path, &original)?;
     let seed = inspect(&path, Format::BibTex)?;
     let catalog = store.adopt("Review", &path, Format::BibTex, &seed)?;
     assert_eq!(store.publish("Review", &[b, a]).err(), Some(KEY));
