@@ -85,26 +85,6 @@ pub(super) struct History {
     _guard: File,
 }
 
-fn real_dir(path: &Path) -> Result<()> {
-    if !path.is_absolute() {
-        return Err(Snapshot);
-    }
-    for part in path.ancestors() {
-        let meta = part.symlink_metadata()?;
-        if !meta.is_dir() {
-            return Err(Snapshot);
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::MetadataExt;
-            if meta.file_attributes() & 0x400 != 0 {
-                return Err(Snapshot);
-            }
-        }
-    }
-    Ok(())
-}
-
 pub(super) struct Generation {
     pub(super) path: PathBuf,
     pub(super) created: i64,
@@ -260,14 +240,14 @@ impl History {
         trigger: Trigger,
         now: i64,
     ) -> Result<Option<PathBuf>> {
-        real_dir(&config.directory)?;
+        SqliteStore::check_backup_parent(&config.directory)?;
         let root = self.automatic_root(config).ok_or(Snapshot)?;
         match fs::create_dir(&root) {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e.into()),
         }
-        real_dir(&root)?;
+        SqliteStore::check_backup_parent(&root)?;
         let mut history = self.read()?;
         // Never discover deletion candidates by scanning the destination. A
         // manual copy, even with an automatic-looking name, has no receipt.
@@ -344,7 +324,7 @@ impl History {
     }
 
     fn prune(&self, root: &Path, receipt: &Receipt) -> Result<()> {
-        real_dir(root)?;
+        SqliteStore::check_backup_parent(root)?;
         let path = &receipt.path;
         if !owns(root, path)
             || !SqliteStore::verify_backup(path)

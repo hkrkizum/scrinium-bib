@@ -497,9 +497,15 @@ pub(super) fn start(db: PathBuf, window: &Window, cx: &mut Context<LibraryView>)
                         crate::ui::feedback::Toast::warning(msg)
                     })
                 }
-                Err(_) => schedule
-                    .failed(Instant::now())
-                    .then(|| crate::ui::feedback::Toast::error(text("auto-failed"))),
+                Err(err) => schedule.failed(Instant::now()).then(|| {
+                    crate::ui::feedback::Toast::error(
+                        if matches!(err, StorageError::NestedSnapshot) {
+                            word("nested")
+                        } else {
+                            text("auto-failed")
+                        },
+                    )
+                }),
             };
             let status = schedule
                 .retry

@@ -515,3 +515,21 @@ fn reconnected_drive_saves_once_even_if_there_was_no_new_input() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn automatic_root_cannot_be_created_inside_a_full_backup() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("library.sqlite3");
+    let store = SqliteStore::open(&db)?;
+    let full = tmp.path().join("complete");
+    store.full_backup(&full, false, |_, _| {})?;
+    let log = History::open(&db, &tmp.path().join("ledger"))?;
+    let cfg = BackupConfig {
+        directory: full.clone(),
+        ..Default::default()
+    };
+    assert!(log.automatic(&store, &cfg, Trigger::Idle, now()).is_err());
+    assert!(!log.automatic_root(&cfg).ok_or("missing root")?.exists());
+    SqliteStore::verify_backup(&full)?;
+    Ok(())
+}

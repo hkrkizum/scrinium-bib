@@ -331,7 +331,7 @@ impl SqliteStore {
         let target = std::path::absolute(target)?;
         local_path(&target)?;
         let parent = target.parent().ok_or(Snapshot)?;
-        super::real_directory(parent)?;
+        Self::check_backup_parent(parent)?;
         if parent.canonicalize()?.starts_with(source.canonicalize()?) {
             return Err(Snapshot);
         }
@@ -370,6 +370,7 @@ impl SqliteStore {
         serde_json::to_writer_pretty(&mut writer, &archive).map_err(|_| Snapshot)?;
         let tmp = writer.finish().map_err(|_| Snapshot)?;
         tmp.as_file().sync_all()?;
+        Self::check_backup_parent(parent)?;
         tmp.persist_noclobber(target).map_err(|e| e.error)?;
         Ok(())
     }

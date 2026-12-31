@@ -34,6 +34,9 @@ pub enum StorageError {
     /// A snapshot is incomplete, inconsistent or has an unsafe target.
     #[error("invalid library snapshot or nonempty destination")]
     Snapshot,
+    /// Writing under an existing snapshot would invalidate its verified layout.
+    #[error("choose a destination outside the existing backup")]
+    NestedSnapshot,
     /// A stored value violates a domain invariant.
     #[error("invalid stored field: {0}")]
     InvalidField(&'static str),

@@ -15,7 +15,10 @@ use std::io::Read;
 use tempfile::{Builder, TempDir};
 
 use crate::attachments::{digest, local_entry, local_path};
-use crate::{Result, StorageError::Snapshot};
+use crate::{
+    Result, SqliteStore,
+    StorageError::{NestedSnapshot, Snapshot},
+};
 
 mod catalog;
 mod legacy;
@@ -188,6 +191,27 @@ fn copy_checked(source: &Path, destination: &Path, expected: &str) -> Result<u64
     Ok(bytes)
 }
 
+impl SqliteStore {
+    /// Check the existing directory before creating *any* backup or restore
+    /// output in it, including a per-library automatic backup subdirectory.
+    pub fn check_backup_parent(parent: &Path) -> Result<()> {
+        if !parent.is_absolute() {
+            return Err(Snapshot);
+        }
+        real_directory(parent)?;
+        // Check fixed names only. An unreadable or damaged archive needs the
+        // same protection as a healthy one, including during offline recovery.
+        for dir in parent.canonicalize()?.ancestors() {
+            if local_entry(&dir.join(MANIFEST))?.is_some()
+                && local_entry(&dir.join(DATABASE))?.is_some()
+            {
+                return Err(NestedSnapshot);
+            }
+        }
+        Ok(())
+    }
+}
+
 fn stage_in_parent(destination: &Path) -> Result<TempDir> {
     local_path(destination)?;
     if let Some(entry) = local_entry(destination)?
@@ -196,13 +220,14 @@ fn stage_in_parent(destination: &Path) -> Result<TempDir> {
         return Err(Snapshot);
     }
     let parent = destination.parent().ok_or(Snapshot)?;
-    real_directory(parent)?;
+    SqliteStore::check_backup_parent(parent)?;
     Ok(Builder::new()
         .prefix(".scrinium-snapshot-")
         .tempdir_in(parent)?)
 }
 
 fn publish(staged: TempDir, destination: &Path) -> Result<()> {
+    SqliteStore::check_backup_parent(destination.parent().ok_or(Snapshot)?)?;
     // Unix can atomically replace an empty directory. Windows requires that
     // it be absent; remove_dir itself rejects nonempty destinations.
     #[cfg(windows)]
