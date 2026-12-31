@@ -115,7 +115,11 @@ pub(super) fn serve(mut input: impl BufRead, out: &mut impl Write) -> Result<()>
     let profile: Model = serde_json::from_slice(&frame(&mut input, 65536)?.ok_or("No profile")?)?;
     let model = Small::load(&profile)?;
     model.encode("test")?;
-    writeln!(out, "{}", json!({"ready":true,"peak_mib":peak_mib()}))?;
+    writeln!(
+        out,
+        "{}",
+        json!({"ready":true,"backend":"candle","peak_mib":peak_mib()})
+    )?;
     out.flush()?;
     while let Some(line) = frame(&mut input, 32 << 20)? {
         let batch: Batch = serde_json::from_slice(&line)?;

@@ -226,7 +226,7 @@ def main():
         stream = sys.stdin.buffer
         encoder = Encoder(json.loads(stream.readline()))
         encoder.encode(["test"])
-        reply(ready=True, peak_mib=peak_mib())
+        reply(ready=True, backend="python-ort", peak_mib=peak_mib())
         for request in stream:
             reply(vectors=encoder.encode(json.loads(request)["texts"]))
     except Rejected as exc:

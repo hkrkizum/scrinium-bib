@@ -22,7 +22,7 @@ pub(super) fn check_vectors(
     n: usize,
     dimension: usize,
 ) -> Result<Vec<Vec<f32>>, String> {
-    if rows.len() != n || rows.iter().any(|v| !unit(v, dimension)) {
+    if n == 0 || rows.len() != n || rows.iter().any(|v| !unit(v, dimension)) {
         return Err("Invalid embedding shape, norm or value".into());
     }
     Ok(rows)
@@ -31,6 +31,7 @@ pub(super) fn check_vectors(
 #[derive(Deserialize)]
 struct Response {
     ready: Option<bool>,
+    backend: Option<String>,
     peak_mib: Option<u64>,
     vectors: Option<Vec<Vec<f32>>>,
     error: Option<String>,
@@ -137,7 +138,8 @@ impl Worker {
             })
             .map_err(|e| e.to_string())?;
         let ready = worker.send(&serde_json::to_value(m).map_err(|e| e.to_string())?, stop)?;
-        if ready.ready != Some(true) {
+        let expected = if m.candle { "candle" } else { "python-ort" };
+        if ready.ready != Some(true) || ready.backend.as_deref() != Some(expected) {
             return Err("Embedding probe failed".into());
         }
         worker.peak_mib = ready.peak_mib.unwrap_or(0);
@@ -192,5 +194,17 @@ impl Drop for Worker {
         // A failed probe or an interrupted ONNX call may have already exited.
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rejects_empty_or_incomplete_worker_responses() {
+        assert!(check_vectors(vec![], 0, 384).is_err());
+        assert!(check_vectors(vec![vec![1.]], 2, 1).is_err());
+        assert!(check_vectors(vec![vec![f32::NAN]], 1, 1).is_err());
+        assert!(check_vectors(vec![vec![1., 0.]], 1, 2).is_ok());
     }
 }
