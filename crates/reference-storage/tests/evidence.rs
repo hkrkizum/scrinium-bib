@@ -1,0 +1,194 @@
+//! The text index is replaceable. A confirmed citation is user data.
+mod support;
+use reference_application::Library;
+use reference_domain::{
+    research::{ProjectSpec, ReportId},
+    worksheet::{Cell, Evidence, FieldKind, FieldSpec},
+};
+use reference_storage::{
+    AttachmentMode as Mode, AttachmentRole as Role, PdfState as State, SqliteStore,
+};
+use std::fs;
+use support::{TestResult, fixtures};
+
+#[test]
+fn at03_quoted_value_is_atomic_project_local_and_survives_index_replacement() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library");
+    let file = dir.path().join("source.pdf");
+    fs::write(&file, b"%PDF-1.5\nbody\n%%EOF")?;
+    let mut lib = Library::new(SqliteStore::open(&path)?);
+    for work in fixtures()? {
+        lib.register(&work.id, &work.bibliography())?;
+    }
+    let ids: Vec<_> = lib
+        .list()?
+        .into_iter()
+        .filter_map(|row| ReportId::of(&row.citation_key))
+        .collect();
+    let mut start = |name| {
+        lib.start_research_project(
+            ProjectSpec::new(name, "Study")
+                .ok_or(reference_application::ResearchError::InvalidValue)?,
+            &ids,
+            &[FieldSpec::new("Participants", FieldKind::Number)],
+            &[],
+        )
+    };
+    let trial = start("Study")?;
+    let other = start("Other")?;
+    let field = &lib.research_fields(trial.id)?[0];
+    let rows = lib.research_rows(trial.id, None, 10)?;
+    let member = &rows[0].latest;
+    let mut db = SqliteStore::open(&path)?;
+    let attachment = db.attach(rows[0].work, &file, Role::Main, Mode::External)?;
+    let src = db.pdf_source(attachment.id)?;
+    let raw = "Trial: 120 participants";
+    db.index_pdf(
+        &src,
+        State::Ready,
+        &[
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            raw.into(),
+        ],
+    )?;
+    let selection = Evidence {
+        attachment_id: attachment.id,
+        sha256: src.sha256.clone().ok_or("digest")?,
+        page: 5,
+        printed_page: Some("S42".into()),
+        range: Some(7..23),
+        quote: "120 participants".into(),
+        bounds: Some([0.2, 0.1, 0.8, 0.3]),
+    };
+    let n = Cell::Value("120".into());
+    let mut invalid = selection.clone();
+    invalid.range = Some(2..18);
+    assert!(
+        lib.save_research_evidence(member, field, &Cell::Empty, n.clone(), invalid)
+            .is_err()
+    );
+    assert!(
+        lib.save_research_evidence(
+            &rows[1].latest,
+            field,
+            &Cell::Empty,
+            n.clone(),
+            selection.clone()
+        )
+        .is_err()
+    );
+    assert!(
+        lib.save_research_evidence(
+            member,
+            field,
+            &Cell::Empty,
+            Cell::Value("bad".into()),
+            selection.clone()
+        )
+        .is_err()
+    );
+    assert!(lib.research_cells(trial.id, &ids)?.is_empty());
+    lib.save_research_evidence(member, field, &Cell::Empty, n.clone(), selection.clone())?;
+    let manual = Evidence {
+        page: 1,
+        printed_page: None,
+        range: None,
+        quote: String::new(),
+        bounds: None,
+        ..selection.clone()
+    };
+    lib.save_research_evidence(member, field, &n, n.clone(), manual.clone())?;
+    assert!(
+        lib.research_evidence(&lib.research_rows(other.id, None, 10)?[0].latest)?
+            .is_empty()
+    );
+    drop(lib);
+    let mut lib = Library::new(SqliteStore::open(&path)?);
+    let confirmed = lib.research_evidence(member)?;
+    assert_eq!(confirmed.len(), 2);
+    assert_eq!(confirmed[0].source, selection);
+    assert_eq!(confirmed[0].field, field.id);
+    assert_eq!(confirmed[1].source, manual);
+    assert!(confirmed.iter().all(|e| !e.stale));
+    db.index_pdf(&src, State::Ready, &["other extraction".into()])?;
+    assert!(lib.research_evidence(member)?[0].stale);
+    fs::write(&file, b"%PDF-1.5\nnext\n%%EOF")?;
+    assert!(lib.research_evidence(member)?.iter().all(|e| e.stale));
+    assert!(
+        lib.save_research_evidence(member, field, &n, Cell::Value("99".into()), manual)
+            .is_err()
+    );
+    assert_eq!(
+        lib.research_cells(trial.id, &ids)?[&(member.report, field.id)],
+        n
+    );
+    db.remove_attachment(&attachment)?;
+    assert_eq!(lib.research_evidence(member)?[0].source, selection);
+    lib.set_research_cell(member, field, &n, Cell::Value("121".into()))?;
+    assert!(lib.research_evidence(member)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn manual_managed_source_is_idempotent_and_a_failed_evidence_insert_rolls_back_the_value()
+-> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library");
+    let file = dir.path().join("source.pdf");
+    fs::write(&file, b"%PDF-1.5\nbody\n%%EOF")?;
+    let mut lib = Library::new(SqliteStore::open(&path)?);
+    let [item, _, _] = fixtures()?;
+    lib.register(&item.id, &item.bibliography())?;
+    let report = ReportId::of(&lib.list()?[0].citation_key).ok_or("report")?;
+    let project = lib.start_research_project(
+        ProjectSpec::new("Study", "Question").ok_or("spec")?,
+        &[report],
+        &[FieldSpec::new("Notes", FieldKind::Text)],
+        &[],
+    )?;
+    let row = &lib.research_rows(project.id, None, 1)?[0];
+    let member = &row.latest;
+    let field = &lib.research_fields(project.id)?[0];
+    let mut db = SqliteStore::open(&path)?;
+    let attachment = db.attach(row.work, &file, Role::Main, Mode::Managed)?;
+    let note = Evidence {
+        attachment_id: attachment.id,
+        sha256: attachment.sha256.ok_or("digest")?,
+        page: 2,
+        printed_page: Some("iv".into()),
+        range: None,
+        quote: String::new(),
+        bounds: None,
+    };
+    let n = Cell::Value("notes".into());
+    lib.save_research_evidence(member, field, &Cell::Empty, n.clone(), note.clone())?;
+    lib.save_research_evidence(member, field, &n, n.clone(), note.clone())?;
+    assert_eq!(lib.research_evidence(member)?.len(), 1);
+    let conn = rusqlite::Connection::open(&path)?;
+    conn.execute_batch("CREATE TRIGGER reject_source BEFORE INSERT ON research_evidence BEGIN SELECT RAISE(ABORT,'reject'); END;")?;
+    assert!(
+        lib.save_research_evidence(
+            member,
+            field,
+            &n,
+            Cell::Value("edited".into()),
+            note.clone()
+        )
+        .is_err()
+    );
+    conn.execute_batch("DROP TRIGGER reject_source")?;
+    assert_eq!(
+        lib.research_cells(project.id, &[report])?[&(report, field.id)],
+        n
+    );
+    assert_eq!(lib.research_evidence(member)?[0].source, note);
+    fs::write(&attachment.path, b"%PDF-1.5\nnext\n%%EOF")?;
+    assert!(lib.research_evidence(member)?[0].stale);
+    lib.set_research_cell(member, field, &n, Cell::Empty)?;
+    assert!(lib.research_evidence(member)?.is_empty());
+    Ok(())
+}

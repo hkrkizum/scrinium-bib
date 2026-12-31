@@ -1,4 +1,5 @@
 //! SQLite adapter for template creation, project-specific observations and layouts.
+mod evidence;
 mod fields;
 mod views;
 
@@ -9,7 +10,9 @@ use crate::{
 use reference_application::WorksheetStore;
 use reference_domain::{
     research::{ProjectId, ProjectSpec, ReportId, ResearchAction, ResearchEvent, ResearchProject},
-    worksheet::{Cell, Cells, Column, Field, FieldId, FieldSpec, View, ViewSpec},
+    worksheet::{
+        Cell, Cells, Column, Evidence, Field, FieldId, FieldSpec, SavedEvidence, View, ViewSpec,
+    },
 };
 use rusqlite::{Row, Transaction, params_from_iter};
 use std::collections::BTreeMap;
@@ -217,5 +220,19 @@ impl WorksheetStore for SqliteStore {
         value: Cell,
     ) -> Result<()> {
         write(self, |tx| update(tx, member, field, previous, value))
+    }
+
+    fn save_evidence(
+        &mut self,
+        member: &ResearchEvent,
+        field: &Field,
+        previous: &Cell,
+        value: Cell,
+        source: Evidence,
+    ) -> Result<()> {
+        evidence::save(self, member, field, previous, value, source)
+    }
+    fn evidence(&self, member: &ResearchEvent) -> Result<Vec<SavedEvidence>> {
+        evidence::list(self, member)
     }
 }

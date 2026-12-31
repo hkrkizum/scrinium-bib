@@ -447,3 +447,61 @@ fn compare(a: Option<&Cell>, b: Option<&Cell>, numeric: bool) -> Ordering {
         rank(a).cmp(&rank(b))
     }
 }
+
+/// A confirmed physical page or selection on an exact document version.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Evidence {
+    /// Stable attachment identity, independent of file location.
+    pub attachment_id: i64,
+    /// SHA-256 of the PDF used during extraction.
+    pub sha256: String,
+    /// One-based physical page.
+    pub page: usize,
+    /// Optional printed label, including supplements and roman numerals.
+    pub printed_page: Option<String>,
+    /// Half-open scalar positions on the raw page, absent for manual notes.
+    pub range: Option<std::ops::Range<usize>>,
+    /// Verbatim selection, possibly empty for page-only evidence.
+    pub quote: String,
+    /// Optional normalized rectangle in left, top, right, bottom order.
+    pub bounds: Option<[f32; 4]>,
+}
+
+impl Evidence {
+    /// Reject invalid or incomplete positions before changing an observation.
+    pub fn valid(&self) -> bool {
+        self.attachment_id > 0
+            && (1..=u32::MAX as usize).contains(&self.page)
+            && self.sha256.len() == 64
+            && self.sha256.bytes().all(|b| b.is_ascii_hexdigit())
+            && self.printed_page.as_deref().is_none_or(|label| {
+                !label.trim().is_empty()
+                    && label.len() <= 512
+                    && !label.chars().any(char::is_control)
+            })
+            && self.quote.len() <= 1_048_576
+            && !self.quote.contains('\0')
+            && self.range.as_ref().is_none_or(|r| {
+                !r.is_empty()
+                    && r.end <= u32::MAX as usize
+                    && r.len() == self.quote.chars().count()
+                    && !self.quote.trim().is_empty()
+            })
+            && self.bounds.is_none_or(|b| {
+                b.iter().all(|v| (0.0..=1.0).contains(v)) && b[0] < b[2] && b[1] < b[3]
+            })
+    }
+}
+
+/// A saved source remains readable when its linked file disappears.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SavedEvidence {
+    /// Field containing the supported observation.
+    pub field: FieldId,
+    /// Original source coordinates and quote.
+    pub source: Evidence,
+    /// Attachment label at confirmation time.
+    pub name: String,
+    /// Recheck the source before offering navigation or highlighting.
+    pub stale: bool,
+}

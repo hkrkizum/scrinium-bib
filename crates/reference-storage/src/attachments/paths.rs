@@ -102,7 +102,7 @@ pub(super) fn ensure_dir(path: &Path) -> Result<()> {
 
 // Detect a changed or redirected source while hashing outside the writer.
 // The managed copy also undergoes byte-for-byte fingerprint verification.
-pub(super) fn source_stamp(path: &Path) -> Result<(PathBuf, u64, Option<std::time::SystemTime>)> {
+pub(crate) fn source_stamp(path: &Path) -> Result<(PathBuf, u64, Option<std::time::SystemTime>)> {
     let meta = local_entry(path)?
         .filter(fs::Metadata::is_file)
         .ok_or(Invalid)?;

@@ -5,7 +5,7 @@ use crate::{
 };
 use reference_domain::{
     research::{ProjectId, ProjectSpec, ReportId, ResearchEvent, ResearchProject},
-    worksheet::{Cell, Cells, Field, FieldSpec, View, ViewSpec},
+    worksheet::{Cell, Cells, Evidence, Field, FieldSpec, SavedEvidence, View, ViewSpec},
 };
 
 /// Project-specific storage. All edits must validate the previous state in one transaction.
@@ -52,6 +52,20 @@ pub trait WorksheetStore: ResearchStore {
         previous: &Cell,
         value: Cell,
     ) -> Result<(), ResearchError<Self::Error>>;
+    /// Confirm a source and its typed observation in one transaction.
+    fn save_evidence(
+        &mut self,
+        member: &ResearchEvent,
+        field: &Field,
+        previous: &Cell,
+        value: Cell,
+        source: Evidence,
+    ) -> Result<(), ResearchError<Self::Error>>;
+    /// Return sources of current observations with fresh file checks.
+    fn evidence(
+        &self,
+        member: &ResearchEvent,
+    ) -> Result<Vec<SavedEvidence>, ResearchError<Self::Error>>;
 }
 
 impl<S: WorksheetStore> Library<S> {
@@ -115,5 +129,26 @@ impl<S: WorksheetStore> Library<S> {
         value: Cell,
     ) -> Result<(), ResearchError<S::Error>> {
         self.0.set_cell(member, field, previous, value)
+    }
+
+    /// Confirm a source against the observed field and membership. A changed
+    /// value replaces its evidence, an unchanged one can have several sources.
+    pub fn save_research_evidence(
+        &mut self,
+        member: &ResearchEvent,
+        field: &Field,
+        previous: &Cell,
+        value: Cell,
+        source: Evidence,
+    ) -> Result<(), ResearchError<S::Error>> {
+        self.0.save_evidence(member, field, previous, value, source)
+    }
+
+    /// Recheck saved sources for the member before opening an evidence link.
+    pub fn research_evidence(
+        &self,
+        member: &ResearchEvent,
+    ) -> Result<Vec<SavedEvidence>, ResearchError<S::Error>> {
+        self.0.evidence(member)
     }
 }

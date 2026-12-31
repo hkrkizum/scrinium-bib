@@ -2,7 +2,7 @@
 
 use std::{fs, io, path::Path, sync::atomic::AtomicBool};
 
-use self::paths::{file_name, reject_owned_source, source_stamp, staging_dir, text, valid_token};
+use self::paths::{file_name, reject_owned_source, staging_dir, text, valid_token};
 pub(super) use self::records::{load, read_attachment, require_active};
 use self::staging::{Staged, UNINTERRUPTED, checked_pdf_while, checkpoint};
 use reference_domain::{CitationKey, ReferenceId};
@@ -23,7 +23,7 @@ mod staging_tests;
 
 pub use self::audit::{AttachmentAudit, AttachmentHealth, AttachmentMatch};
 pub(super) use self::paths::{
-    library_path, local_entry, local_path, managed_path, relative_source,
+    library_path, local_entry, local_path, managed_path, relative_source, source_stamp,
 };
 pub use self::records::{Attachment, AttachmentMode, AttachmentReview, AttachmentRole};
 pub use self::relink::RelinkReview;

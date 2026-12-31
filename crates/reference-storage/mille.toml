@@ -317,7 +317,7 @@ name            = "research"
 paths           = ["src/research.rs"]
 
 [[layers]]
-allow = ["research", "store"]
+allow = ["attachments", "pdf_index", "research", "store"]
 dependency_mode = "opt-in"
 external_allow = [
   "reference_application",
@@ -325,6 +325,7 @@ external_allow = [
   "rusqlite",
   "serde",
   "serde_json",
+  "tempfile",
 ]
 external_mode = "opt-in"
 name = "worksheet"
