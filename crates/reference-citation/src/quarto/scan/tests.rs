@@ -753,3 +753,28 @@ fn explicit_keys_after_punctuation_are_not_email_and_attributes_are_not_prose() 
     assert_eq!(report.positions, 3);
     Ok(())
 }
+
+#[test]
+fn labeled_ids_only_count_the_identity_and_preserve_group_and_page() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("project.qmd");
+    let id = "rsehp42w6ebgxhjaw7z3sc5xfbm";
+    fs::write(
+        &path,
+        format!("[@{{{id}--\u{5c71}\u{7530}-2026}}, p. 7; @other] and [@{{{id}--Yamada}}]."),
+    )?;
+    let report = check(&[path], &[id.into(), "other".into()]);
+    assert!(report.complete());
+    assert!(report.missing.is_empty());
+    assert_eq!(
+        report
+            .occurrences
+            .iter()
+            .map(|o| o.key.as_str())
+            .collect::<Vec<_>>(),
+        [id, "other", id]
+    );
+    assert_eq!(report.occurrences[0].locator.as_deref(), Some("p. 7"));
+    assert_eq!(report.positions, 2);
+    Ok(())
+}

@@ -1,6 +1,8 @@
 //! A public, read-only bibliography snapshot for Pandoc and Quarto.
 //! Citation order and locators belong to the manuscript, not to CSL records.
 
+mod annotation;
+pub use annotation::{FILTER_LUA, annotate, unlabel};
 mod bib;
 pub mod existing;
 mod format;

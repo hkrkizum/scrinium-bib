@@ -417,7 +417,10 @@ pub(super) fn citation(text: &str) -> io::Result<(Option<&str>, &str)> {
         if key.is_empty() || key.contains(char::is_whitespace) {
             return Err(ErrorKind::InvalidData.into());
         }
-        return Ok((Some(key), rest));
+        return Ok((
+            Some(super::super::unlabel(key).ok_or(ErrorKind::InvalidData)?),
+            rest,
+        ));
     }
     if let Some(rest) = text.strip_prefix('*') {
         return Ok((Some("*"), rest));
