@@ -114,6 +114,7 @@ fn collect(
     allow_missing: bool,
 ) -> Outcome<Snapshot> {
     p.verify_output()?;
+    p.verify_filter()?;
     p.verify_identity(db)?;
     let before = store::fingerprint(&p.path)?;
     if files.iter().any(|path| {

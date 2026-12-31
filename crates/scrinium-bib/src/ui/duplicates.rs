@@ -668,7 +668,7 @@ mod tests {
     fn accession_review_excludes_ris_numbers_after_endnote_abstract_updates()
     -> Result<(), Box<dyn std::error::Error>> {
         use reference_import::Format;
-        use transfer::{Field, Selection, Selections};
+        use reference_storage::transfer::{Field, Selection, Selections};
 
         let dir = tempfile::tempdir()?;
         let db = dir.path().join("library.sqlite3");
@@ -769,14 +769,16 @@ mod tests {
             &target,
             reference_citation::quarto::Format::CslJson,
         )?;
-        projects::publish(&path, "Paper", &[donor])?;
+        let published = projects::publish(&path, "Paper", &[donor])?;
+        let key = published.catalog.projects[0].keys[0].clone();
+        assert!(reference_domain::citation_token(&key).is_some());
         let original = std::fs::read(&target)?;
         let mut review = Review::default();
         review.perform(&path, Action::Again)?;
         let pair = review.pair.as_ref().ok_or("missing pair")?;
         review.keeper = pair.works().iter().position(|r| r.id == work.id);
         assert_eq!(review.perform(&path, Action::Merge)?, "saved");
-        assert_eq!(review.repairs, [("Paper".into(), "alias".into())]);
+        assert_eq!(review.repairs, [("Paper".into(), key)]);
         assert_eq!(std::fs::read(&target)?, original);
         review.perform(&path, Action::Undo)?;
         assert!(review.repairs.is_empty());

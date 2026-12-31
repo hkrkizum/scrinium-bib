@@ -158,3 +158,4 @@ repair-unsaved	変更予定が残っています。破棄して閉じる場合�
 project-label-edit	このプロジェクトの引用ラベル
 project-label-hint	以降のコピーだけに反映します。空欄で保存すると ID のみになります。
 project-label-reset	文献のラベルに戻す
+repair-permanent	引用 ID は別の文献に割り当てられません。統合した場合は，残した文献の引用をコピーして原稿の該当箇所を差し替えてください。

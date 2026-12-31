@@ -147,7 +147,7 @@ def save(desktop, ridge):
     desktop.type("Article")
     desktop.click(1110, 354)
     desktop.wait("persisted manuscript", entry)
-    if entry()["page"] != "144" or entry()["key"] != "ridge":
+    if entry()["page"] != "144" or entry()["key"] != ridge:
         raise AssertionError("Incorrect locator or key in the saved paper")
 
     # The editor can show the previous value while rebinding the new paper.

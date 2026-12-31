@@ -75,6 +75,7 @@ impl Audit {
 
     fn inspect(db: &Path, p: &store::Project, files: &[PathBuf]) -> Outcome<Self> {
         p.verify_output()?;
+        p.verify_filter()?;
         let mut audit = Self {
             stale: p.stale_keys(db)?.into_iter().collect(),
             ..Self::default()
@@ -605,6 +606,10 @@ impl Render for Panel {
                 self.matches.len(),
                 label("style-count")
             ));
+            let permanent = reference_domain::citation_token(&selected).is_some();
+            if permanent {
+                body = body.child(div().child(label("repair-permanent")));
+            }
             for (i, row) in self.choices.iter().enumerate() {
                 let key = selected.clone();
                 let id = row.id;
@@ -618,7 +623,12 @@ impl Render for Panel {
                             Button::new(("assign", i))
                                 .small()
                                 .label(label("repair-assign"))
-                                .disabled(blocked)
+                                .disabled(
+                                    blocked
+                                        || (permanent
+                                            && row.citation_key.public_id()
+                                                != Some(selected.as_str())),
+                                )
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.audit.choose(&key, id);
                                     this.picked.insert(key.clone(), caption.clone());

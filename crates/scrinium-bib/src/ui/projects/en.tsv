@@ -158,3 +158,4 @@ repair-unsaved	Changes are pending. Press Esc again to discard them and close.
 project-label-edit	Project citation label
 project-label-hint	Applies to future copies only. Save a blank label to copy the ID alone.
 project-label-reset	Use library label
+repair-permanent	A citation ID cannot be reassigned. After a merge, copy the surviving citation and replace the old occurrences in the manuscript.
