@@ -333,6 +333,7 @@ def capture_failure():
 
 
 def run(binary, suite):
+    from test_analysis_e2e import exercise_analysis
     from test_appraisal_e2e import exercise_appraisal
     from test_commands_e2e import exercise_commands
     from test_discovery_e2e import exercise_discovery
@@ -375,6 +376,7 @@ def run(binary, suite):
             ridge, forest = exercise(desktop)
             exercise_research(desktop)
             exercise_discovery(desktop)
+            exercise_analysis(desktop)
             exercise_review(desktop)
             exercise_appraisal(desktop)
             exercise_extraction(desktop)
