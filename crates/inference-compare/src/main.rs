@@ -8,7 +8,7 @@ use tokenizers::{Tokenizer, TruncationParams};
 mod bert;
 #[cfg(feature = "rten")]
 mod rt;
-#[cfg(any(feature = "ort", feature = "ort-dynamic"))]
+#[cfg(any(feature = "ort-static", feature = "ort-dynamic"))]
 mod static_ort;
 #[cfg(feature = "tract")]
 mod tract;
@@ -48,7 +48,7 @@ fn load(name: &str, bytes: Vec<u8>, threads: usize) -> Result<Forward> {
         ("tract", data, _) => tract::load(data),
         #[cfg(feature = "ort-dynamic")]
         ("ort-dynamic", data, n) => static_ort::load(data, n),
-        #[cfg(all(feature = "ort", not(feature = "ort-dynamic")))]
+        #[cfg(all(feature = "ort-static", not(feature = "ort-dynamic")))]
         ("ort", data, n) => static_ort::load(data, n),
         #[cfg(feature = "flex")]
         ("flex", data, _) => bert::load(data, burn::tensor::Device::flex()),
@@ -59,6 +59,9 @@ fn load(name: &str, bytes: Vec<u8>, threads: usize) -> Result<Forward> {
 }
 
 fn main() -> Result<()> {
+    if cfg!(all(feature = "ort-dynamic", feature = "ort-static")) {
+        return Err("Build exactly one native ORT mode".into());
+    }
     let name = std::env::var("SCRINIUM_PROBE")?;
     let mut stdin = io::stdin().lock();
     let mut stdout = io::stdout().lock();

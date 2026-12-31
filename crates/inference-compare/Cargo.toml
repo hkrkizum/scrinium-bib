@@ -17,13 +17,18 @@ unreachable = "forbid"
 unwrap_used = "forbid"
 
 [features]
-default     = ["rten"]
-flex        = ["dep:burn", "burn/flex", "dep:safetensors"]
-gpu         = ["dep:burn", "burn/wgpu", "dep:safetensors"]
-ort         = ["dep:ort", "ort/api-24", "ort/download-binaries", "ort/tls-native"]
+default = ["rten"]
+flex = ["dep:burn", "burn/flex", "dep:safetensors"]
+gpu = ["dep:burn", "burn/wgpu", "dep:safetensors"]
 ort-dynamic = ["dep:ort", "ort/api-23", "ort/load-dynamic"]
-rten        = ["dep:rten", "dep:rten-tensor"]
-tract       = ["dep:tract-onnx"]
+ort-static = [
+  "dep:ort",
+  "ort/api-24",
+  "ort/download-binaries",
+  "ort/tls-native",
+]
+rten = ["dep:rten", "dep:rten-tensor"]
+tract = ["dep:tract-onnx"]
 
 [dependencies]
 burn = { default-features = false, features = [

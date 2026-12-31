@@ -48,6 +48,12 @@ pub(super) fn load(data: Vec<u8>, threads: usize) -> Result<Forward> {
 
 #[cfg(all(test, feature = "ort-dynamic"))]
 mod tests {
+    #[cfg(not(feature = "ort-static"))]
+    #[test]
+    fn dynamic_mode_does_not_enable_the_static_runtime_api() {
+        assert_eq!(ort::MINOR_VERSION, 23);
+    }
+
     #[test]
     fn loader_requires_an_explicit_absolute_path() {
         assert!(super::runtime_path(None).is_err());
