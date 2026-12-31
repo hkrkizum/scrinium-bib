@@ -1,5 +1,8 @@
 //! Disposable vector generations must be isolated from all library content.
-use reference_storage::{SqliteStore, vectors::Cache};
+use reference_storage::{
+    SqliteStore,
+    vectors::{Cache, Status},
+};
 use rusqlite::Connection;
 use std::{
     fs,
@@ -20,10 +23,10 @@ fn at06_interrupted_build_resumes_and_switches_only_after_verification() -> Test
     let file = dir.path().join("library.sqlite3");
     let db = SqliteStore::open(&file)?;
     let before = fs::read(&file)?;
-    assert!(!Cache::exists(&file));
+    assert_eq!(Cache::probe(&file)?, Status::Absent);
     assert!(!sidecar(&file).exists());
     let mut cache = Cache::open(&file)?;
-    assert!(Cache::exists(&file));
+    assert_eq!(Cache::probe(&file)?, Status::Disabled { marker: None });
     assert_eq!(cache.active()?, None);
     cache.put("old", "a", "v1", &[0.5, -0.3])?;
     cache.activate("old", "small", &[("a".into(), "v1".into())])?;
@@ -104,7 +107,7 @@ fn restored_library_ignores_prior_profiles_even_in_the_same_location() -> Test {
     drop(db);
     drop(cache);
     let recovered = SqliteStore::restore_from(snapshot, dir.path().join("restored"))?;
-    assert!(!Cache::exists(&recovered.database));
+    assert_eq!(Cache::probe(&recovered.database)?, Status::Absent);
     fs::rename(&file, dir.path().join("previous"))?;
     fs::rename(&recovered.database, &file)?;
     let cache = Cache::open(&file)?;
@@ -146,7 +149,7 @@ fn existing_symlinks_are_not_followed() -> Test {
     let target = dir.path().join("empty");
     fs::write(&target, [])?;
     std::os::unix::fs::symlink(&target, sidecar(&file))?;
-    assert!(!Cache::exists(&file));
+    assert!(Cache::probe(&file).is_err());
     assert!(Cache::open(&file).is_err());
     assert_eq!(fs::metadata(&target)?.len(), 0);
     Ok(())
@@ -171,5 +174,36 @@ fn active_reader_does_not_observe_cancelled_or_partial_replacements() -> Test {
     assert_eq!(viewer.get("large", "title", "a", 4)?, None);
     assert!(build.activate("large", "large", &conflicting[..1]).is_err());
     assert_eq!(viewer.active_generation()?.as_deref(), Some("e5"));
+    Ok(())
+}
+
+#[test]
+fn probing_separates_absent_disabled_active_and_unreadable_without_writing() -> Test {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("library");
+    SqliteStore::open(&file)?;
+    let path = sidecar(&file);
+    assert_eq!(Cache::probe(&file)?, Status::Absent);
+    assert!(!path.exists());
+    fs::write(&path, b"other data")?;
+    assert!(Cache::probe(&file).is_err());
+    assert!(Cache::open(&file).is_err());
+    assert_eq!(fs::read(&path)?, b"other data");
+    fs::rename(&path, dir.path().join("other"))?;
+    let mut cache = Cache::open(&file)?;
+    assert_eq!(Cache::probe(&file)?, Status::Disabled { marker: None });
+    cache.activate("v1", "model", &[])?;
+    assert_eq!(
+        Cache::probe(&file)?,
+        Status::Active {
+            generation: "v1".into(),
+            profile: "model".into(),
+        }
+    );
+    cache.disable()?;
+    let previous = Cache::probe(&file)?;
+    assert!(matches!(previous, Status::Disabled { marker: Some(_) }));
+    cache.clear()?;
+    assert_ne!(Cache::probe(&file)?, previous);
     Ok(())
 }

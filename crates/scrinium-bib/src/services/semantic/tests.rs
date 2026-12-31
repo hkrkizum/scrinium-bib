@@ -172,7 +172,10 @@ fn at06_disabled_semantics_do_not_allocate_cache_or_break_exact_ids() -> Test {
                 .all(|r| r.work == ids[0])
         );
     }
-    assert!(!Cache::exists(&path));
+    assert_eq!(
+        Cache::probe(&path)?,
+        reference_storage::vectors::Status::Absent
+    );
     Ok(())
 }
 
@@ -253,13 +256,6 @@ fn offline_switch_resume_and_japanese_query_when_requested() -> Test {
 
 #[test]
 fn switch_real_dimensions_and_find_the_correct_pdf_page_when_requested() -> Test {
-    let (Some(small), Some(base), Some(local)) = (
-        std::env::var_os("SCRINIUM_TEST_E5"),
-        std::env::var_os("SCRINIUM_TEST_BASE"),
-        std::env::var_os("SCRINIUM_TEST_CUSTOM"),
-    ) else {
-        return Ok(());
-    };
     use reference_storage::{
         AttachmentMode, AttachmentRole, PdfState, SqliteStore, vectors::Cache,
     };
@@ -280,7 +276,14 @@ fn switch_real_dimensions_and_find_the_correct_pdf_page_when_requested() -> Test
     )?;
     drop(db);
     let stop = AtomicBool::new(false);
-    for (i, root, dim) in [(0, small, 384), (3, base, 768), (4, local, 5)] {
+    for (i, variable, dim) in [
+        (0, "SCRINIUM_TEST_E5", 384),
+        (3, "SCRINIUM_TEST_BASE", 768),
+        (4, "SCRINIUM_TEST_CUSTOM", 5),
+    ] {
+        let Some(root) = std::env::var_os(variable) else {
+            continue;
+        };
         let model = Model::load(i, Path::new(&root), 1, 2)?;
         let result = install(&path, &model, &ids, true, &stop, |_, _| {})?;
         assert_eq!((result.total, result.reused), (6, 0));
@@ -295,9 +298,19 @@ fn switch_real_dimensions_and_find_the_correct_pdf_page_when_requested() -> Test
         assert_eq!(out.reused, 2);
         assert!(out.fallback.is_none());
         assert_eq!(out.rows.len(), 1);
-        let hit = out.rows[0].page.as_ref().ok_or("missing page")?;
+        let hit = out.rows[0]
+            .lexical
+            .as_ref()
+            .and_then(|e| e.page.as_ref())
+            .ok_or("missing page")?;
         assert_eq!((hit.page, hit.range.clone()), (2, 3..19));
         assert_eq!(hit.quote, "exercise running");
+        let similarity = out.rows[0]
+            .semantic
+            .as_ref()
+            .and_then(|e| e.page.as_ref())
+            .ok_or("missing semantic page")?;
+        assert_eq!(similarity, hit);
     }
     std::fs::write(pdf, b"%PDF-1.5\nreplaced\n%%EOF")?;
     let job = Plan {
@@ -389,6 +402,193 @@ fn analysis_uses_selection_order_and_keeps_links_separate_from_similarity() -> T
         return Err("pairs".into());
     };
     assert!(candidates.rows.is_empty());
-    assert!(!reference_storage::vectors::Cache::exists(&path));
+    assert_eq!(
+        reference_storage::vectors::Cache::probe(&path)?,
+        reference_storage::vectors::Status::Absent
+    );
+    Ok(())
+}
+
+#[test]
+fn invalid_cache_is_a_failure_and_never_the_no_model_fallback() -> Test {
+    use super::Failure;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db");
+    let ids = seed(&path)?;
+    let stop = AtomicBool::new(false);
+    let job = Plan {
+        method: Method::Hybrid,
+        term: "sleep".into(),
+        source: Corpus::Brief,
+        seeds: vec![],
+    };
+    assert!(matches!(
+        run(&path, &job, &ids, &stop, |_, _| {})?.fallback,
+        Some(Failure::NoModel)
+    ));
+    let cache = dir.path().join("db.vectors.sqlite3");
+    std::fs::write(&cache, b"other data")?;
+    assert!(active(&path).is_err());
+    let found = run(&path, &job, &ids, &stop, |_, _| {})?;
+    assert!(matches!(found.fallback, Some(Failure::Model(_))));
+    assert_eq!(found.rows.len(), 1);
+    assert_eq!(std::fs::read(&cache)?, b"other data");
+    Ok(())
+}
+
+#[test]
+fn refresh_rechecks_equal_stamps_and_never_counts_the_previous_revision() -> Test {
+    use super::{Failure, pdf};
+    use reference_storage::{AttachmentMode, AttachmentRole, PdfState, SqliteStore};
+    use std::sync::atomic::Ordering;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library");
+    let file = dir.path().join("source.pdf");
+    std::fs::write(&file, b"%PDF-1.5\nbody\n%%EOF")?;
+    let ids = seed(&path)?;
+    let mut db = SqliteStore::open_existing(&path)?;
+    let pdf = db.attach(
+        ids[0],
+        &file,
+        AttachmentRole::Main,
+        AttachmentMode::External,
+    )?;
+    let stop = AtomicBool::new(false);
+    let refresh =
+        |force, decode: pdf::Decoder| pdf::refresh(&path, &ids, force, &stop, |_, _, _| {}, decode);
+    assert!(matches!(
+        refresh(false, |_, stop: &AtomicBool| {
+            stop.store(true, Ordering::Release);
+            Err(pdf::Decode::Stopped)
+        }),
+        Err(Failure::Stopped)
+    ));
+    assert_eq!(db.pdf_source(pdf.id)?.state, PdfState::Processing);
+    stop.store(false, Ordering::Release);
+    refresh(false, |_, _| Ok(vec![String::new(), "old body".into()]))?;
+    refresh(false, |_, _| Err(pdf::Decode::Locked))?;
+    let ready = db.pdf_source(pdf.id)?;
+    assert_eq!(ready.state, PdfState::Ready);
+    assert_eq!(ready.blank_pages, 1);
+    let mtime = file.metadata()?.modified()?;
+    std::fs::write(&file, b"%PDF-1.5\nnext\n%%EOF")?;
+    std::fs::File::options()
+        .write(true)
+        .open(&file)?
+        .set_modified(mtime)?;
+    let old = pdf::literal(&path, &ids, "body", 10, &stop)?;
+    assert_eq!(old.files[0].state, PdfState::Pending);
+    assert!(old.hits.is_empty());
+    refresh(false, |_, _| Ok(vec!["replacement text".into()]))?;
+    let literal = pdf::literal(&path, &ids, "replacement", 10, &stop)?;
+    assert_eq!(literal.files[0].state, PdfState::Ready);
+    assert_ne!(literal.files[0].sha256, ready.sha256);
+    assert_eq!(literal.hits.len(), 1);
+    let job = Plan {
+        method: Method::Keywords,
+        term: "replacement".into(),
+        source: Corpus::Pages,
+        seeds: vec![],
+    };
+    let ranked = run(&path, &job, &ids, &stop, |_, _| {})?;
+    assert_eq!(ranked.files, literal.files);
+    assert_eq!(ranked.rows.len(), 1);
+    refresh(true, |_, _| Err(pdf::Decode::Locked))?;
+    assert_eq!(db.pdf_source(pdf.id)?.state, PdfState::Protected);
+    Ok(())
+}
+
+#[test]
+fn hybrid_reads_only_the_winning_fragments_at_their_own_offsets() -> Test {
+    use super::{Candidates, corpus};
+    use reference_domain::discovery::Ranker;
+    use reference_storage::{AttachmentMode, AttachmentRole, PdfState, SqliteStore};
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db");
+    let ids = seed(&path)?;
+    let mut db = SqliteStore::open_existing(&path)?;
+    for (i, pages) in [
+        vec!["sleep sleep sleep".into()],
+        vec![" sleep study".into(), "  other topic".into()],
+        vec!["control".into()],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let file = dir.path().join(format!("{i}.pdf"));
+        std::fs::write(&file, format!("%PDF-1.5\n{i}\n%%EOF"))?;
+        let attachment = db.attach(
+            ids[i],
+            &file,
+            AttachmentRole::Main,
+            AttachmentMode::External,
+        )?;
+        db.index_pdf(&db.pdf_source(attachment.id)?, PdfState::Ready, &pages)?;
+    }
+    let stop = AtomicBool::new(false);
+    let mut candidates = Candidates {
+        ranker: Ranker::new(Method::Hybrid, "sleep"),
+        positions: Vec::new(),
+        papers: Vec::new(),
+    };
+    let files = corpus::visit(&path, Corpus::Pages, &ids, "sleep", &stop, 504, |items| {
+        for item in items {
+            candidates.push(item);
+        }
+        Ok(())
+    })?;
+    let scores = [Some(0.), Some(0.), Some(1.), Some(0.6)];
+    let rows = candidates.finish(&path, &files, &scores, &stop)?;
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0].work, ids[1]);
+    let keyword = rows[0].lexical.as_ref().ok_or("missing lexical evidence")?;
+    assert_eq!(keyword.terms, ["sleep"]);
+    let first = keyword.page.as_ref().ok_or("missing keyword page")?;
+    assert_eq!((first.page, first.range.clone()), (1, 1..12));
+    assert_eq!(first.quote, "sleep study");
+    let similarity = rows[0]
+        .semantic
+        .as_ref()
+        .ok_or("missing semantic evidence")?;
+    assert_eq!(similarity.score, 1.);
+    assert!(similarity.terms.is_empty());
+    let second = similarity.page.as_ref().ok_or("missing semantic page")?;
+    assert_eq!((second.page, second.range.clone()), (2, 2..13));
+    assert_eq!(second.quote, "other topic");
+    assert_eq!(&first.sha256, &second.sha256);
+    assert_eq!(first.attachment_id, second.attachment_id);
+    Ok(())
+}
+
+#[test]
+fn cancellation_releases_the_page_reader_before_processing_a_batch() -> Test {
+    use super::{Failure, corpus};
+    use reference_storage::{AttachmentMode, AttachmentRole, PdfState, SqliteStore};
+    use std::sync::atomic::Ordering;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db");
+    let ids = seed(&path)?;
+    let file = dir.path().join("large.pdf");
+    std::fs::write(&file, b"%PDF-1.5\npages\n%%EOF")?;
+    let mut db = SqliteStore::open_existing(&path)?;
+    let attachment = db.attach(
+        ids[0],
+        &file,
+        AttachmentRole::Main,
+        AttachmentMode::External,
+    )?;
+    let source = db.pdf_source(attachment.id)?;
+    db.index_pdf(&source, PdfState::Ready, &vec!["sleep".into(); 257])?;
+    let stop = AtomicBool::new(false);
+    let mut seen = 0;
+    let scan = corpus::visit(&path, Corpus::Pages, &ids, "", &stop, 504, |items| {
+        seen += items.len();
+        // A second connection can publish while the consumer is doing inference.
+        db.index_pdf(&source, PdfState::Ready, &["changed".into()])?;
+        stop.store(true, Ordering::Release);
+        Ok(())
+    });
+    assert!(matches!(scan, Err(Failure::Stopped)));
+    assert!((1..257).contains(&seen));
     Ok(())
 }

@@ -312,7 +312,7 @@ name = "desktop-main"
 paths = ["src/main.rs"]
 
 [[layers]]
-allow = []
+allow = ["desktop-contracts"]
 dependency_mode = "opt-in"
 external_allow = [
   "async_channel",

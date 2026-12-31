@@ -1,10 +1,11 @@
 //! The caller supplies already intersected, active library IDs. Do not expand
 //! the set on an empty result. Offsets are scalar positions in the stored page.
+use super::Failure;
 use reference_domain::{
     Author, Reference, ReferenceId,
     public_link::{bare_doi, numeric_pmid},
 };
-use reference_storage::{PdfHit, SqliteStore};
+use reference_storage::{PdfSource, SqliteStore};
 use std::{
     ops::Range,
     path::Path,
@@ -18,13 +19,19 @@ pub(crate) enum Corpus {
     Pages,
 }
 
+pub(super) struct Position {
+    pub attachment: i64,
+    pub page: usize,
+    pub range: Range<usize>,
+}
+
 pub(super) struct Item {
     pub work: ReferenceId,
     pub key: String,
     pub text: String,
     pub extra: String,
     pub title: String,
-    pub page: Option<PdfHit>,
+    pub page: Option<Position>,
     pub direct: bool,
 }
 
@@ -110,73 +117,89 @@ pub(crate) fn brief(paper: &Reference) -> String {
     .to_owned()
 }
 
-pub(super) fn collect(
+// Avoid retaining the raw pages or overlapping fragment text outside one batch.
+const BATCH: usize = 128;
+
+pub(super) fn visit(
     path: &Path,
     source: Corpus,
     ids: &[ReferenceId],
     term: &str,
     stop: &AtomicBool,
     width: usize,
-) -> Result<Vec<Item>, String> {
-    let mut items = Vec::new();
+    mut consume: impl FnMut(Vec<Item>) -> Result<(), Failure>,
+) -> Result<Vec<PdfSource>, Failure> {
+    if stop.load(Ordering::Acquire) {
+        return Err(Failure::Stopped);
+    }
     if ids.is_empty() {
-        return Ok(items);
+        return Ok(Vec::new());
     }
     if source == Corpus::Pages {
-        let db = SqliteStore::open_existing(path).map_err(|e| e.to_string())?;
-        for mut page in db.semantic_pages(ids).map_err(|e| e.to_string())? {
-            if stop.load(Ordering::Acquire) {
-                return Err("Stopped".into());
-            }
-            let full = std::mem::take(&mut page.quote);
-            let chars: Vec<_> = full.chars().collect();
-            for range in fragments(&full, width) {
-                let text = chars[range.clone()].iter().collect::<String>();
-                let mut hit = page.clone();
-                hit.range = range;
-                hit.excerpt = text.chars().take(180).collect();
-                let key = format!(
-                    "pdf:{}:{}:{}:{}:{}:{}",
-                    reference_storage::PDF_INDEX_REVISION,
-                    hit.work_id.0,
-                    hit.attachment_id,
-                    hit.sha256,
-                    hit.page,
-                    hit.range.start
-                );
-                items.push(Item {
-                    work: hit.work_id,
-                    title: hit.title.clone(),
-                    text,
-                    key,
-                    extra: String::new(),
-                    page: Some(hit),
-                    direct: false,
-                });
-            }
+        let db = SqliteStore::open_existing(path)?;
+        let mut batch = Vec::with_capacity(BATCH);
+        let files = db
+            .visit_pdf_pages(ids, stop, |page| {
+                let chars: Vec<_> = page.quote.chars().collect();
+                for range in fragments(&page.quote, width) {
+                    if stop.load(Ordering::Acquire) {
+                        return Err(Failure::Stopped);
+                    }
+                    let key = format!(
+                        "pdf:{}:{}:{}:{}:{}:{}",
+                        reference_storage::PDF_INDEX_REVISION,
+                        page.work_id.0,
+                        page.attachment_id,
+                        page.sha256,
+                        page.page,
+                        range.start
+                    );
+                    batch.push(Item {
+                        work: page.work_id,
+                        title: String::new(),
+                        text: chars[range.clone()].iter().collect(),
+                        key,
+                        extra: String::new(),
+                        page: Some(Position {
+                            attachment: page.attachment_id,
+                            page: page.page,
+                            range,
+                        }),
+                        direct: false,
+                    });
+                    if batch.len() == BATCH {
+                        consume(std::mem::take(&mut batch))?;
+                    }
+                }
+                Ok(())
+            })?
+            .ok_or(Failure::Stopped)?;
+        if !batch.is_empty() {
+            consume(batch)?;
         }
-    } else {
-        for batch in ids.chunks(128) {
-            if stop.load(Ordering::Acquire) {
-                return Err("Stopped".into());
-            }
-            for p in SqliteStore::read_selection(path, batch).map_err(|e| e.to_string())? {
-                let b = &p.bibliography;
-                items.push(Item {
-                    work: p.id,
-                    key: format!("paper:{}", p.id.0),
-                    direct: exact(&p, term),
-                    text: brief(&p),
-                    extra: if source == Corpus::Metadata {
-                        metadata(&p)
-                    } else {
-                        String::new()
-                    },
-                    title: b.title.clone(),
-                    page: None,
-                });
-            }
-        }
+        return Ok(files);
     }
-    Ok(items)
+    for batch in ids.chunks(BATCH) {
+        if stop.load(Ordering::Acquire) {
+            return Err(Failure::Stopped);
+        }
+        let mut items = Vec::with_capacity(batch.len());
+        for p in SqliteStore::read_selection(path, batch)? {
+            items.push(Item {
+                work: p.id,
+                key: format!("paper:{}", p.id.0),
+                direct: exact(&p, term),
+                text: brief(&p),
+                extra: if source == Corpus::Metadata {
+                    metadata(&p)
+                } else {
+                    String::new()
+                },
+                title: p.bibliography.title,
+                page: None,
+            });
+        }
+        consume(items)?;
+    }
+    Ok(Vec::new())
 }

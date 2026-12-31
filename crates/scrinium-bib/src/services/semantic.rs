@@ -3,7 +3,9 @@ pub(crate) mod atlas;
 mod corpus;
 mod engine;
 mod index;
+pub(crate) mod literal;
 mod model;
+pub(crate) mod pdf;
 #[cfg(test)]
 mod tests;
 
@@ -11,18 +13,50 @@ use self::{corpus::Item, engine::Encoder, index::Session};
 pub(crate) use self::{
     corpus::{Corpus, brief},
     index::cached_features,
-    index::{Probe, active, install, prepare},
+    index::{Change, Probe, active, change, generation, install, prepare},
     model::Model,
 };
 use reference_domain::{
     ReferenceId,
-    discovery::{Method, Passage, rank_scored},
+    discovery::{Method, Ranker},
 };
-use reference_storage::PdfHit;
+pub(crate) use reference_storage::{PDF_INDEX_REVISION, PdfHit, PdfSource, PdfState};
+use reference_storage::{SqliteStore, StorageError};
 use std::{
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
 };
+
+#[derive(Debug)]
+pub(crate) enum Failure {
+    NoModel,
+    Model(String),
+    Database,
+    Stopped,
+    Stale,
+    Trash,
+    Empty,
+    Protected,
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+impl std::error::Error for Failure {}
+
+impl From<StorageError> for Failure {
+    fn from(_: StorageError) -> Self {
+        Self::Database
+    }
+}
+
+impl From<String> for Failure {
+    fn from(error: String) -> Self {
+        Self::Model(error)
+    }
+}
 
 pub(crate) struct Plan {
     pub method: Method,
@@ -36,16 +70,21 @@ pub(crate) struct Found {
     pub title: String,
     pub text: String,
     pub direct: bool,
+    pub lexical: Option<Evidence>,
+    pub semantic: Option<Evidence>,
+}
+
+pub(crate) struct Evidence {
     pub page: Option<PdfHit>,
-    pub lexical: Option<f64>,
-    pub similarity: Option<f64>,
+    pub score: f64,
     pub terms: Vec<String>,
 }
 
 pub(crate) struct Output {
     pub rows: Vec<Found>,
     pub model: Option<String>,
-    pub fallback: Option<String>,
+    pub fallback: Option<Failure>,
+    pub files: Vec<PdfSource>,
     pub total: usize,
     pub reused: usize,
 }
@@ -72,49 +111,180 @@ fn center(session: &mut Session<'_>, seeds: &[Item]) -> Result<Vec<f32>, String>
     Ok(mean)
 }
 
-struct Dense {
+struct Dense<'a> {
+    session: Session<'a>,
+    query: Vec<f32>,
     scores: Vec<Option<f64>>,
     reused: usize,
-    label: String,
 }
 
-fn compare(
-    path: &Path,
-    model: &Model,
-    term: &str,
-    seeds: &[Item],
-    items: &[Item],
-    stop: &AtomicBool,
-    progress: impl FnMut(usize, usize),
-) -> Result<Dense, String> {
-    let mut session = Session::open(path, model, stop)?;
-    let query = if seeds.is_empty() {
-        session
-            .worker
-            .encode(&[format!("{}{}", model.query_prefix, term)], stop)?
-            .pop()
-            .ok_or("Empty query")?
-    } else {
-        center(&mut session, seeds)?
-    };
-    let mut scores = vec![None; items.len()];
-    let stats = session.scan(items, !seeds.is_empty(), progress, |i, v| {
-        let dot = v
-            .iter()
-            .zip(&query)
-            .map(|(x, y)| f64::from(*x) * f64::from(*y))
-            .sum::<f64>();
-        scores[i] = Some(dot.clamp(-1., 1.));
-    })?;
-    let generation = model.generation()?;
-    if active(path)?.map(|m| m.generation()).transpose()?.as_ref() != Some(&generation) {
-        return Err("Model selection changed. Search again.".into());
+impl<'a> Dense<'a> {
+    fn new(
+        path: &'a Path,
+        model: &'a Model,
+        term: &str,
+        seeds: &[Item],
+        stop: &'a AtomicBool,
+    ) -> Result<Self, String> {
+        let mut session = Session::open(path, model, stop)?;
+        let query = if seeds.is_empty() {
+            session
+                .worker
+                .encode(&[format!("{}{}", model.query_prefix, term)], stop)?
+                .pop()
+                .ok_or("Empty query")?
+        } else {
+            center(&mut session, seeds)?
+        };
+        Ok(Self {
+            session,
+            query,
+            scores: Vec::new(),
+            reused: 0,
+        })
     }
-    Ok(Dense {
-        scores,
-        reused: stats.reused,
-        label: format!("{} / {}", model.label(), generation),
-    })
+
+    fn compare(
+        &mut self,
+        items: &[Item],
+        recommend: bool,
+        mut progress: impl FnMut(usize),
+    ) -> Result<(), String> {
+        let offset = self.scores.len();
+        self.scores.resize(offset + items.len(), None);
+        let stats = self.session.scan(
+            items,
+            recommend,
+            |n, _| progress(offset + n),
+            |i, v| {
+                let dot = v
+                    .iter()
+                    .zip(&self.query)
+                    .map(|(x, y)| f64::from(*x) * f64::from(*y))
+                    .sum::<f64>();
+                self.scores[offset + i] = Some(dot.clamp(-1., 1.));
+            },
+        )?;
+        self.reused += stats.reused;
+        Ok(())
+    }
+
+    fn label(&self, path: &Path) -> Result<String, String> {
+        let model = self.session.profile;
+        let current = model.generation()?;
+        if generation(path)?.as_ref() != Some(&current) {
+            return Err("Model selection changed. Search again.".into());
+        }
+        Ok(format!("{} / {}", model.label(), current))
+    }
+}
+
+// Store offsets, never all extracted fragments. Read text for the winners only.
+struct Summary {
+    work: ReferenceId,
+    title: String,
+    text: String,
+    direct: bool,
+}
+
+struct Candidates {
+    ranker: Ranker,
+    papers: Vec<Summary>,
+    positions: Vec<corpus::Position>,
+}
+
+impl Candidates {
+    fn push(&mut self, mut item: Item) {
+        if !item.extra.is_empty() {
+            item.text.push(' ');
+            item.text.push_str(&item.extra);
+        }
+        self.ranker.push(item.work.0, &item.text, item.direct);
+        if let Some(page) = item.page {
+            self.positions.push(page);
+        } else {
+            self.papers.push(Summary {
+                work: item.work,
+                title: item.title,
+                text: item.text.chars().take(180).collect(),
+                direct: item.direct,
+            });
+        }
+    }
+
+    fn finish(
+        self,
+        path: &Path,
+        files: &[PdfSource],
+        scores: &[Option<f64>],
+        stop: &AtomicBool,
+    ) -> Result<Vec<Found>, Failure> {
+        let db = (!self.positions.is_empty())
+            .then(|| SqliteStore::open_existing(path))
+            .transpose()?;
+        let sources: std::collections::HashMap<_, _> = files
+            .iter()
+            .map(|file| (file.attachment.id, file))
+            .collect();
+        let page = |index: usize| -> Result<Option<PdfHit>, Failure> {
+            let Some(db) = &db else {
+                return Ok(None);
+            };
+            let p = self.positions.get(index).ok_or(Failure::Stale)?;
+            let file = sources.get(&p.attachment).ok_or(Failure::Stale)?;
+            db.pdf_fragment(file, p.page, p.range.clone())
+                .map(Some)
+                .map_err(|_| Failure::Stale)
+        };
+        let mut rows = Vec::new();
+        for r in self.ranker.finish(scores, 1001) {
+            if stop.load(Ordering::Acquire) {
+                return Err(Failure::Stopped);
+            }
+            let lexical = if let (Some(index), Some(score)) = (r.lexical_index, r.lexical) {
+                Some(Evidence {
+                    score,
+                    terms: r.terms,
+                    page: page(index)?,
+                })
+            } else {
+                None
+            };
+            let semantic = if let (Some(index), Some(score)) = (r.semantic_index, r.similarity) {
+                let hit = if r.lexical_index == Some(index) {
+                    lexical.as_ref().and_then(|l| l.page.clone())
+                } else {
+                    page(index)?
+                };
+                Some(Evidence {
+                    score,
+                    terms: Vec::new(),
+                    page: hit,
+                })
+            } else {
+                None
+            };
+            let (work, title, text, direct) = if let Some(p) = self.papers.get(r.index) {
+                (p.work, p.title.clone(), p.text.clone(), p.direct)
+            } else {
+                let hit = lexical
+                    .as_ref()
+                    .and_then(|l| l.page.as_ref())
+                    .or_else(|| semantic.as_ref()?.page.as_ref())
+                    .ok_or(Failure::Stale)?;
+                (hit.work_id, hit.title.clone(), String::new(), false)
+            };
+            rows.push(Found {
+                work,
+                title,
+                text,
+                direct,
+                lexical,
+                semantic,
+            });
+        }
+        Ok(rows)
+    }
 }
 
 pub(crate) fn run(
@@ -122,12 +292,16 @@ pub(crate) fn run(
     plan: &Plan,
     ids: &[ReferenceId],
     stop: &AtomicBool,
-    progress: impl FnMut(usize, usize),
-) -> Result<Output, String> {
-    let seeds = corpus::collect(path, Corpus::Brief, &plan.seeds, "", stop, 0)?;
+    mut progress: impl FnMut(usize, Option<usize>),
+) -> Result<Output, Failure> {
+    let mut seeds = Vec::new();
+    corpus::visit(path, Corpus::Brief, &plan.seeds, "", stop, 0, |batch| {
+        seeds.extend(batch);
+        Ok(())
+    })?;
     let term = if seeds.is_empty() {
         if plan.term.trim().is_empty() {
-            return Err("Empty query".into());
+            return Err(Failure::Empty);
         }
         plan.term.trim().to_owned()
     } else {
@@ -137,82 +311,85 @@ pub(crate) fn run(
             .collect::<Vec<_>>()
             .join(" ")
     };
-    let model = if plan.method == Method::Keywords {
-        Ok(None)
-    } else {
-        active(path)
-    };
-    let width = model
-        .as_ref()
-        .ok()
-        .and_then(Option::as_ref)
-        .map_or(504, index::width);
-    let mut items = corpus::collect(path, plan.source, ids, &term, stop, width)?;
-    if !seeds.is_empty() {
-        let omit: std::collections::HashSet<_> = plan.seeds.iter().copied().collect();
-        items.retain(|i| !omit.contains(&i.work));
-    }
-    let mut fallback = None;
-    let mut used = None;
-    let mut reused = 0;
-    let mut scores = Vec::new();
-    if plan.method != Method::Keywords {
-        let result = model
-            .and_then(|m| m.ok_or_else(|| "No active model".to_owned()))
-            .and_then(|m| compare(path, &m, &term, &seeds, &items, stop, progress));
-        match result {
-            Ok(out) => {
-                scores = out.scores;
-                used = Some(out.label);
-                reused = out.reused;
-            }
-            Err(e) if plan.method == Method::Hybrid => fallback = Some(e),
-            Err(e) => return Err(e),
-        }
-    }
-    if stop.load(Ordering::Acquire) {
-        return Err("Stopped".into());
-    }
-    for item in &mut items {
-        if !item.extra.is_empty() {
-            item.text.push(' ');
-            item.text.push_str(&item.extra);
-        }
-    }
-    let corpus: Vec<_> = items
+    let omit: std::collections::HashSet<_> = plan.seeds.iter().copied().collect();
+    let ids: Vec<_> = ids
         .iter()
-        .map(|i| Passage {
-            report: i.work.0,
-            text: &i.text,
-            vector: None,
-            direct: i.direct,
-        })
+        .copied()
+        .filter(|id| !omit.contains(id))
         .collect();
-    let ranked = rank_scored(plan.method, &term, &scores, &corpus, 1001);
-    let rows = ranked
-        .into_iter()
-        .map(|r| {
-            let item = &mut items[r.index];
-            let mut page = item.page.take();
-            if let Some(hit) = &mut page {
-                hit.quote = std::mem::take(&mut item.text);
+    let mut fallback = None;
+    let model = if plan.method == Method::Keywords {
+        None
+    } else {
+        match active(path)
+            .map_err(Failure::Model)
+            .and_then(|m| m.ok_or(Failure::NoModel))
+        {
+            Ok(model) => Some(model),
+            Err(error) if plan.method == Method::Hybrid => {
+                fallback = Some(error);
+                None
             }
-            Found {
-                work: item.work,
-                title: std::mem::take(&mut item.title),
-                text: item.text.chars().take(180).collect(),
-                direct: item.direct,
-                page,
-                lexical: r.lexical,
-                similarity: r.similarity,
-                terms: r.terms,
+            Err(error) => return Err(error),
+        }
+    };
+    let width = model.as_ref().map_or(504, index::width);
+    let mut dense = match model
+        .as_ref()
+        .map(|m| Dense::new(path, m, &term, &seeds, stop))
+        .transpose()
+    {
+        Ok(result) => result,
+        Err(error) if plan.method == Method::Hybrid => {
+            fallback = Some(Failure::Model(error));
+            None
+        }
+        Err(error) => return Err(Failure::Model(error)),
+    };
+    let mut candidates = Candidates {
+        ranker: Ranker::new(plan.method, &term),
+        papers: Vec::new(),
+        positions: Vec::new(),
+    };
+    let total = (plan.source != Corpus::Pages).then_some(ids.len());
+    let files = corpus::visit(path, plan.source, &ids, &term, stop, width, |items| {
+        if let Some(engine) = &mut dense
+            && let Err(error) = engine.compare(&items, !seeds.is_empty(), |n| progress(n, total))
+        {
+            if plan.method != Method::Hybrid {
+                return Err(Failure::Model(error));
             }
-        })
-        .collect();
+            fallback = Some(Failure::Model(error));
+            dense = None;
+        }
+        for item in items {
+            if stop.load(Ordering::Acquire) {
+                return Err(Failure::Stopped);
+            }
+            candidates.push(item);
+        }
+        Ok(())
+    })?;
+    if stop.load(Ordering::Acquire) {
+        return Err(Failure::Stopped);
+    }
+    let label = match dense.as_ref().map(|engine| engine.label(path)).transpose() {
+        Ok(label) => label,
+        Err(error) if plan.method == Method::Hybrid => {
+            fallback = Some(Failure::Model(error));
+            dense = None;
+            None
+        }
+        Err(error) => return Err(Failure::Model(error)),
+    };
+    let (scores, reused) = dense.map(|d| (d.scores, d.reused)).unwrap_or_default();
+    let total = candidates.papers.len() + candidates.positions.len();
+    let rows = candidates.finish(path, &files, &scores, stop)?;
     Ok(Output {
         rows,
-        total: items.len(),
-        model: used,
+        files,
+        total,
+        model: label,
         fallback,
         reused,
     })

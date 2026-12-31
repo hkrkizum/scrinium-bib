@@ -1,11 +1,12 @@
 //! Keep previous generations readable until the entire staging set is verified.
 use super::{
+    Failure,
     corpus::{self, Corpus, Item},
     engine::{Encoder, Worker},
     model::{Model, digest, unit},
 };
 use reference_domain::ReferenceId;
-use reference_storage::vectors::Cache;
+use reference_storage::vectors::{Cache, Status};
 use std::{
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
@@ -24,19 +25,29 @@ pub(crate) struct Stats {
     pub reused: usize,
 }
 
+fn selection(path: &Path) -> Result<(Option<String>, Option<Model>), String> {
+    match Cache::probe(path).map_err(|e| e.to_string())? {
+        Status::Absent => Ok((None, None)),
+        Status::Disabled { marker } => Ok((marker, None)),
+        Status::Active {
+            generation,
+            profile,
+        } => {
+            let m: Model = serde_json::from_str(&profile).map_err(|e| e.to_string())?;
+            if generation != m.generation()? {
+                return Err("Invalid model generation".into());
+            }
+            Ok((Some(generation), Some(m)))
+        }
+    }
+}
+
 pub(crate) fn active(path: &Path) -> Result<Option<Model>, String> {
-    if !Cache::exists(path) {
-        return Ok(None);
-    }
-    let cache = Cache::open(path).map_err(|e| e.to_string())?;
-    let Some(data) = cache.active().map_err(|e| e.to_string())? else {
-        return Ok(None);
-    };
-    let m: Model = serde_json::from_str(&data).map_err(|e| e.to_string())?;
-    if cache.active_generation().map_err(|e| e.to_string())? != Some(m.generation()?) {
-        return Err("Invalid model generation".into());
-    }
-    Ok(Some(m))
+    Ok(selection(path)?.1)
+}
+
+pub(crate) fn generation(path: &Path) -> Result<Option<String>, String> {
+    Ok(selection(path)?.0)
 }
 
 pub(crate) struct Features {
@@ -84,25 +95,48 @@ pub(super) fn width(model: &Model) -> usize {
     model.max_length.saturating_sub(8).clamp(8, 1200)
 }
 
-fn all(
+pub(crate) enum Change {
+    Disable,
+    Clear,
+    Discard(String),
+}
+
+pub(crate) fn change(path: &Path, change: Change) -> Result<(), Failure> {
+    let mut cache = Cache::open(path)?;
+    match change {
+        Change::Disable => cache.disable()?,
+        Change::Clear => cache.clear()?,
+        Change::Discard(generation) => {
+            if cache.active_generation()?.as_ref() == Some(&generation) {
+                return Err(Failure::Protected);
+            }
+            cache.discard(&generation)?;
+        }
+    }
+    Ok(())
+}
+
+fn batches(
     path: &Path,
     model: &Model,
     ids: &[ReferenceId],
     pdf: bool,
     stop: &AtomicBool,
-) -> Result<Vec<Item>, String> {
-    let mut items = corpus::collect(path, Corpus::Brief, ids, "", stop, width(model))?;
+    mut handle: impl FnMut(Vec<Item>) -> Result<(), Failure>,
+) -> Result<(), Failure> {
+    corpus::visit(
+        path,
+        Corpus::Brief,
+        ids,
+        "",
+        stop,
+        width(model),
+        &mut handle,
+    )?;
     if pdf {
-        items.extend(corpus::collect(
-            path,
-            Corpus::Pages,
-            ids,
-            "",
-            stop,
-            width(model),
-        )?);
+        corpus::visit(path, Corpus::Pages, ids, "", stop, width(model), handle)?;
     }
-    Ok(items)
+    Ok(())
 }
 
 fn cost(dimension: usize, n: usize) -> u64 {
@@ -125,15 +159,24 @@ pub(crate) fn prepare(
     ids: &[ReferenceId],
     pdf: bool,
     stop: &AtomicBool,
-) -> Result<Probe, String> {
+) -> Result<Probe, Failure> {
     m.validate()?;
-    let count = all(path, m, ids, pdf, stop)?.len();
+    let mut pages = 0;
+    if pdf {
+        let db = reference_storage::SqliteStore::open_existing(path)?;
+        db.visit_pdf_pages(ids, stop, |page| {
+            pages += corpus::fragments(&page.quote, width(m)).len();
+            Ok::<_, Failure>(())
+        })?
+        .ok_or(Failure::Stopped)?;
+    }
+    let count = ids.len() + pages;
     let bytes = cost(m.dimension, count);
     let start = Instant::now();
     let worker = Worker::start(m, stop)?;
     Ok(Probe {
         count,
-        pages: count.saturating_sub(ids.len()),
+        pages,
         bytes,
         peak: worker.peak_mib,
         millis: start.elapsed().as_millis(),
@@ -253,23 +296,47 @@ pub(crate) fn install(
     ids: &[ReferenceId],
     pdf: bool,
     stop: &AtomicBool,
-    progress: impl FnMut(usize, usize),
-) -> Result<Stats, String> {
+    mut progress: impl FnMut(usize, Option<usize>),
+) -> Result<Stats, Failure> {
     let mut session = Session::open(path, m, stop)?;
-    let items = all(path, m, ids, pdf, stop)?;
-    let stats = session.scan(&items, false, progress, |_, _| {})?;
-    let expected = fingerprints(&items, false);
-    drop(items);
-    if expected != fingerprints(&all(path, m, ids, pdf, stop)?, false) {
-        return Err("Library or model changed. Reload and resume.".into());
+    let mut expected = Vec::new();
+    let mut reused = 0;
+    batches(path, m, ids, pdf, stop, |items| {
+        let previous = expected.len();
+        let stats = session.scan(
+            &items,
+            false,
+            |n, _| {
+                progress(previous + n, (!pdf).then_some(ids.len()));
+            },
+            |_, _| {},
+        )?;
+        reused += stats.reused;
+        expected.extend(fingerprints(&items, false));
+        Ok(())
+    })?;
+    // Recheck after the last inference, retaining only one set of keys.
+    let mut seen = 0;
+    batches(path, m, ids, pdf, stop, |items| {
+        let end = seen + items.len();
+        if expected.get(seen..end) != Some(fingerprints(&items, false).as_slice()) {
+            return Err(Failure::Stale);
+        }
+        seen = end;
+        Ok(())
+    })?;
+    if seen != expected.len() {
+        return Err(Failure::Stale);
     }
     session.check()?;
     let profile = serde_json::to_string(m).map_err(|e| e.to_string())?;
     session
         .cache
-        .activate(&session.gen_id, &profile, &expected)
-        .map_err(|e| e.to_string())?;
-    Ok(stats)
+        .activate(&session.gen_id, &profile, &expected)?;
+    Ok(Stats {
+        total: seen,
+        reused,
+    })
 }
 
 #[cfg(test)]

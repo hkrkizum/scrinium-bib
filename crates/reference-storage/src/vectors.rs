@@ -151,6 +151,25 @@ fn require_selection(db: &Connection, owner: &str, expected: &Selection) -> Resu
     Ok(())
 }
 
+/// Model selection observed in a read-only probe of this library's cache.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Status {
+    /// No sidecar file exists.
+    Absent,
+    /// No model selected for this library, including interrupted first builds.
+    Disabled {
+        /// Changes on each disable or clear, even before the first activation.
+        marker: Option<String>,
+    },
+    /// Profile and generation read from the same SQLite row.
+    Active {
+        /// Identity of the model's vector space.
+        generation: String,
+        /// Serialized model settings.
+        profile: String,
+    },
+}
+
 /// A handle to one library's active model profile and resumable generations.
 pub struct Cache {
     db: Connection,
@@ -159,11 +178,25 @@ pub struct Cache {
 }
 
 impl Cache {
-    /// Probe a recognized sidecar without creating it.
-    pub fn exists(library: &Path) -> bool {
-        path_for(library)
-            .and_then(|path| connect(&path, OpenFlags::SQLITE_OPEN_READ_ONLY))
-            .is_ok()
+    /// Read the selection without creating a cache. An unrecognized, unreadable
+    /// or linked file is an error and must not be treated as an absent cache.
+    pub fn probe(library: &Path) -> Result<Status> {
+        let path = path_for(library)?;
+        if local_entry(&path)?.is_none() {
+            return Ok(Status::Absent);
+        }
+        let db = connect(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let owner = SqliteStore::retention_identity(library)?;
+        Ok(match selection(&db, &owner)? {
+            None => Status::Disabled { marker: None },
+            Some((generation, profile)) if profile.is_empty() => Status::Disabled {
+                marker: Some(generation),
+            },
+            Some((generation, profile)) => Status::Active {
+                generation,
+                profile,
+            },
+        })
     }
 
     /// Open a cache beside an initialized library. Never write to the library.
