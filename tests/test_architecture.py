@@ -169,6 +169,27 @@ class Architecture(unittest.TestCase):
         ):
             check_workspace(Path("Cargo.toml"), ["reference-domain"])
 
+    def test_desktop_bylaw_keeps_research_boundaries_in_the_binary(self):
+        config = tomllib.loads(Path("bylaw-desktop.toml").read_text())
+        self.assertIn("binary", config["analysis"]["target_kinds"])
+        selectors = config["selectors"]
+        root = "scrinium_bib::ui::research"
+        self.assertEqual(selectors["research"]["modules"], [f"{root}::**"])
+        self.assertIn("reference_storage", selectors["storage"]["external_crates"])
+        rules = {rule["id"]: rule for rule in config["rule"]}
+        storage = rules["research-delegates-persistence"]
+        self.assertEqual(storage["kind"], "forbid-dependencies")
+        self.assertEqual(storage["from"], "research")
+        self.assertIn("storage", storage["to"])
+        views = rules["research-presentations-acyclic"]
+        self.assertEqual(views["kind"], "no-cycles")
+        self.assertEqual(views["grouping"], "slices")
+        slices = {item["selector"] for item in views["slices"]}
+        for name in ("grid", "gallery", "explore"):
+            self.assertIn(name, slices)
+            self.assertIn(name, views["within"])
+            self.assertEqual(selectors[name]["modules"], [f"{root}::{name}::**"])
+
     def test_bylaw_covers_all_headless_manifests(self):
         expected = {p.parent.name for p in Path("crates").glob("*/Cargo.toml")} - {
             "scrinium-bib"
