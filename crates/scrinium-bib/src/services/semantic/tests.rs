@@ -533,7 +533,7 @@ fn hybrid_reads_only_the_winning_fragments_at_their_own_offsets() -> Test {
     };
     let files = corpus::visit(&path, Corpus::Pages, &ids, "sleep", &stop, 504, |items| {
         for item in items {
-            candidates.push(item);
+            candidates.push(item, None, &mut Vec::new());
         }
         Ok(())
     })?;
@@ -661,6 +661,38 @@ fn background_coalesces_changes_and_never_activates_a_model() -> Test {
                 .len(),
             4
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn bm25_survives_reopen_tampering_text_edits_and_cjk_scope_changes() -> Test {
+    use reference_domain::discovery::Ranker;
+    use reference_storage::terms::TermCache;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("lib");
+    let _ids = seed(&path)?;
+    let text = "alpha alpha \u{65e5}\u{672c}\u{8a9e}";
+    for term in ["alpha", "\u{672c}", "\u{65e5}\u{672c}"] {
+        let mut ordinary = Ranker::new(Method::Keywords, term);
+        let mut cached = Ranker::new(Method::Keywords, term);
+        let singles = cached.singles();
+        let mut cache = TermCache::open(&path)?;
+        let key = cache.key(text, singles);
+        let data = Ranker::frequencies(text, singles);
+        cache.save(&[(key, data)])?;
+        drop(cache);
+        let cache = TermCache::open(&path)?;
+        assert!(cache.fetch(&cache.key("edited", singles))?.is_none());
+        let loaded = cache.fetch(&key)?.ok_or("missing")?;
+        assert!(!cached.push_index(42, &[0, 1], false));
+        for id in 0..3 {
+            ordinary.push(id, text, false);
+            assert!(cached.push_index(id, &loaded, false));
+        }
+        ordinary.push(5, "other", true);
+        cached.push(5, "other", true);
+        assert_eq!(ordinary.finish(&[], 10), cached.finish(&[], 10));
     }
     Ok(())
 }

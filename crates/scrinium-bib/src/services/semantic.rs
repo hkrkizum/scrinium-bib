@@ -196,12 +196,34 @@ struct Candidates {
 }
 
 impl Candidates {
-    fn push(&mut self, mut item: Item) {
+    fn push(
+        &mut self,
+        mut item: Item,
+        cache: Option<&reference_storage::terms::TermCache>,
+        pending: &mut Vec<([u8; 32], Vec<u8>)>,
+    ) {
         if !item.extra.is_empty() {
             item.text.push(' ');
             item.text.push_str(&item.extra);
         }
-        self.ranker.push(item.work.0, &item.text, item.direct);
+        let cached = cache.is_some_and(|cache| {
+            let singles = self.ranker.singles();
+            let key = cache.key(&item.text, singles);
+            if let Ok(Some(data)) = cache.fetch(&key)
+                && self.ranker.push_index(item.work.0, &data, item.direct)
+            {
+                return true;
+            }
+            let data = Ranker::frequencies(&item.text, singles);
+            let ok = self.ranker.push_index(item.work.0, &data, item.direct);
+            if ok {
+                pending.push((key, data));
+            }
+            ok
+        });
+        if !cached {
+            self.ranker.push(item.work.0, &item.text, item.direct);
+        }
         if let Some(page) = item.page {
             self.positions.push(page);
         } else {
@@ -354,6 +376,11 @@ pub(crate) fn run(
         positions: Vec::new(),
     };
     let total = (plan.source != Corpus::Pages).then_some(ids.len());
+    let mut cache = if plan.method == Method::Semantic {
+        None
+    } else {
+        reference_storage::terms::TermCache::open(path).ok()
+    };
     let files = corpus::visit(path, plan.source, &ids, &term, stop, width, |items| {
         if let Some(engine) = &mut dense
             && let Err(error) = engine.compare(&items, !seeds.is_empty(), |n| progress(n, total))
@@ -364,11 +391,18 @@ pub(crate) fn run(
             fallback = Some(Failure::Model(error));
             dense = None;
         }
+        let mut pending = Vec::new();
         for item in items {
             if stop.load(Ordering::Acquire) {
                 return Err(Failure::Stopped);
             }
-            candidates.push(item);
+            candidates.push(item, cache.as_ref(), &mut pending);
+        }
+        if let Some(store) = cache.as_mut()
+            && store.save(&pending).is_err()
+        {
+            // Locked, full or read-only cache: finish this request from source.
+            cache = None;
         }
         Ok(())
     })?;

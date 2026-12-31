@@ -26,6 +26,8 @@ mod snapshot;
 mod sort;
 mod sort_keys;
 mod store;
+/// Rebuildable lexical statistics for research searches.
+pub mod terms;
 /// Preview, apply and audit local bibliographic file imports.
 pub mod transfer;
 mod trash;

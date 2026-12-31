@@ -157,6 +157,65 @@ impl Ranker {
                 }
             }
         });
+        self.record(index, length, counts);
+    }
+
+    /// Single-character queries also need unigram counts inside CJK runs.
+    pub fn singles(&self) -> bool {
+        self.singles
+    }
+
+    /// Encode all term frequencies independently of any project or query.
+    pub fn frequencies(text: &str, singles: bool) -> Vec<u8> {
+        let folded = fold(text);
+        let mut all = BTreeMap::<&str, u32>::new();
+        tokenize(&folded, singles, |word| *all.entry(word).or_default() += 1);
+        let mut data = Vec::with_capacity(folded.len());
+        for (word, count) in all {
+            data.extend_from_slice(&count.to_le_bytes());
+            data.extend_from_slice(word.as_bytes());
+            data.push(0);
+        }
+        data
+    }
+
+    /// Consume one complete cached passage. Malformed data leaves the ranker unchanged.
+    pub fn push_index(&mut self, report: i64, mut bytes: &[u8], direct: bool) -> bool {
+        let mut length = 0usize;
+        let mut counts = BTreeMap::new();
+        while !bytes.is_empty() {
+            let Some((n, rest)) = bytes.split_first_chunk::<4>() else {
+                return false;
+            };
+            let n = u32::from_le_bytes(*n) as usize;
+            let Some(end) = rest.iter().position(|b| *b == 0) else {
+                return false;
+            };
+            let Ok(token) = std::str::from_utf8(&rest[..end]) else {
+                return false;
+            };
+            if token.is_empty() || n == 0 {
+                return false;
+            }
+            let Some(total) = length.checked_add(n) else {
+                return false;
+            };
+            length = total;
+            if self.df.contains_key(token) {
+                counts.insert(token.to_string(), n);
+            }
+            bytes = &rest[end + 1..];
+        }
+        let index = self.ids.len();
+        self.ids.push(report);
+        if direct {
+            self.direct.entry(report).or_insert(index);
+        }
+        self.record(index, length, counts);
+        true
+    }
+
+    fn record(&mut self, index: usize, length: usize, counts: BTreeMap<String, usize>) {
         self.lengths += length;
         if !counts.is_empty() {
             for keyword in counts.keys() {

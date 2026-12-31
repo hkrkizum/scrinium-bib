@@ -380,7 +380,7 @@ dependency_mode = "opt-in"
 external_allow  = ["rusqlite", "sha2", "tempfile"]
 external_mode   = "opt-in"
 name            = "vectors"
-paths           = ["src/vectors.rs"]
+paths           = ["src/vectors.rs", "src/terms.rs"]
 
 [[layers]]
 allow = ["research", "review", "store", "worksheet"]
