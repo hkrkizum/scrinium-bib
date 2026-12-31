@@ -71,6 +71,12 @@ pub(super) fn read(db: &Connection, project: ProjectId, fields: &[Field]) -> Res
             "board" => ViewKind::Board,
             "matrix" => ViewKind::Matrix,
             "dashboard" => ViewKind::Dashboard,
+            "gallery" => ViewKind::Gallery,
+            "network" => ViewKind::Network,
+            "map" => ViewKind::Map,
+            "themes" => ViewKind::Themes,
+            "duplicates" => ViewKind::Duplicates,
+            "priority" => ViewKind::Priority,
             _ => return Err(invalid()),
         };
         let layout: Layout =
@@ -130,6 +136,12 @@ pub(super) fn save(
         ViewKind::Board => "board",
         ViewKind::Matrix => "matrix",
         ViewKind::Dashboard => "dashboard",
+        ViewKind::Gallery => "gallery",
+        ViewKind::Network => "network",
+        ViewKind::Map => "map",
+        ViewKind::Themes => "themes",
+        ViewKind::Duplicates => "duplicates",
+        ViewKind::Priority => "priority",
     };
     let layout = serde_json::to_string(&Layout {
         columns: spec

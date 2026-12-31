@@ -305,6 +305,18 @@ pub enum ViewKind {
     Matrix,
     /// Overview and aggregates.
     Dashboard,
+    /// Bibliographic summaries and PDF thumbnails.
+    Gallery,
+    /// Relationships with provenance.
+    Network,
+    /// Two-dimensional exploration of the visible set.
+    Map,
+    /// Proposed themes pending manual confirmation.
+    Themes,
+    /// Potential overlap, never an automatic merge.
+    Duplicates,
+    /// Reading order suggested by manual decisions.
+    Priority,
 }
 
 /// A reusable presentation of the project's observations.

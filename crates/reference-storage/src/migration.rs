@@ -8,7 +8,7 @@ use tempfile::NamedTempFile;
 use crate::{Result, SqliteStore, StorageError, index, schema::check_integrity};
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"SBIB");
-// Each version adds objects without changing the earlier definitions.
+// Never edit historical steps. Validate against their cumulative definitions.
 const SCHEMA_STEPS: &[&str] = &[
     include_str!("schema.sql"),
     include_str!("labels.sql"),
@@ -25,6 +25,7 @@ const SCHEMA_STEPS: &[&str] = &[
     include_str!("evidence.sql"),
     include_str!("review.sql"),
     include_str!("appraisal.sql"),
+    include_str!("analysis_views.sql"),
 ];
 const SCHEMA_VERSION: i32 = SCHEMA_STEPS.len() as i32;
 

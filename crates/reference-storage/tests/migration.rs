@@ -6,7 +6,7 @@ use reference_storage::SqliteStore;
 use rusqlite::Connection;
 
 const APP_ID: i32 = i32::from_be_bytes(*b"SBIB");
-const CURRENT_VERSION: i32 = 15;
+const CURRENT_VERSION: i32 = 16;
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 fn version(db: &Connection) -> rusqlite::Result<i32> {
@@ -906,5 +906,69 @@ fn v13_installs_review_history_without_reclassifying_primary_decisions() -> Test
     let original = Connection::open(dir.path().join("review.sqlite.v13.sqlite3"))?;
     assert_eq!(version(&original)?, 13);
     assert!(original.prepare("SELECT 1 FROM review_batches").is_err());
+    Ok(())
+}
+
+#[test]
+fn v15_preserves_existing_layouts_and_does_not_reuse_deleted_ids() -> TestResult {
+    use reference_application::{ResearchStore, WorksheetStore};
+    use reference_domain::worksheet::{ViewKind, ViewSpec};
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("research");
+    let db = version_nine(&path)?;
+    for step in [
+        include_str!("../src/research.sql"),
+        include_str!("../src/worksheet.sql"),
+        include_str!("../src/pdf_index.sql"),
+        include_str!("../src/evidence.sql"),
+        include_str!("../src/review.sql"),
+        include_str!("../src/appraisal.sql"),
+    ] {
+        db.execute_batch(step)?;
+    }
+    db.execute_batch(r#"
+        PRAGMA user_version=15;
+        INSERT INTO research_projects(name,objective) VALUES('Trial','');
+        INSERT INTO research_views(id,project_id,revision,name,kind,filter,layout)
+          SELECT 3,id,7,'Current','board','sleep','{"columns":[[0,310]],"sort":[],"group":null}' FROM research_projects;
+        INSERT INTO research_views SELECT 21,project_id,1,'Gone',kind,filter,layout FROM research_views;
+        DELETE FROM research_views WHERE id=21;
+    "#)?;
+    drop(db);
+    let mut store = SqliteStore::open_existing(&path)?;
+    let id = store.projects()?[0].id;
+    let previous = store.views(id)?;
+    assert_eq!(previous[0].id.0, 3);
+    assert_eq!(previous[0].revision, 7);
+    assert_eq!(previous[0].spec.filter, "sleep");
+    let mut all = previous;
+    for kind in [
+        ViewKind::Gallery,
+        ViewKind::Network,
+        ViewKind::Map,
+        ViewKind::Themes,
+        ViewKind::Duplicates,
+        ViewKind::Priority,
+    ] {
+        let mut spec = ViewSpec::new(&format!("{kind:?}"), kind);
+        spec.filter = "sleep".into();
+        let saved = store.save_view(id, None, spec)?;
+        assert!(saved.id.0 > 21);
+        all.push(saved);
+    }
+    let backup = dir.path().join("backup");
+    store.automatic_backup(&backup)?;
+    drop(store);
+    let restored = SqliteStore::restore_from(&backup, dir.path().join("copy"))?;
+    for file in [&path, &restored.database] {
+        assert_eq!(SqliteStore::open_existing(file)?.views(id)?, all);
+    }
+    let old = Connection::open(dir.path().join("research.v15.sqlite3"))?;
+    assert_eq!(version(&old)?, 15);
+    assert_eq!(
+        old.query_row("SELECT COUNT(*) FROM research_views", [], |r| r
+            .get::<_, i64>(0))?,
+        1
+    );
     Ok(())
 }
