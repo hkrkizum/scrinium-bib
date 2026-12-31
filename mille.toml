@@ -96,6 +96,7 @@ external_allow = [
   "time",
   "zip",
   "unicode_normalization",
+  "unicode_segmentation",
 ]
 external_mode = "opt-in"
 name = "storage"

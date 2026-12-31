@@ -81,7 +81,7 @@ pub struct AttachmentReview {
     pub file: Attachment,
 }
 
-pub(super) fn require_active(db: &Connection, work: ReferenceId) -> Result<()> {
+pub(crate) fn require_active(db: &Connection, work: ReferenceId) -> Result<()> {
     if !db
         .prepare(
             "SELECT 1 FROM works WHERE id=?1 AND NOT EXISTS (SELECT 1 FROM trash WHERE work_id=?1)",
@@ -93,7 +93,7 @@ pub(super) fn require_active(db: &Connection, work: ReferenceId) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn load(db: &Connection, id: i64) -> Result<Attachment> {
+pub(crate) fn load(db: &Connection, id: i64) -> Result<Attachment> {
     let digest = missing::digest_column(db)?;
     let mut query = db.prepare(&format!(
         "SELECT work_id, name, role, mode, path, {digest}, origin FROM attachments a WHERE id=?1"
@@ -103,7 +103,7 @@ pub(super) fn load(db: &Connection, id: i64) -> Result<Attachment> {
     read_attachment(db, id, row)
 }
 
-pub(super) fn read_attachment(
+pub(crate) fn read_attachment(
     db: &Connection,
     id: i64,
     row: &rusqlite::Row<'_>,

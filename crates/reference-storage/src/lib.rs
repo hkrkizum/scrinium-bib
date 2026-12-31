@@ -14,6 +14,7 @@ mod metadata;
 mod migration;
 /// Portable citation keys and attachment naming.
 pub mod naming;
+mod pdf_index;
 mod predicates;
 mod records;
 mod research;
@@ -35,5 +36,6 @@ pub use crate::attachments::{
 };
 pub use crate::attachments::{AttachmentAudit, AttachmentHealth, AttachmentMatch};
 pub use crate::backup::{BackupReport, BackupReview, BackupStats, MissingPdf, RestoreOptions};
+pub use crate::pdf_index::{PdfHit, PdfSource, PdfState};
 pub(crate) use crate::store::Result;
 pub use crate::store::{SqliteStore, StorageError};

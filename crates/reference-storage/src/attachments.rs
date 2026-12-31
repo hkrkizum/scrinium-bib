@@ -3,7 +3,7 @@
 use std::{fs, io, path::Path, sync::atomic::AtomicBool};
 
 use self::paths::{file_name, reject_owned_source, source_stamp, staging_dir, text, valid_token};
-use self::records::{load, read_attachment, require_active};
+pub(super) use self::records::{load, read_attachment, require_active};
 use self::staging::{Staged, UNINTERRUPTED, checked_pdf_while, checkpoint};
 use reference_domain::{CitationKey, ReferenceId};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};

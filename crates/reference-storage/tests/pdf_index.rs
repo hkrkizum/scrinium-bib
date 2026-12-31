@@ -1,0 +1,120 @@
+//! Differential indexing and literal, position-preserving PDF search.
+mod support;
+use reference_application::ReferenceStore;
+use reference_domain::{CitationKey, ReferenceId};
+use reference_storage::{
+    AttachmentMode as Mode, AttachmentRole as Role, PdfState as State, SqliteStore,
+};
+use std::{fs, path::Path};
+use support::{TestResult, fixtures};
+
+fn seed(path: &Path) -> TestResult<(SqliteStore, ReferenceId)> {
+    let mut store = SqliteStore::open(path)?;
+    let [work, _, _] = fixtures()?;
+    let id = store
+        .insert(
+            &CitationKey::new(work.id.clone()).ok_or("key")?,
+            &work.bibliography(),
+        )?
+        .ok_or("id")?;
+    Ok((store, id))
+}
+
+#[test]
+fn at05_hits_keep_original_offsets_and_do_not_cross_columns() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("source.pdf");
+    fs::write(&file, b"%PDF-1.5\nbody\n%%EOF")?;
+    let path = dir.path().join("library");
+    let (mut db, work) = seed(&path)?;
+    let pdf = db.attach(work, &file, Role::Main, Mode::Managed)?;
+    let src = db.pdf_source(pdf.id)?;
+    assert_eq!(src.state, State::Pending);
+    assert_eq!(db.pdf_bytes(&src)?, fs::read(&file)?);
+    db.index_pdf(&src, State::Processing, &[])?;
+    drop(db);
+    let mut db = SqliteStore::open(&path)?;
+    let src = db.pdf_source(pdf.id)?;
+    assert_eq!(src.state, State::Processing);
+    let original = "\u{5fc3}\n\u{7406} E\u{fb03}ciency moder-\nate\nintensity.\u{c}Next column";
+    db.index_pdf(
+        &src,
+        State::Ready,
+        &[
+            original.into(),
+            "".into(),
+            "moderate intensity, MODERATE intensity".into(),
+        ],
+    )?;
+    let ready = db.pdf_source(pdf.id)?;
+    assert_eq!(
+        (ready.state, ready.pages, ready.blank_pages),
+        (State::Ready, 3, 1)
+    );
+    let hits = db.search_pdf("Moderate intensity", Some(&[work]), 10)?;
+    assert_eq!(hits.len(), 3);
+    assert_eq!(hits[0].page, 1);
+    assert_eq!(hits[0].quote, "moder-\nate\nintensity");
+    assert_eq!(hits[0].work_id, work);
+    assert_eq!(hits[1].page, 3);
+    assert_eq!(hits[2].page, 3);
+    assert_eq!(db.search_pdf("efficiency", None, 1)?[0].range, 4..12);
+    assert_eq!(db.search_pdf("\u{5fc3}\u{7406}", None, 1)?[0].range, 0..3);
+    assert!(db.search_pdf("intensity. Next", None, 10)?.is_empty());
+    assert!(db.search_pdf("moderate", Some(&[]), 10)?.is_empty());
+    assert!(db.search_pdf("moderate", None, 0)?.is_empty());
+    assert_eq!(db.search_pdf("moderate", None, 2)?.len(), 2);
+    assert!(db.search_pdf("* OR \"", None, 10)?.is_empty());
+    db.remove_attachment(&pdf)?;
+    assert!(db.search_pdf("moderate", None, 5)?.is_empty());
+    assert!(
+        db.index_pdf(&ready, State::Ready, &["gone".into()])
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn changed_link_rejects_stale_results_and_distinguishes_unindexed_states() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("source.pdf");
+    fs::write(&file, b"%PDF-1.5\nbody\n%%EOF")?;
+    let (mut db, work) = seed(&dir.path().join("library"))?;
+    let pdf = db.attach(work, &file, Role::Main, Mode::External)?;
+    let src = db.pdf_source(pdf.id)?;
+    for status in [State::Failed, State::Protected] {
+        db.index_pdf(&src, status, &[])?;
+        assert_eq!(db.pdf_source(pdf.id)?.state, status);
+    }
+    db.index_pdf(&src, State::Ready, &["  ".into()])?;
+    assert_eq!(db.pdf_source(pdf.id)?.state, State::NoText);
+    db.index_pdf(&src, State::Ready, &["literal text".into()])?;
+    fs::write(&file, b"%PDF-1.5\nnext\n%%EOF")?;
+    assert!(db.search_pdf("literal", None, 5)?.is_empty());
+    assert!(db.index_pdf(&src, State::Ready, &["old".into()]).is_err());
+    let fresh = db.pdf_source(pdf.id)?;
+    assert_eq!(fresh.state, State::Pending);
+    db.index_pdf(&fresh, State::Ready, &["replacement".into()])?;
+    assert_eq!(db.search_pdf("replacement", None, 5)?.len(), 1);
+    fs::remove_file(&file)?;
+    assert_eq!(db.pdf_sources(None)?[0].state, State::Missing);
+    assert!(db.search_pdf("replacement", None, 5)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_replaced_oversized_link_is_never_read_by_the_worker() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("source.pdf");
+    fs::write(&file, b"%PDF-1.5\nbody\n%%EOF")?;
+    let (mut db, work) = seed(&dir.path().join("library"))?;
+    let pdf = db.attach(work, &file, Role::Main, Mode::External)?;
+    let src = db.pdf_source(pdf.id)?;
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&file)?
+        .set_len(256 * 1024 * 1024 + 1)?;
+    assert_eq!(db.pdf_source(pdf.id)?.state, State::Failed);
+    assert!(db.pdf_bytes(&src).is_err());
+    Ok(())
+}

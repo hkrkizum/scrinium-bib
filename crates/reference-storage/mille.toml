@@ -100,7 +100,7 @@ name            = "labels"
 paths           = ["src/labels.rs"]
 
 [[layers]]
-allow           = ["attachments", "backup", "store"]
+allow           = ["attachments", "backup", "pdf_index", "store"]
 dependency_mode = "opt-in"
 external_allow  = []
 external_mode   = "opt-in"
@@ -329,3 +329,17 @@ external_allow = [
 external_mode = "opt-in"
 name = "worksheet"
 paths = ["src/worksheet.rs", "src/worksheet/**"]
+
+[[layers]]
+allow = ["attachments", "migration", "store", "writers"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_domain",
+  "rusqlite",
+  "sha2",
+  "unicode_normalization",
+  "unicode_segmentation",
+]
+external_mode = "opt-in"
+name = "pdf_index"
+paths = ["src/pdf_index.rs", "src/pdf_index/**"]
