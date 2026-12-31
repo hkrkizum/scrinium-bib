@@ -143,3 +143,23 @@ year	年
 left	左へ
 right	右へ
 page-range	このページ
+extract	データ抽出
+open-source	PDF・根拠を開く
+finish	候補や編集中の値を保存するか，取り消してください。
+outside	この文献は研究に参加していません。項目に保存するには研究へ追加してください。
+unit-check	原文の単位を確認してください。単位の換算はしていません。
+number-check	数値を一つに特定できません。確認して入力してください。
+choose-value	項目の選択肢を確認してください。
+recheck	要確認　PDF の内容や保存先が変わった可能性があります。
+replace	値の変更や消去で，元の値の根拠も外れます。
+printed	紙面のページ番号（任意）
+confirm-source	確認して保存
+save-value	値を保存
+add-source	今の値に根拠だけ追加
+discard	取り消す
+pending-value	未確認の根拠
+extract-help	PDF の文字を選択して「この値を登録」を押し，保存先の項目を選びます。画像だけの場合はページを記録できます。
+memo-field	原文を引用するテキスト項目
+prev-paper	前の文献
+next-paper	次の文献
+no-file	この文献には PDF がありません。

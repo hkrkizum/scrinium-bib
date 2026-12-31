@@ -14,7 +14,7 @@ impl Book {
         rows
     }
 
-    fn field(&self, id: FieldId) -> Option<&Field> {
+    pub(super) fn field(&self, id: FieldId) -> Option<&Field> {
         self.fields.iter().find(|f| f.id == id)
     }
 
@@ -365,7 +365,13 @@ impl Desk {
                     }))
                     .child(button("past", t("past"), cx, |d, _, cx| {
                         d.run(Operation::Past, cx)
-                    })),
+                    }))
+                    .child(
+                        button("extract", t("extract"), cx, move |d, w, cx| {
+                            d.jump_work(first, w, cx)
+                        })
+                        .disabled(total == 0),
+                    ),
             )
             .when(!book.project.spec.objective().is_empty(), |v| {
                 v.child(muted(book.project.spec.objective().to_owned()))

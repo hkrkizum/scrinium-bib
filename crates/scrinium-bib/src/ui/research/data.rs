@@ -66,7 +66,7 @@ pub(super) fn candidates(
     Ok(result)
 }
 
-fn explain(err: ResearchError<StorageError>) -> String {
+pub(super) fn explain(err: ResearchError<StorageError>) -> String {
     match err {
         ResearchError::DuplicateName => t("duplicate").into(),
         ResearchError::Conflict | ResearchError::NotFound => t("stale").into(),

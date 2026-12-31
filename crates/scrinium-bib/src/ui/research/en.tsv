@@ -143,3 +143,23 @@ year	Year
 left	Left
 right	Right
 page-range	On this page
+extract	Extraction
+open-source	Open PDF and evidence
+finish	Save or discard the pending changes first.
+outside	Add this paper to the project to save observations.
+unit-check	Check the source unit. No conversion was applied.
+number-check	Enter the number manually after checking the source.
+choose-value	Choose a valid option.
+recheck	Review required. The PDF may have changed or moved.
+replace	Changing or clearing a value removes its earlier evidence.
+printed	Printed page label (optional)
+confirm-source	Confirm and save
+save-value	Save value
+add-source	Add evidence to existing value
+discard	Discard
+pending-value	Proposed source
+extract-help	Select text, choose Use as value, then pick a field. For scans, record a page.
+memo-field	Text field for the quote
+prev-paper	Previous paper
+next-paper	Next paper
+no-file	No PDF attached.

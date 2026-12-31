@@ -1,10 +1,14 @@
 //! A research window is pinned to one library. It never publishes citations.
+mod candidate;
 mod data;
 mod editor;
+mod extraction;
 mod grid;
 mod layout_editor;
+mod pages;
 use self::editor::{Definition, Edit};
 use self::layout_editor::Layout;
+use self::pages::Place;
 #[cfg(test)]
 use self::{
     editor::toggle,
@@ -68,6 +72,10 @@ struct Desk {
     owner: WeakEntity<LibraryView>,
     data: Catalog,
     mode: Mode,
+    reading: Option<extraction::Reading>,
+    panel_width: f32,
+    resizing: bool,
+    form_scroll: gpui::ScrollHandle,
     starter: usize,
     selected: BTreeSet<ReportId>,
     choices: Vec<(ReportId, String)>,
@@ -107,7 +115,9 @@ impl LibraryView {
                     {
                         return;
                     }
-                    if matches!(desk.mode, Mode::Browse) {
+                    if desk.reading.is_some() {
+                        desk.leave_page(cx);
+                    } else if matches!(desk.mode, Mode::Browse) {
                         window.remove_window()
                     } else {
                         desk.cancel(cx)
@@ -118,6 +128,10 @@ impl LibraryView {
                     owner,
                     data: Catalog::default(),
                     mode: Mode::Browse,
+                    reading: None,
+                    panel_width: 365.,
+                    resizing: false,
+                    form_scroll: gpui::ScrollHandle::new(),
                     starter: 0,
                     selected: BTreeSet::new(),
                     choices: Vec::new(),

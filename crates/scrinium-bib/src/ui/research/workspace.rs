@@ -340,7 +340,7 @@ impl Desk {
 }
 
 impl Render for Desk {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut frame = h_flex()
             .size_full()
             .bg(rgb(0xffffff))
@@ -348,6 +348,9 @@ impl Render for Desk {
             .text_size(px(14.));
         if self.busy {
             return frame.justify_center().child(t("busy"));
+        }
+        if let Some(reading) = &self.reading {
+            return frame.child(reading.render(self, w, cx));
         }
         let body = v_flex()
             .size_full()

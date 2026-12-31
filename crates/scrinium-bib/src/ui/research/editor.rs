@@ -337,6 +337,13 @@ impl Desk {
                 )
                 .child(back(cx)),
         );
+        area = area
+            .child(
+                h_flex().child(button("open-source", t("open-source"), cx, |d, w, cx| {
+                    d.open_cell_source(w, cx)
+                })),
+            )
+            .child(muted(t("replace")));
         if spec.kind == FieldKind::Reference
             && let Some(book) = &self.data.book
         {
