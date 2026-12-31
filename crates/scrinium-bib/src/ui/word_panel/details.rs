@@ -15,7 +15,6 @@ use gpui_kit::{
         h_flex, v_flex,
     },
 };
-use reference_citation::quarto;
 use reference_domain::{Reference, ReferenceId};
 use reference_storage::SqliteStore;
 
@@ -37,9 +36,7 @@ fn records(db: &Path, project: &Project, works: &[Work]) -> Option<Vec<Reference
     let ids = works.iter().map(|(_, id)| *id).collect::<Vec<_>>();
     let found = SqliteStore::read_selection(db, &ids).ok()?;
     for (work, (key, id)) in found.iter().zip(works) {
-        if work.id != *id
-            || quarto::citation_key(work.citation_key.as_str()) != project.source_key(key)
-        {
+        if work.id != *id || work.citation_key.publication() != project.source_key(key) {
             return None;
         }
     }
@@ -275,22 +272,21 @@ mod tests {
         let folder = tempfile::tempdir()?;
         let db = folder.path().join("library.sqlite3");
         crate::ui::document_samples::seed(&db)?;
+        let [alpha, beta] = crate::ui::document_samples::keys(&db)?;
         let mut project: Project = serde_json::from_value(serde_json::json!({
             "name":"Test", "format":"word", "syntax":"standard", "path":folder.path().join("paper.docx"),
             "word_identity":SqliteStore::bind_word(&db)?, "digest":"",
-            "ids":[1,2], "keys":["Alpha","Beta"]
+            "ids":[1,2], "keys":[alpha,beta]
         }))?;
-        let works = [
-            ("Beta".into(), ReferenceId(2)),
-            ("Alpha".into(), ReferenceId(1)),
-        ];
+        let works = [(beta, ReferenceId(2)), (alpha.clone(), ReferenceId(1))];
         let result = records(&db, &project, &works).ok_or("failed to load selection")?;
         assert_eq!(result[0].bibliography.title, "Beta sample");
         assert_eq!(result[1].bibliography.title, "Alpha sample");
-        assert!(records(&db, &project, &[("Alpha".into(), ReferenceId(2))]).is_none());
-        project.keys[1] = "Old".into();
+        assert!(records(&db, &project, &[(alpha, ReferenceId(2))]).is_none());
+        // Even a key that matches the local spelling is not a public ID.
+        project.keys[1] = "Beta".into();
         assert!(records(&db, &project, &works).is_none());
-        assert!(records(&db, &project, &[("Old".into(), ReferenceId(2))]).is_none());
+        assert!(records(&db, &project, &[("Beta".into(), ReferenceId(2))]).is_none());
         project.word_identity = Some("other".into());
         assert!(records(&db, &project, &works[1..]).is_none());
         Ok(())
@@ -302,15 +298,16 @@ mod tests {
         let folder = tempfile::tempdir()?;
         let db = folder.path().join("library.sqlite3");
         crate::ui::document_samples::seed(&db)?;
+        let [alpha, beta] = crate::ui::document_samples::keys(&db)?;
         let other = folder.path().join("other.sqlite3");
         crate::ui::document_samples::seed(&other)?;
         SqliteStore::bind_word(&other)?;
         for format in ["word", "odt"] {
-            for keys in [["Alpha", "OldKey"], ["OldKey", "Alpha"]] {
+            for keys in [[alpha.as_str(), "OldKey"], ["OldKey", alpha.as_str()]] {
                 let mut project: Project = serde_json::from_value(serde_json::json!({
                     "name":"Test", "format":format, "syntax":"standard", "path":folder.path().join("paper"),
                     "word_identity":SqliteStore::bind_word(&db)?, "digest":"",
-                    "ids":[1,1], "keys":keys, "bindings":{"OldKey":"Alpha"}
+                    "ids":[1,1], "keys":keys, "bindings":{"OldKey":alpha}
                 }))?;
                 let works = keys.map(|key| (key.to_owned(), ReferenceId(1)));
                 let result = records(&db, &project, &works).ok_or("missing alias")?;
@@ -319,7 +316,7 @@ mod tests {
                 assert!(records(&other, &project, &works).is_none());
                 assert!(records(&db, &project, &[("Unknown".into(), ReferenceId(1))]).is_none());
                 assert!(records(&db, &project, &[("OldKey".into(), ReferenceId(2))]).is_none());
-                project.bindings.insert("OldKey".into(), "Beta".into());
+                project.bindings.insert("OldKey".into(), beta.clone());
                 assert!(records(&db, &project, &works).is_none());
             }
         }
