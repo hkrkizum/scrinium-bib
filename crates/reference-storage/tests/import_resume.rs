@@ -117,7 +117,10 @@ fn previous_copy_proof_tracks_original_positions_across_multiple_retries() -> Te
     let no_root =
         transfer::preview(&db, &file, Format::Ris, "source", None)?.resume(first.batch)?;
     assert!(!no_root.recheck_copy(0, 0));
-    let retry = preview()?.resume(first.batch)?;
+    let paused = transfer::apply(&db, &no_root, &[Action::Keep], &cancel, |_| {})?;
+    assert_eq!((paused.reused, paused.attached, paused.missing), (0, 0, 3));
+    let retry = preview()?.resume(paused.batch)?;
+    assert!(retry.recheck_copy(0, 0));
     let next = transfer::apply(&db, &retry, &[Action::Keep], &cancel, |_| {})?;
     assert_eq!((next.attached, next.reused, next.missing), (2, 1, 1));
     fs::remove_file(root.join("b.pdf"))?;

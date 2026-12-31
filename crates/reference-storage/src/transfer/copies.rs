@@ -53,13 +53,11 @@ pub(super) fn read(
     let mut rows = query.query(params![batch, position as i64])?;
     while let Some(row) = rows.next()? {
         let slot = row.get::<_, u32>(0)? as usize;
-        found.insert(
-            (position, slot),
-            CopyReceipt {
-                id: row.get(1)?,
-                sha: row.get(2)?,
-            },
-        );
+        // The lineage is read newest first. Only fill absent slots.
+        found.entry((position, slot)).or_insert(CopyReceipt {
+            id: row.get(1)?,
+            sha: row.get(2)?,
+        });
     }
     Ok(())
 }
