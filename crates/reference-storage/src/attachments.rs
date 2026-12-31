@@ -128,10 +128,16 @@ impl Change<'_> {
         let Some(origin) = self.origin else {
             return Ok(None);
         };
+        // Transfers infer main/supplement from list order. Preserve a matching
+        // association across reordering, preferring the exact role for legacy
+        // duplicates. Explicit role assignments still require an exact match.
+        // The writer verifies both source and managed bytes before reuse.
         let id = db
             .query_row(
-                "SELECT id FROM attachments WHERE work_id=?1 AND role=?2 AND origin=?3",
-                params![self.work.0, self.role.code(), origin],
+                "SELECT id FROM attachments WHERE work_id=?1 AND origin=?3
+                 AND (role=?2 OR (?4 AND role IN ('main','supplement')))
+                 ORDER BY role=?2 DESC LIMIT 1",
+                params![self.work.0, self.role.code(), origin, self.import.is_some()],
                 |row| row.get(0),
             )
             .optional()?;
