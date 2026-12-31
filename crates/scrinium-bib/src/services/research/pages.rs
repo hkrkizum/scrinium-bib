@@ -1,12 +1,12 @@
 //! A location binds physical pages and character offsets to one file revision.
 use crate::contracts::research::Failure;
+use reference_application::pdf::PdfHit;
 use reference_domain::worksheet::Evidence;
 use reference_domain::{
     ReferenceId,
     research::{ReportId, ResearchEvent},
     worksheet::FieldId,
 };
-use reference_storage::PdfHit;
 use reference_storage::SqliteStore;
 use std::path::Path;
 
@@ -118,9 +118,9 @@ mod tests {
     }
 }
 
+use reference_application::pdf::{Attachment, PdfSource};
 use reference_application::{AppraisalStore, Library};
 use reference_domain::worksheet::SavedEvidence;
-use reference_storage::{Attachment, PdfSource};
 use std::{ops::Range, sync::Arc};
 
 #[derive(Clone)]

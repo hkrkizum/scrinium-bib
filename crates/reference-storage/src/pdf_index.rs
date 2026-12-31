@@ -53,88 +53,19 @@ pub(super) fn fingerprint(attachment: &Attachment) -> Result<String> {
     Ok(sha.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// Bump on changes to glyph ordering, page extraction or text normalization.
-pub const REVISION: i64 = 1;
+pub use reference_application::pdf::{
+    PDF_INDEX_REVISION as REVISION, PdfHit, PdfMatches, PdfSource, PdfState,
+};
 
-/// Coverage for the bytes found at the current attachment location.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PdfState {
-    /// New or replaced document.
-    Pending,
-    /// Extraction started but has not completed. Safe to retry.
-    Processing,
-    /// At least one searchable page.
-    Ready,
-    /// A password is required.
-    Protected,
-    /// Extraction succeeded without searchable characters.
-    NoText,
-    /// No accessible local file.
-    Missing,
-    /// Extraction or validation failed.
-    Failed,
-}
-
-impl PdfState {
-    fn code(self) -> Result<&'static str> {
-        match self {
-            Self::Processing => Ok("processing"),
-            Self::Ready => Ok("ready"),
-            Self::Protected => Ok("protected"),
-            Self::NoText => Ok("blank"),
-            Self::Failed => Ok("failed"),
-            _ => Err(StorageError::Attachment),
-        }
+fn state_code(state: PdfState) -> Result<&'static str> {
+    match state {
+        PdfState::Processing => Ok("processing"),
+        PdfState::Ready => Ok("ready"),
+        PdfState::Protected => Ok("protected"),
+        PdfState::NoText => Ok("blank"),
+        PdfState::Failed => Ok("failed"),
+        _ => Err(StorageError::Attachment),
     }
-}
-
-/// Observed version for scheduling differential background extraction.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PdfSource {
-    /// Parent work title.
-    pub title: String,
-    /// Current attachment association.
-    pub attachment: Attachment,
-    /// Current bytes, independent of the digest recorded at attachment time.
-    pub sha256: Option<String>,
-    /// Coverage of this version.
-    pub state: PdfState,
-    /// Number of physical pages in this extraction.
-    pub pages: usize,
-    /// Pages with no text in this extraction.
-    pub blank_pages: usize,
-}
-
-/// One exact occurrence mapped back to the original PDF text.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PdfHit {
-    /// Owning work.
-    pub work_id: ReferenceId,
-    /// Parent work title.
-    pub title: String,
-    /// Stable attachment ID.
-    pub attachment_id: i64,
-    /// Displayed filename.
-    pub name: String,
-    /// Indexed document revision.
-    pub sha256: String,
-    /// One-based physical page.
-    pub page: usize,
-    /// Half-open Unicode scalar positions in the raw page.
-    pub range: Range<usize>,
-    /// Context surrounding the match.
-    pub excerpt: String,
-    /// Exact text of the match before normalization.
-    pub quote: String,
-}
-
-/// A literal search and the coverage verified for that search.
-#[derive(Debug, Default)]
-pub struct PdfMatches {
-    /// Current state of every file in the requested scope.
-    pub files: Vec<PdfSource>,
-    /// Only matches from the exact ready versions listed above.
-    pub hits: Vec<PdfHit>,
 }
 
 fn scope_set(scope: Option<&[ReferenceId]>) -> Option<HashSet<ReferenceId>> {
@@ -277,7 +208,7 @@ impl SqliteStore {
                 PdfState::Ready
             };
         }
-        let code = state.code()?;
+        let code = state_code(state)?;
         let id = source.attachment.id;
         current(&self.db, source)?;
         let digest = fingerprint(&source.attachment)?;

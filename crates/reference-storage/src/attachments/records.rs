@@ -8,66 +8,21 @@ use reference_domain::{CitationKey, ReferenceId};
 use rusqlite::Connection;
 use std::path::PathBuf;
 
-/// Purpose of a PDF within a work.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AttachmentRole {
-    /// Main article.
-    Main,
-    /// Related appendix or data.
-    Supplement,
-    /// Other material.
-    Other,
-}
+pub use reference_application::pdf::{Attachment, AttachmentMode, AttachmentRole};
 
-impl AttachmentRole {
-    pub(super) fn code(self) -> &'static str {
-        match self {
-            Self::Main => "main",
-            Self::Supplement => "supplement",
-            Self::Other => "other",
-        }
+pub(super) fn role_code(value: AttachmentRole) -> &'static str {
+    match value {
+        AttachmentRole::Main => "main",
+        AttachmentRole::Supplement => "supplement",
+        AttachmentRole::Other => "other",
     }
 }
 
-/// Whether the library owns the copy.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AttachmentMode {
-    /// Copy into the library.
-    Managed,
-    /// Keep the original file in place.
-    External,
-}
-
-impl AttachmentMode {
-    pub(super) fn code(self) -> &'static str {
-        match self {
-            Self::Managed => "managed",
-            Self::External => "external",
-        }
+pub(super) fn mode_code(value: AttachmentMode) -> &'static str {
+    match value {
+        AttachmentMode::Managed => "managed",
+        AttachmentMode::External => "external",
     }
-}
-
-/// Metadata and current availability of one attachment.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Attachment {
-    /// Stable identity, including after relinking.
-    pub id: i64,
-    /// Parent work.
-    pub work_id: ReferenceId,
-    /// User-facing filename.
-    pub name: String,
-    /// Filename at the time of attachment, before applying the naming rule.
-    pub original_name: String,
-    /// Publication role.
-    pub role: AttachmentRole,
-    /// Ownership.
-    pub mode: AttachmentMode,
-    /// Resolved local file, empty for an unresolved import.
-    pub path: PathBuf,
-    /// No usable local file is available.
-    pub missing: bool,
-    /// SHA-256 when last copied or linked, even after partial recovery.
-    pub sha256: Option<String>,
 }
 
 /// One external or missing file to review before preserving the library.

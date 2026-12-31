@@ -20,6 +20,14 @@ name            = "labels"
 paths           = ["src/labels.rs"]
 
 [[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain"]
+external_mode   = "opt-in"
+name            = "pdf"
+paths           = ["src/pdf.rs"]
+
+[[layers]]
 allow = [
   "appraisal",
   "labels",

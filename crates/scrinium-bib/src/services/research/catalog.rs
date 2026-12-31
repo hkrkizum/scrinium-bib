@@ -1,6 +1,7 @@
 //! Read only the visible slice. Do not cache PDF bytes with the cards.
+use reference_application::pdf::{Attachment, AttachmentRole};
 use reference_domain::{Author, ReferenceId, research::ReportId};
-use reference_storage::{Attachment, AttachmentRole, SqliteStore};
+use reference_storage::SqliteStore;
 use std::path::Path;
 
 pub(crate) struct Card {

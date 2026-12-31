@@ -1,11 +1,12 @@
 //! The caller supplies already intersected, active library IDs. Do not expand
 //! the set on an empty result. Offsets are scalar positions in the stored page.
 use super::Failure;
+use reference_application::pdf::PdfSource;
 use reference_domain::{
     Author, Reference, ReferenceId,
     public_link::{bare_doi, numeric_pmid},
 };
-use reference_storage::{PdfSource, SqliteStore};
+use reference_storage::SqliteStore;
 use std::{
     ops::Range,
     path::Path,

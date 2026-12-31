@@ -16,11 +16,11 @@ pub(crate) use self::{
     index::{Change, Probe, active, change, generation, install, prepare},
     model::Model,
 };
+pub(crate) use reference_application::pdf::{PDF_INDEX_REVISION, PdfHit, PdfSource, PdfState};
 use reference_domain::{
     ReferenceId,
     discovery::{Method, Ranker},
 };
-pub(crate) use reference_storage::{PDF_INDEX_REVISION, PdfHit, PdfSource, PdfState};
 use reference_storage::{SqliteStore, StorageError};
 use std::{
     path::Path,

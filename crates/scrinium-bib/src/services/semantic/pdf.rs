@@ -1,7 +1,8 @@
 //! Differential indexing. The caller supplies the renderer, never a cached file stamp.
 use super::Failure;
+use reference_application::pdf::{PdfMatches, PdfSource, PdfState};
 use reference_domain::ReferenceId;
-use reference_storage::{PdfMatches, PdfSource, PdfState, SqliteStore};
+use reference_storage::SqliteStore;
 use std::{
     path::Path,
     sync::atomic::{AtomicBool, Ordering},

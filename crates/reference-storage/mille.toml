@@ -14,7 +14,14 @@ paths           = ["src/advanced.rs", "src/advanced/**"]
 [[layers]]
 allow = ["migration", "naming", "schema", "store", "writers"]
 dependency_mode = "opt-in"
-external_allow = ["reference_domain", "rusqlite", "sha2", "tempfile", "time"]
+external_allow = [
+  "reference_application",
+  "reference_domain",
+  "rusqlite",
+  "sha2",
+  "tempfile",
+  "time",
+]
 external_mode = "opt-in"
 name = "attachments"
 paths = [
@@ -340,6 +347,7 @@ paths = ["src/worksheet.rs", "src/worksheet/**"]
 allow = ["attachments", "migration", "store", "writers"]
 dependency_mode = "opt-in"
 external_allow = [
+  "reference_application",
   "reference_domain",
   "rusqlite",
   "sha2",

@@ -5,6 +5,7 @@ pub mod identifiers;
 mod labels;
 mod library;
 pub mod naming;
+pub mod pdf;
 mod research;
 mod review;
 mod search;

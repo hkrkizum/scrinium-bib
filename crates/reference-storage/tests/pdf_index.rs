@@ -1,10 +1,11 @@
 //! Differential indexing and literal, position-preserving PDF search.
 mod support;
-use reference_application::ReferenceStore;
-use reference_domain::{CitationKey, ReferenceId};
-use reference_storage::{
-    AttachmentMode as Mode, AttachmentRole as Role, PdfState as State, SqliteStore,
+use reference_application::{
+    ReferenceStore,
+    pdf::{AttachmentMode as Mode, AttachmentRole as Role, PdfHit, PdfSource, PdfState as State},
 };
+use reference_domain::{CitationKey, ReferenceId};
+use reference_storage::SqliteStore;
 use std::{fs, path::Path};
 use support::{TestResult, fixtures};
 
@@ -46,12 +47,12 @@ fn at05_hits_keep_original_offsets_and_do_not_cross_columns() -> TestResult {
             "moderate intensity, MODERATE intensity".into(),
         ],
     )?;
-    let ready = db.pdf_source(pdf.id)?;
+    let ready: PdfSource = db.pdf_source(pdf.id)?;
     assert_eq!(
         (ready.state, ready.pages, ready.blank_pages),
         (State::Ready, 3, 1)
     );
-    let hits = db.search_pdf("Moderate intensity", Some(&[work]), 10)?;
+    let hits: Vec<PdfHit> = db.search_pdf("Moderate intensity", Some(&[work]), 10)?;
     assert_eq!(hits.len(), 3);
     assert_eq!(hits[0].page, 1);
     assert_eq!(hits[0].quote, "moder-\nate\nintensity");
@@ -145,7 +146,7 @@ fn semantic_candidates_keep_raw_page_coordinates_and_reject_changed_files() -> T
     assert_eq!(hits[0].range, 0..first.chars().count());
     assert_eq!(Some(&hits[0].sha256), src.sha256.as_ref());
     assert_eq!(hits[1].page, 3);
-    let ready = db.pdf_source(pdf.id)?;
+    let ready: PdfSource = db.pdf_source(pdf.id)?;
     assert_eq!(db.pdf_fragment(&ready, 1, 0..3)?.quote, "\u{5fc3} e");
     assert!(db.pdf_fragment(&ready, 2, 0..1).is_err());
     fs::write(&file, b"%PDF-1.5\nnext\n%%EOF")?;

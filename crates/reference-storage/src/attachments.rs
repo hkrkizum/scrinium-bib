@@ -137,7 +137,12 @@ impl Change<'_> {
                 "SELECT id FROM attachments WHERE work_id=?1 AND origin=?3
                  AND (role=?2 OR (?4 AND role IN ('main','supplement')))
                  ORDER BY role=?2 DESC LIMIT 1",
-                params![self.work.0, self.role.code(), origin, self.import.is_some()],
+                params![
+                    self.work.0,
+                    records::role_code(self.role),
+                    origin,
+                    self.import.is_some()
+                ],
                 |row| row.get(0),
             )
             .optional()?;
@@ -508,7 +513,15 @@ impl SqliteStore {
             tx.query_row(
                 "INSERT INTO attachments (work_id,role,mode,name,path,sha256,origin)
                  VALUES (?1,?2,?3,?4,?5,?6,?7) RETURNING id",
-                params![work.0, role.code(), mode.code(), name, path, sha, origin],
+                params![
+                    work.0,
+                    records::role_code(role),
+                    records::mode_code(mode),
+                    name,
+                    path,
+                    sha,
+                    origin
+                ],
                 |row| row.get(0),
             )?
         };
