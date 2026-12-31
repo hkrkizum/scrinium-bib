@@ -80,9 +80,13 @@ DOI と解決先 URL の不一致は[共通のリンク判定](../crates/referen
 
 [スキーマ 15](../crates/reference-storage/src/appraisal.sql) は同じ報告に反復測定と領域ごとのバイアス評価を保存します。[AppraisalStore](../crates/reference-application/src/appraisal.rs) は個々の記録の版と研究への参加を確認し，採用した根拠の写しを抽出項目の編集や索引の再作成から保護します。
 
+[スキーマ 16](../crates/reference-storage/src/analysis_views.sql) は研究ビューの形式を 4 種から 10 種に拡張します。移行時には保存内容と版に加え，削除済みのビューを含む発行済み ID の最大値を引き継ぎます。マップの座標や順位は保存しません。利用者が確定したテーマ名は独自項目の値になります。[保存処理](../crates/reference-storage/src/worksheet.rs)は対象の項目と一次判定の版，研究への参加，セルが未入力であることを照合して一括で書き込みます。
+
 [検索の順位付け](../crates/reference-domain/src/discovery.rs)は BM25，コサイン類似度と順位統合を担当します。[検索サービス](../crates/scrinium-bib/src/services/semantic.rs)が対象を絞ってから文献や本文断片を比較します。利用者が有効化した場合だけ，[組み込みの Python スクリプト](../crates/scrinium-bib/embedding.py)をローカルの Python で別プロセスとして起動し，ONNX Runtime で推論します。ビルド，通常検索，研究記録の復元にモデルは必要ありません。
 
 [ベクトルのキャッシュ](../crates/reference-storage/src/vectors.rs) はライブラリと別の SQLite ファイルです。書誌・判定・原稿の保存先から分離し，バックアップには含めません。[設定と検証方法](internal/research-4-onnx-ja.md)と[研究の開発計画](internal/research-plan-ja.md)を参照してください。
+
+[研究の分析サービス](../crates/scrinium-bib/src/services/semantic/atlas.rs)はビューの絞り込み後の文献を読みます。[引用・共著関係](../crates/reference-domain/src/relations.rs)は明示された識別子や著者欄から求めます。[文献マップ，テーマと選別の優先順位](../crates/reference-domain/src/analysis.rs)には対象全件のタイトル・抄録を使います。有効なモデルの検索用ベクトルが全件そろえば再利用し，そろわない場合は全件を TF-IDF で計算します。分析で推論プロセスは起動しません。[段階 5 の設計と制約](internal/research-5-results-ja.md)を参照してください。
 
 ## 整形とファイル出力の境界
 
