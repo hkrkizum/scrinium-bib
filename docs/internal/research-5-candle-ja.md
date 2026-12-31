@@ -2,6 +2,8 @@
 
 ## 判断
 
+このページは予備検証時の記録。採用版は[5G の実装結果と実論文 150 件の比較](research-5-candle-results-ja.md)を参照。
+
 **small FP32 は Candle と Rust 版 tokenizers で推論できた。** Linux x86_64 CPU で検証用の別実行ファイルを作った。モデルの読込から埋め込みの出力まで Python，ONNX Runtime，外部 BLAS を呼び出さない。製品への採用は保留する。現行の INT8 に対する速度，ピーク RSS，精度と配布上の差がまだある。
 
 ONNX Runtime は実行エンジンで，モデルの提供元は intfloat。以下の同じリビジョンに ONNX と Safetensors の重みがある。検証時点でモデルカードのライセンスは両方とも MIT。今回，重みや tokenizer 自体は再配布しない。
