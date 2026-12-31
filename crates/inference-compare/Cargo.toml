@@ -17,15 +17,21 @@ unreachable = "forbid"
 unwrap_used = "forbid"
 
 [features]
-default = ["rten"]
-flex    = ["dep:burn", "burn/flex", "dep:safetensors"]
-gpu     = ["dep:burn", "burn/wgpu", "dep:safetensors"]
-rten    = ["dep:rten", "dep:rten-tensor"]
+default     = ["rten"]
+flex        = ["dep:burn", "burn/flex", "dep:safetensors"]
+gpu         = ["dep:burn", "burn/wgpu", "dep:safetensors"]
+ort         = ["dep:ort", "ort/api-24", "ort/download-binaries", "ort/tls-native"]
+ort-dynamic = ["dep:ort", "ort/api-23", "ort/load-dynamic"]
+rten        = ["dep:rten", "dep:rten-tensor"]
+tract       = ["dep:tract-onnx"]
 
 [dependencies]
 burn = { default-features = false, features = [
   "std",
 ], optional = true, version = "=0.22.1" }
+ort = { default-features = false, features = [
+  "std",
+], optional = true, version = "=2.0.0-rc.12" }
 rten = { optional = true, version = "=0.28.0" }
 rten-tensor = { optional = true, version = "=0.28.0" }
 safetensors = { optional = true, version = "0.8" }
@@ -35,6 +41,7 @@ sha2 = "0.11"
 tokenizers = { default-features = false, features = [
   "fancy-regex",
 ], version = "=0.23.2" }
+tract-onnx = { optional = true, version = "=0.23.12" }
 
 [profile.release]
 strip = true

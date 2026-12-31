@@ -8,6 +8,10 @@ use tokenizers::{Tokenizer, TruncationParams};
 mod bert;
 #[cfg(feature = "rten")]
 mod rt;
+#[cfg(any(feature = "ort", feature = "ort-dynamic"))]
+mod static_ort;
+#[cfg(feature = "tract")]
+mod tract;
 
 mod input;
 use crate::input::{Forward, Input, Result};
@@ -40,6 +44,12 @@ fn load(name: &str, bytes: Vec<u8>, threads: usize) -> Result<Forward> {
     match (name, bytes, threads) {
         #[cfg(feature = "rten")]
         ("rten", data, _) => rt::load(data),
+        #[cfg(feature = "tract")]
+        ("tract", data, _) => tract::load(data),
+        #[cfg(feature = "ort-dynamic")]
+        ("ort-dynamic", data, n) => static_ort::load(data, n),
+        #[cfg(all(feature = "ort", not(feature = "ort-dynamic")))]
+        ("ort", data, n) => static_ort::load(data, n),
         #[cfg(feature = "flex")]
         ("flex", data, _) => bert::load(data, burn::tensor::Device::flex()),
         #[cfg(feature = "gpu")]
@@ -60,7 +70,7 @@ fn main() -> Result<()> {
     let hash = match (config["precision"].as_str(), name.as_str()) {
         (Some("fp32"), "flex" | "gpu") => SAFE,
         (Some("fp32"), _) => FP,
-        (Some("int8"), "ort" | "rten" | "tract") if batch == 1 => INT,
+        (Some("int8"), "ort" | "ort-dynamic" | "rten" | "tract") if batch == 1 => INT,
         _ => return Err("Unsupported precision or dynamic INT8 batch".into()),
     };
     if !(1..=64).contains(&batch)

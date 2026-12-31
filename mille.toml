@@ -234,6 +234,7 @@ allow = []
 dependency_mode = "opt-in"
 external_allow = [
   "burn",
+  "ort",
   "rten",
   "rten_tensor",
   "safetensors",
@@ -241,6 +242,7 @@ external_allow = [
   "serde_json",
   "sha2",
   "tokenizers",
+  "tract_onnx",
 ]
 external_mode = "opt-in"
 name = "inference-compare"

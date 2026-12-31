@@ -22,13 +22,29 @@ paths           = ["src/rt.rs"]
 [[layers]]
 allow           = ["input"]
 dependency_mode = "opt-in"
+external_allow  = ["ort"]
+external_mode   = "opt-in"
+name            = "static_ort"
+paths           = ["src/static_ort.rs"]
+
+[[layers]]
+allow           = ["input"]
+dependency_mode = "opt-in"
+external_allow  = ["tract_onnx"]
+external_mode   = "opt-in"
+name            = "tract"
+paths           = ["src/tract.rs"]
+
+[[layers]]
+allow           = ["input"]
+dependency_mode = "opt-in"
 external_allow  = ["burn", "safetensors"]
 external_mode   = "opt-in"
 name            = "bert"
 paths           = ["src/bert.rs"]
 
 [[layers]]
-allow           = ["input", "rt", "bert"]
+allow           = ["input", "rt", "static_ort", "tract", "bert"]
 dependency_mode = "opt-in"
 external_allow  = ["burn", "serde", "serde_json", "sha2", "tokenizers"]
 external_mode   = "opt-in"
