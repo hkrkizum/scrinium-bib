@@ -753,3 +753,35 @@ fn candle_dispatch_uses_the_same_executable_and_never_loads_unverified_files() -
     assert!(super::candle::serve(invalid.as_bytes(), &mut Vec::new()).is_err());
     Ok(())
 }
+
+#[test]
+fn prewarm_only_for_selected_neural_queries_and_reuse_process() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db");
+    let ids = seed(&path)?;
+    let stop = AtomicBool::new(false);
+    let warm = |method| super::prewarm(&path, method, &stop);
+    assert!(!warm(Some(Method::Hybrid))?);
+    let Some(root) = std::env::var_os("SCRINIUM_TEST_CUSTOM") else {
+        return Ok(());
+    };
+    let model = Model::load(4, Path::new(&root), 1, 1)?;
+    install(&path, &model, &ids, false, &stop, |_, _| {})?;
+    super::pool::clear();
+    assert!(!warm(None)?);
+    assert!(!warm(Some(Method::Keywords))?);
+    assert!(super::pool::idle_pid().is_none());
+    assert!(warm(Some(Method::Semantic))?);
+    let pid = super::pool::idle_pid().ok_or("worker missing")?;
+    let plan = Plan {
+        method: Method::Hybrid,
+        term: "sleep".into(),
+        source: Corpus::Brief,
+        seeds: vec![],
+    };
+    run(&path, &plan, &ids, &stop, |_, _| {})?;
+    assert_eq!(super::pool::idle_pid(), Some(pid));
+    stop.store(true, std::sync::atomic::Ordering::Release);
+    assert!(!warm(Some(Method::Hybrid))?);
+    Ok(())
+}

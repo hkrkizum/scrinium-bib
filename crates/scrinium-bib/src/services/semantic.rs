@@ -300,6 +300,27 @@ impl Candidates {
     }
 }
 
+// Speculation uses the same exclusive lease and expiry as interactive queries.
+// Never start a second worker, select a profile or materialize a vector index.
+pub(crate) fn prewarm(
+    path: &Path,
+    method: Option<Method>,
+    stop: &AtomicBool,
+) -> Result<bool, Failure> {
+    if !matches!(method, Some(Method::Semantic | Method::Hybrid)) || stop.load(Ordering::Acquire) {
+        return Ok(false);
+    }
+    let Some(model) = active(path)? else {
+        return Ok(false);
+    };
+    let worker = pool::Lease::acquire(path, &model, stop)?;
+    if stop.load(Ordering::Acquire) || active(path)?.as_ref() != Some(&model) {
+        return Ok(false);
+    }
+    worker.park();
+    Ok(true)
+}
+
 pub(crate) fn run(
     path: &Path,
     plan: &Plan,

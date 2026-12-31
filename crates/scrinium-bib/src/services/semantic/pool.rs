@@ -49,6 +49,11 @@ static IDLE: Mutex<Option<Idle>> = Mutex::new(None);
 static BUSY: Mutex<()> = Mutex::new(());
 static EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+#[cfg(test)]
+pub(super) fn idle_pid() -> Option<u32> {
+    IDLE.lock().ok()?.as_ref().map(|slot| slot.worker.pid())
+}
+
 pub(super) fn clear() {
     let mut slot = IDLE.lock().unwrap_or_else(|p| p.into_inner());
     EPOCH.fetch_add(1, Ordering::AcqRel);

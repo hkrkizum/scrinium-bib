@@ -84,6 +84,11 @@ pub(super) fn command(m: &Model) -> Result<Command, String> {
 }
 
 impl Worker {
+    #[cfg(test)]
+    pub(super) fn pid(&self) -> u32 {
+        self.child.id()
+    }
+
     pub(super) fn alive(&mut self) -> bool {
         matches!(self.child.try_wait(), Ok(None))
     }

@@ -299,8 +299,16 @@ enum Target {
     Notes,
 }
 
+struct Warmup(Arc<AtomicBool>);
+impl Drop for Warmup {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Search {
+    warmup: Option<Warmup>,
     area: Area,
     method: Option<Method>,
     similar: Option<ReferenceId>,
@@ -342,6 +350,9 @@ impl Search {
         self.files = false;
     }
     pub(super) fn stop(&self) -> bool {
+        if let Some(warmup) = &self.warmup {
+            warmup.0.store(true, Ordering::Release);
+        }
         if let Some(stop) = &self.stop {
             stop.store(true, Ordering::Release);
             return true;
@@ -828,6 +839,7 @@ impl Desk {
                     d.search.suggest = false;
                     if target == Target::Notes {
                         d.search.area = Area::Project;
+                        d.search.warmup = None;
                         d.search.method = None;
                     }
                     cx.notify();
@@ -944,6 +956,18 @@ impl Desk {
                                     d.search.reset();
                                     d.error.clear();
                                     d.search.method = method;
+                                    if matches!(method, Some(Method::Semantic | Method::Hybrid)) {
+                                        let path = d.path.clone();
+                                        let stop = Arc::new(AtomicBool::new(false));
+                                        d.search.warmup = Some(Warmup(stop.clone()));
+                                        cx.background_spawn(async move {
+                                            // The requested search reports any persistent model error.
+                                            let _ = semantic::prewarm(&path, method, &stop);
+                                        })
+                                        .detach();
+                                    } else {
+                                        d.search.warmup = None;
+                                    }
                                     if method.is_none() {
                                         d.search.similar = None;
                                         d.search.suggest = false;
