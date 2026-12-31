@@ -16,6 +16,14 @@ allow           = []
 dependency_mode = "opt-in"
 external_allow  = []
 external_mode   = "opt-in"
+name            = "discovery"
+paths           = ["src/discovery.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
 name            = "kind"
 paths           = ["src/kind.rs"]
 

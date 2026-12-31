@@ -1,0 +1,402 @@
+//! Exact search over a caller-selected scope, with at most one result per report.
+use std::collections::BTreeMap;
+
+/// Which evidence should determine the ordering of reports.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Method {
+    /// Cosine similarity between a query and each available passage vector.
+    Semantic,
+    /// Reciprocal rank fusion of BM25 and cosine search.
+    Hybrid,
+    /// BM25 on the passage text alone.
+    Keywords,
+}
+
+/// A piece of text and its optional embedding in the query's vector space.
+pub struct Passage<'a> {
+    /// Stable identity of the report that owns this text.
+    pub report: i64,
+    /// Bibliographic text, a page fragment, or a note.
+    pub text: &'a str,
+    /// None for new, changed or otherwise unindexed text.
+    pub vector: Option<&'a [f32]>,
+    /// The caller has verified an exact identifier match for this passage.
+    pub direct: bool,
+}
+
+/// The most relevant passage and the report's evidence in each ranking.
+#[derive(Debug, PartialEq)]
+pub struct Ranked {
+    /// Position in the input slice. Exact identifiers take precedence.
+    pub index: usize,
+    /// Highest BM25 score among the report's matching passages.
+    pub lexical: Option<f64>,
+    /// Highest cosine in this report, possibly from a different passage.
+    pub similarity: Option<f64>,
+    /// Distinct query tokens present in the best lexical passage.
+    pub terms: Vec<String>,
+}
+
+fn cjk(c: char) -> bool {
+    matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{2fa1f}')
+}
+
+fn fold(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
+    text.chars()
+        .map(|c| match c {
+            '\u{ff01}'..='\u{ff5e}' => char::from_u32(c as u32 - 0xfee0).unwrap_or(c),
+            _ => c,
+        })
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+// Keep Latin words intact, and take overlapping bigrams of unspaced Japanese.
+// A single-character Japanese query can also match inside a longer run.
+fn tokenize<'a>(text: &'a str, singles: bool, mut emit: impl FnMut(&'a str)) {
+    let mut chars = text.char_indices().peekable();
+    while let Some((start, c)) = chars.next() {
+        if !c.is_alphanumeric() {
+            continue;
+        }
+        if cjk(c) {
+            let mut previous = start;
+            while let Some((i, next)) = chars.next_if(|&(_, ch)| ch.is_alphanumeric() && cjk(ch)) {
+                if singles {
+                    emit(&text[previous..i]);
+                }
+                emit(&text[previous..i + next.len_utf8()]);
+                previous = i;
+            }
+            if singles || previous == start {
+                emit(&text[previous..chars.peek().map_or(text.len(), |p| p.0)]);
+            }
+        } else {
+            while chars
+                .next_if(|&(_, ch)| ch.is_alphanumeric() && !cjk(ch))
+                .is_some()
+            {}
+            emit(&text[start..chars.peek().map_or(text.len(), |p| p.0)]);
+        }
+    }
+}
+
+struct Hit<'a> {
+    index: usize,
+    score: f64,
+    terms: Vec<&'a str>,
+}
+
+fn bm25<'a>(term: &'a str, corpus: &[Passage<'_>]) -> Vec<Hit<'a>> {
+    let mut df = BTreeMap::new();
+    tokenize(term, false, |token| {
+        df.insert(token, 0_usize);
+    });
+    if df.is_empty() {
+        return Vec::new();
+    }
+    let singles = df
+        .keys()
+        .any(|s| s.chars().count() == 1 && s.starts_with(cjk));
+    // Keep sparse counts only for query terms. Do not retain normalized PDFs.
+    let mut lengths = 0;
+    let mut matches = Vec::new();
+    for (index, passage) in corpus.iter().enumerate() {
+        let mut length = 0;
+        let mut counts = BTreeMap::<&str, usize>::new();
+        tokenize(&fold(passage.text), singles, |token| {
+            length += 1_usize;
+            if let Some((&keyword, _)) = df.get_key_value(token) {
+                *counts.entry(keyword).or_default() += 1_usize;
+            }
+        });
+        lengths += length;
+        if !counts.is_empty() {
+            for keyword in counts.keys() {
+                *df.entry(*keyword).or_default() += 1;
+            }
+            matches.push((index, length, counts));
+        }
+    }
+    let n = corpus.len() as f64;
+    let average = lengths as f64 / n;
+    matches
+        .into_iter()
+        .map(|(index, length, counts)| {
+            let bias = 1.2 * (0.25 + 0.75 * length as f64 / average);
+            let score = counts
+                .iter()
+                .map(|(word, &count)| {
+                    let idf = ((n + 1.0) / (df[word] as f64 + 0.5)).ln();
+                    let tf = count as f64;
+                    idf * tf * 2.2 / (tf + bias)
+                })
+                .sum();
+            Hit {
+                index,
+                score,
+                terms: counts.into_keys().collect(),
+            }
+        })
+        .collect()
+}
+
+fn cosine(query: &[f32], corpus: &[Passage<'_>]) -> Vec<Hit<'static>> {
+    let norm = query
+        .iter()
+        .map(|&x| f64::from(x).powi(2))
+        .sum::<f64>()
+        .sqrt();
+    if norm == 0.0 || !norm.is_finite() {
+        return Vec::new();
+    }
+    corpus
+        .iter()
+        .enumerate()
+        .filter_map(|(index, passage)| {
+            let vector = passage.vector.filter(|v| v.len() == query.len())?;
+            let mut dot = 0.0;
+            let mut squared = 0.0;
+            for (&x, &y) in vector.iter().zip(query) {
+                let x = f64::from(x);
+                dot += x * f64::from(y);
+                squared += x * x;
+            }
+            let score = dot / (norm * squared.sqrt());
+            score.is_finite().then(|| Hit {
+                index,
+                score: score.clamp(-1.0, 1.0),
+                terms: Vec::new(),
+            })
+        })
+        .collect()
+}
+
+#[derive(Default)]
+struct Report<'a> {
+    direct: Option<usize>,
+    lexical: Option<Hit<'a>>,
+    semantic: Option<Hit<'a>>,
+    best: Option<(usize, usize)>,
+    fused: f64,
+}
+
+fn merge<'a>(
+    mut hits: Vec<Hit<'a>>,
+    corpus: &[Passage<'_>],
+    reports: &mut BTreeMap<i64, Report<'a>>,
+    lexical: bool,
+) {
+    hits.sort_unstable_by(|a, b| {
+        b.score
+            .total_cmp(&a.score)
+            .then_with(|| corpus[a.index].report.cmp(&corpus[b.index].report))
+            .then_with(|| a.index.cmp(&b.index))
+    });
+    let mut rank = 0;
+    for hit in hits {
+        let report = reports.entry(corpus[hit.index].report).or_default();
+        let slot = if lexical {
+            &mut report.lexical
+        } else {
+            &mut report.semantic
+        };
+        if slot.is_none() {
+            // Other pages of the same paper neither add votes nor consume ranks.
+            rank += 1;
+            report.fused += 1.0 / (60.0 + rank as f64);
+            if report.best.is_none_or(|(previous, _)| rank < previous) {
+                report.best = Some((rank, hit.index));
+            }
+            *slot = Some(hit);
+        }
+    }
+}
+
+/// Rank an already scoped corpus, grouping hits before fusing and limiting.
+/// The caller supplies only current vectors from one compatible model.
+/// Missing embeddings remain eligible in keyword and hybrid search.
+/// Ties prefer the lower report ID, then the earlier input passage.
+pub fn rank(
+    method: Method,
+    term: &str,
+    query: Option<&[f32]>,
+    corpus: &[Passage<'_>],
+    limit: usize,
+) -> Vec<Ranked> {
+    if corpus.is_empty() || limit == 0 {
+        return Vec::new();
+    }
+    let mut reports = BTreeMap::<i64, Report<'_>>::new();
+    for (i, p) in corpus.iter().enumerate().filter(|(_, p)| p.direct) {
+        reports.entry(p.report).or_default().direct.get_or_insert(i);
+    }
+    let normalized;
+    if method != Method::Semantic {
+        normalized = fold(term);
+        merge(bm25(&normalized, corpus), corpus, &mut reports, true);
+    }
+    if method != Method::Keywords
+        && let Some(query) = query
+    {
+        merge(cosine(query, corpus), corpus, &mut reports, false);
+    }
+    let mut sorted = reports.into_values().collect::<Vec<_>>();
+    // Stable sort preserves report ID order when fusion scores tie.
+    sorted.sort_by(|a, b| {
+        b.direct
+            .is_some()
+            .cmp(&a.direct.is_some())
+            .then_with(|| b.fused.total_cmp(&a.fused))
+    });
+    sorted
+        .into_iter()
+        .take(limit)
+        .filter_map(|report| {
+            let index = report
+                .direct
+                .or_else(|| report.best.map(|(_, index)| index))?;
+            Some(Ranked {
+                index,
+                lexical: report.lexical.as_ref().map(|h| h.score),
+                similarity: report.semantic.map(|h| h.score),
+                terms: report
+                    .lexical
+                    .into_iter()
+                    .flat_map(|h| h.terms)
+                    .map(str::to_owned)
+                    .collect(),
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn part<'a>(report: i64, text: &'a str, vector: &'a [f32]) -> Passage<'a> {
+        Passage {
+            report,
+            text,
+            vector: (!vector.is_empty()).then_some(vector),
+            direct: false,
+        }
+    }
+
+    fn order(hits: &[Ranked]) -> Vec<usize> {
+        hits.iter().map(|h| h.index).collect()
+    }
+
+    #[test]
+    fn bm25_counts_each_query_term_once_and_returns_real_matches() {
+        let corpus = [
+            part(1, "red red", &[]),
+            part(2, "red blue", &[1.0]),
+            part(3, "redness white", &[]),
+        ];
+        let hits = rank(Method::Keywords, "RED red dark", Some(&[1.0]), &corpus, 10);
+        assert_eq!(order(&hits), [0, 1]);
+        let expected = (4.0_f64 / 2.5).ln() * 2.2 * 2.0 / 3.2;
+        assert!(
+            hits[0]
+                .lexical
+                .is_some_and(|v| (v - expected).abs() < 1e-10)
+        );
+        assert_eq!(hits[0].terms, ["red"]);
+        assert_eq!(hits[1].similarity, None);
+    }
+
+    #[test]
+    fn japanese_bigrams_match_runs_next_to_latin_text_and_single_character_queries() {
+        let sleep = "\u{7761}\u{7720}";
+        let corpus = [
+            part(8, "REM\u{7761}\u{7720}\u{6642}\u{9593}", &[]),
+            part(3, "\u{7761} / \u{7720}", &[]),
+        ];
+        let hits = rank(Method::Keywords, sleep, None, &corpus, 2);
+        assert_eq!(order(&hits), [0]);
+        assert_eq!(hits[0].terms, [sleep]);
+        assert_eq!(
+            order(&rank(Method::Keywords, "\u{9593}", None, &corpus, 2)),
+            [0]
+        );
+        assert_eq!(order(&rank(Method::Keywords, "rem", None, &corpus, 2)), [0]);
+    }
+
+    #[test]
+    fn fullwidth_latin_terms_match_ascii_and_equal_scores_keep_stable_ids() {
+        let wide = "\u{ff2d}\u{ff32}\u{ff29}";
+        let corpus = [
+            part(42, "MRI", &[]),
+            part(12, wide, &[]),
+            part(12, "mri", &[]),
+        ];
+        for term in [wide, "MRI"] {
+            let hits = rank(Method::Keywords, term, None, &corpus, 3);
+            assert_eq!(order(&hits), [1, 0]);
+            assert_eq!(hits[0].terms, ["mri"]);
+        }
+    }
+
+    #[test]
+    fn cosine_compares_different_lengths_by_angle_and_ignores_bad_vectors() {
+        let corpus = [
+            part(1, "", &[100.0, 100.0]),
+            part(2, "", &[5.0, 0.0]),
+            part(3, "word", &[]),
+            part(4, "", &[f32::NAN, 1.0]),
+            part(5, "", &[f32::INFINITY, 1.0]),
+            part(6, "", &[0.0, 0.0]),
+            part(7, "", &[1.0]),
+            part(8, "", &[-1.0, 0.0]),
+        ];
+        let search = |q: &[f32]| rank(Method::Semantic, "word", Some(q), &corpus, 10);
+        let hits = search(&[3.0, 0.0]);
+        assert_eq!(order(&hits), [1, 0, 7]);
+        assert_eq!(hits[0].similarity, Some(1.0));
+        assert_eq!(hits[0].lexical, None);
+        assert!(search(&[0.0, 0.0]).is_empty());
+        assert!(search(&[0.0, f32::NAN]).is_empty());
+    }
+
+    #[test]
+    fn rrf_combines_reports_before_truncation_even_if_pages_and_winners_differ() {
+        let corpus = [
+            part(2, "control group", &[1.0, 0.0]),
+            part(1, "sleep sleep", &[]),
+            part(1, "sleep sleep", &[]),
+            part(2, "control group", &[1.0, 0.0]),
+            part(3, "sleep study", &[]),
+            part(3, "study summary", &[3.0, 4.0]),
+        ];
+        let hits = rank(Method::Hybrid, "sleep", Some(&[1.0, 0.0]), &corpus, 2);
+        assert_eq!(order(&hits), [4, 1]);
+        assert_eq!(hits[0].terms, ["sleep"]);
+        assert_eq!(hits[0].similarity, Some(0.6));
+        assert_eq!(hits[1].similarity, None);
+        let hits = rank(Method::Hybrid, "sleep", None, &corpus, 10);
+        assert_eq!(hits, rank(Method::Keywords, "sleep", None, &corpus, 10));
+    }
+
+    #[test]
+    fn direct_identifiers_stay_first_and_collapse_with_other_pages() {
+        let corpus = [
+            part(1, "control", &[1.0]),
+            part(2, "control", &[1.0]),
+            Passage {
+                direct: true,
+                ..part(2, "10.1234/ctrl", &[])
+            },
+        ];
+        for method in [Method::Keywords, Method::Semantic, Method::Hybrid] {
+            let search = |count| rank(method, "control", Some(&[1.0]), &corpus, count);
+            assert_eq!(order(&search(5)), [2, 0]);
+            assert_eq!(order(&search(1)), [2]);
+            assert!(search(0).is_empty());
+        }
+    }
+}

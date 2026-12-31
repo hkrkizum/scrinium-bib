@@ -2,6 +2,7 @@
 
 pub mod appraisal;
 pub mod citation_sites;
+pub mod discovery;
 mod kind;
 pub mod public_link;
 pub mod reconcile;
