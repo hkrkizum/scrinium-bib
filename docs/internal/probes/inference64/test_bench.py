@@ -37,6 +37,14 @@ class Workload(unittest.TestCase):
                 bench.response_line(child, 0.01)
             self.assertIsNotNone(child.poll())
 
+    def test_rank_agreement_counts_permutations_not_just_sets(self):
+        self.assertEqual(
+            bench.agreement([[2, 1], [1, 2]], [[1, 2], [1, 2]]),
+            {"order": 1, "set": 2, "first": 1},
+        )
+        with self.assertRaises(ValueError):
+            bench.agreement([[1]], [])
+
     def test_scope_and_tail(self):
         self.assertEqual(list(bench.chunks([1, 2, 3], 2)), [[1, 2], [3]])
         with self.assertRaises(ValueError):

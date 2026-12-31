@@ -110,6 +110,15 @@ def profile(kind, batch):
     return batch
 
 
+def agreement(left, right):
+    pairs = list(zip(left, right, strict=True))
+    return {
+        "order": sum(a == b for a, b in pairs),
+        "set": sum(set(a) == set(b) for a, b in pairs),
+        "first": sum(a[0] == b[0] for a, b in pairs),
+    }
+
+
 def parity(rows, reference):
     if rows.shape != reference.shape:
         raise ValueError("bad control")

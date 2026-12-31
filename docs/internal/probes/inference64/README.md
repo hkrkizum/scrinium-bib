@@ -13,3 +13,38 @@ python3 -I -B /path/to/int8.py
 
 lengths.txt と int8.txt は実行記録です。lengths.txt の False は入力順，True は長さ順，relative attention は Σ(B×Lmax²) / Σ(Li²) の見積もりです。int8.txt の trial 0 は単件，1 は入力順 4 件，2 は長さ順 4 件。後者 2 つは実験用インスタンス内でのみバッチサイズとパディングを変更します。時間は 1 回ずつの参考値です。
 
+
+## 実装後の比較
+
+Linux の /proc を利用する。前節の動的量子化実験とは別のディレクトリに，同じリビジョンの tokenizer.json，model.safetensors，model.onnx（FP32），model_qint8_avx512_vnni.onnx（INT8）を配置する。実行時に各ワーカーが SHA-256 を照合する。書誌が同じ順序であることが必要なので，すべての実行で同じ読み取り専用 DB を使う。論文・モデル・保存したベクトルはリポジトリに含めない。
+
+```sh
+P=docs/internal/probes/inference64
+M=crates/inference-compare/Cargo.toml
+export OPENBLAS_NUM_THREADS=1 TOKENIZERS_PARALLELISM=false
+python3 -B "$P/test_bench.py"
+python3 -B "$P/bench.py" ort32 fp32 "$OA_DB" "$E5_DIR" --batch 1 --save /tmp/ort32.npy --pdf
+python3 -B "$P/bench.py" ort8 int8 "$OA_DB" "$E5_DIR" --batch 1 --save /tmp/ort8.npy --pdf
+cargo build --release --locked --manifest-path "$M" --no-default-features --features rten
+BIN=crates/inference-compare/target/release/inference-compare
+python3 -B "$P/bench.py" rten32 fp32 "$OA_DB" "$E5_DIR" --binary "$BIN" --backend rten --batch 4 --reference /tmp/ort32.npy --save /tmp/rten32.npy --mixed --pdf
+python3 -B "$P/rankings.py" "$OA_DB" /tmp/ort32.npy /tmp/rten32.npy /tmp/ort8.npy
+```
+
+CARGO_TARGET_DIR を指定した場合は BIN をビルド先に合わせる。ワーカーは標準入力で設定とテキストを受け取る。比較対象を切り替えるごとに Cargo の feature を一つだけ指定して作り直す。製品は通常のデスクトップを使用する。
+
+| 対象 | feature | --backend | 重みの引数 |
+| --- | --- | --- | --- |
+| 製品の Candle | library（scrinium-bib） | candle | candle |
+| RTen | rten | rten | fp32 または int8 |
+| tract | tract | tract | fp32 または int8 |
+| Rust＋ORT 静的リンク | ort-static | ort | fp32 または int8 |
+| Rust＋ORT 共有ライブラリ | ort-dynamic | ort-dynamic | fp32 または int8 |
+| Burn Flex | flex | flex | candle |
+| Burn wgpu | gpu | gpu | candle |
+
+- candle は SafeTensors の入力形式も示す。計測したエンジンは起動応答の backend で確認する。INT8 は必ず --batch 1 とする。--reference は同じ精度の基準を指定し，186 行の最小コサイン類似度が 0.9999 以下なら停止する。異なる世代として独立に評価するときだけ省略し，rankings.py で別途差を報告する。
+- --pdf は全断片，--sample は各論文の中央の 1 断片のみ。両方指定しても別に集計する。--mixed は順序を逆転した短文と長文を単件結果と照合する。標準出力が JSON Lines，標準エラー出力が進捗。時刻にはプロセス間通信を含む。計測を再現するときはビルドを済ませ，ほかの負荷を避けて繰り返す。
+- ort-dynamic は実験者が信頼する ORT 1.23.2 の共有ライブラリの絶対パスを ORT_DYLIB_PATH で指定する。Linux では libstdc++.so.6 も必要。静的版は API 1.24 を使用するため同時に有効にしない。
+- GPU は SCRINIUM_GPU_KIND で discrete（既定）または integrated を選ぶ。物理 GPU が利用できない場合は失敗とする。上限超過を事前に予測できる場合だけ小分けにする。実際の割当失敗，デバイス切断，応答停止の結果を CPU 計測と混ぜない。
+- ベクトル保存だけを比較するには，TMPDIR を実際に評価したいファイルシステムに設定し，cargo test --locked -p reference-storage --test vectors measure_vector_checkpoints -- --ignored --nocapture を実行する。DB は一時ディレクトリに作成する。
