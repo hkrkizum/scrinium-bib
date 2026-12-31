@@ -24,7 +24,6 @@
 - 改修前の研究・検索サービスは ce46206 から取り出し，保存層とドメインは両者に共通の改修後のものをリンクした。同じ DB で実行順を交互に入れ替え，検索と再検証はそれぞれ 5 回の中央値を比較した。BM25 は初回を別に記録し，再利用はプロセスを毎回起動し直して測った。BM25 の検索語は `exercise training`。OS のファイルキャッシュは消去していない。
 - ハイブリッド検索は E5-small INT8，2 スレッド，バッチ 1，文献ベクトルは全件作成済み。11 種類の検索語と最初と同じ語の計 12 回を 1 系列とし，クエリは毎回推論した。順番は exercise training，sleep duration，depression，motor cortex，anxiety，running，brain imaging，aerobic fitness，deep learning，physical activity，cognitive function，exercise training。
 
-
 ## 書込予約と読取
 
 互いに独立した接続を使い，一方が BEGIN IMMEDIATE を実行してから，50 件の研究プロジェクトを他方で読み込んだ。書込側は指定時間だけ予約を保持してロールバックした。各 3 回の中央値。
