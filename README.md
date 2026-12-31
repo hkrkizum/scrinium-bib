@@ -7,7 +7,7 @@ Scrinium Bib は，論文や書籍の書誌情報と PDF を手元の PC で管�
 > [!WARNING]
 > **Scrinium Bib は現在 Alpha 版です。** 破壊的変更を継続しており，更新後に従来の設定やプロジェクト，仮引用の記法をそのまま使えなくなる場合があります。更新前に[完全バックアップ](docs/settings-ja.md#手動で完全保存する)を作成し，対象外の原稿や設定も[別途保管](docs/settings-ja.md#原稿と執筆先を移す)してください。
 
-このページは固定の引用 ID に対応した開発版向けです。配布済みの [v0.11.5 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.11.5/docs)も参照できます。以前の原稿を使うときは，[更新手順と互換性](docs/distribution-ja.md#旧版からの更新)をご確認ください。[旧 Writer 拡張機能](https://github.com/hkrkizum/scrinium-bib/tree/v0.9.0/docs)で挿入した引用は自動変換されません。
+v0.12.0 では，各文献に[固定の引用 ID](docs/writing-ja.md#引用-id-とラベルを使い分ける)を発行し，日本語の引用ラベルを付けられます。旧版の [v0.11.5 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.11.5/docs)も参照できます。以前の原稿を使うときは，[更新手順と互換性](docs/distribution-ja.md#旧版からの更新)をご確認ください。[旧 Writer 拡張機能](https://github.com/hkrkizum/scrinium-bib/tree/v0.9.0/docs)で挿入した引用は自動変換されません。
 
 ![コレクションとタグ，複数列で並べ替えた文献一覧，選択した論文の著者・掲載誌・DOI・抄録](docs/images/library-lancet.png)
 

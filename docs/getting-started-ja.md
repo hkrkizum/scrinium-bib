@@ -8,7 +8,7 @@
 | 登録した論文をメールや資料に載せる | [参考文献をコピーする](#参考文献をコピーする) |
 | 原稿の引用と文献一覧をまとめて整える | [Word・LibreOffice Writer](#word-と-writer-で引用する) または [Quarto](#quarto-で引用する) |
 
-以下は 固定の引用 ID に対応した開発版の手順です。画面例の一部は旧版で撮影したため，項目名やコピー結果が異なります。配布済みの版をお使いの方は [v0.11.5](https://github.com/hkrkizum/scrinium-bib/blob/v0.11.5/docs/getting-started-ja.md)， [v0.10.5](https://github.com/hkrkizum/scrinium-bib/blob/v0.10.5/docs/getting-started-ja.md)，[v0.10.3](https://github.com/hkrkizum/scrinium-bib/blob/v0.10.3/docs/getting-started-ja.md) または [v0.10.2](https://github.com/hkrkizum/scrinium-bib/blob/44697d3281248fa5dbf4c02ccdd55501a887bbc9c2cce16893ec7b05558b84f5/docs/getting-started-ja.md) の手順をご覧ください。
+以下は固定の引用 ID に対応した v0.12.0 の手順です。画面例の一部は旧版で撮影したため，項目名やコピー結果が異なります。旧版をお使いの方は [v0.11.5](https://github.com/hkrkizum/scrinium-bib/blob/v0.11.5/docs/getting-started-ja.md)，[v0.10.5](https://github.com/hkrkizum/scrinium-bib/blob/v0.10.5/docs/getting-started-ja.md)，[v0.10.3](https://github.com/hkrkizum/scrinium-bib/blob/v0.10.3/docs/getting-started-ja.md) または [v0.10.2](https://github.com/hkrkizum/scrinium-bib/blob/44697d3281248fa5dbf4c02ccdd55501a887bbc9c2cce16893ec7b05558b84f5/docs/getting-started-ja.md) の手順をご覧ください。
 
 登録済みの文献で試す場合は，検索語と表題を手元のものに読み替えてください。**原稿には，ご自身のアプリからコピーした引用を貼り付けます。** 同じ見本文献でも，登録のたびに異なる[引用 ID](writing-ja.md#引用-id-とラベルを使い分ける)が発行されるためです。
 
