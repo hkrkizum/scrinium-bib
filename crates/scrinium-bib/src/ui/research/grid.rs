@@ -131,6 +131,8 @@ impl Book {
             .filter(|&(c, _)| self.shown(c))
             .collect();
         let group = spec.group.filter(|&g| self.shown(g));
+        // GPUI computes the horizontal scroll extent from its direct child.
+        // Descendant cells can overflow a stretched flex container invisibly.
         let mut grid = v_flex().flex_shrink_0();
         match spec.kind {
             ViewKind::Matrix => {
@@ -138,6 +140,7 @@ impl Book {
                     .iter()
                     .find(|(c, _)| *c == Column::Title)
                     .map_or(240, |&(_, w)| w);
+                grid = grid.w(px(190. + f32::from(w) * rows.len() as f32));
                 for (j, &(col, _)) in columns.iter().enumerate() {
                     let mut line = h_flex().flex_shrink_0().child(header(self.label(col), 190));
                     for (i, row) in rows.iter().enumerate() {
@@ -150,7 +153,9 @@ impl Book {
                 let group = group.unwrap_or(Column::Decision);
                 let mut lanes = h_flex().items_start().gap_3();
                 let mut i = 0;
+                let mut width = 0.;
                 for chunk in rows.chunk_by(|a, b| self.same_group(a, b, group)) {
+                    width += 272. + if i == 0 { 0. } else { 12. };
                     let name = self.value(&chunk[0], group);
                     let mut lane = v_flex()
                         .w(px(272.))
@@ -183,9 +188,10 @@ impl Book {
                     }
                     lanes = lanes.child(lane);
                 }
-                grid = grid.child(lanes);
+                grid = grid.w(px(width)).child(lanes);
             }
             _ => {
+                grid = grid.w(px(columns.iter().map(|(_, width)| f32::from(*width)).sum()));
                 let mut line = h_flex().flex_shrink_0();
                 for &(col, w) in &columns {
                     line = line.child(header(self.label(col), w));
@@ -305,6 +311,7 @@ impl Desk {
             tools = tools
                 .child(
                     button("prev", "<", cx, move |d, _, cx| {
+                        d.scroll = gpui::ScrollHandle::new();
                         d.page = page.saturating_sub(1);
                         cx.notify();
                     })
@@ -313,6 +320,7 @@ impl Desk {
                 .child(format!("{} / {}", page + 1, total.div_ceil(PAGE)))
                 .child(
                     button("next", ">", cx, move |d, _, cx| {
+                        d.scroll = gpui::ScrollHandle::new();
                         d.page = page + 1;
                         cx.notify();
                     })
@@ -331,6 +339,15 @@ impl Desk {
                 })
                 .ghost(),
             );
+        }
+        if total > PAGE {
+            tools = tools.child(muted(format!(
+                "{} {}-{} / {}",
+                t("page-range"),
+                first + 1,
+                end,
+                total
+            )));
         }
         v_flex()
             .w_full()

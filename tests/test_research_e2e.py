@@ -125,6 +125,17 @@ def exercise_research(desktop):
         save_cell(1310, 234, "120")
         desktop.wait("numeric sample size saved", lambda: values(db) == observed)
         visible("sample size in table", 1290, 228)
+        # Keep the title bar in place and move only the sheet by 260 px.
+        desktop.click(400, 126)
+        desktop.wait(
+            "table moves by one horizontal step",
+            lambda: (
+                min(desktop.pixels(1030, 228, 29, 12)) < 100
+                and min(desktop.pixels(1290, 228, 29, 12)) >= 100
+            ),
+        )
+        desktop.click(345, 126)
+        visible("return to sample column", 1290, 228)
         desktop.click(284, 96)
         read_cell("Board", 235, 330)
         desktop.click(346, 96)
