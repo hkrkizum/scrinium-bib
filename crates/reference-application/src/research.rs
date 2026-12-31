@@ -21,6 +21,12 @@ pub enum ResearchError<E> {
     /// The requested page size is out of bounds.
     #[error("invalid research page size")]
     InvalidLimit,
+    /// A definition, reference or cell value is invalid for this project.
+    #[error("invalid research field, value or layout")]
+    InvalidValue,
+    /// A proposed definition cannot represent all observations.
+    #[error("{0} observations cannot be converted")]
+    Incompatible(usize),
     /// Underlying storage failure. The operation was not committed.
     #[error("could not access research records")]
     Storage(#[source] E),
@@ -60,6 +66,10 @@ pub trait ResearchStore: ReferenceStore {
         previous: &ResearchEvent,
         assessment: Option<&Assessment>,
     ) -> Result<ResearchEvent, ResearchError<Self::Error>>;
+
+    /// List previously enrolled tokens currently absent from the active list.
+    fn past_members(&self, project: ProjectId)
+    -> Result<Vec<ReportId>, ResearchError<Self::Error>>;
 
     /// Read one pair's history in event order, including prior memberships.
     fn history(
@@ -117,6 +127,14 @@ impl<S: ResearchStore> Library<S> {
         previous: &ResearchEvent,
     ) -> Result<ResearchEvent, ResearchError<S::Error>> {
         self.0.revise(previous, None)
+    }
+
+    /// List detached, trashed and purged reports so the review trail remains discoverable.
+    pub fn past_reports(
+        &self,
+        project: ProjectId,
+    ) -> Result<Vec<ReportId>, ResearchError<S::Error>> {
+        self.0.past_members(project)
     }
 
     /// Inspect the project-local review trail, even after removal.

@@ -143,6 +143,7 @@ fn membership_is_atomic_and_rechecks_identity_and_trash_before_writing() -> Test
         Err(ResearchError::Conflict)
     ));
     writer.move_to_trash(&[second])?;
+    assert_eq!(lib.past_reports(project.id)?, [report_b]);
     assert!(lib.research_rows(project.id, None, 1)?.is_empty());
     assert!(matches!(
         lib.add_reports(project.id, &[report, report_b]),
@@ -155,13 +156,16 @@ fn membership_is_atomic_and_rechecks_identity_and_trash_before_writing() -> Test
         id: Connection::open(&path)?.query_row("SELECT id FROM trash", [], |r| r.get(0))?,
     };
     writer.restore(&[receipt])?;
+    assert!(lib.past_reports(project.id)?.is_empty());
     assert_eq!(lib.research_rows(project.id, None, 1)?[0].latest, changed);
     writer.move_to_trash(&[second])?;
+    assert_eq!(lib.past_reports(project.id)?, [report_b]);
     let receipt = TrashEntry {
         work_id: second,
         id: Connection::open(&path)?.query_row("SELECT id FROM trash", [], |r| r.get(0))?,
     };
     writer.delete_permanently(&[receipt])?;
+    assert_eq!(lib.past_reports(project.id)?, [report_b]);
     assert_eq!(
         lib.research_history(project.id, report_b)?,
         [before.latest, changed]

@@ -9,6 +9,7 @@ mod search;
 mod sort;
 mod trash;
 mod viewport;
+mod worksheet;
 
 pub use crate::labels::{LabelError, LabelStore};
 pub use crate::library::{
@@ -21,3 +22,4 @@ pub use crate::search::{
 pub use crate::sort::{SearchSort, SortColumn, SortDirection};
 pub use crate::trash::{TrashEntry, TrashError, TrashStore};
 pub use crate::viewport::{ListIndex, ListPdf, ListRow, ListScope, ListStore, PdfFilter};
+pub use crate::worksheet::WorksheetStore;

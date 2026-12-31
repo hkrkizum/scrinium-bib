@@ -12,14 +12,14 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction};
 
 use crate::{SqliteStore, StorageError, migration::check_schema};
 
-type Error = ResearchError<StorageError>;
-type Result<T> = std::result::Result<T, Error>;
+pub(super) type Error = ResearchError<StorageError>;
+pub(super) type Result<T> = std::result::Result<T, Error>;
 
-fn storage(error: impl Into<StorageError>) -> Error {
+pub(super) fn storage(error: impl Into<StorageError>) -> Error {
     Error::Storage(error.into())
 }
 
-fn project_exists(db: &Connection, project: ProjectId) -> Result<()> {
+pub(super) fn project_exists(db: &Connection, project: ProjectId) -> Result<()> {
     if db
         .prepare_cached("SELECT 1 FROM research_projects WHERE id=?1")
         .and_then(|mut sql| sql.exists([project.0]))
@@ -33,7 +33,7 @@ fn project_exists(db: &Connection, project: ProjectId) -> Result<()> {
 
 // Resolve the immutable token in the current transaction. Never fall back to
 // a title, an import key, or a work number from the caller's library.
-fn require_active(db: &Connection, report: ReportId) -> Result<()> {
+pub(super) fn require_active(db: &Connection, report: ReportId) -> Result<()> {
     if db
         .prepare_cached(
             "SELECT 1 FROM citation_ids c JOIN works w ON w.id=c.work_id
@@ -95,7 +95,11 @@ fn event(row: &Row<'_>) -> Result<ResearchEvent> {
     })
 }
 
-fn latest(db: &Connection, project: ProjectId, report: ReportId) -> Result<Option<ResearchEvent>> {
+pub(super) fn latest(
+    db: &Connection,
+    project: ProjectId,
+    report: ReportId,
+) -> Result<Option<ResearchEvent>> {
     let mut sql = db
         .prepare_cached(
             "SELECT * FROM research_events WHERE project_id=?1 AND token=?2
@@ -125,7 +129,7 @@ fn append(
     event(rows.next().map_err(storage)?.ok_or(Error::Conflict)?)
 }
 
-fn write<T>(
+pub(super) fn write<T>(
     store: &mut SqliteStore,
     operation: impl FnOnce(&Transaction<'_>) -> Result<T>,
 ) -> Result<T> {
@@ -136,24 +140,43 @@ fn write<T>(
     Ok(result)
 }
 
+pub(super) fn create_in(tx: &Transaction<'_>, spec: ProjectSpec) -> Result<ResearchProject> {
+    let id = tx
+        .query_row(
+            "INSERT INTO research_projects(name,objective) VALUES(?1,?2)
+                     ON CONFLICT(name) DO NOTHING RETURNING id",
+            (spec.name(), spec.objective()),
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(storage)?
+        .ok_or(Error::DuplicateName)?;
+    Ok(ResearchProject {
+        id: ProjectId(id),
+        spec,
+    })
+}
+
+pub(super) fn enroll_in(
+    tx: &Transaction<'_>,
+    project: ProjectId,
+    reports: &[ReportId],
+) -> Result<usize> {
+    project_exists(tx, project)?;
+    let mut count = 0;
+    for &report in reports {
+        require_active(tx, report)?;
+        if latest(tx, project, report)?.is_none_or(|e| e.action == ResearchAction::Removed) {
+            append(tx, project, report, "join", "")?;
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+
 impl ResearchStore for SqliteStore {
     fn create_project(&mut self, spec: ProjectSpec) -> Result<ResearchProject> {
-        write(self, |tx| {
-            let id = tx
-                .query_row(
-                    "INSERT INTO research_projects(name,objective) VALUES(?1,?2)
-                     ON CONFLICT(name) DO NOTHING RETURNING id",
-                    (spec.name(), spec.objective()),
-                    |row| row.get(0),
-                )
-                .optional()
-                .map_err(storage)?
-                .ok_or(Error::DuplicateName)?;
-            Ok(ResearchProject {
-                id: ProjectId(id),
-                spec,
-            })
-        })
+        write(self, |tx| create_in(tx, spec))
     }
 
     fn projects(&self) -> crate::Result<Vec<ResearchProject>> {
@@ -174,19 +197,7 @@ impl ResearchStore for SqliteStore {
     }
 
     fn enroll(&mut self, project: ProjectId, reports: &[ReportId]) -> Result<usize> {
-        write(self, |tx| {
-            project_exists(tx, project)?;
-            let mut count = 0;
-            for &report in reports {
-                require_active(tx, report)?;
-                if latest(tx, project, report)?.is_none_or(|e| e.action == ResearchAction::Removed)
-                {
-                    append(tx, project, report, "join", "")?;
-                    count += 1;
-                }
-            }
-            Ok(count)
-        })
+        write(self, |tx| enroll_in(tx, project, reports))
     }
 
     fn members(
@@ -251,6 +262,27 @@ impl ResearchStore for SqliteStore {
             };
             append(tx, project, report, action, assessment.note())
         })
+    }
+
+    fn past_members(&self, project: ProjectId) -> Result<Vec<ReportId>> {
+        let tx = self.db.unchecked_transaction().map_err(storage)?;
+        project_exists(&tx, project)?;
+        let mut sql = tx
+            .prepare_cached(
+                "SELECT e.token FROM research_events e
+             JOIN citation_ids c ON c.token=e.token
+             LEFT JOIN works w ON w.id=c.work_id
+             LEFT JOIN trash t ON t.work_id=c.work_id
+             WHERE e.project_id=?1 AND e.seq=(SELECT max(seq) FROM research_events
+                WHERE project_id=?1 AND token=e.token)
+             AND (e.action='remove' OR w.id IS NULL OR t.id IS NOT NULL)
+             ORDER BY e.token",
+            )
+            .map_err(storage)?;
+        sql.query_map([project.0], |r| r.get(0).map(ReportId))
+            .map_err(storage)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(storage)
     }
 
     fn history(&self, project: ProjectId, report: ReportId) -> Result<Vec<ResearchEvent>> {

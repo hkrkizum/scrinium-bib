@@ -6,7 +6,7 @@ use reference_storage::SqliteStore;
 use rusqlite::Connection;
 
 const APP_ID: i32 = i32::from_be_bytes(*b"SBIB");
-const CURRENT_VERSION: i32 = 10;
+const CURRENT_VERSION: i32 = 11;
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 fn version(db: &Connection) -> rusqlite::Result<i32> {
@@ -730,7 +730,7 @@ fn v9_retains_public_ids_and_backs_up_before_installing_research() -> TestResult
     drop(db);
     drop(SqliteStore::open_existing(&path)?);
     let db = Connection::open(&path)?;
-    assert_eq!(version(&db)?, 10);
+    assert_eq!(version(&db)?, CURRENT_VERSION);
     assert_eq!(token(&db)?, original);
     assert!(!db.prepare("SELECT 1 FROM research_projects")?.exists([])?);
     let previous = Connection::open(dir.path().join("library.sqlite.v9.sqlite3"))?;
@@ -740,7 +740,9 @@ fn v9_retains_public_ids_and_backs_up_before_installing_research() -> TestResult
     db.execute("DROP TABLE research_events", [])?;
     assert!(matches!(
         SqliteStore::open_existing(&path),
-        Err(reference_storage::StorageError::UnsupportedSchema(10))
+        Err(reference_storage::StorageError::UnsupportedSchema(
+            CURRENT_VERSION
+        ))
     ));
     Ok(())
 }
@@ -785,10 +787,11 @@ fn v9_full_archive_restores_offline_and_enrolls_the_original_report_with_its_pdf
         AttachmentRole::Main,
         AttachmentMode::Managed,
     )?;
-    // Opening a writer installs v10. Restore the fixture's v9 schema before
+    // Opening a writer installs the current schema. Restore the fixture's v9 schema before
     // capture, keeping the actual managed copy, digest and backup lineage.
     Connection::open(&path)?.execute_batch(
-        "DROP TABLE research_events; DROP TABLE research_projects; PRAGMA user_version=9;",
+        "DROP TABLE research_views; DROP TABLE research_cells; DROP TABLE research_fields;
+         DROP TABLE research_events; DROP TABLE research_projects; PRAGMA user_version=9;",
     )?;
     let dir = tempfile::tempdir()?;
     let archive = dir.path().join("archive");
@@ -822,5 +825,47 @@ fn v9_full_archive_restores_offline_and_enrolls_the_original_report_with_its_pdf
         Connection::open_with_flags(&backup.database, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     assert_eq!(version(&archived)?, 9);
     SqliteStore::verify_backup(&archive)?;
+    Ok(())
+}
+
+#[test]
+fn v10_upgrade_preserves_research_events_before_adding_worksheets() -> TestResult {
+    use reference_domain::research::{ProjectId, ReportId, ResearchAction};
+    use reference_domain::worksheet::{FieldKind, FieldSpec};
+
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("live");
+    let db = version_nine(&path)?;
+    db.execute_batch(include_str!("../src/research.sql"))?;
+    db.pragma_update(None, "user_version", 10)?;
+    let project = ProjectId(db.query_row(
+        "INSERT INTO research_projects(name,objective) VALUES('Prior','') RETURNING id",
+        [],
+        |r| r.get(0),
+    )?);
+    let report = ReportId(db.query_row(
+        "INSERT INTO research_events(project_id,token,action,note)
+         SELECT ?1,token,'join','' FROM citation_ids WHERE work_id=1 RETURNING token",
+        [project.0],
+        |r| r.get(0),
+    )?);
+    drop(db);
+    let mut lib = Library::new(SqliteStore::open_existing(&path)?);
+    assert_eq!(version(&Connection::open(&path)?)?, CURRENT_VERSION);
+    assert_eq!(
+        lib.research_history(project, report)?[0].action,
+        ResearchAction::Joined
+    );
+    assert!(lib.research_fields(project)?.is_empty());
+    assert!(lib.research_views(project)?.is_empty());
+    let field = lib.save_research_field(project, None, FieldSpec::new("N", FieldKind::Number))?;
+    assert_eq!(lib.research_fields(project)?, [field]);
+    let old = Connection::open(dir.path().join("live.v10.sqlite3"))?;
+    assert_eq!(version(&old)?, 10);
+    assert!(old.prepare("SELECT 1 FROM research_fields").is_err());
+    assert!(
+        old.prepare("SELECT 1 FROM research_events WHERE project_id=?1 AND token=?2")?
+            .exists((project.0, report.0))?
+    );
     Ok(())
 }

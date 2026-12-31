@@ -20,12 +20,21 @@ name            = "labels"
 paths           = ["src/labels.rs"]
 
 [[layers]]
-allow           = ["labels", "library", "research", "search", "sort", "trash", "viewport"]
+allow = [
+  "labels",
+  "library",
+  "research",
+  "search",
+  "sort",
+  "trash",
+  "viewport",
+  "worksheet",
+]
 dependency_mode = "opt-in"
-external_allow  = []
-external_mode   = "opt-in"
-name            = "root"
-paths           = ["src/lib.rs"]
+external_allow = []
+external_mode = "opt-in"
+name = "root"
+paths = ["src/lib.rs"]
 
 [[layers]]
 allow           = []
@@ -82,3 +91,11 @@ external_allow  = ["reference_domain", "thiserror"]
 external_mode   = "opt-in"
 name            = "research"
 paths           = ["src/research.rs"]
+
+[[layers]]
+allow           = ["library", "research"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain"]
+external_mode   = "opt-in"
+name            = "worksheet"
+paths           = ["src/worksheet.rs"]

@@ -315,3 +315,17 @@ external_allow  = ["reference_application", "reference_domain", "rusqlite"]
 external_mode   = "opt-in"
 name            = "research"
 paths           = ["src/research.rs"]
+
+[[layers]]
+allow = ["research", "store"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_application",
+  "reference_domain",
+  "rusqlite",
+  "serde",
+  "serde_json",
+]
+external_mode = "opt-in"
+name = "worksheet"
+paths = ["src/worksheet.rs", "src/worksheet/**"]

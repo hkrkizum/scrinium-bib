@@ -27,6 +27,7 @@ pub mod transfer;
 mod trash;
 mod viewport;
 mod word;
+mod worksheet;
 mod writers;
 
 pub use crate::attachments::{

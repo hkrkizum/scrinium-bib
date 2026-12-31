@@ -20,6 +20,7 @@ const SCHEMA_STEPS: &[&str] = &[
     include_str!("transfer.sql"),
     include_str!("citation_ids.sql"),
     include_str!("research.sql"),
+    include_str!("worksheet.sql"),
 ];
 const SCHEMA_VERSION: i32 = SCHEMA_STEPS.len() as i32;
 
