@@ -1,6 +1,6 @@
 # Scrinium Bib マニュアル
 
-このマニュアルは 固定の引用 ID に対応した開発版（Alpha）向けです。[配布版の入手と起動](distribution-ja.md) · [旧版からの更新](distribution-ja.md#旧版からの更新) · [v0.11.5 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.11.5/docs) · [v0.10.4 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.10.4/docs) · [v0.10.3 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.10.3/docs) · [v0.10.2 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/44697d3281248fa5dbf4c02ccdd55501a887bbc9c2cce16893ec7b05558b84f5/docs)
+このマニュアルは固定の引用 ID に対応した開発版（Alpha）向けです。[配布版の入手と起動](distribution-ja.md) · [旧版からの更新](distribution-ja.md#旧版からの更新) · [v0.11.5 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.11.5/docs) · [v0.10.4 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.10.4/docs) · [v0.10.3 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.10.3/docs) · [v0.10.2 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/44697d3281248fa5dbf4c02ccdd55501a887bbc9c2cce16893ec7b05558b84f5/docs)
 
 [v0.9.0 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.9.0/docs) · [v0.9.0 の Writer 拡張機能](https://github.com/hkrkizum/scrinium-bib/blob/v0.9.0/docs/writer-ja.md)
 
