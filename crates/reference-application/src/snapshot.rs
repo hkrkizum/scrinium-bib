@@ -1,7 +1,7 @@
 //! Read-only access to one project's active reports and review history.
 use crate::{library::Library, research::ResearchError};
 use reference_domain::{
-    project::{ProjectScope, ResearchSnapshot},
+    project::{ContentStamps, ProjectRevision, ProjectScope, ResearchSnapshot},
     research::{ProjectId, ReportId, ResearchRow},
 };
 
@@ -13,6 +13,19 @@ pub trait ResearchSnapshotReader {
 
     /// Read exactly the named project. An unknown project is not an empty one.
     fn snapshot(&self, project: ProjectId) -> Result<ResearchSnapshot, ResearchError<Self::Error>>;
+
+    /// Check dependencies only. Observations and layouts affect visible scopes.
+    fn current(
+        &self,
+        project: ProjectId,
+        content: &ContentStamps,
+        visible: Option<&ProjectRevision>,
+    ) -> Result<bool, ResearchError<Self::Error>> {
+        let snapshot = self.snapshot(project)?;
+        Ok(snapshot.project.id == project
+            && snapshot.content == *content
+            && visible.is_none_or(|v| snapshot.revision() == *v))
+    }
 }
 
 impl<S: ResearchSnapshotReader> Library<S> {

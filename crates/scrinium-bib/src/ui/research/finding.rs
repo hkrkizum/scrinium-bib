@@ -373,15 +373,11 @@ impl Request {
         stop: &AtomicBool,
         tx: async_channel::Sender<String>,
     ) -> Result<Matches, String> {
-        let _priority = semantic::jobs::foreground();
-        let Some(stamp) = self.snapshot.take() else {
-            return self.search(stop, tx);
-        };
+        let stamp = self.snapshot.take();
         let path = self.path.clone();
-        stamp.verify(&path).map_err(data::explain)?;
-        let out = self.search(stop, tx)?;
-        stamp.verify(&path).map_err(data::explain)?;
-        Ok(out)
+        crate::services::research::scoped(&path, stamp.as_ref(), data::explain, || {
+            self.search(stop, tx)
+        })
     }
 
     fn search(

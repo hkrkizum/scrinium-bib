@@ -8,11 +8,49 @@ use crate::{
 use reference_application::ResearchSnapshotReader;
 use reference_domain::{
     project::{ProjectData, ResearchSnapshot},
-    research::{ProjectId, ResearchRow},
+    research::{ProjectId, ReportId, ResearchRow},
 };
 
 impl ResearchSnapshotReader for SqliteStore {
     type Error = StorageError;
+
+    fn current(
+        &self,
+        id: ProjectId,
+        expected: &reference_domain::project::ContentStamps,
+        visible: Option<&reference_domain::project::ProjectRevision>,
+    ) -> Result<bool> {
+        use reference_domain::worksheet::{FieldId, Revisions};
+        let tx = self.db.unchecked_transaction().map_err(storage)?;
+        crate::research::project_exists(&tx, id)?;
+        if content(&tx, id)? != *expected {
+            return Ok(false);
+        }
+        let Some(layout) = visible else {
+            return Ok(true);
+        };
+        if layout.project != id || layout.content != *expected {
+            return Ok(false);
+        }
+        let definitions = fields::read(&tx, id)?;
+        if definitions != layout.fields || views::read(&tx, id, &definitions)? != layout.views {
+            return Ok(false);
+        }
+        // Cleared cells and evidence-only changes have durable revisions too.
+        let mut stmt=tx.prepare_cached("SELECT token,field_id,revision FROM research_observation_revisions WHERE project_id=?1").map_err(storage)?;
+        let mut rows = stmt.query([id.0]).map_err(storage)?;
+        let mut revisions = Revisions::new();
+        while let Some(row) = rows.next().map_err(storage)? {
+            let report = ReportId(row.get(0).map_err(storage)?);
+            if expected.contains_key(&report) {
+                revisions.insert(
+                    (report, FieldId(row.get(1).map_err(storage)?)),
+                    row.get(2).map_err(storage)?,
+                );
+            }
+        }
+        Ok(revisions == layout.revisions)
+    }
 
     fn snapshot(&self, id: ProjectId) -> Result<ResearchSnapshot> {
         let tx = self.db.unchecked_transaction().map_err(storage)?;
@@ -167,11 +205,15 @@ mod tests {
         );
         assert_eq!(after.cells[&(report, theme)], Cell::Value("Sleep".into()));
         verify_content(&reader.db, project, &before.content)?;
+        assert!(reader.current(project, &before.content, None)?);
+        assert!(!reader.current(project, &before.content, Some(&before.revision()))?);
+        assert!(reader.current(project, &after.content, Some(&after.revision()))?);
         reader.revise(&before.rows[0].latest, None)?;
         assert!(matches!(
             verify_content(&reader.db, project, &before.content),
             Err(Error::Conflict)
         ));
+        assert!(!reader.current(project, &before.content, None)?);
         reader.enroll(project, &[report])?;
         assert!(matches!(
             verify_content(&reader.db, project, &before.content),

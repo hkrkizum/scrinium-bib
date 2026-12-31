@@ -100,17 +100,37 @@ impl ScopeStamp {
         }
     }
     pub(crate) fn verify(&self, path: &Path) -> Result<(), Failure> {
-        let project = match self {
-            Self::Reports(id, _) => *id,
-            Self::Visible(rev) => rev.project,
+        use reference_application::ResearchSnapshotReader;
+        let (project, expected, visible) = match self {
+            Self::Reports(id, content) => (*id, content, None),
+            Self::Visible(rev) => (rev.project, &rev.content, Some(rev)),
         };
-        let current = snapshot(path, project)?;
-        if *self == Self::capture(&current, matches!(self, Self::Visible(_))) {
+        let reader = SqliteStore::reader(path).map_err(|_| Failure::Storage)?;
+        if reader.current(project, expected, visible)? {
             Ok(())
         } else {
             Err(Failure::Stale)
         }
     }
+}
+
+/// Validate the inputs on both sides of the slow operation. Never hold
+/// a read transaction while the caller searches or renders a PDF.
+pub(crate) fn scoped<T, E>(
+    path: &Path,
+    scope: Option<&ScopeStamp>,
+    map: impl Fn(Failure) -> E,
+    run: impl FnOnce() -> Result<T, E>,
+) -> Result<T, E> {
+    let _priority = crate::services::semantic::jobs::foreground();
+    if let Some(stamp) = scope {
+        stamp.verify(path).map_err(&map)?;
+    }
+    let result = run()?;
+    if let Some(stamp) = scope {
+        stamp.verify(path).map_err(map)?;
+    }
+    Ok(result)
 }
 
 use crate::services::semantic::atlas::{self, Job, Output};
@@ -122,14 +142,19 @@ pub(crate) fn analyze(
     lexical: bool,
     scope: &ScopeStamp,
 ) -> Result<(Output, ModelSelection), Failure> {
-    scope.verify(path)?;
-    // Graphs are derived from explicit links and citations alone.
-    let lexical = lexical || matches!(&job, Job::Graph(_));
-    let model = ModelSelection::capture(path, lexical)?;
-    let result = atlas::compute(path, ids, job, lexical).map_err(|_| Failure::Storage)?;
-    scope.verify(path)?;
-    model.verify(path)?;
-    Ok((result, model))
+    scoped(
+        path,
+        Some(scope),
+        |e| e,
+        || {
+            // Graphs are derived from explicit links and citations alone.
+            let lexical = lexical || matches!(&job, Job::Graph(_));
+            let model = ModelSelection::capture(path, lexical)?;
+            let result = atlas::compute(path, ids, job, lexical).map_err(|_| Failure::Storage)?;
+            model.verify(path)?;
+            Ok((result, model))
+        },
+    )
 }
 
 #[cfg(test)]
