@@ -59,3 +59,23 @@ class InputTests(unittest.TestCase):
         encoder.net.active_adapters = None
         with self.assertRaisesRegex(ValueError, "adapter"):
             encoder.select("document")
+
+    def test_base_is_pinned_separately_and_has_twice_the_dimensions(self):
+        for precision in ("fp32", "int8"):
+            base = "e5-base-" + precision
+            self.assertEqual(encode.dimensions(base), 768)
+            self.assertEqual(encode.dimensions("e5-" + precision), 384)
+            self.assertEqual(encode.tokenizer(base), "base/tokenizer.json")
+            self.assertIn(encode.E5[base], encode.FILE_SHA256)
+            self.assertNotEqual(
+                encode.FILE_SHA256[encode.tokenizer(base)],
+                encode.FILE_SHA256["e5/tokenizer.json"],
+            )
+
+    def test_single_role_inference_does_not_recompute_both_indexes(self):
+        self.assertEqual(encode.paper_roles("e5-base-fp32", "query"), ["query"])
+        self.assertEqual(
+            encode.paper_roles("e5-base-int8", "papers"), ["query", "passage"]
+        )
+        with self.assertRaises(ValueError):
+            encode.paper_roles("specter2", "passage")

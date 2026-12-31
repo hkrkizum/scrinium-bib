@@ -36,11 +36,33 @@ def contrast(rows, first, second):
     }
 
 
-def evaluate(db):
+def pairs(extended):
+    if extended:
+        return [
+            ("e5-fp32", "e5-int8"),
+            ("rrf-e5-fp32", "e5-fp32"),
+            ("rrf-e5-fp32", "rrf-e5-int8"),
+            ("e5-base-fp32", "e5-fp32"),
+            ("e5-base-int8", "e5-int8"),
+            ("e5-base-fp32", "e5-base-int8"),
+            ("rrf-e5-base-fp32", "e5-base-fp32"),
+            ("rrf-e5-base-int8", "e5-base-int8"),
+            ("rrf-e5-base-fp32", "rrf-e5-fp32"),
+            ("rrf-e5-base-int8", "rrf-e5-int8"),
+        ]
+    return [
+        ("specter2", "e5-fp32"),
+        ("e5-fp32", "e5-int8"),
+        ("rrf-specter2", "specter2"),
+        ("rrf-e5-int8", "e5-int8"),
+    ]
+
+
+def evaluate(db, extended=False):
     papers = load_papers(db)
     topics = json.loads(TOPICS.read_text(encoding="utf-8"))
     groups = judgments(papers, topics)
-    vectors, prompts, _ = read_vectors(db, papers, topics)
+    vectors, prompts, _ = read_vectors(db, papers, topics, extended)
     index = Index([p["title"] + " " + p["abstract"] for p in papers], vectors, prompts)
     collected = defaultdict(list)
     for task, _, seed, pool, relevant in cases(papers, topics, read_labels(db)):
@@ -51,11 +73,13 @@ def evaluate(db):
             if task == "related"
             else {seed[0]}
         )
-        ranks = index.search(seed, pool, defaultdict(list))
+        ranks = index.search(seed, pool, defaultdict(list), extended)
         scores = {m: metrics(r, relevant)["r10"] for m, r in ranks.items()}
         collected[task].append((tags, scores))
     baseline = json.loads(
-        Path(__file__).with_name("results.json").read_text(encoding="utf-8")
+        Path(__file__)
+        .with_name("e5-results.json" if extended else "results.json")
+        .read_text(encoding="utf-8")
     )
     result = {}
     for task, rows in collected.items():
@@ -64,13 +88,7 @@ def evaluate(db):
             if round(measured, 4) != baseline["tasks"][task][method]["r10"]:
                 raise ValueError("Ranking drift: " + task + " " + method)
         result[task] = {
-            a + " minus " + b: contrast(rows, a, b)
-            for a, b in [
-                ("specter2", "e5-fp32"),
-                ("e5-fp32", "e5-int8"),
-                ("rrf-specter2", "specter2"),
-                ("rrf-e5-int8", "e5-int8"),
-            ]
+            a + " minus " + b: contrast(rows, a, b) for a, b in pairs(extended)
         }
     return result
 
@@ -78,4 +96,6 @@ def evaluate(db):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("evaluation", type=Path)
-    print(json.dumps(evaluate(parser.parse_args().evaluation), indent=2))
+    parser.add_argument("--extended", action="store_true")
+    args = parser.parse_args()
+    print(json.dumps(evaluate(args.evaluation, args.extended), indent=2))

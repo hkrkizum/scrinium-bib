@@ -17,6 +17,7 @@ REVISIONS = {
     "specter2_base": "3447645e1def9117997203454fa4495937bfbd83",
     "specter2": "2081559630a80fc5851d8f798a05ba81e9468089",
     "specter2_adhoc_query": "3f4448817028388648a74349ece07af4518ec5bd",
+    "base": "d128750597153bb5987e10b1c3493a34e5a4502a",
     "e5": "614241f622f53c4eeff9890bdc4f31cfecc418b3",
 }
 FILE_SHA256 = {
@@ -30,10 +31,36 @@ FILE_SHA256 = {
     "e5/model_qint8_avx512_vnni.onnx": "dd476dd0c2514e9b9be83aeb3853fac0763e0bdf4a71645407587d77c48a2d88",
     "e5/model.onnx": "ca456c06b3a9505ddfd9131408916dd79290368331e7d76bb621f1cba6bc8665",
     "e5/tokenizer.json": "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39",
+    "base/model.onnx": "84a4d426f7e87a6bf5bf195f0bae2c4a7d15f675b23ca96f42fab8326d7a77aa",
+    "base/model_qint8_avx512_vnni.onnx": "2523551878658b305550d8759443822dbfda9ed9c8012ef2c354ba2c5b9de503",
+    "base/tokenizer.json": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626",
 }
-E5 = {"e5-int8": "e5/model_qint8_avx512_vnni.onnx", "e5-fp32": "e5/model.onnx"}
-MODELS = ("specter2", *E5)
+E5 = {
+    "e5-int8": "e5/model_qint8_avx512_vnni.onnx",
+    "e5-fp32": "e5/model.onnx",
+    "e5-base-fp32": "base/model.onnx",
+    "e5-base-int8": "base/model_qint8_avx512_vnni.onnx",
+}
+MODELS = ("specter2", "e5-int8", "e5-fp32")
+ALL_MODELS = ("specter2", *E5)
 TOPICS = Path(__file__).with_name("topics.json")
+
+
+def dimensions(model):
+    return 768 if model == "specter2" or E5[model].startswith("base/") else 384
+
+
+def tokenizer(model):
+    return Path(E5[model]).with_name("tokenizer.json").as_posix()
+
+
+def paper_roles(model, task):
+    roles = ["document"] if model == "specter2" else ["query", "passage"]
+    if task == "papers":
+        return roles
+    if task not in roles:
+        raise ValueError(f"Invalid paper role {task} for {model}")
+    return [task]
 
 
 def verify(root, name):
@@ -51,7 +78,7 @@ def check_files(root, model):
                 if entry.relative_to(root).as_posix() not in names:
                     raise ValueError(f"Unexpected model file: {entry.name}")
     else:
-        names = {E5[model], "e5/tokenizer.json"}
+        names = {E5[model], tokenizer(model)}
     for name in names:
         verify(root, name)
     return sum((root / name).stat().st_size for name in names)
@@ -183,15 +210,14 @@ class Specter:
 
 
 class E5Encoder:
-    dimensions = 384
-
     def __init__(self, root, model):
         import numpy as np
         import onnxruntime as ort
         from tokenizers import Tokenizer
 
         self.np = np
-        self.tokenizer = Tokenizer.from_file(str(root / "e5/tokenizer.json"))
+        self.dimensions = dimensions(model)
+        self.tokenizer = Tokenizer.from_file(str(root / tokenizer(model)))
         options = ort.SessionOptions()
         options.intra_op_num_threads = 1
         options.inter_op_num_threads = 1
@@ -264,15 +290,15 @@ def run(args):
         raise ValueError("Embeddings need a separate output database")
     papers = load_papers(args.corpus)
     model = args.model
+    roles = [] if args.task == "questions" else paper_roles(model, args.task)
+    family = "specter2" if model == "specter2" else Path(E5[model]).parent.name
     start = time.perf_counter_ns()
     size = check_files(args.weights, model)
     meta = {
         "bytes": size,
         "verify_ms": ms(start),
         "revisions": {
-            name: rev
-            for name, rev in REVISIONS.items()
-            if name.startswith("specter2") == (model == "specter2")
+            name: rev for name, rev in REVISIONS.items() if name.startswith(family)
         },
     }
     start = time.perf_counter_ns()
@@ -283,8 +309,8 @@ def run(args):
     net.tokenizer.no_padding()
     meta.update({"startup_ms": ms(start), "startup_peak_mib": peak()})
     groups = {}
-    if args.task == "papers":
-        for role in ["document"] if model == "specter2" else ["query", "passage"]:
+    if roles:
+        for role in roles:
             groups[role] = [
                 ((p["id"], model, role, p["pmcid"]), document(p, role)) for p in papers
             ]
@@ -316,8 +342,8 @@ if __name__ == "__main__":
     parser.add_argument("corpus", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("weights", type=Path)
-    parser.add_argument("model", choices=MODELS)
-    parser.add_argument("task", choices=["papers", "questions"])
+    parser.add_argument("model", choices=ALL_MODELS)
+    parser.add_argument("task", choices=["papers", "questions", "query", "passage"])
     os.environ.update(
         OMP_NUM_THREADS="1",
         OPENBLAS_NUM_THREADS="1",

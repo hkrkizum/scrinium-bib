@@ -12,10 +12,13 @@ from contextlib import closing
 from pathlib import Path
 
 import numpy as np
+
 from encode import (
+    ALL_MODELS,
     MODELS,
     TOPICS,
     digest,
+    dimensions,
     document,
     load_papers,
     ms,
@@ -26,8 +29,10 @@ from encode import (
 )
 
 SPARSE = ("bm25", "tfidf", "lsa")
-METHODS = (*SPARSE, *MODELS)
-FUSE = ("specter2", "e5-int8")
+
+
+def models(extended):
+    return ALL_MODELS if extended else MODELS
 
 
 def tokens(text):
@@ -134,7 +139,7 @@ def vector(row, text, expected):
     return array
 
 
-def read_vectors(path, papers, topics):
+def read_vectors(path, papers, topics, extended=False):
     dense = {}
     prompts = {}
     details = {}
@@ -143,8 +148,8 @@ def read_vectors(path, papers, topics):
             (r["model"], r["role"]): json.loads(r["metadata"])
             for r in db.execute("SELECT * FROM embedding_runs")
         }
-        for model in MODELS:
-            dimensions = 768 if model == "specter2" else 384
+        for model in models(extended):
+            width = dimensions(model)
             roles = ["document"] if model == "specter2" else ["query", "passage"]
             details[model] = {}
             for role in roles:
@@ -158,7 +163,7 @@ def read_vectors(path, papers, topics):
                 for row, p in zip(rows, papers, strict=True):
                     if (row["paper_id"], row["pmcid"]) != (p["id"], p["pmcid"]):
                         raise ValueError("Corpus and embeddings disagree")
-                    matrix.append(vector(row, document(p, role), dimensions))
+                    matrix.append(vector(row, document(p, role), width))
                 dense[model, role] = np.stack(matrix)
                 details[model][role] = runs[model, role]
             for lang in ("en", "ja"):
@@ -180,7 +185,7 @@ def read_vectors(path, papers, topics):
                     if row["query"] != t[lang]:
                         raise ValueError("Query and embeddings disagree")
                     prompts[t["id"], lang, model] = vector(
-                        row, question(model, t[lang]), dimensions
+                        row, question(model, t[lang]), width
                     )
     return dense, prompts, details
 
@@ -202,9 +207,11 @@ class Index:
         query = matrix[seed] if article else self.prompts[seed[0], seed[1], method]
         return euclidean(matrix, query) if specter else matrix @ query
 
-    def search(self, seed, allowed, times):
+    def search(self, seed, allowed, times, extended=False):
         rankings = {}
-        for method in (*METHODS, *("rrf-" + m for m in FUSE)):
+        dense = models(extended)
+        combined = dense if extended else ("specter2", "e5-int8")
+        for method in (*SPARSE, *dense, *("rrf-" + m for m in combined)):
             cpu = time.process_time_ns()
             start = time.perf_counter_ns()
             if method.startswith("rrf-"):
@@ -329,11 +336,11 @@ def summarize(rows):
     return result
 
 
-def evaluate(corpus, embeddings):
+def evaluate(corpus, embeddings, extended=False):
     papers = load_papers(corpus)
     labels = read_labels(corpus)
     topics = json.loads(TOPICS.read_text(encoding="utf-8"))
-    dense, prompts, details = read_vectors(embeddings, papers, topics)
+    dense, prompts, details = read_vectors(embeddings, papers, topics, extended)
     texts = [p["title"] + " " + p["abstract"] for p in papers]
     cpu = time.process_time_ns()
     start = time.perf_counter_ns()
@@ -343,7 +350,7 @@ def evaluate(corpus, embeddings):
     report = defaultdict(list)
     timings = defaultdict(lambda: defaultdict(list))
     for task, field, seed, pool, relevant in cases(papers, topics, labels):
-        ranks = index.search(seed, pool, timings[task])
+        ranks = index.search(seed, pool, timings[task], extended)
         report[task].append(
             {
                 "field": field,
@@ -388,7 +395,7 @@ def confirm_repeat(primary, repeat, expected):
     return expected
 
 
-def repeated(embeddings, path):
+def repeated(embeddings, path, extended=False):
     if embeddings.samefile(path):
         raise ValueError("Expected two distinct runs")
 
@@ -400,10 +407,12 @@ def repeated(embeddings, path):
             )
         ]
 
-    count = len(json.loads(TOPICS.read_text(encoding="utf-8"))) * 2 * len(MODELS)
+    count = (
+        len(json.loads(TOPICS.read_text(encoding="utf-8"))) * 2 * len(models(extended))
+    )
     with closing(read_only(embeddings)) as original, closing(read_only(path)) as other:
         checked = confirm_repeat(inputs(original), inputs(other), count)
-        runs = {m: {} for m in MODELS}
+        runs = {m: {} for m in models(extended)}
         for row in other.execute(
             "SELECT * FROM embedding_runs WHERE role IN ('short_en','short_ja')"
         ):
@@ -420,10 +429,15 @@ if __name__ == "__main__":
         type=Path,
         help="Verify a separate question rerun and print its timings instead",
     )
+    parser.add_argument(
+        "--extended",
+        action="store_true",
+        help="Include E5 base and fuse every dense model with BM25",
+    )
     args = parser.parse_args()
     result = (
-        repeated(args.embeddings, args.repeat)
+        repeated(args.embeddings, args.repeat, args.extended)
         if args.repeat
-        else evaluate(args.corpus, args.embeddings)
+        else evaluate(args.corpus, args.embeddings, args.extended)
     )
     print(json.dumps(result, indent=2))

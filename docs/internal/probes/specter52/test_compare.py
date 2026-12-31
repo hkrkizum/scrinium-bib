@@ -1,8 +1,9 @@
 import math
 import unittest
 
-import compare
 import numpy as np
+
+import compare
 
 
 class RankingTests(unittest.TestCase):
@@ -118,3 +119,40 @@ class TaskTests(unittest.TestCase):
             compare.confirm_repeat(rows, [], 1)
         with self.assertRaises(ValueError):
             compare.confirm_repeat(rows, [(*rows[0][:-1], b"other")], 1)
+
+    def test_extended_rankers_fuse_each_model_without_changing_baseline(self):
+        from collections import defaultdict
+        from unittest.mock import Mock
+
+        index = compare.Index.__new__(compare.Index)
+        index.score = Mock(
+            side_effect=lambda model, seed: (
+                np.array([0.0, 1.0]) if model == "bm25" else np.array([1.0, 0.0])
+            )
+        )
+        original = index.search(0, range(2), defaultdict(list))
+        extended = index.search(0, range(2), defaultdict(list), extended=True)
+        self.assertEqual(len(original), 8)
+        self.assertEqual(len(extended), 13)
+        self.assertEqual(original, {m: extended[m] for m in original})
+        for m in ("e5-fp32", "e5-base-int8", "e5-base-fp32"):
+            self.assertEqual(
+                extended["rrf-" + m], compare.fuse(extended["bm25"], extended[m])
+            )
+
+    def test_saved_measurements_preserve_each_baseline_and_question_digest(self):
+        import json
+        from pathlib import Path
+
+        reference = json.loads(Path(__file__).with_name("results.json").read_text())
+        actual = json.loads(Path(__file__).with_name("e5-results.json").read_text())
+        self.assertEqual(actual["corpus_sha256"], reference["corpus_sha256"])
+        for task, baseline in reference["tasks"].items():
+            for method, expected in baseline.items():
+                self.assertEqual(actual["tasks"][task][method], expected)
+            self.assertEqual(len(actual["tasks"][task]), len(baseline) + 5)
+        for run in actual["base_runs"].values():
+            self.assertEqual(
+                run["short_en"]["topics_sha256"],
+                compare.digest(compare.TOPICS.read_text(encoding="utf-8")),
+            )
