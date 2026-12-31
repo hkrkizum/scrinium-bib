@@ -1,54 +1,18 @@
 //! Offline E5-small inference inside a disposable copy of the desktop executable.
-use super::model::{Model, digest, unit};
+use super::NativeResult as Result;
+use super::model::unit;
 use candle_core::{DType, Device, Tensor};
 use candle_nn::VarBuilder;
 use candle_transformers::models::bert::{BertModel, Config};
-use serde::Deserialize;
-use serde_json::json;
-use std::{
-    fs::File,
-    io::{self, BufRead, Read, Write},
-    path::Path,
-};
-use tokenizers::{Tokenizer, TruncationParams};
+use tokenizers::Tokenizer;
 
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
-
-fn verified(path: &Path, hash: &str, limit: u64) -> Result<Vec<u8>> {
-    let file = File::open(path)?;
-    let meta = file.metadata()?;
-    if !meta.is_file() || meta.len() > limit {
-        return Err("Unexpected model file".into());
-    }
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
-    file.take(limit + 1).read_to_end(&mut bytes)?;
-    if digest(&bytes) != hash {
-        return Err("File SHA-256 mismatch".into());
-    }
-    Ok(bytes)
-}
-
-struct Small {
+pub(super) struct Small {
     tokenizer: Tokenizer,
     bert: BertModel,
 }
 
 impl Small {
-    fn load(model: &Model) -> Result<Self> {
-        model.validate()?;
-        if !model.candle {
-            return Err("Candle profile required".into());
-        }
-        let mut tokenizer = Tokenizer::from_bytes(verified(
-            &model.tokenizer,
-            &model.tokenizer_sha256,
-            32 << 20,
-        )?)?;
-        tokenizer.with_padding(None);
-        tokenizer.with_truncation(Some(TruncationParams {
-            max_length: model.max_length,
-            ..Default::default()
-        }))?;
+    pub(super) fn load(tokenizer: Tokenizer, weights: Vec<u8>) -> Result<Self> {
         // This preset has fixed dimensions. Never deserialize a user-supplied graph.
         let config = Config {
             vocab_size: 250037,
@@ -56,13 +20,12 @@ impl Small {
             intermediate_size: 1536,
             ..Config::default()
         };
-        let weights = verified(&model.model, &model.model_sha256, 512 << 20)?;
         let vb = VarBuilder::from_buffered_safetensors(weights, DType::F32, &Device::Cpu)?;
         let bert = BertModel::load(vb, &config)?;
         Ok(Self { tokenizer, bert })
     }
 
-    fn encode(&self, texts: &[String], cap: usize) -> Result<Vec<Vec<f32>>> {
+    pub(super) fn encode(&self, texts: &[String], cap: usize) -> Result<Vec<Vec<f32>>> {
         if texts.is_empty() || texts.iter().any(|s| s.trim().is_empty()) {
             return Err("Missing input".into());
         }
@@ -135,69 +98,6 @@ fn pool(hidden: &Tensor, mask: &Tensor) -> Result<Vec<Vec<f32>>> {
     Ok(means
         .broadcast_div(&means.sqr()?.sum_keepdim(1)?.sqrt()?)?
         .to_vec2()?)
-}
-
-fn peak_mib() -> Option<u64> {
-    std::fs::read_to_string("/proc/self/status")
-        .ok()?
-        .lines()
-        .find_map(|s| s.strip_prefix("VmHWM:"))?
-        .split_whitespace()
-        .next()?
-        .parse::<u64>()
-        .ok()
-        .map(|kb| kb.div_ceil(1024))
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Batch {
-    texts: Vec<String>,
-}
-
-fn frame(input: &mut impl BufRead, limit: u64) -> Result<Option<Vec<u8>>> {
-    let mut line = Vec::new();
-    if input.take(limit).read_until(b'\n', &mut line)? == 0 {
-        return Ok(None);
-    }
-    if !line.ends_with(b"\n") {
-        return Err("Incomplete frame".into());
-    }
-    Ok(Some(line))
-}
-
-pub(super) fn serve(mut input: impl BufRead, out: &mut impl Write) -> Result<()> {
-    let profile: Model = serde_json::from_slice(&frame(&mut input, 65536)?.ok_or("No profile")?)?;
-    let model = Small::load(&profile)?;
-    model.encode(&["test".into()], 1)?;
-    writeln!(
-        out,
-        "{}",
-        json!({"ready":true,"backend":"candle","peak_mib":peak_mib()})
-    )?;
-    out.flush()?;
-    while let Some(line) = frame(&mut input, 32 << 20)? {
-        let batch: Batch = serde_json::from_slice(&line)?;
-        if batch.texts.is_empty() || batch.texts.len() > profile.request_limit() {
-            return Err("Invalid batch".into());
-        }
-        let rows = model.encode(&batch.texts, profile.batch)?;
-        writeln!(out, "{}", json!({"vectors":rows}))?;
-        out.flush()?;
-    }
-    Ok(())
-}
-
-pub(crate) fn run() {
-    let mut out = io::stdout().lock();
-    if serve(io::stdin().lock(), &mut out).is_err() {
-        // A closed pipe means the parent cancelled. Never echo paths or user text.
-        let _ = writeln!(
-            out,
-            "{}",
-            json!({"error":"Candle E5 failed. Check the official weights, tokenizer, memory and input size."})
-        );
-    }
 }
 
 #[cfg(test)]

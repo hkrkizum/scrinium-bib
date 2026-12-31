@@ -66,13 +66,15 @@ fn python() -> Result<PathBuf, String> {
 }
 
 pub(super) fn command(m: &Model) -> Result<Command, String> {
-    if m.rten {
-        return Err("RTen worker unavailable".into());
-    }
-    if m.candle {
+    if m.candle || m.rten {
         let mut cmd = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
-        cmd.arg("--candle-worker")
-            .env("RAYON_NUM_THREADS", m.threads.to_string());
+        cmd.arg(if m.rten {
+            "--rten-worker"
+        } else {
+            "--candle-worker"
+        })
+        .env("RTEN_NUM_THREADS", m.threads.to_string())
+        .env("RAYON_NUM_THREADS", m.threads.to_string());
         Ok(cmd)
     } else {
         let mut cmd = Command::new(python()?);

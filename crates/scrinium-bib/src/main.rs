@@ -10,11 +10,13 @@ mod ui;
 mod widgets;
 
 fn main() {
-    if std::env::args_os()
+    match std::env::args_os()
         .nth(1)
-        .is_some_and(|arg| arg == "--candle-worker")
+        .as_deref()
+        .and_then(std::ffi::OsStr::to_str)
     {
-        return services::candle_worker();
+        Some("--candle-worker") => services::native_worker("candle"),
+        Some("--rten-worker") => services::native_worker("rten"),
+        _ => ui::run(),
     }
-    ui::run();
 }

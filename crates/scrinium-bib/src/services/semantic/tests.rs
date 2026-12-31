@@ -748,9 +748,9 @@ fn candle_dispatch_uses_the_same_executable_and_never_loads_unverified_files() -
     std::fs::write(&model.model, b"wrong weights")?;
     std::fs::write(&model.tokenizer, b"wrong tokenizer")?;
     let request = serde_json::to_string(&model)? + "\n";
-    assert!(super::candle::serve(request.as_bytes(), &mut Vec::new()).is_err());
+    assert!(super::native::serve("candle", request.as_bytes(), &mut Vec::new()).is_err());
     let invalid = serde_json::to_string(&Model::preset(1, dir.path())?)? + "\n";
-    assert!(super::candle::serve(invalid.as_bytes(), &mut Vec::new()).is_err());
+    assert!(super::native::serve("candle", invalid.as_bytes(), &mut Vec::new()).is_err());
     Ok(())
 }
 
@@ -836,5 +836,60 @@ fn prepared_pdf_blocks_survive_scope_changes_and_only_refresh_modified_files() -
     assert_eq!(run(&path, &plan, &ids, &stop, |_, _| {})?.rows.len(), 1);
     stop.store(true, Ordering::Release);
     assert!(matches!(prepare(&ids), Err(Failure::Stopped)));
+    Ok(())
+}
+
+#[test]
+fn rten_worker_needs_no_python_and_rejects_bad_weights_and_other_engines() -> Test {
+    let dir = tempfile::tempdir()?;
+    let model = Model::load(Model::STANDARD, dir.path(), 2, 1)?;
+    let cmd = super::engine::command(&model)?;
+    assert_eq!(cmd.get_program(), std::env::current_exe()?);
+    assert_eq!(
+        cmd.get_args().next(),
+        Some(std::ffi::OsStr::new("--rten-worker"))
+    );
+    assert!(
+        cmd.get_envs()
+            .any(|(k, v)| k == "RTEN_NUM_THREADS" && v == Some(std::ffi::OsStr::new("2")))
+    );
+    std::fs::write(&model.model, b"wrong weights")?;
+    std::fs::write(&model.tokenizer, b"wrong tokenizer")?;
+    for m in [
+        model,
+        Model::preset(0, dir.path())?,
+        Model::preset(5, dir.path())?,
+    ] {
+        let request = serde_json::to_string(&m)? + "\n";
+        let mut output = Vec::new();
+        assert!(super::native::serve("rten", request.as_bytes(), &mut output).is_err());
+        assert!(output.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn rten_real_graph_is_single_input_and_repeatable_when_requested() -> Test {
+    let Some(root) = std::env::var_os("SCRINIUM_TEST_RTEN") else {
+        return Ok(());
+    };
+    let m = Model::load(Model::STANDARD, Path::new(&root), 2, 1)?;
+    let mut frames = serde_json::to_string(&m)? + "\n";
+    let one = "{\"texts\":[\"query: memory\"]}\n";
+    frames.push_str(one);
+    frames.push_str(one);
+    frames.push_str("{\"texts\":[\"a\",\"b\"]}\n");
+    let mut output = Vec::new();
+    assert!(super::native::serve("rten", frames.as_bytes(), &mut output).is_err());
+    let lines = String::from_utf8(output)?;
+    let replies = lines
+        .lines()
+        .map(serde_json::from_str::<serde_json::Value>)
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(replies.len(), 3);
+    assert_eq!(replies[0]["backend"], "rten");
+    assert_eq!(replies[1], replies[2]);
+    let vectors: Vec<Vec<f32>> = serde_json::from_value(replies[1]["vectors"].clone())?;
+    super::engine::check_vectors(vectors, 1, 384)?;
     Ok(())
 }

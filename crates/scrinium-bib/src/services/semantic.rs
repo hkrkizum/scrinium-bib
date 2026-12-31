@@ -1,14 +1,16 @@
 //! Offline inference, scoped retrieval and resumable library indexes.
 pub(crate) mod atlas;
-pub(crate) mod candle;
+mod candle;
 mod corpus;
 mod engine;
 mod index;
 pub(crate) mod jobs;
 pub(crate) mod literal;
 mod model;
+pub(crate) mod native;
 pub(crate) mod pdf;
 mod pool;
+mod rten;
 #[cfg(test)]
 mod tests;
 
@@ -29,6 +31,8 @@ use std::{
     path::Path,
     sync::atomic::{AtomicBool, Ordering},
 };
+
+type NativeResult<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 #[derive(Debug)]
 pub(crate) enum Failure {
