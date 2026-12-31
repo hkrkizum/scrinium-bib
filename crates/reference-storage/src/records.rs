@@ -47,10 +47,10 @@ pub(super) fn read_records(
     params: impl rusqlite::Params,
 ) -> Result<Vec<Reference>> {
     let mut query = db.prepare(&format!(
-        "SELECT w.id, w.citation_key, w.kind, w.title, w.year, w.container_title, w.doi,
+        "SELECT w.id, w.citation_key, c.token AS public_token, w.kind, w.title, w.year, w.container_title, w.doi,
                 d.pmid, d.abstract_text,
                 a.position, a.family, a.given_name, a.organization
-         FROM works w LEFT JOIN work_details d ON d.work_id = w.id
+         FROM works w LEFT JOIN citation_ids c ON c.work_id = w.id LEFT JOIN work_details d ON d.work_id = w.id
          LEFT JOIN authors a ON a.work_id = w.id
          {filter} ORDER BY {order}, a.position"
     ))?;
@@ -86,7 +86,8 @@ fn read_reference(id: ReferenceId, row: &Row<'_>) -> Result<Reference> {
     Ok(Reference {
         id,
         citation_key: CitationKey::new(row.get::<_, String>("citation_key")?)
-            .ok_or(StorageError::InvalidField("citation_key"))?,
+            .ok_or(StorageError::InvalidField("citation_key"))?
+            .with_token(row.get("public_token")?),
         bibliography: Bibliography {
             kind,
             title: row.get("title")?,
