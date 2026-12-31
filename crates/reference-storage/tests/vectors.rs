@@ -234,3 +234,44 @@ fn batches_keep_order_and_rollback_on_wrong_dimension_or_selection() -> Test {
     assert!(cache.get("new", "a", "v1", 2)?.is_none());
     Ok(())
 }
+
+#[test]
+#[ignore = "manual timing of the local vector sidecar"]
+fn measure_vector_checkpoints() -> Test {
+    use std::time::Instant;
+    let inputs: Vec<_> = (0..10_000)
+        .map(|i| (format!("search:{i}"), format!("stamp:{i}")))
+        .collect();
+    let embedding = vec![1. / 384f32.sqrt(); 384];
+    for size in [1, 4, 16, 64] {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("library");
+        SqliteStore::open(&path)?;
+        let mut cache = Cache::open(&path)?;
+        let start = Instant::now();
+        for chunk in inputs.chunks(size) {
+            let entries: Vec<_> = chunk
+                .iter()
+                .map(|(k, f)| (k.as_str(), f.as_str(), embedding.as_slice()))
+                .collect();
+            cache.put_batch("model", &entries)?;
+        }
+        let write_ms = start.elapsed().as_millis();
+        let start = Instant::now();
+        let mut n = 0;
+        for chunk in inputs.chunks(size) {
+            n += cache
+                .get_batch("model", chunk, 384)?
+                .into_iter()
+                .flatten()
+                .filter(|v| v == &embedding)
+                .count();
+        }
+        assert_eq!(n, inputs.len());
+        eprintln!(
+            "n={n} batch={size} write_ms={write_ms} read_ms={}",
+            start.elapsed().as_millis()
+        );
+    }
+    Ok(())
+}
