@@ -7,7 +7,7 @@ default-run = "scrinium-bib"
 edition     = "2024"
 name        = "scrinium-bib"
 publish     = false
-version     = "0.12.0"
+version     = "0.13.0"
 
 # This standalone workspace cannot inherit the root workspace lints.
 [lints.rust]

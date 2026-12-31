@@ -1,6 +1,6 @@
 # Scrinium Bib マニュアル
 
-このマニュアルは固定の引用 ID に対応した v0.12.0（Alpha）向けです。[配布版の入手と起動](distribution-ja.md) · [旧版からの更新](distribution-ja.md#旧版からの更新) · [v0.11.5 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.11.5/docs) · [v0.10.4 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.10.4/docs) · [v0.10.3 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.10.3/docs) · [v0.10.2 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/44697d3281248fa5dbf4c02ccdd55501a887bbc9c2cce16893ec7b05558b84f5/docs)
+このマニュアルは v0.13.0（Alpha）向けです。[配布版の入手と起動](distribution-ja.md) · [旧版からの更新](distribution-ja.md#旧版からの更新) · [v0.12.0 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.12.0/docs) · [v0.11.5 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.11.5/docs) · [v0.10.4 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.10.4/docs) · [v0.10.3 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.10.3/docs) · [v0.10.2 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/44697d3281248fa5dbf4c02ccdd55501a887bbc9c2cce16893ec7b05558b84f5/docs)
 
 [v0.9.0 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.9.0/docs) · [v0.9.0 の Writer 拡張機能](https://github.com/hkrkizum/scrinium-bib/blob/v0.9.0/docs/writer-ja.md)
 
@@ -14,9 +14,9 @@
 
 ライブラリ画面で操作を探すには Ctrl+Shift+P でコマンドパレットを開きます。新しいプロジェクトは Ctrl+Shift+N で作成できます。[ショートカットキー一覧](library-guide-ja.md#ショートカットキーを確認する)を開くには，Ctrl+K に続けて Ctrl+S を押します。マニュアルでは初期設定のキーを示します。
 
-## 研究のために論文を比較する（開発版）
+## 研究のために論文を比較する
 
-[研究プロジェクト](research-ja.md)では，同じ論文を複数の研究に追加し，研究ごとに独自の項目を設けて比較できます。配布版 v0.12.0 とデータベース形式が異なります。新規ライブラリか複製でお試しください。
+[研究プロジェクト](research-ja.md)では，同じ論文を複数の研究に追加し，研究ごとに独自の項目を設けて比較できます。旧版のライブラリを使う場合は，[更新前の準備](distribution-ja.md#旧版からの更新)を済ませてください。
 
 ## 原稿に引用を入れる
 
