@@ -30,9 +30,15 @@ def check(db, root):
         print("Fixture SHA-256", digest.hexdigest(), flush=True)
         subprocess.run(
             [
-                "cargo", "test", "--locked", "--manifest-path",
-                "crates/inference-compare/Cargo.toml", "matches_all_python_ids",
-                "--", "--ignored", "--nocapture",
+                "cargo",
+                "test",
+                "--locked",
+                "--manifest-path",
+                "crates/inference-compare/Cargo.toml",
+                "matches_all_python_ids",
+                "--",
+                "--ignored",
+                "--nocapture",
             ],
             env=dict(os.environ, TOKEN_FIXTURE=str(path), E5_DIR=str(root)),
             check=True,

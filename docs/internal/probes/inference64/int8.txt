@@ -12,4 +12,3 @@ vs single cos min/median 0.9974097226030155 0.9984217848249052 identical top 10 
 en {'hit1': 0.8889, 'r10': 0.862, 'ndcg10': 0.8332}
 ja {'hit1': 0.6111, 'r10': 0.8324, 'ndcg10': 0.6897}
 identical between b4 orders 1
-

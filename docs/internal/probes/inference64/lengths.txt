@@ -12,4 +12,3 @@ pdf 21442 2837795 over512 0 p50 128.0 p95 184 windows 240
 8 True steps 2746 padded slots 2962573 waste% 4.21 relative attention 1.083
 16 False steps 1406 padded slots 3616583 waste% 21.53 relative attention 1.583
 16 True steps 1406 padded slots 3068413 waste% 7.52 relative attention 1.165
-

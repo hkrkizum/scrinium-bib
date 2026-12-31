@@ -16,10 +16,15 @@
 
 Linux x86_64，AMD EPYC 9V74，CPU 割当 4，メモリ上限 16 GiB。各ワーカーで 2 スレッドを要求した。実際の並列数は各バックエンドに依存する。Rust は release ビルド。Candle は製品の推論モジュールを読み込む小さな計測用実行ファイルを使用。Python 3.12，NumPy 2.3.5，ORT 1.23.2 CPU，Rust ort 2.0.0-rc.12 の API 23，Candle 0.11.1，RTen 0.28.0，Burn 0.22.1，tract 0.23.12。Rust＋ORT は同一の共有ライブラリを使った。ORT の演算本体は C++。tract にはアセンブリ実装がある。Pure Rust の評価対象はアプリが利用する推論経路で，OS，GPU ドライバー，SQLite などを含む製品全体の依存についての判定は行っていない。
 
-- [multilingual-e5-small の固定版](https://huggingface.co/intfloat/multilingual-e5-small/tree/614241f622f53c4eeff9890bdc4f31cfecc418b3)。Candle と Burn は公式 SafeTensors。ほかは公式 ONNX FP32 または AVX-512 VNNI 用動的 INT8。変換なし。重みとトークナイザーは [固定 SHA-256](../../crates/inference-compare/src/main.rs) と照合する。
-- 本文・書誌は passage，検索語は query の接頭辞を使用。特殊トークン込み最大 512，マスク付き平均，L2 正規化，384 次元。Python tokenizers 0.22.2 と Rust tokenizers 0.23.2 のパディング前の ID を全 21,628 行，2,901,386 トークンで比較し，全件一致した。
-- corpus.sqlite3 の SHA-256 は `87cfef3fd660c9ebc9947201488078b081c1dd19053f8d5bc2e17e654e096123`。ID 比較用の一時 JSONL は `382c4db94126489601cbba26006f9c9f7171ab7dcec46ac5a44d0b0b9ba9e94a`。原文，重み，ベクトルはリポジトリに含めない。
-- 計測範囲は子プロセス起動・検証，入力のトークン化から応答まで。推論時間に IPC と結果の検査を含む。PDF デコード，SQLite 永続化，GUI 描画は含めない。
+### 入力と比較条件
+
+[multilingual-e5-small の固定版](https://huggingface.co/intfloat/multilingual-e5-small/tree/614241f622f53c4eeff9890bdc4f31cfecc418b3)。Candle と Burn は公式 SafeTensors。ほかは公式 ONNX FP32 または AVX-512 VNNI 用動的 INT8。変換なし。重みとトークナイザーは [固定 SHA-256](../../crates/inference-compare/src/main.rs) と照合する。
+
+本文・書誌は passage，検索語は query の接頭辞を使用。特殊トークン込み最大 512，マスク付き平均，L2 正規化，384 次元。Python tokenizers 0.22.2 と Rust tokenizers 0.23.2 のパディング前の ID を全 21,628 行，2,901,386 トークンで比較し，全件一致した。
+
+corpus.sqlite3 の SHA-256 は `87cfef3fd660c9ebc9947201488078b081c1dd19053f8d5bc2e17e654e096123`。ID 比較用の一時 JSONL は `382c4db94126489601cbba26006f9c9f7171ab7dcec46ac5a44d0b0b9ba9e94a`。原文，重み，ベクトルはリポジトリに含めない。
+
+計測範囲は子プロセス起動・検証，入力のトークン化から応答まで。推論時間に IPC と結果の検査を含む。PDF デコード，SQLite 永続化，GUI 描画は含めない。
 
 ## 独立起動と単独実行
 
@@ -98,8 +103,16 @@ debug ビルド，各 1 回，並行負荷あり。記憶媒体と実行条件�
 
 ## 回帰と残る判定
 
-- `mise run QA-full`，`compare:check`，`library:check`，`library:e2e` が成功した。最初のアーキテクチャ検査はビルドと測定の同時実行でメモリ上限に達した。ビルドを分けて再実行した。ワークスペース 670 件，アーキテクチャ 36 件，デスクトップ 676 件，PDF 23 件が合格。E2E は library と manuscripts を直列で実行し，いずれも終了コード 0。後から追加した比較用 ID 試験は実データで別途実行し，比較クレートの Clippy と通常テストも再実行した。
-- 製品サービスの条件付き 3 試験を別途有効化し，`SCRINIUM_TEST_E5` に small INT8，`SCRINIUM_TEST_BASE` に base FP32，`SCRINIUM_TEST_CUSTOM` に合成 5 次元の model.toml を指定した。384 → 768 → 5 次元の切替，対応ページ，再利用，カスタムでの途中取消・再開，失敗時の旧世代保持に合格した。これらは既存の Python＋ORT 経路での回帰試験。
-- Burn＋wgpu の CPU・GPU 共通のモデル実装は，語彙表をホストに置き，選択した行だけを転送する。Linux の開発ビルドで discrete と integrated を個別に起動した。どちらも No adapter available で初期化を停止し，出力は 0 行。上限超過の事前分割と順序保持，ソフトウェアアダプター拒否，応答停止時の終了をテストした。実 GPU の演算，VRAM，実際の割当失敗・デバイス喪失，GPUI や執筆中の入力への影響は未検証。
-- 静的 ORT は ort-sys が取得する Linux 向け 1.24.2 のバイナリが配布元で HTTP 403 となり，再試行でも取得できなかった。静的リンクと速度の判定は保留。動的リンクの測定は別枠とした。
-- 独立した release 実行ファイルは RTen 8.41 MiB，Burn Flex 6.50 MiB，tract 28.53 MiB，Rust＋ORT 4.30 MiB。最後の値に共有ライブラリは含まない。アプリの配布容量増分，ライセンス確認，Windows での互換性，待機・終了後のメモリと連続取消は 5G-7／5H で評価する。
+### 自動テスト
+
+`mise run QA-full`，`compare:check`，`library:check`，`library:e2e` が成功した。最初のアーキテクチャ検査はビルドと測定の同時実行でメモリ上限に達した。ビルドを分けて再実行した。ワークスペース 670 件，アーキテクチャ 36 件，デスクトップ 676 件，PDF 23 件が合格。E2E は library と manuscripts を直列で実行し，いずれも終了コード 0。後から追加した比較用 ID 試験は実データで別途実行し，比較クレートの Clippy と通常テストも再実行した。
+
+製品サービスの条件付き 3 試験を別途有効化し，`SCRINIUM_TEST_E5` に small INT8，`SCRINIUM_TEST_BASE` に base FP32，`SCRINIUM_TEST_CUSTOM` に合成 5 次元の model.toml を指定した。384 → 768 → 5 次元の切替，対応ページ，再利用，カスタムでの途中取消・再開，失敗時の旧世代保持に合格した。これらは既存の Python＋ORT 経路での回帰試験。
+
+### GPU と配布
+
+Burn＋wgpu の CPU・GPU 共通のモデル実装は，語彙表をホストに置き，選択した行だけを転送する。Linux の開発ビルドで discrete と integrated を個別に起動した。どちらも No adapter available で初期化を停止し，出力は 0 行。上限超過の事前分割と順序保持，ソフトウェアアダプター拒否，応答停止時の終了をテストした。実 GPU の演算，VRAM，実際の割当失敗・デバイス喪失，GPUI や執筆中の入力への影響は未検証。
+
+静的 ORT は ort-sys が取得する Linux 向け 1.24.2 のバイナリが配布元で HTTP 403 となり，再試行でも取得できなかった。静的リンクと速度の判定は保留。動的リンクの測定は別枠とした。
+
+独立した release 実行ファイルは RTen 8.41 MiB，Burn Flex 6.50 MiB，tract 28.53 MiB，Rust＋ORT 4.30 MiB。最後の値に共有ライブラリは含まない。アプリの配布容量増分，ライセンス確認，Windows での互換性，待機・終了後のメモリと連続取消は 5G-7／5H で評価する。
