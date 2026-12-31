@@ -57,3 +57,4 @@ accession-apply	PMID を補完
 accession-next	今回は見送る
 accession-saved	PMID を保存しました。再検索すると重複を確認できます。
 accession-saved-error	PMID を保存しました。残りの文献を確認するには，もう一度開いてください。
+enrolled	統合で外れる文献が研究に参加しています。その文献を残すか，研究プロジェクトで内容を確認してください。

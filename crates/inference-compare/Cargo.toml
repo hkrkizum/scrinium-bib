@@ -1,0 +1,52 @@
+# Isolate this benchmark from the app and CLI workspaces.
+[workspace]
+
+[package]
+edition = "2024"
+name    = "inference-compare"
+publish = false
+version = "0.0.0"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+expect_used = "forbid"
+panic       = "forbid"
+unreachable = "forbid"
+unwrap_used = "forbid"
+
+[features]
+default = ["rten"]
+flex = ["dep:burn", "burn/flex", "dep:safetensors"]
+gpu = ["dep:burn", "burn/wgpu", "dep:safetensors"]
+ort-dynamic = ["dep:ort", "ort/api-23", "ort/load-dynamic"]
+ort-static = [
+  "dep:ort",
+  "ort/api-24",
+  "ort/download-binaries",
+  "ort/tls-native",
+]
+rten = ["dep:rten", "dep:rten-tensor"]
+tract = ["dep:tract-onnx"]
+
+[dependencies]
+burn = { default-features = false, features = [
+  "std",
+], optional = true, version = "=0.22.1" }
+ort = { default-features = false, features = [
+  "std",
+], optional = true, version = "=2.0.0-rc.12" }
+rten = { optional = true, version = "=0.28.0" }
+rten-tensor = { optional = true, version = "=0.28.0" }
+safetensors = { optional = true, version = "0.8" }
+serde = { features = ["derive"], version = "1" }
+serde_json = "1"
+sha2 = "0.11"
+tokenizers = { default-features = false, features = [
+  "fancy-regex",
+], version = "=0.23.2" }
+tract-onnx = { optional = true, version = "=0.23.12" }
+
+[profile.release]
+strip = true

@@ -20,12 +20,32 @@ name            = "labels"
 paths           = ["src/labels.rs"]
 
 [[layers]]
-allow           = ["labels", "library", "search", "sort", "trash", "viewport"]
+allow           = []
 dependency_mode = "opt-in"
-external_allow  = []
+external_allow  = ["reference_domain"]
 external_mode   = "opt-in"
-name            = "root"
-paths           = ["src/lib.rs"]
+name            = "pdf"
+paths           = ["src/pdf.rs"]
+
+[[layers]]
+allow = [
+  "appraisal",
+  "labels",
+  "library",
+  "research",
+  "review",
+  "search",
+  "snapshot",
+  "sort",
+  "trash",
+  "viewport",
+  "worksheet",
+]
+dependency_mode = "opt-in"
+external_allow = []
+external_mode = "opt-in"
+name = "root"
+paths = ["src/lib.rs"]
 
 [[layers]]
 allow           = []
@@ -74,3 +94,43 @@ external_allow  = ["reference_domain", "sha2", "unicode_normalization"]
 external_mode   = "opt-in"
 name            = "naming"
 paths           = ["src/naming.rs"]
+
+[[layers]]
+allow           = ["library"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain", "thiserror"]
+external_mode   = "opt-in"
+name            = "research"
+paths           = ["src/research.rs"]
+
+[[layers]]
+allow           = ["library", "research"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain"]
+external_mode   = "opt-in"
+name            = "worksheet"
+paths           = ["src/worksheet.rs"]
+
+[[layers]]
+allow           = ["library", "research"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain"]
+external_mode   = "opt-in"
+name            = "review"
+paths           = ["src/review.rs"]
+
+[[layers]]
+allow           = ["library", "research"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain"]
+external_mode   = "opt-in"
+name            = "appraisal"
+paths           = ["src/appraisal.rs"]
+
+[[layers]]
+allow           = ["library", "research"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain"]
+external_mode   = "opt-in"
+name            = "snapshot"
+paths           = ["src/snapshot.rs"]

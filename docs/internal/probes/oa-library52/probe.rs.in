@@ -1,0 +1,360 @@
+//! Build and restore a local evaluation backup in a fresh scratch directory.
+use reference_application::Library;
+use reference_domain::{
+    Author, Bibliography, MetadataField, ReferenceKind,
+    research::{ProjectSpec, ReportId, ResearchAction},
+    worksheet::{Cell, Cells, Column, FieldId, FieldKind, FieldSpec, ViewKind, ViewSpec},
+};
+use reference_storage::{AttachmentMode, AttachmentRole, SqliteStore};
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::{collections::BTreeMap, env, fs, io, path::PathBuf};
+
+type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+fn check(ok: bool, message: &'static str) -> Result<()> {
+    if !ok {
+        return Err(message.into());
+    }
+    Ok(())
+}
+
+// Europe PMC's authorString for this pinned sample uses surname + initials.
+// Preserve surname particles and accents. Reject unfamiliar forms.
+fn authors(source: &str) -> Result<Vec<Author>> {
+    source
+        .strip_suffix('.')
+        .ok_or("author terminator")?
+        .split(", ")
+        .map(|person| {
+            let (family, given) = person.rsplit_once(' ').ok_or("author components")?;
+            check(
+                !family.trim().is_empty()
+                    && !family.contains(',')
+                    && !given.is_empty()
+                    && given.chars().all(char::is_uppercase),
+                "unexpected author form",
+            )?;
+            Ok(Author::Person {
+                family: family.into(),
+                given: given.into(),
+            })
+        })
+        .collect()
+}
+
+#[derive(Deserialize)]
+struct Article {
+    title: String,
+    authors: String,
+    published: String,
+    journal: String,
+    doi: String,
+    pmid: String,
+    pmcid: String,
+    #[serde(rename = "abstract")]
+    summary: String,
+    mesh: Vec<String>,
+    keywords: Vec<String>,
+    copyright: String,
+    notice: String,
+    source: String,
+    article: String,
+    license_url: String,
+    field: String,
+    page_count: u32,
+    sha256: String,
+    bytes: u64,
+}
+
+impl Article {
+    fn bibliography(&self) -> Result<Bibliography> {
+        let mut metadata = Vec::new();
+        let mut add = |name: &str, value: &str| {
+            if !value.is_empty() {
+                metadata.push(MetadataField {
+                    name: name.into(),
+                    value: value.into(),
+                    author: None,
+                });
+            }
+        };
+        add("pmcid", &self.pmcid);
+        add("publication-date", &self.published);
+        add("url", &self.article);
+        add("database-name", "Europe PMC");
+        add("copyright", &self.copyright);
+        add(
+            "rights",
+            &format!("CC BY {}\n{}", self.license_url, self.notice),
+        );
+        add("source-authors", &self.authors);
+        add("source-pdf", &self.source);
+        for keyword in &self.keywords {
+            add("keyword", keyword);
+        }
+        for term in &self.mesh {
+            add("mesh", term);
+        }
+        Ok(Bibliography {
+            kind: ReferenceKind::JournalArticle,
+            title: self.title.clone(),
+            authors: authors(&self.authors)?,
+            year: Some(self.published.get(..4).ok_or("missing year")?.parse()?),
+            container_title: Some(self.journal.clone()),
+            doi: Some(self.doi.clone()),
+            pmid: Some(self.pmid.clone()),
+            abstract_text: Some(self.summary.clone()),
+            metadata,
+        })
+    }
+
+    fn observations(&self) -> [String; 7] {
+        [
+            self.page_count.to_string(),
+            self.published.clone(),
+            self.journal.clone(),
+            self.pmcid.clone(),
+            self.pmid.clone(),
+            self.doi.clone(),
+            self.article.clone(),
+        ]
+    }
+}
+
+fn layout() -> (Vec<FieldSpec>, Vec<ViewSpec>) {
+    let fields = [
+        ("PDF pages", FieldKind::Number, 105),
+        ("Published", FieldKind::Date, 128),
+        ("Journal", FieldKind::Text, 190),
+        ("PMCID", FieldKind::Text, 136),
+        ("PMID", FieldKind::Text, 100),
+        ("DOI", FieldKind::Text, 255),
+        ("Article", FieldKind::Url, 255),
+        ("Reading note", FieldKind::Text, 240),
+    ];
+    let definitions = fields
+        .iter()
+        .zip(0u32..)
+        .map(|(&(name, kind, _), position)| {
+            let mut spec = FieldSpec::new(name, kind);
+            spec.position = position;
+            spec
+        })
+        .collect();
+    let mut views = Vec::new();
+    for (name, kind) in [
+        ("Table", ViewKind::Table),
+        ("Board", ViewKind::Board),
+        ("Matrix", ViewKind::Matrix),
+    ] {
+        let mut view = ViewSpec::new(name, kind);
+        view.columns.extend(
+            fields
+                .iter()
+                .zip(0i64..)
+                .map(|(&(_, _, width), i)| (Column::Field(FieldId(i)), width)),
+        );
+        if kind == ViewKind::Board {
+            view.group = Some(Column::Decision);
+        }
+        let priority = if kind == ViewKind::Matrix { 0 } else { 1 };
+        view.sort = vec![
+            (Column::Field(FieldId(priority)), true),
+            (Column::Title, false),
+        ];
+        views.push(view);
+    }
+    (definitions, views)
+}
+
+const GROUPS: [(&str, &str); 3] = [
+    ("psychiatry", "Psychiatry"),
+    ("machine_learning", "Machine learning"),
+    ("exercise", "Exercise physiology and biochemistry"),
+];
+
+fn main() -> Result<()> {
+    let mut args = env::args_os().skip(1);
+    let root = PathBuf::from(args.next().ok_or("missing corpus path")?);
+    let scratch = PathBuf::from(args.next().ok_or("missing workspace")?);
+    let source = scratch.join("live.sqlite3");
+    let archive = scratch.join("backup");
+    let target = scratch.join("restored");
+    check(
+        !source.try_exists()? && !archive.try_exists()? && !target.try_exists()?,
+        "expected fresh workspace",
+    )?;
+    let articles: Vec<Article> = serde_json::from_reader(io::stdin().lock())?;
+    check(articles.len() == 150, "expected 150 papers")?;
+    let mut library = Library::new(SqliteStore::open(&source)?);
+    let mut links = SqliteStore::open_existing(&source)?;
+    let mut attachments = BTreeMap::new();
+    for paper in &articles {
+        let work = library.register(&paper.pmcid, &paper.bibliography()?)?;
+        let pdf = root.join("pdf").join(format!("{}.pdf", paper.pmcid));
+        let link = links.attach(work, pdf, AttachmentRole::Main, AttachmentMode::External)?;
+        check(
+            link.mode == AttachmentMode::External && link.sha256.as_ref() == Some(&paper.sha256),
+            "PDF link mismatch",
+        )?;
+        attachments.insert(work, link.id);
+    }
+    let works = library.list()?;
+    check(works.len() == articles.len(), "registration count")?;
+    let mut records = BTreeMap::new();
+    for (work, paper) in works.iter().zip(&articles) {
+        check(
+            work.citation_key.as_str() == paper.pmcid
+                && work.bibliography == paper.bibliography()?,
+            "bibliography mismatch",
+        )?;
+        let token = ReportId::of(&work.citation_key).ok_or("missing public ID")?;
+        check(records.insert(token, paper).is_none(), "repeated public ID")?;
+    }
+    eprintln!("Linked 150 papers; creating unreviewed projects");
+    let (definitions, layouts) = layout();
+    let mut snapshots = Vec::new();
+    for (field, name) in GROUPS {
+        let reports: Vec<_> = records
+            .iter()
+            .filter_map(|(&id, p)| (p.field == field).then_some(id))
+            .collect();
+        check(reports.len() == 50, "project count")?;
+        let spec = ProjectSpec::new(name, "Open access evaluation sample, Europe PMC 2024")
+            .ok_or("project name")?;
+        let project = library.start_research_project(spec, &reports, &definitions, &layouts)?;
+        let fields = library.research_fields(project.id)?;
+        let views = library.research_views(project.id)?;
+        let rows = library.research_rows(project.id, None, 500)?;
+        check(
+            rows.len() == 50 && fields.len() == 8 && views.len() == 3,
+            "template count",
+        )?;
+        let mut expected = Cells::new();
+        for row in &rows {
+            check(
+                row.latest.action == ResearchAction::Joined,
+                "unexpected screening",
+            )?;
+            let id = row.latest.report;
+            let paper = records.get(&id).ok_or("unknown member")?;
+            check(paper.field == field, "unexpected member")?;
+            for (field, raw) in fields.iter().zip(paper.observations()) {
+                let value = Cell::Value(raw);
+                library.set_research_cell(&row.latest, field, &Cell::Empty, value.clone())?;
+                expected.insert((id, field.id), value);
+            }
+        }
+        snapshots.push((project, reports, rows, fields, views, expected));
+        eprintln!("Project {name}: 50 members, 350 observations");
+    }
+    drop(library);
+    eprintln!("Capturing all external files in full backup");
+    let backup = links.full_backup(&archive, false, |_, _| {})?;
+    drop(links);
+    check(
+        (backup.works, backup.external, backup.missing) == (150, 150, 0),
+        "partial capture",
+    )?;
+    // The default restore verifies the complete manifest, hashes and file set.
+    eprintln!("Restoring managed copies into a separate library");
+    let copy = SqliteStore::restore_from(&archive, &target)?;
+    check(
+        (copy.works, copy.managed, copy.external, copy.missing) == (150, 150, 0, 0),
+        "incomplete restore",
+    )?;
+    let restored = Library::new(SqliteStore::open_existing(&copy.database)?);
+    let files = SqliteStore::open_existing(&copy.database)?;
+    check(
+        restored.list()? == works,
+        "changed work, citation ID or bibliography",
+    )?;
+    let projects = restored.research_projects()?;
+    check(projects.len() == 3, "restored project count")?;
+    for (project, reports, rows, fields, views, expected) in snapshots {
+        let p = project.id;
+        check(
+            projects.contains(&project)
+                && restored.research_rows(p, None, 500)? == rows
+                && restored.research_fields(p)? == fields
+                && restored.research_views(p)? == views
+                && restored.research_cells(p, &reports)? == expected,
+            "restored project mismatch",
+        )?;
+    }
+    let mut total = 0;
+    for (work, paper) in works.iter().zip(&articles) {
+        let entries = files.attachments(work.id)?;
+        let [file] = entries.as_slice() else {
+            return Err("attachment count".into());
+        };
+        check(
+            file.work_id == work.id
+                && attachments.get(&work.id) == Some(&file.id)
+                && file.mode == AttachmentMode::Managed
+                && !file.missing
+                && file.role == AttachmentRole::Main
+                && file.path.starts_with(&target)
+                && file.sha256.as_ref() == Some(&paper.sha256),
+            "unresolved attachment",
+        )?;
+        let bytes = fs::read(&file.path)?;
+        let digest = Sha256::digest(&bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        check(
+            u64::try_from(bytes.len())? == paper.bytes && digest == paper.sha256,
+            "restored PDF mismatch",
+        )?;
+        total += paper.bytes;
+    }
+    println!("Verified 3 projects, 9 views, 1050 cells, 150 works and 150 PDFs ({total} bytes)");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preserve_surnames_and_initials_without_guessing_full_names() -> Result<()> {
+        let list = authors("Example J, van Sample A\u{c9}.")?;
+        assert_eq!(list.len(), 2);
+        assert_eq!(
+            list[1],
+            Author::Person {
+                family: "van Sample".into(),
+                given: "A\u{c9}".into(),
+            }
+        );
+        assert!(authors("Unknown author.").is_err());
+        assert!(authors("Example J, .").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn worksheets_start_unreviewed_with_independent_note_space() {
+        let (fields, views) = layout();
+        assert!(fields.iter().all(FieldSpec::is_valid));
+        assert!(
+            fields
+                .iter()
+                .any(|f| f.name == "PDF pages" && f.kind == FieldKind::Number)
+        );
+        assert!(
+            fields
+                .iter()
+                .any(|f| f.name == "Reading note" && f.kind == FieldKind::Text)
+        );
+        assert_eq!(
+            views.iter().map(|v| v.kind).collect::<Vec<_>>(),
+            [ViewKind::Table, ViewKind::Board, ViewKind::Matrix]
+        );
+        for view in views {
+            assert!(view.columns.iter().any(|&(c, _)| c == Column::Title));
+            assert!(view.filter.is_empty());
+        }
+    }
+}

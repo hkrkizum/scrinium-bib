@@ -231,6 +231,8 @@ allow = [
   "desktop-snapshot",
   "desktop-samples",
   "desktop-batch",
+  "desktop-semantic",
+  "desktop-research-service",
   "desktop-publishing",
   "desktop-worker",
   "desktop-documents",
@@ -274,7 +276,57 @@ external_allow = [
 ]
 external_mode = "opt-in"
 name = "desktop-ui"
-paths = ["src/ui/**"]
+paths = [
+  "src/ui/backups/**",
+  "src/ui/backups.rs",
+  "src/ui/classification.rs",
+  "src/ui/commands/**",
+  "src/ui/commands.rs",
+  "src/ui/duplicates/**",
+  "src/ui/duplicates.rs",
+  "src/ui/editor_settings.rs",
+  "src/ui/feedback.rs",
+  "src/ui/files/**",
+  "src/ui/files.rs",
+  "src/ui/imports/**",
+  "src/ui/imports.rs",
+  "src/ui/inspector.rs",
+  "src/ui/layout/**",
+  "src/ui/layout.rs",
+  "src/ui/libraries/**",
+  "src/ui/libraries.rs",
+  "src/ui/licenses/**",
+  "src/ui/licenses.rs",
+  "src/ui/localization.rs",
+  "src/ui/metadata_editor.rs",
+  "src/ui/mod.rs",
+  "src/ui/naming/**",
+  "src/ui/naming.rs",
+  "src/ui/preferences.rs",
+  "src/ui/projects/**",
+  "src/ui/projects.rs",
+  "src/ui/saved_views/**",
+  "src/ui/saved_views.rs",
+  "src/ui/settings/**",
+  "src/ui/settings.rs",
+  "src/ui/sort/**",
+  "src/ui/sort.rs",
+  "src/ui/style_clipboard/**",
+  "src/ui/style_clipboard.rs",
+  "src/ui/style_smoke.rs",
+  "src/ui/styles/**",
+  "src/ui/styles.rs",
+  "src/ui/table/**",
+  "src/ui/table.rs",
+  "src/ui/unsaved/**",
+  "src/ui/unsaved.rs",
+  "src/ui/view/**",
+  "src/ui/view.rs",
+  "src/ui/viewer/**",
+  "src/ui/viewer.rs",
+  "src/ui/word_panel/**",
+  "src/ui/word_panel.rs",
+]
 
 [[layers]]
 allow = [
@@ -282,6 +334,8 @@ allow = [
   "desktop-snapshot",
   "desktop-samples",
   "desktop-batch",
+  "desktop-semantic",
+  "desktop-research-service",
   "desktop-publishing",
   "desktop-worker",
   "desktop-documents",
@@ -308,3 +362,117 @@ external_allow = []
 external_mode = "opt-in"
 name = "desktop-main"
 paths = ["src/main.rs"]
+
+[[layers]]
+allow = ["desktop-contracts"]
+dependency_mode = "opt-in"
+external_allow = [
+  "async_channel",
+  "candle_core",
+  "candle_nn",
+  "candle_transformers",
+  "rten",
+  "rten_tensor",
+  "fs4",
+  "reference_application",
+  "reference_domain",
+  "reference_storage",
+  "serde",
+  "serde_json",
+  "sha2",
+  "tempfile",
+  "tokenizers",
+  "toml",
+]
+external_mode = "opt-in"
+name = "desktop-semantic"
+paths = ["src/services/semantic.rs", "src/services/semantic/**"]
+
+
+[[layers]]
+allow = ["desktop-contracts", "desktop-semantic"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_application",
+  "reference_domain",
+  "reference_storage",
+  "tempfile",
+]
+external_mode = "opt-in"
+name = "desktop-research-service"
+paths = ["src/services/research.rs", "src/services/research/**"]
+
+[[layers]]
+allow = [
+  "desktop-research-metrics",
+  "desktop-ui",
+  "desktop-contracts",
+  "desktop-domain",
+  "desktop-i18n",
+  "desktop-semantic",
+  "desktop-research-service",
+]
+dependency_mode = "opt-in"
+external_allow = [
+  "async_channel",
+  "gpui",
+  "gpui_kit",
+  "reference_application",
+  "reference_domain",
+  "scrinium_model",
+  "tempfile",
+  "time",
+]
+external_mode = "opt-in"
+name = "desktop-research-ui"
+paths = [
+  "src/ui/research.rs",
+  "src/ui/research/appraisal.rs",
+  "src/ui/research/batches.rs",
+  "src/ui/research/browse.rs",
+  "src/ui/research/dashboard.rs",
+  "src/ui/research/data.rs",
+  "src/ui/research/editor.rs",
+  "src/ui/research/explore/**",
+  "src/ui/research/explore.rs",
+  "src/ui/research/extraction.rs",
+  "src/ui/research/finding.rs",
+  "src/ui/research/gallery_state.rs",
+  "src/ui/research/indexing.rs",
+  "src/ui/research/layout_editor.rs",
+  "src/ui/research/models.rs",
+  "src/ui/research/projection.rs",
+  "src/ui/research/screening.rs",
+  "src/ui/research/starters.rs",
+  "src/ui/research/tests.rs",
+  "src/ui/research/worksheet_tests.rs",
+  "src/ui/research/workspace.rs",
+  "src/ui/research/dashboard/tests.rs",
+]
+
+[[layers]]
+allow = []
+dependency_mode = "opt-in"
+external_allow = ["reference_domain"]
+external_mode = "opt-in"
+name = "desktop-research-metrics"
+paths = [
+  "src/ui/research/dashboard/groups.rs",
+  "src/ui/research/dashboard/transfer.rs",
+]
+
+[[layers]]
+allow           = ["desktop-research-ui"]
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "desktop-research-table"
+paths           = ["src/ui/research/grid.rs"]
+
+[[layers]]
+allow           = ["desktop-research-ui", "desktop-ui", "desktop-research-service"]
+dependency_mode = "opt-in"
+external_allow  = ["gpui", "image"]
+external_mode   = "opt-in"
+name            = "desktop-research-gallery"
+paths           = ["src/ui/research/gallery.rs"]

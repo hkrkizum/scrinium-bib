@@ -38,6 +38,15 @@ impl Position {
         let axis = self.advance.normalize();
         let step = next.origin - self.origin;
         let height = self.em.hypot().max(next.em.hypot());
+        let gap = (step - self.advance).dot(axis);
+        // Never join a wide gutter like an ordinary word space. A jump back
+        // to the top of the next column can also be far off the baseline.
+        if gap > height
+            && (step.cross(axis).abs() <= 0.55 * height
+                || step.dot(self.em.normalize()) < -0.8 * height)
+        {
+            return Some(Glyph('\u{c}', [0; 4]));
+        }
         // Measure across and along the writing direction, including rotated pages.
         // A superscript can rise almost half an em without starting a new line.
         if axis.dot(next.advance.normalize()) < 0.8
@@ -46,9 +55,7 @@ impl Position {
         {
             return Some(Glyph('\n', [0; 4]));
         }
-        let gap = (step - self.advance).dot(axis);
-        // Preserve explicit spaces. A gap larger than typical kerning needs a word
-        // separator, but the empty gutter between table cells is not selectable.
+        // Preserve explicit spaces. A gap larger than typical kerning needs a word separator.
         if pending.is_some() || gap <= 0.13 * height {
             return pending;
         }
@@ -57,12 +64,7 @@ impl Position {
             advance: axis * gap,
             em: self.em,
         };
-        let bounds = if gap > height {
-            [0; 4]
-        } else {
-            space.bounds(viewport).unwrap_or_default()
-        };
-        Some(Glyph(' ', bounds))
+        Some(Glyph(' ', space.bounds(viewport).unwrap_or_default()))
     }
 
     // Advance cells are selectable even for spaces, narrow punctuation and

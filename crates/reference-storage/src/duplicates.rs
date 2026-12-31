@@ -31,17 +31,16 @@ pub struct Evidence {
     pub conflict: bool,
 }
 fn evidence(a: &Bibliography, b: &Bibliography) -> Evidence {
-    let (d1, p1) = identifiers(a);
-    let (d2, p2) = identifiers(b);
-    let disagree = |x: &str, y: &str| !x.is_empty() && !y.is_empty() && x != y;
+    let left = reference_application::identifiers::identity(a);
+    let right = reference_application::identifiers::identity(b);
     Evidence {
-        doi: !d1.is_empty() && d1 == d2,
-        pmid: !p1.is_empty() && p1 == p2,
+        doi: !left.doi.is_empty() && left.doi == right.doi,
+        pmid: !left.pmid.is_empty() && left.pmid == right.pmid,
         title_year: a.year.is_some()
             && a.year == b.year
             && !a.title.trim().is_empty()
             && index::normalized(&a.title) == index::normalized(&b.title),
-        conflict: contradictory(a) || contradictory(b) || disagree(&d1, &d2) || disagree(&p1, &p2),
+        conflict: left.conflicts(&right),
     }
 }
 
@@ -308,6 +307,7 @@ impl SqliteStore {
 
     /// Fill the survivor's gaps, add memberships, reparent PDFs, and trash the
     /// other record without recycling its key or erasing its import history.
+    /// Refuse to discard a report still under review in any research project.
     pub fn merge_duplicate(&mut self, pair: &Pair, keep: ReferenceId) -> Result<Undo> {
         let combined = pair.combined(keep).ok_or(STALE)?;
         let k = usize::from(pair.works[1].id == keep);
@@ -315,6 +315,7 @@ impl SqliteStore {
         let tx = writers::foreground(&mut self.db)?;
         check_schema(&tx, false)?;
         pair.validate(&tx)?;
+        crate::research::ensure_detached(&tx, other)?;
         if pair.links.iter().any(|l| l.trash.is_some())
             || !matches!(
                 replace_in(&tx, &pair.works[k], &combined)?,

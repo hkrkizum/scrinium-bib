@@ -1,0 +1,2611 @@
+{
+  "corpus_sha256": "5923a478d4732591e86dcae51708827fdd088281e50acf4c6a8908db68261487",
+  "tasks": {
+    "short_en": {
+      "n": 18,
+      "candidate_range": [
+        50,
+        50
+      ],
+      "mean_relevant": 3.611,
+      "random_r10": 0.2,
+      "bm25": {
+        "hit1": 0.7222,
+        "r10": 0.7787,
+        "ndcg10": 0.6948
+      },
+      "tfidf": {
+        "hit1": 0.6111,
+        "r10": 0.713,
+        "ndcg10": 0.6132
+      },
+      "lsa": {
+        "hit1": 0.6111,
+        "r10": 0.6833,
+        "ndcg10": 0.6166
+      },
+      "specter2": {
+        "hit1": 0.7778,
+        "r10": 0.8222,
+        "ndcg10": 0.7854
+      },
+      "e5-int8": {
+        "hit1": 0.8889,
+        "r10": 0.8731,
+        "ndcg10": 0.8347
+      },
+      "e5-fp32": {
+        "hit1": 0.8889,
+        "r10": 0.8759,
+        "ndcg10": 0.8421
+      },
+      "rrf-specter2": {
+        "hit1": 0.8333,
+        "r10": 0.85,
+        "ndcg10": 0.8144
+      },
+      "rrf-e5-int8": {
+        "hit1": 0.8333,
+        "r10": 0.8833,
+        "ndcg10": 0.8381
+      },
+      "e5-base-fp32": {
+        "hit1": 0.8889,
+        "r10": 0.9417,
+        "ndcg10": 0.8979
+      },
+      "e5-base-int8": {
+        "hit1": 0.8333,
+        "r10": 0.8694,
+        "ndcg10": 0.8287
+      },
+      "rrf-e5-fp32": {
+        "hit1": 0.9444,
+        "r10": 0.8944,
+        "ndcg10": 0.8704
+      },
+      "rrf-e5-base-fp32": {
+        "hit1": 0.8333,
+        "r10": 0.8944,
+        "ndcg10": 0.8513
+      },
+      "rrf-e5-base-int8": {
+        "hit1": 0.8889,
+        "r10": 0.8833,
+        "ndcg10": 0.8384
+      }
+    },
+    "short_ja": {
+      "n": 18,
+      "candidate_range": [
+        50,
+        50
+      ],
+      "mean_relevant": 3.611,
+      "random_r10": 0.2,
+      "bm25": {
+        "hit1": 0,
+        "r10": 0.0,
+        "ndcg10": 0.0
+      },
+      "tfidf": {
+        "hit1": 0,
+        "r10": 0.0,
+        "ndcg10": 0.0
+      },
+      "lsa": {
+        "hit1": 0,
+        "r10": 0.0,
+        "ndcg10": 0.0
+      },
+      "specter2": {
+        "hit1": 0,
+        "r10": 0.1435,
+        "ndcg10": 0.073
+      },
+      "e5-int8": {
+        "hit1": 0.6111,
+        "r10": 0.8,
+        "ndcg10": 0.6742
+      },
+      "e5-fp32": {
+        "hit1": 0.7778,
+        "r10": 0.8759,
+        "ndcg10": 0.76
+      },
+      "rrf-specter2": {
+        "hit1": 0,
+        "r10": 0.1435,
+        "ndcg10": 0.073
+      },
+      "rrf-e5-int8": {
+        "hit1": 0.6111,
+        "r10": 0.8,
+        "ndcg10": 0.6742
+      },
+      "e5-base-fp32": {
+        "hit1": 0.7778,
+        "r10": 0.8824,
+        "ndcg10": 0.7838
+      },
+      "e5-base-int8": {
+        "hit1": 0.6667,
+        "r10": 0.7602,
+        "ndcg10": 0.6673
+      },
+      "rrf-e5-fp32": {
+        "hit1": 0.7778,
+        "r10": 0.8759,
+        "ndcg10": 0.76
+      },
+      "rrf-e5-base-fp32": {
+        "hit1": 0.7778,
+        "r10": 0.8824,
+        "ndcg10": 0.7838
+      },
+      "rrf-e5-base-int8": {
+        "hit1": 0.6667,
+        "r10": 0.7602,
+        "ndcg10": 0.6673
+      }
+    },
+    "related": {
+      "n": 62,
+      "candidate_range": [
+        49,
+        49
+      ],
+      "mean_relevant": 3.032,
+      "random_r10": 0.2041,
+      "bm25": {
+        "hit1": 0.3387,
+        "r10": 0.6374,
+        "ndcg10": 0.4808
+      },
+      "tfidf": {
+        "hit1": 0.4032,
+        "r10": 0.5877,
+        "ndcg10": 0.46
+      },
+      "lsa": {
+        "hit1": 0.3871,
+        "r10": 0.6383,
+        "ndcg10": 0.4809
+      },
+      "specter2": {
+        "hit1": 0.5484,
+        "r10": 0.8135,
+        "ndcg10": 0.6728
+      },
+      "e5-int8": {
+        "hit1": 0.4839,
+        "r10": 0.7981,
+        "ndcg10": 0.6412
+      },
+      "e5-fp32": {
+        "hit1": 0.4839,
+        "r10": 0.806,
+        "ndcg10": 0.6308
+      },
+      "rrf-specter2": {
+        "hit1": 0.629,
+        "r10": 0.8248,
+        "ndcg10": 0.6746
+      },
+      "rrf-e5-int8": {
+        "hit1": 0.4516,
+        "r10": 0.756,
+        "ndcg10": 0.6004
+      },
+      "e5-base-fp32": {
+        "hit1": 0.6452,
+        "r10": 0.7813,
+        "ndcg10": 0.6712
+      },
+      "e5-base-int8": {
+        "hit1": 0.5806,
+        "r10": 0.7668,
+        "ndcg10": 0.6251
+      },
+      "rrf-e5-fp32": {
+        "hit1": 0.4355,
+        "r10": 0.7581,
+        "ndcg10": 0.599
+      },
+      "rrf-e5-base-fp32": {
+        "hit1": 0.5645,
+        "r10": 0.7712,
+        "ndcg10": 0.635
+      },
+      "rrf-e5-base-int8": {
+        "hit1": 0.5484,
+        "r10": 0.7426,
+        "ndcg10": 0.6069
+      }
+    },
+    "descriptor": {
+      "n": 97,
+      "candidate_range": [
+        44,
+        49
+      ],
+      "mean_relevant": 3.691,
+      "random_r10": 0.2106,
+      "bm25": {
+        "hit1": 0.3918,
+        "r10": 0.5262,
+        "ndcg10": 0.409
+      },
+      "tfidf": {
+        "hit1": 0.4227,
+        "r10": 0.514,
+        "ndcg10": 0.4252
+      },
+      "lsa": {
+        "hit1": 0.433,
+        "r10": 0.5524,
+        "ndcg10": 0.447
+      },
+      "specter2": {
+        "hit1": 0.3299,
+        "r10": 0.4622,
+        "ndcg10": 0.3657
+      },
+      "e5-int8": {
+        "hit1": 0.3299,
+        "r10": 0.4996,
+        "ndcg10": 0.3891
+      },
+      "e5-fp32": {
+        "hit1": 0.3402,
+        "r10": 0.5281,
+        "ndcg10": 0.4093
+      },
+      "rrf-specter2": {
+        "hit1": 0.433,
+        "r10": 0.543,
+        "ndcg10": 0.4444
+      },
+      "rrf-e5-int8": {
+        "hit1": 0.3505,
+        "r10": 0.545,
+        "ndcg10": 0.4229
+      },
+      "e5-base-fp32": {
+        "hit1": 0.3196,
+        "r10": 0.4788,
+        "ndcg10": 0.3889
+      },
+      "e5-base-int8": {
+        "hit1": 0.2371,
+        "r10": 0.5042,
+        "ndcg10": 0.363
+      },
+      "rrf-e5-fp32": {
+        "hit1": 0.3608,
+        "r10": 0.5634,
+        "ndcg10": 0.4293
+      },
+      "rrf-e5-base-fp32": {
+        "hit1": 0.3608,
+        "r10": 0.5525,
+        "ndcg10": 0.4258
+      },
+      "rrf-e5-base-int8": {
+        "hit1": 0.3505,
+        "r10": 0.5531,
+        "ndcg10": 0.4197
+      }
+    },
+    "field": {
+      "n": 150,
+      "candidate_range": [
+        149,
+        149
+      ],
+      "mean_relevant": 49,
+      "random_r10": 0.0671,
+      "bm25": {
+        "hit1": 0.9067,
+        "r10": 0.1657,
+        "ndcg10": 0.8316
+      },
+      "tfidf": {
+        "hit1": 0.8067,
+        "r10": 0.1532,
+        "ndcg10": 0.7593
+      },
+      "lsa": {
+        "hit1": 0.76,
+        "r10": 0.1454,
+        "ndcg10": 0.7287
+      },
+      "specter2": {
+        "hit1": 0.9133,
+        "r10": 0.1762,
+        "ndcg10": 0.8765
+      },
+      "e5-int8": {
+        "hit1": 0.92,
+        "r10": 0.1765,
+        "ndcg10": 0.8805
+      },
+      "e5-fp32": {
+        "hit1": 0.9067,
+        "r10": 0.1773,
+        "ndcg10": 0.88
+      },
+      "rrf-specter2": {
+        "hit1": 0.9467,
+        "r10": 0.1756,
+        "ndcg10": 0.8787
+      },
+      "rrf-e5-int8": {
+        "hit1": 0.9267,
+        "r10": 0.1739,
+        "ndcg10": 0.8683
+      },
+      "e5-base-fp32": {
+        "hit1": 0.9467,
+        "r10": 0.179,
+        "ndcg10": 0.8933
+      },
+      "e5-base-int8": {
+        "hit1": 0.92,
+        "r10": 0.174,
+        "ndcg10": 0.8677
+      },
+      "rrf-e5-fp32": {
+        "hit1": 0.9333,
+        "r10": 0.1747,
+        "ndcg10": 0.8715
+      },
+      "rrf-e5-base-fp32": {
+        "hit1": 0.94,
+        "r10": 0.1754,
+        "ndcg10": 0.8786
+      },
+      "rrf-e5-base-int8": {
+        "hit1": 0.96,
+        "r10": 0.1743,
+        "ndcg10": 0.8767
+      }
+    }
+  },
+  "per_field": {
+    "short_en": {
+      "exercise": {
+        "n": 6,
+        "candidate_range": [
+          50,
+          50
+        ],
+        "mean_relevant": 3.667,
+        "random_r10": 0.2,
+        "bm25": {
+          "hit1": 0.6667,
+          "r10": 0.725,
+          "ndcg10": 0.6956
+        },
+        "tfidf": {
+          "hit1": 0.6667,
+          "r10": 0.6583,
+          "ndcg10": 0.5803
+        },
+        "lsa": {
+          "hit1": 0.6667,
+          "r10": 0.625,
+          "ndcg10": 0.5873
+        },
+        "specter2": {
+          "hit1": 0.5,
+          "r10": 0.6583,
+          "ndcg10": 0.5887
+        },
+        "e5-int8": {
+          "hit1": 0.8333,
+          "r10": 0.7278,
+          "ndcg10": 0.6855
+        },
+        "e5-fp32": {
+          "hit1": 0.8333,
+          "r10": 0.7694,
+          "ndcg10": 0.7382
+        },
+        "rrf-specter2": {
+          "hit1": 0.6667,
+          "r10": 0.6917,
+          "ndcg10": 0.6733
+        },
+        "rrf-e5-int8": {
+          "hit1": 0.8333,
+          "r10": 0.7917,
+          "ndcg10": 0.7712
+        },
+        "e5-base-fp32": {
+          "hit1": 0.8333,
+          "r10": 0.9,
+          "ndcg10": 0.8318
+        },
+        "e5-base-int8": {
+          "hit1": 0.8333,
+          "r10": 0.7583,
+          "ndcg10": 0.7243
+        },
+        "rrf-e5-fp32": {
+          "hit1": 0.8333,
+          "r10": 0.825,
+          "ndcg10": 0.8121
+        },
+        "rrf-e5-base-fp32": {
+          "hit1": 0.8333,
+          "r10": 0.8333,
+          "ndcg10": 0.806
+        },
+        "rrf-e5-base-int8": {
+          "hit1": 0.8333,
+          "r10": 0.8,
+          "ndcg10": 0.7767
+        }
+      },
+      "machine_learning": {
+        "n": 6,
+        "candidate_range": [
+          50,
+          50
+        ],
+        "mean_relevant": 3.167,
+        "random_r10": 0.2,
+        "bm25": {
+          "hit1": 0.8333,
+          "r10": 0.8361,
+          "ndcg10": 0.7015
+        },
+        "tfidf": {
+          "hit1": 0.5,
+          "r10": 0.7806,
+          "ndcg10": 0.6236
+        },
+        "lsa": {
+          "hit1": 0.5,
+          "r10": 0.6833,
+          "ndcg10": 0.5721
+        },
+        "specter2": {
+          "hit1": 0.8333,
+          "r10": 1.0,
+          "ndcg10": 0.9185
+        },
+        "e5-int8": {
+          "hit1": 0.8333,
+          "r10": 1.0,
+          "ndcg10": 0.9289
+        },
+        "e5-fp32": {
+          "hit1": 0.8333,
+          "r10": 0.9667,
+          "ndcg10": 0.9139
+        },
+        "rrf-specter2": {
+          "hit1": 1,
+          "r10": 0.9667,
+          "ndcg10": 0.9406
+        },
+        "rrf-e5-int8": {
+          "hit1": 0.8333,
+          "r10": 0.9667,
+          "ndcg10": 0.8959
+        },
+        "e5-base-fp32": {
+          "hit1": 1,
+          "r10": 0.9583,
+          "ndcg10": 0.9629
+        },
+        "e5-base-int8": {
+          "hit1": 0.8333,
+          "r10": 0.9583,
+          "ndcg10": 0.9119
+        },
+        "rrf-e5-fp32": {
+          "hit1": 1,
+          "r10": 0.9667,
+          "ndcg10": 0.9209
+        },
+        "rrf-e5-base-fp32": {
+          "hit1": 0.8333,
+          "r10": 0.9583,
+          "ndcg10": 0.8936
+        },
+        "rrf-e5-base-int8": {
+          "hit1": 0.8333,
+          "r10": 0.9583,
+          "ndcg10": 0.8814
+        }
+      },
+      "psychiatry": {
+        "n": 6,
+        "candidate_range": [
+          50,
+          50
+        ],
+        "mean_relevant": 4,
+        "random_r10": 0.2,
+        "bm25": {
+          "hit1": 0.6667,
+          "r10": 0.775,
+          "ndcg10": 0.6873
+        },
+        "tfidf": {
+          "hit1": 0.6667,
+          "r10": 0.7,
+          "ndcg10": 0.6358
+        },
+        "lsa": {
+          "hit1": 0.6667,
+          "r10": 0.7417,
+          "ndcg10": 0.6904
+        },
+        "specter2": {
+          "hit1": 1,
+          "r10": 0.8083,
+          "ndcg10": 0.849
+        },
+        "e5-int8": {
+          "hit1": 1,
+          "r10": 0.8917,
+          "ndcg10": 0.8896
+        },
+        "e5-fp32": {
+          "hit1": 1,
+          "r10": 0.8917,
+          "ndcg10": 0.8743
+        },
+        "rrf-specter2": {
+          "hit1": 0.8333,
+          "r10": 0.8917,
+          "ndcg10": 0.8295
+        },
+        "rrf-e5-int8": {
+          "hit1": 0.8333,
+          "r10": 0.8917,
+          "ndcg10": 0.8473
+        },
+        "e5-base-fp32": {
+          "hit1": 0.8333,
+          "r10": 0.9667,
+          "ndcg10": 0.899
+        },
+        "e5-base-int8": {
+          "hit1": 0.8333,
+          "r10": 0.8917,
+          "ndcg10": 0.8497
+        },
+        "rrf-e5-fp32": {
+          "hit1": 1,
+          "r10": 0.8917,
+          "ndcg10": 0.8781
+        },
+        "rrf-e5-base-fp32": {
+          "hit1": 0.8333,
+          "r10": 0.8917,
+          "ndcg10": 0.8542
+        },
+        "rrf-e5-base-int8": {
+          "hit1": 1,
+          "r10": 0.8917,
+          "ndcg10": 0.8572
+        }
+      }
+    },
+    "short_ja": {
+      "exercise": {
+        "n": 6,
+        "candidate_range": [
+          50,
+          50
+        ],
+        "mean_relevant": 3.667,
+        "random_r10": 0.2,
+        "bm25": {
+          "hit1": 0,
+          "r10": 0.0,
+          "ndcg10": 0.0
+        },
+        "tfidf": {
+          "hit1": 0,
+          "r10": 0.0,
+          "ndcg10": 0.0
+        },
+        "lsa": {
+          "hit1": 0,
+          "r10": 0.0,
+          "ndcg10": 0.0
+        },
+        "specter2": {
+          "hit1": 0,
+          "r10": 0.2222,
+          "ndcg10": 0.1099
+        },
+        "e5-int8": {
+          "hit1": 0.3333,
+          "r10": 0.6139,
+          "ndcg10": 0.4579
+        },
+        "e5-fp32": {
+          "hit1": 0.5,
+          "r10": 0.7444,
+          "ndcg10": 0.5668
+        },
+        "rrf-specter2": {
+          "hit1": 0,
+          "r10": 0.2222,
+          "ndcg10": 0.1099
+        },
+        "rrf-e5-int8": {
+          "hit1": 0.3333,
+          "r10": 0.6139,
+          "ndcg10": 0.4579
+        },
+        "e5-base-fp32": {
+          "hit1": 0.5,
+          "r10": 0.7778,
+          "ndcg10": 0.625
+        },
+        "e5-base-int8": {
+          "hit1": 0.3333,
+          "r10": 0.5361,
+          "ndcg10": 0.3966
+        },
+        "rrf-e5-fp32": {
+          "hit1": 0.5,
+          "r10": 0.7444,
+          "ndcg10": 0.5668
+        },
+        "rrf-e5-base-fp32": {
+          "hit1": 0.5,
+          "r10": 0.7778,
+          "ndcg10": 0.625
+        },
+        "rrf-e5-base-int8": {
+          "hit1": 0.3333,
+          "r10": 0.5361,
+          "ndcg10": 0.3966
+        }
+      },
+      "machine_learning": {
+        "n": 6,
+        "candidate_range": [
+          50,
+          50
+        ],
+        "mean_relevant": 3.167,
+        "random_r10": 0.2,
+        "bm25": {
+          "hit1": 0,
+          "r10": 0.0,
+          "ndcg10": 0.0
+        },
+        "tfidf": {
+          "hit1": 0,
+          "r10": 0.0,
+          "ndcg10": 0.0
+        },
+        "lsa": {
+          "hit1": 0,
+          "r10": 0.0,
+          "ndcg10": 0.0
+        },
+        "specter2": {
+          "hit1": 0,
+          "r10": 0.1111,
+          "ndcg10": 0.067
+        },
+        "e5-int8": {
+          "hit1": 0.8333,
+          "r10": 0.9028,
+          "ndcg10": 0.7907
+        },
+        "e5-fp32": {
+          "hit1": 1,
+          "r10": 1.0,
+          "ndcg10": 0.9023
+        },
+        "rrf-specter2": {
+          "hit1": 0,
+          "r10": 0.1111,
+          "ndcg10": 0.067
+        },
+        "rrf-e5-int8": {
+          "hit1": 0.8333,
+          "r10": 0.9028,
+          "ndcg10": 0.7907
+        },
+        "e5-base-fp32": {
+          "hit1": 0.8333,
+          "r10": 0.925,
+          "ndcg10": 0.8487
+        },
+        "e5-base-int8": {
+          "hit1": 0.8333,
+          "r10": 0.9167,
+          "ndcg10": 0.8241
+        },
+        "rrf-e5-fp32": {
+          "hit1": 1,
+          "r10": 1.0,
+          "ndcg10": 0.9023
+        },
+        "rrf-e5-base-fp32": {
+          "hit1": 0.8333,
+          "r10": 0.925,
+          "ndcg10": 0.8487
+        },
+        "rrf-e5-base-int8": {
+          "hit1": 0.8333,
+          "r10": 0.9167,
+          "ndcg10": 0.8241
+        }
+      },
+      "psychiatry": {
+        "n": 6,
+        "candidate_range": [
+          50,
+          50
+        ],
+        "mean_relevant": 4,
+        "random_r10": 0.2,
+        "bm25": {
+          "hit1": 0,
+          "r10": 0.0,
+          "ndcg10": 0.0
+        },
+        "tfidf": {
+          "hit1": 0,
+          "r10": 0.0,
+          "ndcg10": 0.0
+        },
+        "lsa": {
+          "hit1": 0,
+          "r10": 0.0,
+          "ndcg10": 0.0
+        },
+        "specter2": {
+          "hit1": 0,
+          "r10": 0.0972,
+          "ndcg10": 0.0422
+        },
+        "e5-int8": {
+          "hit1": 0.6667,
+          "r10": 0.8833,
+          "ndcg10": 0.7739
+        },
+        "e5-fp32": {
+          "hit1": 0.8333,
+          "r10": 0.8833,
+          "ndcg10": 0.8108
+        },
+        "rrf-specter2": {
+          "hit1": 0,
+          "r10": 0.0972,
+          "ndcg10": 0.0422
+        },
+        "rrf-e5-int8": {
+          "hit1": 0.6667,
+          "r10": 0.8833,
+          "ndcg10": 0.7739
+        },
+        "e5-base-fp32": {
+          "hit1": 1,
+          "r10": 0.9444,
+          "ndcg10": 0.8775
+        },
+        "e5-base-int8": {
+          "hit1": 0.8333,
+          "r10": 0.8278,
+          "ndcg10": 0.7812
+        },
+        "rrf-e5-fp32": {
+          "hit1": 0.8333,
+          "r10": 0.8833,
+          "ndcg10": 0.8108
+        },
+        "rrf-e5-base-fp32": {
+          "hit1": 1,
+          "r10": 0.9444,
+          "ndcg10": 0.8775
+        },
+        "rrf-e5-base-int8": {
+          "hit1": 0.8333,
+          "r10": 0.8278,
+          "ndcg10": 0.7812
+        }
+      }
+    },
+    "related": {
+      "exercise": {
+        "n": 20,
+        "candidate_range": [
+          49,
+          49
+        ],
+        "mean_relevant": 3.3,
+        "random_r10": 0.2041,
+        "bm25": {
+          "hit1": 0.25,
+          "r10": 0.6568,
+          "ndcg10": 0.4537
+        },
+        "tfidf": {
+          "hit1": 0.35,
+          "r10": 0.5622,
+          "ndcg10": 0.4523
+        },
+        "lsa": {
+          "hit1": 0.45,
+          "r10": 0.6932,
+          "ndcg10": 0.5573
+        },
+        "specter2": {
+          "hit1": 0.55,
+          "r10": 0.711,
+          "ndcg10": 0.6233
+        },
+        "e5-int8": {
+          "hit1": 0.35,
+          "r10": 0.6789,
+          "ndcg10": 0.5454
+        },
+        "e5-fp32": {
+          "hit1": 0.35,
+          "r10": 0.7473,
+          "ndcg10": 0.5668
+        },
+        "rrf-specter2": {
+          "hit1": 0.45,
+          "r10": 0.7235,
+          "ndcg10": 0.5953
+        },
+        "rrf-e5-int8": {
+          "hit1": 0.25,
+          "r10": 0.6622,
+          "ndcg10": 0.5172
+        },
+        "e5-base-fp32": {
+          "hit1": 0.6,
+          "r10": 0.7351,
+          "ndcg10": 0.6278
+        },
+        "e5-base-int8": {
+          "hit1": 0.35,
+          "r10": 0.6705,
+          "ndcg10": 0.5123
+        },
+        "rrf-e5-fp32": {
+          "hit1": 0.25,
+          "r10": 0.7018,
+          "ndcg10": 0.5413
+        },
+        "rrf-e5-base-fp32": {
+          "hit1": 0.45,
+          "r10": 0.6842,
+          "ndcg10": 0.5719
+        },
+        "rrf-e5-base-int8": {
+          "hit1": 0.4,
+          "r10": 0.6705,
+          "ndcg10": 0.5198
+        }
+      },
+      "machine_learning": {
+        "n": 19,
+        "candidate_range": [
+          49,
+          49
+        ],
+        "mean_relevant": 2.526,
+        "random_r10": 0.2041,
+        "bm25": {
+          "hit1": 0.3158,
+          "r10": 0.557,
+          "ndcg10": 0.4081
+        },
+        "tfidf": {
+          "hit1": 0.3158,
+          "r10": 0.4912,
+          "ndcg10": 0.3571
+        },
+        "lsa": {
+          "hit1": 0.2632,
+          "r10": 0.557,
+          "ndcg10": 0.3469
+        },
+        "specter2": {
+          "hit1": 0.4211,
+          "r10": 0.9474,
+          "ndcg10": 0.7057
+        },
+        "e5-int8": {
+          "hit1": 0.4211,
+          "r10": 0.8553,
+          "ndcg10": 0.632
+        },
+        "e5-fp32": {
+          "hit1": 0.4737,
+          "r10": 0.8158,
+          "ndcg10": 0.6027
+        },
+        "rrf-specter2": {
+          "hit1": 0.6842,
+          "r10": 0.9211,
+          "ndcg10": 0.6974
+        },
+        "rrf-e5-int8": {
+          "hit1": 0.4211,
+          "r10": 0.8026,
+          "ndcg10": 0.5778
+        },
+        "e5-base-fp32": {
+          "hit1": 0.5263,
+          "r10": 0.7895,
+          "ndcg10": 0.6219
+        },
+        "e5-base-int8": {
+          "hit1": 0.6316,
+          "r10": 0.8377,
+          "ndcg10": 0.665
+        },
+        "rrf-e5-fp32": {
+          "hit1": 0.4211,
+          "r10": 0.7325,
+          "ndcg10": 0.5477
+        },
+        "rrf-e5-base-fp32": {
+          "hit1": 0.5263,
+          "r10": 0.7895,
+          "ndcg10": 0.5981
+        },
+        "rrf-e5-base-int8": {
+          "hit1": 0.5263,
+          "r10": 0.7763,
+          "ndcg10": 0.5968
+        }
+      },
+      "psychiatry": {
+        "n": 23,
+        "candidate_range": [
+          49,
+          49
+        ],
+        "mean_relevant": 3.217,
+        "random_r10": 0.2041,
+        "bm25": {
+          "hit1": 0.4348,
+          "r10": 0.6869,
+          "ndcg10": 0.5645
+        },
+        "tfidf": {
+          "hit1": 0.5217,
+          "r10": 0.6894,
+          "ndcg10": 0.5516
+        },
+        "lsa": {
+          "hit1": 0.4348,
+          "r10": 0.6579,
+          "ndcg10": 0.5251
+        },
+        "specter2": {
+          "hit1": 0.6522,
+          "r10": 0.7919,
+          "ndcg10": 0.6886
+        },
+        "e5-int8": {
+          "hit1": 0.6522,
+          "r10": 0.8546,
+          "ndcg10": 0.7321
+        },
+        "e5-fp32": {
+          "hit1": 0.6087,
+          "r10": 0.8489,
+          "ndcg10": 0.7098
+        },
+        "rrf-specter2": {
+          "hit1": 0.7391,
+          "r10": 0.8333,
+          "ndcg10": 0.7248
+        },
+        "rrf-e5-int8": {
+          "hit1": 0.6522,
+          "r10": 0.7992,
+          "ndcg10": 0.6914
+        },
+        "e5-base-fp32": {
+          "hit1": 0.7826,
+          "r10": 0.8147,
+          "ndcg10": 0.7496
+        },
+        "e5-base-int8": {
+          "hit1": 0.7391,
+          "r10": 0.7919,
+          "ndcg10": 0.6901
+        },
+        "rrf-e5-fp32": {
+          "hit1": 0.6087,
+          "r10": 0.8282,
+          "ndcg10": 0.6917
+        },
+        "rrf-e5-base-fp32": {
+          "hit1": 0.6957,
+          "r10": 0.8318,
+          "ndcg10": 0.7202
+        },
+        "rrf-e5-base-int8": {
+          "hit1": 0.6957,
+          "r10": 0.7774,
+          "ndcg10": 0.6912
+        }
+      }
+    },
+    "descriptor": {
+      "exercise": {
+        "n": 39,
+        "candidate_range": [
+          48,
+          48
+        ],
+        "mean_relevant": 4.718,
+        "random_r10": 0.2083,
+        "bm25": {
+          "hit1": 0.3333,
+          "r10": 0.4284,
+          "ndcg10": 0.3297
+        },
+        "tfidf": {
+          "hit1": 0.3077,
+          "r10": 0.3941,
+          "ndcg10": 0.3161
+        },
+        "lsa": {
+          "hit1": 0.359,
+          "r10": 0.4252,
+          "ndcg10": 0.3491
+        },
+        "specter2": {
+          "hit1": 0.3077,
+          "r10": 0.3488,
+          "ndcg10": 0.3088
+        },
+        "e5-int8": {
+          "hit1": 0.359,
+          "r10": 0.3839,
+          "ndcg10": 0.3355
+        },
+        "e5-fp32": {
+          "hit1": 0.359,
+          "r10": 0.4587,
+          "ndcg10": 0.3765
+        },
+        "rrf-specter2": {
+          "hit1": 0.3333,
+          "r10": 0.4213,
+          "ndcg10": 0.3566
+        },
+        "rrf-e5-int8": {
+          "hit1": 0.3077,
+          "r10": 0.4217,
+          "ndcg10": 0.341
+        },
+        "e5-base-fp32": {
+          "hit1": 0.359,
+          "r10": 0.3948,
+          "ndcg10": 0.3427
+        },
+        "e5-base-int8": {
+          "hit1": 0.2821,
+          "r10": 0.38,
+          "ndcg10": 0.3085
+        },
+        "rrf-e5-fp32": {
+          "hit1": 0.2821,
+          "r10": 0.4947,
+          "ndcg10": 0.3692
+        },
+        "rrf-e5-base-fp32": {
+          "hit1": 0.3077,
+          "r10": 0.4363,
+          "ndcg10": 0.3372
+        },
+        "rrf-e5-base-int8": {
+          "hit1": 0.2564,
+          "r10": 0.4564,
+          "ndcg10": 0.326
+        }
+      },
+      "machine_learning": {
+        "n": 20,
+        "candidate_range": [
+          44,
+          44
+        ],
+        "mean_relevant": 2.2,
+        "random_r10": 0.2273,
+        "bm25": {
+          "hit1": 0.4,
+          "r10": 0.505,
+          "ndcg10": 0.4379
+        },
+        "tfidf": {
+          "hit1": 0.45,
+          "r10": 0.5517,
+          "ndcg10": 0.4641
+        },
+        "lsa": {
+          "hit1": 0.5,
+          "r10": 0.63,
+          "ndcg10": 0.5166
+        },
+        "specter2": {
+          "hit1": 0.35,
+          "r10": 0.6617,
+          "ndcg10": 0.4609
+        },
+        "e5-int8": {
+          "hit1": 0.35,
+          "r10": 0.615,
+          "ndcg10": 0.4592
+        },
+        "e5-fp32": {
+          "hit1": 0.45,
+          "r10": 0.63,
+          "ndcg10": 0.5081
+        },
+        "rrf-specter2": {
+          "hit1": 0.5,
+          "r10": 0.645,
+          "ndcg10": 0.5341
+        },
+        "rrf-e5-int8": {
+          "hit1": 0.35,
+          "r10": 0.63,
+          "ndcg10": 0.4899
+        },
+        "e5-base-fp32": {
+          "hit1": 0.3,
+          "r10": 0.53,
+          "ndcg10": 0.4289
+        },
+        "e5-base-int8": {
+          "hit1": 0.25,
+          "r10": 0.63,
+          "ndcg10": 0.4378
+        },
+        "rrf-e5-fp32": {
+          "hit1": 0.4,
+          "r10": 0.6133,
+          "ndcg10": 0.489
+        },
+        "rrf-e5-base-fp32": {
+          "hit1": 0.4,
+          "r10": 0.5883,
+          "ndcg10": 0.474
+        },
+        "rrf-e5-base-int8": {
+          "hit1": 0.35,
+          "r10": 0.5967,
+          "ndcg10": 0.4717
+        }
+      },
+      "psychiatry": {
+        "n": 38,
+        "candidate_range": [
+          49,
+          49
+        ],
+        "mean_relevant": 3.421,
+        "random_r10": 0.2041,
+        "bm25": {
+          "hit1": 0.4474,
+          "r10": 0.6378,
+          "ndcg10": 0.4751
+        },
+        "tfidf": {
+          "hit1": 0.5263,
+          "r10": 0.6172,
+          "ndcg10": 0.5167
+        },
+        "lsa": {
+          "hit1": 0.4737,
+          "r10": 0.642,
+          "ndcg10": 0.511
+        },
+        "specter2": {
+          "hit1": 0.3421,
+          "r10": 0.4734,
+          "ndcg10": 0.3741
+        },
+        "e5-int8": {
+          "hit1": 0.2895,
+          "r10": 0.5577,
+          "ndcg10": 0.4072
+        },
+        "e5-fp32": {
+          "hit1": 0.2632,
+          "r10": 0.5456,
+          "ndcg10": 0.3909
+        },
+        "rrf-specter2": {
+          "hit1": 0.5,
+          "r10": 0.6141,
+          "ndcg10": 0.4874
+        },
+        "rrf-e5-int8": {
+          "hit1": 0.3947,
+          "r10": 0.6268,
+          "ndcg10": 0.4717
+        },
+        "e5-base-fp32": {
+          "hit1": 0.2895,
+          "r10": 0.5382,
+          "ndcg10": 0.4152
+        },
+        "e5-base-int8": {
+          "hit1": 0.1842,
+          "r10": 0.5655,
+          "ndcg10": 0.3797
+        },
+        "rrf-e5-fp32": {
+          "hit1": 0.4211,
+          "r10": 0.6077,
+          "ndcg10": 0.4595
+        },
+        "rrf-e5-base-fp32": {
+          "hit1": 0.3947,
+          "r10": 0.6529,
+          "ndcg10": 0.4913
+        },
+        "rrf-e5-base-int8": {
+          "hit1": 0.4474,
+          "r10": 0.6295,
+          "ndcg10": 0.4885
+        }
+      }
+    },
+    "field": {
+      "exercise": {
+        "n": 50,
+        "candidate_range": [
+          149,
+          149
+        ],
+        "mean_relevant": 49,
+        "random_r10": 0.0671,
+        "bm25": {
+          "hit1": 0.96,
+          "r10": 0.18,
+          "ndcg10": 0.8985
+        },
+        "tfidf": {
+          "hit1": 0.88,
+          "r10": 0.1763,
+          "ndcg10": 0.8662
+        },
+        "lsa": {
+          "hit1": 0.8,
+          "r10": 0.1624,
+          "ndcg10": 0.8047
+        },
+        "specter2": {
+          "hit1": 0.96,
+          "r10": 0.1927,
+          "ndcg10": 0.9499
+        },
+        "e5-int8": {
+          "hit1": 1,
+          "r10": 0.1971,
+          "ndcg10": 0.9727
+        },
+        "e5-fp32": {
+          "hit1": 0.98,
+          "r10": 0.1976,
+          "ndcg10": 0.9696
+        },
+        "rrf-specter2": {
+          "hit1": 0.98,
+          "r10": 0.1878,
+          "ndcg10": 0.934
+        },
+        "rrf-e5-int8": {
+          "hit1": 1,
+          "r10": 0.1898,
+          "ndcg10": 0.9465
+        },
+        "e5-base-fp32": {
+          "hit1": 1,
+          "r10": 0.1947,
+          "ndcg10": 0.9645
+        },
+        "e5-base-int8": {
+          "hit1": 1,
+          "r10": 0.1959,
+          "ndcg10": 0.967
+        },
+        "rrf-e5-fp32": {
+          "hit1": 0.98,
+          "r10": 0.1886,
+          "ndcg10": 0.9379
+        },
+        "rrf-e5-base-fp32": {
+          "hit1": 0.96,
+          "r10": 0.1886,
+          "ndcg10": 0.9388
+        },
+        "rrf-e5-base-int8": {
+          "hit1": 0.98,
+          "r10": 0.1906,
+          "ndcg10": 0.9462
+        }
+      },
+      "machine_learning": {
+        "n": 50,
+        "candidate_range": [
+          149,
+          149
+        ],
+        "mean_relevant": 49,
+        "random_r10": 0.0671,
+        "bm25": {
+          "hit1": 0.92,
+          "r10": 0.1747,
+          "ndcg10": 0.8697
+        },
+        "tfidf": {
+          "hit1": 0.74,
+          "r10": 0.162,
+          "ndcg10": 0.7832
+        },
+        "lsa": {
+          "hit1": 0.76,
+          "r10": 0.1588,
+          "ndcg10": 0.7837
+        },
+        "specter2": {
+          "hit1": 0.92,
+          "r10": 0.1722,
+          "ndcg10": 0.86
+        },
+        "e5-int8": {
+          "hit1": 0.88,
+          "r10": 0.1759,
+          "ndcg10": 0.871
+        },
+        "e5-fp32": {
+          "hit1": 0.88,
+          "r10": 0.1763,
+          "ndcg10": 0.8729
+        },
+        "rrf-specter2": {
+          "hit1": 0.94,
+          "r10": 0.1796,
+          "ndcg10": 0.8879
+        },
+        "rrf-e5-int8": {
+          "hit1": 0.88,
+          "r10": 0.178,
+          "ndcg10": 0.876
+        },
+        "e5-base-fp32": {
+          "hit1": 0.94,
+          "r10": 0.1669,
+          "ndcg10": 0.8438
+        },
+        "e5-base-int8": {
+          "hit1": 0.84,
+          "r10": 0.1555,
+          "ndcg10": 0.784
+        },
+        "rrf-e5-fp32": {
+          "hit1": 0.94,
+          "r10": 0.1808,
+          "ndcg10": 0.8917
+        },
+        "rrf-e5-base-fp32": {
+          "hit1": 0.92,
+          "r10": 0.1751,
+          "ndcg10": 0.8714
+        },
+        "rrf-e5-base-int8": {
+          "hit1": 0.92,
+          "r10": 0.1718,
+          "ndcg10": 0.8578
+        }
+      },
+      "psychiatry": {
+        "n": 50,
+        "candidate_range": [
+          149,
+          149
+        ],
+        "mean_relevant": 49,
+        "random_r10": 0.0671,
+        "bm25": {
+          "hit1": 0.84,
+          "r10": 0.1424,
+          "ndcg10": 0.7266
+        },
+        "tfidf": {
+          "hit1": 0.8,
+          "r10": 0.1212,
+          "ndcg10": 0.6286
+        },
+        "lsa": {
+          "hit1": 0.72,
+          "r10": 0.1151,
+          "ndcg10": 0.5977
+        },
+        "specter2": {
+          "hit1": 0.86,
+          "r10": 0.1637,
+          "ndcg10": 0.8196
+        },
+        "e5-int8": {
+          "hit1": 0.88,
+          "r10": 0.1563,
+          "ndcg10": 0.7976
+        },
+        "e5-fp32": {
+          "hit1": 0.86,
+          "r10": 0.158,
+          "ndcg10": 0.7975
+        },
+        "rrf-specter2": {
+          "hit1": 0.92,
+          "r10": 0.1596,
+          "ndcg10": 0.8143
+        },
+        "rrf-e5-int8": {
+          "hit1": 0.9,
+          "r10": 0.1539,
+          "ndcg10": 0.7822
+        },
+        "e5-base-fp32": {
+          "hit1": 0.9,
+          "r10": 0.1755,
+          "ndcg10": 0.8716
+        },
+        "e5-base-int8": {
+          "hit1": 0.92,
+          "r10": 0.1706,
+          "ndcg10": 0.8522
+        },
+        "rrf-e5-fp32": {
+          "hit1": 0.88,
+          "r10": 0.1547,
+          "ndcg10": 0.7849
+        },
+        "rrf-e5-base-fp32": {
+          "hit1": 0.94,
+          "r10": 0.1624,
+          "ndcg10": 0.8257
+        },
+        "rrf-e5-base-int8": {
+          "hit1": 0.98,
+          "r10": 0.1604,
+          "ndcg10": 0.826
+        }
+      }
+    }
+  },
+  "paired": {
+    "short_en": {
+      "e5-fp32 minus e5-int8": {
+        "wins_ties_losses": [
+          1,
+          16,
+          1
+        ],
+        "mean_difference": 0.002778,
+        "without_topic": {
+          "brain-signals": 0.002941,
+          "cancer-genes": 0.014706,
+          "child-family": 0.002941,
+          "critical-care": 0.002941,
+          "depression-care": 0.002941,
+          "genetic-variation": 0.002941,
+          "gut": -0.011765,
+          "heart-risk": 0.002941,
+          "intervals": 0.002941,
+          "interviews": 0.002941,
+          "lesion-images": 0.002941,
+          "myocardium": 0.002941,
+          "peak-oxygen": 0.002941,
+          "protein-strength": 0.002941,
+          "psychosis-brain": 0.002941,
+          "restricted-flow": 0.002941,
+          "self-injury": 0.002941,
+          "weather-features": 0.002941
+        }
+      },
+      "rrf-e5-fp32 minus e5-fp32": {
+        "wins_ties_losses": [
+          1,
+          17,
+          0
+        ],
+        "mean_difference": 0.018519,
+        "without_topic": {
+          "brain-signals": 0.019608,
+          "cancer-genes": 0.019608,
+          "child-family": 0.019608,
+          "critical-care": 0.019608,
+          "depression-care": 0.019608,
+          "genetic-variation": 0.019608,
+          "gut": 0.019608,
+          "heart-risk": 0.019608,
+          "intervals": 0.019608,
+          "interviews": 0.019608,
+          "lesion-images": 0.019608,
+          "myocardium": 0.019608,
+          "peak-oxygen": 0.019608,
+          "protein-strength": 0.019608,
+          "psychosis-brain": 0.019608,
+          "restricted-flow": 0.0,
+          "self-injury": 0.019608,
+          "weather-features": 0.019608
+        }
+      },
+      "rrf-e5-fp32 minus rrf-e5-int8": {
+        "wins_ties_losses": [
+          1,
+          17,
+          0
+        ],
+        "mean_difference": 0.011111,
+        "without_topic": {
+          "brain-signals": 0.011765,
+          "cancer-genes": 0.011765,
+          "child-family": 0.011765,
+          "critical-care": 0.011765,
+          "depression-care": 0.011765,
+          "genetic-variation": 0.011765,
+          "gut": 0.011765,
+          "heart-risk": 0.011765,
+          "intervals": 0.011765,
+          "interviews": 0.011765,
+          "lesion-images": 0.011765,
+          "myocardium": 0.0,
+          "peak-oxygen": 0.011765,
+          "protein-strength": 0.011765,
+          "psychosis-brain": 0.011765,
+          "restricted-flow": 0.011765,
+          "self-injury": 0.011765,
+          "weather-features": 0.011765
+        }
+      },
+      "e5-base-fp32 minus e5-fp32": {
+        "wins_ties_losses": [
+          6,
+          11,
+          1
+        ],
+        "mean_difference": 0.065741,
+        "without_topic": {
+          "brain-signals": 0.069608,
+          "cancer-genes": 0.057843,
+          "child-family": 0.057843,
+          "critical-care": 0.069608,
+          "depression-care": 0.069608,
+          "genetic-variation": 0.054902,
+          "gut": 0.054902,
+          "heart-risk": 0.069608,
+          "intervals": 0.057843,
+          "interviews": 0.069608,
+          "lesion-images": 0.084314,
+          "myocardium": 0.069608,
+          "peak-oxygen": 0.069608,
+          "protein-strength": 0.069608,
+          "psychosis-brain": 0.069608,
+          "restricted-flow": 0.05,
+          "self-injury": 0.069608,
+          "weather-features": 0.069608
+        }
+      },
+      "e5-base-int8 minus e5-int8": {
+        "wins_ties_losses": [
+          2,
+          13,
+          3
+        ],
+        "mean_difference": -0.003704,
+        "without_topic": {
+          "brain-signals": -0.003922,
+          "cancer-genes": -0.003922,
+          "child-family": -0.003922,
+          "critical-care": -0.003922,
+          "depression-care": -0.003922,
+          "genetic-variation": -0.003922,
+          "gut": -0.018627,
+          "heart-risk": -0.003922,
+          "intervals": 0.007843,
+          "interviews": -0.003922,
+          "lesion-images": 0.010784,
+          "myocardium": 0.007843,
+          "peak-oxygen": -0.003922,
+          "protein-strength": -0.003922,
+          "psychosis-brain": -0.003922,
+          "restricted-flow": -0.023529,
+          "self-injury": -0.003922,
+          "weather-features": -0.003922
+        }
+      },
+      "e5-base-fp32 minus e5-base-int8": {
+        "wins_ties_losses": [
+          5,
+          13,
+          0
+        ],
+        "mean_difference": 0.072222,
+        "without_topic": {
+          "brain-signals": 0.076471,
+          "cancer-genes": 0.076471,
+          "child-family": 0.064706,
+          "critical-care": 0.076471,
+          "depression-care": 0.076471,
+          "genetic-variation": 0.061765,
+          "gut": 0.061765,
+          "heart-risk": 0.076471,
+          "intervals": 0.052941,
+          "interviews": 0.076471,
+          "lesion-images": 0.076471,
+          "myocardium": 0.064706,
+          "peak-oxygen": 0.076471,
+          "protein-strength": 0.076471,
+          "psychosis-brain": 0.076471,
+          "restricted-flow": 0.076471,
+          "self-injury": 0.076471,
+          "weather-features": 0.076471
+        }
+      },
+      "rrf-e5-base-fp32 minus e5-base-fp32": {
+        "wins_ties_losses": [
+          0,
+          14,
+          4
+        ],
+        "mean_difference": -0.047222,
+        "without_topic": {
+          "brain-signals": -0.05,
+          "cancer-genes": -0.05,
+          "child-family": -0.038235,
+          "critical-care": -0.05,
+          "depression-care": -0.05,
+          "genetic-variation": -0.035294,
+          "gut": -0.05,
+          "heart-risk": -0.05,
+          "intervals": -0.038235,
+          "interviews": -0.05,
+          "lesion-images": -0.05,
+          "myocardium": -0.038235,
+          "peak-oxygen": -0.05,
+          "protein-strength": -0.05,
+          "psychosis-brain": -0.05,
+          "restricted-flow": -0.05,
+          "self-injury": -0.05,
+          "weather-features": -0.05
+        }
+      },
+      "rrf-e5-base-int8 minus e5-base-int8": {
+        "wins_ties_losses": [
+          1,
+          17,
+          0
+        ],
+        "mean_difference": 0.013889,
+        "without_topic": {
+          "brain-signals": 0.014706,
+          "cancer-genes": 0.014706,
+          "child-family": 0.014706,
+          "critical-care": 0.014706,
+          "depression-care": 0.014706,
+          "genetic-variation": 0.014706,
+          "gut": 0.0,
+          "heart-risk": 0.014706,
+          "intervals": 0.014706,
+          "interviews": 0.014706,
+          "lesion-images": 0.014706,
+          "myocardium": 0.014706,
+          "peak-oxygen": 0.014706,
+          "protein-strength": 0.014706,
+          "psychosis-brain": 0.014706,
+          "restricted-flow": 0.014706,
+          "self-injury": 0.014706,
+          "weather-features": 0.014706
+        }
+      },
+      "rrf-e5-base-fp32 minus rrf-e5-fp32": {
+        "wins_ties_losses": [
+          2,
+          14,
+          2
+        ],
+        "mean_difference": -0.0,
+        "without_topic": {
+          "brain-signals": -0.0,
+          "cancer-genes": -0.011765,
+          "child-family": -0.0,
+          "critical-care": -0.0,
+          "depression-care": -0.0,
+          "genetic-variation": -0.0,
+          "gut": -0.014706,
+          "heart-risk": -0.0,
+          "intervals": -0.0,
+          "interviews": -0.0,
+          "lesion-images": 0.014706,
+          "myocardium": 0.011765,
+          "peak-oxygen": -0.0,
+          "protein-strength": -0.0,
+          "psychosis-brain": -0.0,
+          "restricted-flow": -0.0,
+          "self-injury": -0.0,
+          "weather-features": -0.0
+        }
+      },
+      "rrf-e5-base-int8 minus rrf-e5-int8": {
+        "wins_ties_losses": [
+          2,
+          14,
+          2
+        ],
+        "mean_difference": -0.0,
+        "without_topic": {
+          "brain-signals": -0.0,
+          "cancer-genes": -0.011765,
+          "child-family": -0.0,
+          "critical-care": -0.0,
+          "depression-care": -0.0,
+          "genetic-variation": -0.0,
+          "gut": -0.014706,
+          "heart-risk": -0.0,
+          "intervals": 0.011765,
+          "interviews": -0.0,
+          "lesion-images": 0.014706,
+          "myocardium": -0.0,
+          "peak-oxygen": -0.0,
+          "protein-strength": -0.0,
+          "psychosis-brain": -0.0,
+          "restricted-flow": -0.0,
+          "self-injury": -0.0,
+          "weather-features": -0.0
+        }
+      }
+    },
+    "short_ja": {
+      "e5-fp32 minus e5-int8": {
+        "wins_ties_losses": [
+          6,
+          11,
+          1
+        ],
+        "mean_difference": 0.075926,
+        "without_topic": {
+          "brain-signals": 0.080392,
+          "cancer-genes": 0.080392,
+          "child-family": 0.080392,
+          "critical-care": 0.080392,
+          "depression-care": 0.065686,
+          "genetic-variation": 0.095098,
+          "gut": 0.065686,
+          "heart-risk": 0.080392,
+          "intervals": 0.068627,
+          "interviews": 0.080392,
+          "lesion-images": 0.065686,
+          "myocardium": 0.080392,
+          "peak-oxygen": 0.080392,
+          "protein-strength": 0.060784,
+          "psychosis-brain": 0.080392,
+          "restricted-flow": 0.080392,
+          "self-injury": 0.080392,
+          "weather-features": 0.060784
+        }
+      },
+      "rrf-e5-fp32 minus e5-fp32": {
+        "wins_ties_losses": [
+          0,
+          18,
+          0
+        ],
+        "mean_difference": 0.0,
+        "without_topic": {
+          "brain-signals": 0.0,
+          "cancer-genes": 0.0,
+          "child-family": 0.0,
+          "critical-care": 0.0,
+          "depression-care": 0.0,
+          "genetic-variation": 0.0,
+          "gut": 0.0,
+          "heart-risk": 0.0,
+          "intervals": 0.0,
+          "interviews": 0.0,
+          "lesion-images": 0.0,
+          "myocardium": 0.0,
+          "peak-oxygen": 0.0,
+          "protein-strength": 0.0,
+          "psychosis-brain": 0.0,
+          "restricted-flow": 0.0,
+          "self-injury": 0.0,
+          "weather-features": 0.0
+        }
+      },
+      "rrf-e5-fp32 minus rrf-e5-int8": {
+        "wins_ties_losses": [
+          6,
+          11,
+          1
+        ],
+        "mean_difference": 0.075926,
+        "without_topic": {
+          "brain-signals": 0.080392,
+          "cancer-genes": 0.080392,
+          "child-family": 0.080392,
+          "critical-care": 0.080392,
+          "depression-care": 0.065686,
+          "genetic-variation": 0.095098,
+          "gut": 0.065686,
+          "heart-risk": 0.080392,
+          "intervals": 0.068627,
+          "interviews": 0.080392,
+          "lesion-images": 0.065686,
+          "myocardium": 0.080392,
+          "peak-oxygen": 0.080392,
+          "protein-strength": 0.060784,
+          "psychosis-brain": 0.080392,
+          "restricted-flow": 0.080392,
+          "self-injury": 0.080392,
+          "weather-features": 0.060784
+        }
+      },
+      "e5-base-fp32 minus e5-fp32": {
+        "wins_ties_losses": [
+          5,
+          9,
+          4
+        ],
+        "mean_difference": 0.006481,
+        "without_topic": {
+          "brain-signals": 0.006863,
+          "cancer-genes": 0.018627,
+          "child-family": -0.004902,
+          "critical-care": 0.006863,
+          "depression-care": 0.006863,
+          "genetic-variation": -0.007843,
+          "gut": 0.006863,
+          "heart-risk": 0.006863,
+          "intervals": -0.004902,
+          "interviews": 0.026471,
+          "lesion-images": 0.021569,
+          "myocardium": 0.006863,
+          "peak-oxygen": 0.006863,
+          "protein-strength": 0.026471,
+          "psychosis-brain": -0.007843,
+          "restricted-flow": -0.012745,
+          "self-injury": 0.006863,
+          "weather-features": 0.006863
+        }
+      },
+      "e5-base-int8 minus e5-int8": {
+        "wins_ties_losses": [
+          3,
+          10,
+          5
+        ],
+        "mean_difference": -0.039815,
+        "without_topic": {
+          "brain-signals": -0.042157,
+          "cancer-genes": -0.042157,
+          "child-family": -0.042157,
+          "critical-care": -0.042157,
+          "depression-care": -0.056863,
+          "genetic-variation": -0.042157,
+          "gut": -0.042157,
+          "heart-risk": -0.042157,
+          "intervals": -0.065686,
+          "interviews": -0.022549,
+          "lesion-images": -0.027451,
+          "myocardium": -0.030392,
+          "peak-oxygen": -0.042157,
+          "protein-strength": -0.002941,
+          "psychosis-brain": -0.042157,
+          "restricted-flow": -0.042157,
+          "self-injury": -0.027451,
+          "weather-features": -0.061765
+        }
+      },
+      "e5-base-fp32 minus e5-base-int8": {
+        "wins_ties_losses": [
+          8,
+          9,
+          1
+        ],
+        "mean_difference": 0.122222,
+        "without_topic": {
+          "brain-signals": 0.129412,
+          "cancer-genes": 0.141176,
+          "child-family": 0.117647,
+          "critical-care": 0.129412,
+          "depression-care": 0.129412,
+          "genetic-variation": 0.129412,
+          "gut": 0.114706,
+          "heart-risk": 0.129412,
+          "intervals": 0.129412,
+          "interviews": 0.129412,
+          "lesion-images": 0.114706,
+          "myocardium": 0.117647,
+          "peak-oxygen": 0.129412,
+          "protein-strength": 0.090196,
+          "psychosis-brain": 0.114706,
+          "restricted-flow": 0.109804,
+          "self-injury": 0.114706,
+          "weather-features": 0.129412
+        }
+      },
+      "rrf-e5-base-fp32 minus e5-base-fp32": {
+        "wins_ties_losses": [
+          0,
+          18,
+          0
+        ],
+        "mean_difference": 0.0,
+        "without_topic": {
+          "brain-signals": 0.0,
+          "cancer-genes": 0.0,
+          "child-family": 0.0,
+          "critical-care": 0.0,
+          "depression-care": 0.0,
+          "genetic-variation": 0.0,
+          "gut": 0.0,
+          "heart-risk": 0.0,
+          "intervals": 0.0,
+          "interviews": 0.0,
+          "lesion-images": 0.0,
+          "myocardium": 0.0,
+          "peak-oxygen": 0.0,
+          "protein-strength": 0.0,
+          "psychosis-brain": 0.0,
+          "restricted-flow": 0.0,
+          "self-injury": 0.0,
+          "weather-features": 0.0
+        }
+      },
+      "rrf-e5-base-int8 minus e5-base-int8": {
+        "wins_ties_losses": [
+          0,
+          18,
+          0
+        ],
+        "mean_difference": 0.0,
+        "without_topic": {
+          "brain-signals": 0.0,
+          "cancer-genes": 0.0,
+          "child-family": 0.0,
+          "critical-care": 0.0,
+          "depression-care": 0.0,
+          "genetic-variation": 0.0,
+          "gut": 0.0,
+          "heart-risk": 0.0,
+          "intervals": 0.0,
+          "interviews": 0.0,
+          "lesion-images": 0.0,
+          "myocardium": 0.0,
+          "peak-oxygen": 0.0,
+          "protein-strength": 0.0,
+          "psychosis-brain": 0.0,
+          "restricted-flow": 0.0,
+          "self-injury": 0.0,
+          "weather-features": 0.0
+        }
+      },
+      "rrf-e5-base-fp32 minus rrf-e5-fp32": {
+        "wins_ties_losses": [
+          5,
+          9,
+          4
+        ],
+        "mean_difference": 0.006481,
+        "without_topic": {
+          "brain-signals": 0.006863,
+          "cancer-genes": 0.018627,
+          "child-family": -0.004902,
+          "critical-care": 0.006863,
+          "depression-care": 0.006863,
+          "genetic-variation": -0.007843,
+          "gut": 0.006863,
+          "heart-risk": 0.006863,
+          "intervals": -0.004902,
+          "interviews": 0.026471,
+          "lesion-images": 0.021569,
+          "myocardium": 0.006863,
+          "peak-oxygen": 0.006863,
+          "protein-strength": 0.026471,
+          "psychosis-brain": -0.007843,
+          "restricted-flow": -0.012745,
+          "self-injury": 0.006863,
+          "weather-features": 0.006863
+        }
+      },
+      "rrf-e5-base-int8 minus rrf-e5-int8": {
+        "wins_ties_losses": [
+          3,
+          10,
+          5
+        ],
+        "mean_difference": -0.039815,
+        "without_topic": {
+          "brain-signals": -0.042157,
+          "cancer-genes": -0.042157,
+          "child-family": -0.042157,
+          "critical-care": -0.042157,
+          "depression-care": -0.056863,
+          "genetic-variation": -0.042157,
+          "gut": -0.042157,
+          "heart-risk": -0.042157,
+          "intervals": -0.065686,
+          "interviews": -0.022549,
+          "lesion-images": -0.027451,
+          "myocardium": -0.030392,
+          "peak-oxygen": -0.042157,
+          "protein-strength": -0.002941,
+          "psychosis-brain": -0.042157,
+          "restricted-flow": -0.042157,
+          "self-injury": -0.027451,
+          "weather-features": -0.061765
+        }
+      }
+    },
+    "related": {
+      "e5-fp32 minus e5-int8": {
+        "wins_ties_losses": [
+          10,
+          44,
+          8
+        ],
+        "mean_difference": 0.007873,
+        "without_topic": {
+          "brain-signals": 0.008135,
+          "cancer-genes": 0.004177,
+          "child-family": 0.007937,
+          "critical-care": 0.008135,
+          "depression-care": 0.008415,
+          "genetic-variation": 0.008415,
+          "gut": -0.002258,
+          "heart-risk": 0.008273,
+          "intervals": 0.012949,
+          "interviews": 0.016747,
+          "lesion-images": 0.025657,
+          "myocardium": -0.005221,
+          "peak-oxygen": 0.008135,
+          "protein-strength": -0.000202,
+          "psychosis-brain": 0.002668,
+          "restricted-flow": 0.008273,
+          "self-injury": 0.003489,
+          "weather-features": 0.008273
+        }
+      },
+      "rrf-e5-fp32 minus e5-fp32": {
+        "wins_ties_losses": [
+          3,
+          46,
+          13
+        ],
+        "mean_difference": -0.047907,
+        "without_topic": {
+          "brain-signals": -0.049504,
+          "cancer-genes": -0.047723,
+          "child-family": -0.040831,
+          "critical-care": -0.049504,
+          "depression-care": -0.051211,
+          "genetic-variation": -0.051211,
+          "gut": -0.046285,
+          "heart-risk": -0.033394,
+          "intervals": -0.054302,
+          "interviews": -0.058818,
+          "lesion-images": -0.045464,
+          "myocardium": -0.036132,
+          "peak-oxygen": -0.049504,
+          "protein-strength": -0.050343,
+          "psychosis-brain": -0.051211,
+          "restricted-flow": -0.050343,
+          "self-injury": -0.043001,
+          "weather-features": -0.050343
+        }
+      },
+      "rrf-e5-fp32 minus rrf-e5-int8": {
+        "wins_ties_losses": [
+          7,
+          50,
+          5
+        ],
+        "mean_difference": 0.002016,
+        "without_topic": {
+          "brain-signals": 0.002083,
+          "cancer-genes": 0.002193,
+          "child-family": 0.002193,
+          "critical-care": 0.002083,
+          "depression-care": 0.002155,
+          "genetic-variation": 0.002155,
+          "gut": -0.009339,
+          "heart-risk": 0.019068,
+          "intervals": 0.0,
+          "interviews": 0.002119,
+          "lesion-images": 0.007902,
+          "myocardium": 0.0,
+          "peak-oxygen": 0.002083,
+          "protein-strength": 0.002119,
+          "psychosis-brain": -0.009339,
+          "restricted-flow": 0.002119,
+          "self-injury": 0.002155,
+          "weather-features": 0.002119
+        }
+      },
+      "e5-base-fp32 minus e5-fp32": {
+        "wins_ties_losses": [
+          8,
+          43,
+          11
+        ],
+        "mean_difference": -0.024674,
+        "without_topic": {
+          "brain-signals": -0.008829,
+          "cancer-genes": -0.03561,
+          "child-family": -0.021825,
+          "critical-care": -0.025496,
+          "depression-care": -0.026375,
+          "genetic-variation": -0.020628,
+          "gut": -0.015702,
+          "heart-risk": -0.025928,
+          "intervals": -0.029031,
+          "interviews": -0.034403,
+          "lesion-images": -0.026375,
+          "myocardium": -0.024018,
+          "peak-oxygen": -0.025496,
+          "protein-strength": -0.025928,
+          "psychosis-brain": -0.020628,
+          "restricted-flow": -0.025928,
+          "self-injury": -0.015702,
+          "weather-features": -0.025928
+        }
+      },
+      "e5-base-int8 minus e5-int8": {
+        "wins_ties_losses": [
+          11,
+          37,
+          14
+        ],
+        "mean_difference": -0.031298,
+        "without_topic": {
+          "brain-signals": -0.015675,
+          "cancer-genes": -0.051587,
+          "child-family": -0.032164,
+          "critical-care": -0.032341,
+          "depression-care": -0.021962,
+          "genetic-variation": -0.027709,
+          "gut": -0.021962,
+          "heart-risk": -0.032889,
+          "intervals": -0.020886,
+          "interviews": -0.032889,
+          "lesion-images": -0.027709,
+          "myocardium": -0.051587,
+          "peak-oxygen": -0.032341,
+          "protein-strength": -0.041364,
+          "psychosis-brain": -0.027709,
+          "restricted-flow": -0.024415,
+          "self-injury": -0.03592,
+          "weather-features": -0.032889
+        }
+      },
+      "e5-base-fp32 minus e5-base-int8": {
+        "wins_ties_losses": [
+          9,
+          46,
+          7
+        ],
+        "mean_difference": 0.014497,
+        "without_topic": {
+          "brain-signals": 0.01498,
+          "cancer-genes": 0.020155,
+          "child-family": 0.018275,
+          "critical-care": 0.01498,
+          "depression-care": 0.004002,
+          "genetic-variation": 0.015497,
+          "gut": 0.004002,
+          "heart-risk": 0.015234,
+          "intervals": 0.004804,
+          "interviews": 0.015234,
+          "lesion-images": 0.026991,
+          "myocardium": 0.022348,
+          "peak-oxygen": 0.01498,
+          "protein-strength": 0.015234,
+          "psychosis-brain": 0.00975,
+          "restricted-flow": 0.006759,
+          "self-injury": 0.023707,
+          "weather-features": 0.015234
+        }
+      },
+      "rrf-e5-base-fp32 minus e5-base-fp32": {
+        "wins_ties_losses": [
+          5,
+          51,
+          6
+        ],
+        "mean_difference": -0.010081,
+        "without_topic": {
+          "brain-signals": -0.010417,
+          "cancer-genes": -0.010965,
+          "child-family": -0.017857,
+          "critical-care": -0.010417,
+          "depression-care": -0.010776,
+          "genetic-variation": -0.016523,
+          "gut": -0.008313,
+          "heart-risk": -0.010593,
+          "intervals": -0.008772,
+          "interviews": -0.010593,
+          "lesion-images": -0.010776,
+          "myocardium": 0.002506,
+          "peak-oxygen": -0.010417,
+          "protein-strength": -0.010593,
+          "psychosis-brain": -0.010776,
+          "restricted-flow": -0.010593,
+          "self-injury": -0.007492,
+          "weather-features": -0.010593
+        }
+      },
+      "rrf-e5-base-int8 minus e5-base-int8": {
+        "wins_ties_losses": [
+          7,
+          45,
+          10
+        ],
+        "mean_difference": -0.024194,
+        "without_topic": {
+          "brain-signals": -0.025,
+          "cancer-genes": -0.026316,
+          "child-family": -0.026316,
+          "critical-care": -0.025,
+          "depression-care": -0.031609,
+          "genetic-variation": -0.025862,
+          "gut": -0.025862,
+          "heart-risk": -0.016949,
+          "intervals": -0.030702,
+          "interviews": -0.025424,
+          "lesion-images": -0.014368,
+          "myocardium": -0.017544,
+          "peak-oxygen": -0.025,
+          "protein-strength": -0.025424,
+          "psychosis-brain": -0.025862,
+          "restricted-flow": -0.033898,
+          "self-injury": -0.014368,
+          "weather-features": -0.025424
+        }
+      },
+      "rrf-e5-base-fp32 minus rrf-e5-fp32": {
+        "wins_ties_losses": [
+          10,
+          46,
+          6
+        ],
+        "mean_difference": 0.013153,
+        "without_topic": {
+          "brain-signals": 0.030258,
+          "cancer-genes": 0.001149,
+          "child-family": 0.001149,
+          "critical-care": 0.013591,
+          "depression-care": 0.01406,
+          "genetic-variation": 0.01406,
+          "gut": 0.02227,
+          "heart-risk": -0.003128,
+          "intervals": 0.0165,
+          "interviews": 0.013822,
+          "lesion-images": 0.008313,
+          "myocardium": 0.01462,
+          "peak-oxygen": 0.013591,
+          "protein-strength": 0.013822,
+          "psychosis-brain": 0.019807,
+          "restricted-flow": 0.013822,
+          "self-injury": 0.019807,
+          "weather-features": 0.013822
+        }
+      },
+      "rrf-e5-base-int8 minus rrf-e5-int8": {
+        "wins_ties_losses": [
+          10,
+          44,
+          8
+        ],
+        "mean_difference": -0.013441,
+        "without_topic": {
+          "brain-signals": 0.002778,
+          "cancer-genes": -0.032164,
+          "child-family": -0.023392,
+          "critical-care": -0.013889,
+          "depression-care": -0.008621,
+          "genetic-variation": -0.008621,
+          "gut": -0.008621,
+          "heart-risk": -0.00565,
+          "intervals": -0.010234,
+          "interviews": -0.014124,
+          "lesion-images": -0.014368,
+          "myocardium": -0.027778,
+          "peak-oxygen": -0.013889,
+          "protein-strength": -0.014124,
+          "psychosis-brain": -0.014368,
+          "restricted-flow": -0.014124,
+          "self-injury": -0.008621,
+          "weather-features": -0.014124
+        }
+      }
+    }
+  },
+  "base_runs": {
+    "e5-base-fp32": {
+      "passage": {
+        "bytes": 1127141744,
+        "verify_ms": 1545.9625,
+        "revisions": {
+          "intfloat/multilingual-e5-base": "d128750597153bb5987e10b1c3493a34e5a4502a"
+        },
+        "sha256": {
+          "e5/model.onnx": "84a4d426f7e87a6bf5bf195f0bae2c4a7d15f675b23ca96f42fab8326d7a77aa",
+          "e5/tokenizer.json": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+        },
+        "startup_ms": 9412.2743,
+        "startup_peak_mib": 2125.33,
+        "n": 150,
+        "wall_ms": {
+          "p50": 2022.9131,
+          "p95": 3228.2142,
+          "sum": 315591.7387
+        },
+        "cpu_ms": {
+          "p50": 2001.4484,
+          "p95": 3174.0317,
+          "sum": 309644.7516
+        },
+        "tokens": {
+          "p50": 412.5,
+          "p95": 512,
+          "sum": 62744
+        },
+        "truncated": 31,
+        "unknown_tokens": 0,
+        "peak_mib": 2125.33
+      },
+      "query": {
+        "bytes": 1127141744,
+        "verify_ms": 1987.1729,
+        "revisions": {
+          "intfloat/multilingual-e5-base": "d128750597153bb5987e10b1c3493a34e5a4502a"
+        },
+        "sha256": {
+          "e5/model.onnx": "84a4d426f7e87a6bf5bf195f0bae2c4a7d15f675b23ca96f42fab8326d7a77aa",
+          "e5/tokenizer.json": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+        },
+        "startup_ms": 15600.6892,
+        "startup_peak_mib": 2124.92,
+        "n": 150,
+        "wall_ms": {
+          "p50": 2012.8355,
+          "p95": 3371.9928,
+          "sum": 312336.6418
+        },
+        "cpu_ms": {
+          "p50": 1964.1505,
+          "p95": 3324.2749,
+          "sum": 306298.2081
+        },
+        "tokens": {
+          "p50": 413.5,
+          "p95": 512,
+          "sum": 62863
+        },
+        "truncated": 31,
+        "unknown_tokens": 0,
+        "peak_mib": 2124.92
+      },
+      "short_en": {
+        "bytes": 1127141744,
+        "verify_ms": 1864.026,
+        "revisions": {
+          "intfloat/multilingual-e5-base": "d128750597153bb5987e10b1c3493a34e5a4502a"
+        },
+        "sha256": {
+          "e5/model.onnx": "84a4d426f7e87a6bf5bf195f0bae2c4a7d15f675b23ca96f42fab8326d7a77aa",
+          "e5/tokenizer.json": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+        },
+        "startup_ms": 15819.6629,
+        "startup_peak_mib": 2125.23,
+        "topics_sha256": "a6d1c71da6825a942269e624aa93c7cb04a7db696c6b6329307c7df1fa88bb5f",
+        "n": 18,
+        "wall_ms": {
+          "p50": 102.4158,
+          "p95": 526.2628,
+          "sum": 2317.915
+        },
+        "cpu_ms": {
+          "p50": 102.375,
+          "p95": 513.4153,
+          "sum": 2303.6673
+        },
+        "tokens": {
+          "p50": 23.0,
+          "p95": 27,
+          "sum": 397
+        },
+        "truncated": 0,
+        "unknown_tokens": 0,
+        "peak_mib": 2125.23
+      },
+      "short_ja": {
+        "bytes": 1127141744,
+        "verify_ms": 1864.026,
+        "revisions": {
+          "intfloat/multilingual-e5-base": "d128750597153bb5987e10b1c3493a34e5a4502a"
+        },
+        "sha256": {
+          "e5/model.onnx": "84a4d426f7e87a6bf5bf195f0bae2c4a7d15f675b23ca96f42fab8326d7a77aa",
+          "e5/tokenizer.json": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+        },
+        "startup_ms": 15819.6629,
+        "startup_peak_mib": 2125.23,
+        "topics_sha256": "a6d1c71da6825a942269e624aa93c7cb04a7db696c6b6329307c7df1fa88bb5f",
+        "n": 18,
+        "wall_ms": {
+          "p50": 164.2882,
+          "p95": 519.5634,
+          "sum": 3219.6832
+        },
+        "cpu_ms": {
+          "p50": 163.7673,
+          "p95": 464.626,
+          "sum": 3141.7953
+        },
+        "tokens": {
+          "p50": 24.5,
+          "p95": 40,
+          "sum": 450
+        },
+        "truncated": 0,
+        "unknown_tokens": 0,
+        "peak_mib": 2125.23
+      }
+    },
+    "e5-base-int8": {
+      "passage": {
+        "bytes": 295769071,
+        "verify_ms": 309.1046,
+        "revisions": {
+          "intfloat/multilingual-e5-base": "d128750597153bb5987e10b1c3493a34e5a4502a"
+        },
+        "sha256": {
+          "e5/model_qint8_avx512_vnni.onnx": "2523551878658b305550d8759443822dbfda9ed9c8012ef2c354ba2c5b9de503",
+          "e5/tokenizer.json": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+        },
+        "startup_ms": 3393.9067,
+        "startup_peak_mib": 782.98,
+        "n": 150,
+        "wall_ms": {
+          "p50": 730.966,
+          "p95": 1421.862,
+          "sum": 119390.8413
+        },
+        "cpu_ms": {
+          "p50": 705.3708,
+          "p95": 1310.287,
+          "sum": 114566.4912
+        },
+        "tokens": {
+          "p50": 412.5,
+          "p95": 512,
+          "sum": 62744
+        },
+        "truncated": 31,
+        "unknown_tokens": 0,
+        "peak_mib": 782.98
+      },
+      "query": {
+        "bytes": 295769071,
+        "verify_ms": 410.4631,
+        "revisions": {
+          "intfloat/multilingual-e5-base": "d128750597153bb5987e10b1c3493a34e5a4502a"
+        },
+        "sha256": {
+          "e5/model_qint8_avx512_vnni.onnx": "2523551878658b305550d8759443822dbfda9ed9c8012ef2c354ba2c5b9de503",
+          "e5/tokenizer.json": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+        },
+        "startup_ms": 5497.2211,
+        "startup_peak_mib": 782.96,
+        "n": 150,
+        "wall_ms": {
+          "p50": 706.414,
+          "p95": 1264.9664,
+          "sum": 111874.5936
+        },
+        "cpu_ms": {
+          "p50": 695.5815,
+          "p95": 1112.6375,
+          "sum": 106627.3575
+        },
+        "tokens": {
+          "p50": 413.5,
+          "p95": 512,
+          "sum": 62863
+        },
+        "truncated": 31,
+        "unknown_tokens": 0,
+        "peak_mib": 782.96
+      },
+      "short_en": {
+        "bytes": 295769071,
+        "verify_ms": 281.4396,
+        "revisions": {
+          "intfloat/multilingual-e5-base": "d128750597153bb5987e10b1c3493a34e5a4502a"
+        },
+        "sha256": {
+          "e5/model_qint8_avx512_vnni.onnx": "2523551878658b305550d8759443822dbfda9ed9c8012ef2c354ba2c5b9de503",
+          "e5/tokenizer.json": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+        },
+        "startup_ms": 6344.4403,
+        "startup_peak_mib": 782.8,
+        "topics_sha256": "a6d1c71da6825a942269e624aa93c7cb04a7db696c6b6329307c7df1fa88bb5f",
+        "n": 18,
+        "wall_ms": {
+          "p50": 32.743,
+          "p95": 43.0127,
+          "sum": 577.2669
+        },
+        "cpu_ms": {
+          "p50": 32.7519,
+          "p95": 37.5871,
+          "sum": 569.3203
+        },
+        "tokens": {
+          "p50": 23.0,
+          "p95": 27,
+          "sum": 397
+        },
+        "truncated": 0,
+        "unknown_tokens": 0,
+        "peak_mib": 782.8
+      },
+      "short_ja": {
+        "bytes": 295769071,
+        "verify_ms": 281.4396,
+        "revisions": {
+          "intfloat/multilingual-e5-base": "d128750597153bb5987e10b1c3493a34e5a4502a"
+        },
+        "sha256": {
+          "e5/model_qint8_avx512_vnni.onnx": "2523551878658b305550d8759443822dbfda9ed9c8012ef2c354ba2c5b9de503",
+          "e5/tokenizer.json": "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626"
+        },
+        "startup_ms": 6344.4403,
+        "startup_peak_mib": 782.8,
+        "topics_sha256": "a6d1c71da6825a942269e624aa93c7cb04a7db696c6b6329307c7df1fa88bb5f",
+        "n": 18,
+        "wall_ms": {
+          "p50": 32.0236,
+          "p95": 49.4665,
+          "sum": 595.1541
+        },
+        "cpu_ms": {
+          "p50": 32.0499,
+          "p95": 47.2993,
+          "sum": 591.1596
+        },
+        "tokens": {
+          "p50": 24.5,
+          "p95": 40,
+          "sum": 450
+        },
+        "truncated": 0,
+        "unknown_tokens": 0,
+        "peak_mib": 782.8
+      }
+    }
+  }
+}

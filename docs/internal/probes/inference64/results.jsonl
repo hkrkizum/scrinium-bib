@@ -1,0 +1,75 @@
+{"engine": "ort32", "threads": 2, "batch": 1, "kind": "fp32", "stage": "init", "ms": 13064.608, "rss": 1285.31, "backend": null}
+{"engine": "ort32", "threads": 2, "batch": 1, "kind": "fp32", "stage": "query", "first_ms": 32.979, "median_ms": 30.518}
+{"engine": "ort32", "threads": 2, "batch": 1, "kind": "fp32", "stage": "papers", "n": 150, "ms": 109988.556, "cpu_ms": 112390.0, "rss": 1335.82, "peak": 1671.09}
+{"engine": "ort32", "threads": 2, "batch": 1, "kind": "fp32", "stage": "quality", "en": {"hit1": 0.888889, "r10": 0.875926, "ndcg10": 0.842126}, "ja": {"hit1": 0.777778, "r10": 0.875926, "ndcg10": 0.75997}}
+{"engine": "ort32", "threads": 2, "batch": 1, "kind": "fp32", "stage": "pdf", "n": 21442, "ms": 8959489.006, "cpu_ms": 5837110.0, "rss": 1316.48, "peak": 1671.09}
+{"engine": "ort32", "threads": 2, "batch": 1, "kind": "fp32", "stage": "pdf_max", "en": {"hit1": 0.833333, "r10": 0.966667, "ndcg10": 0.877572}, "ja": {"hit1": 0.5, "r10": 0.744444, "ndcg10": 0.59513}}
+{"engine": "bridge32", "threads": 2, "batch": 4, "kind": "fp32", "stage": "init", "ms": 26073.035, "rss": 810.98, "backend": "ort-dynamic"}
+{"engine": "bridge32", "threads": 2, "batch": 4, "kind": "fp32", "stage": "query", "first_ms": 127.863, "median_ms": 99.993}
+{"engine": "bridge32", "threads": 2, "batch": 4, "kind": "fp32", "stage": "papers", "n": 150, "ms": 137395.591, "cpu_ms": 120710.0, "rss": 1028.93, "peak": 1568.89}
+{"engine": "bridge32", "threads": 2, "batch": 4, "kind": "fp32", "stage": "quality", "en": {"hit1": 0.888889, "r10": 0.875926, "ndcg10": 0.842126}, "ja": {"hit1": 0.777778, "r10": 0.875926, "ndcg10": 0.75997}}
+{"engine": "bridge32", "threads": 2, "batch": 4, "kind": "fp32", "stage": "parity", "min_cos": 0.9999999999999989, "max_abs": 4.470348358154297e-08}
+{"engine": "bridge32", "threads": 2, "batch": 4, "kind": "fp32", "stage": "pdf", "n": 21442, "ms": 5628783.441, "cpu_ms": 5179120.0, "rss": 1013.41, "peak": 1568.89}
+{"engine": "bridge32", "threads": 2, "batch": 4, "kind": "fp32", "stage": "pdf_max", "en": {"hit1": 0.833333, "r10": 0.966667, "ndcg10": 0.877572}, "ja": {"hit1": 0.5, "r10": 0.744444, "ndcg10": 0.59513}}
+{"engine": "candle4", "threads": 2, "batch": 4, "kind": "candle", "stage": "init", "ms": 12926.279, "rss": 738.04, "backend": "candle"}
+{"engine": "candle4", "threads": 2, "batch": 4, "kind": "candle", "stage": "query", "first_ms": 84.173, "median_ms": 190.62}
+{"engine": "candle4", "threads": 2, "batch": 4, "kind": "candle", "stage": "papers", "n": 150, "ms": 966552.717, "cpu_ms": 392460.0, "rss": 756.07, "peak": 1185.04}
+{"engine": "candle4", "threads": 2, "batch": 4, "kind": "candle", "stage": "quality", "en": {"hit1": 0.888889, "r10": 0.875926, "ndcg10": 0.842126}, "ja": {"hit1": 0.777778, "r10": 0.875926, "ndcg10": 0.75997}}
+{"engine": "candle4", "threads": 2, "batch": 4, "kind": "candle", "stage": "parity", "min_cos": 0.9999999999998134, "max_abs": 1.1920928955078125e-07}
+{"engine": "candle4", "threads": 2, "batch": 4, "kind": "candle", "stage": "pdf", "n": 21442, "ms": 15819717.895, "cpu_ms": 9678270.0, "rss": 791.94, "peak": 1185.04}
+{"engine": "candle4", "threads": 2, "batch": 4, "kind": "candle", "stage": "pdf_max", "en": {"hit1": 0.833333, "r10": 0.966667, "ndcg10": 0.877572}, "ja": {"hit1": 0.5, "r10": 0.744444, "ndcg10": 0.59513}}
+{"engine": "rten32", "threads": 2, "batch": 4, "kind": "fp32", "stage": "init", "ms": 15982.65, "rss": 742.83, "backend": "rten"}
+{"engine": "rten32", "threads": 2, "batch": 4, "kind": "fp32", "stage": "query", "first_ms": 98.134, "median_ms": 142.786}
+{"engine": "rten32", "threads": 2, "batch": 4, "kind": "fp32", "stage": "papers", "n": 150, "ms": 330260.519, "cpu_ms": 129610.0, "rss": 817.59, "peak": 1189.04}
+{"engine": "rten32", "threads": 2, "batch": 4, "kind": "fp32", "stage": "quality", "en": {"hit1": 0.888889, "r10": 0.875926, "ndcg10": 0.842126}, "ja": {"hit1": 0.777778, "r10": 0.875926, "ndcg10": 0.75997}}
+{"engine": "rten32", "threads": 2, "batch": 4, "kind": "fp32", "stage": "parity", "min_cos": 0.9999999999996891, "max_abs": 1.564621925354004e-07}
+{"engine": "rten32", "threads": 2, "batch": 4, "kind": "fp32", "stage": "mixed", "min_cos": 0.9999999999999999, "max_abs": 0.0}
+{"engine": "rten32", "threads": 2, "batch": 4, "kind": "fp32", "stage": "pdf_middle", "n": 150, "ms": 90060.56, "cpu_ms": 28890.0, "rss": 817.59, "peak": 1189.04}
+{"engine": "rten32", "threads": 2, "batch": 4, "kind": "fp32", "stage": "pdf_middle_quality", "en": {"hit1": 0.666667, "r10": 0.675926, "ndcg10": 0.596002}, "ja": {"hit1": 0.388889, "r10": 0.47037, "ndcg10": 0.367568}}
+{"engine": "rten32", "threads": 2, "batch": 4, "kind": "fp32", "stage": "pdf", "n": 21442, "ms": 9599341.603, "cpu_ms": 4165190.0, "rss": 811.54, "peak": 1189.04}
+{"engine": "rten32", "threads": 2, "batch": 4, "kind": "fp32", "stage": "pdf_max", "en": {"hit1": 0.833333, "r10": 0.966667, "ndcg10": 0.877572}, "ja": {"hit1": 0.5, "r10": 0.744444, "ndcg10": 0.59513}}
+{"engine": "flex32", "threads": 2, "batch": 4, "kind": "candle", "stage": "init", "ms": 22336.94, "rss": 745.43, "backend": "flex"}
+{"engine": "flex32", "threads": 2, "batch": 4, "kind": "candle", "stage": "query", "first_ms": 514.257, "median_ms": 238.133}
+{"engine": "flex32", "threads": 2, "batch": 4, "kind": "candle", "stage": "papers", "n": 150, "ms": 1140642.809, "cpu_ms": 262390.0, "rss": 788.53, "peak": 1193.48}
+{"engine": "flex32", "threads": 2, "batch": 4, "kind": "candle", "stage": "quality", "en": {"hit1": 0.888889, "r10": 0.875926, "ndcg10": 0.842126}, "ja": {"hit1": 0.777778, "r10": 0.875926, "ndcg10": 0.75997}}
+{"engine": "flex32", "threads": 2, "batch": 4, "kind": "candle", "stage": "parity", "min_cos": 0.9999999999996546, "max_abs": 1.2665987014770508e-07}
+{"engine": "flex32", "threads": 2, "batch": 4, "kind": "candle", "stage": "mixed", "min_cos": 0.9999999999998206, "max_abs": 1.1362135410308838e-07}
+{"engine": "flex32", "threads": 2, "batch": 4, "kind": "candle", "stage": "pdf_middle", "n": 150, "ms": 225732.998, "cpu_ms": 51210.0, "rss": 786.64, "peak": 1193.48}
+{"engine": "flex32", "threads": 2, "batch": 4, "kind": "candle", "stage": "pdf_middle_quality", "en": {"hit1": 0.666667, "r10": 0.675926, "ndcg10": 0.596002}, "ja": {"hit1": 0.388889, "r10": 0.47037, "ndcg10": 0.367568}}
+{"engine": "flex32", "threads": 2, "batch": 4, "kind": "candle", "stage": "pdf", "n": 21442, "ms": 13003942.23, "cpu_ms": 6650770.0, "rss": 784.23, "peak": 1193.48}
+{"engine": "flex32", "threads": 2, "batch": 4, "kind": "candle", "stage": "pdf_max", "en": {"hit1": 0.833333, "r10": 0.966667, "ndcg10": 0.877572}, "ja": {"hit1": 0.5, "r10": 0.744444, "ndcg10": 0.59513}}
+{"engine": "tract32", "threads": 2, "batch": 4, "kind": "fp32", "stage": "init", "ms": 22053.578, "rss": 835.45, "backend": "tract"}
+{"engine": "tract32", "threads": 2, "batch": 4, "kind": "fp32", "stage": "query", "first_ms": 60.42, "median_ms": 87.499}
+{"engine": "tract32", "threads": 2, "batch": 4, "kind": "fp32", "stage": "papers", "n": 150, "ms": 374997.897, "cpu_ms": 154770.0, "rss": 852.47, "peak": 1643.25}
+{"engine": "tract32", "threads": 2, "batch": 4, "kind": "fp32", "stage": "quality", "en": {"hit1": 0.888889, "r10": 0.875926, "ndcg10": 0.842126}, "ja": {"hit1": 0.777778, "r10": 0.875926, "ndcg10": 0.75997}}
+{"engine": "tract32", "threads": 2, "batch": 4, "kind": "fp32", "stage": "parity", "min_cos": 0.9999999999995578, "max_abs": 2.2351741790771484e-07}
+{"engine": "tract32", "threads": 2, "batch": 4, "kind": "fp32", "stage": "mixed", "min_cos": 0.999999999999774, "max_abs": 1.0244548320770264e-07}
+{"engine": "tract32", "threads": 2, "batch": 4, "kind": "fp32", "stage": "pdf_middle", "n": 150, "ms": 61919.02, "cpu_ms": 25740.0, "rss": 852.41, "peak": 1643.25}
+{"engine": "tract32", "threads": 2, "batch": 4, "kind": "fp32", "stage": "pdf_middle_quality", "en": {"hit1": 0.666667, "r10": 0.675926, "ndcg10": 0.596002}, "ja": {"hit1": 0.388889, "r10": 0.47037, "ndcg10": 0.367568}}
+{"engine": "tract32", "threads": 2, "batch": 4, "kind": "fp32", "stage": "pdf", "n": 21442, "ms": 8398879.796, "cpu_ms": 4539910.0, "rss": 839.63, "peak": 1643.25}
+{"engine": "tract32", "threads": 2, "batch": 4, "kind": "fp32", "stage": "pdf_max", "en": {"hit1": 0.833333, "r10": 0.966667, "ndcg10": 0.877572}, "ja": {"hit1": 0.5, "r10": 0.744444, "ndcg10": 0.59513}}
+{"engine": "ort8", "threads": 2, "batch": 1, "kind": "int8", "stage": "init", "ms": 6797.654, "rss": 571.11, "backend": null}
+{"engine": "ort8", "threads": 2, "batch": 1, "kind": "int8", "stage": "query", "first_ms": 51.808, "median_ms": 32.002}
+{"engine": "ort8", "threads": 2, "batch": 1, "kind": "int8", "stage": "papers", "n": 150, "ms": 64589.748, "cpu_ms": 69340.0, "rss": 635.75, "peak": 664.75}
+{"engine": "ort8", "threads": 2, "batch": 1, "kind": "int8", "stage": "quality", "en": {"hit1": 0.888889, "r10": 0.873148, "ndcg10": 0.834657}, "ja": {"hit1": 0.611111, "r10": 0.8, "ndcg10": 0.674164}}
+{"engine": "ort8", "threads": 2, "batch": 1, "kind": "int8", "stage": "pdf", "n": 21442, "ms": 5090981.062, "cpu_ms": 2738600.0, "rss": 613.96, "peak": 664.75}
+{"engine": "ort8", "threads": 2, "batch": 1, "kind": "int8", "stage": "pdf_max", "en": {"hit1": 0.833333, "r10": 0.930556, "ndcg10": 0.876156}, "ja": {"hit1": 0.555556, "r10": 0.762963, "ndcg10": 0.620659}}
+{"engine": "bridge8", "threads": 2, "batch": 1, "kind": "int8", "stage": "init", "ms": 11752.578, "rss": 433.47, "backend": "ort-dynamic"}
+{"engine": "bridge8", "threads": 2, "batch": 1, "kind": "int8", "stage": "query", "first_ms": 44.344, "median_ms": 37.129}
+{"engine": "bridge8", "threads": 2, "batch": 1, "kind": "int8", "stage": "papers", "n": 150, "ms": 93931.879, "cpu_ms": 77940.0, "rss": 498.1, "peak": 623.14}
+{"engine": "bridge8", "threads": 2, "batch": 1, "kind": "int8", "stage": "quality", "en": {"hit1": 0.888889, "r10": 0.873148, "ndcg10": 0.834657}, "ja": {"hit1": 0.611111, "r10": 0.8, "ndcg10": 0.674164}}
+{"engine": "bridge8", "threads": 2, "batch": 1, "kind": "int8", "stage": "parity", "min_cos": 0.9999999999999989, "max_abs": 5.960464477539063e-08}
+{"engine": "bridge8", "threads": 2, "batch": 1, "kind": "int8", "stage": "pdf", "n": 21442, "ms": 2964673.314, "cpu_ms": 2412280.0, "rss": 484.86, "peak": 623.14}
+{"engine": "bridge8", "threads": 2, "batch": 1, "kind": "int8", "stage": "pdf_max", "en": {"hit1": 0.833333, "r10": 0.930556, "ndcg10": 0.876156}, "ja": {"hit1": 0.555556, "r10": 0.762963, "ndcg10": 0.620659}}
+{"engine": "rten8own", "threads": 2, "batch": 1, "kind": "int8", "stage": "init", "ms": 9494.724, "rss": 407.52, "backend": "rten"}
+{"engine": "rten8own", "threads": 2, "batch": 1, "kind": "int8", "stage": "query", "first_ms": 62.331, "median_ms": 150.051}
+{"engine": "rten8own", "threads": 2, "batch": 1, "kind": "int8", "stage": "papers", "n": 150, "ms": 219972.13, "cpu_ms": 66750.0, "rss": 447.83, "peak": 519.34}
+{"engine": "rten8own", "threads": 2, "batch": 1, "kind": "int8", "stage": "quality", "en": {"hit1": 0.888889, "r10": 0.862037, "ndcg10": 0.830273}, "ja": {"hit1": 0.722222, "r10": 0.82963, "ndcg10": 0.698127}}
+{"engine": "rten8own", "threads": 2, "batch": 1, "kind": "int8", "stage": "pdf", "n": 21442, "ms": 8135193.246, "cpu_ms": 2844730.0, "rss": 441.69, "peak": 519.34}
+{"engine": "rten8own", "threads": 2, "batch": 1, "kind": "int8", "stage": "pdf_max", "en": {"hit1": 0.833333, "r10": 0.955556, "ndcg10": 0.869992}, "ja": {"hit1": 0.611111, "r10": 0.712963, "ndcg10": 0.606347}}
+{"engine": "tract8", "threads": 2, "batch": 1, "kind": "int8", "stage": "init", "ms": 21941.94, "rss": 457.67, "backend": "tract"}
+{"engine": "tract8", "threads": 2, "batch": 1, "kind": "int8", "stage": "query", "first_ms": 364.357, "median_ms": 137.842}
+{"engine": "tract8", "threads": 2, "batch": 1, "kind": "int8", "stage": "papers", "n": 150, "ms": 694668.386, "cpu_ms": 287490.0, "rss": 455.8, "peak": 637.59}
+{"engine": "tract8", "threads": 2, "batch": 1, "kind": "int8", "stage": "quality", "en": {"hit1": 0.833333, "r10": 0.873148, "ndcg10": 0.820885}, "ja": {"hit1": 0.666667, "r10": 0.85463, "ndcg10": 0.711846}}
+{"engine": "tract8", "threads": 2, "batch": 1, "kind": "int8", "stage": "pdf", "n": 21442, "ms": 11698202.495, "cpu_ms": 7930310.0, "rss": 445.92, "peak": 637.59}
+{"engine": "tract8", "threads": 2, "batch": 1, "kind": "int8", "stage": "pdf_max", "en": {"hit1": 0.833333, "r10": 0.977778, "ndcg10": 0.896719}, "ja": {"hit1": 0.5, "r10": 0.710185, "ndcg10": 0.595977}}

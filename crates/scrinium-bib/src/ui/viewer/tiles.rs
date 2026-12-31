@@ -108,6 +108,14 @@ enum State {
 pub(super) struct Tiles(BTreeMap<Tile, State>);
 
 impl Tiles {
+    pub(super) fn discard(self, cx: &mut gpui::App) {
+        for state in self.0.into_values() {
+            if let State::Ready(image) = state {
+                cx.drop_image(image, None);
+            }
+        }
+    }
+
     pub(super) fn release(&mut self, window: &mut Window, cx: &mut Context<Reader>) {
         self.retain(&[], window, cx);
     }

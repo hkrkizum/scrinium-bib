@@ -1,0 +1,12 @@
+{"engine": "bridge32", "control": "ort32", "min_cos": 0.9999999999999989, "max_abs": 4.470348358154297e-08, "en": {"order": 18, "set": 18, "first": 18}, "ja": {"order": 18, "set": 18, "first": 18}}
+{"engine": "candle4", "control": "ort32", "min_cos": 0.9999999999998134, "max_abs": 1.1920928955078125e-07, "en": {"order": 18, "set": 18, "first": 18}, "ja": {"order": 18, "set": 18, "first": 18}}
+{"engine": "rten32", "control": "ort32", "min_cos": 0.9999999999996891, "max_abs": 1.564621925354004e-07, "en": {"order": 18, "set": 18, "first": 18}, "ja": {"order": 18, "set": 18, "first": 18}}
+{"engine": "flex32", "control": "ort32", "min_cos": 0.9999999999996546, "max_abs": 1.2665987014770508e-07, "en": {"order": 18, "set": 18, "first": 18}, "ja": {"order": 18, "set": 18, "first": 18}}
+{"engine": "tract32", "control": "ort32", "min_cos": 0.9999999999995578, "max_abs": 2.2351741790771484e-07, "en": {"order": 18, "set": 18, "first": 18}, "ja": {"order": 18, "set": 18, "first": 18}}
+{"engine": "ort8", "control": "ort32", "min_cos": 0.9878087653226728, "max_abs": 0.029873471707105637, "en": {"order": 0, "set": 3, "first": 15}, "ja": {"order": 0, "set": 2, "first": 11}}
+{"engine": "bridge8", "control": "ort32", "min_cos": 0.987808765130142, "max_abs": 0.029873471707105637, "en": {"order": 0, "set": 3, "first": 15}, "ja": {"order": 0, "set": 2, "first": 11}}
+{"engine": "rten8own", "control": "ort32", "min_cos": 0.986566400942251, "max_abs": 0.031157825142145157, "en": {"order": 0, "set": 4, "first": 15}, "ja": {"order": 0, "set": 3, "first": 13}}
+{"engine": "tract8", "control": "ort32", "min_cos": 0.9875528382012856, "max_abs": 0.03417600318789482, "en": {"order": 0, "set": 3, "first": 15}, "ja": {"order": 0, "set": 4, "first": 13}}
+{"engine": "bridge8", "control": "ort8", "min_cos": 0.9999999999999989, "max_abs": 5.960464477539063e-08, "en": {"order": 18, "set": 18, "first": 18}, "ja": {"order": 18, "set": 18, "first": 18}}
+{"engine": "rten8own", "control": "ort8", "min_cos": 0.9958821116835163, "max_abs": 0.016728507354855537, "en": {"order": 0, "set": 6, "first": 16}, "ja": {"order": 1, "set": 5, "first": 15}}
+{"engine": "tract8", "control": "ort8", "min_cos": 0.9962124173291842, "max_abs": 0.017632056027650833, "en": {"order": 0, "set": 8, "first": 16}, "ja": {"order": 0, "set": 6, "first": 14}}

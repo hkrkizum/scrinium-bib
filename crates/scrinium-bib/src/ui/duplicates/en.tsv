@@ -57,3 +57,4 @@ accession-apply	Fill PMID
 accession-next	Skip for now
 accession-saved	PMID saved. Search again to review duplicates.
 accession-saved-error	PMID saved. Reopen the review to check the remaining references.
+enrolled	The record to be removed belongs to a research project. Keep this record or review its project memberships first.

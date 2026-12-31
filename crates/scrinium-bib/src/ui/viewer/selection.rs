@@ -11,6 +11,31 @@ use gpui::{
 pub(super) use reference_pdf::Glyph;
 
 use super::Reader;
+use std::ops::Range;
+
+/// A manual page reference or an exact selection on one physical page.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Capture {
+    /// One-based physical page, independent of the printed page number.
+    pub(crate) page: usize,
+    /// Half-open offsets in raw Unicode scalars, never UTF-8 bytes.
+    pub(crate) range: Option<Range<usize>>,
+    /// Original quote including line breaks and ligatures.
+    pub(crate) text: String,
+    /// Left, top, right, bottom in the rotated crop, normalized to [0, 1].
+    pub(crate) bounds: Option<[f32; 4]>,
+}
+
+impl Capture {
+    pub(super) fn page(index: usize) -> Self {
+        Self {
+            page: index + 1,
+            range: None,
+            text: String::new(),
+            bounds: None,
+        }
+    }
+}
 
 pub(super) struct Layer {
     pub width: u32,
@@ -78,18 +103,25 @@ impl Layer {
 }
 
 impl Selection {
+    pub(super) fn completed_page(self) -> Option<usize> {
+        self.end.map(|_| self.page)
+    }
+
     // Search returns UTF-8 byte offsets, while the paper overlay uses glyph indices.
-    pub(super) fn from_match(
-        page: usize,
-        text: &str,
-        range: &std::ops::Range<usize>,
-    ) -> Option<Self> {
+    pub(super) fn from_match(page: usize, text: &str, range: &Range<usize>) -> Option<Self> {
         let anchor = text.get(..range.start)?.chars().count();
-        let last = text.get(range.clone())?.chars().count().checked_sub(1)?;
+        let length = text.get(range.clone())?.chars().count();
+        Self::from_range(page, anchor..anchor + length)
+    }
+
+    pub(super) fn from_range(page: usize, range: Range<usize>) -> Option<Self> {
+        if range.is_empty() || range.end > reference_pdf::MAX_CHARS {
+            return None;
+        }
         Some(Self {
             page,
-            anchor,
-            end: Some(anchor + last),
+            anchor: range.start,
+            end: Some(range.end - 1),
             origin: Point::default(),
             dragging: false,
         })
@@ -125,6 +157,34 @@ impl Selection {
     fn text(&self, page: usize, layer: &Layer) -> Option<String> {
         let glyphs = self.selected(page, layer)?;
         Some(glyphs.iter().map(|glyph| glyph.0).collect())
+    }
+
+    pub(super) fn capture(&self, page: usize, layer: &Layer) -> Option<Capture> {
+        let end = self.end?;
+        let selected = self.selected(page, layer)?;
+        let text: String = selected.iter().map(|g| g.0).collect();
+        if text.trim().is_empty() || text.contains('\u{c}') {
+            return None;
+        }
+        // Ignore generated separators. Their zero rectangles must not drag
+        // multi-line evidence to the top-left corner of the page.
+        let [x1, y1, x2, y2] = selected
+            .iter()
+            .map(|glyph| glyph.1)
+            .filter(|[x1, y1, x2, y2]| x1 < x2 && y1 < y2)
+            .reduce(|[l, t, r, b], [x, y, w, h]| [l.min(x), t.min(y), r.max(w), b.max(h)])?;
+        let (w, h) = (layer.width as f32, layer.height as f32);
+        Some(Capture {
+            page: page + 1,
+            text,
+            range: Some(self.anchor.min(end)..self.anchor.max(end) + 1),
+            bounds: Some([
+                f32::from(x1) / w,
+                f32::from(y1) / h,
+                f32::from(x2) / w,
+                f32::from(y2) / h,
+            ]),
+        })
     }
 
     fn highlights(&self, page: usize, layer: &Layer, frame: Bounds<Pixels>) -> Vec<Bounds<Pixels>> {
@@ -177,7 +237,7 @@ impl Reader {
             && let Some(page) = self.cache.get(&selection.page)
             && let Some(text) = selection.text(selection.page, &page.layer)
         {
-            crate::ui::style_clipboard::plain(text, cx);
+            crate::ui::style_clipboard::plain(text.replace('\u{c}', "\n"), cx);
         }
     }
 
@@ -357,6 +417,50 @@ mod tests {
         drag.extend(&layer, frame, point(px(202.), px(80.)), false);
         assert_eq!(drag.text(0, &layer).as_deref(), Some("\u{65e5} B\r\nC"));
         assert_eq!(drag.highlights(0, &layer, frame).len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn evidence_uses_one_based_pages_and_scalar_ranges_for_reopened_hits()
+    -> Result<(), &'static str> {
+        let layer = sheet();
+        let hit = Selection::from_range(4, 1..7).ok_or("hit")?;
+        let item = hit.capture(4, &layer).ok_or("capture")?;
+        assert_eq!(item.page, 5);
+        assert_eq!(item.text, "\u{65e5} B\r\nC");
+        assert_eq!(item.range, Some(1..7));
+        assert_eq!(item.bounds, Some([0.25, 20. / 600., 0.5, 0.2]));
+        assert!(hit.capture(3, &layer).is_none());
+        assert!(Selection::from_range(0, 1..1).is_none());
+        assert!(
+            Selection::from_range(0, 0..8)
+                .and_then(|hit| hit.capture(0, &layer))
+                .is_none()
+        );
+        assert!(
+            Selection::from_range(0, 4..6)
+                .and_then(|hit| hit.capture(0, &layer))
+                .is_none()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn reverse_drag_captures_the_same_original_quote_as_a_restored_range()
+    -> Result<(), &'static str> {
+        let layer = sheet();
+        let frame = Bounds::new(point(px(0.), px(0.)), size(px(800.), px(1200.)));
+        let mut drag = layer
+            .begin(0, frame, point(px(225.), px(211.)))
+            .ok_or("anchor")?;
+        drag.extend(&layer, frame, point(px(276.), px(78.)), true);
+        let saved = drag.capture(0, &layer).ok_or("drag")?;
+        assert_eq!(saved.range, Some(1..7));
+        let hit = Selection::from_range(0, 1..7).ok_or("hit")?;
+        assert_eq!(saved, hit.capture(0, &layer).ok_or("restored")?);
+        let manual = Capture::page(0);
+        assert_eq!(manual.page, 1);
+        assert!(manual.range.is_none() && manual.bounds.is_none() && manual.text.is_empty());
         Ok(())
     }
 }

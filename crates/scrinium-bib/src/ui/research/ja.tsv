@@ -1,0 +1,420 @@
+title	研究プロジェクト
+new	研究を作成
+start	選んだ文献で研究を始める
+close	閉じる
+refresh	一覧と選択を再読込
+separate	ここでの判定は執筆先や書誌ファイルに影響しません。
+chosen	ライブラリで選択中
+add	選択文献を追加
+create	研究を作成
+name	研究名（必須）
+objective	目的・研究の問い
+starter	テンプレート（作成後も編集できます）
+free	自由研究ノート
+narrative	ナラティブレビュー
+scoping	スコーピングレビュー
+systematic	システマティックレビュー
+meta	メタ解析
+club	抄読会
+planning	先行研究調査
+question	問い
+insight	気づき
+quote	原文抜粋
+notes	自由記述
+topic	論点
+claim	主張
+support	支持・反証
+supports	支持
+opposes	反証
+unclear	不明
+theme	テーマ
+population	対象
+concept	概念
+context	文脈
+criteria	適格基準
+design	研究デザイン
+sample	対象者数
+people	人
+outcome	アウトカム
+bias	バイアスリスク
+arm	群
+timepoint	測定時点
+effect	効果量
+variance	分散
+ci	信頼区間
+units	単位
+date	日付
+presenter	担当
+summary	要約
+appraisal	批判的吟味
+discussion	議論事項
+known	既存知見
+gap	未解決点
+method	手法
+relevance	研究計画との関係
+existing	参加済み
+adding	新たに追加
+added	追加した文献数
+works	件の文献
+pick	ライブラリで文献にチェックを付け，再読込してください。チェックがなければ選択中の1件を使います。
+review-hint	文献名から判定・履歴を開きます。独自項目はセルを選択して編集します。
+history	判定履歴
+past	取り外した文献の履歴
+retained	取り外しやライブラリの完全削除後も，研究の履歴には固定 ID と判定理由が残ります。
+none	記録なし
+unreviewed	未判定
+include	採用
+hold	保留
+exclude	除外
+removed	取り外し
+reason	判定メモ（除外時は理由が必須）
+required	除外理由を入力してください。
+detach	研究から外す
+detach-note	この研究の一覧からだけ外します。文献と PDF，判定履歴，入力した値は残ります。再参加時の判定は未判定です。
+removed-info	研究から外しました。
+cancel	戻る
+saved	保存しました。
+busy	研究記録を処理しています…
+duplicate	同じ名前が使われています。
+stale	対象が変更されています。戻って再読込し，最新の状態を確認してください。
+invalid	名前・形式・選択肢・値を確認してください。
+incompatible	変換できない保存値の件数
+db-error	研究記録を読み書きできません。ライブラリを確認してください。
+library-changed	元のライブラリが閉じられました。この画面を閉じて開き直してください。
+refresh-error	保存済みですが再読込できませんでした。戻って再読込してください。
+table	表
+board	ボード
+matrix	比較表
+fields	項目
+views	ビュー
+observations	記録済み
+text	テキスト
+number	数値
+single	単一選択
+multiple	複数選択
+check	チェック
+url	URL
+reference	文献参照
+hidden	非表示
+shown	表示中
+field-settings	項目の設定
+new-field	項目を追加
+field-name	項目名
+edit	編集
+position	項目一覧での表示順（0から）
+position-error	表示順は0以上の整数で入力してください。
+choices	選択肢（半角カンマ区切り）
+description	説明
+conversion	型や選択肢の変更では，既存の値を確認します。変換できない場合は保存しません。
+save	保存
+value	値
+date-hint	日付（YYYY-MM-DD）
+ref-hint	固定の引用 ID，または下の候補から選択（先頭100件）
+url-hint	URL（https:// または http://）
+multi-hint	候補をクリックして選択・解除，または半角カンマ区切りで入力
+cell-conflict	値または根拠が変わりました。下書きは残っています。保存前に最新の状態を確認してください。
+current	現在の値
+yes	はい
+no	いいえ
+clear	未入力に戻す
+empty	未入力
+na	該当なし
+missing	欠損
+layout	ビュー設定
+new-layout	ビューを追加
+view-name	ビュー名
+filter	表示列の文字列（部分一致）
+filter-state	状態で絞り込み
+filter-hint	「状態で絞り込み」を押すたびに，判定または項目の状態が順に切り替わり，最後に解除されます。文字列と一つの状態を組み合わせられます。
+filtered	絞り込み中
+no-matches	一致する文献がありません。ビュー設定から絞り込みを変更できます。
+arrange-hint	列を上下で並べ替え，＋／－で幅を調整します。並べ替えはクリック順に優先し，昇順・降順・解除を切り替えます。
+sort	並べ替え
+asc	昇順
+desc	降順
+up	上へ
+down	下へ
+display	表示中
+hide	非表示
+group	グループ
+delete-view	ビューを削除
+keep-data	このビューだけを削除します。文献と入力した値は残ります。
+deleted	ビューを削除しました。
+paper-title	文献名
+decision	一次判定
+year	年
+left	左へ
+right	右へ
+page-range	このページ
+find	文献・PDF 検索
+find-text	検索語句
+ranked	候補
+find-term	検索語句（PDF は空欄で索引の更新のみ）
+find-now	検索
+find-hint	検索時に新規・変更済み PDF を索引に追加します。リンク先のファイルも読み取ります。
+no-trash	ごみ箱を離れてから絞り込みを適用してください。
+enter-text	語句を入力してください。
+indexing	PDF を確認中
+stopped	中断しました。処理途中の添付は次回再開します。
+stop	中断
+prepare-pdf	PDF 索引を準備
+pdf-fragments	BM25 断片数
+pdf-reused	再利用
+pdf-no-cache	全文の状態を表示しています。BM25 の保存ができなかったため，検索時に再計算します。
+force	再構築して検索
+pending	未処理
+processing	処理中
+ready	完了
+protected	パスワード保護
+no-text	文字情報なし
+broken	リンク切れ
+failed	抽出失敗
+scope-all	ライブラリ全体
+scope-chosen	選択文献
+scope-project	この研究
+scope-view	表示中のビュー
+scope-included	一次採用
+scope-filter	一覧の書誌絞り込みを併用
+scope-help	コレクションや詳細検索を併用するには，メイン画面で絞り込んでから検索します。
+fulltext	PDF 本文
+bibliographic	書誌
+brief	タイトル・抄録
+notebook	判定メモ・抽出項目
+files	添付の状態
+hits	一致箇所
+limited	先頭 1,000 件を表示。検索語句や範囲を絞ってください。
+incomplete	未索引の添付
+blanks	文字のないページ
+not-found	検索できた範囲では一致しませんでした。
+back-hit	前の一致
+next-hit	次の一致
+extract	データ抽出
+open-source	PDF・根拠を開く
+finish	候補や編集中の値を保存するか，取り消してください。
+outside	この文献は研究に参加していません。項目に保存するには研究へ追加してください。
+unit-check	原文の単位を確認してください。単位の換算はしていません。
+number-check	数値を一つに特定できません。確認して入力してください。
+choose-value	項目の選択肢を確認してください。
+recheck	要確認　PDF の内容や保存先が変わった可能性があります。
+replace	値の変更や消去で，元の値の根拠も外れます。
+printed	紙面のページ番号（任意）
+confirm-source	確認して保存
+save-value	値を保存
+add-source	今の値に根拠だけ追加
+discard	取り消す
+pending-value	未確認の根拠
+extract-help	PDF の文字を選択して「この値を登録」を押し，保存先の項目を選びます。画像だけの場合はページを記録できます。
+memo-field	原文を引用するテキスト項目
+prev-paper	前の文献
+next-paper	次の文献
+no-file	この文献には PDF がありません。
+screening	選別
+s-first	一次判定
+s-full	全文判定
+s-unavailable	未入手
+s-empty	このビューに判定対象の報告がありません。
+s-reason	理由（全文除外の場合は必須）
+s-note	全文判定メモ
+s-study	このプロジェクト内の研究 ID
+s-group-hint	同じ研究の主報と追跡報告には同じ ID を入力します。空欄は独立した研究として集計します。
+s-study-only	研究 ID は全文採用時に使用します。他の判定に変えるには ID を空にしてください。
+s-draft	判定で保存します。「戻る」で変更を破棄します。
+s-advance	保存して次へ進む
+s-full-help	未入手は全文除外と別に集計します。
+s-first-help	一次採用後に全文判定に進めます。
+s-abstract-empty	抄録が登録されていません。
+s-reconfirm	一次判定やメモの変更後は全文の再判定が必要です。以前の判定は履歴に残ります。
+log-source	検索元・取込元（必須）
+log-date	検索日（YYYY-MM-DD）
+log-query	検索式
+log-target	検索対象・絞り込み
+log-method	検索方式・取込形式
+log-model	使用モデル・精度（任意）
+log-version	索引・抽出版
+log-reason	重複の処理・理由
+log-same	同じ報告 ID のため選別は1回
+log-invalid	検索元，日付，重複時の理由を確認してください。0件の場合は検索式が必要です。
+log-outsiders	研究外の文献が含まれます。先に研究に追加するか，検索範囲を研究内に絞ってください。
+log-title	検索・取込履歴
+log-add	検索・取込を記録
+log-saved	記録したレコード数
+log-records	取得件数
+log-dups	重複
+log-repeat	重複
+log-original	初出
+log-guide	検索元を開くと各レコードを確認できます。保存した検索だけを集計し，検索元の記録がない文献は別に表示します。
+log-pick	研究内で取得した文献の範囲を選び，＋と－で各報告の取得回数を調整します。
+log-zero	このまま保存すると取得0件の検索として記録します。
+log-untracked	検索元未記録
+log-clear	全解除
+log-captured	一致箇所が複数でも1報につき1件です。再度保存した場合は新しい検索として記録します。
+log-result	検索結果を記録
+scope-final	全文採用
+prev	前へ
+next	次へ
+dashboard	ダッシュボード
+dash-view	表示中のビュー
+dash-project	PRISMA・研究全体
+dash-help	全検索回と現在の選別対象を集計します。件数を押すと内訳を確認できます。取り外し済みの報告と検索記録のない報告は別掲します。
+dash-imbalance	合計と内訳が一致しません。選別記録を再読込して確認してください。
+dash-arrange	表示した列を集計します。「グループ」で最初に表示する分類を指定できます。文献名は絞り込みと並べ替えに使います。
+dash-records	検索で得たレコード
+dash-duplicates	重複レコード
+dash-manual	検索の記録がない報告（追加）
+dash-inactive	取り外し・削除済みの報告
+dash-screened	一次選別の対象
+dash-pending	一次判定待ち・保留
+dash-rejected	一次除外
+dash-sought	全文入手の対象
+dash-unavailable	全文未入手
+dash-full-pending	全文判定待ち・保留
+dash-assessed	全文評価済み
+dash-full-rejected	全文除外
+dash-included	採用した報告
+dash-studies	採用した研究
+dash-first-reason	一次除外の理由
+dash-full-reason	全文除外の理由
+dash-name	プロジェクト
+dash-scope	集計範囲
+dash-stage	項目
+dash-count	件数
+dash-diagram	文献選別の流れ（PRISMA 集計）
+dash-totals	集計に戻る
+dash-study-help	各研究の代表 1 報を表示します。関連する報告は「採用した報告」で研究 ID を確認してください。
+dash-study	研究 ID
+dash-copy	集計表をコピー
+dash-copy-svg	図を SVG でコピー
+dash-copied	集計表をタブ区切りでコピーしました。
+dash-copied-svg	図の SVG コードをコピーしました。.svg ファイルに貼り付けて保存できます。
+a-title	測定値・バイアス評価
+a-method	評価手法
+a-version	版
+a-target	評価対象
+a-domain	領域
+a-judgment	判定
+a-reason	判定理由
+a-arm	群・比較対象
+a-time	測定時点
+a-outcome	アウトカム
+a-value	測定値
+a-unit	単位（任意）
+a-risk	バイアスリスク
+a-measure	測定値
+a-none	PDF の根拠なし
+a-original	元の根拠
+a-stale	要確認
+a-remove	削除
+a-page	根拠を開く
+a-add-measure	測定値を追加
+a-add-risk	バイアスを評価
+a-extract	PDF で根拠を記録
+a-reload	再読込
+a-hint	同じ報告の群・測定時点・アウトカムや評価領域を個別に記録します。PDF で根拠を追加したら「再読込」を押してください。
+a-risk-hint	ご自身の評価基準に沿って 1 領域ずつ判定してください。
+a-measure-hint	論文どおりの値を入力します。標準誤差や信頼区間も併記できます。
+a-sources	データ抽出で確認済みの PDF の根拠を 1 件選べます。項目の値を後で変更しても，ここで保存した原文は残ります。
+a-confirm	この記録を削除しますか。
+a-remove-hint	この記録と紐付けた根拠を削除します。抽出項目と PDF は残ります。
+a-invalid	単位以外をすべて入力し，長い記述は短くしてください。
+log-selected	前回読込時の選択文献
+models	検索・推薦の設定
+literal	語句
+bm25	BM25
+meaning	意味
+hybrid	統合
+similar	選択文献に類似
+suggest	全文採用から候補を探す
+seed	起点の文献
+similar-info	起点は選択した文献です。起点を除き，範囲内のタイトルと抄録を比較します。
+suggest-info	全文採用した報告を起点に，研究に未登録の文献を探します。自動追加はしません。
+need-included	この研究の全文判定で採用した報告が必要です。
+need-one	ライブラリで起点の文献を1件選択してください。
+exact-id	識別子の完全一致
+model-off	意味検索を使うには「検索・推薦の設定」でモデルを有効にしてください。
+literal-only	判定メモ・抽出項目には語句検索を使用してください。
+fallback	語句検索（BM25）のみで表示しています。
+vector-progress	ベクトルを確認中
+reuse	再利用したベクトル
+model-active	このライブラリで使用中
+model-none	使用しない
+model-local	手元のモデル
+model-pick	参照
+model-folder	公式モデルのファイルを置いたフォルダ（絶対パス）
+model-toml	手元のモデルの TOML ファイル（絶対パス）
+model-contract	トークンごとの出力を持つ ONNX と tokenizer.json を使用します。設定には版，SHA-256，次元，接頭辞，入力上限，集約方式を指定します。
+model-manual	パスを直接入力してください。
+model-threads	CPU スレッド数
+model-batch	バッチ件数
+model-pdf	索引済みの PDF 本文も含める
+model-privacy	文献・PDF の推論はこの端末で行います。自動取得はありません。ORT と手元のモデルには Python，NumPy，tokenizers，ONNX Runtime が必要です。
+model-standard	RTen E5 small INT8（標準）
+model-rten	Rust 内蔵・Python 不要。1 件ずつ処理します。ファイル約 129 MiB，ピークメモリ約 519 MiB（Linux 実測）。ORT から切り替えると別の索引を作成します。
+model-candle	Rust で推論します。Python は不要です。公式の E5 small FP32 専用です（MIT，約 465 MiB）。
+model-info	日英ほか多言語の検索と推薦・MIT ／ ファイル容量・ピークメモリ目安
+model-cpu	INT8 は AVX-512 VNNI 向けです。メモリは Linux での測定例です。下の試行で実際の負荷を確認してください。
+model-source	公式配布元を開く
+model-keep	中断後は同じ設定で再開できます。索引はライブラリの隣に保存し，原本のモデルと PDF は変更しません。
+model-clear-hint	このライブラリのモデル選択と全世代のベクトルを削除します。文献，抽出した根拠，PDF，モデルファイルは残ります。
+model-clear	全ベクトル索引を削除
+model-discard	試行した世代の索引を破棄
+model-protect	使用中の索引です。先に「使用しない」を選んでください。
+model-try	検証・試行
+model-first	現在の設定で検証・試行してください。
+model-install	索引を作成・再開して有効化
+model-stopped	中断しました。同じ設定で試行してから再開できます。
+model-unknown	未計測
+model-docs	文献数
+model-space	推定追加容量
+model-time	試行時間
+gallery-hint	表題から抄録と判定を，サムネイルから表示中のページを開きます。矢印で図表のあるページを探せます。
+gallery-loading	読み込み中…
+gallery-damaged	プレビューを表示できません
+gallery-missing	PDF のリンク切れ
+gallery-none	PDF なし
+gallery-open	PDF を開く
+gallery	ギャラリー
+atlas-open	研究分析
+atlas-net	ネットワーク
+atlas-map	文献マップ
+atlas-themes	テーマ分類
+atlas-pairs	重複候補
+atlas-priority	選別支援
+atlas-back	元のビュー
+atlas-copy	結果をコピー
+atlas-copied	コピーした行数
+atlas-auto	モデルを自動選択
+atlas-lexical	TF-IDF に切替
+atlas-fallback	索引が未完成，更新前，または読込不能のため，全件に TF-IDF を使用
+atlas-conflict	識別子に矛盾あり
+atlas-author	筆頭著者
+atlas-none	該当する結果がありません。
+atlas-all	すべて
+atlas-cites	引用
+atlas-shared	共通の著者
+atlas-links	文献参照
+atlas-bylines	共著者の組
+atlas-origin	矢印は引用元・参照元から対象へ向きます。著者名の一致には同姓同名を含む場合があります。
+atlas-truncated	処理上限に達したため一部のみ表示しています。ビューの条件を絞ってください。
+atlas-unresolved	対象が見つからないか，一意に決まらない参照
+atlas-check	一致した情報を確認してください。類似度は参考値です。文献の自動統合や削除は行いません。
+atlas-pca	タイトルと抄録の主成分を表示します。色はテーマ候補，番号は文献です。近さは引用関係を示しません。
+atlas-queue	一次判定を学習し，未判定の文献を確認する順に表示します。スコアは採用確率ではありません。判定後に再計算します。
+atlas-need-labels	このビューに一次判定の採用と除外が各1件以上必要です。
+atlas-noise	未分類
+atlas-kmeans	k-means
+atlas-density	高密度領域
+atlas-density-help	マップ上で文献が集中する隣接区画をまとめます。孤立した文献は未分類です。
+atlas-group-help	グループ数の上限を指定し，候補を選ぶと名前を付けて保存できます。
+atlas-assign	テーマを保存
+atlas-protected	対象を確認し，除きたい文献はボタンで外してください。入力済みの値，欠損，該当なしは変更しません。
+atlas-new	新しい項目
+atlas-name	テーマ名
+atlas-column	新しいテキスト項目名
+atlas-existing	入力済み
+atlas-skip	対象外
+atlas-apply	保存対象
+model-writing	執筆優先
+model-balanced	バランス
+model-burst	高速処理
+model-auto	自動更新
+model-auto-help	有効にすると，登録・編集・取込後にバックグラウンドで索引を更新します。PDF を含める場合は添付後の本文も対象です。

@@ -333,7 +333,11 @@ def capture_failure():
 
 
 def run(binary, suite):
+    from test_analysis_e2e import exercise_analysis
+    from test_appraisal_e2e import exercise_appraisal
     from test_commands_e2e import exercise_commands
+    from test_discovery_e2e import exercise_discovery
+    from test_extraction_e2e import exercise_extraction
     from test_font_e2e import exercise_font
     from test_language_e2e import exercise_language
     from test_licenses_e2e import exercise_licenses
@@ -342,6 +346,8 @@ def run(binary, suite):
     from test_project_scan_e2e import exercise_repair
     from test_projects_e2e import exercise_projects, word_project
     from test_recovery_e2e import exercise_recovery, exercise_updates
+    from test_research_e2e import exercise_research
+    from test_review_e2e import exercise_review
     from test_sidebar_e2e import exercise_sidebar
     from test_theme_e2e import exercise_theme
     from test_word_documents import exercise_documents, exercise_panel
@@ -368,6 +374,12 @@ def run(binary, suite):
         if suite == "library":
             # Keep the saved view, export registration and restore in one DB.
             ridge, forest = exercise(desktop)
+            exercise_research(desktop)
+            exercise_discovery(desktop)
+            exercise_analysis(desktop)
+            exercise_review(desktop)
+            exercise_appraisal(desktop)
+            exercise_extraction(desktop)
             exercise_projects(desktop, ridge, forest)
             exercise_output(desktop)
             exercise_sidebar(desktop)
@@ -428,7 +440,8 @@ def launch_display(
             PYTHONUNBUFFERED="1",
             LC_ALL="C.UTF-8",
         )
-        server = "-screen 0 1602x911x24 -nolisten tcp -noreset"
+        # A delayed synthetic keyup must not type extra characters into dialogs.
+        server = "-screen 0 1602x911x24 -nolisten tcp -noreset -r"
         if framebuffer:
             server += f" -fbdir {tmp}"
         if suite:

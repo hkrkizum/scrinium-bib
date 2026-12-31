@@ -6,7 +6,7 @@ use reference_storage::SqliteStore;
 use rusqlite::Connection;
 
 const APP_ID: i32 = i32::from_be_bytes(*b"SBIB");
-const CURRENT_VERSION: i32 = 9;
+const CURRENT_VERSION: i32 = 17;
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 fn version(db: &Connection) -> rusqlite::Result<i32> {
@@ -640,7 +640,7 @@ fn v8_issues_one_public_id_per_work_without_rewriting_source_keys() -> TestResul
     drop(db);
     let store = SqliteStore::open(&path)?;
     let db = Connection::open(&path)?;
-    assert_eq!(version(&db)?, 9);
+    assert_eq!(version(&db)?, CURRENT_VERSION);
     let first: Vec<u8> =
         db.query_row("SELECT token FROM citation_ids WHERE work_id=1", [], |r| {
             r.get(0)
@@ -686,6 +686,343 @@ fn v8_issues_one_public_id_per_work_without_rewriting_source_keys() -> TestResul
         db.query_row("SELECT citation_key FROM works WHERE id=1", [], |r| r
             .get::<_, String>(0))?,
         "\u{5c71}\u{7530}2024"
+    );
+    Ok(())
+}
+
+fn version_nine(path: &Path) -> TestResult<Connection> {
+    let db = Connection::open(path)?;
+    for script in [
+        include_str!("../src/schema.sql"),
+        include_str!("../src/labels.sql"),
+        include_str!("../src/trash.sql"),
+        include_str!("../src/work_details.sql"),
+        include_str!("../src/work_metadata.sql"),
+        include_str!("../src/search_index.sql"),
+        include_str!("../src/attachments.sql"),
+        include_str!("../src/transfer.sql"),
+        include_str!("../src/citation_ids.sql"),
+    ] {
+        db.execute_batch(script)?;
+    }
+    db.pragma_update(None, "application_id", APP_ID)?;
+    db.pragma_update(None, "user_version", 9)?;
+    db.execute(
+        "INSERT INTO works(citation_key,kind,title) VALUES ('trial','book','Trial')",
+        [],
+    )?;
+    Ok(db)
+}
+
+#[test]
+fn v9_retains_public_ids_and_backs_up_before_installing_research() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite");
+    let db = version_nine(&path)?;
+    let token = |db: &Connection| {
+        db.query_row(
+            "SELECT token FROM citation_ids WHERE work_id=1",
+            [],
+            |row| row.get::<_, Vec<u8>>(0),
+        )
+    };
+    let original = token(&db)?;
+    drop(db);
+    drop(SqliteStore::open_existing(&path)?);
+    let db = Connection::open(&path)?;
+    assert_eq!(version(&db)?, CURRENT_VERSION);
+    assert_eq!(token(&db)?, original);
+    assert!(!db.prepare("SELECT 1 FROM research_projects")?.exists([])?);
+    let previous = Connection::open(dir.path().join("library.sqlite.v9.sqlite3"))?;
+    assert_eq!(version(&previous)?, 9);
+    assert_eq!(token(&previous)?, original);
+    assert!(previous.prepare("SELECT 1 FROM research_projects").is_err());
+    db.execute("DROP TABLE research_events", [])?;
+    assert!(matches!(
+        SqliteStore::open_existing(&path),
+        Err(reference_storage::StorageError::UnsupportedSchema(
+            CURRENT_VERSION
+        ))
+    ));
+    Ok(())
+}
+
+#[test]
+fn v9_does_not_replace_foreign_research_tables() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite");
+    let db = version_nine(&path)?;
+    db.execute_batch("CREATE TABLE research_events(id); INSERT INTO research_events VALUES (42);")?;
+    assert!(SqliteStore::open_existing(&path).is_err());
+    assert_eq!(version(&db)?, 9);
+    assert!(db.prepare("SELECT 1 FROM research_projects").is_err());
+    assert!(
+        db.prepare("SELECT 1 FROM research_events WHERE id=42")?
+            .exists([])?
+    );
+    Ok(())
+}
+
+#[test]
+fn v9_full_archive_restores_offline_and_enrolls_the_original_report_with_its_pdf() -> TestResult {
+    use reference_domain::research::{ProjectSpec, ReportId};
+    use reference_storage::{AttachmentMode, AttachmentRole};
+
+    const PDF: &[u8] = b"%PDF-1.7\ntrial data\n%%EOF\n";
+    let source = tempfile::tempdir()?;
+    let path = source.path().join("live.sqlite3");
+    let db = version_nine(&path)?;
+    let report = ReportId(db.query_row(
+        "SELECT token FROM citation_ids WHERE work_id=1",
+        [],
+        |r| r.get(0),
+    )?);
+    drop(db);
+    let mut store = SqliteStore::open_existing(&path)?;
+    let pdf = source.path().join("trial.pdf");
+    std::fs::write(&pdf, PDF)?;
+    let attached = store.attach(
+        ReferenceId(1),
+        &pdf,
+        AttachmentRole::Main,
+        AttachmentMode::Managed,
+    )?;
+    // Opening a writer installs the current schema. Restore the fixture's v9 schema before
+    // capture, keeping the actual managed copy, digest and backup lineage.
+    Connection::open(&path)?.execute_batch(
+        "DROP TABLE research_appraisal_sources; DROP TABLE research_appraisals;
+         DROP TABLE review_decisions; DROP TABLE review_records; DROP TABLE review_batches;
+         DROP TABLE research_evidence; DROP TABLE pdf_fts; DROP TABLE pdf_pages; DROP TABLE pdf_index;
+         DROP TABLE research_observation_revisions;
+         DROP TABLE research_views; DROP TABLE research_cells; DROP TABLE research_fields;
+         DROP TABLE research_events; DROP TABLE research_projects; PRAGMA user_version=9;",
+    )?;
+    let dir = tempfile::tempdir()?;
+    let archive = dir.path().join("archive");
+    let backup = store.full_backup(&archive, false, |_, _| {})?;
+    drop(store);
+    source.close()?;
+    assert_eq!(SqliteStore::verify_backup(&archive)?.managed, 1);
+
+    let target = dir.path().join("restored");
+    let copy = SqliteStore::restore_from(&archive, &target)?;
+    assert_eq!(version(&Connection::open(&copy.database)?)?, 9);
+    let mut lib = Library::new(SqliteStore::open_existing(&copy.database)?);
+    assert_eq!(
+        version(&Connection::open(&copy.database)?)?,
+        CURRENT_VERSION
+    );
+    let spec = ProjectSpec::new("Trials", "Eligibility").ok_or("invalid project")?;
+    let project = lib.create_research_project(spec)?;
+    assert_eq!(lib.add_reports(project.id, &[report])?, 1);
+    let rows = lib.research_rows(project.id, None, 1)?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].latest.report, report);
+    assert_eq!(rows[0].work, attached.work_id);
+    let files = SqliteStore::open_existing(&copy.database)?.attachments(rows[0].work)?;
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].mode, AttachmentMode::Managed);
+    assert_eq!(files[0].sha256, attached.sha256);
+    assert!(files[0].path.starts_with(&target));
+    assert_eq!(std::fs::read(&files[0].path)?, PDF);
+    let archived =
+        Connection::open_with_flags(&backup.database, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    assert_eq!(version(&archived)?, 9);
+    SqliteStore::verify_backup(&archive)?;
+    Ok(())
+}
+
+#[test]
+fn v10_upgrade_preserves_research_events_before_adding_worksheets() -> TestResult {
+    use reference_domain::research::{ProjectId, ReportId, ResearchAction};
+    use reference_domain::worksheet::{FieldKind, FieldSpec};
+
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("live");
+    let db = version_nine(&path)?;
+    db.execute_batch(include_str!("../src/research.sql"))?;
+    db.pragma_update(None, "user_version", 10)?;
+    let project = ProjectId(db.query_row(
+        "INSERT INTO research_projects(name,objective) VALUES('Prior','') RETURNING id",
+        [],
+        |r| r.get(0),
+    )?);
+    let report = ReportId(db.query_row(
+        "INSERT INTO research_events(project_id,token,action,note)
+         SELECT ?1,token,'join','' FROM citation_ids WHERE work_id=1 RETURNING token",
+        [project.0],
+        |r| r.get(0),
+    )?);
+    drop(db);
+    let mut lib = Library::new(SqliteStore::open_existing(&path)?);
+    assert_eq!(version(&Connection::open(&path)?)?, CURRENT_VERSION);
+    assert_eq!(
+        lib.research_history(project, report)?[0].action,
+        ResearchAction::Joined
+    );
+    assert!(lib.research_fields(project)?.is_empty());
+    assert!(lib.research_views(project)?.is_empty());
+    let field = lib.save_research_field(project, None, FieldSpec::new("N", FieldKind::Number))?;
+    assert_eq!(lib.research_fields(project)?, [field]);
+    let old = Connection::open(dir.path().join("live.v10.sqlite3"))?;
+    assert_eq!(version(&old)?, 10);
+    assert!(old.prepare("SELECT 1 FROM research_fields").is_err());
+    assert!(
+        old.prepare("SELECT 1 FROM research_events WHERE project_id=?1 AND token=?2")?
+            .exists((project.0, report.0))?
+    );
+    Ok(())
+}
+
+#[test]
+fn v13_installs_review_history_without_reclassifying_primary_decisions() -> TestResult {
+    use reference_application::{ResearchStore, ReviewStore};
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("review.sqlite");
+    let db = version_nine(&path)?;
+    for script in [
+        include_str!("../src/research.sql"),
+        include_str!("../src/worksheet.sql"),
+        include_str!("../src/pdf_index.sql"),
+        include_str!("../src/evidence.sql"),
+    ] {
+        db.execute_batch(script)?;
+    }
+    db.execute_batch(
+        "PRAGMA user_version = 13;
+         INSERT INTO research_projects(name,objective) VALUES ('Earlier','');
+         INSERT INTO research_events(project_id,token,action,note)
+           SELECT id,token,'include','Primary' FROM research_projects,citation_ids;",
+    )?;
+    drop(db);
+    let upgraded = SqliteStore::open_existing(&path)?;
+    let id = upgraded.projects()?[0].id;
+    let review = upgraded.review(id)?;
+    assert_eq!(review, Default::default());
+    let flow = review.flow(&upgraded.members(id, None, 1)?);
+    assert_eq!(flow.full_pending.len(), 1);
+    assert_eq!(flow.manual.len(), 1);
+    assert!(flow.included.is_empty());
+    assert_eq!(version(&Connection::open(&path)?)?, CURRENT_VERSION);
+    let original = Connection::open(dir.path().join("review.sqlite.v13.sqlite3"))?;
+    assert_eq!(version(&original)?, 13);
+    assert!(original.prepare("SELECT 1 FROM review_batches").is_err());
+    Ok(())
+}
+
+#[test]
+fn v15_preserves_existing_layouts_and_does_not_reuse_deleted_ids() -> TestResult {
+    use reference_application::{ResearchStore, WorksheetStore};
+    use reference_domain::worksheet::{ViewKind, ViewSpec};
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("research");
+    let db = version_nine(&path)?;
+    for step in [
+        include_str!("../src/research.sql"),
+        include_str!("../src/worksheet.sql"),
+        include_str!("../src/pdf_index.sql"),
+        include_str!("../src/evidence.sql"),
+        include_str!("../src/review.sql"),
+        include_str!("../src/appraisal.sql"),
+    ] {
+        db.execute_batch(step)?;
+    }
+    db.execute_batch(r#"
+        PRAGMA user_version=15;
+        INSERT INTO research_projects(name,objective) VALUES('Trial','');
+        INSERT INTO research_views(id,project_id,revision,name,kind,filter,layout)
+          SELECT 3,id,7,'Current','board','sleep','{"columns":[[0,310]],"sort":[],"group":null}' FROM research_projects;
+        INSERT INTO research_views SELECT 21,project_id,1,'Gone',kind,filter,layout FROM research_views;
+        DELETE FROM research_views WHERE id=21;
+    "#)?;
+    drop(db);
+    let mut store = SqliteStore::open_existing(&path)?;
+    let id = store.projects()?[0].id;
+    let previous = store.views(id)?;
+    assert_eq!(previous[0].id.0, 3);
+    assert_eq!(previous[0].revision, 7);
+    assert_eq!(previous[0].spec.filter, "sleep");
+    let mut all = previous;
+    for kind in [
+        ViewKind::Gallery,
+        ViewKind::Network,
+        ViewKind::Map,
+        ViewKind::Themes,
+        ViewKind::Duplicates,
+        ViewKind::Priority,
+    ] {
+        let mut spec = ViewSpec::new(&format!("{kind:?}"), kind);
+        spec.filter = "sleep".into();
+        let saved = store.save_view(id, None, spec)?;
+        assert!(saved.id.0 > 21);
+        all.push(saved);
+    }
+    let backup = dir.path().join("backup");
+    store.automatic_backup(&backup)?;
+    drop(store);
+    let restored = SqliteStore::restore_from(&backup, dir.path().join("copy"))?;
+    for file in [&path, &restored.database] {
+        assert_eq!(SqliteStore::open_existing(file)?.views(id)?, all);
+    }
+    let old = Connection::open(dir.path().join("research.v15.sqlite3"))?;
+    assert_eq!(version(&old)?, 15);
+    assert_eq!(
+        old.query_row("SELECT COUNT(*) FROM research_views", [], |r| r
+            .get::<_, i64>(0))?,
+        1
+    );
+    Ok(())
+}
+
+#[test]
+fn v16_versions_existing_observations_without_losing_their_sources() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("research");
+    let db = version_nine(&path)?;
+    for step in [
+        include_str!("../src/research.sql"),
+        include_str!("../src/worksheet.sql"),
+        include_str!("../src/pdf_index.sql"),
+        include_str!("../src/evidence.sql"),
+        include_str!("../src/review.sql"),
+        include_str!("../src/appraisal.sql"),
+        include_str!("../src/analysis_views.sql"),
+    ] {
+        db.execute_batch(step)?;
+    }
+    db.execute_batch(
+        "PRAGMA user_version=16;
+         INSERT INTO research_projects(name,objective) VALUES('Study','');
+         INSERT INTO research_events(project_id,token,action,note)
+           SELECT id,token,'join','' FROM research_projects,citation_ids;
+         INSERT INTO research_fields(project_id,name,kind,unit,choices,description,position,hidden)
+           SELECT id,'N','number','','[]','',0,0 FROM research_projects;
+         INSERT INTO research_cells SELECT project_id,token,id,'value','120'
+           FROM research_fields,citation_ids;
+         INSERT INTO research_evidence(project_id,token,field_id,attachment_id,name,digest,revision,page,quote)
+           SELECT project_id,token,field_id,1,'missing.pdf',lower(hex(zeroblob(32))),1,2,''
+           FROM research_cells;",
+    )?;
+    drop(db);
+    let lib = Library::new(SqliteStore::open_existing(&path)?);
+    let id = lib.research_projects()?[0].id;
+    let member = &lib.research_rows(id, None, 1)?[0].latest;
+    assert_eq!(lib.research_evidence(member)?[0].source.page, 2);
+    let db = Connection::open(&path)?;
+    assert_eq!(
+        db.query_row(
+            "SELECT revision FROM research_observation_revisions",
+            [],
+            |r| r.get::<_, i64>(0)
+        )?,
+        1
+    );
+    assert_eq!(version(&db)?, CURRENT_VERSION);
+    let old = Connection::open(dir.path().join("research.v16.sqlite3"))?;
+    assert_eq!(version(&old)?, 16);
+    assert!(
+        old.prepare("SELECT 1 FROM research_observation_revisions")
+            .is_err()
     );
     Ok(())
 }

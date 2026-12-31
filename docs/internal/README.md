@@ -2,6 +2,19 @@
 
 このディレクトリには，検討時点の仕様や試験結果を残しています。現行の操作と検証コマンドは [利用者向けマニュアル](../README.md) と [開発者マニュアル](../development-ja.md) を参照してください。
 
+## 研究プロジェクトと文献分析
+
+- [要求仕様書 草案 1.0](research-requirements-ja.md) · [現行実装との対応と開発計画](research-plan-ja.md)
+- [最初の実装と検証結果](research-results-ja.md) · [DB と復旧](research-db-ja.md) · [PDF の原文と位置](research-pdf-ja.md) · [日英検索と CPU 推論](research-search-ja.md)
+- [段階 1B・1C の実装と試験](research-1bc-results-ja.md) · [段階 2 の PDF 全文索引と根拠の確認](research-2-results-ja.md) · [段階 3 の二段階選別と PRISMA](research-3-results-ja.md) · [研究プロジェクトの操作](../research-ja.md)
+- [段階 4 の検索・推薦の実装と試験](research-4-results-ja.md) · [ローカル ONNX モデルの設定と推論試験](research-4-onnx-ja.md)
+- [段階 5 の文献マップ，関係の表示と選別支援](research-5-results-ja.md) · [公開論文でのテーマ分類と優先順位の評価](research-5-evaluation-ja.md)
+- [段階 5 終了時の設計レビュー](research-5-architecture-review-ja.md) · [段階 6 に進む前の修正計画](research-5-repair-plan-ja.md)
+- [段階 5 の設計と性能のレビュー](research-5-performance-ja.md) · [5A〜5H の実装計画](research-5-maturity-plan-ja.md) · [5A〜5F の実装結果と性能比較](research-5-maturity-results-ja.md) · [Candle と Rust 版 tokenizers の試験](research-5-candle-ja.md) · [5G の実装結果と実論文 150 件の比較](research-5-candle-results-ja.md)
+- [段階 5G-1〜5G-6 の実論文・PDF 全文での推論比較と採用案](research-5-inference-results-ja.md)
+- [段階 5G の推論比較と高速化の実装計画](research-5-inference-plan-ja.md)
+- [公開論文 150 件の選定](research-oa-ja.md) · [実験用ライブラリ](research-oa-library-ja.md) · [SPECTER2・E5・従来手法の比較](research-specter-ja.md) · [E5 の大きさ・精度と BM25 の追加比較](research-e5-ja.md)
+
 ## v0.12.x の開発
 
 - [引用 ID と表示ラベルの技術検証](citation-id-q2-ja.md) · [v0.12.0 の実装計画](v0.12.0-plan-ja.md)

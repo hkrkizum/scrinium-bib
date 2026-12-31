@@ -1,0 +1,344 @@
+{
+  "short_en": {
+    "specter2 minus e5-fp32": {
+      "wins_ties_losses": [
+        2,
+        12,
+        4
+      ],
+      "mean_difference": -0.053704,
+      "without_topic": {
+        "brain-signals": -0.056863,
+        "cancer-genes": -0.068627,
+        "child-family": -0.056863,
+        "critical-care": -0.056863,
+        "depression-care": -0.042157,
+        "genetic-variation": -0.056863,
+        "gut": -0.056863,
+        "heart-risk": -0.056863,
+        "intervals": -0.033333,
+        "interviews": -0.056863,
+        "lesion-images": -0.056863,
+        "myocardium": -0.021569,
+        "peak-oxygen": -0.056863,
+        "protein-strength": -0.056863,
+        "psychosis-brain": -0.056863,
+        "restricted-flow": -0.076471,
+        "self-injury": -0.042157,
+        "weather-features": -0.056863
+      }
+    },
+    "e5-fp32 minus e5-int8": {
+      "wins_ties_losses": [
+        1,
+        16,
+        1
+      ],
+      "mean_difference": 0.002778,
+      "without_topic": {
+        "brain-signals": 0.002941,
+        "cancer-genes": 0.014706,
+        "child-family": 0.002941,
+        "critical-care": 0.002941,
+        "depression-care": 0.002941,
+        "genetic-variation": 0.002941,
+        "gut": -0.011765,
+        "heart-risk": 0.002941,
+        "intervals": 0.002941,
+        "interviews": 0.002941,
+        "lesion-images": 0.002941,
+        "myocardium": 0.002941,
+        "peak-oxygen": 0.002941,
+        "protein-strength": 0.002941,
+        "psychosis-brain": 0.002941,
+        "restricted-flow": 0.002941,
+        "self-injury": 0.002941,
+        "weather-features": 0.002941
+      }
+    },
+    "rrf-specter2 minus specter2": {
+      "wins_ties_losses": [
+        3,
+        14,
+        1
+      ],
+      "mean_difference": 0.027778,
+      "without_topic": {
+        "brain-signals": 0.029412,
+        "cancer-genes": 0.041176,
+        "child-family": 0.029412,
+        "critical-care": 0.029412,
+        "depression-care": 0.014706,
+        "genetic-variation": 0.029412,
+        "gut": 0.029412,
+        "heart-risk": 0.029412,
+        "intervals": 0.029412,
+        "interviews": 0.029412,
+        "lesion-images": 0.029412,
+        "myocardium": 0.017647,
+        "peak-oxygen": 0.029412,
+        "protein-strength": 0.029412,
+        "psychosis-brain": 0.029412,
+        "restricted-flow": 0.029412,
+        "self-injury": 0.014706,
+        "weather-features": 0.029412
+      }
+    },
+    "rrf-e5-int8 minus e5-int8": {
+      "wins_ties_losses": [
+        2,
+        14,
+        2
+      ],
+      "mean_difference": 0.010185,
+      "without_topic": {
+        "brain-signals": 0.010784,
+        "cancer-genes": 0.022549,
+        "child-family": 0.010784,
+        "critical-care": 0.010784,
+        "depression-care": 0.010784,
+        "genetic-variation": 0.010784,
+        "gut": -0.003922,
+        "heart-risk": 0.010784,
+        "intervals": 0.010784,
+        "interviews": 0.010784,
+        "lesion-images": 0.010784,
+        "myocardium": 0.022549,
+        "peak-oxygen": 0.010784,
+        "protein-strength": 0.010784,
+        "psychosis-brain": 0.010784,
+        "restricted-flow": -0.008824,
+        "self-injury": 0.010784,
+        "weather-features": 0.010784
+      }
+    }
+  },
+  "short_ja": {
+    "specter2 minus e5-fp32": {
+      "wins_ties_losses": [
+        0,
+        1,
+        17
+      ],
+      "mean_difference": -0.732407,
+      "without_topic": {
+        "brain-signals": -0.716667,
+        "cancer-genes": -0.716667,
+        "child-family": -0.728431,
+        "critical-care": -0.716667,
+        "depression-care": -0.731373,
+        "genetic-variation": -0.731373,
+        "gut": -0.716667,
+        "heart-risk": -0.736275,
+        "intervals": -0.763725,
+        "interviews": -0.736275,
+        "lesion-images": -0.716667,
+        "myocardium": -0.740196,
+        "peak-oxygen": -0.77549,
+        "protein-strength": -0.736275,
+        "psychosis-brain": -0.731373,
+        "restricted-flow": -0.736275,
+        "self-injury": -0.716667,
+        "weather-features": -0.736275
+      }
+    },
+    "e5-fp32 minus e5-int8": {
+      "wins_ties_losses": [
+        6,
+        11,
+        1
+      ],
+      "mean_difference": 0.075926,
+      "without_topic": {
+        "brain-signals": 0.080392,
+        "cancer-genes": 0.080392,
+        "child-family": 0.080392,
+        "critical-care": 0.080392,
+        "depression-care": 0.065686,
+        "genetic-variation": 0.095098,
+        "gut": 0.065686,
+        "heart-risk": 0.080392,
+        "intervals": 0.068627,
+        "interviews": 0.080392,
+        "lesion-images": 0.065686,
+        "myocardium": 0.080392,
+        "peak-oxygen": 0.080392,
+        "protein-strength": 0.060784,
+        "psychosis-brain": 0.080392,
+        "restricted-flow": 0.080392,
+        "self-injury": 0.080392,
+        "weather-features": 0.060784
+      }
+    },
+    "rrf-specter2 minus specter2": {
+      "wins_ties_losses": [
+        0,
+        18,
+        0
+      ],
+      "mean_difference": 0.0,
+      "without_topic": {
+        "brain-signals": 0.0,
+        "cancer-genes": 0.0,
+        "child-family": 0.0,
+        "critical-care": 0.0,
+        "depression-care": 0.0,
+        "genetic-variation": 0.0,
+        "gut": 0.0,
+        "heart-risk": 0.0,
+        "intervals": 0.0,
+        "interviews": 0.0,
+        "lesion-images": 0.0,
+        "myocardium": 0.0,
+        "peak-oxygen": 0.0,
+        "protein-strength": 0.0,
+        "psychosis-brain": 0.0,
+        "restricted-flow": 0.0,
+        "self-injury": 0.0,
+        "weather-features": 0.0
+      }
+    },
+    "rrf-e5-int8 minus e5-int8": {
+      "wins_ties_losses": [
+        0,
+        18,
+        0
+      ],
+      "mean_difference": 0.0,
+      "without_topic": {
+        "brain-signals": 0.0,
+        "cancer-genes": 0.0,
+        "child-family": 0.0,
+        "critical-care": 0.0,
+        "depression-care": 0.0,
+        "genetic-variation": 0.0,
+        "gut": 0.0,
+        "heart-risk": 0.0,
+        "intervals": 0.0,
+        "interviews": 0.0,
+        "lesion-images": 0.0,
+        "myocardium": 0.0,
+        "peak-oxygen": 0.0,
+        "protein-strength": 0.0,
+        "psychosis-brain": 0.0,
+        "restricted-flow": 0.0,
+        "self-injury": 0.0,
+        "weather-features": 0.0
+      }
+    }
+  },
+  "related": {
+    "specter2 minus e5-fp32": {
+      "wins_ties_losses": [
+        15,
+        34,
+        13
+      ],
+      "mean_difference": 0.007488,
+      "without_topic": {
+        "brain-signals": 0.007738,
+        "cancer-genes": -0.01817,
+        "child-family": 0.010652,
+        "critical-care": 0.007738,
+        "depression-care": 0.008005,
+        "genetic-variation": 0.019499,
+        "gut": 0.016215,
+        "heart-risk": 0.007869,
+        "intervals": 0.021303,
+        "interviews": 0.016344,
+        "lesion-images": -0.009236,
+        "myocardium": 0.006266,
+        "peak-oxygen": 0.007738,
+        "protein-strength": 0.007869,
+        "psychosis-brain": 0.019499,
+        "restricted-flow": 0.007869,
+        "self-injury": -0.001026,
+        "weather-features": 0.007869
+      }
+    },
+    "e5-fp32 minus e5-int8": {
+      "wins_ties_losses": [
+        10,
+        44,
+        8
+      ],
+      "mean_difference": 0.007873,
+      "without_topic": {
+        "brain-signals": 0.008135,
+        "cancer-genes": 0.004177,
+        "child-family": 0.007937,
+        "critical-care": 0.008135,
+        "depression-care": 0.008415,
+        "genetic-variation": 0.008415,
+        "gut": -0.002258,
+        "heart-risk": 0.008273,
+        "intervals": 0.012949,
+        "interviews": 0.016747,
+        "lesion-images": 0.025657,
+        "myocardium": -0.005221,
+        "peak-oxygen": 0.008135,
+        "protein-strength": -0.000202,
+        "psychosis-brain": 0.002668,
+        "restricted-flow": 0.008273,
+        "self-injury": 0.003489,
+        "weather-features": 0.008273
+      }
+    },
+    "rrf-specter2 minus specter2": {
+      "wins_ties_losses": [
+        9,
+        45,
+        8
+      ],
+      "mean_difference": 0.011329,
+      "without_topic": {
+        "brain-signals": 0.011706,
+        "cancer-genes": 0.021094,
+        "child-family": 0.00731,
+        "critical-care": 0.011706,
+        "depression-care": 0.017857,
+        "genetic-variation": 0.006363,
+        "gut": 0.01211,
+        "heart-risk": 0.011905,
+        "intervals": 0.003551,
+        "interviews": -0.005044,
+        "lesion-images": 0.01211,
+        "myocardium": 0.012322,
+        "peak-oxygen": 0.011706,
+        "protein-strength": 0.011905,
+        "psychosis-brain": 0.01211,
+        "restricted-flow": 0.011905,
+        "self-injury": 0.012931,
+        "weather-features": 0.011905
+      }
+    },
+    "rrf-e5-int8 minus e5-int8": {
+      "wins_ties_losses": [
+        5,
+        43,
+        14
+      ],
+      "mean_difference": -0.042051,
+      "without_topic": {
+        "brain-signals": -0.043452,
+        "cancer-genes": -0.045739,
+        "child-family": -0.035088,
+        "critical-care": -0.043452,
+        "depression-care": -0.044951,
+        "genetic-variation": -0.044951,
+        "gut": -0.039204,
+        "heart-risk": -0.044189,
+        "intervals": -0.041353,
+        "interviews": -0.044189,
+        "lesion-images": -0.027709,
+        "myocardium": -0.041353,
+        "peak-oxygen": -0.043452,
+        "protein-strength": -0.052663,
+        "psychosis-brain": -0.039204,
+        "restricted-flow": -0.044189,
+        "self-injury": -0.041667,
+        "weather-features": -0.044189
+      }
+    }
+  }
+}

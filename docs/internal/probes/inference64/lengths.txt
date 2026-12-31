@@ -1,0 +1,14 @@
+paper 150 62744 over512 31 p50 412.5 p95 512 windows 2
+4 False steps 38 padded slots 72140 waste% 13.02 relative attention 1.293
+4 True steps 38 padded slots 63456 waste% 1.12 relative attention 1.02
+8 False steps 19 padded slots 75936 waste% 17.37 relative attention 1.423
+8 True steps 19 padded slots 64224 waste% 2.3 relative attention 1.042
+16 False steps 10 padded slots 76800 waste% 18.3 relative attention 1.454
+16 True steps 10 padded slots 65984 waste% 4.91 relative attention 1.095
+pdf 21442 2837795 over512 0 p50 128.0 p95 184 windows 240
+4 False steps 5417 padded slots 3227630 waste% 12.08 relative attention 1.266
+4 True steps 5417 padded slots 2896437 waste% 2.02 relative attention 1.037
+8 False steps 2746 padded slots 3407518 waste% 16.72 relative attention 1.409
+8 True steps 2746 padded slots 2962573 waste% 4.21 relative attention 1.083
+16 False steps 1406 padded slots 3616583 waste% 21.53 relative attention 1.583
+16 True steps 1406 padded slots 3068413 waste% 7.52 relative attention 1.165

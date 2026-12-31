@@ -83,7 +83,23 @@ impl<'a> Reader<'a> {
 
     /// Extract one page in reading order, in the coordinate system of the preview.
     pub fn glyphs(&self, index: usize, size: (u32, u32)) -> Result<Vec<Glyph>, Error> {
-        text::extract(self.page(index)?, size)
+        if size.0.max(size.1) > u32::from(u16::MAX) {
+            return Err(Error::TooLarge);
+        }
+        if size.0.min(size.1) == 0 {
+            return Err(Error::Damaged);
+        }
+        // Changing zoom must not change inferred separators or overprint
+        // detection. Interpret at the index resolution and project cells only.
+        let source = self.text_size(index)?;
+        let mut glyphs = text::extract(self.page(index)?, source)?;
+        for Glyph(_, [left, top, right, bottom]) in &mut glyphs {
+            *left = (u32::from(*left) * size.0 / source.0) as u16;
+            *top = (u32::from(*top) * size.1 / source.1) as u16;
+            *right = (u32::from(*right) * size.0).div_ceil(source.0) as u16;
+            *bottom = (u32::from(*bottom) * size.1).div_ceil(source.1) as u16;
+        }
+        Ok(glyphs)
     }
 
     /// Scan one page at a time from the requested index, wrapping at most once.
@@ -105,17 +121,24 @@ impl<'a> Reader<'a> {
         if term.trim().is_empty() {
             return Ok(false);
         }
+        Ok(matched_text(&self.page_text(index)?, term).is_some())
+    }
+
+    fn text_size(&self, index: usize) -> Result<(u32, u32), Error> {
         let (w, h) = self.dimensions(index)?;
         let scale = 4096. / w.max(h);
-        let size = (
+        Ok((
             (w * scale).round().max(1.) as u32,
             (h * scale).round().max(1.) as u32,
-        );
-        let text = self
-            .glyphs(index, size)?
+        ))
+    }
+
+    /// Extract raw selectable text without rasterizing the page. Each scalar
+    /// maps to one glyph. A form feed denotes an inferred column boundary.
+    pub fn page_text(&self, index: usize) -> Result<String, Error> {
+        Ok(text::extract(self.page(index)?, self.text_size(index)?)?
             .into_iter()
             .map(|g| g.0)
-            .collect::<String>();
-        Ok(matched_text(&text, term).is_some())
+            .collect())
     }
 }

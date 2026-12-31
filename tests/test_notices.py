@@ -14,6 +14,13 @@ import notices
 
 
 class Notices(unittest.TestCase):
+    def test_rten_family_embeds_upstream_mit_terms(self):
+        for name in ("rten", "rten-onnx", "rten-tensor", "rten-gemm"):
+            text = notices.supplemental(f"{name} 0.28.0")
+            self.assertIn("Copyright (c) 2026 RTen project contributors.", text)
+            self.assertIn("Permission is hereby granted", text)
+            self.assertIn("96147920a58fd84057826dfd358a227c06d4447b", text)
+
     def test_wordcraft_embeds_workspace_terms_and_four_font_licenses(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)

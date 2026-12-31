@@ -1,0 +1,895 @@
+use super::model::*;
+
+type Test = Result<(), Box<dyn std::error::Error>>;
+
+#[test]
+fn frozen_presets_and_custom_models_do_not_share_incompatible_vectors() -> Test {
+    let mut identities = std::collections::BTreeSet::new();
+    for i in 0..4 {
+        let m = Model::preset(i, &std::env::temp_dir())?;
+        m.validate()?;
+        assert_eq!(m.dimension, if i < 2 { 384 } else { 768 });
+        assert!(identities.insert(m.generation()?));
+        let mut other = m.clone();
+        other.threads = 2;
+        other.batch = 3;
+        assert_eq!(m.generation()?, other.generation()?);
+        other.passage_prefix.clear();
+        assert_ne!(m.generation()?, other.generation()?);
+        other = m.clone();
+        other.max_length /= 2;
+        assert_ne!(m.generation()?, other.generation()?);
+    }
+    Ok(())
+}
+
+#[test]
+fn local_profile_requires_an_explicit_finite_contract_and_no_plugin() -> Test {
+    let dir = tempfile::tempdir()?;
+    let mut m = Model::preset(1, dir.path())?;
+    m.dimension = 1024;
+    m.name = "local".into();
+    let path = dir.path().join("model.toml");
+    let config = toml::to_string(&m)?;
+    std::fs::write(&path, &config)?;
+    assert_eq!(Model::load(4, &path, 2, 1)?.dimension, 1024);
+    std::fs::write(&path, format!("{config}\nplugin = 'untrusted'"))?;
+    assert!(Model::load(4, &path, 2, 1).is_err());
+    m.name = "x".repeat(250);
+    m.revision = "y".repeat(250);
+    assert!(m.validate().is_err());
+    m.name = "local".into();
+    m.revision = "r1".into();
+    m.model_sha256.pop();
+    assert!(m.validate().is_err());
+    assert!(Model::load(0, dir.path(), 0, 2).is_err());
+    Ok(())
+}
+
+#[test]
+fn invalid_outputs_are_rejected_before_scoring() {
+    for row in [
+        vec![],
+        vec![0., 0.],
+        vec![f32::NAN, 0.],
+        vec![2., 1.],
+        vec![f32::INFINITY, 1.],
+    ] {
+        assert!(!unit(&row, 2));
+    }
+    assert!(unit(&[0.6, 0.8], 2));
+}
+
+#[test]
+fn no_implicit_process_or_network_and_bounded_worker_messages() {
+    assert!(super::engine::check_vectors(vec![vec![1.0, 0.0]], 2, 2).is_err());
+    assert!(super::engine::check_vectors(vec![vec![1.0, 0.0]], 1, 3).is_err());
+    assert!(super::engine::check_vectors(vec![vec![1.0, 0.0]], 1, 2).is_ok());
+}
+
+#[test]
+fn real_offline_model_when_requested() -> Test {
+    let Some(root) = std::env::var_os("SCRINIUM_TEST_E5") else {
+        return Ok(());
+    };
+    use super::engine::{Encoder, Worker};
+    let model = Model::load(0, std::path::Path::new(&root), 1, 2)?;
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let mut worker = Worker::start(&model, &stop)?;
+    let vectors = worker.encode(
+        &[
+            "query: exercise".into(),
+            "passage: physical activity".into(),
+        ],
+        &stop,
+    )?;
+    assert_eq!(vectors.len(), 2);
+    assert!(vectors.iter().all(|v| unit(v, 384)));
+    assert_ne!(vectors[0], vectors[1]);
+    stop.store(true, std::sync::atomic::Ordering::Release);
+    assert!(worker.encode(&["query: exercise".into()], &stop).is_err());
+    Ok(())
+}
+
+use super::{Corpus, Plan, active, corpus::fragments, install, prepare, run};
+use reference_domain::{ReferenceId, discovery::Method};
+use std::{path::Path, sync::atomic::AtomicBool};
+
+fn seed(path: &Path) -> Result<Vec<ReferenceId>, Box<dyn std::error::Error>> {
+    use reference_application::ReferenceStore;
+    use reference_domain::{Bibliography, CitationKey, ReferenceKind};
+    let mut db = reference_storage::SqliteStore::open(path)?;
+    let mut ids = Vec::new();
+    for (n, title) in ["Boreal exercise", "Alpine sleep", "Running", "Memory"]
+        .into_iter()
+        .enumerate()
+    {
+        let paper = Bibliography {
+            kind: ReferenceKind::JournalArticle,
+            title: title.into(),
+            authors: vec![],
+            year: Some(2020),
+            container_title: None,
+            doi: Some(format!("10.1234/test.{n}")),
+            pmid: Some(format!("004{n}")),
+            abstract_text: None,
+            metadata: vec![],
+        };
+        ids.push(
+            db.insert(&CitationKey::new(format!("item{n}")).ok_or("key")?, &paper)?
+                .ok_or("id")?,
+        );
+    }
+    Ok(ids)
+}
+
+#[test]
+fn chunk_offsets_survive_column_breaks_and_multibyte_text() {
+    let page = format!("{}\u{c}  next column", "\u{6c34}A".repeat(500));
+    let ranges = fragments(&page, 100);
+    assert!(ranges.len() > 10);
+    let chars: Vec<_> = page.chars().collect();
+    for range in &ranges {
+        assert!(range.len() <= 100);
+        assert!(!chars[range.clone()].contains(&'\u{c}'));
+    }
+    assert_eq!(
+        chars[ranges.last().cloned().unwrap_or_default()]
+            .iter()
+            .collect::<String>(),
+        "next column"
+    );
+}
+
+#[test]
+fn at06_disabled_semantics_do_not_allocate_cache_or_break_exact_ids() -> Test {
+    use reference_storage::vectors::Cache;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db");
+    let ids = seed(&path)?;
+    let stop = AtomicBool::new(false);
+    let mut job = Plan {
+        method: Method::Semantic,
+        term: "Boreal".into(),
+        source: Corpus::Metadata,
+        seeds: vec![],
+    };
+    assert!(run(&path, &job, &ids, &stop, |_, _| {}).is_err());
+    job.method = Method::Hybrid;
+    let out = run(&path, &job, &ids, &stop, |_, _| {})?;
+    assert_eq!(out.rows.len(), 1);
+    assert!(out.fallback.is_some());
+    job.method = Method::Keywords;
+    for term in ["https://doi.org/10.1234/test.1", "PMID:0041", "item1"] {
+        job.term = term.into();
+        let result = run(&path, &job, &ids, &stop, |_, _| {})?;
+        assert_eq!(result.rows[0].work, ids[1]);
+        assert!(result.rows[0].direct);
+        assert!(
+            run(&path, &job, &ids[..1], &stop, |_, _| {})?
+                .rows
+                .iter()
+                .all(|r| r.work == ids[0])
+        );
+    }
+    assert_eq!(
+        Cache::probe(&path)?,
+        reference_storage::vectors::Status::Absent
+    );
+    Ok(())
+}
+
+#[test]
+fn at07_scoped_recommendations_exclude_the_seed_and_keep_report_ids() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db");
+    let ids = seed(&path)?;
+    let job = Plan {
+        method: Method::Keywords,
+        term: String::new(),
+        source: Corpus::Brief,
+        seeds: vec![ids[0]],
+    };
+    let stop = AtomicBool::new(false);
+    let before = std::fs::read(&path)?;
+    assert!(
+        run(&path, &job, &ids[..1], &stop, |_, _| {})?
+            .rows
+            .is_empty()
+    );
+    assert_eq!(std::fs::read(&path)?, before);
+    Ok(())
+}
+
+#[test]
+fn offline_switch_resume_and_japanese_query_when_requested() -> Test {
+    let Some(root) = std::env::var_os("SCRINIUM_TEST_CUSTOM") else {
+        return Ok(());
+    };
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db");
+    let ids = seed(&path)?;
+    let m = Model::load(4, Path::new(&root), 1, 1)?;
+    let stop = AtomicBool::new(false);
+    let probe = prepare(&path, &m, &ids, false, &stop)?;
+    assert_eq!(probe.count, 4);
+    let before = std::fs::read(&path)?;
+    let interrupted = install(&path, &m, &ids, false, &stop, |n, _| {
+        if n == 1 {
+            stop.store(true, std::sync::atomic::Ordering::Release)
+        }
+    });
+    assert!(interrupted.is_err());
+    assert!(active(&path)?.is_none());
+    stop.store(false, std::sync::atomic::Ordering::Release);
+    let ready = install(&path, &m, &ids, false, &stop, |_, _| {})?;
+    assert_eq!(ready.reused, 1);
+    assert_eq!(active(&path)?.ok_or("not active")?.dimension, 5);
+    let mut job = Plan {
+        method: Method::Semantic,
+        term: "\u{7761}\u{7720}".into(),
+        source: Corpus::Brief,
+        seeds: vec![],
+    };
+    let result = run(&path, &job, &ids[..3], &stop, |_, _| {})?;
+    assert_eq!(result.rows[0].work, ids[1]);
+    assert!(result.rows.iter().all(|row| row.work != ids[3]));
+    assert_eq!(result.reused, 3);
+    job.method = Method::Hybrid;
+    job.seeds = vec![ids[0]];
+    job.term.clear();
+    let result = run(&path, &job, &ids[..3], &stop, |_, _| {})?;
+    assert_eq!(result.rows[0].work, ids[2]);
+    assert!(
+        result
+            .rows
+            .iter()
+            .all(|row| row.work != ids[0] && row.work != ids[3])
+    );
+    let mut invalid = m.clone();
+    invalid.dimension = 6;
+    assert!(install(&path, &invalid, &ids, false, &stop, |_, _| {}).is_err());
+    assert_eq!(active(&path)?.ok_or("lost prior model")?.dimension, 5);
+    assert_eq!(std::fs::read(&path)?, before);
+    Ok(())
+}
+
+#[test]
+fn switch_real_dimensions_and_find_the_correct_pdf_page_when_requested() -> Test {
+    use reference_storage::{
+        AttachmentMode, AttachmentRole, PdfState, SqliteStore, vectors::Cache,
+    };
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library");
+    let pdf = dir.path().join("test.pdf");
+    std::fs::write(&pdf, b"%PDF-1.5\nbody\n%%EOF")?;
+    let ids = seed(&path)?;
+    let mut db = SqliteStore::open_existing(&path)?;
+    let a = db.attach(ids[0], &pdf, AttachmentRole::Main, AttachmentMode::External)?;
+    db.index_pdf(
+        &db.pdf_source(a.id)?,
+        PdfState::Ready,
+        &[
+            "alpine sleep memory".into(),
+            "\u{c}  exercise running".into(),
+        ],
+    )?;
+    drop(db);
+    let stop = AtomicBool::new(false);
+    for (i, variable, dim) in [
+        (0, "SCRINIUM_TEST_E5", 384),
+        (3, "SCRINIUM_TEST_BASE", 768),
+        (4, "SCRINIUM_TEST_CUSTOM", 5),
+    ] {
+        let Some(root) = std::env::var_os(variable) else {
+            continue;
+        };
+        let model = Model::load(i, Path::new(&root), 1, 2)?;
+        let result = install(&path, &model, &ids, true, &stop, |_, _| {})?;
+        assert_eq!((result.total, result.reused), (6, 0));
+        assert_eq!(active(&path)?.ok_or("inactive")?.dimension, dim);
+        let job = Plan {
+            method: Method::Hybrid,
+            term: "exercise".into(),
+            source: Corpus::Pages,
+            seeds: vec![],
+        };
+        let out = run(&path, &job, &ids, &stop, |_, _| {})?;
+        assert_eq!(out.reused, 2);
+        assert!(out.fallback.is_none());
+        assert_eq!(out.rows.len(), 1);
+        let hit = out.rows[0]
+            .lexical
+            .as_ref()
+            .and_then(|e| e.page.as_ref())
+            .ok_or("missing page")?;
+        assert_eq!((hit.page, hit.range.clone()), (2, 3..19));
+        assert_eq!(hit.quote, "exercise running");
+        let similarity = out.rows[0]
+            .semantic
+            .as_ref()
+            .and_then(|e| e.page.as_ref())
+            .ok_or("missing semantic page")?;
+        assert_eq!(similarity, hit);
+    }
+    std::fs::write(pdf, b"%PDF-1.5\nreplaced\n%%EOF")?;
+    let job = Plan {
+        method: Method::Keywords,
+        term: "exercise".into(),
+        source: Corpus::Pages,
+        seeds: vec![],
+    };
+    assert!(run(&path, &job, &ids, &stop, |_, _| {})?.rows.is_empty());
+    Cache::open(&path)?.clear()?;
+    assert!(active(&path)?.is_none());
+    Ok(())
+}
+
+#[test]
+fn maps_never_mix_generations_or_stale_and_current_title_vectors() -> Test {
+    use reference_application::ReferenceStore;
+    use reference_storage::{SqliteStore, vectors::Cache};
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db");
+    seed(&path)?;
+    let mut papers = SqliteStore::open_existing(&path)?.list()?;
+    let model = Model::preset(0, dir.path())?;
+    let generation = model.generation()?;
+    assert!(super::cached_features(&path, &papers)?.is_none());
+    let mut cache = Cache::open(&path)?;
+    let mut vector = vec![0f32; model.dimension];
+    for (i, paper) in papers.iter().enumerate() {
+        vector.fill(0.);
+        vector[i] = 1.;
+        let key = format!("search:paper:{}", paper.id.0);
+        cache.put(
+            &generation,
+            &key,
+            &digest(paper.bibliography.title.as_bytes()),
+            &vector,
+        )?;
+    }
+    cache.activate(&generation, &serde_json::to_string(&model)?, &[])?;
+    papers.reverse();
+    let features = super::cached_features(&path, &papers)?.ok_or("cache")?;
+    assert_eq!(features.rows[0], vector);
+    assert!(features.label.contains("small"));
+    papers[0].bibliography.abstract_text = Some("Updated".into());
+    assert!(super::cached_features(&path, &papers).is_err());
+    assert_eq!(
+        super::cached_features(&path, &papers[1..])?
+            .ok_or("subset")?
+            .rows
+            .len(),
+        3
+    );
+    cache.disable()?;
+    assert!(super::cached_features(&path, &papers)?.is_none());
+    Ok(())
+}
+
+#[test]
+fn analysis_uses_selection_order_and_keeps_links_separate_from_similarity() -> Test {
+    use super::atlas::{Job, Output, Space, compute};
+    use reference_domain::analysis::Label;
+    use reference_domain::relations::Relation;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("study");
+    let ids = seed(&path)?;
+    let subset = [ids[2], ids[1], ids[0]];
+    let labels = [Label::Unreviewed, Label::Exclude, Label::Include];
+    let job = Job::Plot {
+        labels: labels.to_vec(),
+        groups: 2,
+    };
+    let Output::Plot { space, points } = compute(&path, &subset, job, false)? else {
+        return Err("plot".into());
+    };
+    assert!(matches!(space, Space::Lexical));
+    assert_eq!(points.len(), 3);
+    assert!(points[0].priority.is_some());
+    assert!(points[1..].iter().all(|p| p.priority.is_none()));
+    let links = vec![
+        (ids[1], ids[2], "Replication".to_owned()),
+        (ids[2], ids[3], "Outside".to_owned()),
+    ];
+    let Output::Graph(graph) = compute(&path, &subset, Job::Graph(links), false)? else {
+        return Err("graph".into());
+    };
+    assert_eq!(graph.edges.len(), 1);
+    assert_eq!(graph.edges[0].kind, Relation::ProjectLink);
+    let Output::Pairs { candidates, .. } = compute(&path, &subset, Job::Pairs, false)? else {
+        return Err("pairs".into());
+    };
+    assert!(candidates.rows.is_empty());
+    assert_eq!(
+        reference_storage::vectors::Cache::probe(&path)?,
+        reference_storage::vectors::Status::Absent
+    );
+    Ok(())
+}
+
+#[test]
+fn invalid_cache_is_a_failure_and_never_the_no_model_fallback() -> Test {
+    use super::Failure;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db");
+    let ids = seed(&path)?;
+    let stop = AtomicBool::new(false);
+    let job = Plan {
+        method: Method::Hybrid,
+        term: "sleep".into(),
+        source: Corpus::Brief,
+        seeds: vec![],
+    };
+    assert!(matches!(
+        run(&path, &job, &ids, &stop, |_, _| {})?.fallback,
+        Some(Failure::NoModel)
+    ));
+    let cache = dir.path().join("db.vectors.sqlite3");
+    std::fs::write(&cache, b"other data")?;
+    assert!(active(&path).is_err());
+    let found = run(&path, &job, &ids, &stop, |_, _| {})?;
+    assert!(matches!(found.fallback, Some(Failure::Model(_))));
+    assert_eq!(found.rows.len(), 1);
+    assert_eq!(std::fs::read(&cache)?, b"other data");
+    Ok(())
+}
+
+#[test]
+fn refresh_rechecks_equal_stamps_and_never_counts_the_previous_revision() -> Test {
+    use super::{Failure, pdf};
+    use reference_storage::{AttachmentMode, AttachmentRole, PdfState, SqliteStore};
+    use std::sync::atomic::Ordering;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library");
+    let file = dir.path().join("source.pdf");
+    std::fs::write(&file, b"%PDF-1.5\nbody\n%%EOF")?;
+    let ids = seed(&path)?;
+    let mut db = SqliteStore::open_existing(&path)?;
+    let pdf = db.attach(
+        ids[0],
+        &file,
+        AttachmentRole::Main,
+        AttachmentMode::External,
+    )?;
+    let stop = AtomicBool::new(false);
+    let refresh =
+        |force, decode: pdf::Decoder| pdf::refresh(&path, &ids, force, &stop, |_, _, _| {}, decode);
+    assert!(matches!(
+        refresh(false, |_, stop: &AtomicBool| {
+            stop.store(true, Ordering::Release);
+            Err(pdf::Decode::Stopped)
+        }),
+        Err(Failure::Stopped)
+    ));
+    assert_eq!(db.pdf_source(pdf.id)?.state, PdfState::Processing);
+    stop.store(false, Ordering::Release);
+    refresh(false, |_, _| Ok(vec![String::new(), "old body".into()]))?;
+    refresh(false, |_, _| Err(pdf::Decode::Locked))?;
+    let ready = db.pdf_source(pdf.id)?;
+    assert_eq!(ready.state, PdfState::Ready);
+    assert_eq!(ready.blank_pages, 1);
+    let mtime = file.metadata()?.modified()?;
+    std::fs::write(&file, b"%PDF-1.5\nnext\n%%EOF")?;
+    std::fs::File::options()
+        .write(true)
+        .open(&file)?
+        .set_modified(mtime)?;
+    let old = pdf::literal(&path, &ids, "body", 10, &stop)?;
+    assert_eq!(old.files[0].state, PdfState::Pending);
+    assert!(old.hits.is_empty());
+    refresh(false, |_, _| Ok(vec!["replacement text".into()]))?;
+    let literal = pdf::literal(&path, &ids, "replacement", 10, &stop)?;
+    assert_eq!(literal.files[0].state, PdfState::Ready);
+    assert_ne!(literal.files[0].sha256, ready.sha256);
+    assert_eq!(literal.hits.len(), 1);
+    let job = Plan {
+        method: Method::Keywords,
+        term: "replacement".into(),
+        source: Corpus::Pages,
+        seeds: vec![],
+    };
+    let ranked = run(&path, &job, &ids, &stop, |_, _| {})?;
+    assert_eq!(ranked.files, literal.files);
+    assert_eq!(ranked.rows.len(), 1);
+    refresh(true, |_, _| Err(pdf::Decode::Locked))?;
+    assert_eq!(db.pdf_source(pdf.id)?.state, PdfState::Protected);
+    Ok(())
+}
+
+#[test]
+fn hybrid_reads_only_the_winning_fragments_at_their_own_offsets() -> Test {
+    use super::{Candidates, corpus};
+    use reference_domain::discovery::Ranker;
+    use reference_storage::{AttachmentMode, AttachmentRole, PdfState, SqliteStore};
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db");
+    let ids = seed(&path)?;
+    let mut db = SqliteStore::open_existing(&path)?;
+    for (i, pages) in [
+        vec!["sleep sleep sleep".into()],
+        vec![" sleep study".into(), "  other topic".into()],
+        vec!["control".into()],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let file = dir.path().join(format!("{i}.pdf"));
+        std::fs::write(&file, format!("%PDF-1.5\n{i}\n%%EOF"))?;
+        let attachment = db.attach(
+            ids[i],
+            &file,
+            AttachmentRole::Main,
+            AttachmentMode::External,
+        )?;
+        db.index_pdf(&db.pdf_source(attachment.id)?, PdfState::Ready, &pages)?;
+    }
+    let stop = AtomicBool::new(false);
+    let mut candidates = Candidates {
+        ranker: Ranker::new(Method::Hybrid, "sleep"),
+        positions: Vec::new(),
+        papers: Vec::new(),
+    };
+    let files = corpus::visit(&path, Corpus::Pages, &ids, "sleep", &stop, 504, |items| {
+        for item in items {
+            candidates.push(item, None);
+        }
+        Ok(())
+    })?;
+    let scores = [Some(0.), Some(0.), Some(1.), Some(0.6)];
+    let rows = candidates.finish(&path, &files, &scores, &stop)?;
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0].work, ids[1]);
+    let keyword = rows[0].lexical.as_ref().ok_or("missing lexical evidence")?;
+    assert_eq!(keyword.terms, ["sleep"]);
+    let first = keyword.page.as_ref().ok_or("missing keyword page")?;
+    assert_eq!((first.page, first.range.clone()), (1, 1..12));
+    assert_eq!(first.quote, "sleep study");
+    let similarity = rows[0]
+        .semantic
+        .as_ref()
+        .ok_or("missing semantic evidence")?;
+    assert_eq!(similarity.score, 1.);
+    assert!(similarity.terms.is_empty());
+    let second = similarity.page.as_ref().ok_or("missing semantic page")?;
+    assert_eq!((second.page, second.range.clone()), (2, 2..13));
+    assert_eq!(second.quote, "other topic");
+    assert_eq!(&first.sha256, &second.sha256);
+    assert_eq!(first.attachment_id, second.attachment_id);
+    Ok(())
+}
+
+#[test]
+fn cancellation_releases_the_page_reader_before_processing_a_batch() -> Test {
+    use super::{Failure, corpus};
+    use reference_storage::{AttachmentMode, AttachmentRole, PdfState, SqliteStore};
+    use std::sync::atomic::Ordering;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db");
+    let ids = seed(&path)?;
+    let file = dir.path().join("large.pdf");
+    std::fs::write(&file, b"%PDF-1.5\npages\n%%EOF")?;
+    let mut db = SqliteStore::open_existing(&path)?;
+    let attachment = db.attach(
+        ids[0],
+        &file,
+        AttachmentRole::Main,
+        AttachmentMode::External,
+    )?;
+    let source = db.pdf_source(attachment.id)?;
+    db.index_pdf(&source, PdfState::Ready, &vec!["sleep".into(); 257])?;
+    let stop = AtomicBool::new(false);
+    let mut seen = 0;
+    let scan = corpus::visit(&path, Corpus::Pages, &ids, "", &stop, 504, |items| {
+        seen += items.len();
+        // A second connection can publish while the consumer is doing inference.
+        db.index_pdf(&source, PdfState::Ready, &["changed".into()])?;
+        stop.store(true, Ordering::Release);
+        Ok(())
+    });
+    assert!(matches!(scan, Err(Failure::Stopped)));
+    assert!((1..257).contains(&seen));
+    Ok(())
+}
+
+#[test]
+fn reused_worker_obeys_deadline_and_runtime_profile() -> Test {
+    use super::pool::{Key, valid};
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("lib");
+    let _ids = seed(&path)?;
+    let mut model = Model::preset(0, tmp.path())?;
+    std::fs::write(&model.model, b"abc")?;
+    std::fs::write(&model.tokenizer, b"xyz")?;
+    let key = Key::new(&path, &model)?;
+    assert!(valid(&key, &Key::new(&path, &model)?, 29));
+    assert!(!valid(&key, &key, 30));
+    model.threads += 1;
+    assert!(!valid(&key, &Key::new(&path, &model)?, 0));
+    model.threads -= 1;
+    std::fs::write(&model.model, b"replacement")?;
+    assert!(!valid(&key, &Key::new(&path, &model)?, 0));
+    Ok(())
+}
+
+#[test]
+fn work_limits_preserve_room_for_writing_and_do_not_change_generation() -> Test {
+    use super::jobs::Budget;
+    assert_eq!(Budget::Writing.threads(4), 2);
+    assert_eq!(Budget::Balanced.threads(4), 3);
+    assert_eq!(Budget::Burst.threads(4), 4);
+    assert_eq!(Budget::Balanced.threads(1), 1);
+    assert_eq!(Budget::Burst.threads(128), 64);
+    let mut m = Model::preset(0, &std::env::temp_dir())?;
+    let generation = m.generation()?;
+    m.automatic = true;
+    m.include_pdf = true;
+    assert_eq!(m.generation()?, generation);
+    Ok(())
+}
+
+#[test]
+fn background_coalesces_changes_and_never_activates_a_model() -> Test {
+    use super::jobs::{Change, Pending};
+    let mut queue = Pending::default();
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("lib");
+    let ids = seed(&path)?;
+    for _ in 0..3 {
+        queue.add(&path, Change::Paper(ids[0]));
+    }
+    assert_eq!(queue.len(), 1);
+    let stop = AtomicBool::new(false);
+    let update = || {
+        super::jobs::update(&path, Change::Paper(ids[0]), &stop, |_, _| {
+            Err(super::pdf::Decode::Failed)
+        })
+    };
+    update()?;
+    assert!(active(&path)?.is_none());
+    if let Some(root) = std::env::var_os("SCRINIUM_TEST_CUSTOM") {
+        let mut model = Model::load(4, Path::new(&root), 1, 1)?;
+        model.automatic = true;
+        install(&path, &model, &ids[1..], false, &stop, |_, _| {})?;
+        update()?;
+        let docs = reference_storage::SqliteStore::read_selection(&path, &ids)?;
+        assert_eq!(
+            super::cached_features(&path, &docs)?
+                .ok_or("cache")?
+                .rows
+                .len(),
+            4
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn bm25_survives_reopen_tampering_text_edits_and_cjk_scope_changes() -> Test {
+    use reference_domain::discovery::Ranker;
+    use reference_storage::terms::TermCache;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("lib");
+    let _ids = seed(&path)?;
+    let text = "alpha alpha \u{65e5}\u{672c}\u{8a9e}";
+    for term in ["alpha", "\u{672c}", "\u{65e5}\u{672c}"] {
+        let mut ordinary = Ranker::new(Method::Keywords, term);
+        let mut cached = Ranker::new(Method::Keywords, term);
+        let singles = cached.singles();
+        let mut cache = TermCache::open(&path)?;
+        let key = cache.block([text], singles);
+        let data = Ranker::frequencies(text, singles);
+        cache.save(&[(key, data)])?;
+        drop(cache);
+        let cache = TermCache::open(&path)?;
+        assert!(cache.fetch(&cache.block(["edited"], singles))?.is_none());
+        let loaded = cache.fetch(&key)?.ok_or("missing")?;
+        assert!(!cached.push_index(42, &[0, 1], false));
+        for id in 0..3 {
+            ordinary.push(id, text, false);
+            assert!(cached.push_index(id, &loaded, false));
+        }
+        ordinary.push(5, "other", true);
+        cached.push(5, "other", true);
+        assert_eq!(ordinary.finish(&[], 10), cached.finish(&[], 10));
+    }
+    Ok(())
+}
+
+#[test]
+fn bm25_blocks_bind_order_and_boundaries_and_reject_missing_rows() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("lib");
+    let _ids = seed(&path)?;
+    let cache = reference_storage::terms::TermCache::open(&path)?;
+    let key = cache.block(["a", "bc"], false);
+    assert_ne!(key, cache.block(["ab", "c"], false));
+    assert_ne!(key, cache.block(["bc", "a"], false));
+    assert_ne!(key, cache.block(["a", "bc"], true));
+    let data = [1, 0, 0, 0, 12, 0, 0, 0, 0];
+    assert_eq!(super::unpack(&data, 2), Some(vec![&data[4..5], &data[9..]]));
+    assert!(super::unpack(&data, 1).is_none());
+    assert!(super::unpack(&data[..8], 2).is_none());
+    assert!(super::unpack(&[255; 4], 1).is_none());
+    Ok(())
+}
+
+#[test]
+fn candle_profile_is_pinned_and_separate_from_onnx() -> Test {
+    let dir = tempfile::tempdir()?;
+    let model = Model::load(5, dir.path(), 2, 1)?;
+    assert_eq!(model.model, dir.path().join("model.safetensors"));
+    assert!(model.label().contains("Candle"));
+    let saved: Model = serde_json::from_slice(&serde_json::to_vec(&model)?)?;
+    assert_eq!(saved.preset_index(), Some(5));
+    let onnx = Model::load(1, dir.path(), 2, 1)?;
+    assert_ne!(onnx.generation()?, model.generation()?);
+    assert!(!serde_json::to_string(&onnx)?.contains("candle"));
+    let mut changed = model.clone();
+    changed.dimension = 768;
+    assert!(changed.validate().is_err());
+    changed = model;
+    changed.model_sha256 = onnx.model_sha256;
+    assert!(changed.validate().is_err());
+    Ok(())
+}
+
+#[test]
+fn candle_dispatch_uses_the_same_executable_and_never_loads_unverified_files() -> Test {
+    let dir = tempfile::tempdir()?;
+    let model = Model::load(5, dir.path(), 2, 1)?;
+    let cmd = super::engine::command(&model)?;
+    assert_eq!(cmd.get_program(), std::env::current_exe()?);
+    assert_eq!(
+        cmd.get_args().next(),
+        Some(std::ffi::OsStr::new("--candle-worker"))
+    );
+    std::fs::write(&model.model, b"wrong weights")?;
+    std::fs::write(&model.tokenizer, b"wrong tokenizer")?;
+    let request = serde_json::to_string(&model)? + "\n";
+    assert!(super::native::serve("candle", request.as_bytes(), &mut Vec::new()).is_err());
+    let invalid = serde_json::to_string(&Model::preset(1, dir.path())?)? + "\n";
+    assert!(super::native::serve("candle", invalid.as_bytes(), &mut Vec::new()).is_err());
+    Ok(())
+}
+
+#[test]
+fn prewarm_only_for_selected_neural_queries_and_reuse_process() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db");
+    let ids = seed(&path)?;
+    let stop = AtomicBool::new(false);
+    let warm = |method| super::prewarm(&path, method, &stop);
+    assert!(!warm(Some(Method::Hybrid))?);
+    let Some(root) = std::env::var_os("SCRINIUM_TEST_CUSTOM") else {
+        return Ok(());
+    };
+    let model = Model::load(4, Path::new(&root), 1, 1)?;
+    install(&path, &model, &ids, false, &stop, |_, _| {})?;
+    super::pool::clear();
+    assert!(!warm(None)?);
+    assert!(!warm(Some(Method::Keywords))?);
+    assert!(super::pool::idle_pid().is_none());
+    assert!(warm(Some(Method::Semantic))?);
+    let pid = super::pool::idle_pid().ok_or("worker missing")?;
+    let plan = Plan {
+        method: Method::Hybrid,
+        term: "sleep".into(),
+        source: Corpus::Brief,
+        seeds: vec![],
+    };
+    run(&path, &plan, &ids, &stop, |_, _| {})?;
+    assert_eq!(super::pool::idle_pid(), Some(pid));
+    stop.store(true, std::sync::atomic::Ordering::Release);
+    assert!(!warm(Some(Method::Hybrid))?);
+    Ok(())
+}
+
+#[test]
+fn prepared_pdf_blocks_survive_scope_changes_and_only_refresh_modified_files() -> Test {
+    use super::{Failure, pdf, precompute_pages};
+    use reference_storage::{AttachmentMode, AttachmentRole, SqliteStore};
+    use std::sync::atomic::Ordering;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("papers");
+    let ids = seed(&path)?;
+    let mut db = SqliteStore::open_existing(&path)?;
+    for id in &ids[..2] {
+        let file = dir.path().join(format!("{}.pdf", id.0));
+        std::fs::write(&file, format!("%PDF-1.5\n{}\n%%EOF", id.0))?;
+        db.attach(*id, &file, AttachmentRole::Main, AttachmentMode::External)?;
+    }
+    let stop = AtomicBool::new(false);
+    pdf::refresh(
+        &path,
+        &ids,
+        false,
+        &stop,
+        |_, _, _| {},
+        |bytes, _| Ok(vec![format!("exercise {}", bytes[9])]),
+    )?;
+    let prepare = |ids: &[ReferenceId]| {
+        precompute_pages(&path, ids, &stop, |_| {}).map(|summary| {
+            assert_eq!(ids.len().min(2), summary.files.len());
+            (summary.total, summary.reused)
+        })
+    };
+    assert_eq!(prepare(&ids)?, (2, 0));
+    assert_eq!(prepare(&ids[..1])?, (1, 1));
+    let plan = Plan {
+        method: Method::Keywords,
+        term: "exercise".into(),
+        source: Corpus::Pages,
+        seeds: vec![],
+    };
+    assert_eq!(run(&path, &plan, &ids, &stop, |_, _| {})?.rows.len(), 2);
+    pdf::refresh(
+        &path,
+        &ids[..1],
+        true,
+        &stop,
+        |_, _, _| {},
+        |_, _| Ok(vec!["replacement".into()]),
+    )?;
+    assert_eq!(prepare(&ids)?, (2, 1));
+    assert_eq!(run(&path, &plan, &ids, &stop, |_, _| {})?.rows.len(), 1);
+    stop.store(true, Ordering::Release);
+    assert!(matches!(prepare(&ids), Err(Failure::Stopped)));
+    Ok(())
+}
+
+#[test]
+fn rten_worker_needs_no_python_and_rejects_bad_weights_and_other_engines() -> Test {
+    let dir = tempfile::tempdir()?;
+    let model = Model::load(Model::STANDARD, dir.path(), 2, 1)?;
+    let cmd = super::engine::command(&model)?;
+    assert_eq!(cmd.get_program(), std::env::current_exe()?);
+    assert_eq!(
+        cmd.get_args().next(),
+        Some(std::ffi::OsStr::new("--rten-worker"))
+    );
+    assert!(
+        cmd.get_envs()
+            .any(|(k, v)| k == "RTEN_NUM_THREADS" && v == Some(std::ffi::OsStr::new("2")))
+    );
+    std::fs::write(&model.model, b"wrong weights")?;
+    std::fs::write(&model.tokenizer, b"wrong tokenizer")?;
+    for m in [
+        model,
+        Model::preset(0, dir.path())?,
+        Model::preset(5, dir.path())?,
+    ] {
+        let request = serde_json::to_string(&m)? + "\n";
+        let mut output = Vec::new();
+        assert!(super::native::serve("rten", request.as_bytes(), &mut output).is_err());
+        assert!(output.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn rten_real_graph_is_single_input_and_repeatable_when_requested() -> Test {
+    let Some(root) = std::env::var_os("SCRINIUM_TEST_RTEN") else {
+        return Ok(());
+    };
+    let m = Model::load(Model::STANDARD, Path::new(&root), 2, 1)?;
+    let mut frames = serde_json::to_string(&m)? + "\n";
+    let one = "{\"texts\":[\"query: memory\"]}\n";
+    frames.push_str(one);
+    frames.push_str(one);
+    frames.push_str("{\"texts\":[\"a\",\"b\"]}\n");
+    let mut output = Vec::new();
+    assert!(super::native::serve("rten", frames.as_bytes(), &mut output).is_err());
+    let lines = String::from_utf8(output)?;
+    let replies = lines
+        .lines()
+        .map(serde_json::from_str::<serde_json::Value>)
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(replies.len(), 3);
+    assert_eq!(replies[0]["backend"], "rten");
+    assert_eq!(replies[1], replies[2]);
+    let vectors: Vec<Vec<f32>> = serde_json::from_value(replies[1]["vectors"].clone())?;
+    super::engine::check_vectors(vectors, 1, 384)?;
+    Ok(())
+}

@@ -197,6 +197,21 @@ impl Settings {
                         }
                     })),
             )
+            .child(
+                Button::new("prefs-discovery")
+                    .w_full()
+                    .justify_start()
+                    .outline()
+                    .icon(IconName::Search)
+                    .label(label("prefs-discovery"))
+                    .tooltip(label("prefs-discovery-tip"))
+                    .disabled(self.busy || self.composing(cx))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(view) = this.view.upgrade() {
+                            view.update(cx, |main, cx| main.open_models(cx));
+                        }
+                    })),
+            )
     }
 
     fn footer(&self, cx: &Context<Self>) -> Div {

@@ -116,6 +116,15 @@ fn actual_mille_rules_reject_reverse_edges() -> Result<()> {
         ),
         ("policy/mod", "fn run() { gpui::app(); }"),
         ("services/worker", "pub use crate::ui::*;"),
+        (
+            "services/research/commands",
+            "use crate::ui::research::Desk;",
+        ),
+        (
+            "contracts/research",
+            "use crate::services::research::snapshot;",
+        ),
+        ("ui/research/dashboard/groups", "use gpui::Context;"),
         ("services/mod", "use crate::ui::LibraryView;"),
         ("services/word_pages", "use super::word_documents::Output;"),
         ("config/mod", "#[cfg(windows)] use crate::ui::theme;"),
@@ -362,9 +371,20 @@ impl Rules {
                     && from != "mod"
                     && let [root, to, ..] = target.as_slice()
                     && root == "ui"
-                    && from != to
                 {
-                    graph.insert((from.to_owned(), to.clone()));
+                    if from != to {
+                        graph.insert((from.to_owned(), to.clone()));
+                    } else if from == "research"
+                        && let Some(origin) = scope.get(2)
+                        && let Some(destination) = target.get(2)
+                        && origin != destination
+                        && self.files.contains(&format!("ui/research/{destination}"))
+                    {
+                        graph.insert((
+                            format!("research/{origin}"),
+                            format!("research/{destination}"),
+                        ));
+                    }
                 }
                 if dest.name != origin.name && !origin.allow.contains(&dest.name) {
                     errors.push(format!(
@@ -453,4 +473,45 @@ impl<'ast> Visit<'ast> for Paths {
         }
         visit::visit_path(self, path);
     }
+}
+
+#[test]
+fn research_checks_include_views_and_reject_direct_persistence() -> Result<()> {
+    let rules = Rules::load(Path::new(env!("CARGO_MANIFEST_DIR")))?;
+    let mut graph = BTreeSet::new();
+    for (from, to) in [
+        (
+            "ui/research/gallery",
+            "use crate::ui::research::grid::header;",
+        ),
+        (
+            "ui/research/grid",
+            "use crate::ui::research::gallery::preview;",
+        ),
+    ] {
+        let violations = rules.check_edges(from, to, &mut graph)?;
+        assert!(
+            !violations.is_empty(),
+            "table and gallery must remain independent"
+        );
+    }
+    assert!(ui_cycle(graph).is_some());
+    for source in [
+        "use reference_storage::SqliteStore;",
+        "fn call(){ reference_storage::SqliteStore::open(path); }",
+    ] {
+        for module in [
+            "ui/research",
+            "ui/research/grid",
+            "ui/research/gallery",
+            "ui/research/finding",
+            "ui/research/dashboard/groups",
+        ] {
+            assert!(
+                !rules.check(module, source)?.is_empty(),
+                "{module} must delegate persistence"
+            );
+        }
+    }
+    Ok(())
 }

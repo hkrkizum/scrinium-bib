@@ -1,9 +1,18 @@
 //! Domain rules shared by the desktop and CLI, independent of GUI, COM and storage.
 
+pub mod analysis;
+pub mod appraisal;
 pub mod citation_sites;
+pub mod discovery;
+pub mod identity;
 mod kind;
+pub mod project;
 pub mod public_link;
 pub mod reconcile;
+pub mod relations;
+pub mod research;
+pub mod review;
+pub mod worksheet;
 
 pub use crate::kind::{ReferenceKind, field_name_ja, metadata_keys};
 

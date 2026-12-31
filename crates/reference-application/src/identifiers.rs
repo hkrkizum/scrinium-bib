@@ -23,6 +23,19 @@ pub fn doi(text: &str) -> String {
     reference_domain::public_link::bare_doi(&normalized(text)).to_owned()
 }
 
+/// Canonical identifiers and retained contradictions for every comparison path.
+pub fn identity(work: &reference_domain::Bibliography) -> reference_domain::identity::Identity {
+    reference_domain::identity::Identity::of(work, doi, pmid)
+}
+
+/// Research candidates share the library merge policy for identifier conflicts.
+pub fn duplicates(
+    papers: &[reference_domain::Reference],
+    vectors: Option<&[Vec<f32>]>,
+) -> reference_domain::relations::Candidates {
+    reference_domain::relations::duplicates_by(papers, vectors, identity)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

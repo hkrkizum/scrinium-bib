@@ -16,6 +16,14 @@ allow           = []
 dependency_mode = "opt-in"
 external_allow  = []
 external_mode   = "opt-in"
+name            = "discovery"
+paths           = ["src/discovery.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
 name            = "kind"
 paths           = ["src/kind.rs"]
 
@@ -42,3 +50,67 @@ external_allow  = []
 external_mode   = "opt-in"
 name            = "reconcile"
 paths           = ["src/reconcile.rs"]
+
+[[layers]]
+allow           = ["root"]
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "research"
+paths           = ["src/research.rs"]
+
+[[layers]]
+allow           = ["public_link", "research", "root"]
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "worksheet"
+paths           = ["src/worksheet.rs"]
+
+[[layers]]
+allow           = ["research", "worksheet"]
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "review"
+paths           = ["src/review.rs"]
+
+[[layers]]
+allow           = ["worksheet"]
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "appraisal"
+paths           = ["src/appraisal.rs"]
+
+[[layers]]
+allow           = ["discovery"]
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "analysis"
+paths           = ["src/analysis.rs"]
+
+[[layers]]
+allow           = ["root"]
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "identity"
+paths           = ["src/identity.rs"]
+
+[[layers]]
+allow           = ["discovery", "identity", "public_link", "root"]
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "relations"
+paths           = ["src/relations.rs"]
+
+[[layers]]
+allow           = ["research", "review", "worksheet"]
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "project"
+paths           = ["src/project.rs"]

@@ -38,6 +38,9 @@ impl Layout {
             "rights",
             "notes",
             "research-notes",
+            "cited-doi",
+            "cited-pmid",
+            "cited-id",
         ] {
             if !keys.contains(&key) {
                 keys.push(key);

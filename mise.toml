@@ -113,13 +113,15 @@ hide = true
 run = [
   "cargo clippy --locked --manifest-path crates/docx-compare/Cargo.toml --all-targets -- -D warnings",
   "cargo clippy --locked --manifest-path crates/pdf-compare/Cargo.toml --all-targets -- -D warnings",
+  "cargo clippy --locked --manifest-path crates/inference-compare/Cargo.toml --all-targets -- -D warnings",
 ]
 
 [tasks."compare:check"]
 depends = ["clippy:compare"]
-description = "Check both benchmarks without downloading PDFium or launching Office"
+description = "Check DOCX, PDF and inference benchmarks offline"
 run = [
   "cargo nextest run --locked --manifest-path crates/pdf-compare/Cargo.toml",
+  "cargo nextest run --locked --manifest-path crates/inference-compare/Cargo.toml",
   "python3 -B -m unittest discover -s crates/docx-compare",
   "python3 -B -m unittest discover -s crates/pdf-compare",
 ]
@@ -196,6 +198,7 @@ hide = true
 run = [
   "cargo fmt --manifest-path crates/docx-compare/Cargo.toml -- --check",
   "cargo fmt --manifest-path crates/pdf-compare/Cargo.toml -- --check",
+  "cargo fmt --manifest-path crates/inference-compare/Cargo.toml -- --check",
 ]
 
 [tasks."fmt:nu"]
@@ -244,6 +247,7 @@ hide = true
 run = [
   "cargo fmt --manifest-path crates/docx-compare/Cargo.toml",
   "cargo fmt --manifest-path crates/pdf-compare/Cargo.toml",
+  "cargo fmt --manifest-path crates/inference-compare/Cargo.toml",
 ]
 
 [tasks."fmt-write:nu"]
@@ -318,6 +322,7 @@ run = [
   "python3 -B tests/test_ui_catalogs.py",
   "python3 -B tests/test_desktop_boundaries.py",
   "python3 -B tests/test_e2e_runner.py",
+  "python3 -B tests/test_semantic_worker.py",
   "python3 -B tests/test_documentation.py",
 ]
 
@@ -444,15 +449,15 @@ run         = "nu --no-config-file scripts/dist.nu linux"
 
 [tasks."fmt:python"]
 hide = true
-run  = "ruff format --no-cache --check tests scripts crates/scrinium-bib/notices.py crates/pdf-compare crates/docx-compare"
+run  = "ruff format --no-cache --check tests scripts crates/scrinium-bib/notices.py crates/scrinium-bib/embedding.py crates/pdf-compare crates/docx-compare"
 
 [tasks."fmt-write:python"]
 hide = true
-run  = "ruff format --no-cache tests scripts crates/scrinium-bib/notices.py crates/pdf-compare crates/docx-compare"
+run  = "ruff format --no-cache tests scripts crates/scrinium-bib/notices.py crates/scrinium-bib/embedding.py crates/pdf-compare crates/docx-compare"
 
 [tasks."lint:python"]
 hide = true
-run  = "ruff check --no-cache tests scripts crates/scrinium-bib/notices.py crates/pdf-compare crates/docx-compare"
+run  = "ruff check --no-cache tests scripts crates/scrinium-bib/notices.py crates/scrinium-bib/embedding.py crates/pdf-compare crates/docx-compare"
 
 [tasks.PR]
 description = "Check a branch and open a GitHub pull request"

@@ -1,0 +1,229 @@
+[
+  {
+    "id": "psychosis-brain",
+    "field": "psychiatry",
+    "en": "What differences in neural activity or brain anatomy are seen in schizophrenia?",
+    "ja": "統合失調症の脳活動や脳構造にはどのような変化があるか。",
+    "criteria_ja": "統合失調症の患者本人の脳形態，脳活動を測定",
+    "relevant": [
+      "PMC10965930",
+      "PMC11653912",
+      "PMC11333936",
+      "PMC11040899"
+    ]
+  },
+  {
+    "id": "depression-care",
+    "field": "psychiatry",
+    "en": "How do patients with depression respond to treatment?",
+    "ja": "うつ病患者の治療への反応を調べたい。",
+    "criteria_ja": "うつ病の患者への特定の治療や訓練と反応を評価",
+    "relevant": [
+      "PMC11628513",
+      "PMC11652832",
+      "PMC11265220",
+      "PMC11210588"
+    ]
+  },
+  {
+    "id": "child-family",
+    "field": "psychiatry",
+    "en": "How do family relationships and experiences at home affect young people's adjustment and mental health?",
+    "ja": "家庭内の経験や親子関係は若者の適応や心の健康とどう関係するか。",
+    "criteria_ja": "親子関係，児童期の虐待，親の行動と子の心理や適応を分析",
+    "relevant": [
+      "PMC11019004",
+      "PMC10940432",
+      "PMC10991748",
+      "PMC11267484",
+      "PMC11456838"
+    ]
+  },
+  {
+    "id": "self-injury",
+    "field": "psychiatry",
+    "en": "Which factors are associated with self-harm or suicide risk?",
+    "ja": "自傷行為や自殺リスクに関係する要因を知りたい。",
+    "criteria_ja": "自傷，自殺念慮，自殺死亡，リスクを主な対象として分析",
+    "relevant": [
+      "PMC11129632",
+      "PMC11526667",
+      "PMC11474033",
+      "PMC11456838"
+    ]
+  },
+  {
+    "id": "genetic-variation",
+    "field": "psychiatry",
+    "en": "How are inherited variants associated with psychiatric disorders or human brain traits?",
+    "ja": "遺伝的な変異は精神疾患やヒトの脳の特性とどう関係するか。",
+    "criteria_ja": "ヒトの遺伝的変異を用いて精神疾患または脳の特性を分析",
+    "relevant": [
+      "PMC11040841",
+      "PMC11502831",
+      "PMC11446931",
+      "PMC11187267"
+    ]
+  },
+  {
+    "id": "interviews",
+    "field": "psychiatry",
+    "en": "What have interviews and focus groups revealed about living with or caring for people with severe mental illness?",
+    "ja": "重い精神疾患の当事者や支援者の経験を面接や座談会から調べた研究はあるか。",
+    "criteria_ja": "重い精神疾患の当事者や支援者の経験やニーズに関する質的研究",
+    "relevant": [
+      "PMC10967036",
+      "PMC11061965",
+      "PMC11566249"
+    ]
+  },
+  {
+    "id": "cancer-genes",
+    "field": "machine_learning",
+    "en": "Can molecular profiles of genes or RNA help classify malignancies or predict their outcomes?",
+    "ja": "遺伝子や転写産物の情報から悪性腫瘍の分類や転帰予測ができるか。",
+    "criteria_ja": "悪性腫瘍の分類，診断，予後の推定で遺伝子変異や発現を利用",
+    "relevant": [
+      "PMC10883983",
+      "PMC10904762",
+      "PMC11508054",
+      "PMC11386451",
+      "PMC11228030"
+    ]
+  },
+  {
+    "id": "lesion-images",
+    "field": "machine_learning",
+    "en": "How can images of patients help automatically detect lesions or identify their type?",
+    "ja": "患者の画像から病変の検出や種類の判定を自動化できるか。",
+    "criteria_ja": "生体の撮影画像から病変を検出または分類，切片・検体の顕微鏡像は除外",
+    "relevant": [
+      "PMC11033269",
+      "PMC11349978",
+      "PMC10987649",
+      "PMC10936791"
+    ]
+  },
+  {
+    "id": "weather-features",
+    "field": "machine_learning",
+    "en": "Which environmental forecasts use weather measurements as predictors?",
+    "ja": "気象の測定値から環境の変化を予測する研究を探したい。",
+    "criteria_ja": "気象条件を利用して自然現象や大気成分の変動を推定",
+    "relevant": [
+      "PMC10761683",
+      "PMC10831103",
+      "PMC10954151"
+    ]
+  },
+  {
+    "id": "heart-risk",
+    "field": "machine_learning",
+    "en": "Can predictive models assess clinical risk or detect disease in cardiovascular medicine?",
+    "ja": "心血管領域で疾患や患者のリスクを推定する予測モデルには何があるか。",
+    "criteria_ja": "心臓の疾患または高血圧について患者データから予後や疾患を推定",
+    "relevant": [
+      "PMC11091174",
+      "PMC10920790",
+      "PMC11014006"
+    ]
+  },
+  {
+    "id": "critical-care",
+    "field": "machine_learning",
+    "en": "Which clinical prediction tools address admission to intensive care or complications during the stay?",
+    "ja": "集中治療室への入室や入室中の合併症を予測する方法はあるか。",
+    "criteria_ja": "集中治療への入室または入室中の合併症を予測",
+    "relevant": [
+      "PMC11271295",
+      "PMC10783720"
+    ]
+  },
+  {
+    "id": "brain-signals",
+    "field": "machine_learning",
+    "en": "How can electrical recordings of the brain reveal what a person is thinking or planning to do?",
+    "ja": "脳の電気信号から人の思考や行動の意図を推定できるか。",
+    "criteria_ja": "脳波を利用して認知課題や動作意図を分析",
+    "relevant": [
+      "PMC10830051",
+      "PMC11024189"
+    ]
+  },
+  {
+    "id": "protein-strength",
+    "field": "exercise",
+    "en": "Which studies combine protein intake with resistance training?",
+    "ja": "たんぱく質の摂取と筋力トレーニングを組み合わせた研究を探したい。",
+    "criteria_ja": "食事のたんぱく質と筋力訓練を組み合わせた介入または計画",
+    "relevant": [
+      "PMC12877237",
+      "PMC11670164",
+      "PMC11078354"
+    ]
+  },
+  {
+    "id": "intervals",
+    "field": "exercise",
+    "en": "How does training in repeated bursts of intense activity affect health or performance?",
+    "ja": "強い運動を休息を挟みながら繰り返すと健康や運動能力はどう変わるか。",
+    "criteria_ja": "高強度またはスプリントのインターバルトレーニングを評価",
+    "relevant": [
+      "PMC11006604",
+      "PMC11442780",
+      "PMC10792831",
+      "PMC11694208",
+      "PMC11246443"
+    ]
+  },
+  {
+    "id": "restricted-flow",
+    "field": "exercise",
+    "en": "What happens during exercise with partial restriction of blood circulation to the active limb?",
+    "ja": "手足への血流を制限して運動すると何が起こるか。",
+    "criteria_ja": "加圧や血流制限下の運動またはその後の再灌流を評価",
+    "relevant": [
+      "PMC11296424",
+      "PMC11209533",
+      "PMC12127942"
+    ]
+  },
+  {
+    "id": "gut",
+    "field": "exercise",
+    "en": "Which studies of physical training examine gut bacteria or include prebiotic or probiotic supplements?",
+    "ja": "運動介入の研究で腸内細菌を測定した例やプレバイオティクスやプロバイオティクスを併用した例はあるか。",
+    "criteria_ja": "運動介入に腸内細菌の評価または腸内細菌に関するサプリメントを含む",
+    "relevant": [
+      "PMC11432573",
+      "PMC11592179",
+      "PMC11510543",
+      "PMC12532743"
+    ]
+  },
+  {
+    "id": "myocardium",
+    "field": "exercise",
+    "en": "How does physical training affect the structure, contraction or injury of heart muscle?",
+    "ja": "運動は心筋の構造，収縮機能や損傷にどう影響するか。",
+    "criteria_ja": "心筋の形態，組織，傷害，収縮を直接評価し，血液指標のみは除外",
+    "relevant": [
+      "PMC11442780",
+      "PMC11432573",
+      "PMC11228310",
+      "PMC10951320",
+      "PMC11668014"
+    ]
+  },
+  {
+    "id": "peak-oxygen",
+    "field": "exercise",
+    "en": "How can peak oxygen consumption be verified or predicted from an exercise test?",
+    "ja": "運動負荷試験から最大酸素摂取量を確かめたり予測したりする方法はあるか。",
+    "criteria_ja": "運動負荷試験で最大または最高酸素摂取量を判定する方法を評価",
+    "relevant": [
+      "PMC10977812",
+      "PMC10853375"
+    ]
+  }
+]

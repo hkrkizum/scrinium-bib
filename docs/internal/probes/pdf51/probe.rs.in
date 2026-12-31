@@ -1,0 +1,132 @@
+#[test]
+fn measure_page_text() -> Result<(), Error> {
+    let columns = test_pages(&["BT /F 11 Tf 30 710 Td (far left) Tj 320 0 Td (right side) Tj ET"]);
+    let doc = Document::open(columns)?;
+    let reader = doc.reader();
+    let cells = reader.glyphs(0, (612, 792))?;
+    assert!(cells.contains(&Glyph('\u{c}', [0; 4])));
+    let joined = reader.page_matches("left right", 0)?;
+    let runs: Vec<_> = cells
+        .split(|g| *g == Glyph('\u{c}', [0; 4]))
+        .map(|run| run.iter().map(|g| g.0).collect::<String>())
+        .collect();
+    assert_eq!(runs, ["far left", "right side"]);
+    let each_cell = runs
+        .iter()
+        .any(|text| matched_text(text, "left right").is_some());
+    println!("cross_column={joined} after_split={each_cell}");
+    assert!(!each_cell);
+
+    let ligature = test_pages(&["BT /F 11 Tf 30 710 Td (Aeld) Tj ET"]);
+    let doc = Document::open(ligature)?;
+    let cells = doc.reader().glyphs(0, (612, 792))?;
+    let text = cells.iter().map(|cell| cell.0).collect::<String>();
+    let hit = matched_text(&text, "field").ok_or(Error::Damaged)?;
+    assert_eq!(text.get(hit), Some("\u{fb01}eld"));
+
+    let sentence = "We enrolled 120 participants for twelve weeks of moderate intensity exercise.";
+    let lines = (1..=40)
+        .map(|i| format!("Line {i:02}. {sentence}"))
+        .collect::<Vec<_>>();
+    let dense = format!(
+        "BT /F 11 Tf 30 750 Td 17 TL\n({}) Tj ET",
+        lines.join(") Tj T*\n(")
+    );
+    let dense_pdf = test_pages(&[dense.as_str(); 20]);
+    let expected = lines.join("\n");
+    let dense_doc = Document::open(dense_pdf.clone())?;
+    assert_eq!(dense_doc.reader().count(), 20);
+    assert_eq!(
+        dense_doc
+            .reader()
+            .glyphs(0, (612, 792))?
+            .iter()
+            .map(|g| g.0)
+            .collect::<String>(),
+        expected
+    );
+
+    measure("mixed", &evidence_pdf(), 1)?;
+    measure("dense", &dense_pdf, 20)?;
+    if let Ok(memory) = std::fs::read_to_string("/proc/self/status") {
+        for line in memory.lines().filter(|line| line.starts_with("VmHWM:")) {
+            println!("{line}");
+        }
+    }
+    Ok(())
+}
+
+fn measure(name: &str, bytes: &[u8], expected_pages: usize) -> Result<(), Error> {
+    let mut times = Vec::new();
+    for iteration in 0..21 {
+        let start = std::time::Instant::now();
+        let doc = Document::open(bytes.to_vec())?;
+        let reader = doc.reader();
+        let (mut chars, mut utf8, mut pages) = (0, 0, 0);
+        for idx in 0..reader.count() {
+            let (w, h) = reader.dimensions(idx)?;
+            let scale = 4096. / w.max(h);
+            let glyphs = reader.glyphs(
+                idx,
+                ((w * scale).round() as u32, (h * scale).round() as u32),
+            )?;
+            let text = glyphs.iter().map(|g| g.0).collect::<String>();
+            chars += glyphs.len();
+            utf8 += text.len();
+            pages += usize::from(matched_text(&text, "120 participants").is_some());
+        }
+        let elapsed_ms = start.elapsed().as_secs_f64() * 1000.;
+        assert_eq!(pages, expected_pages);
+        if iteration == 0 {
+            let glyph_bytes = std::mem::size_of::<Glyph>() * chars;
+            println!(
+                "{name} pdf_bytes={} chars={chars} text_bytes={utf8} glyph_bytes={glyph_bytes} hit_pages={pages} first_ms={elapsed_ms:.2}",
+                bytes.len()
+            );
+        } else {
+            times.push(elapsed_ms);
+        }
+    }
+    times.sort_by(f64::total_cmp);
+    let median = (times[9] + times[10]) / 2.;
+    println!("{name} median_ms={median:.2} p95_ms={:.2}", times[18]);
+    Ok(())
+}
+
+fn test_pages(streams: &[&str]) -> Vec<u8> {
+    let mut nodes = Vec::new();
+    let mut pages = Vec::new();
+    for (i, contents) in streams.iter().enumerate() {
+        let page = 5 + i * 2;
+        let stream = page + 1;
+        nodes.push(format!("{page} 0 R"));
+        pages.push(format!(
+            "<< /Type /Page /Parent 2 0 R /Contents {stream} 0 R >>"
+        ));
+        pages.push(format!(
+            "<< /Length {} >>\nstream\n{contents}\nendstream",
+            contents.len()
+        ));
+    }
+    let map = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap
+        /CMapName /Ligature def /CMapType 2 def
+        1 begincodespacerange <00> <FF> endcodespacerange
+        1 beginbfchar <41> <FB01> endbfchar
+        endcmap CMapName currentdict /CMap defineresource pop end end";
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".into(),
+        format!(
+            "<< /Type /Pages /Kids [{}] /Count {} /MediaBox [0 0 612 792]
+            /Resources << /Font << /F 3 0 R >> >> >>",
+            nodes.join(" "),
+            nodes.len()
+        ),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica
+            /Encoding << /Type /Encoding /BaseEncoding /WinAnsiEncoding /Differences [65 /fi] >>
+            /ToUnicode 4 0 R >>"
+            .into(),
+        format!("<< /Length {} >>\nstream\n{map}\nendstream", map.len()),
+    ];
+    objects.extend(pages);
+    pdf(&objects)
+}

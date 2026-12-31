@@ -102,6 +102,7 @@ catalog!(
 );
 catalog!(backups, "backups/");
 catalog!(duplicates, "duplicates/");
+catalog!(research, "research/");
 catalog!(files, "files-", "files/integrity-");
 catalog!(reconcile, "imports/reconcile-");
 catalog!(word, "word_panel/");

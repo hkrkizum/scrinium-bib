@@ -89,6 +89,7 @@ class RunnerTests(unittest.TestCase):
         calls = []
 
         def xvfb(command, *, env, **kwargs):
+            self.assertIn("-r", command[command.index("-s") + 1].split())
             calls.append(env["SCRINIUM_E2E_SUITE"])
             return subprocess.CompletedProcess(command, 0)
 

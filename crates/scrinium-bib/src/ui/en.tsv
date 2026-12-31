@@ -257,6 +257,10 @@ import-custom	EndNote custom fields used default mappings. Check their destinati
 import-author-detail	Some affiliations or IDs have no matching author.
 import-check-end	Missing RIS end marker. Check record boundaries.
 import-check-pmid	Conflicting PMIDs.
+pdf-use-value	Use as value
+pdf-use-quote	Quote text
+pdf-use-page	Record page
+pdf-range-lost	Cannot locate this passage.
 pdf-search	Search PDF
 pdf-find	Next matching page
 pdf-no-match	No matching pages.
@@ -381,3 +385,5 @@ recovery36-source-mismatch	Cannot resume. Check file, format, source name and hi
 repair36-incomplete	Repair saved. Recheck the draft and bibliography for remaining issues.
 repair36-checked	Repair saved. Citations and bibliography checked for the selected draft.
 repair36-registration	Repair saved. Bibliography checked. Draft text still needs review.
+research	Research projects
+research-error	Cannot open research projects.

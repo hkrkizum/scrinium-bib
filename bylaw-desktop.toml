@@ -127,3 +127,41 @@ selector = "policy"
 [[rule.slices]]
 name     = "widgets"
 selector = "widgets"
+
+[selectors.research]
+modules = ["scrinium_bib::ui::research::**"]
+
+[selectors.grid]
+modules = ["scrinium_bib::ui::research::grid::**"]
+
+[selectors.gallery]
+modules = ["scrinium_bib::ui::research::gallery::**"]
+
+[selectors.explore]
+modules = ["scrinium_bib::ui::research::explore::**"]
+
+[[rule]]
+from  = "research"
+id    = "research-delegates-persistence"
+kind  = "forbid-dependencies"
+scope = "actual"
+to    = ["storage"]
+
+[[rule]]
+grouping = "slices"
+id       = "research-presentations-acyclic"
+kind     = "no-cycles"
+scope    = "actual"
+within   = ["grid", "gallery", "explore"]
+
+[[rule.slices]]
+name     = "grid"
+selector = "grid"
+
+[[rule.slices]]
+name     = "gallery"
+selector = "gallery"
+
+[[rule.slices]]
+name     = "explore"
+selector = "explore"

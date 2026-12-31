@@ -25,6 +25,11 @@ allow = [
 dependency_mode = "opt-in"
 external_allow = [
   "async_channel",
+  "candle_core",
+  "candle_nn",
+  "candle_transformers",
+  "rten",
+  "rten_tensor",
   "clipboard_win",
   "craft_odf",
   "dirs",
@@ -51,6 +56,7 @@ external_allow = [
   "sha2",
   "tempfile",
   "time",
+  "tokenizers",
   "toml",
   "unicode_normalization",
   "unicode_segmentation",
@@ -96,6 +102,7 @@ external_allow = [
   "time",
   "zip",
   "unicode_normalization",
+  "unicode_segmentation",
 ]
 external_mode = "opt-in"
 name = "storage"
@@ -223,6 +230,25 @@ external_allow  = ["craft_docx", "reference_word_docx"]
 external_mode   = "opt-in"
 name            = "docx-compare"
 paths           = ["crates/docx-compare/src/**"]
+
+[[layers]]
+allow = []
+dependency_mode = "opt-in"
+external_allow = [
+  "burn",
+  "ort",
+  "rten",
+  "rten_tensor",
+  "safetensors",
+  "serde",
+  "serde_json",
+  "sha2",
+  "tokenizers",
+  "tract_onnx",
+]
+external_mode = "opt-in"
+name = "inference-compare"
+paths = ["crates/inference-compare/src/**"]
 
 [[layers]]
 allow           = []

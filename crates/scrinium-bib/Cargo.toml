@@ -7,7 +7,7 @@ default-run = "scrinium-bib"
 edition     = "2024"
 name        = "scrinium-bib"
 publish     = false
-version     = "0.12.0"
+version     = "0.13.0"
 
 # This standalone workspace cannot inherit the root workspace lints.
 [lints.rust]
@@ -38,6 +38,12 @@ default = ["library"]
 library = [
   "probe",
   "dep:async-channel",
+  "dep:candle-core",
+  "dep:candle-nn",
+  "dep:candle-transformers",
+  "dep:rten",
+  "dep:rten-tensor",
+  "dep:tokenizers",
   "dep:dirs",
   "dep:flate2",
   "dep:fs4",
@@ -76,10 +82,18 @@ probe = ["dep:gpui", "dep:gpui_platform"]
 embed-resource = "3"
 
 [dependencies]
+candle-core = { optional = true, version = "=0.11.1" }
+candle-nn = { optional = true, version = "=0.11.1" }
+candle-transformers = { optional = true, version = "=0.11.1" }
 craft-odf = { features = [
   "text",
 ], git = "https://github.com/storytold/craft-libs", optional = true, rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
 notify = { optional = true, version = "9" }
+rten = { optional = true, version = "=0.28.0" }
+rten-tensor = { optional = true, version = "=0.28.0" }
+tokenizers = { default-features = false, features = [
+  "fancy-regex",
+], optional = true, version = "=0.23.2" }
 wordcraft-doc = { git = "https://github.com/storytold/wordcraft", optional = true, rev = "e059dd7ec2d5477a367195d7789ad085a39a8368" }
 wordcraft-docx = { git = "https://github.com/storytold/wordcraft", optional = true, rev = "e059dd7ec2d5477a367195d7789ad085a39a8368" }
 wordcraft-fonts = { git = "https://github.com/storytold/wordcraft", optional = true, rev = "e059dd7ec2d5477a367195d7789ad085a39a8368" }

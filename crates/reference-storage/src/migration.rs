@@ -8,7 +8,7 @@ use tempfile::NamedTempFile;
 use crate::{Result, SqliteStore, StorageError, index, schema::check_integrity};
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"SBIB");
-// Each version adds objects without changing the earlier definitions.
+// Never edit historical steps. Validate against their cumulative definitions.
 const SCHEMA_STEPS: &[&str] = &[
     include_str!("schema.sql"),
     include_str!("labels.sql"),
@@ -19,6 +19,14 @@ const SCHEMA_STEPS: &[&str] = &[
     include_str!("attachments.sql"),
     include_str!("transfer.sql"),
     include_str!("citation_ids.sql"),
+    include_str!("research.sql"),
+    include_str!("worksheet.sql"),
+    include_str!("pdf_index.sql"),
+    include_str!("evidence.sql"),
+    include_str!("review.sql"),
+    include_str!("appraisal.sql"),
+    include_str!("analysis_views.sql"),
+    include_str!("observation_revisions.sql"),
 ];
 const SCHEMA_VERSION: i32 = SCHEMA_STEPS.len() as i32;
 
@@ -127,6 +135,18 @@ fn validate(db: &Connection, version: i32) -> Result<bool> {
         }
     }
     Ok(missing)
+}
+
+pub(super) fn check_reader(db: &Connection) -> Result<()> {
+    let (app, version): (i32, i32) = db.query_row(
+        "SELECT application_id, user_version FROM pragma_application_id, pragma_user_version",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if app != APPLICATION_ID || version != SCHEMA_VERSION {
+        return Err(StorageError::UnsupportedSchema(version));
+    }
+    Ok(())
 }
 
 // A preview must not repair or migrate the source, even temporarily.

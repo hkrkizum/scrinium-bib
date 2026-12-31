@@ -1,0 +1,576 @@
+//! Offline inference, scoped retrieval and resumable library indexes.
+pub(crate) mod atlas;
+mod candle;
+mod corpus;
+mod engine;
+mod index;
+pub(crate) mod jobs;
+pub(crate) mod literal;
+mod model;
+pub(crate) mod native;
+pub(crate) mod pdf;
+mod pool;
+mod rten;
+#[cfg(test)]
+mod tests;
+
+use self::{corpus::Item, engine::Encoder, index::Session};
+pub(crate) use self::{
+    corpus::{Corpus, brief},
+    index::cached_features,
+    index::{Change, Probe, active, change, generation, install, prepare},
+    model::Model,
+};
+pub(crate) use reference_application::pdf::{PDF_INDEX_REVISION, PdfHit, PdfSource, PdfState};
+use reference_domain::{
+    ReferenceId,
+    discovery::{Method, Ranker},
+};
+use reference_storage::{SqliteStore, StorageError};
+use std::{
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+};
+
+type NativeResult<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+#[derive(Debug)]
+pub(crate) enum Failure {
+    NoModel,
+    Model(String),
+    Database,
+    Stopped,
+    Stale,
+    Trash,
+    Empty,
+    Protected,
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+impl std::error::Error for Failure {}
+
+impl From<StorageError> for Failure {
+    fn from(_: StorageError) -> Self {
+        Self::Database
+    }
+}
+
+impl From<String> for Failure {
+    fn from(error: String) -> Self {
+        Self::Model(error)
+    }
+}
+
+pub(crate) struct Plan {
+    pub method: Method,
+    pub term: String,
+    pub source: Corpus,
+    pub seeds: Vec<ReferenceId>,
+}
+
+pub(crate) struct Found {
+    pub work: ReferenceId,
+    pub title: String,
+    pub text: String,
+    pub direct: bool,
+    pub lexical: Option<Evidence>,
+    pub semantic: Option<Evidence>,
+}
+
+pub(crate) struct Evidence {
+    pub page: Option<PdfHit>,
+    pub score: f64,
+    pub terms: Vec<String>,
+}
+
+pub(crate) struct Output {
+    pub rows: Vec<Found>,
+    pub model: Option<String>,
+    pub fallback: Option<Failure>,
+    pub files: Vec<PdfSource>,
+    pub total: usize,
+    pub reused: usize,
+}
+
+fn center(session: &mut Session<'_>, seeds: &[Item]) -> Result<Vec<f32>, String> {
+    let mut mean = vec![0.; session.profile.dimension];
+    session.scan(
+        seeds,
+        true,
+        |_, _| {},
+        |_, v| {
+            for (x, y) in mean.iter_mut().zip(v) {
+                *x += *y;
+            }
+        },
+    )?;
+    let norm = mean.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if norm <= 0. || !norm.is_finite() {
+        return Err("Invalid seed embeddings".into());
+    }
+    for x in &mut mean {
+        *x /= norm;
+    }
+    Ok(mean)
+}
+
+struct Dense<'a> {
+    session: Session<'a>,
+    query: Vec<f32>,
+    scores: Vec<Option<f64>>,
+    reused: usize,
+}
+
+impl<'a> Dense<'a> {
+    fn new(
+        path: &'a Path,
+        model: &'a Model,
+        term: &str,
+        seeds: &[Item],
+        stop: &'a AtomicBool,
+    ) -> Result<Self, String> {
+        let mut session = Session::open(path, model, stop)?;
+        let query = if seeds.is_empty() {
+            session
+                .worker
+                .encode(&[format!("{}{}", model.query_prefix, term)], stop)?
+                .pop()
+                .ok_or("Empty query")?
+        } else {
+            center(&mut session, seeds)?
+        };
+        Ok(Self {
+            session,
+            query,
+            scores: Vec::new(),
+            reused: 0,
+        })
+    }
+
+    fn compare(
+        &mut self,
+        items: &[Item],
+        recommend: bool,
+        mut progress: impl FnMut(usize),
+    ) -> Result<(), String> {
+        let offset = self.scores.len();
+        self.scores.resize(offset + items.len(), None);
+        let stats = self.session.scan(
+            items,
+            recommend,
+            |n, _| progress(offset + n),
+            |i, v| {
+                let dot = v
+                    .iter()
+                    .zip(&self.query)
+                    .map(|(x, y)| f64::from(*x) * f64::from(*y))
+                    .sum::<f64>();
+                self.scores[offset + i] = Some(dot.clamp(-1., 1.));
+            },
+        )?;
+        self.reused += stats.reused;
+        Ok(())
+    }
+
+    fn label(&self, path: &Path) -> Result<String, String> {
+        let model = self.session.profile;
+        let current = model.generation()?;
+        if generation(path)?.as_ref() != Some(&current) {
+            return Err("Model selection changed. Search again.".into());
+        }
+        Ok(format!("{} / {}", model.label(), current))
+    }
+}
+
+// Store offsets, never all extracted fragments. Read text for the winners only.
+struct Summary {
+    work: ReferenceId,
+    title: String,
+    text: String,
+    direct: bool,
+}
+
+struct Candidates {
+    ranker: Ranker,
+    papers: Vec<Summary>,
+    positions: Vec<corpus::Position>,
+}
+
+// Keep the cache unit aligned with corpus::visit. Never trust a partial block.
+fn unpack(mut bytes: &[u8], count: usize) -> Option<Vec<&[u8]>> {
+    let mut rows = Vec::with_capacity(count);
+    for _ in 0..count {
+        let (n, rest) = bytes.split_first_chunk::<4>()?;
+        let (row, tail) = rest.split_at_checked(u32::from_le_bytes(*n) as usize)?;
+        rows.push(row);
+        bytes = tail;
+    }
+    bytes.is_empty().then_some(rows)
+}
+
+impl Candidates {
+    fn push(&mut self, item: Item, data: Option<&[u8]>) {
+        if !data.is_some_and(|bytes| self.ranker.push_index(item.work.0, bytes, item.direct)) {
+            self.ranker.push(item.work.0, &item.text, item.direct);
+        }
+        if let Some(page) = item.page {
+            self.positions.push(page);
+        } else {
+            self.papers.push(Summary {
+                work: item.work,
+                title: item.title,
+                text: item.text.chars().take(180).collect(),
+                direct: item.direct,
+            });
+        }
+    }
+
+    fn finish(
+        self,
+        path: &Path,
+        files: &[PdfSource],
+        scores: &[Option<f64>],
+        stop: &AtomicBool,
+    ) -> Result<Vec<Found>, Failure> {
+        let db = (!self.positions.is_empty())
+            .then(|| SqliteStore::reader(path))
+            .transpose()?;
+        let sources: std::collections::HashMap<_, _> = files
+            .iter()
+            .map(|file| (file.attachment.id, file))
+            .collect();
+        let page = |index: usize| -> Result<Option<PdfHit>, Failure> {
+            let Some(db) = &db else {
+                return Ok(None);
+            };
+            let p = self.positions.get(index).ok_or(Failure::Stale)?;
+            let file = sources.get(&p.attachment).ok_or(Failure::Stale)?;
+            db.pdf_fragment(file, p.page, p.range.clone())
+                .map(Some)
+                .map_err(|_| Failure::Stale)
+        };
+        let mut rows = Vec::new();
+        for r in self.ranker.finish(scores, 1001) {
+            if stop.load(Ordering::Acquire) {
+                return Err(Failure::Stopped);
+            }
+            let lexical = if let (Some(index), Some(score)) = (r.lexical_index, r.lexical) {
+                Some(Evidence {
+                    score,
+                    terms: r.terms,
+                    page: page(index)?,
+                })
+            } else {
+                None
+            };
+            let semantic = if let (Some(index), Some(score)) = (r.semantic_index, r.similarity) {
+                let hit = if r.lexical_index == Some(index) {
+                    lexical.as_ref().and_then(|l| l.page.clone())
+                } else {
+                    page(index)?
+                };
+                Some(Evidence {
+                    score,
+                    terms: Vec::new(),
+                    page: hit,
+                })
+            } else {
+                None
+            };
+            let (work, title, text, direct) = if let Some(p) = self.papers.get(r.index) {
+                (p.work, p.title.clone(), p.text.clone(), p.direct)
+            } else {
+                let hit = lexical
+                    .as_ref()
+                    .and_then(|l| l.page.as_ref())
+                    .or_else(|| semantic.as_ref()?.page.as_ref())
+                    .ok_or(Failure::Stale)?;
+                (hit.work_id, hit.title.clone(), String::new(), false)
+            };
+            rows.push(Found {
+                work,
+                title,
+                text,
+                direct,
+                lexical,
+                semantic,
+            });
+        }
+        Ok(rows)
+    }
+}
+
+const DEFAULT_WIDTH: usize = 504;
+
+struct Blocks {
+    cache: Option<reference_storage::terms::TermCache>,
+    pending: Vec<([u8; 32], Vec<u8>)>,
+    buffered: usize,
+}
+
+impl Blocks {
+    fn new(cache: Option<reference_storage::terms::TermCache>) -> Self {
+        Self {
+            cache,
+            pending: Vec::new(),
+            buffered: 0,
+        }
+    }
+    fn flush(&mut self) -> Result<(), Failure> {
+        if let Some(store) = &mut self.cache {
+            store.save(&self.pending)?;
+        }
+        self.pending.clear();
+        self.buffered = 0;
+        Ok(())
+    }
+    fn visit(
+        &mut self,
+        items: Vec<Item>,
+        singles: bool,
+        stop: &AtomicBool,
+        mut consume: impl FnMut(Item, Option<&[u8]>),
+    ) -> Result<bool, Failure> {
+        let block = self
+            .cache
+            .as_ref()
+            .filter(|_| items.iter().map(|item| item.text.len()).sum::<usize>() <= 1024 * 1024)
+            .map(|store| {
+                let key = store.block(items.iter().map(|item| item.text.as_str()), singles);
+                (key, store.fetch(&key).ok().flatten())
+            });
+        let rows = block
+            .as_ref()
+            .and_then(|(_, data)| unpack(data.as_deref()?, items.len()));
+        let mut output = Vec::new();
+        for (i, item) in items.into_iter().enumerate() {
+            if stop.load(Ordering::Acquire) {
+                return Err(Failure::Stopped);
+            }
+            if let Some(rows) = rows.as_ref() {
+                consume(item, Some(rows[i]));
+            } else if block.is_some() {
+                let data = Ranker::frequencies(&item.text, singles);
+                output.extend_from_slice(&(data.len() as u32).to_le_bytes());
+                output.extend_from_slice(&data);
+                consume(item, Some(&data));
+            } else {
+                consume(item, None);
+            }
+        }
+        if let Some((key, _)) = block
+            && !output.is_empty()
+        {
+            self.buffered += output.len();
+            self.pending.push((key, output));
+        }
+
+        // Bound transactions outside inference. Interactive searches can continue
+        // without the cache. Explicit preparation must report failed writes.
+        if self.buffered >= 1024 * 1024 && self.flush().is_err() {
+            *self = Self::new(None);
+        }
+        Ok(rows.is_some())
+    }
+}
+
+pub(crate) struct Prepared {
+    pub files: Vec<PdfSource>,
+    pub total: usize,
+    pub reused: usize,
+}
+
+/// Compute ordinary BM25 counts without running a query, loading a model or
+/// retaining page text. Single-character CJK counts remain demand driven.
+pub(crate) fn precompute_pages(
+    path: &Path,
+    ids: &[ReferenceId],
+    stop: &AtomicBool,
+    mut progress: impl FnMut(usize),
+) -> Result<Prepared, Failure> {
+    if stop.load(Ordering::Acquire) {
+        return Err(Failure::Stopped);
+    }
+    let mut blocks = Blocks::new(Some(reference_storage::terms::TermCache::open(path)?));
+    let mut total = 0;
+    let mut reused = 0;
+    let mut files = Vec::new();
+    let custom = active(path)
+        .ok()
+        .flatten()
+        .as_ref()
+        .map(index::width)
+        .filter(|w| *w != DEFAULT_WIDTH);
+    for width in std::iter::once(DEFAULT_WIDTH).chain(custom) {
+        files = corpus::visit(path, Corpus::Pages, ids, "", stop, width, |items| {
+            total += items.len();
+            let count = items.len();
+            if blocks.visit(items, false, stop, |_, _| {})? {
+                reused += count;
+            }
+            if blocks.cache.is_none() {
+                return Err(Failure::Database);
+            }
+            progress(total);
+            Ok(())
+        })?;
+        if stop.load(Ordering::Acquire) {
+            return Err(Failure::Stopped);
+        }
+        blocks.flush()?;
+    }
+    Ok(Prepared {
+        files,
+        total,
+        reused,
+    })
+}
+
+// Speculation uses the same exclusive lease and expiry as interactive queries.
+// Never start a second worker, select a profile or materialize a vector index.
+pub(crate) fn prewarm(
+    path: &Path,
+    method: Option<Method>,
+    stop: &AtomicBool,
+) -> Result<bool, Failure> {
+    if !matches!(method, Some(Method::Semantic | Method::Hybrid)) || stop.load(Ordering::Acquire) {
+        return Ok(false);
+    }
+    let Some(model) = active(path)? else {
+        return Ok(false);
+    };
+    let worker = pool::Lease::acquire(path, &model, stop)?;
+    if stop.load(Ordering::Acquire) || active(path)?.as_ref() != Some(&model) {
+        return Ok(false);
+    }
+    worker.park();
+    Ok(true)
+}
+
+pub(crate) fn run(
+    path: &Path,
+    plan: &Plan,
+    ids: &[ReferenceId],
+    stop: &AtomicBool,
+    mut progress: impl FnMut(usize, Option<usize>),
+) -> Result<Output, Failure> {
+    let mut seeds = Vec::new();
+    corpus::visit(path, Corpus::Brief, &plan.seeds, "", stop, 0, |batch| {
+        seeds.extend(batch);
+        Ok(())
+    })?;
+    let term = if seeds.is_empty() {
+        if plan.term.trim().is_empty() {
+            return Err(Failure::Empty);
+        }
+        plan.term.trim().to_owned()
+    } else {
+        seeds
+            .iter()
+            .map(|item| item.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let omit: std::collections::HashSet<_> = plan.seeds.iter().copied().collect();
+    let ids: Vec<_> = ids
+        .iter()
+        .copied()
+        .filter(|id| !omit.contains(id))
+        .collect();
+    let mut fallback = None;
+    let model = if plan.method == Method::Keywords {
+        None
+    } else {
+        match active(path)
+            .map_err(Failure::Model)
+            .and_then(|m| m.ok_or(Failure::NoModel))
+        {
+            Ok(model) => Some(model),
+            Err(error) if plan.method == Method::Hybrid => {
+                fallback = Some(error);
+                None
+            }
+            Err(error) => return Err(error),
+        }
+    };
+    let width = model.as_ref().map_or(DEFAULT_WIDTH, index::width);
+    let mut dense = match model
+        .as_ref()
+        .map(|m| Dense::new(path, m, &term, &seeds, stop))
+        .transpose()
+    {
+        Ok(result) => result,
+        Err(error) if plan.method == Method::Hybrid => {
+            fallback = Some(Failure::Model(error));
+            None
+        }
+        Err(error) => return Err(Failure::Model(error)),
+    };
+    let mut candidates = Candidates {
+        ranker: Ranker::new(plan.method, &term),
+        papers: Vec::new(),
+        positions: Vec::new(),
+    };
+    let total = (plan.source != Corpus::Pages).then_some(ids.len());
+    let mut blocks = Blocks::new(
+        (plan.method != Method::Semantic)
+            .then(|| reference_storage::terms::TermCache::open(path).ok())
+            .flatten(),
+    );
+    let files = corpus::visit(path, plan.source, &ids, &term, stop, width, |mut items| {
+        if let Some(engine) = &mut dense
+            && let Err(error) = engine.compare(&items, !seeds.is_empty(), |n| progress(n, total))
+        {
+            if plan.method != Method::Hybrid {
+                return Err(Failure::Model(error));
+            }
+            fallback = Some(Failure::Model(error));
+            dense = None;
+        }
+        for item in &mut items {
+            if !item.extra.is_empty() {
+                item.text.push(' ');
+                item.text.push_str(&item.extra);
+            }
+        }
+        let singles = candidates.ranker.singles();
+        blocks.visit(items, singles, stop, |item, data| {
+            candidates.push(item, data)
+        })?;
+        Ok(())
+    })?;
+    if stop.load(Ordering::Acquire) {
+        return Err(Failure::Stopped);
+    }
+    // A full or unavailable cache cannot invalidate an interactive result.
+    let _ = blocks.flush();
+    let label = match dense.as_ref().map(|engine| engine.label(path)).transpose() {
+        Ok(label) => label,
+        Err(error) if plan.method == Method::Hybrid => {
+            fallback = Some(Failure::Model(error));
+            dense = None;
+            None
+        }
+        Err(error) => return Err(Failure::Model(error)),
+    };
+    let (scores, reused) = dense
+        .map(|d| {
+            d.session.worker.park();
+            (d.scores, d.reused)
+        })
+        .unwrap_or_default();
+    let total = candidates.papers.len() + candidates.positions.len();
+    let rows = candidates.finish(path, &files, &scores, stop)?;
+    Ok(Output {
+        rows,
+        files,
+        total,
+        model: label,
+        fallback,
+        reused,
+    })
+}

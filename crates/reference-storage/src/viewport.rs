@@ -79,6 +79,26 @@ impl SqliteStore {
         Self::selection_reader(path)?.available_references(ids)
     }
 
+    /// Return a bounded page of committed changes, skipping trashed and missing works.
+    pub fn import_page(&self, batch: i64, after: i64) -> Result<Vec<(i64, ReferenceId)>> {
+        let mut stmt=self.db.prepare(
+            "SELECT l.position,w.id FROM import_lines l JOIN works w ON w.id=l.work_id
+             WHERE l.batch=?1 AND l.position>?2 AND (l.decision IN ('add','update','merge-update') OR l.attached>0)
+             AND NOT EXISTS (SELECT 1 FROM trash WHERE work_id=w.id)
+             ORDER BY l.position LIMIT 32"
+        )?;
+        stmt.query_map((batch, after), |r| Ok((r.get(0)?, ReferenceId(r.get(1)?))))?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(Into::into)
+    }
+
+    /// Open a current library without running startup recovery or competing for a writer.
+    pub fn reader(path: &Path) -> Result<Self> {
+        let db = Self::selection_reader(path)?;
+        crate::migration::check_reader(&db.db)?;
+        Ok(db)
+    }
+
     fn selection_reader(path: &Path) -> Result<Self> {
         let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         db.pragma_update(None, "trusted_schema", false)?;

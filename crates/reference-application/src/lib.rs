@@ -1,21 +1,32 @@
 //! Registration, editing, classification, trash and search use cases.
 
+mod appraisal;
 pub mod identifiers;
 mod labels;
 mod library;
 pub mod naming;
+pub mod pdf;
+mod research;
+mod review;
 mod search;
+mod snapshot;
 mod sort;
 mod trash;
 mod viewport;
+mod worksheet;
 
+pub use crate::appraisal::AppraisalStore;
 pub use crate::labels::{LabelError, LabelStore};
 pub use crate::library::{
     EditError, EditOutcome, Library, ReferenceEditor, ReferenceStore, RegistrationError,
 };
+pub use crate::research::{ResearchError, ResearchStore};
+pub use crate::review::ReviewStore;
 pub use crate::search::{
     BrowsePage, ReferenceSearch, SearchFilter, SearchPage, SearchRequest, SearchResults,
 };
+pub use crate::snapshot::ResearchSnapshotReader;
 pub use crate::sort::{SearchSort, SortColumn, SortDirection};
 pub use crate::trash::{TrashEntry, TrashError, TrashStore};
 pub use crate::viewport::{ListIndex, ListPdf, ListRow, ListScope, ListStore, PdfFilter};
+pub use crate::worksheet::{ThemeEdit, WorksheetStore};

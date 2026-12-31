@@ -175,6 +175,9 @@ mod tests {
             "affiliation",
             "keyword",
             "notes",
+            "cited-doi",
+            "cited-pmid",
+            "cited-id",
             "library-id",
             "orcid",
         ] {

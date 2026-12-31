@@ -257,6 +257,10 @@ import-custom	EndNote の独自欄を既定の設定で解釈しました。割�
 import-author-detail	対応する著者が不明な所属または識別子があります。
 import-check-end	RIS の終端記号がありません。文献の区切りを確認してください。
 import-check-pmid	異なる PMID が指定されています。
+pdf-use-value	この値を登録
+pdf-use-quote	原文を引用
+pdf-use-page	ページのみ記録
+pdf-range-lost	該当箇所を確認できません。
 pdf-search	PDF 内を検索
 pdf-find	次の一致ページ
 pdf-no-match	一致するページはありません。
@@ -381,3 +385,5 @@ recovery36-source-mismatch	再開できません。同じファイル・形式�
 repair36-incomplete	修復を保存しましたが，再点検で確認が必要な項目が残りました。原稿と書誌を再度点検してください。
 repair36-checked	修復を保存し，選択した原稿の引用と書誌を再点検しました。
 repair36-registration	修復を保存し，書誌の登録を再点検しました。本文は未確認です。
+research	研究プロジェクト
+research-error	研究プロジェクトを開けません。

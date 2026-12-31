@@ -1,6 +1,6 @@
 mod support;
 
-use reference_application::{ReferenceStore, TrashStore};
+use reference_application::{Library, ReferenceStore, TrashStore};
 use reference_domain::{CitationKey, ReferenceId};
 use reference_storage::{AttachmentMode, AttachmentRole, SqliteStore};
 use std::{collections::BTreeSet, fs, path::Path};
@@ -338,5 +338,54 @@ fn defer_group_skips_overlapping_signals_and_identifier_filter_omits_title_only(
     assert!(next.evidence().title_year && !next.evidence().doi);
     assert_eq!(next.works()[0].citation_key.as_str(), "four");
     assert!(scan.next_pair(&mut store, &BTreeSet::new())?.is_none());
+    Ok(())
+}
+
+#[test]
+fn secondary_doi_conflict_is_shared_by_research_and_merge() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library");
+    let mut a = Library::new(SqliteStore::open(&path)?);
+    let mut bib = fixtures()?[0].bibliography();
+    bib.doi = Some("10.1234/a".into());
+    bib.pmid = None;
+    bib.metadata.clear();
+    a.register("one", &bib)?;
+    a.register("two", &bib)?;
+    rusqlite::Connection::open(&path)?.execute(
+        "INSERT INTO work_metadata VALUES(2,0,'doi','10.9999/other',NULL)",
+        [],
+    )?;
+    let mut db = SqliteStore::open(&path)?;
+    let pair = db
+        .duplicate_scan()?
+        .next_pair(&mut db, &BTreeSet::new())?
+        .ok_or("pair")?;
+    assert!(pair.evidence().conflict);
+    let q = reference_application::identifiers::duplicates(&db.list()?, None);
+    assert!(q.rows[0].conflict);
+    Ok(())
+}
+
+#[test]
+fn doi_width_does_not_create_a_conflict_in_research() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library");
+    let mut a = Library::new(SqliteStore::open(&path)?);
+    let mut bib = fixtures()?[0].bibliography();
+    bib.pmid = None;
+    bib.metadata.clear();
+    bib.doi = Some("10.1234/a".into());
+    a.register("one", &bib)?;
+    bib.doi = Some("10.1234/\u{ff21}".into());
+    a.register("two", &bib)?;
+    let mut db = SqliteStore::open(&path)?;
+    let pair = db
+        .duplicate_scan()?
+        .next_pair(&mut db, &BTreeSet::new())?
+        .ok_or("pair")?;
+    assert!(pair.evidence().doi && !pair.evidence().conflict);
+    let q = reference_application::identifiers::duplicates(&db.list()?, None);
+    assert!(!q.rows[0].conflict && q.rows[0].doi);
     Ok(())
 }

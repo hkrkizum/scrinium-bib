@@ -345,6 +345,11 @@ impl LibraryView {
                             .occlude(true)
                     })),
             )
+            .child(
+                action("research", IconName::BookOpen)
+                    .disabled(self.unavailable)
+                    .on_click(cx.listener(|this, _, _, cx| this.open_research(cx))),
+            )
     }
 
     pub(super) fn sidebar(&self, window: &gpui::Window, cx: &Context<Self>) -> Div {
@@ -396,6 +401,14 @@ impl LibraryView {
                     )
                     .child(self.label_section(LabelKind::Collection, cx))
                     .child(self.label_section(LabelKind::Tag, cx))
+                    .child(
+                        Button::new("research")
+                            .ghost()
+                            .icon(IconName::BookOpen)
+                            .label(label("research"))
+                            .disabled(self.unavailable)
+                            .on_click(cx.listener(|this, _, _, cx| this.open_research(cx))),
+                    )
                     .child(self.project_sidebar(cx))
                     .child(
                         Button::new("sidebar-lists")

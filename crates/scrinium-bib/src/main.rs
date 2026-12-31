@@ -10,5 +10,13 @@ mod ui;
 mod widgets;
 
 fn main() {
-    ui::run();
+    match std::env::args_os()
+        .nth(1)
+        .as_deref()
+        .and_then(std::ffi::OsStr::to_str)
+    {
+        Some("--candle-worker") => services::native_worker("candle"),
+        Some("--rten-worker") => services::native_worker("rten"),
+        _ => ui::run(),
+    }
 }

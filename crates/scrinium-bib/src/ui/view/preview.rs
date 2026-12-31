@@ -182,15 +182,34 @@ impl LibraryView {
         let editing = self.inspector.editing();
         let output = self.detail_output_active();
         let busy = self.editor.saving || self.unavailable;
-        let header = h_flex().justify_between().child(heading("detail")).child(
-            Button::new("new-work")
-                .small()
-                .outline()
-                .icon(IconName::Plus)
-                .label(label("new-work"))
-                .disabled(busy || self.editing.is_some())
-                .on_click(cx.listener(|this, _, window, cx| this.new_registration(window, cx))),
-        );
+        let header = h_flex()
+            .gap_1()
+            .child(heading("detail").flex_1().min_w_0().truncate())
+            .when(
+                matches!(panel, Panel::Preview(saved) if self.selected == Some(saved.id)),
+                |bar| {
+                    bar.child(
+                        Button::new("similar-open")
+                            .small()
+                            .ghost()
+                            .icon(IconName::Search)
+                            .label(label("similar-open"))
+                            .tooltip(label("similar-open-tip"))
+                            .accessibility_label(label("similar-open-tip"))
+                            .disabled(busy)
+                            .on_click(cx.listener(|this, _, _, cx| this.open_similar(cx))),
+                    )
+                },
+            )
+            .child(
+                Button::new("new-work")
+                    .small()
+                    .outline()
+                    .icon(IconName::Plus)
+                    .label(label("new-work"))
+                    .disabled(busy || self.editing.is_some())
+                    .on_click(cx.listener(|this, _, window, cx| this.new_registration(window, cx))),
+            );
         let bar = h_flex()
             .gap_1()
             .flex_wrap()

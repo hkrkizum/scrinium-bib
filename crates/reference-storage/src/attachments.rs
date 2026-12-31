@@ -2,8 +2,8 @@
 
 use std::{fs, io, path::Path, sync::atomic::AtomicBool};
 
-use self::paths::{file_name, reject_owned_source, source_stamp, staging_dir, text, valid_token};
-use self::records::{load, read_attachment, require_active};
+use self::paths::{file_name, reject_owned_source, staging_dir, text, valid_token};
+pub(super) use self::records::{load, read_attachment, require_active};
 use self::staging::{Staged, UNINTERRUPTED, checked_pdf_while, checkpoint};
 use reference_domain::{CitationKey, ReferenceId};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
@@ -23,7 +23,7 @@ mod staging_tests;
 
 pub use self::audit::{AttachmentAudit, AttachmentHealth, AttachmentMatch};
 pub(super) use self::paths::{
-    library_path, local_entry, local_path, managed_path, relative_source,
+    library_path, local_entry, local_path, managed_path, relative_source, source_stamp,
 };
 pub use self::records::{Attachment, AttachmentMode, AttachmentReview, AttachmentRole};
 pub use self::relink::RelinkReview;
@@ -137,7 +137,12 @@ impl Change<'_> {
                 "SELECT id FROM attachments WHERE work_id=?1 AND origin=?3
                  AND (role=?2 OR (?4 AND role IN ('main','supplement')))
                  ORDER BY role=?2 DESC LIMIT 1",
-                params![self.work.0, self.role.code(), origin, self.import.is_some()],
+                params![
+                    self.work.0,
+                    records::role_code(self.role),
+                    origin,
+                    self.import.is_some()
+                ],
                 |row| row.get(0),
             )
             .optional()?;
@@ -508,7 +513,15 @@ impl SqliteStore {
             tx.query_row(
                 "INSERT INTO attachments (work_id,role,mode,name,path,sha256,origin)
                  VALUES (?1,?2,?3,?4,?5,?6,?7) RETURNING id",
-                params![work.0, role.code(), mode.code(), name, path, sha, origin],
+                params![
+                    work.0,
+                    records::role_code(role),
+                    records::mode_code(mode),
+                    name,
+                    path,
+                    sha,
+                    origin
+                ],
                 |row| row.get(0),
             )?
         };

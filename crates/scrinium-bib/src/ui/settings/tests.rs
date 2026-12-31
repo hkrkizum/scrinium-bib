@@ -5,6 +5,23 @@ use crate::config::Preferences;
 use std::{collections::BTreeSet, path::PathBuf};
 
 #[test]
+fn search_launchers_and_their_hints_resolve_in_both_languages() {
+    for key in [
+        "prefs-discovery",
+        "prefs-discovery-tip",
+        "similar-open",
+        "similar-open-tip",
+    ] {
+        let [ja, en] = crate::i18n::translations(key);
+        assert_ne!(ja, en, "{key}");
+        for caption in [ja, en] {
+            assert_ne!(caption, key);
+            assert!(!caption.trim().is_empty());
+        }
+    }
+}
+
+#[test]
 fn every_default_field_can_be_submitted_unchanged() -> Result<(), draft::Issue> {
     let prefs = Preferences::default();
     let values = draft::values(&prefs);

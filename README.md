@@ -6,8 +6,12 @@ Scrinium Bib は，論文や書籍の書誌情報と PDF を手元の PC で管�
 
 > [!WARNING]
 > **Scrinium Bib は現在 Alpha 版です。** 破壊的変更を継続しており，更新後に従来の設定やプロジェクト，仮引用の記法をそのまま使えなくなる場合があります。更新前に[完全バックアップ](docs/settings-ja.md#手動で完全保存する)を作成し，対象外の原稿や設定も[別途保管](docs/settings-ja.md#原稿と執筆先を移す)してください。
+>
+> **v0.13.0 への更新**　v0.12.0 のライブラリを開くと，データベース形式が 9 から 17 に更新されます。更新後のファイルは旧版で開けません。[移行前の準備と旧版に戻す手順](docs/distribution-ja.md#旧版からの更新)を確認してください。
 
-v0.12.0 では，各文献に[固定の引用 ID](docs/writing-ja.md#引用-id-とラベルを使い分ける)を発行し，日本語の引用ラベルを付けられます。旧版の [v0.11.5 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.11.5/docs)も参照できます。以前の原稿を使うときは，[更新手順と互換性](docs/distribution-ja.md#旧版からの更新)をご確認ください。[旧 Writer 拡張機能](https://github.com/hkrkizum/scrinium-bib/tree/v0.9.0/docs)で挿入した引用は自動変換されません。
+v0.13.0 では，[研究プロジェクト](docs/research-ja.md)に論文を集め，独自項目での比較，PDF の根拠ページの記録，論文の選別，PRISMA 集計ができます。[文献マップ](docs/research-ja.md#研究の文献を分析する)から次に読む論文を探せます。[意味検索](docs/research-ja.md#モデルを設定する)は任意で，標準の RTen INT8 なら Python のインストールは不要です。
+
+v0.12.0 以降は，各文献に[固定の引用 ID](docs/writing-ja.md#引用-id-とラベルを使い分ける)を発行し，日本語の引用ラベルを付けられます。旧版の手順は [v0.12.0 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.12.0/docs)を参照してください。以前の原稿を使うときは，[更新手順と互換性](docs/distribution-ja.md#旧版からの更新)をご確認ください。[旧 Writer 拡張機能](https://github.com/hkrkizum/scrinium-bib/tree/v0.9.0/docs)で挿入した引用は自動変換されません。
 
 ![コレクションとタグ，複数列で並べ替えた文献一覧，選択した論文の著者・掲載誌・DOI・抄録](docs/images/library-lancet.png)
 

@@ -1,0 +1,420 @@
+title	Research projects
+new	New project
+start	Start a project with your selection
+close	Close
+refresh	Reload and sync selection
+separate	Decisions here leave writing projects and bibliographies unchanged.
+chosen	Library selection
+add	Add selection
+create	Create project
+name	Project name (required)
+objective	Objective or question
+starter	Starter fields and views (editable later)
+free	Research notes
+narrative	Narrative review
+scoping	Scoping review
+systematic	Systematic review
+meta	Meta-analysis
+club	Journal club
+planning	Prior research
+question	Question
+insight	Insight
+quote	Quotation
+notes	Notes
+topic	Topic
+claim	Claim
+support	Evidence
+supports	Supports
+opposes	Contradicts
+unclear	Unclear
+theme	Theme
+population	Population
+concept	Concept
+context	Context
+criteria	Eligibility criteria
+design	Study design
+sample	Sample size
+people	people
+outcome	Outcome
+bias	Risk of bias
+arm	Group
+timepoint	Time point
+effect	Effect size
+variance	Variance
+ci	Confidence interval
+units	Unit
+date	Date
+presenter	Presenter
+summary	Summary
+appraisal	Critical appraisal
+discussion	Discussion
+known	Findings
+gap	Research gap
+method	Method
+relevance	Relevance
+existing	Already in project
+adding	New papers
+added	Papers added
+works	papers
+pick	Check papers in the library and reload. With no boxes checked, the highlighted paper is used.
+review-hint	Select a title to review a paper or select a cell to edit a value.
+history	Review history
+past	Past members
+retained	The ID and review notes remain in project history after detaching or deleting a paper.
+none	No records
+unreviewed	Unreviewed
+include	Include
+hold	Hold
+exclude	Exclude
+removed	Detached
+reason	Review notes (a reason is required to exclude)
+required	Enter an exclusion reason.
+detach	Detach from project
+detach-note	Detach only from this project. The paper, PDF, review history and values remain. Rejoining starts unreviewed.
+removed-info	Paper detached.
+cancel	Back
+saved	Saved.
+busy	Working on research records…
+duplicate	This name is already in use.
+stale	The record changed. Go back and reload before retrying.
+invalid	Check the name, type, choices and value.
+incompatible	Incompatible stored values
+db-error	Cannot access research records. Check the library.
+library-changed	Original library unavailable. Close and reopen this window.
+refresh-error	Saved, but refresh failed. Go back and reload.
+table	Table
+board	Board
+matrix	Matrix
+fields	Fields
+views	Views
+observations	Observations
+text	Text
+number	Number
+single	Single choice
+multiple	Multiple choice
+check	Checkbox
+url	URL
+reference	Paper reference
+hidden	Hidden
+shown	Shown
+field-settings	Field settings
+new-field	Add field
+field-name	Field name
+edit	Edit
+position	List position (starts at 0)
+position-error	Enter a nonnegative integer for the position.
+choices	Choices (comma-separated)
+description	Description
+conversion	Changes to types and choices are checked against existing values. Incompatible changes are blocked.
+save	Save
+value	Value
+date-hint	Date (YYYY-MM-DD)
+ref-hint	Permanent citation ID or pick from the first 100 candidates below
+url-hint	URL (https:// or http://)
+multi-hint	Toggle the options or enter a comma-separated list
+cell-conflict	The value or its evidence changed. Your draft is still here. Review the latest version before saving.
+current	Current value
+yes	Yes
+no	No
+clear	Clear value
+empty	Empty
+na	Not applicable
+missing	Missing
+layout	View settings
+new-layout	Add view
+view-name	View name
+filter	Text in visible columns
+filter-state	State filter
+filter-hint	Click State filter to cycle through decisions or field states and back to off. One state can be combined with the text filter.
+filtered	Filtered
+no-matches	No matches. Change the filter in view settings.
+arrange-hint	Move columns up or down and adjust widths with + and -. Click Sort in priority order to cycle ascending, descending and off.
+sort	Sort
+asc	Asc
+desc	Desc
+up	Up
+down	Down
+display	Visible
+hide	Hidden
+group	Group
+delete-view	Delete view
+keep-data	Delete this view only. Papers and observations are retained.
+deleted	View deleted.
+paper-title	Title
+decision	Decision
+year	Year
+left	Left
+right	Right
+page-range	On this page
+find	Find papers & PDFs
+find-text	Search terms
+ranked	Candidates
+find-term	Phrase (leave blank to update the PDF index only)
+find-now	Search
+find-hint	Search indexes new and changed PDFs, including linked files.
+no-trash	Leave Trash before applying library filters.
+enter-text	Enter a phrase.
+indexing	Checking PDFs
+stopped	Stopped. Unfinished files will be retried on the next search.
+stop	Stop
+prepare-pdf	Prepare PDF index
+pdf-fragments	BM25 passages
+pdf-reused	Reused
+pdf-no-cache	Showing full-text coverage. BM25 storage unavailable. Counts will be computed during search.
+force	Rebuild and search
+pending	Pending
+processing	In progress
+ready	Indexed
+protected	Password required
+no-text	No text
+broken	Missing
+failed	Failed
+scope-all	Library
+scope-chosen	Selection
+scope-project	This project
+scope-view	Current view
+scope-included	First pass
+scope-filter	Apply library filters
+scope-help	Set a collection or advanced search in the main window to combine it with this scope.
+fulltext	PDF text
+bibliographic	Bibliography
+brief	Title and abstract
+notebook	Notes and fields
+files	Coverage
+hits	Matches
+limited	Showing the first 1,000 matches. Narrow the scope or phrase.
+incomplete	Unindexed files
+blanks	Pages without text
+not-found	No matches in searchable content.
+back-hit	Previous match
+next-hit	Next match
+extract	Extraction
+open-source	Open PDF and evidence
+finish	Save or discard the pending changes first.
+outside	Add this paper to the project to save observations.
+unit-check	Check the source unit. No conversion was applied.
+number-check	Enter the number manually after checking the source.
+choose-value	Choose a valid option.
+recheck	Review required. The PDF may have changed or moved.
+replace	Changing or clearing a value removes its earlier evidence.
+printed	Printed page label (optional)
+confirm-source	Confirm and save
+save-value	Save value
+add-source	Add evidence to existing value
+discard	Discard
+pending-value	Proposed source
+extract-help	Select text, choose Use as value, then pick a field. For scans, record a page.
+memo-field	Text field for the quote
+prev-paper	Previous paper
+next-paper	Next paper
+no-file	No PDF attached.
+screening	Screening
+s-first	Title and abstract
+s-full	Full text
+s-unavailable	Not retrieved
+s-empty	No reports in this view.
+s-reason	Reason (required for exclusion)
+s-note	Full-text review notes
+s-study	Study ID within this project
+s-group-hint	Use the same study ID to group included reports. Leave it blank for a separate study.
+s-study-only	Only included reports can be grouped. Clear the study ID before changing the decision.
+s-draft	Save or return to discard the draft.
+s-advance	Advance after saving
+s-full-help	Not retrieved is separate from exclusion.
+s-first-help	Include to advance to full-text screening.
+s-abstract-empty	No abstract on file.
+s-reconfirm	Editing the primary decision or its note returns the full-text decision to pending. Prior judgments remain in history.
+log-source	Source (required)
+log-date	Search date (YYYY-MM-DD)
+log-query	Search expression
+log-target	Fields and scope
+log-method	Search or import method
+log-model	Model and precision, if used
+log-version	Index or extraction version
+log-reason	Duplicate handling and reason
+log-same	Same report ID, counted once for screening
+log-invalid	Enter the source, valid date and duplicate reason. A search with no records needs a query.
+log-outsiders	Enroll all matching reports before recording these results, or narrow the scope to the project.
+log-title	Search log
+log-add	Record a search or import
+log-saved	Records logged
+log-records	Records
+log-dups	Duplicates
+log-repeat	Duplicate
+log-original	First occurrence
+log-guide	Open a source for the original records. Only saved searches count here. Project members without a source appear separately.
+log-pick	Choose a set of enrolled reports, then adjust the number of occurrences with + and −.
+log-zero	This will record a search with no results.
+log-untracked	No source yet
+log-clear	Clear all
+log-captured	Each matching report counts once. Repeating this save records another search.
+log-result	Record results
+scope-final	Included after full text
+prev	Previous
+next	Next
+dashboard	Dashboard
+dash-view	Current view
+dash-project	PRISMA / Whole project
+dash-help	All searches and current screening decisions. Select a count for details. Removed reports and reports without search records are listed separately.
+dash-imbalance	Totals do not reconcile. Reload and check the review records.
+dash-arrange	Group by a visible column to make it the initial breakdown. Titles are used for filtering and sorting.
+dash-records	Records identified
+dash-duplicates	Duplicate records
+dash-manual	Reports without a search record (+)
+dash-inactive	Inactive reports
+dash-screened	Primary screening pool
+dash-pending	Pending or held at screening
+dash-rejected	Excluded at screening
+dash-sought	Reports sought for retrieval
+dash-unavailable	Reports not retrieved
+dash-full-pending	Pending or held at full text
+dash-assessed	Reports assessed for eligibility
+dash-full-rejected	Reports excluded at full text
+dash-included	Reports included
+dash-studies	Studies included
+dash-first-reason	Screening exclusion reason
+dash-full-reason	Full-text exclusion reason
+dash-name	Project
+dash-scope	Scope
+dash-stage	Category
+dash-count	Count
+dash-diagram	Review flow (PRISMA counts)
+dash-totals	Back to counts
+dash-study-help	One report per study. See Reports included for all reports and their study IDs.
+dash-study	Study ID
+dash-copy	Copy table
+dash-copy-svg	Copy SVG
+dash-copied	Copied the table as tab-separated text.
+dash-copied-svg	Copied the diagram as SVG markup. Paste into a .svg file to save it.
+a-title	Measurements and bias
+a-method	Assessment method
+a-version	Version
+a-target	Assessment target
+a-domain	Domain
+a-judgment	Judgment
+a-reason	Rationale
+a-arm	Group or comparison
+a-time	Time point
+a-outcome	Outcome
+a-value	Estimate
+a-unit	Unit (optional)
+a-risk	Risk of bias
+a-measure	Measurement
+a-none	No PDF source
+a-original	Original source
+a-stale	Needs review
+a-remove	Delete
+a-page	Open source
+a-add-measure	Add measurement
+a-add-risk	Assess risk of bias
+a-extract	Record a PDF source
+a-reload	Reload
+a-hint	Record each group, time point, outcome or risk domain separately. Reload after adding a PDF source.
+a-risk-hint	Apply your own criteria to one domain at a time.
+a-measure-hint	Enter the reported estimate. You can include a standard error or confidence interval.
+a-sources	You can select one source confirmed during extraction. This record retains a copy of the quote even if its worksheet value changes.
+a-confirm	Delete this record?
+a-remove-hint	The record and its copy of the source will be removed. Extracted fields and PDFs are kept.
+a-invalid	Fill in all fields except the unit and shorten any long entries.
+log-selected	Last refreshed selection
+models	Search models
+literal	Literal
+bm25	BM25
+meaning	Semantic
+hybrid	Hybrid
+similar	Similar to selection
+suggest	Suggest from included studies
+seed	Seed reports
+similar-info	Compare titles and abstracts in scope with the selected paper. Exclude the seed.
+suggest-info	Find papers outside this project using included reports. No papers are added automatically.
+need-included	Include at least one report at full-text review.
+need-one	Select one seed in the library.
+exact-id	Exact ID
+model-off	Enable a local model in Search models to use semantic search.
+literal-only	Use literal search for research notes and extracted fields.
+fallback	Showing BM25 results only.
+vector-progress	Checking vectors
+reuse	Cached vectors
+model-active	Active in this library
+model-none	Off
+model-local	Local model
+model-pick	Browse
+model-folder	Folder with official model files (absolute path)
+model-toml	Model profile TOML (absolute path)
+model-contract	Use a token-level ONNX model and tokenizer.json. Declare revision, hashes, dimensions, prefixes, length and pooling in the profile.
+model-manual	Enter the path manually.
+model-threads	CPU threads
+model-batch	Batch size
+model-pdf	Include indexed PDF text
+model-privacy	Inference runs locally. No automatic downloads. Only ORT and custom profiles require Python, NumPy, tokenizers and ONNX Runtime.
+model-standard	RTen E5 small INT8 (default)
+model-rten	Built-in Rust engine. No Python required. One input at a time. About 129 MiB of files, 519 MiB peak memory on Linux. Switching from ORT creates a separate index.
+model-candle	Rust inference without Python. Official E5 small FP32 only (MIT, about 465 MiB).
+model-info	Multilingual search and recommendations, MIT. Files and peak memory
+model-cpu	CPU only. INT8 targets AVX-512 VNNI. Peak memory measured on Linux. Test your system below.
+model-source	Open official source
+model-keep	Resume with the same settings. Indexes live beside the library. Original weights and PDFs are preserved.
+model-clear-hint	Remove the selection and all vector generations for this library? References, evidence, PDFs and model files are kept.
+model-clear	Clear all vector indexes
+model-discard	Discard trial index
+model-protect	This index is active. Choose Off first.
+model-try	Test model
+model-first	Test the current settings first.
+model-install	Build or resume and activate
+model-stopped	Stopped. Test the same settings to resume.
+model-unknown	Unavailable
+model-docs	Papers
+model-space	Estimated storage
+model-time	Trial
+gallery-hint	Select a title for the abstract and decision. Use the arrows to browse figures and tables, then click a preview to open the page.
+gallery-loading	Loading...
+gallery-damaged	Preview unavailable
+gallery-missing	PDF file missing
+gallery-none	No PDF attached
+gallery-open	Open PDF
+gallery	Gallery
+atlas-open	Explore research
+atlas-net	Network
+atlas-map	Map
+atlas-themes	Themes
+atlas-pairs	Possible duplicates
+atlas-priority	Screening priority
+atlas-back	Back to view
+atlas-copy	Copy results
+atlas-copied	Rows copied
+atlas-auto	Use available model
+atlas-lexical	Use TF-IDF
+atlas-fallback	Index incomplete, stale or unavailable. Using TF-IDF for all papers.
+atlas-conflict	Identifier conflict
+atlas-author	First author
+atlas-none	No results in this view.
+atlas-all	All
+atlas-cites	Citations
+atlas-shared	Shared authors
+atlas-links	Project links
+atlas-bylines	Coauthors
+atlas-origin	Arrows point from a citing or linking paper to its target. Different authors may share a name.
+atlas-truncated	Limit reached. Narrow the view to see omitted results.
+atlas-unresolved	Missing or ambiguous targets
+atlas-check	Review the matching evidence. Similarity is a hint. No paper is merged or deleted.
+atlas-pca	Principal components of titles and abstracts. Colors suggest groups, numbers identify papers. Proximity does not imply citation.
+atlas-queue	Unscreened papers ranked by first-stage decisions. Scores are not inclusion probabilities. Each decision updates the ranking.
+atlas-need-labels	This view needs at least one inclusion and one exclusion at first screening.
+atlas-noise	Unassigned
+atlas-kmeans	k-means
+atlas-density	Dense regions
+atlas-density-help	Groups adjacent dense map cells. Isolated papers stay unassigned.
+atlas-group-help	Choose the maximum number of groups. Select a suggestion to name and save it.
+atlas-assign	Save theme
+atlas-protected	Toggle papers to exclude them. Existing values, missing and not applicable are protected.
+atlas-new	New field
+atlas-name	Theme name
+atlas-column	New text field name
+atlas-existing	Protected
+atlas-skip	Skip
+atlas-apply	Selected
+model-writing	Writing
+model-balanced	Balanced
+model-burst	Burst
+model-auto	Auto-update
+model-auto-help	When enabled, index new, edited and imported papers in the background. Include PDFs to index newly attached text too.

@@ -105,12 +105,14 @@ impl<S: ReferenceEditor> Library<S> {
     }
 }
 
-impl<S: ReferenceStore> Library<S> {
-    /// Use the supplied store for this library.
+impl<S> Library<S> {
+    /// Use the supplied store, including read-only adapters.
     pub fn new(store: S) -> Self {
         Self(store)
     }
+}
 
+impl<S: ReferenceStore> Library<S> {
     /// Register one work without merging works by author or publication year.
     pub fn register(
         &mut self,

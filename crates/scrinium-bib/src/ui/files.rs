@@ -359,7 +359,22 @@ impl Files {
             } else {
                 Default::default()
             };
-            run_configured(&db, selected, action, &settings)
+            let changed = matches!(
+                action,
+                Action::Add(..)
+                    | Action::AttachPdf(_)
+                    | Action::Relink(..)
+                    | Action::Replace(_)
+                    | Action::Refresh(_)
+            );
+            let result = run_configured(&db, selected, action, &settings);
+            if changed
+                && result.is_ok()
+                && let Some(id) = selected
+            {
+                super::schedule_index(&db, crate::services::semantic::jobs::Change::Attachment(id));
+            }
+            result
         });
         cx.spawn_in(window, async move |view, cx| {
             let result = task.await;
