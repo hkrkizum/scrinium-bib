@@ -1,0 +1,15 @@
+1.23.2 0.22.2
+trial 0 time 19.044
+vs single cos min/median 1.0 1.0 identical top 10 36 same top1 36
+en {'hit1': 0.8889, 'r10': 0.8731, 'ndcg10': 0.8347}
+ja {'hit1': 0.6111, 'r10': 0.8, 'ndcg10': 0.6742}
+trial 1 time 27.114
+vs single cos min/median 0.9966913190666831 0.9984017080534839 identical top 10 1 same top1 34
+en {'hit1': 0.8889, 'r10': 0.8731, 'ndcg10': 0.8286}
+ja {'hit1': 0.6111, 'r10': 0.8037, 'ndcg10': 0.682}
+trial 2 time 20.809
+vs single cos min/median 0.9974097226030155 0.9984217848249052 identical top 10 0 same top1 33
+en {'hit1': 0.8889, 'r10': 0.862, 'ndcg10': 0.8332}
+ja {'hit1': 0.6111, 'r10': 0.8324, 'ndcg10': 0.6897}
+identical between b4 orders 1
+
