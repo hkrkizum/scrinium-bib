@@ -1,0 +1,40 @@
+{
+  "works": [
+    ["School vocabulary cohort", "We enrolled 120 participants in the classroom study.", "Outcomes were vocabulary scores."],
+    ["Older adults and word memory", "Walking was linked to memory retention.", "Visits took place in spring."],
+    ["睡眠時間と記憶課題の成績", "睡眠時間は日誌で調査した。", "夜間覚醒を記録した。"],
+    ["Strength training and mood", "Participants lifted weights.", "Trial lasted ten weeks."],
+    ["Trail running and fitness", "Running fitness after interval training.", "Track distance was recorded."],
+    ["自転車利用と通勤行動", "交通量を調べた。", "自転車の利用者を対象とした。"],
+    ["Stroop task in adolescents", "Color naming and attention.", "An interference score was recorded."],
+    ["水泳選手の調査", "最大酸素摂取量を測定した。", "記録会の結果を比較した。"],
+    ["Coordination training", "Control and intervention classes.", "Of 120 participants screened, only ten entered the program."],
+    ["Walking memory trial", "We randomized older adults to walking.", "Memory was assessed at baseline."],
+    ["睡眠と注意の観察", "記憶力も副次的に評価した。", "睡眠は自己申告した。"],
+    ["Strength tests in middle age", "Grip strength after resistance activity.", "This was a pilot study."],
+    ["Interval running cohorts", "Athletes ran intervals.", "Aerobic capacity was estimated."],
+    ["自転車運動と持久力", "持久力向上を調べた。", "室内で実施した。"],
+    ["Interference testing", "We piloted the Stroop test.", "Response speed was secondary."],
+    ["競泳の心肺機能評価", "予備調査を実施した。", "最大酸素摂取量は推定値を用いた。"]
+  ],
+  "noise": [
+    "walking accessibility", "memory hardware", "interval arithmetic", "fitness wearables",
+    "睡眠と照明", "記憶装置", "自転車道路", "持久力測定器", "筋力計の校正", "歩行者安全",
+    "task planning", "remote participants", "酸素濃度", "摂取量の調査", "strength of materials",
+    "rural transit", "予算と人員配置", "sports arenas"
+  ],
+  "queries": [
+    ["en", "walking memory", [10, 0], [2, 1]],
+    ["en", "interval fitness", [5, 1], [13, 0]],
+    ["ja", "睡眠 記憶", [3, 0], [11, 1]],
+    ["ja", "自転車 持久力", [14, 0], [6, 0]],
+    ["cross", "歩行 記憶", [10, 0], [2, 1]],
+    ["cross", "筋力 運動", [4, 0], [12, 1]],
+    ["technical", "Stroop task", [7, 0], [15, 1]],
+    ["technical", "grip strength", [12, 1], [4, 0]],
+    ["paraphrase", "strolling recall", [10, 0], [2, 1]],
+    ["paraphrase", "夜の休息 暗記", [3, 0], [11, 1]],
+    ["body", "120 participants", [1, 1], [9, 2]],
+    ["body", "最大酸素摂取量", [8, 1], [16, 2]]
+  ]
+}
