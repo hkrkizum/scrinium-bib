@@ -118,3 +118,34 @@ fn a_replaced_oversized_link_is_never_read_by_the_worker() -> TestResult {
     assert!(db.pdf_bytes(&src).is_err());
     Ok(())
 }
+
+#[test]
+fn semantic_candidates_keep_raw_page_coordinates_and_reject_changed_files() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("source.pdf");
+    fs::write(&file, b"%PDF-1.5\nbody\n%%EOF")?;
+    let (mut db, work) = seed(&dir.path().join("library"))?;
+    let pdf = db.attach(work, &file, Role::Main, Mode::External)?;
+    let src = db.pdf_source(pdf.id)?;
+    assert!(db.semantic_pages(&[work])?.is_empty());
+    let first = "\u{5fc3} e\u{301}\nData\u{c}Text";
+    db.index_pdf(
+        &src,
+        State::Ready,
+        &[first.into(), "  ".into(), "Other page".into()],
+    )?;
+    assert!(db.semantic_pages(&[])?.is_empty());
+    assert!(db.semantic_pages(&[ReferenceId(work.0 + 1)])?.is_empty());
+    let hits = db.semantic_pages(&[work, work])?;
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[0].page, 1);
+    assert_eq!(hits[0].attachment_id, pdf.id);
+    assert_eq!(hits[0].work_id, work);
+    assert_eq!(hits[0].quote, first);
+    assert_eq!(hits[0].range, 0..first.chars().count());
+    assert_eq!(Some(&hits[0].sha256), src.sha256.as_ref());
+    assert_eq!(hits[1].page, 3);
+    fs::write(&file, b"%PDF-1.5\nnext\n%%EOF")?;
+    assert!(db.semantic_pages(&[work])?.is_empty());
+    Ok(())
+}

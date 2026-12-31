@@ -28,6 +28,8 @@ mod store;
 /// Preview, apply and audit local bibliographic file imports.
 pub mod transfer;
 mod trash;
+/// Per-library, resumable embedding cache.
+pub mod vectors;
 mod viewport;
 mod word;
 mod worksheet;

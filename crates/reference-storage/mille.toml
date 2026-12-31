@@ -360,3 +360,11 @@ external_allow  = ["reference_application", "reference_domain", "rusqlite"]
 external_mode   = "opt-in"
 name            = "appraisal"
 paths           = ["src/appraisal.rs"]
+
+[[layers]]
+allow           = ["attachments", "backup", "schema", "store"]
+dependency_mode = "opt-in"
+external_allow  = ["rusqlite", "sha2", "tempfile"]
+external_mode   = "opt-in"
+name            = "vectors"
+paths           = ["src/vectors.rs"]

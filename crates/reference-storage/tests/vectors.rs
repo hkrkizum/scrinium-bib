@@ -1,0 +1,175 @@
+//! Disposable vector generations must be isolated from all library content.
+use reference_storage::{SqliteStore, vectors::Cache};
+use rusqlite::Connection;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
+type Test = Result<(), Box<dyn std::error::Error>>;
+
+fn sidecar(library: &Path) -> PathBuf {
+    let mut name = library.as_os_str().to_owned();
+    name.push(".vectors.sqlite3");
+    PathBuf::from(name)
+}
+
+#[test]
+fn at06_interrupted_build_resumes_and_switches_only_after_verification() -> Test {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("library.sqlite3");
+    let db = SqliteStore::open(&file)?;
+    let before = fs::read(&file)?;
+    assert!(!Cache::exists(&file));
+    assert!(!sidecar(&file).exists());
+    let mut cache = Cache::open(&file)?;
+    assert!(Cache::exists(&file));
+    assert_eq!(cache.active()?, None);
+    cache.put("old", "a", "v1", &[0.5, -0.3])?;
+    cache.activate("old", "small", &[("a".into(), "v1".into())])?;
+    cache.put("new", "a", "v1", &[0.1, 0.2, 0.3])?;
+    drop(cache);
+    let mut cache = Cache::open(&file)?;
+    let expected = [("a".into(), "v1".into()), ("b".into(), "v2".into())];
+    cache.put("new", "b", "v1", &[0.1, 0.4, 0.5])?;
+    assert!(cache.activate("new", "base", &expected).is_err());
+    assert_eq!(cache.active()?.as_deref(), Some("small"));
+    assert_eq!(cache.active_generation()?.as_deref(), Some("old"));
+    assert_eq!(cache.get("old", "a", "v1", 2)?, Some(vec![0.5, -0.3]));
+    assert_eq!(cache.get("new", "a", "v1", 3)?, Some(vec![0.1, 0.2, 0.3]));
+    assert_eq!(cache.get("new", "a", "v1", 2)?, None);
+    assert_eq!(cache.get("new", "b", "v2", 3)?, None);
+    cache.put("new", "b", "v2", &[0.1, 0.2, 0.5])?;
+    cache.activate("new", "base", &expected)?;
+    assert_eq!(Cache::open(&file)?.active()?.as_deref(), Some("base"));
+    assert!(cache.discard("new").is_err());
+    cache.discard("old")?;
+    assert_eq!(cache.get("old", "a", "v1", 2)?, None);
+    cache.disable()?;
+    assert_eq!(cache.active()?, None);
+    assert_eq!(cache.active_generation()?, None);
+    assert!(cache.get("new", "b", "v2", 3)?.is_some());
+    cache.clear()?;
+    assert_eq!(cache.get("new", "b", "v2", 3)?, None);
+    assert_eq!(fs::read(&file)?, before);
+    drop(db);
+    Ok(())
+}
+
+#[test]
+fn malformed_values_cannot_publish_or_displace_good_vectors() -> Test {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("library");
+    SqliteStore::open(&file)?;
+    let mut cache = Cache::open(&file)?;
+    cache.activate("old", "empty", &[])?;
+    cache.put("gen", "a", "v1", &[1., 0.])?;
+    for vector in [
+        &[][..],
+        &[0., 0.],
+        &[1., f32::NAN],
+        &[f32::INFINITY, 0.],
+        &[1.],
+    ] {
+        assert!(cache.put("gen", "a", "v1", vector).is_err());
+    }
+    assert_eq!(cache.get("gen", "a", "v1", 2)?, Some(vec![1., 0.]));
+    let db = Connection::open(sidecar(&file))?;
+    db.execute("UPDATE vectors SET data=zeroblob(8)", [])?;
+    assert_eq!(cache.get("gen", "a", "v1", 2)?, None);
+    assert!(
+        cache
+            .activate("gen", "next", &[("a".into(), "v1".into())])
+            .is_err()
+    );
+    assert_eq!(cache.active()?.as_deref(), Some("empty"));
+    cache.put("gen", "a", "v1", &[0., 1.])?;
+    cache.activate("gen", "next", &[("a".into(), "v1".into())])?;
+    cache.clear()?;
+    assert_eq!(cache.active()?, None);
+    assert_eq!(cache.get("gen", "a", "v1", 2)?, None);
+    Ok(())
+}
+
+#[test]
+fn restored_library_ignores_prior_profiles_even_in_the_same_location() -> Test {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("library");
+    let snapshot = dir.path().join("snapshot");
+    let db = SqliteStore::open(&file)?;
+    let mut cache = Cache::open(&file)?;
+    cache.put("gen", "a", "v1", &[1.])?;
+    cache.activate("gen", "profile", &[])?;
+    db.automatic_backup(&snapshot)?;
+    drop(db);
+    drop(cache);
+    let recovered = SqliteStore::restore_from(snapshot, dir.path().join("restored"))?;
+    assert!(!Cache::exists(&recovered.database));
+    fs::rename(&file, dir.path().join("previous"))?;
+    fs::rename(&recovered.database, &file)?;
+    let cache = Cache::open(&file)?;
+    assert_eq!(cache.active()?, None);
+    assert_eq!(cache.get("gen", "a", "v1", 1)?, None);
+    Ok(())
+}
+
+#[test]
+fn unrelated_files_and_modified_schemas_are_never_repurposed() -> Test {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("library");
+    assert!(Cache::open(&file).is_err());
+    SqliteStore::open(&file)?;
+    let path = sidecar(&file);
+    fs::write(&path, [])?;
+    assert!(Cache::open(&file).is_err());
+    assert_eq!(fs::metadata(&path)?.len(), 0);
+    SqliteStore::open(&path)?;
+    let before = fs::read(&path)?;
+    assert!(Cache::open(&file).is_err());
+    assert_eq!(fs::read(&path)?, before);
+    fs::rename(&path, dir.path().join("other"))?;
+    Cache::open(&file)?;
+    Connection::open(&path)?.execute(
+        "CREATE TRIGGER extra BEFORE DELETE ON vectors BEGIN SELECT 1; END",
+        [],
+    )?;
+    assert!(Cache::open(&file).is_err());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn existing_symlinks_are_not_followed() -> Test {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("library");
+    SqliteStore::open(&file)?;
+    let target = dir.path().join("empty");
+    fs::write(&target, [])?;
+    std::os::unix::fs::symlink(&target, sidecar(&file))?;
+    assert!(!Cache::exists(&file));
+    assert!(Cache::open(&file).is_err());
+    assert_eq!(fs::metadata(&target)?.len(), 0);
+    Ok(())
+}
+
+#[test]
+fn active_reader_does_not_observe_cancelled_or_partial_replacements() -> Test {
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("library");
+    SqliteStore::open(&file)?;
+    let mut build = Cache::open(&file)?;
+    let viewer = Cache::open(&file)?;
+    build.put("e5", "title", "a", &[1., 0.])?;
+    build.activate("e5", "profile", &[("title".into(), "a".into())])?;
+    build.put("e5", "title", "b", &[0., 1.])?;
+    assert_eq!(viewer.get("e5", "title", "a", 2)?, Some(vec![1., 0.]));
+    let conflicting = [("title".into(), "a".into()), ("title".into(), "b".into())];
+    assert!(build.activate("e5", "incorrect", &conflicting).is_err());
+    build.put("large", "title", "a", &[1., 0., 1., 1.])?;
+    build.discard("large")?;
+    assert_eq!(viewer.active()?.as_deref(), Some("profile"));
+    assert_eq!(viewer.get("large", "title", "a", 4)?, None);
+    assert!(build.activate("large", "large", &conflicting[..1]).is_err());
+    assert_eq!(viewer.active_generation()?.as_deref(), Some("e5"));
+    Ok(())
+}

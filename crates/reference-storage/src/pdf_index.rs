@@ -292,6 +292,49 @@ impl SqliteStore {
         Ok(())
     }
 
+    /// Read nonblank indexed pages for active works after rechecking PDF bytes.
+    /// Quotes and ranges retain the original Unicode scalar coordinates.
+    pub fn semantic_pages(&self, ids: &[ReferenceId]) -> Result<Vec<PdfHit>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut pages = self.db.prepare(
+            "SELECT p.page,p.raw FROM pdf_pages p
+             JOIN pdf_index i ON i.attachment_id=p.attachment_id
+             JOIN attachments a ON a.id=p.attachment_id
+             WHERE p.attachment_id=?1 AND i.revision=?2 AND i.digest=?3 AND i.state='ready'
+               AND a.work_id=?4 AND NOT EXISTS (SELECT 1 FROM trash t WHERE t.work_id=a.work_id)
+             ORDER BY p.page",
+        )?;
+        let mut hits = Vec::new();
+        for source in self.pdf_sources(Some(ids))? {
+            if source.state != PdfState::Ready {
+                continue;
+            }
+            let file = source.attachment;
+            let digest = source.sha256.ok_or(StorageError::Attachment)?;
+            let mut rows = pages.query((file.id, REVISION, &digest, file.work_id.0))?;
+            while let Some(row) = rows.next()? {
+                let quote: String = row.get(1)?;
+                if quote.trim().is_empty() {
+                    continue;
+                }
+                hits.push(PdfHit {
+                    work_id: file.work_id,
+                    title: source.title.clone(),
+                    attachment_id: file.id,
+                    name: file.name.clone(),
+                    sha256: digest.clone(),
+                    page: row.get::<_, u32>(0)? as usize,
+                    range: 0..quote.chars().count(),
+                    excerpt: quote.chars().take(160).collect(),
+                    quote,
+                });
+            }
+        }
+        Ok(hits)
+    }
+
     /// Look up literal phrases in active, current attachments. A trigram
     /// posting list narrows candidates except for one- and two-scalar terms.
     pub fn search_pdf(
