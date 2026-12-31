@@ -37,7 +37,12 @@ fn dense_rows_follow_sort_and_filter_but_load_heavy_detail_separately()
     assert_eq!(rows[0].author, "First group");
     assert_eq!(rows[1].id, a);
     assert_eq!(rows[1].pmid, "001");
-    assert_eq!(library.list_keys(&[a, b])?, ["A", "B"]);
+    let a_work = library.detail(a)?.ok_or("missing A")?;
+    let b_work = library.detail(b)?.ok_or("missing B")?;
+    let first = a_work.citation_key.public_id().ok_or("missing ID for A")?;
+    let second = b_work.citation_key.public_id().ok_or("missing ID for B")?;
+    assert_ne!(first, second);
+    assert_eq!(library.list_keys(&[a, b, a])?, [first, second, first]);
     assert_eq!(
         library.detail(b)?.ok_or("missing detail")?.bibliography,
         bib
@@ -45,6 +50,7 @@ fn dense_rows_follow_sort_and_filter_but_load_heavy_detail_separately()
     library.move_to_trash(&[b])?;
     assert_eq!(library.list_index(request, ListScope::Trash)?.ids, [b]);
     assert!(library.detail(b)?.is_none());
+    assert!(library.list_keys(&[a, b]).is_err());
     assert_eq!(
         library.list_index(request, ListScope::Active(None))?.ids,
         [a]

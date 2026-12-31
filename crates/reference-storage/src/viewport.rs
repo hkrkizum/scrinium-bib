@@ -205,9 +205,17 @@ impl ListStore for SqliteStore {
 
     fn list_keys(&mut self, ids: &[ReferenceId]) -> Result<Vec<String>> {
         let tx = self.db.transaction()?;
-        let mut keys=tx.prepare("SELECT citation_key FROM works WHERE id=?1 AND NOT EXISTS (SELECT 1 FROM trash WHERE work_id=?1)")?;
+        // Retired tokens outlive deleted works. Require an active work for
+        // every requested ID, including repeats, before exposing any keys.
+        let mut keys = tx.prepare(
+            "SELECT c.token FROM works w JOIN citation_ids c ON c.work_id=w.id
+             WHERE w.id=?1 AND NOT EXISTS (SELECT 1 FROM trash WHERE work_id=?1)",
+        )?;
         ids.iter()
-            .map(|id| Ok(keys.query_row([id.0], |r| r.get(0))?))
+            .map(|id| {
+                let token = keys.query_row([id.0], |r| r.get(0))?;
+                Ok(reference_domain::citation_id(token))
+            })
             .collect()
     }
 
