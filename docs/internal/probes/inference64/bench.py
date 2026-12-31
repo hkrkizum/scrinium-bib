@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import select
 import sqlite3
 import statistics
 import subprocess
@@ -16,6 +17,14 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "search62"))
 import measure as ref
+
+
+def response_line(proc, timeout=300):
+    if not select.select([proc.stdout], [], [], timeout)[0]:
+        proc.kill()
+        proc.wait()
+        raise TimeoutError("No response from worker")
+    return proc.stdout.readline()
 
 
 def handshake(ready, expected):
@@ -158,7 +167,7 @@ def run(args):
         def send(msg):
             proc.stdin.write(json.dumps(msg, ensure_ascii=False).encode() + b"\n")
             proc.stdin.flush()
-            line = proc.stdout.readline()
+            line = response_line(proc)
             if not line:
                 raise ValueError("worker exited")
             response = json.loads(line)

@@ -1,3 +1,5 @@
+import subprocess
+import sys
 import unittest
 
 import bench
@@ -26,6 +28,14 @@ class Workload(unittest.TestCase):
         self.assertLess(bench.parity(a, a[::-1])["min_cos"], 0.9999)
         with self.assertRaises(ValueError):
             bench.parity(a, a[:1])
+
+    def test_stalled_startup_reaps_only_the_probe(self):
+        with subprocess.Popen(
+            [sys.executable, "-c", "import time;time.sleep(2)"], stdout=subprocess.PIPE
+        ) as child:
+            with self.assertRaises(TimeoutError):
+                bench.response_line(child, 0.01)
+            self.assertIsNotNone(child.poll())
 
     def test_scope_and_tail(self):
         self.assertEqual(list(bench.chunks([1, 2, 3], 2)), [[1, 2], [3]])
