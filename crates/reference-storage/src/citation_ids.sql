@@ -1,3 +1,6 @@
+ALTER TABLE works ADD COLUMN citation_label TEXT;
+CREATE INDEX work_citation_labels ON works(citation_label) WHERE citation_label IS NOT NULL;
+
 -- A permanent reservation survives trash and hard deletion. No bibliography
 -- or user label is retained here. A missing ID is never silently regenerated.
 CREATE TABLE citation_ids (

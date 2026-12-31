@@ -49,6 +49,7 @@ pub struct Label {
 pub struct CitationKey {
     local: String,
     public: Option<String>,
+    label: Option<String>,
 }
 
 impl CitationKey {
@@ -61,12 +62,24 @@ impl CitationKey {
         Some(Self {
             local: key,
             public: None,
+            label: None,
         })
     }
 
     /// Exact spelling of the local key, including imported keys.
     pub fn as_str(&self) -> &str {
         &self.local
+    }
+
+    /// Labels are local display hints. An explicit empty string means ID only.
+    pub fn with_label(mut self, label: Option<String>) -> Self {
+        self.label = label.filter(|value| value != &self.local);
+        self
+    }
+
+    /// Default to the spelling captured at registration.
+    pub fn label(&self) -> &str {
+        self.label.as_deref().unwrap_or(self.as_str())
     }
 
     /// Bind the token read alongside this record from the library.
@@ -129,6 +142,12 @@ pub fn citation_token(text: &str) -> Option<[u8; 16]> {
         }
     }
     (buffer & 3 == 0).then_some(token)
+}
+
+/// Empty suppresses a hint. Other labels must fit a single line.
+pub fn valid_citation_label(label: &str) -> bool {
+    label.is_empty()
+        || (label.len() <= 512 && !label.trim().is_empty() && !label.chars().any(char::is_control))
 }
 
 /// Whether the key can be pasted literally in a bracketed Q2 citation.

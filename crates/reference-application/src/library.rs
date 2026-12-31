@@ -35,6 +35,7 @@ pub trait ReferenceEditor: ReferenceStore {
         &mut self,
         original: &Reference,
         work: &Bibliography,
+        label: &str,
     ) -> Result<EditOutcome, Self::Error>;
 }
 
@@ -79,10 +80,24 @@ impl<S: ReferenceEditor> Library<S> {
         original: &Reference,
         work: &Bibliography,
     ) -> Result<(), EditError<S::Error>> {
+        self.edit_labeled(original, work, original.citation_key.label())
+    }
+
+    /// Save a label and the descriptive fields under a single revision check.
+    pub fn edit_labeled(
+        &mut self,
+        original: &Reference,
+        work: &Bibliography,
+        label: &str,
+    ) -> Result<(), EditError<S::Error>> {
         if work.title.trim().is_empty() {
             return Err(EditError::InvalidTitle);
         }
-        match self.0.replace(original, work).map_err(EditError::Storage)? {
+        match self
+            .0
+            .replace(original, work, label)
+            .map_err(EditError::Storage)?
+        {
             EditOutcome::Updated => Ok(()),
             EditOutcome::NotFound => Err(EditError::NotFound),
             EditOutcome::Conflict => Err(EditError::Conflict),

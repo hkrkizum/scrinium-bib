@@ -114,6 +114,42 @@ fn render(template: &str, work: &Bibliography, file: Option<(&str, &str)>) -> Op
     Some(if stem.is_empty() { "ref" } else { stem }.into())
 }
 
+/// Generate an editable Unicode hint, independent of any external citation syntax.
+pub fn label_stem(template: &str, work: &Bibliography) -> Option<String> {
+    render(template, work, None)
+}
+
+/// The local reservation may need a suffix. Labels may repeat without one.
+pub fn register_labeled<S: ReferenceStore>(
+    library: &mut Library<S>,
+    label: &str,
+    work: &Bibliography,
+    template: &str,
+) -> Result<ReferenceId, RegistrationError<S::Error>> {
+    if !reference_domain::valid_citation_label(label) {
+        return Err(RegistrationError::InvalidCitationKey);
+    }
+    let label = if label.is_empty() {
+        label_stem(template, work).ok_or(RegistrationError::InvalidCitationKey)?
+    } else {
+        label.to_owned()
+    };
+    let stem = label.split_whitespace().collect::<Vec<_>>().join("-");
+    for n in 1..=u64::MAX {
+        let key = reference_domain::CitationKey::new(candidate(&stem, '-', n))
+            .ok_or(RegistrationError::InvalidCitationKey)?
+            .with_label(Some(label.clone()));
+        if let Some(id) = library
+            .0
+            .insert(&key, work)
+            .map_err(RegistrationError::Storage)?
+        {
+            return Ok(id);
+        }
+    }
+    Err(RegistrationError::DuplicateCitationKey)
+}
+
 /// Render an unreserved key for preview. Existing or supplied keys are never reformatted.
 pub fn key_stem(template: &str, work: &Bibliography) -> Option<String> {
     key_parts(template, work).map(|(stem, _)| stem)

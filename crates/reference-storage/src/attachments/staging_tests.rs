@@ -17,7 +17,7 @@ fn seeded(root: &Path) -> Result<(SqliteStore, Connection)> {
     let path = root.join("library");
     let store = SqliteStore::open(&path)?;
     store.db.execute(
-        "INSERT INTO works VALUES(1,'sample','report','Study',NULL,NULL,NULL)",
+        "INSERT INTO works(id,citation_key,kind,title,year,container_title,doi) VALUES(1,'sample','report','Study',NULL,NULL,NULL)",
         [],
     )?;
     let other = Connection::open(&path)?;
