@@ -49,7 +49,7 @@ pub(super) fn fingerprint(attachment: &Attachment) -> Result<String> {
 }
 
 /// Bump on changes to glyph ordering, page extraction or text normalization.
-pub(super) const REVISION: i64 = 1;
+pub const REVISION: i64 = 1;
 
 /// Coverage for the bytes found at the current attachment location.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

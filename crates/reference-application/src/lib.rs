@@ -5,6 +5,7 @@ mod labels;
 mod library;
 pub mod naming;
 mod research;
+mod review;
 mod search;
 mod sort;
 mod trash;
@@ -16,6 +17,7 @@ pub use crate::library::{
     EditError, EditOutcome, Library, ReferenceEditor, ReferenceStore, RegistrationError,
 };
 pub use crate::research::{ResearchError, ResearchStore};
+pub use crate::review::ReviewStore;
 pub use crate::search::{
     BrowsePage, ReferenceSearch, SearchFilter, SearchPage, SearchRequest, SearchResults,
 };

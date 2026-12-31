@@ -18,6 +18,7 @@ mod pdf_index;
 mod predicates;
 mod records;
 mod research;
+mod review;
 mod schema;
 mod search;
 mod sort;
@@ -36,6 +37,6 @@ pub use crate::attachments::{
 };
 pub use crate::attachments::{AttachmentAudit, AttachmentHealth, AttachmentMatch};
 pub use crate::backup::{BackupReport, BackupReview, BackupStats, MissingPdf, RestoreOptions};
-pub use crate::pdf_index::{PdfHit, PdfSource, PdfState};
+pub use crate::pdf_index::{PdfHit, PdfSource, PdfState, REVISION as PDF_INDEX_REVISION};
 pub(crate) use crate::store::Result;
 pub use crate::store::{SqliteStore, StorageError};

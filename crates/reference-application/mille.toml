@@ -24,6 +24,7 @@ allow = [
   "labels",
   "library",
   "research",
+  "review",
   "search",
   "sort",
   "trash",
@@ -99,3 +100,11 @@ external_allow  = ["reference_domain"]
 external_mode   = "opt-in"
 name            = "worksheet"
 paths           = ["src/worksheet.rs"]
+
+[[layers]]
+allow           = ["library", "research"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain"]
+external_mode   = "opt-in"
+name            = "review"
+paths           = ["src/review.rs"]

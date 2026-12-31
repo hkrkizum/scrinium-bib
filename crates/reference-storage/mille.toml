@@ -344,3 +344,11 @@ external_allow = [
 external_mode = "opt-in"
 name = "pdf_index"
 paths = ["src/pdf_index.rs", "src/pdf_index/**"]
+
+[[layers]]
+allow           = ["research", "store"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_application", "reference_domain", "rusqlite"]
+external_mode   = "opt-in"
+name            = "review"
+paths           = ["src/review.rs"]

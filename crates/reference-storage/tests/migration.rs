@@ -6,7 +6,7 @@ use reference_storage::SqliteStore;
 use rusqlite::Connection;
 
 const APP_ID: i32 = i32::from_be_bytes(*b"SBIB");
-const CURRENT_VERSION: i32 = 13;
+const CURRENT_VERSION: i32 = 14;
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 fn version(db: &Connection) -> rusqlite::Result<i32> {
@@ -790,7 +790,8 @@ fn v9_full_archive_restores_offline_and_enrolls_the_original_report_with_its_pdf
     // Opening a writer installs the current schema. Restore the fixture's v9 schema before
     // capture, keeping the actual managed copy, digest and backup lineage.
     Connection::open(&path)?.execute_batch(
-        "DROP TABLE research_evidence; DROP TABLE pdf_fts; DROP TABLE pdf_pages; DROP TABLE pdf_index;
+        "DROP TABLE review_decisions; DROP TABLE review_records; DROP TABLE review_batches;
+         DROP TABLE research_evidence; DROP TABLE pdf_fts; DROP TABLE pdf_pages; DROP TABLE pdf_index;
          DROP TABLE research_views; DROP TABLE research_cells; DROP TABLE research_fields;
          DROP TABLE research_events; DROP TABLE research_projects; PRAGMA user_version=9;",
     )?;
@@ -868,5 +869,41 @@ fn v10_upgrade_preserves_research_events_before_adding_worksheets() -> TestResul
         old.prepare("SELECT 1 FROM research_events WHERE project_id=?1 AND token=?2")?
             .exists((project.0, report.0))?
     );
+    Ok(())
+}
+
+#[test]
+fn v13_installs_review_history_without_reclassifying_primary_decisions() -> TestResult {
+    use reference_application::{ResearchStore, ReviewStore};
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("review.sqlite");
+    let db = version_nine(&path)?;
+    for script in [
+        include_str!("../src/research.sql"),
+        include_str!("../src/worksheet.sql"),
+        include_str!("../src/pdf_index.sql"),
+        include_str!("../src/evidence.sql"),
+    ] {
+        db.execute_batch(script)?;
+    }
+    db.execute_batch(
+        "PRAGMA user_version = 13;
+         INSERT INTO research_projects(name,objective) VALUES ('Earlier','');
+         INSERT INTO research_events(project_id,token,action,note)
+           SELECT id,token,'include','Primary' FROM research_projects,citation_ids;",
+    )?;
+    drop(db);
+    let upgraded = SqliteStore::open_existing(&path)?;
+    let id = upgraded.projects()?[0].id;
+    let review = upgraded.review(id)?;
+    assert_eq!(review, Default::default());
+    let flow = review.flow(&upgraded.members(id, None, 1)?);
+    assert_eq!(flow.full_pending.len(), 1);
+    assert_eq!(flow.manual.len(), 1);
+    assert!(flow.included.is_empty());
+    assert_eq!(version(&Connection::open(&path)?)?, CURRENT_VERSION);
+    let original = Connection::open(dir.path().join("review.sqlite.v13.sqlite3"))?;
+    assert_eq!(version(&original)?, 13);
+    assert!(original.prepare("SELECT 1 FROM review_batches").is_err());
     Ok(())
 }

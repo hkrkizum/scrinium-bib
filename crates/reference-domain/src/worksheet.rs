@@ -88,18 +88,18 @@ pub struct Field {
     pub revision: i64,
 }
 
-fn short(value: &str) -> bool {
+pub(super) fn short(value: &str) -> bool {
     value.len() <= 512 && value == value.trim() && !value.chars().any(char::is_control)
 }
 
-fn text(value: &str) -> bool {
+pub(super) fn text(value: &str) -> bool {
     value.len() <= 16_384
         && !value
             .chars()
             .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
 }
 
-fn date(value: &str) -> bool {
+pub(super) fn date(value: &str) -> bool {
     let s = value.as_bytes();
     if s.len() != 10
         || s[4] != b'-'
