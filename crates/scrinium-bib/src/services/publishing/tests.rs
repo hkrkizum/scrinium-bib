@@ -93,10 +93,10 @@ fn deletion_needs_confirmation_for_the_exact_reviewed_snapshot() -> Test {
     let id = crate::services::papers::new_identity()?;
     paper.identity = Some(id.clone());
     paper.entries[0].id = a.0;
-    paper.entries[0].key = "alpha".into();
+    paper.entries[0].key = rows[0].citation_key.publication().into();
     let mut more = paper.entries[0].clone();
     more.id = z.0;
-    more.key = "beta".into();
+    more.key = rows[1].citation_key.publication().into();
     paper.entries.push(more);
     config::update_library(&db, |s| {
         s.papers.insert("A".into(), paper.clone());
@@ -114,7 +114,7 @@ fn deletion_needs_confirmation_for_the_exact_reviewed_snapshot() -> Test {
     else {
         return Err("no review".into());
     };
-    assert_eq!(removed, ["beta"]);
+    assert_eq!(removed, [rows[1].citation_key.publication()]);
     assert_eq!(fs::read_to_string(&path)?, export.content());
     let mut changed = b;
     changed.title = "New revision".into();
@@ -130,7 +130,7 @@ fn deletion_needs_confirmation_for_the_exact_reviewed_snapshot() -> Test {
         Ok(())
     })?;
     assert!(set.run(&latest, None).is_err());
-    assert!(!fs::read_to_string(&path)?.contains("beta"));
+    assert!(!fs::read_to_string(&path)?.contains(rows[1].citation_key.publication()));
     Ok(())
 }
 
@@ -211,9 +211,16 @@ fn tracked_search_follows_rename_and_additions_but_refuses_a_recreated_name() ->
         Ok(())
     })?;
     b.title = "Review two".into();
-    app.register("beta", &b)?;
+    let second = app.register("beta", &b)?;
     assert_eq!(registry.run(&link, None)?, Status::Updated);
-    assert_eq!(registry.list()?[0].keys, ["alpha", "beta"]);
+    let rows = SqliteStore::read_selection(&db, &[first, second])?;
+    assert_eq!(
+        registry.list()?[0].keys,
+        [
+            rows[0].citation_key.publication(),
+            rows[1].citation_key.publication()
+        ]
+    );
     config::update_library(&db, |cfg| {
         cfg.search_ids
             .insert("B".into(), crate::services::papers::new_identity()?);
@@ -224,7 +231,7 @@ fn tracked_search_follows_rename_and_additions_but_refuses_a_recreated_name() ->
 }
 
 #[test]
-fn an_existing_unicode_export_needs_approval_before_switching_to_an_alias() -> Test {
+fn an_existing_unicode_export_needs_approval_before_switching_to_a_public_id() -> Test {
     let dir = tempfile::tempdir()?;
     let db = dir.path().join("library.sqlite3");
     let path = dir.path().join("legacy.json");
@@ -257,8 +264,11 @@ fn an_existing_unicode_export_needs_approval_before_switching_to_an_alias() -> T
     assert_eq!(removed, [old]);
     assert_eq!(fs::read_to_string(&path)?, original);
     assert_eq!(set.run(&link, Some(&digest))?, Status::Updated);
-    assert_eq!(set.list()?[0].keys, ["q266d8055c0b1dd795"]);
-    assert!(fs::read_to_string(&path)?.contains("q266d8055c0b1dd795"));
+    let rows = SqliteStore::read_selection(&db, &[first])?;
+    let public = rows[0].citation_key.publication();
+    assert_ne!(public, old);
+    assert_eq!(set.list()?[0].keys, [public]);
+    assert!(fs::read_to_string(&path)?.contains(public));
     Ok(())
 }
 
@@ -385,7 +395,6 @@ fn collection_swaps_require_approval_even_when_the_export_is_byte_identical() ->
         let mut article = samples(None)?[0].bibliography.clone();
         article.title = "Original".into();
         let native = "\u{5c71}\u{7530}2024";
-        let alias = quarto::citation_key(native);
         let first = library.register(native, &article)?;
         let label = library.create_label(LabelKind::Collection, "Reading")?;
         library.set_membership(label.id, &[first], true)?;
@@ -404,19 +413,37 @@ fn collection_swaps_require_approval_even_when_the_export_is_byte_identical() ->
             scope: None,
         };
         let rows = SqliteStore::read_selection(&db, &[first])?;
-        let export = quarto::prepare(&rows)?;
-        export.save(&path)?;
-        let registry = Registry::at(tmp.path(), &db)?;
-        let link = registry.track(
-            &path,
-            Source::Live(source.origin().ok_or(SOURCE)?),
-            &rows,
-            &export,
-        )?;
         if !identical {
             article.title = "Replacement".into();
         }
-        let second = library.register(&alias, &article)?;
+        let second = library.register("second", &article)?;
+        let replacement = SqliteStore::read_selection(&db, &[second])?;
+        let alias = replacement[0].citation_key.publication().to_owned();
+        // Simulate a pre-upgrade, user-chosen spelling that happens to be
+        // the public ID of another record. The legacy owner must survive.
+        let mut legacy = rows.clone();
+        legacy[0].citation_key = reference_domain::CitationKey::new(&alias).ok_or(SOURCE)?;
+        let export = quarto::prepare(&legacy)?;
+        assert_eq!(
+            export.content() == quarto::prepare(&replacement)?.content(),
+            identical
+        );
+        export.save(&path)?;
+        let registry = Registry::at(tmp.path(), &db)?;
+        let link = Link {
+            instance: SqliteStore::enable_tracked_exports(&db)?,
+            path: path.canonicalize()?,
+            source: Source::Live(source.origin().ok_or(SOURCE)?),
+            format: Format::CslJson,
+            digest: digest(export.content().as_bytes()),
+            keys: vec![alias.clone()],
+            owners: Owners::from([(alias.clone(), Some(Owner::from_work(&rows[0])))]),
+            waiting: None,
+        };
+        registry.edit(|links| {
+            links.push(link.clone());
+            Ok(())
+        })?;
         library.set_membership(label.id, &[first], false)?;
         library.set_membership(label.id, &[second], true)?;
         let Status::Review {
@@ -431,30 +458,44 @@ fn collection_swaps_require_approval_even_when_the_export_is_byte_identical() ->
         assert_eq!(changed[0].next.id, second.0);
         assert_eq!(changed[0].next.title, article.title);
         assert_eq!(fs::read_to_string(&path)?, export.content());
-        assert_eq!(registry.run(&link, Some(&digest))?, Status::Updated);
-        let reopened = Registry::at(tmp.path(), &db)?;
-        let current = reopened.list()?.remove(0);
-        assert_eq!(reopened.run(&current, None)?, Status::Same);
+        if identical {
+            assert_eq!(registry.run(&link, Some(&digest))?, Status::Updated);
+            let reopened = Registry::at(tmp.path(), &db)?;
+            let current = reopened.list()?.remove(0);
+            assert_eq!(reopened.run(&current, None)?, Status::Same);
+            continue;
+        }
+        // Removing a legacy key does not make its previous owner safe to forget.
         library.set_membership(label.id, &[second], false)?;
-        library.set_membership(label.id, &[first], true)?;
-        assert!(matches!(
-            reopened.run(&current, Some(&digest))?,
-            Status::Review { .. }
-        ));
-        // Removing a key does not make its previous owner safe to forget.
-        library.set_membership(label.id, &[first], false)?;
         let keeper = library.register("keeper", &samples(None)?[1].bibliography)?;
         library.set_membership(label.id, &[keeper], true)?;
-        let Status::Review { digest, .. } = reopened.run(&current, None)? else {
-            return Err("removal not reviewed".into());
+        let Status::Review {
+            digest: removal, ..
+        } = registry.run(&link, Some(&digest))?
+        else {
+            return Err("removal accepted with a stale approval".into());
         };
-        assert_eq!(reopened.run(&current, Some(&digest))?, Status::Updated);
+        assert_eq!(registry.run(&link, Some(&removal))?, Status::Updated);
+        let reopened = Registry::at(tmp.path(), &db)?;
         let current = reopened.list()?.remove(0);
-        library.set_membership(label.id, &[first], true)?;
-        assert!(matches!(
-            reopened.run(&current, None)?,
-            Status::Review { .. }
-        ));
+        library.set_membership(label.id, &[second], true)?;
+        let Status::Review {
+            digest: reintroduced,
+            changed,
+            ..
+        } = reopened.run(&current, Some(&digest))?
+        else {
+            return Err("reintroduced key silently accepted".into());
+        };
+        assert_eq!(changed[0].previous.as_ref().ok_or(SOURCE)?.id, first.0);
+        assert_eq!(
+            reopened.run(&current, Some(&reintroduced))?,
+            Status::Updated
+        );
+        assert_eq!(
+            reopened.run(&reopened.list()?.remove(0), None)?,
+            Status::Same
+        );
     }
     Ok(())
 }
@@ -471,13 +512,14 @@ fn key_only_registry_needs_one_review_and_does_not_rewrite_unchanged_output() ->
     let export = quarto::prepare(&rows)?;
     export.save(&path)?;
     let link = registry.track(&path, Source::Fixed(vec![id.0]), &rows, &export)?;
+    assert_eq!(link.keys, [rows[0].citation_key.publication()]);
     let legacy = serde_json::json!([{
         "instance": link.instance,
         "path": link.path,
         "source": link.source,
         "format": link.format,
         "digest": link.digest,
-        "keys": ["old"]
+        "keys": link.keys
     }]);
     fs::write(&registry.file, serde_json::to_vec(&legacy)?)?;
     let legacy = registry.list()?.remove(0);

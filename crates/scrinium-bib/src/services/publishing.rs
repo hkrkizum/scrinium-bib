@@ -220,7 +220,7 @@ pub(crate) fn tracked_uses(db: &Path, works: &[Reference; 2]) -> Option<[usize; 
 fn keys(works: &[Reference]) -> Vec<String> {
     works
         .iter()
-        .map(|work| quarto::citation_key(work.citation_key.as_str()).into_owned())
+        .map(|work| work.citation_key.publication().to_owned())
         .collect()
 }
 
