@@ -1,42 +1,4 @@
 //! Presentation rules shared by the source picker and the screening queue.
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_filtered_queue_wraps_once_without_reopening_the_same_report() {
-        let pending = [true, false, true, false];
-        assert_eq!(next_open(&pending, None), Some(0));
-        assert_eq!(next_open(&pending, Some(0)), Some(2));
-        assert_eq!(next_open(&pending, Some(2)), Some(0));
-        assert_eq!(next_open(&[true], Some(0)), None);
-        assert_eq!(next_open(&[], None), None);
-        assert_eq!(next_open(&[false], None), None);
-    }
-
-    #[test]
-    fn preview_includes_duplicates_within_one_source_and_across_sources() {
-        let mut items = Records::default();
-        items.adjust(7, 1);
-        items.adjust(7, 1);
-        items.adjust(1, 1);
-        items.adjust(1, -1);
-        items.adjust(2, 1);
-        assert_eq!(items.total(), 3);
-        assert_eq!(items.duplicates([1, 2, 2]), 2);
-        assert_eq!(items.expand(), [2, 7, 7]);
-        assert_eq!(items.count(1), 0);
-        assert_eq!(items.count(7), 2);
-    }
-
-    #[test]
-    fn one_record_per_report_for_many_page_hits() {
-        let items = Records::from_reports([9, 8, 8, 9, 8]);
-        assert_eq!(items.expand(), [8, 9]);
-        assert_eq!(items.duplicates([]), 0);
-    }
-}
-
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Select the next pending item in display order, excluding the current item.
@@ -86,5 +48,43 @@ impl<T: Copy + Ord> Records<T> {
             .iter()
             .flat_map(|(&id, &n)| std::iter::repeat_n(id, n))
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_filtered_queue_wraps_once_without_reopening_the_same_report() {
+        let pending = [true, false, true, false];
+        assert_eq!(next_open(&pending, None), Some(0));
+        assert_eq!(next_open(&pending, Some(0)), Some(2));
+        assert_eq!(next_open(&pending, Some(2)), Some(0));
+        assert_eq!(next_open(&[true], Some(0)), None);
+        assert_eq!(next_open(&[], None), None);
+        assert_eq!(next_open(&[false], None), None);
+    }
+
+    #[test]
+    fn preview_includes_duplicates_within_one_source_and_across_sources() {
+        let mut items = Records::default();
+        items.adjust(7, 1);
+        items.adjust(7, 1);
+        items.adjust(1, 1);
+        items.adjust(1, -1);
+        items.adjust(2, 1);
+        assert_eq!(items.total(), 3);
+        assert_eq!(items.duplicates([1, 2, 2]), 2);
+        assert_eq!(items.expand(), [2, 7, 7]);
+        assert_eq!(items.count(1), 0);
+        assert_eq!(items.count(7), 2);
+    }
+
+    #[test]
+    fn one_record_per_report_for_many_page_hits() {
+        let items = Records::from_reports([9, 8, 8, 9, 8]);
+        assert_eq!(items.expand(), [8, 9]);
+        assert_eq!(items.duplicates([]), 0);
     }
 }

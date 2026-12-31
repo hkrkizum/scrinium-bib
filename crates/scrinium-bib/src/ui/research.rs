@@ -143,12 +143,12 @@ impl LibraryView {
                     }
                     if desk.reading.is_some() {
                         desk.leave_page(cx);
-                    } else if desk.appraisal_back(cx) {
-                        return;
-                    } else if matches!(desk.mode, Mode::Browse) {
-                        window.remove_window()
-                    } else {
-                        desk.cancel(cx)
+                    } else if !desk.appraisal_back(cx) {
+                        if matches!(desk.mode, Mode::Browse) {
+                            window.remove_window()
+                        } else {
+                            desk.cancel(cx)
+                        }
                     }
                 });
                 let mut desk = Desk {
