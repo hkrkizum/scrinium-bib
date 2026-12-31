@@ -10,7 +10,7 @@ from xml.etree import ElementTree
 def exercise_review(parent):
     from test_library_e2e import Desktop
 
-    folder = parent.db.parent / "review"
+    folder = parent.db.parent / "research-review"
     folder.mkdir()
     with patch.dict(os.environ, SCRINIUM_CONFIG_DIR=str(folder / "settings")):
         d = Desktop(parent.binary)

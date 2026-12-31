@@ -436,7 +436,8 @@ def launch_display(
             PYTHONUNBUFFERED="1",
             LC_ALL="C.UTF-8",
         )
-        server = "-screen 0 1602x911x24 -nolisten tcp -noreset"
+        # A delayed synthetic keyup must not type extra characters into dialogs.
+        server = "-screen 0 1602x911x24 -nolisten tcp -noreset -r"
         if framebuffer:
             server += f" -fbdir {tmp}"
         if suite:
