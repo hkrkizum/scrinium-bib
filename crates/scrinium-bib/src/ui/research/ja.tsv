@@ -157,6 +157,10 @@ enter-text	語句を入力してください。
 indexing	PDF を確認中
 stopped	中断しました。処理途中の添付は次回再開します。
 stop	中断
+prepare-pdf	PDF 索引を準備
+pdf-fragments	BM25 断片数
+pdf-reused	再利用
+pdf-no-cache	全文の状態を表示しています。BM25 の保存ができなかったため，検索時に再計算します。
 force	再構築して検索
 pending	未処理
 processing	処理中

@@ -413,6 +413,26 @@ impl Request {
         }
         if self.target == Target::Pdf {
             indexing::refresh(&self.path, &ids, self.force, stop, &tx)?;
+            if self.method.is_none() && out.term.is_empty() {
+                let _ = tx.try_send(t("prepare-pdf").into());
+                match semantic::precompute_pages(&self.path, &ids, stop, |n| {
+                    let _ = tx.try_send(format!("{}  {n}", t("prepare-pdf")));
+                }) {
+                    Ok(prepared) => {
+                        out.files = prepared.files;
+                        out.notice = format!(
+                            "{} {}   {} {}",
+                            t("pdf-fragments"),
+                            prepared.total,
+                            t("pdf-reused"),
+                            prepared.reused
+                        );
+                        return Ok(out);
+                    }
+                    Err(semantic::Failure::Database) => out.notice = t("pdf-no-cache").into(),
+                    Err(error) => return Err(indexing::explain(error)),
+                }
+            }
         }
         if let Some(method) = self.method {
             let source = match self.target {
@@ -652,6 +672,10 @@ impl Desk {
     }
 
     fn search_now(&mut self, force: bool, cx: &mut Context<Self>) {
+        self.submit_search(force, false, cx)
+    }
+
+    fn submit_search(&mut self, force: bool, prepare_only: bool, cx: &mut Context<Self>) {
         if self.search.stop.is_some() || self.busy {
             return;
         }
@@ -718,6 +742,9 @@ impl Desk {
         }
         let scoped =
             self.search.suggest || !matches!(self.search.area, Area::Library | Area::Checked);
+        if prepare_only {
+            log.query.clear();
+        }
         let job = Request {
             snapshot: self.data.book.as_ref().filter(|_| scoped).map(|book| {
                 ScopeStamp::capture(
@@ -727,7 +754,11 @@ impl Desk {
             }),
             path: self.path.clone(),
             term: log.query.clone(),
-            method: self.search.method,
+            method: if prepare_only {
+                None
+            } else {
+                self.search.method
+            },
             seeds,
             outside,
             target: self.search.target,
@@ -937,9 +968,17 @@ impl Desk {
                             .primary(),
                     )
                     .when(search.target == Target::Pdf, |v| {
-                        v.child(button("force", t("force"), cx, |d, _, cx| {
-                            d.search_now(true, cx)
-                        }))
+                        v.when(search.similar.is_none() && !search.suggest, |row| {
+                            row.child(button("prepare-pdf", t("prepare-pdf"), cx, |d, _, cx| {
+                                d.submit_search(false, true, cx)
+                            }))
+                        })
+                        .child(button(
+                            "force",
+                            t("force"),
+                            cx,
+                            |d, _, cx| d.search_now(true, cx),
+                        ))
                     })
                     .child(back(cx))
                     .flex_wrap()

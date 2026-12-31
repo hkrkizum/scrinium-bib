@@ -157,6 +157,10 @@ enter-text	Enter a phrase.
 indexing	Checking PDFs
 stopped	Stopped. Unfinished files will be retried on the next search.
 stop	Stop
+prepare-pdf	Prepare PDF index
+pdf-fragments	BM25 passages
+pdf-reused	Reused
+pdf-no-cache	Showing full-text coverage. BM25 storage unavailable. Counts will be computed during search.
 force	Rebuild and search
 pending	Pending
 processing	In progress

@@ -139,8 +139,15 @@ pub(super) fn visit(
     if source == Corpus::Pages {
         let db = SqliteStore::reader(path)?;
         let mut batch = Vec::with_capacity(BATCH);
+        let mut attachment = None;
         let files = db
             .visit_pdf_pages(ids, stop, |page| {
+                // A single attachment update and a whole-project query must form
+                // the same lexical blocks regardless of neighbouring files.
+                if attachment != Some(page.attachment_id) && !batch.is_empty() {
+                    consume(std::mem::take(&mut batch))?;
+                }
+                attachment = Some(page.attachment_id);
                 let chars: Vec<_> = page.quote.chars().collect();
                 for range in fragments(&page.quote, width) {
                     if stop.load(Ordering::Acquire) {

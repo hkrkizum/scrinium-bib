@@ -300,6 +300,132 @@ impl Candidates {
     }
 }
 
+const DEFAULT_WIDTH: usize = 504;
+
+struct Blocks {
+    cache: Option<reference_storage::terms::TermCache>,
+    pending: Vec<([u8; 32], Vec<u8>)>,
+    buffered: usize,
+}
+
+impl Blocks {
+    fn new(cache: Option<reference_storage::terms::TermCache>) -> Self {
+        Self {
+            cache,
+            pending: Vec::new(),
+            buffered: 0,
+        }
+    }
+    fn flush(&mut self) -> Result<(), Failure> {
+        if let Some(store) = &mut self.cache {
+            store.save(&self.pending)?;
+        }
+        self.pending.clear();
+        self.buffered = 0;
+        Ok(())
+    }
+    fn visit(
+        &mut self,
+        items: Vec<Item>,
+        singles: bool,
+        stop: &AtomicBool,
+        mut consume: impl FnMut(Item, Option<&[u8]>),
+    ) -> Result<bool, Failure> {
+        let block = self
+            .cache
+            .as_ref()
+            .filter(|_| items.iter().map(|item| item.text.len()).sum::<usize>() <= 1024 * 1024)
+            .map(|store| {
+                let key = store.block(items.iter().map(|item| item.text.as_str()), singles);
+                (key, store.fetch(&key).ok().flatten())
+            });
+        let rows = block
+            .as_ref()
+            .and_then(|(_, data)| unpack(data.as_deref()?, items.len()));
+        let mut output = Vec::new();
+        for (i, item) in items.into_iter().enumerate() {
+            if stop.load(Ordering::Acquire) {
+                return Err(Failure::Stopped);
+            }
+            if let Some(rows) = rows.as_ref() {
+                consume(item, Some(rows[i]));
+            } else if block.is_some() {
+                let data = Ranker::frequencies(&item.text, singles);
+                output.extend_from_slice(&(data.len() as u32).to_le_bytes());
+                output.extend_from_slice(&data);
+                consume(item, Some(&data));
+            } else {
+                consume(item, None);
+            }
+        }
+        if let Some((key, _)) = block
+            && !output.is_empty()
+        {
+            self.buffered += output.len();
+            self.pending.push((key, output));
+        }
+
+        // Bound transactions outside inference. Interactive searches can continue
+        // without the cache. Explicit preparation must report failed writes.
+        if self.buffered >= 1024 * 1024 && self.flush().is_err() {
+            *self = Self::new(None);
+        }
+        Ok(rows.is_some())
+    }
+}
+
+pub(crate) struct Prepared {
+    pub files: Vec<PdfSource>,
+    pub total: usize,
+    pub reused: usize,
+}
+
+/// Compute ordinary BM25 counts without running a query, loading a model or
+/// retaining page text. Single-character CJK counts remain demand driven.
+pub(crate) fn precompute_pages(
+    path: &Path,
+    ids: &[ReferenceId],
+    stop: &AtomicBool,
+    mut progress: impl FnMut(usize),
+) -> Result<Prepared, Failure> {
+    if stop.load(Ordering::Acquire) {
+        return Err(Failure::Stopped);
+    }
+    let mut blocks = Blocks::new(Some(reference_storage::terms::TermCache::open(path)?));
+    let mut total = 0;
+    let mut reused = 0;
+    let mut files = Vec::new();
+    let custom = active(path)
+        .ok()
+        .flatten()
+        .as_ref()
+        .map(index::width)
+        .filter(|w| *w != DEFAULT_WIDTH);
+    for width in std::iter::once(DEFAULT_WIDTH).chain(custom) {
+        files = corpus::visit(path, Corpus::Pages, ids, "", stop, width, |items| {
+            total += items.len();
+            let count = items.len();
+            if blocks.visit(items, false, stop, |_, _| {})? {
+                reused += count;
+            }
+            if blocks.cache.is_none() {
+                return Err(Failure::Database);
+            }
+            progress(total);
+            Ok(())
+        })?;
+        if stop.load(Ordering::Acquire) {
+            return Err(Failure::Stopped);
+        }
+        blocks.flush()?;
+    }
+    Ok(Prepared {
+        files,
+        total,
+        reused,
+    })
+}
+
 // Speculation uses the same exclusive lease and expiry as interactive queries.
 // Never start a second worker, select a profile or materialize a vector index.
 pub(crate) fn prewarm(
@@ -367,7 +493,7 @@ pub(crate) fn run(
             Err(error) => return Err(error),
         }
     };
-    let width = model.as_ref().map_or(504, index::width);
+    let width = model.as_ref().map_or(DEFAULT_WIDTH, index::width);
     let mut dense = match model
         .as_ref()
         .map(|m| Dense::new(path, m, &term, &seeds, stop))
@@ -386,13 +512,11 @@ pub(crate) fn run(
         positions: Vec::new(),
     };
     let total = (plan.source != Corpus::Pages).then_some(ids.len());
-    let mut cache = if plan.method == Method::Semantic {
-        None
-    } else {
-        reference_storage::terms::TermCache::open(path).ok()
-    };
-    let mut pending = Vec::new();
-    let mut buffered = 0;
+    let mut blocks = Blocks::new(
+        (plan.method != Method::Semantic)
+            .then(|| reference_storage::terms::TermCache::open(path).ok())
+            .flatten(),
+    );
     let files = corpus::visit(path, plan.source, &ids, &term, stop, width, |mut items| {
         if let Some(engine) = &mut dense
             && let Err(error) = engine.compare(&items, !seeds.is_empty(), |n| progress(n, total))
@@ -410,57 +534,16 @@ pub(crate) fn run(
             }
         }
         let singles = candidates.ranker.singles();
-        let block = cache
-            .as_ref()
-            .filter(|_| items.iter().map(|item| item.text.len()).sum::<usize>() <= 1024 * 1024)
-            .map(|store| {
-                let key = store.block(items.iter().map(|item| item.text.as_str()), singles);
-                (key, store.fetch(&key).ok().flatten())
-            });
-        let rows = block
-            .as_ref()
-            .and_then(|(_, data)| unpack(data.as_deref()?, items.len()));
-        let mut output = Vec::new();
-        for (i, item) in items.into_iter().enumerate() {
-            if stop.load(Ordering::Acquire) {
-                return Err(Failure::Stopped);
-            }
-            if let Some(rows) = rows.as_ref() {
-                candidates.push(item, Some(rows[i]));
-            } else if block.is_some() {
-                let data = Ranker::frequencies(&item.text, singles);
-                output.extend_from_slice(&(data.len() as u32).to_le_bytes());
-                output.extend_from_slice(&data);
-                candidates.push(item, Some(&data));
-            } else {
-                candidates.push(item, None);
-            }
-        }
-        if let Some((key, _)) = block
-            && !output.is_empty()
-        {
-            buffered += output.len();
-            pending.push((key, output));
-        }
-        // Keep transactions short and outside inference, even for large files.
-        if buffered >= 1024 * 1024 {
-            if let Some(store) = cache.as_mut()
-                && store.save(&pending).is_err()
-            {
-                cache = None;
-            }
-            pending.clear();
-            buffered = 0;
-        }
+        blocks.visit(items, singles, stop, |item, data| {
+            candidates.push(item, data)
+        })?;
         Ok(())
     })?;
     if stop.load(Ordering::Acquire) {
         return Err(Failure::Stopped);
     }
-    if let Some(store) = cache.as_mut() {
-        // Optional: contention or a full cache must not discard search results.
-        let _ = store.save(&pending);
-    }
+    // A full or unavailable cache cannot invalidate an interactive result.
+    let _ = blocks.flush();
     let label = match dense.as_ref().map(|engine| engine.label(path)).transpose() {
         Ok(label) => label,
         Err(error) if plan.method == Method::Hybrid => {

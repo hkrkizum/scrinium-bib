@@ -785,3 +785,56 @@ fn prewarm_only_for_selected_neural_queries_and_reuse_process() -> Test {
     assert!(!warm(Some(Method::Hybrid))?);
     Ok(())
 }
+
+#[test]
+fn prepared_pdf_blocks_survive_scope_changes_and_only_refresh_modified_files() -> Test {
+    use super::{Failure, pdf, precompute_pages};
+    use reference_storage::{AttachmentMode, AttachmentRole, SqliteStore};
+    use std::sync::atomic::Ordering;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("papers");
+    let ids = seed(&path)?;
+    let mut db = SqliteStore::open_existing(&path)?;
+    for id in &ids[..2] {
+        let file = dir.path().join(format!("{}.pdf", id.0));
+        std::fs::write(&file, format!("%PDF-1.5\n{}\n%%EOF", id.0))?;
+        db.attach(*id, &file, AttachmentRole::Main, AttachmentMode::External)?;
+    }
+    let stop = AtomicBool::new(false);
+    pdf::refresh(
+        &path,
+        &ids,
+        false,
+        &stop,
+        |_, _, _| {},
+        |bytes, _| Ok(vec![format!("exercise {}", bytes[9])]),
+    )?;
+    let prepare = |ids: &[ReferenceId]| {
+        precompute_pages(&path, ids, &stop, |_| {}).map(|summary| {
+            assert_eq!(ids.len().min(2), summary.files.len());
+            (summary.total, summary.reused)
+        })
+    };
+    assert_eq!(prepare(&ids)?, (2, 0));
+    assert_eq!(prepare(&ids[..1])?, (1, 1));
+    let plan = Plan {
+        method: Method::Keywords,
+        term: "exercise".into(),
+        source: Corpus::Pages,
+        seeds: vec![],
+    };
+    assert_eq!(run(&path, &plan, &ids, &stop, |_, _| {})?.rows.len(), 2);
+    pdf::refresh(
+        &path,
+        &ids[..1],
+        true,
+        &stop,
+        |_, _, _| {},
+        |_, _| Ok(vec!["replacement".into()]),
+    )?;
+    assert_eq!(prepare(&ids)?, (2, 1));
+    assert_eq!(run(&path, &plan, &ids, &stop, |_, _| {})?.rows.len(), 1);
+    stop.store(true, Ordering::Release);
+    assert!(matches!(prepare(&ids), Err(Failure::Stopped)));
+    Ok(())
+}

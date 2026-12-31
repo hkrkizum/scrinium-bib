@@ -149,6 +149,13 @@ pub(super) fn update(
     }
     if model.include_pdf {
         pdf::refresh(path, &ids, false, stop, |_, _, _| {}, decode)?;
+        // Optional lexical storage may be full. Keep the neural update available.
+        if matches!(
+            super::precompute_pages(path, &ids, stop, |_| {}),
+            Err(Failure::Stopped)
+        ) {
+            return Err(Failure::Stopped);
+        }
     }
     let expected = serde_json::to_string(&model).map_err(|e| e.to_string())?;
     model.threads = model.threads.min(Budget::Writing.current());
