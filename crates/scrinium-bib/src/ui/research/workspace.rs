@@ -235,6 +235,7 @@ impl Desk {
             Mode::Review(panel) => panel.render(self, cx),
             Mode::Batches(index, page) => self.batches(*index, *page, cx),
             Mode::Batch(draft) => draft.render(self, cx),
+            Mode::Dashboard(dash) => self.dashboard(dash, cx),
             Mode::Appraisal(panel) => panel.render(self, cx),
             Mode::Remove(row) => {
                 let event = row.latest.clone();
@@ -279,6 +280,9 @@ pub(super) fn tools(cx: &Context<Desk>) -> Div {
         }))
         .child(button("sources", t("log-title"), cx, |d, _, cx| {
             d.open_batches(cx)
+        }))
+        .child(button("dashboard", t("dashboard"), cx, |d, _, cx| {
+            d.open_dashboard(cx)
         }))
 }
 

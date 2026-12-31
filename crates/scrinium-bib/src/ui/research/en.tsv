@@ -243,6 +243,40 @@ log-result	Record results
 scope-final	Included after full text
 prev	Previous
 next	Next
+dashboard	Dashboard
+dash-view	Current view
+dash-project	PRISMA / Whole project
+dash-help	All searches and current screening decisions. Select a count for details. Removed reports and reports without search records are listed separately.
+dash-imbalance	Totals do not reconcile. Reload and check the review records.
+dash-arrange	Group by a visible column to make it the initial breakdown. Titles are used for filtering and sorting.
+dash-records	Records identified
+dash-duplicates	Duplicate records
+dash-manual	Reports without a search record (+)
+dash-inactive	Inactive reports
+dash-screened	Primary screening pool
+dash-pending	Pending or held at screening
+dash-rejected	Excluded at screening
+dash-sought	Reports sought for retrieval
+dash-unavailable	Reports not retrieved
+dash-full-pending	Pending or held at full text
+dash-assessed	Reports assessed for eligibility
+dash-full-rejected	Reports excluded at full text
+dash-included	Reports included
+dash-studies	Studies included
+dash-first-reason	Screening exclusion reason
+dash-full-reason	Full-text exclusion reason
+dash-name	Project
+dash-scope	Scope
+dash-stage	Category
+dash-count	Count
+dash-diagram	Review flow (PRISMA counts)
+dash-totals	Back to counts
+dash-study-help	One report per study. See Reports included for all reports and their study IDs.
+dash-study	Study ID
+dash-copy	Copy table
+dash-copy-svg	Copy SVG
+dash-copied	Copied the table as tab-separated text.
+dash-copied-svg	Copied the diagram as SVG markup. Paste into a .svg file to save it.
 a-title	Measurements and bias
 a-method	Assessment method
 a-version	Version

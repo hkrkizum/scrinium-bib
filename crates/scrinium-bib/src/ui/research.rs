@@ -2,6 +2,7 @@
 mod appraisal;
 mod batches;
 mod candidate;
+mod dashboard;
 mod data;
 mod editor;
 mod extraction;
@@ -71,6 +72,7 @@ enum Mode {
     Review(Box<screening::Panel>),
     Batches(Option<usize>, usize),
     Batch(Box<batches::Draft>),
+    Dashboard(Box<dashboard::Dashboard>),
     Appraisal(Box<appraisal::Panel>),
     Remove(ResearchRow),
     History(data::Trail),
@@ -82,6 +84,7 @@ struct Desk {
     owner: WeakEntity<LibraryView>,
     data: Catalog,
     mode: Mode,
+    dash_summary: Option<dashboard::Dashboard>,
     search: finding::Search,
     reading: Option<extraction::Reading>,
     panel_width: f32,
@@ -153,6 +156,7 @@ impl LibraryView {
                     owner,
                     data: Catalog::default(),
                     mode: Mode::Browse,
+                    dash_summary: None,
                     search: finding::Search::default(),
                     reading: None,
                     panel_width: 365.,

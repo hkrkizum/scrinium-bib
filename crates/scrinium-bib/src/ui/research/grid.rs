@@ -254,6 +254,7 @@ impl Desk {
     pub(super) fn rebuild(&mut self) {
         let Some(book) = &self.data.book else {
             self.rows.clear();
+            self.dash_summary = None;
             return;
         };
         self.rows = if let Some(view) = self.active_view() {
@@ -261,6 +262,10 @@ impl Desk {
         } else {
             book.rows.clone()
         };
+        self.dash_summary = self
+            .active_view()
+            .filter(|view| view.spec.kind == ViewKind::Dashboard)
+            .map(|view| dashboard::Dashboard::distribution(book, &self.rows, &view.spec, None));
         self.page = self.page.min(self.rows.len().saturating_sub(1) / PAGE);
         self.scroll = gpui::ScrollHandle::new();
     }
@@ -298,6 +303,38 @@ impl Desk {
         let page = self.page;
         let first = page * PAGE;
         let end = (first + PAGE).min(total);
+        let panel = v_flex()
+            .w_full()
+            .gap_2()
+            .child(
+                h_flex()
+                    .gap_2()
+                    .flex_wrap()
+                    .child(heading(book.project.spec.name().to_owned()))
+                    .child(
+                        button("add", t("add"), cx, |d, w, cx| d.prepare(false, w, cx)).primary(),
+                    )
+                    .child(button("fields", t("fields"), cx, |d, w, cx| {
+                        d.form(Mode::Fields, &[], w, cx)
+                    }))
+                    .child(button("past", t("past"), cx, |d, _, cx| {
+                        d.run(Operation::Past, cx)
+                    }))
+                    .child(
+                        button("extract", t("extract"), cx, move |d, w, cx| {
+                            d.jump_work(first, w, cx)
+                        })
+                        .disabled(total == 0),
+                    )
+                    .child(super::workspace::tools(cx)),
+            )
+            .when(!book.project.spec.objective().is_empty(), |v| {
+                v.child(muted(book.project.spec.objective().to_owned()))
+            })
+            .child(tabs);
+        if let Some(dash) = &self.dash_summary {
+            return panel.child(self.dashboard(dash, cx));
+        }
         let mut tools = h_flex().gap_2().flex_wrap().child(muted(format!(
             "{} / {} {}",
             total,
@@ -349,35 +386,7 @@ impl Desk {
                 total
             )));
         }
-        v_flex()
-            .w_full()
-            .gap_2()
-            .child(
-                h_flex()
-                    .gap_2()
-                    .flex_wrap()
-                    .child(heading(book.project.spec.name().to_owned()))
-                    .child(
-                        button("add", t("add"), cx, |d, w, cx| d.prepare(false, w, cx)).primary(),
-                    )
-                    .child(button("fields", t("fields"), cx, |d, w, cx| {
-                        d.form(Mode::Fields, &[], w, cx)
-                    }))
-                    .child(button("past", t("past"), cx, |d, _, cx| {
-                        d.run(Operation::Past, cx)
-                    }))
-                    .child(
-                        button("extract", t("extract"), cx, move |d, w, cx| {
-                            d.jump_work(first, w, cx)
-                        })
-                        .disabled(total == 0),
-                    )
-                    .child(super::workspace::tools(cx)),
-            )
-            .when(!book.project.spec.objective().is_empty(), |v| {
-                v.child(muted(book.project.spec.objective().to_owned()))
-            })
-            .child(tabs)
+        panel
             .child(tools)
             .child(muted(t(if book.rows.is_empty() {
                 "pick"

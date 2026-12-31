@@ -131,6 +131,7 @@ impl Desk {
             (ViewKind::Table, "table"),
             (ViewKind::Board, "board"),
             (ViewKind::Matrix, "matrix"),
+            (ViewKind::Dashboard, "dashboard"),
         ] {
             bar = bar.child(
                 button(id, t(id), cx, move |d, _, cx| {
@@ -169,7 +170,11 @@ impl Desk {
                     .child(self.input(1, "filter").flex_1()),
             )
             .child(actions)
-            .child(muted(t("arrange-hint")));
+            .child(muted(t(if spec.kind == ViewKind::Dashboard {
+                "dash-arrange"
+            } else {
+                "arrange-hint"
+            })));
         let columns = spec.columns.iter().map(|&(c, _)| c).chain(
             [Column::Year, Column::Decision]
                 .into_iter()
@@ -222,9 +227,11 @@ impl Desk {
                         adjust("later", i, t("down"), Change::Later, col, cx)
                             .disabled(i + 1 == spec.columns.len()),
                     )
-                    .child(adjust("narrow", i, "-", Change::Narrower, col, cx))
-                    .child(div().w(px(57.)).child(format!("{w} px")))
-                    .child(adjust("wide", i, "+", Change::Wider, col, cx))
+                    .when(spec.kind != ViewKind::Dashboard, |line| {
+                        line.child(adjust("narrow", i, "-", Change::Narrower, col, cx))
+                            .child(div().w(px(57.)).child(format!("{w} px")))
+                            .child(adjust("wide", i, "+", Change::Wider, col, cx))
+                    })
                     .child(adjust("sort", i, sort, Change::Sort, col, cx))
                     .child(
                         adjust("group", i, t("group"), Change::Group, col, cx)

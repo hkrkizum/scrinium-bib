@@ -243,6 +243,40 @@ log-result	検索結果を記録
 scope-final	全文採用
 prev	前へ
 next	次へ
+dashboard	ダッシュボード
+dash-view	表示中のビュー
+dash-project	PRISMA・研究全体
+dash-help	全検索回と現在の選別対象を集計します。件数を押すと内訳を確認できます。取り外し済みの報告と検索記録のない報告は別掲します。
+dash-imbalance	合計と内訳が一致しません。選別記録を再読込して確認してください。
+dash-arrange	表示した列を集計します。「グループ」で最初に表示する分類を指定できます。文献名は絞り込みと並べ替えに使います。
+dash-records	検索で得たレコード
+dash-duplicates	重複レコード
+dash-manual	検索の記録がない報告（追加）
+dash-inactive	取り外し・削除済みの報告
+dash-screened	一次選別の対象
+dash-pending	一次判定待ち・保留
+dash-rejected	一次除外
+dash-sought	全文入手の対象
+dash-unavailable	全文未入手
+dash-full-pending	全文判定待ち・保留
+dash-assessed	全文評価済み
+dash-full-rejected	全文除外
+dash-included	採用した報告
+dash-studies	採用した研究
+dash-first-reason	一次除外の理由
+dash-full-reason	全文除外の理由
+dash-name	プロジェクト
+dash-scope	集計範囲
+dash-stage	項目
+dash-count	件数
+dash-diagram	文献選別の流れ（PRISMA 集計）
+dash-totals	集計に戻る
+dash-study-help	各研究の代表 1 報を表示します。関連する報告は「採用した報告」で研究 ID を確認してください。
+dash-study	研究 ID
+dash-copy	集計表をコピー
+dash-copy-svg	図を SVG でコピー
+dash-copied	集計表をタブ区切りでコピーしました。
+dash-copied-svg	図の SVG コードをコピーしました。.svg ファイルに貼り付けて保存できます。
 a-title	測定値・バイアス評価
 a-method	評価手法
 a-version	版
