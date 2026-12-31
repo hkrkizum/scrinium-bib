@@ -257,7 +257,13 @@ impl Request {
                         let _ = progress.try_send(count);
                     });
                 match result {
-                    Ok(summary) => Ok(Reply::Completed(summary)),
+                    Ok(summary) => {
+                        super::schedule_index(
+                            db,
+                            crate::services::semantic::jobs::Change::Import(summary.batch, -1),
+                        );
+                        Ok(Reply::Completed(summary))
+                    }
                     Err(StorageError::ImportAttachmentChanged { row, slot }) => {
                         let path = plan
                             .rows

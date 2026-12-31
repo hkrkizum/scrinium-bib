@@ -628,3 +628,39 @@ fn work_limits_preserve_room_for_writing_and_do_not_change_generation() -> Test 
     assert_eq!(m.generation()?, generation);
     Ok(())
 }
+
+#[test]
+fn background_coalesces_changes_and_never_activates_a_model() -> Test {
+    use super::jobs::{Change, Pending};
+    let mut queue = Pending::default();
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("lib");
+    let ids = seed(&path)?;
+    for _ in 0..3 {
+        queue.add(&path, Change::Paper(ids[0]));
+    }
+    assert_eq!(queue.len(), 1);
+    let stop = AtomicBool::new(false);
+    let update = || {
+        super::jobs::update(&path, Change::Paper(ids[0]), &stop, |_, _| {
+            Err(super::pdf::Decode::Failed)
+        })
+    };
+    update()?;
+    assert!(active(&path)?.is_none());
+    if let Some(root) = std::env::var_os("SCRINIUM_TEST_CUSTOM") {
+        let mut model = Model::load(4, Path::new(&root), 1, 1)?;
+        model.automatic = true;
+        install(&path, &model, &ids[1..], false, &stop, |_, _| {})?;
+        update()?;
+        let docs = reference_storage::SqliteStore::read_selection(&path, &ids)?;
+        assert_eq!(
+            super::cached_features(&path, &docs)?
+                .ok_or("cache")?
+                .rows
+                .len(),
+            4
+        );
+    }
+    Ok(())
+}

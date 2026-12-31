@@ -117,7 +117,7 @@ pub(crate) fn change(path: &Path, change: Change) -> Result<(), Failure> {
     Ok(())
 }
 
-fn batches(
+pub(super) fn batches(
     path: &Path,
     model: &Model,
     ids: &[ReferenceId],
@@ -218,6 +218,9 @@ impl<'a> Session<'a> {
             path,
             stop,
         })
+    }
+    pub(super) fn selected(&self) -> Result<Option<String>, Failure> {
+        Ok(self.cache.active()?)
     }
     fn check(&self) -> Result<(), String> {
         if self.stop.load(Ordering::Acquire) {

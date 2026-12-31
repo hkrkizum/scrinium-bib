@@ -185,6 +185,7 @@ impl Desk {
         }
         let (tx, rx) = async_channel::bounded(1);
         let task = cx.background_spawn(async move {
+            let _priority = semantic::jobs::foreground();
             let done = |message| {
                 Update::Done(
                     message,

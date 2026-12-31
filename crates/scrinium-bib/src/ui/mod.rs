@@ -512,12 +512,16 @@ impl LibraryView {
         }
         self.attachments = target.map(|id| {
             let panel = cx.new(|cx| files::AttachmentPanel::new(self.database.clone(), id, cx));
-            cx.subscribe(&panel, |this, _, event, cx| match event {
+            cx.subscribe(&panel, move |this, _, event, cx| match event {
                 files::AttachmentsChanged::Started => this.copying += 1,
                 files::AttachmentsChanged::Finished(saved) => {
                     this.copying = this.copying.saturating_sub(1);
                     if *saved {
                         config::changes::changed(&this.database);
+                        schedule_index(
+                            &this.database,
+                            crate::services::semantic::jobs::Change::Attachment(id),
+                        );
                         this.reload_in_place(cx);
                     } else {
                         this.results.notice = Some("attachment-failure");
@@ -813,6 +817,10 @@ impl LibraryView {
         let resume = self.finished_save(&event);
         match event {
             Event::Registered(Ok(id)) | Event::Edited(Ok(id)) => {
+                schedule_index(
+                    &self.database,
+                    crate::services::semantic::jobs::Change::Paper(id),
+                );
                 config::changes::changed(&self.database);
                 let message = if self.editing.is_some() {
                     "edited"
@@ -1214,4 +1222,21 @@ fn application_icon_is_shared_between_x11_windows() -> Result<(), &'static str> 
         &window_options().icon.ok_or("missing second icon")?
     ));
     Ok(())
+}
+
+fn decode_index(
+    bytes: &[u8],
+    stop: &std::sync::atomic::AtomicBool,
+) -> Result<Vec<String>, crate::services::semantic::pdf::Decode> {
+    use crate::services::semantic::pdf;
+    {
+        viewer::extract_pages(bytes, stop).map_err(|error| match error {
+            viewer::Failure::Locked => pdf::Decode::Locked,
+            viewer::Failure::Stopped => pdf::Decode::Stopped,
+            _ => pdf::Decode::Failed,
+        })
+    }
+}
+fn schedule_index(path: &std::path::Path, change: crate::services::semantic::jobs::Change) {
+    crate::services::semantic::jobs::enqueue(path, change, decode_index);
 }

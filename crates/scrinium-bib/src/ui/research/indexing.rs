@@ -1,7 +1,6 @@
 //! Adapt renderer failure codes and progress messages for the search panel.
 use super::*;
-use crate::services::semantic::{self, Failure, pdf};
-use crate::ui::viewer;
+use crate::services::semantic::{self, Failure};
 use std::{path::Path, sync::atomic::AtomicBool};
 
 pub(super) fn explain(error: Failure) -> String {
@@ -33,13 +32,7 @@ pub(super) fn refresh(
             // The renderer can skip progress updates between frames.
             let _ = tx.try_send(format!("{}  {done} / {total}   {name}", t("indexing")));
         },
-        |bytes, stop| {
-            viewer::extract_pages(bytes, stop).map_err(|error| match error {
-                viewer::Failure::Locked => pdf::Decode::Locked,
-                viewer::Failure::Stopped => pdf::Decode::Stopped,
-                _ => pdf::Decode::Failed,
-            })
-        },
+        crate::ui::decode_index,
     )
     .map_err(explain)
 }

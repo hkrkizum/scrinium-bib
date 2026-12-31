@@ -373,6 +373,7 @@ impl Request {
         stop: &AtomicBool,
         tx: async_channel::Sender<String>,
     ) -> Result<Matches, String> {
+        let _priority = semantic::jobs::foreground();
         let Some(stamp) = self.snapshot.take() else {
             return self.search(stop, tx);
         };
