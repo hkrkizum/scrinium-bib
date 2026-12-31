@@ -18,6 +18,25 @@ use reference_domain::{
 use rusqlite::params_from_iter;
 use std::collections::BTreeMap;
 
+fn save_definition(
+    tx: &rusqlite::Transaction<'_>,
+    project: ProjectId,
+    previous: Option<&Field>,
+    spec: FieldSpec,
+) -> Result<Field> {
+    project_exists(tx, project)?;
+    let field = fields::save(tx, project, previous, spec)?;
+    if previous.is_none() {
+        let saved = fields::read(tx, project)?;
+        for view in views::read(tx, project, &saved)? {
+            let mut spec = view.spec.clone();
+            spec.columns.push((Column::Field(field.id), 160));
+            views::save(tx, project, &saved, Some(&view), spec)?;
+        }
+    }
+    Ok(field)
+}
+
 impl WorksheetStore for SqliteStore {
     fn start(
         &mut self,
@@ -53,16 +72,39 @@ impl WorksheetStore for SqliteStore {
         previous: Option<&Field>,
         spec: FieldSpec,
     ) -> Result<Field> {
+        write(self, |tx| save_definition(tx, project, previous, spec))
+    }
+
+    fn assign_theme(
+        &mut self,
+        project: ProjectId,
+        field: Option<&Field>,
+        name: &str,
+        members: &[ResearchEvent],
+        label: &str,
+    ) -> Result<Field> {
+        use reference_domain::worksheet::FieldKind;
+        if members.is_empty() || label.trim().is_empty() {
+            return Err(Error::InvalidValue);
+        }
         write(self, |tx| {
-            project_exists(tx, project)?;
-            let field = fields::save(tx, project, previous, spec)?;
-            if previous.is_none() {
-                let saved = fields::read(tx, project)?;
-                for view in views::read(tx, project, &saved)? {
-                    let mut spec = view.spec.clone();
-                    spec.columns.push((Column::Field(field.id), 160));
-                    views::save(tx, project, &saved, Some(&view), spec)?;
+            let field = match field {
+                Some(f)
+                    if f.project == project && f.spec.kind == FieldKind::Text && !f.spec.hidden =>
+                {
+                    f.clone()
                 }
+                Some(_) => return Err(Error::InvalidValue),
+                None => save_definition(tx, project, None, FieldSpec::new(name, FieldKind::Text))?,
+            };
+            for member in members {
+                cells::update(
+                    tx,
+                    member,
+                    &field,
+                    &Cell::Empty,
+                    Cell::Value(label.trim().into()),
+                )?;
             }
             Ok(field)
         })

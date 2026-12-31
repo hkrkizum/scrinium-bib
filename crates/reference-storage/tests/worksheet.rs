@@ -288,3 +288,64 @@ fn template_initialization_and_view_writes_are_atomic_and_project_scoped() -> Te
     );
     Ok(())
 }
+
+#[test]
+fn explicit_theme_confirmation_is_atomic_and_respects_cells_and_decisions() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("themes");
+    let mut lib = Library::new(SqliteStore::open(&path)?);
+    let ids = seed(&mut lib)?;
+    let id = lib
+        .start_research_project(
+            project("Topic")?,
+            &ids,
+            &[],
+            &[ViewSpec::new("All", ViewKind::Table)],
+        )?
+        .id;
+    let rows = lib.research_rows(id, None, 20)?;
+    let members: Vec<_> = rows.iter().map(|r| r.latest.clone()).collect();
+    assert!(lib.assign_theme(id, None, "Topic", &members, " ").is_err());
+    assert!(lib.research_fields(id)?.is_empty());
+    let field = lib.assign_theme(id, None, "Topic", &members[1..], "Exercise")?;
+    assert!(
+        lib.research_views(id)?[0]
+            .spec
+            .columns
+            .contains(&(Column::Field(field.id), 160))
+    );
+    assert!(
+        lib.assign_theme(id, Some(&field), "Topic", &members, "Sleep")
+            .is_err()
+    );
+    let values = lib.research_cells(id, &ids)?;
+    assert!(!values.contains_key(&(members[0].report, field.id)));
+    assert_eq!(
+        values[&(members[1].report, field.id)],
+        Cell::Value("Exercise".into())
+    );
+    assert_eq!(lib.research_rows(id, None, 20)?, rows);
+    lib.assign_theme(id, Some(&field), "Topic", &members[..1], "Sleep")?;
+    lib.set_research_cell(
+        &members[0],
+        &field,
+        &Cell::Value("Sleep".into()),
+        Cell::Missing,
+    )?;
+    assert!(
+        lib.assign_theme(id, Some(&field), "Topic", &members[..1], "Override")
+            .is_err()
+    );
+    assert!(
+        lib.assign_theme(
+            id,
+            None,
+            "New",
+            &[members[0].clone(), members[0].clone()],
+            "X"
+        )
+        .is_err()
+    );
+    assert_eq!(lib.research_fields(id)?, [field]);
+    Ok(())
+}

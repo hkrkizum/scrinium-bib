@@ -44,6 +44,16 @@ pub trait WorksheetStore: ResearchStore {
         project: ProjectId,
         reports: &[ReportId],
     ) -> Result<Cells, ResearchError<Self::Error>>;
+    /// Apply one confirmed label only to empty cells, creating a field if necessary.
+    /// A stale member, field or cell must roll back the entire selection.
+    fn assign_theme(
+        &mut self,
+        project: ProjectId,
+        field: Option<&Field>,
+        name: &str,
+        members: &[ResearchEvent],
+        label: &str,
+    ) -> Result<Field, ResearchError<Self::Error>>;
     /// Change one value after checking membership, definition and observed cell.
     fn set_cell(
         &mut self,
@@ -119,6 +129,21 @@ impl<S: WorksheetStore> Library<S> {
         reports: &[ReportId],
     ) -> Result<Cells, ResearchError<S::Error>> {
         self.0.cells(project, reports)
+    }
+    /// Confirm one user-named group without changing decisions or existing values.
+    pub fn assign_theme(
+        &mut self,
+        project: ProjectId,
+        field: Option<&Field>,
+        name: &str,
+        members: &[ResearchEvent],
+        label: &str,
+    ) -> Result<Field, ResearchError<S::Error>> {
+        if members.is_empty() || label.trim().is_empty() {
+            return Err(ResearchError::InvalidValue);
+        }
+        self.0
+            .assign_theme(project, field, name.trim(), members, label.trim())
     }
     /// Update an observation visible in all views. Pass Empty to clear it.
     pub fn set_research_cell(
