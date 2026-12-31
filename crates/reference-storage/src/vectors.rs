@@ -266,38 +266,74 @@ impl Cache {
         fingerprint: &str,
         vector: &[f32],
     ) -> Result<()> {
-        if !valid(vector)
-            || [generation, key, fingerprint]
-                .iter()
-                .any(|s| s.trim().is_empty())
-        {
+        self.put_batch(generation, &[(key, fingerprint, vector)])
+    }
+
+    /// Read one bounded window at a single snapshot, preserving misses and order.
+    pub fn get_batch(
+        &mut self,
+        generation: &str,
+        keys: &[(String, String)],
+        dimension: usize,
+    ) -> Result<Vec<Option<Vec<f32>>>> {
+        if keys.len() > 128 {
             return Err(invalid());
         }
-        let data: Vec<_> = vector.iter().flat_map(|n| n.to_le_bytes()).collect();
-        let checksum = Sha256::digest(&data);
+        let tx = self.db.transaction()?;
+        require_selection(&tx, &self.owner, &self.observed)?;
+        let rows = keys
+            .iter()
+            .map(|(key, stamp)| read(&tx, &self.owner, generation, key, stamp, dimension))
+            .collect::<Result<Vec<_>>>()?;
+        tx.commit()?;
+        Ok(rows)
+    }
+
+    /// Commit one complete inference window. Validate and hash before locking.
+    pub fn put_batch(&mut self, generation: &str, items: &[(&str, &str, &[f32])]) -> Result<()> {
+        let dimension = items.first().ok_or_else(invalid)?.2.len();
+        if generation.trim().is_empty() || items.len() > 128 || dimension > 32768 {
+            return Err(invalid());
+        }
+        let mut payload = Vec::with_capacity(items.len());
+        for &(key, stamp, vector) in items {
+            if key.trim().is_empty()
+                || stamp.trim().is_empty()
+                || vector.len() != dimension
+                || !valid(vector)
+            {
+                return Err(invalid());
+            }
+            let data: Vec<_> = vector.iter().flat_map(|n| n.to_le_bytes()).collect();
+            let checksum = Sha256::digest(&data);
+            payload.push((key, stamp, data, checksum));
+        }
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         require_selection(&tx, &self.owner, &self.observed)?;
         tx.prepare_cached("INSERT INTO spaces VALUES(?1,?2,?3) ON CONFLICT DO NOTHING")?
-            .execute((&self.owner, generation, vector.len() as i64))?;
-        let rows = tx
-            .prepare_cached(
+            .execute((&self.owner, generation, dimension as i64))?;
+        {
+            let mut insert = tx.prepare_cached(
                 "INSERT INTO vectors SELECT owner,generation,?3,?4,?5,?6 FROM spaces
-           WHERE owner=?1 AND generation=?2 AND dimension=?7
-           ON CONFLICT DO UPDATE SET data=excluded.data,checksum=excluded.checksum",
-            )?
-            .execute((
-                &self.owner,
-                generation,
-                key,
-                fingerprint,
-                data,
-                checksum.as_slice(),
-                vector.len() as i64,
-            ))?;
-        if rows != 1 {
-            return Err(invalid());
+                 WHERE owner=?1 AND generation=?2 AND dimension=?7
+                 ON CONFLICT DO UPDATE SET data=excluded.data,checksum=excluded.checksum",
+            )?;
+            for (key, stamp, data, checksum) in payload {
+                if insert.execute((
+                    &self.owner,
+                    generation,
+                    key,
+                    stamp,
+                    data,
+                    checksum.as_slice(),
+                    dimension as i64,
+                ))? != 1
+                {
+                    return Err(invalid());
+                }
+            }
         }
         tx.commit()?;
         Ok(())

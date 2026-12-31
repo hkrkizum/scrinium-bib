@@ -2,7 +2,7 @@
 use super::{
     Failure,
     corpus::{self, Corpus, Item},
-    engine::Encoder,
+    engine::{Encoder, check_vectors},
     model::{Model, digest, unit},
 };
 use reference_domain::ReferenceId;
@@ -248,12 +248,14 @@ impl<'a> Session<'a> {
         let mut reused = 0;
         let mut completed = 0;
         let mut missing = Vec::new();
-        for (i, (key, stamp)) in keys.iter().enumerate() {
+        self.check()?;
+        let hits = self
+            .cache
+            .get_batch(&self.gen_id, &keys, m.dimension)
+            .map_err(|e| e.to_string())?;
+        for (i, hit) in hits.into_iter().enumerate() {
             self.check()?;
-            if let Some(v) = self
-                .cache
-                .get(&self.gen_id, key, stamp, m.dimension)
-                .map_err(|e| e.to_string())?
+            if let Some(v) = hit
                 && unit(&v, m.dimension)
             {
                 consume(i, &v);
@@ -276,13 +278,25 @@ impl<'a> Session<'a> {
                 .iter()
                 .map(|&i| format!("{prefix}{}", items[i].text))
                 .collect();
-            let rows = self.worker.encode(&texts, self.stop)?;
+            let rows = check_vectors(
+                self.worker.encode(&texts, self.stop)?,
+                chunk.len(),
+                m.dimension,
+            )?;
+            self.check()?;
+            let entries = chunk
+                .iter()
+                .zip(&rows)
+                .map(|(&i, row)| {
+                    let (key, stamp) = &keys[i];
+                    (key.as_str(), stamp.as_str(), row.as_slice())
+                })
+                .collect::<Vec<_>>();
+            self.cache
+                .put_batch(&self.gen_id, &entries)
+                .map_err(|e| e.to_string())?;
             for (&i, v) in chunk.iter().zip(rows) {
                 self.check()?;
-                let (key, stamp) = &keys[i];
-                self.cache
-                    .put(&self.gen_id, key, stamp, &v)
-                    .map_err(|e| e.to_string())?;
                 consume(i, &v);
                 completed += 1;
                 progress(completed, items.len());

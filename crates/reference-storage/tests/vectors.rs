@@ -207,3 +207,30 @@ fn probing_separates_absent_disabled_active_and_unreadable_without_writing() -> 
     assert_ne!(Cache::probe(&file)?, previous);
     Ok(())
 }
+
+#[test]
+fn batches_keep_order_and_rollback_on_wrong_dimension_or_selection() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library");
+    SqliteStore::open(&path)?;
+    let mut cache = Cache::open(&path)?;
+    let a = ("a", "v1", &[1., 0.][..]);
+    let b = ("b", "v2", &[0., 1.][..]);
+    assert!(cache.put_batch("new", &[a, ("bad", "v", &[1.])]).is_err());
+    assert!(cache.get("new", "a", "v1", 2)?.is_none());
+    assert!(cache.put_batch("new", &[a; 129]).is_err());
+    cache.put_batch("new", &[a, b])?;
+    let keys = [
+        ("b".into(), "v2".into()),
+        ("a".into(), "stale".into()),
+        ("a".into(), "v1".into()),
+    ];
+    assert_eq!(
+        cache.get_batch("new", &keys, 2)?,
+        [Some(vec![0., 1.]), None, Some(vec![1., 0.])]
+    );
+    Cache::open(&path)?.clear()?;
+    assert!(cache.put_batch("new", &[a, b]).is_err());
+    assert!(cache.get("new", "a", "v1", 2)?.is_none());
+    Ok(())
+}
