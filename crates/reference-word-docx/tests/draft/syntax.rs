@@ -385,3 +385,141 @@ fn explicit_manuscript_affixes_and_author_suppression_stay_local() -> Test {
     }
     Ok(())
 }
+
+const FIRST: &str = "rsehp42w6ebgxhjaw7z3sc5xfbm";
+const SECOND: &str = "rqegallnbxbe6tebackk2gpxlt4";
+const NAME: &str = "\u{5c71}\u{7530}-2026";
+
+#[test]
+fn annotated_markers_bind_by_id_and_leave_no_hints_in_docx_or_odt_submissions() -> Test {
+    use reference_citation::catalog::Catalog;
+    use reference_word_docx::review::Review;
+
+    let dir = tempfile::tempdir()?;
+    let mut data = binding::library()?;
+    for (alias, id) in [("Alias-A", FIRST), ("B", SECOND)] {
+        let work = data.remove(alias).ok_or("missing work")?;
+        data.insert(id.into(), work);
+    }
+    let style = Catalog::open(dir.path().join("styles"))?.resolve(binding::NLM)?;
+    let text = format!(
+        "[[cite:{FIRST}--{NAME}]] [[cite:{SECOND}--{NAME}]] [[cite:{FIRST}--Yamada-2026]] [[cite:{FIRST}]]"
+    );
+    for (extension, xml) in [("docx", DOC), ("odt", "content.xml")] {
+        let path = dir.path().join(format!("paper.{extension}"));
+        let target = dir.path().join(format!("copy.{extension}"));
+        if extension == "docx" {
+            draft(&path, &paragraph(&text.replace("--", "-</w:t><w:t>-")), &[])?;
+        } else {
+            odt::odt(
+                &path,
+                &format!("<t:p>{}</t:p>", text.replace("--", "-<t:span>-</t:span>")),
+                &[],
+            )?;
+        }
+        let original = fs::read(&path)?;
+        let (preview, lines) = Draft::preview(&path)?;
+        assert!(lines[0].issues.is_empty());
+        assert_eq!(preview.sites().len(), 4);
+        assert_eq!(preview.sites()[0].text, format!("[[cite:{FIRST}--{NAME}]]"));
+        assert_eq!(preview.sites()[0].keys, [FIRST]);
+        assert_eq!(preview.sites()[1].keys, [SECOND]);
+        assert_eq!(preview.sites()[2].keys, [FIRST]);
+        let draft = Draft::open(&path)?;
+        assert_eq!(draft.sites(), preview.sites());
+        let doc = draft.bind(&data)?;
+        let layout = Review::read(doc.inventory())?.render(&style, "en-US")?;
+        assert_eq!(layout.rendered.bibliography.len(), 2);
+        assert_eq!(layout.rendered.citations[0], layout.rendered.citations[2]);
+        assert_eq!(layout.rendered.citations[0], layout.rendered.citations[3]);
+        assert_ne!(layout.rendered.citations[0], layout.rendered.citations[1]);
+        doc.submission_rendered_copy(&target, &layout.rendered)?;
+        let output = binding::part(&target, xml)?;
+        for hint in [FIRST, SECOND, NAME, "Yamada", "[[cite:"] {
+            assert!(!output.contains(hint), "{hint}");
+        }
+        assert_eq!(fs::read(&path)?, original);
+    }
+    Ok(())
+}
+
+#[test]
+fn annotated_keys_reject_duplicate_id_and_malformed_labels_in_every_syntax() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("invalid.docx");
+    for (syntax, text) in [
+        (
+            Syntax::Standard,
+            format!("[[cite:{FIRST}--{NAME}; {FIRST}--Yamada]]"),
+        ),
+        (Syntax::Pandoc, format!("[@{{{FIRST}--{NAME}}}; @{FIRST}]")),
+        (
+            custom("{{", "}}"),
+            format!("{{{{{FIRST}--A; {FIRST}--B}}}}"),
+        ),
+        (Syntax::Standard, format!("[[cite:{FIRST}--]]")),
+        (Syntax::Standard, format!("[[cite:{FIRST}--bad label]]")),
+        (Syntax::Pandoc, format!("[@{{{FIRST}--}}]")),
+        (Syntax::Pandoc, format!("[@{FIRST}--{NAME}]")),
+        (Syntax::Pandoc, format!("[@{{{FIRST}--{NAME}]")),
+        (
+            custom("{{", "}}"),
+            format!("{{{{{FIRST}--A, p. 2; {SECOND}--B}}}}"),
+        ),
+    ] {
+        draft(&path, &paragraph(&text), &[])?;
+        let (preview, lines) = Draft::preview_with(&path, &syntax)?;
+        assert_eq!(lines[0].issues.len(), 1, "{text}");
+        assert!(preview.sites().is_empty());
+        assert!(Draft::open_with(&path, &syntax).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn annotated_group_and_locator_copy_roundtrip_use_original_ids() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("copy.docx");
+    let keys = [FIRST.to_owned(), SECOND.to_owned()];
+    let labels = [format!("{NAME} ]], |;@!{{}}"), "Yamada 2026".to_owned()];
+    for (syntax, expected) in [
+        (
+            Syntax::Standard,
+            format!("[[cite:{FIRST}--{NAME}; {SECOND}--Yamada-2026]]"),
+        ),
+        (
+            Syntax::Pandoc,
+            format!("[@{{{FIRST}--{NAME}}}; @{{{SECOND}--Yamada-2026}}]"),
+        ),
+        (
+            custom("{{", "!"),
+            format!("{{{{{FIRST}--{NAME}; {SECOND}--Yamada-2026!"),
+        ),
+    ] {
+        let group = syntax.format_labeled(&keys, &labels, None)?;
+        assert_eq!(group, expected);
+        let single = syntax.format_labeled(&keys[..1], &labels[..1], Some("pp. 10-12"))?;
+        let text = format!("{group} {single}");
+        draft(&path, &paragraph(&text), &[])?;
+        let (preview, lines) = Draft::preview_with(&path, &syntax)?;
+        assert!(lines[0].issues.is_empty());
+        assert_eq!(preview.sites()[0].keys, keys);
+        assert_eq!(preview.sites()[1].keys, keys[..1]);
+        assert_eq!(preview.sites()[1].page.as_deref(), Some("10-12"));
+        assert_eq!(&text[lines[0].sites[1].0.clone()], single);
+        assert_eq!(Draft::open_with(&path, &syntax)?.sites(), preview.sites());
+        assert!(syntax.format_labeled(&keys, &labels[..1], None).is_err());
+        assert!(syntax.format_labeled(&keys, &labels, Some("p. 1")).is_err());
+        assert!(
+            syntax
+                .format_labeled(&[FIRST.into(), FIRST.into()], &labels, None)
+                .is_err()
+        );
+        let fallback = ["Alias-A".to_owned(), SECOND.to_owned()];
+        assert_eq!(
+            syntax.format_labeled(&fallback, &["foreign".into(), "".into()], None)?,
+            syntax.format(&fallback, None)?
+        );
+    }
+    Ok(())
+}

@@ -11,7 +11,7 @@ const T: &str = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
 const S: &str = "urn:oasis:names:tc:opendocument:xmlns:style:1.0";
 const M: &str = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0";
 
-fn odt(path: &Path, body: &str, extra: &[(&str, &str)]) -> Test {
+pub(super) fn odt(path: &Path, body: &str, extra: &[(&str, &str)]) -> Test {
     let mut zip = ZipWriter::new(fs::File::create(path)?);
     let cached = if extra
         .iter()

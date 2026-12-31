@@ -1,6 +1,6 @@
 //! Delimiters, key lists and page locators shared by both manuscript formats.
 use crate::model::{Error, Result};
-use reference_citation::quarto::valid_key;
+use reference_citation::quarto::{annotate, unlabel, valid_key};
 use reference_word::protocol::Options;
 use serde::{Deserialize, Serialize};
 
@@ -15,7 +15,7 @@ pub const MAX_MARKER_BYTES: usize = 8192;
 pub struct Site {
     /// Literal marker, including the brackets, without surrounding prose.
     pub text: String,
-    /// Project aliases in the requested citation order.
+    /// Bare project keys in the requested order, without display labels.
     pub keys: Vec<String>,
     /// Page range or labeled chapter/section, only for a single citation.
     pub page: Option<String>,
@@ -88,7 +88,27 @@ impl Syntax {
     /// Format ordered project keys and an optional locator like "pp. 2-4".
     /// Groups cannot carry a locator or repeat a key.
     pub fn format(&self, keys: &[String], locator: Option<&str>) -> Result<String> {
-        if !self.valid() {
+        self.format_keys(keys, None, locator)
+    }
+
+    /// Add a display hint to each public ID. Foreign keys stay literal.
+    /// Labels match keys by position and are never used to identify a work.
+    pub fn format_labeled(
+        &self,
+        keys: &[String],
+        labels: &[String],
+        locator: Option<&str>,
+    ) -> Result<String> {
+        self.format_keys(keys, Some(labels), locator)
+    }
+
+    fn format_keys(
+        &self,
+        keys: &[String],
+        labels: Option<&[String]>,
+        locator: Option<&str>,
+    ) -> Result<String> {
+        if !self.valid() || labels.is_some_and(|values| values.len() != keys.len()) {
             return Err(BAD);
         }
         check_keys(keys, locator.is_some())?;
@@ -98,7 +118,20 @@ impl Syntax {
             if index > 0 {
                 text.push_str(if *self == Self::Pandoc { "; @" } else { "; " });
             }
-            text.push_str(key);
+            if let Some(values) = labels {
+                let marked = annotate(key, &values[index]);
+                // A bare Pandoc key ends at a double hyphen. Braces make
+                // the complete annotated key a single citation token.
+                if *self == Self::Pandoc && marked != *key {
+                    text.push('{');
+                    text.push_str(&marked);
+                    text.push('}');
+                } else {
+                    text.push_str(&marked);
+                }
+            } else {
+                text.push_str(key);
+            }
             if text.len() > MAX_MARKER_BYTES {
                 return Err(Error::TooLarge);
             }
@@ -156,7 +189,14 @@ impl Syntax {
                 Self::Pandoc => item.trim().strip_prefix('@').ok_or(BAD)?,
                 _ => item.trim(),
             };
-            keys.push(key.into());
+            let id = match self {
+                Self::Pandoc => match key.strip_prefix('{') {
+                    Some(inner) => unlabel(inner.strip_suffix('}').ok_or(BAD)?).ok_or(BAD)?,
+                    None => key,
+                },
+                _ => unlabel(key).ok_or(BAD)?,
+            };
+            keys.push(id.into());
         }
         check_keys(&keys, false)?;
         // Ambiguous trailing page numbers must not become group locators.
