@@ -99,6 +99,17 @@ pub(super) fn fragments(text: &str, width: usize) -> Vec<Range<usize>> {
     result
 }
 
+pub(crate) fn brief(paper: &Reference) -> String {
+    let b = &paper.bibliography;
+    format!(
+        "{} {}",
+        b.title,
+        b.abstract_text.as_deref().unwrap_or_default()
+    )
+    .trim()
+    .to_owned()
+}
+
 pub(super) fn collect(
     path: &Path,
     source: Corpus,
@@ -151,16 +162,11 @@ pub(super) fn collect(
             }
             for p in SqliteStore::read_selection(path, batch).map_err(|e| e.to_string())? {
                 let b = &p.bibliography;
-                let text = format!(
-                    "{} {}",
-                    b.title,
-                    b.abstract_text.as_deref().unwrap_or_default()
-                );
                 items.push(Item {
                     work: p.id,
                     key: format!("paper:{}", p.id.0),
                     direct: exact(&p, term),
-                    text: text.trim().to_owned(),
+                    text: brief(&p),
                     extra: if source == Corpus::Metadata {
                         metadata(&p)
                     } else {

@@ -39,6 +39,47 @@ pub(crate) fn active(path: &Path) -> Result<Option<Model>, String> {
     Ok(Some(m))
 }
 
+pub(crate) struct Features {
+    pub label: String,
+    pub rows: Vec<Vec<f32>>,
+}
+
+// Analysis never starts a worker or silently combines lexical and neural
+// coordinates. Reuse the search generation only for an exact input match.
+pub(crate) fn cached_features(
+    path: &Path,
+    papers: &[reference_domain::Reference],
+) -> Result<Option<Features>, String> {
+    let Some(model) = active(path)? else {
+        return Ok(None);
+    };
+    let generation = model.generation()?;
+    let cache = Cache::open(path).map_err(|e| e.to_string())?;
+    let mut rows = Vec::with_capacity(papers.len());
+    for paper in papers {
+        let key = format!("search:paper:{}", paper.id.0);
+        let stamp = digest(corpus::brief(paper).as_bytes());
+        let row = cache
+            .get(&generation, &key, &stamp, model.dimension)
+            .map_err(|e| e.to_string())?
+            .filter(|v| unit(v, model.dimension))
+            .ok_or("Incomplete or stale title vectors")?;
+        rows.push(row);
+    }
+    if cache
+        .active_generation()
+        .map_err(|e| e.to_string())?
+        .as_ref()
+        != Some(&generation)
+    {
+        return Err("Model selection changed".into());
+    }
+    Ok(Some(Features {
+        label: model.label(),
+        rows,
+    }))
+}
+
 pub(super) fn width(model: &Model) -> usize {
     model.max_length.saturating_sub(8).clamp(8, 1200)
 }

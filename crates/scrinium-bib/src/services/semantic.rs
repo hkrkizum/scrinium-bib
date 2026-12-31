@@ -1,4 +1,5 @@
 //! Offline inference, scoped retrieval and resumable library indexes.
+pub(crate) mod atlas;
 mod corpus;
 mod engine;
 mod index;
@@ -6,12 +7,13 @@ mod model;
 #[cfg(test)]
 mod tests;
 
+use self::{corpus::Item, engine::Encoder, index::Session};
 pub(crate) use self::{
-    corpus::Corpus,
+    corpus::{Corpus, brief},
+    index::cached_features,
     index::{Probe, active, install, prepare},
     model::Model,
 };
-use self::{corpus::Item, engine::Encoder, index::Session};
 use reference_domain::{
     ReferenceId,
     discovery::{Method, Passage, rank_scored},

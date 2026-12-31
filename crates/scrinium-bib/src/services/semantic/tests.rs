@@ -311,3 +311,84 @@ fn switch_real_dimensions_and_find_the_correct_pdf_page_when_requested() -> Test
     assert!(active(&path)?.is_none());
     Ok(())
 }
+
+#[test]
+fn maps_never_mix_generations_or_stale_and_current_title_vectors() -> Test {
+    use reference_application::ReferenceStore;
+    use reference_storage::{SqliteStore, vectors::Cache};
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db");
+    seed(&path)?;
+    let mut papers = SqliteStore::open_existing(&path)?.list()?;
+    let model = Model::preset(0, dir.path())?;
+    let generation = model.generation()?;
+    assert!(super::cached_features(&path, &papers)?.is_none());
+    let mut cache = Cache::open(&path)?;
+    let mut vector = vec![0f32; model.dimension];
+    for (i, paper) in papers.iter().enumerate() {
+        vector.fill(0.);
+        vector[i] = 1.;
+        let key = format!("search:paper:{}", paper.id.0);
+        cache.put(
+            &generation,
+            &key,
+            &digest(paper.bibliography.title.as_bytes()),
+            &vector,
+        )?;
+    }
+    cache.activate(&generation, &serde_json::to_string(&model)?, &[])?;
+    papers.reverse();
+    let features = super::cached_features(&path, &papers)?.ok_or("cache")?;
+    assert_eq!(features.rows[0], vector);
+    assert!(features.label.contains("small"));
+    papers[0].bibliography.abstract_text = Some("Updated".into());
+    assert!(super::cached_features(&path, &papers).is_err());
+    assert_eq!(
+        super::cached_features(&path, &papers[1..])?
+            .ok_or("subset")?
+            .rows
+            .len(),
+        3
+    );
+    cache.disable()?;
+    assert!(super::cached_features(&path, &papers)?.is_none());
+    Ok(())
+}
+
+#[test]
+fn analysis_uses_selection_order_and_keeps_links_separate_from_similarity() -> Test {
+    use super::atlas::{Job, Output, Space, compute};
+    use reference_domain::analysis::Label;
+    use reference_domain::relations::Relation;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("study");
+    let ids = seed(&path)?;
+    let subset = [ids[2], ids[1], ids[0]];
+    let labels = [Label::Unreviewed, Label::Exclude, Label::Include];
+    let job = Job::Plot {
+        labels: labels.to_vec(),
+        groups: 2,
+    };
+    let Output::Plot { space, points } = compute(&path, &subset, job, false)? else {
+        return Err("plot".into());
+    };
+    assert!(matches!(space, Space::Lexical));
+    assert_eq!(points.len(), 3);
+    assert!(points[0].priority.is_some());
+    assert!(points[1..].iter().all(|p| p.priority.is_none()));
+    let links = vec![
+        (ids[1], ids[2], "Replication".to_owned()),
+        (ids[2], ids[3], "Outside".to_owned()),
+    ];
+    let Output::Graph(graph) = compute(&path, &subset, Job::Graph(links), false)? else {
+        return Err("graph".into());
+    };
+    assert_eq!(graph.edges.len(), 1);
+    assert_eq!(graph.edges[0].kind, Relation::ProjectLink);
+    let Output::Pairs { candidates, .. } = compute(&path, &subset, Job::Pairs, false)? else {
+        return Err("pairs".into());
+    };
+    assert!(candidates.rows.is_empty());
+    assert!(!reference_storage::vectors::Cache::exists(&path));
+    Ok(())
+}
