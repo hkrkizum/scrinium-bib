@@ -1,0 +1,466 @@
+#![forbid(unsafe_code, clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+use duckdb::Connection as Duck;
+use rusqlite::{Connection as Sqlite, functions::FunctionFlags};
+use std::{env, fs, path::Path, time::Instant};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+type Ids = Vec<i64>;
+const MODES: [&str; 3] = ["sqlite", "duckdb", "both"];
+const DIM: usize = 384;
+const MATCH: &str = "project=1 AND decision=1 AND published>=2020";
+const REFS: &str = "
+CREATE TABLE refs(id BIGINT PRIMARY KEY, project INTEGER, decision INTEGER,
+                  published INTEGER, revision INTEGER);
+CREATE TABLE pages(id BIGINT, page INTEGER, body VARCHAR, PRIMARY KEY(id,page));";
+const INDEX: &str = "CREATE INDEX scope ON refs(project,decision,published,id);";
+
+// Small signed integer coordinates give reproducible FP32 input with exact
+// sums of products. No model is needed and no retrieval quality is implied.
+fn vector(id: i64) -> Option<Vec<f32>> {
+    if id == 4 {
+        return None;
+    }
+    if id == 3 {
+        return Some(vec![0.; DIM]);
+    }
+    let mut x = if id <= 8 { 1 } else { id as u64 };
+    Some(
+        (0..DIM)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                ((x >> 32) % 31) as f32 - 15.
+            })
+            .collect(),
+    )
+}
+
+fn metadata(id: i64) -> [i64; 5] {
+    let first = id <= 8;
+    [
+        id,
+        i64::from(id != 5 && (first || id % 4 != 0)),
+        i64::from(id != 6 && (first || id % 3 != 0)),
+        if first {
+            if id == 7 { 2019 } else { 2024 }
+        } else {
+            2016 + id % 11
+        },
+        if id == 8 { 2 } else { 1 },
+    ]
+}
+
+fn page_body(id: i64, page: i64) -> &'static str {
+    if id % 13 == 1 && page == 2 {
+        "Training at moderate intensity for twelve weeks."
+    } else {
+        "Exercise and training intensity were monitored."
+    }
+}
+
+fn oracle(n: i64, filtered: bool) -> Ids {
+    let query = vector(1).unwrap_or_default();
+    let norm = |v: &[f32]| v.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>().sqrt();
+    let mut rows = Vec::new();
+    for id in 1..=n {
+        let [_, project, decision, year, rev] = metadata(id);
+        if rev != 1 || (filtered && (project != 1 || decision != 1 || year < 2020)) {
+            continue;
+        }
+        let Some(v) = vector(id) else { continue };
+        if norm(&v) == 0. {
+            continue;
+        }
+        let dot = v
+            .iter()
+            .zip(&query)
+            .map(|(&x, &y)| f64::from(x) * f64::from(y))
+            .sum::<f64>();
+        rows.push((id, dot / (norm(&v) * norm(&query))));
+    }
+    rows.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    rows.iter().take(10).map(|r| r.0).collect()
+}
+
+fn cosine(blob: &[u8], query: &[f32]) -> Option<f64> {
+    if blob.len() != DIM * 4 || query.len() != DIM {
+        return None;
+    }
+    let (mut dot, mut a, mut b) = (0., 0., 0.);
+    for (chunk, y) in blob.chunks_exact(4).zip(query) {
+        let x = f64::from(f32::from_le_bytes(chunk.try_into().ok()?));
+        let y = f64::from(*y);
+        dot += x * y;
+        a += x * x;
+        b += y * y;
+    }
+    (a > 0. && b > 0.).then(|| dot / (a * b).sqrt())
+}
+
+struct Store {
+    sqlite: Option<Sqlite>,
+    duck: Option<Duck>,
+}
+
+impl Store {
+    fn open(dir: &Path, mode: &str) -> Result<Self> {
+        let sqlite = if mode != "duckdb" {
+            let conn = Sqlite::open(dir.join("data.sqlite"))?;
+            conn.execute_batch("PRAGMA threads=0; PRAGMA cache_size=-65536;")?;
+            conn.create_scalar_function("cosine", 2, FunctionFlags::SQLITE_DETERMINISTIC, |ctx| {
+                let to_err = |_| rusqlite::Error::InvalidQuery;
+                let query = ctx.get_or_create_aux(1, |value| -> rusqlite::Result<Vec<f32>> {
+                    let q = value.as_blob().map_err(to_err)?;
+                    if q.len() != DIM * 4 {
+                        return Err(rusqlite::Error::InvalidQuery);
+                    }
+                    Ok(q.chunks_exact(4)
+                        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                        .collect())
+                })?;
+                Ok(cosine(ctx.get_raw(0).as_blob().map_err(to_err)?, &query))
+            })?;
+            Some(conn)
+        } else {
+            None
+        };
+        let duck = if mode != "sqlite" {
+            let conn = Duck::open_with_flags(
+                dir.join("data.duckdb"),
+                duckdb::Config::default().threads(1)?,
+            )?;
+            if mode == "both" {
+                conn.execute_batch("CREATE TEMP TABLE eligible(id BIGINT, revision INTEGER);")?;
+            }
+            Some(conn)
+        } else {
+            None
+        };
+        Ok(Self { sqlite, duck })
+    }
+
+    fn select(&self, sql: &str) -> Result<Ids> {
+        if let Some(db) = &self.sqlite {
+            let mut stmt = db.prepare(sql)?;
+            Ok(stmt
+                .query_map([], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?)
+        } else {
+            let mut stmt = self.duck.as_ref().ok_or("missing db")?.prepare(sql)?;
+            Ok(stmt
+                .query_map([], |r| r.get(0))?
+                .collect::<duckdb::Result<_>>()?)
+        }
+    }
+
+    fn all(&self) -> Result<Ids> {
+        self.score("true")
+    }
+    fn rank(&self) -> Result<Ids> {
+        self.score(MATCH)
+    }
+    fn score(&self, condition: &str) -> Result<Ids> {
+        let q = vector(1).ok_or("missing query")?;
+        let candidates = format!("SELECT id,revision FROM refs WHERE {condition}");
+        if let Some(duck) = &self.duck {
+            let src = if let Some(sqlite) = &self.sqlite {
+                duck.execute_batch("DELETE FROM eligible")?;
+                let mut query = sqlite.prepare(&candidates)?;
+                let mut rows = query.query([])?;
+                let mut writer = duck.appender("eligible")?;
+                while let Some(r) = rows.next()? {
+                    writer.append_row([r.get::<_, i64>(0)?, r.get::<_, i64>(1)?])?;
+                }
+                writer.flush()?;
+                "eligible".to_owned()
+            } else {
+                format!("({candidates}) AS selected")
+            };
+            let sql=format!("SELECT id FROM {src} JOIN embeddings USING(id,revision)
+                WHERE valid=1 ORDER BY array_cosine_similarity(v,CAST(? AS FLOAT[384])) DESC,id LIMIT 10");
+            let mut stmt = duck.prepare(&sql)?;
+            let encoded = format!("{q:?}");
+            return Ok(stmt
+                .query_map([encoded], |r| r.get(0))?
+                .collect::<duckdb::Result<_>>()?);
+        }
+        let db = self.sqlite.as_ref().ok_or("missing SQLite")?;
+        let sql = format!(
+            "SELECT id FROM ({candidates}) JOIN embeddings USING(id,revision)
+            WHERE valid=1 ORDER BY cosine(v,?) DESC,id LIMIT 10"
+        );
+        let mut stmt = db.prepare(&sql)?;
+        let bytes = q.into_iter().flat_map(f32::to_le_bytes).collect::<Vec<_>>();
+        Ok(stmt
+            .query_map([bytes], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+    fn pages(&self) -> Result<Ids> {
+        let filter = if self.sqlite.is_some() {
+            "AND p.rowid IN (SELECT rowid FROM search WHERE search MATCH '\"moderate intensity\"')"
+        } else {
+            ""
+        };
+        self.select(&format!(
+            "SELECT id*10+p.page FROM refs JOIN pages p USING(id)
+            WHERE {MATCH} AND instr(p.body,'moderate intensity')>0 {filter} ORDER BY id,p.page"
+        ))
+    }
+    fn groups(&self) -> Result<Ids> {
+        self.select(&format!(
+            "SELECT published*100000+count(*) FROM refs WHERE {MATCH}
+            GROUP BY published ORDER BY published"
+        ))
+    }
+}
+
+fn seed(dir: &Path, mode: &str, n: i64) -> Result<()> {
+    if fs::read_dir(dir)?.next().is_some() {
+        return Err("expected empty scratch path".into());
+    }
+    let db = Store::open(dir, mode)?;
+    if let Some(s) = &db.sqlite {
+        s.execute_batch("BEGIN")?;
+        s.execute_batch(REFS)?;
+        {
+            let mut r = s.prepare("INSERT INTO refs VALUES (?,?,?,?,?)")?;
+            let mut p = s.prepare("INSERT INTO pages VALUES (?,?,?)")?;
+            for id in 1..=n {
+                r.execute(metadata(id))?;
+                for page in 1..=2 {
+                    p.execute((id, page, page_body(id, page)))?;
+                }
+            }
+        }
+        s.execute_batch(INDEX)?;
+        s.execute_batch(
+            "CREATE VIRTUAL TABLE search USING fts5(body, content='pages',
+            content_rowid='rowid', tokenize='trigram');
+            INSERT INTO search(search) VALUES ('rebuild');",
+        )?;
+        if mode == "sqlite" {
+            s.execute_batch("CREATE TABLE embeddings(id INTEGER PRIMARY KEY,revision INTEGER,valid INTEGER,v BLOB)")?;
+            let mut stmt = s.prepare("INSERT INTO embeddings VALUES (?,1,?,?)")?;
+            for id in 1..=n {
+                let v = vector(id);
+                let ok = v.as_ref().is_some_and(|a| a.iter().any(|&x| x != 0.));
+                let bytes = v.map(|vec| {
+                    vec.into_iter()
+                        .flat_map(f32::to_le_bytes)
+                        .collect::<Vec<_>>()
+                });
+                stmt.execute((id, ok, bytes))?;
+            }
+        }
+        s.execute_batch("COMMIT; ANALYZE;")?;
+    }
+    if let Some(d) = &db.duck {
+        d.execute_batch("BEGIN")?;
+        if mode == "duckdb" {
+            d.execute_batch(REFS)?;
+            {
+                let mut r = d.appender("refs")?;
+                let mut p = d.appender("pages")?;
+                for id in 1..=n {
+                    r.append_row(metadata(id))?;
+                    for page in 1..=2 {
+                        p.append_row(duckdb::params![id, page, page_body(id, page)])?;
+                    }
+                }
+                r.flush()?;
+                p.flush()?;
+            }
+            d.execute_batch(INDEX)?;
+        }
+        write_embeddings(d, n)?;
+    }
+    Ok(())
+}
+
+fn write_embeddings(d: &Duck, n: i64) -> Result<()> {
+    d.execute_batch("CREATE TEMP TABLE staging(id BIGINT, valid INTEGER, v VARCHAR);
+              CREATE TABLE embeddings(id BIGINT PRIMARY KEY,revision INTEGER,valid INTEGER,v FLOAT[384])")?;
+    {
+        let mut stmt = d.appender("staging")?;
+        for id in 1..=n {
+            let v = vector(id);
+            let ok = v.as_ref().is_some_and(|a| a.iter().any(|&x| x != 0.));
+            let text = v.map(|v| format!("{v:?}"));
+            stmt.append_row(duckdb::params![id, i32::from(ok), text])?;
+        }
+        stmt.flush()?;
+    }
+    d.execute_batch(
+        "INSERT INTO embeddings SELECT id,1,valid,CAST(v AS FLOAT[384]) FROM staging;
+            DROP TABLE staging; COMMIT; ANALYZE; CHECKPOINT;",
+    )?;
+    Ok(())
+}
+
+fn expected(n: i64) -> [Ids; 4] {
+    let mut counts = std::collections::BTreeMap::new();
+    let mut pages = Vec::new();
+    for id in 1..=n {
+        let [_, project, decision, year, _] = metadata(id);
+        if project == 1 && decision == 1 && year >= 2020 {
+            *counts.entry(year).or_insert(0) += 1;
+            if id % 13 == 1 {
+                pages.push(id * 10 + 2);
+            }
+        }
+    }
+    [
+        oracle(n, false),
+        oracle(n, true),
+        pages,
+        counts
+            .into_iter()
+            .map(|(year, count)| year * 100000 + count)
+            .collect(),
+    ]
+}
+
+#[cfg(test)]
+fn verify(db: &Store, n: i64) -> Result<()> {
+    assert_eq!(
+        [db.all()?, db.rank()?, db.pages()?, db.groups()?],
+        expected(n)
+    );
+    Ok(())
+}
+
+fn memory(label: &str) -> Result<u64> {
+    let status = fs::read_to_string("/proc/self/status")?;
+    Ok(status
+        .lines()
+        .find(|s| s.starts_with(label))
+        .and_then(|s| s.split_whitespace().nth(1))
+        .ok_or("missing proc status")?
+        .parse()?)
+}
+
+fn main() -> Result<()> {
+    let args = env::args().collect::<Vec<_>>();
+    let [_, action, folder, mode, size] = &args[..] else {
+        return Err("expected load/read DIR ENGINE N".into());
+    };
+    let n = size.parse::<i64>()?;
+    if !MODES.contains(&mode.as_str()) || ![100, 200, 1000, 10000].contains(&n) {
+        return Err("unsupported fixture".into());
+    }
+    let dir = Path::new(folder);
+    let started = Instant::now();
+    if action == "load" {
+        seed(dir, mode, n)?;
+        let elapsed = started.elapsed().as_secs_f64() * 1000.;
+        let mut bytes = 0;
+        for file in fs::read_dir(dir)? {
+            bytes += file?.metadata()?.len();
+        }
+        println!(
+            "{mode},{n},load,{elapsed:.4},,,{bytes},{},{},",
+            memory("VmRSS:")?,
+            memory("VmHWM:")?
+        );
+        return Ok(());
+    }
+    if action != "read" {
+        return Err("expected load or read".into());
+    }
+    let db = Store::open(dir, mode)?;
+    let open = started.elapsed().as_secs_f64() * 1000.;
+    println!(
+        "{mode},{n},open,{open:.4},,,,{},{},",
+        memory("VmRSS:")?,
+        memory("VmHWM:")?
+    );
+    type Query = fn(&Store) -> Result<Ids>;
+    let jobs: [(&str, Query); 4] = [
+        ("all", Store::all),
+        ("rank", Store::rank),
+        ("phrase", Store::pages),
+        ("groups", Store::groups),
+    ];
+    for ((name, op), want) in jobs.into_iter().zip(expected(n)) {
+        let mut samples = Vec::new();
+        for _ in 0..21 {
+            let start = Instant::now();
+            let got = op(&db)?;
+            samples.push(start.elapsed().as_secs_f64() * 1000.);
+            if got != want {
+                return Err(format!("{mode} {n} {name} {got:?} != {want:?}").into());
+            }
+        }
+        let first = samples.remove(0);
+        samples.sort_by(f64::total_cmp);
+        println!(
+            "{mode},{n},{name},{first:.4},{:.4},{:.4},,{},{},{}",
+            (samples[9] + samples[10]) / 2.,
+            samples[18],
+            memory("VmRSS:")?,
+            memory("VmHWM:")?,
+            want.len()
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn oracle_is_filtered_and_stable() {
+        let rows = oracle(100, true);
+        assert_eq!(&oracle(100, false)[..5], &[1, 2, 5, 6, 7]);
+        assert_eq!(&rows[..2], &[1, 2]);
+        assert_eq!(rows.len(), 10);
+        for skipped in 3..=8 {
+            assert!(!rows.contains(&skipped));
+        }
+    }
+    #[test]
+    fn malformed_or_zero_vectors_are_not_hits() {
+        assert_eq!(cosine(&[0; 8], &[1.; DIM]), None);
+        assert_eq!(cosine(&[0; DIM * 4], &[1.; DIM]), None);
+        assert_eq!(cosine(&[1; DIM * 4], &[0.; DIM]), None);
+    }
+    #[test]
+    fn losing_the_sidecar_preserves_manual_records() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path();
+        seed(path, "both", 100)?;
+        fs::rename(path.join("data.duckdb"), path.join("absent"))?;
+        let db = Store::open(path, "both")?;
+        assert!(db.rank().is_err());
+        let [_, _, pages, groups] = expected(100);
+        assert_eq!(db.pages()?, pages);
+        assert_eq!(db.groups()?, groups);
+        let duck = db.duck.as_ref().ok_or("missing DuckDB")?;
+        duck.execute_batch("BEGIN")?;
+        write_embeddings(duck, 100)?;
+        assert_eq!(db.rank()?, oracle(100, true));
+        Ok(())
+    }
+    #[test]
+    fn each_engine_reopens_and_uses_only_live_evidence() -> Result<()> {
+        for mode in MODES {
+            let directory = tempfile::tempdir()?;
+            seed(directory.path(), mode, 100)?;
+            assert!(seed(directory.path(), mode, 100).is_err());
+            let db = Store::open(directory.path(), mode)?;
+            verify(&db, 100)?;
+            if mode == "both" {
+                db.sqlite
+                    .as_ref()
+                    .ok_or("source")?
+                    .execute("UPDATE refs SET decision = 0 WHERE id = 1", [])?;
+                let hits = db.rank()?;
+                assert_eq!(hits[0], 2);
+                assert!(!hits.contains(&1));
+            }
+        }
+        Ok(())
+    }
+}
