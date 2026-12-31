@@ -11,6 +11,20 @@ use reference_domain::{
     },
 };
 
+/// A reviewed label and the exact observations it may fill.
+pub struct ThemeEdit<'a> {
+    /// Previously seen destination field, if any.
+    pub field: Option<&'a Field>,
+    /// Name to use for a new text field.
+    pub name: &'a str,
+    /// Confirmed members of the proposed group.
+    pub members: &'a [ResearchEvent],
+    /// User-supplied label.
+    pub label: &'a str,
+    /// Expected revisions including cleared values.
+    pub revisions: &'a Revisions,
+}
+
 /// Project-specific storage. All edits must validate the previous state in one transaction.
 pub trait WorksheetStore: ResearchStore {
     /// Create a project, initial fields, views and membership together.
@@ -52,11 +66,8 @@ pub trait WorksheetStore: ResearchStore {
     fn assign_theme(
         &mut self,
         project: ProjectId,
-        field: Option<&Field>,
-        name: &str,
-        members: &[ResearchEvent],
-        label: &str,
-        revisions: &Revisions,
+        edit: &ThemeEdit<'_>,
+        expected: Option<&reference_domain::project::ContentStamps>,
     ) -> Result<Field, ResearchError<Self::Error>>;
     /// Change one value after checking membership, definition and observed cell.
     fn set_cell(
@@ -168,12 +179,31 @@ impl<S: WorksheetStore> Library<S> {
         }
         self.0.assign_theme(
             project,
-            field,
-            name.trim(),
-            members,
-            label.trim(),
-            revisions,
+            &ThemeEdit {
+                field,
+                name: name.trim(),
+                members,
+                label: label.trim(),
+                revisions,
+            },
+            None,
         )
+    }
+    /// Confirm a computed proposal only against the inputs that produced it.
+    pub fn confirm_theme(
+        &mut self,
+        project: ProjectId,
+        edit: &ThemeEdit<'_>,
+        expected: &reference_domain::project::ContentStamps,
+    ) -> Result<Field, ResearchError<S::Error>> {
+        if edit
+            .members
+            .iter()
+            .any(|m| m.project != project || !expected.contains_key(&m.report))
+        {
+            return Err(ResearchError::Conflict);
+        }
+        self.0.assign_theme(project, edit, Some(expected))
     }
     /// Update an observation visible in all views. Pass Empty to clear it.
     pub fn set_research_cell(

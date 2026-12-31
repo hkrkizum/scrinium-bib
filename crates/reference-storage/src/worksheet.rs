@@ -8,7 +8,7 @@ use crate::{
     SqliteStore, StorageError,
     research::{self, Error, Result, project_exists, storage, write},
 };
-use reference_application::WorksheetStore;
+use reference_application::{ThemeEdit, WorksheetStore};
 use reference_domain::{
     research::{ProjectId, ProjectSpec, ReportId, ResearchEvent, ResearchProject},
     worksheet::{
@@ -79,17 +79,25 @@ impl WorksheetStore for SqliteStore {
     fn assign_theme(
         &mut self,
         project: ProjectId,
-        field: Option<&Field>,
-        name: &str,
-        members: &[ResearchEvent],
-        label: &str,
-        revisions: &Revisions,
+        edit: &ThemeEdit<'_>,
+        expected: Option<&reference_domain::project::ContentStamps>,
     ) -> Result<Field> {
         use reference_domain::worksheet::FieldKind;
+        let ThemeEdit {
+            field,
+            name,
+            members,
+            label,
+            revisions,
+        } = *edit;
+        let name = name.trim();
         if members.is_empty() || label.trim().is_empty() {
             return Err(Error::InvalidValue);
         }
         write(self, |tx| {
+            if let Some(stamps) = expected {
+                research::verify_content(tx, project, stamps)?;
+            }
             let field = match field {
                 Some(f)
                     if f.project == project && f.spec.kind == FieldKind::Text && !f.spec.hidden =>

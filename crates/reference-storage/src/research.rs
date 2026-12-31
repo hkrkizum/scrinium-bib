@@ -258,7 +258,6 @@ pub(super) fn content(
     Ok(stamps)
 }
 
-#[cfg(test)]
 pub(super) fn verify_content(
     db: &Connection,
     project: ProjectId,

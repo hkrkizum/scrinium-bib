@@ -413,3 +413,49 @@ fn explicit_theme_confirmation_is_atomic_and_respects_cells_and_decisions() -> T
     assert_eq!(lib.research_fields(id)?, [field]);
     Ok(())
 }
+
+#[test]
+fn proposals_require_unchanged_inputs_even_when_only_one_member_is_labelled() -> TestResult {
+    use reference_application::ThemeEdit;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("proposals");
+    let mut library = Library::new(SqliteStore::open(&path)?);
+    let ids = seed(&mut library)?;
+    let id = library
+        .start_research_project(project("Study")?, &ids, &[], &[])?
+        .id;
+    let before = library.research_snapshot(id)?;
+    let member = &before.rows[0].latest;
+    let mut second = Library::new(SqliteStore::open(&path)?);
+    let other = second
+        .list()?
+        .into_iter()
+        .find(|p| p.id == before.rows[1].work)
+        .ok_or("other")?;
+    let mut changed = other.bibliography.clone();
+    changed.abstract_text = Some("Replacement text on a different topic".into());
+    second.edit(&other, &changed)?;
+    let request = ThemeEdit {
+        field: None,
+        name: "Theme",
+        members: std::slice::from_ref(member),
+        label: "Topic",
+        revisions: &before.revisions,
+    };
+    assert!(matches!(
+        library.confirm_theme(id, &request, &before.content),
+        Err(ResearchError::Conflict)
+    ));
+    assert!(library.research_fields(id)?.is_empty());
+    let fresh = library.research_snapshot(id)?;
+    assert!(
+        library
+            .confirm_theme(id, &request, &Default::default())
+            .is_err()
+    );
+    let mut unrelated = fresh.content.clone();
+    unrelated.remove(&member.report);
+    assert!(library.confirm_theme(id, &request, &unrelated).is_err());
+    library.confirm_theme(id, &request, &fresh.content)?;
+    Ok(())
+}
