@@ -82,3 +82,11 @@ external_allow  = []
 external_mode   = "opt-in"
 name            = "appraisal"
 paths           = ["src/appraisal.rs"]
+
+[[layers]]
+allow           = ["discovery"]
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "analysis"
+paths           = ["src/analysis.rs"]

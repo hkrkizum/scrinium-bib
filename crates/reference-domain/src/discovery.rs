@@ -41,7 +41,7 @@ fn cjk(c: char) -> bool {
     matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{2fa1f}')
 }
 
-fn fold(text: &str) -> String {
+pub(crate) fn fold(text: &str) -> String {
     if text.is_ascii() {
         return text.to_ascii_lowercase();
     }
@@ -56,7 +56,7 @@ fn fold(text: &str) -> String {
 
 // Keep Latin words intact, and take overlapping bigrams of unspaced Japanese.
 // A single-character Japanese query can also match inside a longer run.
-fn tokenize<'a>(text: &'a str, singles: bool, mut emit: impl FnMut(&'a str)) {
+pub(crate) fn tokenize<'a>(text: &'a str, singles: bool, mut emit: impl FnMut(&'a str)) {
     let mut chars = text.char_indices().peekable();
     while let Some((start, c)) = chars.next() {
         if !c.is_alphanumeric() {
