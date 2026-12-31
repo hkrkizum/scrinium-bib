@@ -371,6 +371,8 @@ external_allow = [
   "candle_core",
   "candle_nn",
   "candle_transformers",
+  "rten",
+  "rten_tensor",
   "fs4",
   "reference_application",
   "reference_domain",

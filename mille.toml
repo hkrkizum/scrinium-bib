@@ -28,6 +28,8 @@ external_allow = [
   "candle_core",
   "candle_nn",
   "candle_transformers",
+  "rten",
+  "rten_tensor",
   "clipboard_win",
   "craft_odf",
   "dirs",
