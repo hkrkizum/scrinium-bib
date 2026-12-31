@@ -1,7 +1,8 @@
 //! Numeric proposals must preserve the unmodified quote and require review.
-// Return the exact decimal substring and whether to flag a possible unit
-// mismatch. Group separators, ranges and Unicode signs require manual input.
-pub(super) fn number<'a>(quote: &'a str, unit: &str) -> Option<(&'a str, bool)> {
+
+/// Return the exact decimal substring and whether to flag a possible unit
+/// mismatch. Group separators, ranges and Unicode signs require manual input.
+pub fn number<'a>(quote: &'a str, unit: &str) -> Option<(&'a str, bool)> {
     let first = quote.find(|c: char| c.is_ascii_digit())?;
     let prefix = quote[..first].trim_end_matches('.');
     let start = prefix.strip_suffix(['-', '+']).unwrap_or(prefix).len();
@@ -37,6 +38,15 @@ mod tests {
         assert_eq!(number("n = 120", ""), Some(("120", false)));
         assert_eq!(number("60%", "%"), Some(("60", false)));
         assert_eq!(number("2.0e-3 mg", "mg"), Some(("2.0e-3", false)));
+    }
+
+    #[test]
+    fn preserve_the_exact_signed_decimal_in_multilingual_quotes() {
+        assert_eq!(
+            number("\u{4f53}\u{91cd}: +0.050 kg.", "kg"),
+            Some(("+0.050", false))
+        );
+        assert_eq!(number("120\u{4eba}", "people"), Some(("120", false)));
     }
 
     #[test]

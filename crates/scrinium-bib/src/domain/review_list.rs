@@ -2,7 +2,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Select the next pending item in display order, excluding the current item.
-pub(crate) fn next_open(pending: &[bool], current: Option<usize>) -> Option<usize> {
+pub fn next_open(pending: &[bool], current: Option<usize>) -> Option<usize> {
     let start = current
         .map_or(0, |i| i.saturating_add(1))
         .min(pending.len());
@@ -13,7 +13,7 @@ pub(crate) fn next_open(pending: &[bool], current: Option<usize>) -> Option<usiz
 
 /// A search result starts with one record per report. A user may then record
 /// repeated occurrences from an external search without cloning a work.
-pub(crate) struct Records<T>(BTreeMap<T, usize>);
+pub struct Records<T>(BTreeMap<T, usize>);
 
 impl<T> Default for Records<T> {
     fn default() -> Self {
@@ -22,13 +22,18 @@ impl<T> Default for Records<T> {
 }
 
 impl<T: Copy + Ord> Records<T> {
-    pub(crate) fn from_reports(ids: impl IntoIterator<Item = T>) -> Self {
+    /// Start with one occurrence per distinct report, even for repeated page hits.
+    pub fn from_reports(ids: impl IntoIterator<Item = T>) -> Self {
         Self(ids.into_iter().map(|id| (id, 1)).collect())
     }
-    pub(crate) fn count(&self, id: T) -> usize {
+
+    /// Return the number of selected occurrences, or zero if absent.
+    pub fn count(&self, id: T) -> usize {
         self.0.get(&id).copied().unwrap_or_default()
     }
-    pub(crate) fn adjust(&mut self, id: T, amount: isize) {
+
+    /// Add or remove occurrences. Removing more than the current count clears the report.
+    pub fn adjust(&mut self, id: T, amount: isize) {
         let n = self.count(id).saturating_add_signed(amount);
         if n == 0 {
             self.0.remove(&id);
@@ -36,14 +41,20 @@ impl<T: Copy + Ord> Records<T> {
             self.0.insert(id, n);
         }
     }
-    pub(crate) fn total(&self) -> usize {
+
+    /// Count all occurrences selected for this source, including duplicates.
+    pub fn total(&self) -> usize {
         self.0.values().sum()
     }
-    pub(crate) fn duplicates(&self, previous: impl IntoIterator<Item = T>) -> usize {
+
+    /// Count repeated occurrences in this source and all occurrences seen in earlier sources.
+    pub fn duplicates(&self, previous: impl IntoIterator<Item = T>) -> usize {
         let seen = previous.into_iter().collect::<BTreeSet<_>>();
         self.total() - self.0.keys().filter(|&id| !seen.contains(id)).count()
     }
-    pub(crate) fn expand(&self) -> Vec<T> {
+
+    /// List the selected occurrences in report ID order for recording.
+    pub fn expand(&self) -> Vec<T> {
         self.0
             .iter()
             .flat_map(|(&id, &n)| std::iter::repeat_n(id, n))
@@ -67,6 +78,15 @@ mod tests {
     }
 
     #[test]
+    fn a_shortened_queue_resumes_at_the_first_pending_report() {
+        let remaining = [false, true, true];
+        assert_eq!(next_open(&remaining, Some(6)), Some(1));
+        assert_eq!(next_open(&remaining, Some(usize::MAX)), Some(1));
+        assert_eq!(next_open(&remaining, Some(1)), Some(2));
+        assert_eq!(next_open(&[false, true, false], Some(1)), None);
+    }
+
+    #[test]
     fn preview_includes_duplicates_within_one_source_and_across_sources() {
         let mut items = Records::default();
         items.adjust(7, 1);
@@ -79,6 +99,19 @@ mod tests {
         assert_eq!(items.expand(), [2, 7, 7]);
         assert_eq!(items.count(1), 0);
         assert_eq!(items.count(7), 2);
+    }
+
+    #[test]
+    fn editing_the_source_count_keeps_duplicates_and_record_order_consistent() {
+        let mut items = Records::from_reports([4, 8, 2]);
+        items.adjust(4, -2);
+        items.adjust(2, 1);
+        items.adjust(8, 2);
+        assert_eq!(items.expand(), [2, 2, 8, 8, 8]);
+        assert_eq!(items.duplicates([4, 8]), 4);
+        items.adjust(8, -3);
+        assert_eq!(items.total(), 2);
+        assert_eq!(items.duplicates([4, 8]), 1);
     }
 
     #[test]

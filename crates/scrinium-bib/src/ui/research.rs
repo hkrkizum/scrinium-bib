@@ -1,7 +1,6 @@
 //! A research window is pinned to one library. It never publishes citations.
 mod appraisal;
 mod batches;
-mod candidate;
 mod dashboard;
 mod data;
 mod editor;
@@ -14,7 +13,6 @@ mod indexing;
 mod layout_editor;
 mod models;
 mod pages;
-mod review_list;
 mod screening;
 use self::editor::{Definition, Edit};
 use self::layout_editor::Layout;
@@ -56,6 +54,7 @@ use reference_domain::{
     worksheet::{Cells, Column, Field, FieldId, FieldKind, FieldSpec, View, ViewKind, ViewSpec},
 };
 use reference_storage::SqliteStore;
+use scrinium_model::{candidate, review_list};
 use std::{collections::BTreeSet, path::PathBuf};
 
 fn t(key: &'static str) -> &'static str {
