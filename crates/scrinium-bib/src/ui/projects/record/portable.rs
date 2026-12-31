@@ -416,7 +416,7 @@ pub(super) fn match_entries(db: &Path, entries: &[Entry]) -> Outcome<Vec<Candida
         for &i in indices {
             let data = &entries[i].csl;
             let strong = data.get("DOI").is_some() || data.get("PMID").is_some();
-            if !strong && data["id"].as_str() != Some(quarto::citation_key(key).as_ref()) {
+            if !strong && data["id"].as_str() != Some(key) {
                 continue;
             }
             if let Some(expected) = data["DOI"].as_str()

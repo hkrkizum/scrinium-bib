@@ -171,7 +171,7 @@ fn collect(
     let mut entries = Vec::new();
     for (id, key) in p.ids.iter().zip(&p.keys) {
         match works.get(id) {
-            Some(work) if quarto::citation_key(work.citation_key.as_str()) == p.source_key(key) => {
+            Some(work) if work.citation_key.publication() == p.source_key(key) => {
                 // The Word/Writer resolver considers every URL, while CSL can
                 // describe only one. Fingerprint the exact public work the
                 // renderer uses after applying the journal dictionary.
