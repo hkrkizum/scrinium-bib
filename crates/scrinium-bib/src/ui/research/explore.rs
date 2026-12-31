@@ -8,7 +8,7 @@ mod theme;
 use super::*;
 use crate::contracts::research::{ModelSelection, Proposal};
 use crate::services::research::ScopeStamp;
-use crate::services::semantic::atlas::{self, Job, Output, Space};
+use crate::services::semantic::atlas::{Job, Output, Space};
 use reference_domain::{
     analysis::{Label, Point},
     relations::{Duplicate, Network, Relation},
@@ -187,15 +187,12 @@ impl Desk {
         let lexical = p.lexical;
         let path = self.path.clone();
         let task = cx.background_spawn(async move {
-            stamp.verify(&path).map_err(data::explain)?;
             if ticket.strong_count() == 0 {
                 return Err(t("stale").to_string());
             }
-            let model = ModelSelection::capture(&path, lexical).map_err(data::explain)?;
-            let result =
-                atlas::compute(&path, &ids, job, lexical).map_err(|_| t("db-error").to_string())?;
-            stamp.verify(&path).map_err(data::explain)?;
-            model.verify(&path).map_err(data::explain)?;
+            let (result, model) =
+                crate::services::research::analyze(&path, &ids, job, lexical, &stamp)
+                    .map_err(data::explain)?;
             Ok((result, stamp, model))
         });
         let ticket = Arc::downgrade(&p.ticket);

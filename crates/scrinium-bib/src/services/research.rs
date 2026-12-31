@@ -108,10 +108,57 @@ impl ScopeStamp {
     }
 }
 
+use crate::services::semantic::atlas::{self, Job, Output};
+
+pub(crate) fn analyze(
+    path: &Path,
+    ids: &[ReferenceId],
+    job: Job,
+    lexical: bool,
+    scope: &ScopeStamp,
+) -> Result<(Output, ModelSelection), Failure> {
+    scope.verify(path)?;
+    // Graphs are derived from explicit links and citations alone.
+    let lexical = lexical || matches!(&job, Job::Graph(_));
+    let model = ModelSelection::capture(path, lexical)?;
+    let result = atlas::compute(path, ids, job, lexical).map_err(|_| Failure::Storage)?;
+    scope.verify(path)?;
+    model.verify(path)?;
+    Ok((result, model))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use reference_storage::vectors::Cache;
+
+    #[test]
+    fn network_is_independent_of_a_damaged_vector_index() -> Result<(), Box<dyn std::error::Error>>
+    {
+        use reference_application::Library;
+        use reference_domain::research::{ProjectSpec, ReportId};
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("papers");
+        samples::seed(&path)?;
+        let work = &test_records(&path)?[0];
+        let mut lib = Library::new(SqliteStore::open_existing(&path)?);
+        let id = lib
+            .start_research_project(
+                ProjectSpec::new("Graph", "").ok_or("spec")?,
+                &[ReportId::of(&work.citation_key).ok_or("report")?],
+                &[],
+                &[],
+            )?
+            .id;
+        let scope = ScopeStamp::capture(&lib.research_snapshot(id)?, true);
+        let sidecar = dir.path().join("papers.vectors.sqlite3");
+        std::fs::write(&sidecar, b"unrelated")?;
+        assert!(ModelSelection::capture(&path, false).is_err());
+        let (output, _) = analyze(&path, &[work.id], Job::Graph(Vec::new()), false, &scope)?;
+        assert!(matches!(output, Output::Graph(_)));
+        assert_eq!(std::fs::read(&sidecar)?, b"unrelated");
+        Ok(())
+    }
 
     #[test]
     fn changing_the_model_selection_invalidates_a_proposal_before_writing()
