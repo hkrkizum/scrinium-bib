@@ -263,10 +263,11 @@ impl History {
                     && SqliteStore::verify_backup(&receipt.path)
                         .is_ok_and(|s| receipt.matches(&self.id, true, &s))
             });
-        candidates.sort_by_key(|r| std::cmp::Reverse(r.created));
+        // The ledger is newest operation first. A future-dated receipt
+        // must not overshadow the snapshot made after a clock adjustment.
         let latest = candidates.first();
         if trigger == Trigger::Idle
-            && latest.is_some_and(|r| r.created.div_euclid(86400) >= now.div_euclid(86400))
+            && latest.is_some_and(|r| r.created.div_euclid(86400) == now.div_euclid(86400))
         {
             return Ok(None);
         }
@@ -308,7 +309,12 @@ impl History {
         first.before_change = trigger != Trigger::Idle;
         // A clock adjustment must not turn the previous newest into a stale
         // copy. Suspend pruning until wall time catches up.
-        let backward = latest.is_some_and(|r| r.created > first.created);
+        let backward = candidates
+            .iter()
+            .any(|r| r.created > first.created || r.created > now);
+        if !backward {
+            candidates.sort_by_key(|r| std::cmp::Reverse(r.created));
+        }
         candidates.insert(0, first);
         let retain = retention(
             config,

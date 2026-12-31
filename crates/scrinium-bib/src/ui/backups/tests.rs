@@ -582,3 +582,42 @@ fn switching_roots_preserves_receipts_even_after_promotion_and_reopen() -> TestR
     }
     Ok(())
 }
+
+#[test]
+fn clock_rollback_allows_one_changed_idle_copy_without_pruning_future_generations() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("library.sqlite3");
+    let store = SqliteStore::open(&db)?;
+    let prefs = BackupConfig {
+        directory: tmp.path().to_path_buf(),
+        daily: 1,
+        weekly: 0,
+        monthly: 0,
+        ..Default::default()
+    };
+    let h = History::open(&db, &tmp.path().join("ledger"))?;
+    let first = h
+        .automatic(&store, &prefs, Trigger::Idle, now())?
+        .ok_or("first")?;
+    let today = SqliteStore::verify_backup(&first)?.created;
+    let earlier = today - 3 * 86400;
+    assert!(
+        h.automatic(&store, &prefs, Trigger::Idle, earlier)?
+            .is_none()
+    );
+    std::fs::write(tmp.path().join("library.toml"), b"version = 1")?;
+    let next = h
+        .automatic(&store, &prefs, Trigger::Idle, earlier)?
+        .ok_or("rolled back")?;
+    assert!(SqliteStore::verify_backup(&first)?.automatic);
+    assert!(SqliteStore::verify_backup(&next)?.automatic);
+    assert!(
+        h.automatic(&store, &prefs, Trigger::Idle, earlier)?
+            .is_none()
+    );
+    std::fs::write(tmp.path().join("library.toml"), b"version = 2")?;
+    h.automatic(&store, &prefs, Trigger::Idle, today + 86400)?
+        .ok_or("clock recovered")?;
+    assert!(!first.exists() && !next.exists());
+    Ok(())
+}
