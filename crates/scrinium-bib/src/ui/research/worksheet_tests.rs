@@ -37,6 +37,10 @@ fn worksheet_ui_edits_same_cell_across_three_views_and_rejects_stale_edits() -> 
         let mut layout = v.spec.clone();
         layout.filter = "120".into();
         let rows = fresh.visible(&layout);
+        layout.filter = t("empty").into();
+        assert_eq!(fresh.visible(&layout).len(), fresh.rows.len());
+        layout.filter = t("unreviewed").into();
+        assert_eq!(fresh.visible(&layout).len(), fresh.rows.len());
         assert_eq!(rows.len(), 1);
         assert_eq!(fresh.value(&rows[0], Column::Field(n.id)), "120");
     }

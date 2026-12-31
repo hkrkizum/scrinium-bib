@@ -140,3 +140,71 @@ fn views_apply_visible_filter_group_numeric_order_and_stable_ties() -> Result<()
     assert!(!view.is_valid(&fields));
     Ok(())
 }
+
+#[test]
+fn board_falls_back_to_decision_when_group_is_hidden_and_combines_numeric_aliases()
+-> Result<(), &'static str> {
+    use reference_domain::ReferenceId;
+    use reference_domain::research::{
+        Assessment, Decision, ProjectId, ReportId, ResearchAction, ResearchEvent, ResearchRow,
+    };
+    use reference_domain::worksheet::{Cells, Column, Field, FieldId, ViewKind, ViewSpec};
+    let project = ProjectId([2; 16]);
+    let mut fields = [Field {
+        project,
+        id: FieldId(1),
+        revision: 1,
+        spec: FieldSpec::new("N", FieldKind::Number),
+    }];
+    let mut spec = ViewSpec::new("Review", ViewKind::Board);
+    let group = Column::Field(fields[0].id);
+    spec.columns.push((group, 96));
+    spec.group = Some(group);
+    spec.sort.push((Column::Title, false));
+    let mut cells = Cells::new();
+    let mut rows = Vec::new();
+    for (token, title, number) in [(1, "A", "2"), (2, "B", "2.0"), (3, "C", "1")] {
+        let report = ReportId([token; 16]);
+        let action = if token == 2 {
+            ResearchAction::Screened(Assessment::new(Decision::Include, "").ok_or("screen")?)
+        } else {
+            ResearchAction::Joined
+        };
+        cells.insert((report, fields[0].id), Cell::Value(number.into()));
+        rows.push(ResearchRow {
+            latest: ResearchEvent {
+                project,
+                report,
+                revision: 1,
+                recorded_at: 1,
+                action,
+            },
+            work: ReferenceId(token.into()),
+            year: None,
+            title: title.into(),
+        });
+    }
+    let mut board = rows.clone();
+    fields[0].spec.hidden = true;
+    spec.apply(&mut board, &fields, &cells);
+    assert_eq!(
+        board.iter().map(|r| r.work.0).collect::<Vec<_>>(),
+        [2, 1, 3]
+    );
+    fields[0].spec.hidden = false;
+    spec.apply(&mut rows, &fields, &cells);
+    assert_eq!(rows.iter().map(|r| r.work.0).collect::<Vec<_>>(), [3, 1, 2]);
+    assert!(group.same_group(&rows[1], &rows[2], &fields, &cells));
+    assert!(!group.same_group(&rows[0], &rows[2], &fields, &cells));
+    spec.filter = "Eligible".into();
+    spec.apply_with_labels(&mut rows, &fields, &cells, |col, row| {
+        if col == Column::Decision && row.work == ReferenceId(2) {
+            Some("eligible".into())
+        } else {
+            None
+        }
+    });
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].work, ReferenceId(2));
+    Ok(())
+}

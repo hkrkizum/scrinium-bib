@@ -8,7 +8,9 @@ const PAGE: usize = 32;
 impl Book {
     pub(super) fn visible(&self, spec: &ViewSpec) -> Vec<ResearchRow> {
         let mut rows = self.rows.clone();
-        spec.apply(&mut rows, &self.fields, &self.cells);
+        spec.apply_with_labels(&mut rows, &self.fields, &self.cells, |col, row| {
+            matches!(col, Column::Decision | Column::Field(_)).then(|| self.value(row, col))
+        });
         rows
     }
 
@@ -214,12 +216,7 @@ impl Book {
     }
 
     fn same_group(&self, a: &ResearchRow, b: &ResearchRow, col: Column) -> bool {
-        match col {
-            Column::Field(id) => {
-                self.cells.get(&(a.latest.report, id)) == self.cells.get(&(b.latest.report, id))
-            }
-            _ => col.display(a, &self.cells) == col.display(b, &self.cells),
-        }
+        col.same_group(a, b, &self.fields, &self.cells)
     }
 }
 

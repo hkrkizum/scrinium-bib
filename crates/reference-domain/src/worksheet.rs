@@ -239,6 +239,36 @@ pub enum Column {
 }
 
 impl Column {
+    /// Group with the same type-aware equality used for sorting a view.
+    pub fn same_group(
+        self,
+        a: &ResearchRow,
+        b: &ResearchRow,
+        fields: &[Field],
+        cells: &Cells,
+    ) -> bool {
+        self.order(a, b, cells, self.is_numeric(fields)) == Ordering::Equal
+    }
+
+    fn is_numeric(self, fields: &[Field]) -> bool {
+        fields
+            .iter()
+            .any(|f| self == Column::Field(f.id) && f.spec.kind == FieldKind::Number)
+    }
+
+    fn order(self, a: &ResearchRow, b: &ResearchRow, cells: &Cells, numeric: bool) -> Ordering {
+        match self {
+            Column::Title => a.title.cmp(&b.title),
+            Column::Year => a.year.cmp(&b.year),
+            Column::Decision => self.display(a, cells).cmp(&self.display(b, cells)),
+            Column::Field(id) => compare(
+                cells.get(&(a.latest.report, id)),
+                cells.get(&(b.latest.report, id)),
+                numeric,
+            ),
+        }
+    }
+
     /// Canonical text used for substring filtering and grouping.
     pub fn display(self, row: &ResearchRow, cells: &Cells) -> String {
         match self {
@@ -349,6 +379,17 @@ impl ViewSpec {
     /// Apply the saved filter, grouping and multi-key order to one project's rows.
     /// Sort the complete selection before slicing it for display.
     pub fn apply(&self, rows: &mut Vec<ResearchRow>, fields: &[Field], cells: &Cells) {
+        self.apply_with_labels(rows, fields, cells, |_, _| None);
+    }
+
+    /// Include localized display labels in the filter without changing saved values.
+    pub fn apply_with_labels(
+        &self,
+        rows: &mut Vec<ResearchRow>,
+        fields: &[Field],
+        cells: &Cells,
+        label: impl Fn(Column, &ResearchRow) -> Option<String>,
+    ) {
         let visible = |col: Column| match col {
             Column::Field(id) => fields.iter().any(|f| f.id == id && !f.spec.hidden),
             _ => true,
@@ -362,36 +403,25 @@ impl ViewSpec {
                 .filter(|&c| visible(c))
                 .collect();
             rows.retain(|row| {
-                columns
-                    .iter()
-                    .any(|c| c.display(row, cells).to_lowercase().contains(&filter))
+                columns.iter().any(|c| {
+                    c.display(row, cells).to_lowercase().contains(&filter)
+                        || label(*c, row).is_some_and(|s| s.to_lowercase().contains(&filter))
+                })
             });
         }
         let keys: Vec<_> = self
             .group
+            .filter(|&c| visible(c))
+            .or_else(|| (self.kind == ViewKind::Board).then_some(Column::Decision))
             .map(|c| (c, false))
             .into_iter()
             .chain(self.sort.iter().copied())
             .filter(|&(c, _)| visible(c))
-            .map(|(col, desc)| {
-                let numeric = fields
-                    .iter()
-                    .any(|f| col == Column::Field(f.id) && f.spec.kind == FieldKind::Number);
-                (col, desc, numeric)
-            })
+            .map(|(col, desc)| (col, desc, col.is_numeric(fields)))
             .collect();
         rows.sort_unstable_by(|a, b| {
             for &(col, desc, numeric) in &keys {
-                let order = match col {
-                    Column::Title => a.title.cmp(&b.title),
-                    Column::Year => a.year.cmp(&b.year),
-                    Column::Decision => col.display(a, cells).cmp(&col.display(b, cells)),
-                    Column::Field(id) => compare(
-                        cells.get(&(a.latest.report, id)),
-                        cells.get(&(b.latest.report, id)),
-                        numeric,
-                    ),
-                };
+                let order = col.order(a, b, cells, numeric);
                 if order != Ordering::Equal {
                     return if desc { order.reverse() } else { order };
                 }
