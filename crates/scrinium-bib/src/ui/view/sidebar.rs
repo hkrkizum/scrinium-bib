@@ -306,11 +306,6 @@ impl LibraryView {
                 }),
             )
             .child(
-                action("research", IconName::BookOpen)
-                    .disabled(self.unavailable)
-                    .on_click(cx.listener(|this, _, _, cx| this.open_research(cx))),
-            )
-            .child(
                 action("saved-views", IconName::BookMarked)
                     .disabled(self.unavailable)
                     .on_click(cx.listener(|this, _, window, cx| this.open_saved_views(window, cx)))
@@ -349,6 +344,11 @@ impl LibraryView {
                             .context_menu(Entry::Scope(scope).popup(cx))
                             .occlude(true)
                     })),
+            )
+            .child(
+                action("research", IconName::BookOpen)
+                    .disabled(self.unavailable)
+                    .on_click(cx.listener(|this, _, _, cx| this.open_research(cx))),
             )
     }
 

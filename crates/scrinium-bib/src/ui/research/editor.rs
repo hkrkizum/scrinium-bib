@@ -1,0 +1,363 @@
+//! Project-local definition and cell forms. Validation also runs in SQLite's
+//! writer transaction, including values from reports detached since preview.
+use super::*;
+
+const KINDS: [(FieldKind, &str); 8] = [
+    (FieldKind::Text, "text"),
+    (FieldKind::Number, "number"),
+    (FieldKind::Single, "single"),
+    (FieldKind::Multiple, "multiple"),
+    (FieldKind::Date, "date"),
+    (FieldKind::Check, "check"),
+    (FieldKind::Url, "url"),
+    (FieldKind::Reference, "reference"),
+];
+
+fn kind_label(kind: FieldKind) -> &'static str {
+    KINDS
+        .iter()
+        .find_map(|&(k, s)| (k == kind).then(|| t(s)))
+        .unwrap_or_default()
+}
+
+pub(super) struct Definition {
+    previous: Option<Field>,
+    kind: FieldKind,
+    hidden: bool,
+}
+
+#[derive(Clone)]
+pub(super) struct Edit {
+    pub event: ResearchEvent,
+    pub field: Field,
+    pub previous: Cell,
+    title: String,
+}
+
+impl Edit {
+    pub(super) fn new(row: &ResearchRow, field: &Field, previous: Cell) -> Self {
+        Self {
+            event: row.latest.clone(),
+            title: row.title.clone(),
+            field: field.clone(),
+            previous,
+        }
+    }
+}
+
+pub(super) fn toggle(current: &str, choice: &str) -> String {
+    let mut choices: Vec<_> = current
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if choices.contains(&choice) {
+        choices.retain(|&s| s != choice);
+    } else {
+        choices.push(choice);
+    }
+    choices.join(", ")
+}
+
+impl Book {
+    pub(super) fn incompatible(&self, id: FieldId, spec: &FieldSpec) -> Vec<String> {
+        self.cells
+            .iter()
+            .filter_map(|(&(_, key), value)| {
+                if key == id
+                    && !spec.accepts(value)
+                    && let Cell::Value(raw) = value
+                {
+                    Some(raw.clone())
+                } else {
+                    None
+                }
+            })
+            .collect()
+    }
+}
+
+impl Desk {
+    fn edit_field(&mut self, field: Option<Field>, w: &mut Window, cx: &mut Context<Self>) {
+        let spec = field.as_ref().map(|f| f.spec.clone()).unwrap_or_else(|| {
+            let mut s = FieldSpec::new("", FieldKind::Text);
+            s.position = self
+                .data
+                .book
+                .as_ref()
+                .and_then(|b| b.fields.iter().map(|f| f.spec.position).max())
+                .map_or(0, |n| n.saturating_add(1));
+            s
+        });
+        self.form(
+            Mode::Definition(Box::new(Definition {
+                previous: field,
+                kind: spec.kind,
+                hidden: spec.hidden,
+            })),
+            &[
+                &spec.name,
+                &spec.unit,
+                &spec.choices.join(", "),
+                &spec.description,
+                &spec.position.to_string(),
+            ],
+            w,
+            cx,
+        );
+    }
+
+    pub(super) fn fields(&self, cx: &Context<Self>) -> Div {
+        let mut panel = v_flex().gap_2().child(heading(t("fields"))).child(
+            h_flex()
+                .gap_2()
+                .child(
+                    button("new-field", t("new-field"), cx, |d, w, cx| {
+                        d.edit_field(None, w, cx)
+                    })
+                    .primary(),
+                )
+                .child(back(cx)),
+        );
+        if let Some(book) = &self.data.book {
+            for (i, f) in book.fields.iter().enumerate() {
+                let field = f.clone();
+                panel = panel.child(
+                    h_flex()
+                        .p_2()
+                        .gap_2()
+                        .border_b_1()
+                        .border_color(rgb(LINE))
+                        .child(muted(format!("#{}", f.spec.position)))
+                        .child(div().flex_1().child(f.spec.name.clone()))
+                        .child(muted(kind_label(f.spec.kind)))
+                        .child(muted(f.spec.unit.clone()))
+                        .when(f.spec.hidden, |r| r.child(muted(t("hidden"))))
+                        .child(button(("edit-field", i), t("edit"), cx, move |d, w, cx| {
+                            d.edit_field(Some(field.clone()), w, cx)
+                        })),
+                );
+            }
+        }
+        panel
+    }
+
+    fn save_definition(&mut self, cx: &mut Context<Self>) {
+        let Mode::Definition(draft) = &self.mode else {
+            return;
+        };
+        let mut spec = FieldSpec::new(&self.value(0, cx), draft.kind);
+        spec.unit = self.value(1, cx);
+        spec.description = self.value(3, cx);
+        spec.hidden = draft.hidden;
+        if matches!(draft.kind, FieldKind::Single | FieldKind::Multiple) {
+            spec.choices = self
+                .value(2, cx)
+                .split(',')
+                .map(|s| s.trim().to_owned())
+                .collect();
+        }
+        let Ok(position) = self.value(4, cx).parse() else {
+            return self.fail(t("position-error"), cx);
+        };
+        spec.position = position;
+        if !spec.is_valid() {
+            return self.fail(t("invalid"), cx);
+        }
+        if let (Some(previous), Some(book)) = (&draft.previous, &self.data.book) {
+            let invalid = book.incompatible(previous.id, &spec);
+            if !invalid.is_empty() {
+                let examples: Vec<String> = invalid
+                    .iter()
+                    .take(3)
+                    .map(|s| s.chars().take(55).collect())
+                    .collect();
+                return self.fail(
+                    &format!(
+                        "{} {}   {}",
+                        t("incompatible"),
+                        invalid.len(),
+                        examples.join(" / ")
+                    ),
+                    cx,
+                );
+            }
+        }
+        self.run(Operation::Field(draft.previous.clone(), spec), cx);
+    }
+
+    pub(super) fn definition(&self, draft: &Definition, cx: &Context<Self>) -> Div {
+        v_flex()
+            .gap_3()
+            .child(heading(t("field-settings")))
+            .child(self.input(0, "field-name"))
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .children(KINDS.map(|(kind, key)| {
+                        button(key, t(key), cx, move |d, _, cx| {
+                            if let Mode::Definition(editor) = &mut d.mode {
+                                editor.kind = kind;
+                                cx.notify();
+                            }
+                        })
+                        .when(kind == draft.kind, |b| b.primary())
+                    })),
+            )
+            .child(
+                h_flex()
+                    .gap_3()
+                    .child(self.input(1, "units").flex_1())
+                    .child(self.input(4, "position").flex_1()),
+            )
+            .when(
+                matches!(draft.kind, FieldKind::Single | FieldKind::Multiple),
+                |v| v.child(self.input(2, "choices")),
+            )
+            .child(self.input(3, "description"))
+            .child(h_flex().child(button(
+                "hide",
+                t(if draft.hidden { "hidden" } else { "shown" }),
+                cx,
+                |d, _, cx| {
+                    if let Mode::Definition(editor) = &mut d.mode {
+                        editor.hidden = !editor.hidden;
+                        cx.notify();
+                    }
+                },
+            )))
+            .child(muted(t("conversion")))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        button("save-field", t("save"), cx, |d, _, cx| {
+                            d.save_definition(cx)
+                        })
+                        .primary(),
+                    )
+                    .child(back(cx)),
+            )
+    }
+
+    pub(super) fn edit_cell(&mut self, edit: Edit, w: &mut Window, cx: &mut Context<Self>) {
+        let raw = match &edit.previous {
+            Cell::Value(s) => s.clone(),
+            _ => String::new(),
+        };
+        self.form(Mode::Value(Box::new(edit)), &[&raw], w, cx);
+    }
+
+    fn commit_cell(&mut self, value: Cell, cx: &mut Context<Self>) {
+        let Mode::Value(edit) = &self.mode else {
+            return;
+        };
+        if !edit.field.spec.accepts(&value) {
+            return self.fail(t("invalid"), cx);
+        }
+        self.run(Operation::Cell(edit.clone(), value), cx);
+    }
+
+    pub(super) fn value_form(&self, edit: &Edit, cx: &Context<Self>) -> Div {
+        let spec = &edit.field.spec;
+        let current = match &edit.previous {
+            Cell::Empty => t("empty"),
+            Cell::Missing => t("missing"),
+            Cell::NotApplicable => t("na"),
+            Cell::Value(s) => s,
+        };
+        let mut area = v_flex()
+            .gap_3()
+            .child(heading(edit.title.clone()))
+            .child(muted(format!(
+                "{}   {}   {}",
+                spec.name,
+                kind_label(spec.kind),
+                spec.unit
+            )))
+            .child(spec.description.clone())
+            .child(muted(format!("{}   {current}", t("current"))))
+            .child(self.input(
+                0,
+                match spec.kind {
+                    FieldKind::Date => "date-hint",
+                    FieldKind::Reference => "ref-hint",
+                    FieldKind::Url => "url-hint",
+                    FieldKind::Multiple => "multi-hint",
+                    _ => "value",
+                },
+            ));
+        let choices = if spec.kind == FieldKind::Check {
+            vec!["true".into(), "false".into()]
+        } else {
+            spec.choices.clone()
+        };
+        let multiple = spec.kind == FieldKind::Multiple;
+        let check = spec.kind == FieldKind::Check;
+        area = area.child(h_flex().flex_wrap().gap_2().children(
+            choices.into_iter().enumerate().map(|(i, s)| {
+                let title = if check {
+                    t(if s == "true" { "yes" } else { "no" }).to_owned()
+                } else {
+                    s.clone()
+                };
+                button(("choice", i), title, cx, move |d, w, cx| {
+                    let text = if multiple {
+                        toggle(&d.value(0, cx), &s)
+                    } else {
+                        s.clone()
+                    };
+                    d.inputs[0].update(cx, |input, cx| input.set_value(text, w, cx));
+                    cx.notify();
+                })
+            }),
+        ));
+        area = area.child(
+            h_flex()
+                .gap_2()
+                .flex_wrap()
+                .child(
+                    button("save-cell", t("save"), cx, |d, _, cx| {
+                        d.commit_cell(Cell::Value(d.value(0, cx)), cx)
+                    })
+                    .primary(),
+                )
+                .children(
+                    [
+                        ("missing", Cell::Missing),
+                        ("na", Cell::NotApplicable),
+                        ("clear", Cell::Empty),
+                    ]
+                    .map(|(key, value)| {
+                        button(key, t(key), cx, move |d, _, cx| {
+                            d.commit_cell(value.clone(), cx)
+                        })
+                    }),
+                )
+                .child(back(cx)),
+        );
+        if spec.kind == FieldKind::Reference
+            && let Some(book) = &self.data.book
+        {
+            for (i, row) in book
+                .rows
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r.latest.report != edit.event.report)
+                .take(100)
+            {
+                let citation = row.latest.report.citation_id();
+                area = area.child(
+                    button(("ref", i), row.title.clone(), cx, move |d, w, cx| {
+                        d.inputs[0]
+                            .update(cx, |input, cx| input.set_value(citation.clone(), w, cx));
+                    })
+                    .ghost()
+                    .justify_start(),
+                );
+            }
+        }
+        area
+    }
+}

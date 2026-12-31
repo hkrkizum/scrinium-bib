@@ -57,7 +57,7 @@ adding	New papers
 added	Papers added
 works	papers
 pick	Check papers in the library and reload. With no boxes checked, the highlighted paper is used.
-review-hint	Open the title for a decision or history.
+review-hint	Select a title to review a paper or select a cell to edit a value.
 history	Review history
 past	Past members
 retained	The ID and review notes remain in project history after detaching or deleting a paper.
@@ -88,3 +88,57 @@ matrix	Matrix
 fields	Fields
 views	Views
 observations	Observations
+text	Text
+number	Number
+single	Single choice
+multiple	Multiple choice
+check	Checkbox
+url	URL
+reference	Paper reference
+hidden	Hidden
+shown	Shown
+field-settings	Field settings
+new-field	Add field
+field-name	Field name
+edit	Edit
+position	List position (starts at 0)
+position-error	Enter a nonnegative integer for the position.
+choices	Choices (comma-separated)
+description	Description
+conversion	Changes to types and choices are checked against existing values. Incompatible changes are blocked.
+save	Save
+value	Value
+date-hint	Date (YYYY-MM-DD)
+ref-hint	Permanent citation ID or pick from the first 100 candidates below
+url-hint	URL (https:// or http://)
+multi-hint	Toggle the options or enter a comma-separated list
+current	Current value
+yes	Yes
+no	No
+clear	Clear value
+empty	Empty
+na	Not applicable
+missing	Missing
+layout	View settings
+new-layout	Add view
+view-name	View name
+filter	Filter (contains in visible columns)
+filtered	Filtered
+no-matches	No matches. Change the filter in view settings.
+arrange-hint	Move columns up or down and adjust widths with + and -. Click Sort in priority order to cycle ascending, descending and off.
+sort	Sort
+asc	Asc
+desc	Desc
+up	Up
+down	Down
+display	Visible
+hide	Hidden
+group	Group
+delete-view	Delete view
+keep-data	Delete this view only. Papers and observations are retained.
+deleted	View deleted.
+paper-title	Title
+decision	Decision
+year	Year
+left	Left
+right	Right

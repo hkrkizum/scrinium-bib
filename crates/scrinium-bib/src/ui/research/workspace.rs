@@ -1,7 +1,5 @@
 use super::*;
 
-const PAGE: usize = 32;
-
 pub(super) fn verdict(action: &ResearchAction) -> &'static str {
     t(match action {
         ResearchAction::Joined => "unreviewed",
@@ -23,7 +21,7 @@ fn note(event: &ResearchEvent) -> &str {
 }
 
 impl Desk {
-    fn prepare(&mut self, new: bool, w: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn prepare(&mut self, new: bool, w: &mut Window, cx: &mut Context<Self>) {
         self.selected = self.choices.iter().map(|p| p.0).collect();
         if new {
             self.form(Mode::Create, &["", ""], w, cx);
@@ -134,20 +132,25 @@ impl Desk {
                 "[ ]"
             };
             items = items.child(
-                button(
-                    ("paper", i),
-                    format!("{tag}  {title}"),
-                    cx,
-                    move |d, _, cx| {
-                        if !d.selected.remove(&id) {
-                            d.selected.insert(id);
-                        }
-                        cx.notify();
-                    },
-                )
-                .disabled(already)
-                .ghost()
-                .justify_start(),
+                div()
+                    .id(("paper", i))
+                    .w_full()
+                    .h(px(24.))
+                    .px_2()
+                    .rounded_md()
+                    .truncate()
+                    .child(format!("{tag}  {title}"))
+                    .when(already, |row| row.text_color(rgb(MUTED)))
+                    .when(!already, |row| {
+                        row.cursor_pointer()
+                            .hover(|s| s.bg(rgb(HOVER)))
+                            .on_click(cx.listener(move |d, _, _, cx| {
+                                if !d.selected.remove(&id) {
+                                    d.selected.insert(id);
+                                }
+                                cx.notify();
+                            }))
+                    }),
             );
         }
         form.child(
@@ -244,79 +247,30 @@ impl Desk {
             )
     }
 
-    fn browse(&self, book: &Book, cx: &Context<Self>) -> Div {
-        let total = book.rows.len();
-        let page = self.page.min(total.saturating_sub(1) / PAGE);
-        let mut area = v_flex()
-            .gap_2()
-            .child(
-                h_flex()
-                    .gap_2()
-                    .flex_wrap()
-                    .child(heading(book.project.spec.name().to_owned()))
-                    .child(muted(format!("{total} {}", t("works"))))
-                    .child(
-                        button("add", t("add"), cx, |d, w, cx| d.prepare(false, w, cx)).primary(),
-                    )
-                    .child(button("past", t("past"), cx, |d, _, cx| {
-                        d.run(Operation::Past, cx)
-                    })),
-            )
-            .child(muted(format!(
-                "{} {}  /  {} {}  /  {} {}",
-                book.fields.len(),
-                t("fields"),
-                book.views.len(),
-                t("views"),
-                book.cells.len(),
-                t("observations")
-            )))
-            .child(muted(book.project.spec.objective().to_owned()));
-        if total == 0 {
-            return area.child(muted(t("pick")));
-        }
-        area = area.child(muted(t("review-hint")));
-        if total > PAGE {
-            area = area.child(
-                h_flex()
-                    .gap_2()
-                    .child(
-                        button("prev", "<", cx, move |d, _, cx| {
-                            d.page = page.saturating_sub(1);
-                            cx.notify();
-                        })
-                        .disabled(page == 0),
-                    )
-                    .child(format!("{} / {}", page + 1, total.div_ceil(PAGE)))
-                    .child(
-                        button("next", ">", cx, move |d, _, cx| {
-                            d.page = page + 1;
-                            cx.notify();
-                        })
-                        .disabled(page + 1 >= total.div_ceil(PAGE)),
-                    ),
-            );
-        }
-        for (i, row) in book.rows.iter().skip(page * PAGE).take(PAGE).enumerate() {
-            let row = row.clone();
-            area = area.child(
-                h_flex()
-                    .gap_2()
-                    .child(div().w(px(124.)).child(verdict(&row.latest.action)))
-                    .child(
-                        button(("row", i), row.title.clone(), cx, move |d, w, cx| {
-                            d.review(row.clone(), w, cx)
-                        })
-                        .justify_start()
-                        .flex_1(),
-                    ),
-            );
-        }
-        area
-    }
-
     fn main_panel(&self, cx: &Context<Self>) -> Div {
         match &self.mode {
+            Mode::Fields => self.fields(cx),
+            Mode::Definition(draft) => self.definition(draft, cx),
+            Mode::Value(edit) => self.value_form(edit, cx),
+            Mode::Layout(editor) => self.layout_editor(editor, cx),
+            Mode::DeleteView(view) => {
+                let previous = view.as_ref().clone();
+                v_flex()
+                    .gap_3()
+                    .child(heading(previous.spec.name.clone()))
+                    .child(muted(t("keep-data")))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                button("delete", t("delete-view"), cx, move |d, _, cx| {
+                                    d.run(Operation::DeleteView(previous.clone()), cx)
+                                })
+                                .danger(),
+                            )
+                            .child(back(cx)),
+                    )
+            }
             Mode::Browse => {
                 if let Some(book) = &self.data.book {
                     self.browse(book, cx)
@@ -401,6 +355,19 @@ impl Render for Desk {
             .flex_1()
             .p_4()
             .gap_2()
+            .child(
+                div()
+                    .id(if matches!(self.mode, Mode::Browse) {
+                        "research-content"
+                    } else {
+                        "research-form"
+                    })
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .overflow_scroll()
+                    .child(self.main_panel(cx)),
+            )
             .when(!self.error.is_empty(), |p| {
                 p.child(div().text_color(rgb(ERROR)).child(self.error.clone()))
             })
@@ -410,16 +377,7 @@ impl Render for Desk {
                         .text_color(rgb(ACCENT))
                         .child(self.data.message.clone()),
                 )
-            })
-            .child(
-                div()
-                    .id("research-content")
-                    .flex_1()
-                    .min_h_0()
-                    .w_full()
-                    .overflow_scroll()
-                    .child(self.main_panel(cx)),
-            );
+            });
         frame = frame.child(self.sidebar(cx)).child(body);
         frame
     }

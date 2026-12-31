@@ -1,5 +1,16 @@
 //! A research window is pinned to one library. It never publishes citations.
 mod data;
+mod editor;
+mod grid;
+mod layout_editor;
+use self::editor::{Definition, Edit};
+use self::layout_editor::Layout;
+#[cfg(test)]
+use self::{
+    editor::toggle,
+    layout_editor::{Change, change},
+};
+use reference_domain::worksheet::{Cell, ViewId};
 mod starters;
 #[cfg(test)]
 mod tests;
@@ -39,6 +50,11 @@ fn t(key: &'static str) -> &'static str {
 
 enum Mode {
     Browse,
+    Fields,
+    Definition(Box<Definition>),
+    Value(Box<Edit>),
+    Layout(Box<Layout>),
+    DeleteView(Box<View>),
     Create,
     Add,
     Review(ResearchRow),
@@ -59,6 +75,9 @@ struct Desk {
     busy: bool,
     error: String,
     page: usize,
+    active: Option<ViewId>,
+    rows: Vec<ResearchRow>,
+    scroll: gpui::ScrollHandle,
 }
 
 impl LibraryView {
@@ -106,6 +125,9 @@ impl LibraryView {
                     busy: false,
                     error: String::new(),
                     page: 0,
+                    active: None,
+                    rows: Vec::new(),
+                    scroll: gpui::ScrollHandle::new(),
                 };
                 desk.refresh(cx);
                 desk
@@ -190,10 +212,16 @@ impl Desk {
                             }
                             if id != desk.project() || matches!(desk.mode, Mode::Create) {
                                 desk.page = 0;
+                                desk.active = None;
                             }
                             desk.mode = Mode::Browse;
                             desk.inputs.clear();
+                            if let Some(selected) = data.saved_view {
+                                desk.active = Some(selected);
+                                desk.page = 0;
+                            }
                             desk.data = data;
+                            desk.rebuild();
                         }
                     }
                 }
@@ -273,3 +301,6 @@ fn heading(text: impl Into<SharedString>) -> Div {
 fn back(cx: &Context<Desk>) -> Button {
     button("cancel", t("cancel"), cx, |d, _, cx| d.cancel(cx)).ghost()
 }
+
+#[cfg(test)]
+mod worksheet_tests;

@@ -13,6 +13,10 @@ pub(super) enum Operation {
     Remove(ResearchEvent),
     History(ReportId),
     Past,
+    Field(Option<Field>, FieldSpec),
+    Cell(Box<Edit>, Cell),
+    SaveView(Option<View>, ViewSpec),
+    DeleteView(View),
 }
 
 #[derive(Default)]
@@ -23,6 +27,7 @@ pub(super) struct Catalog {
     pub history: Option<Vec<ResearchEvent>>,
     pub past: Option<Vec<ReportId>>,
     pub message: String,
+    pub saved_view: Option<ViewId>,
 }
 
 pub(super) struct Book {
@@ -117,6 +122,27 @@ pub(super) fn execute(
                     .id,
             );
             result.message = format!("{} {}", t("added"), ids.len());
+        }
+        Operation::Field(previous, spec) => {
+            lib.save_research_field(project()?, previous.as_ref(), spec)
+                .map_err(explain)?;
+            result.message = t("saved").into();
+        }
+        Operation::Cell(edit, value) => {
+            lib.set_research_cell(&edit.event, &edit.field, &edit.previous, value)
+                .map_err(explain)?;
+            result.message = t("saved").into();
+        }
+        Operation::SaveView(previous, spec) => {
+            let view = lib
+                .save_research_view(project()?, previous.as_ref(), spec)
+                .map_err(explain)?;
+            result.saved_view = Some(view.id);
+            result.message = t("saved").into();
+        }
+        Operation::DeleteView(view) => {
+            lib.delete_research_view(&view).map_err(explain)?;
+            result.message = t("deleted").into();
         }
         Operation::Add(ids) => {
             let n = lib.add_reports(project()?, &ids).map_err(explain)?;
