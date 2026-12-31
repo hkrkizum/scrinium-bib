@@ -732,3 +732,24 @@ fn unfinished_citation_group_does_not_hide_later_evidence_or_infer_absence() -> 
     assert_eq!(clean.uncited, ["other"]);
     Ok(())
 }
+
+#[test]
+fn explicit_keys_after_punctuation_are_not_email_and_attributes_are_not_prose() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("manuscript.qmd");
+    fs::write(
+        &path,
+        concat!(
+            "# Results {title=\"[@hidden]\"}\n\n",
+            "[Text]{.mark title=\"brace } [@hidden]\"} [@visible]\n",
+            "\u{672c}\u{6587}-@{missing} text+@{other} my-@example.com\n",
+            "![here](figure.png){alt='[@hidden]'}\n"
+        ),
+    )?;
+    let report = check(&[path], &["visible".into(), "hidden".into()]);
+    assert!(report.complete());
+    assert_eq!(report.missing, ["missing", "other"]);
+    assert_eq!(report.uncited, ["hidden"]);
+    assert_eq!(report.positions, 3);
+    Ok(())
+}

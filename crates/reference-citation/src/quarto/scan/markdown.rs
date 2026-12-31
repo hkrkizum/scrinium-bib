@@ -122,6 +122,8 @@ impl Document {
             return Ok(());
         };
         let mut text = line;
+        let marks = blocks::run(line, '#');
+        let heading = (1..=6).contains(&marks) && line[marks..].starts_with([' ', '\t']);
         let mut last_key = None;
         while let Some(ch) = text.chars().next() {
             let prefix = &line[..line.len() - text.len()];
@@ -201,6 +203,12 @@ impl Document {
             } else if ch == 'h' && (text.starts_with("https://") || text.starts_with("http://")) {
                 text = text
                     .trim_start_matches(|c: char| !c.is_whitespace() && !matches!(c, '[' | ']'));
+            } else if ch == '{'
+                && (prefix.ends_with([']', ')', '`'])
+                    || (heading && prefix.ends_with(char::is_whitespace)))
+                && let Some(rest) = attributes(text, heading && !prefix.ends_with([']', ')', '`']))?
+            {
+                text = rest;
             } else if ch == '[' {
                 self.end_group_without_close();
                 self.bracket = Some(Group {
@@ -212,11 +220,7 @@ impl Document {
             } else if ch == ']' {
                 self.bracket = None;
                 text = if let Some(destination) = text.strip_prefix("](") {
-                    let rest = after_link(destination)?;
-                    rest.strip_prefix('{')
-                        .and_then(|attrs| attrs.split_once('}'))
-                        .filter(|(attrs, _)| attrs.contains('='))
-                        .map_or(rest, |(_, tail)| tail)
+                    after_link(destination)?
                 } else {
                     &text[1..]
                 };
@@ -225,7 +229,10 @@ impl Document {
             {
                 group.continues = group.seen;
                 text = &text[1..];
-            } else if ch == '@' && boundary(prefix, last_key) {
+            } else if ch == '@'
+                && (boundary(prefix, last_key)
+                    || (text.starts_with("@{") && prefix.ends_with(['-', '+'])))
+            {
                 let (key, rest) = citation(&text[1..])?;
                 if let Some(key) = key
                     && (self.bracket.is_some() || !self.blocks.examples.contains(key))
@@ -359,6 +366,36 @@ fn after_link(destination: &str) -> io::Result<&str> {
         }
     }
     Err(ErrorKind::InvalidData.into())
+}
+
+// Attribute values are not Markdown. Only skip a complete attribute block
+// in an attribute position. A quoted brace need not end the block.
+fn attributes(text: &str, trailing: bool) -> io::Result<Option<&str>> {
+    let mut quote = None;
+    let mut value = false;
+    let mut chars = text[1..].chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            chars.next();
+        } else if quote == Some(c) {
+            quote = None;
+        } else if quote.is_none() {
+            match c {
+                '=' => value = true,
+                '"' | '\'' if value => quote = Some(c),
+                '{' => return Ok(None),
+                '}' => {
+                    let rest = chars.as_str();
+                    return Ok((value && (!trailing || rest.trim().is_empty())).then_some(rest));
+                }
+                _ => {}
+            }
+        }
+    }
+    if value {
+        return Err(ErrorKind::InvalidData.into());
+    }
+    Ok(None)
 }
 
 // A hyphen in -@key suppresses the author, not the citation. An email
