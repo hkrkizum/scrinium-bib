@@ -3,6 +3,7 @@ pub(crate) mod atlas;
 mod corpus;
 mod engine;
 mod index;
+pub(crate) mod jobs;
 pub(crate) mod literal;
 mod model;
 pub(crate) mod pdf;

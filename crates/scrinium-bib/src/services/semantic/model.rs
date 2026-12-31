@@ -25,6 +25,10 @@ pub(crate) struct Model {
     pub threads: usize,
     #[serde(default = "one")]
     pub batch: usize,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automatic: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub include_pdf: bool,
 }
 fn one() -> usize {
     1
@@ -92,6 +96,8 @@ impl Model {
             recommendation_prefix: "query: ".into(),
             threads: 1,
             batch: 1,
+            automatic: false,
+            include_pdf: false,
         })
     }
 
@@ -190,6 +196,8 @@ impl Model {
         self.validate()?;
         // Moving identical weights or changing throughput does not invalidate vectors.
         let mut canonical = self.clone();
+        canonical.automatic = false;
+        canonical.include_pdf = false;
         canonical.threads = 1;
         canonical.batch = 1;
         canonical.model.clear();

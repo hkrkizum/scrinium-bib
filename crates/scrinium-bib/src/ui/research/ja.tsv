@@ -406,3 +406,8 @@ atlas-column	新しいテキスト項目名
 atlas-existing	入力済み
 atlas-skip	対象外
 atlas-apply	保存対象
+model-writing	執筆優先
+model-balanced	バランス
+model-burst	高速処理
+model-auto	自動更新
+model-auto-help	有効にすると，登録・編集・取込後にバックグラウンドで索引を更新します。PDF を含める場合は添付後の本文も対象です。

@@ -12,11 +12,15 @@ struct Inputs {
     path: PathBuf,
     threads: usize,
     batch: usize,
+    automatic: bool,
     pdf: bool,
 }
 impl Inputs {
     fn resolve(&self) -> Result<Model, String> {
-        Model::load(self.choice, &self.path, self.threads, self.batch)
+        let mut m = Model::load(self.choice, &self.path, self.threads, self.batch)?;
+        m.automatic = self.automatic;
+        m.include_pdf = self.pdf;
+        Ok(m)
     }
 }
 struct Preview {
@@ -28,6 +32,7 @@ struct Preview {
 #[derive(Default)]
 pub(super) struct Panel {
     choice: usize,
+    automatic: bool,
     pdf: bool,
     active: String,
     loading: bool,
@@ -67,10 +72,12 @@ impl Desk {
         let task = cx.background_spawn(async move {
             let mut panel = Panel::default();
             let mut path_text = String::new();
-            let mut threads = "1".to_owned();
+            let mut threads = semantic::jobs::Budget::Balanced.current().to_string();
             let mut batch = "1".to_owned();
             let current = semantic::active(&path);
             if let Ok(Some(m)) = &current {
+                panel.automatic = m.automatic;
+                panel.pdf = m.include_pdf;
                 panel.active = m.label();
                 if let Some(base) = m.model.parent() {
                     let preset = (0..4).find(|&i| {
@@ -278,6 +285,7 @@ impl Panel {
             path: d.value(0, cx).into(),
             threads: d.value(1, cx).parse().unwrap_or_default(),
             batch: d.value(2, cx).parse().unwrap_or_default(),
+            automatic: self.automatic,
             pdf: self.pdf,
         }
     }
@@ -415,6 +423,41 @@ impl Panel {
                     ),
             )
             .child(muted(t("model-keep")));
+        use crate::services::semantic::jobs::Budget;
+        let mut limits = h_flex().gap_1().flex_wrap();
+        for (key, budget) in [
+            ("model-writing", Budget::Writing),
+            ("model-balanced", Budget::Balanced),
+            ("model-burst", Budget::Burst),
+        ] {
+            let n = budget.current();
+            limits = limits.child(button(
+                key,
+                format!("{} ({n})", t(key)),
+                cx,
+                move |d, w, cx| {
+                    d.inputs[1].update(cx, |i, cx| i.set_value(n.to_string(), w, cx));
+                    if let Mode::Models(p) = &mut d.mode {
+                        p.preview = None;
+                    }
+                    cx.notify();
+                },
+            ));
+        }
+        panel = panel
+            .child(
+                limits.child(
+                    button("auto-index", t("model-auto"), cx, |d, _, cx| {
+                        if let Mode::Models(p) = &mut d.mode {
+                            p.automatic = !p.automatic;
+                            p.preview = None;
+                        }
+                        cx.notify();
+                    })
+                    .when(self.automatic, |b| b.primary()),
+                ),
+            )
+            .child(muted(t("model-auto-help")));
         let checked = self
             .preview
             .as_ref()
@@ -501,6 +544,7 @@ mod tests {
             path: PathBuf::from("files"),
             threads: 1,
             batch: 1,
+            automatic: false,
             pdf: false,
         };
         assert_ne!(

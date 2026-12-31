@@ -612,3 +612,19 @@ fn reused_worker_obeys_deadline_and_runtime_profile() -> Test {
     assert!(!valid(&key, &Key::new(&path, &model)?, 0));
     Ok(())
 }
+
+#[test]
+fn work_limits_preserve_room_for_writing_and_do_not_change_generation() -> Test {
+    use super::jobs::Budget;
+    assert_eq!(Budget::Writing.threads(4), 2);
+    assert_eq!(Budget::Balanced.threads(4), 3);
+    assert_eq!(Budget::Burst.threads(4), 4);
+    assert_eq!(Budget::Balanced.threads(1), 1);
+    assert_eq!(Budget::Burst.threads(128), 64);
+    let mut m = Model::preset(0, &std::env::temp_dir())?;
+    let generation = m.generation()?;
+    m.automatic = true;
+    m.include_pdf = true;
+    assert_eq!(m.generation()?, generation);
+    Ok(())
+}

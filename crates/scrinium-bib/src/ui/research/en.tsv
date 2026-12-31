@@ -406,3 +406,8 @@ atlas-column	New text field name
 atlas-existing	Protected
 atlas-skip	Skip
 atlas-apply	Selected
+model-writing	Writing
+model-balanced	Balanced
+model-burst	Burst
+model-auto	Auto-update
+model-auto-help	When enabled, index new, edited and imported papers in the background. Include PDFs to index newly attached text too.
