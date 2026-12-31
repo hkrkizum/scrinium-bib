@@ -7,6 +7,7 @@ pub mod discovery;
 mod kind;
 pub mod public_link;
 pub mod reconcile;
+pub mod relations;
 pub mod research;
 pub mod review;
 pub mod worksheet;

@@ -90,3 +90,11 @@ external_allow  = []
 external_mode   = "opt-in"
 name            = "analysis"
 paths           = ["src/analysis.rs"]
+
+[[layers]]
+allow           = ["discovery", "public_link", "root"]
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "relations"
+paths           = ["src/relations.rs"]
