@@ -183,7 +183,7 @@ pub(super) fn save(
         {
             return Err(Error::Conflict);
         }
-        super::update(tx, member, field, previous, value)?;
+        super::cells::update(tx, member, field, previous, value)?;
         let start = source.range.as_ref().map(|r| r.start as i64);
         let stop = source.range.as_ref().map(|r| r.end as i64);
         let bounds = source
