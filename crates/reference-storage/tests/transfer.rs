@@ -38,7 +38,8 @@ fn cancelled_import_resumes_without_duplicating_keys_or_losing_private_edits() -
     let row = list.remove(0);
     let mut edited = row.bibliography.clone();
     edited.title = "Local edits".into();
-    library.edit(&row, &edited)?;
+    let hint = "\u{5c71}\u{7530} 2026";
+    library.edit_labeled(&row, &edited, hint)?;
     let restart = preview(&db, &file)?;
     assert_eq!(restart.rows[0].status, Status::Existing);
     let second = transfer::apply(
@@ -59,6 +60,9 @@ fn cancelled_import_resumes_without_duplicating_keys_or_losing_private_edits() -
         |_| {},
     )?;
     assert_eq!((third.matched, third.added), (2, 0));
+    let saved = library.list()?.remove(0);
+    assert_eq!(saved.citation_key.label(), hint);
+    assert_eq!(saved.citation_key.public_id(), row.citation_key.public_id());
     assert_eq!(transfer::history(&db)?.len(), 3);
     assert_eq!(fs::read_to_string(&file)?, ITEMS);
     Ok(())

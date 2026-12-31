@@ -24,6 +24,6 @@ WHEN EXISTS(SELECT 1 FROM citation_ids WHERE work_id = new.work_id OR token = ne
   OR NOT EXISTS(SELECT 1 FROM works WHERE id = new.work_id) BEGIN
     SELECT RAISE(ABORT, 'Citation identity conflict');
 END;
-CREATE TRIGGER protect_work_id BEFORE UPDATE OF id ON works WHEN new.id != old.id BEGIN
+CREATE TRIGGER protect_work_id BEFORE UPDATE ON works WHEN new.id != old.id BEGIN
     SELECT RAISE(ABORT, 'Immutable work identity');
 END;

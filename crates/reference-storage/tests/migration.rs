@@ -655,6 +655,16 @@ fn v8_issues_one_public_id_per_work_without_rewriting_source_keys() -> TestResul
             .is_err()
     );
     assert!(db.execute("DELETE FROM citation_ids", []).is_err());
+    for column in ["id", "rowid", "oid", "_rowid_"] {
+        assert!(
+            db.execute(&format!("UPDATE works SET {column}=9 WHERE id=1"), [])
+                .is_err()
+        );
+    }
+    assert!(
+        db.execute("INSERT OR REPLACE INTO citation_ids(work_id) VALUES(1)", [])
+            .is_err()
+    );
     db.execute("INSERT INTO works(citation_key,kind,title) VALUES ('q266d8055c0b1dd795','book','Different')",[])?;
     let second: Vec<u8> =
         db.query_row("SELECT token FROM citation_ids WHERE work_id=2", [], |r| {

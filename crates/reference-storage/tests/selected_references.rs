@@ -45,7 +45,13 @@ fn selection_reads_complete_active_records_in_order_from_one_snapshot() -> TestR
     assert_eq!(selected.len(), 4);
     assert_eq!(selected[0].bibliography, second.bibliography());
     assert_eq!(selected[1].bibliography, work);
-    assert_eq!(selected[1].citation_key, key);
+    assert_eq!(selected[1].citation_key.as_str(), key.as_str());
+    let first_id = selected[1]
+        .citation_key
+        .public_id()
+        .ok_or("missing public ID")?;
+    assert!(reference_domain::citation_token(first_id).is_some());
+    assert_ne!(selected[0].citation_key.public_id(), Some(first_id));
     assert_eq!(selected[0], selected[2]);
     assert_eq!(selected[1], selected[3]);
     writer.execute_batch("ROLLBACK")?;

@@ -85,6 +85,7 @@ fn optional_details_preserve_spelling_and_line_breaks_until_purge() -> TestResul
     };
     let mut library = Library::new(SqliteStore::open(&path)?);
     let work_id = library.register("study", &work)?;
+    let original = library.list()?.remove(0);
     library.move_to_trash(&[work_id])?;
     drop(library);
     let db = Connection::open(&path)?;
@@ -102,6 +103,20 @@ fn optional_details_preserve_spelling_and_line_breaks_until_purge() -> TestResul
     library.move_to_trash(&[work_id])?;
     library.delete_permanently(&[entry()?])?;
     assert!(!db.prepare("SELECT 1 FROM work_details")?.exists([])?);
+    let token = db.query_row(
+        "SELECT token FROM citation_ids WHERE work_id=?1",
+        [work_id.0],
+        |row| row.get(0),
+    )?;
+    assert_eq!(
+        reference_domain::citation_id(token),
+        original.citation_key.publication()
+    );
+    library.register("replacement", &work)?;
+    assert_ne!(
+        library.list()?[0].citation_key.public_id(),
+        original.citation_key.public_id()
+    );
     Ok(())
 }
 
