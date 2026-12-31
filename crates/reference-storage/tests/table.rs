@@ -119,3 +119,87 @@ fn rows_keep_primary_pdf_role_and_work_level_publication_fields()
     assert_eq!(rows[1].pdf, ListPdf::None);
     Ok(())
 }
+
+#[test]
+fn key_lookup_honors_public_ids_even_when_another_label_claims_them()
+-> Result<(), Box<dyn std::error::Error>> {
+    use reference_application::PdfFilter;
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let mut library = Library::new(SqliteStore::open(&db)?);
+    let book = Bibliography {
+        kind: ReferenceKind::Book,
+        title: "Title".into(),
+        authors: Vec::new(),
+        year: None,
+        container_title: None,
+        doi: None,
+        pmid: None,
+        abstract_text: None,
+        metadata: Vec::new(),
+    };
+    let a = library.register("Source", &book)?;
+    let work = library.detail(a)?.ok_or("missing work")?;
+    let id = work.citation_key.public_id().ok_or("no public ID")?;
+    let b = library.register("Other", &book)?;
+    let request = SearchRequest {
+        filter: SearchFilter::CitationKey(id),
+        sort: SearchSort::Registration,
+        offset: 0,
+        limit: 50,
+        generation: 1,
+    };
+    let active = ListScope::Active(None);
+    let batch = || SqliteStore::read_batch_index(&db, request, None, PdfFilter::All);
+    assert_eq!(batch()?.ok_or("missing index")?.ids, [a]);
+    let label = "\u{5c71}\u{7530}-2026";
+    let other = library.detail(b)?.ok_or("missing other")?;
+    library.edit_labeled(&work, &book, label)?;
+    library.edit_labeled(&other, &book, id)?;
+
+    for filter in [
+        SearchFilter::CitationKey(id),
+        SearchFilter::CitationKey("Source"),
+        SearchFilter::CitationKey(label),
+        SearchFilter::Advanced(&format!("key:{id}")),
+        SearchFilter::Advanced(&format!("key:{label}")),
+        SearchFilter::Advanced("NOT key:Other"),
+        SearchFilter::Advanced(&format!("key:/^{label}$/")),
+        SearchFilter::Advanced(&format!("any:{label}")),
+    ] {
+        assert_eq!(
+            library
+                .list_index(SearchRequest { filter, ..request }, active)?
+                .ids,
+            [a],
+            "{filter:?}"
+        );
+    }
+    let second = library.detail(b)?.ok_or("missing second")?;
+    let external = second.citation_key.public_id().ok_or("no second ID")?;
+    for query in [
+        format!("key:/^{external}$/"),
+        format!("any:/^{external}$/"),
+        format!("any:{external}"),
+        format!("NOT key:{id}"),
+        format!("NOT key:{label}"),
+    ] {
+        assert_eq!(
+            library
+                .list_index(
+                    SearchRequest {
+                        filter: SearchFilter::Advanced(&query),
+                        ..request
+                    },
+                    active
+                )?
+                .ids,
+            [b],
+            "{query}"
+        );
+    }
+    library.move_to_trash(&[a])?;
+    assert!(batch()?.ok_or("missing index")?.ids.is_empty());
+    assert_eq!(library.list_index(request, ListScope::Trash)?.ids, [a]);
+    Ok(())
+}

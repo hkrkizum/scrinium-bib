@@ -52,11 +52,34 @@ pub(super) fn number(text: &str) -> String {
         .collect()
 }
 
+// A full canonical ID is authoritative even when another work's local key
+// or display label spells it exactly. Decode the bound ID once and seek the
+// unique BLOB index rather than formatting every row for an exact lookup.
+pub(super) fn key_predicate(value: &str, arg: &str, folded: bool) -> String {
+    if reference_domain::citation_token(value).is_some() {
+        format!("w.id IN (SELECT work_id FROM citation_ids WHERE token=search_token({arg}))")
+    } else if folded {
+        format!(
+            "search_text(w.citation_key)={arg} OR (w.citation_label IS NOT NULL AND search_text(w.citation_label)={arg})"
+        )
+    } else if value.is_empty() {
+        format!("w.citation_key={arg}")
+    } else {
+        format!("w.citation_key={arg} OR (w.citation_label IS NOT NULL AND w.citation_label={arg})")
+    }
+}
+
 pub(super) fn register_functions(db: &Connection) -> Result<()> {
     let flags = FunctionFlags::SQLITE_UTF8
         | FunctionFlags::SQLITE_DETERMINISTIC
         | FunctionFlags::SQLITE_DIRECTONLY;
     sort_keys::register(db, flags)?;
+    db.create_scalar_function("search_token", 1, flags, |ctx| {
+        Ok(reference_domain::citation_token(ctx.get_raw(0).as_str()?))
+    })?;
+    db.create_scalar_function("search_citation_id", 1, flags, |ctx| {
+        Ok(reference_domain::citation_id(ctx.get(0)?))
+    })?;
     // SQLite's default trim only strips ASCII spaces. Keep blank checks
     // consistent with form input without changing stored/indexed text.
     db.create_scalar_function("search_blank", 1, flags, |ctx| {
