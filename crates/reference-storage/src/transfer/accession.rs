@@ -1,5 +1,8 @@
 //! Review retained EndNote accessions without inferring IDs from unrelated formats.
-use super::{plan::CONFLICT, target::Target};
+use super::{
+    plan::{CONFLICT, digest},
+    target::Target,
+};
 use crate::{
     Result, SqliteStore,
     migration::{check_preview, check_schema},
@@ -7,7 +10,8 @@ use crate::{
 };
 use reference_application::EditOutcome;
 use reference_domain::{Reference, ReferenceId, public_link::numeric_pmid};
-use rusqlite::{Connection, OpenFlags};
+use reference_import::{Format, parse};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::path::Path;
 
 /// One library-bound proposal. Applying it never replaces a populated PMID.
@@ -50,7 +54,9 @@ impl Accession {
         self.target.check(&tx)?;
         check_schema(&tx, false)?;
         let id = self.original.id;
-        if !from_endnote(&tx, id)? || duplicate(&tx, &self.pmid, id)? != self.duplicate {
+        if !from_endnote(&tx, id, &self.raw, &self.pmid)?
+            || duplicate(&tx, &self.pmid, id)? != self.duplicate
+        {
             return Err(CONFLICT);
         }
         let mut corrected = self.original.bibliography.clone();
@@ -66,14 +72,42 @@ impl Accession {
     }
 }
 
-fn from_endnote(db: &Connection, id: ReferenceId) -> Result<bool> {
-    Ok(db
+// Only an insertion proves that the entire source was applied. Later
+// reconciliations may copy just an abstract; even the latest source with
+// an accession does not prove that the user actually selected its field.
+fn from_endnote(db: &Connection, id: ReferenceId, raw: &str, pmid: &str) -> Result<bool> {
+    let source = db
         .prepare_cached(
-            "SELECT 1 FROM import_runs WHERE format='endnote' AND batch=(
-        SELECT max(batch) FROM import_lines WHERE work_id=?1
-    )",
+            "SELECT l.original,l.fingerprint FROM import_lines l
+             JOIN import_runs r ON r.batch=l.batch
+             WHERE l.work_id=?1 AND l.decision='add' AND r.format='endnote'
+             AND l.original IS NOT NULL",
         )?
-        .exists([id.0])?)
+        .query_row([id.0], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .optional()?;
+    let Some((xml, fingerprint)) = source else {
+        return Ok(false);
+    };
+    if digest(xml.as_bytes()) != fingerprint {
+        return Ok(false);
+    }
+    let Ok(rows) = parse(Format::EndNoteXml, xml.as_bytes()) else {
+        return Ok(false);
+    };
+    let [row] = rows.as_slice() else {
+        return Ok(false);
+    };
+    let work = &row.work;
+    Ok(
+        work.pmid.as_deref().and_then(numeric_pmid).as_deref() == Some(pmid)
+            && !work.metadata.iter().any(|f| f.name == "pmid")
+            && work
+                .metadata
+                .iter()
+                .any(|f| f.author.is_none() && f.name == "accession-number" && f.value == raw),
+    )
 }
 
 fn duplicate(db: &Connection, pmid: &str, id: ReferenceId) -> Result<bool> {
@@ -94,6 +128,8 @@ pub fn next_accession(path: &Path, after: Option<ReferenceId>) -> Result<Option<
     check_preview(&tx)?;
     let mut query = tx.prepare(
         "SELECT DISTINCT m.work_id FROM work_metadata m
+        JOIN import_lines l ON l.work_id=m.work_id AND l.decision='add'
+        JOIN import_runs r ON r.batch=l.batch AND r.format='endnote'
         LEFT JOIN work_details d ON d.work_id=m.work_id
         WHERE m.name='accession-number' AND m.author IS NULL AND m.work_id>?1
         AND (d.pmid IS NULL OR trim(d.pmid)='')
@@ -102,9 +138,6 @@ pub fn next_accession(path: &Path, after: Option<ReferenceId>) -> Result<Option<
     )?;
     for id in query.query_map([after.map_or(0, |id| id.0)], |r| r.get::<_, i64>(0))? {
         let id = ReferenceId(id?);
-        if !from_endnote(&tx, id)? {
-            continue;
-        }
         let Some(original) = read_records(&tx, "WHERE w.id=?1", "w.id", [id.0])?.pop() else {
             continue;
         };
@@ -119,7 +152,7 @@ pub fn next_accession(path: &Path, after: Option<ReferenceId>) -> Result<Option<
         let Some((raw, pmid)) = ids.next() else {
             continue;
         };
-        if ids.any(|(_, id)| id != pmid) {
+        if ids.any(|(_, id)| id != pmid) || !from_endnote(&tx, id, &raw, &pmid)? {
             continue;
         }
         let duplicate = duplicate(&tx, &pmid, id)?;
