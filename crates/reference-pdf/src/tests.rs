@@ -120,3 +120,110 @@ fn substituted_condensed_letters_preserve_words_and_real_gaps() -> Result<(), Er
     assert!((54..=59).contains(&(right - left)));
     Ok(())
 }
+
+#[test]
+fn evidence_quote_on_page_five_follows_original_glyphs_after_reopen() -> Result<(), Error> {
+    let bytes = evidence_pdf();
+    let doc = Document::open(bytes.clone())?;
+    let reader = doc.reader();
+    assert_eq!(reader.count(), 5);
+    let page = reader.find("120 PARTICIPANTS", 0)?.ok_or(Error::Damaged)?;
+    assert_eq!(page + 1, 5);
+    let size = (480, 320);
+    let glyphs = reader.glyphs(page, size)?;
+    let text = glyphs.iter().map(|g| g.0).collect::<String>();
+    let hits = [
+        ("\u{65e5}\u{672c}", "\u{65e5}\n\u{672c}", 0..7),
+        ("120 PARTICIPANTS", "120 participants", 8..24),
+    ];
+    let reopened = Document::open(bytes)?;
+    let mut zoomed = reopened.reader();
+    let scaled = zoomed.glyphs(page, (960, 640))?;
+    let bitmap = zoomed.render(page, (960, 640), [0, 0, 960, 640])?;
+    assert!(scaled.iter().map(|g| g.0).eq(text.chars()));
+    for (term, quote, bytes) in hits {
+        assert_eq!(reader.find(term, 1)?, Some(page));
+        let hit = matched_text(&text, term).ok_or(Error::Damaged)?;
+        assert_eq!(hit, bytes);
+        assert_eq!(text.get(hit.clone()), Some(quote));
+        // Match the viewer's byte-to-scalar conversion before indexing glyphs.
+        let start = text[..hit.start].chars().count();
+        let cells = start..start + text[hit].chars().count();
+        let selected = scaled.get(cells.clone()).ok_or(Error::Damaged)?;
+        assert_eq!(selected.iter().map(|g| g.0).collect::<String>(), quote);
+        for (&Glyph(ch, rect), original) in selected.iter().zip(&glyphs[cells]) {
+            for (new, old) in rect.into_iter().zip(original.1) {
+                assert!(new.abs_diff(old * 2) <= 1);
+            }
+            if ch.is_whitespace() {
+                continue;
+            }
+            let [x0, y0, x1, y1] = rect;
+            assert!(x0 < x1 && y0 < y1 && x1 <= 960 && y1 <= 640);
+            assert!((y0..y1).any(|y| {
+                (x0..x1).any(|x| bitmap[(usize::from(y) * 960 + usize::from(x)) * 4] < 128)
+            }));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn evidence_image_only_page_has_ink_but_no_searchable_text() -> Result<(), Error> {
+    let doc = Document::open(evidence_pdf())?;
+    let mut reader = doc.reader();
+    let pixels = reader.render(0, (240, 160), [0, 0, 240, 160])?;
+    assert!(pixels.contains(&0));
+    assert!(reader.glyphs(0, (240, 160))?.is_empty());
+    assert!(!reader.page_matches("120", 0)?);
+    assert!(reader.page_matches("120", 1)?);
+    assert!(reader.page_matches("participants", 2)?);
+    assert_eq!(reader.find("moderate intensity", 0)?, Some(3));
+    Ok(())
+}
+
+// Type 3 outlines and ToUnicode mappings avoid dependencies on Japanese system fonts.
+// Pages two and three are a deliberate trap for whole-document concatenation.
+fn evidence_pdf() -> Vec<u8> {
+    let stream = |s: &str| format!("<< /Length {} >>\nstream\n{s}\nendstream", s.len());
+    let page = |content| format!("<< /Type /Page /Parent 2 0 R /Contents {content} 0 R >>");
+    pdf(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".into(),
+        "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R 6 0 R 7 0 R] /Count 5
+            /MediaBox [0 0 240 160] /Resources << /Font << /F 8 0 R /J 9 0 R >>
+            /XObject << /Scan 10 0 R >> >> >>"
+            .into(),
+        page(11),
+        page(12),
+        page(13),
+        page(14),
+        page(15),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
+        "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000]
+            /FontMatrix [.001 0 0 .001 0 0] /Encoding << /Type /Encoding /Differences [65 /A /B] >>
+            /FirstChar 65 /LastChar 66 /Widths [1000 1000] /CharProcs << /A 16 0 R /B 17 0 R >>
+            /Resources << >> /ToUnicode 18 0 R >>"
+            .into(),
+        "<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray
+            /BitsPerComponent 8 /Length 3 /Filter /ASCIIHexDecode >>\nstream\n00>\nendstream"
+            .into(),
+        stream("q 200 0 0 120 20 20 cm /Scan Do Q"),
+        stream("BT /F 14 Tf 20 80 Td (120) Tj ET"),
+        stream("BT /F 14 Tf 20 80 Td (participants) Tj ET"),
+        stream("BT /F 14 Tf 20 80 Td (mod-) Tj 0 -20 Td (erate intensity) Tj ET"),
+        stream(
+            "BT /J 16 Tf 20 120 Td (A) Tj 0 -24 Td (B) Tj /F 14 Tf 0 -24 Td (120 participants) Tj ET",
+        ),
+        stream("1000 0 d0 70 w 180 50 640 680 re 180 390 m 820 390 l S"),
+        stream(
+            "1000 0 d0 70 w 500 790 m 500 0 l 50 630 m 950 630 l 90 110 m 500 630 l 910 110 l 240 210 m 760 210 l S",
+        ),
+        stream(
+            "/CIDInit /ProcSet findresource begin 12 dict begin begincmap
+            /CMapName /Probe def /CMapType 2 def
+            1 begincodespacerange <00> <FF> endcodespacerange
+            2 beginbfchar <41> <65E5> <42> <672C> endbfchar
+            endcmap CMapName currentdict /CMap defineresource pop end end",
+        ),
+    ])
+}
