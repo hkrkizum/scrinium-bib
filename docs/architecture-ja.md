@@ -80,7 +80,9 @@ DOI と解決先 URL の不一致は[共通のリンク判定](../crates/referen
 
 [スキーマ 15](../crates/reference-storage/src/appraisal.sql) は同じ報告に反復測定と領域ごとのバイアス評価を保存します。[AppraisalStore](../crates/reference-application/src/appraisal.rs) は個々の記録の版と研究への参加を確認し，採用した根拠の写しを抽出項目の編集や索引の再作成から保護します。
 
-[研究の開発計画](internal/research-plan-ja.md)にある分析用 DB と埋め込みモデルは技術検証の対象です。製品のビルドや研究記録の復元に実験用の依存関係は必要ありません。
+[検索の順位付け](../crates/reference-domain/src/discovery.rs)は BM25，コサイン類似度と順位統合を担当します。[検索サービス](../crates/scrinium-bib/src/services/semantic.rs)が対象を絞ってから文献や本文断片を比較します。利用者が有効化した場合だけ，[組み込みの Python スクリプト](../crates/scrinium-bib/embedding.py)をローカルの Python で別プロセスとして起動し，ONNX Runtime で推論します。ビルド，通常検索，研究記録の復元にモデルは必要ありません。
+
+[ベクトルのキャッシュ](../crates/reference-storage/src/vectors.rs) はライブラリと別の SQLite ファイルです。書誌・判定・原稿の保存先から分離し，バックアップには含めません。[設定と検証方法](internal/research-4-onnx-ja.md)と[研究の開発計画](internal/research-plan-ja.md)を参照してください。
 
 ## 整形とファイル出力の境界
 

@@ -321,8 +321,8 @@ impl Panel {
         if self.choice < 4 {
             let resource = [
                 "129 MiB / 669 MiB",
-                "465 MiB / 1,150 MiB*",
-                "282 MiB / 783 MiB*",
+                "465 MiB / 1,671 MiB",
+                "282 MiB / 1,124 MiB",
                 "1,075 MiB / 3,510 MiB",
             ][self.choice];
             panel = panel

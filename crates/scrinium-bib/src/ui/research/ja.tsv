@@ -341,7 +341,7 @@ model-batch	バッチ件数
 model-pdf	索引済みの PDF 本文も含める
 model-privacy	文献・PDF の推論はこの端末で行います。モデルの自動取得はありません。Python，NumPy，tokenizers，ONNX Runtime が必要です。
 model-info	日英ほか多言語の検索と推薦・MIT ／ ファイル容量・ピークメモリ目安
-model-cpu	CPU 版。INT8 は AVX512 VNNI 向けです。＊は旧検証の参考値で，実際の負荷を下の試行で確認してください。
+model-cpu	INT8 は AVX-512 VNNI 向けです。メモリは Linux での測定例です。下の試行で実際の負荷を確認してください。
 model-source	公式配布元を開く
 model-keep	中断後は同じ設定で再開できます。索引はライブラリの隣に保存し，原本のモデルと PDF は変更しません。
 model-clear-hint	このライブラリのモデル選択と全世代のベクトルを削除します。文献，抽出した根拠，PDF，モデルファイルは残ります。

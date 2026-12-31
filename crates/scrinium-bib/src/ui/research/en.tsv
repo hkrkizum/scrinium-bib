@@ -341,7 +341,7 @@ model-batch	Batch size
 model-pdf	Include indexed PDF text
 model-privacy	Inference runs locally. No automatic downloads. Requires Python, NumPy, tokenizers and ONNX Runtime.
 model-info	Multilingual search and recommendations, MIT. Files and peak memory
-model-cpu	CPU only. INT8 targets AVX512 VNNI. * Earlier measurements. Test memory use below.
+model-cpu	CPU only. INT8 targets AVX-512 VNNI. Peak memory measured on Linux. Test your system below.
 model-source	Open official source
 model-keep	Resume with the same settings. Indexes live beside the library. Original weights and PDFs are preserved.
 model-clear-hint	Remove the selection and all vector generations for this library? References, evidence, PDFs and model files are kept.
