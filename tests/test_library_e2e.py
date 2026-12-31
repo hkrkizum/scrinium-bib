@@ -1,6 +1,7 @@
 """Exercise the native library window on a private X server. Run via library:e2e."""
 
 import argparse
+import base64
 import os
 import sqlite3
 import subprocess
@@ -10,6 +11,13 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
+
+
+def citation_id(token):
+    """Compute the public ID independently of the app's copy and export paths."""
+    if not isinstance(token, bytes) or len(token) != 16:
+        raise AssertionError("Missing or malformed persistent citation identity")
+    return "r" + base64.b32encode(token).decode("ascii").lower().rstrip("=")
 
 
 def register(desktop, title, key):
@@ -24,12 +32,20 @@ def register(desktop, title, key):
     desktop.click(1294, 793)
 
     with closing(sqlite3.connect(desktop.db.as_uri() + "?mode=ro", uri=True)) as db:
-        sql = "SELECT citation_key FROM works WHERE title = ?"
-        desktop.wait(
-            f"saved {title}", lambda: db.execute(sql, (title,)).fetchall() == [(key,)]
+        sql = (
+            "SELECT w.citation_key, c.token FROM works w "
+            "LEFT JOIN citation_ids c ON c.work_id = w.id WHERE w.title = ?"
         )
+
+        desktop.wait(
+            f"saved {title}", lambda: db.execute(sql, (title,)).fetchone() is not None
+        )
+        [(source, token)] = db.execute(sql, (title,)).fetchall()
+        if source != key:
+            raise AssertionError(f"Unexpected source key: {source}")
     desktop.wait("detail preview", lambda: min(desktop.pixels(1228, 118, 60, 8)) < 100)
     print(f"Registration passed: {title}")
+    return citation_id(token)
 
 
 def check_shortcuts(desktop):
@@ -97,20 +113,23 @@ def exercise(desktop):
             lambda: min(desktop.pixels(362, 194, 65, 12)) < 100,
         )
         check_shortcuts(desktop)
-        register(desktop, *first)
+        ridge = register(desktop, *first)
         cancel_trash(desktop)
         desktop.click(1535, 91)  # New reference
-        register(desktop, *second)
+        forest = register(desktop, *second)
+        if ridge == forest:
+            raise AssertionError("Distinct references share a citation ID")
 
     with desktop.start(path=desktop.db):
-        sort_titles(desktop)
+        sort_titles(desktop, ridge, forest)
         # Two distinct queries and keys prevent a stale clipboard from passing.
-        search_and_copy(desktop, *first)
-        search_and_copy(desktop, *second)
+        search_and_copy(desktop, first[0], ridge)
+        search_and_copy(desktop, second[0], forest)
         save_view(desktop, second[0])
 
     with desktop.start(path=desktop.db):
-        reopen_view(desktop, first[1], second[1])
+        reopen_view(desktop, ridge, forest)
+    return ridge, forest
 
 
 @contextmanager
@@ -348,11 +367,11 @@ def run(binary, suite):
         desktop.key("alt+m")  # Give the app and each dialog the full 1600x890.
         if suite == "library":
             # Keep the saved view, export registration and restore in one DB.
-            exercise(desktop)
-            exercise_projects(desktop)
+            ridge, forest = exercise(desktop)
+            exercise_projects(desktop, ridge, forest)
             exercise_output(desktop)
             exercise_sidebar(desktop)
-            exercise_writing(desktop)
+            exercise_writing(desktop, ridge)
             exercise_recovery(desktop)
             exercise_updates(desktop)
         else:

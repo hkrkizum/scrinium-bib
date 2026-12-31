@@ -81,7 +81,7 @@ def manager(desktop, main):
     desktop.wait("formatted preview", lambda: preview_enabled(desktop))
 
 
-def save(desktop):
+def save(desktop, ridge):
     path = desktop.db.with_name("library.toml")
 
     def entry():
@@ -97,7 +97,7 @@ def save(desktop):
     desktop.wait("initial first row", lambda: dark(desktop, 500, 255, 42, 17))
     desktop.click(540, 265)
     desktop.key("ctrl+c")
-    desktop.wait("initial selection", lambda: desktop.clipboard() == "ridge")
+    desktop.wait("initial selection", lambda: desktop.clipboard() == ridge)
     desktop.click(1260, 31)
     desktop.wait("output toolbar", lambda: dark(desktop, 1248, 166, 95, 20))
     desktop.click(1260, 171)
@@ -170,7 +170,7 @@ def save(desktop):
         raise AssertionError("Native close lost the last page edit")
 
 
-def reopen(desktop, *, track=False):
+def reopen(desktop, ridge, *, track=False):
     desktop.copy("waiting")
     main = desktop.window()
     desktop.open_style_manager()
@@ -204,7 +204,7 @@ def reopen(desktop, *, track=False):
     desktop.click(1282, 863)
     wait_for_control(desktop, "CSL JSON review", export_button)
     desktop.click(508, 593)
-    desktop.wait("Quarto citation", lambda: desktop.clipboard() == "[@ridge]")
+    desktop.wait("Quarto citation", lambda: desktop.clipboard() == f"[@{ridge}]")
     if track:
         desktop.click(658, 594)  # Opt into following the saved manuscript.
     desktop.click(993, 594)
@@ -214,7 +214,7 @@ def reopen(desktop, *, track=False):
             "local export registration",
             lambda: list((desktop.config.parent / "exports").glob("*.json")),
         )
-    expected = [{"id": "ridge", "type": "article-journal", "title": "alpine"}]
+    expected = [{"id": ridge, "type": "article-journal", "title": "alpine"}]
     before = dest.read_bytes()
     if json.loads(before) != expected:
         raise AssertionError("Incorrect bibliography or leaked locator")
@@ -247,7 +247,7 @@ def reopen(desktop, *, track=False):
     print("Manuscript, saved page and Quarto export passed")
 
 
-def transfer_list(desktop):
+def transfer_list(desktop, ridge):
     """Review a list with two sites and add its one work to a new project."""
     target = desktop.db.with_name(
         "citation-list-transfer-with-a-wrapped-bibliography-path.json"
@@ -268,7 +268,7 @@ def transfer_list(desktop):
 
     def selected():
         desktop.key("ctrl+f", "Down", "ctrl+c")
-        return desktop.clipboard() == "ridge"
+        return desktop.clipboard() == ridge
 
     desktop.wait("first library record", selected)
     desktop.click(1260, 31)
@@ -334,10 +334,10 @@ def transfer_list(desktop):
     print("Citation list editor, repeated site and project transfer passed")
 
 
-def exercise_writing(desktop):
+def exercise_writing(desktop, ridge):
     with desktop.start(path=desktop.db):
-        save(desktop)
+        save(desktop, ridge)
     with desktop.start(path=desktop.db):
-        reopen(desktop, track=True)
+        reopen(desktop, ridge, track=True)
     with desktop.start(path=desktop.db):
-        transfer_list(desktop)
+        transfer_list(desktop, ridge)

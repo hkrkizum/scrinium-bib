@@ -9,14 +9,18 @@ from pathlib import Path
 
 
 def records(path):
+    from test_library_e2e import citation_id
+
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
         if db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
             raise AssertionError(f"Integrity check failed: {path.name}")
         if db.execute("PRAGMA foreign_key_check").fetchall():
             raise AssertionError(f"Invalid foreign keys: {path.name}")
-        return db.execute(
-            "SELECT title, citation_key FROM works ORDER BY id"
-        ).fetchall()
+        rows = db.execute(
+            "SELECT w.title, w.citation_key, c.token FROM works w "
+            "LEFT JOIN citation_ids c ON c.work_id = w.id ORDER BY w.id"
+        )
+        return [(title, key, citation_id(token)) for title, key, token in rows]
 
 
 def open_backup(desktop):
@@ -176,7 +180,7 @@ def exercise_recovery(desktop):
         def copy_first_reference():
             desktop.click(540, 266)
             desktop.key("ctrl+c")
-            return desktop.clipboard() == expected[0][1]
+            return desktop.clipboard() == expected[0][2]
 
         desktop.wait("first citation key from recovered library", copy_first_reference)
     original = desktop.db
@@ -190,9 +194,9 @@ def exercise_recovery(desktop):
         if (restored / "library.sqlite3.files" / attachment).read_bytes() != pdf:
             raise AssertionError("Recovered PDF differs")
         with desktop.start(path=recovered):
-            reopen_view(desktop, expected[0][1], expected[1][1])
+            reopen_view(desktop, expected[0][2], expected[1][2])
         with desktop.start(path=recovered):
-            reopen(desktop)
+            reopen(desktop, expected[0][2])
         if (
             recovered.with_name("references.json").read_bytes()
             != original.with_name("references.json").read_bytes()

@@ -14,26 +14,28 @@ def pdf_active(desktop):
     return min(desktop.pixels(1113, 94, 5, 2)) < 40
 
 
-def sort_titles(desktop):
+def sort_titles(desktop, ridge, forest):
     def first(key):
         desktop.copy("pending")
         desktop.click(540, 265)
         desktop.key("ctrl+c")
         return desktop.clipboard() == key
 
-    desktop.wait("registration order", lambda: first("ridge"))
+    desktop.wait("registration order", lambda: first(ridge))
     desktop.click(1260, 31)
     desktop.wait(
         "toolbar key actions", lambda: min(desktop.pixels(1242, 381, 75, 12)) < 100
     )
     desktop.click(1260, 387)
-    desktop.wait("toolbar Quarto citation", lambda: desktop.clipboard() == "[@ridge]")
+    desktop.wait(
+        "toolbar Quarto citation", lambda: desktop.clipboard() == f"[@{ridge}]"
+    )
     desktop.right_click(540, 297)
     desktop.wait("row menu", lambda: min(desktop.pixels(551, 402, 68, 10)) < 100)
     desktop.click(610, 406)
-    desktop.wait("right-clicked key", lambda: desktop.clipboard() == "forest")
+    desktop.wait("right-clicked key", lambda: desktop.clipboard() == forest)
     desktop.key("ctrl+c")
-    desktop.wait("selected key unchanged", lambda: desktop.clipboard() == "ridge")
+    desktop.wait("selected key unchanged", lambda: desktop.clipboard() == ridge)
     desktop.wait("preview title", lambda: min(desktop.pixels(1222, 287, 46, 12)) < 100)
     desktop.right_click(1248, 292)
     desktop.wait("field menu", lambda: min(desktop.pixels(1261, 304, 102, 12)) < 100)
@@ -69,15 +71,15 @@ def sort_titles(desktop):
     desktop.click(528, 233)
     desktop.wait("title order", lambda: desktop.pixels(355, 192, 125, 19) != initial)
     desktop.click(528, 233)
-    desktop.wait("descending title", lambda: first("forest"))
+    desktop.wait("descending title", lambda: first(forest))
     desktop.key("ctrl+0")
-    desktop.wait("reset order", lambda: first("ridge"))
+    desktop.wait("reset order", lambda: first(ridge))
 
     # Both works have no year. The second rule must decide the tie.
     desktop.click(377, 233)
     desktop.shift_click(528, 233)
     desktop.shift_click(528, 233)
-    desktop.wait("secondary descending title", lambda: first("forest"))
+    desktop.wait("secondary descending title", lambda: first(forest))
     desktop.right_click(528, 233)
     desktop.wait("heading menu", lambda: min(desktop.pixels(542, 452, 90, 10)) < 100)
     desktop.click(610, 457)
@@ -85,7 +87,7 @@ def sort_titles(desktop):
     desktop.click(973, 442)  # Promote title above year
     desktop.click(806, 400)  # Reverse the first rule
     desktop.click(923, 558)
-    desktop.wait("promoted ascending title", lambda: first("ridge"))
+    desktop.wait("promoted ascending title", lambda: first(ridge))
     desktop.key("ctrl+0")
     desktop.wait(
         "registration menu", lambda: desktop.pixels(355, 192, 125, 19) == initial
