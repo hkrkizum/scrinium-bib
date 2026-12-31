@@ -118,7 +118,7 @@ run = [
 
 [tasks."compare:check"]
 depends = ["clippy:compare"]
-description = "Check both benchmarks without downloading PDFium or launching Office"
+description = "Check DOCX, PDF and inference benchmarks offline"
 run = [
   "cargo nextest run --locked --manifest-path crates/pdf-compare/Cargo.toml",
   "cargo nextest run --locked --manifest-path crates/inference-compare/Cargo.toml",

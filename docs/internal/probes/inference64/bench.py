@@ -110,6 +110,13 @@ def profile(kind, batch):
     return batch
 
 
+def sweep(cap):
+    sizes = [b for b in (1, 4, 8, 16) if b <= cap]
+    for repeat in range(1, 4):
+        for size in sizes if repeat % 2 else reversed(sizes):
+            yield repeat, size
+
+
 def agreement(left, right):
     pairs = list(zip(left, right, strict=True))
     return {
@@ -204,6 +211,35 @@ def run(args):
         q = np.asarray(vectors)
         emit(stage="query", first_ms=times[0], median_ms=statistics.median(times[1:]))
 
+        if args.sweep:
+            texts = [paper[len(paper) // 2] for paper in pdf[:16]]
+            reference = None
+            for repeat, size in sweep(args.batch):
+                stamp = time.perf_counter()
+                cpu = ref.cpu_ms(proc.pid)
+                result = np.vstack([encode(group) for group in chunks(texts, size)])
+                ms = ref.elapsed(stamp)
+                used = ref.cpu_ms(proc.pid) - cpu
+                if reference is None:
+                    reference = result
+                delta = parity(result, reference)
+                emit(
+                    stage="batch",
+                    n=len(texts),
+                    repeat=repeat,
+                    requested=size,
+                    ms=ms,
+                    cpu_ms=used,
+                    peak=ref.memory(proc.pid, "VmHWM"),
+                    **delta,
+                )
+                if delta["min_cos"] <= 0.9999:
+                    raise ValueError("inconsistent batch")
+            proc.stdin.close()
+            if proc.wait(timeout=30) != 0:
+                raise ValueError("worker failed")
+            return
+
         def timed(groups, stage):
             stamp = time.perf_counter()
             cpu = ref.cpu_ms(proc.pid)
@@ -275,6 +311,7 @@ if __name__ == "__main__":
     p.add_argument("--mixed", action="store_true")
     p.add_argument("--sample", action="store_true")
     p.add_argument("--pdf", action="store_true")
+    p.add_argument("--sweep", action="store_true", help="only compare warm batch sizes")
     p.add_argument("--save", type=Path)
     p.add_argument("--reference", type=Path)
     run(p.parse_args())

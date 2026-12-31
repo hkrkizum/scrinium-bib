@@ -45,6 +45,14 @@ class Workload(unittest.TestCase):
         with self.assertRaises(ValueError):
             bench.agreement([[1]], [])
 
+    def test_sweep_is_balanced_and_keeps_the_single_reference(self):
+        schedule = list(bench.sweep(16))
+        self.assertEqual(schedule[0], (1, 1))
+        self.assertEqual(schedule[4:8], [(2, n) for n in (16, 8, 4, 1)])
+        for width in [1, 4, 8, 16]:
+            self.assertEqual([r for r, w in schedule if w == width], [1, 2, 3])
+        self.assertEqual(list(bench.sweep(1)), [(r, 1) for r in (1, 2, 3)])
+
     def test_scope_and_tail(self):
         self.assertEqual(list(bench.chunks([1, 2, 3], 2)), [[1, 2], [3]])
         with self.assertRaises(ValueError):

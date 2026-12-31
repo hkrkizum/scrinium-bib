@@ -48,3 +48,7 @@ CARGO_TARGET_DIR を指定した場合は BIN をビルド先に合わせる。�
 - ort-dynamic は実験者が信頼する ORT 1.23.2 の共有ライブラリの絶対パスを ORT_DYLIB_PATH で指定する。Linux では libstdc++.so.6 も必要。静的版は API 1.24 を使用するため同時に有効にしない。
 - GPU は SCRINIUM_GPU_KIND で discrete（既定）または integrated を選ぶ。物理 GPU が利用できない場合は失敗とする。上限超過を事前に予測できる場合だけ小分けにする。実際の割当失敗，デバイス切断，応答停止の結果を CPU 計測と混ぜない。
 - ベクトル保存だけを比較するには，TMPDIR を実際に評価したいファイルシステムに設定し，cargo test --locked -p reference-storage --test vectors measure_vector_checkpoints -- --ignored --nocapture を実行する。DB は一時ディレクトリに作成する。
+
+### バッチ幅の単独試験
+
+前節の bench.py コマンドで --pdf，--mixed，--reference，--save を取り除き，--sweep を指定する。FP32 は --batch 16，INT8 は --batch 1。起動後，検索語 36 件を 1 件ずつ処理してから，先頭 16 論文の中央の断片を各 1 件，合計 16 件で測定する。FP32 の要求幅は 1，4，8，16 の順，逆順，正順の 3 周。実際の forward はエンジン内でさらに分割される場合がある。初回の単件出力に対する cos を毎回確認する。検索順位の判定には前節の全件試験を使う。
