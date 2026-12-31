@@ -8,6 +8,8 @@
 
 段階 0 の合成試験と段階 1A の Rust API で AT-01 を検証した。[実装状況とデータの注意点](research-results-ja.md)を参照。[段階 1B・1C](research-1bc-results-ja.md) では研究の作成と選別，独自項目，Table，Board，Matrix を実装した。[段階 2](research-2-results-ja.md) では PDF 本文の索引と検索，該当ページへの移動，Extraction と根拠の確認を実装した。[段階 3](research-3-results-ja.md) では検索記録，二段階選別，群別測定，バイアス評価，Dashboard と PRISMA 集計を実装した。[段階 4](research-4-results-ja.md) ではローカルモデルの選択，意味検索，順位統合，類似文献と研究外の候補の表示を実装した。[段階 5](research-5-results-ja.md) では PDF の一覧，文献間の関係，マップ，テーマ分類，重複候補，選別の優先順位を追加した。スキーマ 16 に移行するため，検証には新規ライブラリか複製を使う。
 
+段階 6 に進む前に，[設計レビュー](research-5-architecture-review-ja.md)で指摘した不具合の修正と[研究プロジェクトの責務の見直し](research-5-repair-plan-ja.md)を行う。
+
 ## 検証を踏まえた優先順位
 
 1. [DB の比較](research-db-ja.md)では 3 構成で同じ検索結果を再現した。初期の文献分析は SQLite と Rust で進める。DuckDB は実データに近い断片数で検索や集計に利点が出た場合に再検討する。
