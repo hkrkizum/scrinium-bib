@@ -47,10 +47,10 @@ pub(crate) fn execute(
                 name: &proposal.name,
                 members: &proposal.members,
                 label: &proposal.label,
-                revisions: &proposal.revisions,
+                revisions: &proposal.source.revisions,
             };
             proposal.model.verify(path)?;
-            lib.confirm_theme(project()?, &edit, &proposal.content)?;
+            lib.confirm_theme(project()?, &edit, &proposal.source)?;
             result.notice = Some(Notice::Assigned(edit.members.len()));
         }
         Operation::Open(ids) => result.chosen = Some(candidates(path, &ids)?),

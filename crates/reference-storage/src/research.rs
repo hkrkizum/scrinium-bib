@@ -9,7 +9,7 @@ use reference_domain::{
         ResearchProject, ResearchRow,
     },
 };
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction};
 use sha2::{Digest, Sha256};
 
 use crate::{SqliteStore, StorageError, migration::check_schema};
@@ -221,20 +221,14 @@ pub(super) fn members_in(
 
 // Hash one canonical, ordered representation per report. Do not retain the
 // abstracts in the project or confuse a new enrollment with an old one.
-pub(super) fn content(
-    db: &Connection,
-    project: ProjectId,
-    reports: &[ReportId],
-) -> Result<ContentStamps> {
+pub(super) fn content(db: &Connection, project: ProjectId) -> Result<ContentStamps> {
     let mut stamps = ContentStamps::new();
-    for page in reports.chunks(500) {
-        let marks = std::iter::repeat_n("?", page.len())
-            .collect::<Vec<_>>()
-            .join(",");
-        let mut sql = db.prepare_cached(&format!(
+    // The full set matters. Filtering by the old IDs would hide new members.
+    let mut sql = db.prepare_cached(
             "SELECT e.token, json_array(
                 e.seq, (SELECT max(id) FROM review_decisions WHERE first=e.seq),
-                w.kind, w.title, w.year, w.container_title, w.doi, d.pmid, d.abstract_text,
+                w.citation_key, w.citation_label, w.kind, w.title, w.year,
+                w.container_title, w.doi, d.pmid, d.abstract_text,
                 (SELECT json_group_array(json_array(family, given_name, organization) ORDER BY position)
                  FROM authors WHERE work_id=w.id),
                 (SELECT json_group_array(json_array(name, value, author) ORDER BY position)
@@ -243,17 +237,15 @@ pub(super) fn content(
              JOIN citation_ids c ON c.token=e.token
              JOIN works w ON w.id=c.work_id
              LEFT JOIN work_details d ON d.work_id=w.id
-             WHERE e.project_id=?1 AND e.token IN ({marks}) AND e.action!='remove'
+             WHERE e.project_id=?1 AND e.action!='remove'
                AND e.seq=(SELECT max(seq) FROM research_events WHERE project_id=?1 AND token=e.token)
                AND NOT EXISTS(SELECT 1 FROM trash WHERE work_id=w.id)"
-        )).map_err(storage)?;
-        let params = std::iter::once(project.0).chain(page.iter().map(|id| id.0));
-        let mut rows = sql.query(params_from_iter(params)).map_err(storage)?;
-        while let Some(row) = rows.next().map_err(storage)? {
-            let report = ReportId(row.get(0).map_err(storage)?);
-            let input: String = row.get(1).map_err(storage)?;
-            stamps.insert(report, Sha256::digest(input.as_bytes()).into());
-        }
+    ).map_err(storage)?;
+    let mut rows = sql.query([project.0]).map_err(storage)?;
+    while let Some(row) = rows.next().map_err(storage)? {
+        let report = ReportId(row.get(0).map_err(storage)?);
+        let input: String = row.get(1).map_err(storage)?;
+        stamps.insert(report, Sha256::digest(input.as_bytes()).into());
     }
     Ok(stamps)
 }
@@ -263,8 +255,7 @@ pub(super) fn verify_content(
     project: ProjectId,
     expected: &ContentStamps,
 ) -> Result<()> {
-    let reports = expected.keys().copied().collect::<Vec<_>>();
-    if reports.is_empty() || content(db, project, &reports)? != *expected {
+    if expected.is_empty() || content(db, project)? != *expected {
         return Err(Error::Conflict);
     }
     Ok(())

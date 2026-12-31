@@ -35,7 +35,7 @@ impl ResearchSnapshotReader for SqliteStore {
         }
         let reports = rows.iter().map(|r| r.latest.report).collect::<Vec<_>>();
         let (cells, revisions) = observations(&tx, id, &reports, &fields)?;
-        let content = content(&tx, id, &reports)?;
+        let content = content(&tx, id)?;
         let review = review_in(&tx, id)?;
         let views = views::read(&tx, id, &fields)?;
         tx.commit().map_err(storage)?;

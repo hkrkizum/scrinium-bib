@@ -131,7 +131,7 @@ impl Desk {
         if selected.is_empty() || label.is_empty() || (a.target.is_none() && name.is_empty()) {
             return self.fail(t("invalid"), cx);
         }
-        let Some((source, model)) = &self.atlas.source else {
+        let Some((ScopeStamp::Visible(source), model)) = &self.atlas.source else {
             return self.fail(t("stale"), cx);
         };
         self.run(
@@ -140,8 +140,7 @@ impl Desk {
                 name,
                 members: selected,
                 label,
-                content: source.content.clone(),
-                revisions: book.revisions.clone(),
+                source: source.clone(),
                 model: model.clone(),
             })),
             cx,

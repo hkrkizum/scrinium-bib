@@ -34,6 +34,22 @@ pub struct ProjectData {
     pub content: ContentStamps,
 }
 
+/// Inputs to a computed proposal, excluding the full text of each observation.
+/// An edit that can change the visible set invalidates the proposal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectRevision {
+    /// Owning project.
+    pub project: crate::research::ProjectId,
+    /// All active reports and their current bibliography and decisions.
+    pub content: ContentStamps,
+    /// Definitions used to interpret values and filters.
+    pub fields: Vec<Field>,
+    /// Saved layouts and their selection rules.
+    pub views: Vec<View>,
+    /// Sparse versions including cleared cells and evidence-only edits.
+    pub revisions: Revisions,
+}
+
 /// An immutable, validated project. Read access never grants permission to write.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ResearchSnapshot(ProjectData);
@@ -99,6 +115,17 @@ impl ResearchSnapshot {
             return None;
         }
         Some(Self(data))
+    }
+
+    /// Capture a revision before scheduling a potentially long computation.
+    pub fn revision(&self) -> ProjectRevision {
+        ProjectRevision {
+            project: self.project.id,
+            content: self.content.clone(),
+            fields: self.fields.clone(),
+            views: self.views.clone(),
+            revisions: self.revisions.clone(),
+        }
     }
 
     /// Project-wide PRISMA, independent of filters, grouping or page position.

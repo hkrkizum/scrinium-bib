@@ -80,7 +80,7 @@ impl WorksheetStore for SqliteStore {
         &mut self,
         project: ProjectId,
         edit: &ThemeEdit<'_>,
-        expected: Option<&reference_domain::project::ContentStamps>,
+        expected: Option<&reference_domain::project::ProjectRevision>,
     ) -> Result<Field> {
         use reference_domain::worksheet::FieldKind;
         let ThemeEdit {
@@ -95,8 +95,16 @@ impl WorksheetStore for SqliteStore {
             return Err(Error::InvalidValue);
         }
         write(self, |tx| {
-            if let Some(stamps) = expected {
-                research::verify_content(tx, project, stamps)?;
+            if let Some(input) = expected {
+                research::verify_content(tx, project, &input.content)?;
+                let reports: Vec<_> = input.content.keys().copied().collect();
+                if project != input.project
+                    || fields::read(tx, project)? != input.fields
+                    || views::read(tx, project, &input.fields)? != input.views
+                    || observations(tx, project, &reports, &input.fields)?.1 != input.revisions
+                {
+                    return Err(Error::Conflict);
+                }
             }
             let field = match field {
                 Some(f)

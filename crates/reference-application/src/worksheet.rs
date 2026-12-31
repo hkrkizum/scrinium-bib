@@ -67,7 +67,7 @@ pub trait WorksheetStore: ResearchStore {
         &mut self,
         project: ProjectId,
         edit: &ThemeEdit<'_>,
-        expected: Option<&reference_domain::project::ContentStamps>,
+        expected: Option<&reference_domain::project::ProjectRevision>,
     ) -> Result<Field, ResearchError<Self::Error>>;
     /// Change one value after checking membership, definition and observed cell.
     fn set_cell(
@@ -194,12 +194,14 @@ impl<S: WorksheetStore> Library<S> {
         &mut self,
         project: ProjectId,
         edit: &ThemeEdit<'_>,
-        expected: &reference_domain::project::ContentStamps,
+        expected: &reference_domain::project::ProjectRevision,
     ) -> Result<Field, ResearchError<S::Error>> {
-        if edit
-            .members
-            .iter()
-            .any(|m| m.project != project || !expected.contains_key(&m.report))
+        if expected.project != project
+            || *edit.revisions != expected.revisions
+            || edit
+                .members
+                .iter()
+                .any(|m| m.project != project || !expected.content.contains_key(&m.report))
         {
             return Err(ResearchError::Conflict);
         }

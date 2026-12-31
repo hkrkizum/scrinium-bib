@@ -69,7 +69,7 @@ use reference_domain::{
     project::ResearchSnapshot,
     research::{Assessment, ProjectSpec, ReportId, ResearchEvent, ResearchProject},
     review::{FullAssessment, SearchSpec},
-    worksheet::{Cell, Evidence, Field, FieldSpec, Observation, Revisions, View, ViewId, ViewSpec},
+    worksheet::{Cell, Evidence, Field, FieldSpec, Observation, View, ViewId, ViewSpec},
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -96,8 +96,7 @@ pub(crate) struct Proposal {
     pub name: String,
     pub members: Vec<ResearchEvent>,
     pub label: String,
-    pub revisions: Revisions,
-    pub content: reference_domain::project::ContentStamps,
+    pub source: reference_domain::project::ProjectRevision,
     pub model: ModelSelection,
 }
 

@@ -443,19 +443,79 @@ fn proposals_require_unchanged_inputs_even_when_only_one_member_is_labelled() ->
         revisions: &before.revisions,
     };
     assert!(matches!(
-        library.confirm_theme(id, &request, &before.content),
+        library.confirm_theme(id, &request, &before.revision()),
         Err(ResearchError::Conflict)
     ));
     assert!(library.research_fields(id)?.is_empty());
     let fresh = library.research_snapshot(id)?;
-    assert!(
-        library
-            .confirm_theme(id, &request, &Default::default())
-            .is_err()
-    );
-    let mut unrelated = fresh.content.clone();
-    unrelated.remove(&member.report);
+    let mut empty = fresh.revision();
+    empty.content.clear();
+    assert!(library.confirm_theme(id, &request, &empty).is_err());
+    let mut unrelated = fresh.revision();
+    unrelated.content.remove(&member.report);
     assert!(library.confirm_theme(id, &request, &unrelated).is_err());
-    library.confirm_theme(id, &request, &fresh.content)?;
+    library.confirm_theme(id, &request, &fresh.revision())?;
+    Ok(())
+}
+
+#[test]
+fn a_new_report_or_changed_view_invalidates_a_computed_theme() -> TestResult {
+    use reference_application::ThemeEdit;
+    for change in ["member", "view", "label", "value"] {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("library");
+        let mut lib = Library::new(SqliteStore::open(&path)?);
+        let ids = seed(&mut lib)?;
+        let id = lib
+            .start_research_project(
+                project("Study")?,
+                &ids[..2],
+                &[FieldSpec::new("Note", FieldKind::Text)],
+                &[ViewSpec::new("Evidence", ViewKind::Themes)],
+            )?
+            .id;
+        let before = lib.research_snapshot(id)?;
+        let request = ThemeEdit {
+            field: None,
+            name: "Proposed",
+            members: std::slice::from_ref(&before.rows[0].latest),
+            label: "Topic",
+            revisions: &before.revisions,
+        };
+        let mut other = Library::new(SqliteStore::open_existing(&path)?);
+        match change {
+            "member" => {
+                other.add_reports(id, &ids[2..3])?;
+            }
+            "label" => {
+                let work = other
+                    .list()?
+                    .into_iter()
+                    .find(|w| w.id == before.rows[1].work)
+                    .ok_or("work")?;
+                other.edit_labeled(&work, &work.bibliography, "Renamed-Literature")?;
+            }
+            "view" => {
+                let old = &before.views[0];
+                let mut spec = old.spec.clone();
+                spec.filter = "Updated".into();
+                other.save_research_view(id, Some(old), spec)?;
+            }
+            _ => other.set_research_cell(
+                &before.rows[1].latest,
+                &before.fields[0],
+                &Default::default(),
+                Cell::Value("Updated".into()),
+            )?,
+        }
+        assert!(
+            matches!(
+                lib.confirm_theme(id, &request, &before.revision()),
+                Err(ResearchError::Conflict)
+            ),
+            "accepted stale {change}"
+        );
+        assert_eq!(lib.research_fields(id)?.len(), 1);
+    }
     Ok(())
 }

@@ -70,9 +70,8 @@ impl ModelSelection {
 }
 
 use reference_domain::{
-    project::{ContentStamps, ResearchSnapshot},
+    project::{ContentStamps, ProjectRevision, ResearchSnapshot},
     research::ProjectId,
-    worksheet::{Field, Revisions, View},
 };
 
 pub(crate) fn snapshot(path: &Path, project: ProjectId) -> Result<ResearchSnapshot, Failure> {
@@ -82,29 +81,26 @@ pub(crate) fn snapshot(path: &Path, project: ProjectId) -> Result<ResearchSnapsh
 
 /// Capture inputs without retaining a second copy of abstracts or cell text.
 #[derive(PartialEq, Eq)]
-pub(crate) struct ScopeStamp {
-    project: ProjectId,
-    pub content: ContentStamps,
-    view: Option<(Vec<Field>, Vec<View>, Revisions)>,
+pub(crate) enum ScopeStamp {
+    Reports(ProjectId, ContentStamps),
+    Visible(ProjectRevision),
 }
 
 impl ScopeStamp {
     pub(crate) fn capture(book: &ResearchSnapshot, visible: bool) -> Self {
-        Self {
-            project: book.project.id,
-            content: book.content.clone(),
-            view: visible.then(|| {
-                (
-                    book.fields.clone(),
-                    book.views.clone(),
-                    book.revisions.clone(),
-                )
-            }),
+        if visible {
+            Self::Visible(book.revision())
+        } else {
+            Self::Reports(book.project.id, book.content.clone())
         }
     }
     pub(crate) fn verify(&self, path: &Path) -> Result<(), Failure> {
-        let current = snapshot(path, self.project)?;
-        if *self == Self::capture(&current, self.view.is_some()) {
+        let project = match self {
+            Self::Reports(id, _) => *id,
+            Self::Visible(rev) => rev.project,
+        };
+        let current = snapshot(path, project)?;
+        if *self == Self::capture(&current, matches!(self, Self::Visible(_))) {
             Ok(())
         } else {
             Err(Failure::Stale)
