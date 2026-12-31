@@ -190,3 +190,9 @@ fn width_and_labels_are_consistent_for_accessions_and_explicit_pmids() -> Result
     }
     Ok(())
 }
+
+#[test]
+fn multiple_record_containers_must_not_silently_discard_references() {
+    let xml = b"<xml><records><record><title>First</title></record></records><records><record><title>Second</title></record></records></xml>";
+    assert_eq!(parse(Format::EndNoteXml, xml), Err(ParseError::Malformed));
+}
