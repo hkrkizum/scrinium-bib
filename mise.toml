@@ -318,6 +318,7 @@ run = [
   "python3 -B tests/test_ui_catalogs.py",
   "python3 -B tests/test_desktop_boundaries.py",
   "python3 -B tests/test_e2e_runner.py",
+  "python3 -B tests/test_semantic_worker.py",
   "python3 -B tests/test_documentation.py",
 ]
 
@@ -444,15 +445,15 @@ run         = "nu --no-config-file scripts/dist.nu linux"
 
 [tasks."fmt:python"]
 hide = true
-run  = "ruff format --no-cache --check tests scripts crates/scrinium-bib/notices.py crates/pdf-compare crates/docx-compare"
+run  = "ruff format --no-cache --check tests scripts crates/scrinium-bib/notices.py crates/scrinium-bib/embedding.py crates/pdf-compare crates/docx-compare"
 
 [tasks."fmt-write:python"]
 hide = true
-run  = "ruff format --no-cache tests scripts crates/scrinium-bib/notices.py crates/pdf-compare crates/docx-compare"
+run  = "ruff format --no-cache tests scripts crates/scrinium-bib/notices.py crates/scrinium-bib/embedding.py crates/pdf-compare crates/docx-compare"
 
 [tasks."lint:python"]
 hide = true
-run  = "ruff check --no-cache tests scripts crates/scrinium-bib/notices.py crates/pdf-compare crates/docx-compare"
+run  = "ruff check --no-cache tests scripts crates/scrinium-bib/notices.py crates/scrinium-bib/embedding.py crates/pdf-compare crates/docx-compare"
 
 [tasks.PR]
 description = "Check a branch and open a GitHub pull request"
