@@ -4,6 +4,7 @@ pub mod citation_sites;
 mod kind;
 pub mod public_link;
 pub mod reconcile;
+pub mod research;
 
 pub use crate::kind::{ReferenceKind, field_name_ja, metadata_keys};
 

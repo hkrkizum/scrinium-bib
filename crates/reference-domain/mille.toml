@@ -42,3 +42,11 @@ external_allow  = []
 external_mode   = "opt-in"
 name            = "reconcile"
 paths           = ["src/reconcile.rs"]
+
+[[layers]]
+allow           = ["root"]
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "research"
+paths           = ["src/research.rs"]

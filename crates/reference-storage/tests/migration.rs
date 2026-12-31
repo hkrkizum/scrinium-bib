@@ -6,7 +6,7 @@ use reference_storage::SqliteStore;
 use rusqlite::Connection;
 
 const APP_ID: i32 = i32::from_be_bytes(*b"SBIB");
-const CURRENT_VERSION: i32 = 9;
+const CURRENT_VERSION: i32 = 10;
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 fn version(db: &Connection) -> rusqlite::Result<i32> {
@@ -640,7 +640,7 @@ fn v8_issues_one_public_id_per_work_without_rewriting_source_keys() -> TestResul
     drop(db);
     let store = SqliteStore::open(&path)?;
     let db = Connection::open(&path)?;
-    assert_eq!(version(&db)?, 9);
+    assert_eq!(version(&db)?, CURRENT_VERSION);
     let first: Vec<u8> =
         db.query_row("SELECT token FROM citation_ids WHERE work_id=1", [], |r| {
             r.get(0)
@@ -686,6 +686,77 @@ fn v8_issues_one_public_id_per_work_without_rewriting_source_keys() -> TestResul
         db.query_row("SELECT citation_key FROM works WHERE id=1", [], |r| r
             .get::<_, String>(0))?,
         "\u{5c71}\u{7530}2024"
+    );
+    Ok(())
+}
+
+fn version_nine(path: &Path) -> TestResult<Connection> {
+    let db = Connection::open(path)?;
+    for script in [
+        include_str!("../src/schema.sql"),
+        include_str!("../src/labels.sql"),
+        include_str!("../src/trash.sql"),
+        include_str!("../src/work_details.sql"),
+        include_str!("../src/work_metadata.sql"),
+        include_str!("../src/search_index.sql"),
+        include_str!("../src/attachments.sql"),
+        include_str!("../src/transfer.sql"),
+        include_str!("../src/citation_ids.sql"),
+    ] {
+        db.execute_batch(script)?;
+    }
+    db.pragma_update(None, "application_id", APP_ID)?;
+    db.pragma_update(None, "user_version", 9)?;
+    db.execute(
+        "INSERT INTO works(citation_key,kind,title) VALUES ('trial','book','Trial')",
+        [],
+    )?;
+    Ok(db)
+}
+
+#[test]
+fn v9_retains_public_ids_and_backs_up_before_installing_research() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite");
+    let db = version_nine(&path)?;
+    let token = |db: &Connection| {
+        db.query_row(
+            "SELECT token FROM citation_ids WHERE work_id=1",
+            [],
+            |row| row.get::<_, Vec<u8>>(0),
+        )
+    };
+    let original = token(&db)?;
+    drop(db);
+    drop(SqliteStore::open_existing(&path)?);
+    let db = Connection::open(&path)?;
+    assert_eq!(version(&db)?, 10);
+    assert_eq!(token(&db)?, original);
+    assert!(!db.prepare("SELECT 1 FROM research_projects")?.exists([])?);
+    let previous = Connection::open(dir.path().join("library.sqlite.v9.sqlite3"))?;
+    assert_eq!(version(&previous)?, 9);
+    assert_eq!(token(&previous)?, original);
+    assert!(previous.prepare("SELECT 1 FROM research_projects").is_err());
+    db.execute("DROP TABLE research_events", [])?;
+    assert!(matches!(
+        SqliteStore::open_existing(&path),
+        Err(reference_storage::StorageError::UnsupportedSchema(10))
+    ));
+    Ok(())
+}
+
+#[test]
+fn v9_does_not_replace_foreign_research_tables() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite");
+    let db = version_nine(&path)?;
+    db.execute_batch("CREATE TABLE research_events(id); INSERT INTO research_events VALUES (42);")?;
+    assert!(SqliteStore::open_existing(&path).is_err());
+    assert_eq!(version(&db)?, 9);
+    assert!(db.prepare("SELECT 1 FROM research_projects").is_err());
+    assert!(
+        db.prepare("SELECT 1 FROM research_events WHERE id=42")?
+            .exists([])?
     );
     Ok(())
 }
