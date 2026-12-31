@@ -22,7 +22,7 @@ pub(crate) struct Target {
     pub(crate) name: String,
     pub(crate) path: PathBuf,
     identity: String,
-    dictionary: PathBuf,
+    pub(super) dictionary: PathBuf,
 }
 
 impl Target {
@@ -203,6 +203,9 @@ mod tests {
         }))?;
         let mut target = Target::new(db.clone(), project.clone()).ok_or("project")?;
         target.dictionary = folder.path().join("journals.toml");
+        let observe =
+            || super::super::LibraryStamp::read(&target).map_err(|_| "observation failed");
+        let initial = observe()?;
         let keys = BTreeSet::from(["Alpha".into()]);
         let before = target.resolve(&project, &keys)?;
         std::fs::write(
@@ -219,6 +222,8 @@ iso=""
 custom=""
 "#,
         )?;
+        let created = observe()?;
+        assert!(initial != created);
         let after = target.resolve(&project, &keys)?;
         assert_ne!(before.works, after.works);
         let output = after
@@ -233,6 +238,12 @@ custom=""
                 .iter()
                 .any(|f| f.name == "journal-abbreviation" && f.value == "Sample J")
         );
+        let edited = std::fs::read_to_string(&target.dictionary)?.replace("Sample J", "Sample Rev");
+        std::fs::write(&target.dictionary, edited)?;
+        let changed = observe()?;
+        assert!(created != changed);
+        std::fs::remove_file(&target.dictionary)?;
+        assert!(changed != observe()?);
         let source = SqliteStore::read_selection(&db, &[ReferenceId(1)])?.remove(0);
         assert!(source.bibliography.metadata.is_empty());
         Ok(())
