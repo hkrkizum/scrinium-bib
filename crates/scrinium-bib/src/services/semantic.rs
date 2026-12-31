@@ -220,7 +220,7 @@ impl Candidates {
         stop: &AtomicBool,
     ) -> Result<Vec<Found>, Failure> {
         let db = (!self.positions.is_empty())
-            .then(|| SqliteStore::open_existing(path))
+            .then(|| SqliteStore::reader(path))
             .transpose()?;
         let sources: std::collections::HashMap<_, _> = files
             .iter()

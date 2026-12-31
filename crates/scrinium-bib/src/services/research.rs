@@ -30,8 +30,13 @@ pub(crate) fn assess(
     member: &ResearchEvent,
     action: Assess,
 ) -> Result<Outcome<Appraisals>, Failure> {
-    let mut db = SqliteStore::open_existing(path).map_err(|_| Failure::Storage)?;
     let saved = !matches!(action, Assess::Read);
+    let mut db = if saved {
+        SqliteStore::open_existing(path)
+    } else {
+        SqliteStore::reader(path)
+    }
+    .map_err(|_| Failure::Storage)?;
     match action {
         Assess::Read => (),
         Assess::Save(data) => {
@@ -75,7 +80,7 @@ use reference_domain::{
 };
 
 pub(crate) fn snapshot(path: &Path, project: ProjectId) -> Result<ResearchSnapshot, Failure> {
-    let db = SqliteStore::open_existing(path).map_err(|_| Failure::Storage)?;
+    let db = SqliteStore::reader(path).map_err(|_| Failure::Storage)?;
     Ok(reference_application::Library::new(db).research_snapshot(project)?)
 }
 

@@ -235,12 +235,12 @@ pub(crate) fn load(
     {
         return Err(Failure::Stale);
     }
-    let db = SqliteStore::open_existing(path).map_err(|_| Failure::Storage)?;
+    let db = SqliteStore::reader(path).map_err(|_| Failure::Storage)?;
     let sources = db
         .pdf_attachments(Some(&[work]))
         .map_err(|_| Failure::Storage)?;
     let evidence = if let Some(event) = member {
-        Library::new(SqliteStore::open_existing(path).map_err(|_| Failure::Storage)?)
+        Library::new(SqliteStore::reader(path).map_err(|_| Failure::Storage)?)
             .research_evidence(event)?
     } else {
         vec![]

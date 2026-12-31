@@ -137,7 +137,7 @@ pub(super) fn visit(
         return Ok(Vec::new());
     }
     if source == Corpus::Pages {
-        let db = SqliteStore::open_existing(path)?;
+        let db = SqliteStore::reader(path)?;
         let mut batch = Vec::with_capacity(BATCH);
         let files = db
             .visit_pdf_pages(ids, stop, |page| {

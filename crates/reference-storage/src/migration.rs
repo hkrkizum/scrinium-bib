@@ -137,6 +137,18 @@ fn validate(db: &Connection, version: i32) -> Result<bool> {
     Ok(missing)
 }
 
+pub(super) fn check_reader(db: &Connection) -> Result<()> {
+    let (app, version): (i32, i32) = db.query_row(
+        "SELECT application_id, user_version FROM pragma_application_id, pragma_user_version",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if app != APPLICATION_ID || version != SCHEMA_VERSION {
+        return Err(StorageError::UnsupportedSchema(version));
+    }
+    Ok(())
+}
+
 // A preview must not repair or migrate the source, even temporarily.
 pub(super) fn check_preview(tx: &Transaction<'_>) -> Result<()> {
     let version = tx.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))?;

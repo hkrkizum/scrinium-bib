@@ -29,7 +29,13 @@ pub(crate) fn execute(
     mut active: Option<ProjectId>,
     action: Operation,
 ) -> Result<Outcome<Response>, Failure> {
-    let mut lib = Library::new(SqliteStore::open_existing(path).map_err(|_| Failure::Storage)?);
+    let connection = match &action {
+        Operation::Select | Operation::Open(_) | Operation::History(_) | Operation::Past => {
+            SqliteStore::reader(path)
+        }
+        _ => SqliteStore::open_existing(path),
+    };
+    let mut lib = Library::new(connection.map_err(|_| Failure::Storage)?);
     let mut result = Loaded::default();
     let mut reload_sources = None;
     let project = || active.ok_or(Failure::Stale);

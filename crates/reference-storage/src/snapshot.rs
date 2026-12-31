@@ -66,6 +66,32 @@ mod tests {
     use rusqlite::functions::FunctionFlags;
 
     #[test]
+    fn research_reader_never_reserves_a_writer_or_migrates()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("book");
+        let mut db = SqliteStore::open(&path)?;
+        for mode in ["delete", "wal"] {
+            db.db.pragma_update(None, "journal_mode", mode)?;
+            let guard = db
+                .db
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let reader = SqliteStore::reader(&path)?;
+            assert!(reader.db.is_readonly(rusqlite::MAIN_DB)?);
+            assert!(Library::new(reader).research_projects()?.is_empty());
+            drop(guard);
+        }
+        db.db.pragma_update(None, "user_version", 1)?;
+        assert!(SqliteStore::reader(&path).is_err());
+        assert_eq!(
+            db.db
+                .pragma_query_value(None, "user_version", |r| r.get::<_, i32>(0))?,
+            1
+        );
+        Ok(())
+    }
+
+    #[test]
     fn writer_committing_during_a_read_cannot_mix_layout_and_observations()
     -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempfile::tempdir()?;

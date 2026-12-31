@@ -79,6 +79,13 @@ impl SqliteStore {
         Self::selection_reader(path)?.available_references(ids)
     }
 
+    /// Open a current library without running startup recovery or competing for a writer.
+    pub fn reader(path: &Path) -> Result<Self> {
+        let db = Self::selection_reader(path)?;
+        crate::migration::check_reader(&db.db)?;
+        Ok(db)
+    }
+
     fn selection_reader(path: &Path) -> Result<Self> {
         let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         db.pragma_update(None, "trusted_schema", false)?;

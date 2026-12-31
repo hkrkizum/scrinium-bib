@@ -163,7 +163,7 @@ pub(crate) fn prepare(
     m.validate()?;
     let mut pages = 0;
     if pdf {
-        let db = reference_storage::SqliteStore::open_existing(path)?;
+        let db = reference_storage::SqliteStore::reader(path)?;
         db.visit_pdf_pages(ids, stop, |page| {
             pages += corpus::fragments(&page.quote, width(m)).len();
             Ok::<_, Failure>(())

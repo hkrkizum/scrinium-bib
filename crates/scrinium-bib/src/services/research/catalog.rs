@@ -30,7 +30,7 @@ fn concise(value: &str) -> String {
 pub(crate) fn load(path: &Path, slice: &[(ReferenceId, ReportId)]) -> Option<Vec<Card>> {
     let ids: Vec<_> = slice.iter().map(|&(id, _)| id).collect();
     let papers = SqliteStore::read_selection(path, &ids).ok()?;
-    let db = SqliteStore::open_existing(path).ok()?;
+    let db = SqliteStore::reader(path).ok()?;
     let attachments = db.pdf_attachments(Some(&ids)).ok()?;
     papers
         .into_iter()
@@ -72,7 +72,7 @@ pub(crate) fn thumbnail(
     work: ReferenceId,
     attachment: i64,
 ) -> Option<(Vec<u8>, String)> {
-    let db = SqliteStore::open_existing(path).ok()?;
+    let db = SqliteStore::reader(path).ok()?;
     let source = db.pdf_source(attachment).ok()?;
     if source.attachment.work_id != work {
         return None;

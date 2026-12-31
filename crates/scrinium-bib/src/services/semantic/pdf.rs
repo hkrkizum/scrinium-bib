@@ -81,7 +81,7 @@ pub(crate) fn literal(
     limit: usize,
     stop: &AtomicBool,
 ) -> Result<PdfMatches, Failure> {
-    let db = SqliteStore::open_existing(path)?;
+    let db = SqliteStore::reader(path)?;
     let mut output = db
         .search_pdf_with_coverage(term, ids, limit, stop)?
         .ok_or(Failure::Stopped)?;
