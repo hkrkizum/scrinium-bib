@@ -50,3 +50,11 @@ external_allow  = []
 external_mode   = "opt-in"
 name            = "research"
 paths           = ["src/research.rs"]
+
+[[layers]]
+allow           = ["public_link", "research", "root"]
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "worksheet"
+paths           = ["src/worksheet.rs"]

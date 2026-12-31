@@ -1,0 +1,419 @@
+//! Typed, project-specific observations. Layouts contain no copies of the data.
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, BTreeSet},
+};
+
+use crate::{
+    citation_token,
+    public_link::has_credentials,
+    research::{Decision, ProjectId, ReportId, ResearchAction, ResearchRow},
+};
+
+/// Stable field identity. New project templates address fields by zero-based index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FieldId(pub i64);
+
+/// Stable saved layout identity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ViewId(pub i64);
+
+/// Explicit unknowns are observations, distinct from a cleared cell and a zero.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Cell {
+    /// No observation has been entered or the observation was cleared.
+    #[default]
+    Empty,
+    /// An applicable measurement was not reported.
+    Missing,
+    /// The question does not apply to this report.
+    NotApplicable,
+    /// The original representation, checked against its field.
+    Value(String),
+}
+
+/// Sparse values for one research project. An absent key denotes an empty cell.
+pub type Cells = BTreeMap<(ReportId, FieldId), Cell>;
+
+/// Rules for editing and comparing nonempty values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FieldKind {
+    /// Free text, including line breaks.
+    Text,
+    /// A finite decimal or scientific notation.
+    Number,
+    /// One of the declared labels.
+    Single,
+    /// Comma-delimited distinct labels.
+    Multiple,
+    /// Gregorian calendar date in YYYY-MM-DD form.
+    Date,
+    /// A literal true or false.
+    Check,
+    /// An HTTP(S) link without apparent credentials.
+    Url,
+    /// The public citation ID of a work in this library.
+    Reference,
+}
+
+/// User-editable field metadata.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FieldSpec {
+    /// Unique display name within the project.
+    pub name: String,
+    /// Rules for stored values.
+    pub kind: FieldKind,
+    /// Optional display unit. Changes never rescale observations.
+    pub unit: String,
+    /// Allowed labels for a choice field, in user order.
+    pub choices: Vec<String>,
+    /// Optional multiline guidance.
+    pub description: String,
+    /// Default ordering, with creation order breaking ties.
+    pub position: u32,
+    /// Omit this field from every layout without discarding its values.
+    pub hidden: bool,
+}
+
+/// A persisted field and its concurrency token.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Field {
+    /// Owning project.
+    pub project: ProjectId,
+    /// Stable identity, independent of names and positions.
+    pub id: FieldId,
+    /// Saved definition.
+    pub spec: FieldSpec,
+    /// Version of the definition, independent of changes to cells.
+    pub revision: i64,
+}
+
+fn short(value: &str) -> bool {
+    value.len() <= 512 && value == value.trim() && !value.chars().any(char::is_control)
+}
+
+fn text(value: &str) -> bool {
+    value.len() <= 16_384
+        && !value
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+}
+
+fn date(value: &str) -> bool {
+    let s = value.as_bytes();
+    if s.len() != 10
+        || s[4] != b'-'
+        || s[7] != b'-'
+        || !s
+            .iter()
+            .enumerate()
+            .all(|(i, c)| matches!(i, 4 | 7) || c.is_ascii_digit())
+    {
+        return false;
+    }
+    let digits = |part: &[u8]| part.iter().fold(0u32, |n, d| n * 10 + u32::from(d - b'0'));
+    let year = digits(&s[..4]);
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let days = match digits(&s[5..7]) {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        _ => return false,
+    };
+    year > 0 && (1..=days).contains(&digits(&s[8..]))
+}
+
+fn url(value: &str) -> bool {
+    let Some((scheme, rest)) = value.split_once("://") else {
+        return false;
+    };
+    if !(scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http"))
+        || value.contains(['\\', '<', '>', '"'])
+        || value.chars().any(char::is_whitespace)
+        || has_credentials(value)
+    {
+        return false;
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.starts_with('[') {
+        return authority.parse::<std::net::SocketAddrV6>().is_ok()
+            || authority
+                .strip_prefix('[')
+                .and_then(|s| s.strip_suffix(']'))
+                .is_some_and(|s| s.parse::<std::net::Ipv6Addr>().is_ok());
+    }
+    let host = match authority.split_once(':') {
+        Some((name, port)) if port.parse::<u16>().is_ok() => name,
+        Some(_) => return false,
+        None => authority,
+    };
+    host.trim_end_matches('.').split('.').all(|part| {
+        !part.is_empty()
+            && !part.starts_with('-')
+            && !part.ends_with('-')
+            && part.chars().all(|c| c.is_alphanumeric() || c == '-')
+    })
+}
+
+impl FieldSpec {
+    /// Start a visible field. Supply choices before saving a selection field.
+    pub fn new(name: &str, kind: FieldKind) -> Self {
+        Self {
+            name: name.trim().into(),
+            kind,
+            unit: String::new(),
+            choices: Vec::new(),
+            description: String::new(),
+            position: 0,
+            hidden: false,
+        }
+    }
+
+    /// Check names, label syntax and type-specific options.
+    pub fn is_valid(&self) -> bool {
+        let selection = matches!(self.kind, FieldKind::Single | FieldKind::Multiple);
+        let mut labels = BTreeSet::new();
+        !self.name.is_empty()
+            && short(&self.name)
+            && short(&self.unit)
+            && text(&self.description)
+            && selection == !self.choices.is_empty()
+            && self.choices.len() <= 512
+            && self.choices.iter().all(|choice| {
+                !choice.is_empty()
+                    && short(choice)
+                    && !choice.contains(',')
+                    && labels.insert(choice)
+            })
+    }
+
+    /// Validate the exact stored value, including conversions during type changes.
+    /// Library reference existence is checked separately within the write transaction.
+    pub fn accepts(&self, cell: &Cell) -> bool {
+        let Cell::Value(value) = cell else {
+            return true;
+        };
+        if !text(value) || value.trim().is_empty() {
+            return false;
+        }
+        match self.kind {
+            FieldKind::Text => true,
+            FieldKind::Number => value.parse::<f64>().is_ok_and(|n| {
+                // Do not silently turn an underflowing measurement into zero.
+                n.is_finite()
+                    && (n != 0.0
+                        || !value
+                            .split(['e', 'E'])
+                            .next()
+                            .unwrap_or_default()
+                            .contains(['1', '2', '3', '4', '5', '6', '7', '8', '9']))
+            }),
+            FieldKind::Single => self.choices.contains(value),
+            FieldKind::Multiple => {
+                let mut seen = BTreeSet::new();
+                value
+                    .split(',')
+                    .map(str::trim)
+                    .all(|v| seen.insert(v) && self.choices.iter().any(|c| c == v))
+            }
+            FieldKind::Date => date(value),
+            FieldKind::Check => matches!(value.as_str(), "true" | "false"),
+            FieldKind::Url => url(value),
+            FieldKind::Reference => citation_token(value).is_some(),
+        }
+    }
+}
+
+/// One source of values shared by layouts, filters and sort keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Column {
+    /// Current library title.
+    Title,
+    /// Current publication year.
+    Year,
+    /// Project-local screening decision.
+    Decision,
+    /// Value entered for a field.
+    Field(FieldId),
+}
+
+impl Column {
+    /// Canonical text used for substring filtering and grouping.
+    pub fn display(self, row: &ResearchRow, cells: &Cells) -> String {
+        match self {
+            Self::Title => row.title.clone(),
+            Self::Year => row.year.map(|y| y.to_string()).unwrap_or_default(),
+            Self::Decision => match &row.latest.action {
+                ResearchAction::Joined => "unreviewed",
+                ResearchAction::Removed => "removed",
+                ResearchAction::Screened(a) => match a.decision() {
+                    Decision::Include => "include",
+                    Decision::Exclude => "exclude",
+                    Decision::Hold => "hold",
+                },
+            }
+            .into(),
+            Self::Field(id) => match cells.get(&(row.latest.report, id)) {
+                Some(Cell::Value(raw)) => raw.clone(),
+                Some(Cell::Missing) => "missing".into(),
+                Some(Cell::NotApplicable) => "n/a".into(),
+                _ => String::new(),
+            },
+        }
+    }
+}
+
+/// Supported worksheet layouts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ViewKind {
+    /// Editable report rows.
+    Table,
+    /// Progress groups.
+    Board,
+    /// Comparison across reports.
+    Matrix,
+    /// Overview and aggregates.
+    Dashboard,
+}
+
+/// A reusable presentation of the project's observations.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ViewSpec {
+    /// Unique layout name within one project.
+    pub name: String,
+    /// Presentation style.
+    pub kind: ViewKind,
+    /// Ordered columns with logical pixel widths. The title is mandatory.
+    pub columns: Vec<(Column, u16)>,
+    /// Case-insensitive substring of any visible cell.
+    pub filter: String,
+    /// Priority order and direction. True means descending.
+    pub sort: Vec<(Column, bool)>,
+    /// Primary grouping, applied before sort keys.
+    pub group: Option<Column>,
+}
+
+/// A persisted layout and its concurrency token.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct View {
+    /// Owning project.
+    pub project: ProjectId,
+    /// Stable layout identity.
+    pub id: ViewId,
+    /// Saved layout.
+    pub spec: ViewSpec,
+    /// Version to compare before updating or deleting.
+    pub revision: i64,
+}
+
+impl ViewSpec {
+    /// Start with the three built-in columns in their default order.
+    pub fn new(name: &str, kind: ViewKind) -> Self {
+        Self {
+            name: name.trim().into(),
+            kind,
+            columns: vec![
+                (Column::Title, 320),
+                (Column::Year, 90),
+                (Column::Decision, 130),
+            ],
+            filter: String::new(),
+            sort: Vec::new(),
+            group: None,
+        }
+    }
+
+    /// Check identity, widths and optional sort/group references in this project.
+    pub fn is_valid(&self, fields: &[Field]) -> bool {
+        let valid = |col: Column| match col {
+            Column::Field(id) => fields.iter().any(|f| f.id == id),
+            _ => true,
+        };
+        let mut columns = BTreeSet::new();
+        let mut sort = BTreeSet::new();
+        !self.name.is_empty()
+            && short(&self.name)
+            && text(&self.filter)
+            && self.columns.iter().all(|&(col, width)| {
+                valid(col) && (40..=2000).contains(&width) && columns.insert(col)
+            })
+            && columns.contains(&Column::Title)
+            && self
+                .sort
+                .iter()
+                .all(|&(col, _)| valid(col) && sort.insert(col))
+            && self.group.is_none_or(valid)
+    }
+
+    /// Apply the saved filter, grouping and multi-key order to one project's rows.
+    /// Sort the complete selection before slicing it for display.
+    pub fn apply(&self, rows: &mut Vec<ResearchRow>, fields: &[Field], cells: &Cells) {
+        let visible = |col: Column| match col {
+            Column::Field(id) => fields.iter().any(|f| f.id == id && !f.spec.hidden),
+            _ => true,
+        };
+        let filter = self.filter.trim().to_lowercase();
+        if !filter.is_empty() {
+            let columns: Vec<_> = self
+                .columns
+                .iter()
+                .map(|&(c, _)| c)
+                .filter(|&c| visible(c))
+                .collect();
+            rows.retain(|row| {
+                columns
+                    .iter()
+                    .any(|c| c.display(row, cells).to_lowercase().contains(&filter))
+            });
+        }
+        let keys: Vec<_> = self
+            .group
+            .map(|c| (c, false))
+            .into_iter()
+            .chain(self.sort.iter().copied())
+            .filter(|&(c, _)| visible(c))
+            .map(|(col, desc)| {
+                let numeric = fields
+                    .iter()
+                    .any(|f| col == Column::Field(f.id) && f.spec.kind == FieldKind::Number);
+                (col, desc, numeric)
+            })
+            .collect();
+        rows.sort_unstable_by(|a, b| {
+            for &(col, desc, numeric) in &keys {
+                let order = match col {
+                    Column::Title => a.title.cmp(&b.title),
+                    Column::Year => a.year.cmp(&b.year),
+                    Column::Decision => col.display(a, cells).cmp(&col.display(b, cells)),
+                    Column::Field(id) => compare(
+                        cells.get(&(a.latest.report, id)),
+                        cells.get(&(b.latest.report, id)),
+                        numeric,
+                    ),
+                };
+                if order != Ordering::Equal {
+                    return if desc { order.reverse() } else { order };
+                }
+            }
+            a.latest.report.cmp(&b.latest.report)
+        });
+    }
+}
+
+fn compare(a: Option<&Cell>, b: Option<&Cell>, numeric: bool) -> Ordering {
+    let rank = |v: Option<&Cell>| match v {
+        Some(Cell::Value(_)) => 0,
+        Some(Cell::Missing) => 1,
+        Some(Cell::NotApplicable) => 2,
+        _ => 3,
+    };
+    if let (Some(Cell::Value(left)), Some(Cell::Value(right))) = (a, b) {
+        if numeric && let (Ok(x), Ok(y)) = (left.parse::<f64>(), right.parse::<f64>()) {
+            return x.total_cmp(&y);
+        }
+        left.cmp(right)
+    } else {
+        rank(a).cmp(&rank(b))
+    }
+}
