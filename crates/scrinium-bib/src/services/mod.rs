@@ -3,6 +3,7 @@
 pub(crate) mod batch;
 pub(crate) mod papers;
 pub(crate) mod publishing;
+pub(crate) mod research;
 pub(crate) mod samples;
 pub(crate) mod semantic;
 pub(crate) mod snapshot;

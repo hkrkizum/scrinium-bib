@@ -2,7 +2,7 @@
 use reference_storage::SqliteStore;
 use std::path::Path;
 
-pub(super) fn seed(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
+pub(crate) fn seed(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
     use reference_application::Library;
     use reference_domain::{Author, Bibliography, ReferenceKind};
     std::fs::File::create_new(path)?;
@@ -30,7 +30,7 @@ pub(super) fn seed(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 /// The two public IDs issued to the sample records in this library.
-pub(super) fn keys(path: &Path) -> Result<[String; 2], Box<dyn std::error::Error>> {
+pub(crate) fn keys(path: &Path) -> Result<[String; 2], Box<dyn std::error::Error>> {
     use reference_domain::ReferenceId;
     let samples = SqliteStore::read_selection(path, &[ReferenceId(1), ReferenceId(2)])?;
     let [alpha, beta] = samples.as_slice() else {

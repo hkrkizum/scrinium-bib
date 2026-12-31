@@ -232,6 +232,7 @@ allow = [
   "desktop-samples",
   "desktop-batch",
   "desktop-semantic",
+  "desktop-research-service",
   "desktop-publishing",
   "desktop-worker",
   "desktop-documents",
@@ -284,6 +285,7 @@ allow = [
   "desktop-samples",
   "desktop-batch",
   "desktop-semantic",
+  "desktop-research-service",
   "desktop-publishing",
   "desktop-worker",
   "desktop-documents",
@@ -329,3 +331,16 @@ external_allow = [
 external_mode = "opt-in"
 name = "desktop-semantic"
 paths = ["src/services/semantic.rs", "src/services/semantic/**"]
+
+[[layers]]
+allow = ["desktop-contracts", "desktop-semantic"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_application",
+  "reference_domain",
+  "reference_storage",
+  "tempfile",
+]
+external_mode = "opt-in"
+name = "desktop-research-service"
+paths = ["src/services/research.rs", "src/services/research/**"]

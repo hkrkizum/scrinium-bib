@@ -9,9 +9,9 @@ use crate::{
 mod backups;
 mod classification;
 mod commands;
-use scrinium_model::{form, pagination, selection};
 #[cfg(any(debug_assertions, test))]
-mod document_samples;
+use crate::services::research::samples as document_samples;
+use scrinium_model::{form, pagination, selection};
 mod duplicates;
 mod editor_settings;
 mod feedback;
