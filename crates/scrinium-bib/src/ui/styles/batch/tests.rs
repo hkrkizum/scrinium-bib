@@ -140,8 +140,16 @@ fn frozen_batch_survives_sort_and_membership_changes_without_using_current_picks
         [a, c]
     );
     assert_eq!(manuscript.pages, ["145", ""]);
-    assert_eq!(manuscript.added, ["C"]);
-    assert_eq!(manuscript.removed, ["B"]);
+    let registered = library.list()?;
+    let public_id = |id| {
+        registered
+            .iter()
+            .find(|work| work.id == id)
+            .and_then(|work| work.citation_key.public_id())
+            .ok_or("missing public ID")
+    };
+    assert_eq!(manuscript.added, [public_id(c)?]);
+    assert_eq!(manuscript.removed, [public_id(b)?]);
     library.rename_label(&group, "Changed")?;
     assert_eq!(source.load(&path, &[]), Err("batch-changed"));
     Ok(())
