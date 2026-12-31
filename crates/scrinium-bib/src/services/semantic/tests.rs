@@ -533,7 +533,7 @@ fn hybrid_reads_only_the_winning_fragments_at_their_own_offsets() -> Test {
     };
     let files = corpus::visit(&path, Corpus::Pages, &ids, "sleep", &stop, 504, |items| {
         for item in items {
-            candidates.push(item, None, &mut Vec::new());
+            candidates.push(item, None);
         }
         Ok(())
     })?;
@@ -678,12 +678,12 @@ fn bm25_survives_reopen_tampering_text_edits_and_cjk_scope_changes() -> Test {
         let mut cached = Ranker::new(Method::Keywords, term);
         let singles = cached.singles();
         let mut cache = TermCache::open(&path)?;
-        let key = cache.key(text, singles);
+        let key = cache.block([text], singles);
         let data = Ranker::frequencies(text, singles);
         cache.save(&[(key, data)])?;
         drop(cache);
         let cache = TermCache::open(&path)?;
-        assert!(cache.fetch(&cache.key("edited", singles))?.is_none());
+        assert!(cache.fetch(&cache.block(["edited"], singles))?.is_none());
         let loaded = cache.fetch(&key)?.ok_or("missing")?;
         assert!(!cached.push_index(42, &[0, 1], false));
         for id in 0..3 {
@@ -694,5 +694,23 @@ fn bm25_survives_reopen_tampering_text_edits_and_cjk_scope_changes() -> Test {
         cached.push(5, "other", true);
         assert_eq!(ordinary.finish(&[], 10), cached.finish(&[], 10));
     }
+    Ok(())
+}
+
+#[test]
+fn bm25_blocks_bind_order_and_boundaries_and_reject_missing_rows() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("lib");
+    let _ids = seed(&path)?;
+    let cache = reference_storage::terms::TermCache::open(&path)?;
+    let key = cache.block(["a", "bc"], false);
+    assert_ne!(key, cache.block(["ab", "c"], false));
+    assert_ne!(key, cache.block(["bc", "a"], false));
+    assert_ne!(key, cache.block(["a", "bc"], true));
+    let data = [1, 0, 0, 0, 12, 0, 0, 0, 0];
+    assert_eq!(super::unpack(&data, 2), Some(vec![&data[4..5], &data[9..]]));
+    assert!(super::unpack(&data, 1).is_none());
+    assert!(super::unpack(&data[..8], 2).is_none());
+    assert!(super::unpack(&[255; 4], 1).is_none());
     Ok(())
 }

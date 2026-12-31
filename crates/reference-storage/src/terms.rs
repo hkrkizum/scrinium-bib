@@ -50,15 +50,17 @@ impl TermCache {
         Ok(Self { db, owner })
     }
 
-    /// Include the tokenizer revision, mode and exact normalized input contract.
-    pub fn key(&self, text: &str, singles: bool) -> [u8; 32] {
-        Sha256::new()
-            .chain_update(b"lexical-v1")
+    /// Hash the ordered input, preserving passage boundaries and the tokenizer revision.
+    pub fn block<'a>(&self, texts: impl IntoIterator<Item = &'a str>, singles: bool) -> [u8; 32] {
+        let mut hash = Sha256::new()
+            .chain_update(b"lexical-block-v1")
             .chain_update(self.owner.as_bytes())
-            .chain_update([u8::from(singles)])
-            .chain_update(text)
-            .finalize()
-            .into()
+            .chain_update([u8::from(singles)]);
+        for text in texts {
+            hash.update((text.len() as u64).to_le_bytes());
+            hash.update(text);
+        }
+        hash.finalize().into()
     }
 
     /// A damaged row is a cache miss, never evidence of a match.
@@ -113,7 +115,7 @@ mod tests {
         let path = dir.path().join("library");
         SqliteStore::open(&path)?;
         let mut cache = TermCache::open(&path)?;
-        let key = cache.key("test", false);
+        let key = cache.block(["test"], false);
         cache.save(&[(key, vec![1])])?;
         cache.db.execute("UPDATE terms SET data=x'02'", [])?;
         assert_eq!(cache.fetch(&key)?, None);

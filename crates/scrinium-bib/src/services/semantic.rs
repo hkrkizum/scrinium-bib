@@ -195,33 +195,21 @@ struct Candidates {
     positions: Vec<corpus::Position>,
 }
 
+// Keep the cache unit aligned with corpus::visit. Never trust a partial block.
+fn unpack(mut bytes: &[u8], count: usize) -> Option<Vec<&[u8]>> {
+    let mut rows = Vec::with_capacity(count);
+    for _ in 0..count {
+        let (n, rest) = bytes.split_first_chunk::<4>()?;
+        let (row, tail) = rest.split_at_checked(u32::from_le_bytes(*n) as usize)?;
+        rows.push(row);
+        bytes = tail;
+    }
+    bytes.is_empty().then_some(rows)
+}
+
 impl Candidates {
-    fn push(
-        &mut self,
-        mut item: Item,
-        cache: Option<&reference_storage::terms::TermCache>,
-        pending: &mut Vec<([u8; 32], Vec<u8>)>,
-    ) {
-        if !item.extra.is_empty() {
-            item.text.push(' ');
-            item.text.push_str(&item.extra);
-        }
-        let cached = cache.is_some_and(|cache| {
-            let singles = self.ranker.singles();
-            let key = cache.key(&item.text, singles);
-            if let Ok(Some(data)) = cache.fetch(&key)
-                && self.ranker.push_index(item.work.0, &data, item.direct)
-            {
-                return true;
-            }
-            let data = Ranker::frequencies(&item.text, singles);
-            let ok = self.ranker.push_index(item.work.0, &data, item.direct);
-            if ok {
-                pending.push((key, data));
-            }
-            ok
-        });
-        if !cached {
+    fn push(&mut self, item: Item, data: Option<&[u8]>) {
+        if !data.is_some_and(|bytes| self.ranker.push_index(item.work.0, bytes, item.direct)) {
             self.ranker.push(item.work.0, &item.text, item.direct);
         }
         if let Some(page) = item.page {
@@ -381,7 +369,9 @@ pub(crate) fn run(
     } else {
         reference_storage::terms::TermCache::open(path).ok()
     };
-    let files = corpus::visit(path, plan.source, &ids, &term, stop, width, |items| {
+    let mut pending = Vec::new();
+    let mut buffered = 0;
+    let files = corpus::visit(path, plan.source, &ids, &term, stop, width, |mut items| {
         if let Some(engine) = &mut dense
             && let Err(error) = engine.compare(&items, !seeds.is_empty(), |n| progress(n, total))
         {
@@ -391,23 +381,63 @@ pub(crate) fn run(
             fallback = Some(Failure::Model(error));
             dense = None;
         }
-        let mut pending = Vec::new();
-        for item in items {
+        for item in &mut items {
+            if !item.extra.is_empty() {
+                item.text.push(' ');
+                item.text.push_str(&item.extra);
+            }
+        }
+        let singles = candidates.ranker.singles();
+        let block = cache
+            .as_ref()
+            .filter(|_| items.iter().map(|item| item.text.len()).sum::<usize>() <= 1024 * 1024)
+            .map(|store| {
+                let key = store.block(items.iter().map(|item| item.text.as_str()), singles);
+                (key, store.fetch(&key).ok().flatten())
+            });
+        let rows = block
+            .as_ref()
+            .and_then(|(_, data)| unpack(data.as_deref()?, items.len()));
+        let mut output = Vec::new();
+        for (i, item) in items.into_iter().enumerate() {
             if stop.load(Ordering::Acquire) {
                 return Err(Failure::Stopped);
             }
-            candidates.push(item, cache.as_ref(), &mut pending);
+            if let Some(rows) = rows.as_ref() {
+                candidates.push(item, Some(rows[i]));
+            } else if block.is_some() {
+                let data = Ranker::frequencies(&item.text, singles);
+                output.extend_from_slice(&(data.len() as u32).to_le_bytes());
+                output.extend_from_slice(&data);
+                candidates.push(item, Some(&data));
+            } else {
+                candidates.push(item, None);
+            }
         }
-        if let Some(store) = cache.as_mut()
-            && store.save(&pending).is_err()
+        if let Some((key, _)) = block
+            && !output.is_empty()
         {
-            // Locked, full or read-only cache: finish this request from source.
-            cache = None;
+            buffered += output.len();
+            pending.push((key, output));
+        }
+        // Keep transactions short and outside inference, even for large files.
+        if buffered >= 1024 * 1024 {
+            if let Some(store) = cache.as_mut()
+                && store.save(&pending).is_err()
+            {
+                cache = None;
+            }
+            pending.clear();
+            buffered = 0;
         }
         Ok(())
     })?;
     if stop.load(Ordering::Acquire) {
         return Err(Failure::Stopped);
+    }
+    if let Some(store) = cache.as_mut() {
+        // Optional: contention or a full cache must not discard search results.
+        let _ = store.save(&pending);
     }
     let label = match dense.as_ref().map(|engine| engine.label(path)).transpose() {
         Ok(label) => label,
