@@ -42,9 +42,30 @@ impl Command {
             Self::Run(link, approval) => match registry.run(&link, approval.as_deref())? {
                 Status::Same => label("sync-same").to_owned(),
                 Status::Updated => label("sync-updated").to_owned(),
-                Status::Review { digest, removed } => {
+                Status::Review {
+                    digest,
+                    removed,
+                    changed,
+                } => {
                     review = Some((link, digest));
-                    format!("{} {}", label("sync-removed"), removed.join(", "))
+                    let mut lines = Vec::new();
+                    if !removed.is_empty() {
+                        lines.push(format!("{} {}", label("sync-removed"), removed.join(", ")));
+                    }
+                    if !changed.is_empty() {
+                        lines.push(label("sync-reassigned").to_owned());
+                        for change in changed {
+                            let before = change.previous.map_or_else(
+                                || label("sync-unknown-owner").to_owned(),
+                                |owner| format!("#{} {}", owner.id, owner.title),
+                            );
+                            lines.push(format!(
+                                "{}  {} \u{2192} #{} {}",
+                                change.key, before, change.next.id, change.next.title,
+                            ));
+                        }
+                    }
+                    lines.join("\n")
                 }
             },
         };

@@ -108,7 +108,10 @@ fn deletion_needs_confirmation_for_the_exact_reviewed_snapshot() -> Test {
         s.papers.insert("A".into(), paper.clone());
         Ok(())
     })?;
-    let Status::Review { digest, removed } = set.run(&link, None)? else {
+    let Status::Review {
+        digest, removed, ..
+    } = set.run(&link, None)?
+    else {
         return Err("no review".into());
     };
     assert_eq!(removed, ["beta"]);
@@ -238,13 +241,17 @@ fn an_existing_unicode_export_needs_approval_before_switching_to_an_alias() -> T
         format: Format::CslJson,
         digest: digest(original.as_bytes()),
         keys: vec![old.into()],
+        owners: Owners::default(),
         waiting: None,
     };
     set.edit(|links| {
         links.push(link.clone());
         Ok(())
     })?;
-    let Status::Review { digest, removed } = set.run(&link, None)? else {
+    let Status::Review {
+        digest, removed, ..
+    } = set.run(&link, None)?
+    else {
         return Err("replacing a published key requires confirmation".into());
     };
     assert_eq!(removed, [old]);
@@ -271,6 +278,8 @@ fn interrupted_tracking_recovers_only_the_exact_new_bibliography() -> Test {
         let mut next = old.clone();
         next.digest = digest(b"new output");
         next.keys = vec!["revised".into()];
+        next.owners
+            .insert("revised".into(), Some(Owner::from_work(&works[0])));
         if version == "other-link" {
             next.source = Source::Fixed(vec![first.0 + 1]);
         }
@@ -359,5 +368,125 @@ fn offline_pending_export_does_not_block_another_update_or_stop() -> Test {
         }
         assert_eq!(fs::read_to_string(&a.path)?, text);
     }
+    Ok(())
+}
+
+#[test]
+fn collection_swaps_require_approval_even_when_the_export_is_byte_identical() -> Test {
+    use crate::contracts::{Query, Scope, SearchField};
+    use reference_application::{PdfFilter, SearchSort};
+    use reference_domain::LabelKind;
+
+    for identical in [false, true] {
+        let tmp = tempfile::tempdir()?;
+        let db = tmp.path().join("library.sqlite3");
+        let path = tmp.path().join("tracked.json");
+        let mut library = Library::new(SqliteStore::open(&db)?);
+        let mut article = samples(None)?[0].bibliography.clone();
+        article.title = "Original".into();
+        let native = "\u{5c71}\u{7530}2024";
+        let alias = quarto::citation_key(native);
+        let first = library.register(native, &article)?;
+        let label = library.create_label(LabelKind::Collection, "Reading")?;
+        library.set_membership(label.id, &[first], true)?;
+        let source = batch::Source {
+            target: batch::Target::Collection(label.clone()),
+            query: Query {
+                field: SearchField::Title,
+                term: String::new(),
+                scope: Scope::All,
+                sort: SearchSort::Registration,
+                pdf: PdfFilter::All,
+                limit: 50,
+                offset: 0,
+                generation: 0,
+            },
+            scope: None,
+        };
+        let rows = SqliteStore::read_selection(&db, &[first])?;
+        let export = quarto::prepare(&rows)?;
+        export.save(&path)?;
+        let registry = Registry::at(tmp.path(), &db)?;
+        let link = registry.track(
+            &path,
+            Source::Live(source.origin().ok_or(SOURCE)?),
+            &rows,
+            &export,
+        )?;
+        if !identical {
+            article.title = "Replacement".into();
+        }
+        let second = library.register(&alias, &article)?;
+        library.set_membership(label.id, &[first], false)?;
+        library.set_membership(label.id, &[second], true)?;
+        let Status::Review {
+            digest, changed, ..
+        } = registry.run(&link, None)?
+        else {
+            return Err("reassigned citation silently accepted".into());
+        };
+        assert_eq!(changed.len(), 1);
+        assert_eq!(changed[0].key, alias);
+        assert_eq!(changed[0].previous.as_ref().ok_or(SOURCE)?.id, first.0);
+        assert_eq!(changed[0].next.id, second.0);
+        assert_eq!(changed[0].next.title, article.title);
+        assert_eq!(fs::read_to_string(&path)?, export.content());
+        assert_eq!(registry.run(&link, Some(&digest))?, Status::Updated);
+        let reopened = Registry::at(tmp.path(), &db)?;
+        let current = reopened.list()?.remove(0);
+        assert_eq!(reopened.run(&current, None)?, Status::Same);
+        library.set_membership(label.id, &[second], false)?;
+        library.set_membership(label.id, &[first], true)?;
+        assert!(matches!(
+            reopened.run(&current, Some(&digest))?,
+            Status::Review { .. }
+        ));
+        // Removing a key does not make its previous owner safe to forget.
+        library.set_membership(label.id, &[first], false)?;
+        let keeper = library.register("keeper", &samples(None)?[1].bibliography)?;
+        library.set_membership(label.id, &[keeper], true)?;
+        let Status::Review { digest, .. } = reopened.run(&current, None)? else {
+            return Err("removal not reviewed".into());
+        };
+        assert_eq!(reopened.run(&current, Some(&digest))?, Status::Updated);
+        let current = reopened.list()?.remove(0);
+        library.set_membership(label.id, &[first], true)?;
+        assert!(matches!(
+            reopened.run(&current, None)?,
+            Status::Review { .. }
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn key_only_registry_needs_one_review_and_does_not_rewrite_unchanged_output() -> Test {
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("library.sqlite3");
+    let path = tmp.path().join("tracked.json");
+    let mut library = Library::new(SqliteStore::open(&db)?);
+    let registry = Registry::at(tmp.path(), &db)?;
+    let id = library.register("old", &samples(None)?[0].bibliography)?;
+    let rows = SqliteStore::read_selection(&db, &[id])?;
+    let export = quarto::prepare(&rows)?;
+    export.save(&path)?;
+    let link = registry.track(&path, Source::Fixed(vec![id.0]), &rows, &export)?;
+    let legacy = serde_json::json!([{
+        "instance": link.instance,
+        "path": link.path,
+        "source": link.source,
+        "format": link.format,
+        "digest": link.digest,
+        "keys": ["old"]
+    }]);
+    fs::write(&registry.file, serde_json::to_vec(&legacy)?)?;
+    let legacy = registry.list()?.remove(0);
+    let before = path.metadata()?.modified()?;
+    let Status::Review { digest, .. } = registry.run(&legacy, None)? else {
+        return Err("missing ownership silently trusted".into());
+    };
+    assert_eq!(registry.run(&legacy, Some(&digest))?, Status::Updated);
+    assert_eq!(registry.run(&registry.list()?[0], None)?, Status::Same);
+    assert_eq!(path.metadata()?.modified()?, before);
     Ok(())
 }

@@ -74,6 +74,7 @@ fn tracked_exports_and_writing_projects_must_not_share_a_destination() -> Test {
             format: export.format(),
             digest: digest(export.content().as_bytes()),
             keys: keys(&works),
+            owners: Default::default(),
             waiting: None,
         });
         Ok(())
