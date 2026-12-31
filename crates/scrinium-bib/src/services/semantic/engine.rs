@@ -66,6 +66,9 @@ fn python() -> Result<PathBuf, String> {
 }
 
 pub(super) fn command(m: &Model) -> Result<Command, String> {
+    if m.rten {
+        return Err("RTen worker unavailable".into());
+    }
     if m.candle {
         let mut cmd = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
         cmd.arg("--candle-worker")
@@ -138,7 +141,7 @@ impl Worker {
             })
             .map_err(|e| e.to_string())?;
         let ready = worker.send(&serde_json::to_value(m).map_err(|e| e.to_string())?, stop)?;
-        let expected = if m.candle { "candle" } else { "python-ort" };
+        let expected = m.backend();
         if ready.ready != Some(true) || ready.backend.as_deref() != Some(expected) {
             return Err("Embedding probe failed".into());
         }

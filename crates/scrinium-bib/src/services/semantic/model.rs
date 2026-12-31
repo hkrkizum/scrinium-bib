@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 pub(crate) struct Model {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub candle: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub rten: bool,
     pub name: String,
     pub revision: String,
     pub model: PathBuf,
@@ -52,6 +54,19 @@ pub(super) fn unit(v: &[f32], dimension: usize) -> bool {
 }
 
 impl Model {
+    // Existing numbers identify the original ORT and Candle presets.
+    pub(crate) const STANDARD: usize = 6;
+
+    pub(super) fn backend(&self) -> &'static str {
+        if self.rten {
+            "rten"
+        } else if self.candle {
+            "candle"
+        } else {
+            "python-ort"
+        }
+    }
+
     // Candle can sort a short lookahead window before choosing tensor shapes.
     // Keep interactive queries, singletons and external protocols unchanged.
     pub(super) fn request_limit(&self) -> usize {
@@ -63,6 +78,11 @@ impl Model {
     }
 
     pub(crate) fn preset(i: usize, root: &Path) -> Result<Self, String> {
+        if i == Self::STANDARD {
+            let mut profile = Self::preset(0, root)?;
+            profile.rten = true;
+            return Ok(profile);
+        }
         if i == 5 {
             let mut profile = Self::preset(1, root)?;
             profile.candle = true;
@@ -96,6 +116,7 @@ impl Model {
         let int8 = root.join("model_qint8_avx512_vnni.onnx");
         Ok(Self {
             candle: false,
+            rten: false,
             name: name.into(),
             revision: revision.into(),
             dimension,
@@ -138,8 +159,8 @@ impl Model {
             let mut spec: Self =
                 toml::from_str(&std::fs::read_to_string(path).map_err(|e| e.to_string())?)
                     .map_err(|e| e.to_string())?;
-            if spec.candle {
-                return Err("Use the built-in Candle preset".into());
+            if spec.candle || spec.rten {
+                return Err("Use the built-in Rust preset".into());
             }
             let parent = path.parent().ok_or("Missing parent directory")?;
             spec.model = parent.join(spec.model);
@@ -155,14 +176,26 @@ impl Model {
     }
 
     pub(crate) fn validate(&self) -> Result<(), String> {
-        if self.candle {
-            let mut pinned = Self::preset(5, self.model.parent().ok_or("Missing model folder")?)?;
+        if self.candle || self.rten {
+            let root = self.model.parent().ok_or("Missing model folder")?;
+            let mut pinned = Self::preset(if self.rten { Self::STANDARD } else { 5 }, root)?;
+            if self.rten {
+                if self.batch != 1 {
+                    return Err("RTen INT8 requires batch size 1".into());
+                }
+                // Adding the named variant later must not invalidate an existing selection.
+                if self.model == root.join("model.onnx")
+                    || self.model == root.join("model_qint8_avx512_vnni.onnx")
+                {
+                    pinned.model = self.model.clone();
+                }
+            }
             pinned.threads = self.threads;
             pinned.batch = self.batch;
             pinned.automatic = self.automatic;
             pinned.include_pdf = self.include_pdf;
             if self != &pinned {
-                return Err("Unsupported Candle profile".into());
+                return Err("Unsupported native model profile".into());
             }
         }
         let hash = |s: &str| {
@@ -220,7 +253,7 @@ impl Model {
     pub(crate) fn preset_index(&self) -> Option<usize> {
         let base = self.model.parent()?;
         let generation = self.generation().ok()?;
-        [0, 1, 2, 3, 5].into_iter().find(|&i| {
+        [0, 1, 2, 3, 5, Self::STANDARD].into_iter().find(|&i| {
             Self::preset(i, base)
                 .and_then(|m| m.generation())
                 .is_ok_and(|key| key == generation)
@@ -230,7 +263,13 @@ impl Model {
     pub(crate) fn label(&self) -> String {
         format!(
             "{}{} {} / {}D / {}",
-            if self.candle { "Candle " } else { "" },
+            if self.rten {
+                "RTen "
+            } else if self.candle {
+                "Candle "
+            } else {
+                ""
+            },
             self.name,
             self.precision.to_ascii_uppercase(),
             self.dimension,
@@ -247,7 +286,9 @@ impl Model {
         canonical.batch = 1;
         canonical.model.clear();
         canonical.tokenizer.clear();
-        let engine = if self.candle {
+        let engine = if self.rten {
+            "rten-0.28.0-e5-int8-single/text-v1/pdf-chunks-v1"
+        } else if self.candle {
             "candle-bert-cpu-v1/text-v1/pdf-chunks-v1"
         } else {
             "onnx-cpu/text-v1/pdf-chunks-v1"
@@ -260,6 +301,35 @@ impl Model {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rten_small_uses_the_official_graph_in_an_independent_space() -> Result<(), String> {
+        let dir = std::env::temp_dir();
+        let ort = Model::preset(0, &dir)?;
+        let mut rust = Model::load(Model::STANDARD, &dir, 2, 1)?;
+        assert_eq!(rust.backend(), "rten");
+        assert_eq!(ort.backend(), "python-ort");
+        assert!(rust.label().starts_with("RTen "));
+        assert_eq!(rust.preset_index(), Some(Model::STANDARD));
+        assert_eq!(rust.model_sha256, ort.model_sha256);
+        assert_eq!(rust.precision, "int8");
+        assert_ne!(rust.generation()?, ort.generation()?);
+        assert_eq!(ort.preset_index(), Some(0));
+        let saved = serde_json::to_string(&ort).map_err(|e| e.to_string())?;
+        assert!(!saved.contains("rten"));
+        let old: Model = serde_json::from_str(&saved).map_err(|e| e.to_string())?;
+        assert_eq!(old.generation()?, ort.generation()?);
+        let original = rust.generation()?;
+        rust.threads = 1;
+        rust.include_pdf = true;
+        assert_eq!(rust.generation()?, original);
+        rust.batch = 2;
+        assert!(rust.validate().is_err());
+        rust.batch = 1;
+        rust.model_sha256 = "0".repeat(64);
+        assert!(rust.validate().is_err());
+        Ok(())
+    }
+
     #[test]
     fn candle_lookahead_is_bounded_and_independent_of_generation() -> Result<(), String> {
         let mut model = Model::preset(5, &std::env::temp_dir())?;
