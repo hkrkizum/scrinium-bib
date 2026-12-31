@@ -17,8 +17,15 @@ fn fold(source: &str, join_hyphens: bool) -> (String, Vec<usize>) {
         let Some(ch) = cluster.chars().next() else {
             continue;
         };
+        if ch == '\u{c}' {
+            original.push(index);
+            folded.push(ch);
+            space = None;
+            newline = false;
+            continue;
+        }
         if ch.is_whitespace() {
-            if !folded.is_empty() {
+            if !folded.is_empty() && !folded.ends_with('\u{c}') {
                 space.get_or_insert(index);
                 newline |= matches!(ch, '\n' | '\r');
             }

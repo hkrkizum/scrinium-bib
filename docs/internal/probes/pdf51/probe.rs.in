@@ -4,10 +4,10 @@ fn measure_page_text() -> Result<(), Error> {
     let doc = Document::open(columns)?;
     let reader = doc.reader();
     let cells = reader.glyphs(0, (612, 792))?;
-    assert!(cells.contains(&Glyph(' ', [0; 4])));
+    assert!(cells.contains(&Glyph('\u{c}', [0; 4])));
     let joined = reader.page_matches("left right", 0)?;
     let runs: Vec<_> = cells
-        .split(|g| *g == Glyph(' ', [0; 4]))
+        .split(|g| *g == Glyph('\u{c}', [0; 4]))
         .map(|run| run.iter().map(|g| g.0).collect::<String>())
         .collect();
     assert_eq!(runs, ["far left", "right side"]);

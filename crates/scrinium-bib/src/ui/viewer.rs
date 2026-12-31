@@ -75,10 +75,11 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Weak};
 
+pub(crate) use self::renderer::{Failure, extract_pages};
+use self::renderer::{Process, Reply, Request, Session};
 use self::selection::{Layer, Selection};
 use crate::ui::label;
 use crate::ui::theme::rgb;
-use crate::ui::viewer::renderer::{Failure, Process, Reply, Request, Session};
 use gpui::{
     App, Bounds, Context, Div, Entity, ListAlignment, ListOffset, ListState, RenderImage, Task,
     Window, WindowBounds, WindowOptions, div, img, list, prelude::*, px, size,
@@ -205,6 +206,7 @@ fn serve_requests(
         let (index, target) = match &request {
             Request::Page { index, target } => (*index, *target),
             Request::Tile { index, .. } => (*index, RenderTarget::default()),
+            Request::Extract { .. } => return Err(Failure::Damaged),
             Request::Find { term, start } => {
                 pending = Some(Search::new(token, term.clone(), *start, session.count));
                 continue;
@@ -501,6 +503,7 @@ impl Reader {
         cx: &mut Context<Self>,
     ) {
         match reply {
+            Reply::Text { .. } => self.error = Some(Failure::Damaged),
             Reply::Ready(count) => {
                 self.count = count;
                 self.list.reset_with_uniform_height(

@@ -4,6 +4,7 @@
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use reference_pdf::{Document, Error as PdfError, MAX_CHARS, Reader};
@@ -24,8 +25,9 @@ fn draw_tile(document: &mut Reader<'_>, index: usize, tile: Tile) -> Result<Vec<
 const MAX_FILE: u64 = 256 * 1024 * 1024;
 const MAX_FRAME: usize = 4_000_000;
 
+/// Typed PDF worker failures for the reader and background indexer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) enum Failure {
+pub(crate) enum Failure {
     Missing,
     TooLarge,
     Locked,
@@ -51,6 +53,9 @@ impl From<PdfError> for Failure {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) enum Request {
+    Extract {
+        index: usize,
+    },
     Tile {
         index: usize,
         tile: Tile,
@@ -68,6 +73,10 @@ pub(super) enum Request {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) enum Reply {
+    Text {
+        index: usize,
+        text: String,
+    },
     Tile(Tile),
     Ready(usize),
     Image {
@@ -107,6 +116,13 @@ fn receive<T: serde::de::DeserializeOwned>(input: &mut impl Read) -> Result<T, F
 
 fn process(document: &mut Reader<'_>, request: Request) -> Result<(Reply, Vec<u8>), Failure> {
     match request {
+        Request::Extract { index } => Ok((
+            Reply::Text {
+                index,
+                text: document.page_text(index)?,
+            },
+            Vec::new(),
+        )),
         Request::Tile { index, tile } => Ok((Reply::Tile(tile), draw_tile(document, index, tile)?)),
         Request::Page { index, target } => {
             let (width, height) = document.dimensions(index)?;
@@ -210,6 +226,17 @@ impl Session {
         if !stat.is_file() || stat.len() > MAX_FILE {
             return Err(Failure::TooLarge);
         }
+        Self::start_stream(file, stat.len(), process)
+    }
+
+    pub(super) fn from_bytes(bytes: &[u8], process: &Process) -> Result<Self, Failure> {
+        Self::start_stream(bytes, bytes.len() as u64, process)
+    }
+
+    fn start_stream(data: impl Read, len: u64, process: &Process) -> Result<Self, Failure> {
+        if len > MAX_FILE {
+            return Err(Failure::TooLarge);
+        }
         let mut child = Command::new(std::env::current_exe()?)
             .arg("--pdf-render-worker")
             .stdin(Stdio::piped())
@@ -219,8 +246,8 @@ impl Session {
         let mut input = child.stdin.take().ok_or(Failure::Stopped)?;
         let mut output = child.stdout.take().ok_or(Failure::Stopped)?;
         *process.0.lock().map_err(|_| Failure::Stopped)? = Some(child);
-        send(&mut input, &stat.len())?;
-        if io::copy(&mut file.take(stat.len()), &mut input)? != stat.len() {
+        send(&mut input, &len)?;
+        if io::copy(&mut data.take(len), &mut input)? != len {
             return Err(Failure::Damaged);
         }
         input.flush()?;
@@ -243,6 +270,15 @@ impl Session {
         send(&mut self.input, &request)?;
         let reply = receive(&mut self.output)?;
         let bytes = match (&request, &reply) {
+            (
+                Request::Extract { index },
+                Reply::Text {
+                    index: returned,
+                    text,
+                },
+            ) if index == returned && *index < self.count && text.chars().count() <= MAX_CHARS => {
+                return Ok((reply, Vec::new()));
+            }
             (Request::Tile { tile, .. }, Reply::Tile(returned)) if tile == returned => {
                 let (width, height) = tile.size().ok_or(Failure::TooLarge)?;
                 raster_bytes(width, height, &[])?
@@ -280,6 +316,50 @@ impl Session {
         self.output.read_exact(&mut pixels)?;
         Ok((reply, pixels))
     }
+}
+
+/// Extract the exact verified snapshot without rasterizing it. Only call on a
+/// background thread. A cancellation or failure discards this whole attachment.
+pub(crate) fn extract_pages(bytes: &[u8], cancelled: &AtomicBool) -> Result<Vec<String>, Failure> {
+    if cancelled.load(Ordering::Relaxed) {
+        return Err(Failure::Stopped);
+    }
+    let process = Process::default();
+    let result = Session::from_bytes(bytes, &process).and_then(|mut session| {
+        collect_text(session.count, cancelled, |index| {
+            match session.request(Request::Extract { index }, |_| Err(Failure::Damaged))? {
+                (Reply::Text { text, .. }, _) => Ok(text),
+                _ => Err(Failure::Damaged),
+            }
+        })
+    });
+    process.stop();
+    result
+}
+
+fn collect_text(
+    count: usize,
+    cancelled: &AtomicBool,
+    mut extract: impl FnMut(usize) -> Result<String, Failure>,
+) -> Result<Vec<String>, Failure> {
+    // Bound the aggregate as well as the individual IPC frames. Empty pages
+    // remain present so that indices and printed page labels never get mixed.
+    let mut budget = 64_usize * 1024 * 1024;
+    let mut pages = Vec::new();
+    for index in 0..count {
+        if cancelled.load(Ordering::Relaxed) {
+            return Err(Failure::Stopped);
+        }
+        let text = extract(index)?;
+        budget = budget
+            .checked_sub(text.len() + size_of::<String>())
+            .ok_or(Failure::TooLarge)?;
+        pages.push(text);
+    }
+    if cancelled.load(Ordering::Relaxed) {
+        return Err(Failure::Stopped);
+    }
+    Ok(pages)
 }
 
 #[cfg(test)]
@@ -322,6 +402,55 @@ mod tests {
 
     fn stream(data: &str) -> String {
         format!("<< /Length {} >>\nstream\n{data}\nendstream", data.len())
+    }
+
+    #[test]
+    fn index_frame_returns_only_selectable_text_for_each_physical_page() -> Result<(), Failure> {
+        let bytes = synthetic_pdf();
+        let mut requests = Vec::new();
+        send(&mut requests, &bytes.len())?;
+        requests.extend_from_slice(&bytes);
+        for index in 0..4 {
+            send(
+                &mut requests,
+                &serde_json::json!({"Extract": {"index": index}}),
+            )?;
+        }
+        let mut replies = Vec::new();
+        // EOF after the final page terminates the in-memory session.
+        assert_eq!(
+            serve(&mut requests.as_slice(), &mut replies),
+            Err(Failure::Stopped)
+        );
+        let mut replies = replies.as_slice();
+        assert!(matches!(receive(&mut replies)?, Reply::Ready(4)));
+        for (index, text) in ["First page", "", "\u{65e5}\u{672c}\u{8a9e}", "First page"]
+            .iter()
+            .enumerate()
+        {
+            let reply = receive::<serde_json::Value>(&mut replies)?;
+            assert_eq!(
+                reply,
+                serde_json::json!({"Text": {"index": index, "text": text}})
+            );
+        }
+        assert!(replies.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn cancelled_extraction_does_not_start_a_decoder_or_publish_partial_pages() {
+        let cancelled = AtomicBool::new(true);
+        assert_eq!(extract_pages(&[], &cancelled), Err(Failure::Stopped));
+        cancelled.store(false, Ordering::Relaxed);
+        let mut requests = Vec::new();
+        let result = collect_text(3, &cancelled, |index| {
+            requests.push(index);
+            cancelled.store(true, Ordering::Relaxed);
+            Ok("partial".into())
+        });
+        assert_eq!(result, Err(Failure::Stopped));
+        assert_eq!(requests, [0]);
     }
 
     #[test]

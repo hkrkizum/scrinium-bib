@@ -22,7 +22,7 @@ fn infer_boundaries_from_advances_including_column_return() -> Result<(), Error>
     ] {
         layout.push(s, horizontal(x, y))?;
     }
-    assert_eq!(text(&layout), "fi x2\na\nb");
+    assert_eq!(text(&layout), "fi x2\na\u{c}b");
     Ok(())
 }
 
@@ -107,9 +107,9 @@ fn inferred_space_has_a_hit_target_but_the_column_gap_does_not() -> Result<(), E
     for (s, x) in [("a", 10.), ("b", 18.), ("c", 80.)] {
         layout.push(s, horizontal(x, 15.))?;
     }
-    assert_eq!(text(&layout), "a b c");
+    assert_eq!(text(&layout), "a b\u{c}c");
     assert_eq!(layout.glyphs[1], Glyph(' ', [15, 7, 18, 17]));
-    assert_eq!(layout.glyphs[3], Glyph(' ', [0; 4]));
+    assert_eq!(layout.glyphs[3], Glyph('\u{c}', [0; 4]));
     Ok(())
 }
 

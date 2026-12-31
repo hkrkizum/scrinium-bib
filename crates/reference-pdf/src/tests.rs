@@ -227,3 +227,39 @@ fn evidence_pdf() -> Vec<u8> {
         ),
     ])
 }
+
+#[test]
+fn index_does_not_match_across_columns_and_selection_survives_zoom() -> Result<(), Error> {
+    let stream = "BT /F 11 Tf 30 710 Td (far left) Tj 320 0 Td (right side) Tj ET";
+    let doc = Document::open(pdf(&[
+        "<< /Type /Catalog /Pages 2 0 R >>".into(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".into(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R
+            /Resources << /Font << /F 5 0 R >> >> >>"
+            .into(),
+        format!(
+            "<< /Length {} >>\nstream\n{stream}\nendstream",
+            stream.len()
+        ),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into(),
+    ]))?;
+    let reader = doc.reader();
+    assert!(!reader.page_matches("left right", 0)?);
+    assert!(reader.page_matches("right side", 0)?);
+    for size in [(100, 129), (612, 792), (2345, 3035)] {
+        let glyphs = reader.glyphs(0, size)?;
+        let text = glyphs.iter().map(|glyph| glyph.0).collect::<String>();
+        assert_eq!(text, "far left\u{c}right side");
+        assert_eq!(text, reader.page_text(0)?);
+        assert_eq!(matched_text(&text, "right side"), Some(9..19));
+        assert_eq!(glyphs[8].1, [0; 4]);
+    }
+    Ok(())
+}
+
+#[test]
+fn column_boundaries_block_hyphen_and_cjk_joining() {
+    assert!(!matches_text("mod-\n\u{c}erate", "moderate"));
+    assert!(!matches_text("\u{65e5}\n\u{c}\u{672c}", "\u{65e5}\u{672c}"));
+    assert_eq!(matched_text("a\u{c}o\u{fb03}ce", "office"), Some(2..8));
+}
