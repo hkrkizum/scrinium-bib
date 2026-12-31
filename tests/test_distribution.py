@@ -26,6 +26,11 @@ def one_page_pdf():
         b"<< /Length %d >>\nstream\n%s\nendstream" % (len(content), content),
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
     ]
+    return assemble_pdf(objects)
+
+
+def assemble_pdf(objects):
+    """Write a small deterministic object graph and its classic PDF xref."""
     pdf = bytearray(b"%PDF-1.7\n")
     offsets = []
     for number, obj in enumerate(objects, 1):
@@ -271,6 +276,8 @@ def check_docx_worker(gui, work):
 def check_pdf_worker(gui, work):
     pdf = one_page_pdf()
     request = frame(len(pdf)) + pdf + frame({"Page": {"index": 0, "width": 120}})
+    # Indexing must reproduce the selectable text, including soft line breaks.
+    request += frame({"Extract": {"index": 0}})
     # The page at this zoom exceeds the preview budget. Render its lower
     # left tile, where text is visible but the upper red square is not.
     tile = {"page_width": 3000, "page_height": 2000, "x": 0, "y": 1000}
@@ -300,6 +307,11 @@ def check_pdf_worker(gui, work):
         pixels[:4] == b"\x00\x00\xff\xff" and pixels[-4:] == b"\xff" * 4,
         "Incorrect raster colors",
     )
+    require(
+        reply(stream) == {"Text": {"index": 0, "text": glyphs}},
+        "Indexed PDF text does not align with viewer glyphs",
+    )
+    # The next frame must follow immediately, without a second page raster.
     require(reply(stream) == {"Tile": tile}, "Wrong PDF zoom tile")
     pixels = stream.read(1000 * 1000 * 4)
     require(len(pixels) == 1000 * 1000 * 4, "Truncated PDF zoom tile")

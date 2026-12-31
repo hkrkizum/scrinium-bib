@@ -257,6 +257,10 @@ import-custom	EndNote custom fields used default mappings. Check their destinati
 import-author-detail	Some affiliations or IDs have no matching author.
 import-check-end	Missing RIS end marker. Check record boundaries.
 import-check-pmid	Conflicting PMIDs.
+pdf-use-value	Use as value
+pdf-use-quote	Quote text
+pdf-use-page	Record page
+pdf-range-lost	Cannot locate this passage.
 pdf-search	Search PDF
 pdf-find	Next matching page
 pdf-no-match	No matching pages.

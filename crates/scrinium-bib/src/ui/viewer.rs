@@ -1,5 +1,6 @@
-//! A separate reading window for a single local attachment.
+//! Read one local attachment independently or beside an extraction form.
 
+mod capture;
 mod renderer;
 mod selection;
 mod tiles;
@@ -75,8 +76,10 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Weak};
 
+pub(crate) use self::capture::{CaptureEvent, reader};
 pub(crate) use self::renderer::{Failure, extract_pages};
 use self::renderer::{Process, Reply, Request, Session};
+pub(crate) use self::selection::Capture;
 use self::selection::{Layer, Selection};
 use crate::ui::label;
 use crate::ui::theme::rgb;
@@ -150,14 +153,29 @@ fn current_search(token: &Weak<()>, active: &Option<Arc<()>>) -> bool {
         .is_some_and(|id| token.ptr_eq(&Arc::downgrade(id)))
 }
 
+#[derive(Clone)]
+enum Source {
+    Local(PathBuf),
+    Verified(Arc<[u8]>),
+}
+
+impl Source {
+    fn embedded(&self) -> bool {
+        matches!(self, Self::Verified(_))
+    }
+}
+
 fn serve_requests(
-    path: PathBuf,
+    source: Source,
     process: &Process,
     requests: async_channel::Receiver<(Request, std::sync::Weak<()>)>,
     events: &async_channel::Sender<ReaderEvent>,
     buffers: std::sync::mpsc::Receiver<PixelBuffer>,
 ) -> Result<(), Failure> {
-    let mut session = Session::start(&path, process)?;
+    let mut session = match source {
+        Source::Local(path) => Session::start(&path, process)?,
+        Source::Verified(bytes) => Session::from_bytes(&bytes, process)?,
+    };
     events
         .send_blocking(ReaderEvent::Reply((
             0,
@@ -282,8 +300,10 @@ fn page_range(
 struct Positions(Vec<(PathBuf, usize)>);
 impl gpui::Global for Positions {}
 
-struct Reader {
-    path: PathBuf,
+/// A stand-alone reading window or embedded read-only extraction view.
+pub(crate) struct Reader {
+    source: Source,
+    viewport: Option<gpui::Size<gpui::Pixels>>,
     process: Process,
     task: Option<Task<()>>,
     commands: async_channel::Sender<(Request, std::sync::Weak<()>)>,
@@ -328,7 +348,7 @@ pub(crate) fn open_pdf(path: PathBuf, cx: &mut App) {
     let open = gpui_kit::open_window(options, cx, move |window, cx| {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         window.set_window_title(&format!("{name}  |  Scrinium Bib"));
-        cx.new(|cx| Reader::new(path, window, cx))
+        cx.new(|cx| Reader::new(Source::Local(path), window, cx))
     });
     cx.spawn(async move |_| {
         if open.await.is_err() {
@@ -339,14 +359,24 @@ pub(crate) fn open_pdf(path: PathBuf, cx: &mut App) {
 }
 
 impl Reader {
-    fn new(path: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        crate::ui::dismiss::on_escape(window, cx, |this, window, cx| {
-            if this.selection.take().is_some() {
-                cx.notify();
-            } else {
-                window.remove_window();
+    fn new(source: Source, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // Extraction keeps its containing window alive while replacing readers.
+        cx.on_release(|this, cx| {
+            for (_, page) in std::mem::take(&mut this.cache) {
+                page.tiles.discard(cx);
+                cx.drop_image(page.image, None);
             }
-        });
+        })
+        .detach();
+        if !source.embedded() {
+            crate::ui::dismiss::on_escape(window, cx, |this, window, cx| {
+                if this.selection.take().is_some() {
+                    cx.notify();
+                } else {
+                    window.remove_window();
+                }
+            });
+        }
         let number = cx.new(|cx| InputState::new(window, cx));
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(label("pdf-search")));
         let text = cx.new(|cx| TextareaState::new(window, cx).placeholder(label("pdf-no-text")));
@@ -372,15 +402,19 @@ impl Reader {
             }
         })
         .detach();
-        let current = cx
-            .default_global::<Positions>()
-            .0
-            .iter()
-            .find(|(file, _)| file == &path)
-            .map(|(_, index)| *index)
-            .unwrap_or_default();
+        let current = match &source {
+            Source::Verified(_) => 0,
+            Source::Local(path) => cx
+                .default_global::<Positions>()
+                .0
+                .iter()
+                .find(|(file, _)| file == path)
+                .map(|(_, index)| *index)
+                .unwrap_or_default(),
+        };
         let mut this = Self {
-            path,
+            source,
+            viewport: None,
             number,
             search,
             text,
@@ -413,6 +447,7 @@ impl Reader {
         self.task.take();
         self.process.stop();
         self.process = Process::default();
+        self.selection = None;
         self.clear(window, cx);
         self.error = None;
         self.count = 0;
@@ -424,12 +459,12 @@ impl Reader {
         self.commands = tx;
         let (events, receiver) = async_channel::bounded(1);
         let (reserved, buffers) = std::sync::mpsc::channel();
-        let path = self.path.clone();
+        let source = self.source.clone();
         let process = self.process.clone();
         if std::thread::Builder::new()
             .name("pdf".into())
             .spawn(move || {
-                if let Err(error) = serve_requests(path, &process, rx, &events, buffers) {
+                if let Err(error) = serve_requests(source, &process, rx, &events, buffers) {
                     // Closing the reading window drops the receiver.
                     let _ = events.send_blocking(ReaderEvent::Reply((
                         0,
@@ -486,7 +521,6 @@ impl Reader {
     }
 
     fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.selection = None;
         self.pages = Pages::default();
         self.pending.clear();
         for (_, mut page) in std::mem::take(&mut self.cache) {
@@ -508,8 +542,12 @@ impl Reader {
                 self.count = count;
                 self.list.reset_with_uniform_height(
                     count,
-                    px(slot_height(content_height(window), None)),
+                    px(slot_height(self.content_height(window), None)),
                 );
+                if self.source.embedded() && self.current >= count {
+                    self.selection = None;
+                    self.status = Some("pdf-range-lost");
+                }
                 self.jump(self.current.min(count - 1), window, cx);
             }
             Reply::Failed(error) => {
@@ -523,7 +561,8 @@ impl Reader {
                     return;
                 }
                 if let Some(index) = found.filter(|i| *i < self.count) {
-                    self.show_text = true;
+                    self.show_text = !self.source.embedded();
+                    self.selection = None;
                     self.status = None;
                     self.jump(index, window, cx);
                 } else {
@@ -595,7 +634,7 @@ impl Reader {
             .as_ref()
             .and_then(|range| Selection::from_match(self.current, text, range));
         self.text.update(cx, |field, cx| {
-            field.set_value(text.to_string(), window, cx);
+            field.set_value(text.replace('\u{c}', "\n"), window, cx);
             if let Some(range) = hit {
                 field.set_selected_range_with_direction(range, false, cx);
             }
@@ -618,13 +657,19 @@ impl Reader {
         if self.current != index && self.finding.is_some() {
             self.cancel_search(cx);
         }
-        self.selection = None;
+        if self.current != index
+            && self.selection.and_then(Selection::completed_page) != Some(index)
+        {
+            self.selection = None;
+        }
         self.current = index;
         // Reading history stays in memory for this application session only.
-        let positions = &mut cx.default_global::<Positions>().0;
-        positions.retain(|(file, _)| file != &self.path);
-        positions.insert(0, (self.path.clone(), index));
-        positions.truncate(32);
+        if let Source::Local(path) = &self.source {
+            let positions = &mut cx.default_global::<Positions>().0;
+            positions.retain(|(file, _)| file != path);
+            positions.insert(0, (path.clone(), index));
+            positions.truncate(32);
+        }
         self.number.update(cx, |input, cx| {
             input.set_value((index + 1).to_string(), window, cx)
         });
@@ -665,7 +710,7 @@ impl Reader {
     }
 
     fn fetch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let height = content_height(window);
+        let height = self.content_height(window);
         let image = self.cache.get(&self.current).map(|raster| {
             self.scale
                 .display_width(self.logical_width(window), height, raster.ratio)
@@ -799,7 +844,7 @@ impl Reader {
                             .map(|raster| {
                                 this.scale.display_width(
                                     width,
-                                    content_height(window),
+                                    this.content_height(window),
                                     raster.ratio,
                                 )
                             })
@@ -810,20 +855,26 @@ impl Reader {
                     }))
             }))
             .child(div().flex_1())
-            .child(
-                Button::new("pdf-reload")
-                    .small()
-                    .ghost()
-                    .label(label("pdf-reload"))
-                    .on_click(cx.listener(|this, _, window, cx| this.reload(window, cx))),
-            )
-            .child(
-                Button::new("pdf-external")
-                    .small()
-                    .outline()
-                    .label(label("pdf-external"))
-                    .on_click(cx.listener(|this, _, _, cx| cx.open_with_system(&this.path))),
-            )
+            .when(!self.source.embedded(), |row| {
+                row.child(
+                    Button::new("pdf-reload")
+                        .small()
+                        .ghost()
+                        .label(label("pdf-reload"))
+                        .on_click(cx.listener(|this, _, window, cx| this.reload(window, cx))),
+                )
+                .child(
+                    Button::new("pdf-external")
+                        .small()
+                        .outline()
+                        .label(label("pdf-external"))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Source::Local(path) = &this.source {
+                                cx.open_with_system(path);
+                            }
+                        })),
+                )
+            })
     }
 
     fn search_bar(&self, cx: &Context<Self>) -> Div {
@@ -870,25 +921,30 @@ impl Reader {
                     .disabled(!self.can_copy())
                     .on_click(cx.listener(|this, _, _, cx| this.copy_selection(cx))),
             )
-            .child(
-                Button::new("pdf-text")
-                    .small()
-                    .outline()
-                    .label(label(if self.show_text {
-                        "pdf-hide"
-                    } else {
-                        "pdf-text"
-                    }))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.show_text = !this.show_text;
-                        cx.notify();
-                    })),
-            )
+            .when(!self.source.embedded(), |row| {
+                row.child(
+                    Button::new("pdf-text")
+                        .small()
+                        .outline()
+                        .label(label(if self.show_text {
+                            "pdf-hide"
+                        } else {
+                            "pdf-text"
+                        }))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.show_text = !this.show_text;
+                            cx.notify();
+                        })),
+                )
+            })
     }
 
     fn logical_width(&self, window: &Window) -> f32 {
-        let available =
-            f32::from(window.viewport_size().width) - if self.show_text { 316. } else { 28. };
+        let available = f32::from(
+            self.viewport
+                .unwrap_or_else(|| window.viewport_size())
+                .width,
+        ) - if self.show_text { 316. } else { 28. };
         match self.scale {
             Scale::Zoom(width) => width,
             _ => available.max(100.),
@@ -903,38 +959,66 @@ impl Reader {
             .py(px(6.));
         if let Some(raster) = self.cache.get(&index) {
             let width = self.scale.display_width(width, height, raster.ratio);
-            row.h(px(slot_height(height, Some(width * raster.ratio))))
+            let page = div()
+                .relative()
+                .flex_none()
+                .w(px(width))
+                .h(px(width * raster.ratio))
+                .shadow_md()
+                .child(img(raster.image.clone()).size_full())
                 .child(
-                    div()
-                        .relative()
-                        .flex_none()
-                        .w(px(width))
-                        .h(px(width * raster.ratio))
-                        .shadow_md()
-                        .child(img(raster.image.clone()).size_full())
-                        .child(raster.tiles.canvas(
-                            index,
-                            raster.layer.clone(),
-                            raster.preview_size,
-                            cx,
-                        ))
-                        .child(self.overlay(index, raster.layer.clone(), cx)),
+                    raster
+                        .tiles
+                        .canvas(index, raster.layer.clone(), raster.preview_size, cx),
                 )
+                .child(self.overlay(index, raster.layer.clone(), cx));
+            row.h(px(slot_height(height, Some(width * raster.ratio))))
+                .child(self.evidence_menu(page, index, cx))
         } else {
             row.h(px(slot_height(height, None)))
                 .child(label("pdf-loading"))
         }
     }
-}
 
-fn content_height(window: &Window) -> f32 {
-    (f32::from(window.viewport_size().height) - 108.).max(100.)
+    fn content_height(&self, window: &Window) -> f32 {
+        let height = f32::from(
+            self.viewport
+                .unwrap_or_else(|| window.viewport_size())
+                .height,
+        );
+        (height - if self.source.embedded() { 146. } else { 108. }).max(100.)
+    }
+
+    // The split pane is resized independently of its owning window. Queue
+    // geometry changes after paint so we never reenter GPUI during layout.
+    fn measure(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let owner = cx.weak_entity();
+        let previous = self.viewport;
+        gpui::canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| {
+                if previous != Some(bounds.size) {
+                    window.on_next_frame(move |_, cx| {
+                        if let Some(view) = owner.upgrade() {
+                            view.update(cx, |reader, cx| {
+                                reader.viewport = Some(bounds.size);
+                                cx.notify();
+                            });
+                        }
+                    });
+                }
+            },
+        )
+        .absolute()
+        .inset_0()
+        .size_full()
+    }
 }
 
 impl Render for Reader {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let width = self.logical_width(window);
-        let height = content_height(window);
+        let height = self.content_height(window);
         let target = self.scale.target(width, height, window.scale_factor());
         if self.count > 0 && self.error.is_none() {
             let index = self.list.logical_scroll_top().item_ix.min(self.count - 1);
@@ -991,6 +1075,14 @@ impl Render for Reader {
             .bg(rgb(0xdce4e7))
             .child(self.toolbar(cx))
             .child(self.search_bar(cx))
+            .when(self.source.embedded(), |pane| {
+                pane.relative()
+                    .min_w_0()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(self.measure(cx))
+                    .child(self.evidence_bar(cx))
+            })
             .child(
                 h_flex()
                     .flex_1()
