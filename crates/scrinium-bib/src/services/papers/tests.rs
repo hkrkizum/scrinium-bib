@@ -69,7 +69,7 @@ fn review_after_restart_keeps_the_22nd_reference_and_page_even_after_reordering(
     let mut updated = works[0].bibliography.clone();
     updated.title = "Updated title".into();
     assert!(matches!(
-        db.replace(&works[0], &updated)?,
+        db.replace(&works[0], &updated, works[0].citation_key.label())?,
         EditOutcome::Updated
     ));
     drop(db);

@@ -782,6 +782,7 @@ impl LibraryView {
                 let command = match &self.editing {
                     Some(edit) => Command::Edit {
                         original: Box::new(edit.original.clone()),
+                        label: key,
                         work,
                     },
                     None => Command::Register {

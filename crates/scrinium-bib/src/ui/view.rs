@@ -417,7 +417,7 @@ impl LibraryView {
             .min_w_0()
             .flex_1()
             .child(caption(key_label))
-            .child(editor.input(key_label, &editor.key).readonly(editing));
+            .child(editor.input(key_label, &editor.key));
         let actions = h_flex()
             .gap_3()
             .child(
@@ -497,8 +497,15 @@ impl LibraryView {
                                 ),
                             )
                             .when_some(
-                                editor.key_preview(cx, &self.prefs.library.key_template),
-                                |v, (hint, key)| v.child(caption(hint).child(format!("  @{key}"))),
+                                if let Some(edit) = &self.editing {
+                                    edit.original
+                                        .citation_key
+                                        .public_id()
+                                        .map(|id| ("quarto-alias", id.to_owned()))
+                                } else {
+                                    editor.key_preview(cx, &self.prefs.library.key_template)
+                                },
+                                |v, (hint, key)| v.child(caption(hint).child(format!("  {key}"))),
                             )
                     }))
                     .child(self.editor_group(

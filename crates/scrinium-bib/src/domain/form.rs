@@ -1,6 +1,4 @@
-use reference_domain::{
-    Author, Bibliography, CitationKey, MetadataField, Reference, ReferenceKind,
-};
+use reference_domain::{Author, Bibliography, MetadataField, Reference, ReferenceKind};
 
 /// Uncommitted contents of the registration or edit panel.
 #[derive(Default, PartialEq)]
@@ -32,7 +30,7 @@ impl From<&Reference> for Draft {
         let work = &original.bibliography;
         Self {
             title: work.title.clone(),
-            key: original.citation_key.as_str().to_owned(),
+            key: original.citation_key.label().to_owned(),
             year: work.year.map(|year| year.to_string()).unwrap_or_default(),
             kind: Some(work.kind),
             authors: work.authors.clone(),
@@ -118,8 +116,8 @@ impl Draft {
             return Err(FormError::Title);
         }
         // Only an empty field requests automatic naming on registration.
-        if !self.key.is_empty() {
-            CitationKey::new(&self.key).ok_or(FormError::Key)?;
+        if !reference_domain::valid_citation_label(&self.key) {
+            return Err(FormError::Key);
         }
         let optional = |value: &String| (!value.trim().is_empty()).then(|| value.clone());
         let year = optional(&self.year)
@@ -145,7 +143,7 @@ impl Draft {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use reference_domain::ReferenceId;
+    use reference_domain::{CitationKey, ReferenceId};
 
     #[test]
     fn unchanged_single_line_fields_keep_original_line_breaks_and_tabs() {
@@ -273,6 +271,8 @@ mod tests {
         form.key = " ".into();
         assert_eq!(form.parse(), Err(FormError::Key));
         form.key = "study 2024".into();
+        assert_eq!(form.parse()?.0, "study 2024");
+        form.key = "a\nb".into();
         assert_eq!(form.parse(), Err(FormError::Key));
         form.key = "study2024a".into();
         form.year = "202x".into();

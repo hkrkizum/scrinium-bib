@@ -24,6 +24,7 @@ pub(crate) enum Command {
     },
     Edit {
         original: Box<Reference>,
+        label: String,
         work: Bibliography,
     },
     CreateLabel {
@@ -270,17 +271,20 @@ fn execute<P>(
             work,
             key_template,
         } => Event::Registered(
-            reference_application::naming::register(library, &key, &work, &key_template).map_err(
-                |error| match error {
+            reference_application::naming::register_labeled(library, &key, &work, &key_template)
+                .map_err(|error| match error {
                     RegistrationError::DuplicateCitationKey => Failure::DuplicateKey,
                     RegistrationError::InvalidCitationKey => Failure::InvalidKey,
                     RegistrationError::Storage(error) => error.into(),
-                },
-            ),
+                }),
         ),
-        Command::Edit { original, work } => Event::Edited(
+        Command::Edit {
+            original,
+            work,
+            label,
+        } => Event::Edited(
             library
-                .edit(&original, &work)
+                .edit_labeled(&original, &work, &label)
                 .map(|()| original.id)
                 .map_err(|error| match error {
                     EditError::NotFound => Failure::NotFound,
@@ -872,7 +876,7 @@ mod tests {
         let Event::Registered(Ok(id)) = events.recv_blocking()? else {
             return Err("registration failed".into());
         };
-        for (key, failure) in [("alpha", Failure::DuplicateKey), (" ", Failure::InvalidKey)] {
+        for (key, failure) in [("a\nb", Failure::InvalidKey), (" ", Failure::InvalidKey)] {
             worker.send(register(key)).map_err(|_| "queue closed")?;
             assert!(matches!(events.recv_blocking()?, Event::Registered(Err(e)) if e == failure));
         }
@@ -923,6 +927,7 @@ mod tests {
             let mut snapshot = original.clone();
             snapshot.id = id;
             Command::Edit {
+                label: snapshot.citation_key.label().into(),
                 original: Box::new(snapshot),
                 work: Bibliography {
                     title: title.into(),

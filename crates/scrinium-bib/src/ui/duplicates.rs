@@ -673,7 +673,7 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let db = dir.path().join("library.sqlite3");
         let file = dir.path().join("study");
-        let mut store = SqliteStore::open(&db)?;
+        let store = SqliteStore::open(&db)?;
         let cancel = std::sync::atomic::AtomicBool::new(false);
         std::fs::write(
             &file,
@@ -733,7 +733,10 @@ mod tests {
         let old = store.list()?.remove(0);
         let mut work = old.bibliography.clone();
         work.pmid = None;
-        assert!(matches!(store.replace(&old, &work)?, EditOutcome::Updated));
+        assert!(matches!(
+            store.replace(&old, &work, old.citation_key.label())?,
+            EditOutcome::Updated
+        ));
         let mut review = Review::default();
         review.perform(&db, Action::Accessions)?;
         assert_eq!(review.accession.as_ref().map(|a| a.pmid()), Some("0123"));

@@ -55,7 +55,7 @@ prefs-format	引用キーのコピー
 prefs-copy	key
 prefs-at	@key
 prefs-quarto	[@key]
-prefs-key	引用キーの生成規則
+prefs-key	引用ラベルの生成規則
 prefs-pdf	PDF の表示名
 prefs-sample	例
 prefs-tokens	{author} {year} {title} {titleword} {journal} {doi} {pmid}
@@ -104,7 +104,7 @@ prefs-days-error	経過日数は 1～3,650 日で指定してください。
 prefs-count-error	PDF の件数は 1～1,000,000 件で指定してください。
 prefs-size-error	PDF の合計は 1～1,000,000 MiB で指定してください。
 prefs-delay-error	処理時間は 0～3,600 秒で指定してください。
-prefs-key-error	引用キーの規則を確認してください。上限は 128 バイトです。
+prefs-key-error	引用ラベルの規則を確認してください。上限は 128 バイトです。
 prefs-pdf-error	PDF の表示名の規則を確認してください。上限は 128 バイトです。
 prefs-font-error	文字サイズは 12～20 で指定してください。
 prefs-row-error	行の高さは 24～56 で指定してください。
