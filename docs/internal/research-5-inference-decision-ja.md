@@ -1,5 +1,7 @@
 # Scrinium Bib　段階 5G の推論エンジン選定案
 
+実装後の数値と判断は[比較結果](research-5-inference-results-ja.md)を参照してください。以下は検討時点の記録です。
+
 対象は [開発ブランチの 8025f8d](https://github.com/hkrkizum/scrinium-bib/tree/8025f8d1a2e8f19403c714178f706b408ba9c10b17a244ab4e20076b4a5d04e9)。提供された「Scrinium-Bib-5G-Burn-GPU-ja.md」の候補と受入条件を引き継ぐ。今回決めるのは検証順序と暫定方針。製品のコード，既定値，索引は変更していない。
 
 ## 1．結論

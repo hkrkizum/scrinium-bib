@@ -11,6 +11,7 @@
 - [段階 5 の文献マップ，関係の表示と選別支援](research-5-results-ja.md) · [公開論文でのテーマ分類と優先順位の評価](research-5-evaluation-ja.md)
 - [段階 5 終了時の設計レビュー](research-5-architecture-review-ja.md) · [段階 6 に進む前の修正計画](research-5-repair-plan-ja.md)
 - [段階 5 の設計と性能のレビュー](research-5-performance-ja.md) · [5A〜5H の実装計画](research-5-maturity-plan-ja.md) · [5A〜5F の実装結果と性能比較](research-5-maturity-results-ja.md) · [Candle と Rust 版 tokenizers の試験](research-5-candle-ja.md) · [5G の実装結果と実論文 150 件の比較](research-5-candle-results-ja.md)
+- [段階 5G-1〜5G-6 の実論文・PDF 全文での推論比較と採用案](research-5-inference-results-ja.md)
 - [段階 5G の推論比較と高速化の実装計画](research-5-inference-plan-ja.md)
 - [公開論文 150 件の選定](research-oa-ja.md) · [実験用ライブラリ](research-oa-library-ja.md) · [SPECTER2・E5・従来手法の比較](research-specter-ja.md) · [E5 の大きさ・精度と BM25 の追加比較](research-e5-ja.md)
 
