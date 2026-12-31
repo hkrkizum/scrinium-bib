@@ -230,6 +230,21 @@ name            = "docx-compare"
 paths           = ["crates/docx-compare/src/**"]
 
 [[layers]]
+allow = []
+dependency_mode = "opt-in"
+external_allow = [
+  "rten",
+  "rten_tensor",
+  "serde",
+  "serde_json",
+  "sha2",
+  "tokenizers",
+]
+external_mode = "opt-in"
+name = "inference-compare"
+paths = ["crates/inference-compare/src/**"]
+
+[[layers]]
 allow           = []
 dependency_mode = "opt-in"
 external_allow  = ["pdf_compare", "hayro", "pdfium_render", "serde_json"]

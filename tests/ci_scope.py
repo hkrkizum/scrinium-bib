@@ -16,8 +16,10 @@ def classify(paths):
             name.startswith("docs/") and path.suffix in {".md", ".png", ".bib", ".qmd"}
         ):
             continue
-        # Neither isolated benchmark is part of the shipped executable.
-        if name.startswith(("crates/docx-compare/", "crates/pdf-compare/")):
+        # No isolated benchmark is part of the shipped executable.
+        if name.startswith(
+            ("crates/docx-compare/", "crates/pdf-compare/", "crates/inference-compare/")
+        ):
             if level in ("docs", "core"):
                 level = "compare"
             continue

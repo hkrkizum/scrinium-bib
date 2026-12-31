@@ -15,7 +15,7 @@ VERSION = re.compile(
     rf"{NUMBER}\.{NUMBER}\.{NUMBER}(?:-{IDENTIFIER}(?:\.{IDENTIFIER})*)?"
 )
 APPLICATIONS = ("scrinium-bib", "reference-pdf")
-COMPARISONS = ("docx-compare", "pdf-compare")
+COMPARISONS = ("docx-compare", "pdf-compare", "inference-compare")
 
 
 def read(path):

@@ -1,0 +1,28 @@
+[project]
+languages = ["rust"]
+name      = "inference-compare"
+root      = "."
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "input"
+paths           = ["src/input.rs"]
+
+[[layers]]
+allow           = ["input"]
+dependency_mode = "opt-in"
+external_allow  = ["rten", "rten_tensor"]
+external_mode   = "opt-in"
+name            = "rt"
+paths           = ["src/rt.rs"]
+
+[[layers]]
+allow           = ["input", "rt"]
+dependency_mode = "opt-in"
+external_allow  = ["serde", "serde_json", "sha2", "tokenizers"]
+external_mode   = "opt-in"
+name            = "root"
+paths           = ["src/main.rs"]

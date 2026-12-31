@@ -14,6 +14,19 @@ class Workload(unittest.TestCase):
         self.assertEqual(list(bench.fragments(" a  b\x0c c")), ["a  b", "c"])
         self.assertEqual([len(s) for s in bench.fragments("a" * 505)], [504, 64])
 
+    def test_never_compare_dynamic_int8_in_a_shared_batch(self):
+        with self.assertRaises(ValueError):
+            bench.profile("int8", 4)
+        self.assertEqual(bench.profile("int8", 1), 1)
+        self.assertEqual(bench.profile("fp32", 4), 4)
+
+    def test_order_and_compatibility_gate(self):
+        a = bench.np.eye(2)
+        self.assertEqual(bench.parity(a, a)["min_cos"], 1.0)
+        self.assertLess(bench.parity(a, a[::-1])["min_cos"], 0.9999)
+        with self.assertRaises(ValueError):
+            bench.parity(a, a[:1])
+
     def test_scope_and_tail(self):
         self.assertEqual(list(bench.chunks([1, 2, 3], 2)), [[1, 2], [3]])
         with self.assertRaises(ValueError):

@@ -113,6 +113,7 @@ hide = true
 run = [
   "cargo clippy --locked --manifest-path crates/docx-compare/Cargo.toml --all-targets -- -D warnings",
   "cargo clippy --locked --manifest-path crates/pdf-compare/Cargo.toml --all-targets -- -D warnings",
+  "cargo clippy --locked --manifest-path crates/inference-compare/Cargo.toml --all-targets -- -D warnings",
 ]
 
 [tasks."compare:check"]
@@ -120,6 +121,7 @@ depends = ["clippy:compare"]
 description = "Check both benchmarks without downloading PDFium or launching Office"
 run = [
   "cargo nextest run --locked --manifest-path crates/pdf-compare/Cargo.toml",
+  "cargo nextest run --locked --manifest-path crates/inference-compare/Cargo.toml",
   "python3 -B -m unittest discover -s crates/docx-compare",
   "python3 -B -m unittest discover -s crates/pdf-compare",
 ]
@@ -196,6 +198,7 @@ hide = true
 run = [
   "cargo fmt --manifest-path crates/docx-compare/Cargo.toml -- --check",
   "cargo fmt --manifest-path crates/pdf-compare/Cargo.toml -- --check",
+  "cargo fmt --manifest-path crates/inference-compare/Cargo.toml -- --check",
 ]
 
 [tasks."fmt:nu"]
@@ -244,6 +247,7 @@ hide = true
 run = [
   "cargo fmt --manifest-path crates/docx-compare/Cargo.toml",
   "cargo fmt --manifest-path crates/pdf-compare/Cargo.toml",
+  "cargo fmt --manifest-path crates/inference-compare/Cargo.toml",
 ]
 
 [tasks."fmt-write:nu"]

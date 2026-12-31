@@ -20,7 +20,12 @@ class RustPolicy(unittest.TestCase):
             if name != "Cargo.toml":
                 self.assertEqual(Path(name).parent.parent, Path("crates"), name)
 
-        for package in ("scrinium-bib", "docx-compare", "pdf-compare"):
+        for package in (
+            "scrinium-bib",
+            "docx-compare",
+            "pdf-compare",
+            "inference-compare",
+        ):
             path = Path("crates", package, "Cargo.toml")
             manifest = tomllib.loads(path.read_text(encoding="utf-8"))
             self.assertIn("workspace", manifest)

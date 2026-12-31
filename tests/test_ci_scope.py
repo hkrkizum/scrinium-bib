@@ -43,6 +43,7 @@ class Scope(unittest.TestCase):
             "crates/pdf-compare/test-pdfium.nu",
             "crates/docx-compare/test_compare.py",
             "crates/pdf-compare/Cargo.lock",
+            "crates/inference-compare/src/input.rs",
         ]:
             with self.subTest(path=path):
                 self.assertEqual(classify([path, "README.md"]), "compare")

@@ -95,12 +95,29 @@ def inputs(path):
     return queries, abstracts, pdf, score
 
 
+def profile(kind, batch):
+    if not 1 <= batch <= 64 or (kind == "int8" and batch != 1):
+        raise ValueError("dynamic INT8 must use a single input")
+    return batch
+
+
+def parity(rows, reference):
+    if rows.shape != reference.shape:
+        raise ValueError("bad control")
+    a, b = rows.astype("float64"), reference.astype("float64")
+    cos = (a * b).sum(axis=1) / (np.linalg.norm(a, axis=1) * np.linalg.norm(b, axis=1))
+    if not np.isfinite(cos).all():
+        raise ValueError("non-finite cosine")
+    return {"min_cos": float(cos.min()), "max_abs": float(np.abs(a - b).max())}
+
+
 def run(args):
     queries, docs, pdf, score = inputs(args.db)
     config = ref.setup(args.folder.resolve(), args.kind, args.threads)
-    config["batch"] = args.batch
+    config["batch"] = profile(args.kind, args.batch)
     env = dict(
         os.environ,
+        SCRINIUM_PROBE=args.backend or "",
         OPENBLAS_NUM_THREADS="1",
         TOKENIZERS_PARALLELISM="false",
         RTEN_NUM_THREADS=str(args.threads),
@@ -199,17 +216,25 @@ def run(args):
             np.save(args.save, all_vectors)
         if args.reference:
             gold = np.load(args.reference, allow_pickle=False)
-            if gold.shape != all_vectors.shape:
-                raise ValueError("bad control")
-            a, b = all_vectors.astype("float64"), gold.astype("float64")
-            distance = (a * b).sum(axis=1) / (
-                np.linalg.norm(a, axis=1) * np.linalg.norm(b, axis=1)
-            )
-            emit(
-                stage="parity",
-                min_cos=float(distance.min()),
-                max_abs=float(np.abs(a - b).max()),
-            )
+            stats = parity(all_vectors, gold)
+            emit(stage="parity", **stats)
+            if stats["min_cos"] <= 0.9999:
+                raise ValueError("incompatible vector space")
+        if args.mixed:
+            texts = [queries[0], queries[-1], docs[0], docs[1]] + [
+                "passage: " + "a " * n for n in (10, 509, 510, 511)
+            ]
+            singles = np.vstack([encode([s]) for s in texts])
+            mixed = np.vstack(
+                [encode(batch) for batch in chunks(texts[::-1], args.batch)]
+            )[::-1]
+            stats = parity(mixed, singles)
+            emit(stage="mixed", **stats)
+            if stats["min_cos"] <= 0.9999:
+                raise ValueError("batch order or padding")
+        if args.sample:
+            sample = timed([[paper[len(paper) // 2] for paper in pdf]], "pdf_middle")[0]
+            emit(stage="pdf_middle_quality", **score(q @ sample.T))
         if args.pdf:
             passages = timed(pdf, "pdf")
             scores = np.column_stack([(q @ paper.T).max(axis=1) for paper in passages])
@@ -229,6 +254,8 @@ if __name__ == "__main__":
     p.add_argument("--binary", type=Path)
     p.add_argument("--threads", type=int, default=2)
     p.add_argument("--batch", type=int, default=4)
+    p.add_argument("--mixed", action="store_true")
+    p.add_argument("--sample", action="store_true")
     p.add_argument("--pdf", action="store_true")
     p.add_argument("--save", type=Path)
     p.add_argument("--reference", type=Path)

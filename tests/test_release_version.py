@@ -33,7 +33,13 @@ class ReleaseVersion(unittest.TestCase):
         )
         core = f'[[package]]\nname = "core"\nversion = "{OLD}"\n'
         self.write("Cargo.lock", "version = 4\n" + core + EXTERNAL)
-        for name in ("scrinium-bib", "reference-pdf", "docx-compare", "pdf-compare"):
+        for name in (
+            "scrinium-bib",
+            "reference-pdf",
+            "docx-compare",
+            "pdf-compare",
+            "inference-compare",
+        ):
             version = "0.0.0" if name.endswith("-compare") else OLD
             manifest = (
                 f'[workspace]\n[package]\nname = "{name}"\nversion = "{version}"\n'
