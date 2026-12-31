@@ -229,3 +229,22 @@ fn submission_repair_blocks_unread_prose_even_with_the_right_bibliography()
     assert!(!audit.can_remove("a"));
     Ok(())
 }
+
+#[test]
+fn labeled_projects_copy_setup_for_the_sibling_filter() {
+    let path = Path::new("paper/refs 1.json");
+    assert_eq!(
+        project_yaml(path, true).as_deref(),
+        Some("bibliography: \"refs 1.json\"\nfilters: [scrinium.lua]")
+    );
+    assert_eq!(project_yaml(path, false), yaml(path));
+    assert!(project_yaml(Path::new("manuscript.docx"), true).is_none());
+    for key in [
+        "project-labels-on",
+        "project-labels-off",
+        "project-labels-setup",
+        "project-labels-error",
+    ] {
+        assert_ne!(label(key), key);
+    }
+}

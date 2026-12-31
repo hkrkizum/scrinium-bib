@@ -22,6 +22,10 @@ pub(crate) enum Change {
 pub(crate) enum Setting {
     /// Enable or pause updates on saved edits.
     Auto(bool),
+    /// Install and use the Quarto filter for readable citation labels.
+    Labeled(bool),
+    /// Override the display hint for a registered work or reset to the library label.
+    Label(String, Option<String>),
     /// Change the publication policy for this project.
     Stage(Stage),
     /// Point the project to an explicitly confirmed copy of its last output.
@@ -182,6 +186,7 @@ impl Store {
                 next.ids.remove(pos);
                 let key = next.keys.remove(pos);
                 next.bindings.remove(&key);
+                next.labels.remove(&key);
             }
             Change::Repair(plan) => plan.revise(&self.registry.db, &mut next)?,
             Change::Refresh if next.is_manuscript() => return Err(word::MANUSCRIPT),
@@ -298,7 +303,7 @@ impl Project {
         let mut published = works.to_vec();
         for (work, key) in published.iter_mut().zip(&self.keys) {
             // A manually approved key must not be aliased again during publication.
-            if quarto::citation_key(work.citation_key.as_str()) != self.source_key(key) {
+            if work.citation_key.publication() != self.source_key(key) {
                 return Err(KEY);
             }
             work.citation_key = reference_domain::CitationKey::new(key).ok_or(KEY)?;
@@ -351,15 +356,13 @@ impl Project {
         let rows = SqliteStore::read_available(db, &self.ids).map_err(|_| SOURCE)?;
         let current = rows
             .iter()
-            .map(|work| (work.id, quarto::citation_key(work.citation_key.as_str())))
+            .map(|work| (work.id, work.citation_key.publication()))
             .collect::<HashMap<_, _>>();
         Ok(self
             .ids
             .iter()
             .zip(&self.keys)
-            .filter(|(id, key)| {
-                current.get(id).map(|value| value.as_ref()) != Some(self.source_key(key))
-            })
+            .filter(|(id, key)| current.get(id).copied() != Some(self.source_key(key)))
             .map(|(_, key)| key.clone())
             .collect())
     }

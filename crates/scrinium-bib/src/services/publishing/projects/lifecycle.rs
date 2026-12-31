@@ -31,8 +31,11 @@ impl Stage {
 
 impl Store {
     pub(super) fn configure(&self, before: &Project, setting: Setting) -> Outcome<Catalog> {
-        let format = before.format.bibliography()?;
+        if !matches!(setting, Setting::Label(..)) {
+            before.format.bibliography()?;
+        }
         // Registry::track takes this lock before checking project ownership.
+        let enable_filter = matches!(setting, Setting::Labeled(true));
         let relocating = matches!(setting, Setting::Relocate(_));
         let _exports = relocating.then(|| self.registry.lock()).transpose()?;
         let _lock = self.lock()?;
@@ -48,6 +51,26 @@ impl Store {
             .ok_or(CHANGED)?;
         let mut next = before.clone();
         match setting {
+            Setting::Label(key, label) => {
+                next.stage.permit_change(false)?;
+                if !next.keys.contains(&key) || reference_domain::citation_token(&key).is_none() {
+                    return Err(KEY);
+                }
+                if let Some(value) = label {
+                    if !reference_domain::valid_citation_label(&value) {
+                        return Err("invalid-key");
+                    }
+                    next.labels.insert(key, value);
+                } else {
+                    next.labels.remove(&key);
+                }
+            }
+            Setting::Labeled(enabled) => {
+                if enabled {
+                    next.stage.permit_change(false)?;
+                }
+                next.labeled = enabled;
+            }
             Setting::Auto(enabled) => {
                 if enabled {
                     next.stage.permit_change(false)?;
@@ -64,7 +87,7 @@ impl Store {
                 next.stage = stage;
             }
             Setting::Relocate(path) => {
-                next.path = self.destination(&catalog, &path, format)?;
+                next.path = self.destination(&catalog, &path, before.format.bibliography()?)?;
             }
         }
         catalog.projects[index] = next;
@@ -74,6 +97,10 @@ impl Store {
             // Retain the old seal. Neither the previous location nor the
             // chosen destination is created, updated or removed by this action.
             changed.verify_output().map_err(|_| CONFLICT)?;
+            changed.verify_filter()?;
+        } else if enable_filter {
+            changed.verify_output()?;
+            changed.install_filter()?;
         } else if changed.stage == Stage::Archived {
             changed.verify_output()?;
         }

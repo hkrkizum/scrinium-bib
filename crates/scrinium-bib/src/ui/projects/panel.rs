@@ -473,6 +473,7 @@ impl LibraryView {
         );
         body = body.child(self.record_button(p, busy, cx));
         let enabled = p.auto;
+        let labeled = p.labeled;
         body = body
             .child(
                 h_flex()
@@ -521,6 +522,18 @@ impl LibraryView {
                     })),
                 )
                 .child(self.phase_button(p, busy, cx))
+                .child(
+                    button(if labeled {
+                        "project-labels-on"
+                    } else {
+                        "project-labels-off"
+                    })
+                    .disabled(busy || p.stage != store::Stage::Writing)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.action_on_project(Action::Set(store::Setting::Labeled(!labeled)), cx)
+                    })),
+                )
+                .when(labeled, |d| d.child(label("project-labels-setup")))
             })
             .when(w.catalog.waiting(&p.name), |d| {
                 d.child(label("repair36-waiting"))
@@ -578,10 +591,36 @@ impl LibraryView {
                                 .copied();
                             let key = key.clone();
                             let remove = key.clone();
+                            let editable = reference_domain::citation_token(&key).is_some()
+                                && id.is_some()
+                                && (manuscript || labeled);
+                            let edit_key = key.clone();
+                            let display = p
+                                .labels
+                                .get(&key)
+                                .filter(|label| !label.is_empty())
+                                .map_or_else(|| key.clone(), |label| format!("{label}  {key}"));
                             h_flex()
                                 .gap_1()
                                 .flex_none()
-                                .child(div().min_w_0().flex_1().truncate().child(key.clone()))
+                                .child(div().min_w_0().flex_1().truncate().child(display))
+                                .when(editable, |row| {
+                                    row.child(
+                                        Button::new(("project-label", i))
+                                            .small()
+                                            .ghost()
+                                            .icon(IconName::Pencil)
+                                            .disabled(busy || p.stage != store::Stage::Writing)
+                                            .tooltip(label("project-label-edit"))
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.project_label_dialog(
+                                                    edit_key.clone(),
+                                                    window,
+                                                    cx,
+                                                );
+                                            })),
+                                    )
+                                })
                                 .child(
                                     Button::new(("project-copy", i))
                                         .small()
@@ -650,7 +689,7 @@ impl LibraryView {
                     return Err("project-changed");
                 }
                 p.verify_registered(&db, &key)?;
-                p.citation(&[key], None)
+                p.citation_for(&db, &[key], None)
             });
             (p, result)
         });

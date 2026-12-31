@@ -36,6 +36,10 @@ project-remove	Remove from bibliography
 project-check-diff	Review and retry
 project-auto-on	Auto-update on
 project-auto-off	Auto-update off
+project-labels-on	Turn off citation labels
+project-labels-off	Use citation labels (install scrinium.lua)
+project-labels-setup	Add filters: [scrinium.lua] to your YAML. If the bibliography is in another folder, use a path relative to your manuscript.
+project-labels-error	Cannot verify scrinium.lua next to the bibliography. Move conflicting files aside and enable labels again, or turn off labels.
 project-pending	Update pending
 project-apply	Update bibliography
 project-applied	Bibliography updated.
@@ -151,3 +155,6 @@ repair-discard	Discard changes
 repair-back	Back
 project-conflicting-keys	Conflicting keys or multiple keys for one reference. Check the manuscript citations.
 repair-unsaved	Changes are pending. Press Esc again to discard them and close.
+project-label-edit	Project citation label
+project-label-hint	Applies to future copies only. Save a blank label to copy the ID alone.
+project-label-reset	Use library label

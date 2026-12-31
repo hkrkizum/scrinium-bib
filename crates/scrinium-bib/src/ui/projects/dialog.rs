@@ -653,6 +653,87 @@ impl Create {
 }
 
 impl LibraryView {
+    pub(super) fn project_label_dialog(
+        &self,
+        key: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(project) = self.writing.displayed().cloned() else {
+            return;
+        };
+        let owner = cx.entity();
+        let input = cx.new(|cx| InputState::new(window, cx));
+        if let Some(value) = project.labels.get(&key) {
+            input.update(cx, |field, cx| field.set_value(value.clone(), window, cx));
+        }
+        let first = Cell::new(true);
+        window.open_dialog(cx, move |dialog, window, cx| {
+            if first.replace(false) {
+                input.update(cx, |s, cx| s.focus(window, cx));
+            }
+            let save = |reset: bool| {
+                let project = project.clone();
+                let key = key.clone();
+                let input = input.clone();
+                let owner = owner.clone();
+                Button::new(if reset { "label-reset" } else { "label-save" })
+                    .when(!reset, |button| button.primary())
+                    .label(label(if reset { "project-label-reset" } else { "save" }))
+                    .on_click(move |_, window, cx| {
+                        if input.read(cx).is_composing() {
+                            return;
+                        }
+                        let value = (!reset).then(|| input.read(cx).value().to_string());
+                        if value
+                            .as_deref()
+                            .is_some_and(|s| !reference_domain::valid_citation_label(s))
+                        {
+                            window.push_notification(
+                                crate::ui::feedback::Toast::warning(label("invalid-key")),
+                                cx,
+                            );
+                            return;
+                        }
+                        owner.update(cx, |this, cx| {
+                            if this.writing.displayed() == Some(&project) {
+                                this.action_on_project(
+                                    super::panel::Action::Set(store::Setting::Label(
+                                        key.clone(),
+                                        value,
+                                    )),
+                                    cx,
+                                );
+                            } else {
+                                this.results.notice = Some("project-changed");
+                            }
+                            cx.notify();
+                        });
+                        window.close_dialog(cx);
+                    })
+            };
+            dialog
+                .centered()
+                .title(label("project-label-edit"))
+                .on_ok(|_, _, _| false)
+                .child(div().child(key.clone()))
+                .child(div().child(label("project-label-hint")))
+                .child(Input::new(&input))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .justify_end()
+                        .child(save(false))
+                        .child(save(true))
+                        .child(
+                            Button::new("label-cancel")
+                                .outline()
+                                .label(label("cancel"))
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        ),
+                )
+        });
+    }
     pub(super) fn locator_dialog(&self, window: &mut Window, cx: &mut Context<Self>) {
         let ids = self.results.picks.ids().to_vec();
         if ids.len() != 1 || self.query.in_trash() || !self.results.ready {
