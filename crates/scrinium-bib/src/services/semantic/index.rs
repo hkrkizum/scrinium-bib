@@ -272,7 +272,7 @@ impl<'a> Session<'a> {
                 fs4::available_space(self.path).map_err(|e| e.to_string())?,
             )?;
         }
-        for chunk in missing.chunks(m.batch) {
+        for chunk in missing.chunks(m.request_limit()) {
             self.check()?;
             let texts: Vec<_> = chunk
                 .iter()
@@ -284,22 +284,25 @@ impl<'a> Session<'a> {
                 m.dimension,
             )?;
             self.check()?;
-            let entries = chunk
-                .iter()
-                .zip(&rows)
-                .map(|(&i, row)| {
-                    let (key, stamp) = &keys[i];
-                    (key.as_str(), stamp.as_str(), row.as_slice())
-                })
-                .collect::<Vec<_>>();
-            self.cache
-                .put_batch(&self.gen_id, &entries)
-                .map_err(|e| e.to_string())?;
-            for (&i, v) in chunk.iter().zip(rows) {
+            for (ids, vectors) in chunk.chunks(m.batch).zip(rows.chunks(m.batch)) {
                 self.check()?;
-                consume(i, &v);
-                completed += 1;
-                progress(completed, items.len());
+                let entries = ids
+                    .iter()
+                    .zip(vectors)
+                    .map(|(&i, row)| {
+                        let (key, stamp) = &keys[i];
+                        (key.as_str(), stamp.as_str(), row.as_slice())
+                    })
+                    .collect::<Vec<_>>();
+                self.cache
+                    .put_batch(&self.gen_id, &entries)
+                    .map_err(|e| e.to_string())?;
+                for (&i, v) in ids.iter().zip(vectors) {
+                    self.check()?;
+                    consume(i, v);
+                    completed += 1;
+                    progress(completed, items.len());
+                }
             }
         }
         self.check()?;

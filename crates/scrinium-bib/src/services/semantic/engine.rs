@@ -124,7 +124,7 @@ impl Worker {
             input,
             output,
             dimension: m.dimension,
-            batch: m.batch,
+            batch: m.request_limit(),
             peak_mib: 0,
         };
         std::thread::Builder::new()

@@ -178,7 +178,7 @@ pub(super) fn serve(mut input: impl BufRead, out: &mut impl Write) -> Result<()>
     out.flush()?;
     while let Some(line) = frame(&mut input, 32 << 20)? {
         let batch: Batch = serde_json::from_slice(&line)?;
-        if batch.texts.is_empty() || batch.texts.len() > profile.batch {
+        if batch.texts.is_empty() || batch.texts.len() > profile.request_limit() {
             return Err("Invalid batch".into());
         }
         let rows = model.encode(&batch.texts, profile.batch)?;

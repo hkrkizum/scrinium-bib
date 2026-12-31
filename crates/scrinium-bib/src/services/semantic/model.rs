@@ -52,6 +52,16 @@ pub(super) fn unit(v: &[f32], dimension: usize) -> bool {
 }
 
 impl Model {
+    // Candle can sort a short lookahead window before choosing tensor shapes.
+    // Keep interactive queries, singletons and external protocols unchanged.
+    pub(super) fn request_limit(&self) -> usize {
+        if self.candle && self.batch > 1 {
+            self.batch.max(self.batch.saturating_mul(4).min(16))
+        } else {
+            self.batch
+        }
+    }
+
     pub(crate) fn preset(i: usize, root: &Path) -> Result<Self, String> {
         if i == 5 {
             let mut profile = Self::preset(1, root)?;
@@ -244,5 +254,24 @@ impl Model {
         };
         let key = serde_json::to_vec(&(engine, canonical)).map_err(|e| e.to_string())?;
         Ok(digest(key))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn candle_lookahead_is_bounded_and_independent_of_generation() -> Result<(), String> {
+        let mut model = Model::preset(5, &std::env::temp_dir())?;
+        let original = model.generation()?;
+        for (cap, window) in [(1, 1), (2, 8), (4, 16), (8, 16), (64, 64)] {
+            model.batch = cap;
+            assert_eq!(model.request_limit(), window);
+            assert_eq!(model.generation()?, original);
+        }
+        let mut onnx = Model::preset(1, &std::env::temp_dir())?;
+        onnx.batch = 4;
+        assert_eq!(onnx.request_limit(), 4);
+        Ok(())
     }
 }
