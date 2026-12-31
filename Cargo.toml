@@ -15,7 +15,7 @@ resolver = "3"
 edition = "2024"
 license = "MIT"
 publish = false
-version = "0.11.5"
+version = "0.12.0"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

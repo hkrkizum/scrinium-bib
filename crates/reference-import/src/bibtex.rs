@@ -97,7 +97,7 @@ fn assign(row: &mut ImportedRecord, name: &str, raw: &str) {
             let value = decode(row, part);
             if key != "author" {
                 row.field(&key, &value);
-            } else if part.starts_with('{') && part.ends_with('}') {
+            } else if is_group(part) {
                 row.work.authors.push(Author::Organization(value));
             } else if !value.contains(',')
                 && let Some((given, family)) = value.rsplit_once(char::is_whitespace)
@@ -145,6 +145,16 @@ fn assign(row: &mut ImportedRecord, name: &str, raw: &str) {
         | "institution" | "version" | "arxiv" | "ssrn" | "scopus" => row.field(&key, v),
         _ => row.unmapped(name, v),
     }
+}
+
+// A single outer group protects the entire corporate name. Protected
+// parts of a person's name, e.g. "{Smith}, {Jane}", are independent.
+fn is_group(part: &str) -> bool {
+    let Some(inner) = part.strip_prefix('{') else {
+        return false;
+    };
+    let mut reader = Reader::new(inner);
+    reader.delimited('}').is_ok() && reader.rest.is_empty()
 }
 
 // Split only top-level "and" tokens. Braces may protect a corporate name.

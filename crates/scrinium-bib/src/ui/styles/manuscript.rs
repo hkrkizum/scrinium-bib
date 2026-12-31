@@ -130,7 +130,7 @@ pub(super) fn reconcile_sites(
     reconcile_rows(
         previous
             .iter()
-            .map(|row| (row.id, row.citation_key.as_str())),
+            .map(|row| (row.id, row.citation_key.publication())),
         pages,
         starts,
         item,
@@ -172,7 +172,7 @@ pub(super) fn reconcile_rows<'a>(
         let first = seen.insert(id);
         if let Some(record) = fresh.get(&id) {
             // A different citation key for this ID can mean a replaced database.
-            if key != record.citation_key.as_str() {
+            if key != record.citation_key.publication() {
                 return Err(invalid);
             }
             if i == item {
@@ -193,7 +193,7 @@ pub(super) fn reconcile_rows<'a>(
             && let Some(record) = fresh.remove(&id)
         {
             if !pages.is_empty() {
-                added.push(record.citation_key.as_str().to_owned());
+                added.push(record.citation_key.publication().to_owned());
             }
             works.push(record);
             locators.push(String::new());

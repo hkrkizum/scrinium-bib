@@ -156,7 +156,7 @@ fn verify_current(log: &History, db: &Path) -> Result<(String, bool), StorageErr
         None => Ok((word("verify-none").into(), false)),
         Some(v) if v.result == Integrity::Verified => {
             let current = SqliteStore::open_existing(db)?.full_backup_preflight()?;
-            let coverage = log.status(&current)?;
+            let coverage = log.status(&current, None)?;
             if !coverage.available || coverage.count != 0 {
                 return Ok((
                     format!(
@@ -189,7 +189,7 @@ pub(super) fn status(db: &Path) -> Result<Status, StorageError> {
     let log = history(db)?;
     let store = SqliteStore::open_existing(db)?;
     let current = store.backup_preflight()?;
-    let status = log.status(&current)?;
+    let status = log.status(&current, Some(&prefs))?;
     let automatic = if !prefs.enabled {
         text("disabled").to_owned()
     } else if !configured(&prefs) {
@@ -283,7 +283,7 @@ fn idle(db: &Path, prefs: &BackupConfig, reminder: bool) -> Result<Option<String
     }
     if reminder {
         let current = SqliteStore::backup_reminder(db)?;
-        let status = log.status(&current)?;
+        let status = log.status(&current, Some(prefs))?;
         if current.works > 0 && status.remind(prefs, now()) {
             return Ok(Some(format!(
                 "{}  {}",
@@ -497,9 +497,15 @@ pub(super) fn start(db: PathBuf, window: &Window, cx: &mut Context<LibraryView>)
                         crate::ui::feedback::Toast::warning(msg)
                     })
                 }
-                Err(_) => schedule
-                    .failed(Instant::now())
-                    .then(|| crate::ui::feedback::Toast::error(text("auto-failed"))),
+                Err(err) => schedule.failed(Instant::now()).then(|| {
+                    crate::ui::feedback::Toast::error(
+                        if matches!(err, StorageError::NestedSnapshot) {
+                            word("nested")
+                        } else {
+                            text("auto-failed")
+                        },
+                    )
+                }),
             };
             let status = schedule
                 .retry

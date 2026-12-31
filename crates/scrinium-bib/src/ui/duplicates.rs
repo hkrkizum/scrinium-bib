@@ -665,6 +665,47 @@ mod tests {
     use reference_domain::{Bibliography, CitationKey, ReferenceKind};
 
     #[test]
+    fn accession_review_excludes_ris_numbers_after_endnote_abstract_updates()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use reference_import::Format;
+        use reference_storage::transfer::{Field, Selection, Selections};
+
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("library.sqlite3");
+        let file = dir.path().join("study");
+        let store = SqliteStore::open(&db)?;
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        std::fs::write(
+            &file,
+            "TY  - JOUR\nTI  - Study\nDO  - 10.1000/study\nAN  - 12345\nER  -\n",
+        )?;
+        let plan = transfer::preview(&db, &file, Format::Ris, "test", None)?;
+        transfer::apply(&db, &plan, &[transfer::Action::Insert], &cancel, |_| {})?;
+        std::fs::write(
+            &file,
+            "<record><ref-type>17</ref-type><title>Study</title><doi>10.1000/study</doi><abstract>New</abstract></record>",
+        )?;
+        let update = transfer::preview(&db, &file, Format::EndNoteXml, "test", None)?;
+        transfer::apply_with_fields(
+            &db,
+            &update,
+            &[transfer::Action::Reconcile],
+            &Selections::from([(0, Selection::from([Field::Abstract]))]),
+            &cancel,
+            |_| {},
+        )?;
+        let mut review = Review::default();
+        review.perform(&db, Action::Accessions)?;
+        assert!(review.accessions && review.accession.is_none());
+        assert!(review.perform(&db, Action::ApproveAccession).is_err());
+        let works = store.list()?;
+        assert_eq!(works.len(), 1);
+        assert_eq!(works[0].bibliography.abstract_text.as_deref(), Some("New"));
+        assert_eq!(works[0].bibliography.pmid, None);
+        Ok(())
+    }
+
+    #[test]
     fn accession_review_is_read_only_until_approved() -> Result<(), Box<dyn std::error::Error>> {
         use reference_application::{EditOutcome, ReferenceEditor};
         let dir = tempfile::tempdir()?;
@@ -692,7 +733,10 @@ mod tests {
         let old = store.list()?.remove(0);
         let mut work = old.bibliography.clone();
         work.pmid = None;
-        assert!(matches!(store.replace(&old, &work)?, EditOutcome::Updated));
+        assert!(matches!(
+            store.replace(&old, &work, old.citation_key.label())?,
+            EditOutcome::Updated
+        ));
         let mut review = Review::default();
         review.perform(&db, Action::Accessions)?;
         assert_eq!(review.accession.as_ref().map(|a| a.pmid()), Some("0123"));
@@ -725,14 +769,16 @@ mod tests {
             &target,
             reference_citation::quarto::Format::CslJson,
         )?;
-        projects::publish(&path, "Paper", &[donor])?;
+        let published = projects::publish(&path, "Paper", &[donor])?;
+        let key = published.catalog.projects[0].keys[0].clone();
+        assert!(reference_domain::citation_token(&key).is_some());
         let original = std::fs::read(&target)?;
         let mut review = Review::default();
         review.perform(&path, Action::Again)?;
         let pair = review.pair.as_ref().ok_or("missing pair")?;
         review.keeper = pair.works().iter().position(|r| r.id == work.id);
         assert_eq!(review.perform(&path, Action::Merge)?, "saved");
-        assert_eq!(review.repairs, [("Paper".into(), "alias".into())]);
+        assert_eq!(review.repairs, [("Paper".into(), key)]);
         assert_eq!(std::fs::read(&target)?, original);
         review.perform(&path, Action::Undo)?;
         assert!(review.repairs.is_empty());

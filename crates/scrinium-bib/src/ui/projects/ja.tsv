@@ -36,6 +36,10 @@ project-remove	書誌から除外
 project-check-diff	差分確認・再試行
 project-auto-on	訂正の自動反映　オン
 project-auto-off	訂正の自動反映　オフ
+project-labels-on	ラベル付き引用をオフにする
+project-labels-off	ラベル付き引用を使う（scrinium.lua を配置）
+project-labels-setup	原稿の YAML に filters: [scrinium.lua] を追加してください。書誌と原稿が別のフォルダーなら，原稿からの相対パスを使います。
+project-labels-error	書誌と同じフォルダーの scrinium.lua を確認できません。ファイルを退避して再設定するか，ラベル付き引用をオフにしてください。
 project-pending	更新待ち
 project-apply	書誌を更新
 project-applied	書誌を更新しました。
@@ -151,3 +155,7 @@ repair-discard	変更を破棄
 repair-back	戻る
 project-conflicting-keys	キーが衝突するか，同じ文献に複数のキーが割り当てられています。原稿の引用先を確認してください。
 repair-unsaved	変更予定が残っています。破棄して閉じる場合はもう一度 Esc を押してください。
+project-label-edit	このプロジェクトの引用ラベル
+project-label-hint	以降のコピーだけに反映します。空欄で保存すると ID のみになります。
+project-label-reset	文献のラベルに戻す
+repair-permanent	引用 ID は別の文献に割り当てられません。統合した場合は，残した文献の引用をコピーして原稿の該当箇所を差し替えてください。

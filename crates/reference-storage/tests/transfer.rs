@@ -38,7 +38,8 @@ fn cancelled_import_resumes_without_duplicating_keys_or_losing_private_edits() -
     let row = list.remove(0);
     let mut edited = row.bibliography.clone();
     edited.title = "Local edits".into();
-    library.edit(&row, &edited)?;
+    let hint = "\u{5c71}\u{7530} 2026";
+    library.edit_labeled(&row, &edited, hint)?;
     let restart = preview(&db, &file)?;
     assert_eq!(restart.rows[0].status, Status::Existing);
     let second = transfer::apply(
@@ -59,6 +60,9 @@ fn cancelled_import_resumes_without_duplicating_keys_or_losing_private_edits() -
         |_| {},
     )?;
     assert_eq!((third.matched, third.added), (2, 0));
+    let saved = library.list()?.remove(0);
+    assert_eq!(saved.citation_key.label(), hint);
+    assert_eq!(saved.citation_key.public_id(), row.citation_key.public_id());
     assert_eq!(transfer::history(&db)?.len(), 3);
     assert_eq!(fs::read_to_string(&file)?, ITEMS);
     Ok(())
@@ -1411,5 +1415,116 @@ fn old_endnote_accession_requires_explicit_approval_for_the_reviewed_record() ->
     assert_eq!(library.list()?[0].bibliography, legacy);
     assert!(transfer::next_accession(&db, None)?.is_none());
     assert!(candidate.approve(&db).is_err());
+    Ok(())
+}
+
+#[test]
+fn endnote_accession_proof_tracks_the_value_across_unrelated_updates() -> TestResult {
+    use transfer::{Field, Selection, Selections};
+
+    for first_endnote in [false, true] {
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("library.sqlite3");
+        let mut library = Library::new(SqliteStore::open(&db)?);
+        let file = dir.path().join("input");
+        let read = |endnote: bool, initial: bool| -> TestResult<transfer::Preview> {
+            let (text, format) = if endnote {
+                let field = if initial {
+                    "<accession-num>12345</accession-num>"
+                } else {
+                    "<abstract>New</abstract>"
+                };
+                (
+                    format!(
+                        "<record><ref-type>17</ref-type><title>Trial</title><doi>10.1000/trial</doi>{field}</record>"
+                    ),
+                    Format::EndNoteXml,
+                )
+            } else {
+                let field = if initial { "AN  - 12345" } else { "AB  - New" };
+                (
+                    format!("TY  - JOUR\nTI  - Trial\nDO  - 10.1000/trial\n{field}\nER  -\n"),
+                    Format::Ris,
+                )
+            };
+            fs::write(&file, text)?;
+            Ok(transfer::preview(&db, &file, format, "records", None)?)
+        };
+        let cancel = AtomicBool::new(false);
+        transfer::apply(
+            &db,
+            &read(first_endnote, true)?,
+            &[Action::Insert],
+            &cancel,
+            |_| {},
+        )?;
+        let old = library.list()?.remove(0);
+        if first_endnote {
+            let mut legacy = old.bibliography.clone();
+            legacy.pmid = None;
+            library.edit(&old, &legacy)?;
+        }
+        let plan = read(!first_endnote, false)?;
+        let choices = Selections::from([(0, Selection::from([Field::Abstract]))]);
+        transfer::apply_with_fields(&db, &plan, &[Action::Reconcile], &choices, &cancel, |_| {})?;
+        let saved = library.list()?.remove(0);
+        assert_eq!(saved.bibliography.abstract_text.as_deref(), Some("New"));
+        let proposal = transfer::next_accession(&db, None)?;
+        assert_eq!(
+            proposal.as_ref().map(|p| p.pmid()),
+            first_endnote.then_some("12345")
+        );
+        if let Some(proposal) = proposal {
+            proposal.approve(&db)?;
+            assert_eq!(
+                library.list()?[0].bibliography.pmid.as_deref(),
+                Some("12345")
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn endnote_accessions_need_the_original_field_at_preview_and_approval() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let mut library = Library::new(SqliteStore::open(&db)?);
+    let file = dir.path().join("input.xml");
+    fs::write(
+        &file,
+        "<record><ref-type>17</ref-type><title>Trial</title><accession-num>12345</accession-num></record>",
+    )?;
+    let plan = transfer::preview(&db, &file, Format::EndNoteXml, "records", None)?;
+    transfer::apply(
+        &db,
+        &plan,
+        &[Action::Insert],
+        &AtomicBool::new(false),
+        |_| {},
+    )?;
+    let saved = library.list()?.remove(0);
+    let mut edited = saved.bibliography.clone();
+    edited.pmid = None;
+    let index = edited
+        .metadata
+        .iter()
+        .position(|field| field.name == "accession-number")
+        .ok_or("no accession")?;
+    edited.metadata[index].value = "98765".into();
+    library.edit(&saved, &edited)?;
+    assert!(transfer::next_accession(&db, None)?.is_none());
+    edited
+        .metadata
+        .push(saved.bibliography.metadata[index].clone());
+    library.edit(&library.list()?.remove(0), &edited)?;
+    assert!(transfer::next_accession(&db, None)?.is_none());
+    edited.metadata.remove(index);
+    library.edit(&library.list()?.remove(0), &edited)?;
+    let candidate = transfer::next_accession(&db, None)?.ok_or("missing candidate")?;
+    rusqlite::Connection::open(&db)?.execute("UPDATE import_lines SET original=NULL", [])?;
+    assert!(candidate.approve(&db).is_err());
+    assert!(transfer::next_accession(&db, None)?.is_none());
+    assert!(library.list()?[0].bibliography.pmid.is_none());
     Ok(())
 }

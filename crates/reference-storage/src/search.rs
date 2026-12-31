@@ -35,7 +35,10 @@ fn candidates(tx: &Transaction<'_>, filter: SearchFilter<'_>) -> Result<(String,
         }
         SearchFilter::CitationKey(key) => {
             return Ok((
-                "SELECT id FROM works WHERE citation_key = ?1".into(),
+                format!(
+                    "SELECT w.id FROM works w WHERE {}",
+                    index::key_predicate(key, "?1", false)
+                ),
                 key.to_owned(),
             ));
         }

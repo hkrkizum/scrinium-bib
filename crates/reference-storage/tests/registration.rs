@@ -85,6 +85,7 @@ fn optional_details_preserve_spelling_and_line_breaks_until_purge() -> TestResul
     };
     let mut library = Library::new(SqliteStore::open(&path)?);
     let work_id = library.register("study", &work)?;
+    let original = library.list()?.remove(0);
     library.move_to_trash(&[work_id])?;
     drop(library);
     let db = Connection::open(&path)?;
@@ -102,6 +103,20 @@ fn optional_details_preserve_spelling_and_line_breaks_until_purge() -> TestResul
     library.move_to_trash(&[work_id])?;
     library.delete_permanently(&[entry()?])?;
     assert!(!db.prepare("SELECT 1 FROM work_details")?.exists([])?);
+    let token = db.query_row(
+        "SELECT token FROM citation_ids WHERE work_id=?1",
+        [work_id.0],
+        |row| row.get(0),
+    )?;
+    assert_eq!(
+        reference_domain::citation_id(token),
+        original.citation_key.publication()
+    );
+    library.register("replacement", &work)?;
+    assert_ne!(
+        library.list()?[0].citation_key.public_id(),
+        original.citation_key.public_id()
+    );
     Ok(())
 }
 
@@ -342,5 +357,41 @@ fn word_bindings_follow_moves_but_never_create_or_reassign_missing_databases() -
     db.execute("DELETE FROM word_identity", [])?;
     assert!(SqliteStore::word_identity(&file).is_err());
     assert!(SqliteStore::bind_word(&file).is_err());
+    Ok(())
+}
+
+#[test]
+fn duplicate_labels_and_edits_do_not_change_or_reassign_public_ids() -> TestResult {
+    use reference_application::naming::register_labeled;
+    let [a, b, _] = fixtures()?;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library.sqlite");
+    let mut library = Library::new(SqliteStore::open(&path)?);
+    let label = "\u{5c71}\u{7530} 2026";
+    register_labeled(&mut library, label, &a.bibliography(), "{year}")?;
+    register_labeled(&mut library, label, &b.bibliography(), "{year}")?;
+    let rows = library.list()?;
+    assert!(rows.iter().all(|r| r.citation_key.label() == label));
+    assert_ne!(
+        rows[0].citation_key.public_id(),
+        rows[1].citation_key.public_id()
+    );
+    let mut work = rows[0].bibliography.clone();
+    work.year = Some(2027);
+    library.edit_labeled(&rows[0], &work, "")?;
+    assert!(library.edit_labeled(&rows[0], &work, "other").is_err());
+    let reopened = Library::new(SqliteStore::open(&path)?).list()?;
+    assert_eq!(reopened[0].citation_key.label(), "");
+    assert_eq!(
+        reopened[0].citation_key.public_id(),
+        rows[0].citation_key.public_id()
+    );
+    assert_eq!(reopened[1], rows[1]);
+    work.authors = vec![Author::Organization("\u{5c71}\u{7530}".into())];
+    register_labeled(&mut library, "", &work, "{author}-{year}")?;
+    assert_eq!(
+        library.list()?[2].citation_key.label(),
+        "\u{5c71}\u{7530}-2027"
+    );
     Ok(())
 }

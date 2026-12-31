@@ -81,7 +81,7 @@ def manager(desktop, main):
     desktop.wait("formatted preview", lambda: preview_enabled(desktop))
 
 
-def save(desktop):
+def save(desktop, ridge):
     path = desktop.db.with_name("library.toml")
 
     def entry():
@@ -97,7 +97,7 @@ def save(desktop):
     desktop.wait("initial first row", lambda: dark(desktop, 500, 255, 42, 17))
     desktop.click(540, 265)
     desktop.key("ctrl+c")
-    desktop.wait("initial selection", lambda: desktop.clipboard() == "ridge")
+    desktop.wait("initial selection", lambda: desktop.clipboard() == ridge)
     desktop.click(1260, 31)
     desktop.wait("output toolbar", lambda: dark(desktop, 1248, 166, 95, 20))
     desktop.click(1260, 171)
@@ -147,7 +147,7 @@ def save(desktop):
     desktop.type("Article")
     desktop.click(1110, 354)
     desktop.wait("persisted manuscript", entry)
-    if entry()["page"] != "144" or entry()["key"] != "ridge":
+    if entry()["page"] != "144" or entry()["key"] != ridge:
         raise AssertionError("Incorrect locator or key in the saved paper")
 
     # The editor can show the previous value while rebinding the new paper.
@@ -170,7 +170,7 @@ def save(desktop):
         raise AssertionError("Native close lost the last page edit")
 
 
-def reopen(desktop, *, track=False):
+def reopen(desktop, ridge, *, track=False):
     desktop.copy("waiting")
     main = desktop.window()
     desktop.open_style_manager()
@@ -204,7 +204,7 @@ def reopen(desktop, *, track=False):
     desktop.click(1282, 863)
     wait_for_control(desktop, "CSL JSON review", export_button)
     desktop.click(508, 593)
-    desktop.wait("Quarto citation", lambda: desktop.clipboard() == "[@ridge]")
+    desktop.wait("Quarto citation", lambda: desktop.clipboard() == f"[@{ridge}]")
     if track:
         desktop.click(658, 594)  # Opt into following the saved manuscript.
     desktop.click(993, 594)
@@ -214,7 +214,7 @@ def reopen(desktop, *, track=False):
             "local export registration",
             lambda: list((desktop.config.parent / "exports").glob("*.json")),
         )
-    expected = [{"id": "ridge", "type": "article-journal", "title": "alpine"}]
+    expected = [{"id": ridge, "type": "article-journal", "title": "alpine"}]
     before = dest.read_bytes()
     if json.loads(before) != expected:
         raise AssertionError("Incorrect bibliography or leaked locator")
@@ -247,7 +247,7 @@ def reopen(desktop, *, track=False):
     print("Manuscript, saved page and Quarto export passed")
 
 
-def transfer_list(desktop):
+def transfer_list(desktop, ridge):
     """Review a list with two sites and add its one work to a new project."""
     target = desktop.db.with_name(
         "citation-list-transfer-with-a-wrapped-bibliography-path.json"
@@ -258,6 +258,7 @@ def transfer_list(desktop):
     output = tracked.read_bytes()
     main = desktop.window()
     desktop.wait("library ready", lambda: dark(desktop, 500, 255, 42, 17))
+    toolbar = desktop.toolbar_background()
     desktop.key("ctrl+shift+n")
     desktop.wait("project inputs", lambda: dark(desktop, 514, 407, 222, 17))
     desktop.type("Transfer")
@@ -265,10 +266,14 @@ def transfer_list(desktop):
     desktop.copy(str(target))
     desktop.key("ctrl+a", "ctrl+v", "Return")
     desktop.wait("new empty project file", target.is_file)
+    desktop.wait(
+        "transfer project dialog dismissed",
+        lambda: desktop.toolbar_background() == toolbar,
+    )
 
     def selected():
         desktop.key("ctrl+f", "Down", "ctrl+c")
-        return desktop.clipboard() == "ridge"
+        return desktop.clipboard() == ridge
 
     desktop.wait("first library record", selected)
     desktop.click(1260, 31)
@@ -294,6 +299,7 @@ def transfer_list(desktop):
         lambda: dark(desktop, 18, 187, 78, 18) and preview_enabled(desktop),
     )
     desktop.copy("untouched")
+    editor_toolbar = desktop.toolbar_background()
     desktop.click(100, 862)
     # The project path can wrap, moving the footer of the centered dialog.
     # Locate the enabled Update button by its solid navy fill above/below
@@ -321,7 +327,21 @@ def transfer_list(desktop):
         raise AssertionError("Published before confirming")
     desktop.click(965, button_y)
     desktop.wait("one distinct work", lambda: bool(json.loads(target.read_bytes())))
-    desktop.wait("list still open", lambda: preview_enabled(desktop))
+
+    # The file is published before the confirmation overlay fades away.
+    # The Copy button is dark even behind that overlay. Wait for two frames
+    # of the unobscured editor and the newly rendered transfer status.
+    def transferred():
+        if desktop.toolbar_background() != editor_toolbar or not preview_enabled(
+            desktop
+        ):
+            return None
+        status = desktop.pixels(16, 812, 280, 17)
+        if any(r - b > 90 for r, b in zip(status[::3], status[2::3], strict=True)):
+            return status
+        return None
+
+    wait_for_control(desktop, "list editor after project transfer", transferred)
     if target.read_bytes() != output or tracked.read_bytes() != output:
         raise AssertionError("Incorrect project file or tracked bibliography changed")
     if desktop.clipboard() != "untouched":
@@ -334,10 +354,10 @@ def transfer_list(desktop):
     print("Citation list editor, repeated site and project transfer passed")
 
 
-def exercise_writing(desktop):
+def exercise_writing(desktop, ridge):
     with desktop.start(path=desktop.db):
-        save(desktop)
+        save(desktop, ridge)
     with desktop.start(path=desktop.db):
-        reopen(desktop, track=True)
+        reopen(desktop, ridge, track=True)
     with desktop.start(path=desktop.db):
-        transfer_list(desktop)
+        transfer_list(desktop, ridge)

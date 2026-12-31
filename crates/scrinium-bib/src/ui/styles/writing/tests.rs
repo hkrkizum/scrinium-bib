@@ -282,7 +282,7 @@ fn every_occurrence_survives_a_round_trip_and_removed_works_never_steal_sites() 
     assert!(!unchanged(&db, &altered));
     library.move_to_trash(&[ids[0]])?;
     let review = saved.review(&db, None)?;
-    assert_eq!(review.missing, ["Alpha"]);
+    assert_eq!(review.missing, [rows[0].citation_key.publication()]);
     assert_eq!(review.pages, ["16", "21"]);
     assert_eq!(review.sites, [1].into());
     Ok(())
@@ -311,7 +311,8 @@ fn discard_then_apply_selection_reuses_the_saved_order_sites_and_locators() -> T
 #[test]
 fn deleting_the_active_paper_preserves_the_unsaved_draft_and_detaches_its_name() -> Test {
     let works = samples(Some(0))?;
-    let paper = sample_paper();
+    let mut paper = sample_paper();
+    paper.entries[0].key = works[0].citation_key.publication().into();
     let sites = Sites::new();
     let edited = ["233".into()];
     let original = [paper.entries[0].page.clone()];
@@ -412,5 +413,27 @@ fn project_transfer_keeps_first_appearance_and_leaves_the_list_bound() -> Test {
     );
     library.move_to_trash(&[a])?;
     assert_eq!(transfer_ids(&db, &works, None), Err("paper-stale"));
+    Ok(())
+}
+
+#[test]
+fn discarding_a_draft_never_transfers_a_locator_to_a_different_public_id() -> Test {
+    let mut rows = samples(Some(0))?;
+    let local = rows[0].citation_key.clone();
+    rows[0].citation_key = local.clone().with_token([1; 16]);
+    let pages = ["61".to_owned()];
+    let sites = Sites::new();
+    let checkpoint = Checkpoint::new(&rows, &pages, &sites, "style", "en-US");
+    let mut fresh = rows.clone();
+    fresh[0].citation_key = fresh[0]
+        .citation_key
+        .clone()
+        .with_label(Some("New spelling".into()));
+    assert_eq!(checkpoint.reconcile(fresh.clone())?.pages, pages);
+    assert!(!checkpoint.changed(&fresh, &pages, &sites, "style", "en-US"));
+    fresh[0].citation_key = local.with_token([2; 16]);
+    assert!(checkpoint.reconcile(fresh.clone()).is_err());
+    assert!(super::super::manuscript::reconcile(&rows, &pages, 0, fresh.clone()).is_err());
+    assert!(checkpoint.changed(&fresh, &pages, &sites, "style", "en-US"));
     Ok(())
 }

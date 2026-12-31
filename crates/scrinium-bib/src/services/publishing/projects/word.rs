@@ -184,6 +184,67 @@ impl Project {
         })
     }
 
+    /// Resolve fresh labels from one read snapshot. Published bytes and the
+    /// manuscript membership seal never depend on these presentation hints.
+    pub(crate) fn citation_for(
+        &self,
+        db: &Path,
+        keys: &[String],
+        locator: Option<&str>,
+    ) -> Outcome<String> {
+        self.verify_filter()?;
+        if !self.labeled && !self.is_manuscript() {
+            return self.citation(keys, locator);
+        }
+        let index = self.keys.iter().zip(&self.ids).collect::<HashMap<_, _>>();
+        let ids = keys
+            .iter()
+            .filter_map(|k| index.get(k).copied().copied())
+            .collect::<Vec<_>>();
+        if ids.is_empty() {
+            // A pre-existing bibliography prefix belongs to its author.
+            return self.citation(keys, locator);
+        }
+        let works = SqliteStore::read_selection(db, &ids).map_err(|_| SOURCE)?;
+        if works.len() != keys.len() {
+            return Err(KEY);
+        }
+        let labels = keys
+            .iter()
+            .zip(works)
+            .map(|(key, work)| {
+                if self.source_key(key) != work.citation_key.publication() {
+                    return Err(KEY);
+                }
+                Ok(self
+                    .labels
+                    .get(key)
+                    .cloned()
+                    .unwrap_or_else(|| work.citation_key.label().to_owned()))
+            })
+            .collect::<Outcome<Vec<_>>>()?;
+        if self.is_manuscript() {
+            self.citation(keys, locator)?;
+            return self
+                .syntax
+                .format_labeled(keys, &labels, locator)
+                .map_err(|_| "project-word-length");
+        }
+        let rendered = keys
+            .iter()
+            .zip(labels)
+            .map(|(key, label)| {
+                let token = quarto::annotate(key, &label);
+                if token == *key {
+                    token
+                } else {
+                    format!("{{{token}}}")
+                }
+            })
+            .collect::<Vec<_>>();
+        self.citation(&rendered, locator)
+    }
+
     pub(super) fn word_entries(&self) -> Outcome<String> {
         let mut entries = String::new();
         for key in &self.keys {

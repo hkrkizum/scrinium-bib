@@ -85,26 +85,6 @@ pub(super) struct History {
     _guard: File,
 }
 
-fn real_dir(path: &Path) -> Result<()> {
-    if !path.is_absolute() {
-        return Err(Snapshot);
-    }
-    for part in path.ancestors() {
-        let meta = part.symlink_metadata()?;
-        if !meta.is_dir() {
-            return Err(Snapshot);
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::MetadataExt;
-            if meta.file_attributes() & 0x400 != 0 {
-                return Err(Snapshot);
-            }
-        }
-    }
-    Ok(())
-}
-
 pub(super) struct Generation {
     pub(super) path: PathBuf,
     pub(super) created: i64,
@@ -189,7 +169,11 @@ impl History {
         Ok(Some(verification))
     }
 
-    pub(super) fn status(&self, current: &BackupStats) -> Result<Coverage> {
+    pub(super) fn status(
+        &self,
+        current: &BackupStats,
+        config: Option<&BackupConfig>,
+    ) -> Result<Coverage> {
         let history = self.read()?;
         let full = history.full.as_ref().and_then(|r| {
             // Reading a valid manifest cannot undo a failed file check.
@@ -205,13 +189,13 @@ impl History {
         coverage.last_check = history.full.as_ref().and_then(|r| r.check);
         coverage.last_full = history.full.as_ref().map(|r| r.created);
         coverage.full_path = history.full.map(|r| r.path);
-        coverage.last_auto = history.automatic.first().map(|r| r.created);
-        for copy in history
+        let root = config.and_then(|c| self.automatic_root(c));
+        let active = history
             .automatic
             .iter()
-            .filter(|r| r.before_change)
-            .take(RECENT_CHANGES)
-        {
+            .filter(|r| root.as_ref().is_some_and(|dir| owns(dir, &r.path)));
+        coverage.last_auto = active.clone().next().map(|r| r.created);
+        for copy in active.filter(|r| r.before_change).take(RECENT_CHANGES) {
             coverage.checkpoints += 1;
             coverage.checkpoint_bytes = coverage
                 .checkpoint_bytes
@@ -260,30 +244,30 @@ impl History {
         trigger: Trigger,
         now: i64,
     ) -> Result<Option<PathBuf>> {
-        real_dir(&config.directory)?;
+        SqliteStore::check_backup_parent(&config.directory)?;
         let root = self.automatic_root(config).ok_or(Snapshot)?;
         match fs::create_dir(&root) {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e.into()),
         }
-        real_dir(&root)?;
+        SqliteStore::check_backup_parent(&root)?;
         let mut history = self.read()?;
         // Never discover deletion candidates by scanning the destination. A
         // manual copy, even with an automatic-looking name, has no receipt.
-        let mut candidates = history
-            .automatic
-            .into_iter()
-            .filter(|receipt| {
+        // Preserve the receipts for other roots and unavailable copies. They
+        // are never candidates for promotion or pruning until verified again.
+        let (mut candidates, inactive): (Vec<_>, Vec<_>) =
+            history.automatic.into_iter().partition(|receipt| {
                 owns(&root, &receipt.path)
                     && SqliteStore::verify_backup(&receipt.path)
                         .is_ok_and(|s| receipt.matches(&self.id, true, &s))
-            })
-            .collect::<Vec<_>>();
-        candidates.sort_by_key(|r| std::cmp::Reverse(r.created));
+            });
+        // The ledger is newest operation first. A future-dated receipt
+        // must not overshadow the snapshot made after a clock adjustment.
         let latest = candidates.first();
         if trigger == Trigger::Idle
-            && latest.is_some_and(|r| r.created.div_euclid(86400) >= now.div_euclid(86400))
+            && latest.is_some_and(|r| r.created.div_euclid(86400) == now.div_euclid(86400))
         {
             return Ok(None);
         }
@@ -301,6 +285,7 @@ impl History {
                 first.before_change = true;
                 first.database_bytes = current.database_bytes;
                 history.automatic = candidates;
+                history.automatic.extend(inactive);
                 self.save(&history)?;
             }
             return Ok(None);
@@ -324,7 +309,12 @@ impl History {
         first.before_change = trigger != Trigger::Idle;
         // A clock adjustment must not turn the previous newest into a stale
         // copy. Suspend pruning until wall time catches up.
-        let backward = latest.is_some_and(|r| r.created > first.created);
+        let backward = candidates
+            .iter()
+            .any(|r| r.created > first.created || r.created > now);
+        if !backward {
+            candidates.sort_by_key(|r| std::cmp::Reverse(r.created));
+        }
         candidates.insert(0, first);
         let retain = retention(
             config,
@@ -335,7 +325,7 @@ impl History {
             .into_iter()
             .enumerate()
             .partition(|(i, _)| backward || trigger == Trigger::Restore || retain[*i]);
-        history.automatic = kept.into_iter().map(|(_, r)| r).collect();
+        history.automatic = kept.into_iter().map(|(_, r)| r).chain(inactive).collect();
         self.save(&history)?;
         for (_, receipt) in stale {
             self.prune(&root, &receipt)?;
@@ -344,7 +334,7 @@ impl History {
     }
 
     fn prune(&self, root: &Path, receipt: &Receipt) -> Result<()> {
-        real_dir(root)?;
+        SqliteStore::check_backup_parent(root)?;
         let path = &receipt.path;
         if !owns(root, path)
             || !SqliteStore::verify_backup(path)

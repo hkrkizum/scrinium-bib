@@ -17,7 +17,10 @@ fn proof_requires_review_for_changes_but_allows_unchanged_copies() -> Test {
         Err("project-proof")
     );
     let bytes = fs::read(&path)?;
-    assert_eq!(store.publish("Paper", &[a])?.text, "[@alpha]");
+    assert_eq!(
+        store.publish("Paper", &[a])?.text,
+        format!("[@{}]", proof.keys[0])
+    );
     assert_eq!(store.publish("Paper", &[b]).err(), Some("project-proof"));
     assert_eq!(store.load()?, next);
     assert_eq!(fs::read(&path)?, bytes);
@@ -198,5 +201,144 @@ fn old_catalogs_default_to_writing_and_invalid_auto_combinations_are_rejected() 
     prior["projects"][0]["auto"] = true.into();
     fs::write(store.catalog_path()?, serde_json::to_vec(&prior)?)?;
     assert_eq!(store.load(), Err(LOCAL));
+    Ok(())
+}
+
+#[test]
+fn opting_in_creates_only_the_filter_and_changed_filters_block_copy() -> Test {
+    let dir = tempfile::tempdir()?;
+    let (store, a, b) = fixture(dir.path())?;
+    let file = dir.path().join("refs.json");
+    let yaml = dir.path().join("_quarto.yml");
+    let script = dir.path().join("scrinium.lua");
+    let original = "filters: [custom.lua]\n";
+    fs::write(&yaml, original)?;
+    let created = store.create("Draft", &file, Format::CslJson)?;
+    assert!(!created.projects[0].labeled);
+    assert!(!script.exists());
+
+    let first = store.configure(&created.projects[0], Setting::Labeled(true))?;
+    assert!(first.projects[0].labeled);
+    assert_eq!(fs::read_to_string(&script)?, quarto::FILTER_LUA);
+    assert_eq!(fs::read_to_string(&file)?, "[]\n");
+    assert_eq!(store.load()?, first);
+    assert_eq!(fs::read_to_string(&yaml)?, original);
+    let current = store.publish("Draft", &[a])?.catalog;
+    let data = fs::read(&file)?;
+    fs::write(&script, "local customization")?;
+    assert_eq!(
+        store.publish("Draft", &[a]).err(),
+        Some("project-labels-error")
+    );
+    assert_eq!(
+        store.publish("Draft", &[b]).err(),
+        Some("project-labels-error")
+    );
+    assert_eq!(store.load()?, current);
+    assert_eq!(fs::read(&file)?, data);
+    let standard = store.configure(&current.projects[0], Setting::Labeled(false))?;
+    assert!(!standard.projects[0].labeled);
+    assert_eq!(fs::read_to_string(&script)?, "local customization");
+    assert_eq!(
+        store.configure(&standard.projects[0], Setting::Labeled(true)),
+        Err("project-labels-error")
+    );
+    assert_eq!(store.load()?, standard);
+    assert_eq!(fs::read_to_string(&script)?, "local customization");
+    assert_eq!(fs::read_to_string(&yaml)?, original);
+    Ok(())
+}
+
+#[test]
+fn filters_require_explicit_consent_in_a_matching_destination() -> Test {
+    let dir = tempfile::tempdir()?;
+    let (store, _, _) = fixture(dir.path())?;
+    let file = dir.path().join("refs.bib");
+    let script = dir.path().join("scrinium.lua");
+    let created = store.create("Draft", &file, Format::BibTex)?;
+    let proof = store.configure(&created.projects[0], Setting::Stage(Stage::Proof))?;
+    assert_eq!(
+        store.configure(&created.projects[0], Setting::Labeled(true)),
+        Err(CHANGED)
+    );
+    assert_eq!(
+        store.configure(&proof.projects[0], Setting::Labeled(true)),
+        Err("project-proof")
+    );
+    assert!(!script.exists());
+    let writing = store.configure(&proof.projects[0], Setting::Stage(Stage::Writing))?;
+    fs::write(&script, quarto::FILTER_LUA)?;
+    let enabled = store.configure(&writing.projects[0], Setting::Labeled(true))?;
+    let moved = dir.path().join("elsewhere");
+    fs::create_dir(&moved)?;
+    let target = moved.join("moved.bib");
+    fs::copy(&file, &target)?;
+    let relocate = || store.configure(&enabled.projects[0], Setting::Relocate(target.clone()));
+    assert_eq!(relocate(), Err("project-labels-error"));
+    assert_eq!(store.load()?, enabled);
+    let relocated_script = moved.join("scrinium.lua");
+    assert!(!relocated_script.exists());
+    fs::copy(&script, &relocated_script)?;
+    assert!(relocate()?.projects[0].labeled);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn matching_or_dangling_filter_symlinks_are_never_accepted() -> Test {
+    let dir = tempfile::tempdir()?;
+    let (store, _, _) = fixture(dir.path())?;
+    let file = dir.path().join("refs.json");
+    let script = dir.path().join("scrinium.lua");
+    let target = dir.path().join("other.lua");
+    let created = store.create("Draft", &file, Format::CslJson)?;
+    std::os::unix::fs::symlink(&target, &script)?;
+    let enable = || store.configure(&created.projects[0], Setting::Labeled(true));
+    assert_eq!(enable(), Err("project-labels-error"));
+    assert!(!target.exists());
+    fs::write(&target, quarto::FILTER_LUA)?;
+    assert_eq!(enable(), Err("project-labels-error"));
+    assert_eq!(store.load()?, created);
+    assert!(script.is_symlink());
+    Ok(())
+}
+
+#[test]
+fn project_label_is_copy_only_and_does_not_rewrite_or_rebind_the_id() -> Test {
+    let dir = tempfile::tempdir()?;
+    let (store, a, b) = fixture(dir.path())?;
+    let file = dir.path().join("refs.json");
+    let catalog = store.create("A", &file, Format::CslJson)?;
+    store.configure(&catalog.projects[0], Setting::Labeled(true))?;
+    let published = store.publish("A", &[a])?;
+    let project = &published.catalog.projects[0];
+    let key = &project.keys[0];
+    let data = fs::read(&file)?;
+    assert!(reference_domain::citation_token(key).is_some());
+    let label = "\u{5c71}\u{7530} 2026";
+    let updated = store.configure(project, Setting::Label(key.clone(), Some(label.into())))?;
+    let result = store.publish_with("A", &[a], Some("p. 42"))?;
+    assert_eq!(
+        result.text,
+        format!("[@{{{key}--\u{5c71}\u{7530}-2026}}, p. 42]")
+    );
+    assert_eq!(result.added, 0);
+    assert_eq!(fs::read(&file)?, data);
+    let cleared = store.configure(
+        &updated.projects[0],
+        Setting::Label(key.clone(), Some(String::new())),
+    )?;
+    assert_eq!(store.publish("A", &[a])?.text, format!("[@{key}]"));
+    store.configure(&cleared.projects[0], Setting::Label(key.clone(), None))?;
+    assert_eq!(store.publish("A", &[a])?.text, published.text);
+    let rebind = Repairs {
+        targets: [(key.clone(), Some(b))].into(),
+        ..Default::default()
+    };
+    assert_eq!(
+        store.preview(project, Change::Repair(rebind)).err(),
+        Some(KEY)
+    );
+    assert_eq!(fs::read(&file)?, data);
     Ok(())
 }

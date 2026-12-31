@@ -7,7 +7,6 @@ use crate::services::word_documents::{
     drafts::{Manuscript, Resolution},
 };
 use crate::ui::styles::journals;
-use reference_citation::quarto;
 use reference_storage::SqliteStore;
 use reference_word::protocol::Work;
 use std::{
@@ -22,7 +21,7 @@ pub(crate) struct Target {
     pub(crate) name: String,
     pub(crate) path: PathBuf,
     identity: String,
-    dictionary: PathBuf,
+    pub(super) dictionary: PathBuf,
 }
 
 impl Target {
@@ -87,7 +86,7 @@ impl Target {
         }
         for reference in records {
             let key = *selected.get(&reference.id).ok_or(err)?;
-            if quarto::citation_key(reference.citation_key.as_str()) != key {
+            if reference.citation_key.publication() != key {
                 continue;
             }
             let Ok((work, conflict)) = Work::for_review(&self.identity, &reference) else {
@@ -148,10 +147,11 @@ mod tests {
         let folder = tempfile::tempdir()?;
         let db = folder.path().join("library.sqlite3");
         crate::ui::document_samples::seed(&db)?;
+        let [alpha, _] = crate::ui::document_samples::keys(&db)?;
         let project: Project = serde_json::from_value(serde_json::json!({
             "name":"Test", "format":"word", "syntax":"standard", "path":folder.path().join("paper.docx"),
             "word_identity":SqliteStore::bind_word(&db)?, "digest":"",
-            "ids":[1], "keys":["Alpha"]
+            "ids":[1], "keys":[alpha]
         }))?;
         let target = Target::new(db.clone(), project.clone()).ok_or("project")?;
         let mut library = Library::new(SqliteStore::open_existing(&db)?);
@@ -172,10 +172,10 @@ mod tests {
         let mut repaired = project.clone();
         repaired.keys.push("OldKey".into());
         repaired.ids.push(ReferenceId(1));
-        repaired.bindings.insert("OldKey".into(), "Alpha".into());
+        repaired.bindings.insert("OldKey".into(), alpha.clone());
         let legacy = target.resolve(&repaired, &BTreeSet::from(["OldKey".into()]))?;
-        assert!(legacy.works.contains_key("Alpha"));
-        let keys = BTreeSet::from(["Alpha".into()]);
+        assert!(legacy.works.contains_key(&alpha));
+        let keys = BTreeSet::from([alpha]);
         edit("10.1000/old")?;
         let before = target.resolve(&project, &keys)?;
         assert!(before.conflicts.is_empty());
@@ -196,14 +196,18 @@ mod tests {
         let folder = tempfile::tempdir()?;
         let db = folder.path().join("library.sqlite3");
         crate::ui::document_samples::seed(&db)?;
+        let [alpha, _] = crate::ui::document_samples::keys(&db)?;
         let project: Project = serde_json::from_value(serde_json::json!({
             "name":"Test", "format":"word", "syntax":"standard", "path":folder.path().join("paper.docx"),
             "word_identity":SqliteStore::bind_word(&db)?, "digest":"",
-            "ids":[1], "keys":["Alpha"]
+            "ids":[1], "keys":[alpha]
         }))?;
         let mut target = Target::new(db.clone(), project.clone()).ok_or("project")?;
         target.dictionary = folder.path().join("journals.toml");
-        let keys = BTreeSet::from(["Alpha".into()]);
+        let observe =
+            || super::super::LibraryStamp::read(&target).map_err(|_| "observation failed");
+        let initial = observe()?;
+        let keys = BTreeSet::from([alpha.clone()]);
         let before = target.resolve(&project, &keys)?;
         std::fs::write(
             &target.dictionary,
@@ -219,11 +223,13 @@ iso=""
 custom=""
 "#,
         )?;
+        let created = observe()?;
+        assert!(initial != created);
         let after = target.resolve(&project, &keys)?;
         assert_ne!(before.works, after.works);
         let output = after
             .works
-            .get("Alpha")
+            .get(&alpha)
             .ok_or("work")?
             .reference(ReferenceId(1))?;
         assert!(
@@ -233,6 +239,12 @@ custom=""
                 .iter()
                 .any(|f| f.name == "journal-abbreviation" && f.value == "Sample J")
         );
+        let edited = std::fs::read_to_string(&target.dictionary)?.replace("Sample J", "Sample Rev");
+        std::fs::write(&target.dictionary, edited)?;
+        let changed = observe()?;
+        assert!(created != changed);
+        std::fs::remove_file(&target.dictionary)?;
+        assert!(changed != observe()?);
         let source = SqliteStore::read_selection(&db, &[ReferenceId(1)])?.remove(0);
         assert!(source.bibliography.metadata.is_empty());
         Ok(())

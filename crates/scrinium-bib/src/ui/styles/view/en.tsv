@@ -227,13 +227,15 @@ sync-fixed	Track selected references
 sync-paper	Track saved citation list
 sync-live	Track source
 sync-off	No automatic updates
-sync-help	Registered files on this device update after saving. Updates pause after external edits or when keys would be removed. Stopping updates keeps the file.
+sync-help	Updates pause after external edits, removals or changes to the work a key identifies. Stopping updates keeps the file.
 sync-empty	No files registered. Enable automatic updates in Export references and save a new file.
 sync-run	Update now
 sync-stop	Stop
 sync-reload	Reload list
-sync-confirm	Confirm removals and update
+sync-confirm	Confirm changes and update
 sync-removed	These citation keys will be removed from the output. Review them, then update the same row.
+sync-reassigned	Review the previous and new references for these keys. Approving a change may redirect citations in your manuscript.
+sync-unknown-owner	Previous reference unknown
 sync-stopped	Automatic updates stopped.
 sync-same	File is up to date.
 sync-updated	Bibliography file updated.

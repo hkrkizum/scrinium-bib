@@ -55,7 +55,7 @@ prefs-format	Copy citation as
 prefs-copy	key
 prefs-at	@key
 prefs-quarto	[@key]
-prefs-key	Citation key pattern
+prefs-key	Citation label template
 prefs-pdf	PDF display name
 prefs-sample	Example
 prefs-tokens	{author} {year} {title} {titleword} {journal} {doi} {pmid}
@@ -104,7 +104,7 @@ prefs-days-error	Enter 1 to 3,650 days.
 prefs-count-error	Enter 1 to 1,000,000 PDFs.
 prefs-size-error	Enter 1 to 1,000,000 MiB.
 prefs-delay-error	Enter 0 to 3,600 seconds.
-prefs-key-error	Check the citation key pattern (up to 128 bytes).
+prefs-key-error	Check the citation label template (up to 128 bytes).
 prefs-pdf-error	Check the PDF naming pattern (up to 128 bytes).
 prefs-font-error	Choose a font size from 12 to 20.
 prefs-row-error	Choose a row height from 24 to 56.

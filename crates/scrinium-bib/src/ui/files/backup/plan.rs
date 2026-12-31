@@ -50,6 +50,7 @@ impl Plan {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             _ => return Err(Snapshot),
         }
+        SqliteStore::check_backup_parent(parent)?;
         let parent = parent.canonicalize()?;
         if parent.starts_with(db.canonicalize()?.with_added_extension("files")) {
             return Err(Snapshot);

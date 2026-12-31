@@ -372,6 +372,14 @@ impl Builder {
         let slot = self.patterns.slot(value)?;
         let test = |column: &str| format!("query_regex({slot},{column})");
         let author = test("coalesce(organization, trim(family || ' ' || given_name))");
+        let keys = || {
+            format!(
+                "{} OR {} OR w.id IN (SELECT work_id FROM citation_ids WHERE {})",
+                test("w.citation_key"),
+                test("w.citation_label"),
+                test("search_citation_id(token)")
+            )
+        };
         let labels = format!(
             "SELECT wl.work_id FROM work_labels wl JOIN labels l ON wl.label_id=l.id WHERE {}",
             test("l.name")
@@ -384,7 +392,7 @@ impl Builder {
             "journal" | "container" => test("w.container_title"),
             "doi" => test("w.doi"),
             "kind" | "type" => test("w.kind"),
-            "key" => test("w.citation_key"),
+            "key" => keys(),
             "year" => test("CAST(w.year AS TEXT)"),
             "abstract" | "pmid" => {
                 let column = if field == "abstract" {
@@ -405,7 +413,7 @@ impl Builder {
                    UNION ALL SELECT work_id FROM work_metadata WHERE {} OR {}
                    UNION ALL {labels})",
                 test("w.title"),
-                test("w.citation_key"),
+                keys(),
                 test("w.container_title"),
                 test("w.doi"),
                 test("abstract_text"),
@@ -497,7 +505,7 @@ impl Builder {
             },
             "doi"=>exact("doi"),
             "pmid"=>exact("pmid"),
-            "key"=>format!("w.citation_key={arg}"),
+            "key"=>index::key_predicate(value, &arg, false),
             "kind"|"type"=>format!("w.kind={arg}"),
             "year" if empty=>"w.year IS NULL".into(),
             "year"=>{
@@ -511,7 +519,7 @@ impl Builder {
             "any" if !empty=>format!("w.id IN (SELECT id FROM search_index WHERE instr(title,{arg}) OR instr(authors,{arg}) OR instr(container,{arg}) OR instr(summary,{arg}) OR doi={arg} OR pmid={arg}
                  UNION ALL SELECT work_id FROM work_metadata WHERE instr(search_text(value),{arg}) OR instr(search_text(name),{arg})
                  UNION ALL SELECT wl.work_id FROM work_labels wl JOIN labels l ON wl.label_id=l.id WHERE instr(search_text(l.name),{arg}))
-                 OR search_text(w.citation_key)={arg}"),
+                 OR {}", index::key_predicate(&normalized, &arg, true)),
             "any"=>return Err(INVALID),
             _=>{
                 let test = match name {

@@ -1,6 +1,8 @@
 //! A public, read-only bibliography snapshot for Pandoc and Quarto.
 //! Citation order and locators belong to the manuscript, not to CSL records.
 
+mod annotation;
+pub use self::annotation::{FILTER_LUA, annotate, unlabel};
 mod bib;
 pub mod existing;
 mod format;
@@ -132,7 +134,7 @@ fn prepare_keys(
     let mut ids = HashMap::new();
     let resolved: Vec<_> = works
         .iter()
-        .map(|work| resolve(work.citation_key.as_str()))
+        .map(|work| resolve(work.citation_key.publication()))
         .collect();
     for (work, key) in works.iter().zip(&resolved) {
         *keys.entry(format.comparable_key(key)).or_insert(0) += 1;
@@ -144,7 +146,7 @@ fn prepare_keys(
     let mut content = String::new();
     for (work, key) in works.iter().zip(&resolved) {
         let key = key.as_ref();
-        if key != work.citation_key.as_str() {
+        if key != work.citation_key.publication() {
             warnings.push(Warning {
                 id: work.id,
                 message: "Quarto key alias".into(),

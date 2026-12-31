@@ -32,6 +32,8 @@ impl Copies {
 pub(crate) struct KeyCopy {
     pub generation: u64,
     pub ids: Vec<ReferenceId>,
+    /// Only needed for a context menu targeting an unselected row.
+    pub selection: Option<Vec<ReferenceId>>,
     pub format: String,
     pub formatted: bool,
     pub ticket: Ticket,
@@ -40,7 +42,9 @@ pub(crate) struct KeyCopy {
 impl KeyCopy {
     /// Require the original query and selection in citation order.
     pub(crate) fn matches(&self, copies: &Copies, generation: u64, ids: &[ReferenceId]) -> bool {
-        self.generation == generation && copies.current(self.ticket) && self.ids == ids
+        self.generation == generation
+            && copies.current(self.ticket)
+            && self.selection.as_deref().unwrap_or(&self.ids) == ids
     }
 }
 
@@ -101,6 +105,7 @@ mod tests {
         let request = KeyCopy {
             generation: 12,
             ids: vec![id],
+            selection: None,
             format: "key".into(),
             formatted: false,
             ticket: copies.start(),
@@ -115,6 +120,27 @@ mod tests {
     }
 
     #[test]
+    fn a_context_menu_copy_requires_the_original_selection_not_the_clicked_row() {
+        let selected = ReferenceId(1);
+        let target = ReferenceId(2);
+        let mut copies = Copies::default();
+        let request = KeyCopy {
+            generation: 7,
+            ids: vec![target],
+            selection: Some(vec![selected]),
+            format: "key".into(),
+            formatted: false,
+            ticket: copies.start(),
+        };
+        assert!(request.matches(&copies, 7, &[selected]));
+        assert!(!request.matches(&copies, 7, &[target]));
+        assert!(!request.matches(&copies, 7, &[]));
+        assert!(!request.matches(&copies, 8, &[selected]));
+        copies.invalidate();
+        assert!(!request.matches(&copies, 7, &[selected]));
+    }
+
+    #[test]
     fn stale_and_reordered_selections_discard_the_entire_reply() {
         let a = ReferenceId(1);
         let b = ReferenceId(2);
@@ -122,6 +148,7 @@ mod tests {
         let request = KeyCopy {
             generation: 42,
             ids: vec![a, b],
+            selection: None,
             format: "quarto".into(),
             formatted: false,
             ticket: copies.start(),

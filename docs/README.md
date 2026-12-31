@@ -1,6 +1,6 @@
 # Scrinium Bib マニュアル
 
-このマニュアルは v0.11.5（Alpha 版）向けです。[配布版の入手と起動](distribution-ja.md) · [旧版からの更新](distribution-ja.md#旧版からの更新) · [v0.10.4 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.10.4/docs) · [v0.10.3 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.10.3/docs) · [v0.10.2 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/44697d3281248fa5dbf4c02ccdd55501a887bbc9c2cce16893ec7b05558b84f5/docs)
+このマニュアルは固定の引用 ID に対応した v0.12.0（Alpha）向けです。[配布版の入手と起動](distribution-ja.md) · [旧版からの更新](distribution-ja.md#旧版からの更新) · [v0.11.5 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.11.5/docs) · [v0.10.4 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.10.4/docs) · [v0.10.3 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.10.3/docs) · [v0.10.2 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/44697d3281248fa5dbf4c02ccdd55501a887bbc9c2cce16893ec7b05558b84f5/docs)
 
 [v0.9.0 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.9.0/docs) · [v0.9.0 の Writer 拡張機能](https://github.com/hkrkizum/scrinium-bib/blob/v0.9.0/docs/writer-ja.md)
 
@@ -20,13 +20,13 @@
 
 参照切れがあれば[引用をまとめて点検して修復](writing-ja.md#引用をまとめて点検して修復する)できます。投稿後の変更を追うには[投稿時の記録と改訂版の比較](writing-ja.md#投稿時の記録を残して改訂後や別の端末で比較する)を使います。
 
-Word・Writer の新しい原稿では `[[cite:Aoki2024]]` を使います。以前の原稿の `[@Aoki2024]` を引き続き使うには，[仮引用の記法](writing-ja.md#仮引用の記法を選ぶ)で「Pandoc 互換」を選びます。Quarto の書き方は変わりません。
+Word・Writer の標準は `[[cite:ID--青木2024]]`，Quarto の初期設定は `[@ID]` です。[引用 ID とラベル](writing-ja.md#引用-id-とラベルを使い分ける)を確認し，実際の文字列はアプリからコピーしてください。旧版の原稿は[更新手順](distribution-ja.md#旧版からの更新)に沿って文献との対応を確かめてください。
 
 | 使うアプリ | 始める | 確認して提出する |
 | --- | --- | --- |
 | Word | [DOCX を登録する](writing-ja.md#保存した-docx-と-odt-を整形する) · [既存の仮引用に文献を登録する](writing-ja.md#原稿の仮引用と登録した文献を照合する) | [原稿プレビュー](writing-ja.md#書きながら引用を確認する) · [出力形式の選択](writing-ja.md#原稿の出力形式を選ぶ) |
 | LibreOffice Writer | [ODT を登録する](writer-ja.md) · [旧拡張で作成した原稿の扱い](writer-ja.md#既存の-odt-を登録できないとき) | [保存した原稿を確認する](writing-ja.md#書きながら引用を確認する) · [ODT・PDF を別名で書き出す](writer-ja.md#別名で書き出す) |
-| Quarto | [新しい書誌を作る](writing-ja.md#quarto-の執筆先を設定する) · [既存の書誌を使う](writing-ja.md#既存の書誌から始める) · [日本語文献のキー](writing-ja.md#日本語文献を-quarto-2-で使う) | [本文と書誌を照合する](writing-ja.md#本文と照合する) · [校正・投稿時の書誌を管理する](writing-ja.md#校正と投稿時の書誌を管理する) |
+| Quarto | [新しい書誌を作る](writing-ja.md#quarto-の執筆先を設定する) · [既存の書誌を使う](writing-ja.md#既存の書誌から始める) · [日本語ラベルと Lua フィルター](writing-ja.md#日本語文献を-quarto-2-で使う) | [本文と書誌を照合する](writing-ja.md#本文と照合する) · [校正・投稿時の書誌を管理する](writing-ja.md#校正と投稿時の書誌を管理する) |
 
 **整形した文字列だけを貼る場合**は，執筆先を作らずに[文献詳細の「出力」](output-styles-ja.md#文献詳細で書式を試す)からコピーできます。複数の引用位置や参照ページを手で指定する場合は，[引用リスト](writing-ja.md#引用リストを保存する)を使います。
 

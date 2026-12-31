@@ -20,6 +20,7 @@ class HtmlCitations(HTMLParser):
     def __init__(self):
         super().__init__()
         self.citations = []
+        self.text = []
         self.entries = []
         self.entry = None
 
@@ -38,6 +39,7 @@ class HtmlCitations(HTMLParser):
             self.entry = None
 
     def handle_data(self, data):
+        self.text.append(data)
         if "@study2024" in data or "@group2025" in data:
             raise AssertionError("Unresolved HTML citation")
         if self.entry is not None:
@@ -147,6 +149,65 @@ def render(renderer, use_pandoc, directory, env, records, bibliography):
         )
 
 
+def check_public_labels(renderer, directory, env, pandoc):
+    """Resolve the shipped Lua filter before citeproc, never by the author's hint."""
+    first = "rsehp42w6ebgxhjaw7z3sc5xfbm"
+    second = "raaaaaaaaaaaaaaaaaaaaaaaaaa"
+    rows = [
+        {"id": key, "type": "book", "title": title}
+        for key, title in [(first, "Test One"), (second, "Test Two")]
+    ]
+    (directory / "public.json").write_text(json.dumps(rows), encoding="utf-8")
+    script = FIXTURES.parents[1] / "crates/reference-citation/src/quarto/scrinium.lua"
+    shutil.copyfile(script, directory / script.name)
+    ja = "\u5c71\u7530-2026"
+    manuscript = (
+        "---\nbibliography: public.json\nlink-citations: true\n"
+        "filters: [scrinium.lua]\n---\n\n"
+        f"1 [@{{{first}--{ja}}}]\u3002\n"
+        f"2 [@{{{first}--Yamada-2026}}]\u3002\n"
+        f"3 [@{{{second}--{ja}}}, p. 42]\u3002\n"
+    )
+    (directory / "public.qmd").write_text(manuscript, encoding="utf-8")
+    for fmt in ("html", "docx"):
+        output = directory / f"public.{fmt}"
+        args = (
+            [
+                "-f",
+                "markdown",
+                "--lua-filter=scrinium.lua",
+                "--citeproc",
+                "--fail-if-warnings",
+                "public.qmd",
+                "-o",
+                output.name,
+            ]
+            if pandoc
+            else ["render", "public.qmd", "-t", fmt, "--strict", "--no-execute"]
+        )
+        subprocess.run(
+            [renderer, *args], cwd=directory, env=env, check=True, timeout=120
+        )
+        if fmt == "html":
+            raw = output.read_text(encoding="utf-8")
+            page = HtmlCitations()
+            page.feed(raw)
+            page.close()
+            visible = "".join(page.text)
+            links, entries = page.citations, page.entries
+        else:
+            with ZipFile(output) as archive:
+                raw = archive.read("word/document.xml").decode()
+            visible = "".join(ElementTree.fromstring(raw).itertext())
+            titles = {row["id"]: row["title"] for row in rows}
+            links, entries = docx_citations(output, titles)
+        if links != [[first], [first], [second]] or len(entries) != 2:
+            raise AssertionError(f"Unexpected {fmt} targets: {links}, {entries}")
+        if ja in raw or "Yamada-2026" in raw or "42" not in visible:
+            raise AssertionError(f"Label leak or missing page in {fmt}")
+        print(f"public/{fmt}: 3 citations, 2 permanent IDs")
+
+
 def check_continuations(exporter, pandoc, directory, env):
     """Compare occurrences with Pandoc on a trusted fixture, including repeats."""
     source = FIXTURES / "continued.qmd"
@@ -242,6 +303,8 @@ def main():
             XDG_CONFIG_HOME=tmp,
             XDG_DATA_HOME=tmp,
         )
+        if args.pandoc or args.q2:
+            check_public_labels(Path(renderer).resolve(), Path(tmp), env, args.pandoc)
         if args.pandoc:
             check_continuations(exporter, renderer, Path(tmp), env)
             read_locators(exporter, renderer, Path(tmp), env)

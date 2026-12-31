@@ -45,12 +45,14 @@ impl Preview {
              WHERE batch IN (SELECT batch FROM lineage) ORDER BY batch DESC"
         ))?;
         // The most recent decision for each position supersedes its parent.
+        // For a pending row, a retry without a source folder or interrupted
+        // before copying must not hide earlier proof for any individual PDF.
         let mut seen = vec![None; self.rows.len()];
         let mut records = statement.query([batch])?;
         while let Some(record) = records.next()? {
             let pos = record.get::<_, u32>(0)? as usize;
             let slot = seen.get_mut(pos).ok_or(CONFLICT)?;
-            if slot.is_some() {
+            if *slot == Some(false) || (slot.is_some() && !has_copies) {
                 continue;
             }
             let original = self.rows.get(pos).ok_or(CONFLICT)?;
@@ -60,6 +62,10 @@ impl Preview {
                 return Err(CONFLICT);
             }
             let missing = record.get::<_, u32>(1)? > 0;
+            if !missing && slot.is_some() {
+                // A completed decision cannot have a child retry for this row.
+                return Err(CONFLICT);
+            }
             if missing {
                 let id = record.get::<_, Option<i64>>(2)?.ok_or(CONFLICT)?;
                 if original.status != Status::Existing

@@ -3,7 +3,7 @@
 import json
 
 
-def exercise_projects(desktop):
+def exercise_projects(desktop, ridge, forest):
     from test_project_scan_e2e import exercise_scan
 
     folder = desktop.db.parent / "review"
@@ -18,7 +18,7 @@ def exercise_projects(desktop):
 
         def selected():
             desktop.key("ctrl+f", "Down", "ctrl+c")
-            return desktop.clipboard() == "ridge"
+            return desktop.clipboard() == ridge
 
         desktop.wait("plain key from the first row", selected)
 
@@ -32,6 +32,7 @@ def exercise_projects(desktop):
 
     with desktop.start(path=desktop.db):
         first_row()
+        toolbar = desktop.toolbar_background()
         desktop.key("ctrl+shift+n")
         desktop.wait(
             "project name and file inputs",
@@ -42,6 +43,12 @@ def exercise_projects(desktop):
         desktop.copy(str(target))
         desktop.key("ctrl+a", "ctrl+v", "Return")
         desktop.wait("new project bibliography", target.is_file)
+        # Disk publication precedes the UI result. Do not send search or copy
+        # commands into a project dialog that is still closing.
+        desktop.wait(
+            "new project dialog dismissed",
+            lambda: desktop.toolbar_background() == toolbar,
+        )
         first_row()
         expect_references()  # Plain key copies must leave the project alone.
 
@@ -50,8 +57,8 @@ def exercise_projects(desktop):
         desktop.right_click(540, 297)
         desktop.wait("row menu", lambda: min(desktop.pixels(551, 402, 68, 10)) < 100)
         desktop.click(610, 434)
-        desktop.wait("second citation", lambda: desktop.clipboard() == "[@forest]")
-        expect_references("forest")
+        desktop.wait("second citation", lambda: desktop.clipboard() == f"[@{forest}]")
+        expect_references(forest)
 
     with desktop.start(path=desktop.db):
         first_row()
@@ -61,22 +68,22 @@ def exercise_projects(desktop):
             desktop.key("ctrl+shift+c")
             desktop.wait(
                 "group citation after restart",
-                lambda: desktop.clipboard() == "[@ridge; @forest]",
+                lambda: desktop.clipboard() == f"[@{ridge}; @{forest}]",
             )
             # Clipboard follows selection order. The project keeps each work
             # once in order of first publication, including after a restart.
-            expect_references("forest", "ridge")
+            expect_references(forest, ridge)
 
         # The header exposes the same action without a modifier or menu.
         desktop.copy("pending")
         desktop.click(925, 31)
         desktop.wait(
             "project toolbar citation",
-            lambda: desktop.clipboard() == "[@ridge; @forest]",
+            lambda: desktop.clipboard() == f"[@{ridge}; @{forest}]",
         )
-        expect_references("forest", "ridge")
+        expect_references(forest, ridge)
 
-        exercise_scan(desktop, target)
+        exercise_scan(desktop, target, ridge, forest)
         desktop.key("ctrl+f", "Down")
 
         # Wait for a fresh status message, so a still-in-flight copy cannot
@@ -97,17 +104,19 @@ def exercise_projects(desktop):
         desktop.click(775, 66)
         first_row()
         desktop.key("ctrl+shift+c")
-        desktop.wait("copy without project", lambda: desktop.clipboard() == "[@ridge]")
+        desktop.wait(
+            "copy without project", lambda: desktop.clipboard() == f"[@{ridge}]"
+        )
         if target.read_bytes() != manual:
             raise AssertionError("Copy with no project changed a bibliography")
 
     if article.read_bytes() != draft:
         raise AssertionError("Copy changed the Quarto manuscript")
     print("Quarto project, restart, repeat copies, external edit and opt-out passed")
-    existing_project(desktop)
+    existing_project(desktop, ridge)
 
 
-def existing_project(desktop):
+def existing_project(desktop, ridge):
     """Approve an existing BibTeX file, then append a managed record."""
     path = desktop.db.parent / "legacy.bib"
     original = b"% preserved\n@book{prior, title={Preserved}, custom={Keep me}}\n"
@@ -115,7 +124,7 @@ def existing_project(desktop):
     with desktop.start(path=desktop.db):
         desktop.copy("pending")
         desktop.key("ctrl+f", "Down", "ctrl+c")
-        desktop.wait("selected work", lambda: desktop.clipboard() == "ridge")
+        desktop.wait("selected work", lambda: desktop.clipboard() == ridge)
         desktop.key("ctrl+shift+o")
         desktop.wait(
             "existing bibliography dialog",
@@ -139,9 +148,12 @@ def existing_project(desktop):
         if path.read_bytes() != original:
             raise AssertionError("Registration modified existing bibliography")
         desktop.key("ctrl+f", "Down", "ctrl+shift+c")
-        desktop.wait("appended citation", lambda: desktop.clipboard() == "[@ridge]")
+        desktop.wait("appended citation", lambda: desktop.clipboard() == f"[@{ridge}]")
         content = path.read_bytes()
-        if not content.startswith(original) or content.count(b"{ridge,") != 1:
+        if (
+            not content.startswith(original)
+            or content.count(b"{" + ridge.encode("ascii") + b",") != 1
+        ):
             raise AssertionError(f"Unexpected bibliography: {content}")
     print("Existing BibTeX approval and append passed")
 
@@ -177,10 +189,12 @@ def word_project(desktop, kind="word"):
 
         def select():
             word.key("ctrl+f", "Down", "ctrl+c")
-            return word.clipboard() == "Alpha"
+            return word.clipboard() == alpha
 
         with word.start():
-            register(word, "alpha", "Alpha")
+            alpha = register(word, "alpha", "Alpha")
+        labeled = alpha + "--Alpha"
+        standard = f"[[cite:{labeled}]]"
         with word.start(path=word.db):
             word.copy("pending")
             word.wait("Word library ready", select)
@@ -232,11 +246,9 @@ def word_project(desktop, kind="word"):
 
             word.wait("Word project restart", select)
             word.key("ctrl+shift+c")
-            word.wait(
-                "Word citation copy", lambda: word.clipboard() == "[[cite:Alpha]]"
-            )
+            word.wait("Word citation copy", lambda: word.clipboard() == standard)
             project = catalog()["projects"][0]
-            if project["format"] != kind or project["keys"] != ["Alpha"]:
+            if project["format"] != kind or project["keys"] != [alpha]:
                 raise AssertionError("Clipboard copy skipped Word project registration")
             if target.read_bytes() != original:
                 raise AssertionError("Citation copy changed the manuscript")
@@ -276,12 +288,12 @@ def word_project(desktop, kind="word"):
                 word.key("ctrl+shift+c")  # Escape must return focus to the list.
                 word.wait(
                     "unchanged notation after cancellation",
-                    lambda: word.clipboard() == "[[cite:Alpha]]",
+                    lambda: word.clipboard() == standard,
                 )
                 edit_markers()
                 select_pandoc()
                 word.click(967, 541)
-                syntax, citation = "pandoc", "[@Alpha]"
+                syntax, citation = "pandoc", "[@{" + labeled + "}]"
             else:
                 word.click(875, 457)
                 word.wait(
@@ -307,7 +319,7 @@ def word_project(desktop, kind="word"):
                 word.copy("{{ref:")
                 word.key("ctrl+a", "ctrl+v", "Return")
                 syntax = {"custom": {"open": "{{ref:", "close": "}}"}}
-                citation = "{{ref:Alpha}}"
+                citation = "{{ref:" + labeled + "}}"
 
             # Both fixtures contain three standard sites. Switching to Pandoc
             # additionally interprets the example comment as a site. Neither
@@ -344,7 +356,7 @@ def word_project(desktop, kind="word"):
             word.key("ctrl+shift+c")
             word.wait("edited citation copy", lambda: word.clipboard() == citation)
             if target.read_bytes() != original or catalog()["projects"][0]["keys"] != [
-                "Alpha"
+                alpha
             ]:
                 raise AssertionError(
                     "Changing notation modified the manuscript or keys"

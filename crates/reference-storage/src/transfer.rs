@@ -291,6 +291,7 @@ fn save(
     r: &PreviewRow,
     action: Action,
     partial: Option<&Bibliography>,
+    template: &str,
 ) -> Result<(&'static str, Option<ReferenceId>)> {
     match (r.status, action) {
         (Status::Invalid, Action::Skip) => Ok(("fail", None)),
@@ -305,7 +306,19 @@ fn save(
         (_, Action::Skip) => Ok(("skip", None)),
         (Status::New, Action::Insert)
         | (Status::KeyConflict | Status::Ambiguous | Status::Merged, Action::Separate) => {
-            let key = CitationKey::new(&r.key).ok_or(CONFLICT)?;
+            let label = if r.record.key.as_ref() == Some(&r.key)
+                && reference_domain::citation_token(&r.key).is_none()
+            {
+                None
+            } else {
+                let template = if template.is_empty() {
+                    "{author}-{year}"
+                } else {
+                    template
+                };
+                reference_application::naming::label_stem(template, &r.record.work)
+            };
+            let key = CitationKey::new(&r.key).ok_or(CONFLICT)?.with_label(label);
             let id = insert_in(tx, &key, &r.record.work)?.ok_or(CONFLICT)?;
             Ok(("add", Some(id)))
         }
@@ -467,7 +480,7 @@ pub fn apply_with_fields(
         if (confirmation.recheck && action != Action::Skip) || action == Action::Reconcile {
             matching::recheck(&tx, r, (action == Action::Separate).then_some(batch))?;
         }
-        let (decision, id) = save(&tx, r, action, partials.get(&n))?;
+        let (decision, id) = save(&tx, r, action, partials.get(&n), &plan.key_template)?;
         let work_id = id.map(|id| id.0);
         let files = id.filter(|_| decision != "merge-update");
         let expected = if files.is_some() {

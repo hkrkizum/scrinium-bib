@@ -345,6 +345,8 @@ impl Wizard {
                         this.error = true;
                         this.message = if err.is_busy() {
                             crate::ui::label("database-busy")
+                        } else if matches!(err, reference_storage::StorageError::NestedSnapshot) {
+                            backups::word("nested")
                         } else if verifying {
                             text("status-unavailable")
                         } else if checking {

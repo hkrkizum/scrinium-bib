@@ -64,7 +64,7 @@ impl Paper {
             .map(|(i, (work, page))| Entry {
                 new_site: sites.contains(&i),
                 id: work.id.0,
-                key: work.citation_key.as_str().into(),
+                key: work.citation_key.publication().into(),
                 page: page.clone(),
                 fingerprint: fingerprint(&work.bibliography),
             })
@@ -125,8 +125,14 @@ impl Paper {
                 continue;
             };
             if first {
-                let key = work.citation_key.as_str();
+                let key = work.citation_key.publication();
                 if key != entry.key {
+                    // A replacement database can reuse both a row number and
+                    // a local spelling. Never offer its pages to another work.
+                    if reference_domain::citation_token(&entry.key).is_some() {
+                        return Err(invalid());
+                    }
+                    // Legacy spellings can only change after explicit review.
                     review.renamed.push((entry.key.clone(), key.into()));
                 }
                 if entry.fingerprint != fingerprint(&work.bibliography) {

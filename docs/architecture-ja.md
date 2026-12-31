@@ -2,7 +2,7 @@
 
 [開発者マニュアル](development-ja.md) · [設計と試験の記録](internal/README.md)
 
-新しい処理を置く場所は，**何を判断するか，その判断にどの情報が必要か**で決めます。たとえば，引用キーに使える文字は文献の規則です。キーの重複時に登録をどう扱うかはアプリケーションが決め，複数の書き手が同時に登録しても一意になるように SQLite 側で保証します。
+新しい処理を置く場所は，**何を判断するか，その判断にどの情報が必要か**で決めます。たとえば，公開する引用 ID の表記とラベルの入力規則は文献の規則です。登録時に SQLite が生成した 16 バイトの値を `reference-domain` で 27 文字の ID に変換します。[保存時の制約](../crates/reference-storage/src/citation_ids.sql)で，同じライブラリ内での ID の重複，変更，完全削除後の再利用を防ぎます。
 
 ## クレートの役割と依存先
 
@@ -48,7 +48,7 @@
 2. [SqliteStore](../crates/reference-storage/src/records.rs) は，元の文献との照合と更新を一つのトランザクションで行います。アプリケーションは SQL や接続の型を参照しません。
 3. [デスクトップ版のワーカー](../crates/scrinium-bib/src/services/worker.rs)と [CLI](../crates/reference-cli/src/main.rs) が保存先を選び，`Library` に渡します。
 
-[引用キーの自動命名](../crates/reference-application/src/naming.rs)は `ReferenceStore` を実装する任意の保存先を使えます。自動生成したキーが衝突したときだけ次の候補を試す動作を，[テスト用の保存先](../crates/reference-application/tests/naming.rs)で確認できます。PDF の表示名も同じ命名機能で作り，[保存側](../crates/reference-storage/src/naming.rs)で重複を防ぎます。値の変換だけで完結する規則には共有の関数で十分です。
+[ラベルの自動生成](../crates/reference-application/src/naming.rs)では著者や年を組み合わせ，登録元キーの重複だけを連番で区別します。ラベルは重複できます。引用をコピーするときはプロジェクトのラベル指定を優先し，[共通の整形・読取規則](../crates/reference-citation/src/quarto/annotation.rs)でラベル付き引用と ID を相互に変換します。書誌と照合するのは ID です。PDF の表示名には同じ命名機能を使い，[保存側](../crates/reference-storage/src/naming.rs)で重複を防ぎます。
 
 ## 保存と取込の役割分担
 

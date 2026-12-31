@@ -67,7 +67,7 @@ fn report(works: &[Reference], export: &quarto::Export) -> String {
     let mut lines = Vec::new();
     let names = works
         .iter()
-        .map(|work| (work.id, work.citation_key.as_str()))
+        .map(|work| (work.id, work.citation_key.publication()))
         .collect::<HashMap<_, _>>();
     for (level, messages) in [
         ("quarto-error", export.errors()),
@@ -88,7 +88,7 @@ fn report(works: &[Reference], export: &quarto::Export) -> String {
     }
     lines.push(String::new());
     lines.extend(works.iter().map(|work| {
-        let original = work.citation_key.as_str();
+        let original = work.citation_key.publication();
         let key = quarto::citation_key(original);
         let name = if key == original {
             format!("@{key}")
@@ -142,7 +142,7 @@ impl Manager {
             let summary = report(&works, &export);
             let keys = works
                 .iter()
-                .map(|work| format!("@{}", quarto::citation_key(work.citation_key.as_str())))
+                .map(|work| format!("@{}", quarto::citation_key(work.citation_key.publication())))
                 .collect::<Vec<_>>()
                 .join("; ");
             reference_citation::Result::Ok((works, export, summary, format!("[{keys}]")))

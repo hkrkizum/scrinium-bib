@@ -720,6 +720,9 @@ impl LibraryView {
     fn open_detail(&mut self, original: Reference, window: &mut Window, cx: &mut Context<Self>) {
         let id = original.id;
         let editor = Editor::new(Draft::from(&original), &self.editor_settings, window, cx);
+        editor.key.input.update(cx, |input, cx| {
+            input.set_placeholder(label("key-id-only"), window, cx);
+        });
         editor
             .title
             .input
@@ -782,6 +785,7 @@ impl LibraryView {
                 let command = match &self.editing {
                     Some(edit) => Command::Edit {
                         original: Box::new(edit.original.clone()),
+                        label: key,
                         work,
                     },
                     None => Command::Register {

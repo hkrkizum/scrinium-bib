@@ -314,11 +314,13 @@ fn preview_rows(saved: &Reference) -> Vec<Value> {
         label("type"),
         crate::i18n::kind_name(work.kind),
     );
-    let key = saved.citation_key.as_str();
-    add(Section::Basic, label("key"), key);
-    let alias = reference_citation::quarto::citation_key(key);
-    if alias != key {
-        add(Section::Basic, label("quarto-alias"), &alias);
+    let key = &saved.citation_key;
+    add(Section::Basic, label("key"), key.as_str());
+    if key.label() != key.as_str() {
+        add(Section::Basic, label("key-required"), key.label());
+    }
+    if let Some(id) = key.public_id() {
+        add(Section::Basic, label("quarto-alias"), id);
     }
     if let Some(year) = work.year {
         add(Section::Basic, label("year"), &year.to_string());
@@ -571,13 +573,11 @@ mod tests {
                 .any(|r| r.name.contains("Lab") && r.value == "Research")
         );
         let original = "\u{5c71}\u{7530}2024";
-        saved.citation_key = CitationKey::new(original).ok_or("key")?;
+        saved.citation_key = CitationKey::new(original).ok_or("key")?.with_token([0; 16]);
         let rows = preview_rows(&saved);
         assert!(rows.iter().any(|r| r.value == original));
-        assert!(
-            rows.iter()
-                .any(|r| r.name == label("quarto-alias") && r.value == "q266d8055c0b1dd795")
-        );
+        assert!(rows.iter().any(|r| r.name == label("quarto-alias")
+            && r.value == reference_domain::citation_id([0; 16])));
         Ok(())
     }
 }

@@ -16,6 +16,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod filter;
 mod lifecycle;
 mod manage;
 mod repair;
@@ -70,9 +71,15 @@ pub(crate) struct Project {
     /// Approved local differences between published and native citation keys.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub(crate) bindings: std::collections::BTreeMap<String, String>,
+    /// Overrides for future copies only. An empty value suppresses the hint.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub(crate) labels: std::collections::BTreeMap<String, String>,
     /// Refresh public metadata on a successful library edit.
     #[serde(default)]
     pub(crate) auto: bool,
+    /// Use readable citation labels with the sibling Quarto filter.
+    #[serde(default)]
+    pub(crate) labeled: bool,
     /// Current workflow phase. Legacy projects start in writing mode.
     #[serde(default)]
     pub(crate) stage: Stage,
@@ -197,6 +204,7 @@ impl Catalog {
                         || p.digest == held.digest
                         || p.stage != held.stage
                         || p.auto != held.auto
+                        || p.labeled != held.labeled
                     {
                         return Err(LOCAL);
                     }
@@ -217,6 +225,7 @@ impl Catalog {
                 || !p.valid_target()
                 || !paths.insert(&p.path)
                 || (p.auto && p.stage != Stage::Writing)
+                || (p.labeled && p.is_manuscript())
                 || p.count() > MAX_WORKS
                 || p.ids.len() != p.keys.len()
                 || !p.consistent()
@@ -488,7 +497,9 @@ impl Store {
             ids: vec![],
             keys: vec![],
             bindings: Default::default(),
+            labels: Default::default(),
             auto: false,
+            labeled: false,
             stage: Stage::Writing,
             digest: seed
                 .as_ref()
@@ -569,6 +580,7 @@ impl Store {
         {
             return Err("project-word-group-limit");
         }
+        before.verify_filter()?;
         let (next, data) = self.prepare(before, &Change::Add(ids.to_owned()))?;
         let added = next.ids.len() - before.ids.len();
         let mut index = HashMap::new();
@@ -583,7 +595,7 @@ impl Store {
             .filter(|id| seen.insert(*id))
             .map(|id| index.get(id).copied().cloned().ok_or(SOURCE))
             .collect::<Outcome<Vec<_>>>()?;
-        let text = next.citation(&selected, locator)?;
+        let text = next.citation_for(&self.registry.db, &selected, locator)?;
         self.write_output(&file, &mut catalog, next, &data, None)?;
         Ok(Published {
             catalog,

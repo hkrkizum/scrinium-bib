@@ -6,7 +6,7 @@ use reference_storage::SqliteStore;
 use rusqlite::Connection;
 
 const APP_ID: i32 = i32::from_be_bytes(*b"SBIB");
-const CURRENT_VERSION: i32 = 8;
+const CURRENT_VERSION: i32 = 9;
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 fn version(db: &Connection) -> rusqlite::Result<i32> {
@@ -158,7 +158,19 @@ fn migration_and_recovery_include_committed_wal_data_and_keep_the_backup() -> Te
     let restored = dir.path().join("restored.sqlite");
     std::fs::copy(&backup, &restored)?;
     assert_eq!(version(&Connection::open(&restored)?)?, 1);
-    assert_eq!(Library::new(SqliteStore::open(&restored)?).list()?, records);
+    // The pre-ID snapshot predates both independent upgrades.
+    let copy = Library::new(SqliteStore::open(&restored)?).list()?;
+    assert_eq!(copy.len(), 1);
+    assert_eq!(copy[0].id, records[0].id);
+    assert_eq!(copy[0].bibliography, records[0].bibliography);
+    assert_eq!(
+        copy[0].citation_key.as_str(),
+        records[0].citation_key.as_str()
+    );
+    assert_ne!(
+        copy[0].citation_key.public_id(),
+        records[0].citation_key.public_id()
+    );
     assert_eq!(Library::new(SqliteStore::open(&path)?).list()?, records);
     assert_eq!(std::fs::read(backup)?, original_backup);
     assert!(!dir.path().join("works.sqlite.v1.1.sqlite3").exists());
@@ -599,5 +611,81 @@ fn selection_never_initializes_a_missing_or_empty_database() -> TestResult {
     assert_eq!(std::fs::metadata(&path)?.len(), 0);
     drop(SqliteStore::open(&path)?);
     drop(SqliteStore::open_existing(&path)?);
+    Ok(())
+}
+
+#[test]
+fn v8_issues_one_public_id_per_work_without_rewriting_source_keys() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("refs.db");
+    let db = Connection::open(&path)?;
+    for script in [
+        include_str!("../src/schema.sql"),
+        include_str!("../src/labels.sql"),
+        include_str!("../src/trash.sql"),
+        include_str!("../src/work_details.sql"),
+        include_str!("../src/work_metadata.sql"),
+        include_str!("../src/search_index.sql"),
+        include_str!("../src/attachments.sql"),
+        include_str!("../src/transfer.sql"),
+    ] {
+        db.execute_batch(script)?;
+    }
+    db.pragma_update(None, "application_id", APP_ID)?;
+    db.pragma_update(None, "user_version", 8)?;
+    db.execute(
+        "INSERT INTO works(citation_key,kind,title) VALUES (?1,'book','Original')",
+        ["\u{5c71}\u{7530}2024"],
+    )?;
+    drop(db);
+    let store = SqliteStore::open(&path)?;
+    let db = Connection::open(&path)?;
+    assert_eq!(version(&db)?, 9);
+    let first: Vec<u8> =
+        db.query_row("SELECT token FROM citation_ids WHERE work_id=1", [], |r| {
+            r.get(0)
+        })?;
+    assert_eq!(first.len(), 16);
+    assert_eq!(
+        version(&Connection::open(dir.path().join("refs.db.v8.sqlite3"))?)?,
+        8
+    );
+    assert!(
+        db.execute("UPDATE citation_ids SET token=randomblob(16)", [])
+            .is_err()
+    );
+    assert!(db.execute("DELETE FROM citation_ids", []).is_err());
+    for column in ["id", "rowid", "oid", "_rowid_"] {
+        assert!(
+            db.execute(&format!("UPDATE works SET {column}=9 WHERE id=1"), [])
+                .is_err()
+        );
+    }
+    assert!(
+        db.execute("INSERT OR REPLACE INTO citation_ids(work_id) VALUES(1)", [])
+            .is_err()
+    );
+    db.execute("INSERT INTO works(citation_key,kind,title) VALUES ('q266d8055c0b1dd795','book','Different')",[])?;
+    let second: Vec<u8> =
+        db.query_row("SELECT token FROM citation_ids WHERE work_id=2", [], |r| {
+            r.get(0)
+        })?;
+    assert_ne!(first, second);
+    drop(db);
+    let snapshot = dir.path().join("full");
+    store.full_backup_reviewed(&snapshot, &store.review_backup()?, |_, _| {})?;
+    let restored = SqliteStore::restore_from(&snapshot, dir.path().join("restored"))?;
+    let db = Connection::open(restored.database)?;
+    assert_eq!(
+        db.query_row("SELECT token FROM citation_ids WHERE work_id=1", [], |r| {
+            r.get::<_, Vec<u8>>(0)
+        })?,
+        first
+    );
+    assert_eq!(
+        db.query_row("SELECT citation_key FROM works WHERE id=1", [], |r| r
+            .get::<_, String>(0))?,
+        "\u{5c71}\u{7530}2024"
+    );
     Ok(())
 }

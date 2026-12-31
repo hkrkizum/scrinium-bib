@@ -93,10 +93,10 @@ fn deletion_needs_confirmation_for_the_exact_reviewed_snapshot() -> Test {
     let id = crate::services::papers::new_identity()?;
     paper.identity = Some(id.clone());
     paper.entries[0].id = a.0;
-    paper.entries[0].key = "alpha".into();
+    paper.entries[0].key = rows[0].citation_key.publication().into();
     let mut more = paper.entries[0].clone();
     more.id = z.0;
-    more.key = "beta".into();
+    more.key = rows[1].citation_key.publication().into();
     paper.entries.push(more);
     config::update_library(&db, |s| {
         s.papers.insert("A".into(), paper.clone());
@@ -108,10 +108,13 @@ fn deletion_needs_confirmation_for_the_exact_reviewed_snapshot() -> Test {
         s.papers.insert("A".into(), paper.clone());
         Ok(())
     })?;
-    let Status::Review { digest, removed } = set.run(&link, None)? else {
+    let Status::Review {
+        digest, removed, ..
+    } = set.run(&link, None)?
+    else {
         return Err("no review".into());
     };
-    assert_eq!(removed, ["beta"]);
+    assert_eq!(removed, [rows[1].citation_key.publication()]);
     assert_eq!(fs::read_to_string(&path)?, export.content());
     let mut changed = b;
     changed.title = "New revision".into();
@@ -127,7 +130,7 @@ fn deletion_needs_confirmation_for_the_exact_reviewed_snapshot() -> Test {
         Ok(())
     })?;
     assert!(set.run(&latest, None).is_err());
-    assert!(!fs::read_to_string(&path)?.contains("beta"));
+    assert!(!fs::read_to_string(&path)?.contains(rows[1].citation_key.publication()));
     Ok(())
 }
 
@@ -208,9 +211,16 @@ fn tracked_search_follows_rename_and_additions_but_refuses_a_recreated_name() ->
         Ok(())
     })?;
     b.title = "Review two".into();
-    app.register("beta", &b)?;
+    let second = app.register("beta", &b)?;
     assert_eq!(registry.run(&link, None)?, Status::Updated);
-    assert_eq!(registry.list()?[0].keys, ["alpha", "beta"]);
+    let rows = SqliteStore::read_selection(&db, &[first, second])?;
+    assert_eq!(
+        registry.list()?[0].keys,
+        [
+            rows[0].citation_key.publication(),
+            rows[1].citation_key.publication()
+        ]
+    );
     config::update_library(&db, |cfg| {
         cfg.search_ids
             .insert("B".into(), crate::services::papers::new_identity()?);
@@ -221,7 +231,7 @@ fn tracked_search_follows_rename_and_additions_but_refuses_a_recreated_name() ->
 }
 
 #[test]
-fn an_existing_unicode_export_needs_approval_before_switching_to_an_alias() -> Test {
+fn an_existing_unicode_export_needs_approval_before_switching_to_a_public_id() -> Test {
     let dir = tempfile::tempdir()?;
     let db = dir.path().join("library.sqlite3");
     let path = dir.path().join("legacy.json");
@@ -238,20 +248,27 @@ fn an_existing_unicode_export_needs_approval_before_switching_to_an_alias() -> T
         format: Format::CslJson,
         digest: digest(original.as_bytes()),
         keys: vec![old.into()],
+        owners: Owners::default(),
         waiting: None,
     };
     set.edit(|links| {
         links.push(link.clone());
         Ok(())
     })?;
-    let Status::Review { digest, removed } = set.run(&link, None)? else {
+    let Status::Review {
+        digest, removed, ..
+    } = set.run(&link, None)?
+    else {
         return Err("replacing a published key requires confirmation".into());
     };
     assert_eq!(removed, [old]);
     assert_eq!(fs::read_to_string(&path)?, original);
     assert_eq!(set.run(&link, Some(&digest))?, Status::Updated);
-    assert_eq!(set.list()?[0].keys, ["q266d8055c0b1dd795"]);
-    assert!(fs::read_to_string(&path)?.contains("q266d8055c0b1dd795"));
+    let rows = SqliteStore::read_selection(&db, &[first])?;
+    let public = rows[0].citation_key.publication();
+    assert_ne!(public, old);
+    assert_eq!(set.list()?[0].keys, [public]);
+    assert!(fs::read_to_string(&path)?.contains(public));
     Ok(())
 }
 
@@ -271,6 +288,8 @@ fn interrupted_tracking_recovers_only_the_exact_new_bibliography() -> Test {
         let mut next = old.clone();
         next.digest = digest(b"new output");
         next.keys = vec!["revised".into()];
+        next.owners
+            .insert("revised".into(), Some(Owner::from_work(&works[0])));
         if version == "other-link" {
             next.source = Source::Fixed(vec![first.0 + 1]);
         }
@@ -359,5 +378,192 @@ fn offline_pending_export_does_not_block_another_update_or_stop() -> Test {
         }
         assert_eq!(fs::read_to_string(&a.path)?, text);
     }
+    Ok(())
+}
+
+#[test]
+fn collection_swaps_require_approval_even_when_the_export_is_byte_identical() -> Test {
+    use crate::contracts::{Query, Scope, SearchField};
+    use reference_application::{PdfFilter, SearchSort};
+    use reference_domain::LabelKind;
+
+    for identical in [false, true] {
+        let tmp = tempfile::tempdir()?;
+        let db = tmp.path().join("library.sqlite3");
+        let path = tmp.path().join("tracked.json");
+        let mut library = Library::new(SqliteStore::open(&db)?);
+        let mut article = samples(None)?[0].bibliography.clone();
+        article.title = "Original".into();
+        let native = "\u{5c71}\u{7530}2024";
+        let first = library.register(native, &article)?;
+        let label = library.create_label(LabelKind::Collection, "Reading")?;
+        library.set_membership(label.id, &[first], true)?;
+        let source = batch::Source {
+            target: batch::Target::Collection(label.clone()),
+            query: Query {
+                field: SearchField::Title,
+                term: String::new(),
+                scope: Scope::All,
+                sort: SearchSort::Registration,
+                pdf: PdfFilter::All,
+                limit: 50,
+                offset: 0,
+                generation: 0,
+            },
+            scope: None,
+        };
+        let rows = SqliteStore::read_selection(&db, &[first])?;
+        if !identical {
+            article.title = "Replacement".into();
+        }
+        let second = library.register("second", &article)?;
+        let replacement = SqliteStore::read_selection(&db, &[second])?;
+        let alias = replacement[0].citation_key.publication().to_owned();
+        // Simulate a pre-upgrade, user-chosen spelling that happens to be
+        // the public ID of another record. The legacy owner must survive.
+        let mut legacy = rows.clone();
+        legacy[0].citation_key = reference_domain::CitationKey::new(&alias).ok_or(SOURCE)?;
+        let export = quarto::prepare(&legacy)?;
+        assert_eq!(
+            export.content() == quarto::prepare(&replacement)?.content(),
+            identical
+        );
+        export.save(&path)?;
+        let registry = Registry::at(tmp.path(), &db)?;
+        let link = Link {
+            instance: SqliteStore::enable_tracked_exports(&db)?,
+            path: path.canonicalize()?,
+            source: Source::Live(source.origin().ok_or(SOURCE)?),
+            format: Format::CslJson,
+            digest: digest(export.content().as_bytes()),
+            keys: vec![alias.clone()],
+            owners: Owners::from([(alias.clone(), Some(Owner::from_work(&rows[0])))]),
+            waiting: None,
+        };
+        registry.edit(|links| {
+            links.push(link.clone());
+            Ok(())
+        })?;
+        library.set_membership(label.id, &[first], false)?;
+        library.set_membership(label.id, &[second], true)?;
+        let Status::Review {
+            digest, changed, ..
+        } = registry.run(&link, None)?
+        else {
+            return Err("reassigned citation silently accepted".into());
+        };
+        assert_eq!(changed.len(), 1);
+        assert_eq!(changed[0].key, alias);
+        assert_eq!(changed[0].previous.as_ref().ok_or(SOURCE)?.id, first.0);
+        assert_eq!(changed[0].next.id, second.0);
+        assert_eq!(changed[0].next.title, article.title);
+        assert_eq!(fs::read_to_string(&path)?, export.content());
+        if identical {
+            assert_eq!(registry.run(&link, Some(&digest))?, Status::Updated);
+            let reopened = Registry::at(tmp.path(), &db)?;
+            let current = reopened.list()?.remove(0);
+            assert_eq!(reopened.run(&current, None)?, Status::Same);
+            continue;
+        }
+        // Removing a legacy key does not make its previous owner safe to forget.
+        library.set_membership(label.id, &[second], false)?;
+        let keeper = library.register("keeper", &samples(None)?[1].bibliography)?;
+        library.set_membership(label.id, &[keeper], true)?;
+        let Status::Review {
+            digest: removal, ..
+        } = registry.run(&link, Some(&digest))?
+        else {
+            return Err("removal accepted with a stale approval".into());
+        };
+        assert_eq!(registry.run(&link, Some(&removal))?, Status::Updated);
+        let reopened = Registry::at(tmp.path(), &db)?;
+        let current = reopened.list()?.remove(0);
+        library.set_membership(label.id, &[second], true)?;
+        let Status::Review {
+            digest: reintroduced,
+            changed,
+            ..
+        } = reopened.run(&current, Some(&digest))?
+        else {
+            return Err("reintroduced key silently accepted".into());
+        };
+        assert_eq!(changed[0].previous.as_ref().ok_or(SOURCE)?.id, first.0);
+        assert_eq!(
+            reopened.run(&current, Some(&reintroduced))?,
+            Status::Updated
+        );
+        assert_eq!(
+            reopened.run(&reopened.list()?.remove(0), None)?,
+            Status::Same
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn key_only_registry_needs_one_review_and_does_not_rewrite_unchanged_output() -> Test {
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("library.sqlite3");
+    let path = tmp.path().join("tracked.json");
+    let mut library = Library::new(SqliteStore::open(&db)?);
+    let registry = Registry::at(tmp.path(), &db)?;
+    let id = library.register("old", &samples(None)?[0].bibliography)?;
+    let rows = SqliteStore::read_selection(&db, &[id])?;
+    let export = quarto::prepare(&rows)?;
+    export.save(&path)?;
+    let link = registry.track(&path, Source::Fixed(vec![id.0]), &rows, &export)?;
+    assert_eq!(link.keys, [rows[0].citation_key.publication()]);
+    let legacy = serde_json::json!([{
+        "instance": link.instance,
+        "path": link.path,
+        "source": link.source,
+        "format": link.format,
+        "digest": link.digest,
+        "keys": link.keys
+    }]);
+    fs::write(&registry.file, serde_json::to_vec(&legacy)?)?;
+    let legacy = registry.list()?.remove(0);
+    let before = path.metadata()?.modified()?;
+    let Status::Review { digest, .. } = registry.run(&legacy, None)? else {
+        return Err("missing ownership silently trusted".into());
+    };
+    assert_eq!(registry.run(&legacy, Some(&digest))?, Status::Updated);
+    assert_eq!(registry.run(&registry.list()?[0], None)?, Status::Same);
+    assert_eq!(path.metadata()?.modified()?, before);
+    Ok(())
+}
+
+#[test]
+fn a_paper_pointing_to_another_public_id_cannot_refresh_a_tracked_bibliography() -> Test {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let path = dir.path().join("paper.json");
+    let mut library = Library::new(SqliteStore::open(&db)?);
+    let b = samples(None)?[0].bibliography.clone();
+    let id = library.register("article", &b)?;
+    let rows = SqliteStore::read_selection(&db, &[id])?;
+    let export = quarto::prepare(&rows)?;
+    export.save(&path)?;
+    let mut paper = crate::services::papers::sample_paper();
+    let identity = crate::services::papers::new_identity()?;
+    paper.identity = Some(identity.clone());
+    paper.entries[0].id = id.0;
+    paper.entries[0].key = rows[0].citation_key.publication().into();
+    config::update_library(&db, |cfg| {
+        cfg.papers.insert("A".into(), paper.clone());
+        Ok(())
+    })?;
+    let registry = Registry::at(dir.path(), &db)?;
+    let link = registry.track(&path, Source::Paper(identity), &rows, &export)?;
+    let mut edited = b;
+    edited.title = "Updated title".into();
+    library.edit(&rows[0], &edited)?;
+    paper.entries[0].key = reference_domain::citation_id([7; 16]);
+    config::update_library(&db, |cfg| {
+        cfg.papers.insert("A".into(), paper);
+        Ok(())
+    })?;
+    assert_eq!(registry.run(&link, None), Err(SOURCE));
+    assert_eq!(fs::read_to_string(&path)?, export.content());
     Ok(())
 }

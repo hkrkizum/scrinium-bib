@@ -33,15 +33,23 @@ def open_panel(desktop, toolbar, y, region, description):
     wait_for_control(desktop, description, sample)
 
 
-def exercise_scan(desktop, bibliography):
+def exercise_scan(desktop, bibliography, ridge, forest):
     folder = bibliography.parent
     before = bibliography.read_bytes()
-    declaration = b"---\nbibliography: references.json\n---\n"
+    declaration = "---\nbibliography: references.json\n---\n"
+    # Three spellings across two chapters must resolve to one public ID.
+    ja = ridge + "--\u5c71\u7530-2026"
+    latin = ridge + "--Yamada-2026"
     chapters = {
-        folder / "chapter.qmd": declaration
-        + b"- A\n    - [@ridge, p. 4]\n<!-- @hidden -->\n",
-        folder / "appendix.qmd": declaration + b"[-@unlisted; @ridge]\n@ridge\n",
-        folder / "different.qmd": b"---\nbibliography: other.json\n---\n[@ridge]\n",
+        folder / "chapter.qmd": (
+            declaration + f"- A\n    - [@{{{ja}}}, p. 4]\n<!-- @hidden -->\n"
+        ).encode("utf-8"),
+        folder / "appendix.qmd": (
+            declaration + f"[-@unlisted; @{{{latin}}}]\n@{ridge}\n"
+        ).encode("ascii"),
+        folder / "different.qmd": (
+            f"---\nbibliography: other.json\n---\n[@{ridge}]\n"
+        ).encode("ascii"),
     }
     for chapter, content in chapters.items():
         chapter.write_bytes(content)
@@ -81,7 +89,7 @@ def exercise_scan(desktop, bibliography):
 
     # Two matching declarations precede the key rows. Three citation
     # positions yield four occurrences plus a single bibliography-only key.
-    for row, key in enumerate(["unlisted", "forest", "ridge", "ridge", "ridge"]):
+    for row, key in enumerate(["unlisted", forest, ridge, ridge, ridge]):
         copy_row(487 + row * 34, key)
     dismiss()
 
@@ -89,7 +97,7 @@ def exercise_scan(desktop, bibliography):
     # bibliography entries cannot be determined. No forest row precedes ridge.
     scan("different.qmd")
     desktop.wait("bibliography mismatch", lambda: warning_at(432) and warning_at(398))
-    copy_row(467, "ridge")
+    copy_row(467, ridge)
     dismiss()
 
     open_panel(desktop, toolbar, 211, (440, 353, 80, 15), "repair candidates")
@@ -98,7 +106,7 @@ def exercise_scan(desktop, bibliography):
     desktop.click(500, 291)
     desktop.copy("pending")
     desktop.key("ctrl+a", "ctrl+c")
-    desktop.wait("repair by selected key", lambda: desktop.clipboard() == "forest")
+    desktop.wait("repair by selected key", lambda: desktop.clipboard() == forest)
     dismiss()
 
     if bibliography.read_bytes() != before or (folder / "other.json").exists():
@@ -109,12 +117,40 @@ def exercise_scan(desktop, bibliography):
     print("Project declarations, key occurrences and read-only repair lookup passed")
 
 
-def exercise_repair(parent):
-    """Repair a published key after a local rename, then recheck on restart."""
+def prepare_legacy_project(database, registry, target, public_id):
+    """Simulate a pre-ID publication without changing any library identity."""
+    import hashlib
     import json
-    import os
     import sqlite3
     from contextlib import closing
+
+    with closing(sqlite3.connect(database)) as db:
+        try:
+            db.execute("UPDATE citation_ids SET token=randomblob(16)")
+        except sqlite3.IntegrityError as err:
+            if err.sqlite_errorname != "SQLITE_CONSTRAINT_TRIGGER":
+                raise
+        else:
+            raise AssertionError("SQLite accepted a citation ID change")
+
+    catalog = json.loads(registry.read_bytes())
+    project = catalog["projects"][0]
+    data = target.read_bytes()
+    token = public_id.encode("ascii")
+    if project["keys"] != [public_id] or data.count(token) != 1:
+        raise AssertionError("The original publication has an unexpected identity")
+    legacy = data.replace(token, b"forest")
+    project["keys"] = ["forest"]
+    project["digest"] = hashlib.sha256(legacy).hexdigest()
+    registry.write_text(json.dumps(catalog), encoding="utf-8")
+    target.write_bytes(legacy)
+    return legacy
+
+
+def exercise_repair(parent):
+    """Bind a pre-ID publication to a stable ID, then recheck on restart."""
+    import json
+    import os
     from unittest.mock import patch
 
     from test_library_e2e import Desktop, register
@@ -148,9 +184,10 @@ def exercise_repair(parent):
             desktop.wait("library key " + key, first)
 
         with desktop.start():
-            register(desktop, "Original", "forest")
+            cedar = register(desktop, "Original", "cedar")
         with desktop.start(path=desktop.db):
-            select("forest")
+            select(cedar)
+            toolbar = desktop.toolbar_background()
             desktop.key("ctrl+shift+n")
             desktop.wait("new project dialog", lambda: text(514, 414, 222))
             desktop.type("Repair")
@@ -158,20 +195,21 @@ def exercise_repair(parent):
             desktop.copy(str(target))
             desktop.key("ctrl+a", "ctrl+v", "Return")
             desktop.wait("new project file", target.is_file)
-            select("forest")
-            desktop.key("ctrl+shift+c")
-            desktop.wait("publish original", lambda: desktop.clipboard() == "[@forest]")
-            before = target.read_bytes()
-
-        # Inject a local key correction while the application is closed.
-        with closing(sqlite3.connect(desktop.db)) as db:
-            db.execute(
-                "UPDATE works SET citation_key='cedar' WHERE citation_key='forest'"
+            desktop.wait(
+                "project creation finished",
+                lambda: desktop.toolbar_background() == toolbar,
             )
-            db.commit()
+            select(cedar)
+            desktop.key("ctrl+shift+c")
+            desktop.wait(
+                "publish original", lambda: desktop.clipboard() == f"[@{cedar}]"
+            )
+
+        registry = next((config / "projects").glob("*/*.json"))
+        before = prepare_legacy_project(desktop.db, registry, target, cedar)
 
         with desktop.start(path=desktop.db):
-            select("cedar")
+            select(cedar)
             desktop.click(1440, 846)
             desktop.wait("project tab for repair", lambda: text(1360, 212))
             # Start in the submission dialog with a stale key. Only a
@@ -197,7 +235,7 @@ def exercise_repair(parent):
             if bindings() or before != target.read_bytes():
                 raise AssertionError("Preview applied a repair without approval")
             desktop.click(1250, review_y)
-            desktop.wait("published alias", lambda: bindings() == {"forest": "cedar"})
+            desktop.wait("published alias", lambda: bindings() == {"forest": cedar})
             desktop.wait(
                 "automatic recheck after approval",
                 lambda: submission_primary(desktop, True),
@@ -205,7 +243,7 @@ def exercise_repair(parent):
             desktop.key("Escape")
 
         with desktop.start(path=desktop.db):
-            select("cedar")
+            select(cedar)
             desktop.key("ctrl+shift+c")
             desktop.wait(
                 "alias after approved repair",

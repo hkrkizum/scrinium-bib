@@ -13,7 +13,11 @@ fn explicit_verification_remembers_corruption_and_requires_a_new_check() -> Test
     let full = dir.path().join("manual");
     let log = History::open(&db, &receipts)?;
     assert!(log.verify_latest(100)?.is_none());
-    assert!(log.status(&store.backup_preflight()?)?.full_path.is_none());
+    assert!(
+        log.status(&store.backup_preflight()?, None)?
+            .full_path
+            .is_none()
+    );
     store.full_backup(&full, false, |_, _| {})?;
     let stats = SqliteStore::verify_backup(&full)?;
     log.record_full(&full, &stats)?;
@@ -30,7 +34,7 @@ fn explicit_verification_remembers_corruption_and_requires_a_new_check() -> Test
     );
     drop(log);
     let log = History::open(&db, &receipts)?;
-    let status = log.status(&stats)?;
+    let status = log.status(&stats, None)?;
     assert!(!status.available);
     // Keep the recorded location for recovery even if the copy is offline or
     // damaged. A visible location is not a guarantee that the PDF is safe.
@@ -38,18 +42,18 @@ fn explicit_verification_remembers_corruption_and_requires_a_new_check() -> Test
     assert_eq!(status.last_check.map(|v| v.checked), Some(120));
     assert_eq!(status.last_full, Some(stats.created));
     std::fs::write(file, original)?;
-    assert!(!log.status(&stats)?.available);
+    assert!(!log.status(&stats, None)?.available);
     assert_eq!(
         log.verify_latest(130)?.map(|v| v.result),
         Some(Integrity::Verified)
     );
-    assert!(log.status(&stats)?.available);
+    assert!(log.status(&stats, None)?.available);
     std::fs::rename(&full, dir.path().join("offline"))?;
     assert_eq!(
         log.verify_latest(140)?.map(|v| v.result),
         Some(Integrity::Unavailable)
     );
-    let offline = log.status(&stats)?;
+    let offline = log.status(&stats, None)?;
     assert!(!offline.available);
     assert_eq!(offline.full_path.as_ref(), Some(&full));
     Ok(())
@@ -98,7 +102,12 @@ fn an_event_can_protect_a_same_day_edit_but_idle_does_not_duplicate_it() -> Test
     assert!(second.exists());
     // Reusing this idle copy before a change promoted it to a recovery point.
     assert!(first.exists());
-    assert_eq!(history.status(&store.backup_preflight()?)?.checkpoints, 3);
+    assert_eq!(
+        history
+            .status(&store.backup_preflight()?, Some(&config))?
+            .checkpoints,
+        3
+    );
     Ok(())
 }
 
@@ -247,7 +256,7 @@ fn reused_database_name_does_not_suppress_idle_backup_or_prune_another_library()
     assert_ne!(idle.parent(), first.parent());
     assert!(
         history
-            .status(&after.backup_preflight()?)?
+            .status(&after.backup_preflight()?, Some(&prefs))?
             .full_path
             .is_none()
     );
@@ -292,7 +301,7 @@ fn verified_archive_is_not_proof_of_current_pdf_coverage() -> TestResult {
     assert!(!protected);
     assert!(message.contains(word("verify-live-warning")));
     assert_eq!(
-        log.status(&store.backup_preflight()?)?
+        log.status(&store.backup_preflight()?, None)?
             .last_check
             .map(|v| v.result),
         Some(Integrity::Verified)
@@ -325,7 +334,7 @@ fn consecutive_changes_keep_three_distinct_restore_points_even_on_the_same_day()
         );
     }
     assert!(!paths[0].exists());
-    let status = history.status(&store.backup_preflight()?)?;
+    let status = history.status(&store.backup_preflight()?, Some(&prefs))?;
     assert_eq!(status.checkpoints, 3);
     assert!(status.checkpoint_bytes > 0);
     for (index, path) in paths.iter().enumerate().skip(1) {
@@ -509,9 +518,106 @@ fn reconnected_drive_saves_once_even_if_there_was_no_new_input() -> TestResult {
     assert!(SqliteStore::verify_backup(&target)?.automatic);
     assert!(
         history
-            .status(&store.backup_preflight()?)?
+            .status(&store.backup_preflight()?, Some(&prefs))?
             .last_auto
             .is_some()
     );
+    Ok(())
+}
+
+#[test]
+fn automatic_root_cannot_be_created_inside_a_full_backup() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("library.sqlite3");
+    let store = SqliteStore::open(&db)?;
+    let full = tmp.path().join("complete");
+    store.full_backup(&full, false, |_, _| {})?;
+    let log = History::open(&db, &tmp.path().join("ledger"))?;
+    let cfg = BackupConfig {
+        directory: full.clone(),
+        ..Default::default()
+    };
+    assert!(log.automatic(&store, &cfg, Trigger::Idle, now()).is_err());
+    assert!(!log.automatic_root(&cfg).ok_or("missing root")?.exists());
+    SqliteStore::verify_backup(&full)?;
+    Ok(())
+}
+
+#[test]
+fn switching_roots_preserves_receipts_even_after_promotion_and_reopen() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("library.sqlite3");
+    let store = SqliteStore::open(&db)?;
+    let ledger = tmp.path().join("ledger");
+    let config = |name| BackupConfig {
+        directory: tmp.path().join(name),
+        ..Default::default()
+    };
+    let (a, b) = (config("a"), config("b"));
+    std::fs::create_dir(&a.directory)?;
+    std::fs::create_dir(&b.directory)?;
+    let h = History::open(&db, &ledger)?;
+    let first = h
+        .automatic(&store, &a, Trigger::Idle, now())?
+        .ok_or("first")?;
+    let second = h
+        .automatic(&store, &b, Trigger::Idle, now())?
+        .ok_or("second")?;
+    assert!(h.automatic(&store, &b, Trigger::Change, now())?.is_none());
+    drop(h);
+    let reopened = History::open(&db, &ledger)?;
+    let stats = store.backup_preflight()?;
+    assert_eq!(reopened.status(&stats, Some(&a))?.checkpoints, 0);
+    assert_eq!(reopened.status(&stats, Some(&b))?.checkpoints, 1);
+    for (prefs, path) in [(&a, first), (&b, second)] {
+        let list = reopened.forecast(prefs, now())?;
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].path, path);
+        assert!(SqliteStore::verify_backup(&path)?.automatic);
+        assert!(
+            reopened
+                .automatic(&store, prefs, Trigger::Change, now())?
+                .is_none()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn clock_rollback_allows_one_changed_idle_copy_without_pruning_future_generations() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("library.sqlite3");
+    let store = SqliteStore::open(&db)?;
+    let prefs = BackupConfig {
+        directory: tmp.path().to_path_buf(),
+        daily: 1,
+        weekly: 0,
+        monthly: 0,
+        ..Default::default()
+    };
+    let h = History::open(&db, &tmp.path().join("ledger"))?;
+    let first = h
+        .automatic(&store, &prefs, Trigger::Idle, now())?
+        .ok_or("first")?;
+    let today = SqliteStore::verify_backup(&first)?.created;
+    let earlier = today - 3 * 86400;
+    assert!(
+        h.automatic(&store, &prefs, Trigger::Idle, earlier)?
+            .is_none()
+    );
+    std::fs::write(tmp.path().join("library.toml"), b"version = 1")?;
+    let next = h
+        .automatic(&store, &prefs, Trigger::Idle, earlier)?
+        .ok_or("rolled back")?;
+    assert!(SqliteStore::verify_backup(&first)?.automatic);
+    assert!(SqliteStore::verify_backup(&next)?.automatic);
+    assert!(
+        h.automatic(&store, &prefs, Trigger::Idle, earlier)?
+            .is_none()
+    );
+    std::fs::write(tmp.path().join("library.toml"), b"version = 2")?;
+    h.automatic(&store, &prefs, Trigger::Idle, today + 86400)?
+        .ok_or("clock recovered")?;
+    assert!(!first.exists() && !next.exists());
     Ok(())
 }

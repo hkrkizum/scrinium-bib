@@ -48,6 +48,14 @@ fn yaml(path: &Path) -> Option<String> {
     Some(format!("bibliography: {value}"))
 }
 
+fn project_yaml(path: &Path, labeled: bool) -> Option<String> {
+    let mut setup = yaml(path)?;
+    if labeled {
+        setup.push_str("\nfilters: [scrinium.lua]");
+    }
+    Some(setup)
+}
+
 // Owned by the active repair dialog or its one pending approval. Never persisted.
 #[derive(Default)]
 struct Submission {
@@ -377,10 +385,14 @@ impl LibraryView {
                         },
                     ));
                     menu = menu.label(p.path.display().to_string());
-                    if let Some(text) = yaml(&p.path) {
+                    if let Some(text) = project_yaml(&p.path, p.labeled) {
                         menu = menu.item(
-                            PopupMenuItem::new(format!("{}   {text}", label("project-yaml")))
-                                .on_click(move |_, _, cx| style_clipboard::plain(text.clone(), cx)),
+                            PopupMenuItem::new(format!(
+                                "{}   {}",
+                                label("project-yaml"),
+                                text.lines().next().unwrap_or_default()
+                            ))
+                            .on_click(move |_, _, cx| style_clipboard::plain(text.clone(), cx)),
                         );
                     }
                 }

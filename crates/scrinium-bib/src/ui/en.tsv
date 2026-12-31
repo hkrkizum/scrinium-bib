@@ -78,13 +78,13 @@ editing	Edit reference
 edited	Changes saved
 update	Save changes
 cancel	Cancel
-key-fixed	Citation key (fixed)
+key-fixed	Citation label (blank for ID only)
 required	* Required
 title	Title
 title-required	Title *
-key	Citation key
-quarto-alias	Quarto key
-key-required	Citation key *
+key	Source key
+quarto-alias	Citation ID (fixed)
+key-required	Citation label
 year	Year
 type	Reference type
 journal	Journal article
@@ -120,7 +120,7 @@ search-tag	Search tags
 search-year	Exact year
 search-doi	Exact DOI
 search-pmid	Exact PMID
-search-key	Exact citation key
+search-key	Citation ID, source key or label
 search	Search
 pdf-filter	Filter by PDF
 pdf-all	All PDFs
@@ -149,7 +149,7 @@ jump	Go
 count	 items
 invalid-title	Enter a title.
 invalid-author	Enter an author or remove the empty author.
-invalid-key	Enter a citation key without spaces.
+invalid-key	Use a single line up to 512 bytes, or leave the label blank.
 invalid-year	Enter a whole number for the year.
 duplicate	Citation key in use. Choose another key.
 failed	Could not save. Your input is preserved.
@@ -163,7 +163,7 @@ columns	Columns
 continuous	Scroll
 paged	Pages
 keys-copied	Copied
-copy-key	Copy key
+copy-key	Copy citation ID
 copy-citation	Copy citation
 pick-all	Select visible
 pane-widths	Pane widths

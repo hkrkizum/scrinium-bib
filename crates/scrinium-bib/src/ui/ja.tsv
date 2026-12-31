@@ -78,13 +78,13 @@ editing	文献を編集
 edited	変更を保存しました
 update	変更を保存
 cancel	キャンセル
-key-fixed	引用キー（変更不可）
+key-fixed	引用ラベル（空欄で ID のみ）
 required	＊ は必須項目です
 title	表題
 title-required	表題 ＊
-key	引用キー
-quarto-alias	Quarto 用キー
-key-required	引用キー ＊
+key	登録元キー
+quarto-alias	引用 ID（固定）
+key-required	引用ラベル
 year	出版年
 type	文献の種類
 journal	雑誌論文
@@ -120,7 +120,7 @@ search-tag	タグ名の一部を入力
 search-year	出版年を完全一致で検索
 search-doi	DOI を完全一致で検索
 search-pmid	PMID を完全一致で検索
-search-key	引用キーを完全一致で検索
+search-key	引用 ID・登録元キー・ラベル
 search	検索
 pdf-filter	PDF 添付で絞り込み
 pdf-all	PDF すべて
@@ -149,7 +149,7 @@ jump	移動
 count	件
 invalid-title	表題を入力してください。
 invalid-author	著者名を入力するか，× で著者を削除してください。
-invalid-key	空白を含まない引用キーを入力してください。
+invalid-key	引用ラベルは空欄，または 512 バイト以内の 1 行にしてください。
 invalid-year	出版年を整数で入力してください。
 duplicate	この引用キーは使用済みです。別のキーを入力してください。
 failed	保存できませんでした。入力内容は保持しています。
@@ -163,7 +163,7 @@ columns	列と幅
 continuous	連続
 paged	ページ
 keys-copied	コピー済み
-copy-key	キーをコピー
+copy-key	引用 ID をコピー
 copy-citation	引用をコピー
 pick-all	表示行を選択
 pane-widths	左右のペイン幅

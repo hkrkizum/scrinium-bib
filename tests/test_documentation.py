@@ -7,6 +7,7 @@ from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
+PUBLIC_ID = r"r[a-z2-7]{25}[aeimquy4]"
 
 
 def scan(text):
@@ -91,7 +92,24 @@ class Documentation(unittest.TestCase):
         marker = "\u3010\u5f15\u7528\u3011"
         self.assertEqual(body.count(marker), 1)
         sentence = next(line for line in body.splitlines() if marker in line)
-        self.assertIn(sentence.replace(marker, "[@Aoki2024]"), guide)
+        # The BibTeX source key is local. Both tutorial manuscripts must
+        # use the same canonical public ID issued by the library.
+        sample = re.search(rf"\[\[cite:({PUBLIC_ID})--\u9752\u67282024\]\]", guide)
+        self.assertIsNotNone(sample)
+        self.assertIn(sentence.replace(marker, f"[@{sample[1]}]"), guide)
+
+    def test_labeled_quarto_example(self):
+        guide = (DOCS / "writing-ja.md").read_text(encoding="utf-8")
+        examples = re.findall(r"```markdown\n(.*?)\n```", guide, flags=re.DOTALL)
+        labeled = [example for example in examples if "scrinium.lua" in example]
+        self.assertEqual(len(labeled), 1)
+        _, header, body = labeled[0].split("---\n", 2)
+        self.assertIn("bibliography: references.json", header.splitlines())
+        self.assertIn("filters:\n  - scrinium.lua\n", header)
+        sites = re.findall(rf"@\{{({PUBLIC_ID})--([^}}\s]+)\}}", body)
+        self.assertEqual(len(sites), 2)
+        self.assertEqual(sites[0][0], sites[1][0])
+        self.assertNotEqual(sites[0][1], sites[1][1])
 
 
 if __name__ == "__main__":

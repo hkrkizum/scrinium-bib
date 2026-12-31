@@ -47,6 +47,7 @@ impl Repairs {
                 (Some(i), None) => {
                     next.ids.remove(i);
                     next.keys.remove(i);
+                    next.labels.remove(key);
                 }
                 (None, None) => return Err(CHANGED),
                 (Some(i), Some(id)) => next.ids[i] = *id,
@@ -58,6 +59,9 @@ impl Repairs {
             if let Some(id) = id {
                 let offered = native.get(id).ok_or(SOURCE)?;
                 if offered != key {
+                    if reference_domain::citation_token(key).is_some() {
+                        return Err(KEY);
+                    }
                     next.bindings.insert(key.clone(), offered.clone());
                 }
             }
@@ -81,7 +85,16 @@ impl Project {
     pub(super) fn consistent(&self) -> bool {
         let mut ids = HashMap::new();
         let mut names = HashMap::new();
-        if self.bindings.keys().any(|key| !self.keys.contains(key)) {
+        if self
+            .bindings
+            .keys()
+            .any(|key| reference_domain::citation_token(key).is_some() || !self.keys.contains(key))
+            || self.labels.iter().any(|(key, value)| {
+                !self.keys.contains(key)
+                    || reference_domain::citation_token(key).is_none()
+                    || !reference_domain::valid_citation_label(value)
+            })
+        {
             return false;
         }
         for (key, id) in self.keys.iter().zip(&self.ids) {

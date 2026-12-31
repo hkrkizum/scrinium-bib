@@ -680,3 +680,24 @@ fn unsafe_ascii_and_reserved_spellings_get_the_same_portable_alias_in_every_outp
     }
     Ok(())
 }
+
+#[test]
+fn all_bibliography_formats_use_permanent_ids_even_for_colliding_source_aliases() -> Test {
+    use reference_citation::quarto::{Format, prepare_as};
+    let mut works = [
+        work(1, "\u{5c71}\u{7530}2024")?,
+        work(2, "q266d8055c0b1dd795")?,
+    ];
+    for (index, r) in works.iter_mut().enumerate() {
+        r.citation_key = r.citation_key.clone().with_token([index as u8; 16]);
+    }
+    for format in [Format::CslJson, Format::BibTex, Format::BibLaTex] {
+        let export = prepare_as(&works, format)?;
+        assert!(export.errors().is_empty());
+        for r in &works {
+            assert!(export.content().contains(r.citation_key.publication()));
+            assert!(!export.content().contains(r.citation_key.as_str()));
+        }
+    }
+    Ok(())
+}

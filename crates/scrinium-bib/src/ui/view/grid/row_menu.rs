@@ -200,20 +200,7 @@ impl Target {
                 }
                 view.begin_edit(self.id, window, cx);
             }
-            Action::CopyKeys(ids, formatted) if ids.len() > 1 => view.copy_keys(*formatted, cx),
-            Action::CopyKeys(_, formatted) => {
-                let key = row.key.clone();
-                if *formatted && view.copy_into_project(vec![self.id], cx) {
-                    return;
-                }
-                if let Some(text) = crate::ui::naming::copy_text(
-                    &view.prefs.library.copy_format,
-                    std::slice::from_ref(&key),
-                    *formatted,
-                ) {
-                    view.copy_row_text(text, cx);
-                }
-            }
+            Action::CopyKeys(ids, formatted) => view.copy_target_keys(ids.to_vec(), *formatted, cx),
             Action::Copy(value) => view.copy_row_text(value.clone(), cx),
             Action::ViewPdf => self.open_pdf(view, cx),
             Action::Attach => files::open_files(view.database.clone(), Some(self.id), cx),

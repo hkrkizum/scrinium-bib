@@ -1,6 +1,6 @@
 //! Explicit output links, with external edit detection and scoped consent.
 pub(crate) mod projects;
-use super::{batch, snapshot};
+use super::batch;
 use crate::{config, policy::Origin};
 use reference_citation::quarto::{self, Format};
 use reference_domain::{Reference, ReferenceId};
@@ -8,6 +8,7 @@ use reference_storage::SqliteStore;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::BTreeMap,
     fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -33,7 +34,8 @@ pub(crate) enum Source {
 }
 
 impl Source {
-    fn ids(&self, db: &Path) -> Outcome<Vec<ReferenceId>> {
+    fn records(&self, db: &Path) -> Outcome<Vec<Reference>> {
+        let mut expected = BTreeMap::new();
         let mut ids = match self {
             Self::Fixed(ids) => ids.iter().copied().map(ReferenceId).collect(),
             Self::Live(origin) => batch::live_ids(db, origin).map_err(|_| SOURCE)?,
@@ -41,13 +43,17 @@ impl Source {
                 let cfg = config::library(db).map_err(|_| SOURCE)?;
                 let paper = cfg
                     .papers
-                    .values()
+                    .into_values()
                     .find(|p| p.identity.as_ref() == Some(id))
                     .ok_or(SOURCE)?;
                 paper
                     .entries
-                    .iter()
-                    .map(|entry| ReferenceId(entry.id))
+                    .into_iter()
+                    .map(|entry| {
+                        let id = ReferenceId(entry.id);
+                        expected.insert(id, entry.key);
+                        id
+                    })
                     .collect()
             }
         };
@@ -56,7 +62,19 @@ impl Source {
         if !(1..=1000).contains(&ids.len()) {
             return Err(SOURCE);
         }
-        Ok(ids)
+        let works = SqliteStore::read_selection(db, &ids).map_err(|_| SOURCE)?;
+        // Automatic refresh must not reassign a saved citation. For an older
+        // paper accept only its exact local key until the user saves again.
+        for work in &works {
+            if let Some(key) = expected.get(&work.id)
+                && key != work.citation_key.publication()
+                && (reference_domain::citation_token(key).is_some()
+                    || key != work.citation_key.as_str())
+            {
+                return Err(SOURCE);
+            }
+        }
+        Ok(works)
     }
 }
 
@@ -70,6 +88,8 @@ pub(crate) struct Link {
     pub(crate) format: Format,
     digest: String,
     keys: Vec<String>,
+    #[serde(default)]
+    owners: Owners,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     waiting: Option<Revision>,
 }
@@ -91,6 +111,8 @@ impl Link {
 struct Revision {
     digest: String,
     keys: Vec<String>,
+    #[serde(default)]
+    owners: Owners,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -100,7 +122,70 @@ pub(crate) enum Status {
     Review {
         digest: String,
         removed: Vec<String>,
+        changed: Vec<Reassignment>,
     },
+}
+
+/// Short titles are for review only. Within the verified library the immutable
+/// row ID, not a matching output key or title, establishes identity.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Owner {
+    pub(crate) id: i64,
+    pub(crate) title: String,
+}
+
+impl Owner {
+    fn from_work(work: &Reference) -> Self {
+        let mut chars = work.bibliography.title.chars().filter(|c| !c.is_control());
+        let mut title: String = chars.by_ref().take(120).collect();
+        if chars.next().is_some() {
+            title.push_str("...");
+        }
+        Self {
+            id: work.id.0,
+            title,
+        }
+    }
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) struct Reassignment {
+    pub(crate) key: String,
+    pub(crate) previous: Option<Owner>,
+    pub(crate) next: Owner,
+}
+
+// Remember even the keys removed from a live selection. Adding a new record
+// later must not silently repurpose a key still cited in a manuscript.
+// None records a previously published key from a legacy, key-only registry.
+type Owners = BTreeMap<String, Option<Owner>>;
+
+impl Link {
+    fn owner(&self, key: &str) -> Option<&Owner> {
+        self.owners.get(key)?.as_ref()
+    }
+
+    fn review(&self, keys: &[String], works: &[Reference]) -> (Owners, Vec<Reassignment>) {
+        let mut owners = self.owners.clone();
+        for key in &self.keys {
+            owners.entry(key.clone()).or_default();
+        }
+        let mut changed = Vec::new();
+        for (key, work) in keys.iter().zip(works) {
+            let next = Owner::from_work(work);
+            if let Some(previous) = owners.insert(key.clone(), Some(next.clone()))
+                && previous.as_ref().is_none_or(|old| old.id != next.id)
+            {
+                changed.push(Reassignment {
+                    key: key.clone(),
+                    previous,
+                    next,
+                });
+            }
+        }
+        (owners, changed)
+    }
 }
 
 /// Run on the database worker. Only publication data reaches the store.
@@ -131,11 +216,20 @@ pub(crate) fn tracked_uses(db: &Path, works: &[Reference; 2]) -> Option<[usize; 
     {
         return None;
     }
+    if links
+        .iter()
+        .any(|link| link.keys.iter().any(|key| link.owner(key).is_none()))
+    {
+        return None;
+    }
     Some(works.each_ref().map(|work| {
-        let key = quarto::citation_key(work.citation_key.as_str());
         links
             .iter()
-            .filter(|link| link.keys.iter().any(|k| *k == key))
+            .filter(|link| {
+                link.keys
+                    .iter()
+                    .any(|key| link.owner(key).is_some_and(|owner| owner.id == work.id.0))
+            })
             .count()
     }))
 }
@@ -143,7 +237,7 @@ pub(crate) fn tracked_uses(db: &Path, works: &[Reference; 2]) -> Option<[usize; 
 fn keys(works: &[Reference]) -> Vec<String> {
     works
         .iter()
-        .map(|work| quarto::citation_key(work.citation_key.as_str()).into_owned())
+        .map(|work| work.citation_key.publication().to_owned())
         .collect()
 }
 
@@ -274,6 +368,7 @@ impl Registry {
             let revision = Revision {
                 digest: new.digest,
                 keys: new.keys,
+                owners: new.owners,
             };
             if old.waiting.as_ref().is_some_and(|held| held != &revision) {
                 return Err(LOCAL);
@@ -293,6 +388,7 @@ impl Registry {
                 if actual == revision.digest {
                     link.digest = revision.digest;
                     link.keys = revision.keys;
+                    link.owners = revision.owners;
                 }
                 // Old and third-party bytes keep the old seal. The latter
                 // will fail unchanged(), even on an automatic update.
@@ -368,20 +464,31 @@ impl Registry {
             return Err(LOCAL);
         }
         let path = path.canonicalize().map_err(|_| LOCAL)?;
-        let mut ids = source.ids(&self.db)?;
-        let mut actual = works.iter().map(|work| work.id).collect::<Vec<_>>();
-        ids.sort_unstable_by_key(|id| id.0);
-        actual.sort_unstable_by_key(|id| id.0);
-        if ids != actual || !snapshot::unchanged(&self.db, works) {
+        let current = source.records(&self.db)?;
+        let selected = works
+            .iter()
+            .map(|work| (work.id, work))
+            .collect::<BTreeMap<_, _>>();
+        if current.len() != works.len()
+            || current
+                .iter()
+                .any(|work| selected.get(&work.id) != Some(&work))
+        {
             return Err(SOURCE);
         }
+        let keys = keys(works);
         let link = Link {
             instance: SqliteStore::enable_tracked_exports(&self.db).map_err(|_| LIBRARY)?,
             path,
             source,
             format: export.format(),
             digest: digest(export.content().as_bytes()),
-            keys: keys(works),
+            owners: keys
+                .iter()
+                .cloned()
+                .zip(works.iter().map(|w| Some(Owner::from_work(w))))
+                .collect(),
+            keys,
             waiting: None,
         };
         self.edit(|links| {
@@ -425,36 +532,53 @@ impl Registry {
             return Err(LOCAL);
         }
         unchanged(&link.path, &link.digest)?;
-        let ids = link.source.ids(&self.db)?;
-        let works = SqliteStore::read_selection(&self.db, &ids).map_err(|_| SOURCE)?;
+        let works = link.source.records(&self.db)?;
         let export = quarto::prepare_as(&works, link.format).map_err(|_| SOURCE)?;
         if !export.errors().is_empty() {
             return Err(SOURCE);
         }
         let data = export.content().as_bytes();
-        let digest = digest(data);
-        if digest == link.digest {
-            return Ok(Status::Same);
-        }
+        let next_digest = digest(data);
         let next_keys = keys(&works);
+        let (owners, changed) = link.review(&next_keys, &works);
         let removed: Vec<_> = link
             .keys
             .iter()
             .filter(|key| !next_keys.contains(key))
             .cloned()
             .collect();
-        if !removed.is_empty() && approval != Some(&digest) {
-            return Ok(Status::Review { digest, removed });
+        if !removed.is_empty() || !changed.is_empty() {
+            // An identical bibliography can be generated from distinct works.
+            // Bind approval to both revisions, the destination and its source.
+            let token =
+                digest(&serde_json::to_vec(&(link, &next_digest, &owners)).map_err(|_| LOCAL)?);
+            if approval != Some(token.as_str()) {
+                return Ok(Status::Review {
+                    digest: token,
+                    removed,
+                    changed,
+                });
+            }
+        } else if next_digest == link.digest {
+            return Ok(Status::Same);
         }
         let _lock = self.lock()?;
         let mut links = self.recover()?;
         let current = links.iter_mut().find(|old| *old == link).ok_or(LOCAL)?;
-        if ids != current.source.ids(&self.db)? || !snapshot::unchanged(&self.db, &works) {
+        if works != current.source.records(&self.db)? {
             return Err(SOURCE);
         }
         self.verify_library(current)?;
-        current.digest = digest;
+        current.digest = next_digest;
         current.keys = next_keys;
+        current.owners = owners;
+        if current.digest == link.digest {
+            // Approval of identical bytes needs a registry-only commit. There
+            // is no file transition for interrupted-write recovery to resolve.
+            unchanged(&link.path, &link.digest)?;
+            self.persist(&links, &self.file)?;
+            return Ok(Status::Updated);
+        }
         let staged = self.file.with_extension("pending");
         self.persist(&links, &staged)?;
         replace(&link.path, &link.digest, |file| file.write_all(data))?;

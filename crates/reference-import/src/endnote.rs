@@ -26,10 +26,14 @@ pub(super) fn parse(text: &str) -> Result<Vec<ImportedRecord>, ParseError> {
     .map_err(|_| ParseError::Malformed)?;
     let root = doc.root_element();
     let container = match root.tag_name().name() {
-        "xml" => root
-            .children()
-            .find(|n| n.has_tag_name("records"))
-            .ok_or(ParseError::Malformed)?,
+        "xml" => {
+            let mut containers = root.children().filter(|n| n.has_tag_name("records"));
+            let first = containers.next().ok_or(ParseError::Malformed)?;
+            if containers.next().is_some() {
+                return Err(ParseError::Malformed);
+            }
+            first
+        }
         "records" => root,
         "record" => return Ok(vec![record(text, root)]),
         _ => return Err(ParseError::Malformed),

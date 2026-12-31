@@ -427,10 +427,11 @@ impl Preview {
         self.layout.as_ref().map(|layout| &layout.revision)
     }
 
-    /// Compare the file with the exact bytes read for this preview.
+    /// Recheck the file bytes and resolved project, including a dictionary
+    /// replaced with one having the same length and modification time.
     pub(crate) fn source_current(&self) -> bool {
         if let Some(doc) = &self.doc {
-            return doc.check_current().is_ok();
+            return doc.check_publication().is_ok();
         }
         self.original
             .as_ref()

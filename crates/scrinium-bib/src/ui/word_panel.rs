@@ -113,25 +113,47 @@ type Catalog = SearchableVec<Style>;
 type Stamp = (SystemTime, u64);
 
 #[derive(Clone, PartialEq, Eq)]
+struct LibraryStamp {
+    database: Stamp,
+    wal: Option<Stamp>,
+    journals: Option<Stamp>,
+}
+
+impl LibraryStamp {
+    fn read(target: &Target) -> Result<Self, Failure> {
+        let db = target.database();
+        let mut wal = db.as_os_str().to_os_string();
+        wal.push("-wal");
+        let journals = match target.dictionary.symlink_metadata() {
+            Ok(meta) if meta.is_file() => Some((
+                meta.modified()
+                    .map_err(|_| Failure::Label("journal-error"))?,
+                meta.len(),
+            )),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+            _ => return Err(Failure::Label("journal-error")),
+        };
+        Ok(Self {
+            database: stamp(db)?,
+            wal: stamp(Path::new(&wal)).ok(),
+            journals,
+        })
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
 struct Observation {
     file: Stamp,
     catalog: Option<Stamp>,
     project: Option<crate::services::publishing::projects::Project>,
-    library: Option<(Stamp, Option<Stamp>)>,
+    library: Option<LibraryStamp>,
 }
 
 impl Observation {
     fn read(path: &Path, target: Option<&Target>) -> Result<Self, Failure> {
         let file = stamp(path)?;
         let project = target.map(Target::current).transpose()?;
-        let library = if let Some(t) = target {
-            let db = t.database();
-            let mut wal = db.as_os_str().to_os_string();
-            wal.push("-wal");
-            Some((stamp(db)?, stamp(Path::new(&wal)).ok()))
-        } else {
-            None
-        };
+        let library = target.map(LibraryStamp::read).transpose()?;
         Ok(Self {
             file,
             catalog: stamp(&crate::ui::styles::catalog_dir().join("catalog.json")).ok(),

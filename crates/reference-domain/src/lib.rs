@@ -44,9 +44,13 @@ pub struct Label {
     pub name: String,
 }
 
-/// The external identifier used by manuscripts.
+/// Local registration spelling and, after persistence, independent public identity.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CitationKey(String);
+pub struct CitationKey {
+    local: String,
+    public: Option<String>,
+    label: Option<String>,
+}
 
 impl CitationKey {
     /// Preserve the exact spelling. Empty keys, spaces and controls are invalid.
@@ -55,13 +59,95 @@ impl CitationKey {
         if key.is_empty() || key.chars().any(|c| c.is_whitespace() || c.is_control()) {
             return None;
         }
-        Some(Self(key))
+        Some(Self {
+            local: key,
+            public: None,
+            label: None,
+        })
     }
 
-    /// The exact spelling used for citations.
+    /// Exact spelling of the local key, including imported keys.
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.local
     }
+
+    /// Labels are local display hints. An explicit empty string means ID only.
+    pub fn with_label(mut self, label: Option<String>) -> Self {
+        self.label = label.filter(|value| value != &self.local);
+        self
+    }
+
+    /// Default to the spelling captured at registration.
+    pub fn label(&self) -> &str {
+        self.label.as_deref().unwrap_or(self.as_str())
+    }
+
+    /// Bind the token read alongside this record from the library.
+    pub fn with_token(mut self, token: [u8; 16]) -> Self {
+        self.public = Some(citation_id(token));
+        self
+    }
+
+    /// The persistent external identifier, absent on standalone sample records.
+    pub fn public_id(&self) -> Option<&str> {
+        self.public.as_deref()
+    }
+
+    /// External key for publication. Standalone records may already be keyed.
+    pub fn publication(&self) -> &str {
+        self.public_id().unwrap_or(self.as_str())
+    }
+}
+
+const BASE32: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
+
+/// Lossless lowercase RFC 4648 encoding with a letter prefix, no padding.
+pub fn citation_id(token: [u8; 16]) -> String {
+    let mut text = String::with_capacity(27);
+    text.push('r');
+    let mut buffer = 0u16;
+    let mut bits = 0;
+    for byte in token {
+        buffer = (buffer << 8) | u16::from(byte);
+        bits += 8;
+        while bits >= 5 {
+            bits -= 5;
+            text.push(char::from(BASE32[usize::from((buffer >> bits) & 31)]));
+        }
+    }
+    text.push(char::from(BASE32[usize::from((buffer << (5 - bits)) & 31)]));
+    text
+}
+
+/// Decode only the canonical full ID. Reject alternate final padding bits.
+pub fn citation_token(text: &str) -> Option<[u8; 16]> {
+    if text.len() != 27 {
+        return None;
+    }
+    let mut token = [0; 16];
+    let mut bits = 0;
+    let mut buffer = 0u16;
+    let mut output = token.iter_mut();
+    for byte in text.strip_prefix('r')?.bytes() {
+        let digit = match byte {
+            b'a'..=b'z' => byte - b'a',
+            b'2'..=b'7' => byte - b'2' + 26,
+            _ => return None,
+        };
+        buffer = (buffer << 5) | u16::from(digit);
+        bits += 5;
+        if bits >= 8 {
+            bits -= 8;
+            *output.next()? = (buffer >> bits) as u8;
+        }
+    }
+    (buffer & 3 == 0).then_some(token)
+}
+
+/// Empty suppresses a hint. Other labels must fit a single line.
+pub fn valid_citation_label(label: &str) -> bool {
+    label.is_empty()
+        || (label.len() <= 512 && !label.trim().is_empty() && !label.chars().any(char::is_control))
 }
 
 /// Whether the key can be pasted literally in a bracketed Q2 citation.
@@ -154,4 +240,22 @@ pub struct Reference {
     pub citation_key: CitationKey,
     /// Descriptive fields for this work.
     pub bibliography: Bibliography,
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::*;
+
+    #[test]
+    fn public_ids_match_the_quarto_probe_and_require_canonical_padding() {
+        let token = 0x910efe6ade204d73a416fe772176e50bu128.to_be_bytes();
+        let id = "rsehp42w6ebgxhjaw7z3sc5xfbm";
+        assert_eq!(citation_id(token), id);
+        for bytes in [token, [0xff; 16], [0; 16]] {
+            assert_eq!(citation_token(&citation_id(bytes)), Some(bytes));
+        }
+        assert_eq!(citation_token("rsehp42w6ebgxhjaw7z3sc5xfbn"), None);
+        assert_eq!(citation_token(&id.to_uppercase()), None);
+        assert_eq!(citation_token(&id[1..]), None);
+    }
 }

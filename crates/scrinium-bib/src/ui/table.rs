@@ -193,15 +193,27 @@ impl LibraryView {
     }
 
     pub(super) fn copy_keys(&mut self, formatted: bool, cx: &mut Context<Self>) {
-        if self.query.in_trash() || !self.results.ready || self.results.picks.ids().is_empty() {
+        self.copy_target_keys(self.results.picks.ids().to_vec(), formatted, cx);
+    }
+
+    /// Always resolve public IDs through the worker. Row keys are local display values.
+    pub(super) fn copy_target_keys(
+        &mut self,
+        ids: Vec<ReferenceId>,
+        formatted: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.query.in_trash() || !self.results.ready || ids.is_empty() {
             return;
         }
-        if formatted && self.copy_into_project(self.results.picks.ids().to_vec(), cx) {
+        if formatted && self.copy_into_project(ids.clone(), cx) {
             return;
         }
+        let selected = self.results.picks.ids();
         let request = style_clipboard::KeyCopy {
             generation: self.query.generation,
-            ids: self.results.picks.ids().to_vec(),
+            selection: (ids != selected).then(|| selected.to_vec()),
+            ids,
             format: self.prefs.library.copy_format.clone(),
             formatted,
             ticket: style_clipboard::copies(cx).start(),

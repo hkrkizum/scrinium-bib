@@ -98,6 +98,11 @@ fn destinations_must_not_replace_existing_work_or_be_inside_the_source() -> Test
     .check(&db)?;
     SqliteStore::open(&db)?.full_backup(&target, false, |_, _| {})?;
     assert!(preview.plan.check(&db).is_err());
+    let nested = Plan {
+        target: target.join("later"),
+        mode: Mode::Backup { zip: false },
+    };
+    assert!(nested.check(&db).is_err());
     let restore = Plan {
         target: target.join("restored"),
         mode: Mode::Restore {

@@ -16,11 +16,13 @@ fn portable_identity_review_reads_active_records_without_opening_a_writer() -> T
     let keep = library.register("Keep", &work)?;
     let old = library.register("Old", &work)?;
     library.move_to_trash(&[old])?;
+    let record = library.detail(keep)?.ok_or("missing work")?;
+    let public_id = record.citation_key.public_id().ok_or("missing public ID")?;
     let conn = rusqlite::Connection::open(&db)?;
     conn.execute_batch("BEGIN IMMEDIATE; UPDATE works SET title='uncommitted'")?;
     let mut found = vec![];
     SqliteStore::visit_identities(&db, |id, key, title, doi, pmid| {
-        assert_eq!(key, "Keep");
+        assert_eq!(key, public_id);
         assert_eq!(title, work.title);
         assert_eq!(doi, Some("10.1234/example"));
         assert_eq!(pmid, Some("12345"));

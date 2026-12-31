@@ -882,3 +882,54 @@ fn external_rescue_does_not_trust_a_replacement_library_at_the_same_path() -> Te
     );
     Ok(())
 }
+
+#[test]
+fn nested_snapshots_never_invalidate_parent_or_siblings() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let mut store = library(tmp.path())?;
+    let full = tmp.path().join("full");
+    let sibling = tmp.path().join("sibling");
+    store.full_backup(&full, false, |_, _| {})?;
+    store.full_backup(&sibling, false, |_, _| {})?;
+    let parents = [full.clone(), full.join("attachments")];
+    #[cfg(unix)]
+    let parents = {
+        let alias = tmp.path().join("alias");
+        std::os::unix::fs::symlink(&full, &alias)?;
+        parents.into_iter().chain([alias])
+    };
+    for parent in parents {
+        let target = parent.join("nested");
+        assert!(
+            store
+                .full_backup_reviewed(&target, &store.review_backup()?, |_, _| {})
+                .is_err()
+        );
+        assert!(store.automatic_backup(&target).is_err());
+        assert!(store.backup_to(&target).is_err());
+        assert!(SqliteStore::restore_from(&sibling, &target).is_err());
+        assert!(SqliteStore::export_backup_zip(&sibling, &target).is_err());
+        assert!(!target.exists());
+        assert_eq!(SqliteStore::verify_backup(&full)?.works, 1);
+    }
+    assert_eq!(
+        SqliteStore::restore_from(&full, tmp.path().join("restored"))?.works,
+        1
+    );
+    Ok(())
+}
+
+#[test]
+fn nested_snapshot_is_refused_if_a_marker_appears_after_preflight() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let store = library(tmp.path())?;
+    let target = tmp.path().join("nested");
+    let marker = tmp.path().join("manifest.json");
+    let result = store.full_backup(&target, false, |_, _| {
+        let _ = fs::write(&marker, b"{}");
+    });
+    assert!(marker.exists());
+    assert!(result.is_err());
+    assert!(!target.exists());
+    Ok(())
+}

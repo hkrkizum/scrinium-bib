@@ -260,3 +260,49 @@ fn changed_pdf_after_one_commit_cannot_be_published_or_silently_reassigned()
     }
     Ok(())
 }
+
+#[test]
+fn reordered_pdf_paths_reuse_the_same_managed_files_and_preserve_roles()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let db = root.join("library.sqlite3");
+    let store = SqliteStore::open(&db)?;
+    let file = root.join("pair.ris");
+    let run = |a, b, action| -> Result<_, Box<dyn std::error::Error>> {
+        fs::write(
+            &file,
+            format!("TY  - JOUR\nID  - 42\nTI  - Study\nL1  - {a}.pdf\nL1  - {b}.pdf\nER  -\n"),
+        )?;
+        let plan = transfer::preview(&db, &file, Format::Ris, "RIS", Some(root))?;
+        Ok(transfer::apply(
+            &db,
+            &plan,
+            &[action],
+            &AtomicBool::new(false),
+            |_| {},
+        )?)
+    };
+    fs::write(root.join("a.pdf"), b"%PDF-1.7 A")?;
+    fs::write(root.join("b.pdf"), b"%PDF-1.7 B")?;
+    let work = reference_domain::ReferenceId(1);
+    run("a", "b", Action::Insert)?;
+    let initial = store.attachments(work)?;
+    assert_eq!(initial.len(), 2);
+    for (a, b) in [("b", "a"), ("a", "b")] {
+        let result = run(a, b, Action::Keep)?;
+        assert_eq!(
+            (result.attached, result.missing, result.mismatched),
+            (2, 0, 0)
+        );
+        assert_eq!(store.attachments(work)?, initial);
+    }
+    fs::write(root.join("a.pdf"), b"%PDF-1.7 replacement")?;
+    let result = run("b", "a", Action::Keep)?;
+    assert_eq!(
+        (result.attached, result.missing, result.mismatched),
+        (1, 1, 1)
+    );
+    assert_eq!(store.attachments(work)?, initial);
+    Ok(())
+}

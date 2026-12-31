@@ -28,3 +28,16 @@ pub(super) fn seed(path: &Path) -> Result<(), Box<dyn std::error::Error>> {
     }
     Ok(())
 }
+
+/// The two public IDs issued to the sample records in this library.
+pub(super) fn keys(path: &Path) -> Result<[String; 2], Box<dyn std::error::Error>> {
+    use reference_domain::ReferenceId;
+    let samples = SqliteStore::read_selection(path, &[ReferenceId(1), ReferenceId(2)])?;
+    let [alpha, beta] = samples.as_slice() else {
+        return Err("missing document samples".into());
+    };
+    Ok([
+        alpha.citation_key.public_id().ok_or("alpha ID")?.into(),
+        beta.citation_key.public_id().ok_or("beta ID")?.into(),
+    ])
+}

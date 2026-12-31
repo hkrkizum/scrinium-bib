@@ -30,11 +30,26 @@ impl ReferenceStore for SqliteStore {
 }
 
 impl ReferenceEditor for SqliteStore {
-    fn replace(&mut self, original: &Reference, work: &Bibliography) -> Result<EditOutcome> {
+    fn replace(
+        &mut self,
+        original: &Reference,
+        work: &Bibliography,
+        label: &str,
+    ) -> Result<EditOutcome> {
         // Reserve the writer before comparing, including the ordered authors.
         let tx = crate::writers::foreground(&mut self.db)?;
         check_schema(&tx, false)?;
         let result = replace_in(&tx, original, work)?;
+        if matches!(result, EditOutcome::Updated) && label != original.citation_key.label() {
+            if !reference_domain::valid_citation_label(label) {
+                return Err(StorageError::InvalidField("citation label"));
+            }
+            tx.execute(
+                "UPDATE works SET citation_label=NULLIF(?1, citation_key) WHERE id=?2",
+                params![label, original.id.0],
+            )?;
+            index::flush(&tx)?;
+        }
         tx.commit()?;
         Ok(result)
     }
@@ -47,10 +62,10 @@ pub(super) fn read_records(
     params: impl rusqlite::Params,
 ) -> Result<Vec<Reference>> {
     let mut query = db.prepare(&format!(
-        "SELECT w.id, w.citation_key, w.kind, w.title, w.year, w.container_title, w.doi,
+        "SELECT w.id, w.citation_key, w.citation_label, c.token AS public_token, w.kind, w.title, w.year, w.container_title, w.doi,
                 d.pmid, d.abstract_text,
                 a.position, a.family, a.given_name, a.organization
-         FROM works w LEFT JOIN work_details d ON d.work_id = w.id
+         FROM works w LEFT JOIN citation_ids c ON c.work_id = w.id LEFT JOIN work_details d ON d.work_id = w.id
          LEFT JOIN authors a ON a.work_id = w.id
          {filter} ORDER BY {order}, a.position"
     ))?;
@@ -86,7 +101,9 @@ fn read_reference(id: ReferenceId, row: &Row<'_>) -> Result<Reference> {
     Ok(Reference {
         id,
         citation_key: CitationKey::new(row.get::<_, String>("citation_key")?)
-            .ok_or(StorageError::InvalidField("citation_key"))?,
+            .ok_or(StorageError::InvalidField("citation_key"))?
+            .with_token(row.get("public_token")?)
+            .with_label(row.get("citation_label")?),
         bibliography: Bibliography {
             kind,
             title: row.get("title")?,
@@ -138,8 +155,8 @@ pub(super) fn insert_in(
 ) -> Result<Option<ReferenceId>> {
     let id = tx
         .query_row(
-            "INSERT INTO works (citation_key, kind, title, year, container_title, doi)
-                 SELECT ?1, ?2, ?3, ?4, ?5, ?6
+            "INSERT INTO works (citation_key, kind, title, year, container_title, doi, citation_label)
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, NULLIF(?7,?1)
                  WHERE NOT EXISTS (SELECT 1 FROM retired_keys WHERE citation_key = ?1)
                  ON CONFLICT(citation_key) DO NOTHING RETURNING id",
             params![
@@ -148,7 +165,7 @@ pub(super) fn insert_in(
                 work.title,
                 work.year,
                 work.container_title,
-                work.doi
+                work.doi, key.label()
             ],
             |row| row.get::<_, i64>(0),
         )
