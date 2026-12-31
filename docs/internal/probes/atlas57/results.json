@@ -1,0 +1,70 @@
+{
+  "tfidf": {
+    "clustering": {
+      "ari": 0.123615,
+      "purity": 0.546667
+    },
+    "psychiatry": {
+      "recall_20": 0.395,
+      "recall_40": 0.655,
+      "recall_60": 0.805,
+      "recall_90": 0.93,
+      "reviews_for_90pct": 72.2
+    },
+    "machine_learning": {
+      "recall_20": 0.445,
+      "recall_40": 0.83,
+      "recall_60": 0.975,
+      "recall_90": 1.0,
+      "reviews_for_90pct": 45.8
+    },
+    "exercise": {
+      "recall_20": 0.465,
+      "recall_40": 0.77,
+      "recall_60": 0.89,
+      "recall_90": 0.995,
+      "reviews_for_90pct": 57.6
+    },
+    "macro": {
+      "recall_20": 0.435,
+      "recall_40": 0.751667,
+      "recall_60": 0.89,
+      "recall_90": 0.975,
+      "reviews_for_90pct": 58.533333
+    }
+  },
+  "e5_small_int8": {
+    "clustering": {
+      "ari": 0.901323,
+      "purity": 0.966667
+    },
+    "psychiatry": {
+      "recall_20": 0.5,
+      "recall_40": 0.94,
+      "recall_60": 0.995,
+      "recall_90": 1.0,
+      "reviews_for_90pct": 37.2
+    },
+    "machine_learning": {
+      "recall_20": 0.5,
+      "recall_40": 0.955,
+      "recall_60": 1.0,
+      "recall_90": 1.0,
+      "reviews_for_90pct": 37
+    },
+    "exercise": {
+      "recall_20": 0.5,
+      "recall_40": 0.98,
+      "recall_60": 1.0,
+      "recall_90": 1.0,
+      "reviews_for_90pct": 36
+    },
+    "macro": {
+      "recall_20": 0.5,
+      "recall_40": 0.958333,
+      "recall_60": 0.998333,
+      "recall_90": 1.0,
+      "reviews_for_90pct": 36.733333
+    }
+  }
+}

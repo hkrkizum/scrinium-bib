@@ -1,0 +1,94 @@
+//! Read the anonymous documents in order. The trainer receives no field
+//! names, identifiers or test labels, only one row of manual states per fit.
+use reference_domain::analysis::{Label, analyze, tfidf};
+use std::error::Error;
+use std::io::{self, Read};
+use std::time::Instant;
+
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+fn evaluate(vectors: &[Vec<f32>], training: &str) -> Result<()> {
+    let points = analyze(vectors, &vec![Label::Unreviewed; vectors.len()], 3).ok_or("topics")?;
+    for cell in &points {
+        print!("{} ", cell.group.ok_or("empty paper")?);
+    }
+    println!();
+    for states in training.lines() {
+        let labels = states
+            .chars()
+            .map(|x| match x {
+                'I' => Ok(Label::Include),
+                'E' => Ok(Label::Exclude),
+                '.' => Ok(Label::Unreviewed),
+                _ => Err("unknown training state"),
+            })
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        for p in analyze(vectors, &labels, 3).ok_or("screening")? {
+            match p.priority {
+                Some(score) => print!("{score} "),
+                None => print!("- "),
+            }
+        }
+        println!();
+    }
+    Ok(())
+}
+
+fn timings() -> Result<()> {
+    for n in [100_usize, 200, 1_000, 10_000] {
+        let texts = (0..n).map(|i| format!(
+            "trial {} modified supervised cohort exercise treadmill intensity endurance strength study {} controlled intervention {}",
+            i % 10, i % 100, i
+        )).collect::<Vec<_>>();
+        let labels = (0..n)
+            .map(|i| {
+                if i > n / 3 {
+                    Label::Unreviewed
+                } else if i % 2 == 0 {
+                    Label::Include
+                } else {
+                    Label::Exclude
+                }
+            })
+            .collect::<Vec<_>>();
+        let start = Instant::now();
+        let vectors = tfidf(&texts);
+        let lexical = start.elapsed().as_millis();
+        let start = Instant::now();
+        let points = analyze(&vectors, &labels, 5).ok_or("analysis")?;
+        let duration = start.elapsed().as_millis();
+        let scored = points.iter().filter(|p| p.priority.is_some()).count();
+        println!("n {n} tfidf_ms {lexical} analyze_ms {duration} scored {scored}");
+    }
+    Ok(())
+}
+
+fn main() -> Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("--timings") {
+        return timings();
+    }
+    let mut input = io::stdin().lock();
+    let mut texts = Vec::new();
+    let mut e5 = Vec::new();
+    for _ in 0..150 {
+        let mut length = [0; 4];
+        input.read_exact(&mut length)?;
+        let mut text = vec![0; u32::from_le_bytes(length) as usize];
+        input.read_exact(&mut text)?;
+        texts.push(String::from_utf8(text)?);
+        let mut data = [0; 384 * 4];
+        input.read_exact(&mut data)?;
+        e5.push(
+            data.as_chunks::<4>()
+                .0
+                .iter()
+                .copied()
+                .map(f32::from_le_bytes)
+                .collect(),
+        );
+    }
+    let mut training = String::new();
+    input.read_to_string(&mut training)?;
+    evaluate(&tfidf(&texts), &training)?;
+    evaluate(&e5, &training)
+}
