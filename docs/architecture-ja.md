@@ -70,6 +70,8 @@ DOI と解決先 URL の不一致は[共通のリンク判定](../crates/referen
 
 [Library と ResearchStore](../crates/reference-application/src/research.rs) は研究の作成，参加，判定，取り外し，履歴の参照を担当します。執筆先やファイルを渡す操作はありません。[SQLite 実装](../crates/reference-storage/src/research.rs) は[スキーマ 10](../crates/reference-storage/src/research.sql)で操作を追記します。書誌と PDF は複製せず，閲覧時に現行の文献を参照します。書込時には同じトランザクションで文献の有効性と直前に表示した判定の版を確認します。ごみ箱の文献は一覧から隠し，復元時には元の判定を表示します。
 
+[独自項目と表示条件](../crates/reference-domain/src/worksheet.rs)は型と値，変換，並べ替えを定義します。[WorksheetStore](../crates/reference-application/src/worksheet.rs) はプロジェクトの初期設定，項目定義，セル，名前付きビューの保存を担当します。[スキーマ 11](../crates/reference-storage/src/worksheet.sql) ではビューは列の ID と表示条件を持ち，値を複製しません。[SQLite 実装](../crates/reference-storage/src/worksheet.rs) が版と研究の所属を確認し，型変更では取り外した文献の値も同じトランザクションで検査します。[研究ウィンドウ](../crates/scrinium-bib/src/ui/research.rs)はライブラリの選択候補を取得し，[バックグラウンド処理](../crates/scrinium-bib/src/ui/research/data.rs)で専用の接続を開きます。
+
 [研究の開発計画](internal/research-plan-ja.md)にある分析用 DB，全文索引，モデルは技術検証の対象です。製品のビルドや研究記録の復元に実験用の依存関係は必要ありません。
 
 ## 整形とファイル出力の境界

@@ -2,7 +2,7 @@
 
 [要求仕様書](research-requirements-ja.md) · [開発計画](research-plan-ja.md) · [設計と依存方向](../architecture-ja.md#研究プロジェクトの判定と共有文献)
 
-v0.12.0 を起点に，段階 0 の比較試験と段階 1A の Rust API を実装した。現時点で [AT-01](../../crates/reference-storage/tests/research.rs) を自動確認できる。研究用の画面や，PDF 全文・意味検索を使う操作はまだ提供していない。
+v0.12.0 を起点に，段階 0 の比較試験と段階 1A の Rust API を実装した。ここでは [AT-01](../../crates/reference-storage/tests/research.rs) を確認した時点を記録する。画面とスキーマ 11 への変更は[段階 1B・1C の記録](research-1bc-results-ja.md)を参照。
 
 ## 利用例と保存する内容
 
@@ -46,4 +46,4 @@ cargo nextest run --locked --manifest-path crates/reference-pdf/Cargo.toml
 python3 -B -m unittest discover -s docs/internal/probes/search51
 ```
 
-次は段階 1B の画面で，選択中の文献を二つの研究に追加し，一次判定と取り外しを繰り返す。再起動後の表示，競合時の再読込，研究を一度も作らずに執筆だけを行う操作も E2E で確かめる。
+画面から研究を操作する手順は[開発版のマニュアル](../research-ja.md)を参照。
