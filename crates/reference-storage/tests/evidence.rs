@@ -114,6 +114,37 @@ fn at03_quoted_value_is_atomic_project_local_and_survives_index_replacement() ->
     assert_eq!(confirmed[0].field, field.id);
     assert_eq!(confirmed[1].source, manual);
     assert!(confirmed.iter().all(|e| !e.stale));
+    // The full copy recovers a linked source even after the original
+    // disappears. The automatic copy must bind to the same attachment ID.
+    let full = dir.path().join("full");
+    let auto = dir.path().join("auto");
+    db.full_backup(&full, false, |_, _| {})?;
+    db.automatic_backup(&auto)?;
+    fs::rename(&file, dir.path().join("old.pdf"))?;
+    let rescue = reference_storage::RestoreOptions {
+        rescue: Some(full.clone()),
+        ..Default::default()
+    };
+    for (snapshot, options, folder) in [
+        (&full, Default::default(), "complete"),
+        (&auto, rescue, "recovered"),
+    ] {
+        let restored = SqliteStore::restore_snapshot(snapshot, &dir.path().join(folder), &options)?;
+        let copy = SqliteStore::open_existing(&restored.database)?;
+        let hits = copy.search_pdf("120 participants", None, 5)?;
+        assert_eq!(hits.len(), 1);
+        assert_eq!(
+            (hits[0].attachment_id, hits[0].page),
+            (selection.attachment_id, 5)
+        );
+        let reopened = Library::new(copy);
+        assert_eq!(reopened.research_evidence(member)?, confirmed);
+        assert_eq!(
+            reopened.research_cells(trial.id, &ids)?[&(member.report, field.id)],
+            n
+        );
+    }
+    fs::rename(dir.path().join("old.pdf"), &file)?;
     db.index_pdf(&src, State::Ready, &["other extraction".into()])?;
     assert!(lib.research_evidence(member)?[0].stale);
     fs::write(&file, b"%PDF-1.5\nnext\n%%EOF")?;

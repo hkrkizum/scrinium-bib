@@ -334,6 +334,7 @@ def capture_failure():
 
 def run(binary, suite):
     from test_commands_e2e import exercise_commands
+    from test_extraction_e2e import exercise_extraction
     from test_font_e2e import exercise_font
     from test_language_e2e import exercise_language
     from test_licenses_e2e import exercise_licenses
@@ -370,6 +371,7 @@ def run(binary, suite):
             # Keep the saved view, export registration and restore in one DB.
             ridge, forest = exercise(desktop)
             exercise_research(desktop)
+            exercise_extraction(desktop)
             exercise_projects(desktop, ridge, forest)
             exercise_output(desktop)
             exercise_sidebar(desktop)
