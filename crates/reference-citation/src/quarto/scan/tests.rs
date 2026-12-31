@@ -755,6 +755,16 @@ fn explicit_keys_after_punctuation_are_not_email_and_attributes_are_not_prose() 
 }
 
 #[test]
+fn unbraced_annotation_would_leak_into_quarto_output() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("paper.qmd");
+    let id = "rsehp42w6ebgxhjaw7z3sc5xfbm";
+    fs::write(&path, format!("[@{id}--visible]"))?;
+    assert!(!check(&[path], &[id.into()]).complete());
+    Ok(())
+}
+
+#[test]
 fn labeled_ids_only_count_the_identity_and_preserve_group_and_page() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("project.qmd");

@@ -434,6 +434,11 @@ pub(super) fn citation(text: &str) -> io::Result<(Option<&str>, &str)> {
         }
     }
     let (key, rest) = text.split_at(end);
+    // In a bare Pandoc key the second dash starts prose. Do not certify a
+    // citation whose supposed private label would appear in the manuscript.
+    if rest.starts_with("--") && reference_domain::citation_token(key).is_some() {
+        return Err(ErrorKind::InvalidData.into());
+    }
     // The token grammar above leaves only reserved Quarto cross-references
     // invalid for ASCII. Preserve old non-ASCII spellings for reconciliation.
     Ok(((!key.is_ascii() || valid_key(key)).then_some(key), rest))

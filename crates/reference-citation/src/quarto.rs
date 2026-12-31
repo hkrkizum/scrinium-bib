@@ -2,7 +2,7 @@
 //! Citation order and locators belong to the manuscript, not to CSL records.
 
 mod annotation;
-pub use annotation::{FILTER_LUA, annotate, unlabel};
+pub use self::annotation::{FILTER_LUA, annotate, unlabel};
 mod bib;
 pub mod existing;
 mod format;
