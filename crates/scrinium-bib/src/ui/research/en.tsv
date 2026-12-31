@@ -335,14 +335,15 @@ model-active	Active in this library
 model-none	Off
 model-local	Local model
 model-pick	Browse
-model-folder	Folder with official ONNX files (absolute path)
+model-folder	Folder with official model files (absolute path)
 model-toml	Model profile TOML (absolute path)
 model-contract	Use a token-level ONNX model and tokenizer.json. Declare revision, hashes, dimensions, prefixes, length and pooling in the profile.
 model-manual	Enter the path manually.
 model-threads	CPU threads
 model-batch	Batch size
 model-pdf	Include indexed PDF text
-model-privacy	Inference runs locally. No automatic downloads. Requires Python, NumPy, tokenizers and ONNX Runtime.
+model-privacy	Inference runs locally. No automatic downloads. ONNX models require Python, NumPy, tokenizers and ONNX Runtime.
+model-candle	Rust inference without Python. Official E5 small FP32 only (MIT, about 465 MiB).
 model-info	Multilingual search and recommendations, MIT. Files and peak memory
 model-cpu	CPU only. INT8 targets AVX-512 VNNI. Peak memory measured on Linux. Test your system below.
 model-source	Open official source

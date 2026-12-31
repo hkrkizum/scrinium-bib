@@ -1,5 +1,6 @@
 //! Offline inference, scoped retrieval and resumable library indexes.
 pub(crate) mod atlas;
+pub(crate) mod candle;
 mod corpus;
 mod engine;
 mod index;

@@ -335,14 +335,15 @@ model-active	このライブラリで使用中
 model-none	使用しない
 model-local	手元のモデル
 model-pick	参照
-model-folder	公式 ONNX 版のファイルを置いたフォルダ（絶対パス）
+model-folder	公式モデルのファイルを置いたフォルダ（絶対パス）
 model-toml	手元のモデルの TOML ファイル（絶対パス）
 model-contract	トークンごとの出力を持つ ONNX と tokenizer.json を使用します。設定には版，SHA-256，次元，接頭辞，入力上限，集約方式を指定します。
 model-manual	パスを直接入力してください。
 model-threads	CPU スレッド数
 model-batch	バッチ件数
 model-pdf	索引済みの PDF 本文も含める
-model-privacy	文献・PDF の推論はこの端末で行います。モデルの自動取得はありません。Python，NumPy，tokenizers，ONNX Runtime が必要です。
+model-privacy	文献・PDF の推論はこの端末で行います。モデルの自動取得はありません。ONNX 版には Python，NumPy，tokenizers，ONNX Runtime が必要です。
+model-candle	Rust で推論します。Python は不要です。公式の E5 small FP32 専用です（MIT，約 465 MiB）。
 model-info	日英ほか多言語の検索と推薦・MIT ／ ファイル容量・ピークメモリ目安
 model-cpu	INT8 は AVX-512 VNNI 向けです。メモリは Linux での測定例です。下の試行で実際の負荷を確認してください。
 model-source	公式配布元を開く

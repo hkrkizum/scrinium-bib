@@ -64,6 +64,25 @@ fn python() -> Result<PathBuf, String> {
         .ok_or_else(|| "Python not found. Set SCRINIUM_EMBEDDING_PYTHON".into())
 }
 
+pub(super) fn command(m: &Model) -> Result<Command, String> {
+    if m.candle {
+        let mut cmd = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+        cmd.arg("--candle-worker")
+            .env("RAYON_NUM_THREADS", m.threads.to_string());
+        Ok(cmd)
+    } else {
+        let mut cmd = Command::new(python()?);
+        cmd.args([
+            "-I",
+            "-B",
+            "-u",
+            "-c",
+            include_str!("../../../embedding.py"),
+        ]);
+        Ok(cmd)
+    }
+}
+
 impl Worker {
     pub(super) fn alive(&mut self) -> bool {
         matches!(self.child.try_wait(), Ok(None))
@@ -74,22 +93,15 @@ impl Worker {
             return Err("Stopped".into());
         }
         if !m.model.is_file() || !m.tokenizer.is_file() {
-            return Err("Missing ONNX weights or tokenizer.json".into());
+            return Err("Missing model weights or tokenizer.json".into());
         }
-        let mut cmd = Command::new(python()?);
+        let mut cmd = command(m)?;
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x08000000);
         }
         let mut child = cmd
-            .args([
-                "-I",
-                "-B",
-                "-u",
-                "-c",
-                include_str!("../../../embedding.py"),
-            ])
             .env("OPENBLAS_NUM_THREADS", "1")
             .env("OMP_NUM_THREADS", m.threads.to_string())
             .env("TOKENIZERS_PARALLELISM", "false")
@@ -119,17 +131,9 @@ impl Worker {
                 }
             })
             .map_err(|e| e.to_string())?;
-        let ready = worker.send(
-            &serde_json::json!({
-                "model":m.model,"tokenizer":m.tokenizer,"dimension":m.dimension,
-                "model_sha256":m.model_sha256,"tokenizer_sha256":m.tokenizer_sha256,
-                "max_length":m.max_length,"pooling":m.pooling,"threads":m.threads,
-                "batch":m.batch,"precision":m.precision
-            }),
-            stop,
-        )?;
+        let ready = worker.send(&serde_json::to_value(m).map_err(|e| e.to_string())?, stop)?;
         if ready.ready != Some(true) {
-            return Err("ONNX probe failed".into());
+            return Err("Embedding probe failed".into());
         }
         worker.peak_mib = ready.peak_mib.unwrap_or(0);
         Ok(worker)
@@ -157,7 +161,8 @@ impl Worker {
                 Err(RecvTimeoutError::Timeout) if before.elapsed() < Duration::from_secs(300) => {}
                 _ => {
                     return Err(
-                        "Offline inference stopped. Check Python packages, memory and CPU.".into(),
+                        "Offline inference stopped. Check the selected backend, memory and CPU."
+                            .into(),
                     );
                 }
             }

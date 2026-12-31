@@ -721,6 +721,8 @@ fn candle_profile_is_pinned_and_separate_from_onnx() -> Test {
     let model = Model::load(5, dir.path(), 2, 1)?;
     assert_eq!(model.model, dir.path().join("model.safetensors"));
     assert!(model.label().contains("Candle"));
+    let saved: Model = serde_json::from_slice(&serde_json::to_vec(&model)?)?;
+    assert_eq!(saved.preset_index(), Some(5));
     let onnx = Model::load(1, dir.path(), 2, 1)?;
     assert_ne!(onnx.generation()?, model.generation()?);
     assert!(!serde_json::to_string(&onnx)?.contains("candle"));
@@ -730,5 +732,24 @@ fn candle_profile_is_pinned_and_separate_from_onnx() -> Test {
     changed = model;
     changed.model_sha256 = onnx.model_sha256;
     assert!(changed.validate().is_err());
+    Ok(())
+}
+
+#[test]
+fn candle_dispatch_uses_the_same_executable_and_never_loads_unverified_files() -> Test {
+    let dir = tempfile::tempdir()?;
+    let model = Model::load(5, dir.path(), 2, 1)?;
+    let cmd = super::engine::command(&model)?;
+    assert_eq!(cmd.get_program(), std::env::current_exe()?);
+    assert_eq!(
+        cmd.get_args().next(),
+        Some(std::ffi::OsStr::new("--candle-worker"))
+    );
+    std::fs::write(&model.model, b"wrong weights")?;
+    std::fs::write(&model.tokenizer, b"wrong tokenizer")?;
+    let request = serde_json::to_string(&model)? + "\n";
+    assert!(super::candle::serve(request.as_bytes(), &mut Vec::new()).is_err());
+    let invalid = serde_json::to_string(&Model::preset(1, dir.path())?)? + "\n";
+    assert!(super::candle::serve(invalid.as_bytes(), &mut Vec::new()).is_err());
     Ok(())
 }

@@ -207,6 +207,16 @@ impl Model {
         Ok(())
     }
 
+    pub(crate) fn preset_index(&self) -> Option<usize> {
+        let base = self.model.parent()?;
+        let generation = self.generation().ok()?;
+        [0, 1, 2, 3, 5].into_iter().find(|&i| {
+            Self::preset(i, base)
+                .and_then(|m| m.generation())
+                .is_ok_and(|key| key == generation)
+        })
+    }
+
     pub(crate) fn label(&self) -> String {
         format!(
             "{}{} {} / {}D / {}",

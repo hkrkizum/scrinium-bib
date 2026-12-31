@@ -80,9 +80,7 @@ impl Desk {
                 panel.pdf = m.include_pdf;
                 panel.active = m.label();
                 if let Some(base) = m.model.parent() {
-                    let preset = (0..4).find(|&i| {
-                        Model::preset(i, base).is_ok_and(|p| p.generation() == m.generation())
-                    });
+                    let preset = m.preset_index();
                     panel.choice = preset.unwrap_or(4);
                     if preset.is_some() {
                         path_text = base.display().to_string();
@@ -341,6 +339,7 @@ impl Panel {
             "E5 base INT8",
             "E5 base FP32",
             t("model-local"),
+            "Candle E5 small FP32",
         ]
         .into_iter()
         .enumerate()
@@ -358,7 +357,22 @@ impl Panel {
             );
         }
         panel = panel.child(row).child(muted(t("model-privacy")));
-        if self.choice < 4 {
+        if self.choice == 5 {
+            if let Ok(model) = Model::preset(5, std::path::Path::new("")) {
+                let url = format!(
+                    "https://huggingface.co/{}/tree/{}",
+                    model.name, model.revision
+                );
+                panel = panel.child(muted(t("model-candle"))).child(
+                    h_flex()
+                        .gap_2()
+                        .child(button("source", t("model-source"), cx, move |_, _, cx| {
+                            cx.open_url(&url)
+                        }))
+                        .child(muted("model.safetensors + tokenizer.json")),
+                );
+            }
+        } else if self.choice < 4 {
             let resource = [
                 "129 MiB / 669 MiB",
                 "465 MiB / 1,671 MiB",

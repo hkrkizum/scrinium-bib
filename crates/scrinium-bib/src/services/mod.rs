@@ -10,3 +10,7 @@ pub(crate) mod snapshot;
 pub(crate) mod word_documents;
 pub(crate) mod word_pages;
 pub(crate) mod worker;
+
+pub(crate) fn candle_worker() {
+    semantic::candle::run();
+}
