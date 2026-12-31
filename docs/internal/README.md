@@ -5,6 +5,7 @@
 ## 研究プロジェクトと文献分析
 
 - [要求仕様書 草案 1.0](research-requirements-ja.md) · [現行実装との対応と開発計画](research-plan-ja.md)
+- [最初の実装と検証結果](research-results-ja.md) · [DB と復旧](research-db-ja.md) · [PDF の原文と位置](research-pdf-ja.md) · [日英検索と CPU 推論](research-search-ja.md)
 
 ## v0.12.x の開発
 

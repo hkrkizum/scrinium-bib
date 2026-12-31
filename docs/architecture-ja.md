@@ -64,6 +64,14 @@ DOI と解決先 URL の不一致は[共通のリンク判定](../crates/referen
 
 **添付の取込**では，[取込処理](../crates/reference-storage/src/transfer.rs)が承認済みのハッシュ，前回のコピーの記録，対象 DB を再確認する関数を[添付処理](../crates/reference-storage/src/attachments.rs)に渡します。コピー前後の照合を保ち，再実行時に別のファイルや別のライブラリを誤って使うのを防ぎます。
 
+## 研究プロジェクトの判定と共有文献
+
+[研究のドメイン](../crates/reference-domain/src/research.rs)で研究の目的と一次判定を検証します。`ReportId` は登録済みの文献が持つ固定の引用 ID を表します。研究内で表示する判定は研究 ID と文献 ID の組で決まります。同じ研究を報告する複数の論文は個別の文献として扱います。
+
+[Library と ResearchStore](../crates/reference-application/src/research.rs) は研究の作成，参加，判定，取り外し，履歴の参照を担当します。執筆先やファイルを渡す操作はありません。[SQLite 実装](../crates/reference-storage/src/research.rs) は[スキーマ 10](../crates/reference-storage/src/research.sql)で操作を追記します。書誌と PDF は複製せず，閲覧時に現行の文献を参照します。書込時には同じトランザクションで文献の有効性と直前に表示した判定の版を確認します。ごみ箱の文献は一覧から隠し，復元時には元の判定を表示します。
+
+[研究の開発計画](internal/research-plan-ja.md)にある分析用 DB，全文索引，モデルは技術検証の対象です。製品のビルドや研究記録の復元に実験用の依存関係は必要ありません。
+
 ## 整形とファイル出力の境界
 
 ### 引用とスタイル
