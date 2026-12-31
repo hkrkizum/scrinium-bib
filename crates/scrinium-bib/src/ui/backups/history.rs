@@ -169,7 +169,11 @@ impl History {
         Ok(Some(verification))
     }
 
-    pub(super) fn status(&self, current: &BackupStats) -> Result<Coverage> {
+    pub(super) fn status(
+        &self,
+        current: &BackupStats,
+        config: Option<&BackupConfig>,
+    ) -> Result<Coverage> {
         let history = self.read()?;
         let full = history.full.as_ref().and_then(|r| {
             // Reading a valid manifest cannot undo a failed file check.
@@ -185,13 +189,13 @@ impl History {
         coverage.last_check = history.full.as_ref().and_then(|r| r.check);
         coverage.last_full = history.full.as_ref().map(|r| r.created);
         coverage.full_path = history.full.map(|r| r.path);
-        coverage.last_auto = history.automatic.first().map(|r| r.created);
-        for copy in history
+        let root = config.and_then(|c| self.automatic_root(c));
+        let active = history
             .automatic
             .iter()
-            .filter(|r| r.before_change)
-            .take(RECENT_CHANGES)
-        {
+            .filter(|r| root.as_ref().is_some_and(|dir| owns(dir, &r.path)));
+        coverage.last_auto = active.clone().next().map(|r| r.created);
+        for copy in active.filter(|r| r.before_change).take(RECENT_CHANGES) {
             coverage.checkpoints += 1;
             coverage.checkpoint_bytes = coverage
                 .checkpoint_bytes
@@ -251,15 +255,14 @@ impl History {
         let mut history = self.read()?;
         // Never discover deletion candidates by scanning the destination. A
         // manual copy, even with an automatic-looking name, has no receipt.
-        let mut candidates = history
-            .automatic
-            .into_iter()
-            .filter(|receipt| {
+        // Preserve the receipts for other roots and unavailable copies. They
+        // are never candidates for promotion or pruning until verified again.
+        let (mut candidates, inactive): (Vec<_>, Vec<_>) =
+            history.automatic.into_iter().partition(|receipt| {
                 owns(&root, &receipt.path)
                     && SqliteStore::verify_backup(&receipt.path)
                         .is_ok_and(|s| receipt.matches(&self.id, true, &s))
-            })
-            .collect::<Vec<_>>();
+            });
         candidates.sort_by_key(|r| std::cmp::Reverse(r.created));
         let latest = candidates.first();
         if trigger == Trigger::Idle
@@ -281,6 +284,7 @@ impl History {
                 first.before_change = true;
                 first.database_bytes = current.database_bytes;
                 history.automatic = candidates;
+                history.automatic.extend(inactive);
                 self.save(&history)?;
             }
             return Ok(None);
@@ -315,7 +319,7 @@ impl History {
             .into_iter()
             .enumerate()
             .partition(|(i, _)| backward || trigger == Trigger::Restore || retain[*i]);
-        history.automatic = kept.into_iter().map(|(_, r)| r).collect();
+        history.automatic = kept.into_iter().map(|(_, r)| r).chain(inactive).collect();
         self.save(&history)?;
         for (_, receipt) in stale {
             self.prune(&root, &receipt)?;
