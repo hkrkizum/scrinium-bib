@@ -4,6 +4,7 @@ pub(crate) mod batch;
 pub(crate) mod papers;
 pub(crate) mod publishing;
 pub(crate) mod samples;
+pub(crate) mod semantic;
 pub(crate) mod snapshot;
 pub(crate) mod word_documents;
 pub(crate) mod word_pages;

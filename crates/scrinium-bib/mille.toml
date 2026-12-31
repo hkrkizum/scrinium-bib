@@ -231,6 +231,7 @@ allow = [
   "desktop-snapshot",
   "desktop-samples",
   "desktop-batch",
+  "desktop-semantic",
   "desktop-publishing",
   "desktop-worker",
   "desktop-documents",
@@ -282,6 +283,7 @@ allow = [
   "desktop-snapshot",
   "desktop-samples",
   "desktop-batch",
+  "desktop-semantic",
   "desktop-publishing",
   "desktop-worker",
   "desktop-documents",
@@ -308,3 +310,22 @@ external_allow = []
 external_mode = "opt-in"
 name = "desktop-main"
 paths = ["src/main.rs"]
+
+[[layers]]
+allow = []
+dependency_mode = "opt-in"
+external_allow = [
+  "async_channel",
+  "fs4",
+  "reference_application",
+  "reference_domain",
+  "reference_storage",
+  "serde",
+  "serde_json",
+  "sha2",
+  "tempfile",
+  "toml",
+]
+external_mode = "opt-in"
+name = "desktop-semantic"
+paths = ["src/services/semantic.rs", "src/services/semantic/**"]

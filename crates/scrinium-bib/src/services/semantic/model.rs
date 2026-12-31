@@ -1,0 +1,201 @@
+//! Validated data only. A model profile cannot select an executable.
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Model {
+    pub name: String,
+    pub revision: String,
+    pub model: PathBuf,
+    pub tokenizer: PathBuf,
+    pub model_sha256: String,
+    pub tokenizer_sha256: String,
+    pub dimension: usize,
+    pub max_length: usize,
+    pub precision: String,
+    pub pooling: String,
+    pub normalization: String,
+    pub distance: String,
+    pub query_prefix: String,
+    pub passage_prefix: String,
+    pub recommendation_prefix: String,
+    #[serde(default = "one")]
+    pub threads: usize,
+    #[serde(default = "one")]
+    pub batch: usize,
+}
+fn one() -> usize {
+    1
+}
+
+pub(super) fn digest(data: impl AsRef<[u8]>) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut hex = String::with_capacity(64);
+    for byte in Sha256::digest(data) {
+        hex.push(char::from(HEX[(byte >> 4) as usize]));
+        hex.push(char::from(HEX[(byte & 15) as usize]));
+    }
+    hex
+}
+
+pub(super) fn unit(v: &[f32], dimension: usize) -> bool {
+    v.len() == dimension
+        && (v.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>() - 1.).abs() < 0.001
+}
+
+impl Model {
+    pub(crate) fn preset(i: usize, root: &Path) -> Result<Self, String> {
+        let (name, revision, tokenizer, dimension) = match i {
+            0 | 1 => (
+                "intfloat/multilingual-e5-small",
+                "614241f622f53c4eeff9890bdc4f31cfecc418b3",
+                "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39",
+                384,
+            ),
+            2 | 3 => (
+                "intfloat/multilingual-e5-base",
+                "d128750597153bb5987e10b1c3493a34e5a4502a",
+                "62c24cdc13d4c9952d63718d6c9fa4c287974249e16b7ade6d5a85e7bbb75626",
+                768,
+            ),
+            _ => return Err("Unknown E5 preset".into()),
+        };
+        let weights = [
+            "dd476dd0c2514e9b9be83aeb3853fac0763e0bdf4a71645407587d77c48a2d88",
+            "ca456c06b3a9505ddfd9131408916dd79290368331e7d76bb621f1cba6bc8665",
+            "2523551878658b305550d8759443822dbfda9ed9c8012ef2c354ba2c5b9de503",
+            "84a4d426f7e87a6bf5bf195f0bae2c4a7d15f675b23ca96f42fab8326d7a77aa",
+        ];
+        let quantized = i.is_multiple_of(2);
+        let int8 = root.join("model_qint8_avx512_vnni.onnx");
+        Ok(Self {
+            name: name.into(),
+            revision: revision.into(),
+            dimension,
+            model: if quantized && int8.is_file() {
+                int8
+            } else {
+                root.join("model.onnx")
+            },
+            tokenizer: root.join("tokenizer.json"),
+            model_sha256: weights[i].into(),
+            tokenizer_sha256: tokenizer.into(),
+            precision: if quantized { "int8" } else { "fp32" }.into(),
+            max_length: 512,
+            pooling: "mean".into(),
+            normalization: "l2".into(),
+            distance: "cosine".into(),
+            query_prefix: "query: ".into(),
+            passage_prefix: "passage: ".into(),
+            recommendation_prefix: "query: ".into(),
+            threads: 1,
+            batch: 1,
+        })
+    }
+
+    pub(crate) fn load(
+        i: usize,
+        path: &Path,
+        threads: usize,
+        batch: usize,
+    ) -> Result<Self, String> {
+        if !path.is_absolute() {
+            return Err("Choose an absolute local path".into());
+        }
+        let mut m = if i == 4 {
+            if !path.is_file() || path.metadata().map_err(|e| e.to_string())?.len() > 65536 {
+                return Err("Choose a local profile TOML (max 64 KiB)".into());
+            }
+            let mut spec: Self =
+                toml::from_str(&std::fs::read_to_string(path).map_err(|e| e.to_string())?)
+                    .map_err(|e| e.to_string())?;
+            let parent = path.parent().ok_or("Missing parent directory")?;
+            spec.model = parent.join(spec.model);
+            spec.tokenizer = parent.join(spec.tokenizer);
+            spec
+        } else {
+            Self::preset(i, path)?
+        };
+        m.threads = threads;
+        m.batch = batch;
+        m.validate()?;
+        Ok(m)
+    }
+
+    pub(crate) fn validate(&self) -> Result<(), String> {
+        let hash = |s: &str| {
+            s.len() == 64
+                && s.bytes()
+                    .all(|x| x.is_ascii_hexdigit() && !x.is_ascii_uppercase())
+        };
+        if !hash(&self.model_sha256) || !hash(&self.tokenizer_sha256) {
+            return Err("Expected two lowercase SHA-256 hashes".into());
+        }
+        // Reserve space for the full generation hash in a 512-byte review label.
+        if self.label().len() > 445
+            || self.name.trim() != self.name
+            || self.revision.trim() != self.revision
+        {
+            return Err("Model identity too long or surrounded by whitespace".into());
+        }
+        if !self.model.is_absolute()
+            || !self.tokenizer.is_absolute()
+            || [&self.name, &self.revision]
+                .iter()
+                .any(|x| x.trim().is_empty())
+            || [
+                &self.query_prefix,
+                &self.passage_prefix,
+                &self.recommendation_prefix,
+                &self.name,
+                &self.revision,
+            ]
+            .iter()
+            .any(|x| x.len() > 256 || x.chars().any(char::is_control))
+        {
+            return Err("Invalid local model path, name, revision or prefix".into());
+        }
+        if !(1..=64).contains(&self.threads)
+            || !(1..=64).contains(&self.batch)
+            || !(1..=32768).contains(&self.dimension)
+            || !(16..=65536).contains(&self.max_length)
+        {
+            return Err(
+                "Check CPU threads and batch (1-64), length (16-65536) and dimension (1-32768)"
+                    .into(),
+            );
+        }
+        if !matches!(self.precision.as_str(), "int8" | "fp32")
+            || !matches!(self.pooling.as_str(), "mean" | "cls")
+            || self.distance != "cosine"
+            || self.normalization != "l2"
+        {
+            return Err("Expected int8/fp32, mean/cls, l2, cosine".into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn label(&self) -> String {
+        format!(
+            "{} {} / {}D / {}",
+            self.name,
+            self.precision.to_ascii_uppercase(),
+            self.dimension,
+            self.revision
+        )
+    }
+    pub(crate) fn generation(&self) -> Result<String, String> {
+        self.validate()?;
+        // Moving identical weights or changing throughput does not invalidate vectors.
+        let mut canonical = self.clone();
+        canonical.threads = 1;
+        canonical.batch = 1;
+        canonical.model.clear();
+        canonical.tokenizer.clear();
+        let key = serde_json::to_vec(&("onnx-cpu/text-v1/pdf-chunks-v1", canonical))
+            .map_err(|e| e.to_string())?;
+        Ok(digest(key))
+    }
+}
