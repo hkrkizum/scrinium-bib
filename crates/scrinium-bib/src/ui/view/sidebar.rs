@@ -306,6 +306,11 @@ impl LibraryView {
                 }),
             )
             .child(
+                action("research", IconName::BookOpen)
+                    .disabled(self.unavailable)
+                    .on_click(cx.listener(|this, _, _, cx| this.open_research(cx))),
+            )
+            .child(
                 action("saved-views", IconName::BookMarked)
                     .disabled(self.unavailable)
                     .on_click(cx.listener(|this, _, window, cx| this.open_saved_views(window, cx)))
@@ -396,6 +401,14 @@ impl LibraryView {
                     )
                     .child(self.label_section(LabelKind::Collection, cx))
                     .child(self.label_section(LabelKind::Tag, cx))
+                    .child(
+                        Button::new("research")
+                            .ghost()
+                            .icon(IconName::BookOpen)
+                            .label(label("research"))
+                            .disabled(self.unavailable)
+                            .on_click(cx.listener(|this, _, _, cx| this.open_research(cx))),
+                    )
                     .child(self.project_sidebar(cx))
                     .child(
                         Button::new("sidebar-lists")

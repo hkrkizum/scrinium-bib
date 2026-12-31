@@ -29,6 +29,7 @@ mod preferences;
 #[path = "imports/presets.rs"]
 mod presets;
 mod projects;
+mod research;
 mod saved_views;
 mod settings;
 mod sort;

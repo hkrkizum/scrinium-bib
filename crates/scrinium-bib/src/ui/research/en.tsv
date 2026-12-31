@@ -1,0 +1,90 @@
+title	Research projects
+new	New project
+start	Start a project with your selection
+close	Close
+refresh	Reload and sync selection
+separate	Decisions here leave writing projects and bibliographies unchanged.
+chosen	Library selection
+add	Add selection
+create	Create project
+name	Project name (required)
+objective	Objective or question
+starter	Starter fields and views (editable later)
+free	Research notes
+narrative	Narrative review
+scoping	Scoping review
+systematic	Systematic review
+meta	Meta-analysis
+club	Journal club
+planning	Prior research
+question	Question
+insight	Insight
+quote	Quotation
+notes	Notes
+topic	Topic
+claim	Claim
+support	Evidence
+supports	Supports
+opposes	Contradicts
+unclear	Unclear
+theme	Theme
+population	Population
+concept	Concept
+context	Context
+criteria	Eligibility criteria
+design	Study design
+sample	Sample size
+people	people
+outcome	Outcome
+bias	Risk of bias
+arm	Group
+timepoint	Time point
+effect	Effect size
+variance	Variance
+ci	Confidence interval
+units	Unit
+date	Date
+presenter	Presenter
+summary	Summary
+appraisal	Critical appraisal
+discussion	Discussion
+known	Findings
+gap	Research gap
+method	Method
+relevance	Relevance
+existing	Already in project
+adding	New papers
+added	Papers added
+works	papers
+pick	Check papers in the library and reload. With no boxes checked, the highlighted paper is used.
+review-hint	Open the title for a decision or history.
+history	Review history
+past	Past members
+retained	The ID and review notes remain in project history after detaching or deleting a paper.
+none	No records
+unreviewed	Unreviewed
+include	Include
+hold	Hold
+exclude	Exclude
+removed	Detached
+reason	Review notes (a reason is required to exclude)
+required	Enter an exclusion reason.
+detach	Detach from project
+detach-note	Detach only from this project. The paper, PDF, review history and values remain. Rejoining starts unreviewed.
+removed-info	Paper detached.
+cancel	Back
+saved	Saved.
+busy	Working on research records…
+duplicate	This name is already in use.
+stale	The record changed. Go back and reload before retrying.
+invalid	Check the name, type, choices and value.
+incompatible	Incompatible stored values
+db-error	Cannot access research records. Check the library.
+library-changed	Original library unavailable. Close and reopen this window.
+refresh-error	Saved, but refresh failed. Go back and reload.
+table	Table
+board	Board
+matrix	Matrix
+fields	Fields
+views	Views
+observations	Observations

@@ -381,3 +381,5 @@ recovery36-source-mismatch	再開できません。同じファイル・形式�
 repair36-incomplete	修復を保存しましたが，再点検で確認が必要な項目が残りました。原稿と書誌を再度点検してください。
 repair36-checked	修復を保存し，選択した原稿の引用と書誌を再点検しました。
 repair36-registration	修復を保存し，書誌の登録を再点検しました。本文は未確認です。
+research	研究プロジェクト
+research-error	研究プロジェクトを開けません。

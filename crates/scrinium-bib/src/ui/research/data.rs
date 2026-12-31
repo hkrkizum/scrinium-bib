@@ -1,0 +1,157 @@
+//! The background job owns its connection. No file handle crosses into GPUI.
+use super::*;
+use reference_application::{Library, ResearchError};
+use reference_storage::StorageError;
+use std::path::Path;
+
+pub(super) enum Operation {
+    Open(Vec<ReferenceId>),
+    Select,
+    Create(ProjectSpec, usize, Vec<ReportId>),
+    Add(Vec<ReportId>),
+    Screen(ResearchEvent, Assessment),
+    Remove(ResearchEvent),
+    History(ReportId),
+    Past,
+}
+
+#[derive(Default)]
+pub(super) struct Catalog {
+    pub projects: Vec<ResearchProject>,
+    pub book: Option<Book>,
+    pub chosen: Option<Vec<(ReportId, String)>>,
+    pub history: Option<Vec<ResearchEvent>>,
+    pub past: Option<Vec<ReportId>>,
+    pub message: String,
+}
+
+pub(super) struct Book {
+    pub project: ResearchProject,
+    pub rows: Vec<ResearchRow>,
+    pub fields: Vec<Field>,
+    pub views: Vec<View>,
+    pub cells: Cells,
+}
+
+pub(super) fn selection(
+    trash: bool,
+    checked: &[ReferenceId],
+    preview: Option<ReferenceId>,
+) -> Vec<ReferenceId> {
+    if trash {
+        Vec::new()
+    } else if checked.is_empty() {
+        preview.into_iter().collect()
+    } else {
+        checked.to_vec()
+    }
+}
+
+pub(super) fn candidates(
+    path: &Path,
+    ids: &[ReferenceId],
+) -> Result<Vec<(ReportId, String)>, String> {
+    let mut result = Vec::new();
+    for page in ids.chunks(256) {
+        for work in SqliteStore::read_selection(path, page).map_err(|_| t("stale"))? {
+            let id = ReportId::of(&work.citation_key).ok_or(t("stale"))?;
+            result.push((id, work.bibliography.title));
+        }
+    }
+    Ok(result)
+}
+
+fn explain(err: ResearchError<StorageError>) -> String {
+    match err {
+        ResearchError::DuplicateName => t("duplicate").into(),
+        ResearchError::Conflict | ResearchError::NotFound => t("stale").into(),
+        ResearchError::Incompatible(n) => format!("{} {n}", t("incompatible")),
+        ResearchError::InvalidValue => t("invalid").into(),
+        _ => t("db-error").into(),
+    }
+}
+
+fn load(lib: &Library<SqliteStore>, project: ResearchProject) -> Result<Book, String> {
+    let id = project.id;
+    let mut rows: Vec<ResearchRow> = Vec::new();
+    let mut cells = Cells::new();
+    loop {
+        let batch = lib
+            .research_rows(id, rows.last().map(|r| r.latest.report), 500)
+            .map_err(explain)?;
+        let done = batch.len() < 500;
+        let reports: Vec<_> = batch.iter().map(|r| r.latest.report).collect();
+        if !batch.is_empty() {
+            cells.extend(lib.research_cells(id, &reports).map_err(explain)?);
+        }
+        rows.extend(batch);
+        if done {
+            break;
+        }
+    }
+    Ok(Book {
+        project,
+        rows,
+        cells,
+        fields: lib.research_fields(id).map_err(explain)?,
+        views: lib.research_views(id).map_err(explain)?,
+    })
+}
+
+pub(super) fn execute(
+    path: &Path,
+    mut active: Option<ProjectId>,
+    action: Operation,
+) -> Result<Catalog, String> {
+    let mut lib = Library::new(SqliteStore::open_existing(path).map_err(|_| t("db-error"))?);
+    let mut result = Catalog::default();
+    let project = || active.ok_or(t("stale"));
+    match action {
+        Operation::Open(ids) => result.chosen = Some(candidates(path, &ids)?),
+        Operation::Select => (),
+        Operation::Create(spec, starter, ids) => {
+            let (fields, views) = STARTERS.get(starter).ok_or(t("invalid"))?.definitions();
+            active = Some(
+                lib.start_research_project(spec, &ids, &fields, &views)
+                    .map_err(explain)?
+                    .id,
+            );
+            result.message = format!("{} {}", t("added"), ids.len());
+        }
+        Operation::Add(ids) => {
+            let n = lib.add_reports(project()?, &ids).map_err(explain)?;
+            result.message = format!("{} {n}", t("added"));
+        }
+        Operation::Screen(event, assessment) => {
+            lib.screen_report(&event, assessment).map_err(explain)?;
+            result.message = t("saved").to_string();
+        }
+        Operation::Remove(event) => {
+            lib.remove_report(&event).map_err(explain)?;
+            result.message = t("removed-info").into();
+        }
+        Operation::History(id) => {
+            result.history = Some(lib.research_history(project()?, id).map_err(explain)?);
+            return Ok(result);
+        }
+        Operation::Past => {
+            result.past = Some(lib.past_reports(project()?).map_err(explain)?);
+            return Ok(result);
+        }
+    }
+    let failed = if result.message.is_empty() {
+        t("db-error")
+    } else {
+        t("refresh-error")
+    };
+    result.projects = lib.research_projects().map_err(|_| failed)?;
+    if let Some(p) = result
+        .projects
+        .iter()
+        .find(|p| Some(p.id) == active)
+        .or_else(|| result.projects.first())
+    {
+        result.book = Some(load(&lib, p.clone()).map_err(|_| failed)?);
+    }
+    Ok(result)
+}

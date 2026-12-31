@@ -345,9 +345,15 @@ impl Dialog {
             let edited = accession_id.filter(|_| result.is_ok());
             // The user may have exited while the worker was reading.
             let _ = view.update(cx, |this, cx| {
-                this.message = result.unwrap_or_else(|_| {
+                this.message = result.unwrap_or_else(|error| {
                     state.keeper = None;
-                    if writing { "changed" } else { "failure" }
+                    if matches!(error, StorageError::ResearchMembership) {
+                        "enrolled"
+                    } else if writing {
+                        "changed"
+                    } else {
+                        "failure"
+                    }
                 });
                 this.state = Some(state);
                 if writing && let Some(owner) = this.owner.upgrade() {

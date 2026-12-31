@@ -381,3 +381,5 @@ recovery36-source-mismatch	Cannot resume. Check file, format, source name and hi
 repair36-incomplete	Repair saved. Recheck the draft and bibliography for remaining issues.
 repair36-checked	Repair saved. Citations and bibliography checked for the selected draft.
 repair36-registration	Repair saved. Bibliography checked. Draft text still needs review.
+research	Research projects
+research-error	Cannot open research projects.
