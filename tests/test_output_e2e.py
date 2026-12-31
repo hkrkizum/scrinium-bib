@@ -60,8 +60,17 @@ def exercise_output(desktop):
     with desktop.start(path=desktop.db):
         desktop.wait("first title", lambda: dark(500, 255, 42, 17))
         desktop.click(540, 265)
-        desktop.wait("saved preview", lambda: dark(1222, 287, 46, 12))
+        # The registration form also has a dark label at the title position.
+        # Wait for both the selected preview tab and the saved title before
+        # clicking the output tab, which is disabled while details load.
+        desktop.wait(
+            "saved preview",
+            lambda: (
+                dark(1230, 118, 52, 3) and min(desktop.pixels(1222, 287, 46, 12)) < 50
+            ),
+        )
         desktop.click(1376, 127)
+        desktop.wait("selected output tab", lambda: dark(1374, 118, 8, 3))
         desktop.wait("NLM citation", lambda: copied(295, "(1)"))
         desktop.wait("NLM bibliography", lambda: copied(393, "1. alpine."))
         desktop.click(1380, 216)
