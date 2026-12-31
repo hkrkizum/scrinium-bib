@@ -71,7 +71,11 @@ fn portable_versions_do_not_restore_local_ids_or_write_permissions() -> Test {
     moved.register("NewA", &unrelated)?;
     let new = moved.register("Other", &item())?;
     assert_ne!(id, new);
-    assert_eq!(saved.matches(&new_db)?, [("OldA".to_string(), Some(new))]);
+    // A matching title, DOI and PMID do not authorize changing a published ID.
+    assert_eq!(saved.matches(&new_db)?, [("OldA".to_string(), None)]);
+    let mut legacy = saved.clone();
+    legacy.entries[0].csl["id"] = "NewA".into();
+    assert_eq!(legacy.matches(&new_db)?, [("OldA".to_string(), Some(new))]);
     old.target_sha256 = "b".repeat(64);
     assert!(old.compare(&saved).contains(label("record-bytes")));
     old.entries[0].csl["title"] = "Changed".into();
@@ -87,15 +91,29 @@ fn portable_versions_do_not_restore_local_ids_or_write_permissions() -> Test {
 }
 
 #[test]
-fn same_title_and_doi_never_choose_between_duplicate_candidates() -> Test {
+fn portable_ids_disambiguate_duplicates_without_rebinding_or_hiding_conflicts() -> Test {
     let dir = tempfile::tempdir()?;
     let db = dir.path().join("library.sqlite3");
     let mut lib = Library::new(SqliteStore::open(&db)?);
     let id = lib.register("NewA", &item())?;
-    lib.register("Second", &item())?;
-    let work = SqliteStore::read_selection(&db, &[id])?.remove(0);
-    let entry = Entry::new("OldA", &work)?;
-    assert_eq!(match_entries(&db, &[entry])?, [("OldA".into(), None)]);
+    let second = lib.register("Second", &item())?;
+    let work = lib.detail(id)?.ok_or(BAD)?;
+    let key = work.citation_key.public_id().ok_or(BAD)?;
+    let other = lib.detail(second)?.ok_or(BAD)?;
+    let mut entry = Entry::new(key, &work)?;
+    let matched = |entry: &Entry| match_entries(&db, std::slice::from_ref(entry));
+    assert_eq!(matched(&entry)?, [(key.into(), Some(id))]);
+    entry.csl["PMID"] = "55555".into();
+    assert_eq!(matched(&entry)?, [(key.into(), None)]);
+    entry.csl["PMID"] = "12345".into();
+    entry.csl["id"] = other.citation_key.public_id().ok_or(BAD)?.into();
+    assert_eq!(matched(&entry)?, [(key.into(), None)]);
+    entry.key = "OldA".into();
+    entry.csl["id"] = "NewA".into();
+    assert_eq!(matched(&entry)?, [("OldA".into(), None)]);
+    let saved = Entry::new(key, &work)?;
+    lib.move_to_trash(&[id])?;
+    assert_eq!(matched(&saved)?, [(key.into(), None)]);
     Ok(())
 }
 
@@ -107,6 +125,8 @@ fn archived_output_and_locators_do_not_claim_a_false_match() -> Test {
     let id = lib.register("alpha", &item())?;
     let target = dir.path().join("references.json");
     let project = &store::Project::archived(dir.path(), &db, id, Format::CslJson)?;
+    let work = lib.detail(id)?.ok_or(BAD)?;
+    let key = work.citation_key.public_id().ok_or(BAD)?;
     let chapter = dir.path().join("body.qmd");
     let put = |text: &str| {
         std::fs::write(
@@ -123,23 +143,23 @@ fn archived_output_and_locators_do_not_claim_a_false_match() -> Test {
             false,
         )
     };
-    put("[@alpha, p. 45]")?;
+    put(&format!("[@{key}, p. 45]"))?;
     let base = get()?;
     let original = std::fs::read(&target)?;
 
-    put("[@alpha, p. 99]")?;
+    put(&format!("[@{key}, p. 99]"))?;
     let changed = get()?;
     let difference = changed.compare(&base);
     assert!(difference.contains(label("record-sites")));
     assert!(
         difference.contains("body.qmd")
-            && difference.contains("@alpha")
+            && difference.contains(&format!("@{key}"))
             && difference.contains("45")
             && difference.contains("99")
     );
     put("[@missing]")?;
     assert_eq!(get(), Err("record-unresolved"));
-    put("[@alpha, p. 45]")?;
+    put(&format!("[@{key}, p. 45]"))?;
     let old = SqliteStore::read_selection(&db, &[id])?.remove(0);
     let mut edited = old.bibliography.clone();
     edited.title = "Unpublished title".into();
@@ -157,6 +177,8 @@ fn evidence_tracks_chapter_edits_unknown_coverage_and_output_style() -> Test {
     let mut lib = Library::new(SqliteStore::open(&db)?);
     let id = lib.register("alpha", &item())?;
     let project = store::Project::archived(dir.path(), &db, id, Format::CslJson)?;
+    let work = lib.detail(id)?.ok_or(BAD)?;
+    let key = work.citation_key.public_id().ok_or(BAD)?;
     let files = ["first", "second"].map(|folder| dir.path().join(folder).join("text.qmd"));
     let put = |path: &Path, s: &str| {
         std::fs::write(
@@ -164,13 +186,17 @@ fn evidence_tracks_chapter_edits_unknown_coverage_and_output_style() -> Test {
             format!("---\nbibliography: ../references.json\n---\n{s}\n"),
         )
     };
-    for path in &files {
+    for (path, hint) in files.iter().zip(["\u{5c71}\u{7530}-2026", "Yamada-2026"]) {
         std::fs::create_dir(path.parent().ok_or(BAD)?)?;
-        put(path, "Company secret [@alpha]")?;
+        put(path, &format!("Company secret [@{{{key}--{hint}}}]"))?;
     }
     let get = || collect(&db, &project, Style::default(), &files, false);
     let old = get()?;
     let rows = old.positions.as_ref().ok_or(BAD)?;
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|row| row.key == key));
+    assert_eq!(old.entries.len(), 1);
+    assert_eq!(old.entries[0].csl["id"], key);
     assert_ne!(rows[0].source, rows[1].source);
     let mut hidden = old.clone();
     hidden.hide_chapter_names()?;
@@ -182,8 +208,12 @@ fn evidence_tracks_chapter_edits_unknown_coverage_and_output_style() -> Test {
     old.save(&file)?;
     let serialized = std::fs::read_to_string(&file)?;
     assert!(!serialized.contains("Company secret") && !serialized.contains("first/"));
-    put(&files[1], "Revised [@alpha]")?;
+    lib.edit_labeled(&work, &work.bibliography, "New display label")?;
+    put(&files[1], &format!("Revised [@{key}]"))?;
     let now = get()?;
+    assert_eq!(now.positions, old.positions);
+    assert_eq!(now.entries, old.entries);
+    assert_eq!(old.matches(&db)?, [(key.into(), Some(id))]);
     let diff = now.compare(&Snapshot::load(&file)?);
     assert!(diff.contains(label("record-sources")));
     assert!(!diff.contains(label("record-sites")));
@@ -342,14 +372,18 @@ fn output_tracks_cited_word_metadata_even_with_multiple_urls() -> Test {
     let dir = tempfile::tempdir()?;
     let db = dir.path().join("library.sqlite3");
     let path = dir.path().join("paper.odt");
-    let mut odt = craft_odf::PackageWriter::new(craft_odf::mime::TEXT);
-    odt.file("content.xml", "text/xml", br#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:text><text:p>[[cite:Alpha]]</text:p></office:text></office:body></office:document-content>"#);
-    std::fs::write(&path, odt.finish()?)?;
     crate::ui::document_samples::seed(&db)?;
+    let [alpha, beta] = crate::ui::document_samples::keys(&db)?;
+    let mut odt = craft_odf::PackageWriter::new(craft_odf::mime::TEXT);
+    let content = format!(
+        r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:text><text:p>[[cite:{alpha}--Earlier-Label]]</text:p></office:text></office:body></office:document-content>"#
+    );
+    odt.file("content.xml", "text/xml", content.as_bytes());
+    std::fs::write(&path, odt.finish()?)?;
     let project: store::Project = serde_json::from_value(serde_json::json!({
         "name":"Paper","format":"odt","syntax":"standard","path":path,
         "word_identity":SqliteStore::bind_word(&db)?,"digest":"",
-        "ids":[1,2],"keys":["Alpha","Beta"]
+        "ids":[1,2],"keys":[alpha, beta]
     }))?;
     let mut lib = Library::new(SqliteStore::open_existing(&db)?);
     let mut set_url = |id: i64, doi: &str| -> Test {
@@ -390,7 +424,7 @@ fn output_tracks_cited_word_metadata_even_with_multiple_urls() -> Test {
         changed.associate(dir.path(), &out),
         Err("record-output-error")
     );
-    assert!(changed.compare(&original).contains("Alpha"));
+    assert!(changed.compare(&original).contains(&alpha));
     Ok(())
 }
 
@@ -409,7 +443,11 @@ fn sharing_a_record_omits_private_urls_without_altering_library_fields() -> Test
     let id = lib.register("alpha", &data)?;
     let project = store::Project::archived(dir.path(), &db, id, Format::CslJson)?;
     let snapshot = collect(&db, &project, Style::default(), &[], true)?;
-    assert_eq!(snapshot.evidence.conflicts, ["alpha"]);
+    let row = lib.detail(id)?.ok_or(BAD)?;
+    assert_eq!(
+        snapshot.evidence.conflicts,
+        [row.citation_key.public_id().ok_or(BAD)?]
+    );
     let save = dir.path().join("review.json");
     snapshot.save(&save)?;
     for file in [save, project.path] {
@@ -507,9 +545,11 @@ fn final_submission_requires_all_keys_and_complete_page_lists() -> Test {
     let id = lib.register("alpha", &item())?;
     let project = store::Project::archived(dir.path(), &db, id, Format::CslJson)?;
     let files = [dir.path().join("paper.qmd")];
+    let work = lib.detail(id)?.ok_or(BAD)?;
+    let key = work.citation_key.public_id().ok_or(BAD)?;
     for (source, expected) in [
-        ("@alpha-@unknown", "record-unresolved"),
-        ("[@alpha, pp. 3,\n4", INCOMPLETE),
+        (format!("@{key}-@unknown"), "record-unresolved"),
+        (format!("[@{key}, pp. 3,\n4"), INCOMPLETE),
     ] {
         std::fs::write(
             &files[0],

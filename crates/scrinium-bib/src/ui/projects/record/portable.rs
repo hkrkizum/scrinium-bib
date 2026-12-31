@@ -395,28 +395,34 @@ fn json(path: &Path) -> bool {
             .is_some_and(|s| s.eq_ignore_ascii_case("json"))
 }
 
-// Require the same title and all supplied stable identifiers. When none
-// exist require the native key as well. Any ambiguity needs a manual choice.
+// Never substitute another library's work for a public ID, even if DOI,
+// PMID and title all match. Only legacy entries lacking a public ID can
+// offer a unique candidate from a strong identifier and a matching title.
 pub(super) fn match_entries(db: &Path, entries: &[Entry]) -> Outcome<Vec<Candidate>> {
+    let mut by_id = HashMap::<&str, Vec<usize>>::new();
     let mut by_title = HashMap::<&str, Vec<usize>>::new();
     let mut matched = vec![None; entries.len()];
     for (i, e) in entries.iter().enumerate() {
         if e.csl.is_null() {
             continue;
         }
-        by_title
-            .entry(e.csl["title"].as_str().ok_or(BAD)?.trim())
-            .or_default()
-            .push(i);
+        let title = e.csl["title"].as_str().ok_or(BAD)?.trim();
+        let native = e.csl["id"].as_str().ok_or(BAD)?;
+        if reference_domain::citation_token(&e.key).is_some() && e.key != native {
+            // A published public ID and the embedded CSL identity disagree.
+            continue;
+        }
+        if reference_domain::citation_token(native).is_some() {
+            by_id.entry(native).or_default().push(i);
+        } else if e.csl.get("DOI").is_some() || e.csl.get("PMID").is_some() {
+            by_title.entry(title).or_default().push(i);
+        }
     }
     SqliteStore::visit_identities(db, |id, key, title, doi, pmid| {
-        let Some(indices) = by_title.get(title.trim()) else {
-            return;
-        };
-        for &i in indices {
+        let indices = by_id.get(key).into_iter().chain(by_title.get(title.trim()));
+        for &i in indices.flatten() {
             let data = &entries[i].csl;
-            let strong = data.get("DOI").is_some() || data.get("PMID").is_some();
-            if !strong && data["id"].as_str() != Some(key) {
+            if data["title"].as_str().map(str::trim) != Some(title.trim()) {
                 continue;
             }
             if let Some(expected) = data["DOI"].as_str()
