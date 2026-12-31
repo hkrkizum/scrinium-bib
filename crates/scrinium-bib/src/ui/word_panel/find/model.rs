@@ -27,7 +27,13 @@ impl Results {
         }
         if let Some(key) = query.strip_prefix('@') {
             // Project keys are case-sensitive. A group is one location for each key.
-            if let Some(sites) = keys.get(key) {
+            let token = key
+                .strip_prefix('{')
+                .and_then(|s| s.strip_suffix('}'))
+                .unwrap_or(key);
+            if let Some(sites) =
+                reference_citation::quarto::unlabel(token).and_then(|id| keys.get(id))
+            {
                 result.entries.clone_from(sites);
             }
             return result;
@@ -208,6 +214,33 @@ mod tests {
         assert_eq!(Results::search(paragraphs, &keys, "@B").step(true), None);
         let library = ["a", "B", "A", "C"].map(String::from);
         assert_eq!(unused(&library, &keys), ["B", "C"]);
+    }
+
+    #[test]
+    fn reverse_lookup_ignores_changed_labels_but_never_searches_by_label_alone() {
+        let id = "rsehp42w6ebgxhjaw7z3sc5xfbm";
+        let keys = HashMap::from([(id.to_owned(), vec![(0, 0..3), (0, 5..8)])]);
+        let text = ["(1), (1)"];
+        for query in [
+            format!("@{id}"),
+            format!("@{id}--Yamada-2026"),
+            format!("@{{{id}--\u{5c71}\u{7530}}}"),
+        ] {
+            assert_eq!(
+                Results::search(text, &keys, &query).position(),
+                (0, 2, false)
+            );
+        }
+        for query in [
+            format!("@{id}--"),
+            format!("@{{{id}--Yamada"),
+            "@Yamada".into(),
+        ] {
+            assert_eq!(
+                Results::search(text, &keys, &query).position(),
+                (0, 0, false)
+            );
+        }
     }
 
     #[test]
