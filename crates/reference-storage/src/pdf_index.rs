@@ -7,7 +7,12 @@ use crate::{
 use reference_domain::ReferenceId;
 use rusqlite::{Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
-use std::{collections::HashSet, io::Read, ops::Range};
+use std::{
+    collections::{HashMap, HashSet},
+    io::Read,
+    ops::Range,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 // Keep the input limit aligned with the PDF renderer, including when a
 // linked file grows after opening its handle.
@@ -121,6 +126,15 @@ pub struct PdfHit {
     pub excerpt: String,
     /// Exact text of the match before normalization.
     pub quote: String,
+}
+
+/// A literal search and the coverage verified for that search.
+#[derive(Debug, Default)]
+pub struct PdfMatches {
+    /// Current state of every file in the requested scope.
+    pub files: Vec<PdfSource>,
+    /// Only matches from the exact ready versions listed above.
+    pub hits: Vec<PdfHit>,
 }
 
 fn scope_set(scope: Option<&[ReferenceId]>) -> Option<HashSet<ReferenceId>> {
@@ -292,46 +306,111 @@ impl SqliteStore {
         Ok(())
     }
 
-    /// Read nonblank indexed pages for active works after rechecking PDF bytes.
-    /// Quotes and ranges retain the original Unicode scalar coordinates.
-    pub fn semantic_pages(&self, ids: &[ReferenceId]) -> Result<Vec<PdfHit>> {
-        if ids.is_empty() {
-            return Ok(Vec::new());
+    /// Deliver one page at a time, without keeping a read transaction open
+    /// during the callback. Only a complete scan returns verified coverage.
+    pub fn visit_pdf_pages<E: From<StorageError>>(
+        &self,
+        ids: &[ReferenceId],
+        stop: &AtomicBool,
+        mut visit: impl FnMut(PdfHit) -> std::result::Result<(), E>,
+    ) -> std::result::Result<Option<Vec<PdfSource>>, E> {
+        if stop.load(Ordering::Acquire) {
+            return Ok(None);
         }
-        let mut pages = self.db.prepare(
+        let mut files = Vec::new();
+        if ids.is_empty() {
+            return Ok(Some(files));
+        }
+        for file in self.pdf_attachments(Some(ids))? {
+            if stop.load(Ordering::Acquire) {
+                return Ok(None);
+            }
+            let source = verified(&self.db, file)?;
+            if source.state == PdfState::Ready {
+                let mut after = 0;
+                let expected = source
+                    .pages
+                    .checked_sub(source.blank_pages)
+                    .ok_or(StorageError::Attachment)?;
+                for _ in 0..expected {
+                    if stop.load(Ordering::Acquire) {
+                        return Ok(None);
+                    }
+                    let page = self.indexed_page_after(&source, after)?;
+                    after = page.page;
+                    visit(page)?;
+                }
+            }
+            files.push(source);
+        }
+        Ok((!stop.load(Ordering::Acquire)).then_some(files))
+    }
+
+    fn indexed_page_after(&self, source: &PdfSource, after: usize) -> Result<PdfHit> {
+        let file = &source.attachment;
+        let digest = source.sha256.as_ref().ok_or(StorageError::Attachment)?;
+        let mut pages = self.db.prepare_cached(
             "SELECT p.page,p.raw FROM pdf_pages p
              JOIN pdf_index i ON i.attachment_id=p.attachment_id
              JOIN attachments a ON a.id=p.attachment_id
              WHERE p.attachment_id=?1 AND i.revision=?2 AND i.digest=?3 AND i.state='ready'
                AND a.work_id=?4 AND NOT EXISTS (SELECT 1 FROM trash t WHERE t.work_id=a.work_id)
-             ORDER BY p.page",
+               AND p.page>?5 ORDER BY p.page LIMIT 1",
         )?;
-        let mut hits = Vec::new();
-        for source in self.pdf_sources(Some(ids))? {
-            if source.state != PdfState::Ready {
-                continue;
-            }
-            let file = source.attachment;
-            let digest = source.sha256.ok_or(StorageError::Attachment)?;
-            let mut rows = pages.query((file.id, REVISION, &digest, file.work_id.0))?;
-            while let Some(row) = rows.next()? {
-                let quote: String = row.get(1)?;
-                if quote.trim().is_empty() {
-                    continue;
-                }
-                hits.push(PdfHit {
-                    work_id: file.work_id,
-                    title: source.title.clone(),
-                    attachment_id: file.id,
-                    name: file.name.clone(),
-                    sha256: digest.clone(),
-                    page: row.get::<_, u32>(0)? as usize,
-                    range: 0..quote.chars().count(),
-                    excerpt: quote.chars().take(160).collect(),
-                    quote,
-                });
-            }
+        let (page, quote): (u32, String) = pages.query_row(
+            (file.id, REVISION, digest, file.work_id.0, after as i64),
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        Ok(PdfHit {
+            work_id: file.work_id,
+            title: source.title.clone(),
+            attachment_id: file.id,
+            name: file.name.clone(),
+            sha256: digest.clone(),
+            page: page as usize,
+            range: 0..quote.chars().count(),
+            excerpt: quote.chars().take(160).collect(),
+            quote,
+        })
+    }
+
+    /// Recover a winning fragment after ranking, provided its file revision
+    /// and one-based page still exist. Ranges are Unicode scalar offsets.
+    pub fn pdf_fragment(
+        &self,
+        source: &PdfSource,
+        page: usize,
+        range: Range<usize>,
+    ) -> Result<PdfHit> {
+        if source.state != PdfState::Ready
+            || range.is_empty()
+            || self.pdf_source(source.attachment.id)? != *source
+        {
+            return Err(StorageError::Attachment);
         }
+        let after = page.checked_sub(1).ok_or(StorageError::Attachment)?;
+        let mut hit = self.indexed_page_after(source, after)?;
+        if hit.page != page || range.end > hit.range.end {
+            return Err(StorageError::Attachment);
+        }
+        hit.quote = hit
+            .quote
+            .chars()
+            .skip(range.start)
+            .take(range.len())
+            .collect();
+        hit.excerpt = hit.quote.chars().take(180).collect();
+        hit.range = range;
+        Ok(hit)
+    }
+
+    /// Collect a small selection. Large callers should use `visit_pdf_pages`.
+    pub fn semantic_pages(&self, ids: &[ReferenceId]) -> Result<Vec<PdfHit>> {
+        let mut hits = Vec::new();
+        self.visit_pdf_pages(ids, &AtomicBool::new(false), |page| {
+            hits.push(page);
+            Ok::<_, StorageError>(())
+        })?;
         Ok(hits)
     }
 
@@ -342,6 +421,47 @@ impl SqliteStore {
         query: &str,
         scope: Option<&[ReferenceId]>,
         limit: usize,
+    ) -> Result<Vec<PdfHit>> {
+        self.literal_hits(query, scope, limit, None, &AtomicBool::new(false))
+    }
+
+    /// Verify attachments for both the result list and its coverage log.
+    /// Cancellation discards the partial results together with the counts.
+    pub fn search_pdf_with_coverage(
+        &self,
+        query: &str,
+        ids: &[ReferenceId],
+        limit: usize,
+        stop: &AtomicBool,
+    ) -> Result<Option<PdfMatches>> {
+        let mut files = Vec::new();
+        if !ids.is_empty() && !stop.load(Ordering::Acquire) {
+            for file in self.pdf_attachments(Some(ids))? {
+                if stop.load(Ordering::Acquire) {
+                    return Ok(None);
+                }
+                files.push(verified(&self.db, file)?);
+            }
+        }
+        if stop.load(Ordering::Acquire) {
+            return Ok(None);
+        }
+        let ready = files
+            .iter()
+            .filter(|file| file.state == PdfState::Ready)
+            .map(|file| (file.attachment.id, file))
+            .collect();
+        let hits = self.literal_hits(query, Some(ids), limit, Some(ready), stop)?;
+        Ok((!stop.load(Ordering::Acquire)).then_some(PdfMatches { files, hits }))
+    }
+
+    fn literal_hits(
+        &self,
+        query: &str,
+        scope: Option<&[ReferenceId]>,
+        limit: usize,
+        ready: Option<HashMap<i64, &PdfSource>>,
+        stop: &AtomicBool,
     ) -> Result<Vec<PdfHit>> {
         let term = text::query(query);
         if limit == 0 || term.is_empty() || term.contains(['\u{c}', '\0']) || scope == Some(&[]) {
@@ -368,19 +488,27 @@ impl SqliteStore {
         let mut hits = Vec::new();
         let mut current: Option<PdfSource> = None;
         while let Some(row) = rows.next()? {
+            if stop.load(Ordering::Acquire) {
+                break;
+            }
             let work = ReferenceId(row.get(1)?);
             if selected.as_ref().is_some_and(|s| !s.contains(&work)) {
                 continue;
             }
             let id = row.get(0)?;
-            if current.as_ref().is_none_or(|src| src.attachment.id != id) {
-                current = Some(self.pdf_source(id)?);
-            }
-            let Some(source) = &current else {
-                continue;
+            let source = if let Some(ready) = &ready {
+                let Some(&source) = ready.get(&id) else {
+                    continue;
+                };
+                source
+            } else {
+                if current.as_ref().is_none_or(|src| src.attachment.id != id) {
+                    current = Some(self.pdf_source(id)?);
+                }
+                current.as_ref().ok_or(StorageError::Attachment)?
             };
             let digest: String = row.get(2)?;
-            if source.sha256.as_ref() != Some(&digest) {
+            if source.attachment.work_id != work || source.sha256.as_ref() != Some(&digest) {
                 continue;
             }
             let raw: String = row.get(4)?;

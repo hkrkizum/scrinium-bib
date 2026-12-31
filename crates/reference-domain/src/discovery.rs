@@ -29,6 +29,10 @@ pub struct Passage<'a> {
 pub struct Ranked {
     /// Position in the input slice. Exact identifiers take precedence.
     pub index: usize,
+    /// Input position that supplied the BM25 score and matched terms.
+    pub lexical_index: Option<usize>,
+    /// Input position that supplied the cosine, independent of the BM25 winner.
+    pub semantic_index: Option<usize>,
     /// Highest BM25 score among the report's matching passages.
     pub lexical: Option<f64>,
     /// Highest cosine in this report, possibly from a different passage.
@@ -84,90 +88,147 @@ pub(crate) fn tokenize<'a>(text: &'a str, singles: bool, mut emit: impl FnMut(&'
     }
 }
 
-struct Hit<'a> {
+struct Hit {
     index: usize,
     score: f64,
-    terms: Vec<&'a str>,
+    terms: Vec<String>,
 }
 
-fn bm25<'a>(term: &'a str, corpus: &[Passage<'_>]) -> Vec<Hit<'a>> {
-    let mut df = BTreeMap::new();
-    tokenize(term, false, |token| {
-        df.insert(token, 0_usize);
-    });
-    if df.is_empty() {
-        return Vec::new();
-    }
-    let singles = df
-        .keys()
-        .any(|s| s.chars().count() == 1 && s.starts_with(cjk));
-    // Keep sparse counts only for query terms. Do not retain normalized PDFs.
-    let mut lengths = 0;
-    let mut matches = Vec::new();
-    for (index, passage) in corpus.iter().enumerate() {
-        let mut length = 0;
-        let mut counts = BTreeMap::<&str, usize>::new();
-        tokenize(&fold(passage.text), singles, |token| {
-            length += 1_usize;
-            if let Some((&keyword, _)) = df.get_key_value(token) {
-                *counts.entry(keyword).or_default() += 1_usize;
-            }
-        });
-        lengths += length;
-        if !counts.is_empty() {
-            for keyword in counts.keys() {
-                *df.entry(*keyword).or_default() += 1;
-            }
-            matches.push((index, length, counts));
+struct Match {
+    index: usize,
+    length: usize,
+    counts: BTreeMap<String, usize>,
+}
+
+/// Incremental statistics for a scoped search. Only query-term frequencies,
+/// passage identities and direct matches survive a call to `push`.
+pub struct Ranker {
+    method: Method,
+    ids: Vec<i64>,
+    direct: BTreeMap<i64, usize>,
+    df: BTreeMap<String, usize>,
+    singles: bool,
+    lengths: usize,
+    matches: Vec<Match>,
+}
+
+impl Ranker {
+    /// Prepare the keyword vocabulary before processing any pages.
+    pub fn new(method: Method, term: &str) -> Self {
+        let mut df = BTreeMap::new();
+        if method != Method::Semantic {
+            tokenize(&fold(term), false, |token| {
+                df.insert(token.to_owned(), 0);
+            });
+        }
+        let singles = df
+            .keys()
+            .any(|s| s.chars().count() == 1 && s.starts_with(cjk));
+        Self {
+            method,
+            ids: Vec::new(),
+            direct: BTreeMap::new(),
+            df,
+            singles,
+            lengths: 0,
+            matches: Vec::new(),
         }
     }
-    let n = corpus.len() as f64;
-    let average = lengths as f64 / n;
-    matches
-        .into_iter()
-        .map(|(index, length, counts)| {
-            let bias = 1.2 * (0.25 + 0.75 * length as f64 / average);
-            let score = counts
-                .iter()
-                .map(|(word, &count)| {
-                    let idf = ((n + 1.0) / (df[word] as f64 + 0.5)).ln();
-                    let tf = count as f64;
-                    idf * tf * 2.2 / (tf + bias)
-                })
-                .sum();
-            Hit {
-                index,
-                score,
-                terms: counts.into_keys().collect(),
+
+    /// Supply one passage. Positions in ranked results follow insertion order.
+    pub fn push(&mut self, report: i64, text: &str, direct: bool) {
+        let index = self.ids.len();
+        self.ids.push(report);
+        if direct {
+            self.direct.entry(report).or_insert(index);
+        }
+        if self.df.is_empty() {
+            return;
+        }
+        let mut length = 0;
+        let mut counts = BTreeMap::<String, usize>::new();
+        tokenize(&fold(text), self.singles, |token| {
+            length += 1;
+            if self.df.contains_key(token) {
+                if let Some(n) = counts.get_mut(token) {
+                    *n += 1;
+                } else {
+                    counts.insert(token.to_owned(), 1);
+                }
             }
-        })
-        .collect()
+        });
+        self.lengths += length;
+        if !counts.is_empty() {
+            for keyword in counts.keys() {
+                if let Some(df) = self.df.get_mut(keyword) {
+                    *df += 1;
+                }
+            }
+            self.matches.push(Match {
+                index,
+                length,
+                counts,
+            });
+        }
+    }
+
+    fn bm25(&mut self) -> Vec<Hit> {
+        let n = self.ids.len() as f64;
+        let average = self.lengths as f64 / n;
+        self.matches
+            .drain(..)
+            .map(
+                |Match {
+                     index,
+                     length,
+                     counts,
+                 }| {
+                    let bias = 1.2 * (0.25 + 0.75 * length as f64 / average);
+                    let score = counts
+                        .iter()
+                        .map(|(word, &count)| {
+                            let idf = ((n + 1.0) / (self.df[word] as f64 + 0.5)).ln();
+                            let tf = count as f64;
+                            idf * tf * 2.2 / (tf + bias)
+                        })
+                        .sum();
+                    Hit {
+                        index,
+                        score,
+                        terms: counts.into_keys().collect(),
+                    }
+                },
+            )
+            .collect()
+    }
+
+    /// Fuse complete, aligned cosine scores with the lexical ranking. Partial
+    /// scores (for example after inference fails) are discarded as a unit.
+    pub fn finish(self, scores: &[Option<f64>], limit: usize) -> Vec<Ranked> {
+        let aligned = scores.len() == self.ids.len();
+        self.finish_by(limit, |index| if aligned { scores[index] } else { None })
+    }
 }
 
 #[derive(Default)]
-struct Report<'a> {
+struct Report {
     direct: Option<usize>,
-    lexical: Option<Hit<'a>>,
-    semantic: Option<Hit<'a>>,
+    lexical: Option<Hit>,
+    semantic: Option<Hit>,
     best: Option<(usize, usize)>,
     fused: f64,
 }
 
-fn merge<'a>(
-    mut hits: Vec<Hit<'a>>,
-    corpus: &[Passage<'_>],
-    reports: &mut BTreeMap<i64, Report<'a>>,
-    lexical: bool,
-) {
+fn merge(mut hits: Vec<Hit>, ids: &[i64], reports: &mut BTreeMap<i64, Report>, lexical: bool) {
     hits.sort_unstable_by(|a, b| {
         b.score
             .total_cmp(&a.score)
-            .then_with(|| corpus[a.index].report.cmp(&corpus[b.index].report))
+            .then_with(|| ids[a.index].cmp(&ids[b.index]))
             .then_with(|| a.index.cmp(&b.index))
     });
     let mut rank = 0;
     for hit in hits {
-        let report = reports.entry(corpus[hit.index].report).or_default();
+        let report = reports.entry(ids[hit.index]).or_default();
         let slot = if lexical {
             &mut report.lexical
         } else {
@@ -202,7 +263,7 @@ pub fn rank(
         .map(|&x| f64::from(x).powi(2))
         .sum::<f64>()
         .sqrt();
-    rank_by(method, term, corpus, limit, |index| {
+    collect(method, term, corpus).finish_by(limit, |index| {
         if norm == 0.0 || !norm.is_finite() {
             return None;
         }
@@ -229,75 +290,70 @@ pub fn rank_scored(
     corpus: &[Passage<'_>],
     limit: usize,
 ) -> Vec<Ranked> {
-    let aligned = scores.len() == corpus.len();
-    rank_by(method, term, corpus, limit, |index| {
-        if aligned { scores[index] } else { None }
-    })
+    collect(method, term, corpus).finish(scores, limit)
 }
 
-fn rank_by(
-    method: Method,
-    term: &str,
-    corpus: &[Passage<'_>],
-    limit: usize,
-    similarity: impl Fn(usize) -> Option<f64>,
-) -> Vec<Ranked> {
-    if corpus.is_empty() || limit == 0 {
-        return Vec::new();
+fn collect(method: Method, term: &str, corpus: &[Passage<'_>]) -> Ranker {
+    let mut ranker = Ranker::new(method, term);
+    for p in corpus {
+        ranker.push(p.report, p.text, p.direct);
     }
-    let mut reports = BTreeMap::<i64, Report<'_>>::new();
-    for (i, p) in corpus.iter().enumerate().filter(|(_, p)| p.direct) {
-        reports.entry(p.report).or_default().direct.get_or_insert(i);
-    }
-    let normalized;
-    if method != Method::Semantic {
-        normalized = fold(term);
-        merge(bm25(&normalized, corpus), corpus, &mut reports, true);
-    }
-    if method != Method::Keywords {
-        // Normalized FP32 vectors can yield a cosine just beyond +/-1.
-        let hits = (0..corpus.len())
-            .filter_map(|index| {
-                let score = similarity(index)?;
-                (score.abs() <= 1.0 + 1e-5).then(|| Hit {
+    ranker
+}
+
+impl Ranker {
+    fn finish_by(mut self, limit: usize, similarity: impl Fn(usize) -> Option<f64>) -> Vec<Ranked> {
+        if self.ids.is_empty() || limit == 0 {
+            return Vec::new();
+        }
+        let mut reports = BTreeMap::<i64, Report>::new();
+        for (&id, &index) in &self.direct {
+            reports.entry(id).or_default().direct = Some(index);
+        }
+        if self.method != Method::Semantic {
+            merge(self.bm25(), &self.ids, &mut reports, true);
+        }
+        if self.method != Method::Keywords {
+            // Normalized FP32 vectors can yield a cosine just beyond +/-1.
+            let hits = (0..self.ids.len())
+                .filter_map(|index| {
+                    let score = similarity(index)?;
+                    (score.abs() <= 1.0 + 1e-5).then(|| Hit {
+                        index,
+                        score: score.clamp(-1.0, 1.0),
+                        terms: Vec::new(),
+                    })
+                })
+                .collect();
+            merge(hits, &self.ids, &mut reports, false);
+        }
+        let mut sorted = reports.into_values().collect::<Vec<_>>();
+        // Stable sort preserves report ID order when fusion scores tie.
+        sorted.sort_by(|a, b| {
+            b.direct
+                .is_some()
+                .cmp(&a.direct.is_some())
+                .then_with(|| b.fused.total_cmp(&a.fused))
+        });
+        sorted
+            .into_iter()
+            .take(limit)
+            .filter_map(|report| {
+                let index = report
+                    .direct
+                    .or_else(|| report.best.map(|(_, index)| index))?;
+                Some(Ranked {
                     index,
-                    score: score.clamp(-1.0, 1.0),
-                    terms: Vec::new(),
+                    lexical_index: report.lexical.as_ref().map(|h| h.index),
+                    semantic_index: report.semantic.as_ref().map(|h| h.index),
+                    lexical: report.lexical.as_ref().map(|h| h.score),
+                    similarity: report.semantic.map(|h| h.score),
+                    terms: report.lexical.into_iter().flat_map(|h| h.terms).collect(),
                 })
             })
-            .collect();
-        merge(hits, corpus, &mut reports, false);
+            .collect()
     }
-    let mut sorted = reports.into_values().collect::<Vec<_>>();
-    // Stable sort preserves report ID order when fusion scores tie.
-    sorted.sort_by(|a, b| {
-        b.direct
-            .is_some()
-            .cmp(&a.direct.is_some())
-            .then_with(|| b.fused.total_cmp(&a.fused))
-    });
-    sorted
-        .into_iter()
-        .take(limit)
-        .filter_map(|report| {
-            let index = report
-                .direct
-                .or_else(|| report.best.map(|(_, index)| index))?;
-            Some(Ranked {
-                index,
-                lexical: report.lexical.as_ref().map(|h| h.score),
-                similarity: report.semantic.map(|h| h.score),
-                terms: report
-                    .lexical
-                    .into_iter()
-                    .flat_map(|h| h.terms)
-                    .map(str::to_owned)
-                    .collect(),
-            })
-        })
-        .collect()
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -407,6 +463,26 @@ mod tests {
     }
 
     #[test]
+    fn hybrid_keeps_each_winning_passage_when_cosine_outranks_the_term() {
+        let corpus = [
+            part(1, "sleep sleep sleep", &[0., 1.]),
+            part(2, "sleep study", &[0., 1.]),
+            part(2, "other topic", &[1., 0.]),
+            part(3, "control", &[0.6, 0.8]),
+        ];
+        let hits = rank(Method::Hybrid, "sleep", Some(&[1., 0.]), &corpus, 3);
+        let best = &hits[0];
+        assert_eq!(best.index, 2);
+        assert_eq!(best.lexical_index, Some(1));
+        assert_eq!(best.terms, ["sleep"]);
+        assert_eq!(best.semantic_index, Some(2));
+        assert_eq!(best.similarity, Some(1.));
+        let keywords = rank(Method::Keywords, "sleep", None, &corpus, 2);
+        assert_eq!(keywords[0].semantic_index, None);
+        assert_eq!(keywords[0].lexical_index, Some(0));
+    }
+
+    #[test]
     fn streamed_cosines_reproduce_in_memory_rankings_including_missing_pages() {
         let corpus = [
             part(5, "sleep", &[]),
@@ -427,6 +503,18 @@ mod tests {
                 rank(method, "sleep", Some(&[1.0, 0.0]), &corpus, 4)
             );
         }
+    }
+
+    #[test]
+    fn incremental_ranking_accepts_temporary_pages_and_discards_partial_cosines() {
+        let mut stream = Ranker::new(Method::Hybrid, "sleep");
+        for (report, text) in [(1, "sleep"), (2, "sleep study"), (2, "other topic")] {
+            let temporary = text.to_owned();
+            stream.push(report, &temporary, false);
+        }
+        let hits = stream.finish(&[Some(1.)], 2);
+        assert_eq!(order(&hits), [0, 1]);
+        assert!(hits.iter().all(|h| h.semantic_index.is_none()));
     }
 
     #[test]

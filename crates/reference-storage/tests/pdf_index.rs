@@ -145,7 +145,53 @@ fn semantic_candidates_keep_raw_page_coordinates_and_reject_changed_files() -> T
     assert_eq!(hits[0].range, 0..first.chars().count());
     assert_eq!(Some(&hits[0].sha256), src.sha256.as_ref());
     assert_eq!(hits[1].page, 3);
+    let ready = db.pdf_source(pdf.id)?;
+    assert_eq!(db.pdf_fragment(&ready, 1, 0..3)?.quote, "\u{5fc3} e");
+    assert!(db.pdf_fragment(&ready, 2, 0..1).is_err());
     fs::write(&file, b"%PDF-1.5\nnext\n%%EOF")?;
     assert!(db.semantic_pages(&[work])?.is_empty());
+    assert!(db.pdf_fragment(&ready, 3, 0..1).is_err());
+    Ok(())
+}
+
+#[test]
+fn streaming_search_stops_before_later_pages_and_rechecks_same_stamp_files() -> TestResult {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let dir = tempfile::tempdir()?;
+    let file = dir.path().join("source.pdf");
+    fs::write(&file, b"%PDF-1.5\nbody\n%%EOF")?;
+    let (mut db, work) = seed(&dir.path().join("library"))?;
+    let pdf = db.attach(work, &file, Role::Main, Mode::External)?;
+    let src = db.pdf_source(pdf.id)?;
+    db.index_pdf(&src, State::Ready, &["old body".into(), "two".into()])?;
+    let stop = AtomicBool::new(false);
+    let mut seen = Vec::new();
+    let scan = db.visit_pdf_pages(&[work], &stop, |page| {
+        seen.push(page.page);
+        stop.store(true, Ordering::Release);
+        Ok::<_, reference_storage::StorageError>(())
+    })?;
+    assert_eq!(seen, [1]);
+    assert!(scan.is_none());
+    stop.store(false, Ordering::Release);
+    let mtime = file.metadata()?.modified()?;
+    fs::write(&file, b"%PDF-1.5\nnext\n%%EOF")?;
+    fs::File::options()
+        .write(true)
+        .open(&file)?
+        .set_modified(mtime)?;
+    let files = db
+        .visit_pdf_pages(&[work], &stop, |page| {
+            seen.push(page.page);
+            Ok::<_, reference_storage::StorageError>(())
+        })?
+        .ok_or("stopped")?;
+    assert_eq!(seen, [1]);
+    assert_eq!(files[0].state, State::Pending);
+    let literal = db
+        .search_pdf_with_coverage("body", &[work], 5, &stop)?
+        .ok_or("stopped")?;
+    assert_eq!(files, literal.files);
+    assert!(literal.hits.is_empty());
     Ok(())
 }
