@@ -24,7 +24,7 @@ fn kind_name(kind: FieldKind) -> &'static str {
     }
 }
 
-pub(super) fn read(db: &Connection, project: ProjectId) -> Result<Vec<Field>> {
+pub(crate) fn read(db: &Connection, project: ProjectId) -> Result<Vec<Field>> {
     let mut sql = db
         .prepare_cached("SELECT * FROM research_fields WHERE project_id=?1 ORDER BY position,id")
         .map_err(storage)?;

@@ -35,6 +35,29 @@ pub enum Cell {
 /// Sparse values for one research project. An absent key denotes an empty cell.
 pub type Cells = BTreeMap<(ReportId, FieldId), Cell>;
 
+/// Revisions of values and their sources. Cleared cells keep their revision.
+pub type Revisions = BTreeMap<(ReportId, FieldId), i64>;
+
+/// The exact state a user saw. The default is a cell that was never written.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Observation {
+    /// The observation before editing, including explicit non-value states.
+    pub value: Cell,
+    /// A change to the value or its evidence invalidates this revision.
+    pub revision: i64,
+}
+
+impl Observation {
+    /// Read a cell and its revision from the same project snapshot.
+    pub fn read(cells: &Cells, revisions: &Revisions, report: ReportId, field: FieldId) -> Self {
+        let key = (report, field);
+        Self {
+            value: cells.get(&key).cloned().unwrap_or_default(),
+            revision: revisions.get(&key).copied().unwrap_or_default(),
+        }
+    }
+}
+
 /// Rules for editing and comparing nonempty values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FieldKind {

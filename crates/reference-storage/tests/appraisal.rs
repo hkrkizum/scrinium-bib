@@ -134,7 +134,7 @@ fn preserve_confirmed_sources_separately_from_later_cell_changes() -> TestResult
         bounds: None,
     };
     let raw = Cell::Value("Trial data".into());
-    lib.save_research_evidence(member, field, &Cell::Empty, raw.clone(), evidence)?;
+    lib.save_research_evidence(member, field, &Default::default(), raw.clone(), evidence)?;
     let link = &lib.research_evidence(member)?[0];
     let value = risk("Complete follow-up");
     let foreign = &lib.research_rows(other.id, None, 2)?[0].latest;
@@ -142,7 +142,12 @@ fn preserve_confirmed_sources_separately_from_later_cell_changes() -> TestResult
         assert!(db.save_appraisal(event, None, &value, Some(link)).is_err());
     }
     db.save_appraisal(member, None, &value, Some(link))?;
-    lib.set_research_cell(member, field, &raw, Cell::Empty)?;
+    lib.set_research_cell(
+        member,
+        field,
+        &lib.research_observation(member, field)?,
+        Cell::Empty,
+    )?;
     assert!(lib.research_evidence(member)?.is_empty());
     let entry = &db.appraisals(member)?[0];
     assert_eq!(entry.source.as_ref(), Some(link));

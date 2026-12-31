@@ -1,8 +1,8 @@
 //! SQLite adapter for template creation, project-specific observations and layouts.
 mod cells;
 pub(crate) mod evidence;
-mod fields;
-mod views;
+pub(crate) mod fields;
+pub(crate) mod views;
 
 use crate::{
     SqliteStore, StorageError,
@@ -12,7 +12,8 @@ use reference_application::WorksheetStore;
 use reference_domain::{
     research::{ProjectId, ProjectSpec, ReportId, ResearchEvent, ResearchProject},
     worksheet::{
-        Cell, Cells, Column, Evidence, Field, FieldId, FieldSpec, SavedEvidence, View, ViewSpec,
+        Cell, Cells, Column, Evidence, Field, FieldId, FieldSpec, Observation, Revisions,
+        SavedEvidence, View, ViewSpec,
     },
 };
 use rusqlite::params_from_iter;
@@ -82,6 +83,7 @@ impl WorksheetStore for SqliteStore {
         name: &str,
         members: &[ResearchEvent],
         label: &str,
+        revisions: &Revisions,
     ) -> Result<Field> {
         use reference_domain::worksheet::FieldKind;
         if members.is_empty() || label.trim().is_empty() {
@@ -102,7 +104,13 @@ impl WorksheetStore for SqliteStore {
                     tx,
                     member,
                     &field,
-                    &Cell::Empty,
+                    &Observation {
+                        value: Cell::Empty,
+                        revision: revisions
+                            .get(&(member.report, field.id))
+                            .copied()
+                            .unwrap_or_default(),
+                    },
                     Cell::Value(label.trim().into()),
                 )?;
             }
@@ -143,52 +151,17 @@ impl WorksheetStore for SqliteStore {
         })
     }
 
-    fn cells(&self, project: ProjectId, reports: &[ReportId]) -> Result<Cells> {
+    fn observations(&self, project: ProjectId, reports: &[ReportId]) -> Result<(Cells, Revisions)> {
         let tx = self.db.unchecked_transaction().map_err(storage)?;
         project_exists(&tx, project)?;
-        let specs: BTreeMap<_, _> = fields::read(&tx, project)?
-            .into_iter()
-            .map(|f| (f.id, f.spec))
-            .collect();
-        let mut cells = Cells::new();
-        // Bound parameters, never literal tokens. Fetch sparse data in one
-        // query per page, excluding inactive reports on the same snapshot.
-        for batch in reports.chunks(500) {
-            let params = std::iter::once(project.0).chain(batch.iter().map(|id| id.0));
-            let placeholders = std::iter::repeat_n("?", batch.len())
-                .collect::<Vec<_>>()
-                .join(",");
-            let mut sql = tx
-                .prepare_cached(&format!(
-                    "SELECT r.token,r.field_id,r.state,r.raw FROM research_cells r
-                 JOIN citation_ids c ON c.token=r.token
-                 JOIN works w ON w.id=c.work_id
-                 WHERE r.project_id=?1 AND r.token IN ({placeholders})
-                   AND NOT EXISTS(SELECT 1 FROM trash WHERE work_id=w.id)
-                   AND (SELECT action FROM research_events
-                        WHERE project_id=?1 AND token=r.token
-                        ORDER BY seq DESC LIMIT 1) <> 'remove'"
-                ))
-                .map_err(storage)?;
-            let mut rows = sql.query(params_from_iter(params)).map_err(storage)?;
-            while let Some(row) = rows.next().map_err(storage)? {
-                let report = ReportId(row.get(0).map_err(storage)?);
-                let field = FieldId(row.get(1).map_err(storage)?);
-                let value = cells::cell(row)?;
-                if !specs.get(&field).is_some_and(|s| s.accepts(&value)) {
-                    return Err(storage(StorageError::InvalidField("research value")));
-                }
-                cells.insert((report, field), value);
-            }
-        }
-        Ok(cells)
+        observations(&tx, project, reports, &fields::read(&tx, project)?)
     }
 
     fn set_cell(
         &mut self,
         member: &ResearchEvent,
         field: &Field,
-        previous: &Cell,
+        previous: &Observation,
         value: Cell,
     ) -> Result<()> {
         write(self, |tx| cells::update(tx, member, field, previous, value))
@@ -198,7 +171,7 @@ impl WorksheetStore for SqliteStore {
         &mut self,
         member: &ResearchEvent,
         field: &Field,
-        previous: &Cell,
+        previous: &Observation,
         value: Cell,
         source: Evidence,
     ) -> Result<()> {
@@ -207,4 +180,51 @@ impl WorksheetStore for SqliteStore {
     fn evidence(&self, member: &ResearchEvent) -> Result<Vec<SavedEvidence>> {
         evidence::list(self, member)
     }
+}
+
+pub(crate) fn observations(
+    tx: &rusqlite::Connection,
+    project: ProjectId,
+    reports: &[ReportId],
+    fields: &[Field],
+) -> Result<(Cells, Revisions)> {
+    let specs: BTreeMap<_, _> = fields.iter().map(|f| (f.id, &f.spec)).collect();
+    let mut cells = Cells::new();
+    let mut revisions = Revisions::new();
+    // Bound parameters, never literal tokens. Fetch sparse data in one
+    // query per page, excluding inactive reports on the same snapshot.
+    for batch in reports.chunks(500) {
+        let params = std::iter::once(project.0).chain(batch.iter().map(|id| id.0));
+        let placeholders = std::iter::repeat_n("?", batch.len())
+            .collect::<Vec<_>>()
+            .join(",");
+        let mut sql = tx
+                .prepare_cached(&format!(
+                    "SELECT r.token,r.field_id,r.revision,state,raw FROM research_observation_revisions r
+                 LEFT JOIN research_cells USING(project_id,token,field_id)
+                 JOIN citation_ids c ON c.token=r.token
+                 JOIN works w ON w.id=c.work_id
+                 WHERE r.project_id=?1 AND r.token IN ({placeholders})
+                   AND NOT EXISTS(SELECT 1 FROM trash WHERE work_id=w.id)
+                   AND (SELECT action FROM research_events
+                        WHERE project_id=?1 AND token=r.token
+                        ORDER BY seq DESC LIMIT 1) <> 'remove'"
+                ))
+                .map_err(storage)?;
+        let mut rows = sql.query(params_from_iter(params)).map_err(storage)?;
+        while let Some(row) = rows.next().map_err(storage)? {
+            let report = ReportId(row.get(0).map_err(storage)?);
+            let field = FieldId(row.get(1).map_err(storage)?);
+            let Observation { value, revision } = cells::observation(row)?;
+            revisions.insert((report, field), revision);
+            if value == Cell::Empty {
+                continue;
+            }
+            if !specs.get(&field).is_some_and(|s| s.accepts(&value)) {
+                return Err(storage(StorageError::InvalidField("research value")));
+            }
+            cells.insert((report, field), value);
+        }
+    }
+    Ok((cells, revisions))
 }

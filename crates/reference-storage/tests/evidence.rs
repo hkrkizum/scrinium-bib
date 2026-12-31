@@ -68,14 +68,14 @@ fn at03_quoted_value_is_atomic_project_local_and_survives_index_replacement() ->
     let mut invalid = selection.clone();
     invalid.range = Some(2..18);
     assert!(
-        lib.save_research_evidence(member, field, &Cell::Empty, n.clone(), invalid)
+        lib.save_research_evidence(member, field, &Default::default(), n.clone(), invalid)
             .is_err()
     );
     assert!(
         lib.save_research_evidence(
             &rows[1].latest,
             field,
-            &Cell::Empty,
+            &Default::default(),
             n.clone(),
             selection.clone()
         )
@@ -85,14 +85,20 @@ fn at03_quoted_value_is_atomic_project_local_and_survives_index_replacement() ->
         lib.save_research_evidence(
             member,
             field,
-            &Cell::Empty,
+            &Default::default(),
             Cell::Value("bad".into()),
             selection.clone()
         )
         .is_err()
     );
     assert!(lib.research_cells(trial.id, &ids)?.is_empty());
-    lib.save_research_evidence(member, field, &Cell::Empty, n.clone(), selection.clone())?;
+    lib.save_research_evidence(
+        member,
+        field,
+        &Default::default(),
+        n.clone(),
+        selection.clone(),
+    )?;
     let manual = Evidence {
         page: 1,
         printed_page: None,
@@ -101,7 +107,24 @@ fn at03_quoted_value_is_atomic_project_local_and_survives_index_replacement() ->
         bounds: None,
         ..selection.clone()
     };
-    lib.save_research_evidence(member, field, &n, n.clone(), manual.clone())?;
+    let mut stale = Library::new(SqliteStore::open_existing(&path)?);
+    let observed = stale.research_observation(member, field)?;
+    assert_eq!(stale.research_evidence(member)?.len(), 1);
+    lib.save_research_evidence(member, field, &observed, n.clone(), manual.clone())?;
+    assert!(matches!(
+        stale.save_research_evidence(member, field, &observed, n.clone(), manual.clone()),
+        Err(reference_application::ResearchError::Conflict)
+    ));
+    let latest = lib.research_observation(member, field)?;
+    assert_eq!(latest.value, observed.value);
+    assert!(latest.revision > observed.revision);
+    for attempted in [Cell::Value("121".into()), Cell::Empty] {
+        assert!(matches!(
+            stale.set_research_cell(member, field, &observed, attempted),
+            Err(reference_application::ResearchError::Conflict)
+        ));
+        assert_eq!(lib.research_evidence(member)?.len(), 2);
+    }
     assert!(
         lib.research_evidence(&lib.research_rows(other.id, None, 10)?[0].latest)?
             .is_empty()
@@ -139,6 +162,7 @@ fn at03_quoted_value_is_atomic_project_local_and_survives_index_replacement() ->
         );
         let reopened = Library::new(copy);
         assert_eq!(reopened.research_evidence(member)?, confirmed);
+        assert_eq!(reopened.research_observation(member, field)?, latest);
         assert_eq!(
             reopened.research_cells(trial.id, &ids)?[&(member.report, field.id)],
             n
@@ -150,7 +174,7 @@ fn at03_quoted_value_is_atomic_project_local_and_survives_index_replacement() ->
     fs::write(&file, b"%PDF-1.5\nnext\n%%EOF")?;
     assert!(lib.research_evidence(member)?.iter().all(|e| e.stale));
     assert!(
-        lib.save_research_evidence(member, field, &n, Cell::Value("99".into()), manual)
+        lib.save_research_evidence(member, field, &latest, Cell::Value("99".into()), manual)
             .is_err()
     );
     assert_eq!(
@@ -159,7 +183,7 @@ fn at03_quoted_value_is_atomic_project_local_and_survives_index_replacement() ->
     );
     db.remove_attachment(&attachment)?;
     assert_eq!(lib.research_evidence(member)?[0].source, selection);
-    lib.set_research_cell(member, field, &n, Cell::Value("121".into()))?;
+    lib.set_research_cell(member, field, &latest, Cell::Value("121".into()))?;
     assert!(lib.research_evidence(member)?.is_empty());
     Ok(())
 }
@@ -196,8 +220,10 @@ fn manual_managed_source_is_idempotent_and_a_failed_evidence_insert_rolls_back_t
         bounds: None,
     };
     let n = Cell::Value("notes".into());
-    lib.save_research_evidence(member, field, &Cell::Empty, n.clone(), note.clone())?;
-    lib.save_research_evidence(member, field, &n, n.clone(), note.clone())?;
+    lib.save_research_evidence(member, field, &Default::default(), n.clone(), note.clone())?;
+    let latest = lib.research_observation(member, field)?;
+    lib.save_research_evidence(member, field, &latest, n.clone(), note.clone())?;
+    assert_eq!(lib.research_observation(member, field)?, latest);
     assert_eq!(lib.research_evidence(member)?.len(), 1);
     let conn = rusqlite::Connection::open(&path)?;
     conn.execute_batch("CREATE TRIGGER reject_source BEFORE INSERT ON research_evidence BEGIN SELECT RAISE(ABORT,'reject'); END;")?;
@@ -205,7 +231,7 @@ fn manual_managed_source_is_idempotent_and_a_failed_evidence_insert_rolls_back_t
         lib.save_research_evidence(
             member,
             field,
-            &n,
+            &latest,
             Cell::Value("edited".into()),
             note.clone()
         )
@@ -217,9 +243,54 @@ fn manual_managed_source_is_idempotent_and_a_failed_evidence_insert_rolls_back_t
         n
     );
     assert_eq!(lib.research_evidence(member)?[0].source, note);
+    assert_eq!(lib.research_observation(member, field)?, latest);
     fs::write(&attachment.path, b"%PDF-1.5\nnext\n%%EOF")?;
     assert!(lib.research_evidence(member)?[0].stale);
-    lib.set_research_cell(member, field, &n, Cell::Empty)?;
+    lib.set_research_cell(member, field, &latest, Cell::Empty)?;
     assert!(lib.research_evidence(member)?.is_empty());
+    Ok(())
+}
+
+#[test]
+fn clearing_and_recreating_the_same_value_cannot_revive_an_old_edit() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("live");
+    let mut writer = Library::new(SqliteStore::open(&path)?);
+    let [item, _, _] = fixtures()?;
+    writer.register(&item.id, &item.bibliography())?;
+    let report = ReportId::of(&writer.list()?[0].citation_key).ok_or("report")?;
+    let project = writer.start_research_project(
+        ProjectSpec::new("Study", "").ok_or("spec")?,
+        &[report],
+        &[FieldSpec::new("N", FieldKind::Number)],
+        &[],
+    )?;
+    let member = &writer.research_rows(project.id, None, 1)?[0].latest;
+    let field = &writer.research_fields(project.id)?[0];
+    let mut other = Library::new(SqliteStore::open_existing(&path)?);
+    let value = Cell::Value("120".into());
+    let initial = other.research_observation(member, field)?;
+    writer.set_research_cell(member, field, &initial, value.clone())?;
+    let saved = other.research_observation(member, field)?;
+    writer.set_research_cell(member, field, &saved, Cell::Empty)?;
+    let cleared = writer.research_observation(member, field)?;
+    assert_eq!(cleared.value, Cell::Empty);
+    assert!(cleared.revision > saved.revision);
+    assert!(matches!(
+        other.set_research_cell(member, field, &initial, value.clone()),
+        Err(reference_application::ResearchError::Conflict)
+    ));
+    writer.set_research_cell(member, field, &cleared, value.clone())?;
+    let recreated = writer.research_observation(member, field)?;
+    assert_eq!(saved.value, recreated.value);
+    assert!(recreated.revision > cleared.revision);
+    assert!(matches!(
+        other.set_research_cell(member, field, &saved, Cell::Empty),
+        Err(reference_application::ResearchError::Conflict)
+    ));
+    assert_eq!(
+        writer.research_cells(project.id, &[report])?[&(report, field.id)],
+        value
+    );
     Ok(())
 }

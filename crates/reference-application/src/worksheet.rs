@@ -5,7 +5,10 @@ use crate::{
 };
 use reference_domain::{
     research::{ProjectId, ProjectSpec, ReportId, ResearchEvent, ResearchProject},
-    worksheet::{Cell, Cells, Evidence, Field, FieldSpec, SavedEvidence, View, ViewSpec},
+    worksheet::{
+        Cell, Cells, Evidence, Field, FieldSpec, Observation, Revisions, SavedEvidence, View,
+        ViewSpec,
+    },
 };
 
 /// Project-specific storage. All edits must validate the previous state in one transaction.
@@ -38,12 +41,12 @@ pub trait WorksheetStore: ResearchStore {
     ) -> Result<View, ResearchError<Self::Error>>;
     /// Remove only the observed version of a layout.
     fn delete_view(&mut self, previous: &View) -> Result<(), ResearchError<Self::Error>>;
-    /// Fetch observations only for requested active members.
-    fn cells(
+    /// Fetch values and revisions only for requested active members on one snapshot.
+    fn observations(
         &self,
         project: ProjectId,
         reports: &[ReportId],
-    ) -> Result<Cells, ResearchError<Self::Error>>;
+    ) -> Result<(Cells, Revisions), ResearchError<Self::Error>>;
     /// Apply one confirmed label only to empty cells, creating a field if necessary.
     /// A stale member, field or cell must roll back the entire selection.
     fn assign_theme(
@@ -53,13 +56,14 @@ pub trait WorksheetStore: ResearchStore {
         name: &str,
         members: &[ResearchEvent],
         label: &str,
+        revisions: &Revisions,
     ) -> Result<Field, ResearchError<Self::Error>>;
     /// Change one value after checking membership, definition and observed cell.
     fn set_cell(
         &mut self,
         member: &ResearchEvent,
         field: &Field,
-        previous: &Cell,
+        previous: &Observation,
         value: Cell,
     ) -> Result<(), ResearchError<Self::Error>>;
     /// Confirm a source and its typed observation in one transaction.
@@ -67,7 +71,7 @@ pub trait WorksheetStore: ResearchStore {
         &mut self,
         member: &ResearchEvent,
         field: &Field,
-        previous: &Cell,
+        previous: &Observation,
         value: Cell,
         source: Evidence,
     ) -> Result<(), ResearchError<Self::Error>>;
@@ -128,7 +132,26 @@ impl<S: WorksheetStore> Library<S> {
         project: ProjectId,
         reports: &[ReportId],
     ) -> Result<Cells, ResearchError<S::Error>> {
-        self.0.cells(project, reports)
+        self.0
+            .observations(project, reports)
+            .map(|(cells, _)| cells)
+    }
+    /// Read a value and the revision of its evidence together before editing.
+    pub fn research_observation(
+        &self,
+        member: &ResearchEvent,
+        field: &Field,
+    ) -> Result<Observation, ResearchError<S::Error>> {
+        if member.project != field.project {
+            return Err(ResearchError::Conflict);
+        }
+        let (cells, revisions) = self.0.observations(member.project, &[member.report])?;
+        Ok(Observation::read(
+            &cells,
+            &revisions,
+            member.report,
+            field.id,
+        ))
     }
     /// Confirm one user-named group without changing decisions or existing values.
     pub fn assign_theme(
@@ -138,19 +161,26 @@ impl<S: WorksheetStore> Library<S> {
         name: &str,
         members: &[ResearchEvent],
         label: &str,
+        revisions: &Revisions,
     ) -> Result<Field, ResearchError<S::Error>> {
         if members.is_empty() || label.trim().is_empty() {
             return Err(ResearchError::InvalidValue);
         }
-        self.0
-            .assign_theme(project, field, name.trim(), members, label.trim())
+        self.0.assign_theme(
+            project,
+            field,
+            name.trim(),
+            members,
+            label.trim(),
+            revisions,
+        )
     }
     /// Update an observation visible in all views. Pass Empty to clear it.
     pub fn set_research_cell(
         &mut self,
         member: &ResearchEvent,
         field: &Field,
-        previous: &Cell,
+        previous: &Observation,
         value: Cell,
     ) -> Result<(), ResearchError<S::Error>> {
         self.0.set_cell(member, field, previous, value)
@@ -158,11 +188,13 @@ impl<S: WorksheetStore> Library<S> {
 
     /// Confirm a source against the observed field and membership. A changed
     /// value replaces its evidence, an unchanged one can have several sources.
+    /// At the current revision an identical source is a no-op. Every stale
+    /// submission is rejected, including a retry of an earlier confirmation.
     pub fn save_research_evidence(
         &mut self,
         member: &ResearchEvent,
         field: &Field,
-        previous: &Cell,
+        previous: &Observation,
         value: Cell,
         source: Evidence,
     ) -> Result<(), ResearchError<S::Error>> {

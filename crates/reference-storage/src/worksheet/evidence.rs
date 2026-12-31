@@ -8,7 +8,7 @@ use crate::{
 use reference_domain::{
     ReferenceId,
     research::{ReportId, ResearchAction, ResearchEvent},
-    worksheet::{Cell, Evidence, Field, FieldId, SavedEvidence},
+    worksheet::{Cell, Evidence, Field, FieldId, Observation, SavedEvidence},
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use std::collections::HashMap;
@@ -178,7 +178,7 @@ pub(super) fn save(
     store: &mut SqliteStore,
     member: &ResearchEvent,
     field: &Field,
-    previous: &Cell,
+    previous: &Observation,
     value: Cell,
     source: Evidence,
 ) -> Result<()> {

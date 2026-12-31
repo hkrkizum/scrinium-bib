@@ -26,6 +26,7 @@ const SCHEMA_STEPS: &[&str] = &[
     include_str!("review.sql"),
     include_str!("appraisal.sql"),
     include_str!("analysis_views.sql"),
+    include_str!("observation_revisions.sql"),
 ];
 const SCHEMA_VERSION: i32 = SCHEMA_STEPS.len() as i32;
 

@@ -65,7 +65,7 @@ fn at02_layouts_share_values_through_restart_backup_and_deletion() -> TestResult
         rows.iter()
             .zip([Cell::Value("0".into()), Cell::Missing, Cell::NotApplicable])
     {
-        lib.set_research_cell(&row.latest, field, &Cell::Empty, next)?;
+        lib.set_research_cell(&row.latest, field, &Default::default(), next)?;
     }
     let identifier = rows[0].latest.report;
     let values = lib.research_cells(p, &ids)?;
@@ -78,7 +78,7 @@ fn at02_layouts_share_values_through_restart_backup_and_deletion() -> TestResult
     lib.set_research_cell(
         &rows[0].latest,
         field,
-        &Cell::Value("0".into()),
+        &lib.research_observation(&rows[0].latest, field)?,
         Cell::Value("120".into()),
     )?;
     drop(lib);
@@ -120,7 +120,12 @@ fn retyping_never_discards_incompatible_values_including_removed_reports() -> Te
     let field = lib.research_fields(p)?.remove(0);
     let rows = lib.research_rows(p, None, 10)?;
     for (row, raw) in rows.iter().zip(["n=120", "unknown", "12"]) {
-        lib.set_research_cell(&row.latest, &field, &Cell::Empty, Cell::Value(raw.into()))?;
+        lib.set_research_cell(
+            &row.latest,
+            &field,
+            &Default::default(),
+            Cell::Value(raw.into()),
+        )?;
     }
     let previous = lib.research_cells(p, &ids)?;
     let hidden = rows[1].latest.report;
@@ -141,7 +146,7 @@ fn retyping_never_discards_incompatible_values_including_removed_reports() -> Te
         lib.set_research_cell(
             &row.latest,
             &field,
-            &previous[&(row.latest.report, field.id)],
+            &lib.research_observation(&row.latest, &field)?,
             Cell::Missing,
         )?;
     }
@@ -157,7 +162,7 @@ fn retyping_never_discards_incompatible_values_including_removed_reports() -> Te
         lib.set_research_cell(
             &rows[2].latest,
             &converted,
-            &Cell::Value("12".into()),
+            &lib.research_observation(&rows[2].latest, &converted)?,
             Cell::Value("not numeric".into())
         ),
         Err(ResearchError::InvalidValue)
@@ -170,7 +175,7 @@ fn retyping_never_discards_incompatible_values_including_removed_reports() -> Te
         lib.set_research_cell(
             &rows[0].latest,
             &field,
-            &Cell::Missing,
+            &lib.research_observation(&rows[0].latest, &field)?,
             Cell::Value("10".into())
         ),
         Err(ResearchError::Conflict)
@@ -261,29 +266,39 @@ fn template_initialization_and_view_writes_are_atomic_and_project_scoped() -> Te
     let row = lib.research_rows(first, None, 1)?.remove(0);
     let value = Cell::Value(ids[1].citation_id());
     assert!(
-        lib.set_research_cell(&foreign_row.latest, &new, &Cell::Empty, value.clone())
-            .is_err()
+        lib.set_research_cell(
+            &foreign_row.latest,
+            &new,
+            &Default::default(),
+            value.clone()
+        )
+        .is_err()
     );
     assert!(
         lib.set_research_cell(
             &row.latest,
             &new,
-            &Cell::Empty,
+            &Default::default(),
             Cell::Value(ReportId([42; 16]).citation_id())
         )
         .is_err()
     );
-    lib.set_research_cell(&row.latest, &new, &Cell::Empty, value.clone())?;
+    lib.set_research_cell(&row.latest, &new, &Default::default(), value.clone())?;
     assert!(matches!(
-        lib.set_research_cell(&row.latest, &new, &Cell::Empty, Cell::Missing),
+        lib.set_research_cell(&row.latest, &new, &Default::default(), Cell::Missing),
         Err(ResearchError::Conflict)
     ));
     assert!(lib.research_cells(second, &ids)?.is_empty());
-    lib.set_research_cell(&row.latest, &new, &value, Cell::Empty)?;
+    lib.set_research_cell(
+        &row.latest,
+        &new,
+        &lib.research_observation(&row.latest, &new)?,
+        Cell::Empty,
+    )?;
     assert!(lib.research_cells(first, &ids)?.is_empty());
     lib.remove_report(&row.latest)?;
     assert!(
-        lib.set_research_cell(&row.latest, &new, &Cell::Empty, Cell::Missing)
+        lib.set_research_cell(&row.latest, &new, &Default::default(), Cell::Missing)
             .is_err()
     );
     Ok(())
@@ -305,9 +320,13 @@ fn explicit_theme_confirmation_is_atomic_and_respects_cells_and_decisions() -> T
         .id;
     let rows = lib.research_rows(id, None, 20)?;
     let members: Vec<_> = rows.iter().map(|r| r.latest.clone()).collect();
-    assert!(lib.assign_theme(id, None, "Topic", &members, " ").is_err());
+    let revisions = Default::default();
+    assert!(
+        lib.assign_theme(id, None, "Topic", &members, " ", &revisions)
+            .is_err()
+    );
     assert!(lib.research_fields(id)?.is_empty());
-    let field = lib.assign_theme(id, None, "Topic", &members[1..], "Exercise")?;
+    let field = lib.assign_theme(id, None, "Topic", &members[1..], "Exercise", &revisions)?;
     assert!(
         lib.research_views(id)?[0]
             .spec
@@ -315,7 +334,7 @@ fn explicit_theme_confirmation_is_atomic_and_respects_cells_and_decisions() -> T
             .contains(&(Column::Field(field.id), 160))
     );
     assert!(
-        lib.assign_theme(id, Some(&field), "Topic", &members, "Sleep")
+        lib.assign_theme(id, Some(&field), "Topic", &members, "Sleep", &revisions)
             .is_err()
     );
     let values = lib.research_cells(id, &ids)?;
@@ -325,16 +344,30 @@ fn explicit_theme_confirmation_is_atomic_and_respects_cells_and_decisions() -> T
         Cell::Value("Exercise".into())
     );
     assert_eq!(lib.research_rows(id, None, 20)?, rows);
-    lib.assign_theme(id, Some(&field), "Topic", &members[..1], "Sleep")?;
+    lib.assign_theme(
+        id,
+        Some(&field),
+        "Topic",
+        &members[..1],
+        "Sleep",
+        &revisions,
+    )?;
     lib.set_research_cell(
         &members[0],
         &field,
-        &Cell::Value("Sleep".into()),
+        &lib.research_observation(&members[0], &field)?,
         Cell::Missing,
     )?;
     assert!(
-        lib.assign_theme(id, Some(&field), "Topic", &members[..1], "Override")
-            .is_err()
+        lib.assign_theme(
+            id,
+            Some(&field),
+            "Topic",
+            &members[..1],
+            "Override",
+            &revisions
+        )
+        .is_err()
     );
     assert!(
         lib.assign_theme(
@@ -342,10 +375,41 @@ fn explicit_theme_confirmation_is_atomic_and_respects_cells_and_decisions() -> T
             None,
             "New",
             &[members[0].clone(), members[0].clone()],
-            "X"
+            "X",
+            &revisions,
         )
         .is_err()
     );
+    let member = &members[0];
+    lib.set_research_cell(
+        member,
+        &field,
+        &lib.research_observation(member, &field)?,
+        Cell::Empty,
+    )?;
+    assert!(matches!(
+        lib.assign_theme(
+            id,
+            Some(&field),
+            "Topic",
+            &members[..1],
+            "Override",
+            &revisions
+        ),
+        Err(ResearchError::Conflict)
+    ));
+    let observed = lib.research_observation(member, &field)?;
+    let revisions = [((member.report, field.id), observed.revision)]
+        .into_iter()
+        .collect();
+    lib.assign_theme(
+        id,
+        Some(&field),
+        "Topic",
+        &members[..1],
+        "Confirmed",
+        &revisions,
+    )?;
     assert_eq!(lib.research_fields(id)?, [field]);
     Ok(())
 }

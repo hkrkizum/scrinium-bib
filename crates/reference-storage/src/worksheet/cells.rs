@@ -6,25 +6,32 @@ use crate::{
 };
 use reference_domain::{
     research::{ResearchAction, ResearchEvent},
-    worksheet::{Cell, Field},
+    worksheet::{Cell, Field, Observation},
 };
 use rusqlite::{Row, Transaction};
-pub(super) fn cell(row: &Row<'_>) -> Result<Cell> {
-    let state: String = row.get("state").map_err(storage)?;
+pub(super) fn observation(row: &Row<'_>) -> Result<Observation> {
+    let revision = row.get("revision").map_err(storage)?;
+    let Some(state) = row.get::<_, Option<String>>("state").map_err(storage)? else {
+        return Ok(Observation {
+            value: Cell::Empty,
+            revision,
+        });
+    };
     let raw: Option<String> = row.get("raw").map_err(storage)?;
-    match (state.as_str(), raw) {
-        ("missing", None) => Ok(Cell::Missing),
-        ("na", None) => Ok(Cell::NotApplicable),
-        ("value", Some(s)) => Ok(Cell::Value(s)),
-        _ => Err(storage(StorageError::InvalidField("research value"))),
-    }
+    let value = match (state.as_str(), raw) {
+        ("missing", None) => Cell::Missing,
+        ("na", None) => Cell::NotApplicable,
+        ("value", Some(s)) => Cell::Value(s),
+        _ => return Err(storage(StorageError::InvalidField("research value"))),
+    };
+    Ok(Observation { value, revision })
 }
 
 pub(super) fn update(
     tx: &Transaction<'_>,
     member: &ResearchEvent,
     field: &Field,
-    previous: &Cell,
+    previous: &Observation,
     value: Cell,
 ) -> Result<()> {
     let (project, report) = (member.project, member.report);
@@ -40,14 +47,15 @@ pub(super) fn update(
     let actual = {
         let mut sql = tx
             .prepare_cached(
-                "SELECT state,raw FROM research_cells
-             WHERE project_id=?1 AND token=?2 AND field_id=?3",
+                "SELECT revision,state,raw FROM research_observation_revisions
+                 LEFT JOIN research_cells USING(project_id,token,field_id)
+                 WHERE project_id=?1 AND token=?2 AND field_id=?3",
             )
             .map_err(storage)?;
         let mut rows = sql.query(key).map_err(storage)?;
         rows.next()
             .map_err(storage)?
-            .map(cell)
+            .map(observation)
             .transpose()?
             .unwrap_or_default()
     };

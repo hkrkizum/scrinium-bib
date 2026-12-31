@@ -6,7 +6,7 @@ use reference_storage::SqliteStore;
 use rusqlite::Connection;
 
 const APP_ID: i32 = i32::from_be_bytes(*b"SBIB");
-const CURRENT_VERSION: i32 = 16;
+const CURRENT_VERSION: i32 = 17;
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 fn version(db: &Connection) -> rusqlite::Result<i32> {
@@ -793,6 +793,7 @@ fn v9_full_archive_restores_offline_and_enrolls_the_original_report_with_its_pdf
         "DROP TABLE research_appraisal_sources; DROP TABLE research_appraisals;
          DROP TABLE review_decisions; DROP TABLE review_records; DROP TABLE review_batches;
          DROP TABLE research_evidence; DROP TABLE pdf_fts; DROP TABLE pdf_pages; DROP TABLE pdf_index;
+         DROP TABLE research_observation_revisions;
          DROP TABLE research_views; DROP TABLE research_cells; DROP TABLE research_fields;
          DROP TABLE research_events; DROP TABLE research_projects; PRAGMA user_version=9;",
     )?;
@@ -969,6 +970,59 @@ fn v15_preserves_existing_layouts_and_does_not_reuse_deleted_ids() -> TestResult
         old.query_row("SELECT COUNT(*) FROM research_views", [], |r| r
             .get::<_, i64>(0))?,
         1
+    );
+    Ok(())
+}
+
+#[test]
+fn v16_versions_existing_observations_without_losing_their_sources() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("research");
+    let db = version_nine(&path)?;
+    for step in [
+        include_str!("../src/research.sql"),
+        include_str!("../src/worksheet.sql"),
+        include_str!("../src/pdf_index.sql"),
+        include_str!("../src/evidence.sql"),
+        include_str!("../src/review.sql"),
+        include_str!("../src/appraisal.sql"),
+        include_str!("../src/analysis_views.sql"),
+    ] {
+        db.execute_batch(step)?;
+    }
+    db.execute_batch(
+        "PRAGMA user_version=16;
+         INSERT INTO research_projects(name,objective) VALUES('Study','');
+         INSERT INTO research_events(project_id,token,action,note)
+           SELECT id,token,'join','' FROM research_projects,citation_ids;
+         INSERT INTO research_fields(project_id,name,kind,unit,choices,description,position,hidden)
+           SELECT id,'N','number','','[]','',0,0 FROM research_projects;
+         INSERT INTO research_cells SELECT project_id,token,id,'value','120'
+           FROM research_fields,citation_ids;
+         INSERT INTO research_evidence(project_id,token,field_id,attachment_id,name,digest,revision,page,quote)
+           SELECT project_id,token,field_id,1,'missing.pdf',lower(hex(zeroblob(32))),1,2,''
+           FROM research_cells;",
+    )?;
+    drop(db);
+    let lib = Library::new(SqliteStore::open_existing(&path)?);
+    let id = lib.research_projects()?[0].id;
+    let member = &lib.research_rows(id, None, 1)?[0].latest;
+    assert_eq!(lib.research_evidence(member)?[0].source.page, 2);
+    let db = Connection::open(&path)?;
+    assert_eq!(
+        db.query_row(
+            "SELECT revision FROM research_observation_revisions",
+            [],
+            |r| r.get::<_, i64>(0)
+        )?,
+        1
+    );
+    assert_eq!(version(&db)?, CURRENT_VERSION);
+    let old = Connection::open(dir.path().join("research.v16.sqlite3"))?;
+    assert_eq!(version(&old)?, 16);
+    assert!(
+        old.prepare("SELECT 1 FROM research_observation_revisions")
+            .is_err()
     );
     Ok(())
 }
