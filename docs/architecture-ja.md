@@ -76,6 +76,10 @@ DOI と解決先 URL の不一致は[共通のリンク判定](../crates/referen
 
 [スキーマ 13](../crates/reference-storage/src/evidence.sql) では，確認した根拠をセルの子として保持します。[保存処理](../crates/reference-storage/src/worksheet/evidence.rs) は所属，値，項目，添付の所有者と版を照合します。根拠は全文索引の再構築や添付の削除から独立しています。
 
+[スキーマ 14](../crates/reference-storage/src/review.sql) は検索回とそのレコード，全文判定を保持します。[ReviewStore](../crates/reference-application/src/review.rs) が固定 ID の出現順と一次判定の版を確認します。[集計規則](../crates/reference-domain/src/review.rs) は採用報告と研究を区別し，各件数に対応する ID を返します。PRISMA 集計と出版年等の分布は[同じ画面](../crates/scrinium-bib/src/ui/research/dashboard.rs)から確認できます。分布にだけビューの絞り込みを適用します。
+
+[スキーマ 15](../crates/reference-storage/src/appraisal.sql) は同じ報告に反復測定と領域ごとのバイアス評価を保存します。[AppraisalStore](../crates/reference-application/src/appraisal.rs) は個々の記録の版と研究への参加を確認し，採用した根拠の写しを抽出項目の編集や索引の再作成から保護します。
+
 [研究の開発計画](internal/research-plan-ja.md)にある分析用 DB と埋め込みモデルは技術検証の対象です。製品のビルドや研究記録の復元に実験用の依存関係は必要ありません。
 
 ## 整形とファイル出力の境界

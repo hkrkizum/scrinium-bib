@@ -6,7 +6,7 @@
 
 - [要求仕様書 草案 1.0](research-requirements-ja.md) · [現行実装との対応と開発計画](research-plan-ja.md)
 - [最初の実装と検証結果](research-results-ja.md) · [DB と復旧](research-db-ja.md) · [PDF の原文と位置](research-pdf-ja.md) · [日英検索と CPU 推論](research-search-ja.md)
-- [段階 1B・1C の実装と試験](research-1bc-results-ja.md) · [段階 2 の PDF 全文索引と根拠の確認](research-2-results-ja.md) · [研究プロジェクトの操作](../research-ja.md)
+- [段階 1B・1C の実装と試験](research-1bc-results-ja.md) · [段階 2 の PDF 全文索引と根拠の確認](research-2-results-ja.md) · [段階 3 の二段階選別と PRISMA](research-3-results-ja.md) · [研究プロジェクトの操作](../research-ja.md)
 - [公開論文 150 件の選定](research-oa-ja.md) · [実験用ライブラリ](research-oa-library-ja.md) · [SPECTER2・E5・従来手法の比較](research-specter-ja.md) · [E5 の大きさ・精度と BM25 の追加比較](research-e5-ja.md)
 
 ## v0.12.x の開発
