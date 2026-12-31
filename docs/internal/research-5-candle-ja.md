@@ -47,3 +47,48 @@ ONNX Runtime は実行エンジンで，モデルの提供元は intfloat。以�
 - 現行の推論境界に，アプリ自身の子プロセスを起動する実装を追加する。モデルファイルは検証したローカルデータのみを許可する。任意コードの実行は認めない。
 - FP32 の重みだけで約 449 MiB を要する。起動時のコピー，連続処理，解放後の RSS，入力待ち，CPU スレッド制限を比較する。base，カスタム ONNX，既存 INT8 は別々に採否を決める。
 - 埋め込みのキーにエンジン・形式・規則の版を含める。切替前の索引を維持したまま再構築し，途中取消と復旧を試験する。利用ライセンスを再確認し，依存一覧とアプリ内の表示を更新する。
+
+## 再現用の最小構成
+
+独立した Rust 2024 のプロジェクトで，次の依存を設定する。検証時のコードは入力ファイルのパスと体裁を整えて掲載した。作業ディレクトリに照合済みの 3 ファイルを置き，標準入力に `query: sleep quality` など接頭辞を含む 1 行を渡す。出力の 1 要素目がトークン ID，2 要素目が埋め込みとなる。製品の依存には追加しない。
+
+```toml
+[dependencies]
+candle-core = "=0.9.2"
+candle-nn = "=0.9.2"
+candle-transformers = "=0.9.2"
+tokenizers = { version = "=0.22.2", default-features = false, features = ["fancy-regex"] }
+serde_json = "1"
+```
+
+```rust
+#![forbid(unsafe_code)]
+use candle_core::{DType, Device, Tensor};
+use candle_nn::VarBuilder;
+use candle_transformers::models::bert::{BertModel, Config};
+
+fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let config: Config = serde_json::from_slice(&std::fs::read("config.json")?)?;
+    let device = &Device::Cpu;
+    let mut tokenizer = tokenizers::Tokenizer::from_file("tokenizer.json")?;
+    tokenizer.with_padding(None);
+    tokenizer.with_truncation(Some(tokenizers::TruncationParams {
+        max_length: 512,
+        ..Default::default()
+    }))?;
+    let weights = std::fs::read("model.safetensors")?;
+    let vb = VarBuilder::from_buffered_safetensors(weights, DType::F32, device)?;
+    let model = BertModel::load(vb, &config)?;
+    for line in std::io::stdin().lines() {
+        let enc = tokenizer.encode(line?, true)?;
+        let tokens = Tensor::new(enc.get_ids(), device)?.unsqueeze(0)?;
+        let masks = Tensor::new(enc.get_attention_mask(), device)?.unsqueeze(0)?;
+        let hidden = model.forward(&tokens, &tokens.zeros_like()?, Some(&masks))?;
+        let row = hidden.squeeze(0)?.mean(0)?;
+        let vector = row.broadcast_div(&row.sqr()?.sum_all()?.sqrt()?)?.to_vec1::<f32>()?;
+        assert_eq!(vector.len(), 384);
+        println!("{}", serde_json::json!([enc.get_ids(), vector]));
+    }
+    Ok(())
+}
+```

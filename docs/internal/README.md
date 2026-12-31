@@ -10,7 +10,7 @@
 - [段階 4 の検索・推薦の実装と試験](research-4-results-ja.md) · [ローカル ONNX モデルの設定と推論試験](research-4-onnx-ja.md)
 - [段階 5 の文献マップ，関係の表示と選別支援](research-5-results-ja.md) · [公開論文でのテーマ分類と優先順位の評価](research-5-evaluation-ja.md)
 - [段階 5 終了時の設計レビュー](research-5-architecture-review-ja.md) · [段階 6 に進む前の修正計画](research-5-repair-plan-ja.md)
-- [段階 5 の設計と性能のレビュー](research-5-performance-ja.md) · [5A〜5H の実装計画](research-5-maturity-plan-ja.md) · [Candle と Rust 版 tokenizers の試験](research-5-candle-ja.md)
+- [段階 5 の設計と性能のレビュー](research-5-performance-ja.md) · [5A〜5H の実装計画](research-5-maturity-plan-ja.md) · [5A〜5F の実装結果と性能比較](research-5-maturity-results-ja.md) · [Candle と Rust 版 tokenizers の試験](research-5-candle-ja.md)
 - [公開論文 150 件の選定](research-oa-ja.md) · [実験用ライブラリ](research-oa-library-ja.md) · [SPECTER2・E5・従来手法の比較](research-specter-ja.md) · [E5 の大きさ・精度と BM25 の追加比較](research-e5-ja.md)
 
 ## v0.12.x の開発
