@@ -20,6 +20,7 @@ class HtmlCitations(HTMLParser):
     def __init__(self):
         super().__init__()
         self.citations = []
+        self.text = []
         self.entries = []
         self.entry = None
 
@@ -38,6 +39,7 @@ class HtmlCitations(HTMLParser):
             self.entry = None
 
     def handle_data(self, data):
+        self.text.append(data)
         if "@study2024" in data or "@group2025" in data:
             raise AssertionError("Unresolved HTML citation")
         if self.entry is not None:
@@ -191,15 +193,17 @@ def check_public_labels(renderer, directory, env, pandoc):
             page = HtmlCitations()
             page.feed(raw)
             page.close()
+            visible = "".join(page.text)
             links, entries = page.citations, page.entries
         else:
             with ZipFile(output) as archive:
                 raw = archive.read("word/document.xml").decode()
+            visible = "".join(ElementTree.fromstring(raw).itertext())
             titles = {row["id"]: row["title"] for row in rows}
             links, entries = docx_citations(output, titles)
         if links != [[first], [first], [second]] or len(entries) != 2:
             raise AssertionError(f"Unexpected {fmt} targets: {links}, {entries}")
-        if ja in raw or "Yamada-2026" in raw or "42" not in raw:
+        if ja in raw or "Yamada-2026" in raw or "42" not in visible:
             raise AssertionError(f"Label leak or missing page in {fmt}")
         print(f"public/{fmt}: 3 citations, 2 permanent IDs")
 

@@ -187,6 +187,7 @@ def exercise_repair(parent):
             cedar = register(desktop, "Original", "cedar")
         with desktop.start(path=desktop.db):
             select(cedar)
+            toolbar = desktop.toolbar_background()
             desktop.key("ctrl+shift+n")
             desktop.wait("new project dialog", lambda: text(514, 414, 222))
             desktop.type("Repair")
@@ -194,6 +195,10 @@ def exercise_repair(parent):
             desktop.copy(str(target))
             desktop.key("ctrl+a", "ctrl+v", "Return")
             desktop.wait("new project file", target.is_file)
+            desktop.wait(
+                "project creation finished",
+                lambda: desktop.toolbar_background() == toolbar,
+            )
             select(cedar)
             desktop.key("ctrl+shift+c")
             desktop.wait(

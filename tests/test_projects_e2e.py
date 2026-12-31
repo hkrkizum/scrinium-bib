@@ -32,6 +32,7 @@ def exercise_projects(desktop, ridge, forest):
 
     with desktop.start(path=desktop.db):
         first_row()
+        toolbar = desktop.toolbar_background()
         desktop.key("ctrl+shift+n")
         desktop.wait(
             "project name and file inputs",
@@ -42,6 +43,12 @@ def exercise_projects(desktop, ridge, forest):
         desktop.copy(str(target))
         desktop.key("ctrl+a", "ctrl+v", "Return")
         desktop.wait("new project bibliography", target.is_file)
+        # Disk publication precedes the UI result. Do not send search or copy
+        # commands into a project dialog that is still closing.
+        desktop.wait(
+            "new project dialog dismissed",
+            lambda: desktop.toolbar_background() == toolbar,
+        )
         first_row()
         expect_references()  # Plain key copies must leave the project alone.
 
