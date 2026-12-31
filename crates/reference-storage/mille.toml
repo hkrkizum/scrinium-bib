@@ -352,3 +352,11 @@ external_allow  = ["reference_application", "reference_domain", "rusqlite"]
 external_mode   = "opt-in"
 name            = "review"
 paths           = ["src/review.rs"]
+
+[[layers]]
+allow           = ["attachments", "pdf_index", "research", "store", "worksheet"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_application", "reference_domain", "rusqlite"]
+external_mode   = "opt-in"
+name            = "appraisal"
+paths           = ["src/appraisal.rs"]

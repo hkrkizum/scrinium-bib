@@ -6,7 +6,7 @@ use reference_storage::SqliteStore;
 use rusqlite::Connection;
 
 const APP_ID: i32 = i32::from_be_bytes(*b"SBIB");
-const CURRENT_VERSION: i32 = 14;
+const CURRENT_VERSION: i32 = 15;
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
 fn version(db: &Connection) -> rusqlite::Result<i32> {
@@ -790,7 +790,8 @@ fn v9_full_archive_restores_offline_and_enrolls_the_original_report_with_its_pdf
     // Opening a writer installs the current schema. Restore the fixture's v9 schema before
     // capture, keeping the actual managed copy, digest and backup lineage.
     Connection::open(&path)?.execute_batch(
-        "DROP TABLE review_decisions; DROP TABLE review_records; DROP TABLE review_batches;
+        "DROP TABLE research_appraisal_sources; DROP TABLE research_appraisals;
+         DROP TABLE review_decisions; DROP TABLE review_records; DROP TABLE review_batches;
          DROP TABLE research_evidence; DROP TABLE pdf_fts; DROP TABLE pdf_pages; DROP TABLE pdf_index;
          DROP TABLE research_views; DROP TABLE research_cells; DROP TABLE research_fields;
          DROP TABLE research_events; DROP TABLE research_projects; PRAGMA user_version=9;",

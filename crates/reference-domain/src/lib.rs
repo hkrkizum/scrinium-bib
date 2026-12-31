@@ -1,5 +1,6 @@
 //! Domain rules shared by the desktop and CLI, independent of GUI, COM and storage.
 
+pub mod appraisal;
 pub mod citation_sites;
 mod kind;
 pub mod public_link;

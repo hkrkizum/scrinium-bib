@@ -21,6 +21,7 @@ paths           = ["src/labels.rs"]
 
 [[layers]]
 allow = [
+  "appraisal",
   "labels",
   "library",
   "research",
@@ -108,3 +109,11 @@ external_allow  = ["reference_domain"]
 external_mode   = "opt-in"
 name            = "review"
 paths           = ["src/review.rs"]
+
+[[layers]]
+allow           = ["library", "research"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain"]
+external_mode   = "opt-in"
+name            = "appraisal"
+paths           = ["src/appraisal.rs"]

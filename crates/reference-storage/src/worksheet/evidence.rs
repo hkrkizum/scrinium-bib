@@ -13,7 +13,7 @@ use reference_domain::{
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use std::collections::HashMap;
 
-fn owner(db: &Connection, report: ReportId) -> Result<ReferenceId> {
+pub(crate) fn owner(db: &Connection, report: ReportId) -> Result<ReferenceId> {
     require_active(db, report)?;
     db.query_row(
         "SELECT work_id FROM citation_ids WHERE token=?1",
@@ -25,7 +25,7 @@ fn owner(db: &Connection, report: ReportId) -> Result<ReferenceId> {
 
 // A viewer selection may precede the background index. When the projection
 // exists, an exact physical page and raw quote must match it.
-fn matches_page(db: &Connection, source: &Evidence) -> Result<bool> {
+pub(crate) fn matches_page(db: &Connection, source: &Evidence) -> Result<bool> {
     let mut sql = db
         .prepare_cached(
             "SELECT i.pages,p.raw FROM pdf_index i
@@ -62,7 +62,7 @@ fn matches_page(db: &Connection, source: &Evidence) -> Result<bool> {
     }))
 }
 
-fn read(row: &Row<'_>) -> Result<(SavedEvidence, i64)> {
+pub(crate) fn read(row: &Row<'_>) -> Result<(SavedEvidence, i64)> {
     let invalid = || storage(StorageError::InvalidField("PDF evidence"));
     let start = row.get::<_, Option<u32>>("start").map_err(storage)?;
     let stop = row.get::<_, Option<u32>>("stop").map_err(storage)?;
@@ -97,6 +97,30 @@ fn read(row: &Row<'_>) -> Result<(SavedEvidence, i64)> {
     ))
 }
 
+// Live worksheet entries and independent snapshots share the same rules for
+// malformed coordinates, out-of-date rendering and changed files.
+pub(crate) fn checked_row(
+    db: &Connection,
+    row: &Row<'_>,
+    work: ReferenceId,
+    files: &mut HashMap<i64, Option<String>>,
+) -> Result<SavedEvidence> {
+    let (mut saved, revision) = read(row)?;
+    let id = saved.source.attachment_id;
+    // Unavailable or inaccessible files leave their original quotes
+    // intact but must not produce a navigable link.
+    let digest = files.entry(id).or_insert_with(|| {
+        attachments::load(db, id)
+            .ok()
+            .filter(|a| a.work_id == work)
+            .and_then(|a| fingerprint(&a).ok())
+    });
+    saved.stale = revision != REVISION
+        || digest.as_ref() != Some(&saved.source.sha256)
+        || !matches_page(db, &saved.source)?;
+    Ok(saved)
+}
+
 pub(super) fn list(store: &SqliteStore, member: &ResearchEvent) -> Result<Vec<SavedEvidence>> {
     let db = store.db.unchecked_transaction().map_err(storage)?;
     let work = owner(&db, member.report)?;
@@ -116,36 +140,23 @@ pub(super) fn list(store: &SqliteStore, member: &ResearchEvent) -> Result<Vec<Sa
     let mut result = Vec::new();
     let mut files = HashMap::new();
     while let Some(row) = rows.next().map_err(storage)? {
-        let (mut saved, revision) = read(row)?;
-        let id = saved.source.attachment_id;
-        // Unavailable or inaccessible files leave their original quotes
-        // intact but must not produce a navigable link.
-        let digest = files.entry(id).or_insert_with(|| {
-            attachments::load(&db, id)
-                .ok()
-                .filter(|a| a.work_id == work)
-                .and_then(|a| fingerprint(&a).ok())
-        });
-        saved.stale = revision != REVISION
-            || digest.as_ref() != Some(&saved.source.sha256)
-            || !matches_page(&db, &saved.source)?;
-        result.push(saved);
+        result.push(checked_row(&db, row, work, &mut files)?);
     }
     Ok(result)
 }
 
-type Stamp = (std::path::PathBuf, u64, Option<std::time::SystemTime>);
+pub(crate) type Stamp = (std::path::PathBuf, u64, Option<std::time::SystemTime>);
 
 // Recheck after acquiring the writer and again before committing. A file
 // may be replaced while hashing, waiting for the lock or saving a note.
-fn require_stamp(path: &std::path::Path, observed: &Stamp) -> Result<()> {
+pub(crate) fn require_stamp(path: &std::path::Path, observed: &Stamp) -> Result<()> {
     if &attachments::source_stamp(path).map_err(storage)? != observed {
         return Err(Error::Conflict);
     }
     Ok(())
 }
 
-fn verify_source(
+pub(crate) fn verify_source(
     store: &SqliteStore,
     member: &ResearchEvent,
     source: &Evidence,

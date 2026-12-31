@@ -2,6 +2,7 @@
 
 /// Validate advanced search expressions and exchange editable conditions.
 pub mod advanced;
+mod appraisal;
 mod attachments;
 mod backup;
 mod connection;

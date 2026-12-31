@@ -1,6 +1,6 @@
 //! SQLite adapter for template creation, project-specific observations and layouts.
 mod cells;
-mod evidence;
+pub(crate) mod evidence;
 mod fields;
 mod views;
 

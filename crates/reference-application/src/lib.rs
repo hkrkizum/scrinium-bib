@@ -1,5 +1,6 @@
 //! Registration, editing, classification, trash and search use cases.
 
+mod appraisal;
 pub mod identifiers;
 mod labels;
 mod library;
@@ -12,6 +13,7 @@ mod trash;
 mod viewport;
 mod worksheet;
 
+pub use crate::appraisal::AppraisalStore;
 pub use crate::labels::{LabelError, LabelStore};
 pub use crate::library::{
     EditError, EditOutcome, Library, ReferenceEditor, ReferenceStore, RegistrationError,
