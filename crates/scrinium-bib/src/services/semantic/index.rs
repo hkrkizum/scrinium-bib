@@ -116,9 +116,10 @@ pub(crate) struct Features {
 
 // Analysis never starts a worker or silently combines lexical and neural
 // coordinates. Reuse the search generation only for an exact input match.
-pub(crate) fn cached_features(
+pub(super) fn cached_features_while(
     path: &Path,
     papers: &[reference_domain::Reference],
+    stopped: &dyn Fn() -> bool,
 ) -> Result<Option<Features>, String> {
     let Some(model) = active(path)? else {
         return Ok(None);
@@ -127,6 +128,9 @@ pub(crate) fn cached_features(
     let cache = Cache::open(path).map_err(|e| e.to_string())?;
     let mut rows = Vec::with_capacity(papers.len());
     for paper in papers {
+        if stopped() {
+            return Err("Stopped".into());
+        }
         let key = format!("search:paper:{}", paper.id.0);
         let stamp = digest(corpus::brief(paper).as_bytes());
         let row = cache

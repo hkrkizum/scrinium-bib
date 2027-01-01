@@ -611,7 +611,7 @@ mod tests {
     }
 
     #[test]
-    fn verified_search_passes() -> Test {
+    fn perf_q03_pdf_analysis() -> Test {
         use reference_storage::{AttachmentMode, AttachmentRole, SqliteStore};
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("papers");
@@ -672,12 +672,14 @@ mod tests {
         })?;
         assert!(replaced.hits.is_empty());
         assert_ne!(replaced.files[0].sha256, first.hits[0].sha256);
+        let runs = super::super::analysis::plot_cycles(&path)?;
         println!(
-            "\nPERF_Q03 {}",
-            serde_json::json!({
-                "hashes":after.0-before.0, "pdf_bytes":after.1-before.1,
-                "literal_hashes":counts[0],"bm25_hit_hashes":counts[1],"bm25_miss_hashes":counts[2],
-            })
+            "\nPERF_Q03 {{\"analysis_runs\":{runs},\"view_cycles\":3,\"hashes\":{},\"pdf_bytes\":{},\"literal_hashes\":{},\"bm25_hit_hashes\":{},\"bm25_miss_hashes\":{}}}",
+            after.0 - before.0,
+            after.1 - before.1,
+            counts[0],
+            counts[1],
+            counts[2]
         );
         Ok(())
     }

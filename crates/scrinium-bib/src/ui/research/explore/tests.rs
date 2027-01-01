@@ -1,5 +1,5 @@
 use super::*;
-use reference_domain::analysis::Point;
+use reference_domain::analysis::{Point, connections};
 
 #[test]
 fn a_priority_export_cannot_rank_an_undecided_hold_or_inject_a_formula() {

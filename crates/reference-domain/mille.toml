@@ -84,7 +84,7 @@ name            = "appraisal"
 paths           = ["src/appraisal.rs"]
 
 [[layers]]
-allow           = ["discovery"]
+allow           = ["discovery", "project", "research", "root", "worksheet"]
 dependency_mode = "opt-in"
 external_allow  = []
 external_mode   = "opt-in"

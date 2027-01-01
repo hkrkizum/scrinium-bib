@@ -18,7 +18,6 @@ mod tests;
 use self::{corpus::Item, engine::Encoder, index::Session};
 pub(crate) use self::{
     corpus::{Corpus, brief},
-    index::cached_features,
     index::{
         Change, Cleanup, Probe, Settings, active, change, generation, inspect, install, prepare,
     },
@@ -621,4 +620,12 @@ fn run_with<'a, E: Encoder>(
         fallback,
         reused,
     })
+}
+
+#[cfg(test)]
+fn cached_features(
+    path: &Path,
+    papers: &[reference_domain::Reference],
+) -> Result<Option<index::Features>, String> {
+    index::cached_features_while(path, papers, &|| false)
 }

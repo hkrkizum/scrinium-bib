@@ -131,7 +131,12 @@ impl Desk {
         if selected.is_empty() || label.is_empty() || (a.target.is_none() && name.is_empty()) {
             return self.fail(t("invalid"), cx);
         }
-        let Some((ScopeStamp::Visible(source), model)) = &self.atlas.source else {
+        let Some((ScopeStamp::Visible(source), model)) = self
+            .atlas
+            .source
+            .as_ref()
+            .map(|(scope, model)| (scope.as_ref(), model))
+        else {
             return self.fail(t("stale"), cx);
         };
         self.run(

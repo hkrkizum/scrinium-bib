@@ -1,7 +1,13 @@
 //! Reproducible exploration of one scoped set of papers. A result always
 //! refers to its input row; clustering never changes a screening decision.
 
-use crate::discovery::{fold, tokenize};
+use crate::{
+    ReferenceId,
+    discovery::{fold, tokenize},
+    project::ResearchSnapshot,
+    research::{Decision, ResearchAction, ResearchRow},
+    worksheet::{Cell, FieldKind},
+};
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -34,12 +40,78 @@ pub struct Point {
     pub priority: Option<f32>,
 }
 
+/// Translate only the current screening decision to a training label.
+pub fn label(row: &ResearchRow) -> Label {
+    match &row.latest.action {
+        ResearchAction::Screened(a) => match a.decision() {
+            Decision::Include => Label::Include,
+            Decision::Exclude => Label::Exclude,
+            Decision::Hold => Label::Hold,
+        },
+        ResearchAction::Joined => Label::Unreviewed,
+        ResearchAction::Removed => Label::Hold,
+    }
+}
+
+/// Explicit links only, restricted to visible columns and reports in the scope.
+pub fn connections(
+    book: &ResearchSnapshot,
+    rows: &[ResearchRow],
+) -> Vec<(ReferenceId, ReferenceId, String)> {
+    let targets = rows
+        .iter()
+        .map(|r| (r.latest.report.citation_id(), r.work))
+        .collect::<HashMap<_, _>>();
+    let mut links = Vec::new();
+    for f in book
+        .fields
+        .iter()
+        .filter(|f| !f.spec.hidden && f.spec.kind == FieldKind::Reference)
+    {
+        for row in rows {
+            if let Some(Cell::Value(id)) = book.cells.get(&(row.latest.report, f.id))
+                && let Some(&to) = targets.get(id)
+            {
+                links.push((row.work, to, f.spec.name.clone()));
+            }
+        }
+    }
+    links
+}
+
+/// A proposed theme cannot replace a human observation.
+pub fn eligible(value: Option<&Cell>) -> bool {
+    matches!(value, None | Some(Cell::Empty))
+}
+
+/// Ranking of unreviewed reports with a usable score, highest first.
+pub fn priority(points: &[Point]) -> Vec<usize> {
+    let mut ranked = points
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| p.priority.map(|s| (i, s)))
+        .collect::<Vec<_>>();
+    ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
+    ranked.into_iter().map(|(i, _)| i).collect()
+}
+
 /// Fallback when no local model is selected. Compute exact document
 /// frequencies over folded search tokens, then project sparse TF-IDF onto
 /// 512 signed hash buckets. The representation is local to this corpus.
 pub fn tfidf(texts: &[String]) -> Vec<Vec<f32>> {
+    tfidf_while(texts, &|| false).unwrap_or_default()
+}
+
+/// Discard both passes of lexical features when a newer request supersedes this one.
+pub fn tfidf_while(texts: &[String], stopped: &dyn Fn() -> bool) -> Option<Vec<Vec<f32>>> {
     const WIDTH: usize = 512;
-    let folded: Vec<_> = texts.iter().map(|t| fold(t)).collect();
+    let mut folded = Vec::with_capacity(texts.len());
+    for text in texts {
+        if stopped() {
+            return None;
+        }
+        folded.push(fold(text));
+    }
     let mut frequency = HashMap::new();
     let counts = |s| {
         let mut terms = BTreeMap::new();
@@ -49,6 +121,9 @@ pub fn tfidf(texts: &[String]) -> Vec<Vec<f32>> {
         terms
     };
     for text in &folded {
+        if stopped() {
+            return None;
+        }
         for token in counts(text).keys() {
             *frequency.entry(*token).or_insert(0_usize) += 1;
         }
@@ -56,6 +131,9 @@ pub fn tfidf(texts: &[String]) -> Vec<Vec<f32>> {
     folded
         .iter()
         .map(|text| {
+            if stopped() {
+                return None;
+            }
             let mut row = vec![0.0; WIDTH];
             for (term, count) in counts(text) {
                 let mut hash = DefaultHasher::new();
@@ -66,7 +144,7 @@ pub fn tfidf(texts: &[String]) -> Vec<Vec<f32>> {
                 row[(code as usize) % WIDTH] += sign * (1.0 + (count as f64).ln()) * idf;
             }
             normalize(&mut row);
-            row.into_iter().map(|x| x as f32).collect()
+            Some(row.into_iter().map(|x| x as f32).collect())
         })
         .collect()
 }
@@ -99,7 +177,12 @@ struct Sample {
 
 // Multiply by the centered covariance matrix without constructing it.
 // Deflate the second axis at every step to stay orthogonal to the first.
-fn axis(rows: &[Sample], mean: &[f64], first: &[f64]) -> Vec<f64> {
+fn axis(
+    rows: &[Sample],
+    mean: &[f64],
+    first: &[f64],
+    stopped: &dyn Fn() -> bool,
+) -> Option<Vec<f64>> {
     let phase = if first.is_empty() { 0.0 } else { 1.0 };
     let mut v: Vec<_> = (1..=mean.len())
         .map(|j| (j as f64 * 1.618 + phase).sin())
@@ -111,6 +194,9 @@ fn axis(rows: &[Sample], mean: &[f64], first: &[f64]) -> Vec<f64> {
         let mut next = vec![0.0; mean.len()];
         let shift = dot(&v, mean);
         for r in rows {
+            if stopped() {
+                return None;
+            }
             let score = dot(&v, &r.unit) - shift;
             for ((target, value), center) in next.iter_mut().zip(&r.unit).zip(mean) {
                 *target += (value - center) * score;
@@ -120,17 +206,17 @@ fn axis(rows: &[Sample], mean: &[f64], first: &[f64]) -> Vec<f64> {
         add(&mut next, first, -overlap);
         if !normalize(&mut next) {
             next.fill(0.0);
-            return next;
+            return Some(next);
         }
         if dot(&v, &next) > 1.0 - 1e-8 {
-            return next;
+            return Some(next);
         }
         v = next;
     }
-    v
+    Some(v)
 }
 
-fn project(rows: &[Sample], points: &mut [Point]) {
+fn project(rows: &[Sample], points: &mut [Point], stopped: &dyn Fn() -> bool) -> Option<()> {
     let mut mean = vec![0.0; rows[0].unit.len()];
     for row in rows {
         add(&mut mean, &row.unit, 1.0);
@@ -138,8 +224,8 @@ fn project(rows: &[Sample], points: &mut [Point]) {
     for value in &mut mean {
         *value /= rows.len() as f64;
     }
-    let first = axis(rows, &mean, &[]);
-    let second = axis(rows, &mean, &first);
+    let first = axis(rows, &mean, &[], stopped)?;
+    let second = axis(rows, &mean, &first, stopped)?;
     let shift = (dot(&first, &mean), dot(&second, &mean));
     let mut scale = 0.0_f32;
     for row in rows {
@@ -154,11 +240,17 @@ fn project(rows: &[Sample], points: &mut [Point]) {
             p.y /= scale;
         }
     }
+    Some(())
 }
 
 // Deterministic farthest-first centers followed by spherical Lloyd steps.
 // Fit on a bounded sample for large reviews, then assign every report.
-fn themes(rows: &[Sample], k: usize, points: &mut [Point]) {
+fn themes(
+    rows: &[Sample],
+    k: usize,
+    points: &mut [Point],
+    stopped: &dyn Fn() -> bool,
+) -> Option<()> {
     // Seed from every row so the sample cannot hide a rare theme.
     let fit: Vec<_> = rows
         .chunks(rows.len().div_ceil(1024))
@@ -171,6 +263,9 @@ fn themes(rows: &[Sample], k: usize, points: &mut [Point]) {
         let newest = &centers[centers.len() - 1];
         let mut worst = 0;
         for (i, r) in rows.iter().enumerate() {
+            if stopped() {
+                return None;
+            }
             nearest[i] = nearest[i].max(dot(&r.unit, newest));
             if nearest[i] < nearest[worst] {
                 worst = i;
@@ -198,6 +293,9 @@ fn themes(rows: &[Sample], k: usize, points: &mut [Point]) {
         let mut changed = false;
         let mut sums = vec![vec![0.0; centers[0].len()]; centers.len()];
         for (row, old) in fit.iter().zip(&mut previous) {
+            if stopped() {
+                return None;
+            }
             let group = best(row, &centers);
             changed |= *old != Some(group);
             *old = Some(group);
@@ -213,8 +311,12 @@ fn themes(rows: &[Sample], k: usize, points: &mut [Point]) {
         }
     }
     for row in rows {
+        if stopped() {
+            return None;
+        }
         points[row.index].group = Some(best(row, &centers));
     }
+    Some(())
 }
 
 // Density is descriptive of the displayed map, not the embedding space.
@@ -261,7 +363,12 @@ fn sigmoid(x: f64) -> f64 {
 
 // Balanced logistic regression. Equal total weight per class limits the
 // effect of many early exclusions. Hold and Unreviewed never enter the fit.
-fn prioritize(rows: &[Sample], labels: &[Label], points: &mut [Point]) {
+fn prioritize(
+    rows: &[Sample],
+    labels: &[Label],
+    points: &mut [Point],
+    stopped: &dyn Fn() -> bool,
+) -> Option<()> {
     let mut examples = Vec::new();
     let mut counts = [0_usize; 2];
     for r in rows {
@@ -274,7 +381,7 @@ fn prioritize(rows: &[Sample], labels: &[Label], points: &mut [Point]) {
         examples.push((&r.unit, class));
     }
     if counts.contains(&0) {
-        return;
+        return Some(());
     }
     let mut weights = vec![0.0; rows[0].unit.len()];
     let mut bias = 0.0;
@@ -282,6 +389,9 @@ fn prioritize(rows: &[Sample], labels: &[Label], points: &mut [Point]) {
         let mut gradient = vec![0.0; weights.len()];
         let mut intercept = 0.0;
         for &(x, class) in &examples {
+            if stopped() {
+                return None;
+            }
             let residual = class as f64 - sigmoid(dot(&weights, x) + bias);
             let delta = residual * 0.5 / counts[class] as f64;
             add(&mut gradient, x, delta);
@@ -298,18 +408,29 @@ fn prioritize(rows: &[Sample], labels: &[Label], points: &mut [Point]) {
             points[r.index].priority = Some(sigmoid(dot(&weights, &r.unit) + bias) as f32);
         }
     }
+    Some(())
 }
 
 /// Explore one aligned, single-generation corpus. Invalid shapes, nonfinite
 /// coordinates or a requested cluster count outside 1..=32 return None.
 /// Zero vectors retain their place but do not participate in analysis.
 pub fn analyze(vectors: &[Vec<f32>], labels: &[Label], k: usize) -> Option<Vec<Point>> {
+    analyze_while(vectors, labels, k, &|| false)
+}
+
+/// Stop during projection, clustering or priority training. Partial results are never valid.
+pub fn analyze_while(
+    vectors: &[Vec<f32>],
+    labels: &[Label],
+    k: usize,
+    stopped: &dyn Fn() -> bool,
+) -> Option<Vec<Point>> {
     if vectors.len() != labels.len() || !(1..=32).contains(&k) {
         return None;
     }
     let mut rows = Vec::new();
     for (index, vector) in vectors.iter().enumerate() {
-        if vector.len() != vectors[0].len() || !vector.iter().all(|v| v.is_finite()) {
+        if stopped() || vector.len() != vectors[0].len() || !vector.iter().all(|v| v.is_finite()) {
             return None;
         }
         let mut unit: Vec<_> = vector.iter().map(|v| f64::from(*v)).collect();
@@ -319,10 +440,10 @@ pub fn analyze(vectors: &[Vec<f32>], labels: &[Label], k: usize) -> Option<Vec<P
     }
     let mut points = vec![Point::default(); vectors.len()];
     if !rows.is_empty() {
-        project(&rows, &mut points);
-        themes(&rows, k, &mut points);
+        project(&rows, &mut points, stopped)?;
+        themes(&rows, k, &mut points, stopped)?;
         regions(&rows, &mut points);
-        prioritize(&rows, labels, &mut points);
+        prioritize(&rows, labels, &mut points, stopped)?;
     }
     Some(points)
 }
@@ -331,6 +452,18 @@ pub fn analyze(vectors: &[Vec<f32>], labels: &[Label], k: usize) -> Option<Vec<P
 mod tests {
     use super::Label::{Exclude, Hold, Include, Unreviewed};
     use super::*;
+
+    #[test]
+    fn interruption_during_projection_discards_partial_assignments() {
+        let checks = std::cell::Cell::new(0);
+        let stopped = || {
+            checks.set(checks.get() + 1);
+            checks.get() > 130
+        };
+        assert!(analyze_while(&vec![vec![1., 2.]; 128], &[Unreviewed; 128], 4, &stopped).is_none());
+        assert_eq!(checks.get(), 131);
+        assert!(tfidf_while(&["text".into()], &|| true).is_none());
+    }
 
     #[test]
     fn lexical_vectors_share_search_tokenization_and_downweight_common_terms() {

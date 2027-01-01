@@ -8,9 +8,9 @@ mod theme;
 use super::*;
 use crate::contracts::research::{ModelSelection, Proposal};
 use crate::services::research::ScopeStamp;
-use crate::services::semantic::atlas::{Job, Output, Space};
+use crate::services::semantic::atlas::{Output, Space};
 use reference_domain::{
-    analysis::{Label, Point},
+    analysis::{Label, Point, eligible, label, priority},
     relations::{Duplicate, Network, Relation},
 };
 use std::{collections::HashMap, sync::Arc};
@@ -36,7 +36,8 @@ pub(super) fn draft_analysis(source: Option<&ViewSpec>, kind: ViewKind) -> ViewS
 pub(super) struct Panel {
     pub quick: Option<ViewKind>,
     ticket: Arc<()>,
-    source: Option<(ScopeStamp, ModelSelection)>,
+    session: crate::services::research::analysis::Session,
+    source: Option<(Arc<ScopeStamp>, ModelSelection)>,
     result: Option<Result<Output, String>>,
     positions: HashMap<ReferenceId, usize>,
     focus: Option<usize>,
@@ -54,6 +55,7 @@ impl Default for Panel {
         Self {
             quick: None,
             ticket: Arc::new(()),
+            session: Default::default(),
             source: None,
             result: None,
             positions: HashMap::new(),
@@ -69,40 +71,6 @@ impl Default for Panel {
     }
 }
 
-fn label(row: &ResearchRow) -> Label {
-    match &row.latest.action {
-        ResearchAction::Screened(a) => match a.decision() {
-            Decision::Include => Label::Include,
-            Decision::Exclude => Label::Exclude,
-            Decision::Hold => Label::Hold,
-        },
-        ResearchAction::Joined => Label::Unreviewed,
-        ResearchAction::Removed => Label::Hold,
-    }
-}
-
-fn connections(book: &Book, rows: &[ResearchRow]) -> Vec<(ReferenceId, ReferenceId, String)> {
-    let targets = rows
-        .iter()
-        .map(|r| (r.latest.report.citation_id(), r.work))
-        .collect::<HashMap<_, _>>();
-    let mut links = Vec::new();
-    for f in book
-        .fields
-        .iter()
-        .filter(|f| !f.spec.hidden && f.spec.kind == FieldKind::Reference)
-    {
-        for row in rows {
-            if let Some(Cell::Value(id)) = book.cells.get(&(row.latest.report, f.id))
-                && let Some(&to) = targets.get(id)
-            {
-                links.push((row.work, to, f.spec.name.clone()));
-            }
-        }
-    }
-    links
-}
-
 fn switch_label(space: &Space, lexical: bool) -> Option<&'static str> {
     if lexical {
         Some("atlas-auto")
@@ -111,20 +79,6 @@ fn switch_label(space: &Space, lexical: bool) -> Option<&'static str> {
     } else {
         None
     }
-}
-
-fn eligible(value: Option<&Cell>) -> bool {
-    matches!(value, None | Some(Cell::Empty))
-}
-
-fn priority(points: &[Point]) -> Vec<usize> {
-    let mut ranked = points
-        .iter()
-        .enumerate()
-        .filter_map(|(i, p)| p.priority.map(|s| (i, s)))
-        .collect::<Vec<_>>();
-    ranked.sort_by(|a, b| b.1.total_cmp(&a.1));
-    ranked.into_iter().map(|(i, _)| i).collect()
 }
 
 fn safe(value: &str) -> String {
@@ -165,36 +119,23 @@ impl Desk {
         p.positions.clear();
         p.relation = None;
         p.bylines = false;
-        let Some(book) = self.data.book.as_ref() else {
+        let Some(book) = self.data.book.as_ref().filter(|_| !self.rows.is_empty()) else {
+            p.session.cancel();
             return;
         };
-        if self.rows.is_empty() {
+        let Some(request) = p
+            .session
+            .prepare(&self.path, book, &self.rows, kind, p.lexical, p.groups)
+        else {
             return;
-        }
-        let job = match kind {
-            ViewKind::Network => Job::Graph(connections(book, &self.rows)),
-            ViewKind::Duplicates => Job::Pairs,
-            ViewKind::Priority | ViewKind::Map | ViewKind::Themes => Job::Plot {
-                labels: self.rows.iter().map(label).collect(),
-                groups: p.groups,
-            },
-            _ => return,
         };
-        let stamp = ScopeStamp::capture(book, true);
-        let ids = self.rows.iter().map(|r| r.work).collect::<Vec<_>>();
-        p.positions = ids.iter().enumerate().map(|(i, &id)| (id, i)).collect();
-        let ticket = Arc::downgrade(&p.ticket);
-        let lexical = p.lexical;
-        let path = self.path.clone();
-        let task = cx.background_spawn(async move {
-            if ticket.strong_count() == 0 {
-                return Err(t("stale").to_string());
-            }
-            let (result, model) =
-                crate::services::research::analyze(&path, &ids, job, lexical, &stamp)
-                    .map_err(data::explain)?;
-            Ok((result, stamp, model))
-        });
+        p.positions = self
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(i, row)| (row.work, i))
+            .collect();
+        let task = cx.background_spawn(async move { request.run().map_err(data::explain) });
         let ticket = Arc::downgrade(&p.ticket);
         cx.spawn(async move |desk, cx| {
             let result = task.await;
