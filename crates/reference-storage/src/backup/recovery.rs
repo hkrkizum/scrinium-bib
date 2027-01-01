@@ -7,6 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use reference_domain::attachment::{RecoverySource, recovery_sources};
 use rusqlite::{Connection, OpenFlags, config::DbConfig, params};
 use sha2::{Digest, Sha256};
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
@@ -125,18 +126,26 @@ impl Sources {
         let Some(hash) = &pdf.sha256 else {
             return Ok(None);
         };
-        if self.relink
-            && pdf.external
-            && let Ok(Some(original)) = pdf.original_file(&source.join(DATABASE))
-            && checked_pdf(&original, hash).unwrap_or(false)
+        for candidate in recovery_sources(self.relink, pdf.external, automatic, pdf.bytes.is_some())
         {
-            return Ok(Some((original, true)));
+            match candidate {
+                RecoverySource::Original => {
+                    if let Ok(Some(original)) = pdf.original_file(&source.join(DATABASE))
+                        && checked_pdf(&original, hash).unwrap_or(false)
+                    {
+                        return Ok(Some((original, true)));
+                    }
+                }
+                RecoverySource::Archive => {
+                    let (_, path) = relative_source(source, Path::new(&pdf.relative))?;
+                    return Ok(Some((path, false)));
+                }
+                RecoverySource::Rescue => {
+                    return Ok(self.by_digest.get(hash).cloned().map(|p| (p, false)));
+                }
+            }
         }
-        if !automatic && pdf.bytes.is_some() {
-            let (_, path) = relative_source(source, Path::new(&pdf.relative))?;
-            return Ok(Some((path, false)));
-        }
-        Ok(self.by_digest.get(hash).cloned().map(|p| (p, false)))
+        Ok(None)
     }
 }
 

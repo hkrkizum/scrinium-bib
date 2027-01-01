@@ -4,7 +4,8 @@ use super::paths::managed_dir;
 use super::staging::copy_hook::on_copy;
 use super::*;
 use crate::transfer::{Action, apply, preview};
-use reference_import::Format;
+use reference_application::transfer::{Format, ImportedRecord, ParseError, Parser};
+use reference_domain::ReferenceKind;
 use std::{
     sync::{
         Arc,
@@ -12,6 +13,24 @@ use std::{
     },
     time::Duration,
 };
+
+// Exercise the copy boundary with a fixed decoder. Format adapters are tested separately.
+fn fixture(format: Format, bytes: &[u8]) -> std::result::Result<Vec<ImportedRecord>, ParseError> {
+    let mut row = ImportedRecord::new(
+        std::str::from_utf8(bytes).map_err(|_| ParseError::InvalidEncoding)?,
+        ReferenceKind::JournalArticle,
+    );
+    row.work.title = "Article".into();
+    row.attachments = match format {
+        Format::EndNoteXml => vec![
+            "internal-pdf://one.pdf".into(),
+            "internal-pdf://two.pdf".into(),
+        ],
+        Format::Ris => vec!["paper.pdf".into()],
+        _ => return Err(ParseError::Malformed),
+    };
+    Ok(vec![row])
+}
 
 fn seeded(root: &Path) -> Result<(SqliteStore, Connection)> {
     let path = root.join("library");
@@ -102,22 +121,22 @@ fn cancellation_during_import_copy_can_resume_without_duplicates() -> Result<()>
     let xml = root.join("rows.xml");
     fs::write(root.join("one.pdf"), b"%PDF-1.7 first")?;
     fs::write(root.join("two.pdf"), b"%PDF-1.7 second")?;
-    fs::write(
-        &xml,
-        r#"<xml><records><record>
-        <rec-number>1</rec-number><ref-type name="Journal Article"/>
-        <titles><title>Article</title></titles>
-        <urls><pdf-urls><url>internal-pdf://one.pdf</url>
-        <url>internal-pdf://two.pdf</url></pdf-urls></urls>
-        </record></records></xml>"#,
-    )?;
+    fs::write(&xml, "two attachments")?;
     let cancel = Arc::new(AtomicBool::new(false));
     let flag = cancel.clone();
     on_copy(move || {
         flag.store(true, Ordering::Relaxed);
         Ok(())
     });
-    let plan = || preview(&db, &xml, Format::EndNoteXml, "source", Some(root));
+    let plan = || {
+        preview(
+            &db,
+            &xml,
+            Parser::new(Format::EndNoteXml, fixture),
+            "source",
+            Some(root),
+        )
+    };
     let stopped = apply(&db, &plan()?, &[Action::Insert], &cancel, |_| {})?;
     assert!(cancel.load(Ordering::Relaxed));
     assert_eq!(
@@ -170,12 +189,15 @@ fn changed_lineage_during_import_staging_keeps_the_managed_directory_empty() -> 
     let store = SqliteStore::open(&db)?;
     let other = Connection::open(&db)?;
     let input = root.join("paper.ris");
-    fs::write(
-        &input,
-        "TY  - JOUR\nTI  - Article\nL1  - paper.pdf\nER  -\n",
-    )?;
+    fs::write(&input, "one attachment")?;
     fs::write(root.join("paper.pdf"), b"%PDF-1.7 paper")?;
-    let plan = preview(&db, &input, Format::Ris, "source", Some(root))?;
+    let plan = preview(
+        &db,
+        &input,
+        Parser::new(Format::Ris, fixture),
+        "source",
+        Some(root),
+    )?;
     on_copy(move || {
         other.execute(
             "UPDATE scrinium_backup_lineage SET token=randomblob(16)",

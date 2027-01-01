@@ -11,19 +11,7 @@ use reference_domain::{
     },
 };
 
-/// A reviewed label and the exact observations it may fill.
-pub struct ThemeEdit<'a> {
-    /// Previously seen destination field, if any.
-    pub field: Option<&'a Field>,
-    /// Name to use for a new text field.
-    pub name: &'a str,
-    /// Confirmed members of the proposed group.
-    pub members: &'a [ResearchEvent],
-    /// User-supplied label.
-    pub label: &'a str,
-    /// Expected revisions including cleared values.
-    pub revisions: &'a Revisions,
-}
+pub use reference_domain::worksheet::ThemeEdit;
 
 /// Project-specific storage. All edits must validate the previous state in one transaction.
 pub trait WorksheetStore: ResearchStore {

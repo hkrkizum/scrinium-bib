@@ -15,7 +15,13 @@ type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 const ITEMS: &str = "TY  - JOUR\nID  - A\nTI  - Study one\nDO  - 10.1000/AA\nPY  - 2024\nAU  - Smith, J\nER  -\nTY  - JOUR\nID  - B\nTI  - Study two\nPY  - 2024\nAU  - Smith, J\nER  -\n";
 
 fn preview(db: &Path, file: &Path) -> TestResult<transfer::Preview> {
-    Ok(transfer::preview(db, file, Format::Ris, "test", None)?)
+    Ok(transfer::preview(
+        db,
+        file,
+        reference_import::parser(Format::Ris),
+        "test",
+        None,
+    )?)
 }
 
 #[test]
@@ -134,7 +140,13 @@ fn missing_and_untrusted_pdfs_do_not_lose_valid_records_or_escape_the_root() -> 
         &file,
         "TY  - JOUR\nTI  - A\nL1  - internal-pdf://main.pdf\nL1  - supplement.pdf\nL1  - ../secret.pdf\nER  -\n",
     )?;
-    let plan = transfer::preview(&db, &file, Format::Ris, "sample", Some(&root))?;
+    let plan = transfer::preview(
+        &db,
+        &file,
+        reference_import::parser(Format::Ris),
+        "sample",
+        Some(&root),
+    )?;
     assert_eq!(plan.rows[0].missing, 2);
     let result = transfer::apply(
         &db,
@@ -147,7 +159,13 @@ fn missing_and_untrusted_pdfs_do_not_lose_valid_records_or_escape_the_root() -> 
     let id = reference_application::ReferenceStore::list(&store)?[0].id;
     assert_eq!(store.attachments(id)?.len(), 2);
     fs::write(root.join("supplement.pdf"), b"%PDF-1.6\nsupp")?;
-    let plan = transfer::preview(&db, &file, Format::Ris, "sample", Some(&root))?;
+    let plan = transfer::preview(
+        &db,
+        &file,
+        reference_import::parser(Format::Ris),
+        "sample",
+        Some(&root),
+    )?;
     let result = transfer::apply(&db, &plan, &[Action::Keep], &AtomicBool::new(false), |_| {})?;
     assert_eq!((result.added, result.attached, result.missing), (0, 2, 1));
     assert_eq!(store.attachments(id)?.len(), 2);
@@ -241,7 +259,13 @@ fn endnote_import_accepts_tag_and_collection_writes_between_durable_rows() -> Te
         .map(|n| format!("<record><ref-type>17</ref-type><title>Study {n}</title><rec-number>{n}</rec-number></record>"))
         .collect::<String>();
     fs::write(&file, format!("<records>{rows}</records>"))?;
-    let plan = transfer::preview(&db, &file, Format::EndNoteXml, "test", None)?;
+    let plan = transfer::preview(
+        &db,
+        &file,
+        reference_import::parser(Format::EndNoteXml),
+        "test",
+        None,
+    )?;
     let (ready, committed) = std::sync::mpsc::channel();
     let (resume, wait) = std::sync::mpsc::channel();
     let db_path = db.clone();
@@ -431,8 +455,14 @@ fn second_writer_between_rows_cannot_duplicate_a_work_under_a_different_key() ->
     let cancel = AtomicBool::new(false);
     let result = transfer::apply(&db, &plan, &[Action::Insert; 2], &cancel, |n| {
         if n == 1 {
-            let concurrent = transfer::preview(&db, &other, Format::BibTex, "other", None)
-                .and_then(|p| transfer::apply(&db, &p, &[Action::Insert], &cancel, |_| {}));
+            let concurrent = transfer::preview(
+                &db,
+                &other,
+                reference_import::parser(Format::BibTex),
+                "other",
+                None,
+            )
+            .and_then(|p| transfer::apply(&db, &p, &[Action::Insert], &cancel, |_| {}));
             assert!(concurrent.is_ok_and(|s| s.added == 1));
         }
     });
@@ -515,7 +545,13 @@ fn endnote_accessions_are_matched_by_pmid_and_conflicts_require_review() -> Test
         <record><ref-type>17</ref-type><title>Conflict</title><accession-num>002</accession-num><pmid>003</pmid></record>
         </records>"#,
     )?;
-    let plan = transfer::preview(&db, &file, Format::EndNoteXml, "test", None)?;
+    let plan = transfer::preview(
+        &db,
+        &file,
+        reference_import::parser(Format::EndNoteXml),
+        "test",
+        None,
+    )?;
     assert_eq!(plan.rows[0].status, Status::New);
     assert_eq!(plan.rows[1].status, Status::Ambiguous);
     transfer::apply(
@@ -531,7 +567,13 @@ fn endnote_accessions_are_matched_by_pmid_and_conflicts_require_review() -> Test
         &file,
         "<record><ref-type>17</ref-type><title>Another title</title><pmid>001</pmid></record>",
     )?;
-    let other = transfer::preview(&db, &file, Format::EndNoteXml, "another", None)?;
+    let other = transfer::preview(
+        &db,
+        &file,
+        reference_import::parser(Format::EndNoteXml),
+        "another",
+        None,
+    )?;
     assert_eq!(other.rows[0].status, Status::Ambiguous);
     assert_eq!(other.rows[0].existing.as_ref(), Some(&saved[0]));
     Ok(())
@@ -555,7 +597,13 @@ fn unrecognized_types_and_conflicting_identifiers_require_a_decision() -> TestRe
     @article{g,title={Other DOI},doi={10.1000/5},pmid={500}}
     "#,
     )?;
-    let plan = transfer::preview(&db, &file, Format::BibTex, "test", None)?;
+    let plan = transfer::preview(
+        &db,
+        &file,
+        reference_import::parser(Format::BibTex),
+        "test",
+        None,
+    )?;
     assert_eq!(
         plan.rows.iter().map(|r| r.status).collect::<Vec<_>>(),
         vec![Status::Ambiguous; 7]
@@ -615,7 +663,15 @@ fn replay_separated_sources(format: Format, data: &str) -> TestResult {
     let file = tmp.path().join("input");
     let library = Library::new(SqliteStore::open(&db)?);
     fs::write(&file, data)?;
-    let read = || transfer::preview(&db, &file, format, "same-source", None);
+    let read = || {
+        transfer::preview(
+            &db,
+            &file,
+            reference_import::parser(format),
+            "same-source",
+            None,
+        )
+    };
     let first = read()?;
     assert_eq!(first.rows.len(), 2);
     let cancel = AtomicBool::new(false);
@@ -679,7 +735,15 @@ fn review041_bibtex_referenced_macro_change_is_visible_on_replay() -> TestResult
     let _store = SqliteStore::open(&db)?;
     let data = "@string{j=\"Old\"}\n@article{k,title={Study},journal=j}\n";
     fs::write(&file, data)?;
-    let read = || transfer::preview(&db, &file, Format::BibTex, "test", None);
+    let read = || {
+        transfer::preview(
+            &db,
+            &file,
+            reference_import::parser(Format::BibTex),
+            "test",
+            None,
+        )
+    };
     transfer::apply(
         &db,
         &read()?,
@@ -817,7 +881,15 @@ fn expanded_bibtex_values_drive_replay_without_changing_raw_entries_or_legacy_ke
     let data = format!(
         "@string{{p=\"Old\"}}\n@string{{j=p # \" Journal\"}}\n@string{{unused=\"One\"}}\n{entry}"
     );
-    let read = || transfer::preview(&db, &file, Format::BibTex, "test", None);
+    let read = || {
+        transfer::preview(
+            &db,
+            &file,
+            reference_import::parser(Format::BibTex),
+            "test",
+            None,
+        )
+    };
     let cancel = AtomicBool::new(false);
     fs::write(&file, &data)?;
     let first = read()?;
@@ -985,7 +1057,15 @@ fn cross_format_enrichment_uses_unambiguous_ids_and_relinks_affiliations() -> Te
     library.edit(&before, &work)?;
     let incoming = "PMID- 42\nTI  - Alpha\nFAU - Mori, Rei\nAD  - Overseas\nFAU - Li, Jin\nAD  - New lab\nAID - 10.1000/alpha [doi]\n";
     fs::write(&file, incoming)?;
-    let read = || transfer::preview(&db, &file, Format::Nbib, "pubmed", None);
+    let read = || {
+        transfer::preview(
+            &db,
+            &file,
+            reference_import::parser(Format::Nbib),
+            "pubmed",
+            None,
+        )
+    };
     let plan = read()?;
     let row = &plan.rows[0];
     assert_eq!(row.status, Status::Ambiguous);
@@ -1058,9 +1138,23 @@ fn reconciliation_rejects_weak_or_conflicting_matches_stale_decisions_and_forged
     let cancel = AtomicBool::new(false);
     let bib = "@article{k,title={Article},pmid={42},doi={10.1000/a}}";
     fs::write(&file, bib)?;
-    let plan = transfer::preview(&db, &file, Format::BibTex, "source", None)?;
+    let plan = transfer::preview(
+        &db,
+        &file,
+        reference_import::parser(Format::BibTex),
+        "source",
+        None,
+    )?;
     transfer::apply(&db, &plan, &[Action::Insert], &cancel, |_| {})?;
-    let read = || transfer::preview(&db, &file, Format::Ris, "another-source", None);
+    let read = || {
+        transfer::preview(
+            &db,
+            &file,
+            reference_import::parser(Format::Ris),
+            "another-source",
+            None,
+        )
+    };
     let selections = Selections::from([(0, Selection::from([Field::Abstract]))]);
     for id in [
         "",
@@ -1152,7 +1246,13 @@ fn a_local_conflicting_identifier_cannot_be_enriched_by_only_its_first_doi() -> 
         &file,
         "PMID- 456\nTI  - Incoming\nAID - 10.0000/one [doi]\n",
     )?;
-    let plan = transfer::preview(&db, &file, Format::Nbib, "incoming", None)?;
+    let plan = transfer::preview(
+        &db,
+        &file,
+        reference_import::parser(Format::Nbib),
+        "incoming",
+        None,
+    )?;
     assert_eq!(plan.rows[0].status, Status::Ambiguous);
     assert!(plan.rows[0].fill_blanks().is_empty());
     assert!(plan.rows[0].changes(&Selection::new()).is_empty());
@@ -1193,7 +1293,13 @@ fn one_downloaded_record_uses_the_normal_preview_without_writing_a_source_file()
     let db = tmp.path().join("library");
     let mut library = Library::new(SqliteStore::open(&db)?);
     let read = |data: &str| {
-        transfer::preview_download(&db, data.as_bytes().to_vec(), Format::Ris, "Crossref", "")
+        transfer::preview_download(
+            &db,
+            data.as_bytes().to_vec(),
+            reference_import::parser(Format::Ris),
+            "Crossref",
+            "",
+        )
     };
     let bytes = "TY  - JOUR\nTI  - Original\nDO  - 10.1234/sample\nL1  - local.pdf\nER  -\n";
     let before = fs::read(&db)?;
@@ -1282,9 +1388,15 @@ fn resume_only_previews_unfinished_rows_and_rechecks_the_source_and_batch() -> T
     assert_eq!(resume.rows.len(), 1);
     assert_eq!(resume.rows[0].record.work.title, "Study three");
     assert!(
-        transfer::preview(&db, &file, Format::Ris, "other", None)?
-            .resume(first.batch)
-            .is_err()
+        transfer::preview(
+            &db,
+            &file,
+            reference_import::parser(Format::Ris),
+            "other",
+            None
+        )?
+        .resume(first.batch)
+        .is_err()
     );
     fs::write(&file, input.replace("two", "changed"))?;
     assert!(preview(&db, &file)?.resume(first.batch).is_err());
@@ -1339,8 +1451,14 @@ fn pdf_only_resume_keeps_local_edits_and_ignores_completed_records() -> TestResu
     work.title = "Local revision".into();
     library.edit(&row, &work)?;
     fs::write(tmp.path().join("a.pdf"), b"%PDF-1.5 recovered")?;
-    let resumed = transfer::preview(&db, &file, Format::Ris, "test", Some(tmp.path()))?
-        .resume(initial.batch)?;
+    let resumed = transfer::preview(
+        &db,
+        &file,
+        reference_import::parser(Format::Ris),
+        "test",
+        Some(tmp.path()),
+    )?
+    .resume(initial.batch)?;
     assert_eq!(resumed.rows.len(), 1);
     assert!(resumed.pdf_retry(0));
     assert!(transfer::apply(&db, &resumed, &[Action::Update], &cancel, |_| {}).is_err());
@@ -1393,27 +1511,35 @@ fn old_endnote_accession_requires_explicit_approval_for_the_reviewed_record() ->
         "<record><ref-type>17</ref-type><title>Study</title><accession-num>PMID: \u{ff10}123</accession-num></record>",
     )?;
     let cancel = AtomicBool::new(false);
-    let input = transfer::preview(&db, &file, Format::EndNoteXml, "source", None)?;
+    let input = transfer::preview(
+        &db,
+        &file,
+        reference_import::parser(Format::EndNoteXml),
+        "source",
+        None,
+    )?;
     transfer::apply(&db, &input, &[Action::Insert], &cancel, |_| {})?;
-    assert!(transfer::next_accession(&db, None)?.is_none());
+    assert!(transfer::next_accession(&db, None, reference_import::parse)?.is_none());
     let old = library.list()?.remove(0);
     let mut legacy = old.bibliography.clone();
     legacy.pmid = None;
     library.edit(&old, &legacy)?;
     library.register("manual", &legacy)?;
-    let candidate = transfer::next_accession(&db, None)?.ok_or("missing candidate")?;
+    let candidate =
+        transfer::next_accession(&db, None, reference_import::parse)?.ok_or("missing candidate")?;
     assert_eq!(candidate.pmid(), "0123");
     assert_eq!(candidate.reference().bibliography, legacy);
-    assert!(transfer::next_accession(&db, Some(old.id))?.is_none());
+    assert!(transfer::next_accession(&db, Some(old.id), reference_import::parse)?.is_none());
     let local = library.list()?.remove(0);
     legacy.title = "Edited study".into();
     library.edit(&local, &legacy)?;
     assert!(candidate.approve(&db).is_err());
-    let candidate = transfer::next_accession(&db, None)?.ok_or("new candidate")?;
+    let candidate =
+        transfer::next_accession(&db, None, reference_import::parse)?.ok_or("new candidate")?;
     candidate.approve(&db)?;
     legacy.pmid = Some("0123".into());
     assert_eq!(library.list()?[0].bibliography, legacy);
-    assert!(transfer::next_accession(&db, None)?.is_none());
+    assert!(transfer::next_accession(&db, None, reference_import::parse)?.is_none());
     assert!(candidate.approve(&db).is_err());
     Ok(())
 }
@@ -1448,7 +1574,13 @@ fn endnote_accession_proof_tracks_the_value_across_unrelated_updates() -> TestRe
                 )
             };
             fs::write(&file, text)?;
-            Ok(transfer::preview(&db, &file, format, "records", None)?)
+            Ok(transfer::preview(
+                &db,
+                &file,
+                reference_import::parser(format),
+                "records",
+                None,
+            )?)
         };
         let cancel = AtomicBool::new(false);
         transfer::apply(
@@ -1469,7 +1601,7 @@ fn endnote_accession_proof_tracks_the_value_across_unrelated_updates() -> TestRe
         transfer::apply_with_fields(&db, &plan, &[Action::Reconcile], &choices, &cancel, |_| {})?;
         let saved = library.list()?.remove(0);
         assert_eq!(saved.bibliography.abstract_text.as_deref(), Some("New"));
-        let proposal = transfer::next_accession(&db, None)?;
+        let proposal = transfer::next_accession(&db, None, reference_import::parse)?;
         assert_eq!(
             proposal.as_ref().map(|p| p.pmid()),
             first_endnote.then_some("12345")
@@ -1495,7 +1627,13 @@ fn endnote_accessions_need_the_original_field_at_preview_and_approval() -> TestR
         &file,
         "<record><ref-type>17</ref-type><title>Trial</title><accession-num>12345</accession-num></record>",
     )?;
-    let plan = transfer::preview(&db, &file, Format::EndNoteXml, "records", None)?;
+    let plan = transfer::preview(
+        &db,
+        &file,
+        reference_import::parser(Format::EndNoteXml),
+        "records",
+        None,
+    )?;
     transfer::apply(
         &db,
         &plan,
@@ -1513,18 +1651,19 @@ fn endnote_accessions_need_the_original_field_at_preview_and_approval() -> TestR
         .ok_or("no accession")?;
     edited.metadata[index].value = "98765".into();
     library.edit(&saved, &edited)?;
-    assert!(transfer::next_accession(&db, None)?.is_none());
+    assert!(transfer::next_accession(&db, None, reference_import::parse)?.is_none());
     edited
         .metadata
         .push(saved.bibliography.metadata[index].clone());
     library.edit(&library.list()?.remove(0), &edited)?;
-    assert!(transfer::next_accession(&db, None)?.is_none());
+    assert!(transfer::next_accession(&db, None, reference_import::parse)?.is_none());
     edited.metadata.remove(index);
     library.edit(&library.list()?.remove(0), &edited)?;
-    let candidate = transfer::next_accession(&db, None)?.ok_or("missing candidate")?;
+    let candidate =
+        transfer::next_accession(&db, None, reference_import::parse)?.ok_or("missing candidate")?;
     rusqlite::Connection::open(&db)?.execute("UPDATE import_lines SET original=NULL", [])?;
     assert!(candidate.approve(&db).is_err());
-    assert!(transfer::next_accession(&db, None)?.is_none());
+    assert!(transfer::next_accession(&db, None, reference_import::parse)?.is_none());
     assert!(library.list()?[0].bibliography.pmid.is_none());
     Ok(())
 }
@@ -1645,7 +1784,15 @@ fn perf_resume_large_import() -> TestResult {
         .collect::<String>();
     fs::write(&file, format!("<records>{rows}</records>"))?;
     SqliteStore::open(&db)?;
-    let prepare = || transfer::preview(&db, &file, Format::EndNoteXml, "synthetic", None);
+    let prepare = || {
+        transfer::preview(
+            &db,
+            &file,
+            reference_import::parser(Format::EndNoteXml),
+            "synthetic",
+            None,
+        )
+    };
     let mut actions = vec![Action::Insert; TOTAL];
     let cancel = AtomicBool::new(false);
     let first = transfer::apply(&db, &prepare()?, &actions, &cancel, |n| {

@@ -30,7 +30,15 @@ fn retry(mode: Retry) -> TestResult {
     )?;
     fs::write(&first, b"%PDF-1.7 A")?;
     let cancel = AtomicBool::new(false);
-    let preview = || transfer::preview(&db, &file, Format::Ris, "source", Some(root));
+    let preview = || {
+        transfer::preview(
+            &db,
+            &file,
+            reference_import::parser(Format::Ris),
+            "source",
+            Some(root),
+        )
+    };
     let store = SqliteStore::open(&db)?;
     let initial = transfer::apply(&db, &preview()?, &[Action::Insert], &cancel, |_| {})?;
     assert_eq!((initial.attached, initial.missing), (1, 1));
@@ -108,14 +116,28 @@ fn previous_copy_proof_tracks_original_positions_across_multiple_retries() -> Te
         &file,
         "TY  - JOUR\nTI  - Done\nER  -\nTY  - JOUR\nTI  - Partial\nL1  - a.pdf\nL1  - b.pdf\nL1  - c.pdf\nER  -\n",
     )?;
-    let preview = || transfer::preview(&db, &file, Format::Ris, "source", Some(root));
+    let preview = || {
+        transfer::preview(
+            &db,
+            &file,
+            reference_import::parser(Format::Ris),
+            "source",
+            Some(root),
+        )
+    };
     let cancel = AtomicBool::new(false);
     fs::write(root.join("a.pdf"), b"%PDF-1.7 A")?;
     let first = transfer::apply(&db, &preview()?, &[Action::Insert; 2], &cancel, |_| {})?;
     fs::remove_file(root.join("a.pdf"))?;
     fs::write(root.join("b.pdf"), b"%PDF-1.7 B")?;
-    let no_root =
-        transfer::preview(&db, &file, Format::Ris, "source", None)?.resume(first.batch)?;
+    let no_root = transfer::preview(
+        &db,
+        &file,
+        reference_import::parser(Format::Ris),
+        "source",
+        None,
+    )?
+    .resume(first.batch)?;
     assert!(!no_root.recheck_copy(0, 0));
     let paused = transfer::apply(&db, &no_root, &[Action::Keep], &cancel, |_| {})?;
     assert_eq!((paused.reused, paused.attached, paused.missing), (0, 0, 3));
@@ -145,7 +167,13 @@ fn unrecognized_partial_receipt_table_stops_before_the_first_write() -> TestResu
     let store = SqliteStore::open(&db)?;
     let file = dir.path().join("input.ris");
     fs::write(&file, "TY  - JOUR\nTI  - Study\nER  -\n")?;
-    let plan = transfer::preview(&db, &file, Format::Ris, "source", None)?;
+    let plan = transfer::preview(
+        &db,
+        &file,
+        reference_import::parser(Format::Ris),
+        "source",
+        None,
+    )?;
     let other = rusqlite::Connection::open(&db)?;
     other.execute("CREATE TABLE scrinium_import_copies(fake)", [])?;
     assert!(
@@ -181,7 +209,15 @@ fn changed_identity_holds_files_on_both_reimport_and_resume() -> TestResult {
                 "TY  - JOUR\nID  - A\nTI  - Original\nDO  - 10.1000/aa\nL1  - a.pdf\nER  -\n",
             )?;
             let mut library = Library::new(SqliteStore::open(&db)?);
-            let preview = || transfer::preview(&db, &file, Format::Ris, "test", Some(root));
+            let preview = || {
+                transfer::preview(
+                    &db,
+                    &file,
+                    reference_import::parser(Format::Ris),
+                    "test",
+                    Some(root),
+                )
+            };
             let cancel = AtomicBool::new(false);
             let first = transfer::apply(&db, &preview()?, &[Action::Insert], &cancel, |_| {})?;
             let old = library.list()?.remove(0);
@@ -221,7 +257,15 @@ fn approval_covers_one_file_and_one_identity_only() -> TestResult {
         "<record><ref-type>17</ref-type><title>Study</title><pmid>123</pmid><pdf-urls><url>a.pdf</url><url>b.pdf</url></pdf-urls></record>",
     )?;
     let mut library = Library::new(SqliteStore::open(&db)?);
-    let preview = || transfer::preview(&db, &file, Format::EndNoteXml, "test", Some(root));
+    let preview = || {
+        transfer::preview(
+            &db,
+            &file,
+            reference_import::parser(Format::EndNoteXml),
+            "test",
+            Some(root),
+        )
+    };
     let cancel = AtomicBool::new(false);
     let first = transfer::apply(&db, &preview()?, &[Action::Insert], &cancel, |_| {})?;
     assert_eq!(first.missing, 2);
@@ -271,7 +315,15 @@ fn identical_history_without_identifiers_does_not_hold_an_attachment() -> TestRe
     let file = root.join("source.ris");
     fs::write(&file, "TY  - JOUR\nTI  - A\nL1  - a.pdf\nER  -\n")?;
     let mut library = Library::new(SqliteStore::open(&db)?);
-    let preview = || transfer::preview(&db, &file, Format::Ris, "test", Some(root));
+    let preview = || {
+        transfer::preview(
+            &db,
+            &file,
+            reference_import::parser(Format::Ris),
+            "test",
+            Some(root),
+        )
+    };
     let work = preview()?.rows.remove(0).record.work;
     library.register("example", &work)?;
     fs::write(root.join("a.pdf"), b"%PDF-1.5 A")?;

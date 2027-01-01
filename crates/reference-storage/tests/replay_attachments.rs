@@ -14,8 +14,15 @@ fn same_relative_pdf_path_after_consolidation_does_not_prove_matching_contents()
     let mut store = SqliteStore::open(&db)?;
     let cancel = AtomicBool::new(false);
     let xml = dir.path().join("input.xml");
-    let preview =
-        |source: &str, root| transfer::preview(&db, &xml, Format::EndNoteXml, source, root);
+    let preview = |source: &str, root| {
+        transfer::preview(
+            &db,
+            &xml,
+            reference_import::parser(Format::EndNoteXml),
+            source,
+            root,
+        )
+    };
     let record = |title| {
         format!(
             r#"<xml><records><record>
@@ -121,7 +128,13 @@ fn replay_after_partial_restore_requires_the_original_pdf_even_after_another_bac
     let original = b"%PDF-1.7 original";
     fs::write(&pdf, original)?;
     let apply = |path: &std::path::Path, action| -> Result<_, Box<dyn std::error::Error>> {
-        let plan = transfer::preview(path, &xml, Format::EndNoteXml, "A", Some(root))?;
+        let plan = transfer::preview(
+            path,
+            &xml,
+            reference_import::parser(Format::EndNoteXml),
+            "A",
+            Some(root),
+        )?;
         assert_eq!(
             plan.rows[0].status,
             if action == Action::Insert {
@@ -203,7 +216,15 @@ fn approved_pdf_bytes_and_positions_must_match_before_starting_a_batch()
         "TY  - JOUR\nTI  - Article\nL1  - a.pdf\nL1  - b.pdf\nER  -\n",
     )?;
     fs::write(&a, b"%PDF-1.7 A")?;
-    let preview = || transfer::preview(&db, &file, Format::Ris, "source", Some(root));
+    let preview = || {
+        transfer::preview(
+            &db,
+            &file,
+            reference_import::parser(Format::Ris),
+            "source",
+            Some(root),
+        )
+    };
     let plan = preview()?;
     let apply = |plan| transfer::apply(&db, plan, &[Action::Insert], &cancel, |_| {});
     fs::write(&a, b"%PDF-1.7 B")?;
@@ -236,7 +257,13 @@ fn changed_pdf_after_one_commit_cannot_be_published_or_silently_reassigned()
             fs::write(&paper, b"%PDF-1.7 A")?;
         }
         let cancel = AtomicBool::new(false);
-        let plan = transfer::preview(&db, &file, Format::Ris, "source", Some(root))?;
+        let plan = transfer::preview(
+            &db,
+            &file,
+            reference_import::parser(Format::Ris),
+            "source",
+            Some(root),
+        )?;
         let result = transfer::apply(&db, &plan, &[Action::Insert; 2], &cancel, |done| {
             if done == 1 {
                 assert!(fs::write(&paper, b"%PDF-1.7 B").is_ok());
@@ -247,8 +274,14 @@ fn changed_pdf_after_one_commit_cannot_be_published_or_silently_reassigned()
         let summary = &transfer::history(&db)?[0];
         assert!(summary.stopped);
         assert_eq!((summary.attached, summary.missing), (0, 1));
-        let next = transfer::preview(&db, &file, Format::Ris, "source", Some(root))?
-            .resume(summary.batch)?;
+        let next = transfer::preview(
+            &db,
+            &file,
+            reference_import::parser(Format::Ris),
+            "source",
+            Some(root),
+        )?
+        .resume(summary.batch)?;
         assert_eq!(
             transfer::apply(&db, &next, &[Action::Keep], &cancel, |_| {})?.attached,
             1
@@ -274,7 +307,13 @@ fn reordered_pdf_paths_reuse_the_same_managed_files_and_preserve_roles()
             &file,
             format!("TY  - JOUR\nID  - 42\nTI  - Study\nL1  - {a}.pdf\nL1  - {b}.pdf\nER  -\n"),
         )?;
-        let plan = transfer::preview(&db, &file, Format::Ris, "RIS", Some(root))?;
+        let plan = transfer::preview(
+            &db,
+            &file,
+            reference_import::parser(Format::Ris),
+            "RIS",
+            Some(root),
+        )?;
         Ok(transfer::apply(
             &db,
             &plan,

@@ -6,210 +6,14 @@ use self::patterns::{INVALID, Patterns};
 use crate::{Result, index};
 use rusqlite::{Transaction, params_from_iter};
 
-/// One editable leaf of an advanced search expression.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Condition {
-    /// Lowercase field name, or "any" for a bare word.
-    pub field: String,
-    /// Unquoted literal or raw pattern without slash delimiters.
-    /// An empty literal requests a missing value.
-    pub value: String,
-    /// Match original text using Rust regex syntax.
-    pub regex: bool,
-    /// Apply unary NOT before combining this leaf with another condition.
-    pub negated: bool,
-}
-
-/// A single list of search conditions joined by a common operator.
-/// Formatting quotes each literal. Validate the result with [inspect] before
-/// submitting edited terms, as escaping can increase their encoded length.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct FlatQuery {
-    /// True for OR, false for AND or a single condition.
-    pub any: bool,
-    /// Conditions in input order.
-    pub terms: Vec<Condition>,
-}
-
-impl std::fmt::Display for FlatQuery {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        fn quoted(f: &mut std::fmt::Formatter<'_>, text: &str) -> std::fmt::Result {
-            write!(f, "\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
-        }
-
-        for (i, term) in self.terms.iter().enumerate() {
-            if i > 0 {
-                f.write_str(if self.any { " OR " } else { " AND " })?;
-            }
-            if term.negated {
-                f.write_str("NOT ")?;
-            }
-            let field = index::trimmed(&term.field);
-            if field
-                .contains(|c: char| c.is_whitespace() || matches!(c, '"' | '\\' | '(' | ')' | ':'))
-            {
-                quoted(f, &field)?;
-            } else {
-                f.write_str(&field)?;
-            }
-            if term.regex {
-                let mut encoded = String::new();
-                let mut escaped = false;
-                for c in term.value.chars() {
-                    if c == '/' && !escaped {
-                        encoded.push('\\');
-                    }
-                    encoded.push(c);
-                    escaped = !escaped && c == '\\';
-                }
-                if escaped {
-                    // An unmatched escape would absorb the closing delimiter
-                    // and reinterpret the next row. Emit an invalid empty regex.
-                    encoded.clear();
-                }
-                write!(f, ":/{encoded}/")?;
-            } else {
-                f.write_str(":")?;
-                quoted(f, &term.value)?;
-            }
-        }
-        Ok(())
-    }
-}
+pub use reference_application::advanced::{Condition, FlatQuery};
+use reference_application::advanced::{Expression, Token, parse, year_range};
 
 /// Validate using the search compiler without accessing the database.
 /// Mixed operators and parenthesized expressions return `Ok(None)` so
 /// an editor can preserve their original text instead of losing grouping.
 pub fn inspect(text: &str) -> Result<Option<FlatQuery>> {
     Ok(compile(text, None)?.flat)
-}
-
-#[derive(PartialEq)]
-enum Token {
-    And,
-    Or,
-    Not,
-    Open,
-    Close,
-    Term(Condition),
-}
-
-// Only the delimiter belongs to the query grammar. Leave all other
-// escapes, whitespace and grouping for the regex parser.
-fn pattern(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Result<String> {
-    let mut value = String::new();
-    while let Some(c) = chars.next() {
-        match c {
-            '/' => {
-                if value.is_empty()
-                    || chars
-                        .peek()
-                        .is_some_and(|c| !c.is_whitespace() && *c != ')')
-                {
-                    return Err(INVALID);
-                }
-                return Ok(value);
-            }
-            '\\' => {
-                let next = chars.next().ok_or(INVALID)?;
-                if next != '/' {
-                    value.push('\\');
-                }
-                value.push(next);
-            }
-            _ => value.push(c),
-        }
-    }
-    Err(INVALID)
-}
-
-fn tokenize(text: &str) -> Result<Vec<Token>> {
-    if text.len() > 4096 || text.contains('\0') {
-        return Err(INVALID);
-    }
-    let mut tokens = Vec::new();
-    let mut chars = text.chars().peekable();
-    'tokens: while let Some(first) = chars.next() {
-        match first {
-            '(' => tokens.push(Token::Open),
-            ')' => tokens.push(Token::Close),
-            c if c.is_whitespace() => continue,
-            _ => {
-                let mut word = String::new();
-                let mut separator = None;
-                let (mut quoted, mut literal) = (false, false);
-                let mut current = first;
-                loop {
-                    match current {
-                        '"' => {
-                            quoted = !quoted;
-                            literal = true;
-                        }
-                        '\\' if quoted => word.push(chars.next().ok_or(INVALID)?),
-                        ':' if !quoted && separator.is_none() => {
-                            if chars.next_if_eq(&'/').is_some() {
-                                let field = index::trimmed(&word);
-                                if field.is_empty() {
-                                    return Err(INVALID);
-                                }
-                                tokens.push(Token::Term(Condition {
-                                    field,
-                                    value: pattern(&mut chars)?,
-                                    regex: true,
-                                    negated: false,
-                                }));
-                                continue 'tokens;
-                            }
-                            separator = Some(word.len());
-                            word.push(':');
-                            literal = false;
-                        }
-                        c => word.push(c),
-                    }
-                    if !quoted
-                        && chars
-                            .peek()
-                            .is_none_or(|c| c.is_whitespace() || matches!(c, '(' | ')'))
-                    {
-                        break;
-                    }
-                    current = chars.next().ok_or(INVALID)?;
-                }
-                if word.is_empty() || (!literal && word.ends_with(':')) {
-                    return Err(INVALID);
-                }
-                // Prefer the delimiter outside a quoted field name. Older
-                // queries may quote the whole term, including the delimiter.
-                tokens.push(if let Some(i) = separator.or_else(|| word.find(':')) {
-                    let name = index::trimmed(&word[..i]);
-                    if name.is_empty() {
-                        return Err(INVALID);
-                    }
-                    Token::Term(Condition {
-                        field: name,
-                        value: word[i + 1..].to_owned(),
-                        ..Default::default()
-                    })
-                } else if !literal && word.eq_ignore_ascii_case("and") {
-                    Token::And
-                } else if !literal && word.eq_ignore_ascii_case("or") {
-                    Token::Or
-                } else if !literal && word.eq_ignore_ascii_case("not") {
-                    Token::Not
-                } else {
-                    Token::Term(Condition {
-                        field: "any".into(),
-                        value: word,
-                        ..Default::default()
-                    })
-                });
-            }
-        }
-    }
-    if tokens.is_empty() || tokens.len() > 80 {
-        return Err(INVALID);
-    }
-    Ok(tokens)
 }
 
 struct Compiled {
@@ -267,45 +71,28 @@ const FIELD_NAMES: &str = "
 
 fn compile(text: &str, tx: Option<&Transaction<'_>>) -> Result<Compiled> {
     let mut builder = Builder::default();
-    let tokens = tokenize(text)?;
+    let Expression { tokens, flat } = parse(text).map_err(|_| INVALID)?;
     let filters = scoped_groups(&tokens);
-    let mut flat = Some(FlatQuery::default());
-    let mut depth = 0;
-    let mut expect_operand = true;
     let mut negated = false;
     let mut sql = "SELECT w.id FROM works w WHERE ?1 IS NOT NULL AND (".to_owned();
     for (i, token) in tokens.into_iter().enumerate() {
         match token {
             // SQLite gives NOT higher precedence than AND, and AND higher
             // precedence than OR. Each leaf and group gets its own parentheses.
-            Token::Not if expect_operand => negated = !negated,
-            Token::Open if expect_operand && depth < 10 => {
-                flat = None;
-                depth += 1;
+            Token::Not => negated = !negated,
+            Token::Open => {
                 sql.push_str(if negated { "NOT (" } else { "(" });
                 negated = false;
             }
-            Token::Close if !expect_operand && depth > 0 => {
-                depth -= 1;
+            Token::Close => {
                 sql.push(')');
                 if filters.contains(&i) {
                     sql.push_str(" IS TRUE");
                 }
             }
-            Token::And | Token::Or if !expect_operand => {
-                let any = token == Token::Or;
-                sql.push_str(if any { " OR " } else { " AND " });
-                if let Some(query) = &mut flat {
-                    if query.terms.len() > 1 && query.any != any {
-                        flat = None;
-                    } else {
-                        query.any = any;
-                    }
-                }
-                expect_operand = true;
-            }
-            Token::Term(mut term) if expect_operand => {
-                term.negated = negated;
+            Token::And => sql.push_str(" AND "),
+            Token::Or => sql.push_str(" OR "),
+            Token::Term(term) => {
                 sql.push_str(if negated { "NOT (" } else { "(" });
                 let condition = if term.regex {
                     builder.regex_condition(&term.field, &term.value)?
@@ -314,17 +101,9 @@ fn compile(text: &str, tx: Option<&Transaction<'_>>) -> Result<Compiled> {
                 };
                 sql.push_str(&condition);
                 sql.push(')');
-                if let Some(query) = &mut flat {
-                    query.terms.push(term);
-                }
                 negated = false;
-                expect_operand = false;
             }
-            _ => return Err(INVALID),
         }
-    }
-    if expect_operand || depth != 0 {
-        return Err(INVALID);
     }
     sql.push(')');
     if builder.metadata {
@@ -365,10 +144,6 @@ struct Builder {
 }
 impl Builder {
     fn regex_condition(&mut self, field: &str, value: &str) -> Result<String> {
-        if field == "pdf" {
-            // Attachment status is an enumerated filter, not a text field.
-            return Err(INVALID);
-        }
         let slot = self.patterns.slot(value)?;
         let test = |column: &str| format!("query_regex({slot},{column})");
         let author = test("coalesce(organization, trim(family || ' ' || given_name))");
@@ -509,10 +284,7 @@ impl Builder {
             "kind"|"type"=>format!("w.kind={arg}"),
             "year" if empty=>"w.year IS NULL".into(),
             "year"=>{
-                let (from,to)=normalized.split_once("..").unwrap_or((&normalized,&normalized));
-                let from:i32=from.parse().map_err(|_|INVALID)?;
-                let to:i32=to.parse().map_err(|_|INVALID)?;
-                if from>to{return Err(INVALID)}
+                let (from,to)=year_range(&normalized).ok_or(INVALID)?;
                 format!("w.year IS NOT NULL AND w.year BETWEEN {from} AND {to}")
             }
             "tag"|"collection"=>has(format!("SELECT wl.work_id FROM work_labels wl JOIN labels l ON wl.label_id=l.id WHERE l.kind='{name}' AND instr(search_text(l.name),{arg})>0")),

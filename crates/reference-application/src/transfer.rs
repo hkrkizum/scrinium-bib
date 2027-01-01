@@ -1,44 +1,11 @@
 //! Import decisions and batch summaries shared by the desktop and storage.
 //! The adapter owns the private source and destination validation state.
+mod input;
+pub mod matching;
+pub use self::input::{Format, ImportedRecord, Parse, ParseError, Parser};
 use reference_domain::reconcile::Selection;
 
-/// Conservative outcome of matching a single source row.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Status {
-    /// No competing record or reserved key.
-    New,
-    /// Already imported or exactly identical.
-    Existing,
-    /// The same source identifier now contains a different record.
-    Changed,
-    /// Uncertain match, conflicting identifiers or repeated input.
-    Ambiguous,
-    /// Explicitly consolidated original. Never write without field approval.
-    Merged,
-    /// Already deleted. Never silently recreate it.
-    Trashed,
-    /// Incomplete bibliography.
-    Invalid,
-    /// The requested citation key is reserved.
-    KeyConflict,
-}
-
-/// Decision confirmed by the user for one preview row.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Action {
-    /// Ignore this row for now.
-    Skip,
-    /// Register a new work.
-    Insert,
-    /// Replace the displayed original, preserving the key.
-    Update,
-    /// Apply only explicitly selected fields on a verified match.
-    Reconcile,
-    /// Keep local edits and reconcile previously missing files.
-    Keep,
-    /// Explicitly register a separate publication using the proposed key.
-    Separate,
-}
+pub use reference_domain::transfer::{Action, Decision, Status, conflicting_targets};
 
 /// Explicit selections, keyed by zero-based preview row.
 pub type Selections = std::collections::BTreeMap<usize, Selection>;
@@ -84,4 +51,72 @@ pub struct Summary {
     pub held: usize,
     /// Hash mismatches within `missing`, unknown for legacy runs.
     pub mismatched: usize,
+}
+
+/// Relevant parts of one preview before the first write.
+pub struct Reviewed<'a> {
+    /// Outcome after matching the catalog and the entire input.
+    pub status: Status,
+    /// Exact bibliographic target, if any.
+    pub existing: Option<&'a reference_domain::Reference>,
+    /// Source fields available for reconciliation.
+    pub incoming: &'a reference_domain::Bibliography,
+    /// The match supports field-by-field reconciliation.
+    pub verified: bool,
+    /// Only previously missing files may be retried.
+    pub files_only: bool,
+}
+
+/// Validate the entire set of field selections and retry restrictions before
+/// recording a batch. Whole-record decisions are applied one durable row at a time.
+pub fn prepare<'a>(
+    rows: impl ExactSizeIterator<Item = Reviewed<'a>>,
+    actions: &[Action],
+    fields: &Selections,
+) -> Option<std::collections::BTreeMap<usize, reference_domain::Bibliography>> {
+    if rows.len() != actions.len()
+        || fields.len() != actions.iter().filter(|a| **a == Action::Reconcile).count()
+    {
+        return None;
+    }
+    let mut partials = std::collections::BTreeMap::new();
+    for (index, (row, &action)) in rows.zip(actions).enumerate() {
+        if row.files_only || action == Action::Reconcile {
+            row.status.decision(action, row.verified, row.files_only)?;
+        }
+        if action == Action::Reconcile {
+            partials.insert(
+                index,
+                reference_domain::reconcile::apply(
+                    &row.existing?.bibliography,
+                    row.incoming,
+                    fields.get(&index)?,
+                )?,
+            );
+        }
+    }
+    Some(partials)
+}
+
+impl ImportedRecord {
+    /// Keep explicit local key spellings as labels. Public IDs and generated
+    /// keys get a human-readable label using the configured naming rule.
+    pub fn registration_key(
+        &self,
+        proposed: &str,
+        template: &str,
+    ) -> Option<reference_domain::CitationKey> {
+        let key = reference_domain::CitationKey::new(proposed)?;
+        if self.key.as_deref() == Some(proposed)
+            && reference_domain::citation_token(proposed).is_none()
+        {
+            return Some(key);
+        }
+        let template = if template.is_empty() {
+            "{author}-{year}"
+        } else {
+            template
+        };
+        Some(key.with_label(crate::naming::label_stem(template, &self.work)))
+    }
 }

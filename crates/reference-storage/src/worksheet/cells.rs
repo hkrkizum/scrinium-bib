@@ -5,7 +5,7 @@ use crate::{
     research::{Error, Result, latest, require_active, storage},
 };
 use reference_domain::{
-    research::{ResearchAction, ResearchEvent},
+    research::ResearchEvent,
     worksheet::{Cell, Field, Observation},
 };
 use rusqlite::{Row, Transaction};
@@ -37,8 +37,7 @@ pub(super) fn update(
     let (project, report) = (member.project, member.report);
     require_active(tx, report)?;
     if project != field.project
-        || member.action == ResearchAction::Removed
-        || latest(tx, project, report)?.as_ref() != Some(member)
+        || !member.current(latest(tx, project, report)?.as_ref())
         || !fields::read(tx, project)?.contains(field)
     {
         return Err(Error::Conflict);

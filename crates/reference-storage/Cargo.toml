@@ -11,7 +11,6 @@ workspace = true
 [dependencies]
 reference-application = { path = "../reference-application" }
 reference-domain      = { path = "../reference-domain" }
-reference-import      = { path = "../reference-import" }
 regex                 = "1"
 rusqlite              = { features = ["backup", "bundled", "functions"], version = "0.44" }
 serde                 = { features = ["derive"], version = "1" }
@@ -28,4 +27,5 @@ zip                   = { default-features = false, version = "9.4.1" }
 same-file = "1"
 
 [dev-dependencies]
-rusqlite = { features = ["trace"], version = "0.44" }
+reference-import = { path = "../reference-import" }
+rusqlite         = { features = ["trace"], version = "0.44" }

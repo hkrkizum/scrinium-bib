@@ -1,4 +1,4 @@
-use crate::record::{ImportedRecord, person};
+use crate::record::{FieldsExt, ImportedRecord, person};
 use crate::tagged::Fields;
 use reference_domain::{Author, ReferenceKind};
 

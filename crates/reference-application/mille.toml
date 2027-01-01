@@ -137,9 +137,25 @@ name            = "snapshot"
 paths           = ["src/snapshot.rs"]
 
 [[layers]]
-allow           = []
+allow           = ["identifiers", "naming"]
 dependency_mode = "opt-in"
-external_allow  = ["reference_domain"]
+external_allow  = ["reference_domain", "thiserror"]
 external_mode   = "opt-in"
 name            = "transfer"
-paths           = ["src/transfer.rs"]
+paths           = ["src/transfer.rs", "src/transfer/**"]
+
+[[layers]]
+allow           = ["identifiers"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain", "sha2"]
+external_mode   = "opt-in"
+name            = "duplicates"
+paths           = ["src/duplicates.rs"]
+
+[[layers]]
+allow           = ["identifiers"]
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "advanced"
+paths           = ["src/advanced.rs"]

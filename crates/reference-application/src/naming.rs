@@ -234,3 +234,17 @@ pub fn pdf_name(template: &str, reference: &Reference, original: &str) -> Option
         });
     Some(format!("{}{stem}.pdf", if reserved { "_" } else { "" }))
 }
+
+/// Allocate the first unreserved PDF spelling from an in-transaction name snapshot.
+pub fn unique_pdf_name(
+    stem: &str,
+    normalized: &str,
+    taken: &std::collections::HashSet<String>,
+) -> Option<String> {
+    for number in 1..=u64::MAX {
+        if !taken.contains(&format!("{}.pdf", candidate(normalized, '-', number))) {
+            return Some(format!("{}.pdf", candidate(stem, '-', number)));
+        }
+    }
+    None
+}

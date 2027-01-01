@@ -9,7 +9,7 @@ use rusqlite::{Connection, OpenFlags, params};
 
 use super::{
     paths::{is_link, library_path, local_entry, local_path, managed_dir, staging_dir, text},
-    records::{AttachmentMode, AttachmentReview, load, require_active},
+    records::{AttachmentReview, load, require_active},
     staging::{checked_pdf, digest},
 };
 use crate::StorageError::Attachment as Invalid;
@@ -85,15 +85,12 @@ fn health(row: &AttachmentReview) -> AttachmentHealth {
 }
 
 fn wanted(row: &AttachmentReview) -> Option<&str> {
-    let file = &row.file;
-    if row.in_trash || file.mode != AttachmentMode::External || !file.missing {
-        return None;
-    }
+    let hash = row.repair_digest()?;
     // A link, directory or permission error is not a moved file.
-    if !matches!(local_entry(&file.path), Ok(None)) {
+    if !matches!(local_entry(&row.file.path), Ok(None)) {
         return None;
     }
-    file.sha256.as_deref()
+    Some(hash)
 }
 
 fn candidates(
@@ -143,11 +140,7 @@ fn candidates(
                 && let Some(found) = matches.get_mut(&sha)
             {
                 local_path(&path)?;
-                *found = if *found == AttachmentMatch::Absent {
-                    AttachmentMatch::Unique(path)
-                } else {
-                    AttachmentMatch::Ambiguous
-                };
+                found.observe(path);
             }
         }
     }

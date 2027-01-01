@@ -1,7 +1,7 @@
 mod reader;
 
 use crate::bibtex::reader::Reader;
-use crate::record::{ImportedRecord, ParseError, person};
+use crate::record::{FieldsExt, ImportedRecord, ParseError, person};
 use reference_domain::{Author, ReferenceKind};
 use unicode_normalization::char::compose;
 

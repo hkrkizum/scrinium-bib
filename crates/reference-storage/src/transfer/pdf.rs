@@ -2,6 +2,7 @@
 use super::plan::{CONFLICT, Preview, PreviewRow};
 use crate::attachments::{checked_pdf_while, relative_source};
 use crate::{Result, StorageError};
+use reference_domain::transfer::{FileAction, file_action};
 use std::path::{Path, PathBuf};
 
 // EndNote encodes managed PDF filenames as internal-pdf://folder/name.pdf.
@@ -38,9 +39,12 @@ impl Preview {
     /// Receipts can only verify an existing copy, never authorize a replacement.
     pub fn requires_approval(&self, row: usize, slot: usize) -> bool {
         self.rows.get(row).is_some_and(|item| {
-            item.identifier_conflict()
-                && item.pdfs.get(slot).is_some_and(Option::is_some)
-                && self.prior_copy(row, slot).is_none()
+            file_action(
+                item.identifier_conflict(),
+                item.pdfs.get(slot).is_some_and(Option::is_some),
+                self.prior_copy(row, slot).is_some(),
+                false,
+            ) == FileAction::Hold
         })
     }
 

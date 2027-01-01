@@ -1,8 +1,8 @@
 //! Confirmed source, destination, row decisions and original retry positions.
 use super::{target, target::read_only};
 use crate::{Result, StorageError, attachments::CopyReceipt};
+use reference_application::transfer::{Format, ImportedRecord, Parser};
 use reference_domain::Reference;
-use reference_import::{Format, ImportedRecord};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
@@ -65,7 +65,7 @@ pub struct Preview {
     pub rows: Vec<PreviewRow>,
     pub(super) target: target::Target,
     pub(super) input: Input,
-    pub(super) format: Format,
+    pub(super) parser: Parser,
     pub(super) source: String,
     pub(super) root: Option<PathBuf>,
     pub(super) digest: String,

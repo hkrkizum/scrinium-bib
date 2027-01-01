@@ -18,7 +18,7 @@ fn preview(root: &Path, id: &str, title: &str, doi: &str) -> TestResult<Preview>
     Ok(transfer::preview(
         &root.join("db"),
         &file,
-        Format::Ris,
+        reference_import::parser(Format::Ris),
         "test",
         None,
     )?)

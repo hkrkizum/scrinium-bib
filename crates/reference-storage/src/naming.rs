@@ -1,6 +1,6 @@
 //! Reserve a unique PDF label within the attachment write transaction.
 use crate::StorageError;
-use reference_application::naming::candidate;
+use reference_application::naming::unique_pdf_name;
 use reference_domain::ReferenceId;
 
 // Keep existing public callers on the application rules.
@@ -37,10 +37,5 @@ pub(super) fn available_pdf_name(
         .prepare_cached(sql)?
         .query_map([format!("{normalized}%")], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<std::collections::HashSet<_>>>()?;
-    for number in 1..=u64::MAX {
-        if !taken.contains(&format!("{}.pdf", candidate(&normalized, '-', number))) {
-            return Ok(format!("{}.pdf", candidate(stem, '-', number)));
-        }
-    }
-    Err(StorageError::Attachment)
+    unique_pdf_name(stem, &normalized, &taken).ok_or(StorageError::Attachment)
 }

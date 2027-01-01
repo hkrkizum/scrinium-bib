@@ -1,7 +1,8 @@
 //! Persistent, rebuildable search data. Originals stay untouched.
 
-pub(super) use reference_application::identifiers::{doi, normalized, pmid, trimmed};
-use reference_domain::Bibliography;
+pub(super) use reference_application::identifiers::{
+    author, doi, normalized, number, pmid, trimmed,
+};
 use rusqlite::{Connection, Transaction, functions::FunctionFlags};
 
 use crate::{Result, schema, sort_keys};
@@ -9,43 +10,6 @@ use crate::{Result, schema, sort_keys};
 pub(super) const SCHEMA: &str = include_str!("search_index.sql");
 // Bump when normalization rules change, independently of the source schema.
 const REVISION: i64 = 2;
-
-/// Return the same normalized identifiers used by exact search.
-pub(crate) fn identifiers(work: &Bibliography) -> (String, String) {
-    (
-        doi(work.doi.as_deref().unwrap_or_default()),
-        pmid(work.pmid.as_deref().unwrap_or_default()),
-    )
-}
-
-/// Any retained secondary identifier that contradicts its primary requires review.
-pub(crate) fn contradictory(work: &Bibliography) -> bool {
-    reference_application::identifiers::identity(work).contradictory
-}
-
-// The index separates individual authors with line breaks. Collapse whitespace
-// inside names and queries so a match cannot span two authors.
-pub(super) fn author(text: &str) -> String {
-    normalized(text)
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-// Keep original qualifiers (e.g. "(Electronic)") in the bibliography.
-// Exact identifier comparisons ignore only presentation differences.
-pub(super) fn number(text: &str) -> String {
-    let token = trimmed(text);
-    let value = token
-        .strip_prefix("https://orcid.org/")
-        .or_else(|| token.strip_prefix("http://orcid.org/"))
-        .unwrap_or(&token);
-    let digits = value.split_once('(').map_or(value, |(v, _)| v);
-    digits
-        .chars()
-        .filter(|c| !c.is_whitespace() && *c != '-')
-        .collect()
-}
 
 // A full canonical ID is authoritative even when another work's local key
 // or display label spells it exactly. Decode the bound ID once and seek the

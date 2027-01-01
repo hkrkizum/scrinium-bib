@@ -7,7 +7,7 @@ use std::{
 use crate::{
     citation_token,
     public_link::has_credentials,
-    research::{Decision, ProjectId, ReportId, ResearchAction, ResearchRow},
+    research::{Decision, ProjectId, ReportId, ResearchAction, ResearchEvent, ResearchRow},
 };
 
 /// Stable field identity. New project templates address fields by zero-based index.
@@ -449,6 +449,34 @@ impl ViewSpec {
         }
     }
 
+    /// Add a newly created worksheet field using the shared initial width.
+    pub fn add_field(&mut self, id: FieldId) {
+        self.columns.push((Column::Field(id), 160));
+    }
+
+    /// Resolve zero-based template slots exactly once against newly saved fields.
+    pub fn bind_fields(mut self, fields: &[Field]) -> Option<Self> {
+        let resolve = |id: FieldId| -> Option<FieldId> {
+            let index = usize::try_from(id.0).ok()?;
+            Some(fields.get(index)?.id)
+        };
+        if let Some(Condition::Cell(id, _)) = &mut self.condition {
+            *id = resolve(*id)?;
+        }
+        for col in self
+            .columns
+            .iter_mut()
+            .map(|(c, _)| c)
+            .chain(self.sort.iter_mut().map(|(c, _)| c))
+            .chain(self.group.iter_mut())
+        {
+            if let Column::Field(id) = col {
+                *id = resolve(*id)?;
+            }
+        }
+        Some(self)
+    }
+
     /// Check identity, widths and optional sort/group references in this project.
     pub fn is_valid(&self, fields: &[Field]) -> bool {
         let valid = |col: Column| match col {
@@ -581,6 +609,25 @@ pub struct Evidence {
 }
 
 impl Evidence {
+    /// A viewer selection may precede indexing. Once indexed, require the
+    /// physical page and any selected Unicode scalars to match the evidence.
+    pub fn matches_page(&self, indexed: Option<(usize, Option<&str>)>) -> bool {
+        let Some((count, page)) = indexed else {
+            return true;
+        };
+        if count > 0 && self.page > count {
+            return false;
+        }
+        self.range.as_ref().is_none_or(|r| {
+            page.is_some_and(|raw| {
+                raw.chars()
+                    .skip(r.start)
+                    .take(r.len())
+                    .eq(self.quote.chars())
+            })
+        })
+    }
+
     /// Reject invalid or incomplete positions before changing an observation.
     pub fn valid(&self) -> bool {
         self.attachment_id > 0
@@ -617,4 +664,47 @@ pub struct SavedEvidence {
     pub name: String,
     /// Recheck the source before offering navigation or highlighting.
     pub stale: bool,
+}
+
+/// A reviewed label and the exact observations it may fill.
+pub struct ThemeEdit<'a> {
+    /// Previously seen destination field, if any.
+    pub field: Option<&'a Field>,
+    /// Name to use for a new text field.
+    pub name: &'a str,
+    /// Confirmed members of the proposed group.
+    pub members: &'a [ResearchEvent],
+    /// User-supplied label.
+    pub label: &'a str,
+    /// Expected revisions including cleared values.
+    pub revisions: &'a Revisions,
+}
+
+impl ThemeEdit<'_> {
+    /// Validate the selection and the optional existing destination.
+    pub fn valid_for(&self, project: ProjectId) -> bool {
+        !self.members.is_empty()
+            && !self.label.trim().is_empty()
+            && self.field.is_none_or(|f| {
+                f.project == project && f.spec.kind == FieldKind::Text && !f.spec.hidden
+            })
+    }
+
+    /// A new theme always uses a text field.
+    pub fn new_field(&self) -> FieldSpec {
+        FieldSpec::new(self.name.trim(), FieldKind::Text)
+    }
+
+    /// Themes can only be assigned to cells that were empty at the reviewed revision.
+    pub fn change(&self, report: ReportId, field: FieldId) -> (Observation, Cell) {
+        let expected = Observation {
+            value: Cell::Empty,
+            revision: self
+                .revisions
+                .get(&(report, field))
+                .copied()
+                .unwrap_or_default(),
+        };
+        (expected, Cell::Value(self.label.trim().into()))
+    }
 }

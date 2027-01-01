@@ -7,19 +7,12 @@ mod record;
 mod ris;
 mod tagged;
 
-pub use crate::record::{ImportedRecord, ParseError};
+use crate::record::{FieldsExt, Parser};
+pub use crate::record::{Format, ImportedRecord, ParseError};
 
-/// User-selected input format. Extensions alone do not identify an export.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Format {
-    /// PubMed text records.
-    Nbib,
-    /// Research Information Systems tagged records.
-    Ris,
-    /// EndNote XML export.
-    EndNoteXml,
-    /// BibTeX entries.
-    BibTex,
+/// Supply the decoder for a preview and its later confirmation.
+pub fn parser(format: Format) -> Parser {
+    Parser::new(format, parse)
 }
 
 /// Read records in file order. Missing titles stay blank for per-record review.

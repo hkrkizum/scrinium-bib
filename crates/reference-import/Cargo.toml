@@ -12,5 +12,4 @@ workspace = true
 reference-application = { path = "../reference-application" }
 reference-domain      = { path = "../reference-domain" }
 roxmltree             = "0.21"
-thiserror             = "2"
 unicode-normalization = "0.1"

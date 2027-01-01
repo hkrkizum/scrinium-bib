@@ -61,6 +61,14 @@ pub struct Label {
     pub name: String,
 }
 
+impl Label {
+    /// Ignore surrounding spaces, but never accept a control character in a supplied label.
+    pub fn checked_name(name: &str) -> Option<&str> {
+        let trimmed = name.trim();
+        (!trimmed.is_empty() && !name.chars().any(char::is_control)).then_some(trimmed)
+    }
+}
+
 /// Local registration spelling and, after persistence, independent public identity.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CitationKey {

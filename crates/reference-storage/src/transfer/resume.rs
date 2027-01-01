@@ -3,7 +3,7 @@
 //! the original input, including when a retry itself is interrupted.
 use super::{
     copies,
-    plan::{Action, CONFLICT, Continuation, Input, Preview, Receipts, Status, format_name},
+    plan::{CONFLICT, Continuation, Input, Preview, Receipts, Status, format_name},
     target::read_only,
 };
 use crate::{Result, attachments::CopyReceipt};
@@ -134,10 +134,7 @@ impl Preview {
         retry.copies.get(&(*position, slot))
     }
 
-    pub(super) fn position(&self, index: usize, action: Action) -> Result<usize> {
-        if self.pdf_retry(index) && !matches!(action, Action::Keep | Action::Skip) {
-            return Err(CONFLICT);
-        }
+    pub(super) fn position(&self, index: usize) -> Result<usize> {
         match &self.retry {
             Some(retry) => retry.rows.get(index).map(|&(pos, _)| pos).ok_or(CONFLICT),
             None => Ok(index),
@@ -148,7 +145,7 @@ impl Preview {
 fn require_latest(db: &Connection, plan: &Preview, batch: i64) -> Result<()> {
     let latest: Option<i64> = db.query_row(
         "SELECT max(batch) FROM import_runs WHERE source=?1 AND format=?2 AND digest=?3",
-        params![plan.source, format_name(plan.format), plan.digest],
+        params![plan.source, format_name(plan.parser.format), plan.digest],
         |r| r.get(0),
     )?;
     if latest != Some(batch) {
@@ -170,7 +167,7 @@ pub(super) fn start(tx: &Transaction<'_>, plan: &Preview) -> Result<i64> {
         "INSERT INTO import_runs (source,format,digest,total) VALUES(?1,?2,?3,?4) RETURNING batch",
         params![
             plan.source,
-            format_name(plan.format),
+            format_name(plan.parser.format),
             plan.digest,
             plan.rows.len() as i64
         ],

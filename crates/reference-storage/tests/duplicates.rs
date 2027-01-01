@@ -223,7 +223,15 @@ fn merged_import_replay_keeps_its_history_and_reverts_on_undo() -> TestResult {
         &file,
         "TY  - JOUR\nID  - A\nTI  - Alpha\nDO  - 10.1234/demo\nER  -\nTY  - JOUR\nID  - B\nTI  - Beta\nDO  - 10.1234/demo\nER  -\n",
     )?;
-    let preview = || transfer::preview(&db, &file, Format::Ris, "test", None);
+    let preview = || {
+        transfer::preview(
+            &db,
+            &file,
+            reference_import::parser(Format::Ris),
+            "test",
+            None,
+        )
+    };
     transfer::apply(
         &db,
         &preview()?,

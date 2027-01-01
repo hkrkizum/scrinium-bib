@@ -1,6 +1,8 @@
 //! Registration, editing, classification, trash and search use cases.
 
+pub mod advanced;
 mod appraisal;
+pub mod duplicates;
 pub mod identifiers;
 mod labels;
 mod library;

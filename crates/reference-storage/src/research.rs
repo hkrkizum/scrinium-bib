@@ -6,7 +6,7 @@ use reference_domain::{
     project::ContentStamps,
     research::{
         Assessment, Decision, ProjectId, ProjectSpec, ReportId, ResearchAction, ResearchEvent,
-        ResearchProject, ResearchRow,
+        ResearchProject, ResearchRow, TargetQuery,
     },
 };
 use rusqlite::{Connection, OptionalExtension, Row, Transaction};
@@ -168,7 +168,7 @@ pub(super) fn enroll_in(
     let mut count = 0;
     for &report in reports {
         require_active(tx, report)?;
-        if latest(tx, project, report)?.is_none_or(|e| e.action == ResearchAction::Removed) {
+        if !latest(tx, project, report)?.is_some_and(|e| e.active()) {
             append(tx, project, report, "join", "")?;
             count += 1;
         }
@@ -306,9 +306,7 @@ impl ResearchStore for SqliteStore {
         write(self, |tx| {
             let (project, report) = (previous.project, previous.report);
             require_active(tx, report)?;
-            if previous.action == ResearchAction::Removed
-                || latest(tx, project, report)?.as_ref() != Some(previous)
-            {
+            if !previous.current(latest(tx, project, report)?.as_ref()) {
                 return Err(Error::Conflict);
             }
             let Some(assessment) = assessment else {
@@ -368,13 +366,10 @@ impl SqliteStore {
     pub fn reference_targets(&self, member: &ResearchEvent, query: &str) -> Result<Vec<ReportId>> {
         let tx = self.db.unchecked_transaction().map_err(storage)?;
         require_active(&tx, member.report)?;
-        if member.action == ResearchAction::Removed
-            || latest(&tx, member.project, member.report)?.as_ref() != Some(member)
-        {
+        if !member.current(latest(&tx, member.project, member.report)?.as_ref()) {
             return Err(Error::Conflict);
         }
-        let query = query.to_lowercase();
-        let words = query.split_whitespace().collect::<Vec<_>>();
+        let query = TargetQuery::new(query);
         let mut sql=tx.prepare_cached(
             "SELECT e.token, w.title,
               (SELECT group_concat(coalesce(organization, family || ' ' || given_name),' ')
@@ -393,17 +388,10 @@ impl SqliteStore {
         let mut hits = Vec::new();
         while let Some(row) = rows.next().map_err(storage)? {
             let report = ReportId(row.get(0).map_err(storage)?);
-            if !words.is_empty() {
+            if !query.is_empty() {
                 let title: String = row.get(1).map_err(storage)?;
                 let authors: Option<String> = row.get(2).map_err(storage)?;
-                let text = format!(
-                    "{} {} {}",
-                    title,
-                    authors.unwrap_or_default(),
-                    report.citation_id()
-                )
-                .to_lowercase();
-                if !words.iter().all(|word| text.contains(word)) {
+                if !query.matches(&title, authors.as_deref().unwrap_or_default(), report) {
                     continue;
                 }
             }

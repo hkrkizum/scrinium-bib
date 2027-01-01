@@ -71,30 +71,6 @@ fn column(key: i64) -> Column {
     }
 }
 
-// Resolve placeholders once, during project creation. After this point a
-// column never changes identity when its field is renamed or reordered.
-pub(super) fn template(mut spec: ViewSpec, fields: &[Field]) -> Result<ViewSpec> {
-    let resolve = |id: FieldId| -> Result<FieldId> {
-        let index = usize::try_from(id.0).map_err(|_| Error::InvalidValue)?;
-        Ok(fields.get(index).ok_or(Error::InvalidValue)?.id)
-    };
-    if let Some(Condition::Cell(id, _)) = &mut spec.condition {
-        *id = resolve(*id)?;
-    }
-    for col in spec
-        .columns
-        .iter_mut()
-        .map(|(c, _)| c)
-        .chain(spec.sort.iter_mut().map(|(c, _)| c))
-        .chain(spec.group.iter_mut())
-    {
-        if let Column::Field(id) = col {
-            *id = resolve(*id)?;
-        }
-    }
-    Ok(spec)
-}
-
 pub(crate) fn read(db: &Connection, project: ProjectId, fields: &[Field]) -> Result<Vec<View>> {
     let mut sql = db
         .prepare_cached(
