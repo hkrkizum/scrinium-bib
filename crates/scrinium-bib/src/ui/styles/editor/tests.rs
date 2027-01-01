@@ -229,7 +229,9 @@ fn invalid_conditional_text_points_to_the_affected_type() {
 #[test]
 fn every_style_property_and_type_is_translated() {
     let mut keys = std::collections::HashSet::new();
-    for row in include_str!("../../../../../reference-runtime/src/locale/styles/editor/ja.tsv").lines() {
+    for row in
+        include_str!("../../../../../reference-runtime/src/locale/styles/editor/ja.tsv").lines()
+    {
         let pair = row.split_once('\t');
         assert!(
             pair.is_some_and(|(key, value)| keys.insert(key) && !value.trim().is_empty()),

@@ -40,7 +40,9 @@ mod tests {
     #[test]
     fn every_label_has_a_distinct_key_and_a_nonempty_translation() {
         let mut keys = std::collections::HashSet::new();
-        for line in include_str!("../../../../reference-runtime/src/locale/styles/view/ja.tsv").lines() {
+        for line in
+            include_str!("../../../../reference-runtime/src/locale/styles/view/ja.tsv").lines()
+        {
             let Some((key, text)) = line.split_once('\t') else {
                 assert!(line.is_empty());
                 continue;

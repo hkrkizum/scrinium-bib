@@ -5,13 +5,13 @@ use std::thread::{self, JoinHandle};
 
 use crate::contracts::PublishRequest;
 #[cfg(test)]
-use crate::contracts::{KeyCopy, ProjectCopy};
+use crate::contracts::ProjectCopy;
 pub use crate::contracts::{Query, Scope, SearchField};
 use reference_application::Library;
 #[cfg(test)]
-use reference_application::{PdfFilter, SearchFilter, SearchSort};
+use reference_application::{BrowsePage, PdfFilter, SearchFilter, SearchSort, TrashEntry};
 #[cfg(test)]
-use reference_domain::{Bibliography, LabelKind, Reference, ReferenceId};
+use reference_domain::{Bibliography, LabelKind, ReferenceId};
 pub use reference_services::catalog::{Command, Event, Failure};
 use reference_storage::{SqliteStore, StorageError};
 

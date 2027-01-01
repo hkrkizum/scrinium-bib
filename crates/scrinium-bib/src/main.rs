@@ -1,7 +1,7 @@
 //! Desktop composition root. The model is an independently buildable library.
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
-use reference_runtime::{config,contracts,i18n,policy,services};
+use reference_runtime::{config, contracts, i18n, policy, services};
 mod ui;
 mod widgets;
 
@@ -15,7 +15,9 @@ fn main() {
         Some("--rten-worker") => services::native_worker("rten"),
         Some("--pdf-render-worker") => services::renderer::child_main(),
         Some(services::word_pages::FLAG) => {
-            if services::word_pages::worker().is_err(){std::process::exit(2);}
+            if services::word_pages::worker().is_err() {
+                std::process::exit(2);
+            }
         }
         _ => ui::run(),
     }
