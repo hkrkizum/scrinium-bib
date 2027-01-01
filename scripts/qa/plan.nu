@@ -77,29 +77,39 @@ export def validate [policy: record, tasks: record]: nothing -> nothing {
     let fast = schedule $policy fast
     if not ($must | all {|id| $id in $fast.id }) { error make --unspanned 'Incomplete Fast' }
     for task in $policy.performance.separate {
-        if $task in $rows.id or $task not-in ($tasks | columns) { error make --unspanned $"Incorrect performance scope ($task)" }
+        if $task in $rows.id or $tasks not-has $task { error make --unspanned $"Incorrect performance scope ($task)" }
     }
 }
 
-export def run-plan [checks: table, evidence, execute: closure]: nothing -> nothing {
+export def run-plan [checks: table, execute: closure]: nothing -> nothing {
+    let evidence = $env.SCRINIUM_QA_EVIDENCE?
+    hide-env --ignore-errors SCRINIUM_QA_EVIDENCE
     for row in $checks {
-        if $evidence != null and $row.id in (open --raw $evidence | lines) { error make --unspanned $"Duplicate check: ($row.id)" }
-        let start = date now
-        print $"QA start ($row.id)"
-        do $execute $row.task
-        let elapsed = ((date now) - $start) / 1sec | into string --decimals 2
-        print $"QA passed ($row.id) in ($elapsed)s"
-        if $evidence != null {
-            $"($row.id)\n" | save --raw --append $evidence
-            if $env.GITHUB_STEP_SUMMARY? != null {
-                $"- ($row.id) ($elapsed)s\n" | save --raw --append $env.GITHUB_STEP_SUMMARY
+        try {
+            if $evidence != null and $row.id in (open --raw $evidence | lines) { error make --unspanned $"Duplicate check: ($row.id)" }
+            let start = date now
+            print $"QA start ($row.id)"
+            do $execute $row.task
+            let elapsed = ((date now) - $start) / 1sec | into string --decimals 2
+            print $"QA passed ($row.id) in ($elapsed)s"
+            if $evidence != null {
+                $"($row.id)\n" | save --raw --append $evidence
+                if $env.GITHUB_STEP_SUMMARY? != null {
+                    $"- ($row.id) ($elapsed)s\n" | save --raw --append $env.GITHUB_STEP_SUMMARY
+                }
             }
-        }
+        } catch {|err| error make --unspanned $"Check ($row.id) failed: ($err.msg)" }
     }
 }
 
-def main [scope: string, base?: string, target?: string]: nothing -> nothing {
+def main [
+    scope: string # Check group or plan
+    ...refs: string # Optional base and target for plan
+]: nothing -> nothing {
     try {
+        if ($refs | length) > 2 or ($scope != plan and ($refs | is-not-empty)) {
+            error make --unspanned 'Only plan accepts an optional base and target'
+        }
         let policy = open qa/policy.toml
         validate $policy (open mise.toml).tasks
         if $scope == plan {
@@ -107,17 +117,11 @@ def main [scope: string, base?: string, target?: string]: nothing -> nothing {
             print ($policy.check | select scope group id os | to tsv)
             print "External: qa/external.toml (Quarto, RTen model and tokenizer). Local Full: desktop shell, Japanese fonts, Xvfb and Pandoc."
             print $"Separate measurements: ($policy.performance.separate | str join ', ')"
-            if $base != null { nu --no-config-file scripts/ci/scope.nu plan $base ($target | default HEAD) }
+            if ($refs | is-not-empty) { nu --no-config-file scripts/ci/scope.nu plan ...$refs }
             return
         }
-        let evidence = $env.SCRINIUM_QA_EVIDENCE?
-        hide-env --ignore-errors SCRINIUM_QA_EVIDENCE
         if $scope == full { $env.SCRINIUM_QA_BUILT = "1" }
-        (run-plan
-            (schedule $policy $scope)
-            $evidence
-            {|task| mise run -j 1 $task }
-        )
+        run-plan (schedule $policy $scope) {|task| mise run -j 1 $task }
         if $scope == full { print "Local Full passed. CI also requires qa:external, both distributions and platform checks." }
     } catch {|err| error make --unspanned $"QA failed: ($err.msg)" }
 }

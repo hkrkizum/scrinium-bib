@@ -26,7 +26,7 @@ export def policy-digest [policy: record]: nothing -> string {
     $policy | to json --raw | hash sha256
 }
 
-def verify-ids [observed: list<any>, required: list<any>]: nothing -> nothing {
+def verify-ids [observed: list<any>, ...required: string]: nothing -> nothing {
     if ($observed | is-empty) or ($observed | sort) != $required {
         error make --unspanned $"QA check IDs differ. Expected ($required), observed ($observed)"
     }
@@ -85,7 +85,7 @@ export def aggregate [needs: record, context: record]: nothing -> record {
     } catch {
         error make --unspanned 'Missing completed checks'
     }
-    verify-ids $ids $expected
+    verify-ids $ids ...$expected
     if $fast {
         return {
             scope: fast
@@ -112,7 +112,7 @@ export def aggregate [needs: record, context: record]: nothing -> record {
     }
 }
 
-def timing [observed: list<any>, needed: list<any>]: nothing -> string {
+def timing [observed: list<any>, ...needed: string]: nothing -> string {
     let cpu = try {
         open --raw /proc/cpuinfo | lines | where $it starts-with 'model name' | first | str replace --regex '^.*?:\s*' ''
     } catch {
@@ -154,8 +154,8 @@ def main [action: string]: nothing -> nothing {
         if $action == checks {
             let ids = open --raw $env.SCRINIUM_QA_EVIDENCE | lines
             let expected = required $policy $env.SCOPE
-            timing $ids $expected | save --raw --append $env.GITHUB_STEP_SUMMARY
-            verify-ids $ids $expected
+            timing $ids ...$expected | save --raw --append $env.GITHUB_STEP_SUMMARY
+            verify-ids $ids ...$expected
             $"ids=($ids | to json --raw)\n" | save --raw --append $env.GITHUB_OUTPUT
             return
         }

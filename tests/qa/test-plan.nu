@@ -2,8 +2,14 @@ use std/assert
 use ../../scripts/qa/plan.nu [schedule validate run-plan]
 
 def main []: nothing -> nothing {
-    let policy = open qa/policy.toml
-    let tasks = (open mise.toml).tasks
+    let inputs = try {
+        {
+            policy: (open qa/policy.toml)
+            tasks: (open mise.toml).tasks
+        }
+    } catch {|err| error make --unspanned $"Cannot load the QA plan: ($err.msg)" }
+    let policy = $inputs.policy
+    let tasks = $inputs.tasks
     validate $policy $tasks
     let fast = schedule $policy fast | get id
     let full = schedule $policy full | get id
@@ -53,7 +59,7 @@ def main []: nothing -> nothing {
     let checks = $policy.check
     for wrong in [
         []
-        ($checks | append $checks.0)
+        ($checks | append ($checks | first))
         ($checks | where id != 'qa:docs')
         ($checks | update 0.status disabled)
         ($checks | update 0.task 'unknown')
@@ -78,9 +84,21 @@ def main []: nothing -> nothing {
     try {
         hide-env --ignore-errors GITHUB_STEP_SUMMARY
         let last_two = schedule $policy full | last 2
-        assert error { run-plan $last_two $file {|task| if $task == 'perf:manuscripts' {error make --unspanned "failed"} } }
+        $env.SCRINIUM_QA_EVIDENCE = $file
+        assert error {
+            run-plan $last_two {|task|
+                assert ($env.SCRINIUM_QA_EVIDENCE? == null)
+                if $task == 'perf:manuscripts' { error make --unspanned "failed" }
+            }
+        }
         assert equal (open --raw $file | lines) ['perf:quick']
-        assert error { run-plan $last_two $file {|task| null } }
+        assert error { run-plan ($last_two | last 1) {|_task| ^false } }
+        assert error { run-plan $last_two {|_task| null } }
+        assert equal (open --raw $file | lines) ['perf:quick']
+        $env.SCRINIUM_QA_EVIDENCE = ($file | path join missing)
+        assert error { run-plan $last_two {|_task| null } }
+        hide-env SCRINIUM_QA_EVIDENCE
+        run-plan ($last_two | first 1) {|task| assert equal $task 'perf:quick' }
     } finally { rm $file }
     print 'QA scope, inventory and successful executions verified.'
 }

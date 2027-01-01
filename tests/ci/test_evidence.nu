@@ -1,6 +1,6 @@
 use std/assert
 use ../../scripts/ci/evidence.nu [aggregate required]
-def verify-cli [needs: record, ids: list<any>]: nothing -> nothing {
+def verify-cli [needs: record, ...ids: string]: nothing -> nothing {
     let tmp = mktemp --directory | str trim
     try {
         let version = (open Cargo.toml).workspace.package.version
@@ -48,7 +48,7 @@ def verify-cli [needs: record, ids: list<any>]: nothing -> nothing {
     }
 }
 
-def fixture [scope: string, checks: list<any>]: nothing -> record {
+def fixture [scope: string, ...checks: string]: nothing -> record {
     let full = $scope == full
     let state = if $full { 'success' } else { 'skipped' }
     {
@@ -83,6 +83,9 @@ def fixture [scope: string, checks: list<any>]: nothing -> record {
 }
 
 def main []: nothing -> nothing {
+    let policy = try {
+        open qa/policy.toml
+    } catch {|err| error make --unspanned $"Cannot load evidence policy: ($err.msg)" }
     let context = {
         event: push
         ref: refs/heads/main
@@ -92,14 +95,14 @@ def main []: nothing -> nothing {
         sha: ('' | fill -c a -w 64)
         run: '31'
         attempt: '2'
-        policy: (open qa/policy.toml | upsert ci.enable_fast true)
+        policy: ($policy | upsert ci.enable_fast true)
     }
     let fast_ids = required $context.policy fast
     let all_ids = required $context.policy full
     assert ($fast_ids | all {|id| $id in $all_ids })
     assert (($all_ids | length) > ($fast_ids | length))
-    let fast = fixture fast $fast_ids
-    let full = fixture full $all_ids
+    let fast = fixture fast ...$fast_ids
+    let full = fixture full ...$all_ids
     for disabled in [false 'true' 1 null] {
         let invalid = $context | update policy.ci.enable_fast $disabled
         assert error { aggregate $fast $invalid }
@@ -166,6 +169,6 @@ def main []: nothing -> nothing {
     assert equal (aggregate $reuse $manual).scope reused
     assert error { aggregate $reuse ($manual | update release_test fallback) }
     assert error { aggregate $full $manual }
-    verify-cli $full $all_ids
+    verify-cli $full ...$all_ids
     print "Required QA checks and matrix evidence verified"
 }
