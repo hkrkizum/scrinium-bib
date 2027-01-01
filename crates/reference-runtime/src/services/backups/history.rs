@@ -1,7 +1,6 @@
 //! Local receipts for this library's backups.
 
 use std::{
-    collections::HashSet,
     fs::{self, File},
     io,
     path::{Path, PathBuf},
@@ -465,19 +464,12 @@ pub struct Coverage {
 impl Coverage {
     pub fn between(current: &BackupStats, full: Option<&BackupStats>) -> Self {
         let full = full.filter(|s| !s.partial && !s.automatic);
-        let hashes = full
-            .into_iter()
-            .flat_map(|s| &s.pdf_hashes)
-            .collect::<HashSet<_>>();
-        let mut count = current.managed.saturating_add(current.external);
-        let mut bytes = 0u64;
-        for (hash, &size) in current.pdf_hashes.iter().zip(&current.pdf_sizes) {
-            if !hash.is_empty() && hashes.contains(hash) {
-                count = count.saturating_sub(1);
-            } else {
-                bytes = bytes.saturating_add(size);
-            }
-        }
+        let (count, bytes) = reference_domain::retention::unprotected(
+            current.managed.saturating_add(current.external),
+            &current.pdf_hashes,
+            &current.pdf_sizes,
+            full.map_or(&[][..], |s| s.pdf_hashes.as_slice()),
+        );
         Self {
             checkpoints: 0,
             checkpoint_bytes: 0,
@@ -493,11 +485,12 @@ impl Coverage {
 
     pub fn remind(&self, prefs: &BackupConfig, now: i64) -> bool {
         !self.available
-            || self.count >= prefs.unprotected_pdf_count
-            || self.bytes >= prefs.unprotected_size_mb.saturating_mul(1_048_576)
-            || self.last_full.is_none_or(|t| {
-                now.saturating_sub(t) >= prefs.days_since_full_backup.saturating_mul(86400) as i64
-            })
+            || reference_domain::retention::Limits {
+                count: prefs.unprotected_pdf_count,
+                megabytes: prefs.unprotected_size_mb,
+                days: prefs.days_since_full_backup,
+            }
+            .due(self.last_full, now, self.count, self.bytes)
     }
 }
 

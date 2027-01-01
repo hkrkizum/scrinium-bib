@@ -182,32 +182,35 @@ impl Preview {
         let target = &self.plan.target;
         match &self.plan.mode {
             Mode::Backup { zip } => {
-                let report = SqliteStore::open_existing(db)?.full_backup_reviewed(
-                    target,
-                    &self.review,
-                    progress,
+                let saved = reference_services::protection::backup(
+                    || {
+                        SqliteStore::open_existing(db)?.full_backup_reviewed(
+                            target,
+                            &self.review,
+                            progress,
+                        )
+                    },
+                    || SqliteStore::verify_backup(target).map(|stats| (stats.partial, stats)),
+                    |stats| backups::record_full(db, target, &stats),
+                    zip.then_some(|| {
+                        SqliteStore::export_backup_zip(target, &target.with_added_extension("zip"))
+                            .map(|_| ())
+                    }),
                 )?;
-                let saved = SqliteStore::verify_backup(target)?;
                 let mut done = snapshot(
-                    report,
+                    saved.report,
                     if saved.partial {
                         "partial-saved"
                     } else {
                         "saved"
                     },
                 );
-                if !saved.partial && backups::record_full(db, target, &saved).is_err() {
+                if saved.history_failed {
                     done.message.push_str(text("history-failed"));
                 }
-                if *zip {
-                    let file = target.with_added_extension("zip");
-                    done.message.push_str(text(
-                        if SqliteStore::export_backup_zip(target, &file).is_ok() {
-                            "zip-saved"
-                        } else {
-                            "zip-failed"
-                        },
-                    ));
+                if let Some(zipped) = saved.archive {
+                    done.message
+                        .push_str(text(if zipped { "zip-saved" } else { "zip-failed" }));
                 }
                 Ok(done)
             }

@@ -158,3 +158,25 @@ fn research_selection_is_bounded_and_stops_at_first_read_failure() {
     assert!(result.is_err());
     assert_eq!(sizes, [256, 256]);
 }
+
+#[test]
+fn partial_backup_cannot_be_recorded_as_full_and_archive_failure_keeps_the_report() {
+    let mut writes = 0;
+    let mut receipts = 0;
+    let result = reference_services::protection::backup(
+        || {
+            writes += 1;
+            Ok::<_, ()>(7)
+        },
+        || Ok((true, ())),
+        |()| {
+            receipts += 1;
+            Ok(())
+        },
+        Some(|| Err(())),
+    );
+    assert!(
+        matches!(result,Ok(done) if done.partial && done.archive==Some(false) && done.report==7)
+    );
+    assert_eq!((writes, receipts), (1, 0));
+}
