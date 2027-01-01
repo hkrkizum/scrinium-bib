@@ -1,5 +1,5 @@
 //! Compare and consolidate two records without loading the entire library.
-use crate::services::operations::duplicates::{Action, Impact, Pair, Review, StorageError};
+use crate::services::operations::duplicates::{Action, Comparison, Impact, Review};
 use crate::ui::theme::rgb;
 use crate::ui::{LibraryView, imports};
 use gpui::{
@@ -107,11 +107,7 @@ impl Dialog {
     }
 
     fn start(&mut self, action: Action, cx: &mut Context<Self>) {
-        let writing = matches!(
-            action,
-            Action::Merge | Action::Undo | Action::ApproveAccession
-        );
-        if writing
+        if action.writes()
             && !self
                 .owner
                 .upgrade()
@@ -125,31 +121,21 @@ impl Dialog {
             return;
         };
         let accession_id = session
-            .accession
-            .as_ref()
+            .accession()
             .filter(|_| action == Action::ApproveAccession)
-            .map(|candidate| candidate.reference().id);
+            .map(|candidate| candidate.work.id);
         let path = self.db.clone();
         let job = cx.background_spawn(async move {
             let result = session.perform(&path, action);
             (session, result)
         });
         cx.spawn(async move |view, cx| {
-            let (mut state, result) = job.await;
+            let (state, result) = job.await;
             let committed = state.committed;
             let edited = accession_id.filter(|_| committed);
             // The user may have exited while the worker was reading.
             let _ = view.update(cx, |this, cx| {
-                this.message = result.unwrap_or_else(|error| {
-                    state.keeper = None;
-                    if matches!(error, StorageError::ResearchMembership) {
-                        "enrolled"
-                    } else if writing {
-                        "changed"
-                    } else {
-                        "failure"
-                    }
-                });
+                this.message = result.unwrap_or_else(std::convert::identity);
                 this.state = Some(state);
                 if committed && let Some(owner) = this.owner.upgrade() {
                     owner.update(cx, |main, cx| {
@@ -175,27 +161,24 @@ impl Dialog {
 fn cell(value: String) -> Div {
     div().flex_1().min_w_0().p_2().child(value)
 }
-fn comparison(pair: &Pair, keeper: Option<usize>, impact: &[Impact; 2]) -> Div {
-    let [a, b] = pair.works();
-    let counts = pair.counts();
-    let evidence = pair.evidence();
+fn comparison(pair: &Comparison<'_>, impact: &[Impact; 2]) -> Div {
+    let [a, b] = pair.works;
+    let counts = pair.counts;
     let mut reasons = Vec::new();
-    if evidence.doi {
+    if pair.doi {
         reasons.push("DOI");
     }
-    if evidence.pmid {
+    if pair.pmid {
         reasons.push("PMID");
     }
-    if evidence.title_year {
+    if pair.title_year {
         reasons.push(text("title-year"));
     }
     let fields = [
         imports::fields(&a.bibliography),
         imports::fields(&b.bibliography),
     ];
-    let preview = keeper
-        .and_then(|i| pair.combined(pair.works()[i].id))
-        .map(|b| imports::fields(&b));
+    let preview = pair.preview.as_ref().map(imports::fields);
     let names = fields
         .iter()
         .flat_map(|m| m.keys())
@@ -203,7 +186,7 @@ fn comparison(pair: &Pair, keeper: Option<usize>, impact: &[Impact; 2]) -> Div {
     let header = h_flex()
         .bg(rgb(0xe8f1f7))
         .child(div().w(px(132.)).p_2().child(text("field")))
-        .children(pair.works().iter().zip(counts).zip(impact).map(
+        .children(pair.works.iter().zip(counts).zip(impact).map(
             |((work, (labels, files)), usage)| {
                 cell(format!(
                     "{}   {} {}   {} {}\n{}",
@@ -222,7 +205,7 @@ fn comparison(pair: &Pair, keeper: Option<usize>, impact: &[Impact; 2]) -> Div {
     let mut result = v_flex()
         .gap_1()
         .child(format!("{}   {}", text("match"), reasons.join(" / ")))
-        .when(evidence.conflict, |panel| {
+        .when(pair.conflict, |panel| {
             panel.child(div().text_color(rgb(0xa13b21)).child(text("conflict")))
         })
         .child(header);
@@ -282,14 +265,14 @@ impl Render for Dialog {
                 Action::Toggle,
                 cx,
             ));
-        if state.undo.is_some() {
+        if state.can_undo() {
             bar = bar.child(self.button("undo", Action::Undo, cx));
         }
         let mut panel = panel.child(bar);
         if !self.message.is_empty() {
             panel = panel.child(div().text_color(rgb(0x97511e)).child(text(self.message)));
         }
-        if state.undo.is_some() {
+        if state.can_undo() {
             panel = panel.child(text("undo-hint"));
         }
         if !state.repairs.is_empty() {
@@ -314,10 +297,10 @@ impl Render for Dialog {
             );
         }
         if state.accessions {
-            let Some(candidate) = state.accession.as_ref() else {
+            let Some(candidate) = state.accession() else {
                 return panel.child(text("accession-empty"));
             };
-            let work = candidate.reference();
+            let work = candidate.work;
             return panel
                 .child(text("accession-info"))
                 .child(div().truncate().child(format!(
@@ -327,10 +310,9 @@ impl Render for Dialog {
                 )))
                 .child(format!(
                     "EndNote    {}    ->    PMID    {}",
-                    candidate.raw(),
-                    candidate.pmid()
+                    candidate.raw, candidate.pmid
                 ))
-                .when(candidate.duplicate(), |v| {
+                .when(candidate.duplicate, |v| {
                     v.child(
                         div()
                             .text_color(rgb(0xa13b21))
@@ -379,8 +361,8 @@ impl Render for Dialog {
                     })),
             );
         }
-        let Some(pair) = &state.pair else {
-            return panel.when(state.scan.is_some(), |p| p.child(text("empty")));
+        let Some(pair) = state.pair() else {
+            return panel.when(state.group_len().is_some(), |p| p.child(text("empty")));
         };
         let mut actions = h_flex().gap_2();
         if let Some(index) = state.keeper {
@@ -388,7 +370,7 @@ impl Render for Dialog {
                 .child(div().flex_1().min_w_0().truncate().child(format!(
                     "{}   {}",
                     text("keep"),
-                    pair.works()[index].citation_key.as_str()
+                    pair.works[index].citation_key.as_str()
                 )))
                 .child(self.button("confirm", Action::Merge, cx).primary())
                 .child(
@@ -424,7 +406,7 @@ impl Render for Dialog {
                     Button::new(key)
                         .label(text(key))
                         .small()
-                        .disabled(pair.evidence().conflict || state.ignored)
+                        .disabled(pair.conflict || state.ignored)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if let Some(s) = &mut this.state {
                                 s.keeper = Some(i);
@@ -440,11 +422,11 @@ impl Render for Dialog {
                     cx,
                 ))
                 .child(self.button("next", Action::Next, cx));
-            if let Some(scan) = &state.scan {
+            if let Some(count) = state.group_len() {
                 actions = actions.child(self.button("defer", Action::Defer, cx).label(format!(
                     "{} ({})",
                     text("defer"),
-                    scan.group_len()
+                    count
                 )));
             }
         }
@@ -454,7 +436,7 @@ impl Render for Dialog {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
-                .child(comparison(pair, state.keeper, &state.impact)),
+                .child(comparison(&pair, &state.impact)),
         )
     }
 }

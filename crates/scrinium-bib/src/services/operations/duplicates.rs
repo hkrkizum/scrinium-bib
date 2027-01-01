@@ -1,11 +1,12 @@
 //! Recheck the impact and safety copy before changing a duplicate pair.
 use crate::{config, services::backups};
+use reference_domain::Reference;
 use reference_storage::{
     SqliteStore,
     duplicates::{Merge, Scan, Undo},
     transfer,
 };
-pub(crate) use reference_storage::{StorageError, duplicates::Pair};
+use reference_storage::{StorageError, duplicates::Pair};
 use std::collections::BTreeSet;
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Action {
@@ -30,7 +31,7 @@ pub(crate) struct Impact {
     pub(crate) exports: Option<usize>,
 }
 
-pub(crate) fn impact(path: &std::path::Path, pair: &Pair) -> Result<[Impact; 2], StorageError> {
+fn impact(path: &std::path::Path, pair: &Pair) -> Result<[Impact; 2], StorageError> {
     let catalog = crate::services::publishing::projects::load(path).ok();
     let lists = config::library(path)?.papers;
     let links = crate::services::publishing::tracked_uses(path, pair.works());
@@ -60,29 +61,117 @@ pub(crate) fn impact(path: &std::path::Path, pair: &Pair) -> Result<[Impact; 2],
     }))
 }
 
+impl Action {
+    pub(crate) fn writes(self) -> bool {
+        matches!(self, Self::Merge | Self::Undo | Self::ApproveAccession)
+    }
+}
+
+/// Only the immutable data needed to compare candidates leaves this service.
+pub(crate) struct Comparison<'a> {
+    pub(crate) works: &'a [Reference; 2],
+    pub(crate) counts: [(usize, usize); 2],
+    pub(crate) preview: Option<reference_domain::Bibliography>,
+    pub(crate) doi: bool,
+    pub(crate) pmid: bool,
+    pub(crate) title_year: bool,
+    pub(crate) conflict: bool,
+}
+
+pub(crate) struct Accession<'a> {
+    pub(crate) work: &'a Reference,
+    pub(crate) raw: &'a str,
+    pub(crate) pmid: &'a str,
+    pub(crate) duplicate: bool,
+}
+
+pub(crate) struct Event {
+    pub(crate) donor_key: String,
+    pub(crate) survivor_key: String,
+    pub(crate) attached: usize,
+    pub(crate) created: String,
+    pub(crate) undone: bool,
+    pub(crate) active: bool,
+}
+
+impl From<Merge> for Event {
+    fn from(event: Merge) -> Self {
+        Self {
+            donor_key: event.donor_key,
+            survivor_key: event.survivor_key,
+            attached: event.attached,
+            created: event.created,
+            undone: event.undone,
+            active: event.active,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Review {
     pub(crate) committed: bool,
-    pub(crate) scan: Option<Scan>,
-    pub(crate) pair: Option<Pair>,
-    pub(crate) undo: Option<Undo>,
+    scan: Option<Scan>,
+    pair: Option<Pair>,
+    undo: Option<Undo>,
     pub(crate) keeper: Option<usize>,
     pub(crate) show_all: bool,
     pub(crate) ignored: bool,
     pub(crate) identifiers: bool,
     pub(crate) accessions: bool,
-    pub(crate) accession: Option<transfer::Accession>,
-    pub(crate) history: Option<Vec<Merge>>,
+    accession: Option<transfer::Accession>,
+    pub(crate) history: Option<Vec<Event>>,
     pub(crate) impact: [Impact; 2],
     pub(crate) repairs: Vec<(String, String)>,
 }
 impl Review {
+    pub(crate) fn can_undo(&self) -> bool {
+        self.undo.is_some()
+    }
+
+    pub(crate) fn group_len(&self) -> Option<usize> {
+        self.scan.as_ref().map(Scan::group_len)
+    }
+
+    pub(crate) fn accession(&self) -> Option<Accession<'_>> {
+        let candidate = self.accession.as_ref()?;
+        Some(Accession {
+            work: candidate.reference(),
+            raw: candidate.raw(),
+            pmid: candidate.pmid(),
+            duplicate: candidate.duplicate(),
+        })
+    }
+
+    pub(crate) fn pair(&self) -> Option<Comparison<'_>> {
+        let pair = self.pair.as_ref()?;
+        let evidence = pair.evidence();
+        Some(Comparison {
+            works: pair.works(),
+            counts: pair.counts(),
+            preview: self
+                .keeper
+                .and_then(|i| pair.works().get(i))
+                .and_then(|work| pair.combined(work.id)),
+            doi: evidence.doi,
+            pmid: evidence.pmid,
+            title_year: evidence.title_year,
+            conflict: evidence.conflict,
+        })
+    }
+
     pub(crate) fn perform(
         &mut self,
         path: &std::path::Path,
         action: Action,
-    ) -> Result<&'static str, StorageError> {
-        let result = self.apply(path, action);
+    ) -> Result<&'static str, &'static str> {
+        let result = self.apply(path, action).map_err(|error| {
+            self.keeper = None;
+            match error {
+                StorageError::ResearchMembership => "enrolled",
+                _ if action.writes() => "changed",
+                _ => "failure",
+            }
+        });
         if self.committed {
             crate::services::committed::Commit::Merged.announce(path);
         }
@@ -130,7 +219,13 @@ impl Review {
                 return Ok(message);
             }
             Action::History => {
-                self.history = Some(store.duplicate_history()?);
+                self.history = Some(
+                    store
+                        .duplicate_history()?
+                        .into_iter()
+                        .map(Event::from)
+                        .collect(),
+                );
                 self.keeper = None;
                 return Ok("");
             }
@@ -314,7 +409,7 @@ mod tests {
         ));
         let mut review = Review::default();
         review.perform(&db, Action::Accessions)?;
-        assert_eq!(review.accession.as_ref().map(|a| a.pmid()), Some("0123"));
+        assert_eq!(review.accession().map(|a| a.pmid), Some("0123"));
         review.perform(&db, Action::SkipAccession)?;
         assert_eq!(store.list()?[0].bibliography.pmid, None);
         review.perform(&db, Action::Accessions)?;
@@ -382,7 +477,7 @@ mod tests {
         }
         let mut state = Review::default();
         state.perform(&path, Action::Again)?;
-        assert!(state.pair.is_some());
+        assert!(state.pair().is_some_and(|p| p.title_year && !p.conflict));
         state.perform(&path, Action::Identifiers)?;
         assert!(state.pair.is_none());
         state.perform(&path, Action::Identifiers)?;
@@ -400,6 +495,7 @@ mod tests {
         state.undo = Some(store.merge_duplicate(pair, pair.works()[0].id)?);
         state.perform(&path, Action::History)?;
         assert_eq!(state.history.as_ref().map(Vec::len), Some(1));
+        assert!(state.can_undo());
         state.perform(&path, Action::Again)?;
         assert!(state.history.is_none());
         std::fs::write(config::library_path(&path), "broken toml")?;
