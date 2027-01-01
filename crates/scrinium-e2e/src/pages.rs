@@ -1,9 +1,14 @@
 //! Library page. Only this layer knows coordinates and render conditions.
 pub(crate) mod library;
 pub(crate) mod manuscripts;
+pub(crate) mod output;
+pub(crate) mod projects;
+pub(crate) mod recovery;
 pub(crate) mod research;
 pub(crate) mod settings;
+pub(crate) mod sidebar;
 pub(crate) mod workspace;
+pub(crate) mod writing;
 use crate::{
     driver::Desktop,
     environment::Result,

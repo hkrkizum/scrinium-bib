@@ -100,7 +100,7 @@ pub fn suite(d: &Desktop, suite: &str) -> Result {
     match suite {
         "library" => {
             scenario(d, "library.retired-commands", retired)?;
-            let (_ridge, _forest) = scenario(d, "library.references", |d| references(d, None))?;
+            let (ridge, forest) = scenario(d, "library.references", |d| references(d, None))?;
             scenario(d, "library.workspace", pages::workspace::exercise)?;
             scenario(d, "library.research", pages::research::research)?;
             scenario(d, "library.discovery", pages::research::discovery)?;
@@ -108,6 +108,14 @@ pub fn suite(d: &Desktop, suite: &str) -> Result {
             scenario(d, "library.review", pages::research::review)?;
             scenario(d, "library.appraisal", pages::research::appraisal)?;
             scenario(d, "library.extraction", pages::research::extraction)?;
+            scenario(d, "library.projects", |d| {
+                pages::projects::projects(d, &ridge, &forest)
+            })?;
+            scenario(d, "library.output", pages::output::output)?;
+            scenario(d, "library.sidebar", pages::sidebar::sidebar)?;
+            scenario(d, "library.writing", |d| pages::writing::writing(d, &ridge))?;
+            scenario(d, "library.recovery", pages::recovery::recovery)?;
+            scenario(d, "library.updates", pages::recovery::updates)?;
         }
         "manuscripts" => {
             scenario(d, "manuscripts.panel", pages::manuscripts::panel)?;
