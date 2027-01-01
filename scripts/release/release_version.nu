@@ -81,12 +81,13 @@ def lockfile [lock: record, versions: record]: nothing -> record {
     }
     let edited = $packages | enumerate | each {|entry|
         let p = $entry.item
-        let body = $blocks | get ($entry.index + 1)
+        let body = $blocks | get -o ($entry.index + 1)
+        if $body == null { error make --unspanned $"($path): missing lock block for ($p.name)" }
         if 'source' in $p {
             $body
         } else {
-            if $p.name not-in $versions { error make --unspanned $"($path): unknown local package ($p.name)" }
-            let version = $versions | get $p.name
+            let version = $versions | get -o $p.name
+            if $version == null { error make --unspanned $"($path): unknown local package ($p.name)" }
             let updated = replace-version $body $version
             if ($updated | parse-file $path | get version) != $version { error make --unspanned $"($path): cannot update ($p.name)" }
             $updated
