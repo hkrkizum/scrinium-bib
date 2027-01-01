@@ -5,11 +5,11 @@ use gpui_kit::component::{
     input::{Input, InputEvent, InputState},
     v_flex,
 };
-use reference_application::{PdfFilter, SearchFilter, SearchRequest, SearchSort};
 use reference_citation::quarto::scan;
 use reference_domain::{Author, Reference};
-use reference_storage::SqliteStore;
 use std::collections::{BTreeMap, BTreeSet};
+use store::references::CHOICES;
+pub(super) use store::references::{candidates, search};
 
 type Outcome<T> = Result<T, &'static str>;
 const CHANGED: &str = "project-changed";
@@ -179,57 +179,6 @@ fn describe(work: &Reference) -> String {
         b.title,
         b.doi.as_deref().unwrap_or_default()
     )
-}
-
-const CHOICES: usize = 50;
-
-// Keep just the ordered IDs until a page is requested. Never discard a whole
-// criterion because it produced more matches than fit on the first page.
-pub(super) fn search(db: &Path, term: &str) -> Outcome<Vec<ReferenceId>> {
-    if term.trim().is_empty() {
-        return Err("repair-query");
-    }
-    let mut ids = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for filter in [
-        SearchFilter::CitationKey(term),
-        SearchFilter::Doi(term),
-        SearchFilter::Pmid(term),
-        SearchFilter::TitleContains(term),
-        SearchFilter::AuthorContains(term),
-    ] {
-        let request = SearchRequest {
-            filter,
-            sort: SearchSort::Registration,
-            offset: 0,
-            limit: u32::MAX,
-            generation: 0,
-        };
-        match SqliteStore::read_batch_index(db, request, None, PdfFilter::All) {
-            Ok(Some(list)) => {
-                for id in list.ids {
-                    if seen.insert(id) {
-                        ids.push(id);
-                    }
-                }
-            }
-            Ok(None) => return Err("repair-query"),
-            Err(_) => return Err("sync-library"),
-        }
-    }
-    if ids.is_empty() {
-        return Err("repair-none");
-    }
-    Ok(ids)
-}
-
-pub(super) fn candidates(db: &Path, ids: &[ReferenceId], page: usize) -> Outcome<Vec<Reference>> {
-    let from = page.saturating_mul(CHOICES);
-    let slice = ids
-        .get(from..ids.len().min(from.saturating_add(CHOICES)))
-        .filter(|s| !s.is_empty())
-        .ok_or(CHANGED)?;
-    SqliteStore::read_selection(db, slice).map_err(|_| CHANGED)
 }
 
 struct Panel {
