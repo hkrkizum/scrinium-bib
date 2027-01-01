@@ -7,10 +7,39 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from performance.metrics import retention
 from performance.observation import Lifetime, Session, phase
 
 
 class Observations(unittest.TestCase):
+    def test_edit_diagnostics_do_not_change_the_standard_sequence(self):
+        from unittest.mock import Mock, call
+
+        from performance.desktop import Screen
+
+        for case, expected in [
+            ("M02", [call.edit_authors(), call.import_preview()]),
+            ("M02-editor", [call.edit_authors()]),
+            ("M02-import", [call.import_preview()]),
+        ]:
+            screen = Mock()
+            Screen.edit(screen, case)
+            self.assertEqual(screen.method_calls, expected)
+        with self.assertRaises(ValueError):
+            Screen.edit(Mock(), "other")
+
+    def test_memory_threshold_and_missing_data(self):
+        def sample(data):
+            return retention(data, [0] * len(data))["pattern"]
+
+        self.assertEqual(sample([0] * 15), "insufficient")
+        self.assertEqual(sample([0] * 8 + [1] * 4 + [2] * 4), "stable")
+        self.assertEqual(sample([0] * 8 + [1] * 4 + [2.1] * 4), "growing")
+        self.assertEqual(sample([0] * 8 + [3] * 4 + [1] * 4), "variable")
+        self.assertEqual(sample([None] + [1] * 15), "insufficient")
+        self.assertEqual(sample([10, 80, 160, 240] + [240] * 12), "stable")
+        self.assertTrue(retention([1] * 16, [0] * 15 + [1])["children_after_close"])
+
     @unittest.skipUnless(sys.platform == "linux", "requires Linux procfs")
     def test_unreaped_child_is_not_reported_as_released(self):
         observer = Session(SimpleNamespace(pid=os.getpid(), poll=lambda: None))

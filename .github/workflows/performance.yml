@@ -58,12 +58,13 @@ jobs:
           steps.plan.outputs.suite == 'quick' && 20 || 35 }}
         env:
           SUITE: ${{ steps.plan.outputs.suite }}
+          SCRINIUM_PERF_CASE: ${{ steps.plan.outputs.scenario }}
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends fonts-noto-cjk
           nix develop --no-update-lock-file "$FLAKE#desktop" -c mise trust
           nix develop --no-update-lock-file "$FLAKE#desktop" \
-            -c python3 -B tests/performance/run.py prepare "$SUITE"
+            -c nu --no-config-file scripts/qa/performance.nu prepare "$SUITE"
       - name: Measure one operation at a time
         timeout-minutes: >-
           ${{ steps.plan.outputs.suite == 'weekly' && 170 ||
@@ -79,4 +80,6 @@ jobs:
       - name: Report verified cases and missing measurements
         if: always()
         timeout-minutes: 2
-        run: python3 -B tests/performance/run.py report
+        run: >-
+          nix develop --no-update-lock-file "$FLAKE#desktop"
+          -c nu --no-config-file scripts/qa/performance.nu report

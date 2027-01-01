@@ -7,6 +7,9 @@ def main []: nothing -> nothing {
         let perf = open .github/workflows/performance.yml
         let job = $perf.jobs.performance
         let text = open --raw .github/workflows/performance.yml
+        assert ("scripts/qa/performance.nu prepare" in $text)
+        assert ("scripts/qa/performance.nu report" in $text)
+        assert ("tests/performance/run.py" not-in $text)
         assert equal $perf.permissions {contents: read}
         assert equal $perf.concurrency.cancel-in-progress false
         assert equal $job.runs-on ubuntu-24.04

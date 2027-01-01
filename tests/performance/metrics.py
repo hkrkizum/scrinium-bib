@@ -1,6 +1,6 @@
-"""Pure performance calculations shared by screen benchmarks and CI."""
+"""Legacy retention field used only by the manuscript screen benchmark."""
 
-from math import ceil, isfinite
+from math import isfinite
 from statistics import median
 
 
@@ -28,66 +28,4 @@ def retention(samples, children):
         "pattern": pattern,
         "post_warmup_medians_mib": [round(x, 2) for x in blocks],
         "tail_drift_mib": round(drift, 2),
-    }
-
-
-def distribution(values):
-    if not values or not all(map(valid, values)):
-        raise ValueError("invalid timing samples")
-    return {
-        "n": len(values),
-        "median_ms": median(values),
-        "p95_ms": sorted(values)[ceil(len(values) * 0.95) - 1],
-        "p95_reference_only": len(values) < 30,
-    }
-
-
-def comparison(observed, conditions, baseline):
-    base = baseline or {}
-    medians = base.get("medians_ms", [])
-    reference = median(medians) if medians and all(map(valid, medians)) else None
-    row = {"status": "not_comparable", "baseline_ms": reference}
-    if not reference or len(medians) < 5 or base.get("conditions") != conditions:
-        return row
-    change = observed["median_ms"] - reference
-    over = change > base.get("absolute_ms", 5) and change > reference * base.get(
-        "relative", 0.2
-    )
-    return {**row, "delta_ms": round(change, 4), "status": "warn" if over else "ok"}
-
-
-def evaluate(data, requested):
-    """Evaluate closed operations, never mask failed verification with a timing warning."""
-    resources = data.get("resources", {})
-    samples = data.get("app_after_each_close_mib", [])
-    children = data.get("children_after_each_close", [])
-    memory = retention(samples, children)
-    status, reason = "pass", "lifecycle_verified"
-    if data.get("correct") is False:
-        status, reason = "fail", "unexpected_result"
-    elif any(
-        resources.get(k)
-        for k in ("remaining_subscriptions", "owned_workers_after_deadline")
-    ):
-        status, reason = "fail", "resource_after_deadline"
-    elif (
-        data.get("cycles_completed") != requested
-        or len(samples) != requested
-        or len(children) != requested
-        or not all(map(valid, children + samples))
-        or any(
-            resources.get(k) != 0
-            for k in ("remaining_subscriptions", "owned_workers_after_deadline")
-        )
-    ):
-        status, reason = "error", "incomplete_observation"
-    elif requested >= 16 and memory["pattern"] == "insufficient":
-        status, reason = "error", "missing_memory"
-    elif memory["pattern"] == "growing" or memory["children_after_close"]:
-        status, reason = "warn", "investigate_retention"
-    return {
-        "status": status,
-        "reason": reason,
-        "memory": {"metric": "app_rss_anon", "live_heap_bytes": None, **memory},
-        "resources": resources,
     }
