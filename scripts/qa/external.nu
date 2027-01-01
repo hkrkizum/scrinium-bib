@@ -19,8 +19,21 @@ export def verify-manual [cfg: record, guide: string]: nothing -> nothing {
 }
 
 def download [url: string, temp: path]: nothing -> nothing {
-    if not ($url | str starts-with "https://") { error make --unspanned "Expected HTTPS" }
-    curl --fail --silent --show-error --location --proto =https --proto-redir =https --connect-timeout 15 --max-time 240 --retry 2 --retry-max-time 500 --output $temp $url
+    if not ($url | str starts-with https://) { error make --unspanned "Expected HTTPS" }
+    # Open a fresh output stream for each retry. Partial bytes must never
+    # become the prefix of the next attempt.
+    let start = date now
+    for attempt in 1..3 {
+        try {
+            curl --fail --silent --show-error --location --proto =https --proto-redir =https --connect-timeout 15 --max-time 240 $url out> $temp
+            return
+        } catch {|err|
+            if $attempt == 3 or ((date now) - $start) >= 500sec { error make $err.raw }
+            if ($temp | path exists) { rm $temp }
+            let backoff = $attempt * 1sec
+            sleep $backoff
+        }
+    }
 }
 
 def acquire [asset: record, dest: path]: nothing -> nothing {
