@@ -100,6 +100,12 @@ def bylaw-model []: nothing -> nothing {
     }
 }
 
+def modules [selectors: record, name: string]: nothing -> list<any> {
+    let entry = $selectors | get --optional $name
+    assert ($entry != null) $"Missing selector: ($name)"
+    $entry.modules
+}
+
 def bylaw-runtime []: nothing -> nothing {
     let cfg = open bylaw-runtime.toml
     assert equal $cfg.analysis.manifest_path ($RUNTIME | path join Cargo.toml)
@@ -108,7 +114,7 @@ def bylaw-runtime []: nothing -> nothing {
     assert equal $cfg.analysis.packages [reference-runtime]
     for layer in [services config contracts policy] {
         assert (
-            $"reference_runtime::($layer)::**" in ($cfg.selectors | get $layer | get modules)
+            $"reference_runtime::($layer)::**" in (modules $cfg.selectors $layer)
         )
     }
     assert ($cfg.rule | any {|r|
@@ -119,7 +125,7 @@ def bylaw-runtime []: nothing -> nothing {
     assert equal $rule.scope actual
     let checked = $rule.slices.selector | sort
     assert equal ($rule.within | sort) $checked
-    let actual = $checked | each {|name| $cfg.selectors | get $name | get modules } | flatten | sort
+    let actual = $checked | each {|name| modules $cfg.selectors $name } | flatten | sort
     let expected = glob ($RUNTIME | path join src services '*.rs') | each {|path|
         let module = $path | path parse | get stem
         if $module != mod { $"reference_runtime::services::($module)::**" }
@@ -127,25 +133,31 @@ def bylaw-runtime []: nothing -> nothing {
     assert equal $actual $expected
 }
 
+def only []: list<any> -> record {
+    let rows = $in
+    assert equal ($rows | length) 1 "Expected a unique rule or layer"
+    $rows | first
+}
+
 def bylaw-desktop []: nothing -> nothing {
     let cfg = open bylaw-desktop.toml
     let rules = $cfg.rule | group-by id
-    let targets = $rules.all-screens-use-services.0.to
+    let targets = ($rules.all-screens-use-services | only).to
     assert ('network' in $targets and 'storage' in $targets)
     assert ('reqwest' in $cfg.selectors.network.external_crates)
     assert ('reference_storage' in $cfg.selectors.storage.external_crates)
     let research = 'scrinium_bib::ui::research'
     assert equal $cfg.selectors.research.modules [$"($research)::**"]
-    let storage = $rules.research-delegates-persistence.0
+    let storage = $rules.research-delegates-persistence | only
     assert equal $storage.kind forbid-dependencies
     assert equal $storage.from research
     assert ('storage' in $storage.to)
-    let views = $rules.research-presentations-acyclic.0
+    let views = $rules.research-presentations-acyclic | only
     assert equal $views.kind no-cycles
     assert equal $views.grouping slices
     for name in [grid gallery explore] {
         assert ($name in $views.slices.selector and $name in $views.within)
-        assert equal ($cfg.selectors | get $name | get modules) [$"($research)::($name)::**"]
+        assert equal (modules $cfg.selectors $name) [$"($research)::($name)::**"]
     }
 }
 
@@ -153,8 +165,9 @@ def bylaw-desktop []: nothing -> nothing {
 def layers []: nothing -> nothing {
     let app = (open ($GUI | path join mille.toml)).layers | group-by name
     let runtime = (open ($RUNTIME | path join mille.toml)).layers
-    assert equal $app.desktop-domain.0.external_allow [reference_domain]
-    assert equal $app.desktop-domain.0.allow []
+    let domain = $app.desktop-domain | only
+    assert equal $domain.external_allow [reference_domain]
+    assert equal $domain.allow []
     for name in [
         contracts
         policy
@@ -192,15 +205,25 @@ def layers []: nothing -> nothing {
             }
         }
     }
-    for dep in [reference_storage reqwest] { assert ($dep not-in $app.desktop-ui.0.external_allow) }
-    assert ('desktop-ui' not-in $app.desktop-dock.0.allow)
-    assert ('desktop-ui' not-in $app.desktop-window.0.allow)
+    let ui = $app.desktop-ui | only
+    for dep in [reference_storage reqwest] { assert ($dep not-in $ui.external_allow) }
+    assert ('desktop-ui' not-in ($app.desktop-dock | only).allow)
+    assert ('desktop-ui' not-in ($app.desktop-window | only).allow)
+}
+
+# Negative dependency checks cannot establish anything about a blank file.
+def source-text [path: path]: nothing -> string {
+    let source = try {
+        open --raw $path
+    } catch {|err| error make --unspanned $"Cannot inspect ($path): ($err.msg)" }
+    assert ($source | str trim | is-not-empty) $"Empty source: ($path)"
+    $source
 }
 
 def ui-boundaries []: nothing -> nothing {
     let src = $GUI | path join src
     let ui = $src | path join ui
-    let repair = open --raw ($ui | path join projects repair.rs)
+    let repair = source-text ($ui | path join projects repair.rs)
     for blocked in [
         'scan::check_project'
         'store::fingerprint'
@@ -210,7 +233,7 @@ def ui-boundaries []: nothing -> nothing {
         assert ($blocked not-in $repair)
     }
     for source in (glob ($ui | path join '**/*.rs')) {
-        let text = open --raw $source
+        let text = source-text $source
         let code = $text | split row "#[cfg(test)]\nmod tests" | first
         for effect in [
             'paper_changed('
@@ -225,25 +248,25 @@ def ui-boundaries []: nothing -> nothing {
         }
     }
     let publish = $RUNTIME | path join src services publishing
-    assert ('struct Registry' in (open --raw ($publish | path join destination.rs)))
-    assert ('fn publish_with(' in (open --raw ($publish | path join projects.rs)))
+    assert ('struct Registry' in (source-text ($publish | path join destination.rs)))
+    assert ('fn publish_with(' in (source-text ($publish | path join projects.rs)))
     let updates = $ui | path join styles updates
     assert ($updates | path join panel.rs | path exists)
-    let events = open --raw ($updates | path join events.rs)
+    let events = source-text ($updates | path join events.rs)
     assert (
         'style_session.refresh = Some(updates)' in $events and 'AutoRefresh::start' in $events
     )
     for blocked in ['changes::subscribe' 'Duration::' '.take()' 'registry.run('] { assert ($blocked not-in $events) }
-    let view = open --raw ($ui | path join mod.rs)
+    let view = source-text ($ui | path join mod.rs)
     assert (
         'this.style_session.refresh.take()' in $view and 'worker.shutdown()' not-in $view
     )
     assert ($view =~ '(?s)close_library\(.*drained\.await.*cx\.quit\(\)')
-    let theme = open --raw ($src | path join widgets theme.rs)
+    let theme = source-text ($src | path join widgets theme.rs)
     assert ('const ACCENT:' in $theme and 'view::' not-in $theme)
-    let naming = open --raw ($ui | path join naming.rs)
+    let naming = source-text ($ui | path join naming.rs)
     assert ('table::' not-in $naming and 'fn copy_text(' not-in $naming)
-    let quarto = open --raw ($RUNTIME | path join src services operations formatting quarto.rs)
+    let quarto = source-text ($RUNTIME | path join src services operations formatting quarto.rs)
     assert ('pub fn copy_text(' in $quarto and 'quarto::citation(' in $quarto)
 }
 
@@ -260,26 +283,41 @@ def commands []: nothing -> nothing {
     ] { assert ($item in $verify) }
     assert ($verify =~ '(?s)error make.*cargo nextest')
     assert ('--test architecture' in ($tasks.library:check.run | str join ' '))
-    let workflow = open --raw .github/workflows/build.yml
+    let workflow = source-text .github/workflows/build.yml
     assert equal ($workflow | split row 'mise run -j 1 qa:full' | length) 2
     assert (
         'mise run lint:bylaw' not-in $workflow and 'cargo bylaw check' not-in $workflow
     )
-    let script = open --raw scripts/qa/architecture.nu
+    let script = source-text scripts/qa/architecture.nu
     assert ('exec ./scripts/dev.nu desktop -c' in $script)
     for path in [bylaw.toml bylaw-desktop.toml bylaw-runtime.toml] {
         assert equal ($script | split row $"cargo bylaw check --config ($path)" | length) 2
     }
-    let flake = open --raw flake.nix
+    let flake = source-text flake.nix
     assert ('nix/cargo-bylaw.nix' in $flake)
     let shells = $flake | split row 'desktop = pkgs.mkShell'
-    assert ('cargoBylaw' in $shells.1)
-    assert ('cargoBylaw' not-in ($shells.0 | split row 'cross = pkgs.mkShell' | get 1))
-    assert ('nix/*.nix' in (open --raw scripts/dev.nu))
-    assert ('target/architecture' not-in (open --raw .github/actions/setup/action.yml))
+    assert equal ($shells | length) 2
+    assert ('cargoBylaw' in ($shells | last))
+    let cross = $shells | first | split row 'cross = pkgs.mkShell'
+    assert equal ($cross | length) 2
+    assert ('cargoBylaw' not-in ($cross | last))
+    assert ('nix/*.nix' in (source-text scripts/dev.nu))
+    assert ('target/architecture' not-in (source-text .github/actions/setup/action.yml))
 }
 
 def main []: nothing -> nothing {
+    let blank = mktemp
+    try {
+        assert error { source-text $blank }
+        'fn main() {}' | save --force $blank
+        assert equal (source-text $blank) 'fn main() {}'
+    } finally {
+        rm $blank
+    }
+    assert error { source-text $blank }
+    assert error { [] | only }
+    assert error { [{id: a} {id: a}] | only }
+    assert error { modules {} missing }
     model-build
     cargo-boundaries
     bylaw-model

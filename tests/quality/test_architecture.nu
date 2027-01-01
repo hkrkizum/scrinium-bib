@@ -4,8 +4,9 @@ use ../../scripts/qa/architecture.nu [workspaces bylaw-config analyze]
 def policy [cfg: record, id: string, scope: string]: nothing -> nothing {
     let rows = $cfg.check | where id == $id
     assert equal ($rows | length) 1
-    assert equal $rows.0.scope $scope
-    assert equal $rows.0.status active
+    let check = $rows | first
+    assert equal $check.scope $scope
+    assert equal $check.status active
 }
 
 def headless []: nothing -> nothing {
@@ -20,19 +21,21 @@ def headless []: nothing -> nothing {
         assert equal $config.analysis.target_kinds [library binary]
         assert equal $config.analysis.packages $group.packages
         assert equal ($config.selectors | columns | sort) ($group.packages | sort)
-        assert equal $config.rule.0.id workspace-cycles
+        assert equal ($config.rule | first).id workspace-cycles
         for name in $group.packages {
             assert ($"($name)-edges" in $config.rule.id)
             let binary = glob $"crates/($name)/src/bin/*.rs" | path parse | get -o stem | default []
-            let modules = $config.selectors | get $name | get modules
+            let selector = $config.selectors | get --optional $name
+            assert ($selector != null) $"Missing selector: ($name)"
             for target in [$name ...$binary] {
-                assert ($"($target | str replace -a '-' '_')::**" in $modules)
+                assert ($"($target | str replace -a '-' '_')::**" in $selector.modules)
             }
         }
     }
     # Refuse even well-formed JSON produced by a failing analysis command.
+    let first_group = $groups | first
     assert error {
-        analyze $groups.0 {|path|
+        analyze $first_group {|path|
             assert ($path | path exists)
             {exit_code: 1, stdout: '{}', stderr: 'analysis failed'}
         }
@@ -89,25 +92,43 @@ def manifests [tasks: record]: nothing -> nothing {
     assert ('crates/reference-word-docx/Cargo.toml' | path exists)
 }
 
+def version [text: string]: nothing -> record {
+    match ($text | split row '.' | each {|part| $part | into int }) {
+        [$major, $minor, $patch] => {
+            {major: $major, minor: $minor, patch: $patch}
+        }
+        _ => { error make --unspanned $"Invalid version: ($text)" }
+    }
+}
+
+def patched [name: string, text: string]: nothing -> bool {
+
+    # RUSTSEC-2026-0751 and RUSTSEC-2026-0752 cover both D-Bus major versions.
+    let v = version $text
+    let min = match $name {
+        zgvariant => { version '2.1.0' }
+        zbus if $v.major == 5 => { version '5.19.3' }
+        zbus => { version '6.12.0' }
+        _ => { version '0.0.0' }
+    }
+    $v.major > $min.major or ($v.major == $min.major and (
+        $v.minor > $min.minor or ($v.minor == $min.minor and $v.patch >= $min.patch)
+    ))
+}
+
 def registry []: nothing -> nothing {
+    assert error { patched zbus '5.19' }
+    assert error { patched zbus '6.12.0.1' }
+    assert not (patched zgvariant '2.0.99')
+    assert not (patched zbus '5.19.2')
+    assert (patched zbus '5.19.3')
+    assert not (patched zbus '6.11.99')
+    assert (patched zbus '6.12.0')
     let packages = open --raw crates/scrinium-bib/Cargo.lock | from toml | get package
     for row in ($packages | where name in [zbus zvariant zgvariant]) {
         assert equal $row.source 'registry+https://github.com/rust-lang/crates.io-index'
         assert ($row.checksum | is-not-empty)
-        # RUSTSEC-2026-0751 and RUSTSEC-2026-0752 cover both D-Bus major versions.
-        let v = $row.version | split row '.' | each {|part| $part | into int }
-        let min = match $row.name {
-            zgvariant => [2 1 0]
-            zbus => {
-                if $v.0 == 5 { [5 19 3] } else { [6 12 0] }
-            }
-            _ => [0 0 0]
-        }
-        assert (
-            $v.0 > $min.0 or (
-                $v.0 == $min.0 and ($v.1 > $min.1 or ($v.1 == $min.1 and $v.2 >= $min.2))
-            )
-        )
+        assert (patched $row.name $row.version) $"Outdated package: ($row.name) ($row.version)"
     }
 }
 
