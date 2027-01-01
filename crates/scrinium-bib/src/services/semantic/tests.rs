@@ -919,6 +919,63 @@ fn rten_worker_needs_no_python_and_rejects_bad_weights_and_other_engines() -> Te
     Ok(())
 }
 
+// The verify-model task runs just this test in its own nextest process.
+// Missing local files must fail the task, while ordinary CI needs no weights.
+#[test]
+fn rten_candidate_round_trip() -> Test {
+    let Some(candidate) = std::env::var_os("SCRINIUM_RTEN_CANDIDATE") else {
+        return Ok(());
+    };
+    let root = std::env::var_os("SCRINIUM_TEST_RTEN").ok_or("missing model directory")?;
+    let model = Model::load(Model::STANDARD, Path::new(&root), 2, 1)?;
+    let binary = Path::new(&candidate);
+    assert!(binary.is_absolute() && binary.is_file());
+    super::engine::CANDIDATE
+        .with(|cell| cell.set(binary.to_owned()))
+        .map_err(|_| "candidate already selected")?;
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db");
+    let ids = seed(&path)?;
+    let stop = AtomicBool::new(false);
+    let shown = super::settings(&path)?;
+    assert_eq!(prepare(&path, &model, &ids, false, &stop)?.count, ids.len());
+    assert!(active(&path)?.is_none());
+    let ready = install(&path, &shown, &model, &ids, false, &stop, |_, _| {})?;
+    assert_eq!((ready.total, ready.reused), (ids.len(), 0));
+    let search = || -> Result<Vec<ReferenceId>, Box<dyn std::error::Error>> {
+        assert_eq!(
+            active(&path)?.ok_or("not active")?.generation()?,
+            model.generation()?
+        );
+        let plan = Plan {
+            method: Method::Hybrid,
+            term: "Boreal exercise".into(),
+            source: Corpus::Brief,
+            seeds: vec![],
+        };
+        let out = run(&path, &plan, &ids, &stop, |_, _| {})?;
+        assert!(out.fallback.is_none() && out.model.is_some());
+        assert_eq!(out.reused, ids.len());
+        let first = out.rows.first().ok_or("no search hits")?;
+        assert_eq!(first.work, ids[0]);
+        assert!(first.semantic.is_some() && first.lexical.is_some());
+        Ok(out.rows.into_iter().map(|row| row.work).collect())
+    };
+    let before = search()?;
+    super::pool::clear();
+    assert!(super::pool::idle_pid().is_none());
+    assert_eq!(before, search()?);
+    super::pool::clear();
+    println!(
+        "RTen candidate: {} {} indexed={} searches=2 hits={} worker_restarts=1",
+        model.name,
+        model.revision,
+        ids.len(),
+        before.len()
+    );
+    Ok(())
+}
+
 #[test]
 fn rten_real_graph_is_single_input_and_repeatable_when_requested() -> Test {
     let Some(root) = std::env::var_os("SCRINIUM_TEST_RTEN") else {

@@ -84,6 +84,22 @@ let dir = cargo metadata --locked --no-deps --format-version 1 --manifest-path c
 python3 tests/test_library_e2e.py ($dir | path join debug scrinium-bib)
 '''
 
+[tasks."library:verify-model"]
+description = "Verify a trusted application binary with the real local RTen model"
+run = '''
+let weights = $env.SCRINIUM_TEST_RTEN? | default ""
+let binary = $env.SCRINIUM_RTEN_CANDIDATE? | default ""
+if ($weights | is-empty) or ($binary | is-empty) {
+    error make --unspanned "Set SCRINIUM_TEST_RTEN and SCRINIUM_RTEN_CANDIDATE to absolute paths."
+}
+for file in [$binary ($weights | path join model.onnx) ($weights | path join tokenizer.json)] {
+    if ($file | path type) != file {
+        error make --unspanned $"Missing local input: ($file)"
+    }
+}
+cargo nextest run --locked --manifest-path crates/scrinium-bib/Cargo.toml --features library --bin scrinium-bib --no-tests fail --success-output immediate -E 'test(=services::semantic::tests::rten_candidate_round_trip)'
+'''
+
 [tasks."clippy:pdf"]
 hide = true
 run  = "cargo clippy --locked --manifest-path crates/reference-pdf/Cargo.toml --all-targets -- -D warnings"

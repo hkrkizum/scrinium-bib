@@ -10,6 +10,16 @@ SRC = GUI / "src"
 
 
 class DesktopBoundaries(unittest.TestCase):
+    def test_distribution_model_check_requires_explicit_local_files(self):
+        tasks = tomllib.loads(Path("mise.toml").read_text())["tasks"]
+        verify = tasks["library:verify-model"]["run"]
+        self.assertNotIn("library:verify-model", tasks["library:check"]["depends"])
+        for name in ("SCRINIUM_TEST_RTEN", "SCRINIUM_RTEN_CANDIDATE"):
+            self.assertIn(name, verify)
+        self.assertLess(verify.index("error make"), verify.index("cargo nextest"))
+        self.assertIn("--no-tests fail", verify)
+        self.assertIn("rten_candidate_round_trip", verify)
+
     def test_model_build_reaches_only_the_shared_domain(self):
         package = tomllib.loads((GUI / "Cargo.toml").read_text())
         self.assertEqual(package["lib"]["path"], "src/domain/mod.rs")
