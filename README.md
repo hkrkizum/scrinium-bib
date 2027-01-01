@@ -2,7 +2,7 @@
 
 Scrinium Bib は，Windows・Linux 向けの文献管理アプリです。手元の PC で論文と PDF を整理し，研究ごとに結果を比較して，Word・LibreOffice Writer・Quarto の原稿に引用できます。
 
-[配布版をダウンロード](https://github.com/hkrkizum/scrinium-bib/releases/latest) · [はじめての Scrinium Bib](docs/getting-started-ja.md) · [マニュアル一覧](docs/README.md) · [開発に参加する](docs/development-ja.md) · [不具合の報告・機能の提案](https://github.com/hkrkizum/scrinium-bib/issues)
+[配布版をダウンロード](https://github.com/hkrkizum/scrinium-bib/releases/latest) · [インストール](docs/installation-ja.md) · [はじめての Scrinium Bib](docs/getting-started-ja.md) · [マニュアル一覧](docs/README.md) · [開発に参加する](docs/development-ja.md) · [不具合の報告・機能の提案](https://github.com/hkrkizum/scrinium-bib/issues)
 
 > [!WARNING]
 > **Scrinium Bib は現在 Alpha 版です。** 破壊的変更を継続しており，更新後に従来の設定やプロジェクト，仮引用の記法をそのまま使えなくなる場合があります。更新前に[完全バックアップ](docs/settings-ja.md#手動で完全保存する)を作成し，対象外の原稿や設定も[別途保管](docs/settings-ja.md#原稿と執筆先を移す)してください。
@@ -20,17 +20,17 @@ Scrinium Bib は，Windows・Linux 向けの文献管理アプリです。手元
 
 ## ダウンロードと起動
 
-[GitHub Releases](https://github.com/hkrkizum/scrinium-bib/releases/latest) から，お使いの OS に合う配布ファイルと，名前の末尾に `.sha256` が付いた検証用ファイルを取得します。[SHA-256 を確認](docs/distribution-ja.md#アプリを起動する)してください。Windows ではインストーラと ZIP のどちらかを選べます。
+[GitHub Releases](https://github.com/hkrkizum/scrinium-bib/releases/latest) から，お使いの OS に合う配布ファイルと，名前の末尾に `.sha256` が付いた検証用ファイルを取得します。[SHA-256 を確認](docs/installation-ja.md#アプリを起動する)してください。Windows ではインストーラと ZIP のどちらかを選べます。
 
 | 対象 | 配布ファイル | 起動方法 |
 | --- | --- | --- |
-| [Windows 11 x64・インストーラ](docs/distribution-ja.md#windows) | `scrinium-bib-x86_64-pc-windows-gnu-setup.exe` | インストール後，スタートメニューから起動 |
-| [Windows 11 x64・単体版](docs/distribution-ja.md#windows) | `scrinium-bib-x86_64-pc-windows-gnu.zip` | 展開して `scrinium-bib.exe` を起動 |
-| [Ubuntu 22.04・24.04 x64](docs/distribution-ja.md#linux) | `scrinium-bib-x86_64-unknown-linux-gnu.tar.gz` | 展開して `scrinium-bib` を起動 |
+| [Windows 11 x64・インストーラ](docs/installation-ja.md#windows) | `scrinium-bib-x86_64-pc-windows-gnu-setup.exe` | インストール後，スタートメニューから起動 |
+| [Windows 11 x64・単体版](docs/installation-ja.md#windows) | `scrinium-bib-x86_64-pc-windows-gnu.zip` | 展開して `scrinium-bib.exe` を起動 |
+| [Ubuntu 22.04・24.04 x64](docs/installation-ja.md#linux) | `scrinium-bib-x86_64-unknown-linux-gnu.tar.gz` | 展開して `scrinium-bib` を起動 |
 
 PDF ビューアーと原稿プレビューは本体に組み込まれています。Word のアドインも LibreOffice の拡張機能も不要です。
 
-Linux 版はキーボード処理を内蔵しています。実行には glibc 2.35 以降，システムの XCB と描画環境を使います。[Ubuntu・WSL2 の起動手順](docs/distribution-ja.md#linux)を確認してください。
+Linux 版はキーボード処理を内蔵しています。実行には glibc 2.35 以降，システムの XCB と描画環境を使います。[Ubuntu・WSL2 の起動手順](docs/installation-ja.md#linux)を確認してください。
 
 ## 最初の文献を登録して引用する
 
@@ -49,7 +49,7 @@ Linux 版はキーボード処理を内蔵しています。実行には glibc 2
 
 - [表・ボード・比較表](docs/research-ja.md#表示を保存する)を切り替えて論文を見比べ，[根拠となった PDF のページ](docs/research-ja.md#pdf-を見ながら値と根拠を記録する)に戻れます。
 - [レビューの選別と集計](docs/research-ja.md#システマティックレビューを進める)では，検索元，重複，除外理由を記録し，PRISMA の集計から各文献を確認できます。
-- 語句検索と BM25 はモデル不要です。[意味検索・統合検索](docs/research-ja.md#モデルを設定する)はライブラリごとに有効にできます。標準の RTen E5 small INT8 は Python 不要で，別途モデルとトークナイザー（合計約 129 MiB）を用意します。
+- 語句検索と BM25 はモデル不要です。[意味検索・統合検索](docs/research-ja.md#モデルを設定する)はライブラリごとに有効にできます。標準の RTen E5 small INT8 は Python 不要で，[学習済みモデルとトークナイザーのダウンロード・配置](docs/installation-ja.md#学習済みモデルのダウンロード)に約 129 MiB 必要です。
 
 ## プロジェクトで引用を管理する
 
