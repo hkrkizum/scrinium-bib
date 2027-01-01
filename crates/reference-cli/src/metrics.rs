@@ -75,3 +75,17 @@ pub(crate) fn p95(samples: &mut [Duration]) -> Duration {
     samples.sort_unstable();
     samples[(samples.len() * 95).div_ceil(100) - 1]
 }
+
+// Names are fixed by the fixture. Numeric sample arrays supplement the legacy
+// tables only for the test driver. Keep the first call out of warm percentiles.
+pub(crate) fn series(case: &str, count: usize, samples: &mut Vec<Duration>) -> Duration {
+    let first = samples.remove(0);
+    if std::env::var_os("SCRINIUM_PERF_JSON").is_some() {
+        let values: Vec<_> = samples.iter().copied().map(ms).collect();
+        println!(
+            "PERF_SERIES {{\"metric\":\"{case}\",\"rows\":{count},\"first_ms\":{},\"samples_ms\":{values:?}}}",
+            ms(first)
+        );
+    }
+    first
+}

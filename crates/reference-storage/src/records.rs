@@ -1,21 +1,29 @@
 //! SQLite reference reads and atomic registration and editing.
 use crate::{Result, SqliteStore, StorageError, index, metadata, migration::check_schema};
-use reference_application::{EditOutcome, ReferenceEditor, ReferenceStore};
+use reference_application::{EditOutcome, ReferenceEditor, ReferenceReader, ReferenceRegistration};
 use reference_domain::{Author, Bibliography, CitationKey, Reference, ReferenceId, ReferenceKind};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
-impl ReferenceStore for SqliteStore {
+impl ReferenceRegistration for SqliteStore {
     type Error = StorageError;
 
-    fn insert(&mut self, key: &CitationKey, work: &Bibliography) -> Result<Option<ReferenceId>> {
+    fn insert_reference(
+        &mut self,
+        key: &CitationKey,
+        work: &Bibliography,
+    ) -> Result<Option<ReferenceId>> {
         let tx = crate::writers::foreground(&mut self.db)?;
         check_schema(&tx, false)?;
         let result = insert_in(&tx, key, work)?;
         tx.commit()?;
         Ok(result)
     }
+}
 
-    fn list(&self) -> Result<Vec<Reference>> {
+impl ReferenceReader for SqliteStore {
+    type Error = StorageError;
+
+    fn active_references(&self) -> Result<Vec<Reference>> {
         // Keep authors and extended fields on the same snapshot.
         let tx = self.db.unchecked_transaction()?;
         let records = read_records(
@@ -30,6 +38,8 @@ impl ReferenceStore for SqliteStore {
 }
 
 impl ReferenceEditor for SqliteStore {
+    type Error = StorageError;
+
     fn replace(
         &mut self,
         original: &Reference,
@@ -48,7 +58,6 @@ impl ReferenceEditor for SqliteStore {
                 "UPDATE works SET citation_label=NULLIF(?1, citation_key) WHERE id=?2",
                 params![label, original.id.0],
             )?;
-            index::flush(&tx)?;
         }
         tx.commit()?;
         Ok(result)
@@ -153,6 +162,9 @@ pub(super) fn insert_in(
     key: &CitationKey,
     work: &Bibliography,
 ) -> Result<Option<ReferenceId>> {
+    if !work.has_title() {
+        return Err(StorageError::InvalidField("title"));
+    }
     let id = tx
         .query_row(
             "INSERT INTO works (citation_key, kind, title, year, container_title, doi, citation_label)
@@ -188,6 +200,9 @@ pub(super) fn replace_in(
     original: &Reference,
     work: &Bibliography,
 ) -> Result<EditOutcome> {
+    if !work.has_title() {
+        return Err(StorageError::InvalidField("title"));
+    }
     let id = original.id.0;
     let current = read_records(
         tx,
@@ -200,6 +215,11 @@ pub(super) fn replace_in(
     };
     if saved != original {
         return Ok(EditOutcome::Conflict);
+    }
+    // Keep the revision check even for a label-only edit. Updating any
+    // bibliographic column triggers a rebuild of this work's search data.
+    if work == &saved.bibliography {
+        return Ok(EditOutcome::Updated);
     }
     tx.execute(
         "UPDATE works SET kind = ?2, title = ?3, year = ?4, container_title = ?5, doi = ?6
@@ -229,4 +249,28 @@ pub(super) fn replace_in(
     index::flush(tx)?;
 
     Ok(EditOutcome::Updated)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn label_only_changes_do_not_write_the_search_index() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut store = SqliteStore::open(dir.path().join("library.sqlite"))?;
+        store.db.execute_batch(
+            "INSERT INTO works (citation_key,kind,title) VALUES ('sample','report','Sample')",
+        )?;
+        let original = store.active_references()?.remove(0);
+        let before = store.db.total_changes();
+        store.replace(&original, &original.bibliography, "label")?;
+        assert_eq!(store.db.total_changes() - before, 1);
+        assert_eq!(store.active_references()?[0].citation_key.label(), "label");
+        assert!(matches!(
+            store.replace(&original, &original.bibliography, "stale")?,
+            EditOutcome::Conflict
+        ));
+        Ok(())
+    }
 }

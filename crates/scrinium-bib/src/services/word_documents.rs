@@ -76,6 +76,7 @@ pub(crate) fn label(name: &'static str) -> &'static str {
 pub(crate) struct Rendering<'a> {
     pub(crate) directory: std::path::PathBuf,
     pub(crate) style: &'a str,
+    pub(crate) revision: &'a str,
     pub(crate) locale: &'a str,
     pub(crate) warning: fn(&str) -> String,
 }
@@ -144,16 +145,48 @@ fn issue(error: Issue) -> &'static str {
     })
 }
 
-/// Keep the library's preferred style first. Unknown style IDs never become paths.
-pub(crate) fn styles(directory: &Path, preferred: &str) -> Result<Vec<(String, String)>> {
+pub(crate) struct Styles {
+    pub rows: Vec<(String, String, String)>,
+    pub issue: Option<&'static str>,
+}
+
+fn pinned(
+    catalog: &Catalog,
+    id: &str,
+    revision: &str,
+) -> Result<reference_citation::catalog::Resolved> {
+    let style = catalog
+        .resolve(id)
+        .map_err(|_| Failure::Label("style-missing"))?;
+    if !revision.is_empty() && style.revision != revision {
+        return Err(Failure::Label("style-replaced"));
+    }
+    Ok(style)
+}
+
+/// A missing or replaced library default requires an explicit local selection.
+/// Dependent styles must also match the revision of their independent parent.
+pub(crate) fn styles(directory: &Path, preferred: &str, revision: &str) -> Result<Styles> {
     let catalog = Catalog::open(directory).map_err(|_| Failure::Label("catalog"))?;
-    let mut styles = catalog
+    let issue = match pinned(&catalog, preferred, revision) {
+        Ok(_) => None,
+        Err(Failure::Label(key)) => Some(key),
+        Err(error) => return Err(error),
+    };
+    let mut rows = catalog
         .styles()
         .iter()
-        .map(|s| (s.id.clone(), s.title.clone()))
+        .filter_map(|style| {
+            let version = if style.parent.is_some() {
+                catalog.resolve(&style.id).ok()?.revision
+            } else {
+                style.revision.clone()
+            };
+            Some((style.id.clone(), style.title.clone(), version))
+        })
         .collect::<Vec<_>>();
-    styles.sort_by_key(|(id, _)| id != preferred);
-    Ok(styles)
+    rows.sort_by_key(|(id, _, _)| id != preferred);
+    Ok(Styles { rows, issue })
 }
 
 fn comparison(sites: impl Iterator<Item = String>, bibliography: String) -> String {
@@ -272,6 +305,7 @@ fn prepare(doc: Document, rendering: Rendering<'_>, draft: bool) -> Result<Previ
     let Rendering {
         directory,
         style,
+        revision,
         locale,
         warning,
     } = rendering;
@@ -338,10 +372,16 @@ fn prepare(doc: Document, rendering: Rendering<'_>, draft: bool) -> Result<Previ
     {
         allowed.push(Output::Submission);
     }
-    let layout = Catalog::open(directory)
-        .and_then(|c| c.resolve(style))
-        .map_err(|_| Issue::Format)
-        .and_then(|resolved| {
+    let resolved = Catalog::open(&directory)
+        .map_err(|_| Failure::Label("catalog"))
+        .and_then(|c| pinned(&c, style, revision));
+    if !revision.is_empty()
+        && let Err(error) = &resolved
+    {
+        return Err(*error);
+    }
+    let layout =
+        resolved.map_err(|_| Issue::Format).and_then(|resolved| {
             if review.previous.as_ref().is_some_and(|p| {
                 p.id == style && p.locale == locale && p.revision != resolved.revision
             }) {
@@ -392,6 +432,15 @@ fn prepare(doc: Document, rendering: Rendering<'_>, draft: bool) -> Result<Previ
             (Some(layout), after)
         }
         Err(e) => (None, issue(e).to_string()),
+    };
+    let doc = if let Some(layout) = &layout {
+        let selected = layout.revision.clone();
+        doc.with_publish_guard(move || {
+            Catalog::open(&directory)
+                .is_ok_and(|catalog| pinned(&catalog, &selected.id, &selected.revision).is_ok())
+        })
+    } else {
+        doc
     };
     let recovery = (!draft)
         .then(|| {
@@ -534,6 +583,33 @@ impl Preview {
 mod tests {
     use super::*;
     use reference_word_docx::{Field, Inventory};
+
+    #[test]
+    fn changed_or_missing_default_requires_a_deliberate_manuscript_style_selection()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let id = "http://www.zotero.org/styles/nlm-citation-sequence";
+        let catalog = Catalog::open(dir.path())?;
+        let selected = catalog.resolve(id)?;
+        let good = styles(dir.path(), id, &selected.revision)?;
+        assert_eq!(good.issue, None);
+        assert_eq!(good.rows.first().map(|s| s.0.as_str()), Some(id));
+        assert!(styles(dir.path(), id, "")?.issue.is_none());
+        let missing = styles(dir.path(), "urn:missing", "")?;
+        assert_eq!(missing.issue, Some("style-missing"));
+        let changed = styles(dir.path(), id, "old")?;
+        assert_eq!(changed.issue, Some("style-replaced"));
+        assert!(!changed.rows.is_empty());
+        assert_eq!(
+            pinned(&catalog, id, "old"),
+            Err(Failure::Label("style-replaced"))
+        );
+        assert_eq!(
+            pinned(&catalog, "urn:missing", "old"),
+            Err(Failure::Label("style-missing"))
+        );
+        Ok(())
+    }
 
     #[test]
     fn document_decisions_depend_only_on_the_error_kind() {

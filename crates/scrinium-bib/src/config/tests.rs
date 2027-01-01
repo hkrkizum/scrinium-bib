@@ -742,3 +742,67 @@ fn list_schema_checks_are_available_without_a_window() -> io::Result<()> {
     assert!(list.resolved_columns().is_none());
     Ok(())
 }
+
+#[test]
+fn interrupted_settings_preserve_original_text_or_the_completed_pair() -> io::Result<()> {
+    for completed in [false, true] {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let db = root.join("library.sqlite3");
+        let app = root.join("config.toml");
+        let library = library_path(&db);
+        let original = "# User formatting\nrow_height = 31\n";
+        fs::write(&app, original)?;
+        let mut next = settings_in(root, &db)?;
+        next.app.row_height = 37;
+        next.library.copy_format = "quarto".into();
+        let staged = stage(&app, &next.app)?;
+        let scoped = stage(&library, &next.library)?;
+        {
+            let _lock = lock_settings(&library)?;
+            let _app = lock_settings(&app)?;
+            SettingsJournal::prepare(root, &library, &staged, &scoped)?;
+            staged.persist(&app)?;
+            if completed {
+                scoped.persist(&library)?;
+            }
+            assert!(app_in(root).is_err());
+        }
+        let recovered = settings_in(root, &db)?;
+        if completed {
+            assert_eq!(recovered.app.row_height, 37);
+            assert_eq!(recovered.library.copy_format, "quarto");
+        } else {
+            assert_eq!(fs::read_to_string(&app)?, original);
+            assert_eq!(recovered.app.row_height, 31);
+            assert!(!library.exists());
+        }
+        assert!(!root.join(PENDING).exists());
+        assert_eq!(app_in(root)?, recovered.app);
+    }
+    Ok(())
+}
+
+#[test]
+fn interrupted_settings_never_overwrite_unrelated_edits() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let db = root.join("library.sqlite3");
+    let app = root.join("config.toml");
+    let library = library_path(&db);
+    let staged = stage(&app, &AppConfig::default())?;
+    let scoped = stage(&library, &LibraryConfig::default())?;
+    drop(lock_settings(&library)?);
+    SettingsJournal::prepare(root, &library, &staged, &scoped)?;
+    staged.persist(&app)?;
+    fs::write(&library, "# Changed independently\n")?;
+    assert!(app_in(root).is_err());
+    assert!(root.join(PENDING).exists());
+    assert!(app.exists());
+    assert_eq!(fs::read_to_string(&library)?, "# Changed independently\n");
+    fs::remove_file(&library)?;
+    assert_eq!(app_in(root)?, AppConfig::default());
+    assert!(!app.exists());
+    assert!(!root.join(PENDING).exists());
+    Ok(())
+}

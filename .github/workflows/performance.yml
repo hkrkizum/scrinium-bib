@@ -1,0 +1,83 @@
+---
+name: Performance
+"on":
+  schedule:
+    - cron: "17 18 * * 1,4"
+    - cron: "17 18 * * 6"
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: Select the measurement suite
+        type: choice
+        options: [quick, standard, weekly, diagnose]
+        default: standard
+        required: true
+      scenario:
+        description: Select the diagnostic case
+        type: choice
+        options: [L01, L02, L03, M01, M02]
+        default: L03
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: performance-${{ github.repository }}
+  cancel-in-progress: false
+jobs:
+  performance:
+    if: >-
+      github.repository == 'hkrkizum/scrinium-bib' &&
+      github.event.repository.visibility == 'public' &&
+      github.ref_type == 'branch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: >-
+      ${{ (github.event.schedule == '17 18 * * 6' ||
+      inputs.suite == 'weekly') && 240 ||
+      inputs.suite == 'quick' && 30 || 90 }}
+    env:
+      CARGO_BUILD_JOBS: 2
+      SCRINIUM_PERF_OUT: ${{ github.workspace }}/target/performance
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - id: plan
+        name: Validate schedule or suite
+        env:
+          CRON: ${{ github.event.schedule }}
+          SUITE: ${{ inputs.suite }}
+          SCENARIO: ${{ inputs.scenario }}
+        run: python3 -B tests/ci_performance.py
+      - uses: ./.github/actions/setup
+        with:
+          profile: desktop
+          lane: desktop
+          save-cache: 'false'
+      - name: Prepare isolated fixtures and executables
+        timeout-minutes: >-
+          ${{ steps.plan.outputs.suite == 'weekly' && 45 ||
+          steps.plan.outputs.suite == 'quick' && 20 || 35 }}
+        env:
+          SUITE: ${{ steps.plan.outputs.suite }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          nix develop --no-update-lock-file "$FLAKE#desktop" -c mise trust
+          nix develop --no-update-lock-file "$FLAKE#desktop" \
+            -c python3 -B tests/performance/run.py prepare "$SUITE"
+      - name: Measure one operation at a time
+        timeout-minutes: >-
+          ${{ steps.plan.outputs.suite == 'weekly' && 170 ||
+          steps.plan.outputs.suite == 'quick' && 5 || 45 }}
+        env:
+          SUITE: ${{ steps.plan.outputs.suite }}
+          SCRINIUM_PERF_CASE: ${{ steps.plan.outputs.scenario }}
+          SCRINIUM_PERF_PREPARED: "1"
+          SCRINIUM_PERF_DEFER_REPORT: "1"
+        run: >-
+          nix develop --no-update-lock-file "$FLAKE#desktop"
+          -c mise run "perf:$SUITE"
+      - name: Report verified cases and missing measurements
+        if: always()
+        timeout-minutes: 2
+        run: python3 -B tests/performance/run.py report

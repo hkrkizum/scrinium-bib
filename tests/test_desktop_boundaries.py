@@ -84,6 +84,9 @@ class DesktopBoundaries(unittest.TestCase):
             "config",
             "services",
             "worker",
+            "operations",
+            "committed",
+            "renderer",
             "publishing",
             "batch",
             "papers",
@@ -108,6 +111,12 @@ class DesktopBoundaries(unittest.TestCase):
                 {"serde", "reference_domain", "reference_application"},
             )
 
+        self.assertFalse(
+            set(layers["desktop-ui"]["external_allow"])
+            & {"reference_storage", "reqwest"}
+        )
+        for name in ("desktop-dock", "desktop-window"):
+            self.assertNotIn("desktop-ui", layers[name]["allow"])
         # Check all edges including paths not compiled on the CI host.
         for name, layer in layers.items():
             self.assertLessEqual(set(layer["allow"]), layers.keys(), name)
@@ -117,6 +126,37 @@ class DesktopBoundaries(unittest.TestCase):
             ).static_order()
         )
         self.assertEqual(len(order), len(layers))
+
+    def test_desktop_accesses_external_storage_and_http_only_through_services(self):
+        policy = tomllib.loads(Path("bylaw-desktop.toml").read_text())
+        targets = next(
+            r["to"] for r in policy["rule"] if r["id"] == "all-screens-use-services"
+        )
+        self.assertTrue({"network", "storage"}.issubset(targets))
+        self.assertIn("reqwest", policy["selectors"]["network"]["external_crates"])
+
+    def test_manuscript_repair_does_not_scan_files_in_gpui(self):
+        view = (SRC / "ui/projects/repair.rs").read_text()
+        for blocked in (
+            "scan::check_project",
+            "store::fingerprint",
+            "Draft::preview_with",
+            ".targets.insert(",
+        ):
+            self.assertNotIn(blocked, view)
+
+    def test_post_commit_work_survives_the_view(self):
+        for source in (SRC / "ui").rglob("*.rs"):
+            code = source.read_text().split("#[cfg(test)]\nmod tests")[0]
+            for effect in (
+                "paper_changed(",
+                "attachment_changed(",
+                "run_with_index(",
+                "Change::Import(",
+                "Change::Attachment(",
+                "Change::Paper(",
+            ):
+                self.assertNotIn(effect, code, source)
 
     def test_full_qa_runs_architecture_once_and_keeps_commit_checks_light(self):
         tasks = tomllib.loads(Path("mise.toml").read_text())["tasks"]
@@ -165,7 +205,9 @@ class DesktopBoundaries(unittest.TestCase):
     def test_project_writes_are_owned_by_headless_services(self):
         registry = SRC / "services/publishing.rs"
         projects = registry.with_suffix("") / "projects.rs"
-        self.assertIn("struct Registry", registry.read_text())
+        self.assertIn(
+            "struct Registry", (projects.parent / "destination.rs").read_text()
+        )
         self.assertIn("fn publish_with(", projects.read_text())
         for module in ("events", "panel"):
             self.assertTrue((SRC / "ui/styles/updates" / f"{module}.rs").is_file())

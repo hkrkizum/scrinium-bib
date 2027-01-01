@@ -1,318 +1,566 @@
-//! Explicit, local project records for transfer and revision comparison.
-mod evidence;
-use self::evidence::Evidence;
-mod portable;
-mod receipts;
-#[cfg(test)]
-mod tests;
-mod view;
+use super::{LibraryView, Path, PathBuf, label, store};
+use crate::services::operations::record::{
+    BAD, CHANGED, Choice, Comparison, Listing, Request, Style, Task, basename,
+};
+use crate::ui::projects::Submission;
+use crate::ui::projects::panel::button;
+use gpui::{Context, Entity, PathPromptOptions, Window, div, prelude::*, px};
+use gpui_kit::component::{
+    Disableable as _, Sizable as _, WindowExt as _,
+    button::{Button, ButtonVariants as _},
+    checkbox::Checkbox,
+    h_flex,
+    input::{Input, InputState},
+    v_flex,
+};
 
-use self::portable::{Position, Snapshot, Style, VERSION};
-use super::store::references::{Entry, match_entries};
-use super::{LibraryView, Path, PathBuf, ReferenceId, label, store};
-use reference_citation::{catalog::Catalog, quarto};
-#[cfg(test)]
-use reference_storage::SqliteStore;
-use reference_word_docx::draft::{Draft, Syntax};
-use serde::{Deserialize, Serialize};
-
-type Outcome<T> = Result<T, &'static str>;
-type Candidate = (String, Option<ReferenceId>);
-const BAD: &str = "record-error";
-const WRITE: &str = "record-write";
-const INCOMPLETE: &str = "record-incomplete";
-const CHANGED: &str = "project-changed";
-
-fn basename(path: &Path) -> Outcome<String> {
-    path.file_name()
-        .and_then(|s| s.to_str())
-        .map(str::to_owned)
-        .ok_or(BAD)
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pick {
+    New,
+    Previous,
+    Chapters,
+    Output,
 }
 
-fn source_name(files: &[PathBuf], file: &Path) -> Outcome<String> {
-    let name = basename(file)?;
-    if files
-        .iter()
-        .filter(|p| p.file_name() == file.file_name())
-        .count()
-        > 1
-    {
-        let index = files.iter().position(|p| p == file).ok_or(INCOMPLETE)?;
-        return Ok(format!("{}-{name}", index + 1));
+struct Dialog {
+    output: Option<PathBuf>,
+    owner: Entity<LibraryView>,
+    project: store::Project,
+    file: Entity<InputState>,
+    query: Entity<InputState>,
+    listing: Listing,
+    choices: Vec<Choice>,
+    selected: Option<Choice>,
+    chapters: Vec<PathBuf>,
+    hide_names: bool,
+    busy: bool,
+    status: String,
+    comparison: Option<Comparison>,
+}
+
+impl LibraryView {
+    pub(in crate::ui::projects) fn record_button(
+        &self,
+        p: &store::Project,
+        disabled: bool,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let project = p.clone();
+        button("record-title")
+            .disabled(disabled)
+            .on_click(cx.listener(move |this, _, w, cx| this.open_record(project.clone(), w, cx)))
     }
-    Ok(name)
-}
 
-fn positions(p: &store::Project, files: &[PathBuf]) -> Outcome<Option<Vec<Position>>> {
-    let mut rows = Vec::new();
-    if p.is_manuscript() {
-        let name = basename(&p.path)?;
-        let (draft, paragraphs) =
-            Draft::preview_with(&p.path, &p.syntax).map_err(|_| INCOMPLETE)?;
-        for (line, para) in paragraphs.iter().enumerate() {
-            if !para.issues.is_empty() {
-                return Err(INCOMPLETE);
-            }
-            for (_, n) in &para.sites {
-                let site = draft.sites().get(*n).ok_or(INCOMPLETE)?;
-                for (i, key) in site.keys.iter().enumerate() {
-                    rows.push(Position {
-                        source: name.clone(),
-                        line: line + 1,
-                        ordinal: Some(n + 1),
-                        key: key.clone(),
-                        page: draft
-                            .group_pages(*n)
-                            .and_then(|pages| pages.get(i))
-                            .cloned()
-                            .or_else(|| site.page.clone()),
-                    });
+    pub(crate) fn check_submission(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(p) = self.writing.catalog.active().cloned() {
+            self.show_project(&p.name, cx);
+            self.open_record(p, window, cx);
+        } else {
+            self.results.notice = Some("repair-no-project");
+            cx.notify();
+        }
+    }
+
+    fn open_record(&self, project: store::Project, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_submission(project, None, window, cx);
+    }
+
+    pub(in crate::ui::projects) fn open_submission(
+        &self,
+        project: store::Project,
+        returning: Option<Submission>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.writing.busy()
+            || window.has_active_dialog(cx)
+            || self.writing.displayed() != Some(&project)
+        {
+            return;
+        }
+        let owner = cx.entity();
+        let recheck = returning.is_some();
+        let inputs = returning.unwrap_or_default();
+        let file = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value(inputs.filename)
+                .placeholder(label("record-filename"))
+        });
+        let query = cx.new(|cx| InputState::new(window, cx).placeholder(label("record-filter")));
+        let form = cx.new(|cx| {
+            cx.subscribe(&query, |this: &mut Dialog, input, event, cx| {
+                if matches!(event, gpui_kit::component::input::InputEvent::Change) {
+                    this.listing.filter(input.read(cx).value().as_str());
+                    cx.notify();
                 }
+            })
+            .detach();
+            cx.subscribe(&file, |this: &mut Dialog, _, event, cx| {
+                if matches!(event, gpui_kit::component::input::InputEvent::Change) {
+                    this.comparison = None;
+                    this.listing = Listing::default();
+                    this.status.clear();
+                    cx.notify();
+                }
+            })
+            .detach();
+            Dialog {
+                output: inputs.output,
+                owner,
+                project: project.clone(),
+                file,
+                query,
+                listing: Listing::default(),
+                choices: Vec::new(),
+                selected: None,
+                chapters: inputs.chapters,
+                hide_names: inputs.hide_names,
+                busy: false,
+                status: String::new(),
+                comparison: None,
             }
-        }
-    } else if files.is_empty() {
-        return Ok(None);
-    } else {
-        use reference_citation::quarto::scan;
-        let report = scan::check_project(files, &p.all_keys(), &p.path);
-        if !report.complete() || report.bibliography != scan::BibliographyStatus::Confirmed {
-            return Err(INCOMPLETE);
-        }
-        for hit in report.occurrences {
-            rows.push(Position {
-                source: source_name(files, &hit.file)?,
-                line: hit.line,
-                ordinal: hit.position,
-                key: hit.key,
-                page: hit.locator,
+        });
+        if recheck {
+            // Reading the owner is only safe after its update returns.
+            let pending = form.downgrade();
+            window.defer(cx, move |_, cx| {
+                let _ = pending.update(cx, |this, cx| this.run(Task::Check, cx));
             });
         }
-    }
-    Ok(Some(rows))
-}
-
-fn capture(
-    db: &Path,
-    p: &store::Project,
-    style: Style,
-    files: &[PathBuf],
-    allow_missing: bool,
-) -> Outcome<Snapshot> {
-    let snapshot = collect(db, p, style, files, allow_missing)?;
-    if !store::load(db)?.projects.contains(p) {
-        return Err(CHANGED);
-    }
-    Ok(snapshot)
-}
-
-fn collect(
-    db: &Path,
-    p: &store::Project,
-    mut style: Style,
-    files: &[PathBuf],
-    allow_missing: bool,
-) -> Outcome<Snapshot> {
-    p.verify_output()?;
-    p.verify_filter()?;
-    p.verify_identity(db)?;
-    let before = store::fingerprint(&p.path)?;
-    if files.iter().any(|path| {
-        !path
-            .symlink_metadata()
-            .is_ok_and(|m| m.is_file() && m.len() <= 16 * 1024 * 1024)
-    }) {
-        return Err(INCOMPLETE);
-    }
-    let stamps = files
-        .iter()
-        .map(|path| store::fingerprint(path))
-        .collect::<Outcome<Vec<_>>>()?;
-    let mut evidence = Evidence {
-        sources: files
-            .iter()
-            .zip(&stamps)
-            .map(|(path, sha)| Ok((source_name(files, path)?, sha.clone())))
-            .collect::<Outcome<_>>()?,
-        external_sha256: p.seed.as_ref().map(|seed| seed.fingerprint().to_owned()),
-        ..Evidence::default()
-    };
-    if p.is_manuscript() {
-        evidence.metadata_warning = crate::services::word_documents::inspect_privacy(&p.path)
-            .map_or(true, |result| result.is_some());
-    }
-    let positions = match positions(p, files) {
-        Err(INCOMPLETE) if allow_missing => {
-            evidence.incomplete = true;
-            None
-        }
-        other => other?,
-    };
-    let keys = p.all_keys();
-    let registered = keys.iter().collect::<std::collections::HashSet<_>>();
-    let mut cited = std::collections::HashSet::new();
-    for row in positions.iter().flatten() {
-        if cited.insert(row.key.as_str()) && !registered.contains(&row.key) {
-            evidence.missing.push(row.key.clone());
-        }
-    }
-    if !allow_missing && !evidence.missing.is_empty() {
-        return Err("record-unresolved");
-    }
-    let mut works = p.verified_references(db)?;
-    if p.is_manuscript() {
-        crate::ui::styles::journals::apply_at(&crate::ui::styles::journals::path(), &mut works)
-            .map_err(|_| BAD)?;
-    }
-    let works = works
-        .into_iter()
-        .map(|r| (r.id, r))
-        .collect::<std::collections::HashMap<_, _>>();
-    let mut inputs = std::collections::BTreeMap::new();
-    let mut entries = Vec::new();
-    for (id, key) in p.ids.iter().zip(&p.keys) {
-        match works.get(id) {
-            Some(work) => {
-                // The Word/Writer resolver considers every URL, while CSL can
-                // describe only one. Fingerprint the exact public work the
-                // renderer uses after applying the journal dictionary.
-                if p.is_manuscript() && cited.contains(key.as_str()) {
-                    let identity = p.word_identity.as_deref().ok_or(BAD)?;
-                    match reference_word::protocol::Work::new(identity, work) {
-                        Ok(resolved) => {
-                            // Changing alias groups can change bibliography
-                            // cardinality even with identical public fields.
-                            let identity = serde_json::to_vec(&(
-                                p.source_key(key),
-                                resolved.record().fingerprint,
-                            ))
-                            .map_err(|_| BAD)?;
-                            inputs.insert(key.clone(), evidence::hash(&identity));
-                        }
-                        Err(_) if allow_missing => evidence.missing.push(key.clone()),
-                        Err(_) => return Err("record-unresolved"),
-                    }
-                }
-                if reference_word::protocol::doi_conflict(&work.bibliography) {
-                    evidence.conflicts.push(key.clone());
-                }
-                entries.push(Entry::new(key, work)?);
-            }
-            _ if allow_missing => {
-                evidence.missing.push(key.clone());
-                entries.push(Entry {
-                    key: key.clone(),
-                    csl: serde_json::Value::Null,
-                });
-            }
-            _ => return Err(BAD),
-        }
-    }
-    if p.is_manuscript() {
-        evidence.inputs = Some(inputs);
-    }
-    if !p.matches_publication(
-        &p.ids
-            .iter()
-            .filter_map(|id| works.get(id).cloned())
-            .collect::<Vec<_>>(),
-    )? {
-        if !allow_missing {
-            return Err("record-drift");
-        }
-        evidence.drift = true;
-    }
-    if !style.id.is_empty()
-        && let Ok(resolved) =
-            Catalog::open(crate::ui::styles::catalog_dir()).and_then(|c| c.resolve(&style.id))
-    {
-        style.revision = resolved.revision;
-    }
-    if store::fingerprint(&p.path)? != before
-        || files
-            .iter()
-            .zip(stamps)
-            .any(|(path, digest)| store::fingerprint(path) != Ok(digest))
-    {
-        return Err(CHANGED);
-    }
-    Ok(Snapshot {
-        evidence,
-        schema: VERSION.into(),
-        saved: time::OffsetDateTime::now_utc().unix_timestamp(),
-        name: p.name.clone(),
-        target: basename(&p.path)?,
-        target_sha256: before,
-        format: p.format,
-        syntax: p.syntax.clone(),
-        style,
-        entries,
-        external: p
-            .seed
-            .as_ref()
-            .map(|seed| seed.keys.clone())
-            .unwrap_or_default(),
-        positions,
-    })
-}
-
-struct Comparison {
-    path: PathBuf,
-    seal: String,
-    candidates: Vec<Candidate>,
-    report: String,
-}
-
-fn compare(db: &Path, p: &store::Project, current: &Snapshot, path: &Path) -> Outcome<Comparison> {
-    if !path
-        .symlink_metadata()
-        .is_ok_and(|m| m.is_file() && m.len() <= 8 * 1024 * 1024)
-    {
-        return Err(BAD);
-    }
-    let path = path.canonicalize().map_err(|_| BAD)?;
-    let seal = store::fingerprint(&path)?;
-    let prior = Snapshot::load(&path)?;
-    if store::fingerprint(&path)? != seal {
-        return Err(CHANGED);
-    }
-
-    if prior.evidence.blocked() || prior.evidence.working {
-        return Ok(Comparison {
-            path,
-            seal,
-            candidates: Vec::new(),
-            report: format!("{}\n{}", current.compare(&prior), label("record-gaps")),
+        window.open_dialog(cx, move |dialog, window, _| {
+            let check = form.clone();
+            dialog
+                .title(label("record-title"))
+                .centered()
+                .w(px(f32::from(window.viewport_size().width)
+                    .clamp(330., 650.)
+                    - 26.))
+                .on_ok(move |_, _, cx| {
+                    check.update(cx, |this, cx| this.run(Task::Check, cx));
+                    false
+                })
+                .child(form.clone())
         });
     }
-    let mut candidates = prior.matches(db)?;
-    candidates.retain(|(key, _)| !p.seed.as_ref().is_some_and(|seed| seed.keys.contains(key)));
-    let found = candidates.iter().filter(|(_, id)| id.is_some()).count();
-    let report = format!(
-        "{}  {}   {}  {}\n{}\n{}",
-        label("record-match"),
-        found,
-        label("record-review"),
-        candidates.len() - found,
-        current.compare(&prior),
-        label("record-ready")
-    );
-    Ok(Comparison {
-        path,
-        seal,
-        candidates,
-        report,
-    })
 }
 
-/// Bind the rendered copy to the source and current records before export.
-/// The preview separately rechecks its own source and resolution at save time.
-pub(crate) fn rendered(
-    db: &Path,
-    p: &store::Project,
-    revision: &reference_word_docx::review::Revision,
-) -> Outcome<impl FnOnce(&Path) -> Outcome<()> + use<>> {
-    let snapshot = capture(db, p, Style::default(), &[], false)?;
-    let revision = revision.clone();
-    Ok(move |path: &Path| receipts::remember(&evidence::receipts(), &snapshot, path, &revision))
+impl Dialog {
+    fn pick(&mut self, pick: Pick, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.comparison = None;
+        self.listing = Listing::default();
+        self.status.clear();
+        cx.notify();
+        if pick == Pick::New {
+            let folder = self.project.path.parent().unwrap_or(Path::new("."));
+            let picker = cx.prompt_for_new_path(folder, Some("scrinium-project.json"));
+            cx.spawn_in(window, async move |view, cx| {
+                let choice = picker.await;
+                let _ = view.update_in(cx, |this, window, cx| {
+                    this.busy = false;
+                    match choice {
+                        Ok(Ok(Some(path))) => this.select_file(path, window, cx),
+                        Ok(Ok(None)) => {}
+                        _ => this.status = label("record-filename").into(),
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+            return;
+        }
+        let chapters = pick == Pick::Chapters;
+        let picker = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: chapters,
+            prompt: Some(
+                label(if chapters {
+                    "manuscript-source"
+                } else if pick == Pick::Output {
+                    "record-output"
+                } else {
+                    "record-load"
+                })
+                .into(),
+            ),
+        });
+        cx.spawn_in(window, async move |view, cx| {
+            let choice = picker.await;
+            let _ = view.update_in(cx, |this, window, cx| {
+                this.busy = false;
+                match choice {
+                    Ok(Ok(Some(paths))) if chapters => this.chapters = paths,
+                    Ok(Ok(Some(mut paths))) if paths.len() == 1 => {
+                        if pick == Pick::Output {
+                            this.output = paths.pop();
+                            this.selected = None;
+                        } else {
+                            this.select_file(paths.remove(0), window, cx)
+                        }
+                    }
+                    Ok(Ok(None)) => {}
+                    _ => this.status = label("record-filename").into(),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn select_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(s) = path.to_str() {
+            self.file
+                .update(cx, |f, cx| f.set_value(s.to_owned(), window, cx));
+        } else {
+            self.status = label(BAD).into();
+        }
+    }
+
+    fn run(&mut self, task: Task, cx: &mut Context<Self>) {
+        if self.busy || self.file.read(cx).is_composing() {
+            return;
+        }
+        let path = PathBuf::from(self.file.read(cx).value().as_str().trim());
+        let main = self.owner.read(cx);
+        if main.writing.displayed() != Some(&self.project) || main.writing.busy() {
+            self.status = label(CHANGED).into();
+            cx.notify();
+            return;
+        }
+        let prefs = &main.prefs.library;
+        let request = Request {
+            db: main.database.clone(),
+            project: self.project.clone(),
+            style: Style {
+                id: prefs.style_id.clone(),
+                revision: prefs.style_revision.clone(),
+                locale: prefs.style_locale.clone(),
+            },
+            path,
+            chapters: self.chapters.clone(),
+            output: self.output.clone(),
+            selected: self.selected.clone(),
+            hide_names: self.hide_names,
+        };
+        self.busy = true;
+        self.status.clear();
+        self.comparison = None;
+        self.listing = Listing::default();
+        cx.notify();
+        let job = cx.background_spawn(async move { request.run(task) });
+        cx.spawn(async move |view, cx| {
+            let result = job.await;
+            let _ = view.update(cx, |this, cx| {
+                this.busy = false;
+                match result {
+                    Err(key) => {
+                        this.status = label(key).into();
+                        this.choices.clear();
+                        if matches!(key, "record-stale-choice" | "record-output-error" | CHANGED) {
+                            this.selected = None;
+                        }
+                    }
+                    Ok(mut report) => {
+                        this.choices = report.choices;
+                        report.listing.filter(this.query.read(cx).value().as_str());
+                        this.listing = report.listing;
+                        this.status = report.status;
+                        this.comparison = report.comparison;
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn select_edition(&mut self, choice: Option<Choice>, cx: &mut Context<Self>) {
+        if self.busy || self.file.read(cx).is_composing() {
+            return;
+        }
+        self.selected = choice;
+        self.run(
+            if self.comparison.is_some() {
+                Task::Compare
+            } else {
+                Task::Check
+            },
+            cx,
+        );
+    }
+
+    fn results(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let start = self.listing.start();
+        let hits = self.listing.count();
+        let total = self.listing.total();
+        let count = label("record-showing")
+            .replace("{hits}", &hits.to_string())
+            .replace("{total}", &total.to_string());
+        let page = format!(
+            "{} / {}",
+            start / Listing::PAGE + 1,
+            hits.div_ceil(Listing::PAGE)
+        );
+        v_flex()
+            .gap_1()
+            .child(Input::new(&self.query).disabled(self.busy))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .flex_wrap()
+                    .child(count)
+                    .when(hits > Listing::PAGE, |row| {
+                        row.child(button("record-previous").disabled(start == 0).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.listing.previous();
+                                cx.notify();
+                            }),
+                        ))
+                        .child(page)
+                        .child(
+                            button("record-next")
+                                .disabled(start + Listing::PAGE >= hits)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.listing.advance();
+                                    cx.notify();
+                                })),
+                        )
+                    }),
+            )
+            .children(self.listing.visible().filter_map(|(index, line)| {
+                let choice = self.choices.get(index)?.clone();
+                Some(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            Button::new(("record-pick-edition", index))
+                                .small()
+                                .outline()
+                                .label(label("record-choose"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.select_edition(Some(choice.clone()), cx)
+                                })),
+                        )
+                        .child(div().flex_1().min_w_0().child(line.to_owned())),
+                )
+            }))
+            .child(gpui_kit::base::SelectableText::new(
+                "record-page",
+                self.listing
+                    .visible()
+                    .filter(|(i, _)| *i >= self.choices.len())
+                    .map(|(_, s)| s)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ))
+    }
+
+    fn review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy || self.owner.read(cx).writing.displayed() != Some(&self.project) {
+            return;
+        }
+        let Some(review) = self.comparison.take() else {
+            return;
+        };
+        window.close_dialog(cx);
+        self.owner.update(cx, |main, cx| {
+            main.review_record(
+                self.project.clone(),
+                (review.path, review.seal),
+                review.candidates,
+                window,
+                cx,
+            )
+        });
+    }
+}
+
+impl Render for Dialog {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let enabled = self
+            .comparison
+            .as_ref()
+            .is_some_and(|r| !r.candidates.is_empty());
+        v_flex()
+            .w_full()
+            .text_size(px(14.))
+            .gap_2()
+            .child(
+                div()
+                    .id("record-summary")
+                    .max_h(px(f32::from(window.viewport_size().height) * 0.28))
+                    .overflow_y_scroll()
+                    .child(
+                        v_flex()
+                            .w_full()
+                            .gap_1()
+                            .child(self.project.name.clone())
+                            .when(self.status.is_empty(), |v| {
+                                v.child(label("record-info"))
+                                    .child(label("record-location"))
+                                    .child(label("record-privacy"))
+                            })
+                            .when(!self.status.is_empty(), |v| {
+                                v.child(gpui_kit::base::SelectableText::new(
+                                    "record-diff",
+                                    self.status.clone(),
+                                ))
+                            })
+                            .when(self.listing.total() > 0, |v| v.child(self.results(cx))),
+                    ),
+            )
+            .when(!self.project.is_manuscript(), |v| {
+                v.child(
+                    h_flex()
+                        .gap_1()
+                        .flex_wrap()
+                        .child(button("manuscript-source").disabled(self.busy).on_click(
+                            cx.listener(|this, _, w, cx| this.pick(Pick::Chapters, w, cx)),
+                        ))
+                        .child(format!(
+                            "{}  {}",
+                            label("record-selected"),
+                            self.chapters.len()
+                        ))
+                        .child(
+                            Checkbox::new("record-hide-names")
+                                .label(label("record-hide-names"))
+                                .checked(self.hide_names)
+                                .disabled(self.busy)
+                                .on_change(cx.listener(|this, value, _, cx| {
+                                    this.hide_names = *value;
+                                    this.status.clear();
+                                    this.comparison = None;
+                                    this.listing = Listing::default();
+                                    cx.notify();
+                                })),
+                        ),
+                )
+            })
+            .child(
+                h_flex()
+                    .gap_1()
+                    .flex_wrap()
+                    .child(
+                        button("record-output")
+                            .disabled(self.busy)
+                            .on_click(cx.listener(|this, _, w, cx| this.pick(Pick::Output, w, cx))),
+                    )
+                    .when_some(self.output.as_ref(), |v, path| {
+                        v.when(self.selected.is_some(), |row| {
+                            row.child(button("record-clear-edition").disabled(self.busy).on_click(
+                                cx.listener(|this, _, _, cx| this.select_edition(None, cx)),
+                            ))
+                        })
+                        .child(basename(path).unwrap_or_default())
+                        .child(
+                            button("record-detach")
+                                .disabled(self.busy)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.output = None;
+                                    this.selected = None;
+                                    this.status.clear();
+                                    this.comparison = None;
+                                    this.listing = Listing::default();
+                                    cx.notify();
+                                })),
+                        )
+                    }),
+            )
+            .child(
+                h_flex()
+                    .gap_1()
+                    .flex_wrap()
+                    .child(
+                        button(if self.status.is_empty() {
+                            "record-verify"
+                        } else {
+                            "record-check-again"
+                        })
+                        .primary()
+                        .disabled(self.busy)
+                        .on_click(cx.listener(|this, _, _, cx| this.run(Task::Check, cx))),
+                    )
+                    .child(
+                        button("record-open-repair")
+                            .disabled(self.busy)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                let main = this.owner.read(cx);
+                                if main.writing.displayed() == Some(&this.project)
+                                    && !main.writing.busy()
+                                {
+                                    let inputs = Submission {
+                                        chapters: this.chapters.clone(),
+                                        output: this.output.clone(),
+                                        hide_names: this.hide_names,
+                                        filename: this.file.read(cx).value().to_string(),
+                                    };
+                                    window.close_dialog(cx);
+                                    this.owner.update(cx, |main, cx| {
+                                        main.inspect_submission(
+                                            this.project.clone(),
+                                            inputs,
+                                            window,
+                                            cx,
+                                        )
+                                    });
+                                }
+                            })),
+                    ),
+            )
+            .child(Input::new(&self.file).disabled(self.busy))
+            .child(
+                h_flex()
+                    .gap_1()
+                    .flex_wrap()
+                    .child(
+                        button("record-new")
+                            .disabled(self.busy)
+                            .on_click(cx.listener(|this, _, w, cx| this.pick(Pick::New, w, cx))),
+                    )
+                    .child(
+                        button("record-open").disabled(self.busy).on_click(
+                            cx.listener(|this, _, w, cx| this.pick(Pick::Previous, w, cx)),
+                        ),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .gap_1()
+                    .flex_wrap()
+                    .child(
+                        button("record-save")
+                            .disabled(self.busy)
+                            .on_click(cx.listener(|this, _, _, cx| this.run(Task::Save, cx))),
+                    )
+                    .child(
+                        button("record-working")
+                            .disabled(self.busy)
+                            .on_click(cx.listener(|this, _, _, cx| this.run(Task::Working, cx))),
+                    )
+                    .child(
+                        button("record-load")
+                            .disabled(self.busy)
+                            .on_click(cx.listener(|this, _, _, cx| this.run(Task::Compare, cx))),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .gap_1()
+                    .flex_wrap()
+                    .when(self.busy, |v| v.child(label("record-busy")))
+                    .when(enabled, |v| {
+                        v.child(
+                            button("record-plan")
+                                .primary()
+                                .on_click(cx.listener(|this, _, w, cx| this.review(w, cx))),
+                        )
+                    })
+                    .child(button("manuscript-close").on_click(|_, w, cx| w.close_dialog(cx))),
+            )
+    }
 }

@@ -246,7 +246,7 @@ impl Layout {
         };
         let budget = (viewport as u16).saturating_sub(TABLE_SPACE + left_space + right_space);
         if (sidebar && budget < MIN_LEFT) || (inspector && budget < MIN_RIGHT) {
-            // Only one side can be open here. Its toolbar toggle returns to the list.
+            // Only one side can be open here. Its footer toggle returns to the list.
             return Panes {
                 replaces_list: true,
                 sidebar,

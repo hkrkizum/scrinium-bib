@@ -2,13 +2,14 @@
 
 Run python3 -B tests/bench_library_screen.py BINARY in the desktop shell.
 Only synthetic titles, authors, years and journal names are populated.
-Samples include pasting the query, Enter, worker dispatch and screen polling.
+Samples include typing the query, Enter, worker dispatch and screen polling.
 Index creation, focus, calibration and clipboard verification are untimed.
 """
 
 import argparse
 import json
 import mmap
+import os
 import struct
 import sys
 from contextlib import closing
@@ -18,10 +19,10 @@ from statistics import median
 from time import perf_counter, sleep
 
 from bench_word_screen import p95
-from test_library_e2e import Desktop, output, private_display, running, xdo
+from test_library_e2e import Desktop, citation_id, output, private_display, running, xdo
 
 # Registration order. The unfiltered first title belongs to neither group.
-CASES = {"Elm": "sample000002", "Waterfall": "sample000010"}
+CASES = {"Elm": 2, "Waterfall": 10}
 
 
 def seed(path, count):
@@ -35,7 +36,8 @@ def seed(path, count):
             )
             INSERT INTO works(citation_key,kind,title,year,container_title)
             SELECT printf('sample%06d',i), 'report',
-              CASE WHEN i=2 THEN 'Elm' WHEN i%10=0 THEN printf('Waterfall Spring %06d',i)
+              CASE WHEN i=2 THEN 'Elm' WHEN i=10 THEN 'Waterfall Spring'
+                   WHEN i%10=0 THEN 'Water'
                    ELSE printf('Ordinary title %06d',i) END,
               1990+i%35, printf('Journal %04d',i%1500) FROM ids ORDER BY i
             """,
@@ -74,25 +76,46 @@ def verify_idle(current, target):
         raise AssertionError("Stale results would satisfy the next search")
 
 
-def measure(desktop, read, groups, samples):
-    def prepare(query):
-        desktop.copy(query)
+def measure(desktop, read, groups, samples, keys, scroll):
+    def round_trip():
+        # Only the first result has wide ink. Later titles contain just Water.
+        # Move well below it, then beyond the top to clamp the viewport.
+        xdo("mousemove", "--window", desktop.window(), "690", "405")
+        desktop.wait("first Waterfall title", lambda: title() == "Waterfall")
+        start = perf_counter()
+        xdo("click", "--repeat", "6", "--delay", "10", "5")
+        desktop.wait("scrolled down", lambda: title() == "Elm")
+        xdo("click", "--repeat", "12", "--delay", "10", "4")
+        desktop.wait("returned to first row", lambda: title() == "Waterfall")
+        elapsed = (perf_counter() - start) * 1000
+        desktop.copy("pending")
+        desktop.click(540, 265)
+        desktop.key("ctrl+c")
+        desktop.wait(
+            "same citation after scrolling", lambda: desktop.clipboard() == keys[10]
+        )
+        return elapsed
+
+    def prepare():
         desktop.key("ctrl+f", "ctrl+a")
 
-    def submit():
-        xdo("key", "--delay", "1", "ctrl+v", "Return")
+    def submit(query):
+        # X11 clipboard writes from a previous verification can arrive after a
+        # new xclip owner is installed. Type fixed ASCII queries independently.
+        xdo("type", "--delay", "1", {"Waterfall": "water", "Elm": "elm"}[query])
+        xdo("key", "--delay", "1", "Return")
 
     def verify_key(key):
-        def matches():
-            desktop.key("ctrl+f", "Down", "ctrl+c")
-            return desktop.clipboard() == key
-
-        desktop.wait("first row " + key, matches)
+        desktop.click(540, 265)
+        desktop.key("ctrl+c")
+        desktop.wait(
+            "citation of first visible result", lambda: desktop.clipboard() == key
+        )
 
     # Calibrate both renderings on this display. Distinct ink extents prove
     # the correct title is visible, not a spinner or a focus transition.
     desktop.copy("pending")
-    verify_key("sample000001")
+    verify_key(keys[1])
 
     def title():
         data = read()
@@ -103,28 +126,37 @@ def measure(desktop, read, groups, samples):
         wide = any(min(data[i + 85 : i + 110]) < 125 for i in range(0, len(data), 132))
         return "Waterfall" if wide else "Elm"
 
+    first = {}
     for query, key in CASES.items():
-        prepare(query)
-        submit()
+        prepare()
+        start = perf_counter()
+        submit(query)
         desktop.wait(query, lambda query=query: title() == query)
-        verify_key(key)
+        first[query] = (perf_counter() - start) * 1000
+        verify_key(keys[key])
+    if scroll:
+        first["scroll"] = round_trip()
 
+    desktop.wait_timeout = 25
     for group in range(1, groups + 1):
         results = {query: [] for query in CASES}
         for _ in range(samples):
             for query, key in CASES.items():
-                prepare(query)
+                prepare()
                 verify_idle(title(), query)
                 start = perf_counter()
-                submit()
+                submit(query)
                 while title() != query:
                     if perf_counter() - start > 15 or desktop.app.poll() is not None:
                         raise TimeoutError(f"No matching frame for {query}")
                     sleep(0.002)
                 results[query].append(round((perf_counter() - start) * 1000, 1))
-                verify_key(key)
+                verify_key(keys[key])
+            if scroll:
+                results.setdefault("scroll", []).append(round_trip())
         yield {
             "group": group,
+            "first_ms": first,
             "samples_ms": results,
             "median_ms": {q: median(v) for q, v in results.items()},
             "p95_ms": {q: p95(v) for q, v in results.items()},
@@ -133,6 +165,7 @@ def measure(desktop, read, groups, samples):
 
 def run(args):
     desktop = Desktop(args.binary)
+    os.environ.update(LP_NUM_THREADS="2", MAGICK_THREAD_LIMIT="1")
     if b"window id" in output("xprop", "-root", "_NET_SUPPORTING_WM_CHECK"):
         raise RuntimeError("Refusing to use an existing window manager")
     with running("dwm"):
@@ -146,6 +179,15 @@ def run(args):
         with desktop.start():
             pass  # Initialize using this exact binary's schema.
         seed(desktop.db, args.rows)
+        with closing(connect(desktop.db.as_uri() + "?mode=ro", uri=True)) as db:
+            keys = {
+                i: citation_id(token)
+                for i, token in db.execute(
+                    "SELECT work_id,token FROM citation_ids WHERE work_id IN (1,2,10)"
+                )
+            }
+        desktop.wait_timeout = 240  # Open and index 100,000 rows in the debug build.
+        start = perf_counter()
         with (
             desktop.start(path=desktop.db),
             (Path.home() / "Xvfb_screen0").open("rb") as raw,
@@ -153,8 +195,14 @@ def run(args):
         ):
             read = title_reader(pixels, desktop.window())
             desktop.wait("initial results", lambda: min(read()) < 125)
-            for report in measure(desktop, read, args.groups, args.samples):
-                print(json.dumps({"rows": args.rows, **report}), flush=True)
+            startup = (perf_counter() - start) * 1000
+            for report in measure(
+                desktop, read, args.groups, args.samples, keys, args.rows >= 500
+            ):
+                print(
+                    json.dumps({"rows": args.rows, "startup_ms": startup, **report}),
+                    flush=True,
+                )
 
 
 if __name__ == "__main__":

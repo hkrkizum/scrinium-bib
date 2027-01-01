@@ -37,6 +37,7 @@ use crate::ui::{
     LibraryView,
     theme::{ACCENT, ERROR, HOVER, INK, LINE, MUTED, TINT, rgb},
 };
+use crate::widgets::disclosure::Disclosure;
 use gpui::{
     App, Bounds, Context, Div, ElementId, Entity, FontWeight, SharedString, WeakEntity, Window,
     WindowBounds, WindowOptions, div, prelude::*, px, size,
@@ -90,6 +91,7 @@ struct Desk {
     owner: WeakEntity<LibraryView>,
     data: Catalog,
     mode: Mode,
+    sidebar: ResearchSidebar,
     gallery: gallery_state::Gallery,
     atlas: explore::Panel,
     dash_summary: Option<dashboard::Dashboard>,
@@ -131,6 +133,35 @@ impl ResearchPane {
 
     fn drag(self, x: f32) -> Option<f32> {
         self.fields(self.origin + self.width - x)
+    }
+}
+
+#[derive(Default)]
+struct ResearchSidebar {
+    panel: Disclosure,
+    projects: Disclosure,
+    tools: Disclosure,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Navigation {
+    Sidebar,
+    Rail,
+    Toolbar,
+    IconBar,
+}
+
+impl ResearchSidebar {
+    // Narrow forms already have their own back button. Temporarily hiding
+    // navigation must not change the user's full-width or section preferences.
+    fn layout(&self, pane: ResearchPane, browsing: bool) -> Option<Navigation> {
+        match (pane.compact(), self.panel.is_open()) {
+            (true, _) if !browsing => None,
+            (true, true) => Some(Navigation::Toolbar),
+            (true, false) => Some(Navigation::IconBar),
+            (false, true) => Some(Navigation::Sidebar),
+            (false, false) => Some(Navigation::Rail),
+        }
     }
 }
 
@@ -208,6 +239,7 @@ impl LibraryView {
                     owner,
                     data: Catalog::default(),
                     mode: Mode::Browse,
+                    sidebar: ResearchSidebar::default(),
                     gallery: Default::default(),
                     atlas: Default::default(),
                     dash_summary: None,

@@ -106,7 +106,16 @@ def sample(app, hwnd):
                 if not measure(handle, c.byref(counters), counters.cb):
                     raise c.WinError(c.get_last_error())
                 samples.append((counters.ws / 2**20, counters.private_usage / 2**20))
-            print(json.dumps({"phase": phase, **report(samples)}), flush=True)
+            metrics = report(samples)
+            print(json.dumps({"phase": phase, **metrics}), flush=True)
+            if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+                with open(summary, "a", encoding="utf-8") as out:
+                    print(
+                        f"- Windows {phase} ({len(samples)} samples) "
+                        f"median working set {metrics['median_working_set_mib']} MiB, "
+                        f"peak sampled private commit {metrics['peak_sampled_commit_mib']} MiB",
+                        file=out,
+                    )
         if not user.PostMessageW(hwnd, 0x0010, 0, 0):  # WM_CLOSE
             raise c.WinError(c.get_last_error())
         if app.wait(timeout=20) != 0:

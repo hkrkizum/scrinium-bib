@@ -2,7 +2,7 @@
 mod check;
 mod dialog;
 mod panel;
-pub(crate) mod record;
+mod record;
 mod repair;
 #[cfg(test)]
 mod tests;
@@ -15,6 +15,7 @@ use crate::ui::{
     styles::{suggest_path, text::label},
     worker::Command,
 };
+use crate::widgets::disclosure::Disclosure;
 use gpui::{Context, Window, prelude::*, px};
 use gpui_kit::{
     assets::IconName,
@@ -67,6 +68,7 @@ struct Submission {
 
 #[derive(Default)]
 pub(super) struct Writing {
+    section: Disclosure,
     catalog: store::Catalog,
     error: Option<&'static str>,
     changing: bool,
@@ -264,9 +266,10 @@ impl LibraryView {
     ) -> impl IntoElement + use<> {
         let owner = cx.entity();
         let writing = &self.writing;
-        let compact = self.available_width(window) < px(1250.);
-        let wide = self.available_width(window) >= px(1400.);
-        let narrow = self.narrow(window);
+        let width = window.viewport_size().width;
+        let compact = width < px(1250.);
+        let wide = width >= px(1400.);
+        let narrow = width < px(super::NARROW_WIDTH);
         let current = writing.catalog.active();
         let manuscript = current.is_some_and(store::Project::is_manuscript);
         let title = if writing.changing {

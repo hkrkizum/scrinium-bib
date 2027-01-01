@@ -170,3 +170,48 @@ fn observations_and_substring_filters_have_distinct_semantics() -> Test {
     assert!(source.rows.is_empty());
     Ok(())
 }
+
+#[test]
+fn a_single_cell_edit_shares_ten_thousand_rows_and_review_events() -> Test {
+    use reference_domain::worksheet::Observation;
+    let mut source = data()?;
+    let template = source.rows.remove(0);
+    let event = source.review.history.remove(0);
+    source.cells.clear();
+    source.revisions.clear();
+    source.content.clear();
+    source.rows.clear();
+    source.review.history.clear();
+    for n in 1..=10_000_i64 {
+        let mut row = template.clone();
+        row.work = ReferenceId(n);
+        row.latest.report = ReportId(i128::from(n).to_be_bytes());
+        row.title = format!("Study {n}");
+        let mut decision = event.clone();
+        decision.report = row.latest.report;
+        source.review.history.push(decision);
+        source.content.insert(row.latest.report, [0; 32]);
+        source.rows.push(row);
+    }
+    let before = ResearchSnapshot::new(source).ok_or("snapshot")?;
+    let mut after = before.clone();
+    let member = &before.rows[9_999].latest;
+    let field = &before.fields[0];
+    assert!(after.refresh_observation(
+        member,
+        field,
+        Observation {
+            value: Cell::Missing,
+            revision: 1,
+        }
+    ));
+    assert!(before.cells.is_empty());
+    assert_eq!(
+        after.cells.get(&(member.report, field.id)),
+        Some(&Cell::Missing)
+    );
+    assert!(std::ptr::eq(&before.rows, &after.rows));
+    assert!(std::ptr::eq(&before.content, &after.content));
+    assert!(std::ptr::eq(&before.review, &after.review));
+    Ok(())
+}

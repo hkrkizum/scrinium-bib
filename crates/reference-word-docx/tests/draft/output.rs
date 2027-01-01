@@ -130,7 +130,9 @@ fn rechecks_project_after_staging_before_every_publication() -> Test {
     let (document, layout) = prepared(&source, &library()?)?;
     let live = Arc::new(AtomicBool::new(true));
     let check = live.clone();
-    let guarded = document.with_publish_guard(move || check.load(Ordering::SeqCst));
+    let guarded = document
+        .with_publish_guard(move || check.load(Ordering::SeqCst))
+        .with_publish_guard(|| true);
     live.store(false, Ordering::SeqCst);
     assert_eq!(guarded.check_publication(), Err(Error::Changed));
     assert_eq!(

@@ -121,7 +121,7 @@ name            = "review"
 paths           = ["src/review.rs"]
 
 [[layers]]
-allow           = ["library", "research"]
+allow           = ["research"]
 dependency_mode = "opt-in"
 external_allow  = ["reference_domain"]
 external_mode   = "opt-in"

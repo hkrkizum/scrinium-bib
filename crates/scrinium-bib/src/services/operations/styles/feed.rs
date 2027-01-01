@@ -71,7 +71,7 @@ fn store(path: &Path, data: &[u8]) -> Result<Repository> {
     Ok(repository)
 }
 
-pub(super) fn cached() -> Result<Option<Repository>> {
+pub(crate) fn cached() -> Result<Option<Repository>> {
     match fs::File::open(crate::config::config_dir().join("style-repository.json")) {
         Ok(file) => Repository::parse(&bounded(file, MAX_INDEX_BYTES)?).map(Some),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -79,7 +79,7 @@ pub(super) fn cached() -> Result<Option<Repository>> {
     }
 }
 
-pub(super) fn refresh() -> Result<Repository> {
+pub(crate) fn refresh() -> Result<Repository> {
     let bytes = get(&client()?, INDEX_URL, MAX_INDEX_BYTES)?;
     store(
         &crate::config::config_dir().join("style-repository.json"),
@@ -87,7 +87,7 @@ pub(super) fn refresh() -> Result<Repository> {
     )
 }
 
-pub(super) fn stage(
+pub(crate) fn stage(
     repository: &Repository,
     catalog: &Catalog,
     ids: &[String],
@@ -100,7 +100,7 @@ pub(super) fn stage(
         }
         String::from_utf8(get(&client, url, MAX_STYLE_BYTES)?).map_err(|_| invalid())
     })?;
-    super::files::trial(&plan)?;
+    super::trial(&plan)?;
     Ok(plan)
 }
 

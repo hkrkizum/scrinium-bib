@@ -85,12 +85,13 @@ impl Project {
     pub(super) fn consistent(&self) -> bool {
         let mut ids = HashMap::new();
         let mut names = HashMap::new();
+        let published = self.keys.iter().collect::<HashSet<_>>();
         if self
             .bindings
             .keys()
-            .any(|key| reference_domain::citation_token(key).is_some() || !self.keys.contains(key))
+            .any(|key| reference_domain::citation_token(key).is_some() || !published.contains(key))
             || self.labels.iter().any(|(key, value)| {
-                !self.keys.contains(key)
+                !published.contains(key)
                     || reference_domain::citation_token(key).is_none()
                     || !reference_domain::valid_citation_label(value)
             })
@@ -122,7 +123,7 @@ impl Project {
         let records = SqliteStore::read_selection(db, &self.ids).map_err(|_| SOURCE)?;
         let file = self
             .is_manuscript()
-            .then(|| super::super::file_digest(&self.path))
+            .then(|| file_digest(&self.path))
             .transpose()?;
         Ok(Some(Proof { records, file }))
     }
@@ -160,10 +161,15 @@ impl Review {
         let (Change::Repair(plan), Some(proof)) = (&self.change, &self.proof) else {
             return Vec::new();
         };
+        let records = proof
+            .records
+            .iter()
+            .map(|r| (r.id, r))
+            .collect::<HashMap<_, _>>();
         plan.targets
             .iter()
             .map(|(key, id)| {
-                let Some(work) = proof.records.iter().find(|r| Some(r.id) == *id) else {
+                let Some(work) = id.and_then(|id| records.get(&id)) else {
                     return format!("- {key}");
                 };
                 let b = &work.bibliography;
@@ -182,5 +188,5 @@ impl Review {
 
 /// Fingerprint a regular, user-selected document for a later repair.
 pub(crate) fn fingerprint(path: &Path) -> Outcome<String> {
-    super::super::file_digest(path)
+    file_digest(path)
 }

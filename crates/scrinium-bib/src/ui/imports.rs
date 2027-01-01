@@ -3,7 +3,7 @@ mod profiles;
 mod reconcile;
 
 use crate::services::imports::{
-    Lookup, Preview, PreviewRow, Reply, Request, changes_existing, choices, source_id,
+    Decisions, Impact, Lookup, Preview, PreviewRow, Reply, Request, choices, source_id,
 };
 use crate::ui::theme::rgb;
 use gpui::{
@@ -44,9 +44,9 @@ const FORMATS: [(&str, Format); 4] = [
 
 struct ImportEvents;
 
-enum Applied {
-    Complete(Summary, bool, Duration),
-    Failed(&'static str),
+struct Applied {
+    committed: bool,
+    result: Result<(Summary, bool, Duration), &'static str>,
 }
 
 impl EventEmitter<Applied> for ImportEvents {}
@@ -55,17 +55,19 @@ pub(super) fn open_import(db: PathBuf, library: &Window, cx: &mut Context<Librar
     let events = cx.new(|_| ImportEvents);
     cx.subscribe_in(&events, library, |this, _, applied, window, cx| {
         // Individual records may already be durable even after an error.
-        this.refresh_library(cx);
+        if applied.committed {
+            this.refresh_library(cx);
+        }
         let prefs = &this.prefs.app;
-        let notice = match applied {
-            Applied::Complete(summary, stopped, elapsed) => import_notice(
+        let notice = match &applied.result {
+            Ok((summary, stopped, elapsed)) => import_notice(
                 summary,
                 *stopped,
                 *elapsed,
                 prefs.notifications,
                 prefs.import_threshold_seconds,
             ),
-            Applied::Failed(message) => Some(("import-incomplete", label(message).to_owned())),
+            Err(message) => Some(("import-incomplete", label(message).to_owned())),
         };
         if let Some((title, message)) = notice {
             let toast = match title {
@@ -135,7 +137,7 @@ struct ImportView {
     root: Entity<InputState>,
     format: Format,
     plan: Option<Arc<Preview>>,
-    actions: Vec<Action>,
+    actions: Decisions,
     fields: Selections,
     selected: usize,
     previous: Option<(ReferenceId, String)>,
@@ -198,7 +200,7 @@ impl ImportView {
             root,
             format: Format::Nbib,
             plan: None,
-            actions: Vec::new(),
+            actions: Decisions::default(),
             fields: Selections::new(),
             selected: 0,
             previous: None,
@@ -294,11 +296,11 @@ impl ImportView {
         };
         let Some(request) = Request::approved(
             plan.clone(),
-            self.actions.clone(),
+            self.actions.snapshot(),
             self.fields.clone(),
             self.confirm,
         ) else {
-            self.confirm = changes_existing(&self.actions);
+            self.confirm = self.actions.impact(plan).updates > 0;
             cx.notify();
             return;
         };
@@ -322,14 +324,9 @@ impl ImportView {
         }
         let db = self.db.clone();
         let (tx, rx) = async_channel::bounded(1);
-        let job = cx.background_spawn(async move {
-            request.run_with_index(&db, &cancel, tx, |batch| {
-                super::schedule_index(
-                    &db,
-                    crate::services::semantic::jobs::Change::Import(batch, -1),
-                )
-            })
-        });
+        // Accepted writes finish and notify the library even if the preview closes.
+        let owner = applying.then(|| cx.entity());
+        let job = cx.background_spawn(async move { request.submit(&db, &cancel, tx) });
         cx.spawn(async move |view, cx| {
             while let Ok(progress) = rx.recv().await {
                 if view
@@ -342,7 +339,7 @@ impl ImportView {
                     return;
                 }
             }
-            let result = job.await;
+            let (result, committed) = job.await;
             // A closed preview window no longer needs the read result.
             let _ = view.update(cx, |this, cx| {
                 this.busy = false;
@@ -352,7 +349,7 @@ impl ImportView {
                     .is_some_and(|flag| flag.load(Ordering::Relaxed));
                 match result {
                     Ok(Reply::Preview(plan)) => {
-                        this.actions = plan.rows().map(|r| choices(r.status)[0]).collect();
+                        this.actions = Decisions::defaults(&plan);
                         this.fields.clear();
                         this.counts = Counts::from_rows(plan.rows().map(|r| (r.status, r.missing)));
                         this.counts.conflicts =
@@ -364,18 +361,24 @@ impl ImportView {
                         this.reset();
                         this.message = "import-pdf-changed";
                         this.changed_pdf = Some(file);
-                        this.events
-                            .update(cx, |_, cx| cx.emit(Applied::Failed("import-pdf-changed")));
+                        this.events.update(cx, |_, cx| {
+                            cx.emit(Applied {
+                                committed,
+                                result: Err("import-pdf-changed"),
+                            })
+                        });
+                    }
+                    Ok(Reply::Cancelled) => {
+                        this.message = "import-stopped";
                     }
                     Ok(Reply::Completed(summary)) => {
                         this.reset();
                         this.message = completion_label(summary.pending + summary.missing, stopped);
                         this.events.update(cx, |_, cx| {
-                            cx.emit(Applied::Complete(
-                                summary.clone(),
-                                stopped,
-                                started.elapsed(),
-                            ))
+                            cx.emit(Applied {
+                                committed,
+                                result: Ok((summary.clone(), stopped, started.elapsed())),
+                            })
                         });
                         this.history = vec![summary];
                     }
@@ -398,13 +401,18 @@ impl ImportView {
                         this.reset();
                         this.message = message;
                         if applying {
-                            this.events
-                                .update(cx, |_, cx| cx.emit(Applied::Failed(message)));
+                            this.events.update(cx, |_, cx| {
+                                cx.emit(Applied {
+                                    committed,
+                                    result: Err(message),
+                                })
+                            });
                         }
                     }
                 }
                 cx.notify();
             });
+            drop(owner);
         })
         .detach();
         cx.notify();
@@ -414,7 +422,7 @@ impl ImportView {
         self.plan = None;
         self.previous = None;
         self.selected = 0;
-        self.actions.clear();
+        self.actions = Decisions::default();
         self.fields.clear();
         self.confirm = false;
         self.message = "";
@@ -1221,13 +1229,12 @@ impl ImportView {
         .w_full()
         .flex_1()
         .min_h_0();
-        let selected = self.actions.iter().filter(|a| **a != Action::Skip).count();
-        let conflict = plan.conflicting_targets(&self.actions);
-        let updates = self
-            .actions
-            .iter()
-            .filter(|a| matches!(a, Action::Update | Action::Reconcile))
-            .count();
+        let Impact {
+            selected,
+            conflict,
+            updates,
+            overwrites,
+        } = self.actions.impact(plan);
         let file = self.file.read(cx).value();
         let summary = if self.lookup_mode {
             Lookup::parse(&self.identifier.read(cx).value())
@@ -1356,10 +1363,7 @@ impl ImportView {
                                                 if let Some(plan) = &mut this.plan {
                                                     Arc::make_mut(plan).clear_approvals();
                                                     this.fields.clear();
-                                                    this.actions = plan
-                                                        .rows()
-                                                        .map(|r| choices(r.status)[0])
-                                                        .collect();
+                                                    this.actions = Decisions::defaults(plan);
                                                 }
                                                 this.confirm = false;
                                                 cx.notify();
@@ -1370,7 +1374,7 @@ impl ImportView {
                                             .ghost()
                                             .disabled(self.busy)
                                             .on_click(cx.listener(|this, _, _, cx| {
-                                                this.actions.fill(Action::Skip);
+                                                this.actions.skip_all();
                                                 if let Some(plan) = &mut this.plan {
                                                     Arc::make_mut(plan).clear_approvals();
                                                 }
@@ -1400,16 +1404,13 @@ impl ImportView {
                         .child(reconcile::text("warning")),
                 )
             })
-            .when(
-                self.confirm && self.actions.contains(&Action::Update),
-                |panel| {
-                    panel.child(
-                        div()
-                            .text_color(rgb(WARNING))
-                            .child(label("import-overwrite-warning")),
-                    )
-                },
-            )
+            .when(self.confirm && overwrites, |panel| {
+                panel.child(
+                    div()
+                        .text_color(rgb(WARNING))
+                        .child(label("import-overwrite-warning")),
+                )
+            })
             .child(controls)
     }
 }

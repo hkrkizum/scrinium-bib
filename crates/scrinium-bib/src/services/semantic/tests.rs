@@ -154,19 +154,19 @@ fn at06_disabled_semantics_do_not_allocate_cache_or_break_exact_ids() -> Test {
         source: Corpus::Metadata,
         seeds: vec![],
     };
-    assert!(run(&path, &job, &ids, &stop, |_, _| {}).is_err());
+    assert!(run(&path, &job, &ids, &stop, |_, _| {}, None).is_err());
     job.method = Method::Hybrid;
-    let out = run(&path, &job, &ids, &stop, |_, _| {})?;
+    let out = run(&path, &job, &ids, &stop, |_, _| {}, None)?;
     assert_eq!(out.rows.len(), 1);
     assert!(out.fallback.is_some());
     job.method = Method::Keywords;
     for term in ["https://doi.org/10.1234/test.1", "PMID:0041", "item1"] {
         job.term = term.into();
-        let result = run(&path, &job, &ids, &stop, |_, _| {})?;
+        let result = run(&path, &job, &ids, &stop, |_, _| {}, None)?;
         assert_eq!(result.rows[0].work, ids[1]);
         assert!(result.rows[0].direct);
         assert!(
-            run(&path, &job, &ids[..1], &stop, |_, _| {})?
+            run(&path, &job, &ids[..1], &stop, |_, _| {}, None)?
                 .rows
                 .iter()
                 .all(|r| r.work == ids[0])
@@ -193,7 +193,7 @@ fn at07_scoped_recommendations_exclude_the_seed_and_keep_report_ids() -> Test {
     let stop = AtomicBool::new(false);
     let before = std::fs::read(&path)?;
     assert!(
-        run(&path, &job, &ids[..1], &stop, |_, _| {})?
+        run(&path, &job, &ids[..1], &stop, |_, _| {}, None)?
             .rows
             .is_empty()
     );
@@ -247,14 +247,14 @@ fn offline_switch_resume_and_japanese_query_when_requested() -> Test {
         source: Corpus::Brief,
         seeds: vec![],
     };
-    let result = run(&path, &job, &ids[..3], &stop, |_, _| {})?;
+    let result = run(&path, &job, &ids[..3], &stop, |_, _| {}, None)?;
     assert_eq!(result.rows[0].work, ids[1]);
     assert!(result.rows.iter().all(|row| row.work != ids[3]));
     assert_eq!(result.reused, 3);
     job.method = Method::Hybrid;
     job.seeds = vec![ids[0]];
     job.term.clear();
-    let result = run(&path, &job, &ids[..3], &stop, |_, _| {})?;
+    let result = run(&path, &job, &ids[..3], &stop, |_, _| {}, None)?;
     assert_eq!(result.rows[0].work, ids[2]);
     assert!(
         result
@@ -329,7 +329,7 @@ fn switch_real_dimensions_and_find_the_correct_pdf_page_when_requested() -> Test
             source: Corpus::Pages,
             seeds: vec![],
         };
-        let out = run(&path, &job, &ids, &stop, |_, _| {})?;
+        let out = run(&path, &job, &ids, &stop, |_, _| {}, None)?;
         assert_eq!(out.reused, 2);
         assert!(out.fallback.is_none());
         assert_eq!(out.rows.len(), 1);
@@ -354,7 +354,11 @@ fn switch_real_dimensions_and_find_the_correct_pdf_page_when_requested() -> Test
         source: Corpus::Pages,
         seeds: vec![],
     };
-    assert!(run(&path, &job, &ids, &stop, |_, _| {})?.rows.is_empty());
+    assert!(
+        run(&path, &job, &ids, &stop, |_, _| {}, None)?
+            .rows
+            .is_empty()
+    );
     Cache::open(&path)?.clear()?;
     assert!(active(&path)?.is_none());
     Ok(())
@@ -458,13 +462,13 @@ fn invalid_cache_is_a_failure_and_never_the_no_model_fallback() -> Test {
         seeds: vec![],
     };
     assert!(matches!(
-        run(&path, &job, &ids, &stop, |_, _| {})?.fallback,
+        run(&path, &job, &ids, &stop, |_, _| {}, None)?.fallback,
         Some(Failure::NoModel)
     ));
     let cache = dir.path().join("db.vectors.sqlite3");
     std::fs::write(&cache, b"other data")?;
     assert!(active(&path).is_err());
-    let found = run(&path, &job, &ids, &stop, |_, _| {})?;
+    let found = run(&path, &job, &ids, &stop, |_, _| {}, None)?;
     assert!(matches!(found.fallback, Some(Failure::Model(_))));
     assert_eq!(found.rows.len(), 1);
     assert_eq!(std::fs::read(&cache)?, b"other data");
@@ -525,7 +529,7 @@ fn refresh_rechecks_equal_stamps_and_never_counts_the_previous_revision() -> Tes
         source: Corpus::Pages,
         seeds: vec![],
     };
-    let ranked = run(&path, &job, &ids, &stop, |_, _| {})?;
+    let ranked = run(&path, &job, &ids, &stop, |_, _| {}, None)?;
     assert_eq!(ranked.files, literal.files);
     assert_eq!(ranked.rows.len(), 1);
     refresh(true, |_, _| Err(pdf::Decode::Locked))?;
@@ -751,10 +755,13 @@ fn bm25_blocks_bind_order_and_boundaries_and_reject_missing_rows() -> Test {
     assert_ne!(key, cache.block(["bc", "a"], false));
     assert_ne!(key, cache.block(["a", "bc"], true));
     let data = [1, 0, 0, 0, 12, 0, 0, 0, 0];
-    assert_eq!(super::unpack(&data, 2), Some(vec![&data[4..5], &data[9..]]));
-    assert!(super::unpack(&data, 1).is_none());
-    assert!(super::unpack(&data[..8], 2).is_none());
-    assert!(super::unpack(&[255; 4], 1).is_none());
+    assert_eq!(
+        super::terms::unpack(&data, 2),
+        Some(vec![&data[4..5], &data[9..]])
+    );
+    assert!(super::terms::unpack(&data, 1).is_none());
+    assert!(super::terms::unpack(&data[..8], 2).is_none());
+    assert!(super::terms::unpack(&[255; 4], 1).is_none());
     Ok(())
 }
 
@@ -803,7 +810,7 @@ fn prewarm_only_for_selected_neural_queries_and_reuse_process() -> Test {
     let path = dir.path().join("db");
     let ids = seed(&path)?;
     let stop = AtomicBool::new(false);
-    let warm = |method| super::prewarm(&path, method, &stop);
+    let warm = |method| super::prewarm(&path, method, false, &stop);
     assert!(!warm(Some(Method::Hybrid))?);
     let Some(root) = std::env::var_os("SCRINIUM_TEST_CUSTOM") else {
         return Ok(());
@@ -830,7 +837,7 @@ fn prewarm_only_for_selected_neural_queries_and_reuse_process() -> Test {
         source: Corpus::Brief,
         seeds: vec![],
     };
-    run(&path, &plan, &ids, &stop, |_, _| {})?;
+    run(&path, &plan, &ids, &stop, |_, _| {}, None)?;
     assert_eq!(super::pool::idle_pid(), Some(pid));
     stop.store(true, std::sync::atomic::Ordering::Release);
     assert!(!warm(Some(Method::Hybrid))?);
@@ -874,7 +881,10 @@ fn prepared_pdf_blocks_survive_scope_changes_and_only_refresh_modified_files() -
         source: Corpus::Pages,
         seeds: vec![],
     };
-    assert_eq!(run(&path, &plan, &ids, &stop, |_, _| {})?.rows.len(), 2);
+    assert_eq!(
+        run(&path, &plan, &ids, &stop, |_, _| {}, None)?.rows.len(),
+        2
+    );
     pdf::refresh(
         &path,
         &ids[..1],
@@ -884,7 +894,10 @@ fn prepared_pdf_blocks_survive_scope_changes_and_only_refresh_modified_files() -
         |_, _| Ok(vec!["replacement".into()]),
     )?;
     assert_eq!(prepare(&ids)?, (2, 1));
-    assert_eq!(run(&path, &plan, &ids, &stop, |_, _| {})?.rows.len(), 1);
+    assert_eq!(
+        run(&path, &plan, &ids, &stop, |_, _| {}, None)?.rows.len(),
+        1
+    );
     stop.store(true, Ordering::Release);
     assert!(matches!(prepare(&ids), Err(Failure::Stopped)));
     Ok(())
@@ -953,7 +966,7 @@ fn rten_candidate_round_trip() -> Test {
             source: Corpus::Brief,
             seeds: vec![],
         };
-        let out = run(&path, &plan, &ids, &stop, |_, _| {})?;
+        let out = run(&path, &plan, &ids, &stop, |_, _| {}, None)?;
         assert!(out.fallback.is_none() && out.model.is_some());
         assert_eq!(out.reused, ids.len());
         let first = out.rows.first().ok_or("no search hits")?;
@@ -1035,5 +1048,181 @@ fn cleanup_is_bound_to_the_exact_preview_and_preserves_search_and_similarity() -
     assert_eq!(super::settings(&path)?.usage.active, 2);
     assert_eq!(cache.get(&generation, &search, &stamp, 1)?, Some(vec![1.]));
     assert_eq!(cache.get(&generation, &similar, &stamp, 1)?, Some(vec![1.]));
+    Ok(())
+}
+
+#[test]
+fn perf_q04_cache_boundaries() -> Test {
+    use super::{Failure, engine::Encoder, run_with};
+    use reference_application::ReferenceStore;
+    use reference_domain::{Bibliography, CitationKey, ReferenceKind};
+    use reference_storage::{SqliteStore, vectors::Cache};
+    use std::{cell::Cell, sync::atomic::Ordering};
+
+    // A single controlled failure, after the first cache window was committed.
+    // The encoder is deterministic. Nothing loads model files or talks to a network.
+    #[derive(Default)]
+    struct Counters {
+        starts: Cell<usize>,
+        drops: Cell<usize>,
+        encoded: Cell<usize>,
+    }
+    struct Fixed<'a>(&'a Counters);
+    impl Drop for Fixed<'_> {
+        fn drop(&mut self) {
+            self.0.drops.set(self.0.drops.get() + 1);
+        }
+    }
+    impl Encoder for Fixed<'_> {
+        fn encode(&mut self, texts: &[String], stop: &AtomicBool) -> Result<Vec<Vec<f32>>, String> {
+            if self.0.encoded.get() == 128 && self.0.starts.get() == 1 {
+                stop.store(true, Ordering::Release);
+                return Err("test cancellation".into());
+            }
+            self.0.encoded.set(self.0.encoded.get() + texts.len());
+            Ok(texts
+                .iter()
+                .map(|t| {
+                    if t.ends_with("blue") {
+                        vec![0., 1.]
+                    } else {
+                        vec![1., 0.]
+                    }
+                })
+                .collect())
+        }
+    }
+    let tmp = tempfile::tempdir()?;
+    let path = tmp.path().join("library");
+    let mut db = SqliteStore::open(&path)?;
+    let mut ids = Vec::new();
+    for i in 0..259 {
+        let title = if i == 256 || i == 257 {
+            "Trial blue"
+        } else {
+            "Trial green"
+        };
+        let paper = Bibliography {
+            kind: ReferenceKind::JournalArticle,
+            title: title.into(),
+            authors: vec![],
+            year: Some(2026),
+            container_title: None,
+            doi: None,
+            pmid: None,
+            abstract_text: None,
+            metadata: vec![],
+        };
+        ids.push(
+            db.insert(&CitationKey::new(format!("q04x{i}")).ok_or("key")?, &paper)?
+                .ok_or("id")?,
+        );
+    }
+    drop(db);
+    let mut model = Model::preset(0, tmp.path())?;
+    model.dimension = 2;
+    model.batch = 16;
+    Cache::open(&path)?.activate(&model.generation()?, &serde_json::to_string(&model)?, &[])?;
+    // Switching ranking while browsing recommendations must not speculatively
+    // boot a model, even before determining whether a seed is cached.
+    for method in [Method::Hybrid, Method::Semantic] {
+        assert!(!super::prewarm(
+            &path,
+            Some(method),
+            true,
+            &AtomicBool::new(false)
+        )?);
+    }
+    let c = Counters::default();
+    let start = |_: &Path, _: &Model, _: &AtomicBool| {
+        c.starts.set(c.starts.get() + 1);
+        Ok(Fixed(&c))
+    };
+    let stop = AtomicBool::new(false);
+    let plan = |n: usize, method| Plan {
+        source: Corpus::Brief,
+        method,
+        term: String::new(),
+        seeds: ids[..n].to_vec(),
+    };
+    let run_fixed = |n, method| {
+        run_with(
+            &path,
+            &plan(n, method),
+            &ids,
+            &stop,
+            |_, _| {},
+            &start,
+            None,
+        )
+    };
+    match run_fixed(257, Method::Hybrid) {
+        Err(Failure::Stopped) => (),
+        Err(e) => return Err(format!("unexpected cancellation failure {e:?}").into()),
+        Ok(result) => {
+            return Err(format!(
+                "missing cancellation: {:?}, started {} encoded {}",
+                result.fallback,
+                c.starts.get(),
+                c.encoded.get()
+            )
+            .into());
+        }
+    }
+    assert_eq!(c.drops.get(), 1);
+    stop.store(false, Ordering::Release);
+    let retry = run_fixed(257, Method::Semantic)?;
+    assert_eq!(retry.rows.len(), 2);
+    assert_eq!(retry.rows[0].work, ids[258]);
+    // One blue vote out of 257 must not count as an entire 128-row batch.
+    let blue = retry.rows[1]
+        .semantic
+        .as_ref()
+        .ok_or("missing evidence")?
+        .score;
+    assert!((blue - 1. / (256_f64.powi(2) + 1.).sqrt()).abs() < 1e-7);
+    assert_eq!(c.encoded.get(), 259);
+    let mut cache_hits = 0;
+    for n in [127, 128, 129, 256, 257] {
+        for method in [Method::Hybrid, Method::Semantic] {
+            let out = run_fixed(n, method)?;
+            assert!(out.model.is_some() && out.fallback.is_none());
+            assert_eq!(out.reused, ids.len() - n);
+            assert_eq!(out.rows.len(), ids.len() - n);
+            let unique = out
+                .rows
+                .iter()
+                .map(|r| r.work)
+                .collect::<std::collections::HashSet<_>>();
+            assert_eq!(unique.len(), out.rows.len());
+            assert!(ids[n..].iter().all(|id| unique.contains(id)));
+            cache_hits += out.reused;
+        }
+    }
+    // No weights are installed. Even the real factory must be unnecessary.
+    assert!(
+        run(
+            &path,
+            &plan(129, Method::Semantic),
+            &ids,
+            &stop,
+            |_, _| {},
+            None
+        )?
+        .model
+        .is_some()
+    );
+    assert_eq!(
+        (c.starts.get(), c.drops.get(), c.encoded.get()),
+        (2, 2, 259)
+    );
+    reused_worker_obeys_deadline_and_runtime_profile()?;
+    println!(
+        "\nPERF_Q04 {}",
+        serde_json::json!({
+            "model_starts": c.starts.get(), "worker_drops": c.drops.get(), "vectors_encoded":c.encoded.get(),
+            "retries":1, "cache_hits":cache_hits
+        })
+    );
     Ok(())
 }

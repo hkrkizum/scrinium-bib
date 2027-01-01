@@ -91,7 +91,7 @@ impl Desk {
             }
             Output::Plot { points, .. } => {
                 lines.push("Title\tPC1\tPC2\tGroup\tRegion".into());
-                for (row, p) in self.rows.iter().zip(points) {
+                for (row, p) in self.rows.iter().zip(points.iter()) {
                     lines.push(format!(
                         "{}\t{:.5}\t{:.5}\t{}\t{}",
                         safe(&row.title),

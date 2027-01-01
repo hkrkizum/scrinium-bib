@@ -159,7 +159,7 @@ impl LibraryView {
 
     pub(super) fn grid_header(&self, cx: &Context<Self>) -> Div {
         let target = if self.results.paged {
-            self.results.start..self.results.start + self.results.rows.len()
+            self.results.window.range()
         } else {
             self.results.visible.clone()
         };

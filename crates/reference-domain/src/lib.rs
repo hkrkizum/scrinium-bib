@@ -2,6 +2,7 @@
 
 pub mod analysis;
 pub mod appraisal;
+pub mod attachment;
 pub mod citation_sites;
 pub mod discovery;
 pub mod identity;
@@ -238,6 +239,18 @@ pub struct Bibliography {
     pub abstract_text: Option<String>,
     /// Additional fields in order, including repeated values.
     pub metadata: Vec<MetadataField>,
+}
+
+/// A persisted work must have at least one non-whitespace title character.
+pub fn valid_title(title: &str) -> bool {
+    !title.trim().is_empty()
+}
+
+impl Bibliography {
+    /// Every committed work needs a nonempty title. Drafts may be incomplete.
+    pub fn has_title(&self) -> bool {
+        valid_title(&self.title)
+    }
 }
 
 /// A saved work with its library identity and citation key.

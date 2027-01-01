@@ -2,10 +2,31 @@
 
 import unittest
 
-from bench_word_screen import retention
+from bench_word_screen import memory_row, retention
 
 
 class RetentionTests(unittest.TestCase):
+    def test_tree_and_direct_children_are_distinct(self):
+        row = memory_row(
+            {
+                "anon_bytes": 9 * 1048576,
+                "direct_child_anon_bytes": 2 * 1048576,
+                "child_tree_anon_bytes": 3 * 1048576,
+            }
+        )
+        self.assertEqual(
+            (row["app_mib"], row["total_mib"], row["tree_mib"]), (9, 11, 12)
+        )
+        self.assertIsNone(
+            memory_row(
+                {
+                    "anon_bytes": 1024,
+                    "direct_child_anon_bytes": None,
+                    "child_tree_anon_bytes": None,
+                }
+            )["total_mib"]
+        )
+
     def test_a_large_warmup_does_not_imply_sustained_growth(self):
         report = retention([100, 125, 160, 190] + [240, 241, 240, 242] * 3, [0] * 16)
         self.assertEqual(report["pattern"], "stable")

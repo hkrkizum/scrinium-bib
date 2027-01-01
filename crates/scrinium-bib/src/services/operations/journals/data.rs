@@ -12,7 +12,7 @@ const INVALID: &str = "bad-row";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub(super) enum Variant {
+pub(crate) enum Variant {
     #[default]
     Stored,
     Nlm,
@@ -22,20 +22,20 @@ pub(super) enum Variant {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Dictionary {
-    pub(super) variant: Variant,
-    pub(super) entries: Vec<Entry>,
+pub(crate) struct Dictionary {
+    pub(crate) variant: Variant,
+    pub(crate) entries: Vec<Entry>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Entry {
-    pub(super) title: String,
-    pub(super) issn: String,
-    pub(super) aliases: String,
-    pub(super) nlm: String,
-    pub(super) iso: String,
-    pub(super) custom: String,
+pub(crate) struct Entry {
+    pub(crate) title: String,
+    pub(crate) issn: String,
+    pub(crate) aliases: String,
+    pub(crate) nlm: String,
+    pub(crate) iso: String,
+    pub(crate) custom: String,
 }
 
 fn periodical(work: &Reference) -> bool {
@@ -108,7 +108,7 @@ fn serials(work: &Reference) -> impl Iterator<Item = String> + '_ {
 type Identity = (String, BTreeSet<String>);
 
 impl Entry {
-    pub(super) fn from_work(work: &Reference) -> Option<Self> {
+    pub(crate) fn from_work(work: &Reference) -> Option<Self> {
         if !periodical(work) {
             return None;
         }
@@ -135,7 +135,7 @@ impl Entry {
         })
     }
 
-    pub(super) fn columns(&self) -> [&str; 6] {
+    pub(crate) fn columns(&self) -> [&str; 6] {
         [
             &self.title,
             &self.issn,
@@ -146,7 +146,7 @@ impl Entry {
         ]
     }
 
-    pub(super) fn from_columns([title, issn, aliases, nlm, iso, custom]: [String; 6]) -> Self {
+    pub(crate) fn from_columns([title, issn, aliases, nlm, iso, custom]: [String; 6]) -> Self {
         Self {
             title,
             issn,
@@ -157,7 +157,7 @@ impl Entry {
         }
     }
 
-    pub(super) fn matches(&self, query: &str) -> bool {
+    pub(crate) fn matches(&self, query: &str) -> bool {
         query.is_empty()
             || self
                 .columns()
@@ -196,7 +196,7 @@ impl Entry {
 impl Dictionary {
     // Reuse the TSV identity so equivalent print/electronic sets cannot
     // create a duplicate, even if a file listed the numbers in reverse.
-    pub(super) fn teach(&self, seed: Entry) -> (Option<usize>, Entry) {
+    pub(crate) fn teach(&self, seed: Entry) -> (Option<usize>, Entry) {
         let key = seed.key();
         let Some(i) = self.entries.iter().position(|item| item.key() == key) else {
             return (None, seed);
@@ -208,7 +208,7 @@ impl Dictionary {
         (Some(i), row)
     }
 
-    pub(super) fn check(&self) -> Result<()> {
+    pub(crate) fn check(&self) -> Result<()> {
         let mut keys = HashSet::new();
         for row in &self.entries {
             row.check()?;
@@ -219,7 +219,7 @@ impl Dictionary {
         Ok(())
     }
 
-    pub(super) fn put(&mut self, index: Option<usize>, row: Entry) -> Result<()> {
+    pub(crate) fn put(&mut self, index: Option<usize>, row: Entry) -> Result<()> {
         row.check()?;
         let key = row.key();
         if self
@@ -239,7 +239,7 @@ impl Dictionary {
     }
 
     // Validate the complete incoming set before changing the dialog draft.
-    pub(super) fn merge(&mut self, entries: Vec<Entry>) -> Result<usize> {
+    pub(crate) fn merge(&mut self, entries: Vec<Entry>) -> Result<usize> {
         let additions = Self {
             entries,
             variant: self.variant,
@@ -265,7 +265,7 @@ impl Dictionary {
         Ok(replaced)
     }
 
-    pub(super) fn apply(&self, works: &mut [Reference]) -> Vec<Warning> {
+    pub(crate) fn apply(&self, works: &mut [Reference]) -> Vec<Warning> {
         if self.entries.is_empty() {
             return vec![];
         }

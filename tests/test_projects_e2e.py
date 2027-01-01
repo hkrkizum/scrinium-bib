@@ -52,6 +52,15 @@ def exercise_projects(desktop, ridge, forest):
         first_row()
         expect_references()  # Plain key copies must leave the project alone.
 
+        def project_row():
+            return min(desktop.pixels(16, 477, 32, 15)) < 100
+
+        desktop.wait("writing project in sidebar", project_row)
+        desktop.click(64, 452)
+        desktop.wait("writing project folded", lambda: not project_row())
+        desktop.click(64, 452)
+        desktop.wait("writing project expanded", project_row)
+
         # Right-click an unselected row. Publish the clicked work, not the
         # selected one, and finish the file before exposing the clipboard.
         desktop.right_click(540, 297)

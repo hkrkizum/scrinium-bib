@@ -30,64 +30,78 @@ pub(super) fn button(key: &'static str) -> Button {
 
 impl LibraryView {
     pub(crate) fn project_sidebar(&self, cx: &Context<Self>) -> Div {
-        v_flex()
-            .gap_1()
-            .flex_none()
-            .child(
-                h_flex()
-                    .justify_between()
-                    .child(label("project-side"))
-                    .child(
-                        Button::new("side-new-project")
-                            .small()
-                            .ghost()
-                            .icon(IconName::Plus)
-                            .tooltip(
-                                self.shortcuts
-                                    .hint("project-new", crate::policy::keymap::Action::Project),
-                            )
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.create_project(window, cx)),
-                            ),
-                    ),
-            )
-            .children(
-                self.writing
-                    .catalog
-                    .projects
-                    .iter()
-                    .enumerate()
-                    .map(|(i, p)| {
-                        let name = p.name.clone();
-                        let status = if self.writing.waiting.contains(&name)
-                            || self.writing.catalog.waiting(&name)
-                        {
-                            label("project-pending")
-                        } else {
-                            ""
-                        };
-                        let caption = format!("{} ({}) {status}", name, p.count());
-                        h_flex()
-                            .id(("side-project", i))
-                            .w_full()
-                            .rounded_md()
-                            .p_1()
-                            .cursor_pointer()
-                            .gap_1()
-                            .hover(|r| r.text_color(rgb(ACCENT)))
-                            .when(self.writing.showing.as_ref() == Some(&name), |r| {
-                                r.bg(rgb(TINT))
-                            })
-                            .child(IconName::BookOpen)
-                            .child(div().min_w_0().flex_1().truncate().child(caption))
-                            .on_click(
-                                cx.listener(move |this, _, _, cx| this.show_project(&name, cx)),
-                            )
-                    }),
-            )
+        let group = self.writing.section;
+        let section = v_flex().gap_1().flex_none().child(
+            h_flex()
+                .justify_between()
+                .child(
+                    group
+                        .header("project-side", label("project-side"))
+                        .flex_1()
+                        .when(
+                            !group.is_open() && self.writing.displayed().is_some(),
+                            |b| b.bg(rgb(TINT)).text_color(rgb(ACCENT)),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.writing.section.toggle();
+                            cx.notify();
+                        })),
+                )
+                .child(
+                    Button::new("side-new-project")
+                        .small()
+                        .ghost()
+                        .icon(IconName::Plus)
+                        .tooltip(
+                            self.shortcuts
+                                .hint("project-new", crate::policy::keymap::Action::Project),
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.writing.section.open();
+                            this.create_project(window, cx);
+                            cx.notify();
+                        })),
+                ),
+        );
+        if !group.is_open() {
+            return section;
+        }
+        section.children(
+            self.writing
+                .catalog
+                .projects
+                .iter()
+                .enumerate()
+                .map(|(i, p)| {
+                    let name = p.name.clone();
+                    let status = if self.writing.waiting.contains(&name)
+                        || self.writing.catalog.waiting(&name)
+                    {
+                        label("project-pending")
+                    } else {
+                        ""
+                    };
+                    let caption = format!("{} ({}) {status}", name, p.count());
+                    h_flex()
+                        .id(("side-project", i))
+                        .w_full()
+                        .rounded_md()
+                        .p_1()
+                        .cursor_pointer()
+                        .gap_1()
+                        .hover(|r| r.text_color(rgb(ACCENT)))
+                        .when(self.writing.showing.as_ref() == Some(&name), |r| {
+                            r.bg(rgb(TINT))
+                        })
+                        .child(IconName::BookOpen)
+                        .child(div().min_w_0().flex_1().truncate().child(caption))
+                        .on_click(cx.listener(move |this, _, _, cx| this.show_project(&name, cx)))
+                }),
+        )
     }
 
     pub(super) fn show_project(&mut self, name: &str, cx: &mut Context<Self>) {
+        crate::ui::dock::activate(cx.entity_id(), cx);
         self.writing.showing = Some(name.to_owned());
         self.writing.review = None;
         self.writing.message = None;

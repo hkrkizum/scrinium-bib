@@ -1,9 +1,6 @@
 //! Export the search expression as a new, plain UTF-8 text file.
 
-use std::{
-    io::{self, Write},
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use crate::ui::theme::rgb;
 use gpui::{Context, Div, Entity, Window, div, prelude::*, px};
@@ -19,19 +16,11 @@ use super::{
     SearchDialog,
 };
 use crate::ui::label;
+use std::io;
 
 const SUGGESTION: &str = "search.txt";
 
-fn write_query(path: &Path, query: &str) -> io::Result<()> {
-    // Publish only the complete file. A concurrent creator must win the race.
-    let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
-    let mut file = tempfile::NamedTempFile::new_in(parent)?;
-    file.write_all(query.as_bytes())?;
-    file.as_file().sync_all()?;
-    file.persist_noclobber(path).map_err(|err| err.error)?;
-    Ok(())
-}
-
+use crate::services::operations::query::write_query;
 fn manual_path(directory: &Path, input: &str) -> Option<PathBuf> {
     if input.trim().is_empty() || input.chars().any(char::is_control) {
         return None;

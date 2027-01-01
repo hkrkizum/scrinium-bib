@@ -23,7 +23,7 @@ struct Settings {
     dictionary: Dictionary,
 }
 
-pub(super) fn path() -> PathBuf {
+pub(crate) fn path() -> PathBuf {
     crate::config::config_dir().join("journals.toml")
 }
 
@@ -48,7 +48,7 @@ fn read(path: &Path) -> Result<String> {
     Ok(content)
 }
 
-pub(super) fn load(path: &Path) -> Result<Dictionary> {
+pub(crate) fn load(path: &Path) -> Result<Dictionary> {
     if !regular(path)? {
         return Ok(Dictionary::default());
     }
@@ -71,7 +71,7 @@ fn stage(parent: &Path, content: &str) -> Result<NamedTempFile> {
     Ok(file)
 }
 
-pub(super) fn save(path: &Path, before: &Dictionary, next: &Dictionary) -> Result<()> {
+pub(crate) fn save(path: &Path, before: &Dictionary, next: &Dictionary) -> Result<()> {
     next.check()?;
     let parent = path.parent().ok_or("write-error")?;
     fs::create_dir_all(parent).map_err(|_| "write-error")?;
@@ -110,7 +110,7 @@ fn tsv(path: &Path) -> Result<()> {
     }
 }
 
-pub(super) fn import(path: &Path) -> Result<Vec<Entry>> {
+pub(crate) fn import(path: &Path) -> Result<Vec<Entry>> {
     tsv(path)?;
     if !regular(path)? {
         return Err("read-error");
@@ -137,7 +137,7 @@ pub(super) fn import(path: &Path) -> Result<Vec<Entry>> {
     Ok(batch.entries)
 }
 
-pub(super) fn export(path: &Path, dictionary: &Dictionary) -> Result<()> {
+pub(crate) fn export(path: &Path, dictionary: &Dictionary) -> Result<()> {
     tsv(path)?;
     dictionary.check()?;
     let mut text = format!("{HEADER}\n");

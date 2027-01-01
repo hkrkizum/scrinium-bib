@@ -17,13 +17,6 @@ external_crates = ["reference_domain"]
 [selectors.ui]
 modules = ["scrinium_bib::ui::**"]
 
-[selectors.workflows]
-modules = [
-  "scrinium_bib::ui::backups::**",
-  "scrinium_bib::ui::imports::**",
-  "scrinium_bib::ui::projects::**",
-]
-
 [selectors.services]
 modules = ["scrinium_bib::services::**"]
 
@@ -41,6 +34,9 @@ modules = ["scrinium_bib::policy::**"]
 
 [selectors.widgets]
 modules = ["scrinium_bib::widgets::**"]
+
+[selectors.network]
+external_crates = ["reqwest"]
 
 [selectors.storage]
 external_crates = ["reference_storage"]
@@ -72,11 +68,11 @@ scope = "actual"
 to    = ["ui", "widgets", "rendering"]
 
 [[rule]]
-from  = "workflows"
-id    = "backup-import-and-writing-use-services"
+from  = "ui"
+id    = "all-screens-use-services"
 kind  = "forbid-dependencies"
 scope = "actual"
-to    = ["storage"]
+to    = ["storage", "network"]
 
 [[rule]]
 from  = "contracts"

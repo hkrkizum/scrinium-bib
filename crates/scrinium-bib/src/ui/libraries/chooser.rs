@@ -5,6 +5,7 @@ use std::{
     process::Command,
 };
 
+use super::paths::Relocation;
 use crate::ui::theme::rgb;
 use gpui::{
     AnyWindowHandle, App, Bounds, Context, Entity, PathPromptOptions, WeakEntity, Window,
@@ -14,7 +15,6 @@ use gpui_kit::component::{
     WindowExt as _,
     input::{InputEvent, InputState},
 };
-use reference_storage::BackupReport;
 
 use super::{create, existing, legacy, relocate, switch_allowed};
 use crate::ui::{LibraryView, config, label};
@@ -39,12 +39,12 @@ struct Chooser {
     path: Entity<InputState>,
     busy: bool,
     error: Option<&'static str>,
-    copy: Option<BackupReport>,
+    copy: Option<Relocation>,
 }
 
 enum Outcome {
     Open(PathBuf),
-    Copied(BackupReport),
+    Copied(Relocation),
 }
 
 /// Present the selected path and failure, without opening any fallback library.

@@ -53,7 +53,7 @@ impl Evidence {
                 }
             })
             && self.inputs.as_ref().is_none_or(|map| {
-                map.len() <= crate::ui::papers::MAX_WORKS
+                map.len() <= crate::services::papers::MAX_WORKS
                     && map
                         .iter()
                         .all(|(key, sha)| quarto::valid_key(key) && digest(sha))

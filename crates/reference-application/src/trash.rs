@@ -2,7 +2,16 @@ use reference_domain::ReferenceId;
 pub use reference_domain::TrashEntry;
 use thiserror::Error;
 
-use crate::library::{Library, ReferenceStore};
+use crate::library::Library;
+
+/// Post-commit result. Neither state calls for repeating the deletion.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Cleanup {
+    /// No managed copy is waiting for cleanup.
+    Complete,
+    /// A retry or inspection is needed. The durable queue is authoritative.
+    Pending,
+}
 
 /// Reason why the selected batch could not be changed.
 #[derive(Debug, Error)]
@@ -16,7 +25,10 @@ pub enum TrashError<E> {
 }
 
 /// Atomic changes to active works and trash entries.
-pub trait TrashStore: ReferenceStore {
+pub trait TrashStore {
+    /// Failure reported by the persistence implementation.
+    type Error: std::error::Error + 'static;
+
     /// Move active works into the trash without removing their data.
     fn move_to_trash(&mut self, ids: &[ReferenceId]) -> Result<(), TrashError<Self::Error>>;
 
@@ -24,8 +36,10 @@ pub trait TrashStore: ReferenceStore {
     fn restore(&mut self, entries: &[TrashEntry]) -> Result<(), TrashError<Self::Error>>;
 
     /// Remove only the given trash receipts and their works, reserving citation keys.
-    fn delete_permanently(&mut self, entries: &[TrashEntry])
-    -> Result<(), TrashError<Self::Error>>;
+    fn delete_permanently(
+        &mut self,
+        entries: &[TrashEntry],
+    ) -> Result<Cleanup, TrashError<Self::Error>>;
 }
 
 impl<S: TrashStore> Library<S> {
@@ -43,7 +57,7 @@ impl<S: TrashStore> Library<S> {
     pub fn delete_permanently(
         &mut self,
         entries: &[TrashEntry],
-    ) -> Result<(), TrashError<S::Error>> {
+    ) -> Result<Cleanup, TrashError<S::Error>> {
         self.0.delete_permanently(entries)
     }
 }

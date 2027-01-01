@@ -14,6 +14,13 @@ use std::{
 };
 
 pub(super) trait Encoder {
+    // Only a completed session can return its healthy lease to the pool.
+    fn park(self)
+    where
+        Self: Sized,
+    {
+    }
+
     fn encode(&mut self, texts: &[String], stop: &AtomicBool) -> Result<Vec<Vec<f32>>, String>;
 }
 

@@ -9,9 +9,24 @@ mod relink;
 pub(super) use self::backup::open_backup;
 pub(super) use crate::ui::files::panel::{AttachmentPanel, AttachmentsChanged};
 
-use std::path::{Path, PathBuf};
+#[cfg(test)]
+use std::path::Path;
+use std::path::PathBuf;
 
+use crate::i18n::file_text as text;
+pub(super) use crate::services::operations::files::row_pdf;
+use crate::services::operations::files::{
+    Action, Attachment, AttachmentMode, AttachmentReview, AttachmentRole, FileFailure,
+    RelinkReview, can_open, default_role, execute, preferred_mode,
+};
+#[cfg(test)]
+use crate::services::operations::fixtures::SqliteStore;
 use crate::ui::theme::rgb;
+#[cfg(test)]
+use crate::{
+    i18n::cleanup_warning,
+    services::operations::files::{added_message, preferred_pdf, run, run_configured},
+};
 use gpui::{
     App, Bounds, Context, Div, ExternalPaths, FontWeight, PathPromptOptions, PromptButton,
     PromptLevel, Window, WindowBounds, WindowOptions, div, prelude::*, px, size, uniform_list,
@@ -24,13 +39,6 @@ use gpui_kit::component::{
     v_flex,
 };
 use reference_domain::ReferenceId;
-use reference_storage::{
-    Attachment, AttachmentMode, AttachmentReview, AttachmentRole, BackupReport, RelinkReview,
-    SqliteStore, StorageError,
-};
-
-use crate::i18n::{cleanup_warning, file_text as text};
-
 fn role_name(role: AttachmentRole) -> &'static str {
     match role {
         AttachmentRole::Main => "main",
@@ -46,272 +54,8 @@ fn mode_name(mode: AttachmentMode) -> &'static str {
     }
 }
 
-fn can_open(file: &Attachment) -> bool {
-    !file.missing
-        && file
-            .path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
-}
-
-// A single non-main attachment is unambiguous. Otherwise let the user
-// choose the file in the manager unless there is exactly one main PDF.
-fn preferred_pdf(items: &[Attachment]) -> Option<&Attachment> {
-    let item = match items {
-        [only] => only,
-        _ => {
-            let mut mains = items
-                .iter()
-                .filter(|item| item.role == AttachmentRole::Main);
-            let main = mains.next()?;
-            if mains.next().is_some() {
-                return None;
-            }
-            main
-        }
-    };
-    can_open(item).then_some(item)
-}
-
-fn pdf_target(file: &Attachment, system: bool) -> (PathBuf, bool) {
-    let external = system || crate::config::app().is_ok_and(|app| app.external_viewer);
-    (file.path.clone(), external)
-}
-
-/// Resolve a row shortcut off the UI thread using the normal attachment checks.
-pub(super) fn row_pdf(db: &Path, id: ReferenceId) -> Option<(PathBuf, bool)> {
-    // Fall back to the manager on lookup failure. It reports the precise load error.
-    let items = SqliteStore::preview_attachments(db, id).ok()?;
-    Some(pdf_target(preferred_pdf(&items)?, false))
-}
-
-fn default_role(items: &[Attachment]) -> AttachmentRole {
-    if items.iter().any(|file| file.role == AttachmentRole::Main) {
-        AttachmentRole::Supplement
-    } else {
-        AttachmentRole::Main
-    }
-}
-
-enum Action {
-    Load,
-    Review,
-    Audit(Option<PathBuf>),
-    Repair(std::sync::Arc<reference_storage::AttachmentAudit>),
-    Add(Vec<PathBuf>, AttachmentRole, AttachmentMode),
-    AttachPdf(PathBuf),
-    Relink(Attachment, PathBuf),
-    Replace(RelinkReview),
-    SavePrevious(RelinkReview, PathBuf),
-    Remove(Attachment),
-    Refresh(Attachment),
-    Open(i64, bool),
-}
-
 fn confirmed_removal(file: &Attachment, answer: Option<usize>) -> Option<Action> {
     (answer == Some(1)).then(|| Action::Remove(file.clone()))
-}
-
-#[derive(Default)]
-struct Outcome {
-    items: Option<Vec<Attachment>>,
-    relink: Option<RelinkReview>,
-    review: Option<Vec<AttachmentReview>>,
-    audit: Option<audit::Report>,
-    message: String,
-    open: Option<(PathBuf, bool)>,
-}
-
-fn snapshot(result: BackupReport, message: &'static str) -> Outcome {
-    let message = format!(
-        "{}   {} {}   {} {}   {} {}   {} {}",
-        text(message),
-        text("work"),
-        result.works,
-        text("managed"),
-        result.managed,
-        text("external"),
-        result.external,
-        text("missing"),
-        result.missing
-    );
-    Outcome {
-        message,
-        ..Default::default()
-    }
-}
-
-fn added_message(saved: usize, total: usize, busy: bool) -> String {
-    let mut message = format!(
-        "{} {}{}    {} {}{}",
-        text("added"),
-        saved,
-        text("unit"),
-        text("errors"),
-        total - saved,
-        text("unit")
-    );
-    if busy {
-        message.push_str("    ");
-        message.push_str(crate::ui::label("database-busy"));
-    }
-    message
-}
-
-#[cfg(test)]
-fn run(db: &Path, work: Option<ReferenceId>, action: Action) -> Result<Outcome, StorageError> {
-    run_configured(db, work, action, &Default::default())
-}
-
-fn preferred_mode(settings: &crate::config::LibraryConfig) -> AttachmentMode {
-    if settings.external_pdf {
-        AttachmentMode::External
-    } else {
-        AttachmentMode::Managed
-    }
-}
-
-fn run_configured(
-    db: &Path,
-    work: Option<ReferenceId>,
-    action: Action,
-    settings: &crate::config::LibraryConfig,
-) -> Result<Outcome, StorageError> {
-    if let Action::Load = action {
-        let id = work.ok_or(StorageError::Attachment)?;
-        return Ok(Outcome {
-            items: Some(SqliteStore::preview_attachments(db, id)?),
-            ..Default::default()
-        });
-    }
-    if let Action::Audit(root) = action {
-        return Ok(Outcome {
-            audit: Some(audit::Report::check(db, root)?),
-            ..Default::default()
-        });
-    }
-    let mut store = SqliteStore::open_existing(db)?;
-    if let Action::Repair(plan) = action {
-        let count = store.repair_external_links(&plan)?;
-        return Ok(Outcome {
-            items: work.map(|work| store.attachments(work)).transpose()?,
-            message: format!("{} {count}{}", text("audit-done"), text("unit")),
-            ..Default::default()
-        });
-    }
-    if let Action::Review = action {
-        return Ok(Outcome {
-            review: Some(store.attachment_review()?),
-            ..Default::default()
-        });
-    }
-    let id = work.ok_or(StorageError::Attachment)?;
-    let cleanup = matches!(action, Action::Relink(..) | Action::Remove(_));
-    let mut message = match action {
-        Action::AttachPdf(path) => {
-            // The full manager may have changed the work since the picker opened.
-            let mut items = store.attachments(id)?;
-            let role = default_role(&items);
-            items.push(store.attach_named(
-                id,
-                path,
-                role,
-                preferred_mode(settings),
-                &settings.pdf_template,
-            )?);
-            return Ok(Outcome {
-                items: Some(items),
-                ..Default::default()
-            });
-        }
-        Action::Add(paths, role, mode) => {
-            let total = paths.len();
-            let mut saved = 0;
-            let mut busy = false;
-            for path in paths {
-                match store.attach_named(id, path, role, mode, &settings.pdf_template) {
-                    Ok(_) => saved += 1,
-                    Err(error) if error.is_busy() => {
-                        // Avoid another SQLite timeout for every remaining file.
-                        busy = true;
-                        break;
-                    }
-                    // Report invalid or unreadable files in the batch counts.
-                    Err(_) => {}
-                }
-            }
-            added_message(saved, total, busy)
-        }
-        Action::Relink(file, _) | Action::Refresh(file) | Action::Remove(file)
-            if file.work_id != id =>
-        {
-            return Err(StorageError::Attachment);
-        }
-        Action::Relink(item, path) => {
-            let review = store.review_relink(&item, path)?;
-            if review.requires_confirmation() {
-                return Ok(Outcome {
-                    relink: Some(review),
-                    ..Default::default()
-                });
-            }
-            store.relink_reviewed(&review)?;
-            text("updated").to_owned()
-        }
-        Action::Replace(review) | Action::SavePrevious(review, _)
-            if review.original().work_id != id =>
-        {
-            return Err(StorageError::Attachment);
-        }
-        Action::Replace(review) => {
-            store.relink_reviewed(&review)?;
-            text(if review.preserves_copy() {
-                "relink-preserved"
-            } else {
-                "updated"
-            })
-            .to_owned()
-        }
-        Action::SavePrevious(review, path) => {
-            store.save_previous_pdf(&review, &path)?;
-            text("relink-saved").to_owned()
-        }
-        Action::Refresh(item) => {
-            store.refresh_if_unchanged(&item)?;
-            text("checked").to_owned()
-        }
-        Action::Remove(file) => {
-            store.remove_attachment(&file)?;
-            text("removed").to_owned()
-        }
-        Action::Open(item, system) => {
-            let items = store.attachments(id)?;
-            let file = items
-                .iter()
-                .find(|file| file.id == item && can_open(file))
-                .ok_or(StorageError::Attachment)?;
-            return Ok(Outcome {
-                open: Some(pdf_target(file, system)),
-                items: Some(items),
-                ..Default::default()
-            });
-        }
-        Action::Load | Action::Review | Action::Audit(_) | Action::Repair(_) => {
-            return Err(StorageError::Snapshot);
-        }
-    };
-    if cleanup {
-        let warning = cleanup_warning(store.pending_attachment_cleanup()?);
-        if !warning.is_empty() {
-            message.push_str("    ");
-            message.push_str(&warning);
-        }
-    }
-    Ok(Outcome {
-        items: Some(store.attachments(id)?),
-        message,
-        ..Default::default()
-    })
 }
 
 enum Picker {
@@ -353,29 +97,9 @@ impl Files {
         self.message = text(progress).to_owned();
         let db = self.db.clone();
         let selected = self.selected;
-        let task = cx.background_executor().spawn(async move {
-            let settings = if matches!(action, Action::Add(..) | Action::AttachPdf(_)) {
-                crate::config::library(&db)?
-            } else {
-                Default::default()
-            };
-            let changed = matches!(
-                action,
-                Action::Add(..)
-                    | Action::AttachPdf(_)
-                    | Action::Relink(..)
-                    | Action::Replace(_)
-                    | Action::Refresh(_)
-            );
-            let result = run_configured(&db, selected, action, &settings);
-            if changed
-                && result.is_ok()
-                && let Some(id) = selected
-            {
-                super::schedule_index(&db, crate::services::semantic::jobs::Change::Attachment(id));
-            }
-            result
-        });
+        let task = cx
+            .background_executor()
+            .spawn(async move { execute(&db, selected, action) });
         cx.spawn_in(window, async move |view, cx| {
             let result = task.await;
             // A closed window has no recipient for the completed task.
@@ -405,7 +129,7 @@ impl Files {
                             }
                         }
                     }
-                    Err(StorageError::AttachmentHashMismatch) if failure == "remove-failed" => {
+                    Err(FileFailure::Replaced) if failure == "remove-failed" => {
                         this.message = text("remove-changed").to_owned()
                     }
                     Err(error) if error.is_busy() => {

@@ -25,6 +25,7 @@ pub(super) fn prefetch(position: usize, count: usize) -> Range<usize> {
 }
 
 fn report(case: &str, count: usize, mut times: Vec<Duration>) {
+    crate::metrics::series(case, count, &mut times);
     let tail = p95(&mut times);
     let median = times[(times.len() - 1) / 2];
     println!("{case},{count},{:.3},{:.3}", ms(median), ms(tail));
@@ -125,7 +126,7 @@ pub(super) fn measure(
     ] {
         let mut indices = Vec::new();
         let mut combined = Vec::new();
-        for generation in 1..=repeats {
+        for generation in 0..=repeats {
             let mut query = request(filter, 0, u64::from(generation));
             query.sort = sort;
             let start = Instant::now();
@@ -154,7 +155,7 @@ pub(super) fn measure(
     scroll(library, &index, repeats)?;
     columns(library, &all, repeats)?;
     let mut details = Vec::new();
-    for i in 0..repeats {
+    for i in 0..=repeats {
         let id = all[(all.len() / 2 + i as usize) % all.len()];
         let start = Instant::now();
         let detail = library.detail(id)?.ok_or("missing detail")?;
@@ -182,7 +183,7 @@ fn scroll(library: &mut Library<SqliteStore>, index: &ListIndex, repeats: u32) -
     ] {
         let mut samples = Vec::new();
         let mut size = 0;
-        for _ in 0..repeats {
+        for _ in 0..=repeats {
             let pos = position.unwrap_or_else(|| {
                 // Exclude the outer blocks so all random windows are full.
                 state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
@@ -260,7 +261,7 @@ fn columns(library: &mut Library<SqliteStore>, all: &[ReferenceId], repeats: u32
         query.sort = SearchSort::from_rules(&rules).ok_or("invalid benchmark order")?;
         let mut indices = Vec::new();
         let mut combined = Vec::new();
-        for generation in 1..=repeats {
+        for generation in 0..=repeats {
             query.generation = u64::from(generation);
             let start = Instant::now();
             let index = library.list_index(query, ListScope::Active(None))?;

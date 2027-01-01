@@ -1,9 +1,9 @@
 //! Device-local Quarto and manuscript projects.
-use super::{
-    LIBRARY, LIMIT, LOCAL, Outcome, Registry, SOURCE, WRITE, config, digest, keys, replace,
+use super::destination::{
+    LIBRARY, LIMIT, LOCAL, Outcome, Registry, SOURCE, WRITE, digest, file_digest, keys, replace,
     unchanged,
 };
-use crate::{policy::MAX_WORKS, services::snapshot};
+use crate::{config, policy::MAX_WORKS, services::snapshot};
 use reference_citation::quarto::{self, Format};
 use reference_domain::ReferenceId;
 use reference_storage::SqliteStore;
@@ -122,6 +122,19 @@ pub(crate) struct Published {
 /// Read local destinations without granting new export permissions.
 pub(crate) fn load(db: &Path) -> Outcome<Catalog> {
     Store::at(&config::config_dir(), db)?.load()
+}
+
+/// A pending output must be recovered by a writer, never by the watch loop.
+pub(crate) const BUSY: &str = "project-publishing";
+
+/// Poll only the committed catalog path. Recovery belongs to an explicit writer.
+pub(crate) fn published_file(db: &Path) -> Outcome<PathBuf> {
+    Store::at(&config::config_dir(), db)?.published_file()
+}
+
+/// Read only the last atomic commit, without creating lock files or recovering outputs.
+pub(crate) fn published(db: &Path) -> Outcome<Catalog> {
+    Store::at(&config::config_dir(), db)?.published()
 }
 
 /// Create and activate a new dedicated bibliography in an existing folder.
@@ -276,14 +289,41 @@ impl Store {
         }
     }
 
-    fn read(&self, path: &Path) -> Outcome<Catalog> {
-        // The previous writer may have published the bibliography but failed
-        // the catalog rename. Recover only the exact bytes, never replay I/O.
-        let mut previous: Catalog = match config::legacy_text(path, LIMIT).map_err(|_| LOCAL)? {
+    fn published_file(&self) -> Outcome<PathBuf> {
+        let file = self.catalog_path()?;
+        if file
+            .with_extension("pending")
+            .try_exists()
+            .map_err(|_| LOCAL)?
+        {
+            Err(BUSY)
+        } else {
+            Ok(file)
+        }
+    }
+
+    fn published(&self) -> Outcome<Catalog> {
+        let file = self.published_file()?;
+        let catalog = Self::committed(&file)?;
+        if self.published_file()? != file {
+            return Err(LIBRARY);
+        }
+        Ok(catalog)
+    }
+
+    fn committed(path: &Path) -> Outcome<Catalog> {
+        let catalog: Catalog = match config::legacy_text(path, LIMIT).map_err(|_| LOCAL)? {
             Some(json) => serde_json::from_str(&json).map_err(|_| LOCAL)?,
             None => Catalog::default(),
         };
-        previous.validate()?;
+        catalog.validate()?;
+        Ok(catalog)
+    }
+
+    fn read(&self, path: &Path) -> Outcome<Catalog> {
+        // The previous writer may have published the bibliography but failed
+        // the catalog rename. Recover only the exact bytes, never replay I/O.
+        let mut previous = Self::committed(path)?;
         let pending = path.with_extension("pending");
         if let Some(json) = config::legacy_text(&pending, LIMIT).map_err(|_| LOCAL)? {
             let next: Catalog = serde_json::from_str(&json).map_err(|_| LOCAL)?;
@@ -313,7 +353,7 @@ impl Store {
         }
         let mut changed = false;
         for output in std::mem::take(&mut previous.deferred) {
-            let Ok(actual) = super::file_digest(&output.path) else {
+            let Ok(actual) = file_digest(&output.path) else {
                 previous.deferred.push(output);
                 continue;
             };
@@ -581,12 +621,79 @@ impl Store {
         {
             return Err("project-word-group-limit");
         }
-        before.verify_filter()?;
-        let (next, data) = self.prepare(before, &Change::Add(ids.to_owned()))?;
+        if let Some(revision) = before.confirmed_revision(&file, ids)? {
+            let text = before.copy_text(&self.registry.db, ids, locator)?;
+            if before.stamp(&self.registry.db)? == revision {
+                if self.catalog_path()? != file {
+                    return Err(LIBRARY);
+                }
+                // A read-only copy has no staged write. Validate ownership and
+                // hash the destination once, after confirming the library stamp.
+                self.check_inputs(before)?;
+                return Ok(Published {
+                    catalog,
+                    text,
+                    added: 0,
+                });
+            }
+        }
+        let (next, data, revision) = self.prepare(before, &Change::Add(ids.to_owned()))?;
         let added = next.ids.len() - before.ids.len();
+        let text = next.copy_text(&self.registry.db, ids, locator)?;
+        let key = revision.and_then(|stamp| next.receipt(&file).ok().map(|seal| (seal, stamp)));
+        self.write_output(&file, &mut catalog, next, &data, None)?;
+        LAST_PUBLICATION.with(|last| *last.borrow_mut() = key);
+        Ok(Published {
+            catalog,
+            text,
+            added,
+        })
+    }
+}
+
+// A database worker publishes in order. Retain just two digests for its last
+// successful bibliography. This optimization never authorizes a write.
+type Receipt = (String, [u8; 32]);
+thread_local! {
+    static LAST_PUBLICATION:std::cell::RefCell<Option<Receipt>>=const{std::cell::RefCell::new(None)};
+}
+
+impl Project {
+    fn receipt(&self, catalog: &Path) -> Outcome<String> {
+        // The catalog path binds both this library and its export identity.
+        // Project serialization covers target, aliases, keys, seed and file digest.
+        Ok(digest(
+            &serde_json::to_vec(&(catalog, self)).map_err(|_| LOCAL)?,
+        ))
+    }
+
+    fn stamp(&self, db: &Path) -> Outcome<[u8; 32]> {
+        SqliteStore::reader(db)
+            .and_then(|reader| reader.selection_stamp(&self.ids))
+            .map_err(|_| SOURCE)
+    }
+
+    fn confirmed_revision(&self, file: &Path, ids: &[ReferenceId]) -> Outcome<Option<[u8; 32]>> {
+        if self.is_manuscript() || self.stage != Stage::Writing || self.ids.is_empty() {
+            return Ok(None);
+        }
+        let members = self.ids.iter().collect::<HashSet<_>>();
+        if !ids.iter().all(|id| members.contains(id)) {
+            return Ok(None);
+        }
+        let seal = self.receipt(file)?;
+        Ok(LAST_PUBLICATION.with(|last| {
+            last.borrow()
+                .as_ref()
+                .filter(|(id, _)| id == &seal)
+                .map(|(_, stamp)| *stamp)
+        }))
+    }
+
+    fn copy_text(&self, db: &Path, ids: &[ReferenceId], locator: Option<&str>) -> Outcome<String> {
         let mut index = HashMap::new();
-        for (id, key) in next.ids.iter().zip(&next.keys) {
-            if !index.contains_key(id) || !next.bindings.contains_key(key) {
+        for (id, key) in self.ids.iter().zip(&self.keys) {
+            if !index.contains_key(id) || !self.bindings.contains_key(key) {
                 index.insert(id, key);
             }
         }
@@ -596,12 +703,6 @@ impl Store {
             .filter(|id| seen.insert(*id))
             .map(|id| index.get(id).copied().cloned().ok_or(SOURCE))
             .collect::<Outcome<Vec<_>>>()?;
-        let text = next.citation_for(&self.registry.db, &selected, locator)?;
-        self.write_output(&file, &mut catalog, next, &data, None)?;
-        Ok(Published {
-            catalog,
-            text,
-            added,
-        })
+        self.citation_for(db, &selected, locator)
     }
 }

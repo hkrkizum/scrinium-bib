@@ -7,7 +7,7 @@ pub(super) use self::position::{Anchor, jump_hint, jump_target};
 
 use crate::ui::{LibraryView, pagination::PAGE_SIZE, style_clipboard, worker::Command};
 use gpui::{App, Context, Focusable, KeyDownEvent, ScrollStrategy, Window};
-use reference_application::ListRow;
+use reference_application::{ListRow, ListWindow};
 use reference_domain::ReferenceId;
 use scrinium_model::picks::Picks;
 use std::ops::Range;
@@ -39,8 +39,7 @@ pub(super) struct Table {
     pub anchor: Option<Anchor>,
     pub ids: Vec<ReferenceId>,
     pub horizontal: horizontal::Horizontal,
-    pub rows: Vec<ListRow>,
-    pub start: usize,
+    pub window: ListWindow,
     pub visible: Range<usize>,
     pub pending: bool,
     pub ready: bool,
@@ -73,14 +72,22 @@ impl Table {
         self.ids.iter().position(|entry| *entry == id)
     }
     pub fn get(&self, i: usize) -> Option<&ListRow> {
-        self.rows.get(i.checked_sub(self.start)?)
+        self.window
+            .rows()
+            .get(i.checked_sub(self.window.range().start)?)
     }
     /// A fast jump may supersede a request without changing the search generation.
-    pub fn wanted(&self, start: usize, count: usize) -> bool {
-        self.request() == Some(start..start + count)
+    pub fn wanted(&self, start: usize, count: usize) -> Option<Range<usize>> {
+        self.target()
+            .filter(|range| self.window.missing(&self.ids, range.clone()) == (start..start + count))
     }
 
     pub fn request(&self) -> Option<Range<usize>> {
+        self.target()
+            .map(|range| self.window.missing(&self.ids, range))
+    }
+
+    fn target(&self) -> Option<Range<usize>> {
         if !self.ready || self.pending || self.ids.is_empty() {
             return None;
         }
@@ -90,7 +97,7 @@ impl Table {
         } else {
             prefetch(self.visible.start, self.ids.len())
         };
-        (range.start != self.start || range.len() != self.rows.len()).then_some(range)
+        (range != self.window.range()).then_some(range)
     }
 }
 
@@ -344,8 +351,8 @@ mod tests {
         state.visible = 99_985..100_000;
         assert_eq!(state.request(), None);
         state.pending = false;
-        assert!(!state.wanted(0, 100));
-        assert!(state.wanted(99_900, 100));
+        assert_eq!(state.wanted(0, 100), None);
+        assert_eq!(state.wanted(99_900, 100), Some(99_900..100_000));
         state.paged = true;
         assert_eq!(state.request(), Some(99_950..100_000));
     }

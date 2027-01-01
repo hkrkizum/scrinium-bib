@@ -119,11 +119,25 @@ pub(crate) fn brief(paper: &Reference) -> String {
 }
 
 // Avoid retaining the raw pages or overlapping fragment text outside one batch.
-const BATCH: usize = 128;
+use reference_storage::vectors::BATCH_LIMIT as BATCH;
 
-pub(super) fn visit(
+pub(super) struct Scan<'a> {
+    pub source: Corpus,
+    pub refresh: Option<&'a mut super::pdf::Refresh<'a>>,
+}
+
+impl From<Corpus> for Scan<'_> {
+    fn from(source: Corpus) -> Self {
+        Self {
+            source,
+            refresh: None,
+        }
+    }
+}
+
+pub(super) fn visit<'a>(
     path: &Path,
-    source: Corpus,
+    input: impl Into<Scan<'a>>,
     ids: &[ReferenceId],
     term: &str,
     stop: &AtomicBool,
@@ -136,51 +150,63 @@ pub(super) fn visit(
     if ids.is_empty() {
         return Ok(Vec::new());
     }
+    let Scan {
+        source,
+        mut refresh,
+    } = input.into();
     if source == Corpus::Pages {
         let db = SqliteStore::reader(path)?;
         let mut batch = Vec::with_capacity(BATCH);
         let mut attachment = None;
         let files = db
-            .visit_pdf_pages(ids, stop, |page| {
-                // A single attachment update and a whole-project query must form
-                // the same lexical blocks regardless of neighbouring files.
-                if attachment != Some(page.attachment_id) && !batch.is_empty() {
-                    consume(std::mem::take(&mut batch))?;
-                }
-                attachment = Some(page.attachment_id);
-                let chars: Vec<_> = page.quote.chars().collect();
-                for range in fragments(&page.quote, width) {
-                    if stop.load(Ordering::Acquire) {
-                        return Err(Failure::Stopped);
-                    }
-                    let key = format!(
-                        "pdf:{}:{}:{}:{}:{}:{}",
-                        reference_storage::PDF_INDEX_REVISION,
-                        page.work_id.0,
-                        page.attachment_id,
-                        page.sha256,
-                        page.page,
-                        range.start
-                    );
-                    batch.push(Item {
-                        work: page.work_id,
-                        title: String::new(),
-                        text: chars[range.clone()].iter().collect(),
-                        key,
-                        extra: String::new(),
-                        page: Some(Position {
-                            attachment: page.attachment_id,
-                            page: page.page,
-                            range,
-                        }),
-                        direct: false,
-                    });
-                    if batch.len() == BATCH {
+            .visit_pdf_pages_with_refresh(
+                ids,
+                stop,
+                |i, n, src| match &mut refresh {
+                    Some(callback) => callback(i, n, src),
+                    None => Ok(false),
+                },
+                |page| {
+                    // A single attachment update and a whole-project query must form
+                    // the same lexical blocks regardless of neighbouring files.
+                    if attachment != Some(page.attachment_id) && !batch.is_empty() {
                         consume(std::mem::take(&mut batch))?;
                     }
-                }
-                Ok(())
-            })?
+                    attachment = Some(page.attachment_id);
+                    let chars: Vec<_> = page.quote.chars().collect();
+                    for range in fragments(&page.quote, width) {
+                        if stop.load(Ordering::Acquire) {
+                            return Err(Failure::Stopped);
+                        }
+                        let key = format!(
+                            "pdf:{}:{}:{}:{}:{}:{}",
+                            reference_storage::PDF_INDEX_REVISION,
+                            page.work_id.0,
+                            page.attachment_id,
+                            page.sha256,
+                            page.page,
+                            range.start
+                        );
+                        batch.push(Item {
+                            work: page.work_id,
+                            title: String::new(),
+                            text: chars[range.clone()].iter().collect(),
+                            key,
+                            extra: String::new(),
+                            page: Some(Position {
+                                attachment: page.attachment_id,
+                                page: page.page,
+                                range,
+                            }),
+                            direct: false,
+                        });
+                        if batch.len() == BATCH {
+                            consume(std::mem::take(&mut batch))?;
+                        }
+                    }
+                    Ok(())
+                },
+            )?
             .ok_or(Failure::Stopped)?;
         if !batch.is_empty() {
             consume(batch)?;

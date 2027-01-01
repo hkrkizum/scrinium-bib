@@ -149,6 +149,8 @@ fn confirmed(db: &Connection, member: &ResearchEvent, source: &SavedEvidence) ->
 }
 
 impl AppraisalStore for SqliteStore {
+    type Error = StorageError;
+
     fn appraisals(&self, member: &ResearchEvent) -> Result<Vec<Entry>> {
         let db = self.db.unchecked_transaction().map_err(storage)?;
         let work = active(&db, member)?;

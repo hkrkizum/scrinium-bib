@@ -8,17 +8,16 @@ mod find;
 mod live;
 mod pages;
 mod reading;
-mod sources;
+use crate::services::operations::sources::{Observation, Target, inspect_latest, stamp};
 mod state;
 mod view;
 mod watch;
 mod zoom;
 
-use self::{
-    sources::Target,
-    state::{Mode, Session, Trigger},
-};
-use crate::services::word_documents::{Failure, Output, Preview, Rendering, inspect, styles};
+use self::state::{Mode, Session, Trigger};
+#[cfg(debug_assertions)]
+use crate::services::word_documents::inspect;
+use crate::services::word_documents::{Failure, Output, Preview, Rendering, styles};
 use gpui::{
     App, Bounds, Context, Entity, PathPromptOptions, SharedString, Window, WindowBounds,
     WindowOptions, prelude::*, px, size,
@@ -31,7 +30,7 @@ use gpui_kit::component::{
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
-    time::{Duration, SystemTime},
+    time::Duration,
 };
 
 pub(crate) use crate::services::word_documents::label;
@@ -40,6 +39,7 @@ fn rendering<'a>(style: &'a str, locale: &'a str) -> Rendering<'a> {
     Rendering {
         directory: crate::ui::styles::catalog_dir(),
         style,
+        revision: "",
         locale,
         warning: crate::ui::styles::text::warning,
     }
@@ -60,7 +60,7 @@ fn open(
     target: Option<Target>,
     cx: &mut Context<crate::ui::LibraryView>,
 ) {
-    let preferred = prefs.style_id.clone();
+    let preferred = (prefs.style_id.clone(), prefs.style_revision.clone());
     let locale = prefs.style_locale.clone();
     let mut bounds = Bounds::centered(None, size(px(680.), px(800.)), cx);
     if let Some(display) = cx.primary_display() {
@@ -89,12 +89,12 @@ fn open(
 }
 
 #[derive(Clone)]
-struct Style(String, String);
+struct Style((String, String), String);
 
 impl SelectItem for Style {
-    type Value = String;
+    type Value = (String, String);
 
-    fn value(&self) -> &String {
+    fn value(&self) -> &Self::Value {
         &self.0
     }
 
@@ -104,72 +104,11 @@ impl SelectItem for Style {
 
     fn matches(&self, query: &str) -> bool {
         let query = query.trim().to_lowercase();
-        self.1.to_lowercase().contains(&query) || self.0.to_lowercase().contains(&query)
+        self.1.to_lowercase().contains(&query) || self.0.0.to_lowercase().contains(&query)
     }
 }
 
 type Catalog = SearchableVec<Style>;
-type Stamp = (SystemTime, u64);
-
-#[derive(Clone, PartialEq, Eq)]
-struct LibraryStamp {
-    database: Stamp,
-    wal: Option<Stamp>,
-    journals: Option<Stamp>,
-}
-
-impl LibraryStamp {
-    fn read(target: &Target) -> Result<Self, Failure> {
-        let db = target.database();
-        let mut wal = db.as_os_str().to_os_string();
-        wal.push("-wal");
-        let journals = match target.dictionary.symlink_metadata() {
-            Ok(meta) if meta.is_file() => Some((
-                meta.modified()
-                    .map_err(|_| Failure::Label("journal-error"))?,
-                meta.len(),
-            )),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
-            _ => return Err(Failure::Label("journal-error")),
-        };
-        Ok(Self {
-            database: stamp(db)?,
-            wal: stamp(Path::new(&wal)).ok(),
-            journals,
-        })
-    }
-}
-
-#[derive(Clone, PartialEq, Eq)]
-struct Observation {
-    file: Stamp,
-    catalog: Option<Stamp>,
-    project: Option<crate::services::publishing::projects::Project>,
-    library: Option<LibraryStamp>,
-}
-
-impl Observation {
-    fn read(path: &Path, target: Option<&Target>) -> Result<Self, Failure> {
-        let file = stamp(path)?;
-        let project = target.map(Target::current).transpose()?;
-        let library = target.map(LibraryStamp::read).transpose()?;
-        Ok(Self {
-            file,
-            catalog: stamp(&crate::ui::styles::catalog_dir().join("catalog.json")).ok(),
-            project,
-            library,
-        })
-    }
-}
-
-fn stamp(path: &Path) -> Result<Stamp, Failure> {
-    let meta = path.symlink_metadata().map_err(|_| Failure::Missing)?;
-    if !meta.is_file() {
-        return Err(Failure::Label("invalid"));
-    }
-    Ok((meta.modified().map_err(|_| Failure::Missing)?, meta.len()))
-}
-
 struct Comparison {
     preview: Arc<Preview>,
     original: Entity<TextareaState>,
@@ -223,7 +162,7 @@ struct Panel {
     tray: Tray,
     text_scale: u16,
     target: Option<Target>,
-    preferred: String,
+    preferred: (String, String),
     locale: String,
     source: Option<PathBuf>,
     path: Entity<InputState>,
@@ -242,7 +181,7 @@ struct Panel {
 
 impl Panel {
     fn new(
-        preferred: String,
+        preferred: (String, String),
         locale: String,
         target: Option<Target>,
         window: &mut Window,
@@ -336,21 +275,40 @@ impl Panel {
             failed: false,
         };
         panel.load_catalog(window, cx);
-        cx.spawn_in(window, async move |view, cx| {
+        let origin = window.window_handle();
+        cx.spawn(async move |view, cx| {
+            let mut parked = false;
             loop {
                 cx.background_executor().timer(Duration::from_secs(2)).await;
-                if view
-                    .update_in(cx, |this, window, cx| {
+                let Ok(host) = view.update(cx, |this, cx| {
+                    let host = crate::widgets::dismiss::visible(cx.entity_id(), origin, cx);
+                    if host.is_none() && !parked {
+                        this.session.stop_poll();
+                        this.watch = watch::Watch::default();
+                        this.pages.stop(cx);
+                        parked = true;
+                    }
+                    host
+                }) else {
+                    break;
+                };
+                let Some(host) = host else { continue };
+                let _ = host.update(cx, |_, window, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        if parked
+                            && this.showing_pages()
+                            && let Some(c) = &this.comparison
+                        {
+                            this.pages.show(c.preview.clone(), cx);
+                        }
+                        parked = false;
                         if this.session.mode != Mode::Auto || this.source.is_none() {
                             this.watch = watch::Watch::default();
                         } else if !this.locked {
                             this.read(Trigger::Poll, window, cx);
                         }
-                    })
-                    .is_err()
-                {
-                    break;
-                }
+                    });
+                });
             }
         })
         .detach();
@@ -384,26 +342,34 @@ impl Panel {
         }
         self.locked = true;
         self.notify(Notice::Key("loading"), false, cx);
-        let id = self.preferred.clone();
-        let task =
-            cx.background_spawn(async move { styles(&crate::ui::styles::catalog_dir(), &id) });
+        let (id, revision) = self.preferred.clone();
+        let task = cx.background_spawn(async move {
+            styles(&crate::ui::styles::catalog_dir(), &id, &revision)
+        });
         cx.spawn_in(window, async move |view, cx| {
             let entries = task.await;
             // The independent window can close during catalog resolution.
             let _ = view.update_in(cx, |this, window, cx| {
                 this.locked = false;
                 let rows = match entries {
-                    Ok(rows) if !rows.is_empty() => rows,
+                    Ok(rows) if !rows.rows.is_empty() => rows,
                     Ok(_) => return this.notify(Notice::Key("no-styles"), true, cx),
                     Err(error) => return this.notify(Notice::Error(error), true, cx),
                 };
+                let issue = rows.issue;
                 let choices: Vec<_> = rows
+                    .rows
                     .into_iter()
-                    .map(|(id, title)| Style(id, title))
+                    .map(|(id, title, revision)| Style((id, revision), title))
                     .collect();
                 let selector = cx.new(|cx| {
-                    SelectState::new(Catalog::new(choices), Some(IndexPath::new(0)), window, cx)
-                        .searchable(true)
+                    SelectState::new(
+                        Catalog::new(choices),
+                        issue.is_none().then(|| IndexPath::new(0)),
+                        window,
+                        cx,
+                    )
+                    .searchable(true)
                 });
                 cx.subscribe_in(
                     &selector,
@@ -419,6 +385,12 @@ impl Panel {
                 )
                 .detach();
                 this.catalog = Some(selector);
+                if let Some(key) = issue {
+                    this.session.invalidate();
+                    this.observed = None;
+                    this.tray = Tray::Settings;
+                    return this.notify(Notice::Key(key), true, cx);
+                }
                 this.read(Trigger::Changed, window, cx);
             });
         })
@@ -508,12 +480,15 @@ impl Panel {
             self.source = None;
             return self.notify(Notice::Key("invalid"), true, cx);
         }
-        let Some(style) = self
+        let Some((style, revision)) = self
             .catalog
             .as_ref()
             .and_then(|field| field.read(cx).selected_value().cloned())
         else {
-            return self.notify(Notice::Key("no-styles"), true, cx);
+            if trigger != Trigger::Poll {
+                self.notify(Notice::Key("choose-style"), true, cx);
+            }
+            return;
         };
         let Some(ticket) = self.session.begin(trigger) else {
             if trigger != Trigger::Poll {
@@ -541,33 +516,28 @@ impl Panel {
         let task = cx.background_spawn(async move {
             let cancelled = || cancel.load(std::sync::atomic::Ordering::Acquire);
             let load = || {
-                if cancelled() {
-                    return Ok(None);
-                }
-                let before = Observation::read(&path, target.as_ref())?;
-                if Some(&before) == baseline.as_ref()
-                    && (!verify || snapshot.as_ref().is_some_and(|p| p.source_current()))
-                {
-                    return Ok(None);
-                }
-                if cancelled() {
-                    return Ok(None);
-                }
-                let loaded = if let Some((t, p)) = target.as_ref().zip(before.project.as_ref()) {
-                    t.inspect(p, &style, &locale)
-                } else {
-                    inspect(&path, rendering(&style, &locale))
-                };
-                if cancelled() {
-                    return Ok(None);
-                }
-                if Observation::read(&path, target.as_ref())? != before {
-                    return Err(Failure::Document(reference_word_docx::Error::Changed));
-                }
-                Ok(Some((before, loaded)))
+                inspect_latest(
+                    &path,
+                    target.as_ref(),
+                    Rendering {
+                        revision: &revision,
+                        ..rendering(&style, &locale)
+                    },
+                    baseline.as_ref(),
+                    verify,
+                    snapshot.as_deref(),
+                    cancelled,
+                )
             };
             match load() {
-                Err(e) | Ok(Some((_, Err(e)))) if !cancelled() && e.retryable() => {
+                Err(e) | Ok(Some((_, Err(e))))
+                    if !cancelled()
+                        && (e.retryable()
+                            || matches!(
+                                e,
+                                Failure::Label(crate::services::publishing::projects::BUSY)
+                            )) =>
+                {
                     executor.timer(Duration::from_millis(200)).await;
                     load()
                 }
@@ -600,6 +570,13 @@ impl Panel {
                         let preview = match result {
                             Ok(preview) => Arc::new(preview),
                             Err(error) => {
+                                if matches!(
+                                    error,
+                                    Failure::Label("style-replaced" | "style-missing")
+                                ) {
+                                    this.catalog = None;
+                                    this.tray = Tray::Settings;
+                                }
                                 if error.discard_observation() {
                                     this.observed = None;
                                 }

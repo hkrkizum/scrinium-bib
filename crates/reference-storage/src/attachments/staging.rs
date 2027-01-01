@@ -49,7 +49,7 @@ pub(crate) fn checked_pdf(path: &Path) -> Result<String> {
     checked_pdf_while(path, &UNINTERRUPTED)
 }
 
-pub(super) fn checked_pdf_while(path: &Path, cancel: &AtomicBool) -> Result<String> {
+pub(crate) fn checked_pdf_while(path: &Path, cancel: &AtomicBool) -> Result<String> {
     if !local_entry(path)?.is_some_and(|meta| meta.is_file()) {
         return Err(Invalid);
     }
@@ -61,12 +61,19 @@ pub(super) fn checked_pdf_while(path: &Path, cancel: &AtomicBool) -> Result<Stri
     digest_while(path, cancel)
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(in crate::attachments) static HASHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn digest_while(path: &Path, cancel: &AtomicBool) -> Result<String> {
     let mut sha = Sha256::new();
     chunks(path, cancel, |bytes| {
         sha.update(bytes);
         Ok(())
     })?;
+    #[cfg(test)]
+    HASHES.set(HASHES.get() + 1);
     Ok(sha.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 

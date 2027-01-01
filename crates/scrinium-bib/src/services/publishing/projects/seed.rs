@@ -1,7 +1,7 @@
 //! Existing entries stay outside the library. Only keys and a seal for the
 //! original bytes are stored. The editable suffix belongs to this project.
 
-use super::super::EXTERNAL;
+use super::super::destination::EXTERNAL;
 use super::*;
 use reference_citation::quarto::existing;
 use std::io::Read;

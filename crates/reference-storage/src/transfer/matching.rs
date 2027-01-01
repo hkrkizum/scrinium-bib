@@ -187,7 +187,7 @@ fn candidate(
     hash: &str,
     exclude: Option<i64>,
 ) -> Result<Candidate> {
-    let (status, existing, verified) = if work.title.trim().is_empty() {
+    let (status, existing, verified) = if !work.has_title() {
         (Status::Invalid, None, false)
     } else {
         lookup(db, work, origin, hash, exclude)?

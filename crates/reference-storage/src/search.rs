@@ -259,6 +259,8 @@ fn memberships(tx: &Transaction<'_>, works: &[Reference]) -> Result<Vec<(Referen
 }
 
 impl ReferenceSearch for SqliteStore {
+    type Error = crate::StorageError;
+
     fn search(&mut self, request: SearchRequest<'_>) -> Result<SearchPage> {
         self.with_page(request, Scope::Active(None), |_, page| Ok(page))
     }
@@ -282,6 +284,10 @@ impl ReferenceSearch for SqliteStore {
             browse_page(tx, page, entries)
         })
     }
+}
+
+impl reference_application::IndexMaintenance for SqliteStore {
+    type Error = crate::StorageError;
 
     fn rebuild_search_index(&mut self) -> Result<()> {
         let tx = self

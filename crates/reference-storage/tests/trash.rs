@@ -217,7 +217,7 @@ fn all_trash_writers_reject_newer_schemas() -> TestResult {
     for result in [
         library.move_to_trash(&[before[1].id]),
         library.restore(&[entry]),
-        library.delete_permanently(&[entry]),
+        library.delete_permanently(&[entry]).map(|_| ()),
     ] {
         assert!(matches!(
             result,

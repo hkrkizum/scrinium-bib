@@ -24,6 +24,9 @@ pub enum StorageError {
     /// A replayed PDF or the current copy differs from the recorded SHA-256.
     #[error("attachment does not match the recorded PDF hash")]
     AttachmentHashMismatch,
+    /// Import confirmation stopped before committing any rows or batch metadata.
+    #[error("import cancelled before publication")]
+    ImportCancelled,
     /// A source PDF no longer matches the reviewed import.
     #[error("import attachment has changed")]
     ImportAttachmentChanged {

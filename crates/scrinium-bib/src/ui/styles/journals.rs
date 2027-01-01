@@ -1,41 +1,15 @@
 //! Device-local journal names are consulted only on copies used for output.
-mod data;
+
 mod panel;
-mod storage;
+
 #[cfg(test)]
 mod tests;
 
 use super::contract::Manager;
+pub(crate) use crate::services::operations::journals::apply;
+use crate::services::operations::journals::{Result, data, label, storage};
 use gpui::{Context, Window, prelude::*, px};
 use gpui_kit::component::WindowExt as _;
-use reference_citation::{Error, Warning};
-use reference_domain::Reference;
-
-type Result<T> = std::result::Result<T, &'static str>;
-
-fn label(key: &'static str) -> &'static str {
-    crate::i18n::journals(key).unwrap_or(key)
-}
-
-/// Apply the current device policy to temporary renderer inputs only.
-pub(super) fn apply(works: &mut [Reference]) -> reference_citation::Result<Vec<Warning>> {
-    apply_at(&path(), works)
-}
-
-/// Return the same dictionary for previews and manuscript snapshots.
-pub(crate) fn path() -> std::path::PathBuf {
-    storage::path()
-}
-
-/// Resolve public metadata on a clone before binding manuscript sources.
-pub(crate) fn apply_at(
-    path: &std::path::Path,
-    works: &mut [Reference],
-) -> reference_citation::Result<Vec<Warning>> {
-    let table = storage::load(path).map_err(|key| Error::Invalid(label(key).into()))?;
-    Ok(table.apply(works))
-}
-
 impl Manager {
     /// Edit the device dictionary independently of the selected library's data.
     pub(super) fn open_journals(&mut self, window: &mut Window, cx: &mut Context<Self>) {

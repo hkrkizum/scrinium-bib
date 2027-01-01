@@ -194,7 +194,7 @@ fn search_repair_refuses_to_modify_an_orphaned_source() -> TestResult {
 
 #[test]
 fn full_verification_compares_originals_and_fts_postings_independently() -> TestResult {
-    use reference_application::ReferenceSearch;
+    use reference_application::{IndexMaintenance, ReferenceSearch};
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("library.sqlite");
     let mut library = Library::new(SqliteStore::open(&path)?);

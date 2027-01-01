@@ -264,3 +264,38 @@ fn skew_profile_cannot_be_combined_with_another_profile_or_used_as_a_directory()
         assert!(options(&["benchmark".into(), a.into(), b.into()]).is_err());
     }
 }
+
+#[test]
+fn monitoring_uses_only_reproducible_fixture_sizes() -> Result<()> {
+    let parse = |args: &[&str]| -> Result<_> {
+        let mut args: Vec<_> = args.iter().map(OsString::from).collect();
+        let n = fixture_size(&mut args)?;
+        options(&args)?;
+        Ok(n)
+    };
+    assert_eq!(parse(&["benchmark"])?, 100_000);
+    assert_eq!(parse(&["benchmark", "--rows", "1000", "--rich"])?, 1_000);
+    assert_eq!(parse(&["benchmark", "--rows", "10000"])?, 10_000);
+    assert!(parse(&["benchmark", "--rows"]).is_err());
+    assert!(parse(&["benchmark", "--rows", "99"]).is_err());
+    assert!(parse(&["benchmark", "--rows", "1000", "--rows", "1000"]).is_err());
+    assert!(parse(&["benchmark", "--keep", "--rows", "1000", "test"]).is_err());
+    Ok(())
+}
+
+#[test]
+fn monitoring_excludes_exactly_one_cold_sample() {
+    let mut samples = vec![
+        Duration::from_secs(7),
+        Duration::from_millis(2),
+        Duration::from_millis(4),
+    ];
+    assert_eq!(
+        metrics::series("query", 5, &mut samples),
+        Duration::from_secs(7)
+    );
+    assert_eq!(
+        samples,
+        [Duration::from_millis(2), Duration::from_millis(4)]
+    );
+}

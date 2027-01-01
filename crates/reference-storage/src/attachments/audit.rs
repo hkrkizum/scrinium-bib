@@ -15,31 +15,7 @@ use super::{
 use crate::StorageError::Attachment as Invalid;
 use crate::{Result, SqliteStore, migration::check_schema};
 
-/// File status at the time of an explicit check.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AttachmentHealth {
-    /// File contents match the digest in the library.
-    Verified,
-    /// Imported without a resolved file.
-    Unresolved,
-    /// No safe readable regular file at the recorded location.
-    Unavailable,
-    /// Readable file with different contents.
-    Changed,
-}
-
-/// Result of a search for a missing external file in a user-selected folder.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum AttachmentMatch {
-    /// No search requested or the association is ineligible for batch repair.
-    NotSearched,
-    /// No matching file found.
-    Absent,
-    /// More than one file has the expected digest.
-    Ambiguous,
-    /// Exactly one safe PDF matches the recorded SHA-256.
-    Unique(PathBuf),
-}
+pub use reference_domain::attachment::{AttachmentHealth, AttachmentMatch};
 
 type Row = (AttachmentReview, AttachmentHealth, AttachmentMatch);
 

@@ -22,6 +22,7 @@ use crate::ui::{
     LibraryView,
     inspector::{Intent, Panel, Preview, Section, Value},
     label,
+    layout::Side,
 };
 
 impl LibraryView {
@@ -63,7 +64,7 @@ impl LibraryView {
         }
     }
 
-    fn inspector_rail(&self, cx: &Context<Self>) -> Div {
+    fn inspector_rail(&self, window: &Window, cx: &Context<Self>) -> Div {
         let (name, icon) = match &self.inspector.panel {
             Panel::Registration => ("register", IconName::Plus),
             Panel::Editing => ("editing", IconName::Pencil),
@@ -85,7 +86,8 @@ impl LibraryView {
             .bg(rgb(PAPER))
             .border_l_1()
             .border_color(rgb(LINE))
-            .py_3()
+            .pt_3()
+            .pb_2()
             .gap_2()
             .child(
                 action(name, icon)
@@ -127,12 +129,13 @@ impl LibraryView {
             )
             .child(div().flex_1())
             .child(self.files_button(true, cx))
+            .child(self.pane_toggle(Side::Right, window, cx))
     }
 
     pub(super) fn right_panel(&mut self, window: &gpui::Window, cx: &mut Context<Self>) -> Div {
         self.sync_detail_output(self.inspector_visible(window), cx);
         if !self.inspector_visible(window) {
-            return self.inspector_rail(cx);
+            return self.inspector_rail(window, cx);
         }
         v_flex()
             .w(px(f32::from(
@@ -154,12 +157,12 @@ impl LibraryView {
                     .flex_none()
                     .border_t_1()
                     .border_color(rgb(LINE))
-                    .px_4()
-                    .py_2()
+                    .p_2()
                     .justify_end()
                     .gap_2()
                     .when_some(self.project_tab(cx), |bar, tab| bar.child(tab))
-                    .child(self.files_button(false, cx)),
+                    .child(self.files_button(false, cx))
+                    .child(self.pane_toggle(Side::Right, window, cx)),
             )
     }
 

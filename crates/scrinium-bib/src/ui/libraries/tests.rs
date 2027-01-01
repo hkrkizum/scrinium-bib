@@ -1,7 +1,7 @@
 use super::*;
+use crate::services::operations::fixtures::{AttachmentMode, AttachmentRole, SqliteStore};
 use reference_application::ReferenceStore;
 use reference_domain::{Bibliography, CitationKey, ReferenceKind};
-use reference_storage::{AttachmentMode, AttachmentRole, SqliteStore};
 use std::fs;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;

@@ -4,6 +4,14 @@ name      = "reference-domain"
 root      = "."
 
 [[layers]]
+allow           = ["root"]
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "attachment"
+paths           = ["src/attachment.rs"]
+
+[[layers]]
 allow           = []
 dependency_mode = "opt-in"
 external_allow  = []
@@ -84,7 +92,7 @@ name            = "appraisal"
 paths           = ["src/appraisal.rs"]
 
 [[layers]]
-allow           = ["discovery"]
+allow           = ["discovery", "project", "research", "root", "worksheet"]
 dependency_mode = "opt-in"
 external_allow  = []
 external_mode   = "opt-in"

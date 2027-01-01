@@ -13,10 +13,10 @@ const LEGACY: &str = "scrinium-project-1";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Style {
-    pub(super) id: String,
-    pub(super) revision: String,
-    pub(super) locale: String,
+pub(crate) struct Style {
+    pub(crate) id: String,
+    pub(crate) revision: String,
+    pub(crate) locale: String,
 }
 
 impl Style {
@@ -132,7 +132,7 @@ impl Snapshot {
             && self.style.valid()
             && self.name.len() <= 400
             && !self.name.chars().any(char::is_control)
-            && self.entries.len() + self.external.len() <= crate::ui::papers::MAX_WORKS
+            && self.entries.len() + self.external.len() <= crate::services::papers::MAX_WORKS
             && self.syntax.valid()
             && self
                 .external

@@ -48,6 +48,61 @@ pub(crate) fn changes_existing(actions: &[Action]) -> bool {
         .any(|a| matches!(a, Action::Update | Action::Reconcile))
 }
 
+/// Editable choices for a single preview. Approval always rechecks the original plan.
+#[derive(Default)]
+pub(crate) struct Decisions {
+    actions: Vec<Action>,
+    cached: std::cell::OnceCell<Impact>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Impact {
+    pub(crate) selected: usize,
+    pub(crate) conflict: Option<usize>,
+    pub(crate) updates: usize,
+    pub(crate) overwrites: bool,
+}
+
+impl Decisions {
+    pub(crate) fn defaults(plan: &Preview) -> Self {
+        Self {
+            actions: plan.rows().map(|r| choices(r.status)[0]).collect(),
+            cached: Default::default(),
+        }
+    }
+
+    pub(crate) fn get(&self, index: usize) -> Option<&Action> {
+        self.actions.get(index)
+    }
+
+    pub(crate) fn get_mut(&mut self, index: usize) -> Option<&mut Action> {
+        self.cached.take();
+        self.actions.get_mut(index)
+    }
+
+    pub(crate) fn skip_all(&mut self) {
+        self.cached.take();
+        self.actions.fill(Action::Skip);
+    }
+
+    pub(crate) fn snapshot(&self) -> Vec<Action> {
+        self.actions.clone()
+    }
+
+    pub(crate) fn impact(&self, plan: &Preview) -> Impact {
+        *self.cached.get_or_init(|| Impact {
+            selected: self.actions.iter().filter(|a| **a != Action::Skip).count(),
+            conflict: plan.conflicting_targets(&self.actions),
+            updates: self
+                .actions
+                .iter()
+                .filter(|a| matches!(a, Action::Update | Action::Reconcile))
+                .count(),
+            overwrites: self.actions.contains(&Action::Update),
+        })
+    }
+}
+
 /// The preview and exact write decisions reviewed together.
 pub(crate) struct Approved {
     plan: Arc<Preview>,
@@ -72,6 +127,7 @@ pub(crate) enum Request {
 pub(crate) enum Reply {
     Preview(Arc<Preview>),
     Completed(Summary),
+    Cancelled,
     AttachmentChanged(String),
     History(Vec<Summary>),
     Original(ReferenceId, Option<String>),
@@ -123,7 +179,21 @@ impl Request {
         self.run_with_index(db, cancel, progress, |_| {})
     }
 
-    pub(crate) fn run_with_index(
+    pub(crate) fn submit(
+        self,
+        db: &Path,
+        cancel: &AtomicBool,
+        progress: async_channel::Sender<usize>,
+    ) -> (Result<Reply, &'static str>, bool) {
+        let mut committed = false;
+        let result = self.run_with_index(db, cancel, progress, |batch| {
+            committed = true;
+            super::committed::Commit::Import(batch).announce(db);
+        });
+        (result, committed)
+    }
+
+    fn run_with_index(
         self,
         db: &Path,
         cancel: &AtomicBool,
@@ -172,6 +242,11 @@ impl Request {
                 actions,
                 fields,
             }) => {
+                if plan.0.resumed_from().is_none()
+                    && cancel.load(std::sync::atomic::Ordering::Relaxed)
+                {
+                    return Ok(Reply::Cancelled);
+                }
                 let count = actions
                     .iter()
                     .filter(|&&action| action != Action::Skip)
@@ -181,16 +256,25 @@ impl Request {
                     .map_err(|error| import_error(error, "import-write-error"))?;
                 let _operation = crate::services::backups::before_import(db, count)
                     .map_err(|_| "profile-backup-error")?;
-                let result =
-                    transfer::apply_with_fields(db, plan, &actions, &fields, cancel, |count| {
+                let mut committed = None;
+                let result = transfer::apply_tracked(
+                    db,
+                    plan,
+                    &actions,
+                    &fields,
+                    cancel,
+                    |count| {
                         // Intermediate counts can be dropped while the UI is busy.
                         let _ = progress.try_send(count);
-                    });
+                    },
+                    |batch| committed = Some(batch),
+                );
+                if let Some(batch) = committed {
+                    schedule(batch);
+                }
                 match result {
-                    Ok(summary) => {
-                        schedule(summary.batch);
-                        Ok(Reply::Completed(summary))
-                    }
+                    Ok(summary) => Ok(Reply::Completed(summary)),
+                    Err(StorageError::ImportCancelled) => Ok(Reply::Cancelled),
                     Err(StorageError::ImportAttachmentChanged { row, slot }) => {
                         let path = plan
                             .rows
@@ -231,6 +315,12 @@ mod tests {
         };
         std::fs::write(&file, "TY  - JOUR\nID  - A\nTI  - Sample\nER  -\n")?;
         let plan = preview()?;
+        let mut decisions = Decisions::defaults(&plan);
+        assert_eq!(decisions.impact(&plan).selected, 1);
+        assert!(decisions.cached.get().is_some());
+        *decisions.get_mut(0).ok_or("missing action")? = Action::Skip;
+        assert!(decisions.cached.get().is_none());
+        assert_eq!(decisions.impact(&plan).selected, 0);
         assert!(Request::approved(plan.clone(), vec![], Selections::new(), true).is_none());
         let request = Request::approved(plan, vec![Action::Insert], Selections::new(), false)
             .ok_or("insert")?;
@@ -266,6 +356,34 @@ mod tests {
             Err("import-stale")
         ));
         assert_eq!(changed, None);
+        std::fs::write(
+            &file,
+            "TY  - JOUR\nID  - B\nTI  - Other\nER  -\nTY  - JOUR\nID  - C\nTI  - Last\nER  -\n",
+        )?;
+        let partial = Request::approved(
+            preview()?,
+            vec![Action::Insert, Action::Keep],
+            Selections::new(),
+            true,
+        )
+        .ok_or("partial")?;
+        assert!(
+            partial
+                .run_with_index(
+                    &db,
+                    &AtomicBool::new(false),
+                    async_channel::bounded(1).0,
+                    |batch| changed = Some(batch)
+                )
+                .is_err()
+        );
+        let partial = changed.ok_or("missed committed batch")?;
+        assert_eq!(
+            reference_storage::SqliteStore::reader(&db)?
+                .import_page(partial, -1)?
+                .len(),
+            1
+        );
         Ok(())
     }
     #[test]

@@ -1,5 +1,5 @@
 //! Lightweight ordered identifiers and bounded table projections.
-use crate::library::{Library, ReferenceStore};
+use crate::library::Library;
 use crate::search::SearchRequest;
 use reference_domain::TrashEntry;
 use reference_domain::{Label, LabelId, Reference, ReferenceId, ReferenceKind};
@@ -83,7 +83,10 @@ pub struct ListRow {
 }
 
 /// Storage operations for the virtual list.
-pub trait ListStore: ReferenceStore {
+pub trait ListStore {
+    /// Failure reported by the read adapter.
+    type Error: std::error::Error + 'static;
+
     /// Compute ordering and scope without loading full references.
     fn list_index(
         &mut self,
@@ -100,7 +103,15 @@ pub trait ListStore: ReferenceStore {
         pdf: PdfFilter,
     ) -> Result<ListIndex, Self::Error>;
     /// Fetch one viewport in requested order.
-    fn list_rows(&mut self, ids: &[ReferenceId], trash: bool) -> Result<Vec<ListRow>, Self::Error>;
+    fn list_rows(&mut self, ids: &[ReferenceId], trash: bool) -> Result<Vec<ListRow>, Self::Error> {
+        self.versioned_rows(ids, trash).map(|chunk| chunk.rows)
+    }
+    /// Fetch compact rows and their revision from one snapshot.
+    fn versioned_rows(
+        &mut self,
+        ids: &[ReferenceId],
+        trash: bool,
+    ) -> Result<ListChunk, Self::Error>;
     /// Resolve active citation keys in selection order.
     fn list_keys(&mut self, ids: &[ReferenceId]) -> Result<Vec<String>, Self::Error>;
     /// Read an active record for editing.
@@ -133,6 +144,14 @@ impl<S: ListStore> Library<S> {
     ) -> Result<Vec<ListRow>, S::Error> {
         self.0.list_rows(ids, trash)
     }
+    /// Read a single versioned page for use with ListWindow.
+    pub fn versioned_rows(
+        &mut self,
+        ids: &[ReferenceId],
+        trash: bool,
+    ) -> Result<ListChunk, S::Error> {
+        self.0.versioned_rows(ids, trash)
+    }
     /// Resolve the entire selection in order or fail if it is stale.
     pub fn list_keys(&mut self, ids: &[ReferenceId]) -> Result<Vec<String>, S::Error> {
         self.0.list_keys(ids)
@@ -140,5 +159,100 @@ impl<S: ListStore> Library<S> {
     /// Read all fields on demand by stable identity.
     pub fn detail(&mut self, id: ReferenceId) -> Result<Option<Reference>, S::Error> {
         self.0.detail(id)
+    }
+}
+
+/// A compact projection read at one connection's external and local data revision.
+pub struct ListChunk {
+    /// Full display values in exactly the requested order.
+    pub rows: Vec<ListRow>,
+    /// Reuse requires the same connection and an exact match on both counters.
+    pub revision: (i64, u64),
+}
+
+/// One bounded window per ordered search result. Clear on filter, generation or store change.
+#[derive(Default)]
+pub struct ListWindow {
+    start: usize,
+    rows: Vec<ListRow>,
+    revision: Option<(i64, u64)>,
+}
+
+impl ListWindow {
+    /// The currently materialized display values.
+    pub fn rows(&self) -> &[ListRow] {
+        &self.rows
+    }
+
+    /// Positions in the ordered search result currently held in memory.
+    pub fn range(&self) -> std::ops::Range<usize> {
+        self.start..self.start + self.rows.len()
+    }
+
+    /// Return the uncached leading or trailing slice. A jump, a change in order,
+    /// or a window growing in both directions requires the full projection.
+    pub fn missing(
+        &self,
+        ids: &[ReferenceId],
+        target: std::ops::Range<usize>,
+    ) -> std::ops::Range<usize> {
+        let cached = self.range();
+        let overlap = cached.start.max(target.start)..cached.end.min(target.end);
+        if overlap.is_empty()
+            || self.revision.is_none()
+            || !ids.get(overlap.clone()).is_some_and(|expected| {
+                self.rows[overlap.start - cached.start..overlap.end - cached.start]
+                    .iter()
+                    .map(|row| row.id)
+                    .eq(expected.iter().copied())
+            })
+        {
+            return target;
+        }
+        if target.start == overlap.start {
+            overlap.end..target.end
+        } else if target.end == overlap.end {
+            target.start..overlap.start
+        } else {
+            target
+        }
+    }
+
+    /// Accept one page, never mixing data revisions. On conflict the caller
+    /// must refresh the ordered search result before asking for another page.
+    pub fn merge(
+        &mut self,
+        ids: &[ReferenceId],
+        target: std::ops::Range<usize>,
+        mut chunk: ListChunk,
+    ) -> bool {
+        let missing = self.missing(ids, target.clone());
+        if !ids.get(missing.clone()).is_some_and(|expected| {
+            chunk
+                .rows
+                .iter()
+                .map(|row| row.id)
+                .eq(expected.iter().copied())
+        }) || (missing != target && self.revision != Some(chunk.revision))
+        {
+            *self = Self::default();
+            return false;
+        }
+        if missing == target {
+            self.rows = chunk.rows;
+        } else {
+            let keep = target.start.max(self.start)..target.end.min(self.range().end);
+            self.rows.truncate(keep.end - self.start);
+            self.rows.drain(..keep.start - self.start);
+            if missing.start == target.start {
+                chunk.rows.append(&mut self.rows);
+                self.rows = chunk.rows;
+            } else {
+                self.rows.append(&mut chunk.rows);
+            }
+        }
+        self.start = target.start;
+        self.revision = Some(chunk.revision);
+        true
     }
 }

@@ -59,7 +59,7 @@ def check_shortcuts(desktop):
         return desktop.pixels(310, 300, 120, 30)
 
     original = background()
-    desktop.click(1544, 31)
+    desktop.click(1572, 31)
     desktop.wait("keyboard shortcuts dialog", visible)
     desktop.key("Escape")
     desktop.wait("keyboard shortcuts dismissed", lambda: background() == original)
@@ -157,6 +157,8 @@ def xdo(*args):
 
 
 class Desktop:
+    wait_timeout = 25
+
     def __init__(self, binary):
         self.binary = binary
         self.db = Path.home() / "library.sqlite3"
@@ -164,7 +166,7 @@ class Desktop:
         self.app = None
 
     def wait(self, description, condition):
-        deadline = time.monotonic() + 25
+        deadline = time.monotonic() + self.wait_timeout
         while time.monotonic() < deadline:
             if self.app and self.app.poll() is not None:
                 raise AssertionError(f"App exited while waiting for {description}")
@@ -214,9 +216,12 @@ class Desktop:
         self.click(1290, 185)
         self.wait("manuscript preview window", lambda: self.window() != library)
 
+    def open_settings(self):
+        self.click(1520, 31)
+
     def open_style_manager(self):
         # The library header, distinct from the editor and citation list toolbars.
-        self.click(1358, 31)
+        self.click(1386, 31)
 
     def toolbar_background(self):
         # Above the buttons, independent of the active project loading or

@@ -4,7 +4,8 @@ use std::{fs, io, path::Path, sync::atomic::AtomicBool};
 
 use self::paths::{file_name, reject_owned_source, staging_dir, text, valid_token};
 pub(super) use self::records::{load, read_attachment, require_active};
-use self::staging::{Staged, UNINTERRUPTED, checked_pdf_while, checkpoint};
+use self::staging::{Staged, UNINTERRUPTED, checkpoint};
+use reference_application::Cleanup;
 use reference_domain::{CitationKey, ReferenceId};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
 
@@ -29,7 +30,7 @@ pub use self::records::{Attachment, AttachmentMode, AttachmentReview, Attachment
 pub use self::relink::RelinkReview;
 pub(super) use self::retire::queue_work;
 use self::retire::{cleanup, remove_unused};
-pub(super) use self::staging::{checked_pdf, digest};
+pub(super) use self::staging::{checked_pdf, checked_pdf_while, digest};
 
 /// A writer lock excludes concurrent publishers while cleaning incomplete copies.
 pub(super) fn recover(tx: &Transaction<'_>) -> Result<()> {
@@ -325,7 +326,7 @@ impl SqliteStore {
     /// Remove exactly the confirmed association. A relink, a changed file
     /// record or a move to trash invalidates the confirmation. External files
     /// remain untouched and managed copies are cleaned up only after commit.
-    pub fn remove_attachment(&mut self, original: &Attachment) -> Result<()> {
+    pub fn remove_attachment(&mut self, original: &Attachment) -> Result<Cleanup> {
         let tx = crate::writers::foreground(&mut self.db)?;
         check_schema(&tx, false)?;
         require_active(&tx, original.work_id)?;
@@ -337,22 +338,15 @@ impl SqliteStore {
             return Err(Invalid);
         }
         tx.commit()?;
-        self.cleanup_attachments()
+        Ok(self.cleanup_attachments())
     }
 
-    pub(super) fn cleanup_attachments(&mut self) -> Result<()> {
-        let mut attempt = || -> Result<()> {
-            let tx = crate::writers::foreground(&mut self.db)?;
-            check_schema(&tx, false)?;
-            cleanup(&tx)?;
-            tx.commit()?;
-            Ok(())
-        };
-        // The association change has already committed. If the cleanup
-        // transaction loses the writer race its durable jobs remain queued.
-        match attempt() {
-            Err(e) if e.is_busy() => Ok(()),
-            result => result,
+    /// Retry pending managed copies, keeping failed jobs for a later attempt.
+    /// Use the same validation as startup recovery, one file per writer lease.
+    pub fn cleanup_attachments(&mut self) -> Cleanup {
+        match retire::retry(&mut self.db) {
+            Ok(true) => Cleanup::Complete,
+            Ok(false) | Err(_) => Cleanup::Pending,
         }
     }
 

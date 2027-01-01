@@ -17,7 +17,7 @@ use gpui_kit::{
 use reference_domain::{Label, LabelKind};
 
 use super::{ACCENT, ERROR, INK, LINE, PAPER, TINT, caption};
-use crate::ui::{LibraryView, label, worker::Scope};
+use crate::ui::{LibraryView, label, layout::Side, worker::Scope};
 
 fn action(name: &'static str, icon: IconName) -> Button {
     Button::new(name)
@@ -102,59 +102,76 @@ impl LibraryView {
     }
 
     fn label_section(&self, kind: LabelKind, cx: &Context<Self>) -> Div {
-        let (title, new, empty) = match kind {
-            LabelKind::Collection => ("collections", "add-collection", "no-collections"),
-            LabelKind::Tag => ("tags", "add-tag", "no-tags"),
-        };
         let panel = &self.classification;
+        let (title, new, empty, group) = match kind {
+            LabelKind::Collection => (
+                "collections",
+                "add-collection",
+                "no-collections",
+                panel.collections,
+            ),
+            LabelKind::Tag => ("tags", "add-tag", "no-tags", panel.tags),
+        };
         let mut entries = panel
             .labels
             .iter()
             .filter(|item| item.kind == kind)
             .peekable();
-        v_flex()
-            .gap_1()
-            .flex_none()
-            .child(
-                h_flex()
-                    .id(title)
-                    .justify_between()
-                    .px_1()
-                    .child(caption(title).font_weight(FontWeight::SEMIBOLD))
-                    .when(!self.query.in_trash(), |header| {
-                        header.child(
-                            action(new, IconName::Plus)
-                                .disabled(panel.busy() || panel.form.is_some() || self.unavailable)
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.open_label_form(kind, None, window, cx)
-                                })),
-                        )
-                    })
-                    .context_menu(Entry::Section(kind).popup(cx))
-                    .occlude(true),
-            )
-            .when(entries.peek().is_none(), |section| {
-                section.child(caption(empty).pl_2().py_2())
-            })
-            .children(entries.map(|item| self.label_row(item, cx)))
+        let active = !group.is_open()
+            && entries
+                .clone()
+                .any(|item| self.query.scope == Scope::Label(item.id));
+        let section = v_flex().gap_1().flex_none().child(
+            h_flex()
+                .id(("label-section", kind as usize))
+                .justify_between()
+                .px_1()
+                .child(
+                    group
+                        .header(title, label(title))
+                        .flex_1()
+                        .when(active, |b| b.bg(rgb(TINT)).text_color(rgb(ACCENT)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.classification.group_mut(kind).toggle();
+                            cx.notify();
+                        })),
+                )
+                .when(!self.query.in_trash(), |header| {
+                    header.child(
+                        action(new, IconName::Plus)
+                            .disabled(panel.busy() || panel.form.is_some() || self.unavailable)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.open_label_form(kind, None, window, cx)
+                            })),
+                    )
+                })
+                .context_menu(Entry::Section(kind).popup(cx))
+                .occlude(true),
+        );
+        if !group.is_open() {
+            return section;
+        }
+        if entries.peek().is_none() {
+            return section.child(caption(empty).pl_2().py_2());
+        }
+        section.children(entries.map(|item| self.label_row(item, cx)))
     }
 
     fn label_controls(&self, cx: &Context<Self>) -> Div {
         let panel = &self.classification;
         let count = panel.selection.checked.len();
-        let controls = v_flex()
-            .gap_2()
-            .p_4()
-            .border_t_1()
-            .border_color(rgb(LINE))
-            .flex_shrink_0()
-            .when_some(panel.feedback, |bar, feedback| {
-                let (message, color) = match feedback {
-                    Ok(key) => (key, ACCENT),
-                    Err(key) => (key, ERROR),
-                };
-                bar.child(caption(message).text_color(rgb(color)))
-            });
+        let controls =
+            v_flex()
+                .gap_2()
+                .flex_1()
+                .min_w_0()
+                .when_some(panel.feedback, |bar, feedback| {
+                    let (message, color) = match feedback {
+                        Ok(key) => (key, ACCENT),
+                        Err(key) => (key, ERROR),
+                    };
+                    bar.child(caption(message).text_color(rgb(color)))
+                });
         if let Some(form) = &panel.form {
             let title = match (panel.renaming(), form.kind) {
                 (true, _) => "rename",
@@ -278,7 +295,7 @@ impl LibraryView {
             .occlude(true)
     }
 
-    fn sidebar_rail(&self, cx: &Context<Self>) -> Div {
+    fn sidebar_rail(&self, window: &gpui::Window, cx: &Context<Self>) -> Div {
         let labels = self.classification.labels.iter();
         v_flex()
             .h_full()
@@ -288,7 +305,8 @@ impl LibraryView {
             .bg(rgb(PAPER))
             .border_r_1()
             .border_color(rgb(LINE))
-            .py_3()
+            .pt_3()
+            .pb_2()
             .gap_2()
             .children(
                 [
@@ -350,11 +368,12 @@ impl LibraryView {
                     .disabled(self.unavailable)
                     .on_click(cx.listener(|this, _, _, cx| this.open_research(cx))),
             )
+            .child(self.pane_toggle(Side::Left, window, cx))
     }
 
     pub(super) fn sidebar(&self, window: &gpui::Window, cx: &Context<Self>) -> Div {
         if !self.sidebar_visible(window) {
-            return self.sidebar_rail(cx);
+            return self.sidebar_rail(window, cx);
         }
         v_flex()
             .h_full()
@@ -421,6 +440,16 @@ impl LibraryView {
                             })),
                     ),
             )
-            .child(self.label_controls(cx))
+            .child(
+                h_flex()
+                    .flex_none()
+                    .items_end()
+                    .border_t_1()
+                    .border_color(rgb(LINE))
+                    .p_2()
+                    .gap_1()
+                    .child(self.pane_toggle(Side::Left, window, cx))
+                    .child(self.label_controls(cx)),
+            )
     }
 }

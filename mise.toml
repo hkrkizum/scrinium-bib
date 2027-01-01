@@ -76,6 +76,46 @@ run         = "cargo run --locked --release -p reference-cli -- benchmark"
 description = "Measure citation previews on 100,000 synthetic references"
 run         = "cargo run --locked --manifest-path crates/scrinium-bib/Cargo.toml --features library --example citation_performance"
 
+[tasks."perf:quick"]
+description = "Verify four lifecycle cycles each on three private desktops"
+run         = "python3 -B tests/performance/run.py quick"
+
+[tasks."perf:lifecycle"]
+description = "Check owned subscriptions, tasks and subprocesses after closing"
+run         = "python3 -B tests/performance/run.py lifecycle"
+
+[tasks."perf:memory"]
+description = "Observe 16 close cycles and a final 60 second idle period per screen"
+run         = "python3 -B tests/performance/run.py memory"
+
+[tasks."perf:standard"]
+description = "Run the memory suite, searches, projections and citations serially"
+run         = "python3 -B tests/performance/run.py standard"
+
+[tasks."perf:allocation"]
+description = "Profile allocations in an isolated synthetic CLI workload"
+run         = "python3 -B tests/performance/run.py allocation"
+
+[tasks."perf:stress"]
+description = "Exercise interrupted imports, recovery and bounded workers"
+run         = "python3 -B tests/performance/run.py stress"
+
+[tasks."perf:soak"]
+description = "Observe one desktop session continuously for two hours"
+run         = "python3 -B tests/performance/run.py soak"
+
+[tasks."perf:weekly"]
+description = "Run stress, allocation and soak suites in order"
+run         = "python3 -B tests/performance/run.py weekly"
+
+[tasks."perf:diagnose"]
+description = "Compare idle and 32 cycles for SCRINIUM_PERF_CASE, then profile allocation"
+run         = "python3 -B tests/performance/run.py diagnose"
+
+[tasks."perf:report"]
+description = "Validate and summarize the most recent local performance run"
+run         = "python3 -B tests/performance/run.py report"
+
 [tasks."library:e2e"]
 depends = ["library:build"]
 description = "Exercise two private desktops (SCRINIUM_E2E_JOBS=1 for serial execution)"
@@ -332,6 +372,11 @@ description = "Test CI scope selection, documentation links and sample files"
 hide = true
 run = [
   "python3 -B tests/test_ci_scope.py",
+  "python3 -B tests/test_ci_performance.py",
+  "python3 -B tests/test_performance.py",
+  "python3 -B tests/test_perf_driver.py",
+  "python3 -B tests/test_desktop_metrics.py",
+  "python3 -B tests/test_word_memory.py",
   "python3 -B tests/test_windows_startup.py",
   "python3 -B tests/test_ci_release.py",
   "python3 -B tests/test_release_version.py",

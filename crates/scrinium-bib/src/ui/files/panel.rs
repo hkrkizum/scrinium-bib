@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use super::{Attachment, AttachmentRole};
 use crate::ui::theme::rgb;
 use gpui::{
     Context, Div, Entity, EventEmitter, ExternalPaths, FontWeight, PathPromptOptions, Window, div,
@@ -16,10 +17,9 @@ use gpui_kit::component::{
     v_flex,
 };
 use reference_domain::ReferenceId;
-use reference_storage::{Attachment, AttachmentRole};
 
 use crate::ui::files::{
-    Action, can_open, default_role, mode_name, open_files, role_name, run_configured, text,
+    Action, can_open, default_role, execute, mode_name, open_files, role_name, text,
 };
 
 fn pasted_path(value: &str) -> Option<PathBuf> {
@@ -78,16 +78,7 @@ impl AttachmentPanel {
         if writing.is_some() {
             cx.emit(AttachmentsChanged::Started);
         }
-        let task = cx.background_spawn(async move {
-            // A panel can outlive a settings dialog. Read the library rule at
-            // submission, including for a drop or a manually pasted path.
-            let settings = if matches!(action, Action::AttachPdf(_)) {
-                crate::config::library(&db)?
-            } else {
-                crate::config::LibraryConfig::default()
-            };
-            run_configured(&db, Some(id), action, &settings)
-        });
+        let task = cx.background_spawn(async move { execute(&db, Some(id), action) });
         cx.spawn(async move |view, cx| {
             let result = task.await;
             // Ignore completed reads for panels that have already been dismissed.

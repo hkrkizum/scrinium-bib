@@ -190,3 +190,28 @@ fn extraction_splitter_is_relative_to_its_own_tab_group() {
     };
     assert_eq!(popup.fields(365.), Some(365.));
 }
+
+#[test]
+fn research_sidebar_remembers_sections_across_resizing_and_editing() {
+    let wide = ResearchPane {
+        origin: 805.,
+        width: 795.,
+    };
+    let narrow = ResearchPane {
+        width: 440.,
+        ..wide
+    };
+    let mut nav = ResearchSidebar::default();
+    assert_eq!(nav.layout(wide, true), Some(Navigation::Sidebar));
+    assert_eq!(nav.layout(narrow, true), Some(Navigation::Toolbar));
+    nav.projects.toggle();
+    nav.panel.toggle();
+    assert_eq!(nav.layout(wide, false), Some(Navigation::Rail));
+    assert_eq!(nav.layout(narrow, true), Some(Navigation::IconBar));
+    assert_eq!(nav.layout(narrow, false), None);
+    nav.panel.toggle();
+    assert_eq!(nav.layout(wide, false), Some(Navigation::Sidebar));
+    assert!(!nav.projects.is_open());
+    assert!(nav.tools.is_open());
+    assert!(ResearchSidebar::default().projects.is_open());
+}

@@ -70,6 +70,62 @@ pub fn field_value(original: &str, display: &str) -> String {
     }
 }
 
+/// Editable text for one row, including values temporarily hidden by a type switch.
+#[derive(Clone, Default)]
+pub struct AuthorDraft {
+    saved: bool,
+    /// Select the group name instead of the personal name.
+    pub organization: bool,
+    /// Family name as typed.
+    pub family: String,
+    /// Given name as typed.
+    pub given: String,
+    /// Organization name as typed.
+    pub group: String,
+}
+
+impl From<Option<Author>> for AuthorDraft {
+    fn from(author: Option<Author>) -> Self {
+        match author {
+            Some(Author::Person { family, given }) => Self {
+                saved: true,
+                family,
+                given,
+                ..Self::default()
+            },
+            Some(Author::Organization(group)) => Self {
+                saved: true,
+                organization: true,
+                group,
+                ..Self::default()
+            },
+            None => Self::default(),
+        }
+    }
+}
+
+impl AuthorDraft {
+    /// A type switch must not silently discard a saved author or hidden input.
+    pub fn checked(self) -> Result<Option<Author>, FormError> {
+        let Self {
+            saved,
+            organization,
+            family,
+            given,
+            group,
+        } = self;
+        let (author, hidden) = if organization {
+            (
+                Author::Organization(group),
+                !family.trim().is_empty() || !given.trim().is_empty(),
+            )
+        } else {
+            (Author::Person { family, given }, !group.trim().is_empty())
+        };
+        checked_author(author, saved || hidden)
+    }
+}
+
 /// A saved author must be explicitly removed rather than lost on a type switch.
 pub fn checked_author(author: Author, required: bool) -> Result<Option<Author>, FormError> {
     let empty = match &author {
@@ -112,7 +168,7 @@ pub fn link_saved_authors(
 impl Draft {
     /// Preserve the original fields and omit blank optional values.
     pub fn parse(&self) -> Result<(String, Bibliography), FormError> {
-        if self.title.trim().is_empty() {
+        if !reference_domain::valid_title(&self.title) {
             return Err(FormError::Title);
         }
         // Only an empty field requests automatic naming on registration.
@@ -152,6 +208,62 @@ mod tests {
         assert_eq!(display, "First Second Edition");
         assert_eq!(field_value(raw, &display), raw);
         assert_eq!(field_value(raw, "Edited"), "Edited");
+    }
+
+    #[test]
+    fn inactive_text_is_preserved_and_requires_a_replacement() -> Result<(), FormError> {
+        let mut row = AuthorDraft::from(None);
+        row.family = "First\nFamily".into();
+        row.given = "Given".into();
+        row.organization = true;
+        assert_eq!(row.clone().checked(), Err(FormError::Author));
+        row.group = "Institute".into();
+        assert_eq!(
+            row.clone().checked()?,
+            Some(Author::Organization("Institute".into()))
+        );
+        row.organization = false;
+        assert_eq!(
+            row.clone().checked()?,
+            Some(Author::Person {
+                family: "First\nFamily".into(),
+                given: "Given".into()
+            })
+        );
+        row.family.clear();
+        row.given.clear();
+        assert_eq!(row.clone().checked(), Err(FormError::Author));
+        row.group.clear();
+        assert_eq!(row.checked()?, None);
+        Ok(())
+    }
+
+    #[test]
+    fn untouched_authors_keep_their_kind_and_order_without_active_inputs() -> Result<(), FormError>
+    {
+        let authors: Vec<_> = (0..100)
+            .map(|i| {
+                if i % 2 == 0 {
+                    Author::Organization(format!("Group {i}"))
+                } else {
+                    Author::Person {
+                        family: format!("Family {i}"),
+                        given: String::new(),
+                    }
+                }
+            })
+            .collect();
+        let mut rows: Vec<_> = authors
+            .iter()
+            .cloned()
+            .map(|a| AuthorDraft::from(Some(a)))
+            .collect();
+        for (row, author) in rows.iter().zip(authors) {
+            assert_eq!(row.clone().checked()?, Some(author));
+        }
+        rows[0].group.clear();
+        assert_eq!(rows[0].clone().checked(), Err(FormError::Author));
+        Ok(())
     }
 
     #[test]

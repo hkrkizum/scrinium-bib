@@ -13,6 +13,8 @@ mod commands;
 use crate::services::research::samples as document_samples;
 use scrinium_model::{form, pagination, selection};
 mod dock;
+mod window;
+use self::window::{brand_image, window_options};
 mod duplicates;
 mod editor_settings;
 mod feedback;
@@ -100,45 +102,73 @@ impl TextField {
     }
 }
 
+enum AuthorInputs {
+    Person(TextField, TextField),
+    Group(TextField),
+}
+
 struct AuthorFields {
-    saved: bool,
-    organization: bool,
-    family: TextField,
-    given: TextField,
-    group: TextField,
+    draft: form::AuthorDraft,
+    inputs: Option<AuthorInputs>,
 }
 
 impl AuthorFields {
-    fn new(author: Option<Author>, window: &mut Window, cx: &mut Context<LibraryView>) -> Self {
-        let saved = author.is_some();
-        let organization = matches!(author, Some(Author::Organization(_)));
-        let (family, given, group) = match author {
-            Some(Author::Person { family, given }) => (family, given, String::new()),
-            Some(Author::Organization(name)) => (String::new(), String::new(), name),
-            None => Default::default(),
-        };
+    fn new(author: Option<Author>) -> Self {
         Self {
-            organization,
-            saved,
-            family: TextField::new("family", family, window, cx),
-            given: TextField::new("given", given, window, cx),
-            group: TextField::new("organization", group, window, cx),
+            draft: author.into(),
+            inputs: None,
         }
     }
 
+    fn open(&mut self, window: &mut Window, cx: &mut Context<LibraryView>) {
+        use std::mem::take;
+        let draft = &mut self.draft;
+        self.inputs.get_or_insert_with(|| {
+            if draft.organization {
+                AuthorInputs::Group(TextField::new(
+                    "organization",
+                    take(&mut draft.group),
+                    window,
+                    cx,
+                ))
+            } else {
+                AuthorInputs::Person(
+                    TextField::new("family", take(&mut draft.family), window, cx),
+                    TextField::new("given", take(&mut draft.given), window, cx),
+                )
+            }
+        });
+    }
+
+    fn snapshot(&self, cx: &App) -> form::AuthorDraft {
+        let mut draft = self.draft.clone();
+        match &self.inputs {
+            Some(AuthorInputs::Person(family, given)) => {
+                draft.family = family.value(cx);
+                draft.given = given.value(cx);
+            }
+            Some(AuthorInputs::Group(group)) => draft.group = group.value(cx),
+            None => {}
+        }
+        draft
+    }
+
+    fn close(&mut self, cx: &App) {
+        self.draft = self.snapshot(cx);
+        self.inputs = None;
+    }
+
     fn author(&self, cx: &App) -> Result<Option<Author>, FormError> {
-        let family = self.family.value(cx);
-        let given = self.given.value(cx);
-        let group = self.group.value(cx);
-        let (author, hidden) = if self.organization {
-            (
-                Author::Organization(group),
-                !family.trim().is_empty() || !given.trim().is_empty(),
-            )
-        } else {
-            (Author::Person { family, given }, !group.trim().is_empty())
-        };
-        form::checked_author(author, self.saved || hidden)
+        self.snapshot(cx).checked()
+    }
+
+    fn composing(&self, cx: &App) -> bool {
+        let active = |field: &TextField| field.input.read(cx).is_composing();
+        match &self.inputs {
+            Some(AuthorInputs::Person(family, given)) => active(family) || active(given),
+            Some(AuthorInputs::Group(group)) => active(group),
+            None => false,
+        }
     }
 }
 
@@ -168,13 +198,17 @@ impl Editor {
         cx: &mut Context<LibraryView>,
     ) -> Self {
         let kind = draft.kind.unwrap_or(ReferenceKind::JournalArticle);
+        let mut collapsed = std::collections::HashSet::new();
+        if draft.authors.len() >= 10 {
+            collapsed.insert(inspector::Section::Authors);
+        }
         let authors = if draft.authors.is_empty() {
-            vec![AuthorFields::new(None, window, cx)]
+            vec![AuthorFields::new(None)]
         } else {
             draft
                 .authors
                 .into_iter()
-                .map(|author| AuthorFields::new(Some(author), window, cx))
+                .map(|author| AuthorFields::new(Some(author)))
                 .collect()
         };
         Self {
@@ -185,7 +219,7 @@ impl Editor {
             key: TextField::new("key-auto", draft.key, window, cx),
             year: TextField::new("2024", draft.year, window, cx),
             authors,
-            collapsed: Default::default(),
+            collapsed,
             container: TextField::new("", draft.container_title, window, cx),
             doi: TextField::new("10.1234/example", draft.doi, window, cx),
             pmid: TextField::new("12345678", draft.pmid, window, cx),
@@ -202,6 +236,25 @@ impl Editor {
             }),
             message: None,
             saving: false,
+        }
+    }
+
+    fn sync_author_inputs(&mut self, window: &mut Window, cx: &mut Context<LibraryView>) {
+        let closed = self.collapsed.contains(&inspector::Section::Authors);
+        // All rows follow the same section. Avoid scanning on every frame.
+        if self
+            .authors
+            .first()
+            .is_none_or(|row| row.inputs.is_none() == closed)
+        {
+            return;
+        }
+        for row in &mut self.authors {
+            if closed {
+                row.close(cx);
+            } else {
+                row.open(window, cx);
+            }
         }
     }
 
@@ -270,11 +323,7 @@ impl Editor {
         .any(composing)
             || self.abstract_text.read(cx).is_composing()
             || self.metadata.composing(cx)
-            || self.authors.iter().any(|row| {
-                [&row.family, &row.given, &row.group]
-                    .into_iter()
-                    .any(composing)
-            })
+            || self.authors.iter().any(|row| row.composing(cx))
     }
 }
 
@@ -283,6 +332,8 @@ struct EditSession {
     original: Reference,
     registration: Editor,
 }
+
+const NARROW_WIDTH: f32 = 1110.;
 
 struct LibraryView {
     shortcuts: commands::Shortcuts,
@@ -310,6 +361,7 @@ struct LibraryView {
     results: table::Table,
     feedback: Option<feedback::Flash>,
     layout: layout::Layout,
+    keyboard_scope: gpui::FocusHandle,
     list_focus: gpui::FocusHandle,
     selected: Option<ReferenceId>,
     search_error: Option<Failure>,
@@ -326,6 +378,22 @@ impl LibraryView {
     ) -> Self {
         let (prefs, editor_settings, layout) =
             config::Preferences::read_or_warn(&database, window, cx);
+        let attachments = config::changes::watch_attachments(&database);
+        let listener = cx.spawn(async move |view, cx| {
+            while attachments.recv().await.is_ok() {
+                if view
+                    .update(cx, |this, cx| {
+                        this.attachments = None;
+                        this.reload_in_place(cx);
+                        this.sync_attachments(cx);
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        });
+        cx.on_release(move |_, _| drop(listener)).detach();
         let field = prefs.app.search();
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(label(field.labels().1)));
         // Enter is only a search shortcut. Registration requires the save button.
@@ -390,10 +458,7 @@ impl LibraryView {
                     // The style manager never writes references or changes a search.
                     if this.style_session.closed(id) {
                         cx.notify();
-                        return;
                     }
-                    // Imports and file changes use separate database connections.
-                    this.refresh_library(cx);
                 });
                 return;
             }
@@ -450,6 +515,7 @@ impl LibraryView {
             },
             prefs,
             layout,
+            keyboard_scope: cx.focus_handle(),
             list_focus: cx.focus_handle().tab_stop(true),
             selected: None,
             search_error: None,
@@ -466,7 +532,6 @@ impl LibraryView {
     }
 
     fn refresh_library(&mut self, cx: &mut Context<Self>) {
-        config::changes::changed(&self.database);
         self.attachments = None;
         self.reload_in_place(cx);
         self.sync_attachments(cx);
@@ -481,6 +546,7 @@ impl LibraryView {
     }
 
     fn request_index(&mut self, offset: u32, reordered: bool, cx: &mut Context<Self>) {
+        crate::widgets::dismiss::trace("request");
         self.classification.selection.cancel_delete();
         self.results.restart(&mut self.query.generation, reordered);
         self.query.offset = offset;
@@ -489,7 +555,7 @@ impl LibraryView {
         self.inspector.refresh(self.selected, self.edit_id());
         self.results.notice = None;
         self.feedback = None;
-        self.results.rows.clear();
+        self.results.window = Default::default();
         self.search_error = self.send(Command::Index(self.query.clone())).err();
         if self.search_error.is_some() {
             self.results.reordering = false;
@@ -523,11 +589,6 @@ impl LibraryView {
                 files::AttachmentsChanged::Finished(saved) => {
                     this.copying = this.copying.saturating_sub(1);
                     if *saved {
-                        config::changes::changed(&this.database);
-                        schedule_index(
-                            &this.database,
-                            crate::services::semantic::jobs::Change::Attachment(id),
-                        );
                         this.reload_in_place(cx);
                     } else {
                         this.results.notice = Some("attachment-failure");
@@ -578,7 +639,7 @@ impl LibraryView {
     }
 
     fn narrow(&self, window: &Window) -> bool {
-        self.available_width(window) < px(1110.)
+        self.available_width(window) < px(NARROW_WIDTH)
     }
 
     fn shortcut(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -829,11 +890,6 @@ impl LibraryView {
         let resume = self.finished_save(&event);
         match event {
             Event::Registered(Ok(id)) | Event::Edited(Ok(id)) => {
-                schedule_index(
-                    &self.database,
-                    crate::services::semantic::jobs::Change::Paper(id),
-                );
-                config::changes::changed(&self.database);
                 let message = if self.editing.is_some() {
                     "edited"
                 } else {
@@ -937,11 +993,16 @@ impl LibraryView {
                 result,
             } if generation == self.query.generation => {
                 self.results.pending = false;
-                if let Ok(rows) = result {
-                    if !self.results.wanted(start, rows.len()) {
+                if let Ok(chunk) = result {
+                    let Some(target) = self.results.wanted(start, chunk.rows.len()) else {
                         self.fetch_visible(cx);
                         return;
+                    };
+                    if !self.results.window.merge(&self.results.ids, target, chunk) {
+                        self.reload_in_place(cx);
+                        return;
                     }
+                    let rows = self.results.window.rows();
                     let links = rows
                         .iter()
                         .flat_map(|row| row.labels.iter().map(move |&label| (row.id, label)))
@@ -952,8 +1013,6 @@ impl LibraryView {
                         links,
                         trash,
                     );
-                    self.results.start = start;
-                    self.results.rows = rows;
                     self.fetch_visible(cx);
                 } else {
                     self.search_error = result.err();
@@ -1098,7 +1157,9 @@ fn open_library(path: PathBuf, cx: &mut App) {
     let opening = gpui_kit::open_window(options, cx, move |window, cx| {
         window.set_window_title(&format!("Scrinium Bib - {}", path.display()));
         let library = cx.new(|cx| LibraryView::new(path, worker, events, window, cx));
-        dock::main(library, window, cx)
+        let bars = view::workspace_bars(&library, cx);
+        let split = library.read(cx).split.clone();
+        dock::main(library.into(), split, bars, window, cx)
     });
     cx.spawn(async move |_| {
         if opening.await.is_err() {
@@ -1183,73 +1244,4 @@ pub(super) fn run() {
     }
 }
 
-fn brand_image() -> std::sync::Arc<gpui::Image> {
-    use std::sync::{Arc, OnceLock};
-    static IMAGE: OnceLock<Arc<gpui::Image>> = OnceLock::new();
-    IMAGE
-        .get_or_init(|| {
-            let png = include_bytes!("../../../../assets/scrinium-bib.png");
-            Arc::new(gpui::Image::from_bytes(
-                gpui::ImageFormat::Png,
-                png.to_vec(),
-            ))
-        })
-        .clone()
-}
-
-fn window_options() -> WindowOptions {
-    WindowOptions {
-        app_id: Some("scrinium-bib".into()),
-        #[cfg(target_os = "linux")]
-        icon: application_icon(),
-        ..WindowOptions::default()
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn application_icon() -> Option<std::sync::Arc<image::RgbaImage>> {
-    use std::sync::{Arc, OnceLock};
-    static ICON: OnceLock<Option<Arc<image::RgbaImage>>> = OnceLock::new();
-    ICON.get_or_init(|| {
-        match image::load_from_memory_with_format(&brand_image().bytes, image::ImageFormat::Png) {
-            Ok(img) => Some(Arc::new(img.into_rgba8())),
-            Err(error) => {
-                eprintln!("Application icon unavailable: {error}");
-                None
-            }
-        }
-    })
-    .clone()
-}
-
-#[test]
-#[cfg(target_os = "linux")]
-fn application_icon_is_shared_between_x11_windows() -> Result<(), &'static str> {
-    let one = window_options();
-    let icon = one.icon.ok_or("missing window icon")?;
-    assert_eq!(one.app_id.as_deref(), Some("scrinium-bib"));
-    assert_eq!(icon.dimensions(), (128, 128));
-    assert_eq!(icon.get_pixel(0, 0).0[3], 0);
-    assert!(std::sync::Arc::ptr_eq(
-        &icon,
-        &window_options().icon.ok_or("missing second icon")?
-    ));
-    Ok(())
-}
-
-fn decode_index(
-    bytes: &[u8],
-    stop: &std::sync::atomic::AtomicBool,
-) -> Result<Vec<String>, crate::services::semantic::pdf::Decode> {
-    use crate::services::semantic::pdf;
-    {
-        viewer::extract_pages(bytes, stop).map_err(|error| match error {
-            viewer::Failure::Locked => pdf::Decode::Locked,
-            viewer::Failure::Stopped => pdf::Decode::Stopped,
-            _ => pdf::Decode::Failed,
-        })
-    }
-}
-fn schedule_index(path: &std::path::Path, change: crate::services::semantic::jobs::Change) {
-    crate::services::semantic::jobs::enqueue(path, change, decode_index);
-}
+use crate::services::renderer::{decode_index, schedule_index};

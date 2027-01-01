@@ -19,6 +19,14 @@ fn needs_refresh(src: &PdfSource, force: bool) -> bool {
     src.sha256.is_some() && (force || matches!(src.state, PdfState::Pending | PdfState::Processing))
 }
 
+pub(super) fn interrupted(stop: &AtomicBool) -> Failure {
+    if stop.load(Ordering::Acquire) {
+        Failure::Stopped
+    } else {
+        Failure::Stale
+    }
+}
+
 fn index_file(
     db: &mut SqliteStore,
     src: &PdfSource,
@@ -30,10 +38,12 @@ fn index_file(
         return Ok(());
     }
     if src.state != PdfState::Ready {
-        db.index_pdf(src, PdfState::Processing, &[])
-            .map_err(|_| Failure::Stale)?;
+        db.index_pdf_while(src, PdfState::Processing, &[], stop)
+            .map_err(|_| interrupted(stop))?;
     }
-    let bytes = db.pdf_bytes(src).map_err(|_| Failure::Stale)?;
+    let bytes = db
+        .pdf_bytes_while(src, stop)
+        .map_err(|_| interrupted(stop))?;
     let decoded = decode(&bytes, stop);
     if stop.load(Ordering::Acquire) {
         return Err(Failure::Stopped);
@@ -44,8 +54,8 @@ fn index_file(
         Err(Decode::Failed) => (PdfState::Failed, vec![]),
         Err(Decode::Stopped) => return Err(Failure::Stopped),
     };
-    db.index_pdf(src, status, &pages)
-        .map_err(|_| Failure::Stale)
+    db.index_pdf_while(src, status, &pages, stop)
+        .map_err(|_| interrupted(stop))
 }
 
 pub(crate) fn refresh(
@@ -67,13 +77,42 @@ pub(crate) fn refresh(
             return Err(Failure::Stopped);
         }
         progress(i + 1, n, &file.name);
-        let src = db.pdf_source(file.id).map_err(|_| Failure::Stale)?;
+        let src = db
+            .pdf_source_while(file.id, stop)
+            .map_err(|_| interrupted(stop))?;
         if src.attachment != file {
             return Err(Failure::Stale);
         }
         index_file(&mut db, &src, force, stop, decode)?;
     }
     Ok(())
+}
+
+pub(super) type Refresh<'a> = dyn FnMut(usize, usize, &PdfSource) -> Result<bool, Failure> + 'a;
+
+pub(crate) fn refresher<'a>(
+    path: &'a Path,
+    force: bool,
+    stop: &'a AtomicBool,
+    mut progress: impl FnMut(usize, usize, &str) + 'a,
+    decode: Decoder,
+) -> impl FnMut(usize, usize, &PdfSource) -> Result<bool, Failure> + 'a {
+    let mut writer = None;
+    move |i, n, source| {
+        progress(i, n, &source.attachment.name);
+        if stop.load(Ordering::Acquire) {
+            return Err(Failure::Stopped);
+        }
+        if !needs_refresh(source, force) {
+            return Ok(false);
+        }
+        let db = match &mut writer {
+            Some(db) => db,
+            None => writer.insert(SqliteStore::open_existing(path)?),
+        };
+        index_file(db, source, force, stop, decode)?;
+        Ok(true)
+    }
 }
 
 /// A stable literal query does not open a writer or hash each PDF twice.
@@ -85,30 +124,20 @@ pub(crate) fn literal_with_refresh(
     term: &str,
     limit: usize,
     stop: &AtomicBool,
-    mut progress: impl FnMut(usize, usize, &str),
+    progress: impl FnMut(usize, usize, &str),
     decode: Decoder,
 ) -> Result<PdfMatches, Failure> {
     if stop.load(Ordering::Acquire) {
         return Err(Failure::Stopped);
     }
-    let mut writer = None;
     let db = SqliteStore::reader(path)?;
-    let result =
-        db.search_pdf_with_refresh::<Failure>(term, ids, limit, stop, |i, n, source| {
-            progress(i, n, &source.attachment.name);
-            if stop.load(Ordering::Acquire) {
-                return Err(Failure::Stopped);
-            }
-            if !needs_refresh(source, false) {
-                return Ok(false);
-            }
-            let db = match &mut writer {
-                Some(db) => db,
-                None => writer.insert(SqliteStore::open_existing(path)?),
-            };
-            index_file(db, source, false, stop, decode)?;
-            Ok(true)
-        })?;
+    let result = db.search_pdf_with_refresh(
+        term,
+        ids,
+        limit,
+        stop,
+        refresher(path, false, stop, progress, decode),
+    )?;
     sorted(result)
 }
 

@@ -4,12 +4,11 @@ mod contract;
 mod detail;
 mod editing;
 mod editor;
-mod feed;
+use crate::services::operations::styles::{feed, manuscript, model};
 mod files;
 pub(crate) mod journals;
 mod launcher;
-mod manuscript;
-mod model;
+
 mod preflight;
 mod quarto;
 pub(crate) use self::quarto::suggest_path;
@@ -32,7 +31,6 @@ use reference_citation::{
     output::Document,
 };
 use reference_domain::ReferenceId;
-use reference_storage::SqliteStore;
 use std::{path::PathBuf, time::Duration};
 
 use self::{
@@ -194,8 +192,13 @@ impl Manager {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(label("style-search")));
         let locator = cx.new(|cx| InputState::new(window, cx));
         let title = cx.new(|cx| InputState::new(window, cx).placeholder(label("style-title")));
-        cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify())
-            .detach();
+        cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.sidebar.catalog_scroll = Default::default();
+            }
+            cx.notify();
+        })
+        .detach();
         cx.subscribe(&locator, |this, input, event: &InputEvent, cx| {
             if !matches!(event, InputEvent::Change) || input.read(cx).is_composing() || this.busy {
                 return;
@@ -256,6 +259,7 @@ impl Manager {
             plan: None,
             review: 0,
             filters: Default::default(),
+            sidebar: Default::default(),
             runtime: Runtime {
                 main,
                 batch: None,
@@ -351,7 +355,7 @@ impl Manager {
             } else if sample {
                 samples(None).map_err(|_| label("styles-pick"))
             } else {
-                SqliteStore::read_selection(&db, &ids).map_err(|_| label("styles-pick"))
+                crate::services::research::records(&db, &ids).map_err(|_| label("styles-pick"))
             };
             let catalog = Catalog::open(catalog_dir());
             (
@@ -655,8 +659,12 @@ impl Manager {
         match action {
             Action::Papers => self.papers(window, cx),
             Action::Quarto => self.bibliography(window, cx),
-            Action::Filter(f) => self.filters = f,
+            Action::Filter(f) => {
+                self.filters = f;
+                self.sidebar.catalog_scroll = Default::default();
+            }
             Action::Reset => {
+                self.sidebar.catalog_scroll = Default::default();
                 self.filters = Default::default();
                 self.search
                     .update(cx, |input, cx| input.set_value("", window, cx));

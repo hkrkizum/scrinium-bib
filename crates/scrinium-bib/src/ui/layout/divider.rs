@@ -88,6 +88,7 @@ impl LibraryView {
             .small()
             .ghost()
             .icon(icon)
+            .aria_expanded(visible)
             .tooltip(label(key))
             .accessibility_label(label(key))
             .on_click(cx.listener(move |this, _, window, cx| {

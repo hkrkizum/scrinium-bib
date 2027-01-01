@@ -10,6 +10,9 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
+/// Maximum number of rows read or committed in one cache transaction.
+pub const BATCH_LIMIT: usize = 128;
+
 const ID: i32 = i32::from_be_bytes(*b"SVEC");
 const VERSION: i32 = 2;
 const CONTROL: &str = "CREATE TABLE control (
@@ -359,7 +362,7 @@ impl Cache {
         keys: &[(String, String)],
         dimension: usize,
     ) -> Result<Vec<Option<Vec<f32>>>> {
-        if keys.len() > 128 {
+        if keys.len() > BATCH_LIMIT {
             return Err(invalid());
         }
         let tx = self.db.transaction()?;
@@ -375,7 +378,7 @@ impl Cache {
     /// Commit one complete inference window. Validate and hash before locking.
     pub fn put_batch(&mut self, generation: &str, items: &[(&str, &str, &[f32])]) -> Result<()> {
         let dimension = items.first().ok_or_else(invalid)?.2.len();
-        if generation.trim().is_empty() || items.len() > 128 || dimension > 32768 {
+        if generation.trim().is_empty() || items.len() > BATCH_LIMIT || dimension > 32768 {
             return Err(invalid());
         }
         let mut payload = Vec::with_capacity(items.len());

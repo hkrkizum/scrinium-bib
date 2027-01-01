@@ -1,5 +1,9 @@
 //! Project-bound citation details. A manuscript cannot select a library or PDF path.
 use super::*;
+#[cfg(test)]
+use crate::services::operations::fixtures::SqliteStore;
+use crate::services::operations::sources::{Key, records};
+#[cfg(test)]
 use crate::services::publishing::projects::Project;
 use crate::ui::{
     files,
@@ -15,41 +19,17 @@ use gpui_kit::{
         h_flex, v_flex,
     },
 };
-use reference_domain::{Reference, ReferenceId};
-use reference_storage::SqliteStore;
-
-type Work = (String, ReferenceId);
-
-fn records(db: &Path, project: &Project, works: &[Work]) -> Option<Vec<Reference>> {
-    let identity = SqliteStore::word_identity(db).ok()?;
-    if works.is_empty() || project.word_identity.as_ref() != Some(&identity) {
-        return None;
-    }
-    let known = project
-        .ids
-        .iter()
-        .zip(&project.keys)
-        .collect::<std::collections::HashSet<_>>();
-    if works.iter().any(|(key, id)| !known.contains(&(id, key))) {
-        return None;
-    }
-    let ids = works.iter().map(|(_, id)| *id).collect::<Vec<_>>();
-    let found = SqliteStore::read_selection(db, &ids).ok()?;
-    for (work, (key, id)) in found.iter().zip(works) {
-        if work.id != *id || work.citation_key.publication() != project.source_key(key) {
-            return None;
-        }
-    }
-    Some(found)
-}
+use reference_domain::Reference;
+#[cfg(test)]
+use reference_domain::ReferenceId;
 
 struct Selection {
     target: Target,
-    works: Vec<Work>,
+    works: Vec<Key>,
 }
 
 impl Selection {
-    fn read(&self, works: &[Work]) -> Option<Vec<Reference>> {
+    fn read(&self, works: &[Key]) -> Option<Vec<Reference>> {
         records(self.target.database(), &self.target.current().ok()?, works)
     }
 }
@@ -82,7 +62,7 @@ impl Details {
     }
 
     /// Load the selected citation cluster off the UI thread.
-    pub(super) fn pick(&mut self, target: &Target, works: Vec<Work>, cx: &mut Context<Panel>) {
+    pub(super) fn pick(&mut self, target: &Target, works: Vec<Key>, cx: &mut Context<Panel>) {
         let selection = Arc::new(Selection {
             target: target.clone(),
             works,

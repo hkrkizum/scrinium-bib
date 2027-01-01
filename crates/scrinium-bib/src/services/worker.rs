@@ -6,7 +6,7 @@ use std::thread::{self, JoinHandle};
 use crate::contracts::{KeyCopy, ProjectCopy, PublishRequest};
 pub(crate) use crate::contracts::{Query, Scope, SearchField};
 use reference_application::{
-    EditError, LabelError, Library, ListIndex, ListRow, ListScope, RegistrationError, TrashEntry,
+    EditError, LabelError, Library, ListChunk, ListIndex, ListScope, RegistrationError, TrashEntry,
     TrashError,
 };
 use reference_domain::{Bibliography, Label, LabelId, LabelKind, Reference, ReferenceId};
@@ -136,7 +136,7 @@ pub(crate) enum Event<Publication = ()> {
     Rows {
         generation: u64,
         start: usize,
-        result: Result<Vec<ListRow>, Failure>,
+        result: Result<ListChunk, Failure>,
     },
     Detail {
         generation: u64,
@@ -226,6 +226,16 @@ impl Worker {
                         continue;
                     }
                     let committed = purge && matches!(event, Event::TrashChanged(Ok(())));
+                    use super::committed::Commit;
+                    match &event {
+                        Event::Registered(Ok(id)) | Event::Edited(Ok(id)) => {
+                            Commit::Paper(*id).announce(&path)
+                        }
+                        Event::LabelSaved(Ok(_))
+                        | Event::MembershipSet(Ok(()))
+                        | Event::TrashChanged(Ok(())) => Commit::Organization.announce(&path),
+                        _ => {}
+                    }
                     // Losing the window must not cancel queued writes.
                     let _ = events.try_send(event);
                     if committed && !events.is_closed() {
@@ -275,6 +285,7 @@ fn execute<P>(
                 .map_err(|error| match error {
                     RegistrationError::DuplicateCitationKey => Failure::DuplicateKey,
                     RegistrationError::InvalidCitationKey => Failure::InvalidKey,
+                    RegistrationError::InvalidTitle => Failure::InvalidTitle,
                     RegistrationError::Storage(error) => error.into(),
                 }),
         ),
@@ -316,9 +327,12 @@ fn execute<P>(
         Command::Restore(entries) => {
             Event::TrashChanged(library.restore(&entries).map_err(Failure::from))
         }
-        Command::DeletePermanently(entries) => {
-            Event::TrashChanged(library.delete_permanently(&entries).map_err(Failure::from))
-        }
+        Command::DeletePermanently(entries) => Event::TrashChanged(
+            library
+                .delete_permanently(&entries)
+                .map(|_| ())
+                .map_err(Failure::from),
+        ),
         Command::Index(query) => {
             let scope = match query.scope {
                 Scope::All => ListScope::Active(None),
@@ -340,7 +354,7 @@ fn execute<P>(
         } => Event::Rows {
             generation,
             start,
-            result: library.list_rows(&ids, trash).map_err(Failure::from),
+            result: library.versioned_rows(&ids, trash).map_err(Failure::from),
         },
         Command::Detail { generation, id } => Event::Detail {
             generation,
@@ -1146,11 +1160,13 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("library.sqlite");
         let (worker, events) = start_new(path.clone())?;
+        let changes = crate::config::changes::subscribe(&path);
         drop(events);
         for key in ["alpha", "beta"] {
             worker.send(register(key)).map_err(|_| "queue closed")?;
         }
         worker.shutdown().map_err(|_| "shutdown failed")?;
+        assert_eq!(changes.take().papers.len(), 2);
         let library = Library::new(SqliteStore::open(path)?);
         assert_eq!(library.list()?.len(), 2);
         Ok(())

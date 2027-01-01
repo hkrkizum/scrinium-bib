@@ -1,5 +1,5 @@
 //! Templates name new works and visible PDF labels. They are never file paths.
-use crate::library::{Library, ReferenceStore, RegistrationError};
+use crate::library::{Library, ReferenceRegistration, RegistrationError};
 use reference_domain::{Author, Bibliography, Reference, ReferenceId};
 use sha2::{Digest, Sha256};
 use unicode_normalization::UnicodeNormalization;
@@ -120,12 +120,15 @@ pub fn label_stem(template: &str, work: &Bibliography) -> Option<String> {
 }
 
 /// The local reservation may need a suffix. Labels may repeat without one.
-pub fn register_labeled<S: ReferenceStore>(
+pub fn register_labeled<S: ReferenceRegistration>(
     library: &mut Library<S>,
     label: &str,
     work: &Bibliography,
     template: &str,
 ) -> Result<ReferenceId, RegistrationError<S::Error>> {
+    if !work.has_title() {
+        return Err(RegistrationError::InvalidTitle);
+    }
     if !reference_domain::valid_citation_label(label) {
         return Err(RegistrationError::InvalidCitationKey);
     }
@@ -141,7 +144,7 @@ pub fn register_labeled<S: ReferenceStore>(
             .with_label(Some(label.clone()));
         if let Some(id) = library
             .0
-            .insert(&key, work)
+            .insert_reference(&key, work)
             .map_err(RegistrationError::Storage)?
         {
             return Ok(id);
@@ -194,7 +197,7 @@ pub fn candidate(stem: &str, separator: char, number: u64) -> String {
 
 /// Register an explicit key exactly as supplied. For an empty key, reserve a
 /// generated candidate using the same atomic insertion as a manual key.
-pub fn register<S: ReferenceStore>(
+pub fn register<S: ReferenceRegistration>(
     library: &mut Library<S>,
     key: &str,
     work: &Bibliography,

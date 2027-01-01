@@ -184,6 +184,14 @@ impl LibraryView {
         }
     }
 
+    pub(crate) fn reveal_search_results(&mut self, window: &Window, cx: &mut Context<Self>) {
+        crate::ui::dock::activate(cx.entity_id(), cx);
+        if self.narrow(window) {
+            self.show_editor = false;
+            self.layout.show_list();
+        }
+    }
+
     pub(crate) fn execute(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         use super::Action::*;
         self.cancel_chord(cx);
@@ -197,12 +205,13 @@ impl LibraryView {
             cx.notify();
             return;
         }
+        // A palette opened from the global toolbar can target a hidden list.
+        if matches!(action, Sort | New | Edit | Save) {
+            crate::ui::dock::activate(cx.entity_id(), cx);
+        }
         match action {
             Find => {
-                if self.narrow(window) {
-                    self.show_editor = false;
-                    self.layout.show_list();
-                }
+                self.reveal_search_results(window, cx);
                 self.search.update(cx, |field, cx| {
                     field.focus(window, cx);
                     field.select_all(window, cx);

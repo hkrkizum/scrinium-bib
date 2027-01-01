@@ -1,6 +1,6 @@
 //! Read the exact documents displayed by the caller. Never infer a graph
 //! edge from a feature vector, or mix lexical and trained representations.
-use super::{brief, cached_features};
+use super::{brief, index::cached_features_while};
 use reference_domain::{
     ReferenceId,
     analysis::{self, Label, Point},
@@ -9,12 +9,14 @@ use reference_domain::{
 use reference_storage::SqliteStore;
 use std::{collections::HashMap, path::Path};
 
+#[derive(PartialEq, Eq)]
 pub(crate) enum Job {
     Graph(Vec<(ReferenceId, ReferenceId, String)>),
     Plot { labels: Vec<Label>, groups: usize },
     Pairs,
 }
 
+#[derive(Clone)]
 pub(crate) enum Space {
     Lexical,
     Model(String),
@@ -25,7 +27,7 @@ pub(crate) enum Output {
     Graph(Network),
     Plot {
         space: Space,
-        points: Vec<Point>,
+        points: std::sync::Arc<[Point]>,
     },
     Pairs {
         space: Space,
@@ -34,20 +36,42 @@ pub(crate) enum Output {
     },
 }
 
+#[cfg(test)]
 pub(crate) fn compute(
     path: &Path,
     ids: &[ReferenceId],
     job: Job,
     lexical: bool,
 ) -> Result<Output, String> {
-    let papers = SqliteStore::read_selection(path, ids).map_err(|e| e.to_string())?;
+    compute_while(path, ids, &job, lexical, &|| false)
+}
+
+pub(crate) fn compute_while(
+    path: &Path,
+    ids: &[ReferenceId],
+    job: &Job,
+    lexical: bool,
+    stopped: &dyn Fn() -> bool,
+) -> Result<Output, String> {
+    let reader = SqliteStore::reader(path).map_err(|e| e.to_string())?;
+    let mut papers = Vec::with_capacity(ids.len());
+    for block in ids.chunks(reference_storage::vectors::BATCH_LIMIT) {
+        if stopped() {
+            return Err("Stopped".into());
+        }
+        papers.extend(
+            reader
+                .selected_references(block)
+                .map_err(|e| e.to_string())?,
+        );
+    }
     if let Job::Graph(links) = job {
-        return Ok(Output::Graph(relations::network(&papers, &links)));
+        return Ok(Output::Graph(relations::network(&papers, links)));
     }
     let cached = if lexical {
         Ok(None)
     } else {
-        cached_features(path, &papers)
+        cached_features_while(path, &papers, stopped)
     };
     let (space, rows) = match cached {
         Ok(Some(features)) => (Space::Model(features.label), features.rows),
@@ -58,12 +82,19 @@ pub(crate) fn compute(
             } else {
                 Space::Lexical
             };
-            (source, analysis::tfidf(&texts))
+            (
+                source,
+                analysis::tfidf_while(&texts, stopped).ok_or("Stopped")?,
+            )
         }
     };
     if let Job::Plot { labels, groups } = job {
-        let points = analysis::analyze(&rows, &labels, groups).ok_or("Invalid analysis input")?;
-        Ok(Output::Plot { space, points })
+        let points = analysis::analyze_while(&rows, labels, *groups, stopped)
+            .ok_or("Invalid analysis input")?;
+        Ok(Output::Plot {
+            space,
+            points: points.into(),
+        })
     } else {
         let candidates = reference_application::identifiers::duplicates(&papers, Some(&rows));
         let identifiers = papers

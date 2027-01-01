@@ -1,10 +1,12 @@
 //! Research use cases own their connections. The UI only receives owned results.
+pub(crate) mod analysis;
 pub(crate) mod catalog;
 mod commands;
 #[cfg(test)]
 pub(crate) use self::commands::candidates;
 pub(crate) use self::commands::{CellWriter, execute};
 pub(crate) mod finding;
+pub(crate) mod models;
 pub(crate) mod notes;
 pub(crate) mod pages;
 #[cfg(any(debug_assertions, test))]
@@ -134,30 +136,6 @@ pub(crate) fn scoped<T, E>(
     Ok(result)
 }
 
-use crate::services::semantic::atlas::{self, Job, Output};
-
-pub(crate) fn analyze(
-    path: &Path,
-    ids: &[ReferenceId],
-    job: Job,
-    lexical: bool,
-    scope: &ScopeStamp,
-) -> Result<(Output, ModelSelection), Failure> {
-    scoped(
-        path,
-        Some(scope),
-        |e| e,
-        || {
-            // Graphs are derived from explicit links and citations alone.
-            let lexical = lexical || matches!(&job, Job::Graph(_));
-            let model = ModelSelection::capture(path, lexical)?;
-            let result = atlas::compute(path, ids, job, lexical).map_err(|_| Failure::Storage)?;
-            model.verify(path)?;
-            Ok((result, model))
-        },
-    )
-}
-
 pub(crate) fn replacement_pages(
     path: &Path,
     edit: &crate::contracts::research::CellEdit,
@@ -198,11 +176,23 @@ mod tests {
                 &[],
             )?
             .id;
-        let scope = ScopeStamp::capture(&lib.research_snapshot(id)?, true);
+        let book = lib.research_snapshot(id)?;
         let sidecar = dir.path().join("papers.vectors.sqlite3");
         std::fs::write(&sidecar, b"unrelated")?;
         assert!(ModelSelection::capture(&path, false).is_err());
-        let (output, _) = analyze(&path, &[work.id], Job::Graph(Vec::new()), false, &scope)?;
+        use crate::services::semantic::atlas::Output;
+        let mut session = analysis::Session::default();
+        let request = session
+            .prepare(
+                &path,
+                &book,
+                &book.rows,
+                reference_domain::worksheet::ViewKind::Network,
+                false,
+                2,
+            )
+            .ok_or("graph")?;
+        let (output, _, _) = request.run()?;
         assert!(matches!(output, Output::Graph(_)));
         assert_eq!(std::fs::read(&sidecar)?, b"unrelated");
         Ok(())

@@ -685,10 +685,11 @@ impl Desk {
                                     if matches!(method, Some(Method::Semantic | Method::Hybrid)) {
                                         let path = d.path.clone();
                                         let stop = Arc::new(AtomicBool::new(false));
+                                        let seeded = d.search.similar.is_some() || d.search.suggest;
                                         d.search.warmup = Some(Warmup(stop.clone()));
                                         cx.background_spawn(async move {
                                             // The requested search reports any persistent model error.
-                                            let _ = semantic::prewarm(&path, method, &stop);
+                                            let _ = semantic::prewarm(&path, method, seeded, &stop);
                                         })
                                         .detach();
                                     } else {

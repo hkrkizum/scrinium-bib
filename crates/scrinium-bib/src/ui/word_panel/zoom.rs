@@ -75,9 +75,10 @@ fn shortcut(key: &Keystroke) -> Option<Change> {
 
 pub(super) fn listen(window: &Window, cx: &mut Context<Panel>) {
     let id = window.window_handle().window_id();
+    let panel_id = cx.entity_id();
     let weak = cx.weak_entity();
     let keys = App::intercept_keystrokes(cx, move |event, window, cx| {
-        if window.window_handle().window_id() != id
+        if !crate::widgets::dismiss::active(panel_id, id, window, cx)
             || window.has_active_prompt()
             || window.has_active_dialog(cx)
         {

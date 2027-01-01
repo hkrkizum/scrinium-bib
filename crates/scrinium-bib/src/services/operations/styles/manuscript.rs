@@ -1,27 +1,27 @@
 //! Preserve per-work manuscript choices across a fresh library read.
 
-pub(super) use crate::services::snapshot::distinct;
-use crate::ui::papers::{MAX_WORKS, Sites};
+use crate::services::papers::{MAX_WORKS, Sites};
+pub(crate) use crate::services::snapshot::distinct;
 use reference_domain::{Reference, ReferenceId};
 use std::collections::{HashMap, HashSet};
 
-pub(super) fn current(path: &std::path::Path, work: &Reference) -> bool {
+pub(crate) fn current(path: &std::path::Path, work: &Reference) -> bool {
     crate::services::snapshot::unchanged(path, std::slice::from_ref(work))
 }
 
-pub(super) struct Manuscript {
-    pub(super) works: Vec<Reference>,
-    pub(super) pages: Vec<String>,
-    pub(super) sites: Sites,
-    pub(super) item: usize,
-    pub(super) added: Vec<String>,
-    pub(super) removed: Vec<String>,
+pub(crate) struct Manuscript {
+    pub(crate) works: Vec<Reference>,
+    pub(crate) pages: Vec<String>,
+    pub(crate) sites: Sites,
+    pub(crate) item: usize,
+    pub(crate) added: Vec<String>,
+    pub(crate) removed: Vec<String>,
 }
 
 impl Manuscript {
     /// Start an appended selection in its own citation site. Already cited
     /// works keep their sites and the first addition becomes the focus.
-    pub(super) fn separate_additions(&mut self) {
+    pub(crate) fn separate_additions(&mut self) {
         if !self.added.is_empty() {
             self.item = self.works.len() - self.added.len();
             if self.item > 0 {
@@ -32,7 +32,7 @@ impl Manuscript {
 }
 
 /// A reference can only occur once per citation site.
-pub(super) fn valid_sites(works: &[Reference], sites: &Sites) -> bool {
+pub(crate) fn valid_sites(works: &[Reference], sites: &Sites) -> bool {
     if sites.contains(&0) || sites.last().is_some_and(|i| *i >= works.len()) {
         return false;
     }
@@ -46,7 +46,7 @@ pub(super) fn valid_sites(works: &[Reference], sites: &Sites) -> bool {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) enum SiteEdit {
+pub(crate) enum SiteEdit {
     Repeat,
     Split,
     Join,
@@ -54,7 +54,7 @@ pub(super) enum SiteEdit {
 }
 
 impl SiteEdit {
-    pub(super) fn available(self, works: &[Reference], sites: &Sites, i: usize) -> bool {
+    pub(crate) fn available(self, works: &[Reference], sites: &Sites, i: usize) -> bool {
         if i >= works.len() {
             return false;
         }
@@ -69,7 +69,7 @@ impl SiteEdit {
         }
     }
 
-    pub(super) fn apply(
+    pub(crate) fn apply(
         self,
         works: &mut Vec<Reference>,
         pages: &mut Vec<String>,
@@ -108,7 +108,7 @@ impl SiteEdit {
     }
 }
 
-pub(super) fn reconcile(
+pub(crate) fn reconcile(
     previous: &[Reference],
     pages: &[String],
     item: usize,
@@ -117,7 +117,7 @@ pub(super) fn reconcile(
     reconcile_sites(previous, pages, &Sites::new(), item, incoming)
 }
 
-pub(super) fn reconcile_sites(
+pub(crate) fn reconcile_sites(
     previous: &[Reference],
     pages: &[String],
     starts: &Sites,
@@ -140,7 +140,7 @@ pub(super) fn reconcile_sites(
 
 /// A discarded draft uses only the IDs and keys in its checkpoint. Keep
 /// bibliographic corrections from the fresh database snapshot.
-pub(super) fn reconcile_rows<'a>(
+pub(crate) fn reconcile_rows<'a>(
     previous: impl ExactSizeIterator<Item = (ReferenceId, &'a str)>,
     pages: &[String],
     starts: &Sites,
@@ -215,14 +215,14 @@ pub(super) fn reconcile_rows<'a>(
 #[cfg(test)]
 mod tests {
     use super::reconcile;
-    use crate::ui::styles::model::samples;
+    use crate::services::samples::samples;
 
     type Test = Result<(), Box<dyn std::error::Error>>;
 
     #[test]
     fn corrections_require_the_same_active_record_even_outside_the_main_filter() -> Test {
+        use crate::services::operations::fixtures::SqliteStore;
         use reference_application::Library;
-        use reference_storage::SqliteStore;
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("test.sqlite3");
         let mut library = Library::new(SqliteStore::open(&path)?);
@@ -295,7 +295,7 @@ mod tests {
 #[cfg(test)]
 mod site_tests {
     use super::*;
-    use crate::ui::styles::model::samples;
+    use crate::services::samples::samples;
     type Test = Result<(), Box<dyn std::error::Error>>;
 
     #[test]

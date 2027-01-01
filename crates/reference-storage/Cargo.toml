@@ -26,3 +26,6 @@ zip                   = { default-features = false, version = "9.4.1" }
 
 [target.'cfg(windows)'.dependencies]
 same-file = "1"
+
+[dev-dependencies]
+rusqlite = { features = ["trace"], version = "0.44" }

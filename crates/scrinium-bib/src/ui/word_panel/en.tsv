@@ -29,6 +29,9 @@ word-standard-tip	Keep editable Word citations, bibliography and embedded source
 bibtex	Recover BibTeX
 bibtex-tip	Save public bibliographic metadata embedded in the manuscript to a .bib file.
 loading	Loading styles on this device.
+style-missing	The default style is unavailable. Choose a style for this manuscript.
+style-replaced	The style has changed. Choose the current style or select another style for this manuscript.
+choose-style	Select a style for this manuscript.
 no-styles	No citation styles are available. Check the style manager.
 initial	To preview placeholders, add a DOCX or ODT from Active project. You can also open a formatted DOCX.
 reading	Checking citations and bibliography.
@@ -73,6 +76,7 @@ no-source	Missing source
 many-sources	Duplicate tag
 unowned	Unmanaged source
 changed-source	Metadata mismatch
+project-publishing	A bibliography update is pending. If it persists, reopen the project list to recover the update.
 project-unavailable	Cannot verify the project or original library. Reopen this project from the library.
 project-changed	Project or references changed. Reload and review the formatting.
 draft-empty	No placeholders match the selected syntax. Check Active project → Citation placeholders, paste a citation from “Copy citation” and save.

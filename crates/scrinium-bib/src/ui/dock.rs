@@ -3,11 +3,11 @@
 pub(super) mod dialog;
 mod tabs;
 use self::tabs::Tabs;
-use super::{
-    LibraryView, label,
-    theme::{ACCENT, HOVER, INK, LINE, TINT, rgb},
-};
 use crate::widgets::dismiss::Hosts;
+use crate::{
+    i18n::label,
+    widgets::theme::{ACCENT, HOVER, INK, LINE, TINT, rgb},
+};
 use gpui::{
     AnyView, AnyWindowHandle, App, Bounds, Context, Entity, EntityId, Global, Task, WeakEntity,
     Window, WindowBounds, WindowOptions, div, prelude::*, px, size,
@@ -40,28 +40,37 @@ struct Host {
 }
 impl Global for Host {}
 
+pub(super) struct Bars {
+    pub(super) primary_focus: gpui::FocusHandle,
+    pub(super) navigation: AnyView,
+    pub(super) status: AnyView,
+}
+
 pub(super) struct Workspace {
+    bars: Bars,
+    restore_primary: bool,
     split: Rc<std::cell::Cell<Option<gpui::Pixels>>>,
     dragging: bool,
-    library: WeakEntity<LibraryView>,
     tabs: Tabs,
     items: Vec<Panel>,
     pending: Option<EntityId>,
 }
 
 pub(super) fn main(
-    library: Entity<LibraryView>,
+    library: AnyView,
+    split: Rc<std::cell::Cell<Option<gpui::Pixels>>>,
+    bars: Bars,
     window: &Window,
     cx: &mut App,
 ) -> Entity<Workspace> {
-    let split = library.read(cx).split.clone();
     let desk = cx.new(|_| Workspace {
+        bars,
         split,
+        restore_primary: false,
         dragging: false,
-        library: library.downgrade(),
         tabs: Tabs::default(),
         items: vec![Panel {
-            view: library.into(),
+            view: library,
             title: label("dock-library").into(),
             guard: None,
             restore: None,
@@ -186,8 +195,12 @@ impl Popup {
         if let Some(check) = panel.guard.clone() {
             w.on_window_should_close(cx, move |w, cx| check(w, cx));
         }
-        cx.global_mut::<Hosts>()
-            .0
+        let hosts = cx.global_mut::<Hosts>();
+        hosts
+            .visible
+            .insert(panel.view.entity_id(), Some(w.window_handle()));
+        hosts
+            .active
             .insert(panel.view.entity_id(), Some(w.window_handle().window_id()));
         cx.new(|_| Self { panel })
     }
@@ -290,10 +303,15 @@ impl Workspace {
             self.dragging = false;
             self.split.set(None);
         }
-        let id = cx.global::<Host>().main.window_id();
-        let hosts = &mut cx.global_mut::<Hosts>().0;
+        let main = cx.global::<Host>().main;
+        let id = main.window_id();
+        let hosts = cx.global_mut::<Hosts>();
         for (i, panel) in self.items.iter().enumerate().skip(1) {
-            hosts.insert(
+            hosts.visible.insert(
+                panel.view.entity_id(),
+                (self.tabs.left == i || self.tabs.right == Some(i)).then_some(main),
+            );
+            hosts.active.insert(
                 panel.view.entity_id(),
                 (self.tabs.active == i).then_some(id),
             );
@@ -309,14 +327,13 @@ impl Workspace {
         self.changed(cx);
     }
     fn remove(&mut self, id: EntityId, cx: &mut Context<Self>) {
+        let was_primary = self.tabs.active == 0;
         if let Some(index) = self.index(id)
             && self.tabs.remove(index, self.items.len())
         {
             self.items.remove(index);
+            self.restore_primary |= !was_primary && self.tabs.active == 0;
             self.changed(cx);
-            if self.pending != Some(id) {
-                let _ = self.library.update(cx, |view, cx| view.refresh_library(cx));
-            }
         }
     }
     fn detach(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -340,7 +357,7 @@ impl Workspace {
                 cx,
             ))),
             window_min_size: Some(panel.minimum),
-            ..super::window_options()
+            ..super::window::window_options()
         };
         let task = gpui_kit::open_window(options, cx, move |window, cx| {
             window.set_window_title(&panel.title);
@@ -478,6 +495,7 @@ impl Workspace {
                     .on_click(cx.listener(move |desk, _, w, cx| {
                         if !modal(w, cx) {
                             w.blur(cx);
+                            desk.restore_primary = index == 0;
                             desk.select(index, cx);
                         }
                     })),
@@ -526,6 +544,7 @@ impl Workspace {
                     .on_click(cx.listener(move |desk, _, w, cx| {
                         if !modal(w, cx) && desk.pending.is_none() {
                             w.blur(cx);
+                            desk.restore_primary = visible == 0;
                             desk.tabs.select(visible);
                             desk.tabs.split(desk.items.len());
                             desk.changed(cx);
@@ -577,6 +596,7 @@ impl Workspace {
     fn move_tab(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
         if self.pending.is_none() && !modal(w, cx) {
             w.blur(cx);
+            self.restore_primary = index == 0;
             self.tabs.move_across(index, self.items.len());
             self.changed(cx);
         }
@@ -623,9 +643,16 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Restore the shortcut scope only on a tab transition. A click
+        // inside an already visible group owns its own focus target.
+        if std::mem::take(&mut self.restore_primary) && self.tabs.active == 0 && !modal(w, cx) {
+            self.bars.primary_focus.focus(w, cx);
+        }
         let width = w.viewport_size().width;
         let mut root = h_flex()
-            .size_full()
+            .w_full()
+            .flex_1()
+            .min_h_0()
             .min_w_0()
             .overflow_hidden()
             .capture_any_mouse_up(cx.listener(Self::stop_resize))
@@ -679,6 +706,12 @@ impl Render for Workspace {
                 .size_0(),
             );
         }
-        root
+        v_flex()
+            .size_full()
+            .min_h_0()
+            .overflow_hidden()
+            .child(self.bars.navigation.clone())
+            .child(root)
+            .child(self.bars.status.clone())
     }
 }

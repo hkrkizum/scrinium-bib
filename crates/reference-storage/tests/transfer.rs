@@ -1528,3 +1528,170 @@ fn endnote_accessions_need_the_original_field_at_preview_and_approval() -> TestR
     assert!(library.list()?[0].bibliography.pmid.is_none());
     Ok(())
 }
+
+#[test]
+fn interrupted_import_recovers_only_committed_lines() -> TestResult {
+    use transfer::PendingIndex;
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("library");
+    let file = tmp.path().join("input.ris");
+    SqliteStore::open(&db)?;
+    fs::write(&file, ITEMS)?;
+    let cancel = AtomicBool::new(false);
+    let plan = preview(&db, &file)?;
+    let mut notified = None;
+    // The second row is new and cannot be kept. The first row commits.
+    let failed = transfer::apply_tracked(
+        &db,
+        &plan,
+        &[Action::Insert, Action::Keep],
+        &transfer::Selections::new(),
+        &cancel,
+        |_| {},
+        |batch| notified = Some(batch),
+    );
+    assert!(failed.is_err());
+    let pending = PendingIndex::read(&db)?;
+    let batch = notified.ok_or("missing notification")?;
+    assert_eq!(pending.batches().collect::<Vec<_>>(), [batch]);
+    let store = SqliteStore::open_existing(&db)?;
+    let changed = store.import_page(batch, -1)?;
+    assert_eq!(changed.len(), 1);
+    assert_eq!(changed[0].0, 0);
+    let second = transfer::apply(
+        &db,
+        &preview(&db, &file)?,
+        &[Action::Keep, Action::Insert],
+        &cancel,
+        |_| {},
+    )?;
+    pending.acknowledge()?;
+    pending.acknowledge()?;
+    let newer = PendingIndex::read(&db)?;
+    assert_eq!(newer.batches().collect::<Vec<_>>(), [second.batch]);
+    newer.acknowledge()?;
+    assert_eq!(PendingIndex::read(&db)?.batches().count(), 0);
+    Ok(())
+}
+
+#[test]
+fn acknowledgment_does_not_clear_a_later_row_of_an_active_batch() -> TestResult {
+    use transfer::PendingIndex;
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("library");
+    let file = tmp.path().join("input.ris");
+    SqliteStore::open(&db)?;
+    fs::write(&file, ITEMS)?;
+    let early = std::cell::OnceCell::new();
+    let full = transfer::apply(
+        &db,
+        &preview(&db, &file)?,
+        &[Action::Insert; 2],
+        &AtomicBool::new(false),
+        |n| {
+            if n == 1 {
+                let _ = early.set(PendingIndex::read(&db));
+            }
+        },
+    )?;
+    let snapshot = early.into_inner().ok_or("first row")??;
+    assert_eq!(snapshot.batches().count(), 1);
+    snapshot.acknowledge()?;
+    let latest = PendingIndex::read(&db)?;
+    assert_eq!(latest.batches().collect::<Vec<_>>(), [full.batch]);
+    latest.acknowledge()?;
+    assert_eq!(PendingIndex::read(&db)?.batches().count(), 0);
+    Ok(())
+}
+
+#[test]
+fn cancel_before_confirmation_does_not_parse_or_publish() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("library");
+    let file = tmp.path().join("input.ris");
+    SqliteStore::open(&db)?;
+    fs::write(&file, ITEMS)?;
+    let plan = preview(&db, &file)?;
+    fs::remove_file(&file)?;
+    let mut notified = false;
+    let result = transfer::apply_tracked(
+        &db,
+        &plan,
+        &[Action::Insert; 2],
+        &transfer::Selections::new(),
+        &AtomicBool::new(true),
+        |_| {},
+        |_| notified = true,
+    );
+    assert!(matches!(result, Err(StorageError::ImportCancelled)));
+    assert!(!notified);
+    assert!(transfer::history(&db)?.is_empty());
+    assert_eq!(transfer::PendingIndex::read(&db)?.batches().len(), 0);
+    Ok(())
+}
+
+#[test]
+#[ignore = "weekly synthetic import, interruption and index verification"]
+fn perf_resume_large_import() -> TestResult {
+    use reference_application::{SearchFilter, SearchRequest, SearchSort};
+
+    const TOTAL: usize = 1_000;
+    const STOP: usize = 317;
+    let root = tempfile::tempdir()?;
+    let db = root.path().join("library.sqlite3");
+    let file = root.path().join("synthetic.xml");
+    let rows = (1..=TOTAL)
+        .map(|n| format!("<record><ref-type>17</ref-type><title>Example {n:04}</title><rec-number>{n}</rec-number></record>"))
+        .collect::<String>();
+    fs::write(&file, format!("<records>{rows}</records>"))?;
+    SqliteStore::open(&db)?;
+    let prepare = || transfer::preview(&db, &file, Format::EndNoteXml, "synthetic", None);
+    let mut actions = vec![Action::Insert; TOTAL];
+    let cancel = AtomicBool::new(false);
+    let first = transfer::apply(&db, &prepare()?, &actions, &cancel, |n| {
+        if n == STOP {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    })?;
+    assert_eq!((first.added, first.pending), (STOP, TOTAL - STOP));
+    let query = SearchRequest {
+        generation: 1,
+        sort: SearchSort::Registration,
+        offset: 0,
+        limit: 50,
+        filter: SearchFilter::TitleContains("example"),
+    };
+    let snapshot = Library::new(SqliteStore::open(&db)?).search(query)?;
+    assert_eq!(snapshot.total, STOP as u64);
+    let started = std::time::Instant::now();
+    let plan = prepare()?;
+    assert_eq!(plan.rows.len(), TOTAL);
+    assert!(
+        plan.rows[..STOP]
+            .iter()
+            .all(|r| r.status == Status::Existing)
+    );
+    assert!(plan.rows[STOP..].iter().all(|r| r.status == Status::New));
+    actions[..STOP].fill(Action::Keep);
+    let resumed = transfer::apply(&db, &plan, &actions, &AtomicBool::new(false), |_| {})?;
+    assert_eq!(
+        (resumed.added, resumed.matched, resumed.pending),
+        (TOTAL - STOP, STOP, 0)
+    );
+    let mut library = Library::new(SqliteStore::open(&db)?);
+    let records = library.list()?;
+    assert_eq!(records.len(), TOTAL);
+    for (i, chunk) in records.chunks(50).enumerate() {
+        let page = library.search(SearchRequest {
+            offset: u32::try_from(i * 50)?,
+            ..query
+        })?;
+        assert_eq!(page.total, TOTAL as u64);
+        assert_eq!(page.records, chunk);
+    }
+    println!(
+        "\nPERF_S01 {{\"committed\":{STOP},\"rows\":{TOTAL},\"resume_ms\":{}}}",
+        started.elapsed().as_secs_f64() * 1e3
+    );
+    Ok(())
+}

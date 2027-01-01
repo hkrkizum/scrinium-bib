@@ -6,12 +6,17 @@ fn page() -> (Table, Target) {
     let mut data = Table {
         ready: true,
         paged: true,
-        start: 50,
         ids: (1..=60).map(ReferenceId).collect(),
         visible: 50..54,
         ..Table::default()
     };
-    data.rows.push(ListRow {
+    replace_row(&mut data, id, None);
+    let hit = Target::new(4, 50, &data.window.rows()[0]);
+    (data, hit)
+}
+
+fn replace_row(data: &mut Table, id: ReferenceId, trash: Option<TrashEntry>) {
+    let row = ListRow {
         id,
         key: "paper".into(),
         title: "Topic".into(),
@@ -26,10 +31,19 @@ fn page() -> (Table, Target) {
         doi: String::new(),
         pmid: String::new(),
         labels: vec![],
-        trash: None,
-    });
-    let hit = Target::new(4, 50, &data.rows[0]);
-    (data, hit)
+        trash,
+    };
+    let mut ids = data.ids.clone();
+    ids[50] = id;
+    data.window = Default::default();
+    assert!(data.window.merge(
+        &ids,
+        50..51,
+        reference_application::ListChunk {
+            rows: vec![row],
+            revision: (1, 0)
+        }
+    ));
 }
 
 #[test]
@@ -50,7 +64,7 @@ fn stale_row_menus_cannot_act_on_cached_or_replaced_rows() {
     data.ready = false;
     assert!(hit.row(&data, 4, false).is_none());
     data.ready = true;
-    data.rows[0].id = ReferenceId(52);
+    replace_row(&mut data, ReferenceId(52), None);
     assert!(hit.row(&data, 4, false).is_none());
 }
 
@@ -83,13 +97,13 @@ fn move_needs_confirmation_and_restore_needs_the_same_receipt() {
         work_id: hit.id,
         id: 3,
     };
-    data.rows[0].trash = Some(receipt);
-    let trashed = Target::new(4, 50, &data.rows[0]);
+    replace_row(&mut data, hit.id, Some(receipt));
+    let trashed = Target::new(4, 50, &data.window.rows()[0]);
     assert!(trashed.confirmed(Some(1), None).is_none());
     assert_eq!(
         trashed.row(&data, 4, true).and_then(|row| row.trash),
         Some(receipt)
     );
-    data.rows[0].trash = Some(TrashEntry { id: 4, ..receipt });
+    replace_row(&mut data, hit.id, Some(TrashEntry { id: 4, ..receipt }));
     assert!(trashed.row(&data, 4, true).is_none());
 }

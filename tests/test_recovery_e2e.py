@@ -27,7 +27,7 @@ def open_backup(desktop):
     # Backups belong to the library. A selection or an attachment panel is
     # never required, including immediately after opening an empty database.
     library = desktop.window()
-    desktop.click(456, 32)
+    desktop.click(428, 32)
     desktop.wait("backup from toolbar", lambda: desktop.window() != library)
     copy_location(desktop, 78, desktop.db)
     desktop.wait(

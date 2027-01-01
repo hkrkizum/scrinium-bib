@@ -1,18 +1,19 @@
 //! A manuscript project authorizes lookup by its own published keys, never by a
 //! free-form search of the current library or by a path embedded in the document.
-use super::rendering;
+use super::journals;
 use crate::services::publishing::projects::{self, Project};
+use crate::services::word_documents::Rendering;
 use crate::services::word_documents::{
     Failure, Preview, Result,
     drafts::{Manuscript, Resolution},
 };
-use crate::ui::styles::journals;
 use reference_storage::SqliteStore;
 use reference_word::protocol::Work;
 use std::{
     collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
 };
+use std::{sync::Arc, time::SystemTime};
 
 /// Keep an open panel attached to the same project after a destination switch.
 #[derive(Clone)]
@@ -21,7 +22,15 @@ pub(crate) struct Target {
     pub(crate) name: String,
     pub(crate) path: PathBuf,
     identity: String,
-    pub(super) dictionary: PathBuf,
+    pub(crate) dictionary: PathBuf,
+}
+
+fn project_error(error: &'static str) -> Failure {
+    if error == projects::BUSY {
+        Failure::Label(projects::BUSY)
+    } else {
+        Failure::Label("project-unavailable")
+    }
 }
 
 impl Target {
@@ -41,8 +50,8 @@ impl Target {
     }
 
     pub(crate) fn current(&self) -> Result<Project> {
-        let project = projects::load(&self.db)
-            .map_err(|_| Failure::Label("project-unavailable"))?
+        let project = projects::published(&self.db)
+            .map_err(project_error)?
             .projects
             .into_iter()
             .find(|p| {
@@ -106,7 +115,7 @@ impl Target {
         Ok(resolved)
     }
 
-    pub(crate) fn inspect(&self, project: &Project, style: &str, locale: &str) -> Result<Preview> {
+    pub(crate) fn inspect(&self, project: &Project, rendering: Rendering<'_>) -> Result<Preview> {
         let input = Manuscript {
             path: &self.path,
             syntax: &project.syntax,
@@ -123,7 +132,7 @@ impl Target {
         let target = self.clone();
         let expected = project.clone();
         input.inspect(
-            rendering(style, locale),
+            rendering,
             |keys| self.resolve(project, keys),
             move |snapshot| {
                 target.current().is_ok_and(|current| current == expected)
@@ -133,6 +142,149 @@ impl Target {
             },
         )
     }
+}
+
+use reference_domain::{Reference, ReferenceId};
+pub(crate) type Key = (String, ReferenceId);
+
+pub(crate) fn records(db: &Path, project: &Project, works: &[Key]) -> Option<Vec<Reference>> {
+    let identity = SqliteStore::word_identity(db).ok()?;
+    if works.is_empty() || project.word_identity.as_ref() != Some(&identity) {
+        return None;
+    }
+    let known = project
+        .ids
+        .iter()
+        .zip(&project.keys)
+        .collect::<std::collections::HashSet<_>>();
+    if works.iter().any(|(key, id)| !known.contains(&(id, key))) {
+        return None;
+    }
+    let ids = works.iter().map(|(_, id)| *id).collect::<Vec<_>>();
+    let found = SqliteStore::read_selection(db, &ids).ok()?;
+    for (work, (key, id)) in found.iter().zip(works) {
+        if work.id != *id || work.citation_key.publication() != project.source_key(key) {
+            return None;
+        }
+    }
+    Some(found)
+}
+
+pub(crate) type Stamp = (SystemTime, u64);
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct LibraryStamp {
+    pub(crate) database: Stamp,
+    pub(crate) wal: Option<Stamp>,
+    pub(crate) journals: Option<Stamp>,
+}
+
+impl LibraryStamp {
+    fn read(target: &Target) -> std::result::Result<Self, Failure> {
+        let db = target.database();
+        let mut wal = db.as_os_str().to_os_string();
+        wal.push("-wal");
+        let journals = match target.dictionary.symlink_metadata() {
+            Ok(meta) if meta.is_file() => Some((
+                meta.modified()
+                    .map_err(|_| Failure::Label("journal-error"))?,
+                meta.len(),
+            )),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+            _ => return Err(Failure::Label("journal-error")),
+        };
+        Ok(Self {
+            database: stamp(db)?,
+            wal: stamp(Path::new(&wal)).ok(),
+            journals,
+        })
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Observation {
+    pub(crate) file: Stamp,
+    pub(crate) catalog: Option<Stamp>,
+    pub(crate) project: Option<Arc<Project>>,
+    publication: Option<(PathBuf, Stamp)>,
+    pub(crate) library: Option<LibraryStamp>,
+}
+
+impl Observation {
+    fn read(path: &Path, target: Option<&Target>, previous: Option<&Self>) -> Result<Self> {
+        let file = stamp(path)?;
+        let library = target.map(LibraryStamp::read).transpose()?;
+        let publication = target
+            .map(|t| {
+                let file = projects::published_file(t.database()).map_err(project_error)?;
+                let metadata = stamp(&file)?;
+                Ok::<_, Failure>((file, metadata))
+            })
+            .transpose()?;
+        // The watcher's periodic verification never supplies a previous snapshot.
+        let project = if let Some(old) =
+            previous.filter(|old| old.publication == publication && old.library == library)
+        {
+            old.project.clone()
+        } else {
+            target.map(Target::current).transpose()?.map(Arc::new)
+        };
+        Ok(Self {
+            file,
+            catalog: stamp(
+                &crate::config::config_dir()
+                    .join("styles")
+                    .join("catalog.json"),
+            )
+            .ok(),
+            project,
+            publication,
+            library,
+        })
+    }
+}
+
+/// One headless read attempt. Capture all inputs on both sides of rendering.
+/// A watcher hint may skip parsing; it never grants permission to publish.
+pub(crate) fn inspect_latest(
+    path: &Path,
+    target: Option<&Target>,
+    rendering: Rendering<'_>,
+    baseline: Option<&Observation>,
+    verify: bool,
+    snapshot: Option<&Preview>,
+    cancelled: impl Fn() -> bool,
+) -> Result<Option<(Observation, Result<Preview>)>> {
+    if cancelled() {
+        return Ok(None);
+    }
+    let before = Observation::read(path, target, if verify { None } else { baseline })?;
+    if Some(&before) == baseline && (!verify || snapshot.is_some_and(Preview::source_current)) {
+        return Ok(None);
+    }
+    if cancelled() {
+        return Ok(None);
+    }
+    let loaded = if let Some((target, project)) = target.zip(before.project.as_deref()) {
+        target.inspect(project, rendering)
+    } else {
+        crate::services::word_documents::inspect(path, rendering)
+    };
+    if cancelled() {
+        return Ok(None);
+    }
+    if Observation::read(path, target, None)? != before {
+        return Err(Failure::Document(reference_word_docx::Error::Changed));
+    }
+    Ok(Some((before, loaded)))
+}
+
+pub(crate) fn stamp(path: &Path) -> std::result::Result<Stamp, Failure> {
+    let meta = path.symlink_metadata().map_err(|_| Failure::Missing)?;
+    if !meta.is_file() {
+        return Err(Failure::Label("invalid"));
+    }
+    Ok((meta.modified().map_err(|_| Failure::Missing)?, meta.len()))
 }
 
 #[cfg(test)]
@@ -146,8 +298,8 @@ mod tests {
     -> std::result::Result<(), Box<dyn std::error::Error>> {
         let folder = tempfile::tempdir()?;
         let db = folder.path().join("library.sqlite3");
-        crate::ui::document_samples::seed(&db)?;
-        let [alpha, _] = crate::ui::document_samples::keys(&db)?;
+        crate::services::research::samples::seed(&db)?;
+        let [alpha, _] = crate::services::research::samples::keys(&db)?;
         let project: Project = serde_json::from_value(serde_json::json!({
             "name":"Test", "format":"word", "syntax":"standard", "path":folder.path().join("paper.docx"),
             "word_identity":SqliteStore::bind_word(&db)?, "digest":"",
@@ -195,8 +347,8 @@ mod tests {
     -> std::result::Result<(), Box<dyn std::error::Error>> {
         let folder = tempfile::tempdir()?;
         let db = folder.path().join("library.sqlite3");
-        crate::ui::document_samples::seed(&db)?;
-        let [alpha, _] = crate::ui::document_samples::keys(&db)?;
+        crate::services::research::samples::seed(&db)?;
+        let [alpha, _] = crate::services::research::samples::keys(&db)?;
         let project: Project = serde_json::from_value(serde_json::json!({
             "name":"Test", "format":"word", "syntax":"standard", "path":folder.path().join("paper.docx"),
             "word_identity":SqliteStore::bind_word(&db)?, "digest":"",
@@ -204,8 +356,7 @@ mod tests {
         }))?;
         let mut target = Target::new(db.clone(), project.clone()).ok_or("project")?;
         target.dictionary = folder.path().join("journals.toml");
-        let observe =
-            || super::super::LibraryStamp::read(&target).map_err(|_| "observation failed");
+        let observe = || super::LibraryStamp::read(&target).map_err(|_| "observation failed");
         let initial = observe()?;
         let keys = BTreeSet::from([alpha.clone()]);
         let before = target.resolve(&project, &keys)?;

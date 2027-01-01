@@ -1,7 +1,7 @@
 use super::*;
+use crate::services::operations::fixtures::SqliteStore;
 use crate::ui::styles::{Output, document, model::samples};
 use reference_application::Library;
-use reference_storage::SqliteStore;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 

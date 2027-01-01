@@ -1,7 +1,7 @@
 //! A two-step wizard: verify the exact paths and options, then explicitly
 //! accept that preview. Closing or editing a field discards the preview.
 
-mod plan;
+use crate::services::operations::files::plan;
 #[cfg(test)]
 mod tests;
 
@@ -19,10 +19,9 @@ use gpui_kit::component::{
     spinner::Spinner,
     v_flex,
 };
-use reference_storage::RestoreOptions;
 use std::path::{Path, PathBuf};
 
-use self::plan::{Mode, Plan, Preview};
+use self::plan::{Mode, Plan, Preview, RestoreInput};
 use super::text;
 use crate::ui::{backups, config};
 
@@ -236,11 +235,10 @@ impl Wizard {
             };
             Mode::Restore {
                 source: path(SOURCE)?,
-                options: RestoreOptions {
+                options: RestoreInput {
                     library: Some(path(ORIGINAL)?),
                     rescue,
                     relink: self.relink,
-                    allow_partial: false,
                 },
             }
         } else {

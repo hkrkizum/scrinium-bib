@@ -19,11 +19,11 @@ use crate::services::backups::{
     history::{Coverage, History, Integrity, Verification},
     now,
 };
-pub(super) use crate::services::backups::{Operation, before_change, record_full, restore};
+pub(super) use crate::services::backups::{Operation, before_change};
+#[cfg(test)]
+use crate::services::operations::fixtures::SqliteStore;
 use gpui::{Context, Window};
 use gpui_kit::component::WindowExt as _;
-#[cfg(test)]
-use reference_storage::SqliteStore;
 use time::OffsetDateTime;
 
 use crate::{config::BackupConfig, i18n::file_text as text, ui::LibraryView};

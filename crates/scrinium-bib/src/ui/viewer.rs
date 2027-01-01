@@ -1,7 +1,7 @@
 //! Read one local attachment independently or beside an extraction form.
 
 mod capture;
-mod renderer;
+
 mod selection;
 mod tiles;
 
@@ -10,48 +10,9 @@ pub(crate) fn render_worker() {
     renderer::child_main();
 }
 
-const MAX_PIXELS: u32 = 4_000_000;
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-struct RenderTarget {
-    width: u32,
-    max_height: Option<u32>,
-}
-
-fn pixel_size(width: f32, height: f32, target: RenderTarget) -> Option<(u32, u32)> {
-    if !width.is_finite() || !height.is_finite() || width <= 0. || height <= 0. {
-        return None;
-    }
-    let ratio = height as f64 / width as f64;
-    let max_height = target.max_height.unwrap_or(4096).clamp(1, 4096) as f64;
-    let w = (target.width.min(4096) as f64)
-        .min((MAX_PIXELS as f64 / ratio).sqrt())
-        .min(max_height / ratio)
-        .max(1.);
-    let h = (w * ratio).round().clamp(1., max_height) as u32;
-    let w = w.round() as u32;
-    Some((w, h.min(MAX_PIXELS / w)))
-}
-
-// Use full-resolution tiles for large width/zoom targets and for pages
-// exceeding the raster budget. Page fit keeps its full uncapped preview.
-fn preview_size(width: u32, height: u32, target: RenderTarget) -> (u32, u32) {
-    let pixels = width * height;
-    let wide = target.max_height.is_none() && pixels > 2_400_000;
-    let capped =
-        target.width > width + 1 && target.max_height.is_none_or(|limit| limit > height + 1);
-    if wide || (pixels > 1_000_000 && capped) {
-        (width.div_ceil(2), height.div_ceil(2))
-    } else {
-        (width, height)
-    }
-}
-
-const THUMBNAIL: RenderTarget = RenderTarget {
-    width: 504,
-    max_height: Some(320),
-};
-
+use crate::services::renderer::{self, RenderTarget};
+#[cfg(test)]
+use crate::services::renderer::{MAX_PIXELS, THUMBNAIL, pixel_size, preview_size};
 fn page_index(input: &str, total: usize) -> Option<usize> {
     input
         .trim()
@@ -82,7 +43,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Weak};
 
 pub(crate) use self::capture::{CaptureEvent, reader};
-pub(crate) use self::renderer::{Failure, extract_pages};
+pub(crate) use self::renderer::{Failure, thumbnail};
 use self::renderer::{Process, Reply, Request, Session};
 pub(crate) use self::selection::Capture;
 use self::selection::{Layer, Selection};
@@ -121,7 +82,9 @@ fn reserve_pixels(
     events
         .send_blocking(ReaderEvent::Reserve(bytes))
         .map_err(|_| Failure::Stopped)?;
-    buffers.recv().map_err(|_| Failure::Stopped)?
+    buffers
+        .recv_timeout(std::time::Duration::from_secs(45))
+        .map_err(|_| Failure::Stopped)?
 }
 
 // Keep the search cursor in the parent. A new viewport request can run
@@ -174,7 +137,7 @@ impl Source {
 fn serve_requests(
     source: Source,
     process: &Process,
-    requests: async_channel::Receiver<(Request, std::sync::Weak<()>)>,
+    requests: renderer::queue::Receiver,
     events: &async_channel::Sender<ReaderEvent>,
     buffers: std::sync::mpsc::Receiver<PixelBuffer>,
 ) -> Result<(), Failure> {
@@ -312,7 +275,7 @@ pub(crate) struct Reader {
     viewport: Option<gpui::Size<gpui::Pixels>>,
     process: Process,
     task: Option<Task<()>>,
-    commands: async_channel::Sender<(Request, std::sync::Weak<()>)>,
+    commands: renderer::queue::Sender,
     pending: BTreeMap<usize, Arc<()>>,
     cache: BTreeMap<usize, Raster>,
     pages: Pages,
@@ -338,35 +301,6 @@ impl Drop for Reader {
     fn drop(&mut self) {
         self.process.stop();
     }
-}
-
-/// Render one physical page of a verified snapshot in the isolated worker.
-/// The caller runs this off the UI thread. Do not retain the PDF or its text.
-pub(crate) fn thumbnail(bytes: &[u8], page: usize) -> Result<(image::RgbaImage, usize), Failure> {
-    let process = Process::default();
-    let result = Session::from_bytes(bytes, &process).and_then(|mut session| {
-        let index = page
-            .checked_sub(1)
-            .filter(|i| *i < session.count)
-            .ok_or(Failure::Damaged)?;
-        let req = Request::Page {
-            index,
-            target: THUMBNAIL,
-        };
-        let (Reply::Image { width, height, .. }, pixels) = session.request(req, |n| {
-            if n > 504 * 320 * 4 {
-                return Err(Failure::TooLarge);
-            }
-            Ok(Vec::with_capacity(n))
-        })?
-        else {
-            return Err(Failure::Damaged);
-        };
-        let image = image::RgbaImage::from_raw(width, height, pixels).ok_or(Failure::Damaged)?;
-        Ok((image, session.count))
-    });
-    process.stop();
-    result
 }
 
 /// Open a validated, existing local PDF in its own reading window.
@@ -460,7 +394,7 @@ impl Reader {
             text,
             process: Process::default(),
             task: None,
-            commands: async_channel::bounded(1).0,
+            commands: renderer::queue::channel().0,
             pending: BTreeMap::new(),
             cache: BTreeMap::new(),
             pages: Pages::default(),
@@ -495,7 +429,7 @@ impl Reader {
         self.term.clear();
         self.finding = None;
         self.status = None;
-        let (tx, rx) = async_channel::unbounded();
+        let (tx, rx) = renderer::queue::channel();
         self.commands = tx;
         let (events, receiver) = async_channel::bounded(1);
         let (reserved, buffers) = std::sync::mpsc::channel();

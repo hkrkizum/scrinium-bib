@@ -1,6 +1,6 @@
 use reference_domain::{Label, LabelId, Reference, ReferenceId};
 
-use crate::library::{Library, ReferenceStore};
+use crate::library::Library;
 use crate::sort::SearchSort;
 use reference_domain::TrashEntry;
 
@@ -96,7 +96,10 @@ impl SearchResults {
 }
 
 /// Search capability of a library store.
-pub trait ReferenceSearch: ReferenceStore {
+pub trait ReferenceSearch {
+    /// Failure reported by this query adapter.
+    type Error: std::error::Error + 'static;
+
     /// Count and page active works using the same snapshot.
     fn search(&mut self, request: SearchRequest<'_>) -> Result<SearchPage, Self::Error>;
 
@@ -109,6 +112,12 @@ pub trait ReferenceSearch: ReferenceStore {
 
     /// Search only works in the trash, including their current entry IDs.
     fn browse_trash(&mut self, request: SearchRequest<'_>) -> Result<BrowsePage, Self::Error>;
+}
+
+/// Optional write capability for servicing a library's search index.
+pub trait IndexMaintenance {
+    /// Failure reported by the maintenance adapter.
+    type Error: std::error::Error + 'static;
 
     /// Recreate the derived search data from the stored originals.
     fn rebuild_search_index(&mut self) -> Result<(), Self::Error>;
@@ -133,9 +142,63 @@ impl<S: ReferenceSearch> Library<S> {
     pub fn search(&mut self, request: SearchRequest<'_>) -> Result<SearchPage, S::Error> {
         self.0.search(request)
     }
+}
 
+impl<S: IndexMaintenance> Library<S> {
     /// Rebuild the index without modifying bibliographic records.
     pub fn rebuild_search_index(&mut self) -> Result<(), S::Error> {
         self.0.rebuild_search_index()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct ReadOnly;
+
+    impl ReferenceSearch for ReadOnly {
+        type Error = std::convert::Infallible;
+
+        fn search(&mut self, request: SearchRequest<'_>) -> Result<SearchPage, Self::Error> {
+            Ok(SearchPage {
+                generation: request.generation,
+                total: 0,
+                records: Vec::new(),
+            })
+        }
+
+        fn browse(
+            &mut self,
+            request: SearchRequest<'_>,
+            _: Option<LabelId>,
+        ) -> Result<BrowsePage, Self::Error> {
+            Ok(BrowsePage {
+                page: self.search(request)?,
+                labels: Vec::new(),
+                memberships: Vec::new(),
+                trash_entries: Vec::new(),
+            })
+        }
+
+        fn browse_trash(&mut self, request: SearchRequest<'_>) -> Result<BrowsePage, Self::Error> {
+            self.browse(request, None)
+        }
+    }
+
+    #[test]
+    fn searching_needs_neither_registration_nor_index_maintenance()
+    -> Result<(), std::convert::Infallible> {
+        let mut api = Library::new(ReadOnly);
+        let request = SearchRequest {
+            filter: SearchFilter::TitleContains("sample"),
+            sort: SearchSort::Registration,
+            offset: 0,
+            limit: 10,
+            generation: 7,
+        };
+        assert_eq!(api.search(request)?.generation, 7);
+        assert!(api.browse_trash(request)?.page.records.is_empty());
+        Ok(())
     }
 }

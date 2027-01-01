@@ -8,6 +8,7 @@ use crate::{
 use std::{
     collections::{BTreeMap, BTreeSet},
     ops::Deref,
+    sync::Arc,
 };
 
 /// Fingerprints of the bibliography and current decisions used by an analysis.
@@ -50,12 +51,48 @@ pub struct ProjectRevision {
     pub revisions: Revisions,
 }
 
+/// Immutable project inputs shared across observation-only changes.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ProjectInputs {
+    /// Project identity and objective.
+    pub project: ResearchProject,
+    /// Active membership and screening results.
+    pub rows: Vec<ResearchRow>,
+    /// Definitions including hidden fields.
+    pub fields: Vec<Field>,
+    /// Saved layouts.
+    pub views: Vec<View>,
+    /// Complete review history.
+    pub review: Review,
+    /// Fingerprints of current reports.
+    pub content: ContentStamps,
+}
+
+/// An observation edit replaces the sparse maps. Bibliography, layouts and
+/// decision history remain shared even while another view holds the old state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorksheetData {
+    inputs: Arc<ProjectInputs>,
+    /// Active observations.
+    pub cells: Cells,
+    /// Observation and evidence versions.
+    pub revisions: Revisions,
+}
+
+impl Deref for WorksheetData {
+    type Target = ProjectInputs;
+
+    fn deref(&self) -> &Self::Target {
+        &self.inputs
+    }
+}
+
 /// An immutable, validated project. Read access never grants permission to write.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ResearchSnapshot(ProjectData);
+pub struct ResearchSnapshot(WorksheetData);
 
 impl Deref for ResearchSnapshot {
-    type Target = ProjectData;
+    type Target = WorksheetData;
 
     fn deref(&self) -> &Self::Target {
         &self.0
@@ -114,7 +151,29 @@ impl ResearchSnapshot {
         }) {
             return None;
         }
-        Some(Self(data))
+        let ProjectData {
+            project,
+            rows,
+            fields,
+            views,
+            cells,
+            revisions,
+            review,
+            content,
+        } = data;
+        let inputs = Arc::new(ProjectInputs {
+            project,
+            rows,
+            fields,
+            views,
+            review,
+            content,
+        });
+        Some(Self(WorksheetData {
+            inputs,
+            cells,
+            revisions,
+        }))
     }
 
     /// Apply a single committed observation when the caller has established
