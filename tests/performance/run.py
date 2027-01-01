@@ -467,7 +467,9 @@ def main(argv):
     if args.action == "report":
         return report()
     if args.action == "prepare":
-        prepare(plan(args.suite, selected))
+        prepare(
+            plan(args.suite, selected), summary=os.environ.get("GITHUB_STEP_SUMMARY")
+        )
         return 0
     suite = args.action
     manifest = begin(suite, selected)

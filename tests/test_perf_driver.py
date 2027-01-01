@@ -82,6 +82,35 @@ class Driver(unittest.TestCase):
         with self.assertRaises(ValueError):
             Screen.edit(Mock(), "other")
 
+    def test_preparation_reports_build_costs_separately_even_on_failure(self):
+        import subprocess
+
+        with TemporaryDirectory() as folder:
+            summary = Path(folder) / "summary"
+            with (
+                contextlib.redirect_stdout(io.StringIO()),
+                patch.object(
+                    scenarios, "monotonic", side_effect=[0, 12, 12, 14, 14, 15]
+                ),
+                patch.object(
+                    scenarios.subprocess,
+                    "run",
+                    side_effect=[
+                        None,
+                        None,
+                        subprocess.CalledProcessError(1, ["cargo"]),
+                    ],
+                ),
+                self.assertRaises(subprocess.CalledProcessError),
+            ):
+                scenarios.prepare(["Q01", "Q02", "Q03"], summary=summary)
+            report = summary.read_text()
+            self.assertIn("Desktop (debug) | 12.0 | OK", report)
+            self.assertIn("Reference CLI (release) | 2.0 | OK", report)
+            self.assertIn("Citation example (debug) | 1.0 | Failed", report)
+            self.assertNotIn("Runtime tests", report)
+            self.assertNotIn("PERF_RESULT", report)
+
     def test_serial_plan(self):
         self.assertEqual(run.plan("quick"), ["L01", "L02", "L03"])
         self.assertEqual(run.plan("weekly"), ["S01", "S02", "S03", "A01", "T01"])

@@ -36,22 +36,44 @@ def target(options):
     return Path(json.loads(subprocess.check_output(args))["target_directory"])
 
 
-def prepare(cases):
+def prepare(cases, *, summary=None):
+    # Only the explicit CI preparation step supplies a Summary file. The
+    # measured run and local/unit tests cannot contribute synthetic timings.
+    def record(row):
+        if summary:
+            print(row, flush=True)
+            with open(summary, "a", encoding="utf-8") as output:
+                print(row, file=output)
+
+    def compile_group(name, command):
+        outcome = "Failed"
+        start = monotonic()
+        try:
+            subprocess.run(command, check=True)
+            outcome = "OK"
+        finally:
+            record(f"| {name} | {monotonic() - start:.1f} | {outcome} |")
+
+    record(
+        "### Performance builds\n\n| Component | Elapsed (s) | Result |\n| --- | ---: | --- |"
+    )
     build = ["cargo", "build", "--locked"]
     groups = []
     if any(key.startswith(("L", "M", "T")) for key in cases) or "Q02" in cases:
-        groups.append(GUI)
+        groups.append(("Desktop (debug)", GUI))
     if any(key in cases for key in ("Q01", "S03", "A01")):
-        groups.append(CLI)
+        groups.append(("Reference CLI (release)", CLI))
     if "Q01" in cases:
-        groups.append([*APP, "--example", "citation_performance"])
-    for group in groups:
-        subprocess.run(build + group, check=True)
+        groups.append(
+            ("Citation example (debug)", [*APP, "--example", "citation_performance"])
+        )
+    for name, group in groups:
+        compile_group(name, build + group)
     # Warm only the test binaries used by this suite. An empty filter must
     # always fail during measurement, even if another case still has tests.
     test_groups = []
     if any(key in cases for key in ("Q03", "Q04", "S02", "S03")):
-        test_groups.append(RUNTIME)
+        test_groups.append(("Runtime tests", RUNTIME))
     storage = []
     if "Q02" in cases:
         storage.append("--lib")
@@ -60,11 +82,9 @@ def prepare(cases):
     if "S02" in cases:
         storage.extend(["--test", "backup"])
     if storage:
-        test_groups.append([*CORE, *storage])
-    for group in test_groups:
-        subprocess.run(
-            ["cargo", "nextest", "run", "--locked", "--no-run", *group], check=True
-        )
+        test_groups.append(("Storage tests", [*CORE, *storage]))
+    for name, group in test_groups:
+        compile_group(name, ["cargo", "nextest", "run", "--locked", "--no-run", *group])
 
 
 def require_time(deadline, now, required=0):
