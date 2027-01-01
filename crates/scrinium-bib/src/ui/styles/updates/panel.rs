@@ -62,6 +62,7 @@ impl Panel {
             Change::Ran(link, status) => match status {
                 Status::Same => label("sync-same").to_owned(),
                 Status::Updated => label("sync-updated").to_owned(),
+                Status::TrackingPending => label("sync-tracking-pending").to_owned(),
                 Status::Review {
                     digest,
                     removed,

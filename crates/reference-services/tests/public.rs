@@ -186,19 +186,30 @@ fn refresh_reports_every_affected_path_without_retrying_a_committed_output() {
     use reference_services::publication::{Change, Update, update_all};
     let mut writes = Vec::new();
     let results = update_all(
-        ["ignore", "unchanged", "review", "failure", "updated"],
+        [
+            "ignore",
+            "unchanged",
+            "review",
+            "pending",
+            "failure",
+            "updated",
+        ],
         |item| *item != "ignore",
         |item| {
             writes.push(*item);
             match *item {
                 "unchanged" => Ok(Change::Unchanged),
                 "review" => Ok(Change::NeedsReview),
+                "pending" => Ok(Change::TrackingPending),
                 "failure" => Err(17),
                 _ => Ok(Change::Updated),
             }
         },
     );
-    assert_eq!(writes, ["unchanged", "review", "failure", "updated"]);
+    assert_eq!(
+        writes,
+        ["unchanged", "review", "pending", "failure", "updated"]
+    );
     assert_eq!(
         results,
         [
@@ -211,6 +222,10 @@ fn refresh_reports_every_affected_path_without_retrying_a_committed_output() {
                 result: Ok(Change::NeedsReview)
             },
             Update {
+                target: "pending",
+                result: Ok(Change::TrackingPending)
+            },
+            Update {
                 target: "failure",
                 result: Err(17)
             },
@@ -220,5 +235,5 @@ fn refresh_reports_every_affected_path_without_retrying_a_committed_output() {
             },
         ]
     );
-    assert_eq!(results.iter().filter(|x| x.needs_attention()).count(), 2);
+    assert_eq!(results.iter().filter(|x| x.needs_attention()).count(), 3);
 }

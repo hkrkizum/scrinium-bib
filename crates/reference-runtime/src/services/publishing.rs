@@ -68,10 +68,16 @@ impl Source {
     }
 }
 
+/// Result of a tracked refresh, including the state of its registry entry.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Status {
+    /// Output and registry agree on the new revision.
     Updated,
+    /// The output was replaced. The next registry read will verify its digest.
+    TrackingPending,
+    /// No change was necessary.
     Same,
+    /// Approval is required before any change can be made.
     Review {
         digest: String,
         removed: Vec<String>,
@@ -255,7 +261,19 @@ impl Registry {
         Ok(())
     }
 
+    /// Refresh a link with optional consent for a specific reviewed revision.
     pub fn run(&self, link: &Link, approval: Option<&str>) -> Outcome<Status> {
+        self.run_with(link, approval, |data| {
+            replace(&link.path, &link.digest, |file| file.write_all(data))
+        })
+    }
+
+    fn run_with(
+        &self,
+        link: &Link,
+        approval: Option<&str>,
+        write: impl FnOnce(&[u8]) -> Outcome<()>,
+    ) -> Outcome<Status> {
         let links = self.list()?;
         if links
             .iter()
@@ -321,8 +339,12 @@ impl Registry {
         }
         let staged = self.file.with_extension("pending");
         self.persist(&links, &staged)?;
-        replace(&link.path, &link.digest, |file| file.write_all(data))?;
-        fs::rename(staged, &self.file).map_err(|_| LOCAL)?;
+        write(data)?;
+        // The file is already committed. Leave the pending revision for
+        // recover() to verify on the next read without repeating the write.
+        if fs::rename(staged, &self.file).is_err() {
+            return Ok(Status::TrackingPending);
+        }
         Ok(Status::Updated)
     }
 }

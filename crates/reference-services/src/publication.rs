@@ -53,6 +53,8 @@ pub enum Change {
     Unchanged,
     /// The replacement was committed.
     Updated,
+    /// The replacement was committed. Recheck the tracking record without rewriting the file.
+    TrackingPending,
     /// The caller must request explicit review before publication.
     NeedsReview,
 }

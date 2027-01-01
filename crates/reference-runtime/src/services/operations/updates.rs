@@ -3,7 +3,8 @@ use crate::{
     config::changes::{self, Batch, Unsubscribe},
     services::publishing::{Registry, Status},
 };
-use reference_services::publication::{Change, Update, update_all};
+pub use reference_services::publication::Change;
+use reference_services::publication::{Update, update_all};
 use std::{
     io,
     path::{Path, PathBuf},
@@ -59,6 +60,7 @@ fn apply(registry: &Registry, batch: &Batch) -> Report {
         |link| link.affected(batch),
         |link| match registry.run(link, None) {
             Ok(Status::Updated) => Ok(Change::Updated),
+            Ok(Status::TrackingPending) => Ok(Change::TrackingPending),
             Ok(Status::Same) => Ok(Change::Unchanged),
             Ok(Status::Review { .. }) => Ok(Change::NeedsReview),
             Err(reason) => Err(Problem::classify(reason)),
@@ -164,7 +166,7 @@ mod tests {
         })?;
         assert!(observer.events.is_empty());
         changes::paper_changed(&path, ReferenceId(2));
-        updates.finish()?;
+        crate::services::operations::close_library(None, Some(updates))?;
         let only = received.try_recv()?;
         assert!(only.all);
         assert!(received.try_recv().is_err());

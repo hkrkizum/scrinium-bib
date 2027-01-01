@@ -77,6 +77,53 @@ fn updates_require_registration_and_never_resume_after_stop() -> Test {
 }
 
 #[test]
+fn registry_rename_failure_after_replacement_recovers_without_rewriting() -> Test {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let path = dir.path().join("paper.json");
+    let mut library = Library::new(SqliteStore::open(&db)?);
+    let id = library.register("alpha", &samples(None)?[0].bibliography)?;
+    let works = SqliteStore::read_selection(&db, &[id])?;
+    let export = quarto::prepare(&works)?;
+    export.save(&path)?;
+    let registry = Registry::at(dir.path(), &db)?;
+    let link = registry.track(&path, Source::Fixed(vec![id.0]), &works, &export)?;
+    let mut changed = works[0].bibliography.clone();
+    changed.title = "Corrected title".into();
+    library.edit(&works[0], &changed)?;
+
+    // Block only the final registry rename, after the actual replacement.
+    let previous = dir.path().join("previous");
+    let result = registry.run_with(&link, None, |data| {
+        replace(&link.path, &link.digest, |file| file.write_all(data))?;
+        fs::rename(&registry.file, &previous).map_err(|_| LOCAL)?;
+        fs::create_dir(&registry.file).map_err(|_| LOCAL)?;
+        Ok(())
+    });
+    assert_eq!(result, Ok(Status::TrackingPending));
+    let pending = registry.file.with_extension("pending");
+    assert!(pending.is_file());
+    let output = fs::read_to_string(&path)?;
+    assert!(output.contains("Corrected title"));
+    fs::remove_dir(&registry.file)?;
+    fs::rename(previous, &registry.file)?;
+    fs::File::options()
+        .write(true)
+        .open(&path)?
+        .set_modified(std::time::UNIX_EPOCH)?;
+    let modified = path.metadata()?.modified()?;
+
+    let reopened = Registry::at(dir.path(), &db)?;
+    let current = reopened.list()?.remove(0);
+    assert!(!pending.exists());
+    assert_eq!(current.digest, digest(output.as_bytes()));
+    assert_eq!(reopened.run(&current, None)?, Status::Same);
+    assert_eq!(fs::read_to_string(&path)?, output);
+    assert_eq!(path.metadata()?.modified()?, modified);
+    Ok(())
+}
+
+#[test]
 fn deletion_needs_confirmation_for_the_exact_reviewed_snapshot() -> Test {
     let dir = tempfile::tempdir()?;
     let db = dir.path().join("library.sqlite3");

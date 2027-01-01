@@ -240,6 +240,7 @@ sync-unknown-owner	Previous reference unknown
 sync-stopped	Automatic updates stopped.
 sync-same	File is up to date.
 sync-updated	Bibliography file updated.
+sync-tracking-pending	The bibliography was updated, but the update record could not be saved. Reload the list in Automatic bibliography updates to check it.
 sync-external	File moved, deleted or edited elsewhere. Stop updates and register a new file name.
 sync-settings	Could not read or write update settings. Wait for other windows to finish, then reload the list.
 sync-source	Could not verify the source or references. Check the citation list, saved view, search criteria and citation keys.
