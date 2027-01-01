@@ -458,6 +458,12 @@ external_allow = [
   "nix",
   "rusqlite",
   "scrinium_e2e",
+  "quick_xml",
+  "roxmltree",
+  "serde_json",
+  "sha2",
+  "unicode_normalization",
+  "zip",
   "tempfile",
   "toml",
 ]

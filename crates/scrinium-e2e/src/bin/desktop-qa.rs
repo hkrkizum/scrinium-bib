@@ -37,6 +37,6 @@ fn main() -> Result {
                 result.and(d.finish())
             })
         }
-        _ => Err("expected pilot BINARY REPORTS".into()),
+        _ => scrinium_e2e::documents::run(&args),
     }
 }

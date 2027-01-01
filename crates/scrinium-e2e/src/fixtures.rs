@@ -1,4 +1,5 @@
 //! Public identifiers computed independently from persisted bytes.
+pub mod pdf;
 use crate::environment::Result;
 use rusqlite::{Connection, OpenFlags};
 

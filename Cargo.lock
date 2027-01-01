@@ -805,9 +805,15 @@ version = "0.13.1"
 dependencies = [
  "data-encoding",
  "nix",
+ "quick-xml",
+ "roxmltree",
  "rusqlite",
+ "serde_json",
+ "sha2",
  "tempfile",
  "toml",
+ "unicode-normalization",
+ "zip",
 ]
 
 [[package]]

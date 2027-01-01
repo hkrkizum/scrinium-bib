@@ -102,10 +102,28 @@ pub fn suite(d: &Desktop, suite: &str) -> Result {
             scenario(d, "library.retired-commands", retired)?;
             let (_ridge, _forest) = scenario(d, "library.references", |d| references(d, None))?;
             scenario(d, "library.workspace", pages::workspace::exercise)?;
+            scenario(d, "library.research", pages::research::research)?;
+            scenario(d, "library.discovery", pages::research::discovery)?;
+            scenario(d, "library.analysis", pages::research::analysis)?;
+            scenario(d, "library.review", pages::research::review)?;
+            scenario(d, "library.appraisal", pages::research::appraisal)?;
+            scenario(d, "library.extraction", pages::research::extraction)?;
         }
         "manuscripts" => {
+            scenario(d, "manuscripts.panel", pages::manuscripts::panel)?;
+
             use crate::pages::settings;
             scenario(d, "manuscripts.commands", settings::commands)?;
+            scenario(d, "manuscripts.documents", pages::manuscripts::documents)?;
+            scenario(d, "manuscripts.drafts", pages::manuscripts::drafts)?;
+            scenario(
+                d,
+                "manuscripts.draft-panel",
+                pages::manuscripts::draft_panel,
+            )?;
+            scenario(d, "manuscripts.find", pages::manuscripts::find)?;
+            scenario(d, "manuscripts.scroll", pages::manuscripts::scroll)?;
+            scenario(d, "manuscripts.odt", pages::manuscripts::odt)?;
             scenario(d, "manuscripts.licenses", settings::licenses)?;
             scenario(d, "manuscripts.theme", settings::theme)?;
             scenario(d, "manuscripts.font", settings::font)?;

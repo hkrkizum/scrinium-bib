@@ -17,10 +17,11 @@ dependency_mode = "opt-in"
 external_allow  = ["data_encoding", "rusqlite"]
 external_mode   = "opt-in"
 name            = "fixtures"
-paths           = ["src/fixtures.rs"]
+paths           = ["src/fixtures.rs", "src/fixtures/**"]
 
 [[layers]]
 allow = [
+  "documents",
   "driver",
   "environment",
   "fixtures",
@@ -44,9 +45,9 @@ name            = "driver"
 paths           = ["src/driver.rs"]
 
 [[layers]]
-allow           = ["driver", "environment", "fixtures"]
+allow           = ["documents", "driver", "environment", "fixtures"]
 dependency_mode = "opt-in"
-external_allow  = ["toml"]
+external_allow  = ["roxmltree", "rusqlite", "serde_json", "sha2", "toml"]
 external_mode   = "opt-in"
 name            = "pages"
 paths           = ["src/pages.rs", "src/pages/**"]
@@ -60,7 +61,7 @@ name            = "scenarios"
 paths           = ["src/scenarios.rs"]
 
 [[layers]]
-allow           = ["environment", "driver", "runner", "scenarios", "parity"]
+allow           = ["documents", "environment", "driver", "runner", "scenarios", "parity"]
 dependency_mode = "opt-in"
 external_allow  = ["scrinium_e2e"]
 external_mode   = "opt-in"
@@ -82,3 +83,18 @@ external_allow  = ["tempfile", "toml"]
 external_mode   = "opt-in"
 name            = "runner"
 paths           = ["src/runner.rs"]
+
+[[layers]]
+allow = ["environment"]
+dependency_mode = "opt-in"
+external_allow = [
+  "quick_xml",
+  "roxmltree",
+  "serde_json",
+  "sha2",
+  "unicode_normalization",
+  "zip",
+]
+external_mode = "opt-in"
+name = "documents"
+paths = ["src/documents/**"]

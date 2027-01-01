@@ -1,4 +1,5 @@
 //! Independent black-box tests. GUI runs require an explicit command.
+pub mod documents;
 pub mod driver;
 pub mod environment;
 pub mod fixtures;
