@@ -43,14 +43,9 @@ fn load(pid: u32, ticks: f64) -> Result<Value> {
     if fields[19] != after[19] {
         return Err(io::Error::from(io::ErrorKind::NotFound).into());
     }
-    let fd = if after[0] == "Z" {
-        None
-    } else {
-        Some(fs::read_dir(format!("{proc}/fd"))?.count())
-    };
     Ok(
         json!({"pid":pid,"state":after[0],"birth":fields[19].parse::<u64>()?,
-    "rss_bytes":mem("VmRSS:"),"anon_bytes":mem("RssAnon:"),"fd":fd,
+    "rss_bytes":mem("VmRSS:"),"anon_bytes":mem("RssAnon:"),
     "threads":fields[17].parse::<u64>()?,
     "cpu_seconds":(fields[11].parse::<u64>()?+fields[12].parse::<u64>()?) as f64/ticks}),
     )
@@ -158,14 +153,21 @@ impl Session {
     pub fn sample(&mut self) -> Result<Value> {
         let map = child_map(&mut self.cached)?;
         let ticks = self.ticks;
-        self.observe(
+        // Linux can revoke access to /proc/<pid>/fd during exit before stat
+        // reports Z. Only the root contributes an FD metric. Read it before
+        // observe checks that the root still has the expected birth time.
+        let fd = fs::read_dir(format!("/proc/{}/fd", self.pid))?
+            .try_fold(0usize, |n, entry| entry.map(|_| n + 1))?;
+        let mut row = self.observe(
             |p| match load(p, ticks) {
                 Ok(row) => Ok(Some(row)),
                 Err(e) if e.downcast_ref::<io::Error>().is_some_and(transient) => Ok(None),
                 Err(e) => Err(e),
             },
             |p| children(p, &map),
-        )
+        )?;
+        row["fd"] = json!(fd);
+        Ok(row)
     }
     fn observe(
         &mut self,
@@ -220,6 +222,17 @@ mod tests {
     use super::*;
     use crate::environment::Owned;
     use std::process::Command;
+
+    #[test]
+    fn only_the_session_root_needs_a_file_descriptor_count() -> Result {
+        let pid = std::process::id();
+        let mut observer = Session::new(pid)?;
+        let process = load(pid, observer.ticks)?;
+        assert!(process["rss_bytes"].is_u64());
+        assert!(process.get("fd").is_none());
+        assert!(observer.sample()?["fd"].is_u64());
+        Ok(())
+    }
 
     #[test]
     fn a_zombie_is_counted_and_an_unknown_rss_is_not_zero() -> Result {
