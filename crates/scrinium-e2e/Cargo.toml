@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 data-encoding = "2"
+memchr = "2"
 quick-xml = "0.41"
 roxmltree = "0.21"
 rusqlite = { features = ["backup", "bundled"], version = "0.44" }
@@ -24,3 +25,6 @@ zip = { default-features = false, features = [
 
 [target.'cfg(unix)'.dependencies]
 nix = { features = ["feature", "process", "signal"], version = "0.31" }
+
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+scrinium-qa = { path = "../scrinium-qa" }

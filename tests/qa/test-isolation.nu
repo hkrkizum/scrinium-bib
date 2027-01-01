@@ -24,6 +24,8 @@ def main []: nothing -> nothing {
             }
         }
         assert error { check-dependencies scrinium-e2e $internal }
+        assert error { check-dependencies reference-storage {dependencies: {builder: {package: scrinium-qa}}} }
+        assert error { check-dependencies scrinium-qa $internal }
         let paths = glob crates/*/Cargo.toml
         assert ($paths | is-not-empty)
         for path in $paths {

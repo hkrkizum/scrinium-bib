@@ -21,6 +21,7 @@ paths           = ["src/fixtures.rs", "src/fixtures/**"]
 
 [[layers]]
 allow = [
+  "distribution",
   "documents",
   "driver",
   "environment",
@@ -70,6 +71,7 @@ paths           = ["src/scenarios.rs"]
 
 [[layers]]
 allow = [
+  "distribution",
   "documents",
   "environment",
   "driver",
@@ -122,6 +124,7 @@ dependency_mode = "opt-in"
 external_allow = [
   "data_encoding",
   "nix",
+  "scrinium_qa",
   "rusqlite",
   "serde_json",
   "tempfile",
@@ -132,3 +135,18 @@ external_allow = [
 external_mode = "opt-in"
 name = "perf"
 paths = ["src/perf.rs", "src/perf/**"]
+
+[[layers]]
+allow = ["environment", "documents"]
+dependency_mode = "opt-in"
+external_allow = [
+  "memchr",
+  "serde_json",
+  "roxmltree",
+  "tempfile",
+  "sha2",
+  "zip",
+]
+external_mode = "opt-in"
+name = "distribution"
+paths = ["src/distribution/**"]

@@ -8,10 +8,11 @@ use std::{env, path::Path};
 fn main() -> Result {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.as_slice() {
+        [cmd, rest @ ..] if cmd == "distribution" => scrinium_e2e::distribution::run(rest),
         [cmd, engine, case, binary, reports] if cmd == "compare" => {
             scrinium_e2e::parity::compare(engine, case, binary, Path::new(reports))
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
         [cmd, task, rest @ ..] if cmd == "perf" => {
             scrinium_e2e::environment::worker(|| match task.as_str() {
                 "desktop" => scrinium_e2e::perf::desktop::run(rest),

@@ -451,13 +451,15 @@ name            = "runtime-tests"
 paths           = ["crates/reference-runtime/tests/**"]
 
 [[layers]]
-allow = []
+allow = ["qa"]
 dependency_mode = "opt-in"
 external_allow = [
   "data_encoding",
   "nix",
   "rusqlite",
   "scrinium_e2e",
+  "scrinium_qa",
+  "memchr",
   "quick_xml",
   "roxmltree",
   "serde_json",
@@ -478,3 +480,19 @@ external_allow  = ["scrinium_e2e"]
 external_mode   = "opt-in"
 name            = "e2e-tests"
 paths           = ["crates/scrinium-e2e/tests/**"]
+
+[[layers]]
+allow = []
+dependency_mode = "opt-in"
+external_allow = [
+  "regex",
+  "serde",
+  "toml",
+  "nix",
+  "serde_json",
+  "tempfile",
+  "scrinium_qa",
+]
+external_mode = "opt-in"
+name = "qa"
+paths = ["crates/scrinium-qa/src/**"]

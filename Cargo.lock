@@ -804,16 +804,30 @@ name = "scrinium-e2e"
 version = "0.13.1"
 dependencies = [
  "data-encoding",
+ "memchr",
  "nix",
  "quick-xml",
  "roxmltree",
  "rusqlite",
+ "scrinium-qa",
  "serde_json",
  "sha2",
  "tempfile",
  "toml",
  "unicode-normalization",
  "zip",
+]
+
+[[package]]
+name = "scrinium-qa"
+version = "0.13.1"
+dependencies = [
+ "nix",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
 ]
 
 [[package]]
