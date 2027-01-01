@@ -180,3 +180,45 @@ fn partial_backup_cannot_be_recorded_as_full_and_archive_failure_keeps_the_repor
     );
     assert_eq!((writes, receipts), (1, 0));
 }
+
+#[test]
+fn refresh_reports_every_affected_path_without_retrying_a_committed_output() {
+    use reference_services::publication::{Change, Update, update_all};
+    let mut writes = Vec::new();
+    let results = update_all(
+        ["ignore", "unchanged", "review", "failure", "updated"],
+        |item| *item != "ignore",
+        |item| {
+            writes.push(*item);
+            match *item {
+                "unchanged" => Ok(Change::Unchanged),
+                "review" => Ok(Change::NeedsReview),
+                "failure" => Err(17),
+                _ => Ok(Change::Updated),
+            }
+        },
+    );
+    assert_eq!(writes, ["unchanged", "review", "failure", "updated"]);
+    assert_eq!(
+        results,
+        [
+            Update {
+                target: "unchanged",
+                result: Ok(Change::Unchanged)
+            },
+            Update {
+                target: "review",
+                result: Ok(Change::NeedsReview)
+            },
+            Update {
+                target: "failure",
+                result: Err(17)
+            },
+            Update {
+                target: "updated",
+                result: Ok(Change::Updated)
+            },
+        ]
+    );
+    assert_eq!(results.iter().filter(|x| x.needs_attention()).count(), 2);
+}

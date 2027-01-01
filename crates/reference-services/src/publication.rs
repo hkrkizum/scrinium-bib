@@ -46,6 +46,50 @@ pub fn publish<S, T, E>(
     })
 }
 
+/// Outcome of checking a tracked destination without granting any new consent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    /// The saved bibliography already matched the reviewed selection.
+    Unchanged,
+    /// The replacement was committed.
+    Updated,
+    /// The caller must request explicit review before publication.
+    NeedsReview,
+}
+
+/// An independent receipt for one affected output, including a failed attempt.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Update<T, E> {
+    /// Destination that was examined.
+    pub target: T,
+    /// Decision or the adapter's typed error.
+    pub result: Result<Change, E>,
+}
+
+impl<T, E> Update<T, E> {
+    /// Tell clients when to present a review or repair action.
+    pub fn needs_attention(&self) -> bool {
+        !matches!(self.result, Ok(Change::Unchanged | Change::Updated))
+    }
+}
+
+/// Run each affected destination once. Never retry a completed destination
+/// because an independent destination failed or needs review.
+pub fn update_all<T, E>(
+    targets: impl IntoIterator<Item = T>,
+    mut affected: impl FnMut(&T) -> bool,
+    mut refresh: impl FnMut(&T) -> Result<Change, E>,
+) -> Vec<Update<T, E>> {
+    targets
+        .into_iter()
+        .filter(|target| affected(target))
+        .map(|target| Update {
+            result: refresh(&target),
+            target,
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
