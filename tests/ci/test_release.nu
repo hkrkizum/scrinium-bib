@@ -72,7 +72,9 @@ def fixture []: nothing -> record {
         windows
         'QA complete'
     ] | each {|name| {name: $name conclusion: success} }
-    let policy = open qa/policy.toml
+    let policy = try {
+        open qa/policy.toml
+    } catch {|err| error make --unspanned $"Cannot load release policy: ($err.msg)" }
     let proof = {
         scope: full
         schema: $policy.ci.evidence_version
@@ -179,6 +181,7 @@ def main []: nothing -> nothing {
     ] {
         assert not (eligible ($data.run | merge $change) $data.context)
     }
+    assert not (complete [])
     assert (complete ($data.jobs | append {name: publish conclusion: skipped}))
     for job in $data.jobs {
         let rest = $data.jobs | where name != $job.name

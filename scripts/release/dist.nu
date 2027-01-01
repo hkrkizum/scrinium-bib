@@ -43,10 +43,10 @@ def verify [platform: string]: nothing -> nothing {
     let stem = if $linux { "scrinium-bib-x86_64-unknown-linux-gnu" } else { "scrinium-bib-x86_64-pc-windows-gnu" }
     let file = if $linux { $"($stem).tar.gz" } else { $"($stem).zip" }
     let stage = "target/dist-stage" | path expand
-    let smoke = cargo metadata --format-version 1 --locked --no-deps | from json | get target_directory | path join debug desktop-qa
-    if $linux { cargo build --locked -p scrinium-e2e --bin desktop-qa }
     let temp = mktemp --directory | str trim
     try {
+        let smoke = cargo metadata --format-version 1 --locked --no-deps | from json | get target_directory | path join debug desktop-qa
+        if $linux { cargo build --locked -p scrinium-e2e --bin desktop-qa }
         cd target/distrib
         sha256sum --check $"($file).sha256"
         if $linux {

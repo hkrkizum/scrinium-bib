@@ -45,12 +45,12 @@ export def eligible [run: record, context: record]: nothing -> bool {
 }
 
 # The latest attempt must have exactly one successful job per environment.
-export def complete [jobs: list<any>]: nothing -> bool {
+export def complete [jobs: table]: nothing -> bool {
     let selected = $jobs | where name in $JOBS
     ($selected | get name | sort) == ($JOBS | sort) and ($selected | all {|job| $job.conclusion == success })
 }
 
-def assets [run: record, artifacts: list<any>]: nothing -> list<any> {
+def assets [run: record, artifacts: table]: nothing -> list<any> {
     let names = [
         scrinium-bib-linux-x64
         scrinium-bib-windows-x64
