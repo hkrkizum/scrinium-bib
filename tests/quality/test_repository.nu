@@ -1,4 +1,5 @@
 use std/assert
+use ../../scripts/qa/repository.nu isolate
 
 # Always inspect the fixture's staged tree, never the parent hook's Git index.
 def check [script: path, reason?: string]: nothing -> nothing {
@@ -29,6 +30,17 @@ def exercise [root: path, temp: path]: nothing -> nothing {
     git add --all
     git -c user.name=QA -c user.email=qa@example.invalid -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -q -m fixture
     check $script
+    let tree = git write-tree | str trim
+    let paths = git ls-files | lines
+    isolate $tree $paths (open qa/policy.toml).documentation {
+        assert not ("README.md" | path exists)
+        assert not ("AGENTS.md" | path exists)
+        assert not ("docs" | path exists)
+        assert ("tests/one.py" | path exists)
+        "temporary" | save --raw --force tests/one.py
+    }
+    assert equal (open --raw docs/page.md) "text"
+    assert ((open --raw tests/one.py) =~ "import two")
 
     for name in [
         docs/data.json

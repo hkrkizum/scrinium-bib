@@ -200,7 +200,48 @@ def inspect [output: path, files: table]: nothing -> record {
     $policy
 }
 
-def main [--commit: string]: nothing -> nothing {
+# Materialize only product inputs. Never rename or remove original files.
+export def isolate [
+    tree: string
+    paths: list<string>
+    policy: record
+    verify: closure
+]: nothing -> nothing {
+    let temp = mktemp --directory
+    let previous = $env.PWD
+    try {
+        let product = $paths | where {|name| not (in-docs $name $policy) }
+        materialize $tree $product $temp
+        cd $temp
+        hide-env --ignore-errors GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+        for path in ($policy.root_files | append $policy.root) {
+            if ($path | path exists) { error make --unspanned $"Document leaked into build: ($path)" }
+        }
+        do $verify
+    } finally {
+        cd $previous
+        rm --recursive --force $temp
+    }
+}
+
+def build-products []: nothing -> nothing {
+    cargo build --locked --package reference-cli
+    cargo build --locked --manifest-path crates/scrinium-bib/Cargo.toml --features library --bin scrinium-bib
+    let config = open dist-workspace.toml
+    let release = $"v($config.package.version)"
+    let plan = dist plan --tag $release --output-format=json | from json
+    for target in $config.dist.targets {
+        let ext = if $target =~ 'windows' { '.exe' } else { '' }
+        let archive = if $ext == "" { "tar.gz" } else { "zip" }
+        let name = $"scrinium-bib-($target).($archive)"
+        let paths = $plan.artifacts | get $name | get assets.path
+        if $"scrinium-bib($ext)" not-in ($paths | default []) {
+            error make --unspanned $"Missing product in release plan: ($target)"
+        }
+    }
+}
+
+def main [--commit: string, --without-docs]: nothing -> nothing {
     let reference = if $commit != null { $commit } else if $env.GITHUB_ACTIONS? == 'true' { 'HEAD' } else { null }
     let tree = if $reference == null {
         git-value write-tree | str trim
@@ -217,11 +258,16 @@ def main [--commit: string]: nothing -> nothing {
     if ($files | is-empty) or ($entries | length) != ($files | length) { error make --unspanned 'Invalid or empty Git tree' }
     let sources = $files | where mode in ['100644' '100755'] | get name
     let temp = mktemp --directory
+    let previous = $env.PWD
     try {
         let output = $temp | path join source
         materialize $tree $sources $output
-        inspect $output $files | ignore
+        let policy = inspect $output $files
+        if $without_docs {
+            isolate $tree $sources $policy { build-products }
+        }
     } finally {
+        cd $previous
         rm --recursive --force $temp
     }
     print $"Repository: ($files | length) tracked files checked at ($tree)."
