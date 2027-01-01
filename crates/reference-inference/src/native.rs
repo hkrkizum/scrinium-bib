@@ -3,7 +3,6 @@ use super::error::NativeResult as Result;
 use super::{
     candle,
     model::{Model, digest},
-    rten,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -79,7 +78,7 @@ pub fn serve(expected: &str, mut input: impl BufRead, out: &mut impl Write) -> R
     let weights = verified(&profile.model, &profile.model_sha256, limit)?;
     type Encode = Box<dyn Fn(&[String]) -> Result<Vec<Vec<f32>>>>;
     let encode: Encode = if profile.rten {
-        let model = rten::Small::load(tokenizer, weights)?;
+        let model = crate::rten::Small::load(tokenizer, weights)?;
         Box::new(move |texts| model.encode(texts))
     } else {
         let model = candle::Small::load(tokenizer, weights)?;

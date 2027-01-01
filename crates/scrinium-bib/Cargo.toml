@@ -54,8 +54,6 @@ library = [
   "dep:reference-application",
   "dep:reference-citation",
   "dep:clipboard-win",
-  "dep:reference-import",
-  "dep:reference-word-docx",
   "dep:tempfile",
   "dep:notify",
   "dep:wordcraft-doc",
@@ -82,9 +80,7 @@ notify = { optional = true, version = "9" }
 reference-application = { optional = true, path = "../reference-application" }
 reference-citation = { optional = true, path = "../reference-citation" }
 reference-domain = { path = "../reference-domain" }
-reference-import = { optional = true, path = "../reference-import" }
 reference-pdf = { optional = true, path = "../reference-pdf" }
-reference-word-docx = { optional = true, path = "../reference-word-docx" }
 serde = { features = ["derive"], optional = true, version = "1" }
 serde_json = { optional = true, version = "1" }
 tempfile = { optional = true, version = "3" }

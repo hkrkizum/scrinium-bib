@@ -1,0 +1,380 @@
+[project]
+languages = ["rust"]
+name      = "reference-runtime"
+root      = "."
+
+[[layers]]
+allow = []
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_application",
+  "reference_domain",
+  "reference_services",
+  "serde",
+]
+external_mode = "opt-in"
+name = "desktop-contracts"
+paths = ["src/contracts/**"]
+
+[[layers]]
+allow           = ["desktop-contracts"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_application", "reference_domain", "serde"]
+external_mode   = "opt-in"
+name            = "desktop-policy"
+paths           = ["src/policy/**"]
+
+[[layers]]
+allow = ["desktop-policy"]
+dependency_mode = "opt-in"
+external_allow = [
+  "async_channel",
+  "dirs",
+  "reference_application",
+  "reference_citation",
+  "reference_domain",
+  "serde",
+  "sha2",
+  "tempfile",
+  "toml",
+]
+external_mode = "opt-in"
+name = "desktop-config"
+paths = [
+  "src/config/mod.rs",
+  "src/config/legacy.rs",
+  "src/config/shortcuts.rs",
+  "src/config/changes.rs",
+  "src/config/validation.rs",
+]
+
+[[layers]]
+allow = ["desktop-config"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_application",
+  "reference_storage",
+  "tempfile",
+  "toml",
+]
+external_mode = "opt-in"
+name = "desktop-config-tests"
+paths = ["src/config/tests.rs"]
+
+[[layers]]
+allow           = ["desktop-policy"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain"]
+external_mode   = "opt-in"
+name            = "desktop-i18n"
+paths           = ["src/i18n.rs"]
+
+[[layers]]
+allow           = ["desktop-config", "desktop-renderer", "desktop-semantic"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain"]
+external_mode   = "opt-in"
+name            = "desktop-committed"
+paths           = ["src/services/committed.rs"]
+
+[[layers]]
+allow = [
+  "desktop-backup",
+  "desktop-committed",
+  "desktop-config",
+  "desktop-contracts",
+  "desktop-publishing",
+]
+dependency_mode = "opt-in"
+external_allow = [
+  "async_channel",
+  "reference_application",
+  "reference_domain",
+  "reference_services",
+  "reference_storage",
+  "tempfile",
+]
+external_mode = "opt-in"
+name = "desktop-worker"
+paths = ["src/services/worker.rs", "src/services/worker/**"]
+
+[[layers]]
+allow = ["desktop-child"]
+dependency_mode = "opt-in"
+external_allow = [
+  "craft_odf",
+  "tempfile",
+  "wordcraft_doc",
+  "wordcraft_docx",
+  "wordcraft_fonts",
+  "wordcraft_layout",
+  "wordcraft_pdf",
+  "wordcraft_render",
+]
+external_mode = "opt-in"
+name = "desktop-pages"
+paths = ["src/services/word_pages.rs", "src/services/word_pages/**"]
+
+[[layers]]
+allow = ["desktop-i18n", "desktop-pages"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_citation",
+  "reference_domain",
+  "reference_word",
+  "reference_word_docx",
+  "tempfile",
+]
+external_mode = "opt-in"
+name = "desktop-documents"
+paths = ["src/services/word_documents.rs", "src/services/word_documents/**"]
+
+[[layers]]
+allow = ["desktop-papers"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_application",
+  "reference_domain",
+  "tempfile",
+  "toml",
+]
+external_mode = "opt-in"
+name = "desktop-paper-tests"
+paths = ["src/services/papers/tests.rs"]
+
+[[layers]]
+allow = ["desktop-config"]
+dependency_mode = "opt-in"
+external_allow = [
+  "getrandom",
+  "reference_citation",
+  "reference_domain",
+  "reference_storage",
+  "sha2",
+]
+external_mode = "opt-in"
+name = "desktop-papers"
+paths = ["src/services/papers.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain", "reference_services", "reference_storage"]
+external_mode   = "opt-in"
+name            = "desktop-snapshot"
+paths           = ["src/services/snapshot.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["reference_citation", "reference_domain"]
+external_mode   = "opt-in"
+name            = "desktop-samples"
+paths           = ["src/services/samples.rs"]
+
+[[layers]]
+allow = [
+  "desktop-config",
+  "desktop-contracts",
+  "desktop-papers",
+  "desktop-policy",
+]
+dependency_mode = "opt-in"
+external_allow = ["reference_domain", "reference_storage", "tempfile"]
+external_mode = "opt-in"
+name = "desktop-batch"
+paths = ["src/services/batch.rs", "src/services/batch/**"]
+
+[[layers]]
+allow = [
+  "desktop-batch",
+  "desktop-config",
+  "desktop-contracts",
+  "desktop-i18n",
+  "desktop-papers",
+  "desktop-policy",
+  "desktop-samples",
+  "desktop-snapshot",
+]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_application",
+  "reference_citation",
+  "reference_domain",
+  "reference_storage",
+  "reference_word",
+  "reference_word_docx",
+  "serde",
+  "serde_json",
+  "sha2",
+  "tempfile",
+]
+external_mode = "opt-in"
+name = "desktop-publishing"
+paths = ["src/services/publishing.rs", "src/services/publishing/**"]
+
+[[layers]]
+allow = ["desktop-config"]
+dependency_mode = "opt-in"
+external_allow = [
+  "fs4",
+  "reference_application",
+  "reference_domain",
+  "reference_services",
+  "reference_storage",
+  "serde",
+  "serde_json",
+  "sha2",
+  "tempfile",
+  "time",
+]
+external_mode = "opt-in"
+name = "desktop-backup"
+paths = ["src/services/backups.rs", "src/services/backups/**"]
+
+[[layers]]
+allow = ["desktop-backup", "desktop-committed", "desktop-config"]
+dependency_mode = "opt-in"
+external_allow = [
+  "async_channel",
+  "reference_application",
+  "reference_domain",
+  "reference_import",
+  "reference_storage",
+  "reqwest",
+  "tempfile",
+]
+external_mode = "opt-in"
+name = "desktop-import"
+paths = ["src/services/imports.rs", "src/services/imports/**"]
+
+[[layers]]
+allow = [
+  "desktop-backup",
+  "desktop-batch",
+  "desktop-committed",
+  "desktop-config",
+  "desktop-contracts",
+  "desktop-documents",
+  "desktop-i18n",
+  "desktop-pages",
+  "desktop-papers",
+  "desktop-policy",
+  "desktop-publishing",
+  "desktop-research-service",
+  "desktop-samples",
+  "desktop-snapshot",
+  "desktop-worker",
+]
+dependency_mode = "opt-in"
+external_allow = [
+  "craft_odf",
+  "dirs",
+  "fs4",
+  "reference_application",
+  "reference_citation",
+  "reference_domain",
+  "reference_import",
+  "reference_services",
+  "reference_storage",
+  "reference_word",
+  "reference_word_docx",
+  "reqwest",
+  "serde",
+  "serde_json",
+  "sha2",
+  "tempfile",
+  "time",
+  "toml",
+]
+external_mode = "opt-in"
+name = "desktop-operations"
+paths = ["src/services/operations.rs", "src/services/operations/**"]
+
+[[layers]]
+allow = [
+  "desktop-batch",
+  "desktop-child",
+  "desktop-committed",
+  "desktop-documents",
+  "desktop-operations",
+  "desktop-pages",
+  "desktop-papers",
+  "desktop-publishing",
+  "desktop-renderer",
+  "desktop-research-service",
+  "desktop-samples",
+  "desktop-semantic",
+  "desktop-snapshot",
+  "desktop-worker",
+]
+dependency_mode = "opt-in"
+external_allow = []
+external_mode = "opt-in"
+name = "desktop-services"
+paths = ["src/services/mod.rs"]
+
+[[layers]]
+allow = ["desktop-child", "desktop-contracts"]
+dependency_mode = "opt-in"
+external_allow = [
+  "async_channel",
+  "fs4",
+  "reference_application",
+  "reference_domain",
+  "reference_import",
+  "reference_inference",
+  "reference_storage",
+  "serde",
+  "serde_json",
+  "sha2",
+  "tempfile",
+  "toml",
+]
+external_mode = "opt-in"
+name = "desktop-semantic"
+paths = ["src/services/semantic.rs", "src/services/semantic/**"]
+
+[[layers]]
+allow = ["desktop-contracts", "desktop-renderer", "desktop-semantic"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_services",
+  "reference_application",
+  "reference_domain",
+  "reference_storage",
+  "tempfile",
+]
+external_mode = "opt-in"
+name = "desktop-research-service"
+paths = ["src/services/research.rs", "src/services/research/**"]
+
+[[layers]]
+allow = ["desktop-child", "desktop-semantic"]
+dependency_mode = "opt-in"
+external_allow = [
+  "async_channel",
+  "image",
+  "reference_pdf",
+  "serde",
+  "serde_json",
+]
+external_mode = "opt-in"
+name = "desktop-renderer"
+paths = ["src/services/renderer.rs", "src/services/renderer/**"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["tempfile"]
+external_mode   = "opt-in"
+name            = "desktop-child"
+paths           = ["src/services/child.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "root"
+paths           = ["src/lib.rs"]

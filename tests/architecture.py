@@ -10,13 +10,16 @@ from tempfile import TemporaryDirectory
 
 
 def workspaces():
-    """The desktop has two dedicated bylaw configurations (model and GUI)."""
+    """The runtime, model and GUI have dedicated semantic checks."""
     root = Path("Cargo.toml")
     members = tomllib.loads(root.read_text())["workspace"]["members"]
     yield root, [Path(member).name for member in members]
     for manifest in sorted(Path("crates").glob("*/Cargo.toml")):
         directory = manifest.parent
-        if directory.name != "scrinium-bib" and directory.as_posix() not in members:
+        if (
+            directory.name not in {"reference-runtime", "scrinium-bib"}
+            and directory.as_posix() not in members
+        ):
             yield manifest, [directory.name]
 
 

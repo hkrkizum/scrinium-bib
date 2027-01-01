@@ -16,26 +16,15 @@ allow = [
   "application",
   "citation",
   "domain",
-  "import",
   "pdf",
-  "storage",
-  "word",
-  "word-docx",
+  "runtime",
 ]
 dependency_mode = "opt-in"
 external_allow = [
   "async_channel",
-  "candle_core",
-  "candle_nn",
-  "candle_transformers",
-  "rten",
-  "rten_tensor",
   "clipboard_win",
-  "craft_odf",
   "dirs",
   "flate2",
-  "fs4",
-  "getrandom",
   "gpui",
   "gpui_kit",
   "gpui_platform",
@@ -44,28 +33,20 @@ external_allow = [
   "reference_application",
   "reference_citation",
   "reference_domain",
-  "reference_import",
   "reference_pdf",
-  "reference_storage",
-  "reference_word",
-  "reference_word_docx",
-  "reqwest",
+  "reference_runtime",
   "scrinium_model",
   "serde",
   "serde_json",
   "sha2",
   "tempfile",
   "time",
-  "tokenizers",
   "toml",
   "unicode_normalization",
   "unicode_segmentation",
   "wordcraft_doc",
   "wordcraft_docx",
-  "wordcraft_fonts",
   "wordcraft_layout",
-  "wordcraft_pdf",
-  "wordcraft_render",
 ]
 external_mode = "opt-in"
 name = "desktop"
@@ -85,12 +66,11 @@ name = "application"
 paths = ["crates/reference-application/src/**"]
 
 [[layers]]
-allow = ["application", "domain", "import"]
+allow = ["application", "domain"]
 dependency_mode = "opt-in"
 external_allow = [
   "reference_application",
   "reference_domain",
-  "reference_import",
   "regex",
   "rusqlite",
   "same_file",
@@ -100,20 +80,21 @@ external_allow = [
   "tempfile",
   "thiserror",
   "time",
-  "zip",
   "unicode_normalization",
   "unicode_segmentation",
+  "zip",
 ]
 external_mode = "opt-in"
 name = "storage"
 paths = ["crates/reference-storage/src/**"]
 
 [[layers]]
-allow = ["application", "domain", "storage"]
+allow = ["application", "domain", "services", "storage"]
 dependency_mode = "opt-in"
 external_allow = [
   "reference_application",
   "reference_domain",
+  "reference_services",
   "reference_storage",
   "tempfile",
 ]
@@ -128,7 +109,6 @@ external_allow = [
   "reference_application",
   "reference_domain",
   "roxmltree",
-  "thiserror",
   "unicode_normalization",
 ]
 external_mode = "opt-in"
@@ -267,12 +247,19 @@ name            = "fixtures"
 paths           = ["tests/fixtures/**"]
 
 [[layers]]
-allow           = []
+allow = ["runtime", "storage"]
 dependency_mode = "opt-in"
-external_allow  = ["serde", "syn", "toml", "zbus"]
-external_mode   = "opt-in"
-name            = "library-tests"
-paths           = ["crates/scrinium-bib/tests/**"]
+external_allow = [
+  "serde",
+  "syn",
+  "toml",
+  "zbus",
+  "reference_runtime",
+  "reference_storage",
+]
+external_mode = "opt-in"
+name = "library-tests"
+paths = ["crates/scrinium-bib/tests/**"]
 
 [[layers]]
 allow           = ["domain"]
@@ -366,3 +353,99 @@ external_allow  = ["reference_application", "reference_domain"]
 external_mode   = "opt-in"
 name            = "application-tests"
 paths           = ["crates/reference-application/tests/**"]
+
+[[layers]]
+allow           = ["application", "domain"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_application", "reference_domain", "serde"]
+external_mode   = "opt-in"
+name            = "services"
+paths           = ["crates/reference-services/src/**"]
+
+[[layers]]
+allow = [
+  "application",
+  "citation",
+  "domain",
+  "import",
+  "inference",
+  "pdf",
+  "services",
+  "storage",
+  "word",
+  "word-docx",
+]
+dependency_mode = "opt-in"
+external_allow = [
+  "async_channel",
+  "craft_odf",
+  "dirs",
+  "fs4",
+  "getrandom",
+  "image",
+  "reference_application",
+  "reference_citation",
+  "reference_domain",
+  "reference_import",
+  "reference_inference",
+  "reference_pdf",
+  "reference_services",
+  "reference_storage",
+  "reference_word",
+  "reference_word_docx",
+  "reqwest",
+  "serde",
+  "serde_json",
+  "sha2",
+  "tempfile",
+  "time",
+  "toml",
+  "wordcraft_doc",
+  "wordcraft_docx",
+  "wordcraft_fonts",
+  "wordcraft_layout",
+  "wordcraft_pdf",
+  "wordcraft_render",
+]
+external_mode = "opt-in"
+name = "runtime"
+paths = ["crates/reference-runtime/src/**"]
+
+[[layers]]
+allow = []
+dependency_mode = "opt-in"
+external_allow = [
+  "candle_core",
+  "candle_nn",
+  "candle_transformers",
+  "rten",
+  "rten_tensor",
+  "serde",
+  "serde_json",
+  "sha2",
+  "tokenizers",
+  "toml",
+]
+external_mode = "opt-in"
+name = "inference"
+paths = ["crates/reference-inference/src/**"]
+
+[[layers]]
+allow = ["services", "domain", "application"]
+dependency_mode = "opt-in"
+external_allow = [
+  "reference_services",
+  "reference_domain",
+  "reference_application",
+]
+external_mode = "opt-in"
+name = "service-tests"
+paths = ["crates/reference-services/tests/**"]
+
+[[layers]]
+allow           = ["runtime", "domain"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_runtime", "reference_domain", "tempfile"]
+external_mode   = "opt-in"
+name            = "runtime-tests"
+paths           = ["crates/reference-runtime/tests/**"]

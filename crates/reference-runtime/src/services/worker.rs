@@ -3,9 +3,9 @@ mod queue;
 use std::path::{Path, PathBuf};
 use std::thread::{self, JoinHandle};
 
-use crate::contracts::PublishRequest;
 #[cfg(test)]
 use crate::contracts::ProjectCopy;
+use crate::contracts::PublishRequest;
 pub use crate::contracts::{Query, Scope, SearchField};
 use reference_application::Library;
 #[cfg(test)]

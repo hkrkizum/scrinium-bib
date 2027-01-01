@@ -192,8 +192,14 @@ class Architecture(unittest.TestCase):
 
     def test_bylaw_covers_all_headless_manifests(self):
         expected = {p.parent.name for p in Path("crates").glob("*/Cargo.toml")} - {
-            "scrinium-bib"
+            "scrinium-bib",
+            "reference-runtime",
         }
+        config = tomllib.loads(Path("bylaw-runtime.toml").read_text())
+        self.assertEqual(config["analysis"]["packages"], ["reference-runtime"])
+        self.assertIn(
+            "bylaw-runtime.toml", Path("scripts/check-architecture.nu").read_text()
+        )
         seen = []
         for manifest, names in workspaces():
             config = tomllib.loads(bylaw_config(manifest, names))
@@ -251,6 +257,45 @@ class Architecture(unittest.TestCase):
                 )
                 allowed["src"].discard(lib_name.replace("-", "_"))
                 check_dependencies(manifest, allowed)
+
+
+class HeadlessServices(unittest.TestCase):
+    def test_ports_only_and_no_private_desktop_services(self):
+        def deps(name):
+            return set(
+                tomllib.loads(Path(f"crates/{name}/Cargo.toml").read_text())[
+                    "dependencies"
+                ]
+            )
+
+        self.assertFalse(Path("crates/scrinium-bib/src/services").exists())
+        self.assertIn("reference-services", deps("reference-cli"))
+        self.assertIn("reference-runtime", deps("scrinium-bib"))
+        self.assertIn("reference-services", deps("reference-runtime"))
+        self.assertFalse(
+            {"gpui", "gpui-kit", "scrinium-bib"} & deps("reference-runtime")
+        )
+        self.assertFalse(
+            {
+                "reference-storage",
+                "reqwest",
+                "reference-inference",
+                "reference-word-docx",
+                "reference-import",
+            }
+            & deps("scrinium-bib")
+        )
+        self.assertNotIn("reference-import", deps("reference-storage"))
+        self.assertLessEqual(
+            deps("reference-services"),
+            {
+                "reference-application",
+                "reference-domain",
+                "reference-word",
+                "serde",
+                "thiserror",
+            },
+        )
 
 
 if __name__ == "__main__":

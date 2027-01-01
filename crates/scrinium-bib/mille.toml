@@ -22,286 +22,10 @@ paths           = ["src/domain/**"]
 [[layers]]
 allow           = []
 dependency_mode = "opt-in"
-external_allow  = ["reference_application", "reference_domain", "serde"]
-external_mode   = "opt-in"
-name            = "desktop-contracts"
-paths           = ["src/contracts/**"]
-
-[[layers]]
-allow           = ["desktop-contracts"]
-dependency_mode = "opt-in"
-external_allow  = ["reference_application", "reference_domain", "serde"]
-external_mode   = "opt-in"
-name            = "desktop-policy"
-paths           = ["src/policy/**"]
-
-[[layers]]
-allow = ["desktop-policy"]
-dependency_mode = "opt-in"
-external_allow = [
-  "async_channel",
-  "dirs",
-  "reference_application",
-  "reference_citation",
-  "reference_domain",
-  "serde",
-  "sha2",
-  "tempfile",
-  "toml",
-]
-external_mode = "opt-in"
-name = "desktop-config"
-paths = [
-  "src/config/mod.rs",
-  "src/config/legacy.rs",
-  "src/config/shortcuts.rs",
-  "src/config/changes.rs",
-  "src/config/validation.rs",
-]
-
-[[layers]]
-allow = ["desktop-config"]
-dependency_mode = "opt-in"
-external_allow = [
-  "reference_application",
-  "reference_storage",
-  "tempfile",
-  "toml",
-]
-external_mode = "opt-in"
-name = "desktop-config-tests"
-paths = ["src/config/tests.rs"]
-
-[[layers]]
-allow           = ["desktop-policy"]
-dependency_mode = "opt-in"
-external_allow  = ["reference_domain"]
-external_mode   = "opt-in"
-name            = "desktop-i18n"
-paths           = ["src/i18n.rs"]
-
-[[layers]]
-allow           = ["desktop-config", "desktop-renderer", "desktop-semantic"]
-dependency_mode = "opt-in"
-external_allow  = ["reference_domain"]
-external_mode   = "opt-in"
-name            = "desktop-committed"
-paths           = ["src/services/committed.rs"]
-
-[[layers]]
-allow = ["desktop-contracts", "desktop-committed", "desktop-config"]
-dependency_mode = "opt-in"
-external_allow = [
-  "async_channel",
-  "reference_application",
-  "reference_domain",
-  "reference_storage",
-  "tempfile",
-]
-external_mode = "opt-in"
-name = "desktop-worker"
-paths = ["src/services/worker.rs", "src/services/worker/**"]
-
-[[layers]]
-allow = []
-dependency_mode = "opt-in"
-external_allow = [
-  "craft_odf",
-  "wordcraft_doc",
-  "wordcraft_docx",
-  "wordcraft_fonts",
-  "wordcraft_layout",
-  "wordcraft_pdf",
-  "wordcraft_render",
-]
-external_mode = "opt-in"
-name = "desktop-pages"
-paths = ["src/services/word_pages.rs", "src/services/word_pages/**"]
-
-[[layers]]
-allow = ["desktop-i18n", "desktop-pages"]
-dependency_mode = "opt-in"
-external_allow = [
-  "reference_citation",
-  "reference_domain",
-  "reference_word",
-  "reference_word_docx",
-  "tempfile",
-]
-external_mode = "opt-in"
-name = "desktop-documents"
-paths = ["src/services/word_documents.rs", "src/services/word_documents/**"]
-
-[[layers]]
-allow           = ["desktop-policy"]
-dependency_mode = "opt-in"
-external_allow  = ["gpui", "gpui_kit"]
+external_allow  = ["gpui", "gpui_kit", "reference_runtime"]
 external_mode   = "opt-in"
 name            = "desktop-widgets"
 paths           = ["src/widgets/**"]
-
-[[layers]]
-allow = ["desktop-papers"]
-dependency_mode = "opt-in"
-external_allow = [
-  "reference_domain",
-  "reference_application",
-  "tempfile",
-  "toml",
-]
-external_mode = "opt-in"
-name = "desktop-paper-tests"
-paths = ["src/services/papers/tests.rs"]
-
-[[layers]]
-allow = ["desktop-config"]
-dependency_mode = "opt-in"
-external_allow = [
-  "reference_domain",
-  "reference_citation",
-  "reference_storage",
-  "getrandom",
-  "sha2",
-]
-external_mode = "opt-in"
-name = "desktop-papers"
-paths = ["src/services/papers.rs"]
-
-[[layers]]
-allow           = []
-dependency_mode = "opt-in"
-external_allow  = ["reference_domain", "reference_storage"]
-external_mode   = "opt-in"
-name            = "desktop-snapshot"
-paths           = ["src/services/snapshot.rs"]
-
-[[layers]]
-allow           = []
-dependency_mode = "opt-in"
-external_allow  = ["reference_domain", "reference_citation"]
-external_mode   = "opt-in"
-name            = "desktop-samples"
-paths           = ["src/services/samples.rs"]
-
-[[layers]]
-allow = [
-  "desktop-policy",
-  "desktop-config",
-  "desktop-contracts",
-  "desktop-domain",
-  "desktop-papers",
-]
-dependency_mode = "opt-in"
-external_allow = [
-  "reference_domain",
-  "reference_storage",
-  "scrinium_model",
-  "tempfile",
-]
-external_mode = "opt-in"
-name = "desktop-batch"
-paths = ["src/services/batch.rs", "src/services/batch/**"]
-
-[[layers]]
-allow = [
-  "desktop-contracts",
-  "desktop-policy",
-  "desktop-config",
-  "desktop-batch",
-  "desktop-papers",
-  "desktop-samples",
-  "desktop-snapshot",
-  "desktop-i18n",
-]
-dependency_mode = "opt-in"
-external_allow = [
-  "reference_domain",
-  "reference_application",
-  "reference_storage",
-  "reference_citation",
-  "reference_word",
-  "reference_word_docx",
-  "serde",
-  "serde_json",
-  "sha2",
-  "tempfile",
-]
-external_mode = "opt-in"
-name = "desktop-publishing"
-paths = ["src/services/publishing.rs", "src/services/publishing/**"]
-
-[[layers]]
-allow = ["desktop-config"]
-dependency_mode = "opt-in"
-external_allow = [
-  "reference_storage",
-  "fs4",
-  "serde",
-  "serde_json",
-  "time",
-  "tempfile",
-  "sha2",
-  "reference_domain",
-  "reference_application",
-]
-external_mode = "opt-in"
-name = "desktop-backup"
-paths = ["src/services/backups.rs", "src/services/backups/**"]
-
-[[layers]]
-allow = ["desktop-config", "desktop-backup", "desktop-committed"]
-dependency_mode = "opt-in"
-external_allow = [
-  "async_channel",
-  "reference_storage",
-  "reference_import",
-  "reference_domain",
-  "reference_application",
-  "reqwest",
-  "tempfile",
-]
-external_mode = "opt-in"
-name = "desktop-import"
-paths = ["src/services/imports.rs", "src/services/imports/**"]
-
-[[layers]]
-allow = [
-  "desktop-backup",
-  "desktop-committed",
-  "desktop-config",
-  "desktop-documents",
-  "desktop-i18n",
-  "desktop-publishing",
-  "desktop-research-service",
-  "desktop-samples",
-  "desktop-snapshot",
-  "desktop-papers",
-  "desktop-worker",
-]
-dependency_mode = "opt-in"
-external_allow = [
-  "dirs",
-  "fs4",
-  "reference_application",
-  "reference_citation",
-  "reference_domain",
-  "reference_import",
-  "reference_storage",
-  "reference_word",
-  "reference_word_docx",
-  "craft_odf",
-  "sha2",
-  "serde",
-  "reqwest",
-  "scrinium_model",
-  "serde_json",
-  "tempfile",
-  "time",
-  "toml",
-]
-external_mode = "opt-in"
-name = "desktop-operations"
-paths = ["src/services/operations.rs", "src/services/operations/**"]
 
 [[layers]]
 allow           = []
@@ -312,46 +36,21 @@ name            = "desktop-window"
 paths           = ["src/ui/window.rs"]
 
 [[layers]]
-allow           = ["desktop-window", "desktop-widgets", "desktop-i18n"]
+allow           = ["desktop-widgets", "desktop-window"]
 dependency_mode = "opt-in"
-external_allow  = ["gpui", "gpui_kit"]
+external_allow  = ["gpui", "gpui_kit", "reference_runtime"]
 external_mode   = "opt-in"
 name            = "desktop-dock"
 paths           = ["src/ui/dock.rs", "src/ui/dock/**"]
 
 [[layers]]
-allow = [
-  "desktop-window",
-  "desktop-dock",
-  "desktop-renderer",
-  "desktop-operations",
-  "desktop-widgets",
-  "desktop-backup",
-  "desktop-import",
-  "desktop-config",
-  "desktop-policy",
-  "desktop-contracts",
-  "desktop-papers",
-  "desktop-snapshot",
-  "desktop-samples",
-  "desktop-batch",
-  "desktop-semantic",
-  "desktop-research-service",
-  "desktop-publishing",
-  "desktop-worker",
-  "desktop-documents",
-  "desktop-pages",
-  "desktop-i18n",
-  "desktop-domain",
-]
+allow = ["desktop-dock", "desktop-domain", "desktop-widgets", "desktop-window"]
 dependency_mode = "opt-in"
 external_allow = [
   "async_channel",
   "clipboard_win",
-  "craft_odf",
   "dirs",
   "flate2",
-  "fs4",
   "gpui",
   "gpui_kit",
   "image",
@@ -359,10 +58,8 @@ external_allow = [
   "reference_application",
   "reference_citation",
   "reference_domain",
-  "reference_import",
   "reference_pdf",
-  "reference_word",
-  "reference_word_docx",
+  "reference_runtime",
   "scrinium_model",
   "serde",
   "serde_json",
@@ -393,6 +90,7 @@ paths = [
   "src/ui/imports/**",
   "src/ui/imports.rs",
   "src/ui/inspector.rs",
+  "src/ui/labels.rs",
   "src/ui/layout/**",
   "src/ui/layout.rs",
   "src/ui/libraries/**",
@@ -431,93 +129,20 @@ paths = [
 ]
 
 [[layers]]
-allow = [
-  "desktop-renderer",
-  "desktop-operations",
-  "desktop-committed",
-  "desktop-papers",
-  "desktop-snapshot",
-  "desktop-samples",
-  "desktop-batch",
-  "desktop-semantic",
-  "desktop-research-service",
-  "desktop-publishing",
-  "desktop-worker",
-  "desktop-documents",
-  "desktop-pages",
-]
+allow           = ["desktop-ui", "desktop-widgets"]
 dependency_mode = "opt-in"
-external_allow = []
-external_mode = "opt-in"
-name = "desktop-services"
-paths = ["src/services/mod.rs"]
-
-[[layers]]
-allow = [
-  "desktop-ui",
-  "desktop-services",
-  "desktop-widgets",
-  "desktop-contracts",
-  "desktop-i18n",
-  "desktop-config",
-  "desktop-policy",
-]
-dependency_mode = "opt-in"
-external_allow = []
-external_mode = "opt-in"
-name = "desktop-main"
-paths = ["src/main.rs"]
-
-[[layers]]
-allow = ["desktop-contracts"]
-dependency_mode = "opt-in"
-external_allow = [
-  "async_channel",
-  "candle_core",
-  "candle_nn",
-  "candle_transformers",
-  "rten",
-  "rten_tensor",
-  "fs4",
-  "reference_application",
-  "reference_domain",
-  "reference_storage",
-  "serde",
-  "serde_json",
-  "sha2",
-  "tempfile",
-  "tokenizers",
-  "toml",
-]
-external_mode = "opt-in"
-name = "desktop-semantic"
-paths = ["src/services/semantic.rs", "src/services/semantic/**"]
-
-
-[[layers]]
-allow = ["desktop-contracts", "desktop-renderer", "desktop-semantic"]
-dependency_mode = "opt-in"
-external_allow = [
-  "reference_application",
-  "reference_domain",
-  "reference_storage",
-  "tempfile",
-]
-external_mode = "opt-in"
-name = "desktop-research-service"
-paths = ["src/services/research.rs", "src/services/research/**"]
+external_allow  = ["reference_runtime"]
+external_mode   = "opt-in"
+name            = "desktop-main"
+paths           = ["src/main.rs"]
 
 [[layers]]
 allow = [
   "desktop-dock",
+  "desktop-domain",
   "desktop-research-metrics",
   "desktop-ui",
   "desktop-widgets",
-  "desktop-contracts",
-  "desktop-domain",
-  "desktop-i18n",
-  "desktop-semantic",
-  "desktop-research-service",
 ]
 dependency_mode = "opt-in"
 external_allow = [
@@ -526,6 +151,7 @@ external_allow = [
   "gpui_kit",
   "reference_application",
   "reference_domain",
+  "reference_runtime",
   "scrinium_model",
   "tempfile",
   "time",
@@ -577,23 +203,9 @@ name            = "desktop-research-table"
 paths           = ["src/ui/research/grid.rs"]
 
 [[layers]]
-allow           = ["desktop-research-ui", "desktop-ui", "desktop-research-service"]
+allow           = ["desktop-research-ui", "desktop-ui"]
 dependency_mode = "opt-in"
-external_allow  = ["gpui", "image"]
+external_allow  = ["gpui", "image", "reference_runtime"]
 external_mode   = "opt-in"
 name            = "desktop-research-gallery"
 paths           = ["src/ui/research/gallery.rs"]
-
-[[layers]]
-allow = ["desktop-semantic"]
-dependency_mode = "opt-in"
-external_allow = [
-  "async_channel",
-  "image",
-  "reference_pdf",
-  "serde",
-  "serde_json",
-]
-external_mode = "opt-in"
-name = "desktop-renderer"
-paths = ["src/services/renderer.rs", "src/services/renderer/**"]

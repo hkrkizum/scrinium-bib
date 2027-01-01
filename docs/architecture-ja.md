@@ -25,7 +25,7 @@
 | [reference-pdf](../crates/reference-pdf/src/lib.rs) | Hayro による PDF の読込，CPU 描画，文字の抽出と検索 | なし |
 | [reference-inference](../crates/reference-inference/src/lib.rs) | モデル設定，推論の応答検査，RTen と Candle による計算 | なし |
 | [reference-runtime](../crates/reference-runtime/src/lib.rs) | SQLite，設定，通信，推論や描画のプロセスを使う操作の実装 | domain，application，services，import，storage，citation，word，word-docx，pdf，inference |
-| [scrinium-bib](../crates/scrinium-bib/src/main.rs) | 操作中の状態，デスクトップ画面，起動時の処理の振り分け | domain，application，import，citation，word-docx，pdf，runtime |
+| [scrinium-bib](../crates/scrinium-bib/src/main.rs) | 操作中の状態，デスクトップ画面，起動時の処理の振り分け | domain，application，citation，pdf，runtime |
 | [reference-cli](../crates/reference-cli/src/main.rs) | 合成データでライブラリの性能を測る開発用コマンド | domain，application，services，storage |
 | [docx-compare](../crates/docx-compare/src/bin/) | Scrinium Bib と WordCraft の DOCX 読み書きを比較する実験 | word-docx |
 | [pdf-compare](../crates/pdf-compare/src/bin/) | Hayro と PDFium の描画結果と抽出文字を比較する実験 | なし |
