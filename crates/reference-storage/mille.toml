@@ -305,7 +305,7 @@ paths           = ["src/writers.rs"]
 [[layers]]
 allow           = ["attachments", "store", "transfer"]
 dependency_mode = "opt-in"
-external_allow  = ["reference_import", "tempfile", "time"]
+external_allow  = ["reference_application", "reference_import", "rusqlite", "tempfile", "time"]
 external_mode   = "opt-in"
 name            = "staging-tests"
 paths           = ["src/attachments/staging_tests.rs"]

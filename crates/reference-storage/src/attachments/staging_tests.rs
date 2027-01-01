@@ -196,3 +196,80 @@ fn changed_lineage_during_import_staging_keeps_the_managed_directory_empty() -> 
     assert_eq!(fs::read_dir(staging_dir(&store.db)?)?.count(), 0);
     Ok(())
 }
+
+/// The first digest authorizes retirement. A second, after commit, authorizes
+/// unlink. Neither transaction may absorb the other or grow a third digest.
+#[test]
+fn managed_retirement_measures_two_writer_leases_and_a_concurrent_tag()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    use reference_application::{TrashEntry, TrashStore};
+    use rusqlite::trace::{TraceEvent, TraceEventCodes};
+    use std::{sync::mpsc, time::Instant};
+
+    let dir = tempfile::tempdir()?;
+    let (mut store, other) = seeded(dir.path())?;
+    let work = ReferenceId(1);
+    let source = dir.path().join("paper.pdf");
+    let mut sample = b"%PDF-1.7\n".to_vec();
+    sample.resize(1024 * 1024, b'A');
+    fs::write(&source, &sample)?;
+    let managed = store.attach(work, &source, AttachmentRole::Main, AttachmentMode::Managed)?;
+    store.move_to_trash(&[work])?;
+    let id = other.query_row("SELECT id FROM trash", [], |r| r.get(0))?;
+
+    let (start, wait) = mpsc::channel();
+    let (observe, times) = mpsc::channel();
+    let mut lease = None;
+    store.db.trace_v2(
+        TraceEventCodes::SQLITE_TRACE_PROFILE,
+        Some(move |event: TraceEvent<'_>| {
+            if let TraceEvent::Profile(statement, _) = event {
+                match statement.sql().as_ref() {
+                    "BEGIN IMMEDIATE" => {
+                        lease = Some(Instant::now());
+                        let _ = start.send(());
+                    }
+                    "COMMIT" => {
+                        if let Some(begin) = lease.take() {
+                            let _ = observe.send(begin.elapsed().as_micros());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }),
+    )?;
+    other.busy_timeout(Duration::from_secs(10))?;
+    let tag = std::thread::spawn(move || {
+        wait.recv_timeout(Duration::from_secs(10)).ok()?;
+        let begin = Instant::now();
+        other
+            .execute("INSERT INTO labels(kind,name) VALUES('tag','during')", [])
+            .ok()?;
+        Some(begin.elapsed().as_micros())
+    });
+    staging::HASHES.set(0);
+    let cleanup = store.delete_permanently(&[TrashEntry { id, work_id: work }])?;
+    let tag_us = tag
+        .join()
+        .map_err(|_| "tag thread stopped")?
+        .ok_or("tag write failed")?;
+    let leases: Vec<_> = times.try_iter().collect();
+    let hashes = staging::HASHES.get();
+    assert_eq!(cleanup, Cleanup::Complete);
+    assert_eq!(hashes, 2);
+    assert_eq!(leases.len(), 2);
+    assert!(!managed.path.exists());
+    assert_eq!(fs::read(source)?, sample);
+    assert!(
+        store
+            .db
+            .prepare("SELECT 1 FROM labels WHERE name='during'")?
+            .exists([])?
+    );
+    println!(
+        "\nPERF_PDF_RETIRE {{\"hashes\":{hashes},\"bytes\":{},\"writer_us\":{leases:?},\"tag_us\":{tag_us}}}",
+        hashes * sample.len()
+    );
+    Ok(())
+}
