@@ -19,7 +19,9 @@ def verify [work: path, root: path]: nothing -> nothing {
 }
 
 def check-templates [root: path]: nothing -> nothing {
-    for template in (glob ($root | path join 'experiments/*/probe.rs.in')) {
+    let templates = glob ($root | path join 'experiments/*/probe.rs.in')
+    assert ($templates | is-not-empty) "No Rust templates found"
+    for template in $templates {
         let result = rustfmt --edition 2024 --emit stdout $template | complete
         assert equal $result.exit_code 0 $"Cannot parse ($template): ($result.stderr)"
     }
@@ -30,7 +32,7 @@ def compile-atlas [root: path]: nothing -> nothing {
     let atlas = $root | path join experiments/atlas57/probe.rs.in
     rustc --edition=2024 --crate-name reference_domain --crate-type rlib -Funsafe_code $domain
     rustc --edition=2024 --crate-name atlas -Funsafe_code $atlas --extern reference_domain=libreference_domain.rlib -o atlas
-    let empty = "" | ^./atlas | complete
+    let empty = "" | ./atlas | complete
     assert ($empty.exit_code != 0) "Atlas should reject an incomplete sample"
 }
 

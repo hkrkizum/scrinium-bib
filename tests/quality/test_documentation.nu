@@ -20,7 +20,8 @@ def scan [source: string]: nothing -> record {
         }
         if $line =~ '^#{1,6}\s+' {
             let title = $line | str replace --regex '^#+\s+' '' | str trim | str lowercase
-            let base = $title | str replace --all --regex '[^\w -]' '' | str replace --all ' ' '-'
+            let words = $title | str replace --all --regex '[^\w -]' ''
+            let base = $words | str replace --all ' ' '-'
             mut slug = $base
             mut suffix = 0
             while $slug in $headings {
@@ -51,7 +52,7 @@ def check-link [origin: record, link: record]: nothing -> nothing {
     let pages = $origin.pages
     let context = $"($file):($link.line): ($link.ref)"
     let parts = $link.ref | split row '#' --number 2
-    let relative = $parts | first | split row '?' | first | url decode
+    let relative = $parts | first | str replace --regex '\?.*$' '' | url decode
     let target = if $relative == "" {
         $file
     } else {
@@ -62,17 +63,17 @@ def check-link [origin: record, link: record]: nothing -> nothing {
     }
     if ($parts | length) == 2 {
         let fragment = $parts | last | url decode
-        if $fragment != "" and ($target | str ends-with '.md') {
+        if $fragment != "" and ($target | str ends-with .md) {
             let page = $pages | get --optional $target | default { scan (read-text $target) }
             if $fragment not-in $page.headings { error make --unspanned $"Unknown heading: ($context)" }
-        } else if $fragment =~ '^L\d+$' {
+        } else if $fragment =~ ^L\d+$ {
             let number = $fragment | str substring 1.. | into int
             if $number < 1 or $number > (read-text $target | lines | length) {
                 error make --unspanned $"Source line outside file: ($context)"
             }
         }
     }
-    if ($target | str ends-with '.png') and (try {
+    if ($target | str ends-with .png) and (try {
         open --raw $target | first 8
     } catch {|err|
         error make $err.raw
@@ -112,7 +113,7 @@ def check-example []: nothing -> nothing {
     assert (($sentence | str replace $marker $"[@($sample.id)]") in $guide)
 
     let examples = read-text docs/writing-ja.md | parse --regex '(?s)\x60{3}markdown\n(?<example>.*?)\n\x60{3}'
-    let labeled = $examples | where example =~ 'scrinium\.lua'
+    let labeled = $examples | where example =~ scrinium\.lua
     assert equal ($labeled | length) 1
     let block = quarto ($labeled | first | get example)
     assert ("bibliography: references.json" in ($block.header | lines))
@@ -132,9 +133,7 @@ def check-images []: nothing -> nothing {
     }
     let files = git ls-files -z --cached --others --exclude-standard -- ...$policy.image_roots | complete
     if $files.exit_code != 0 { error make --unspanned $files.stderr }
-    let paths = $files.stdout | split row (char nul) | where {|path|
-        (document-kind $path $policy) in $policy.image_extensions
-    }
+    let paths = $files.stdout | split row (char nul) | where (document-kind $it $policy) in $policy.image_extensions
     cargo run --quiet --locked -p scrinium-qa --bin qa-tool -- images ...$paths
 }
 
@@ -145,8 +144,18 @@ def main []: nothing -> nothing {
     assert equal $demo.headings [pdf--notes pdf--notes-1]
     assert equal $demo.links [
         {line: 6, ref: "#pdf--notes"}
-        {line: 6, ref: "view.png"}
+        {line: 6, ref: view.png}
     ]
+    let guide = $root | path join README.md
+    let origin = {
+        file: $guide
+        root: $root
+        pages: ({} | insert $guide $demo)
+    }
+    check-link $origin {line: 6, ref: "README.md?view=1#pdf--notes"}
+    assert error { check-link $origin {line: 6 ref: "?view=1#missing"} }
+    check-link $origin {line: 6, ref: "Cargo.toml#L1"}
+    assert error { check-link $origin {line: 6 ref: "Cargo.toml#L0"} }
     for item in [AGENTS.md docs/performance-ja.md] {
         let text = read-text $item
         for term in [perf:manuscripts perf:standard perf:weekly PERF_RESULT baselines.json] {
