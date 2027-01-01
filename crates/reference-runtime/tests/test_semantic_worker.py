@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-WORKER = Path(__file__).resolve().parents[2] / "crates/reference-runtime/embedding.py"
+WORKER = Path(__file__).resolve().parents[1] / "embedding.py"
 
 
 def field(tag, data):

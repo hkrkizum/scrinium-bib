@@ -107,7 +107,7 @@ def main [action: string, suite?: string]: nothing -> nothing {
             prepare $cases {|args| cargo ...$args } --record
             return
         }
-        if $env.SCRINIUM_PERF_PREPARED? != '1' {
+        if $env.SCRINIUM_PERF_PREPARED? != '1' and not ($profile == quick and $env.SCRINIUM_QA_BUILT? == '1') {
             prepare $cases {|args| cargo ...$args }
         }
         let app = cargo metadata --locked --no-deps --format-version 1 --manifest-path crates/scrinium-bib/Cargo.toml | from json | get target_directory

@@ -563,7 +563,7 @@ run = [
   "nu --no-config-file tests/release/test_release_version.nu",
   "nu --no-config-file tests/quality/test_desktop_boundaries.nu",
   "nu --no-config-file tests/quality/test_ui_catalogs.nu",
-  "python3 -B tests/quality/test_semantic_worker.py",
+  "python3 -B crates/reference-runtime/tests/test_semantic_worker.py",
 ]
 
 [tasks."lint:bylaw"]
@@ -685,3 +685,17 @@ depends = ["format"]
 
 [tasks."qa:architecture:fast"]
 depends = ["lint:rust-policy"]
+
+[tasks."test:docx"]
+description = "Exercise Office document structure and legacy citations"
+run = "cargo nextest run --locked -p scrinium-e2e --lib --no-tests fail -E 'test(documents::)'"
+
+[tasks."qa:test:integration"]
+depends = ["qa:test:core", "test:PR", "test:experiments"]
+
+[tasks."qa:lint"]
+depends = ["lint"]
+
+[tasks."qa:without-docs"]
+description = "Build product binaries and check dist plan in an isolated tree"
+run = "nu --no-config-file scripts/qa/repository.nu --without-docs"

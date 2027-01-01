@@ -79,6 +79,7 @@ def main [scope: string, base?: string, target?: string]: nothing -> nothing {
         }
         let evidence = $env.SCRINIUM_QA_EVIDENCE?
         hide-env --ignore-errors SCRINIUM_QA_EVIDENCE
+        if $scope == full { $env.SCRINIUM_QA_BUILT = "1" }
         (run-plan
             (schedule $policy $scope)
             $evidence

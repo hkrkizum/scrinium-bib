@@ -14,8 +14,18 @@ def main [action: string]: nothing -> nothing {
             }
             desktop => { ^$driver run $app target/e2e }
             pandoc => { ^$driver quarto $fixture --pandoc }
-            quarto => { ^$driver quarto $fixture }
-            manuscripts => { ^$driver perf word-many $app }
+            quarto => {
+                cargo build --locked -p scrinium-e2e --bin desktop-qa
+                cargo build --locked -p reference-citation --example quarto_fixture
+                ^$driver quarto $fixture
+            }
+            manuscripts => {
+                if $env.SCRINIUM_QA_BUILT? != '1' {
+                    cargo build --locked -p scrinium-e2e --bin desktop-qa
+                    cargo build --locked --manifest-path crates/scrinium-bib/Cargo.toml --features library --bin scrinium-bib
+                }
+                ^$driver perf word-many $app
+            }
             _ => { error make --unspanned "Unknown E2E action" }
         }
     } catch {|err| error make --unspanned $"E2E ($action) failed: ($err.msg)" }
