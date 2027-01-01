@@ -11,6 +11,6 @@ fi
 
 # Editors may invoke Git outside the development shell.
 if [ -z "${IN_NIX_SHELL:-}" ] && [ -f .envrc ] && command -v direnv >/dev/null; then
-    exec direnv exec . mise run QA
+    exec direnv exec . mise run qa:fast
 fi
-exec mise run QA
+exec mise run qa:fast

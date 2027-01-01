@@ -73,7 +73,7 @@ def remove-checkout [tree: path]: nothing -> nothing {
     }
 }
 
-def check-commit [sha: string]: nothing -> nothing {
+def check-commit [sha: string, base: string]: nothing -> nothing {
 
     # The pinned mise lacks --at. Check a detached worktree, never the caller's files.
     let root = mktemp --directory | str trim | path expand
@@ -81,7 +81,11 @@ def check-commit [sha: string]: nothing -> nothing {
     try {
         git worktree add --quiet --detach $tree $sha
         hide-env --ignore-errors GH_TOKEN GITHUB_TOKEN
-        mise -C $tree run QA-full
+        let scope = try {
+            nu --no-config-file ($tree | path join scripts ci scope.nu) local $base $sha | str trim
+        } catch { 'full' }
+        let task = if $scope == fast { 'qa:fast' } else { 'qa:full' }
+        mise -C $tree run $task
     } finally {
         remove-checkout $tree
         rm --recursive $root
@@ -164,7 +168,7 @@ def main []: nothing -> nothing {
             let trust = input $"Trust ($head.label) and run its code locally? [y/N] " | str trim | str lowercase
             if $trust not-in [y yes] { error make --unspanned Cancelled. }
         }
-        check-commit $head.sha
+        check-commit $head.sha $base.sha
         print $text
         let pr = review $text
         let action = if $push { "Push and create" } else { "Create" }

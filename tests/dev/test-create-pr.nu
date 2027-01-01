@@ -26,6 +26,7 @@ def exercise [scenario: string, failure?: string]: nothing -> nothing {
 }
 
 def main []: nothing -> nothing {
+    hide-env --ignore-errors GIT_INDEX_FILE GIT_DIR GIT_WORK_TREE GITHUB_TOKEN SCRINIUM_QA_EVIDENCE GITHUB_ACTIONS
     let original = $env.PWD
     let tmp = mktemp --directory | str trim
     let checkout = $tmp | path join local
@@ -45,6 +46,9 @@ def main []: nothing -> nothing {
     try {
         git init --quiet --bare --object-format=sha256 --initial-branch=main $env.PR_REMOTE
         git init --quiet --object-format=sha256 --initial-branch=main $checkout
+        mkdir ($checkout | path join scripts ci) ($checkout | path join qa)
+        cp scripts/ci/scope.nu ($checkout | path join scripts ci)
+        open qa/policy.toml | update ci.enable_fast true | to toml | save ($checkout | path join qa policy.toml)
         cp scripts/dev/create_pr.nu tests/dev/pr-fixture.nu $checkout
         cd $checkout
         # Source both files in a fresh shell so prompts and gh stay mocked.
@@ -59,14 +63,23 @@ def main []: nothing -> nothing {
         let url = "https://github.com/test/repo.git"
         git config $"url.($env.PR_REMOTE).insteadOf" $url
         git remote add origin $url
-        '[tasks.QA-full]
-run = "nu --no-config-file check.nu"' | save mise.toml
-        'git rev-parse HEAD | str trim | save --force $env.PR_CHECK
+        '[tasks."qa:fast"]
+run = "nu --no-config-file check.nu fast"
+[tasks."qa:full"]
+run = "nu --no-config-file check.nu full"' | save mise.toml
+        'def main [scope: string] {
+if $env.PR_CASE == docs {
+    if $scope != fast { error make --unspanned "Expected Fast" }
+    exit 1
+}
+if $scope != full { error make --unspanned "Expected Full" }
+git rev-parse HEAD | str trim | save --force $env.PR_CHECK
 if $env.PR_CASE == locked {
     git worktree lock $env.PWD
     $env.PWD | save $env.PR_LOCKED
 }
-if (open --raw data) != "committed" or $env.PR_CASE == fail { exit 1 }' | save check.nu
+if (open --raw data) != "committed" or $env.PR_CASE == fail { exit 1 }
+}' | save check.nu
         "base" | save data
         git add .
         git commit -qm base
@@ -74,6 +87,13 @@ if (open --raw data) != "committed" or $env.PR_CASE == fail { exit 1 }' | save c
         mise trust
         git switch --quiet -c topic
         exercise empty "No new commits"
+        "Manual" | save README.md
+        git add README.md
+        git commit -qm "Only a document"
+        exercise docs "qa:fast"
+        if (git ls-remote origin refs/heads/topic | is-not-empty) { error make --unspanned "Pushed after failed Fast" }
+        git switch -q main
+        git switch -q -C topic
         "committed" | save --force data
         git commit -qam "Add a reference"
         $env.PR_HEAD = (git rev-parse HEAD | str trim)
@@ -91,7 +111,7 @@ if (open --raw data) != "committed" or $env.PR_CASE == fail { exit 1 }' | save c
         exercise checkout "Checkout rejected"
         rm $hook
 
-        exercise fail QA-full
+        exercise fail "qa:full"
         exercise cancel Cancelled
         exercise blank "Empty title or body"
         exercise duplicate "already exists"
