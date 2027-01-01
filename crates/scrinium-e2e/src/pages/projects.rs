@@ -3,6 +3,9 @@ use crate::{driver::Desktop, environment::Result};
 use serde_json::Value;
 use std::{fs, path::Path};
 
+mod isolated;
+mod repair;
+pub use repair::repair;
 mod scan;
 
 fn ensure(valid: bool, error: &'static str) -> Result {
