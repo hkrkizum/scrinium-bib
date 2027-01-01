@@ -101,6 +101,24 @@ pub(crate) struct Reassignment {
 }
 
 impl Link {
+    /// Live membership may change even when the edited paper was not part of
+    /// the previous output. A static paper list is invalidated on settings saves.
+    pub(crate) fn affected(&self, batch: &config::changes::Batch) -> bool {
+        if self.pending() || batch.all {
+            return true;
+        }
+        match &self.source {
+            Source::Live(_) => !batch.papers.is_empty() || !batch.attachments.is_empty(),
+            Source::Fixed(ids) => ids
+                .iter()
+                .any(|id| batch.papers.contains(&ReferenceId(*id))),
+            Source::Paper(_) => self.keys.iter().any(|key| {
+                self.owner(key)
+                    .is_none_or(|owner| batch.papers.contains(&ReferenceId(owner.id)))
+            }),
+        }
+    }
+
     fn owner(&self, key: &str) -> Option<&Owner> {
         self.owners.get(key)?.as_ref()
     }

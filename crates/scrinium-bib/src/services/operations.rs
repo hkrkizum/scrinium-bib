@@ -6,14 +6,22 @@ pub(crate) mod libraries;
 pub(crate) mod query;
 pub(crate) mod sources;
 #[cfg(test)]
-pub(crate) use reference_storage as fixtures;
+pub(crate) mod fixtures {
+    pub(crate) use reference_storage::{
+        AttachmentMode, AttachmentRole, BackupStats, SqliteStore, StorageError,
+    };
+}
 
 use super::publishing::{Outcome, Registry, Status};
 use std::path::Path;
-pub(crate) fn refresh(path: &Path) -> Outcome<()> {
+pub(crate) fn refresh(path: &Path, batch: &crate::config::changes::Batch) -> Outcome<()> {
     let registry = Registry::local(path)?;
     let mut held = false;
-    for link in registry.list()? {
+    for link in registry
+        .list()?
+        .into_iter()
+        .filter(|link| link.affected(batch))
+    {
         if !matches!(
             registry.run(&link, None),
             Ok(Status::Same | Status::Updated)

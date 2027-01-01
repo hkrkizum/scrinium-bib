@@ -567,3 +567,42 @@ fn a_paper_pointing_to_another_public_id_cannot_refresh_a_tracked_bibliography()
     assert_eq!(fs::read_to_string(&path)?, export.content());
     Ok(())
 }
+
+#[test]
+fn scoped_refresh_does_not_touch_unrelated_fixed_outputs_and_keeps_legacy_sources_conservative()
+-> Test {
+    use crate::config::changes;
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library.sqlite3");
+    let output = dir.path().join("paper.json");
+    let mut library = Library::new(SqliteStore::open(&db)?);
+    let id = library.register("alpha", &samples(None)?[0].bibliography)?;
+    let works = SqliteStore::read_selection(&db, &[id])?;
+    let export = quarto::prepare(&works)?;
+    export.save(&output)?;
+    let mut link = Registry::at(dir.path(), &db)?.track(
+        &output,
+        Source::Fixed(vec![id.0]),
+        &works,
+        &export,
+    )?;
+    let inbox = changes::subscribe(&db);
+    changes::attachment_changed(&db, id);
+    assert!(!link.affected(&inbox.take()));
+    changes::paper_changed(&db, ReferenceId(id.0 + 1));
+    let unrelated = inbox.take();
+    assert!(!link.affected(&unrelated));
+    changes::paper_changed(&db, id);
+    let matching = inbox.take();
+    assert!(link.affected(&matching));
+    link.source = Source::Paper("test".into());
+    assert!(!link.affected(&unrelated));
+    assert!(link.affected(&matching));
+    link.owners.clear();
+    assert!(link.affected(&unrelated));
+    link.source = Source::Live(Origin::View("saved".into()));
+    assert!(link.affected(&unrelated));
+    changes::changed(&db);
+    assert!(link.affected(&inbox.take()));
+    Ok(())
+}

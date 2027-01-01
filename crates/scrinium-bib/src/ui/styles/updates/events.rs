@@ -11,15 +11,17 @@ impl LibraryView {
         let inbox = config::changes::subscribe(&path);
         config::changes::changed(&path);
         self.style_session.updates = Some(cx.spawn_in(window, async move |view, cx| {
-            while inbox.recv().await.is_ok() {
+            while inbox.events.recv().await.is_ok() {
                 cx.background_executor()
                     .timer(Duration::from_millis(650))
                     .await;
                 // Any changes arriving during a write remain in the queue.
-                while inbox.try_recv().is_ok() {}
+                let batch = inbox.take();
                 crate::widgets::dismiss::trace("exports");
                 let db = path.clone();
-                let result = cx.background_spawn(async move { refresh(&db) }).await;
+                let result = cx
+                    .background_spawn(async move { refresh(&db, &batch) })
+                    .await;
                 if let Err(key) = result
                     && view
                         .update_in(cx, |_, window, cx| {
