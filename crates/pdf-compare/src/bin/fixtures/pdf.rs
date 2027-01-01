@@ -1,10 +1,11 @@
 //! One embedded TrueType subset per text document, or one RGB image for a scan.
 use super::{
-    Result,
     cases::{Artwork, Case, Line, PLOTS},
-    metrics, raster,
+    font::metrics,
+    raster,
 };
 use flate2::{Compression, write::ZlibEncoder};
+use pdf_compare::Result;
 use pdf_writer::{
     Content, Filter, Finish, Name, Pdf, Rect, Ref, Str,
     types::{CidFontType, FontFlags, SystemInfo, UnicodeCmap},

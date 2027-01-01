@@ -1,6 +1,8 @@
 //! Generate the six synthetic PDF comparison cases and independent first-page oracles.
 #[path = "fixtures/cases.rs"]
 mod cases;
+#[path = "fixtures/font.rs"]
+mod font;
 #[path = "fixtures/pdf.rs"]
 mod pdf;
 #[path = "fixtures/raster.rs"]
@@ -8,7 +10,6 @@ mod raster;
 
 use pdf_compare::Result;
 use std::{env, fs, path::Path};
-use ttf_parser::{Face, GlyphId};
 
 fn main() -> Result<()> {
     let args = env::args_os().skip(1).collect::<Vec<_>>();
@@ -62,15 +63,6 @@ fn query_file(queries: &[&str]) -> Result<String> {
     }
     json.push_str("]}\n");
     Ok(json)
-}
-
-/// Reject a missing glyph instead of emitting a replacement square into a probe.
-fn metrics(face: &Face, ch: char) -> Result<(GlyphId, f32)> {
-    let glyph = face
-        .glyph_index(ch)
-        .ok_or_else(|| format!("missing glyph U+{:04X}", u32::from(ch)))?;
-    let width = face.glyph_hor_advance(glyph).ok_or("missing glyph width")?;
-    Ok((glyph, f32::from(width)))
 }
 
 #[cfg(test)]

@@ -1,5 +1,5 @@
 //! Source strings and layout in PDF points. The search oracle never reads a PDF.
-use super::Result;
+use pdf_compare::Result;
 
 pub(super) enum Artwork {
     Latin,

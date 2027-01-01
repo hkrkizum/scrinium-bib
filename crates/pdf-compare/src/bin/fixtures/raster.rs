@@ -1,6 +1,7 @@
 //! Draw the scan directly into an opaque RGB buffer. No hidden PDF text layer.
-use super::{Result, metrics};
+use super::font::metrics;
 use ab_glyph_rasterizer::{Point, Rasterizer, point};
+use pdf_compare::Result;
 use ttf_parser::{Face, OutlineBuilder};
 
 pub(super) const WIDTH: usize = 1800;
