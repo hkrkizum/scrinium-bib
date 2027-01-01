@@ -92,7 +92,7 @@ impl TrashStore for SqliteStore {
 
 #[cfg(test)]
 mod tests {
-    use reference_application::{ReferenceSearch, TrashEntry, TrashStore};
+    use reference_application::{IndexMaintenance, TrashEntry, TrashStore};
     use reference_domain::ReferenceId;
 
     use crate::SqliteStore;

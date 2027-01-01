@@ -240,10 +240,15 @@ pub struct Bibliography {
     pub metadata: Vec<MetadataField>,
 }
 
+/// A persisted work must have at least one non-whitespace title character.
+pub fn valid_title(title: &str) -> bool {
+    !title.trim().is_empty()
+}
+
 impl Bibliography {
     /// Every committed work needs a nonempty title. Drafts may be incomplete.
     pub fn has_title(&self) -> bool {
-        !self.title.trim().is_empty()
+        valid_title(&self.title)
     }
 }
 

@@ -112,7 +112,7 @@ pub fn link_saved_authors(
 impl Draft {
     /// Preserve the original fields and omit blank optional values.
     pub fn parse(&self) -> Result<(String, Bibliography), FormError> {
-        if self.title.trim().is_empty() {
+        if !reference_domain::valid_title(&self.title) {
             return Err(FormError::Title);
         }
         // Only an empty field requests automatic naming on registration.

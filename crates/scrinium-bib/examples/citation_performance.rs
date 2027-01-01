@@ -19,7 +19,7 @@ mod benchmark {
         time::{Duration, Instant},
     };
 
-    use reference_application::ReferenceSearch;
+    use reference_application::IndexMaintenance;
     use reference_citation::{BUILTINS, Cite, engine::render};
     use reference_domain::ReferenceId;
     use reference_storage::SqliteStore;

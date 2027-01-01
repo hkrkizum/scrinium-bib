@@ -24,7 +24,8 @@ pub use crate::library::{
 pub use crate::research::{ResearchError, ResearchStore};
 pub use crate::review::ReviewStore;
 pub use crate::search::{
-    BrowsePage, ReferenceSearch, SearchFilter, SearchPage, SearchRequest, SearchResults,
+    BrowsePage, IndexMaintenance, ReferenceSearch, SearchFilter, SearchPage, SearchRequest,
+    SearchResults,
 };
 pub use crate::snapshot::{ResearchSnapshotReader, WorksheetSession};
 pub use crate::sort::{SearchSort, SortColumn, SortDirection};
