@@ -85,7 +85,8 @@ def main [stage: string]: nothing -> nothing {
                 cargo-env $env.PROFILE | transpose k v | each {|pair| $"($pair.k)=($pair.v)\n" } | str join | save --raw --append $env.GITHUB_ENV
             }
             cargo => {
-                $"clean=(not (compiled))\n" | save --raw --append $env.GITHUB_OUTPUT
+                let clean = not (compiled)
+                $"clean=($clean)\n" | save --raw --append $env.GITHUB_OUTPUT
             }
             _ => { error make --unspanned "Use start, cargo or report" }
         }
