@@ -22,7 +22,7 @@ use std::{
 mod tests;
 
 /// An unchanged source yields no update. Keep failed previews with their observation.
-type Update = Option<(Observation, Result<Preview>)>;
+type Update = Option<(Observation, Result<Reviewed>)>;
 
 fn transient(result: &Result<Update>) -> bool {
     match result {
@@ -46,10 +46,34 @@ pub struct Refresh<'a> {
     /// Force verification when a watcher may have missed an update.
     pub verify: bool,
     /// Last successful preview, if still current.
-    pub snapshot: Option<&'a Preview>,
+    pub snapshot: Option<&'a Reviewed>,
 }
 
 impl Refresh<'_> {
+    fn inspect(&self, cancelled: impl Fn() -> bool) -> Result<Update> {
+        if self.snapshot.is_some_and(|snapshot| {
+            self.baseline != Some(&snapshot.observed) || snapshot.source() != self.path
+        }) {
+            return Err(Failure::Document(Error::Changed));
+        }
+        let update = inspect_latest(
+            self.path,
+            self.target.filter(|target| target.path == self.path),
+            self.rendering.clone(),
+            self.baseline,
+            self.verify,
+            self.snapshot.map(|snapshot| &snapshot.preview),
+            cancelled,
+        )?;
+        Ok(update.map(|(observed, result)| {
+            let reviewed = result.map(|preview| Reviewed {
+                observed: observed.clone(),
+                preview,
+            });
+            (observed, reviewed)
+        }))
+    }
+
     /// Retry a transient replacement or busy registry once. The caller supplies
     /// only a clock and a cancellation signal, never a policy decision.
     pub async fn run<F: Future>(
@@ -57,20 +81,7 @@ impl Refresh<'_> {
         cancelled: impl Fn() -> bool,
         wait: impl FnOnce(Duration) -> F,
     ) -> Result<Update> {
-        let load = || {
-            inspect_latest(
-                self.path,
-                self.target.filter(|target| target.path == self.path),
-                Rendering {
-                    directory: self.rendering.directory.clone(),
-                    ..self.rendering
-                },
-                self.baseline,
-                self.verify,
-                self.snapshot,
-                &cancelled,
-            )
-        };
+        let load = || self.inspect(&cancelled);
         let first = load();
         if transient(&first) && !cancelled() {
             wait(Duration::from_millis(200)).await;
@@ -100,44 +111,65 @@ fn check_destination(input: &Path, expected: Stamp, kind: Output, dest: &Path) -
     Ok(())
 }
 
-/// Check the reviewed source and create one exclusive output. Check the
-/// rendering receipt and document properties only after publication succeeds.
-pub fn publish(
-    source: &Path,
-    expected: &Observation,
-    preview: &Preview,
-    target: Option<&Target>,
-    kind: Output,
-    destination: PathBuf,
-) -> Result<Published> {
-    check_destination(source, expected.file, kind, &destination)?;
-    let target = target.filter(|t| t.path == source);
-    let mut rendering_unverified = false;
-    let receipt = match (target, preview.revision(), kind) {
-        (Some(t), Some(revision), Output::Submission | Output::Pdf | Output::Odt | Output::Csl) => {
-            let result = t
-                .current()
-                .ok()
-                .and_then(|p| record::rendered(t.database(), &p, revision).ok());
-            rendering_unverified = result.is_none();
-            result
-        }
-        _ => None,
-    };
-    preview.save(kind, &destination)?;
-    if let Some(save) = receipt {
-        rendering_unverified = !preview.source_current() || save(&destination).is_err();
+/// An immutable comparison bound to the exact saved manuscript and project.
+/// Read-only access exposes the preview without allowing it to be replaced.
+pub struct Reviewed {
+    observed: Observation,
+    preview: Preview,
+}
+
+impl std::ops::Deref for Reviewed {
+    type Target = Preview;
+
+    fn deref(&self) -> &Preview {
+        &self.preview
     }
-    let privacy = if matches!(kind, Output::Pdf | Output::BibTex) {
-        Ok(None)
-    } else {
-        inspect_privacy(&destination)
-    };
-    Ok(Published {
-        path: destination,
-        rendering_unverified,
-        privacy,
-    })
+}
+
+impl Reviewed {
+    /// Path used to read this comparison and suggest a destination.
+    pub fn source(&self) -> &Path {
+        &self.observed.inputs.path
+    }
+
+    /// Project membership at the time of review, if this was a registered draft.
+    pub fn project(&self) -> Option<&projects::Project> {
+        self.observed.project.as_deref()
+    }
+
+    /// Create one exclusive output from this comparison. A failed follow-up
+    /// cannot undo a successful publication or authorize a second write.
+    pub fn publish(&self, kind: Output, destination: &Path) -> Result<Published> {
+        check_destination(self.source(), self.observed.file, kind, destination)?;
+        let project = self.observed.inputs.target.as_ref().zip(self.project());
+        let mut rendering_unverified = false;
+        let receipt = match (project, self.revision(), kind) {
+            (
+                Some((target, project)),
+                Some(revision),
+                Output::Submission | Output::Pdf | Output::Odt | Output::Csl,
+            ) => {
+                let result = record::rendered(target.database(), project, revision).ok();
+                rendering_unverified = result.is_none();
+                result
+            }
+            _ => None,
+        };
+        self.preview.save(kind, destination)?;
+        if let Some(save) = receipt {
+            rendering_unverified = !self.source_current() || save(destination).is_err();
+        }
+        let privacy = if matches!(kind, Output::Pdf | Output::BibTex) {
+            Ok(None)
+        } else {
+            inspect_privacy(destination)
+        };
+        Ok(Published {
+            path: destination.to_path_buf(),
+            rendering_unverified,
+            privacy,
+        })
+    }
 }
 
 // Check the user-selected path before publishing. The manuscript backend also

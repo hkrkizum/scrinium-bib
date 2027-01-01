@@ -1,6 +1,7 @@
 //! Read-only document review shared by the desktop panel and synthetic E2E.
-pub mod drafts;
+pub(super) mod drafts;
 pub mod reading;
+use super::word_pages::{self, WorkerProgram};
 use reference_citation::{
     catalog::Catalog,
     quarto::{self, Export, Format},
@@ -21,6 +22,8 @@ pub enum Failure {
     Missing,
     Document(Error),
     Review(Issue),
+    /// The host-selected PDF worker failed or is unavailable.
+    PdfWorker(std::io::ErrorKind),
     Label(&'static str),
 }
 
@@ -38,9 +41,12 @@ impl Failure {
         self == Self::Document(Error::Io)
     }
 
-    /// A rejected destination alone leaves the source snapshot intact.
+    /// Destination and worker errors leave the reviewed source intact.
     pub fn invalidates_preview(self) -> bool {
-        self != Self::Document(Error::Destination)
+        !matches!(
+            self,
+            Self::Document(Error::Destination) | Self::PdfWorker(_)
+        )
     }
 
     /// Resolve the error in the current display language.
@@ -49,6 +55,7 @@ impl Failure {
             Self::Missing => label("missing"),
             Self::Document(error) => message(error),
             Self::Review(error) => issue(error),
+            Self::PdfWorker(_) => label("pdf-error"),
             Self::Label(key) => label(key),
         }
     }
@@ -73,7 +80,10 @@ pub fn label(name: &'static str) -> &'static str {
 }
 
 /// All style inputs are supplied by the caller, including the catalog location.
+#[derive(Clone)]
 pub struct Rendering<'a> {
+    /// Trusted worker selected by the host for proof pages and PDF output.
+    pub worker: WorkerProgram,
     pub directory: std::path::PathBuf,
     pub style: &'a str,
     pub revision: &'a str,
@@ -105,7 +115,9 @@ impl Output {
     }
 }
 
+/// The read-only comparison behind a reviewed manuscript.
 pub struct Preview {
+    worker: WorkerProgram,
     pub reading: Option<reading::Reading>,
     pub before: String,
     pub after: String,
@@ -265,7 +277,7 @@ fn diagnose(info: &reference_word_docx::Inventory, error: Error) -> String {
 }
 
 /// Resolve every occurrence from the closed file without reading the local library.
-pub fn inspect(path: &Path, rendering: Rendering<'_>) -> Result<Preview> {
+pub(super) fn inspect(path: &Path, rendering: Rendering<'_>) -> Result<Preview> {
     let doc = Document::open(path)?;
     if doc.inventory().citations.is_empty() {
         return Err(Failure::Label("no-project"));
@@ -303,6 +315,7 @@ fn privacy_notice(fields: &[PrivacyField]) -> Option<String> {
 
 fn prepare(doc: Document, rendering: Rendering<'_>, draft: bool) -> Result<Preview> {
     let Rendering {
+        worker,
         directory,
         style,
         revision,
@@ -333,6 +346,7 @@ fn prepare(doc: Document, rendering: Rendering<'_>, draft: bool) -> Result<Previ
                 .len(),
         );
         return Ok(Preview {
+            worker,
             reading: None,
             original: None,
             before,
@@ -456,6 +470,7 @@ fn prepare(doc: Document, rendering: Rendering<'_>, draft: bool) -> Result<Previ
         })
         .flatten();
     Ok(Preview {
+        worker,
         reading: None,
         original: None,
         doc: Some(doc),
@@ -505,12 +520,13 @@ impl Preview {
             .map_err(Failure::from)
     }
 
-    pub fn book(&self) -> Result<crate::services::word_pages::Book> {
+    /// Open the proof using the same worker as the reviewed PDF.
+    pub fn book(&self) -> Result<word_pages::Book> {
         let bytes = match &self.original {
             Some(draft) => draft.read()?,
             None => self.snapshot()?,
         };
-        Ok(crate::services::word_pages::Book::new(bytes))
+        Ok(word_pages::Book::with_program(bytes, self.worker.clone()))
     }
 
     fn save_pdf(&self, doc: &Document, dest: &Path) -> Result<()> {
@@ -524,8 +540,8 @@ impl Preview {
         {
             return Err(path_error);
         }
-        let pdf = crate::services::word_pages::pdf(self.snapshot()?)
-            .map_err(|_| Failure::Label("pdf-error"))?;
+        let pdf = word_pages::pdf_with_program(self.snapshot()?, &self.worker)
+            .map_err(|error| Failure::PdfWorker(error.kind()))?;
         let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|_| path_error)?;
         temp.write_all(&pdf)
             .and_then(|()| temp.as_file().sync_all())
@@ -536,7 +552,7 @@ impl Preview {
     }
 
     /// Publish the reviewed snapshot, never the active library or live Word selection.
-    pub fn save(&self, kind: Output, destination: &Path) -> Result<()> {
+    pub(super) fn save(&self, kind: Output, destination: &Path) -> Result<()> {
         if !self.allowed.contains(&kind) {
             return Err(Failure::Document(Error::Unsupported));
         }
@@ -566,7 +582,7 @@ impl Preview {
             Output::WordStandard => doc.word_standard_copy(destination),
             Output::Pdf | Output::Odt => Err(Error::Unsupported),
             Output::BibTex => {
-                doc.check_current()?;
+                doc.check_publication()?;
                 return self
                     .recovery
                     .as_ref()

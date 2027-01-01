@@ -16,13 +16,13 @@ use std::{
 use std::{sync::Arc, time::SystemTime};
 
 /// Keep an open panel attached to the same project after a destination switch.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Target {
     db: PathBuf,
     pub name: String,
     pub path: PathBuf,
     identity: String,
-    pub dictionary: PathBuf,
+    dictionary: PathBuf,
 }
 
 fn project_error(error: &'static str) -> Failure {
@@ -115,7 +115,7 @@ impl Target {
         Ok(resolved)
     }
 
-    pub fn inspect(&self, project: &Project, rendering: Rendering<'_>) -> Result<Preview> {
+    fn inspect(&self, project: &Project, rendering: Rendering<'_>) -> Result<Preview> {
         let input = Manuscript {
             path: &self.path,
             syntax: &project.syntax,
@@ -173,10 +173,10 @@ pub fn records(db: &Path, project: &Project, works: &[Key]) -> Option<Vec<Refere
 pub type Stamp = (SystemTime, u64);
 
 #[derive(Clone, PartialEq, Eq)]
-pub struct LibraryStamp {
-    pub database: Stamp,
-    pub wal: Option<Stamp>,
-    pub journals: Option<Stamp>,
+struct LibraryStamp {
+    database: Stamp,
+    wal: Option<Stamp>,
+    journals: Option<Stamp>,
 }
 
 impl LibraryStamp {
@@ -201,18 +201,48 @@ impl LibraryStamp {
     }
 }
 
+// A watcher hint belongs to one source, project and rendering request. Equal
+// file metadata alone never permits reusing another project's references.
+#[derive(PartialEq, Eq)]
+pub(super) struct Inputs {
+    pub(super) path: PathBuf,
+    pub(super) target: Option<Target>,
+    directory: PathBuf,
+    style: String,
+    revision: String,
+    locale: String,
+    worker: crate::services::word_pages::WorkerProgram,
+}
+
+impl Inputs {
+    fn new(path: &Path, target: Option<&Target>, rendering: &Rendering<'_>) -> Self {
+        Self {
+            path: path.to_owned(),
+            target: target.cloned(),
+            directory: rendering.directory.clone(),
+            style: rendering.style.to_owned(),
+            revision: rendering.revision.to_owned(),
+            locale: rendering.locale.to_owned(),
+            worker: rendering.worker.clone(),
+        }
+    }
+}
+
+/// An opaque refresh hint. Only a reviewed manuscript can authorize a copy.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Observation {
-    pub file: Stamp,
-    pub catalog: Option<Stamp>,
-    pub project: Option<Arc<Project>>,
+    pub(super) inputs: Arc<Inputs>,
+    pub(super) file: Stamp,
+    pub(super) project: Option<Arc<Project>>,
+    catalog: Option<Stamp>,
     publication: Option<(PathBuf, Stamp)>,
-    pub library: Option<LibraryStamp>,
+    library: Option<LibraryStamp>,
 }
 
 impl Observation {
-    fn read(path: &Path, target: Option<&Target>, previous: Option<&Self>) -> Result<Self> {
-        let file = stamp(path)?;
+    fn read(inputs: Arc<Inputs>, previous: Option<&Self>) -> Result<Self> {
+        let file = stamp(&inputs.path)?;
+        let target = inputs.target.as_ref();
         let library = target.map(LibraryStamp::read).transpose()?;
         let publication = target
             .map(|t| {
@@ -222,21 +252,17 @@ impl Observation {
             })
             .transpose()?;
         // The watcher's periodic verification never supplies a previous snapshot.
-        let project = if let Some(old) =
-            previous.filter(|old| old.publication == publication && old.library == library)
-        {
+        let project = if let Some(old) = previous.filter(|old| {
+            old.inputs == inputs && old.publication == publication && old.library == library
+        }) {
             old.project.clone()
         } else {
             target.map(Target::current).transpose()?.map(Arc::new)
         };
         Ok(Self {
             file,
-            catalog: stamp(
-                &crate::config::config_dir()
-                    .join("styles")
-                    .join("catalog.json"),
-            )
-            .ok(),
+            catalog: stamp(&inputs.directory.join("catalog.json")).ok(),
+            inputs,
             project,
             publication,
             library,
@@ -246,7 +272,7 @@ impl Observation {
 
 /// One headless read attempt. Capture all inputs on both sides of rendering.
 /// A watcher hint may skip parsing; it never grants permission to publish.
-pub fn inspect_latest(
+pub(super) fn inspect_latest(
     path: &Path,
     target: Option<&Target>,
     rendering: Rendering<'_>,
@@ -258,7 +284,8 @@ pub fn inspect_latest(
     if cancelled() {
         return Ok(None);
     }
-    let before = Observation::read(path, target, if verify { None } else { baseline })?;
+    let inputs = Arc::new(Inputs::new(path, target, &rendering));
+    let before = Observation::read(inputs.clone(), if verify { None } else { baseline })?;
     if Some(&before) == baseline && (!verify || snapshot.is_some_and(Preview::source_current)) {
         return Ok(None);
     }
@@ -273,7 +300,7 @@ pub fn inspect_latest(
     if cancelled() {
         return Ok(None);
     }
-    if Observation::read(path, target, None)? != before {
+    if Observation::read(inputs, None)? != before {
         return Err(Failure::Document(reference_word_docx::Error::Changed));
     }
     Ok(Some((before, loaded)))

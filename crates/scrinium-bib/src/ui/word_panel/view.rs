@@ -330,7 +330,9 @@ impl Panel {
                                 button.outline()
                             }
                         })
-                        .disabled(!self.allowed(kind))
+                        .disabled(
+                            self.preview_for(kind).is_none() || self.path.read(cx).is_composing(),
+                        )
                         .on_click(
                             cx.listener(move |this, _, window, cx| this.save(kind, window, cx)),
                         )

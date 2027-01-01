@@ -204,17 +204,15 @@ impl Panel {
 
     pub(super) fn reload_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.clear_find_hits(cx);
-        let Some(data) = self
-            .comparison
-            .as_ref()
-            .and_then(|c| c.preview.reading.as_ref())
-        else {
+        let Some(comparison) = self.comparison.as_ref() else {
             return self.find.reset();
         };
-        self.find.unused = self
-            .observed
-            .as_ref()
-            .and_then(|stamp| stamp.project.as_ref())
+        let Some(data) = &comparison.preview.reading else {
+            return self.find.reset();
+        };
+        self.find.unused = comparison
+            .preview
+            .project()
             .map_or_else(Vec::new, |p| model::unused(&p.keys, &data.positions));
         self.find.show_unused &= !self.find.unused.is_empty();
         let previous = self.find.source.replace(data.source.clone());

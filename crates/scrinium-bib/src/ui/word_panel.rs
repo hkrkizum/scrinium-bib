@@ -9,7 +9,7 @@ mod live;
 mod pages;
 mod reading;
 use crate::services::operations::{
-    documents,
+    documents::{self, Reviewed as Preview},
     sources::{Observation, Target},
 };
 mod state;
@@ -18,7 +18,7 @@ mod watch;
 mod zoom;
 
 use self::state::{Mode, Session, Trigger};
-use crate::services::word_documents::{Failure, Output, Preview, Rendering, styles};
+use crate::services::word_documents::{Failure, Output, Rendering, styles};
 use gpui::{
     App, Bounds, Context, Entity, PathPromptOptions, SharedString, Window, WindowBounds,
     WindowOptions, prelude::*, px, size,
@@ -38,6 +38,7 @@ pub(crate) use crate::services::word_documents::label;
 
 fn rendering<'a>(style: &'a str, locale: &'a str) -> Rendering<'a> {
     Rendering {
+        worker: Default::default(),
         directory: crate::ui::styles::catalog_dir(),
         style,
         revision: "",

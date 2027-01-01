@@ -1,7 +1,7 @@
 //! The desktop E2E creates only synthetic records inside its private root.
-use super::{Failure, Output, Rendering, Target};
+use super::{Failure, Output, Refresh, Rendering, Reviewed, Target};
 use crate::services::publishing::projects;
-use crate::services::word_documents::{inspect, label};
+use crate::services::word_documents::{Result as DocumentResult, label};
 use reference_domain::ReferenceId;
 use reference_word_docx::draft::Syntax;
 use std::path::Path;
@@ -10,12 +10,31 @@ type Check = Result<(), Box<dyn std::error::Error>>;
 
 fn rendering<'a>(style: &'a str, locale: &'a str) -> Rendering<'a> {
     Rendering {
+        worker: Default::default(),
         directory: crate::services::operations::formatting::catalog_dir(),
         style,
         revision: "",
         locale,
         warning: str::to_string,
     }
+}
+
+fn inspect(
+    path: &Path,
+    target: Option<&Target>,
+    rendering: Rendering<'_>,
+) -> DocumentResult<Reviewed> {
+    Refresh {
+        path,
+        target,
+        rendering,
+        baseline: None,
+        verify: false,
+        snapshot: None,
+    }
+    .inspect(|| false)?
+    .ok_or(Failure::Missing)?
+    .1
 }
 
 /// Exercise manuscript projects in the isolated test directory.
@@ -33,7 +52,7 @@ pub fn draft(path: &Path, dir: &Path) -> Check {
     let target =
         Target::new(db.clone(), catalog.active().ok_or("project")?.clone()).ok_or("target")?;
     let style = "http://www.zotero.org/styles/nlm-citation-sequence";
-    let read = || target.inspect(&target.current()?, rendering(style, "en-US"));
+    let read = || inspect(path, Some(&target), rendering(style, "en-US"));
     let initial = read()?;
     if !initial.allowed.is_empty()
         || !initial.after.contains("[[cite:Alpha]]")
@@ -45,7 +64,7 @@ pub fn draft(path: &Path, dir: &Path) -> Check {
     if !initial.unformatted()
         || initial.book()?.page(0, &cancel)?.count == 0
         || initial
-            .save(Output::Pdf, &dir.join("unresolved.pdf"))
+            .publish(Output::Pdf, &dir.join("unresolved.pdf"))
             .is_ok()
     {
         return Err("An unresolved draft must have a read-only proof".into());
@@ -83,7 +102,11 @@ pub fn draft(path: &Path, dir: &Path) -> Check {
         ]
         .into(),
     )?;
-    let failed = target.inspect(&target.current()?, rendering("missing-test-style", "en-US"))?;
+    let failed = inspect(
+        path,
+        Some(&target),
+        rendering("missing-test-style", "en-US"),
+    )?;
     if !failed.unformatted()
         || !failed.allowed.is_empty()
         || failed.report.contains(label("odt-info"))
@@ -151,19 +174,19 @@ pub fn draft(path: &Path, dir: &Path) -> Check {
     }
     for &kind in output_types {
         let output = dir.join(kind.suffix());
-        preview.save(kind, &output)?;
-        if preview.save(kind, &output).is_ok() {
+        preview.publish(kind, &output)?;
+        if preview.publish(kind, &output).is_ok() {
             return Err("Overwrote existing destination".into());
         }
         if matches!(kind, Output::Csl | Output::WordStandard) {
-            let reopened = inspect(&output, rendering(style, "en-US"))?;
+            let reopened = inspect(&output, None, rendering(style, "en-US"))?;
             if reopened.after != preview.after || reopened.counts != preview.counts {
                 return Err("Reopened fields changed".into());
             }
         }
     }
     let native = if odt { Output::Odt } else { Output::Submission };
-    if preview.save(native, path).is_ok() {
+    if preview.publish(native, path).is_ok() {
         return Err("Overwrote input".into());
     }
     projects::set_syntax(
@@ -177,8 +200,8 @@ pub fn draft(path: &Path, dir: &Path) -> Check {
     let wrong = dir.join(if odt { "syntax.odt" } else { "syntax.docx" });
     let pdf = dir.join("syntax.pdf");
     let changed = read()?;
-    if preview.save(native, &wrong).is_ok()
-        || preview.save(Output::Pdf, &pdf).is_ok()
+    if preview.publish(native, &wrong).is_ok()
+        || preview.publish(Output::Pdf, &pdf).is_ok()
         || wrong.exists()
         || pdf.exists()
         || !changed.allowed.is_empty()
@@ -198,8 +221,8 @@ pub fn draft(path: &Path, dir: &Path) -> Check {
     )?;
     projects::apply(&db, &removal)?;
     let stale = dir.join(if odt { "stale.odt" } else { "stale.docx" });
-    if preview.save(Output::Pdf, &dir.join("stale.pdf")).is_ok()
-        || preview.save(native, &stale).is_ok()
+    if preview.publish(Output::Pdf, &dir.join("stale.pdf")).is_ok()
+        || preview.publish(native, &stale).is_ok()
         || stale.exists()
         || !read()?.allowed.is_empty()
     {
@@ -215,19 +238,19 @@ pub fn draft(path: &Path, dir: &Path) -> Check {
 /// Exercise the same save gates without a display or Office installation.
 pub fn managed(path: &Path, dir: &Path) -> crate::services::word_documents::Result<()> {
     let style = "http://www.zotero.org/styles/nlm-citation-sequence";
-    let native = inspect(path, rendering(style, "en-US"))?;
+    let native = inspect(path, None, rendering(style, "en-US"))?;
     let csl = dir.join(Output::Csl.suffix());
-    native.save(Output::Csl, &csl)?;
-    let reread = inspect(&csl, rendering(style, "en-US"))?;
+    native.publish(Output::Csl, &csl)?;
+    let reread = inspect(&csl, None, rendering(style, "en-US"))?;
     if reread.allowed.contains(&Output::WordStandard)
         || reread.counts != native.counts
         || reread.after != native.after
     {
         return Err(Failure::Label("mismatch"));
     }
-    reread.save(Output::Submission, &dir.join(Output::Submission.suffix()))?;
-    reread.save(Output::BibTex, &dir.join("recovered.bib"))?;
-    native.save(
+    reread.publish(Output::Submission, &dir.join(Output::Submission.suffix()))?;
+    reread.publish(Output::BibTex, &dir.join("recovered.bib"))?;
+    native.publish(
         Output::WordStandard,
         &dir.join(Output::WordStandard.suffix()),
     )?;

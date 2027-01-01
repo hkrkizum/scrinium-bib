@@ -401,7 +401,7 @@ fn compare(
 
 /// Bind the rendered copy to the source and current records before export.
 /// The preview separately rechecks its own source and resolution at save time.
-pub fn rendered(
+pub(super) fn rendered(
     db: &Path,
     p: &store::Project,
     revision: &reference_word_docx::review::Revision,

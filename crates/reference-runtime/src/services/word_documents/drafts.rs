@@ -99,6 +99,7 @@ impl Manuscript<'_> {
                 after.push_str(&format!("\n\n{}\n{unused_names}", label("unused")));
             }
             return Ok(Preview {
+                worker: rendering.worker,
                 reading: Some(Reading::new(paragraphs, draft.sites(), &ids, None)),
                 before: comparison(draft.sites().iter().map(|s| s.text.clone()), String::new()),
                 after,

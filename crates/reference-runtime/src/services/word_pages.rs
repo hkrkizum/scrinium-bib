@@ -6,7 +6,8 @@ pub mod map;
 mod stream;
 
 pub use self::map::Atlas;
-use super::child::{self, Managed, WorkerProgram};
+pub use super::child::WorkerProgram;
+use super::child::{self, Managed};
 use std::{
     io::{self, Read, Write},
     process::{Child, ChildStdin, ChildStdout},
@@ -141,10 +142,6 @@ pub struct Book {
 }
 
 impl Book {
-    pub fn new(bytes: Vec<u8>) -> Self {
-        Self::with_program(bytes, WorkerProgram::default())
-    }
-
     /// Defer launching the selected page worker until the first request.
     pub fn with_program(bytes: Vec<u8>, program: WorkerProgram) -> Self {
         Self {
@@ -200,10 +197,6 @@ impl Book {
     }
 }
 
-pub fn pdf(bytes: Vec<u8>) -> io::Result<Vec<u8>> {
-    pdf_with_program(bytes, &WorkerProgram::default())
-}
-
 /// Render once using the host-selected worker without retaining any pages.
 pub fn pdf_with_program(bytes: Vec<u8>, program: &WorkerProgram) -> io::Result<Vec<u8>> {
     if bytes.len() > LIMIT {
@@ -256,7 +249,7 @@ mod tests {
 
     #[test]
     fn cancellation_skips_spawn_even_if_a_prefetch_has_the_lock() {
-        let book = Book::new(vec![0]);
+        let book = Book::with_program(vec![0], WorkerProgram::unavailable());
         let _busy = book.process.lock();
         let result = book.page_at(0, &AtomicBool::new(true), false);
         assert!(result.is_err_and(|e| e.kind() == io::ErrorKind::Interrupted));
