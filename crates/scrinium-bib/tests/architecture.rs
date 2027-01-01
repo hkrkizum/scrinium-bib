@@ -190,6 +190,17 @@ fn local_mille_rules_reject_reverse_edges_across_workspaces() -> Result<()> {
         ("reference-word-docx", "package", "use crate::odt;"),
         ("reference-word-docx", "scan", "use crate::draft::Draft;"),
         ("reference-pdf", "types", "use crate::raster;"),
+        ("scrinium-e2e", "fixtures", "use crate::distribution;"),
+        (
+            "scrinium-e2e",
+            "distribution/windows_ui",
+            "use crate::pages;",
+        ),
+        (
+            "scrinium-e2e",
+            "distribution/windows_ui",
+            "use rusqlite::Connection;",
+        ),
     ] {
         let rules = Rules::load(&crates.join(name))?;
         assert!(

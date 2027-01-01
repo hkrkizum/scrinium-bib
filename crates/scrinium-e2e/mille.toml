@@ -129,7 +129,7 @@ name = "perf"
 paths = ["src/perf.rs", "src/perf/**"]
 
 [[layers]]
-allow = ["environment", "documents"]
+allow = ["environment", "documents", "fixtures"]
 dependency_mode = "opt-in"
 external_allow = [
   "memchr",
@@ -137,6 +137,7 @@ external_allow = [
   "roxmltree",
   "tempfile",
   "sha2",
+  "toml",
   "zip",
 ]
 external_mode = "opt-in"
