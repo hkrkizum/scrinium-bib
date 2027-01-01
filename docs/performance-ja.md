@@ -60,8 +60,8 @@ python3 -B tests/performance/desktop.py "$APP" M02-import --cycles 32 --idle 60
 
 ## 基準値を収集する
 
-1. リポジトリの Actions → Performance → Run workflow で公開本家の `main`，`standard` を選びます。通常の定期実行も使えます。週次のケースは `weekly` で集めます。計測は直列です。先行分の終了後に次を実行してください。
-2. 測定結果のログで `PERF_RESULT` 行を確認し，対象系列ごとに同じ条件の正常な実行を 5 回以上選びます。実行 URL 末尾の数値が実行 ID です。再実行は独立した 1 回に数えません。
+1. 公開本家の `main` で定期実行された Performance を確認します。日本時間の火曜・金曜 03:17 に `standard`，日曜 03:17 に `weekly` を予定しています。基準値のために手動で繰り返す必要はありません。
+2. 測定結果のログで `PERF_RESULT` 行を確認し，対象系列ごとに CPU 型番を含めて同じ条件の正常な実行を 5 回以上選びます。実行 URL 末尾の数値が実行 ID です。再実行は独立した 1 回に数えません。
 3. GitHub CLI を使える環境で次のコマンドを実行します。`RUN_ID_1` などはそれぞれの実行 ID に置き換えてください。
 
 ```sh
@@ -72,7 +72,7 @@ python3 -B tests/performance/collect.py --progress RUN_ID_1 RUN_ID_2
 python3 -B tests/performance/collect.py RUN_ID_1 RUN_ID_2 RUN_ID_3 RUN_ID_4 RUN_ID_5 > candidate.json
 ```
 
-4. 出典，CPU，ランナーのイメージ，測定条件，実行ごとの中央値を確認します。候補の出力に含まれない既存系列は保持してください。採用する系列だけを [baselines.json](../tests/performance/baselines.json) に反映し，変更理由と実行 URL を PR に記録します。ツールは基準を自動更新しません。
+4. `--progress` は CPU 型番ごとに表示します。異なる型番の実行を含む場合は，候補の生成時に `--cpu 'AMD EPYC 7763 64-Core Processor'` のように出力にある型番を指定してください。実行ごとの出典，ランナーのイメージ，測定条件，中央値も確認します。候補の出力に含まれない既存系列は保持してください。採用する系列だけを [baselines.json](../tests/performance/baselines.json) に反映し，変更理由と実行 URL を基準値用の独立した PR に記録します。ツールは基準を自動更新しません。
 5. 既定では各実行の中央値から求めた中央値を基準とし，悪化率が 20% を超え，かつ差が 5 ms を超えたときに警告します。計測方法を変えた場合は計測版を更新し，別の系列として取り直します。
 
 [全ケースの条件と導入時の測定記録](internal/performance-qa-ja.md) ・ [追加の診断コマンド](development-ja.md#性能とリソースの寿命を検査する)
