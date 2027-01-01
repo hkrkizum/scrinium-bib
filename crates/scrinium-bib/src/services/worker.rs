@@ -275,6 +275,7 @@ fn execute<P>(
                 .map_err(|error| match error {
                     RegistrationError::DuplicateCitationKey => Failure::DuplicateKey,
                     RegistrationError::InvalidCitationKey => Failure::InvalidKey,
+                    RegistrationError::InvalidTitle => Failure::InvalidTitle,
                     RegistrationError::Storage(error) => error.into(),
                 }),
         ),

@@ -395,3 +395,24 @@ fn duplicate_labels_and_edits_do_not_change_or_reassign_public_ids() -> TestResu
     );
     Ok(())
 }
+
+#[test]
+fn empty_titles_are_rejected_by_all_save_paths() -> TestResult {
+    use reference_application::{EditError, naming};
+    let [a, _, _] = fixtures()?;
+    let dir = tempfile::tempdir()?;
+    let mut library = Library::new(SqliteStore::open(dir.path().join("db"))?);
+    library.register(&a.id, &a.bibliography())?;
+    let original = library.list()?.remove(0);
+    let mut blank = a.bibliography();
+    blank.title = " \u{3000}\n ".into();
+    assert!(library.register("other", &blank).is_err());
+    assert!(naming::register_labeled(&mut library, "label", &blank, "{author}").is_err());
+    assert!(naming::register(&mut library, "", &blank, "{year}").is_err());
+    assert!(matches!(
+        library.edit(&original, &blank),
+        Err(EditError::InvalidTitle)
+    ));
+    assert_eq!(library.list()?, [original]);
+    Ok(())
+}

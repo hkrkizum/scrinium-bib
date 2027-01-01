@@ -240,6 +240,13 @@ pub struct Bibliography {
     pub metadata: Vec<MetadataField>,
 }
 
+impl Bibliography {
+    /// Every committed work needs a nonempty title. Drafts may be incomplete.
+    pub fn has_title(&self) -> bool {
+        !self.title.trim().is_empty()
+    }
+}
+
 /// A saved work with its library identity and citation key.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Reference {

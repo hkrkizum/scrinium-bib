@@ -126,6 +126,9 @@ pub fn register_labeled<S: ReferenceStore>(
     work: &Bibliography,
     template: &str,
 ) -> Result<ReferenceId, RegistrationError<S::Error>> {
+    if !work.has_title() {
+        return Err(RegistrationError::InvalidTitle);
+    }
     if !reference_domain::valid_citation_label(label) {
         return Err(RegistrationError::InvalidCitationKey);
     }

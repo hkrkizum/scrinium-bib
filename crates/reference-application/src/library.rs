@@ -59,6 +59,9 @@ pub enum EditError<E> {
 /// Reason why registration did not complete.
 #[derive(Debug, Error)]
 pub enum RegistrationError<E> {
+    /// The title is blank or contains only whitespace.
+    #[error("a title is required")]
+    InvalidTitle,
     /// The supplied key is empty or contains whitespace or controls.
     #[error("invalid citation key")]
     InvalidCitationKey,
@@ -90,7 +93,7 @@ impl<S: ReferenceEditor> Library<S> {
         work: &Bibliography,
         label: &str,
     ) -> Result<(), EditError<S::Error>> {
-        if work.title.trim().is_empty() {
+        if !work.has_title() {
             return Err(EditError::InvalidTitle);
         }
         match self
@@ -119,6 +122,9 @@ impl<S: ReferenceStore> Library<S> {
         key: &str,
         work: &Bibliography,
     ) -> Result<ReferenceId, RegistrationError<S::Error>> {
+        if !work.has_title() {
+            return Err(RegistrationError::InvalidTitle);
+        }
         let key = CitationKey::new(key).ok_or(RegistrationError::InvalidCitationKey)?;
         self.0
             .insert(&key, work)
