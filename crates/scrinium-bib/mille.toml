@@ -444,6 +444,7 @@ paths = ["src/services/research.rs", "src/services/research/**"]
 allow = [
   "desktop-research-metrics",
   "desktop-ui",
+  "desktop-widgets",
   "desktop-contracts",
   "desktop-domain",
   "desktop-i18n",

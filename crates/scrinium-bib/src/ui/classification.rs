@@ -8,6 +8,7 @@ use crate::ui::{
     selection::Selection,
     worker::{Command, Failure, Scope},
 };
+use crate::widgets::disclosure::Disclosure;
 
 /// An unfinished create or rename action.
 pub(super) struct LabelForm {
@@ -19,6 +20,8 @@ pub(super) struct LabelForm {
 /// The latest catalog and the controls for updating it.
 #[derive(Default)]
 pub(super) struct Classification {
+    pub collections: Disclosure,
+    pub tags: Disclosure,
     pub labels: Vec<Label>,
     pub selection: Selection,
     pub form: Option<LabelForm>,
@@ -28,6 +31,14 @@ pub(super) struct Classification {
 }
 
 impl Classification {
+    /// The session's section state is independent of the current scope and selection.
+    pub(super) fn group_mut(&mut self, kind: LabelKind) -> &mut Disclosure {
+        match kind {
+            LabelKind::Collection => &mut self.collections,
+            LabelKind::Tag => &mut self.tags,
+        }
+    }
+
     pub(super) fn busy(&self) -> bool {
         self.pending.is_some()
     }
@@ -89,6 +100,7 @@ impl LibraryView {
                 .default_value(name)
         });
         input.update(cx, |state, cx| state.focus(window, cx));
+        self.classification.group_mut(kind).open();
         self.classification.form = Some(LabelForm {
             kind,
             original,

@@ -40,7 +40,13 @@ struct Host {
 }
 impl Global for Host {}
 
+pub(super) struct Bars {
+    pub(super) navigation: AnyView,
+    pub(super) status: AnyView,
+}
+
 pub(super) struct Workspace {
+    bars: Bars,
     split: Rc<std::cell::Cell<Option<gpui::Pixels>>>,
     dragging: bool,
     library: WeakEntity<LibraryView>,
@@ -51,11 +57,13 @@ pub(super) struct Workspace {
 
 pub(super) fn main(
     library: Entity<LibraryView>,
+    bars: Bars,
     window: &Window,
     cx: &mut App,
 ) -> Entity<Workspace> {
     let split = library.read(cx).split.clone();
     let desk = cx.new(|_| Workspace {
+        bars,
         split,
         dragging: false,
         library: library.downgrade(),
@@ -625,7 +633,9 @@ impl Render for Workspace {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let width = w.viewport_size().width;
         let mut root = h_flex()
-            .size_full()
+            .w_full()
+            .flex_1()
+            .min_h_0()
             .min_w_0()
             .overflow_hidden()
             .capture_any_mouse_up(cx.listener(Self::stop_resize))
@@ -679,6 +689,12 @@ impl Render for Workspace {
                 .size_0(),
             );
         }
-        root
+        v_flex()
+            .size_full()
+            .min_h_0()
+            .overflow_hidden()
+            .child(self.bars.navigation.clone())
+            .child(root)
+            .child(self.bars.status.clone())
     }
 }

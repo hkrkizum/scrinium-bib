@@ -60,3 +60,19 @@ fn selection_stays_read_only_during_rendering_or_review() {
     assert!(controls::selection_locked(true, true));
     assert_ne!(label("style-reload"), "style-reload");
 }
+
+#[test]
+fn review_keeps_all_changes_visible_without_reopening_other_sidebar_sections() {
+    let mut panels = super::super::contract::Sidebar::default();
+    assert!(panels.show_filters(false));
+    assert!(panels.show_catalog(false));
+    panels.catalog.toggle();
+    assert!(panels.show_filters(false));
+    assert!(!panels.show_catalog(false));
+    assert!(!panels.show_filters(true));
+    assert!(panels.show_catalog(true));
+    assert!(!panels.show_catalog(false));
+    panels.filters.toggle();
+    assert!(!panels.show_filters(false));
+    assert!(panels.order.is_open());
+}

@@ -9,7 +9,7 @@ mod sidebar;
 use crate::ui::sort;
 
 use crate::ui::theme::rgb;
-use gpui::{Context, Div, FontWeight, Window, div, prelude::*, px, uniform_list};
+use gpui::{App, Context, Div, Entity, FontWeight, Window, div, prelude::*, px, uniform_list};
 use gpui_kit::{
     assets::IconName,
     component::{
@@ -59,13 +59,46 @@ fn choice(name: &'static str, active: bool) -> Button {
     })
 }
 
+// Keep library actions and their results visible even when another tab hides
+// the list. Observe them separately so a status update need not rebuild tabs.
+enum WorkspaceBar {
+    Navigation(Entity<LibraryView>),
+    Status(Entity<LibraryView>),
+}
+
+impl Render for WorkspaceBar {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        match self {
+            Self::Navigation(view) => {
+                view.update(cx, |library, cx| header(library, w, cx).into_any_element())
+            }
+            Self::Status(view) => {
+                view.update(cx, |library, cx| library.status_bar(cx).into_any_element())
+            }
+        }
+    }
+}
+
+pub(super) fn workspace_bars(library: &Entity<LibraryView>, cx: &mut App) -> super::dock::Bars {
+    let mut bar = |build: fn(Entity<LibraryView>) -> WorkspaceBar| {
+        cx.new(|cx| {
+            cx.observe(library, |_, _, cx| cx.notify()).detach();
+            build(library.clone())
+        })
+    };
+    super::dock::Bars {
+        navigation: bar(WorkspaceBar::Navigation).into(),
+        status: bar(WorkspaceBar::Status).into(),
+    }
+}
+
 fn header(
     view: &LibraryView,
     window: &Window,
     cx: &Context<LibraryView>,
 ) -> impl IntoElement + use<> {
-    use crate::ui::layout::Side;
-    let width = view.available_width(window);
+    let width = window.viewport_size().width;
+    let narrow = width < px(super::NARROW_WIDTH);
     let compact = width < px(COMPACT_TOOLBAR);
     let icons = width < px(670.);
     let separator = || div().w(px(1.)).h(px(22.)).flex_shrink_0().bg(rgb(LINE));
@@ -75,7 +108,16 @@ fn header(
         .aria_label(label("toolbar-main"))
         .w_full()
         .flex_shrink_0()
-        .px_2()
+        .px_4()
+        .text_size(px(f32::from(view.prefs.app.font_size)))
+        .text_color(rgb(INK))
+        .on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                this.cancel_chord(cx);
+                crate::ui::backups::activity()
+            }),
+        )
         .map(|bar| {
             if compact {
                 bar.h(px(40.)).gap_1()
@@ -86,7 +128,6 @@ fn header(
         .bg(rgb(PAPER))
         .border_b_1()
         .border_color(rgb(LINE))
-        .child(view.pane_toggle(Side::Left, window, cx))
         .when(!compact, |bar| {
             bar.child(
                 gpui::img(crate::ui::brand_image())
@@ -94,7 +135,7 @@ fn header(
                     .flex_shrink_0(),
             )
         })
-        .when(!view.narrow(window), |bar| {
+        .when(!narrow, |bar| {
             bar.child(
                 div()
                     .font_weight(FontWeight::BOLD)
@@ -125,7 +166,7 @@ fn header(
                         .ghost()
                         .small()
                         .icon(IconName::HardDrive)
-                        .when(!view.narrow(window), |button| {
+                        .when(!narrow, |button| {
                             button.label(crate::i18n::file_text("backup"))
                         })
                         .tooltip(crate::i18n::file_text("backup-title"))
@@ -170,7 +211,7 @@ fn header(
                         .small()
                         .ghost()
                         .icon(IconName::Settings)
-                        .when(!view.narrow(window), |b| b.label(label("prefs-heading")))
+                        .when(!narrow, |b| b.label(label("prefs-heading")))
                         .tooltip(label("prefs-heading"))
                         .on_click(
                             cx.listener(|this, _, window, cx| this.open_settings(window, cx)),
@@ -178,9 +219,6 @@ fn header(
                 )
                 .child(shortcuts::button(view, false, cx)),
         )
-        .when(!view.query.in_trash(), |bar| {
-            bar.child(view.pane_toggle(Side::Right, window, cx))
-        })
 }
 
 impl LibraryView {
@@ -1080,7 +1118,6 @@ impl Render for LibraryView {
             .text_color(rgb(INK))
             .text_size(px(f32::from(self.prefs.app.font_size)))
             .bg(rgb(0xf5f8fa))
-            .child(header(self, window, cx))
             .child(
                 h_flex()
                     .flex_1()
@@ -1116,6 +1153,5 @@ impl Render for LibraryView {
                         body.child(self.right_panel(window, cx))
                     }),
             )
-            .child(self.status_bar(cx))
     }
 }

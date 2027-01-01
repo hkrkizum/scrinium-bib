@@ -194,8 +194,13 @@ impl Manager {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(label("style-search")));
         let locator = cx.new(|cx| InputState::new(window, cx));
         let title = cx.new(|cx| InputState::new(window, cx).placeholder(label("style-title")));
-        cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify())
-            .detach();
+        cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.sidebar.catalog_scroll = Default::default();
+            }
+            cx.notify();
+        })
+        .detach();
         cx.subscribe(&locator, |this, input, event: &InputEvent, cx| {
             if !matches!(event, InputEvent::Change) || input.read(cx).is_composing() || this.busy {
                 return;
@@ -256,6 +261,7 @@ impl Manager {
             plan: None,
             review: 0,
             filters: Default::default(),
+            sidebar: Default::default(),
             runtime: Runtime {
                 main,
                 batch: None,
@@ -655,8 +661,12 @@ impl Manager {
         match action {
             Action::Papers => self.papers(window, cx),
             Action::Quarto => self.bibliography(window, cx),
-            Action::Filter(f) => self.filters = f,
+            Action::Filter(f) => {
+                self.filters = f;
+                self.sidebar.catalog_scroll = Default::default();
+            }
             Action::Reset => {
+                self.sidebar.catalog_scroll = Default::default();
                 self.filters = Default::default();
                 self.search
                     .update(cx, |input, cx| input.set_value("", window, cx));

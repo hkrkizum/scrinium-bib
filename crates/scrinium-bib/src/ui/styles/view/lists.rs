@@ -122,8 +122,19 @@ impl Manager {
                     .h(px(45.))
                     .gap_2()
                     .flex_none()
-                    .child(strong(format!("{}  {count}", label("style-order"))))
-                    .child(div().flex_1())
+                    .child(
+                        self.sidebar
+                            .order
+                            .header(
+                                "paper-sidebar-order",
+                                format!("{}  {count}", label("style-order")),
+                            )
+                            .flex_1()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.sidebar.order.toggle();
+                                cx.notify();
+                            })),
+                    )
                     .when(self.runtime.batch.is_none(), |row| {
                         row.child(
                             action("paper-append", Action::AppendSelection, cx)
@@ -134,21 +145,25 @@ impl Manager {
                         )
                     }),
             )
-            .child(
-                uniform_list(
-                    ("citation-list-rows", count),
-                    count,
-                    cx.processor(|this, range: Range<usize>, _, cx| {
-                        range
-                            .filter_map(|n| this.list_row(n, cx))
-                            .collect::<Vec<_>>()
-                    }),
-                )
-                .flex_1()
-                .min_h_0()
-                .w_full(),
-            )
-            .child(caption(label("paper-site-help")).px_3().py_2())
+            .when(self.sidebar.order.is_open(), |sidebar| {
+                sidebar
+                    .child(
+                        uniform_list(
+                            ("citation-list-rows", count),
+                            count,
+                            cx.processor(|this, range: Range<usize>, _, cx| {
+                                range
+                                    .filter_map(|n| this.list_row(n, cx))
+                                    .collect::<Vec<_>>()
+                            }),
+                        )
+                        .track_scroll(&self.sidebar.order_scroll)
+                        .flex_1()
+                        .min_h_0()
+                        .w_full(),
+                    )
+                    .child(caption(label("paper-site-help")).px_3().py_2())
+            })
     }
 
     fn list_style(&self, cx: &Context<Self>) -> impl IntoElement + use<> {

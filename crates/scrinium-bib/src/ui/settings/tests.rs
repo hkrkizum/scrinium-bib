@@ -5,8 +5,10 @@ use crate::config::Preferences;
 use std::{collections::BTreeSet, path::PathBuf};
 
 #[test]
-fn search_launchers_and_their_hints_resolve_in_both_languages() {
+fn navigation_and_search_hints_resolve_in_both_languages() {
     for key in [
+        "prefs-pages",
+        "prefs-tools",
         "prefs-discovery",
         "prefs-discovery-tip",
         "similar-open",

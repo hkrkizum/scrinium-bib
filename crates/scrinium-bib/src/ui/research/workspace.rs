@@ -1,4 +1,5 @@
 use super::*;
+use gpui_kit::assets::IconName;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 
 pub(super) fn verdict(action: &ResearchAction) -> &'static str {
@@ -31,14 +32,27 @@ impl Desk {
         }
     }
 
-    fn project_menu(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn project_menu(
+        &self,
+        icons: bool,
+        locked: bool,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
         let desk = cx.entity();
         Button::new("research-projects")
             .small()
-            .outline()
-            .label(t("title"))
-            .disabled(self.data.projects.is_empty())
-            .dropdown_caret(true)
+            .map(|button| {
+                if icons {
+                    button
+                        .ghost()
+                        .icon(IconName::BookOpen)
+                        .tooltip(t("title"))
+                        .accessibility_label(t("title"))
+                } else {
+                    button.outline().label(t("title")).dropdown_caret(true)
+                }
+            })
+            .disabled(locked || self.data.projects.is_empty())
             .dropdown_menu(move |mut menu, _, cx| {
                 let view = desk.read(cx);
                 menu = menu
@@ -65,9 +79,64 @@ impl Desk {
             })
     }
 
-    fn navigation(&self, compact: bool, cx: &Context<Self>) -> Div {
+    fn toggle_sidebar(&self, nav: Navigation, cx: &Context<Self>) -> Button {
+        let (icon, description) = match nav {
+            Navigation::Sidebar => (
+                IconName::PanelLeftClose,
+                crate::i18n::label("collapse-sidebar"),
+            ),
+            Navigation::Rail => (
+                IconName::PanelLeftOpen,
+                crate::i18n::label("expand-sidebar"),
+            ),
+            Navigation::Toolbar => (IconName::PanelTopClose, t("collapse-toolbar")),
+            Navigation::IconBar => (IconName::PanelTopOpen, t("expand-toolbar")),
+        };
+        Button::new("research-sidebar")
+            .small()
+            .ghost()
+            .icon(icon)
+            .aria_expanded(self.sidebar.panel.is_open())
+            .tooltip(description)
+            .accessibility_label(description)
+            .on_click(cx.listener(|desk, _, _, cx| {
+                desk.sidebar.panel.toggle();
+                cx.notify();
+            }))
+    }
+
+    fn project_rows(&self, locked: bool, cx: &Context<Self>) -> impl IntoElement + use<> {
+        v_flex()
+            .id("projects")
+            .flex_1()
+            .min_h_0()
+            .gap_1()
+            .overflow_y_scroll()
+            .children(self.data.projects.iter().enumerate().map(|(i, p)| {
+                let id = p.id;
+                button(
+                    ("project", i),
+                    p.spec.name().to_owned(),
+                    cx,
+                    move |d, _, cx| d.request(Some(id), Operation::Select, cx),
+                )
+                .ghost()
+                .w_full()
+                .flex_shrink_0()
+                .disabled(locked)
+                .when(self.project() == Some(id), |b| {
+                    b.bg(rgb(TINT)).text_color(rgb(ACCENT))
+                })
+            }))
+    }
+
+    fn navigation(&self, nav: Navigation, cx: &Context<Self>) -> Div {
         let locked = !matches!(self.mode, Mode::Browse);
-        let mut list = if compact {
+        let top = matches!(nav, Navigation::Toolbar | Navigation::IconBar);
+        let icons = matches!(nav, Navigation::Rail | Navigation::IconBar);
+        let full = nav == Navigation::Sidebar;
+        let toggle = self.toggle_sidebar(nav, cx);
+        let mut list = if top {
             h_flex()
                 .w_full()
                 .flex_wrap()
@@ -75,7 +144,16 @@ impl Desk {
                 .px_2()
                 .py_1()
                 .border_b_1()
-                .child(self.project_menu(cx))
+                .child(toggle)
+        } else if icons {
+            v_flex()
+                .w(px(f32::from(crate::ui::layout::RAIL)))
+                .items_center()
+                .h_full()
+                .gap_2()
+                .py_4()
+                .border_r_1()
+                .child(toggle)
         } else {
             v_flex()
                 .w(px(205.))
@@ -84,59 +162,88 @@ impl Desk {
                 .px_3()
                 .py_4()
                 .border_r_1()
-                .child(heading(t("title")))
+                .child(
+                    h_flex().h(px(27.)).flex_none().child(toggle).child(
+                        self.sidebar
+                            .projects
+                            .header("research-group", t("title"))
+                            .flex_1()
+                            .on_click(cx.listener(|desk, _, _, cx| {
+                                desk.sidebar.projects.toggle();
+                                cx.notify();
+                            })),
+                    ),
+                )
         }
         .flex_shrink_0()
         .border_color(rgb(LINE))
-        .bg(rgb(HOVER))
-        .child(
-            button("create", t("new"), cx, |d, w, cx| d.prepare(true, w, cx))
-                .primary()
-                .disabled(locked),
-        )
-        .child(button("refresh", t("refresh"), cx, |d, _, cx| d.refresh(cx)).disabled(locked))
-        .child(muted(format!("{}  {}", t("chosen"), self.choices.len())));
-        if !compact {
-            let mut entries = v_flex()
-                .id("projects")
-                .flex_1()
-                .min_h_0()
-                .gap_1()
-                .overflow_y_scroll();
-            for (i, p) in self.data.projects.iter().enumerate() {
-                let id = p.id;
-                entries = entries.child(
-                    button(
-                        ("project", i),
-                        p.spec.name().to_owned(),
-                        cx,
-                        move |d, _, cx| d.request(Some(id), Operation::Select, cx),
-                    )
+        .bg(rgb(HOVER));
+
+        let action = |id, key, icon| {
+            let button = Button::new(id).small().disabled(locked);
+            if icons {
+                button
                     .ghost()
-                    .w_full()
-                    .flex_shrink_0()
-                    .disabled(locked)
-                    .when(self.project() == Some(id), |b| {
-                        b.bg(rgb(TINT)).text_color(rgb(ACCENT))
-                    }),
-                );
+                    .icon(icon)
+                    .tooltip(t(key))
+                    .accessibility_label(t(key))
+            } else {
+                button.outline().label(t(key))
             }
-            list = list.child(entries);
+        };
+        if !full {
+            list = list.child(self.project_menu(icons, locked, cx));
         }
-        list = list
-            .child(
-                button("atlas-open", t("atlas-open"), cx, |d, _, cx| {
-                    d.switch_analysis(Some(ViewKind::Gallery), cx)
-                })
-                .disabled(locked || self.project().is_none()),
-            )
-            .child(button("find", t("find"), cx, |d, w, cx| d.lookup(w, cx)).disabled(locked))
-            .when(!compact, |list| list.child(muted(t("separate"))));
+        if !full || self.sidebar.projects.is_open() {
+            list = list
+                .child(
+                    action("create", "new", IconName::Plus)
+                        .primary()
+                        .on_click(cx.listener(|d, _, w, cx| d.prepare(true, w, cx))),
+                )
+                .child(
+                    action("refresh", "refresh", IconName::RotateCcw)
+                        .on_click(cx.listener(|d, _, _, cx| d.refresh(cx))),
+                )
+                .when(!icons, |list| {
+                    list.child(muted(format!("{}  {}", t("chosen"), self.choices.len())))
+                });
+        }
+        if full && self.sidebar.projects.is_open() {
+            list = list.child(self.project_rows(locked, cx));
+        } else if !top {
+            list = list.child(div().flex_1());
+        }
+        if full {
+            list = list.child(
+                self.sidebar
+                    .tools
+                    .header("research-tools", t("tools-heading"))
+                    .w_full()
+                    .on_click(cx.listener(|desk, _, _, cx| {
+                        desk.sidebar.tools.toggle();
+                        cx.notify();
+                    })),
+            );
+        }
+        if !full || self.sidebar.tools.is_open() {
+            list = list
+                .child(
+                    action("atlas-open", "atlas-open", IconName::ChartNetwork)
+                        .disabled(locked || self.project().is_none())
+                        .on_click(cx.listener(|d, _, _, cx| {
+                            d.switch_analysis(Some(ViewKind::Gallery), cx)
+                        })),
+                )
+                .child(
+                    action("find", "find", IconName::Search)
+                        .on_click(cx.listener(|d, _, w, cx| d.lookup(w, cx))),
+                )
+                .when(full, |list| list.child(muted(t("separate"))));
+        }
         list.child(
-            button("close", t("close"), cx, |_, w, cx| {
-                crate::ui::dock::close(w, cx)
-            })
-            .disabled(locked),
+            action("close", "close", IconName::X)
+                .on_click(cx.listener(|_, _, w, cx| crate::ui::dock::close(w, cx))),
         )
     }
 
@@ -401,9 +508,9 @@ impl Render for Desk {
             });
         frame
             .when(pane.compact(), |frame| frame.flex_col())
-            .when(
-                !pane.compact() || matches!(self.mode, Mode::Browse),
-                |frame| frame.child(self.navigation(pane.compact(), cx)),
+            .when_some(
+                self.sidebar.layout(pane, matches!(self.mode, Mode::Browse)),
+                |frame, nav| frame.child(self.navigation(nav, cx)),
             )
             .child(body)
     }

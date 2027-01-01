@@ -34,7 +34,7 @@ def exercise_licenses(desktop):
 
     with desktop.start(path=desktop.db):
         header = desktop.toolbar_background()
-        desktop.click(265, 31)
+        desktop.click(237, 31)
         desktop.wait("license menu", lambda: dark(246, 150, 102, 12))
         desktop.click(290, 156)
         desktop.wait("complete application license", lambda: copy_notice(app))

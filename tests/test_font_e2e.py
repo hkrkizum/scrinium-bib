@@ -17,14 +17,14 @@ def exercise_font(desktop):
         return desktop.pixels(90, 18, 112, 28)
 
     def display_active():
-        return min(desktop.pixels(414, 401, 3, 3)) < 20
+        return min(desktop.pixels(414, 429, 3, 3)) < 20
 
     def choose():
-        desktop.click(1492, 31)
+        desktop.open_settings()
         desktop.wait(
-            "settings dialog", lambda: min(desktop.pixels(414, 254, 3, 3)) < 20
+            "settings dialog", lambda: min(desktop.pixels(414, 282, 3, 3)) < 20
         )
-        desktop.click(466, 401)
+        desktop.click(466, 429)
         desktop.wait("display settings", display_active)
         sample = desktop.pixels(870, 316, 205, 22)
         desktop.click(916, 291)

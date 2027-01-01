@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeSet, ops::Range};
 
-use gpui::uniform_list;
+use gpui::{Focusable as _, uniform_list};
 
 use super::*;
 
@@ -104,6 +104,36 @@ impl Manager {
         picker(filter_button(key, &title, selected.is_some()), choices, cx)
     }
 
+    fn filter_header(&self, cx: &Context<Self>) -> Div {
+        let search = self.search.read(cx);
+        let clear = self.filters == Filters::default() && search.value().is_empty();
+        h_flex()
+            .px_3()
+            .h(px(42.))
+            .flex_none()
+            .gap_2()
+            .child(
+                self.sidebar
+                    .filters
+                    .header("style-filters", label("style-filters"))
+                    .flex_1()
+                    .disabled(search.is_composing())
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if this.search.read(cx).focus_handle(cx).is_focused(window) {
+                            window.blur(cx);
+                        }
+                        this.sidebar.filters.toggle();
+                        cx.notify();
+                    })),
+            )
+            .child(
+                action("style-reset", Action::Reset, cx)
+                    .ghost()
+                    .label(label("style-reset"))
+                    .disabled(clear || search.is_composing()),
+            )
+    }
+
     fn filters(&self, cx: &Context<Self>) -> Div {
         let mut formats = BTreeSet::new();
         let mut subjects = BTreeSet::new();
@@ -123,7 +153,6 @@ impl Manager {
             .flex_none()
             .gap_2()
             .px_3()
-            .pt_3()
             .child(Input::new(&self.search).aria_label(label("style-search")))
             .child(
                 h_flex()
@@ -261,58 +290,73 @@ impl Manager {
             })
             .unwrap_or_else(|| self.visible(cx));
         let count = items.len();
-        let title = label(if pending {
-            "style-importing"
-        } else {
-            "style-installed"
-        });
         let bar = h_flex()
             .px_3()
             .h(px(42.))
             .flex_none()
             .gap_2()
-            .child(strong(title))
-            .child(caption(format!("{} {}", count, label("style-count"))))
-            .child(div().flex_1())
-            .when(!pending, |bar| {
-                bar.child(
-                    action("style-reset", Action::Reset, cx)
-                        .ghost()
-                        .label(label("style-reset"))
-                        .disabled(
-                            self.filters == Filters::default()
-                                && self.search.read(cx).value().is_empty(),
-                        ),
+            .map(|row| {
+                if pending {
+                    row.child(strong(label("style-importing")))
+                } else {
+                    row.child(
+                        self.sidebar
+                            .catalog
+                            .header("style-installed", label("style-installed"))
+                            .flex_1()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.sidebar.catalog.toggle();
+                                cx.notify();
+                            })),
+                    )
+                }
+            })
+            .child(caption(format!("{} {}", count, label("style-count"))));
+        let sections = v_flex()
+            .id("style-catalog-sections")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .when(!pending, |s| s.child(self.filter_header(cx)))
+            .when(self.sidebar.show_filters(pending), |s| {
+                s.child(self.filters(cx))
+            })
+            .child(bar)
+            .when(self.sidebar.show_catalog(pending), |s| {
+                if count == 0 {
+                    return s.when(!self.busy, |s| {
+                        s.child(caption(label("style-not-found")).p_3())
+                    });
+                }
+                s.child(
+                    uniform_list(
+                        ("style-list", count),
+                        count,
+                        cx.processor(move |this, range: Range<usize>, _, cx| {
+                            range
+                                .filter_map(|index| {
+                                    items
+                                        .get(index)
+                                        .map(|info| this.catalog_row(index, info, cx))
+                                })
+                                .collect::<Vec<_>>()
+                        }),
+                    )
+                    .flex_1()
+                    .when(!pending, |list| {
+                        list.track_scroll(&self.sidebar.catalog_scroll)
+                    })
+                    .min_h(px(86.))
+                    .w_full(),
                 )
             });
         v_flex()
             .w(px(layout.sidebar))
+            .min_h_0()
             .flex_none()
             .bg(rgb(PAPER))
             .border_r_1()
             .border_color(rgb(LINE))
-            .when(!pending, |sidebar| sidebar.child(self.filters(cx)))
-            .child(bar)
-            .when(!self.busy && count == 0, |sidebar| {
-                sidebar.child(caption(label("style-not-found")).p_3())
-            })
-            .child(
-                uniform_list(
-                    ("style-list", count),
-                    count,
-                    cx.processor(move |this, range: Range<usize>, _, cx| {
-                        range
-                            .filter_map(|index| {
-                                items
-                                    .get(index)
-                                    .map(|info| this.catalog_row(index, info, cx))
-                            })
-                            .collect::<Vec<_>>()
-                    }),
-                )
-                .flex_1()
-                .min_h_0()
-                .w_full(),
-            )
+            .child(sections)
     }
 }

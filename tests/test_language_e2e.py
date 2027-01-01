@@ -15,18 +15,18 @@ def exercise_language(desktop):
         # The Library menu caption changes, independently of the project name.
         return desktop.pixels(243, 22, 64, 18)
 
-    def selected(x):
-        red, _, blue = desktop.pixels(x, 254, 1, 1)
+    def selected(x, y=254):
+        red, _, blue = desktop.pixels(x, y, 1, 1)
         return blue - red > 70
 
     def choose(x):
-        desktop.click(1492, 31)
-        desktop.wait("general settings", lambda: selected(414))
+        desktop.open_settings()
+        desktop.wait("general settings", lambda: selected(414, 282))
         desktop.click(x, 260)
         desktop.wait("language staged", lambda: selected(x - 22))
 
     def closed():
-        desktop.wait("settings closed", lambda: not selected(414))
+        desktop.wait("settings closed", lambda: not selected(414, 282))
 
     def new_project(query):
         # The default CSL JSON button has a solid fill in either language.

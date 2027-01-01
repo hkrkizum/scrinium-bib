@@ -8,6 +8,7 @@ mod tests;
 mod transfer;
 
 use crate::ui::dock::dialog::{self as dock_dialog, Editor as _};
+use crate::widgets::disclosure::Disclosure;
 use std::path::PathBuf;
 
 use crate::ui::theme::rgb;
@@ -57,6 +58,8 @@ impl LibraryView {
             view,
             database: self.database.clone(),
             page: Page::General,
+            pages_group: Disclosure::default(),
+            tools_group: Disclosure::default(),
             scroll: ScrollHandle::new(),
             form: Controls::new(&original, window, cx),
             original,
@@ -98,6 +101,8 @@ struct Settings {
     original: Preferences,
     form: Controls,
     page: Page,
+    pages_group: Disclosure,
+    tools_group: Disclosure,
     scroll: ScrollHandle,
     file: Entity<InputState>,
     message: Option<(&'static str, u32)>,
@@ -112,6 +117,7 @@ impl Settings {
     }
 
     fn set_page(&mut self, page: Page) {
+        self.pages_group.open();
         self.page = page;
         self.scroll = ScrollHandle::new();
     }
@@ -171,60 +177,88 @@ impl Settings {
         }
     }
 
-    fn navigation(&self, cx: &Context<Self>) -> Div {
+    fn navigation(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         v_flex()
+            .id("prefs-navigation")
             .w(px(178.))
             .flex_shrink_0()
             .h_full()
+            .min_h_0()
+            .overflow_y_scroll()
             .gap_1()
             .pr_3()
             .border_r_1()
             .border_color(rgb(BORDER))
-            .children(PAGES.map(|(page, key, icon)| {
-                let active = self.page == page;
-                Button::new(key)
-                    .w_full()
-                    .justify_start()
-                    .icon(icon)
-                    .label(label(key))
-                    .aria_selected(active)
-                    .map(|b| if active { b.primary() } else { b.ghost() })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.set_page(page);
-                        this.changed(cx);
-                    }))
-            }))
-            .child(div().h(px(1.)).my_1().bg(rgb(BORDER)))
             .child(
-                Button::new("prefs-styles")
+                self.pages_group
+                    .header("prefs-pages", label("prefs-pages"))
                     .w_full()
-                    .justify_start()
-                    .outline()
-                    .icon(IconName::BookMarked)
-                    .label(label("prefs-styles"))
-                    .tooltip(label("prefs-styles-tip"))
-                    .disabled(self.busy || self.composing(cx))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        if let Some(view) = this.view.upgrade() {
-                            view.update(cx, |main, cx| main.open_style_manager(window, cx));
-                        }
-                    })),
-            )
-            .child(
-                Button::new("prefs-discovery")
-                    .w_full()
-                    .justify_start()
-                    .outline()
-                    .icon(IconName::Search)
-                    .label(label("prefs-discovery"))
-                    .tooltip(label("prefs-discovery-tip"))
-                    .disabled(self.busy || self.composing(cx))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(view) = this.view.upgrade() {
-                            view.update(cx, |main, cx| main.open_models(cx));
-                        }
+                        this.pages_group.toggle();
+                        cx.notify();
                     })),
             )
+            .when(self.pages_group.is_open(), |nav| {
+                nav.children(PAGES.map(|(page, key, icon)| {
+                    let active = self.page == page;
+                    Button::new(key)
+                        .w_full()
+                        .justify_start()
+                        .icon(icon)
+                        .label(label(key))
+                        .aria_selected(active)
+                        .map(|b| if active { b.primary() } else { b.ghost() })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.set_page(page);
+                            this.changed(cx);
+                        }))
+                }))
+            })
+            .child(div().flex_none().h(px(1.)).my_1().bg(rgb(BORDER)))
+            .child(
+                self.tools_group
+                    .header("prefs-tools", label("prefs-tools"))
+                    .w_full()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.tools_group.toggle();
+                        cx.notify();
+                    })),
+            )
+            .when(self.tools_group.is_open(), |nav| {
+                nav.children(self.tool_buttons(cx))
+            })
+    }
+
+    fn tool_buttons(&self, cx: &Context<Self>) -> [Button; 2] {
+        let locked = self.busy || self.composing(cx);
+        [
+            Button::new("prefs-styles")
+                .w_full()
+                .justify_start()
+                .outline()
+                .icon(IconName::BookMarked)
+                .label(label("prefs-styles"))
+                .tooltip(label("prefs-styles-tip"))
+                .disabled(locked)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    if let Some(view) = this.view.upgrade() {
+                        view.update(cx, |main, cx| main.open_style_manager(window, cx));
+                    }
+                })),
+            Button::new("prefs-discovery")
+                .w_full()
+                .justify_start()
+                .outline()
+                .icon(IconName::Search)
+                .label(label("prefs-discovery"))
+                .tooltip(label("prefs-discovery-tip"))
+                .disabled(locked)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if let Some(view) = this.view.upgrade() {
+                        view.update(cx, |main, cx| main.open_models(cx));
+                    }
+                })),
+        ]
     }
 
     fn footer(&self, cx: &Context<Self>) -> Div {

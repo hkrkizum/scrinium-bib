@@ -284,6 +284,8 @@ struct EditSession {
     registration: Editor,
 }
 
+const NARROW_WIDTH: f32 = 1110.;
+
 struct LibraryView {
     shortcuts: commands::Shortcuts,
     writing: projects::Writing,
@@ -578,7 +580,7 @@ impl LibraryView {
     }
 
     fn narrow(&self, window: &Window) -> bool {
-        self.available_width(window) < px(1110.)
+        self.available_width(window) < px(NARROW_WIDTH)
     }
 
     fn shortcut(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -1098,7 +1100,8 @@ fn open_library(path: PathBuf, cx: &mut App) {
     let opening = gpui_kit::open_window(options, cx, move |window, cx| {
         window.set_window_title(&format!("Scrinium Bib - {}", path.display()));
         let library = cx.new(|cx| LibraryView::new(path, worker, events, window, cx));
-        dock::main(library, window, cx)
+        let bars = view::workspace_bars(&library, cx);
+        dock::main(library, bars, window, cx)
     });
     cx.spawn(async move |_| {
         if opening.await.is_err() {

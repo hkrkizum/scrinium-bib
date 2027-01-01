@@ -45,6 +45,31 @@ def cancel_style_edit(desktop):
     desktop.wait("editor closed without saving", lambda: preview_enabled(desktop))
 
 
+def check_style_sidebar(desktop):
+    """Each section can be folded without losing a typed search or the preview."""
+
+    def empty(y):
+        return min(desktop.pixels(12, y, 300, 45)) > 215
+
+    desktop.click(80, 111)
+    desktop.type("absentstyle")
+    desktop.wait("no matching style", lambda: not empty(235) and empty(305))
+    desktop.click(45, 212)
+    desktop.wait("installed styles folded", lambda: empty(235))
+    desktop.click(45, 74)
+    desktop.wait("style filters folded", lambda: empty(145))
+    desktop.click(45, 116)
+    desktop.wait("results move up while filters stay folded", lambda: not empty(145))
+    desktop.click(45, 74)
+    desktop.wait("filter controls restored", lambda: not empty(235))
+    desktop.copy("waiting")
+    desktop.click(80, 111)
+    desktop.key("ctrl+a", "ctrl+c")
+    desktop.wait("saved style query", lambda: desktop.clipboard() == "absentstyle")
+    desktop.click(302, 74)
+    desktop.wait("catalog reset", lambda: not empty(305) and preview_enabled(desktop))
+
+
 def exercise_output(desktop):
     def dark(x, y, width, height):
         return min(desktop.pixels(x, y, width, height)) < 100
@@ -96,6 +121,7 @@ def exercise_output(desktop):
         main = desktop.window()
         desktop.open_style_manager()
         manager(desktop, main)
+        check_style_sidebar(desktop)
         cancel_style_edit(desktop)
         desktop.click(55, 832)
         # The menu is clamped to the window edge, below the content footer.

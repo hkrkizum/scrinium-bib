@@ -196,6 +196,7 @@ impl SearchDialog {
         if self
             .library
             .update(cx, |library, cx| {
+                library.reveal_search_results(window, cx);
                 library.query.field = SearchField::Advanced;
                 library.search.update(cx, |input, cx| {
                     input.set_placeholder(label("advanced-hint"), window, cx);

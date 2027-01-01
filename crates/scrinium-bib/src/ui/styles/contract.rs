@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use gpui::{Entity, WeakEntity};
+use gpui::{Entity, UniformListScrollHandle, WeakEntity};
 use gpui_kit::component::input::InputState;
 use reference_citation::{
     Rendered,
@@ -11,6 +11,7 @@ use reference_citation::{
 use reference_domain::Reference;
 
 use crate::ui::LibraryView;
+use crate::widgets::disclosure::Disclosure;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) enum Source {
@@ -80,7 +81,29 @@ pub(super) enum Action {
     Repository,
 }
 
+#[derive(Default)]
+pub(super) struct Sidebar {
+    pub(super) filters: Disclosure,
+    pub(super) catalog: Disclosure,
+    pub(super) order: Disclosure,
+    pub(super) catalog_scroll: UniformListScrollHandle,
+    pub(super) order_scroll: UniformListScrollHandle,
+}
+
+impl Sidebar {
+    pub(super) fn show_filters(&self, reviewing: bool) -> bool {
+        !reviewing && self.filters.is_open()
+    }
+
+    // A pending import replaces the catalog. Never let an earlier fold hide
+    // changes the user is being asked to approve.
+    pub(super) fn show_catalog(&self, reviewing: bool) -> bool {
+        reviewing || self.catalog.is_open()
+    }
+}
+
 pub(super) struct Manager {
+    pub(super) sidebar: Sidebar,
     pub(super) owner: WeakEntity<LibraryView>,
     pub(super) db: PathBuf,
     pub(super) search: Entity<InputState>,
