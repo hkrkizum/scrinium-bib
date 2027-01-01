@@ -101,6 +101,9 @@ def main []: nothing -> nothing {
     let fast = fixture fast $fast_ids
     let full = fixture full $all_ids
     assert equal (aggregate $fast $context).scope fast
+    assert equal (aggregate ($fast | reject changes.outputs.source) $context).scope fast
+    assert error { aggregate ($fast | reject checks) $context }
+    assert error { aggregate ($full | reject windows.result) $context }
     let receipt = aggregate $full $context
     assert equal $receipt.scope full
     assert equal $receipt.artifacts [42 43]
@@ -134,13 +137,10 @@ def main []: nothing -> nothing {
         for state in [failure skipped cancelled timed_out] {
             assert error { aggregate ($full | update $job {result: $state outputs: {}}) $context }
         }
-        for key in (
-            $full
-            | get $job
-            | get outputs
-            | columns
-        ) {
-            let missing = $full | update $job {result: success outputs: ($full | get $job | get outputs | reject $key)}
+        let fixture = $full | get --optional $job
+        assert ($fixture != null)
+        for key in ($fixture.outputs | columns) {
+            let missing = $full | update $job {result: success outputs: ($fixture.outputs | reject $key)}
             assert error { aggregate $missing $context }
         }
     }
@@ -154,6 +154,7 @@ def main []: nothing -> nothing {
     assert error { aggregate $reuse $context }
     let tag = $context | update ref refs/tags/v1.2.3
     assert equal (aggregate $reuse $tag).scope reused
+    assert error { aggregate ($reuse | update changes.outputs.source 22) $tag }
     assert error { aggregate ($reuse | update changes.outputs.ids '') $tag }
     let manual = $context | merge {event: workflow_dispatch release_test: reuse}
     assert equal (aggregate $reuse $manual).scope reused

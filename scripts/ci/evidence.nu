@@ -48,7 +48,8 @@ export def aggregate [needs: record, context: record]: nothing -> record {
         error make --unspanned 'Missing preflight or release version mismatch'
     }
     let expected = required $context.policy $plan.scope
-    let reuse = ($plan.source? | default '') != ''
+    # GitHub can omit the output entirely when the release step is skipped.
+    let reuse = $plan.source? != null and $plan.source != ''
     let dispatch = $context.event == workflow_dispatch
     let tag = $context.event == push and ($context.ref | str starts-with 'refs/tags/v')
     let fast = $plan.scope == fast
@@ -63,7 +64,8 @@ export def aggregate [needs: record, context: record]: nothing -> record {
     }
     for job in [checks package linux windows] {
         let expected_state = if $reuse or ($fast and $job != checks) { 'skipped' } else { 'success' }
-        let state = $needs | get $job | get result
+        let job_result = $needs | get --optional $job
+        let state = $job_result.result? | default missing
         if $state != $expected_state {
             error make --unspanned $"($job): expected ($expected_state), got ($state)"
         }

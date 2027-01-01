@@ -142,6 +142,10 @@ def test-files []: nothing -> nothing {
         let digest = 'sha256:' + (open --raw $asset | hash sha256)
         verify-archive $asset $digest
         assert error { verify-archive $asset 'sha256:000' }
+        '' | save --force $asset
+        let empty_hash = open --raw $asset | hash sha256
+        $"($empty_hash)  ($asset)\n" | save --raw --force $"($asset).sha256"
+        assert error { verify-files $tmp }
     } finally {
         cd $original
         rm --recursive $tmp
@@ -216,6 +220,10 @@ def main []: nothing -> nothing {
     for asset in $data.assets {
         let others = $data.assets | where id != $asset.id
         assert equal (select-fixture ($data | update assets $others)) {}
+        for value in [null 'false' 0] {
+            let malformed = $others | append ($asset | update expired $value)
+            assert equal (select-fixture ($data | update assets $malformed)) {}
+        }
         assert equal (
             select-fixture (
                 $data

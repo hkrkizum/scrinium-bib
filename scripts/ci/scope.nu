@@ -50,12 +50,13 @@ def valid-blob [id: string, kind: string]: nothing -> bool {
 def document [change: record, policy: record]: nothing -> bool {
     let kind = document-kind $change.path $policy
     if $kind == '' { return false }
-    for side in [old new] {
-        let id = $change | get $side
-        let mode = $change | get $"($side)_mode"
-        if ($change.status == A and $side == old) or ($change.status == D and $side == new) {
-            if $mode != '000000' or $id !~ '^0+$' { return false }
-        } else if $mode != $policy.git_mode or not (valid-blob $id $kind) {
+    for side in [
+        {id: $change.old, mode: $change.old_mode, absent: A}
+        {id: $change.new, mode: $change.new_mode, absent: D}
+    ] {
+        if $change.status == $side.absent {
+            if $side.mode != '000000' or $side.id !~ '^0+$' { return false }
+        } else if $side.mode != $policy.git_mode or not (valid-blob $side.id $kind) {
             return false
         }
     }
@@ -101,7 +102,7 @@ export def select-scope [event: record]: nothing -> record {
         let before = git-output cat-file blob $"($event.base):qa/policy.toml"
         let after = git-output cat-file blob $"($event.target):qa/policy.toml"
         let policy = $after | from toml
-        if $before != $after or $policy.ci.default != full or $policy.ci.enable_fast != true or $policy.documentation.git_mode != '100644' {
+        if $before != $after or $policy.ci.default != full or not $policy.ci.enable_fast or $policy.documentation.git_mode != '100644' {
             return ($result | update reason 'Placement policy changed or Fast disabled')
         }
         if not ($changes | all {|change| document $change $policy.documentation }) {
@@ -127,11 +128,16 @@ def summary [result: record]: nothing -> string {
     $"Scope: ($result.scope). ($result.reason). Changes: ($result.count). Base: ($base). Target: ($result.target).\n"
 }
 
-def main [action: string, base?: string, target?: string]: nothing -> nothing {
+def main [
+    action: string # ci, plan or local
+    base?: string # Comparison base for plan and local
+    target?: string # Comparison target, defaults to HEAD
+]: nothing -> nothing {
     if $action in [plan local] {
         let result = try {
             let commit = resolve ($target | default HEAD)
-            let from = resolve ($base | default '')
+            if $base == null { error make --unspanned 'Missing comparison base' }
+            let from = resolve $base
             let ancestor = if $action == local {
                 git-output merge-base $from $commit | str trim
             } else {
@@ -161,7 +167,7 @@ def main [action: string, base?: string, target?: string]: nothing -> nothing {
         let result = select-scope {
             event: $env.GITHUB_EVENT_NAME
             ref: $env.GITHUB_REF
-            base: ($env.BASE_SHA? | default '')
+            base: ($env.BASE_SHA? | default unknown)
             target: $env.GITHUB_SHA
         }
         let detail = summary $result

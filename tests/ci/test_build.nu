@@ -32,7 +32,7 @@ def verify [build: record]: nothing -> nothing {
     assert ('evidence.nu checks' in (command $checks evidence))
     assert (
         $checks.steps
-        | any {|step| ($step.run? | default '') =~ "evidence.nu start" }
+        | any {|step| 'run' in $step and 'scripts/ci/evidence.nu start' in $step.run }
     )
     let cache = $checks.steps | where {|step| $step.id? == external-cache } | first
     assert equal $cache.with.path "target/qa-external"
@@ -54,10 +54,12 @@ def verify [build: record]: nothing -> nothing {
     assert equal $helpers.with.name 'distribution-qa-${{ matrix.platform }}'
     assert equal $helpers.with.path 'target/distribution-qa/*'
     assert ('tests/distribution/helper.nu' in (command $jobs.package helper))
-    for os in [windows linux] {
-        let job = $jobs | get $os
-        let helper = $job.steps | where {|s| $s.id? == 'qa-helper' } | first
-        assert equal $helper.with.name $"distribution-qa-($os)"
+    for platform in [
+        {os: windows, job: $jobs.windows}
+        {os: linux, job: $jobs.linux}
+    ] {
+        let helper = $platform.job.steps | where {|s| $s.id? == 'qa-helper' } | first
+        assert equal $helper.with.name $"distribution-qa-($platform.os)"
         assert equal $helper.with.path 'target/distribution-qa'
         assert equal $helper.with.digest-mismatch error
     }
@@ -115,6 +117,7 @@ def main []: nothing -> nothing {
         assert equal ($text | split row 'mise run -j 1 qa:full' | length) 2
         let build = $text | from yaml
         verify $build
+        assert error { verify ($text | str replace 'evidence.nu start' 'evidenceXnu start' | from yaml) }
         assert error { verify ($build | update jobs.windows.steps ($build.jobs.windows.steps | where {|step| $step.id? != 'qa-helper' })) }
         assert error { verify ($build | update jobs.linux.strategy.matrix.ubuntu ['22.04']) }
         assert error { verify ($build | update jobs.checks.steps ($build.jobs.checks.steps | where {|step| $step.id? != external })) }

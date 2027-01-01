@@ -47,14 +47,11 @@ export def report [values: record, end: float]: nothing -> string {
             _ => 'Unknown'
         }
     }
-    let files = if $values.RESTORE_RESULT != success {
-        '-'
-    } else if $values.CLEAN != 'true' {
-        'Already present or not inspected'
-    } else if (compiled) {
-        'Compiled dependencies restored'
-    } else {
-        'No compiled dependencies observed'
+    let files = match $values.RESTORE_RESULT {
+        success if $values.CLEAN != 'true' => 'Already present or not inspected'
+        success if (compiled) => 'Compiled dependencies restored'
+        success => 'No compiled dependencies observed'
+        _ => '-'
     }
     let nix_time = seconds $values.START $values.RESTORE_START
     let cargo_time = seconds $values.RESTORE_START ($end | into string)
@@ -82,7 +79,7 @@ def main [stage: string]: nothing -> nothing {
                 return
             }
             start => {
-                cargo-env $env.PROFILE | transpose k v | each {|pair| $"($pair.k)=($pair.v)\n" } | str join | save --raw --append $env.GITHUB_ENV
+                cargo-env $env.PROFILE | items {|key, value| $"($key)=($value)\n" } | str join | save --raw --append $env.GITHUB_ENV
             }
             cargo => {
                 let clean = not (compiled)

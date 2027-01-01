@@ -2,9 +2,11 @@ use std/assert
 use ../../scripts/ci/scope.nu [document-kind select-scope parse-diff]
 
 def commit []: nothing -> string {
-    git add --all
-    git commit --quiet --message snapshot
-    git rev-parse HEAD | str trim
+    try {
+        git add --all
+        git commit --quiet --message snapshot
+        git rev-parse HEAD | str trim
+    } catch {|err| error make --unspanned $"Cannot snapshot scope fixture: ($err.msg)" }
 }
 
 def classify [before: string, after: string]: nothing -> string {
@@ -70,15 +72,20 @@ def exercise [policy: record]: nothing -> nothing {
     assert equal (nu --no-config-file $script local $base HEAD | str trim) full
     assert equal (nu --no-config-file $script local $crossed HEAD | str trim) fast
     assert equal (nu --no-config-file $script local missing HEAD | str trim) full
-    chmod +x README.md
-    let executable = commit
-    assert equal (classify $last $executable) full
-    chmod -x README.md
-    let repaired = commit
-    assert equal (classify $executable $repaired) full
-    ln -s ../README.md docs/link.md
-    let link = commit
-    assert equal (classify $repaired $link) full
+    assert equal (nu --no-config-file $script local | str trim) full
+    assert equal (nu --no-config-file $script local $crossed | str trim) fast
+    let link = try {
+        chmod +x README.md
+        let executable = commit
+        assert equal (classify $last $executable) full
+        chmod -x README.md
+        let repaired = commit
+        assert equal (classify $executable $repaired) full
+        ln -s ../README.md docs/link.md
+        let linked = commit
+        assert equal (classify $repaired $linked) full
+        $linked
+    } catch {|err| error make --unspanned $"Scope mode and symlink checks failed: ($err.rendered)" }
     'bad image' | save docs/internal/images/invalid.png
     let bad = commit
     assert equal (classify $link $bad) full
@@ -97,6 +104,10 @@ def exercise [policy: record]: nothing -> nothing {
     let invalid = commit
     'last' | save --force README.md
     assert equal (classify $invalid (commit)) full
+    $policy | upsert ci.enable_fast 'true' | to toml | save --force qa/policy.toml
+    let string_flag = commit
+    'changed' | save --force README.md
+    assert equal (classify $string_flag (commit)) full
     let shallow = $env.PWD | path join shallow
     git clone --quiet --depth 1 $"file://($env.PWD)" $shallow
     cd $shallow

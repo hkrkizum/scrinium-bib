@@ -24,7 +24,7 @@ export def retrieve [id: int, gh: closure]: nothing -> nothing {
 # Print a candidate only. Reviewed baselines are never updated automatically.
 def main [
     --progress # Group eligible and missing samples by CPU without emitting thresholds.
-    --cpu: string # Restrict the output to this exact CPU model.
+    --cpu: string = '' # Restrict the output to this exact CPU model.
     ...runs: int # Distinct successful public main runs.
 ]: nothing -> nothing {
     if ($runs | is-empty) or ($runs | uniq | length) != ($runs | length) {
@@ -39,8 +39,7 @@ def main [
         }
         cd $cwd
         let mode = if $progress { 'progress' } else { 'candidate' }
-        let selected = $cpu | default ''
-        cargo run --quiet --locked -p scrinium-qa --bin qa-tool -- collect $tmp $mode $selected ...$runs
+        cargo run --quiet --locked -p scrinium-qa --bin qa-tool -- collect $tmp $mode $cpu ...$runs
     } finally {
         cd $cwd
         rm --recursive $tmp

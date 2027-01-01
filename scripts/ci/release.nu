@@ -56,7 +56,7 @@ def assets [run: record, artifacts: list<any>]: nothing -> list<any> {
         scrinium-bib-windows-x64
         $"qa-evidence-($run.run_attempt)"
     ]
-    let valid = $artifacts | where {|a| $a.name in $names and $a.expired == false }
+    let valid = $artifacts | where {|a| $a.name in $names and ($a.expired | describe) == bool and not $a.expired }
     for asset in $valid {
         let source = $asset.workflow_run
         if (
@@ -137,17 +137,19 @@ export def verify-files [dir: path]: nothing -> list<any> {
     for name in $FILENAMES {
         let path = $dir | path join $name
         let sidecar = $"($path).sha256"
-        if ($path | path type) != file or ($sidecar | path type) != file or (ls $path | first | get size) == 0b {
+        if ($path | path type) != file or ($sidecar | path type) != file {
             error make --unspanned $"Missing or empty release file: ($name)"
         }
         let result = try {
             {
+                size: (ls $path | first | get size)
                 hash: (open --raw $path | hash sha256)
                 lines: (open --raw $sidecar | lines)
             }
         } catch {
             error make --unspanned $"Cannot read ($name) and its checksum"
         }
+        if $result.size == 0b { error make --unspanned $"Empty release file: ($name)" }
         if $result.lines not-in [
             [$"($result.hash)  ($name)"]
             [$"($result.hash) *($name)"]
@@ -178,7 +180,7 @@ def main [action: string]: nothing -> nothing {
         let mode = if $tag {
             'release'
         } else {
-            $env.RELEASE_TEST? | default ''
+            $env.RELEASE_TEST?
         }
         if not $tag and ($env.GITHUB_EVENT_NAME != workflow_dispatch or $mode not-in [reuse fallback]) {
             error make --unspanned 'Expected a release tag or manual release test'
