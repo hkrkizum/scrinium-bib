@@ -48,7 +48,7 @@ PDFium はページのテキストと各文字のインク範囲を取得した�
 
 ### 字間から空白を推定した場合
 
-[追加実験のコード](../../../crates/pdf-compare/gaps.py)と[各資料の結果](../../../experiments/pdf-17/results/gaps.csv)。Hayro が返した文字と矩形をそのまま使い，既存の空白を残した上で，隣接する半角英数字の矩形間に十分な隙間があれば空白を入れた。しきい値はページ中の矩形の高さの中央値に対する比率。左に 1 文字高を超えて戻り，上端が 0.65 文字高を超えて上下に移動した場合は改行を入れた。描画と抽出の時間にこの後処理は含まれない。
+[追加実験のコード](../../../crates/pdf-compare/src/bin/gaps.rs)と[各資料の結果](../../../experiments/pdf-17/results/gaps.csv)。Hayro が返した文字と矩形をそのまま使い，既存の空白を残した上で，隣接する半角英数字の矩形間に十分な隙間があれば空白を入れた。しきい値はページ中の矩形の高さの中央値に対する比率。左に 1 文字高を超えて戻り，上端が 0.65 文字高を超えて上下に移動した場合は改行を入れた。描画と抽出の時間にこの後処理は含まれない。
 
 | 字間のしきい値 | 検索成功 | 正しい境界 | 余分な境界 | 欠けた境界 |
 | --- | ---: | ---: | ---: | ---: |
@@ -77,6 +77,8 @@ Linux x86_64，AMD EPYC 9V74，4 CPU 相当，rustc 1.100.1。PDFium 8179 と pd
 
 現在の `measure.nu` は試行ごとに `measure-pdf` を起動する。各回の子プロセスは計測対象の 1 件だけなので，終了を待ってから Linux の `getrusage(RUSAGE_CHILDREN)` でその試行のピーク RSS を取得できる。個々の測定値は幅と資料名ごとの `runs.json` に残す。
 
+現在は Rust の [analyze](../../../crates/pdf-compare/src/bin/analyze.rs) が保存済みの文字，矩形，画像を調べ，表示幅ごとの CSV を出力する。画像の比較には Poppler の `pdftoppm` を使う。`gaps` は両方の幅で字間のしきい値を変え，結果を一つの CSV にまとめる。判定に必要な矩形がない場合や文字列が異なり境界を比較できない場合は，該当する値を空欄にする。
+
 ```bash
 t=crates/pdf-compare
 d="$PWD/target/pdf-compare"
@@ -86,13 +88,12 @@ python3 "$t/fixtures.py" "$d/in"
 curl -fsSL https://www.theoj.org/joss-papers/joss.00024/10.21105.joss.00024.pdf -o "$d/in/joss.pdf"
 curl -fsSL https://www.stat.go.jp/data/jinsui/pdf/202501.pdf -o "$d/in/stat.pdf"
 nu --no-config-file "experiments/pdf-17/public_cases.nu" "$d/in"
-python3 -m unittest discover -s "$t"
 nu --no-config-file "experiments/pdf-17/pdfium.nu" linux "$d"
 cargo nextest run --release --locked --manifest-path "$t/Cargo.toml"
 cargo build --release --locked --manifest-path "$t/Cargo.toml" --target-dir "$t/target"
 export SCRINIUM_TEST_PDFIUM="$d/pdfium/libpdfium.so"
 nu --no-config-file "experiments/pdf-17/measure.nu" "$d/in" "$d/out" > "$d/timing.csv"
-python3 "$t/analyze.py" "$d/in" "$d/out" 1200
-python3 "$t/analyze.py" "$d/in" "$d/out" 2400
-python3 "$t/gaps.py" "$d/in" "$d/out" > "$d/gaps.csv"
+"$t/target/release/analyze" "$d/in" "$d/out" 1200 > "$d/accuracy-1200.csv"
+"$t/target/release/analyze" "$d/in" "$d/out" 2400 > "$d/accuracy-2400.csv"
+"$t/target/release/gaps" "$d/in" "$d/out" > "$d/gaps.csv"
 ```
