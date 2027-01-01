@@ -31,7 +31,7 @@ fn path_text(path: &Path) -> Result<&str> {
 fn first(d: &Desktop, key: &str) -> Result {
     d.copy("pending")?;
     d.wait("plain key from the first row", || {
-        d.key(&["ctrl+f", "Down", "ctrl+c"])?;
+        d.key(&["ctrl+f", "Down", "Home", "ctrl+c"])?;
         Ok(d.clipboard()? == key)
     })
 }
@@ -120,6 +120,12 @@ fn conflict(d: &Desktop, path: &Path, ridge: &str) -> Result {
     d.click(775, 31)?;
     d.ink("project menu", 718, 58, 94, 12)?;
     d.click(775, 66)?;
+    // The menu disappears before the background selection completes. While
+    // the caption is disabled, Ctrl+C can race a project switch.
+    d.wait_stable("clipboard-only target enabled", || {
+        let caption = d.pixels(720, 24, 76, 15)?;
+        Ok(caption.iter().any(|b| *b < 100).then_some(caption))
+    })?;
     first(d, ridge)?;
     d.key(&["ctrl+shift+c"])?;
     d.copied("copy without project", &format!("[@{ridge}]"))?;
