@@ -126,19 +126,7 @@ description = "Run isolated GUI and Pandoc checks"
 
 [tasks."library:verify-model"]
 description = "Verify a trusted application binary with the real local RTen model"
-run = '''
-let weights = $env.SCRINIUM_TEST_RTEN? | default ""
-let binary = $env.SCRINIUM_RTEN_CANDIDATE? | default ""
-if ($weights | is-empty) or ($binary | is-empty) {
-    error make --unspanned "Set SCRINIUM_TEST_RTEN and SCRINIUM_RTEN_CANDIDATE to absolute paths."
-}
-for file in [$binary ($weights | path join model.onnx) ($weights | path join tokenizer.json)] {
-    if ($file | path type) != file {
-        error make --unspanned $"Missing local input: ($file)"
-    }
-}
-cargo nextest run --locked -p reference-runtime --lib --no-tests fail --success-output immediate -E 'test(=services::semantic::tests::rten_candidate_round_trip)'
-'''
+run         = "nu --no-config-file scripts/qa/external.nu verify"
 
 [tasks."clippy:pdf"]
 hide = true

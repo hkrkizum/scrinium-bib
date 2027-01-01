@@ -54,7 +54,51 @@ def acquire [asset: record, dest: path]: nothing -> nothing {
 
 # Prepare validated inputs; never cache an unpacked executable.
 def main []: nothing -> nothing {
-    print "Usage: external.nu quarto | rten"
+    print "Usage: external.nu quarto | rten | verify"
+}
+
+# Keep the Full feature graph for the external check. A separately supplied
+# binary must still be verifiable without building the desktop stack.
+export def model-targets [--product]: nothing -> list<string> {
+    if $product {
+        [
+            '-p'
+            reference-runtime
+            '-p'
+            reference-inference
+            '-p'
+            reference-pdf
+            '-p'
+            scrinium-bib
+            '--all-targets'
+        ]
+    } else {
+        ['-p' reference-runtime '--lib']
+    }
+}
+
+def "main verify" [
+    --product # Reuse the package and feature set compiled by product:check
+]: nothing -> nothing {
+    let weights = $env.SCRINIUM_TEST_RTEN?
+    let binary = $env.SCRINIUM_RTEN_CANDIDATE?
+    if ($weights | is-empty) or ($binary | is-empty) {
+        error make --unspanned "Set SCRINIUM_TEST_RTEN and SCRINIUM_RTEN_CANDIDATE to absolute paths."
+    }
+    for file in [
+        $binary
+        ($weights | path join model.onnx)
+        ($weights | path join tokenizer.json)
+    ] {
+        if ($file | path type) != file {
+            error make --unspanned $"Missing local input: ($file)"
+        }
+    }
+    let targets = model-targets --product=$product
+    let filter = 'package(=reference-runtime) & test(=services::semantic::tests::rten_candidate_round_trip)'
+    try {
+        cargo nextest run --locked ...$targets --no-tests fail --success-output immediate -E $filter
+    } catch {|err| error make $err.raw }
 }
 
 def "main rten" []: nothing -> nothing {
@@ -74,7 +118,7 @@ def "main rten" []: nothing -> nothing {
         cargo build --locked --manifest-path $manifest --features library --bin scrinium-bib
         let output = cargo metadata --locked --no-deps --format-version 1 --manifest-path $manifest | from json | get target_directory
         let binary = $output | path join debug scrinium-bib
-        with-env {SCRINIUM_TEST_RTEN: $weights SCRINIUM_RTEN_CANDIDATE: $binary} { mise run library:verify-model }
+        with-env {SCRINIUM_TEST_RTEN: $weights SCRINIUM_RTEN_CANDIDATE: $binary} { main verify --product }
     } catch {|err| error make --unspanned $err.msg }
 }
 

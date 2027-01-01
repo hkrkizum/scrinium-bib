@@ -372,7 +372,9 @@ Build を手動で起動し，`compare_e2e` を有効にすると，標準の 2 
 
 ### 配布候補で実モデルを検査する
 
-通常の CI はモデルのダウンロードを必要としません。リリースの前には，[標準モデルの配置手順](installation-ja.md)に従い，モデルのディレクトリと，検査対象として自分でビルドした実行ファイルを絶対パスで指定します。Linux では次のように実行します。
+Fast とローカルの Full はモデルをダウンロードしません。GitHub Actions の Full では，外部資産の検査で標準モデルを取得し，製品テストと同じ 4 パッケージを指定してコンパイル結果を再利用します。
+
+手元で配布候補だけを検査する場合は，[標準モデルの配置手順](installation-ja.md)に従い，モデルのディレクトリと，検査対象として自分でビルドした実行ファイルを絶対パスで指定します。Linux では次のように実行します。
 
 ```bash
 SCRINIUM_TEST_RTEN=/path/to/e5 SCRINIUM_RTEN_CANDIDATE=/path/to/scrinium-bib mise run library:verify-model

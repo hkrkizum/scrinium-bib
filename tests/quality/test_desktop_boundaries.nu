@@ -276,14 +276,16 @@ def ui-boundaries []: nothing -> nothing {
 
 def commands []: nothing -> nothing {
     let tasks = (read-config mise.toml).tasks
-    let verify = $tasks.library:verify-model.run
+    let verify = source-text scripts/qa/external.nu
     assert ('library:verify-model' not-in $tasks.library:check.depends)
     for item in [
         SCRINIUM_TEST_RTEN
         SCRINIUM_RTEN_CANDIDATE
         '--no-tests fail'
         rten_candidate_round_trip
-        '-p reference-runtime --lib'
+        'package(=reference-runtime)'
+        'main verify --product'
+        'model-targets --product=$product'
     ] { assert ($item in $verify) }
     assert ($verify =~ '(?s)error make.*cargo nextest')
     assert ('--test architecture' in ($tasks.library:check.run | str join ' '))
