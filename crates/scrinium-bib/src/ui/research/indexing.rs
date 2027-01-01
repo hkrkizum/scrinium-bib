@@ -16,6 +16,11 @@ pub(super) fn explain(error: Failure) -> String {
     }
 }
 
+pub(super) fn notify(tx: &async_channel::Sender<String>, done: usize, total: usize, name: &str) {
+    // The renderer can skip progress updates between frames.
+    let _ = tx.try_send(format!("{}  {done} / {total}   {name}", t("indexing")));
+}
+
 pub(super) fn refresh(
     path: &Path,
     ids: &[ReferenceId],
@@ -28,10 +33,7 @@ pub(super) fn refresh(
         ids,
         force,
         stop,
-        |done, total, name| {
-            // The renderer can skip progress updates between frames.
-            let _ = tx.try_send(format!("{}  {done} / {total}   {name}", t("indexing")));
-        },
+        |done, total, name| notify(tx, done, total, name),
         crate::ui::decode_index,
     )
     .map_err(explain)

@@ -416,7 +416,9 @@ impl Request {
             let enrolled: HashSet<_> = self.outside.into_iter().collect();
             ids.retain(|id| !enrolled.contains(id));
         }
-        if self.target == Target::Pdf {
+        if self.target == Target::Pdf
+            && (self.force || self.method.is_some() || out.term.is_empty())
+        {
             indexing::refresh(&self.path, &ids, self.force, stop, &tx)?;
             if self.method.is_none() && out.term.is_empty() {
                 let _ = tx.try_send(t("prepare-pdf").into());
@@ -463,8 +465,20 @@ impl Request {
         let needle = out.term.to_lowercase();
         match self.target {
             Target::Pdf => {
-                let result = semantic::pdf::literal(&self.path, &ids, &out.term, MAX + 1, stop)
-                    .map_err(indexing::explain)?;
+                let result = if self.force || out.term.is_empty() {
+                    semantic::pdf::literal(&self.path, &ids, &out.term, MAX + 1, stop)
+                } else {
+                    semantic::pdf::literal_with_refresh(
+                        &self.path,
+                        &ids,
+                        &out.term,
+                        MAX + 1,
+                        stop,
+                        |done, total, name| indexing::notify(&tx, done, total, name),
+                        crate::ui::decode_index,
+                    )
+                }
+                .map_err(indexing::explain)?;
                 out.files = result.files;
                 out.hits = result.hits;
             }

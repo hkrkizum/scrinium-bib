@@ -196,3 +196,55 @@ fn streaming_search_stops_before_later_pages_and_rechecks_same_stamp_files() -> 
     assert!(literal.hits.is_empty());
     Ok(())
 }
+
+#[test]
+fn literal_refresh_shares_verified_coverage_and_rechecks_after_writes() -> TestResult {
+    use reference_storage::StorageError;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("library");
+    let (mut writer, work) = seed(&path)?;
+    let reader = SqliteStore::reader(&path)?;
+    let file = dir.path().join("original.pdf");
+    fs::write(&file, b"%PDF-1.5\nbody\n%%EOF")?;
+    let original = writer.attach(work, &file, Role::Main, Mode::External)?;
+    writer.index_pdf(
+        &writer.pdf_source(original.id)?,
+        State::Ready,
+        &["old".into()],
+    )?;
+    let second = dir.path().join("new.pdf");
+    fs::write(&second, b"%PDF-1.5\nnew\n%%EOF")?;
+    writer.attach(work, &second, Role::Supplement, Mode::External)?;
+    let stop = AtomicBool::new(false);
+    let mut calls = Vec::new();
+    let result = reader
+        .search_pdf_with_refresh::<Box<dyn std::error::Error>>(
+            "old",
+            &[work],
+            10,
+            &stop,
+            |i, n, source| {
+                calls.push((i, n, source.state));
+                if source.state != State::Pending {
+                    return Ok(false);
+                }
+                // During extraction an already checked link is replaced in place.
+                fs::write(&file, b"%PDF-1.5\nnext\n%%EOF")?;
+                writer.index_pdf(source, State::Ready, &["old".into()])?;
+                Ok(true)
+            },
+        )?
+        .ok_or("unexpected cancellation")?;
+    assert_eq!(calls, [(1, 2, State::Ready), (2, 2, State::Pending)]);
+    assert_eq!(result.files[0].state, State::Pending);
+    assert_eq!(result.hits.len(), 1);
+    assert_ne!(result.hits[0].attachment_id, original.id);
+    let stopped =
+        reader.search_pdf_with_refresh::<StorageError>("old", &[work], 10, &stop, |_, _, _| {
+            stop.store(true, Ordering::Release);
+            Ok(false)
+        })?;
+    assert!(stopped.is_none());
+    Ok(())
+}
