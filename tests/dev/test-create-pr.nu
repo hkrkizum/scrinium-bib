@@ -45,7 +45,7 @@ def main []: nothing -> nothing {
     try {
         git init --quiet --bare --object-format=sha256 --initial-branch=main $env.PR_REMOTE
         git init --quiet --object-format=sha256 --initial-branch=main $checkout
-        cp scripts/create_pr.nu scripts/pr-fixture.nu $checkout
+        cp scripts/dev/create_pr.nu tests/dev/pr-fixture.nu $checkout
         cd $checkout
         # Source both files in a fresh shell so prompts and gh stay mocked.
         "source pr-fixture.nu\nsource create_pr.nu" | save submit.nu

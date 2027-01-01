@@ -20,10 +20,10 @@ def --wrapped main [
     let flake = mktemp --directory
     try {
         cd ($env.FILE_PWD | path dirname)
-        mkdir ($flake | path join nix) ($flake | path join scripts)
+        mkdir ($flake | path join nix) ($flake | path join scripts dev)
         cp flake.nix flake.lock rust-toolchain.toml $flake
         cp nix/*.nix ($flake | path join nix)
-        cp scripts/check-setup.nu scripts/welcome.nu ($flake | path join scripts)
+        cp scripts/dev/check-setup.nu scripts/dev/welcome.nu ($flake | path join scripts dev)
 
         if $mode == flake-path {
 

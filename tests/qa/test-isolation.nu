@@ -4,7 +4,7 @@ use ../../scripts/qa/isolation.nu [check-dependencies check-package]
 def main []: nothing -> nothing {
     try {
         let package = open dist-workspace.toml | get package
-        let nsis = open --raw scripts/windows-installer.nsi
+        let nsis = open --raw scripts/release/windows-installer.nsi
         check-package $package $nsis
         assert error { check-package ($package | update binaries [scrinium-bib desktop-qa]) $nsis }
         assert error { check-package $package ($nsis + "\n File desktop-qa.exe") }

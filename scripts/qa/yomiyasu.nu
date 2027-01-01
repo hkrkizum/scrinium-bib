@@ -1,7 +1,7 @@
 # Collect files from the repository root. Keep each glob and path as one argument.
 def documents [config: record]: nothing -> list<string> {
     if ($config.extensions | is-empty) {
-        error make --unspanned "Specify at least one extension in scripts/yomiyasu.toml."
+        error make --unspanned "Specify at least one extension in qa/yomiyasu.toml."
     }
     let extensions = $config.extensions | each {|ext| $"--extension=($ext)" }
     let excludes = $config.exclude | each {|glob| $"--exclude=($glob)" }
@@ -16,9 +16,9 @@ def main [
 ]: nothing -> nothing {
     let config = try {
         cd ($env.FILE_PWD | path dirname)
-        open scripts/yomiyasu.toml
+        open qa/yomiyasu.toml
     } catch {|err|
-        error make --unspanned $"Cannot load scripts/yomiyasu.toml: ($err.msg)"
+        error make --unspanned $"Cannot load qa/yomiyasu.toml: ($err.msg)"
     }
     let files = documents $config
     if $list {

@@ -144,7 +144,7 @@ def main [
     }
     if $env.SCRINIUM_PROFILE? != cross {
         let flags = if $system_linux { ["--library" "--system-linux"] } else if $library { ["--library"] } else { [] }
-        exec ./scripts/dev.nu cross -c nu --no-config-file scripts/build.nu $platform ...$flags
+        exec ./scripts/dev.nu cross -c nu --no-config-file scripts/build/build.nu $platform ...$flags
     }
 
     let manifest = if $library {

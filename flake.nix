@@ -61,7 +61,7 @@
         SCRINIUM_PROFILE = "default";
         shellHook = ''
           if [[ $- == *i* && -t 2 && -z ''${DIRENV_IN_ENVRC:-} ]]; then
-            nu --no-config-file ${./scripts/welcome.nu} >&2 || true
+            nu --no-config-file ${./scripts/dev/welcome.nu} >&2 || true
           fi
         '';
       };
@@ -82,6 +82,7 @@
               pkgs.ninja
               pkgs.mold
               pkgs.nsis
+              pkgs.unzip
               pkgs.vkd3d
               # windres invokes the prefixed GCC by name when embedding GPUI's manifest.
               win.stdenv.cc
@@ -146,7 +147,7 @@
           }
           ''
             export HOME="$TMPDIR"
-            nu --no-config-file ${./scripts/check-setup.nu} --desktop
+            nu --no-config-file ${./scripts/dev/check-setup.nu} --desktop
             test -r "${dzn}"
             test -r "${lavapipe}"
             touch "$out"

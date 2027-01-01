@@ -4,7 +4,7 @@ members = ["dist:."]
 
 [package]
 binaries      = ["scrinium-bib"]
-build-command = ["nu", "--no-config-file", "scripts/dist.nu", "stage"]
+build-command = ["nu", "--no-config-file", "scripts/release/dist.nu", "stage"]
 license       = "MIT"
 name          = "scrinium-bib"
 out-dir       = "target/dist-stage"

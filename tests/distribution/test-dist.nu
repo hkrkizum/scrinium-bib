@@ -1,5 +1,5 @@
-use windows-imports.nu unexpected-dlls
-use linux-runtime.nu check-abi
+use ../../scripts/build/windows-imports.nu unexpected-dlls
+use ../../scripts/build/linux-runtime.nu check-abi
 
 # Exercise the real cargo-dist planner without compiling either target.
 def main []: nothing -> nothing {
@@ -60,8 +60,8 @@ def main []: nothing -> nothing {
         error make --unspanned "Unexpected CLI certificate store dependency"
     }
     let inputs = try {
-        python3 -B tests/test_notices.py
-        python3 tests/test_distribution.py --attribution-only crates/reference-citation/assets
+        python3 -B tests/release/test_notices.py
+        cargo run --quiet --locked -p scrinium-e2e --bin desktop-qa -- distribution attribution crates/reference-citation/assets
         {
             plan: (dist plan --output-format=json | from json)
             config: (open dist-workspace.toml)
@@ -89,10 +89,10 @@ def main []: nothing -> nothing {
         }
     }
     let wrong = with-env {GITHUB_REF_TYPE: tag GITHUB_REF_NAME: v0.0.0-invalid} {
-        nu --no-config-file scripts/dist.nu plan | complete
+        nu --no-config-file scripts/release/dist.nu plan | complete
     }
     if $wrong.exit_code == 0 {
         error make --unspanned "Mismatched release tag accepted"
     }
-    nu --no-config-file scripts/dist.nu plan
+    nu --no-config-file scripts/release/dist.nu plan
 }

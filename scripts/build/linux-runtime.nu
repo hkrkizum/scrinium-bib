@@ -75,7 +75,7 @@ def verified [url: string, digest: string]: nothing -> string {
 export def prepare-runtime [root: path]: nothing -> nothing {
     try {
         let mirror = "https://snapshot.ubuntu.com/ubuntu/20250101T000000Z"
-        let lock = "scripts/ubuntu-22.04.sha256"
+        let lock = "scripts/build/ubuntu-22.04.sha256"
         let inputs = open --raw $lock | lines
         let packages = $inputs | parse "{sha} {deb}"
         if ($packages | length) != ($inputs | length) or ($packages | is-empty) {

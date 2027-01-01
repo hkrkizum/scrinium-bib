@@ -1,5 +1,5 @@
 def release-tag []: nothing -> string {
-    let result = python3 -B scripts/release_version.py check | complete
+    let result = nu --no-config-file scripts/release/release_version.nu check | complete
     if $result.exit_code != 0 {
         error make --unspanned ($result.stderr | str trim)
     }
@@ -26,7 +26,7 @@ def "main stage" []: nothing -> nothing {
     let platform = if $linux { "linux" } else { "windows" }
     let ext = if $linux { "" } else { ".exe" }
     let flags = if $linux { ["--system-linux"] } else { [] }
-    nu --no-config-file scripts/build.nu $platform --library ...$flags
+    nu --no-config-file scripts/build/build.nu $platform --library ...$flags
 
     try {
         let gui_dir = cargo metadata --locked --no-deps --format-version 1 --manifest-path crates/scrinium-bib/Cargo.toml | from json | get target_directory
@@ -43,7 +43,8 @@ def verify [platform: string]: nothing -> nothing {
     let stem = if $linux { "scrinium-bib-x86_64-unknown-linux-gnu" } else { "scrinium-bib-x86_64-pc-windows-gnu" }
     let file = if $linux { $"($stem).tar.gz" } else { $"($stem).zip" }
     let stage = "target/dist-stage" | path expand
-    let smoke = "tests/test_distribution.py" | path expand
+    let smoke = cargo metadata --format-version 1 --locked --no-deps | from json | get target_directory | path join debug desktop-qa
+    if $linux { cargo build --locked -p scrinium-e2e --bin desktop-qa }
     let temp = mktemp --directory | str trim
     try {
         cd target/distrib
@@ -51,7 +52,7 @@ def verify [platform: string]: nothing -> nothing {
         if $linux {
             tar -xzf $file -C $temp
         } else {
-            python3 -m zipfile -e $file $temp
+            unzip -q $file -d $temp
         }
         let root = if $linux {
             $temp | path join $stem
@@ -67,7 +68,7 @@ def verify [platform: string]: nothing -> nothing {
             diff -qr ($stage | path join $name) ($root | path join $name)
         }
         if $linux {
-            python3 $smoke $root
+            ^$smoke distribution bundle $root
         }
     } finally {
         rm --recursive $temp
@@ -80,7 +81,7 @@ def windows-installer [tag: string]: nothing -> nothing {
     # The PE version resource accepts four numbers, even for prereleases.
     let numeric = $version | str replace --regex '-.*$' ''
     try {
-        makensis -V2 -WX -NOCD $"-DVERSION=($version)" $"-DPRODUCT_VERSION=($numeric).0" scripts/windows-installer.nsi
+        makensis -V2 -WX -NOCD $"-DVERSION=($version)" $"-DPRODUCT_VERSION=($numeric).0" scripts/release/windows-installer.nsi
         cd target/distrib
         let setup = "scrinium-bib-x86_64-pc-windows-gnu-setup.exe"
         sha256sum $setup | save --raw --force $"($setup).sha256"
@@ -99,7 +100,7 @@ def main [
         _ => { error make --unspanned "Expected linux or windows" }
     }
     if $env.SCRINIUM_PROFILE? != cross {
-        exec ./scripts/dev.nu cross -c nu --no-config-file scripts/dist.nu $platform
+        exec ./scripts/dev.nu cross -c nu --no-config-file scripts/release/dist.nu $platform
     }
     let tag = release-tag
     $env.SCRINIUM_DIST_TARGET = $target
