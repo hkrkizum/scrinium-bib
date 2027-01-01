@@ -8,6 +8,9 @@ use std::{env, path::Path};
 fn main() -> Result {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.as_slice() {
+        [cmd, engine, case, binary, reports] if cmd == "compare" => {
+            scrinium_e2e::parity::compare(engine, case, binary, Path::new(reports))
+        }
         [cmd] if cmd == "lease" => lease(),
         [case, binary, reports]
             if matches!(

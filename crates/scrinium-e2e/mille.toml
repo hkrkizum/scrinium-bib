@@ -20,7 +20,7 @@ name            = "fixtures"
 paths           = ["src/fixtures.rs"]
 
 [[layers]]
-allow           = ["driver", "environment", "fixtures", "pages", "scenarios"]
+allow           = ["driver", "environment", "fixtures", "pages", "parity", "scenarios"]
 dependency_mode = "opt-in"
 external_allow  = []
 external_mode   = "opt-in"
@@ -58,3 +58,11 @@ external_allow  = ["scrinium_e2e"]
 external_mode   = "opt-in"
 name            = "desktop-qa"
 paths           = ["src/bin/**"]
+
+[[layers]]
+allow           = ["environment"]
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "parity"
+paths           = ["src/parity.rs"]

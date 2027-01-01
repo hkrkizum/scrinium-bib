@@ -3,4 +3,5 @@ pub mod driver;
 pub mod environment;
 pub mod fixtures;
 pub mod pages;
+pub mod parity;
 pub mod scenarios;

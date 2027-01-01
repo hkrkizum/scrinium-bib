@@ -98,6 +98,10 @@ impl Owned {
         }
         Ok(())
     }
+    /// Non-blocking observation for external monitoring.
+    pub fn poll(&mut self) -> Result<Option<ExitStatus>> {
+        Ok(self.child.try_wait()?)
+    }
     /// Wait only for the supplied duration, preserving nonzero exit codes.
     pub fn wait(&mut self, timeout: Duration) -> Result<ExitStatus> {
         let start = Instant::now();

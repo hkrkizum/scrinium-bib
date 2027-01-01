@@ -70,3 +70,18 @@ fn nonzero_exit_and_forced_cleanup_are_not_a_successful_close() -> Result {
     drop(stuck);
     Ok(())
 }
+
+#[test]
+fn parity_needs_the_exact_expected_result() {
+    use scrinium_e2e::parity::matches_case;
+    assert!(!matches_case("pilot", true, "", false));
+    assert!(!matches_case("pilot-exit", false, "setup failed", true));
+    assert!(!matches_case(
+        "pilot-timeout",
+        false,
+        "forced deadline",
+        false
+    ));
+    assert!(!matches_case("pilot-wrong", true, "expected wrong", true));
+    assert!(matches_case("pilot", true, "PASS library.pilot\n", false));
+}
