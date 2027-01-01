@@ -101,49 +101,18 @@ impl Panel {
             return;
         };
         let preview = comparison.preview.clone();
-        let target = self.target.clone().filter(|t| t.path == source);
+        let target = self.target.clone();
         self.locked = true;
         self.notify(Notice::Key("saving"), false, cx);
         let task = cx.background_spawn(async move {
-            let path_error = Failure::Document(reference_word_docx::Error::Destination);
-            let (_, extension) = kind.suffix().rsplit_once('.').ok_or(path_error)?;
-            state::fresh(&source, &destination, extension).map_err(|_| path_error)?;
-            if stamp(&source)? != expected.file {
-                return Err(Failure::Document(reference_word_docx::Error::Changed));
-            }
-            // The backend repeats the fingerprint check and publishes exclusively.
-            let mut warning = None;
-            let receipt = match (&target, preview.revision(), kind) {
-                (
-                    Some(t),
-                    Some(revision),
-                    Output::Submission | Output::Pdf | Output::Odt | Output::Csl,
-                ) => {
-                    let result = t.current().ok().and_then(|p| {
-                        crate::services::operations::record::rendered(t.database(), &p, revision)
-                            .ok()
-                    });
-                    if result.is_none() {
-                        warning = Some(crate::ui::label("record-not-rendered").to_owned());
-                    }
-                    result
-                }
-                _ => None,
-            };
-            preview.save(kind, &destination)?;
-            if let Some(save) = receipt
-                && (!preview.source_current() || save(&destination).is_err())
-            {
-                warning = Some(crate::ui::label("record-not-rendered").to_owned());
-            }
-            if !matches!(kind, Output::Pdf | Output::BibTex) {
-                let privacy = crate::services::word_documents::inspect_privacy(&destination)
-                    .unwrap_or_else(|_| Some(crate::ui::label("record-metadata").to_owned()));
-                if let Some(note) = privacy {
-                    warning = Some(format!("{} {note}", warning.unwrap_or_default()));
-                }
-            }
-            Ok((destination, warning))
+            documents::publish(
+                &source,
+                &expected,
+                &preview,
+                target.as_ref(),
+                kind,
+                destination,
+            )
         });
         cx.spawn(async move |view, cx| {
             let result = task.await;
@@ -151,7 +120,16 @@ impl Panel {
             let _ = view.update(cx, |this, cx| {
                 this.locked = false;
                 match result {
-                    Ok((path, warning)) => {
+                    Ok(published) => {
+                        let mut warnings = Vec::new();
+                        if published.rendering_unverified {
+                            warnings.push(crate::ui::label("record-not-rendered").to_owned());
+                        }
+                        match published.privacy {
+                            Ok(Some(note)) => warnings.push(note),
+                            Err(_) => warnings.push(crate::ui::label("record-metadata").to_owned()),
+                            Ok(None) => {}
+                        }
                         let saved = match kind {
                             Output::WordStandard => "word-standard-saved",
                             Output::BibTex => "bib-saved",
@@ -162,10 +140,10 @@ impl Panel {
                             Notice::Text(format!(
                                 "{}  {}  {}",
                                 label(saved),
-                                path.display(),
-                                warning.as_deref().unwrap_or_default()
+                                published.path.display(),
+                                warnings.join(" ")
                             )),
-                            warning.is_some(),
+                            !warnings.is_empty(),
                             cx,
                         );
                     }
@@ -191,7 +169,7 @@ mod tests {
     fn source_observation_keeps_the_reason_until_it_is_displayed() -> std::io::Result<()> {
         let folder = tempfile::tempdir()?;
         assert_eq!(
-            stamp(&folder.path().join("missing.docx")),
+            crate::services::operations::sources::stamp(&folder.path().join("missing.docx")),
             Err(Failure::Missing)
         );
         assert!(!matches!(

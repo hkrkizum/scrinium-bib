@@ -2,21 +2,22 @@
 
 mod details;
 #[cfg(debug_assertions)]
-pub(crate) mod exercise;
+pub(crate) use documents::exercise;
 mod export;
 mod find;
 mod live;
 mod pages;
 mod reading;
-use crate::services::operations::sources::{Observation, Target, inspect_latest, stamp};
+use crate::services::operations::{
+    documents,
+    sources::{Observation, Target},
+};
 mod state;
 mod view;
 mod watch;
 mod zoom;
 
 use self::state::{Mode, Session, Trigger};
-#[cfg(debug_assertions)]
-use crate::services::word_documents::inspect;
 use crate::services::word_documents::{Failure, Output, Preview, Rendering, styles};
 use gpui::{
     App, Bounds, Context, Entity, PathPromptOptions, SharedString, Window, WindowBounds,
@@ -505,7 +506,7 @@ impl Panel {
             .filter(|_| verify && self.session.current)
             .map(|c| c.preview.clone());
         let baseline = self.observed.clone();
-        let target = self.target.as_ref().filter(|t| t.path == path).cloned();
+        let target = self.target.clone();
         let locale = self.locale.clone();
         if trigger != Trigger::Poll {
             self.pages.supersede(cx);
@@ -514,35 +515,22 @@ impl Panel {
         let executor = cx.background_executor().clone();
         let cancel = self.session.cancellation();
         let task = cx.background_spawn(async move {
-            let cancelled = || cancel.load(std::sync::atomic::Ordering::Acquire);
-            let load = || {
-                inspect_latest(
-                    &path,
-                    target.as_ref(),
-                    Rendering {
-                        revision: &revision,
-                        ..rendering(&style, &locale)
-                    },
-                    baseline.as_ref(),
-                    verify,
-                    snapshot.as_deref(),
-                    cancelled,
-                )
-            };
-            match load() {
-                Err(e) | Ok(Some((_, Err(e))))
-                    if !cancelled()
-                        && (e.retryable()
-                            || matches!(
-                                e,
-                                Failure::Label(crate::services::publishing::projects::BUSY)
-                            )) =>
-                {
-                    executor.timer(Duration::from_millis(200)).await;
-                    load()
-                }
-                result => result,
+            documents::Refresh {
+                path: &path,
+                target: target.as_ref(),
+                rendering: Rendering {
+                    revision: &revision,
+                    ..rendering(&style, &locale)
+                },
+                baseline: baseline.as_ref(),
+                verify,
+                snapshot: snapshot.as_deref(),
             }
+            .run(
+                || cancel.load(std::sync::atomic::Ordering::Acquire),
+                |delay| executor.timer(delay),
+            )
+            .await
         });
         cx.spawn_in(window, async move |view, cx| {
             let answer = task.await;
@@ -621,25 +609,8 @@ impl Panel {
     }
 }
 
-/// Exercise the same save gates without a display or Office installation.
+/// Verify the same service-side output checks in a debug build.
 #[cfg(debug_assertions)]
 pub(crate) fn exercise(path: &Path, dir: &Path) -> crate::services::word_documents::Result<()> {
-    let style = "http://www.zotero.org/styles/nlm-citation-sequence";
-    let native = inspect(path, rendering(style, "en-US"))?;
-    let csl = dir.join(Output::Csl.suffix());
-    native.save(Output::Csl, &csl)?;
-    let reread = inspect(&csl, rendering(style, "en-US"))?;
-    if reread.allowed.contains(&Output::WordStandard)
-        || reread.counts != native.counts
-        || reread.after != native.after
-    {
-        return Err(Failure::Label("mismatch"));
-    }
-    reread.save(Output::Submission, &dir.join(Output::Submission.suffix()))?;
-    reread.save(Output::BibTex, &dir.join("recovered.bib"))?;
-    native.save(
-        Output::WordStandard,
-        &dir.join(Output::WordStandard.suffix()),
-    )?;
-    Ok(())
+    documents::exercise::managed(path, dir)
 }

@@ -9,7 +9,8 @@ use self::picker::Picker;
 use super::contract::{Action, Manager, Output};
 #[cfg(test)]
 use crate::services::operations::styles::model::{document, format, samples};
-pub(super) use crate::services::operations::styles::trial;
+#[cfg(test)]
+use crate::services::operations::styles::trial;
 use crate::services::operations::styles::{Done, Format, Job, can_delete, invalid};
 use crate::ui::label;
 use gpui::{Context, PromptButton, PromptLevel, Window, prelude::*, px};

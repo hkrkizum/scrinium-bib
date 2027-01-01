@@ -1,34 +1,18 @@
 //! The output tab follows one saved reference independently of the manuscript.
-use super::{
-    Catalog, Choice, LibraryView, Output, ReferenceId, catalog_dir, copy, document, format,
-    journals, model::pinned,
-};
+use super::{Choice, LibraryView, Output, ReferenceId, copy, document};
+use crate::services::operations::formatting::Detail as Answer;
+#[cfg(test)]
+use crate::services::operations::formatting::render_selection;
 use crate::ui::inspector::Panel;
 use gpui::Context;
-use reference_citation::Rendered;
-use std::path::Path;
+#[cfg(test)]
+use reference_citation::catalog::Catalog;
 
 #[cfg(test)]
 mod tests;
 mod view;
 
 type Outcome<T> = Result<T, &'static str>;
-
-/// Use the same style pin and dictionary for single-work previews and quick copies.
-pub(super) fn render_selection(
-    catalog: &Catalog,
-    db: &Path,
-    ids: &[ReferenceId],
-    choice: &Choice,
-) -> Outcome<Rendered> {
-    let style = pinned(catalog, &choice.id, &choice.revision).map_err(|_| "styles-missing")?;
-    let mut works = crate::services::research::records(db, ids).map_err(|_| "styles-pick")?;
-    let notes = journals::apply(&mut works).map_err(|_| "styles-failed")?;
-    let mut rendered =
-        format(&style.xml, &choice.locale, &works, &[]).map_err(|_| "styles-failed")?;
-    rendered.warnings.extend(notes);
-    Ok(rendered)
-}
 
 fn trial(base: &Choice, id: &str, title: &str) -> Choice {
     Choice {
@@ -44,11 +28,6 @@ struct Request {
     id: ReferenceId,
     source: u64,
     choice: Choice,
-}
-
-struct Answer {
-    styles: Vec<(String, String)>,
-    rendered: Outcome<Rendered>,
 }
 
 #[derive(Default)]
@@ -91,17 +70,6 @@ impl Detail {
         self.trial = None;
         self.invalidate();
     }
-}
-
-fn render_one(db: &Path, request: &Request) -> Outcome<Answer> {
-    let catalog = Catalog::open(catalog_dir()).map_err(|_| "styles-catalog")?;
-    let rendered = render_selection(&catalog, db, &[request.id], &request.choice);
-    let styles = catalog
-        .styles()
-        .iter()
-        .map(|s| (s.id.clone(), s.title.clone()))
-        .collect();
-    Ok(Answer { styles, rendered })
 }
 
 // A search can remove the edited item from the grid without dismissing its
@@ -157,7 +125,7 @@ impl LibraryView {
             let executor = cx.background_executor().clone();
             executor.timer(std::time::Duration::from_millis(110)).await;
             let answer = executor
-                .spawn(async move { render_one(&db, &request) })
+                .spawn(async move { request.choice.detail(&db, request.id) })
                 .await;
             // A superseded request or a closed library has no destination.
             let _ = owner.update(cx, |this, cx| {

@@ -2,7 +2,9 @@
 use super::*;
 #[cfg(test)]
 use crate::services::operations::fixtures::SqliteStore;
-use crate::services::operations::sources::{Key, records};
+#[cfg(test)]
+use crate::services::operations::sources::records;
+use crate::services::operations::{documents::Selection, sources::Key};
 #[cfg(test)]
 use crate::services::publishing::projects::Project;
 use crate::ui::{
@@ -22,17 +24,6 @@ use gpui_kit::{
 use reference_domain::Reference;
 #[cfg(test)]
 use reference_domain::ReferenceId;
-
-struct Selection {
-    target: Target,
-    works: Vec<Key>,
-}
-
-impl Selection {
-    fn read(&self, works: &[Key]) -> Option<Vec<Reference>> {
-        records(self.target.database(), &self.target.current().ok()?, works)
-    }
-}
 
 #[derive(Default)]
 enum State {
@@ -71,7 +62,7 @@ impl Details {
         self.state = State::Loading;
         cx.notify();
         let request = selection.clone();
-        let task = cx.background_spawn(async move { request.read(&request.works) });
+        let task = cx.background_spawn(async move { request.read() });
         cx.spawn(async move |view, cx| {
             let result = task.await;
             // Closing the drawer or replacing a document discards this result.
@@ -93,11 +84,7 @@ impl Details {
             return;
         };
         let request = selection.clone();
-        let task = cx.background_spawn(async move {
-            let work = request.works.get(index)?;
-            request.read(std::slice::from_ref(work))?;
-            Some((work.1, files::row_pdf(request.target.database(), work.1)))
-        });
+        let task = cx.background_spawn(async move { request.pdf(index) });
         cx.spawn(async move |view, cx| {
             let result = task.await;
             // Only the current citation can open a file or its attachment manager.

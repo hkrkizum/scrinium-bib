@@ -10,8 +10,10 @@ use gpui_kit::component::{
 use reference_domain::{Author, Reference};
 use std::collections::BTreeMap;
 
+pub(super) use crate::services::operations::repair::Audit;
 use crate::services::operations::repair::CHANGED;
-pub(super) use crate::services::operations::repair::{Audit, recheck};
+#[cfg(test)]
+pub(super) use crate::services::operations::repair::recheck;
 
 fn describe(work: &Reference) -> String {
     let b = &work.bibliography;

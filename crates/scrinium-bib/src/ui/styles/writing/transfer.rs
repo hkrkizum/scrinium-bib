@@ -1,6 +1,6 @@
 //! A one-off addition of references. Never replace a saved list, its pages,
 //! its tracked export or the clipboard with the project bibliography.
-use super::{Active, Manager, Reference, label, transfer_ids};
+use super::{Active, Manager, Reference, label, paper};
 use crate::services::publishing::projects;
 use crate::ui::theme::{ACCENT, ERROR, rgb};
 use gpui::{Context, WeakEntity, Window, div, prelude::*, px};
@@ -106,8 +106,7 @@ impl Transfer {
         let active = self.active.clone();
         let works = self.works.clone();
         let job = cx.background_spawn(async move {
-            let ids = transfer_ids(&db, &works, active.as_ref())?;
-            projects::preview(&db, &project, projects::Change::Add(ids))
+            paper::preview_transfer(&db, &works, active.as_ref(), &project)
         });
         cx.spawn(async move |view, cx| {
             let result = job.await;
@@ -146,11 +145,10 @@ impl Transfer {
         let db = self.db.clone();
         let works = self.works.clone();
         let active = self.active.clone();
-        let job = cx.background_spawn(async move {
-            transfer_ids(&db, &works, active.as_ref())?;
-            projects::apply(&db, &review)?;
-            Ok(review.before.name)
-        });
+        let job =
+            cx.background_spawn(
+                async move { paper::transfer(&db, &works, active.as_ref(), &review) },
+            );
         cx.spawn_in(window, async move |view, cx| {
             let result: Result<_, &'static str> = job.await;
             // A closed manager cannot forward UI state to a new library.

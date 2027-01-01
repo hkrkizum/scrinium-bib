@@ -96,25 +96,6 @@ fn manual_changes_require_explicit_refresh_before_export() {
 }
 
 #[test]
-fn publication_requires_a_new_path_of_the_expected_kind() -> std::io::Result<()> {
-    let temporary = std::env::temp_dir();
-    let source = temporary.join(format!("word-panel-{}.docx", std::process::id()));
-    std::fs::File::create_new(&source)?;
-    let new_doc = source.with_extension("output.docx");
-    let bib = source.with_extension("bib");
-    assert!(fresh(&source, &source, "docx").is_err());
-    assert!(fresh(&new_doc, &source, "docx").is_err());
-    assert!(fresh(&source, &new_doc, "docx").is_ok());
-    assert!(fresh(&source, &bib, "docx").is_err());
-    assert!(fresh(&source, &bib, "bib").is_ok());
-    let odt = source.with_extension("odt");
-    assert!(fresh(&odt, &new_doc, "odt").is_err());
-    assert!(fresh(&odt, &odt, "odt").is_err());
-    assert!(fresh(&odt, &source.with_extension("formatted.ODT"), "odt").is_ok());
-    std::fs::remove_file(source)
-}
-
-#[test]
 fn save_supersedes_background_work_before_the_debounce_expires() -> Result<(), &'static str> {
     use std::sync::atomic::Ordering;
     let mut session = Session::default();

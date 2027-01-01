@@ -1,5 +1,5 @@
+use super::model;
 use super::{Catalog, rank};
-use crate::ui::styles::model;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 #[test]

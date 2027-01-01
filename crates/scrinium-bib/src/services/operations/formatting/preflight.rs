@@ -4,7 +4,8 @@ use reference_citation::{Rendered, Warning};
 use reference_domain::Reference;
 use std::collections::HashMap;
 
-pub(super) const LOCATOR: &str = "Style omits page locator";
+/// Warning emitted when a requested locator is missing.
+pub const LOCATOR: &str = "Style omits page locator";
 const DOI: &str = "Duplicate DOI";
 const PMID: &str = "Duplicate PMID";
 
@@ -21,9 +22,9 @@ fn priority(reason: &str) -> u8 {
     }
 }
 
-// Duplicate identifiers belong to the entire submission. Mark each member,
-// never change the underlying identifier or collapse separate records.
-pub(super) fn prepare(output: &mut Rendered, works: &[Reference]) {
+/// Duplicate identifiers belong to the entire submission. Mark each member,
+/// never change the underlying identifier or collapse separate records.
+pub fn prepare(output: &mut Rendered, works: &[Reference]) {
     let mut grouped = HashMap::new();
     let mut order = HashMap::new();
     for (item, work) in works.iter().enumerate() {
@@ -58,17 +59,25 @@ pub(super) fn prepare(output: &mut Rendered, works: &[Reference]) {
         .sort_by_key(|w| (priority(&w.message), order.get(&w.id).copied()));
 }
 
-pub(super) struct Row {
-    pub(super) item: usize,
-    pub(super) key: String,
-    pub(super) title: String,
-    pub(super) locator: String,
-    pub(super) printed: String,
-    pub(super) issues: Vec<String>,
+/// Preflight diagnostics for one occurrence.
+pub struct Row {
+    /// Original position.
+    pub item: usize,
+    /// Citation key.
+    pub key: String,
+    /// Source title.
+    pub title: String,
+    /// Requested page.
+    pub locator: String,
+    /// Formatted entry.
+    pub printed: String,
+    /// All diagnostics for this work.
+    pub issues: Vec<String>,
 }
 
 impl Row {
-    pub(super) fn matches(&self, term: &str, reason: Option<&str>) -> bool {
+    /// Filter one occurrence by title, key and optional diagnostic.
+    pub fn matches(&self, term: &str, reason: Option<&str>) -> bool {
         reason.is_none_or(|issue| self.issues.iter().any(|s| s == issue))
             && (term.is_empty()
                 || self.key.to_lowercase().contains(&term.to_lowercase())
@@ -76,7 +85,8 @@ impl Row {
     }
 }
 
-pub(super) fn rows(works: &[Reference], pages: &[String], output: &Rendered) -> Vec<Row> {
+/// Return every occurrence, with actionable issues first.
+pub fn rows(works: &[Reference], pages: &[String], output: &Rendered) -> Vec<Row> {
     let printed: HashMap<_, _> = output
         .bibliography_ids
         .iter()
@@ -114,7 +124,7 @@ pub(super) fn rows(works: &[Reference], pages: &[String], output: &Rendered) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::styles::model::{format, samples};
+    use crate::services::operations::styles::model::{format, samples};
     use reference_citation::{BUILTINS, Warning};
     use reference_domain::{CitationKey, ReferenceId};
     type Test = Result<(), Box<dyn std::error::Error>>;

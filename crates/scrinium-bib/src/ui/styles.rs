@@ -9,7 +9,8 @@ mod files;
 pub(crate) mod journals;
 mod launcher;
 
-mod preflight;
+pub(crate) use crate::services::operations::formatting::catalog_dir;
+use crate::services::operations::formatting::{self, Choice, preflight};
 mod quarto;
 pub(crate) use self::quarto::suggest_path;
 mod recommend;
@@ -26,27 +27,16 @@ use gpui_kit::component::{
     WindowExt as _,
     input::{InputEvent, InputState},
 };
-use reference_citation::{
-    catalog::{Catalog, StyleInfo},
-    output::Document,
-};
+use reference_citation::{catalog::StyleInfo, output::Document};
 use reference_domain::ReferenceId;
 use std::{path::PathBuf, time::Duration};
 
 use self::{
     contract::{Action, Manager, Output},
-    model::{document, filtered, format, reorder, samples},
+    model::{document, filtered, reorder, samples},
     text::label,
 };
 use crate::ui::{LibraryView, config, style_clipboard};
-
-#[derive(Clone, PartialEq, Eq)]
-struct Choice {
-    title: String,
-    id: String,
-    revision: String,
-    locale: String,
-}
 
 #[derive(Default)]
 pub(super) struct Session {
@@ -83,10 +73,6 @@ struct Runtime {
     generation: u64,
     selection: model::Selection,
     revision: String,
-}
-
-pub(crate) fn catalog_dir() -> PathBuf {
-    config::config_dir().join("styles")
 }
 
 fn copy(doc: Document, id: &str, sample: bool, warnings: bool, cx: &mut App) -> &'static str {
@@ -349,25 +335,14 @@ impl Manager {
         self.status.clear();
         let db = self.db.clone();
         let request = self.runtime.generation;
-        let load = cx.background_spawn(async move {
-            let works = if let Some(source) = source {
-                source.load(&db, &ids).map_err(batch::text)
-            } else if sample {
-                samples(None).map_err(|_| label("styles-pick"))
-            } else {
-                crate::services::research::records(&db, &ids).map_err(|_| label("styles-pick"))
-            };
-            let catalog = Catalog::open(catalog_dir());
-            (
+        let load = cx.background_spawn(async move { formatting::load(&db, &ids, source.as_ref()) });
+        cx.spawn_in(window, async move |view, cx| {
+            let formatting::Inputs {
                 works,
                 catalog,
-                config::app(),
-                config::library(&db),
-                config::recent_styles(),
-            )
-        });
-        cx.spawn_in(window, async move |view, cx| {
-            let (works, catalog, app, library, recent) = load.await;
+                preferences,
+                recent,
+            } = load.await;
             // No transfer to a newly opened window.
             let _ = view.update_in(cx, move |this, window, cx| {
                 if request != this.runtime.generation {
@@ -381,10 +356,10 @@ impl Manager {
                 };
                 this.catalog = Some(catalog);
                 this.recent = recent;
-                if let (Ok(app), Ok(library)) = (app, library) {
-                    this.favorites = app.style_favorites;
-                    this.default_id = library.style_id;
-                    this.runtime.revision = library.style_revision;
+                if let Some((favorites, id, revision)) = preferences {
+                    this.favorites = favorites;
+                    this.default_id = id;
+                    this.runtime.revision = revision;
                 } else {
                     this.status = label("styles-config").into();
                 }
@@ -398,22 +373,30 @@ impl Manager {
                     .checkpoint
                     .as_ref()
                     .filter(|_| matches!(intent, writing::Reload::Discard));
-                let loaded = works.and_then(|fresh| {
-                    if let Some(saved) = discard {
-                        saved.reconcile(fresh)
-                    } else if sample || this.sample || !keep {
-                        manuscript::reconcile(&[], &[], 0, fresh)
-                    } else {
-                        manuscript::reconcile_sites(
-                            &this.works,
-                            &this.pages,
-                            &this.sites,
-                            this.item,
-                            fresh,
-                        )
-                    }
-                    .map_err(label)
-                });
+                let loaded = works
+                    .map_err(|key| {
+                        if batch.is_some() {
+                            batch::text(key)
+                        } else {
+                            label(key)
+                        }
+                    })
+                    .and_then(|fresh| {
+                        if let Some(saved) = discard {
+                            saved.reconcile(fresh)
+                        } else if sample || this.sample || !keep {
+                            manuscript::reconcile(&[], &[], 0, fresh)
+                        } else {
+                            manuscript::reconcile_sites(
+                                &this.works,
+                                &this.pages,
+                                &this.sites,
+                                this.item,
+                                fresh,
+                            )
+                        }
+                        .map_err(label)
+                    });
                 let mut selected = match loaded {
                     Err(message) => {
                         this.status = message.into();
@@ -488,60 +471,23 @@ impl Manager {
         }
         let editing = self.editor.is_some();
         let example = self.editor.as_ref().and_then(|draft| draft.example());
-        let plan = self.plan.clone();
-        let review = self.review;
-        let id = self.selected.clone();
-        let pinned = self.pinned.clone();
-        let locale = self.locale.clone();
-        let mut works = self.works.clone();
-        let pages = self.pages.clone();
-        let mut sites = self.sites.clone();
-        let revision = (id == self.default_id && !self.runtime.revision.is_empty())
-            .then(|| self.runtime.revision.clone());
+        let render = formatting::Request {
+            catalog,
+            plan: self.plan.clone(),
+            review: self.review,
+            editing,
+            id: self.selected.clone(),
+            pinned: self.pinned.clone(),
+            locale: self.locale.clone(),
+            works: self.works.clone(),
+            pages: self.pages.clone(),
+            sites: self.sites.clone(),
+            revision: (self.selected == self.default_id && !self.runtime.revision.is_empty())
+                .then(|| self.runtime.revision.clone()),
+        };
         self.busy = true;
         let job = cx.background_spawn(async move {
-            let (current, other) = if let Some(plan) = plan {
-                let change = plan.changes.get(review).ok_or_else(|| {
-                    reference_citation::Error::Invalid("Missing candidate".into())
-                })?;
-                (
-                    plan.resolve(&change.next.id)?,
-                    if editing {
-                        Some(id.clone())
-                    } else {
-                        change.previous.as_ref().map(|old| old.id.clone())
-                    },
-                )
-            } else {
-                (
-                    catalog.resolve(&id)?,
-                    pinned.filter(|p| !editing && *p != id),
-                )
-            };
-            let changed = revision.is_some_and(|r| r != current.revision && current.info.id == id);
-            let pages = if let Some(sample) = example {
-                works = vec![sample.reference()?];
-                sites.clear();
-                Vec::new()
-            } else {
-                pages
-            };
-            let notes = if example.is_some() {
-                Vec::new()
-            } else {
-                journals::apply(&mut works)?
-            };
-            let mut primary = model::format_sites(&current.xml, &locale, &works, &pages, &sites)?;
-            primary.warnings.extend(notes.clone());
-            preflight::prepare(&mut primary, &works);
-            let extra = other.map(|other| {
-                let style = catalog.resolve(&other)?;
-                let mut result = model::format_sites(&style.xml, &locale, &works, &pages, &sites)?;
-                result.warnings.extend(notes);
-                preflight::prepare(&mut result, &works);
-                reference_citation::Result::Ok(result)
-            });
-            reference_citation::Result::Ok((primary, extra, changed, current.revision))
+            render.run(example.map(|sample| sample.reference()).transpose()?)
         });
         cx.spawn(async move |view, cx| {
             let result = job.await;
@@ -556,7 +502,12 @@ impl Manager {
                     return;
                 }
                 match result {
-                    Ok((primary, other, changed, revision)) => {
+                    Ok(formatting::Preview {
+                        primary,
+                        other,
+                        changed,
+                        revision,
+                    }) => {
                         this.runtime.rendered_revision = revision;
                         if editing && this.plan.is_none() {
                             this.comparison = Some(primary);
@@ -582,38 +533,22 @@ impl Manager {
     }
 
     fn choose(&mut self, make_default: bool, cx: &mut Context<Self>) {
-        let Some(Ok(style)) = self.catalog.as_ref().map(|c| c.resolve(&self.selected)) else {
+        let Some(catalog) = self.catalog.as_ref() else {
             return;
         };
-        let choice = Choice {
-            title: style
-                .info
-                .title
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .chars()
-                .take(2048)
-                .collect::<String>()
-                .trim_end()
-                .to_owned(),
-            id: self.selected.clone(),
-            revision: style.revision,
-            locale: self.locale.clone(),
-        };
-        if make_default {
-            if config::set_default_style(
-                &self.db,
-                &choice.id,
-                &choice.revision,
-                &choice.locale,
-                &choice.title,
-            )
-            .is_err()
-            {
-                self.status = label("styles-config").into();
+        let choice = match Choice::select(
+            catalog,
+            &self.selected,
+            &self.locale,
+            make_default.then_some(self.db.as_path()),
+        ) {
+            Ok(choice) => choice,
+            Err(key) => {
+                self.status = label(key).into();
                 return;
             }
+        };
+        if make_default {
             self.default_id.clone_from(&choice.id);
             self.runtime.revision.clone_from(&choice.revision);
         }

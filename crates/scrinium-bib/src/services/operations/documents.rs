@@ -1,0 +1,189 @@
+//! Read and publish saved manuscripts using an immutable preview.
+#[cfg(debug_assertions)]
+pub mod exercise;
+
+use super::{
+    files, record,
+    sources::{Key, Observation, Stamp, Target, inspect_latest, records, stamp},
+};
+use crate::services::{
+    publishing::projects,
+    word_documents::{Failure, Output, Preview, Rendering, Result, inspect_privacy},
+};
+use reference_domain::{Reference, ReferenceId};
+use reference_word_docx::Error;
+use std::{
+    io,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+#[cfg(test)]
+mod tests;
+
+/// An unchanged source yields no update. Keep failed previews with their observation.
+type Update = Option<(Observation, Result<Preview>)>;
+
+fn transient(result: &Result<Update>) -> bool {
+    match result {
+        Err(e) | Ok(Some((_, Err(e)))) => {
+            e.retryable() || matches!(e, Failure::Label(projects::BUSY))
+        }
+        _ => false,
+    }
+}
+
+/// All inputs for one refresh, including the last verified document state.
+pub struct Refresh<'a> {
+    /// Saved manuscript selected by the caller.
+    pub path: &'a Path,
+    /// Only the registered source can use its project's references.
+    pub target: Option<&'a Target>,
+    /// Style revision, language and dictionary for this request.
+    pub rendering: Rendering<'a>,
+    /// Last completed observation for this source.
+    pub baseline: Option<&'a Observation>,
+    /// Force verification when a watcher may have missed an update.
+    pub verify: bool,
+    /// Last successful preview, if still current.
+    pub snapshot: Option<&'a Preview>,
+}
+
+impl Refresh<'_> {
+    /// Retry a transient replacement or busy registry once. The caller supplies
+    /// only a clock and a cancellation signal, never a policy decision.
+    pub async fn run<F: Future>(
+        self,
+        cancelled: impl Fn() -> bool,
+        wait: impl FnOnce(Duration) -> F,
+    ) -> Result<Update> {
+        let load = || {
+            inspect_latest(
+                self.path,
+                self.target.filter(|target| target.path == self.path),
+                Rendering {
+                    directory: self.rendering.directory.clone(),
+                    ..self.rendering
+                },
+                self.baseline,
+                self.verify,
+                self.snapshot,
+                &cancelled,
+            )
+        };
+        let first = load();
+        if transient(&first) && !cancelled() {
+            wait(Duration::from_millis(200)).await;
+            return load();
+        }
+        first
+    }
+}
+
+/// An output that already exists. Neither follow-up failure permits a second write.
+pub struct Published {
+    /// Newly published file.
+    pub path: PathBuf,
+    /// A project rendering was requested but could not be attested.
+    pub rendering_unverified: bool,
+    /// Metadata warning or a failure to inspect the saved copy.
+    pub privacy: Result<Option<String>>,
+}
+
+fn check_destination(input: &Path, expected: Stamp, kind: Output, dest: &Path) -> Result<()> {
+    let path_error = Failure::Document(Error::Destination);
+    let (_, extension) = kind.suffix().rsplit_once('.').ok_or(path_error)?;
+    fresh(input, dest, extension).map_err(|_| path_error)?;
+    if stamp(input)? != expected {
+        return Err(Failure::Document(Error::Changed));
+    }
+    Ok(())
+}
+
+/// Check the reviewed source and create one exclusive output. Check the
+/// rendering receipt and document properties only after publication succeeds.
+pub fn publish(
+    source: &Path,
+    expected: &Observation,
+    preview: &Preview,
+    target: Option<&Target>,
+    kind: Output,
+    destination: PathBuf,
+) -> Result<Published> {
+    check_destination(source, expected.file, kind, &destination)?;
+    let target = target.filter(|t| t.path == source);
+    let mut rendering_unverified = false;
+    let receipt = match (target, preview.revision(), kind) {
+        (Some(t), Some(revision), Output::Submission | Output::Pdf | Output::Odt | Output::Csl) => {
+            let result = t
+                .current()
+                .ok()
+                .and_then(|p| record::rendered(t.database(), &p, revision).ok());
+            rendering_unverified = result.is_none();
+            result
+        }
+        _ => None,
+    };
+    preview.save(kind, &destination)?;
+    if let Some(save) = receipt {
+        rendering_unverified = !preview.source_current() || save(&destination).is_err();
+    }
+    let privacy = if matches!(kind, Output::Pdf | Output::BibTex) {
+        Ok(None)
+    } else {
+        inspect_privacy(&destination)
+    };
+    Ok(Published {
+        path: destination,
+        rendering_unverified,
+        privacy,
+    })
+}
+
+// Check the user-selected path before publishing. The manuscript backend also
+// enforces no replacement atomically in case of a race after this check.
+fn fresh(input: &Path, dest: &Path, extension: &str) -> io::Result<()> {
+    if input == dest
+        || !dest.is_absolute()
+        || !dest
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case(extension))
+    {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    match dest.symlink_metadata() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+        Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
+    }
+}
+
+/// One selected group of citations bound to a manuscript project.
+pub struct Selection {
+    /// Project authorized by the caller.
+    pub target: Target,
+    /// Ordered keys and their reviewed IDs.
+    pub works: Vec<Key>,
+}
+
+/// A verified reference and its preferred attachment, if unambiguous.
+pub type Attachment = (ReferenceId, Option<(PathBuf, bool)>);
+
+impl Selection {
+    /// Resolve the whole group against the current project.
+    pub fn read(&self) -> Option<Vec<Reference>> {
+        records(
+            self.target.database(),
+            &self.target.current().ok()?,
+            &self.works,
+        )
+    }
+
+    /// Recheck the requested key before resolving an attachment for it.
+    pub fn pdf(&self, index: usize) -> Option<Attachment> {
+        let work = self.works.get(index)?;
+        let db = self.target.database();
+        records(db, &self.target.current().ok()?, std::slice::from_ref(work))?;
+        Some((work.1, files::row_pdf(db, work.1)))
+    }
+}

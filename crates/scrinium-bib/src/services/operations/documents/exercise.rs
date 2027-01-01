@@ -1,13 +1,25 @@
 //! The desktop E2E creates only synthetic records inside its private root.
-use super::{Output, Target, inspect, label, rendering};
+use super::{Failure, Output, Rendering, Target};
 use crate::services::publishing::projects;
+use crate::services::word_documents::{inspect, label};
 use reference_domain::ReferenceId;
 use reference_word_docx::draft::Syntax;
 use std::path::Path;
 
 type Check = Result<(), Box<dyn std::error::Error>>;
 
-pub(crate) fn draft(path: &Path, dir: &Path) -> Check {
+fn rendering<'a>(style: &'a str, locale: &'a str) -> Rendering<'a> {
+    Rendering {
+        directory: crate::services::operations::formatting::catalog_dir(),
+        style,
+        revision: "",
+        locale,
+        warning: str::to_string,
+    }
+}
+
+/// Exercise manuscript projects in the isolated test directory.
+pub fn draft(path: &Path, dir: &Path) -> Check {
     if !dir.is_absolute()
         || crate::config::config_dir() != dir.join("config")
         || path.parent() != Some(dir)
@@ -15,7 +27,7 @@ pub(crate) fn draft(path: &Path, dir: &Path) -> Check {
         return Err("Expected an isolated test directory".into());
     }
     let db = dir.join("library.sqlite3");
-    crate::ui::document_samples::seed(&db)?;
+    crate::services::research::samples::seed(&db)?;
     let project = "Manuscript";
     let catalog = projects::create_manuscript_with(&db, project, path, Syntax::Standard)?;
     let target =
@@ -38,7 +50,7 @@ pub(crate) fn draft(path: &Path, dir: &Path) -> Check {
     {
         return Err("An unresolved draft must have a read-only proof".into());
     }
-    let [alpha, beta] = crate::ui::document_samples::keys(&db)?;
+    let [alpha, beta] = crate::services::research::samples::keys(&db)?;
     let result = projects::publish(&db, project, &[ReferenceId(1), ReferenceId(2)])?;
     if result.text != format!("[[cite:{alpha}--Alpha; {beta}--Beta]]")
         || projects::publish_with(&db, project, &[ReferenceId(1)], Some("p. 45"))?.text
@@ -197,5 +209,27 @@ pub(crate) fn draft(path: &Path, dir: &Path) -> Check {
     if read()?.after != preview.after {
         return Err("Reinstated project work changed the layout".into());
     }
+    Ok(())
+}
+
+/// Exercise the same save gates without a display or Office installation.
+pub fn managed(path: &Path, dir: &Path) -> crate::services::word_documents::Result<()> {
+    let style = "http://www.zotero.org/styles/nlm-citation-sequence";
+    let native = inspect(path, rendering(style, "en-US"))?;
+    let csl = dir.join(Output::Csl.suffix());
+    native.save(Output::Csl, &csl)?;
+    let reread = inspect(&csl, rendering(style, "en-US"))?;
+    if reread.allowed.contains(&Output::WordStandard)
+        || reread.counts != native.counts
+        || reread.after != native.after
+    {
+        return Err(Failure::Label("mismatch"));
+    }
+    reread.save(Output::Submission, &dir.join(Output::Submission.suffix()))?;
+    reread.save(Output::BibTex, &dir.join("recovered.bib"))?;
+    native.save(
+        Output::WordStandard,
+        &dir.join(Output::WordStandard.suffix()),
+    )?;
     Ok(())
 }
