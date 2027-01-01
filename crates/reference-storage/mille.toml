@@ -376,7 +376,7 @@ paths           = ["src/appraisal.rs"]
 [[layers]]
 allow           = ["attachments", "backup", "schema", "store"]
 dependency_mode = "opt-in"
-external_allow  = ["rusqlite", "sha2", "tempfile"]
+external_allow  = ["reference_domain", "rusqlite", "sha2", "tempfile"]
 external_mode   = "opt-in"
 name            = "vectors"
 paths           = ["src/vectors.rs"]
