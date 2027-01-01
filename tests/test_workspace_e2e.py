@@ -33,6 +33,15 @@ def exercise_workspace(d):
         finally:
             xdo("mouseup", "1")
 
+    def verify_search():
+        # Do not click inside the library. Its shortcuts must already work.
+        d.copy("pending")
+        d.key("ctrl+f", "ctrl+a")
+        d.type("tabfocus")
+        d.key("ctrl+a", "ctrl+c")
+        d.wait("library search after tab change", lambda: d.clipboard() == "tabfocus")
+        d.key("BackSpace", "Return")
+
     def library_active(x):
         return max(d.pixels(x + 12, nav_height + 32, 30, 1)[::3]) < 16
 
@@ -76,6 +85,7 @@ def exercise_workspace(d):
         visible("pinned draft with sidebar", 236, nav_height + 128)
         d.click(35, tab_y)
         visible("library in first tab", 64, 434)
+        verify_search()
         d.click(96, tab_y)
         d.wait("reactivated draft", active_editor)
         d.click(1405, tab_y)
@@ -134,3 +144,4 @@ def exercise_workspace(d):
         d.key("Escape")
         d.wait("settings closed", lambda: not active_editor())
         visible("library after closing settings", 64, 400)
+        verify_search()

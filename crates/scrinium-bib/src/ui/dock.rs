@@ -41,12 +41,14 @@ struct Host {
 impl Global for Host {}
 
 pub(super) struct Bars {
+    pub(super) primary_focus: gpui::FocusHandle,
     pub(super) navigation: AnyView,
     pub(super) status: AnyView,
 }
 
 pub(super) struct Workspace {
     bars: Bars,
+    restore_primary: bool,
     split: Rc<std::cell::Cell<Option<gpui::Pixels>>>,
     dragging: bool,
     tabs: Tabs,
@@ -64,6 +66,7 @@ pub(super) fn main(
     let desk = cx.new(|_| Workspace {
         bars,
         split,
+        restore_primary: false,
         dragging: false,
         tabs: Tabs::default(),
         items: vec![Panel {
@@ -324,10 +327,12 @@ impl Workspace {
         self.changed(cx);
     }
     fn remove(&mut self, id: EntityId, cx: &mut Context<Self>) {
+        let was_primary = self.tabs.active == 0;
         if let Some(index) = self.index(id)
             && self.tabs.remove(index, self.items.len())
         {
             self.items.remove(index);
+            self.restore_primary |= !was_primary && self.tabs.active == 0;
             self.changed(cx);
         }
     }
@@ -490,6 +495,7 @@ impl Workspace {
                     .on_click(cx.listener(move |desk, _, w, cx| {
                         if !modal(w, cx) {
                             w.blur(cx);
+                            desk.restore_primary = index == 0;
                             desk.select(index, cx);
                         }
                     })),
@@ -538,6 +544,7 @@ impl Workspace {
                     .on_click(cx.listener(move |desk, _, w, cx| {
                         if !modal(w, cx) && desk.pending.is_none() {
                             w.blur(cx);
+                            desk.restore_primary = visible == 0;
                             desk.tabs.select(visible);
                             desk.tabs.split(desk.items.len());
                             desk.changed(cx);
@@ -589,6 +596,7 @@ impl Workspace {
     fn move_tab(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
         if self.pending.is_none() && !modal(w, cx) {
             w.blur(cx);
+            self.restore_primary = index == 0;
             self.tabs.move_across(index, self.items.len());
             self.changed(cx);
         }
@@ -635,6 +643,11 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Restore the shortcut scope only on a tab transition. A click
+        // inside an already visible group owns its own focus target.
+        if std::mem::take(&mut self.restore_primary) && self.tabs.active == 0 && !modal(w, cx) {
+            self.bars.primary_focus.focus(w, cx);
+        }
         let width = w.viewport_size().width;
         let mut root = h_flex()
             .w_full()

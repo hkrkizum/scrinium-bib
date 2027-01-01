@@ -80,6 +80,7 @@ impl Render for WorkspaceBar {
 }
 
 pub(super) fn workspace_bars(library: &Entity<LibraryView>, cx: &mut App) -> super::dock::Bars {
+    let primary_focus = library.read(cx).keyboard_scope.clone();
     let mut bar = |build: fn(Entity<LibraryView>) -> WorkspaceBar| {
         cx.new(|cx| {
             cx.observe(library, |_, _, cx| cx.notify()).detach();
@@ -87,6 +88,7 @@ pub(super) fn workspace_bars(library: &Entity<LibraryView>, cx: &mut App) -> sup
         })
     };
     super::dock::Bars {
+        primary_focus,
         navigation: bar(WorkspaceBar::Navigation).into(),
         status: bar(WorkspaceBar::Status).into(),
     }
@@ -1109,6 +1111,7 @@ impl Render for LibraryView {
             .size_full()
             .min_w_0()
             .overflow_hidden()
+            .track_focus(&self.keyboard_scope)
             .capture_key_down(cx.listener(Self::shortcut))
             .on_mouse_down(
                 gpui::MouseButton::Left,
