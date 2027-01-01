@@ -41,6 +41,7 @@ use crate::ui::{LibraryView, config, style_clipboard};
 pub(super) struct Session {
     detail: detail::Detail,
     updates: Option<gpui::Task<()>>,
+    pub(super) refresh: Option<crate::services::operations::updates::AutoRefresh>,
     active: Option<(AnyWindowHandle, WeakEntity<Manager>)>,
     once: Option<Choice>,
     opening: bool,

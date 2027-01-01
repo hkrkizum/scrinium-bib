@@ -18,8 +18,8 @@ impl LibraryView {
             window.push_notification(Toast::warning(label("sync-held")), cx);
             return;
         };
+        self.style_session.refresh = Some(updates);
         self.style_session.updates = Some(cx.spawn_in(window, async move |view, cx| {
-            let _subscription = updates;
             while inbox.recv().await.is_ok() {
                 if view
                     .update_in(cx, |_, window, cx| {

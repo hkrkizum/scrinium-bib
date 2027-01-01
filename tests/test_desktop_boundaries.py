@@ -242,6 +242,20 @@ class DesktopBoundaries(unittest.TestCase):
         for module in ("events", "panel"):
             self.assertTrue((SRC / "ui/styles/updates" / f"{module}.rs").is_file())
 
+    def test_library_waits_for_both_workers_before_quitting(self):
+        view = (SRC / "ui/mod.rs").read_text()
+        self.assertIn("this.style_session.refresh.take()", view)
+        self.assertNotIn("worker.shutdown()", view)
+        self.assertLess(view.index("close_library("), view.index("drained.await"))
+        self.assertLess(
+            view.index("drained.await"),
+            view.index("cx.quit()", view.index("drained.await")),
+        )
+        self.assertIn(
+            "style_session.refresh = Some(updates)",
+            (SRC / "ui/styles/updates/events.rs").read_text(),
+        )
+
     def test_bibliography_screen_cannot_own_the_refresh_loop(self):
         events = (SRC / "ui/styles/updates/events.rs").read_text()
         self.assertIn("AutoRefresh::start", events)

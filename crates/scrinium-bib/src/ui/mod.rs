@@ -467,12 +467,12 @@ impl LibraryView {
                 });
                 return;
             }
-            let worker = view.update(cx, |this, _| this.worker.take());
+            let (worker, refresh) = view.update(cx, |this, _| {
+                (this.worker.take(), this.style_session.refresh.take())
+            });
             let drained = cx.background_executor().spawn(async move {
-                if let Some(worker) = worker
-                    && worker.shutdown().is_err()
-                {
-                    eprintln!("Library worker failed.");
+                if let Err(error) = crate::services::operations::close_library(worker, refresh) {
+                    eprintln!("{error}");
                 }
             });
             cx.spawn(async move |cx| {
