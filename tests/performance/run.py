@@ -153,8 +153,14 @@ def checks(case, data, cycles):
         raise ValueError("incomplete_control")
     if case in MEMORY or case == "control":
         result = evaluate(data, 4 if case == "control" else cycles)
-        if result["status"] not in ("fail", "error") and not data["samples_ms"]:
-            raise ValueError("missing_timing")
+        if result["status"] not in ("fail", "error"):
+            if not data["samples_ms"]:
+                raise ValueError("missing_timing")
+            if not all(
+                valid(data.get(stage, {}).get("anon_bytes"))
+                for stage in ("first", "steady", "after_idle")
+            ) or not valid(data.get("after_idle", {}).get("peak_sampled_anon_bytes")):
+                raise ValueError("missing_memory_stages")
         return result
     if case == "T01":
         stats = soak(data)
@@ -259,7 +265,10 @@ def score(manifest, case, record, baselines):
         if name in data.get("first_ms", {}):
             row["first_ms"] = data["first_ms"][name]
         summary["timings"][name] = row
-    if "after_idle" in data:
+    if "after_idle" in data and result["status"] in ("pass", "warn"):
+        summary["peak_sampled_anon_mib"] = round(
+            data["after_idle"]["peak_sampled_anon_bytes"] / 2**20, 3
+        )
         summary["after_last_idle_app_mib"] = round(
             data["after_idle"]["anon_bytes"] / 2**20, 3
         )
@@ -284,8 +293,8 @@ def render(rows):
     body = [
         "## Scrinium Bib performance",
         "",
-        "| Case | Status | Cycles | Wall s | RssAnon pattern | Workers / subscriptions | Timing | Reason |",
-        "|---|---|---:|---:|---|---|---|---|",
+        "| Case | Status | Cycles | Wall s | RssAnon pattern | First / steady / sampled peak / idle (MiB) | Workers / subscriptions | Timing | Reason |",
+        "|---|---|---:|---:|---|---|---|---|---|",
     ]
     timings = []
     for row in rows:
@@ -298,6 +307,17 @@ def render(rows):
             row.get("cycles_completed", "-"),
             row.get("elapsed_s", "-"),
             memory.get("pattern", "-"),
+            " / ".join(
+                str(row.get(k, "-"))
+                for k in (
+                    "first_anon_mib",
+                    "steady_anon_mib",
+                    "peak_sampled_anon_mib",
+                    "after_last_idle_app_mib",
+                )
+            )
+            if "first_anon_mib" in row
+            else "-",
             f"{resources.get('owned_workers_after_deadline', '-')} / {resources.get('remaining_subscriptions', '-')}",
             row.get("timing_comparison", "-"),
             row["reason"],

@@ -182,6 +182,12 @@ class Driver(unittest.TestCase):
             manifest = run.begin("quick", "L03")
             data = {
                 "cycles_completed": 4,
+                "first": {"anon_bytes": 1048576},
+                "steady": {"anon_bytes": 2097152},
+                "after_idle": {
+                    "anon_bytes": 3145728,
+                    "peak_sampled_anon_bytes": 5242880,
+                },
                 "app_after_each_close_mib": [1] * 4,
                 "children_after_each_close": [0] * 4,
                 "resources": {
@@ -196,6 +202,12 @@ class Driver(unittest.TestCase):
                 self.assertEqual(run.report(), 0)
             self.assertLess(len(buf.getvalue()), 256 * 1024)
             self.assertEqual(buf.getvalue().count("PERF_RESULT "), 3)
+            summary = Path(os.environ["GITHUB_STEP_SUMMARY"]).read_text()
+            self.assertIn("1.0 / 2.0 / 5.0 / 3.0", summary)
+            missing = data.copy()
+            del missing["after_idle"]
+            with self.assertRaises(ValueError):
+                run.checks("L01", missing, 4)
             bad = run.begin("quick", "L03")
             run.save(bad, "L02", dict(data, correct=False), 1)
             (Path(folder) / bad["run"] / "L01.json").write_text("{")
