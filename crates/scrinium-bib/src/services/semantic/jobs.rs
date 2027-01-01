@@ -27,6 +27,7 @@ use super::{
 use reference_domain::ReferenceId;
 use reference_storage::{
     SqliteStore,
+    transfer::PendingIndex,
     vectors::{Cache, Ticket},
 };
 use std::{
@@ -132,6 +133,7 @@ fn category(error: &Failure) -> &'static str {
 struct Batch {
     cache: Cache,
     ticket: Ticket,
+    imports: PendingIndex,
 }
 impl Batch {
     // Only an explicitly enabled automatic index can trigger startup work.
@@ -145,16 +147,26 @@ impl Batch {
         if !cache.matches(&revision) {
             return Err(Failure::Stale);
         }
-        if startup && !cache.needs_update()? {
+        let imports = PendingIndex::read(path)?;
+        if startup && imports.batches().len() == 0 && !cache.needs_update()? {
             return Ok(None);
         }
         let ticket = cache.begin_update()?;
         let resume = ticket.resume_required();
-        Ok(Some((Self { cache, ticket }, resume)))
+        Ok(Some((
+            Self {
+                cache,
+                ticket,
+                imports,
+            },
+            resume,
+        )))
     }
 
     fn finish(self, path: &Path, error: Option<&'static str>) {
-        if self.cache.end_update(&self.ticket, error).is_err() {
+        if self.cache.end_update(&self.ticket, error).is_err()
+            || (error.is_none() && self.imports.acknowledge().is_err())
+        {
             state().failures.insert(path.to_owned(), "database");
         } else {
             state().failures.remove(path);
@@ -190,6 +202,11 @@ fn drain(decode: pdf::Decoder) {
                     Ok(Some((batch, resume))) => {
                         if resume {
                             s.pending.add(&path, Change::Reconcile(0));
+                        } else if batch.imports.batches().len() > 0 {
+                            s.pending.0.remove(&(path.clone(), Change::Resume));
+                            for id in batch.imports.batches() {
+                                s.pending.add(&path, Change::Import(id, -1));
+                            }
                         }
                         batches.insert(path, batch);
                     }
@@ -292,7 +309,7 @@ pub(super) fn update(
         session.scan(&items, false, |_, _| {}, |_, _| {})?;
         Ok(())
     })?;
-    session.worker.park();
+    session.park();
     Ok(next)
 }
 
@@ -338,6 +355,29 @@ mod tests {
         last.finish(&path, None);
         assert!(Batch::claim(&path, true)?.is_none());
         assert_eq!(super::super::settings(&path)?.usage.failure, "");
+
+        // Process exit before the application can schedule the import.
+        use reference_storage::transfer::{self, Action};
+        let file = dir.path().join("sample.ris");
+        std::fs::write(&file, "TY  - JOUR\nTI  - Paper\nER  -\n")?;
+        let plan = transfer::preview(&path, &file, transfer::Format::Ris, "lab", None)?;
+        let receipt = transfer::apply(
+            &path,
+            &plan,
+            &[Action::Insert],
+            &AtomicBool::new(false),
+            |_| {},
+        )?;
+        let (job, resume) = Batch::claim(&path, true)?.ok_or("import receipt")?;
+        assert!(!resume);
+        assert_eq!(job.imports.batches().collect::<Vec<_>>(), [receipt.batch]);
+        job.finish(&path, Some("model"));
+        assert_eq!(PendingIndex::read(&path)?.batches().len(), 1);
+        let (job, resume) = Batch::claim(&path, true)?.ok_or("retry import")?;
+        assert!(resume);
+        job.finish(&path, None);
+        assert_eq!(PendingIndex::read(&path)?.batches().len(), 0);
+        assert!(Batch::claim(&path, true)?.is_none());
         Ok(())
     }
 }

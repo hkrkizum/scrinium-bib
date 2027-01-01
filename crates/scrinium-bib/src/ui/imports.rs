@@ -44,9 +44,9 @@ const FORMATS: [(&str, Format); 4] = [
 
 struct ImportEvents;
 
-enum Applied {
-    Complete(Summary, bool, Duration),
-    Failed(&'static str),
+struct Applied {
+    committed: bool,
+    result: Result<(Summary, bool, Duration), &'static str>,
 }
 
 impl EventEmitter<Applied> for ImportEvents {}
@@ -55,17 +55,19 @@ pub(super) fn open_import(db: PathBuf, library: &Window, cx: &mut Context<Librar
     let events = cx.new(|_| ImportEvents);
     cx.subscribe_in(&events, library, |this, _, applied, window, cx| {
         // Individual records may already be durable even after an error.
-        this.refresh_library(cx);
+        if applied.committed {
+            this.refresh_library(cx);
+        }
         let prefs = &this.prefs.app;
-        let notice = match applied {
-            Applied::Complete(summary, stopped, elapsed) => import_notice(
+        let notice = match &applied.result {
+            Ok((summary, stopped, elapsed)) => import_notice(
                 summary,
                 *stopped,
                 *elapsed,
                 prefs.notifications,
                 prefs.import_threshold_seconds,
             ),
-            Applied::Failed(message) => Some(("import-incomplete", label(message).to_owned())),
+            Err(message) => Some(("import-incomplete", label(message).to_owned())),
         };
         if let Some((title, message)) = notice {
             let toast = match title {
@@ -322,13 +324,18 @@ impl ImportView {
         }
         let db = self.db.clone();
         let (tx, rx) = async_channel::bounded(1);
+        // Accepted writes finish and notify the library even if the preview closes.
+        let owner = applying.then(|| cx.entity());
         let job = cx.background_spawn(async move {
-            request.run_with_index(&db, &cancel, tx, |batch| {
+            let mut committed = false;
+            let result = request.run_with_index(&db, &cancel, tx, |batch| {
+                committed = true;
                 super::schedule_index(
                     &db,
                     crate::services::semantic::jobs::Change::Import(batch, -1),
                 )
-            })
+            });
+            (result, committed)
         });
         cx.spawn(async move |view, cx| {
             while let Ok(progress) = rx.recv().await {
@@ -342,7 +349,7 @@ impl ImportView {
                     return;
                 }
             }
-            let result = job.await;
+            let (result, committed) = job.await;
             // A closed preview window no longer needs the read result.
             let _ = view.update(cx, |this, cx| {
                 this.busy = false;
@@ -364,18 +371,21 @@ impl ImportView {
                         this.reset();
                         this.message = "import-pdf-changed";
                         this.changed_pdf = Some(file);
-                        this.events
-                            .update(cx, |_, cx| cx.emit(Applied::Failed("import-pdf-changed")));
+                        this.events.update(cx, |_, cx| {
+                            cx.emit(Applied {
+                                committed,
+                                result: Err("import-pdf-changed"),
+                            })
+                        });
                     }
                     Ok(Reply::Completed(summary)) => {
                         this.reset();
                         this.message = completion_label(summary.pending + summary.missing, stopped);
                         this.events.update(cx, |_, cx| {
-                            cx.emit(Applied::Complete(
-                                summary.clone(),
-                                stopped,
-                                started.elapsed(),
-                            ))
+                            cx.emit(Applied {
+                                committed,
+                                result: Ok((summary.clone(), stopped, started.elapsed())),
+                            })
                         });
                         this.history = vec![summary];
                     }
@@ -398,13 +408,18 @@ impl ImportView {
                         this.reset();
                         this.message = message;
                         if applying {
-                            this.events
-                                .update(cx, |_, cx| cx.emit(Applied::Failed(message)));
+                            this.events.update(cx, |_, cx| {
+                                cx.emit(Applied {
+                                    committed,
+                                    result: Err(message),
+                                })
+                            });
                         }
                     }
                 }
                 cx.notify();
             });
+            drop(owner);
         })
         .detach();
         cx.notify();

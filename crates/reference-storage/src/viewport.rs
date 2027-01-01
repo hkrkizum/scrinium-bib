@@ -83,7 +83,7 @@ impl SqliteStore {
     pub fn import_page(&self, batch: i64, after: i64) -> Result<Vec<(i64, ReferenceId)>> {
         let mut stmt=self.db.prepare(
             "SELECT l.position,w.id FROM import_lines l JOIN works w ON w.id=l.work_id
-             WHERE l.batch=?1 AND l.position>?2 AND (l.decision IN ('add','update','merge-update') OR l.attached>0)
+             WHERE l.batch=?1 AND l.position>?2 AND (l.decision IN ('add','update','merge-update') OR l.attached>0 OR l.missing>0)
              AND NOT EXISTS (SELECT 1 FROM trash WHERE work_id=w.id)
              ORDER BY l.position LIMIT 32"
         )?;

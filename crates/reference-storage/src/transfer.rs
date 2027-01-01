@@ -11,6 +11,7 @@ mod target;
 
 pub use self::accession::{Accession, next_accession};
 pub use self::plan::{Action, Preview, PreviewRow, Status};
+pub use self::resume::PendingIndex;
 use self::{
     pdf::attachment_path,
     plan::{CONFLICT, Input, digest},
@@ -25,7 +26,8 @@ use crate::{
 };
 use reference_application::EditOutcome;
 use reference_domain::{Bibliography, CitationKey, ReferenceId};
-use reference_import::{Format, parse};
+pub use reference_import::Format;
+use reference_import::parse;
 use rusqlite::{Connection, OpenFlags, TransactionBehavior, params};
 use std::{
     fs,
@@ -182,10 +184,10 @@ fn preview_input(
 
 /// Most recent batches first. A missing line after interruption stays pending.
 pub fn history(db: &Path) -> Result<Vec<Summary>> {
-    history_on(&read_only(db)?)
+    history_on(&read_only(db)?, None)
 }
 
-fn history_on(conn: &Connection) -> Result<Vec<Summary>> {
+fn history_on(conn: &Connection, batch: Option<i64>) -> Result<Vec<Summary>> {
     let held = if copies::held_installed(conn)? {
         "coalesce((SELECT count FROM scrinium_import_held h WHERE h.batch=r.batch),0)"
     } else {
@@ -201,6 +203,11 @@ fn history_on(conn: &Connection) -> Result<Vec<Summary>> {
     } else {
         "(SELECT NULL AS batch,NULL AS parent,NULL AS stopped,NULL AS mismatched WHERE 0)"
     };
+    let scope = if batch.is_some() {
+        "WHERE r.batch=?1"
+    } else {
+        ""
+    };
     let mut q = conn.prepare(&format!(
         "SELECT r.batch,r.total,count(*) FILTER(WHERE decision='add'),
          count(*) FILTER(WHERE decision IN ('keep','update','merge-update')),
@@ -210,9 +217,9 @@ fn history_on(conn: &Connection) -> Result<Vec<Summary>> {
          count(*) FILTER(WHERE decision='skip'),p.parent,p.stopped,p.mismatched,r.source,r.started,{reused},{held}
          FROM import_runs r LEFT JOIN import_lines l ON l.batch=r.batch
          LEFT JOIN {progress} p ON p.batch=r.batch
-         GROUP BY r.batch ORDER BY r.batch DESC",
+         {scope} GROUP BY r.batch ORDER BY r.batch DESC",
     ))?;
-    Ok(q.query_map([], |r| {
+    Ok(q.query_map(rusqlite::params_from_iter(batch), |r| {
         let mut s = Summary {
             batch: r.get(0)?,
             source: r.get(13)?,
@@ -372,6 +379,22 @@ pub fn apply_with_fields(
     cancel: &AtomicBool,
     progress: impl Fn(usize),
 ) -> Result<Summary> {
+    apply_tracked(db, plan, actions, fields, cancel, progress, |_| {})
+}
+
+/// As with apply_with_fields, notifying once after the first committed
+/// indexable work, even if a later row or attachment fails. The persisted
+/// receipt remains available across a crash before notification.
+pub fn apply_tracked(
+    db: &Path,
+    plan: &Preview,
+    actions: &[Action],
+    fields: &Selections,
+    cancel: &AtomicBool,
+    progress: impl Fn(usize),
+    committed: impl FnOnce(i64),
+) -> Result<Summary> {
+    let mut notify = Some(committed);
     plan.target.check_file(db)?;
     if actions.len() != plan.rows.len()
         || plan.conflicting_targets(actions).is_some()
@@ -424,6 +447,7 @@ pub fn apply_with_fields(
     drop(current);
     let tx = confirmation.reserve(&mut store.db)?;
     let batch = resume::start(&tx, plan)?;
+    resume::prepare_index(&tx)?;
     tx.commit()?;
     let mut stopped = false;
     for (n, (r, &action)) in plan.rows.iter().zip(actions).enumerate() {
@@ -449,7 +473,15 @@ pub fn apply_with_fields(
             SELECT 1 FROM import_lines WHERE work_id=?3 AND fingerprint=?5 AND original IS NOT NULL
         ) THEN ?6 END,?7,?8)",
             params![batch,position,work_id,r.origin,r.fingerprint,id.map(|_|&r.record.raw),decision,expected as i64])?;
+        let changed = matches!(decision, "add" | "update" | "merge-update")
+            || (expected > 0 && plan.root.is_some());
+        if changed {
+            resume::mark_index(&tx, batch)?;
+        }
         tx.commit()?;
+        if changed && let Some(signal) = notify.take() {
+            signal(batch);
+        }
         // data_version does not detect our own writes. A replacement can
         // create new matches, even a title/year pair absent from the input.
         if matches!(action, Action::Reconcile | Action::Update) {
@@ -473,7 +505,8 @@ pub fn apply_with_fields(
                 {
                     return Err(CONFLICT);
                 }
-                Ok(())
+                // A copy can commit before the final line counts do.
+                resume::mark_index(tx, batch)
             };
             for (i, path) in r.record.attachments.iter().enumerate() {
                 if cancel.load(Ordering::Relaxed) {
@@ -553,7 +586,7 @@ pub fn apply_with_fields(
         tx.commit()?;
     }
     plan.target.check_file(db)?;
-    history_on(&store.db)?
+    history_on(&store.db, Some(batch))?
         .into_iter()
         .find(|s| s.batch == batch)
         .ok_or(CONFLICT)

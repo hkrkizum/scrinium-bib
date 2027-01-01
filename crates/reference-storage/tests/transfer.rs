@@ -1528,3 +1528,78 @@ fn endnote_accessions_need_the_original_field_at_preview_and_approval() -> TestR
     assert!(library.list()?[0].bibliography.pmid.is_none());
     Ok(())
 }
+
+#[test]
+fn interrupted_import_recovers_only_committed_lines() -> TestResult {
+    use transfer::PendingIndex;
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("library");
+    let file = tmp.path().join("input.ris");
+    SqliteStore::open(&db)?;
+    fs::write(&file, ITEMS)?;
+    let cancel = AtomicBool::new(false);
+    let plan = preview(&db, &file)?;
+    let mut notified = None;
+    // The second row is new and cannot be kept. The first row commits.
+    let failed = transfer::apply_tracked(
+        &db,
+        &plan,
+        &[Action::Insert, Action::Keep],
+        &transfer::Selections::new(),
+        &cancel,
+        |_| {},
+        |batch| notified = Some(batch),
+    );
+    assert!(failed.is_err());
+    let pending = PendingIndex::read(&db)?;
+    let batch = notified.ok_or("missing notification")?;
+    assert_eq!(pending.batches().collect::<Vec<_>>(), [batch]);
+    let store = SqliteStore::open_existing(&db)?;
+    let changed = store.import_page(batch, -1)?;
+    assert_eq!(changed.len(), 1);
+    assert_eq!(changed[0].0, 0);
+    let second = transfer::apply(
+        &db,
+        &preview(&db, &file)?,
+        &[Action::Keep, Action::Insert],
+        &cancel,
+        |_| {},
+    )?;
+    pending.acknowledge()?;
+    pending.acknowledge()?;
+    let newer = PendingIndex::read(&db)?;
+    assert_eq!(newer.batches().collect::<Vec<_>>(), [second.batch]);
+    newer.acknowledge()?;
+    assert_eq!(PendingIndex::read(&db)?.batches().count(), 0);
+    Ok(())
+}
+
+#[test]
+fn acknowledgment_does_not_clear_a_later_row_of_an_active_batch() -> TestResult {
+    use transfer::PendingIndex;
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("library");
+    let file = tmp.path().join("input.ris");
+    SqliteStore::open(&db)?;
+    fs::write(&file, ITEMS)?;
+    let early = std::cell::OnceCell::new();
+    let full = transfer::apply(
+        &db,
+        &preview(&db, &file)?,
+        &[Action::Insert; 2],
+        &AtomicBool::new(false),
+        |n| {
+            if n == 1 {
+                let _ = early.set(PendingIndex::read(&db));
+            }
+        },
+    )?;
+    let snapshot = early.into_inner().ok_or("first row")??;
+    assert_eq!(snapshot.batches().count(), 1);
+    snapshot.acknowledge()?;
+    let latest = PendingIndex::read(&db)?;
+    assert_eq!(latest.batches().collect::<Vec<_>>(), [full.batch]);
+    latest.acknowledge()?;
+    assert_eq!(PendingIndex::read(&db)?.batches().count(), 0);
+    Ok(())
+}

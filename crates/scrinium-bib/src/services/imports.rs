@@ -236,16 +236,24 @@ impl Request {
                     .map_err(|error| import_error(error, "import-write-error"))?;
                 let _operation = crate::services::backups::before_import(db, count)
                     .map_err(|_| "profile-backup-error")?;
-                let result =
-                    transfer::apply_with_fields(db, plan, &actions, &fields, cancel, |count| {
+                let mut committed = None;
+                let result = transfer::apply_tracked(
+                    db,
+                    plan,
+                    &actions,
+                    &fields,
+                    cancel,
+                    |count| {
                         // Intermediate counts can be dropped while the UI is busy.
                         let _ = progress.try_send(count);
-                    });
+                    },
+                    |batch| committed = Some(batch),
+                );
+                if let Some(batch) = committed {
+                    schedule(batch);
+                }
                 match result {
-                    Ok(summary) => {
-                        schedule(summary.batch);
-                        Ok(Reply::Completed(summary))
-                    }
+                    Ok(summary) => Ok(Reply::Completed(summary)),
                     Err(StorageError::ImportAttachmentChanged { row, slot }) => {
                         let path = plan
                             .rows
@@ -327,6 +335,34 @@ mod tests {
             Err("import-stale")
         ));
         assert_eq!(changed, None);
+        std::fs::write(
+            &file,
+            "TY  - JOUR\nID  - B\nTI  - Other\nER  -\nTY  - JOUR\nID  - C\nTI  - Last\nER  -\n",
+        )?;
+        let partial = Request::approved(
+            preview()?,
+            vec![Action::Insert, Action::Keep],
+            Selections::new(),
+            true,
+        )
+        .ok_or("partial")?;
+        assert!(
+            partial
+                .run_with_index(
+                    &db,
+                    &AtomicBool::new(false),
+                    async_channel::bounded(1).0,
+                    |batch| changed = Some(batch)
+                )
+                .is_err()
+        );
+        let partial = changed.ok_or("missed committed batch")?;
+        assert_eq!(
+            reference_storage::SqliteStore::reader(&db)?
+                .import_page(partial, -1)?
+                .len(),
+            1
+        );
         Ok(())
     }
     #[test]
