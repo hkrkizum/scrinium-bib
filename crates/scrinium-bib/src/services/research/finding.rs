@@ -671,7 +671,7 @@ mod tests {
             Ok(vec!["other".into()])
         })?;
         assert!(replaced.hits.is_empty());
-        assert_ne!(replaced.files[0].sha256, first.hits[0].sha256);
+        assert_ne!(replaced.files[0].sha256, first.files[0].sha256);
         let runs = super::super::analysis::plot_cycles(&path)?;
         println!(
             "\nPERF_Q03 {{\"analysis_runs\":{runs},\"view_cycles\":3,\"hashes\":{},\"pdf_bytes\":{},\"literal_hashes\":{},\"bm25_hit_hashes\":{},\"bm25_miss_hashes\":{}}}",
