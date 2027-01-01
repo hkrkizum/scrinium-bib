@@ -1,6 +1,6 @@
 //! Persistence boundary for a report's repeatable review entries.
 
-use crate::{library::ReferenceStore, research::ResearchError};
+use crate::research::ResearchError;
 use reference_domain::{
     appraisal::{Appraisal, Entry},
     research::ResearchEvent,
@@ -8,7 +8,10 @@ use reference_domain::{
 };
 
 /// Each write checks the active member and, for changes, the previous revision.
-pub trait AppraisalStore: ReferenceStore {
+pub trait AppraisalStore {
+    /// Failure reported by the persistence implementation.
+    type Error: std::error::Error + 'static;
+
     /// Load the entries owned by the observed member. Verify their PDF links.
     fn appraisals(&self, member: &ResearchEvent) -> Result<Vec<Entry>, ResearchError<Self::Error>>;
 

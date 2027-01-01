@@ -1,21 +1,29 @@
 //! SQLite reference reads and atomic registration and editing.
 use crate::{Result, SqliteStore, StorageError, index, metadata, migration::check_schema};
-use reference_application::{EditOutcome, ReferenceEditor, ReferenceStore};
+use reference_application::{EditOutcome, ReferenceEditor, ReferenceReader, ReferenceRegistration};
 use reference_domain::{Author, Bibliography, CitationKey, Reference, ReferenceId, ReferenceKind};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
-impl ReferenceStore for SqliteStore {
+impl ReferenceRegistration for SqliteStore {
     type Error = StorageError;
 
-    fn insert(&mut self, key: &CitationKey, work: &Bibliography) -> Result<Option<ReferenceId>> {
+    fn insert_reference(
+        &mut self,
+        key: &CitationKey,
+        work: &Bibliography,
+    ) -> Result<Option<ReferenceId>> {
         let tx = crate::writers::foreground(&mut self.db)?;
         check_schema(&tx, false)?;
         let result = insert_in(&tx, key, work)?;
         tx.commit()?;
         Ok(result)
     }
+}
 
-    fn list(&self) -> Result<Vec<Reference>> {
+impl ReferenceReader for SqliteStore {
+    type Error = StorageError;
+
+    fn active_references(&self) -> Result<Vec<Reference>> {
         // Keep authors and extended fields on the same snapshot.
         let tx = self.db.unchecked_transaction()?;
         let records = read_records(
@@ -30,6 +38,8 @@ impl ReferenceStore for SqliteStore {
 }
 
 impl ReferenceEditor for SqliteStore {
+    type Error = StorageError;
+
     fn replace(
         &mut self,
         original: &Reference,
@@ -252,11 +262,11 @@ mod tests {
         store.db.execute_batch(
             "INSERT INTO works (citation_key,kind,title) VALUES ('sample','report','Sample')",
         )?;
-        let original = store.list()?.remove(0);
+        let original = store.active_references()?.remove(0);
         let before = store.db.total_changes();
         store.replace(&original, &original.bibliography, "label")?;
         assert_eq!(store.db.total_changes() - before, 1);
-        assert_eq!(store.list()?[0].citation_key.label(), "label");
+        assert_eq!(store.active_references()?[0].citation_key.label(), "label");
         assert!(matches!(
             store.replace(&original, &original.bibliography, "stale")?,
             EditOutcome::Conflict

@@ -2,21 +2,47 @@
 use reference_domain::{Bibliography, CitationKey, Reference, ReferenceId};
 use thiserror::Error;
 
-/// Persistence boundary for a single library.
-pub trait ReferenceStore {
+/// Atomic registration requires no access to other works.
+pub trait ReferenceRegistration {
     /// Failure reported by the persistence implementation.
     type Error: std::error::Error + 'static;
 
     /// Save one complete work atomically. A key conflict returns `None` without changes.
-    fn insert(
+    fn insert_reference(
         &mut self,
         key: &CitationKey,
         work: &Bibliography,
     ) -> Result<Option<ReferenceId>, Self::Error>;
+}
+
+/// Read a complete library without a write or index maintenance capability.
+pub trait ReferenceReader {
+    /// Failure reported by the persistence implementation.
+    type Error: std::error::Error + 'static;
 
     /// Read all active references in registration order.
-    fn list(&self) -> Result<Vec<Reference>, Self::Error>;
+    fn active_references(&self) -> Result<Vec<Reference>, Self::Error>;
 }
+
+/// Convenience API for adapters supporting both operations. Application services
+/// require only the capability they use.
+pub trait ReferenceStore: ReferenceRegistration + ReferenceReader {
+    /// Atomically register a work, returning None if its key is taken.
+    fn insert(
+        &mut self,
+        key: &CitationKey,
+        work: &Bibliography,
+    ) -> Result<Option<ReferenceId>, <Self as ReferenceRegistration>::Error> {
+        self.insert_reference(key, work)
+    }
+
+    /// Read all active references in registration order.
+    fn list(&self) -> Result<Vec<Reference>, <Self as ReferenceReader>::Error> {
+        self.active_references()
+    }
+}
+
+impl<S: ReferenceRegistration + ReferenceReader> ReferenceStore for S {}
 
 /// Result of comparing the original record and replacing its bibliography.
 pub enum EditOutcome {
@@ -29,7 +55,10 @@ pub enum EditOutcome {
 }
 
 /// Persistence capability for correcting a saved work in place.
-pub trait ReferenceEditor: ReferenceStore {
+pub trait ReferenceEditor {
+    /// Failure reported by the persistence implementation.
+    type Error: std::error::Error + 'static;
+
     /// Atomically compare the full original and replace only its descriptive fields.
     fn replace(
         &mut self,
@@ -115,7 +144,7 @@ impl<S> Library<S> {
     }
 }
 
-impl<S: ReferenceStore> Library<S> {
+impl<S: ReferenceRegistration> Library<S> {
     /// Register one work without merging works by author or publication year.
     pub fn register(
         &mut self,
@@ -127,13 +156,15 @@ impl<S: ReferenceStore> Library<S> {
         }
         let key = CitationKey::new(key).ok_or(RegistrationError::InvalidCitationKey)?;
         self.0
-            .insert(&key, work)
+            .insert_reference(&key, work)
             .map_err(RegistrationError::Storage)?
             .ok_or(RegistrationError::DuplicateCitationKey)
     }
+}
 
+impl<S: ReferenceReader> Library<S> {
     /// List active works in registration order.
     pub fn list(&self) -> Result<Vec<Reference>, S::Error> {
-        self.0.list()
+        self.0.active_references()
     }
 }

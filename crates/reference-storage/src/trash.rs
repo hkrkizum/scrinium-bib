@@ -37,6 +37,8 @@ fn remove_receipts(tx: &Transaction<'_>, entries: &[TrashEntry]) -> rusqlite::Re
 }
 
 impl TrashStore for SqliteStore {
+    type Error = StorageError;
+
     fn move_to_trash(&mut self, ids: &[ReferenceId]) -> WriteResult {
         self.write_trash(|tx| {
             let mut insert = tx.prepare(

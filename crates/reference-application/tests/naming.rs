@@ -1,4 +1,6 @@
-use reference_application::{Library, ReferenceStore, RegistrationError, naming::register};
+use reference_application::{
+    Library, ReferenceReader, ReferenceRegistration, RegistrationError, naming::register,
+};
 use reference_domain::{Bibliography, CitationKey, Reference, ReferenceId, ReferenceKind};
 
 #[test]
@@ -6,10 +8,10 @@ fn registration_retries_generated_keys_only_on_conflict() -> Result<(), Box<dyn 
 {
     struct Reservations<'a>(&'a mut Vec<String>);
 
-    impl ReferenceStore for Reservations<'_> {
+    impl ReferenceRegistration for Reservations<'_> {
         type Error = std::io::Error;
 
-        fn insert(
+        fn insert_reference(
             &mut self,
             key: &CitationKey,
             _work: &Bibliography,
@@ -20,10 +22,6 @@ fn registration_retries_generated_keys_only_on_conflict() -> Result<(), Box<dyn 
                 "Group-3" => Ok(Some(ReferenceId(42))),
                 _ => Err(std::io::Error::other("insert failed")),
             }
-        }
-
-        fn list(&self) -> Result<Vec<Reference>, Self::Error> {
-            Err(std::io::Error::other("registration must use atomic insert"))
         }
     }
 
@@ -58,4 +56,19 @@ fn registration_retries_generated_keys_only_on_conflict() -> Result<(), Box<dyn 
         ["Group", "Group-2", "Group-3", "Group", "Unavailable"]
     );
     Ok(())
+}
+
+#[test]
+fn listing_needs_only_read_access() {
+    struct ReadOnly;
+
+    impl ReferenceReader for ReadOnly {
+        type Error = std::convert::Infallible;
+
+        fn active_references(&self) -> Result<Vec<Reference>, Self::Error> {
+            Ok(Vec::new())
+        }
+    }
+
+    assert_eq!(Library::new(ReadOnly).list(), Ok(Vec::new()));
 }

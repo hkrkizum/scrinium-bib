@@ -19,7 +19,8 @@ mod worksheet;
 pub use crate::appraisal::AppraisalStore;
 pub use crate::labels::{LabelError, LabelStore};
 pub use crate::library::{
-    EditError, EditOutcome, Library, ReferenceEditor, ReferenceStore, RegistrationError,
+    EditError, EditOutcome, Library, ReferenceEditor, ReferenceReader, ReferenceRegistration,
+    ReferenceStore, RegistrationError,
 };
 pub use crate::research::{ResearchError, ResearchStore};
 pub use crate::review::ReviewStore;

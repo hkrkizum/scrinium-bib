@@ -2,7 +2,7 @@ use reference_domain::ReferenceId;
 pub use reference_domain::TrashEntry;
 use thiserror::Error;
 
-use crate::library::{Library, ReferenceStore};
+use crate::library::Library;
 
 /// Post-commit result. Neither state calls for repeating the deletion.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -25,7 +25,10 @@ pub enum TrashError<E> {
 }
 
 /// Atomic changes to active works and trash entries.
-pub trait TrashStore: ReferenceStore {
+pub trait TrashStore {
+    /// Failure reported by the persistence implementation.
+    type Error: std::error::Error + 'static;
+
     /// Move active works into the trash without removing their data.
     fn move_to_trash(&mut self, ids: &[ReferenceId]) -> Result<(), TrashError<Self::Error>>;
 

@@ -1,7 +1,7 @@
 use reference_domain::{Label, LabelId, LabelKind, ReferenceId};
 use thiserror::Error;
 
-use crate::library::{Library, ReferenceStore};
+use crate::library::Library;
 
 /// Reason why a change to a tag or collection failed.
 #[derive(Debug, Error)]
@@ -24,7 +24,10 @@ pub enum LabelError<E> {
 }
 
 /// Storage operations for tags, collections and their many-to-many links.
-pub trait LabelStore: ReferenceStore {
+pub trait LabelStore {
+    /// Failure reported by the persistence implementation.
+    type Error: std::error::Error + 'static;
+
     /// Read labels in kind and name order.
     fn labels(&self) -> Result<Vec<Label>, Self::Error>;
 

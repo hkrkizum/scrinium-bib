@@ -51,6 +51,8 @@ impl SqliteStore {
 }
 
 impl LabelStore for SqliteStore {
+    type Error = StorageError;
+
     fn labels(&self) -> crate::Result<Vec<Label>> {
         read_labels(&self.db)
     }
