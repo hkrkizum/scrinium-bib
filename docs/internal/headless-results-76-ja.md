@@ -92,3 +92,26 @@ cargo nextest run -p reference-storage --stress-count 5 --success-output immedia
 | [53142275253](https://github.com/hkrkizum/scrinium-bib/actions/runs/53142275253) | Xeon 6975P-C | 0.242 ms | M01-docx |
 
 Ubuntu とランナーイメージは共通でも，CPU によって測定値が異なる。集計と回帰判定の条件に CPU 型番を追加した。各 CPU 最大 2 回で，採用に必要な 5 回に達した系列はない。手動収集をここで停止し，待機中の [5 回目](https://github.com/hkrkizum/scrinium-bib/actions/runs/53147278291)を取り消した。今後のデータは定期実行で蓄積する。S03・T01 は週次結果を確認する。実行 ID と共に [集計手順](../performance-ja.md#基準値を収集する)で `--progress` を使い，条件を満たした系列を別 PR でレビューする。
+
+### Build と Performance の依存キャッシュ
+
+[従来の Build](https://github.com/hkrkizum/scrinium-bib/actions/runs/53120925207) は `f9f48f0d-0e5ab7f0` を検索して `f9f48f0d-664bc687` を部分復元した。同じ main の Performance は `CARGO_TERM_COLOR` がなく，復元キーの環境部分が `1fd829d9` だった。Nix はどちらも復元していた。[共通設定](../../tests/ci_cache.py)と[回帰試験](../../tests/test_ci_performance.py)により，新しい両ジョブで `f9f48f0d` に揃えた。
+
+開発ブランチで追加した `reference-inference` と `reference-runtime` に合わせ，キャッシュ対象の Cargo ワークスペースが 5 から 7 に増えた。GitHub のキャッシュバージョンも `11040b1f9a74…` から `9dc40653b599…` に変わり，一度，新しい構成で Build が保存する必要がある。[開発ブランチの Build](https://github.com/hkrkizum/scrinium-bib/actions/runs/53142154097) は `35aaa48` の直近差分を対象に desktop の検査を実行し，成功後に `f9f48f0d-65c563b2` を 3,333,241,674 バイトで保存した。配布物の作成は対象外。ブランチの保存分は main に引き継がれない。
+
+| 開発ブランチでの検証 | セットアップ | ビルド準備 | 合計 |
+| --- | ---: | ---: | ---: |
+| [初回 27ef55f](https://github.com/hkrkizum/scrinium-bib/actions/runs/53139564331) | 55 秒 | 566 秒 | 621 秒 |
+| [Build 後 35aaa48](https://github.com/hkrkizum/scrinium-bib/actions/runs/53145057044) | 149 秒 | 151 秒 | 300 秒 |
+
+2 回目のログで Nix の復元と，Build の保存した Cargo キーへの完全一致（`full match: true`）を確認した。復元ステップは Nix が 35.8 秒，Cargo が 108.8 秒。準備全体の差は 321 秒（51.7%）。実行待ち時間と測定本体を除く。初回は AMD EPYC 9V45，2 回目は Intel Xeon 6975P-C なので，全差分をキャッシュの効果とは断定しない。どちらも開発ブランチの実行であり，main の基準には含めない。
+
+| ビルド対象 | 初回 | 復元後 |
+| --- | ---: | ---: |
+| デスクトップ | 316.1 秒 | 26.1 秒 |
+| CLI（release） | 57.6 秒 | 66.1 秒 |
+| 引用整形の例 | 5.6 秒 | 6.3 秒 |
+| ランタイムの試験 | 157.1 秒 | 16.1 秒 |
+| 保存層の試験 | 19.2 秒 | 9.0 秒 |
+
+復元後は GPUI，Candle，RTen の再コンパイルがログから消えた。CLI や保存層の試験では rusqlite などが再コンパイルされた。CLI は独立した release ビルドであり，追加キャッシュによる短縮時間と転送・保存の費用は未検証。Performance からの保存は引き続き無効にした。2 回目の測定は 9 ケース合格，M01-docx のメモリ増加（+2.34 MiB）が 1 件の警告，失敗 0 件で完了した。
