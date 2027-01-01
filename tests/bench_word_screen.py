@@ -232,7 +232,11 @@ def exercise(desktop, path, count, save_count, cycles, idle, allocator_control):
     root = path.parent
     sample(path, count, False)
     check_page_count(desktop.binary, path, count)
-    env = {"SCRINIUM_CONFIG_DIR": str(root / "config")}
+    trace = root / f"trace-{count}.txt"
+    env = {
+        "SCRINIUM_CONFIG_DIR": str(root / "config"),
+        "SCRINIUM_PERF_TRACE": str(trace),
+    }
     if allocator_control:
         env["GLIBC_TUNABLES"] = (
             "glibc.malloc.arena_max=2:glibc.malloc.trim_threshold=131072:"
@@ -292,6 +296,14 @@ def exercise(desktop, path, count, save_count, cycles, idle, allocator_control):
         result["after_last_idle_mib"] = end["total_mib"]
         result["after_last_idle_app_mib"] = end["app_mib"]
         result["after_last_idle_children"] = end["children"]
+        events = trace.read_text().splitlines() if trace.exists() else []
+        opened = events.count("+subscription")
+        result["resources"] = {
+            "remaining_subscriptions": (opened - events.count("-subscription"))
+            if opened >= cycles
+            else None,
+            "owned_workers_after_deadline": end["children"],
+        }
     return result
 
 
