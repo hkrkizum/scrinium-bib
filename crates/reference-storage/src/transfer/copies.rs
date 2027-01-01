@@ -1,8 +1,9 @@
 //! Proof of each PDF already copied from an unfinished source row.
 //! A total count cannot tell which attachment succeeded. Older runs without
 //! this table keep the usual requirement to provide the source PDF again.
-use super::plan::{CONFLICT, Receipts};
+use super::plan::CONFLICT;
 use crate::{Attachment, Result, attachments::CopyReceipt};
+use reference_domain::transfer::Retry;
 use rusqlite::{Connection, Transaction, params};
 
 const HELD: &str = "CREATE TABLE scrinium_import_held (
@@ -45,7 +46,7 @@ pub(super) fn read(
     db: &Connection,
     batch: i64,
     position: usize,
-    found: &mut Receipts,
+    found: &mut Retry<CopyReceipt>,
 ) -> Result<()> {
     let mut query = db.prepare_cached(
         "SELECT slot,attachment,sha256 FROM scrinium_import_copies WHERE batch=?1 AND position=?2",
@@ -53,11 +54,14 @@ pub(super) fn read(
     let mut rows = query.query(params![batch, position as i64])?;
     while let Some(row) = rows.next()? {
         let slot = row.get::<_, u32>(0)? as usize;
-        // The lineage is read newest first. Only fill absent slots.
-        found.entry((position, slot)).or_insert(CopyReceipt {
-            id: row.get(1)?,
-            sha: row.get(2)?,
-        });
+        found.inherit(
+            position,
+            slot,
+            CopyReceipt {
+                id: row.get(1)?,
+                sha: row.get(2)?,
+            },
+        );
     }
     Ok(())
 }

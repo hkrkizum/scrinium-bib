@@ -3,6 +3,7 @@
 pub mod analysis;
 pub mod appraisal;
 pub mod attachment;
+pub mod backup;
 pub mod citation_sites;
 pub mod discovery;
 pub mod field;
@@ -12,6 +13,7 @@ pub mod retention;
 pub const DEFAULT_PAGE_SIZE: u32 = 50;
 pub mod identity;
 mod kind;
+pub mod pdf_text;
 pub mod project;
 pub mod public_link;
 pub mod reconcile;

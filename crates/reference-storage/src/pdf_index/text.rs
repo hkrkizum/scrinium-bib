@@ -4,62 +4,35 @@ use std::ops::Range;
 use unicode_normalization::UnicodeNormalization;
 use unicode_segmentation::UnicodeSegmentation;
 
-fn cjk(ch: char) -> bool {
-    matches!(ch, '\u{3000}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}'
-        | '\u{ac00}'..='\u{d7af}' | '\u{f900}'..='\u{faff}' | '\u{20000}'..='\u{323af}')
-}
+use reference_domain::pdf_text::{Flow, Segment, needs_joined};
 
 fn fold(source: &str, join: bool, map: bool) -> (String, Vec<Range<usize>>) {
     let mut folded = String::new();
     let mut offsets = Vec::new();
     let mut pos = 0;
-    let mut space = None;
-    let mut newline = false;
-    let mut soft = false;
+    let mut flow = Flow::new(join);
     for cluster in source.graphemes(true) {
         let start = pos;
         pos += cluster.chars().count();
         let Some(ch) = cluster.chars().next() else {
             continue;
         };
-        if ch == '\u{c}' {
-            folded.push(ch);
-            if map {
-                offsets.push(start..pos);
+        match flow.visit(start, ch, folded.chars().next_back(), || {
+            cluster.nfkc().next()
+        }) {
+            Segment::Skip => continue,
+            Segment::Append => {}
+            Segment::RemoveHyphen => {
+                folded.pop();
+                offsets.pop();
             }
-            space = None;
-            newline = false;
-            soft = false;
-            continue;
-        }
-        if ch.is_whitespace() {
-            if !folded.is_empty() && !folded.ends_with('\u{c}') {
-                space.get_or_insert(start);
-                newline |= matches!(ch, '\n' | '\r');
-            }
-            continue;
-        }
-        if ch == '\u{ad}' {
-            soft = true;
-            continue;
-        }
-        if let Some(from) = space.take() {
-            if newline && folded.ends_with('-') && ch.is_alphabetic() {
-                if join {
-                    folded.pop();
-                    offsets.pop();
-                }
-            } else if !(newline
-                && (soft || (folded.ends_with(cjk) && cluster.nfkc().next().is_some_and(cjk))))
-            {
+            Segment::Space(from) => {
                 folded.push(' ');
                 if map {
                     offsets.push(from..start);
                 }
             }
-            newline = false;
         }
-        soft = false;
         for c in cluster.nfkc().flat_map(char::to_lowercase) {
             if map {
                 offsets.extend(std::iter::repeat_n(start..pos, c.len_utf8()));
@@ -79,7 +52,7 @@ pub(super) fn projection(page: &str) -> String {
     if text.trim().is_empty() {
         return String::new();
     }
-    if page.contains('-') && page.contains(['\n', '\r']) {
+    if needs_joined(page) {
         let joined = fold(page, true, false).0;
         if text != joined {
             text.push('\u{c}');
@@ -96,7 +69,7 @@ pub(super) fn matches(page: &str, term: &str) -> Vec<Range<usize>> {
         for (index, _) in folded.match_indices(term) {
             found.push(offsets[index].start..offsets[index + term.len() - 1].end);
         }
-        if !page.contains('-') || !page.contains(['\n', '\r']) {
+        if !needs_joined(page) {
             break;
         }
     }

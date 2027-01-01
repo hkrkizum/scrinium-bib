@@ -256,3 +256,91 @@ impl Decision {
             || (copying && self.imports_files())
     }
 }
+
+/// One decision in a continuation chain, read from the newest run first.
+#[derive(Clone, Copy, Debug)]
+pub struct RetryLine {
+    /// Original input position, unchanged by earlier partial retries.
+    pub position: usize,
+    /// The bibliography is committed but some files are outstanding.
+    pub missing: bool,
+    /// Both source identity and the reviewed version still match.
+    pub same_input: bool,
+    /// Current match for the source record.
+    pub status: Status,
+    /// Work identified in the current preview.
+    pub expected: Option<ReferenceId>,
+    /// Work identified in the recorded decision.
+    pub saved: Option<ReferenceId>,
+}
+
+/// Track which original records and file slots can safely be retried.
+pub struct Retry<T> {
+    seen: Vec<Option<bool>>,
+    has_copies: bool,
+    copies: HashMap<(usize, usize), T>,
+}
+
+impl<T> Retry<T> {
+    /// Older runs without per-file receipts can only retry from the source.
+    pub fn new(rows: usize, has_copies: bool) -> Self {
+        Self {
+            seen: vec![None; rows],
+            has_copies,
+            copies: HashMap::new(),
+        }
+    }
+
+    /// A completed row supersedes its ancestors. For incomplete rows,
+    /// consult earlier decisions only if they can supply proof of a copy.
+    pub fn needs_line(&self, position: usize) -> Option<bool> {
+        Some(match self.seen.get(position)? {
+            None => true,
+            Some(outstanding) => *outstanding && self.has_copies,
+        })
+    }
+
+    /// Return whether to read this line's receipts. Reject stale identities
+    /// and impossible histories, including a retry of a completed row.
+    pub fn observe(&mut self, line: RetryLine) -> Option<bool> {
+        if !self.needs_line(line.position)? {
+            return Some(false);
+        }
+        let slot = self.seen.get_mut(line.position)?;
+        if !line.same_input || (!line.missing && slot.is_some()) {
+            return None;
+        }
+        if line.missing
+            && (line.status != Status::Existing
+                || line.saved.is_none()
+                || line.saved != line.expected)
+        {
+            return None;
+        }
+        *slot = Some(line.missing);
+        Some(line.missing && self.has_copies)
+    }
+
+    /// Preserve the newest proof for each individual attachment slot.
+    pub fn inherit(&mut self, position: usize, slot: usize, receipt: T) {
+        if self.has_copies && self.seen.get(position) == Some(&Some(true)) {
+            self.copies.entry((position, slot)).or_insert(receipt);
+        }
+    }
+
+    /// Yield original positions in file order and whether only files remain.
+    pub fn pending(&self) -> impl Iterator<Item = (usize, bool)> + '_ {
+        self.seen
+            .iter()
+            .enumerate()
+            .filter_map(|(pos, state)| match state {
+                Some(false) => None,
+                other => Some((pos, other.is_some())),
+            })
+    }
+
+    /// Hand the inherited proofs to the approved continuation without cloning them.
+    pub fn into_receipts(self) -> HashMap<(usize, usize), T> {
+        self.copies
+    }
+}

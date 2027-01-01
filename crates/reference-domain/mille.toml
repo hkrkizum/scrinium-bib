@@ -154,3 +154,19 @@ external_allow  = []
 external_mode   = "opt-in"
 name            = "selection"
 paths           = ["src/selection.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "backup"
+paths           = ["src/backup.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "pdf_text"
+paths           = ["src/pdf_text.rs"]
