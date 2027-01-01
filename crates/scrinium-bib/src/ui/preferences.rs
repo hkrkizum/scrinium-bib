@@ -105,13 +105,13 @@ impl LibraryView {
             &self.database,
             crate::services::semantic::jobs::Change::Resume,
         );
-        self.load_projects(cx);
+        let initial = self.initial_project_load(cx);
         let migrated = config::migrate(&self.database);
         if config::remember(&self.database).is_err() || migrated.is_err() {
             warn(window, cx);
         }
         backups::start(self.database.clone(), window, cx);
-        self.start_exports(window, cx);
+        self.start_exports(initial, window, cx);
     }
 
     pub(crate) fn apply_preferences(

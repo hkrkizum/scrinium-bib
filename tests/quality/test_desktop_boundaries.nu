@@ -242,6 +242,8 @@ def ui-boundaries []: nothing -> nothing {
         for effect in [
             'paper_changed('
             'attachment_changed('
+            '::after_edit('
+            'updates::refresh('
             'run_with_index('
             'Change::Import('
             'Change::Attachment('

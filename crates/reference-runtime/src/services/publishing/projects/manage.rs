@@ -1,6 +1,10 @@
 //! A review is valid for one project revision and one exact output.
 use super::super::destination::EXTERNAL;
 use super::*;
+use crate::{
+    config::changes::Batch,
+    contracts::{PublicationChange, Update},
+};
 
 /// Requested membership change in the displayed project.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,24 +96,68 @@ fn excerpts(old: &str, new: &str) -> (String, String) {
     (excerpt(old), excerpt(new))
 }
 
-impl Store {
-    pub(super) fn after_edit(&self, id: ReferenceId) -> Outcome<(Catalog, Vec<String>)> {
-        let mut pending = Vec::new();
-        let catalog = self.load()?;
-        if catalog.projects.is_empty() {
-            return Ok((catalog, pending));
+impl Registry {
+    /// Check each affected project once, even when several members changed.
+    pub(crate) fn refresh_projects(
+        &self,
+        batch: &Batch,
+    ) -> Outcome<Vec<Update<Project, &'static str>>> {
+        if !batch.all && batch.papers.is_empty() {
+            return Ok(Vec::new());
         }
-        for p in catalog
-            .projects
-            .iter()
-            .filter(|p| !p.is_manuscript() && p.stage != Stage::Archived && p.ids.contains(&id))
-        {
-            match self.preview(p, Change::Refresh) {
-                Ok(review) if !review.changed() => {}
-                Ok(review) if p.auto && self.apply(&review).is_ok() => {}
-                _ => pending.push(p.name.clone()),
+        let store = Store {
+            registry: self.clone(),
+        };
+        let mut catalog = store.load()?;
+        let mut checked = Vec::new();
+        for project in std::mem::take(&mut catalog.projects) {
+            if project.is_manuscript()
+                || project.stage == Stage::Archived
+                || project.ids.is_empty()
+                || (!batch.all && !project.ids.iter().any(|id| batch.papers.contains(id)))
+            {
+                continue;
             }
+            let result = if catalog.waiting(&project.name) {
+                Err("repair36-waiting")
+            } else {
+                store.refresh(&project)
+            };
+            checked.push(Update {
+                target: project,
+                result,
+            });
         }
+        Ok(checked)
+    }
+}
+
+impl Store {
+    fn refresh(&self, project: &Project) -> Outcome<PublicationChange> {
+        let review = self.preview(project, Change::Refresh)?;
+        if !review.changed() {
+            return Ok(PublicationChange::Unchanged);
+        }
+        if !project.auto {
+            return Ok(PublicationChange::NeedsReview);
+        }
+        // Recheck the exact revision, including consent and the external file.
+        self.apply(&review)?;
+        Ok(PublicationChange::Updated)
+    }
+
+    pub(super) fn after_edit(&self, id: ReferenceId) -> Outcome<(Catalog, Vec<String>)> {
+        let batch = Batch {
+            papers: [id].into(),
+            ..Batch::default()
+        };
+        let pending = self
+            .registry
+            .refresh_projects(&batch)?
+            .into_iter()
+            .filter(Update::needs_attention)
+            .map(|row| row.target.name)
+            .collect();
         Ok((self.load()?, pending))
     }
 

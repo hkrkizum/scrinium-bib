@@ -1,6 +1,95 @@
 use super::*;
 
 #[test]
+fn a_passive_reload_preserves_submission_inputs_only_for_the_reviewed_revision()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("projects.sqlite3");
+    crate::ui::document_samples::seed(&db)?;
+    let catalog = store::create(
+        &db,
+        "Paper",
+        &dir.path().join("paper.json"),
+        Format::CslJson,
+    )?;
+    let before = catalog.active().ok_or("missing project")?.clone();
+    let review = store::preview(&db, &before, store::Change::Add(vec![ReferenceId(1)]))?;
+    let submission = Submission {
+        chapters: vec![dir.path().join("chapter.qmd")],
+        filename: "submission.zip".into(),
+        ..Default::default()
+    };
+    let mut writing = Writing {
+        catalog,
+        showing: Some(before.name.clone()),
+        review: Some((review, Some(submission))),
+        stale: vec!["old-key".into()],
+        message: Some("project-key"),
+        reload_due: true,
+        ..Default::default()
+    };
+    assert!(writing.take_reload());
+    let other = store::create(
+        &db,
+        "Other",
+        &dir.path().join("other.json"),
+        Format::CslJson,
+    )?;
+    writing.reloaded(other);
+    let (review, inputs) = writing.review.as_ref().ok_or("lost review")?;
+    let inputs = inputs.as_ref().ok_or("lost submission")?;
+    assert_eq!(review.before, before);
+    assert_eq!(writing.stale, ["old-key"]);
+    assert_eq!(writing.message, Some("project-key"));
+    assert_eq!(inputs.filename, "submission.zip");
+    assert_eq!(inputs.chapters, [dir.path().join("chapter.qmd")]);
+    let revised = store::configure(&db, &before, store::Setting::Auto(true))?;
+    writing.reloaded(revised);
+    assert!(writing.review.is_none());
+    assert!(writing.stale.is_empty());
+    assert!(writing.message.is_none());
+    Ok(())
+}
+
+#[test]
+fn a_project_reload_requested_during_publication_runs_once_when_idle() {
+    let mut writing = Writing {
+        pending: 2,
+        reload_due: true,
+        ..Default::default()
+    };
+    assert!(!writing.take_reload());
+    writing.pending = 0;
+    writing.changing = true;
+    assert!(!writing.take_reload());
+    writing.changing = false;
+    assert!(writing.take_reload());
+    assert!(!writing.take_reload());
+}
+
+#[test]
+fn refresh_receipts_only_clear_the_checked_project() -> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("projects.sqlite3");
+    crate::ui::document_samples::seed(&db)?;
+    let path = dir.path().join("refs.json");
+    let catalog = store::create(&db, "Paper", &path, Format::CslJson)?;
+    let mut writing = Writing {
+        catalog,
+        waiting: vec!["Other".into()],
+        ..Default::default()
+    };
+    let path = path.canonicalize()?;
+    assert!(!writing.project_checked(&dir.path().join("ordinary.json"), true));
+    assert!(writing.project_checked(&path, true));
+    assert!(writing.project_checked(&path, true));
+    assert_eq!(writing.waiting, ["Other", "Paper"]);
+    assert!(writing.project_checked(&path, false));
+    assert_eq!(writing.waiting, ["Other"]);
+    Ok(())
+}
+
+#[test]
 fn context_copy_follows_the_clicked_work_and_suppresses_late_results() {
     let mut copies = style_clipboard::Copies::default();
     let selected = [ReferenceId(3)];

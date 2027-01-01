@@ -152,46 +152,6 @@ impl LibraryView {
         )
     }
 
-    pub(crate) fn project_edited(&mut self, id: ReferenceId, cx: &mut Context<Self>) {
-        if !self
-            .writing
-            .catalog
-            .projects
-            .iter()
-            .any(|p| p.ids.contains(&id))
-        {
-            return;
-        }
-        let db = self.database.clone();
-        let job = cx.background_spawn(async move { store::after_edit(&db, id) });
-        cx.spawn(async move |view, cx| {
-            let result = job.await;
-            // A closed window cannot present an update notice.
-            let _ = view.update(cx, |this, cx| {
-                match result {
-                    Ok((_, waiting)) => {
-                        this.writing.waiting.retain(|name| {
-                            !this
-                                .writing
-                                .catalog
-                                .projects
-                                .iter()
-                                .any(|p| p.name == *name && p.ids.contains(&id))
-                        });
-                        if !waiting.is_empty() {
-                            this.results.notice = Some("project-pending");
-                        }
-                        this.writing.waiting.extend(waiting);
-                    }
-                    Err(key) => this.results.notice = Some(key),
-                }
-                this.load_projects(cx);
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     pub(super) fn action_on_project(&mut self, action: Action, cx: &mut Context<Self>) {
         self.update_project(action, None, cx);
     }
@@ -267,6 +227,7 @@ impl LibraryView {
                 if visible && w.review.is_none() {
                     this.check_project_keys(cx);
                 }
+                this.reload_projects_if_idle(cx);
                 cx.notify();
             });
             if repaired && let Some((handle, inputs)) = returning {

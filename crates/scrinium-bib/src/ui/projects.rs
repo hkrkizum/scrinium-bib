@@ -46,6 +46,7 @@ pub(super) struct Writing {
     error: Option<&'static str>,
     changing: bool,
     pending: usize,
+    reload_due: bool,
     showing: Option<String>,
     review: Option<(store::Review, Option<Submission>)>,
     waiting: Vec<String>,
@@ -60,6 +61,22 @@ impl Writing {
         self.changing || self.pending > 0
     }
 
+    fn take_reload(&mut self) -> bool {
+        !self.busy() && std::mem::take(&mut self.reload_due)
+    }
+
+    // A partial batch says nothing about pending reviews in other projects.
+    pub(super) fn project_checked(&mut self, path: &Path, pending: bool) -> bool {
+        let Some(project) = self.catalog.projects.iter().find(|p| p.path == path) else {
+            return false;
+        };
+        self.waiting.retain(|name| name != &project.name);
+        if pending {
+            self.waiting.push(project.name.clone());
+        }
+        true
+    }
+
     fn accept(&mut self, catalog: store::Catalog) {
         self.review = None;
         self.message = None;
@@ -67,6 +84,25 @@ impl Writing {
         self.check_keys = None;
         self.catalog = catalog;
         self.error = None;
+    }
+
+    fn reloaded(&mut self, catalog: store::Catalog) {
+        // A background check may finish while the user reviews another project.
+        // Keep that review and its submission inputs together for this revision.
+        let review = self
+            .review
+            .take()
+            .filter(|(review, _)| catalog.projects.contains(&review.before));
+        if self
+            .displayed()
+            .is_some_and(|old| catalog.projects.contains(old))
+        {
+            self.catalog = catalog;
+            self.error = None;
+        } else {
+            self.accept(catalog);
+        }
+        self.review = review;
     }
 }
 
@@ -84,13 +120,33 @@ impl LibraryView {
     }
 
     pub(super) fn load_projects(&mut self, cx: &mut Context<Self>) {
-        self.change_project(None, true, cx);
+        self.writing.reload_due = true;
+        self.reload_projects_if_idle(cx);
+    }
+
+    pub(super) fn initial_project_load(&mut self, cx: &mut Context<Self>) -> gpui::Task<()> {
+        self.project_task(None, true, cx)
+    }
+
+    fn reload_projects_if_idle(&mut self, cx: &mut Context<Self>) {
+        if self.writing.take_reload() {
+            self.change_project(None, true, cx);
+        }
     }
 
     fn change_project(&mut self, name: Option<String>, reload: bool, cx: &mut Context<Self>) {
         if self.writing.busy() {
             return;
         }
+        self.project_task(name, reload, cx).detach();
+    }
+
+    fn project_task(
+        &mut self,
+        name: Option<String>,
+        reload: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Task<()> {
         self.writing.changing = true;
         let db = self.database.clone();
         let job = cx.background_spawn(async move {
@@ -100,28 +156,27 @@ impl LibraryView {
                 store::select(&db, name.as_deref())
             }
         });
+        cx.notify();
         cx.spawn(async move |view, cx| {
             let result = job.await;
             // A closed library must not apply the result to the next library.
             let _ = view.update(cx, |this, cx| {
                 this.writing.changing = false;
                 match result {
+                    Ok(catalog) if reload => this.writing.reloaded(catalog),
                     Ok(catalog) => {
                         this.writing.accept(catalog);
-                        if !reload {
-                            this.results.notice = Some("project-switched");
-                        }
+                        this.results.notice = Some("project-switched");
                     }
                     Err(key) => {
                         this.writing.error = Some(key);
                         this.results.notice = Some(key);
                     }
                 }
+                this.reload_projects_if_idle(cx);
                 cx.notify();
             });
         })
-        .detach();
-        cx.notify();
     }
 
     /// Return false only in explicit clipboard-only mode. A failed project
@@ -228,6 +283,7 @@ impl LibraryView {
             // Obsolete feedback must not replace a newer action's notice.
             Err(_) => {}
         }
+        self.reload_projects_if_idle(cx);
         cx.notify();
     }
 

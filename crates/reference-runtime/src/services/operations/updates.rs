@@ -5,6 +5,7 @@ use crate::{
 };
 pub use reference_services::publication::Change;
 use reference_services::publication::{Update, update_all};
+use reference_storage::LibraryFile;
 use std::{
     io,
     path::{Path, PathBuf},
@@ -35,7 +36,7 @@ impl Problem {
     fn classify(reason: &'static str) -> Self {
         match reason {
             "sync-external" => Self::ExternalEdit,
-            "sync-source" => Self::Source,
+            "sync-source" | "project-key" => Self::Source,
             "sync-library" => Self::Library,
             "repair36-waiting" => Self::Interrupted,
             "quarto-write" => Self::Write,
@@ -44,13 +45,39 @@ impl Problem {
     }
 }
 
-/// Failure to enumerate outputs is distinct from per-file errors.
-pub type Report = Result<Vec<Update<PathBuf, Problem>>, Problem>;
+/// The outcome for one canonical link or project bibliography path.
+pub type Receipt = Update<PathBuf, Problem>;
 
-/// Check only affected links and never grant permission to replace changed keys.
+/// Failure to enumerate outputs is distinct from per-file errors.
+pub type Report = Result<Vec<Receipt>, Problem>;
+
+/// Check affected links and project bibliographies without authorizing key changes.
+/// An enumeration failure means the complete report is unavailable. AutoRefresh
+/// also delivers the individual receipts for destinations it could enumerate.
 pub fn refresh(path: &Path, batch: &Batch) -> Report {
-    let registry = Registry::local(path).map_err(Problem::classify)?;
-    apply(&registry, batch)
+    let (rows, problem) = check(path, batch);
+    problem.map_or(Ok(rows), Err)
+}
+
+fn check(path: &Path, batch: &Batch) -> (Vec<Receipt>, Option<Problem>) {
+    let registry = match Registry::local(path) {
+        Ok(registry) => registry,
+        Err(reason) => return (Vec::new(), Some(Problem::classify(reason))),
+    };
+    // Attempt both enumerations. Each write still checks ownership against
+    // both stores and fails closed when the other store cannot be verified.
+    let (mut rows, mut problem) = match apply(&registry, batch) {
+        Ok(rows) => (rows, None),
+        Err(problem) => (Vec::new(), Some(problem)),
+    };
+    match registry.refresh_projects(batch) {
+        Ok(projects) => rows.extend(projects.into_iter().map(|update| Receipt {
+            target: update.target.path,
+            result: update.result.map_err(Problem::classify),
+        })),
+        Err(reason) => problem = Some(Problem::classify(reason)),
+    }
+    (rows, problem)
 }
 
 fn apply(registry: &Registry, batch: &Batch) -> Report {
@@ -84,13 +111,26 @@ pub struct AutoRefresh {
 impl AutoRefresh {
     /// Catch up at startup, then group bursts in a fixed 650 ms window.
     /// The observer runs off the UI thread and must not block on the UI.
+    /// If one catalog cannot be listed, report that failure and any receipts
+    /// obtained from the other catalog separately.
     pub fn start(
         path: &Path,
         mut observe: impl FnMut(Report) + Send + 'static,
     ) -> io::Result<Self> {
+        let file = LibraryFile::capture(path)?;
         let db = path.to_owned();
         Self::listen(path, Duration::from_millis(650), move |batch| {
-            observe(refresh(&db, &batch));
+            if LibraryFile::capture(&db).as_ref().ok() != Some(&file) {
+                observe(Err(Problem::Library));
+                return;
+            }
+            let (rows, problem) = check(&db, &batch);
+            if let Some(error) = problem {
+                observe(Err(error));
+            }
+            if !rows.is_empty() || problem.is_none() {
+                observe(Ok(rows));
+            }
         })
     }
 

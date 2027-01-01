@@ -889,9 +889,6 @@ impl LibraryView {
     }
 
     fn handle(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
-        if let Event::Edited(Ok(id)) = &event {
-            self.project_edited(*id, cx);
-        }
         let resume = self.finished_save(&event);
         match event {
             Event::Registered(Ok(id)) | Event::Edited(Ok(id)) => {
