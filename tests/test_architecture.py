@@ -260,12 +260,50 @@ class Architecture(unittest.TestCase):
 
 
 class HeadlessServices(unittest.TestCase):
+    def test_every_runtime_service_is_checked_for_cycles(self):
+        config = tomllib.loads(Path("bylaw-runtime.toml").read_text())
+        services = Path("crates/reference-runtime/src/services")
+        expected = {
+            "reference_runtime::services::" + file.stem + "::**"
+            for file in services.glob("*.rs")
+            if file.stem != "mod"
+        }
+        rule = next(r for r in config["rule"] if r["id"] == "service-cycles")
+        self.assertEqual(rule["kind"], "no-cycles")
+        self.assertEqual(rule["scope"], "actual")
+        checked = {s["selector"] for s in rule["slices"]}
+        self.assertEqual(set(rule["within"]), checked)
+        self.assertEqual(
+            expected,
+            {
+                module
+                for key in checked
+                for module in config["selectors"][key]["modules"]
+            },
+        )
+
     def test_ports_only_and_no_private_desktop_services(self):
         def deps(name):
-            return set(
-                tomllib.loads(Path(f"crates/{name}/Cargo.toml").read_text())[
-                    "dependencies"
-                ]
+            package = tomllib.loads(Path(f"crates/{name}/Cargo.toml").read_text())
+            return {
+                spec.get("package", key) if isinstance(spec, dict) else key
+                for section in [package, *package.get("target", {}).values()]
+                for key, spec in section.get("dependencies", {}).items()
+            }
+
+        pending = ["reference-runtime", "reference-services"]
+        visited = set()
+        while pending:
+            name = pending.pop()
+            if name in visited:
+                continue
+            visited.add(name)
+            direct = deps(name)
+            self.assertFalse(
+                {"gpui", "gpui_platform", "gpui-kit", "scrinium-bib"} & direct, name
+            )
+            pending.extend(
+                dep for dep in direct if (Path("crates") / dep / "Cargo.toml").exists()
             )
 
         self.assertFalse(Path("crates/scrinium-bib/src/services").exists())

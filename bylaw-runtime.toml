@@ -85,3 +85,139 @@ selector = "localization"
 [[rule.slices]]
 name     = "policy"
 selector = "policy"
+
+[selectors.backups]
+modules = ["reference_runtime::services::backups::**"]
+
+[selectors.batch]
+modules = ["reference_runtime::services::batch::**"]
+
+[selectors.child]
+modules = ["reference_runtime::services::child::**"]
+
+[selectors.committed]
+modules = ["reference_runtime::services::committed::**"]
+
+[selectors.imports]
+modules = ["reference_runtime::services::imports::**"]
+
+[selectors.operations]
+modules = ["reference_runtime::services::operations::**"]
+
+[selectors.papers]
+modules = ["reference_runtime::services::papers::**"]
+
+[selectors.publishing]
+modules = ["reference_runtime::services::publishing::**"]
+
+[selectors.renderer]
+modules = ["reference_runtime::services::renderer::**"]
+
+[selectors.research]
+modules = ["reference_runtime::services::research::**"]
+
+[selectors.samples]
+modules = ["reference_runtime::services::samples::**"]
+
+[selectors.semantic]
+modules = ["reference_runtime::services::semantic::**"]
+
+[selectors.snapshot]
+modules = ["reference_runtime::services::snapshot::**"]
+
+[selectors.word_documents]
+modules = ["reference_runtime::services::word_documents::**"]
+
+[selectors.word_pages]
+modules = ["reference_runtime::services::word_pages::**"]
+
+[selectors.worker]
+modules = ["reference_runtime::services::worker::**"]
+
+[[rule]]
+grouping = "slices"
+id = "service-cycles"
+kind = "no-cycles"
+scope = "actual"
+within = [
+  "backups",
+  "batch",
+  "child",
+  "committed",
+  "imports",
+  "operations",
+  "papers",
+  "publishing",
+  "renderer",
+  "research",
+  "samples",
+  "semantic",
+  "snapshot",
+  "word_documents",
+  "word_pages",
+  "worker",
+]
+
+[[rule.slices]]
+name     = "backups"
+selector = "backups"
+
+[[rule.slices]]
+name     = "batch"
+selector = "batch"
+
+[[rule.slices]]
+name     = "child"
+selector = "child"
+
+[[rule.slices]]
+name     = "committed"
+selector = "committed"
+
+[[rule.slices]]
+name     = "imports"
+selector = "imports"
+
+[[rule.slices]]
+name     = "operations"
+selector = "operations"
+
+[[rule.slices]]
+name     = "papers"
+selector = "papers"
+
+[[rule.slices]]
+name     = "publishing"
+selector = "publishing"
+
+[[rule.slices]]
+name     = "renderer"
+selector = "renderer"
+
+[[rule.slices]]
+name     = "research"
+selector = "research"
+
+[[rule.slices]]
+name     = "samples"
+selector = "samples"
+
+[[rule.slices]]
+name     = "semantic"
+selector = "semantic"
+
+[[rule.slices]]
+name     = "snapshot"
+selector = "snapshot"
+
+[[rule.slices]]
+name     = "word_documents"
+selector = "word_documents"
+
+[[rule.slices]]
+name     = "word_pages"
+selector = "word_pages"
+
+[[rule.slices]]
+name     = "worker"
+selector = "worker"
