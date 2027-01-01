@@ -92,7 +92,7 @@ def main []: nothing -> nothing {
         sha: ('' | fill -c a -w 64)
         run: '31'
         attempt: '2'
-        policy: (open qa/policy.toml)
+        policy: (open qa/policy.toml | upsert ci.enable_fast true)
     }
     let fast_ids = required $context.policy fast
     let all_ids = required $context.policy full
@@ -100,6 +100,12 @@ def main []: nothing -> nothing {
     assert (($all_ids | length) > ($fast_ids | length))
     let fast = fixture fast $fast_ids
     let full = fixture full $all_ids
+    for disabled in [false 'true' 1 null] {
+        let invalid = $context | update policy.ci.enable_fast $disabled
+        assert error { aggregate $fast $invalid }
+    }
+    assert error { aggregate $fast ($context | reject policy.ci.enable_fast) }
+    assert error { aggregate $fast ($context | update policy.ci.default fast) }
     assert equal (aggregate $fast $context).scope fast
     assert equal (aggregate ($fast | reject changes.outputs.source) $context).scope fast
     assert error { aggregate ($fast | reject checks) $context }

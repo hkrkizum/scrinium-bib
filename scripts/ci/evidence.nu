@@ -53,6 +53,9 @@ export def aggregate [needs: record, context: record]: nothing -> record {
     let dispatch = $context.event == workflow_dispatch
     let tag = $context.event == push and ($context.ref | str starts-with 'refs/tags/v')
     let fast = $plan.scope == fast
+    if $fast and ($context.policy.ci.default != full or $context.policy.ci.enable_fast? != true) {
+        error make --unspanned 'Fast is disabled or the placement policy is invalid'
+    }
     if $fast and $context.event != pull_request and not ($context.event == push and $context.ref == refs/heads/main) {
         error make --unspanned 'Fast is unavailable for this event'
     }
