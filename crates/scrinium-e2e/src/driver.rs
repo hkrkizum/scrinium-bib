@@ -200,14 +200,54 @@ impl Desktop {
         existing: Option<&Path>,
         body: impl FnOnce(&Self) -> Result<T>,
     ) -> Result<T> {
+        self.start_with_env(existing, &[], body)
+    }
+    /// Launch a suite-specific configuration without changing global state.
+    pub fn start_with_env<T>(
+        &self,
+        existing: Option<&Path>,
+        overrides: &[(&str, &str)],
+        body: impl FnOnce(&Self) -> Result<T>,
+    ) -> Result<T> {
+        self.launch(existing, &self.db, overrides, body)
+    }
+    /// Create a library in a dedicated subdirectory of the profile.
+    pub fn create_at<T>(
+        &self,
+        db: &Path,
+        overrides: &[(&str, &str)],
+        body: impl FnOnce(&Self) -> Result<T>,
+    ) -> Result<T> {
+        if db.is_symlink()
+            || !db
+                .parent()
+                .ok_or("no parent")?
+                .canonicalize()?
+                .starts_with(self.home())
+        {
+            return Err("external database".into());
+        }
+        self.launch(None, db, overrides, body)
+    }
+    fn launch<T>(
+        &self,
+        existing: Option<&Path>,
+        db: &Path,
+        overrides: &[(&str, &str)],
+        body: impl FnOnce(&Self) -> Result<T>,
+    ) -> Result<T> {
         if self.app.borrow().is_some() {
             return Err("nested application session".into());
         }
         let mut cmd = self.command(&self.binary);
+        self.profile.override_app(&mut cmd, overrides)?;
         if let Some(db) = existing {
+            if !db.canonicalize()?.starts_with(self.home()) {
+                return Err("external database".into());
+            }
             cmd.arg("--open-existing").arg(db);
         } else {
-            cmd.arg(&self.db);
+            cmd.arg(db);
         }
         let log = File::options()
             .create(true)
@@ -332,6 +372,74 @@ impl Desktop {
     pub fn right_click(&self, x: i32, y: i32) -> Result {
         self.button(x, y, "3")
     }
+    /// Wait for the same enabled control in two consecutive frames.
+    pub fn wait_stable<T: Eq>(
+        &self,
+        label: &str,
+        mut read: impl FnMut() -> Result<Option<T>>,
+    ) -> Result {
+        let mut last = None;
+        self.wait(label, || Ok(stable(&mut last, read()?)))
+    }
+    /// Wait for the requested clipboard text.
+    pub fn copied(&self, label: &str, value: &str) -> Result {
+        self.wait(label, || Ok(self.clipboard()? == value))
+    }
+    /// Wait until foreground ink appears in the rectangle.
+    pub fn ink(&self, label: &str, x: i32, y: i32, w: usize, h: usize) -> Result {
+        self.wait(label, || self.dark(x, y, w, h, 100))
+    }
+    /// Sample the part of the toolbar unaffected by its label.
+    pub fn toolbar_background(&self) -> Result<Vec<u8>> {
+        self.pixels(10, 6, 3, 3)
+    }
+    /// Open settings in the library.
+    pub fn open_settings(&self) -> Result {
+        self.click(1520, 31)
+    }
+    /// Open style manager from the library.
+    pub fn open_style_manager(&self) -> Result {
+        self.click(1386, 31)
+    }
+    /// Launch the preview and verify that a distinct window gains focus.
+    pub fn open_manuscript_preview(&self, library: &str) -> Result {
+        self.wait("menu closed", || Ok(!self.varied(1180, 179, 33, 16)?))?;
+        self.click(1250, 30)?;
+        self.wait("manuscript menu", || self.varied(1180, 179, 33, 16))?;
+        self.click(1290, 185)?;
+        self.wait("preview window", || Ok(self.window()? != library))
+    }
+    /// Detect red error text without assuming a particular font.
+    pub fn error_visible(&self, x: i32, y: i32, w: usize, h: usize) -> Result<bool> {
+        Ok(self
+            .pixels(x, y, w, h)?
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .any(|p| p[0].saturating_sub(p[2]) > 90))
+    }
+    /// Shift-click and release the modifier even on a failed click.
+    pub fn shift_click(&self, x: i32, y: i32) -> Result {
+        self.xdo(&["keydown", "Shift_L"])?;
+        self.click(x, y)
+            .and(self.xdo(&["keyup", "Shift_L"]).map(|_| ()))
+    }
+    /// Drag horizontally in the focused window.
+    pub fn drag(&self, x1: i32, x2: i32, y: i32) -> Result {
+        let window = self.window()?;
+        let point = |x: i32| {
+            self.xdo(&[
+                "mousemove",
+                "--window",
+                &window,
+                &x.to_string(),
+                &y.to_string(),
+            ])
+        };
+        point(x1)?;
+        self.xdo(&["mousedown", "1"])?;
+        point(x2).and(self.xdo(&["mouseup", "1"])).map(|_| ())
+    }
     /// Set a sentinel or fixture value. Keep xclip in foreground mode.
     pub fn copy(&self, value: &str) -> Result {
         self.clip.take();
@@ -385,6 +493,13 @@ impl Desktop {
         eprintln!("cleanup_ms={}", start.elapsed().as_millis());
         Ok(())
     }
+}
+
+/// A transient or missing frame must not complete a wait.
+pub fn stable<T: Eq>(previous: &mut Option<T>, next: Option<T>) -> bool {
+    let same = next.is_some() && *previous == next;
+    *previous = next;
+    same
 }
 
 #[derive(Debug, PartialEq, Eq)]

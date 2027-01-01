@@ -24,6 +24,30 @@ impl Profile {
     pub fn root(&self) -> &Path {
         self.0.path()
     }
+    /// Restrict fixture settings to the private home, including missing paths.
+    pub fn override_app(&self, cmd: &mut Command, overrides: &[(&str, &str)]) -> Result {
+        for &(key, value) in overrides {
+            match key {
+                "SCRINIUM_CONFIG_DIR" => {
+                    let suffix = Path::new(value).strip_prefix(self.root())?;
+                    let mut path = self.root().to_path_buf();
+                    for part in suffix.components() {
+                        if !matches!(part, std::path::Component::Normal(_)) {
+                            return Err("invalid config path".into());
+                        }
+                        path.push(part);
+                        if path.is_symlink() {
+                            return Err("config symlink".into());
+                        }
+                    }
+                }
+                "SCRINIUM_TEST_NO_WATCH" if value == "1" => (),
+                _ => return Err(format!("unapproved override {key}").into()),
+            }
+            cmd.env(key, value);
+        }
+        Ok(())
+    }
     /// Only carry the dependencies of the pinned runtime into a child.
     pub fn command(&self, program: impl AsRef<OsStr>) -> Command {
         let root = self.root();
