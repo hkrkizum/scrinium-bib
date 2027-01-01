@@ -385,6 +385,8 @@ with-env {SCRINIUM_TEST_LOOKUP: "1"} {
 
 ## 性能とリソースの寿命を検査する
 
+公開結果の解釈，メモリ増加の切り分け，基準値の収集は[パフォーマンス測定ガイド](performance-ja.md)にまとめています。
+
 Linux のデスクトップ用 Nix シェルを使います。日本語フォント，Xvfb，ソフトウェア描画の設定は画面 E2E と共通です。割当て検査は Linux の glibc と C コンパイラを使います。作業中の文書や学習済みモデルは不要です。比較するときは別のビルドやベンチマークを止めてください。
 
 | コマンド | 確認する範囲 |
@@ -392,6 +394,7 @@ Linux のデスクトップ用 Nix シェルを使います。日本語フォン
 | `mise run perf:quick` | 設定，研究プロジェクト，PDF を各 4 回操作。PR と main の短い検査 |
 | `mise run perf:lifecycle` | 同じ短縮試験をローカルで再現。専用ワーカーと購読の解放を確認 |
 | `mise run perf:memory` | 上記 3 画面と文献編集・取込，DOCX，ODT を各 16 回。最後に各 60 秒待機 |
+| `mise run perf:manuscripts` | 同じプロセスで異なる 5 原稿の比較画面を開き，個別の表示内容と解放を照合 |
 | `mise run perf:standard` | memory，検索，画面応答，引用整形，PDF 分析，推論制御 |
 | `mise run perf:allocation` | 合成文献 1,000 件の CLI 子プロセスで累積・最大・終了時の割当てを比較 |
 | `mise run perf:stress` | 取込中断，復元，詳細・偏りデータ，ワーカー停止からの回復 |

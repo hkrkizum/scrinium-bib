@@ -2,6 +2,8 @@
 
 [開発者向けの実行手順](../development-ja.md#性能とリソースの寿命を検査する) · [試験の入口](../../tests/performance/run.py) · [シナリオ](../../tests/performance/scenarios.py) · [判定](../../tests/performance/metrics.py)
 
+[パフォーマンス測定ガイド](../performance-ja.md)に，GitHub Actions の見方，常駐メモリの切り分け，実行 ID から比較基準の候補を作る手順をまとめた。
+
 ## 何を測定するか
 
 合成データを使用し，ビルド終了後に一度に 1 ケースを測定する。通常の画面 E2E の並列設定は変えない。Linux の GUI 試験は個別の一時 HOME と DB，1,602 × 911 の Xvfb，ソフトウェア描画を使う。画面の応答時間は入力と検出までの時間を含む上限値である。

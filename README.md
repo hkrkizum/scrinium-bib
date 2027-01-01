@@ -89,6 +89,8 @@ Word・Writer の標準では `[[cite:ID--青木2024]]` の形で貼り付けま
 
 ## 開発と貢献
 
+[パフォーマンス測定ガイド](docs/performance-ja.md)では，[GitHub Actions の公開結果](https://github.com/hkrkizum/scrinium-bib/actions/workflows/performance.yml)の読み方，検索速度の比較，画面を閉じた後のメモリ使用量の調べ方を説明しています。
+
 [開発者マニュアル](docs/development-ja.md) に，Rust の開発環境，ビルド，テスト，プルリクエストの手順をまとめています。文献の登録や研究の操作は，[画面を起動せずに検査](docs/development-ja.md#画面を使わずにサービスを検査する)できます。
 
 修正や機能追加は作業ブランチから提案してください。不具合の報告には OS，アプリのバージョン，再現手順を添え，研究データや個人情報は取り除いてください。

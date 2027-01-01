@@ -77,6 +77,25 @@ class Documentation(unittest.TestCase):
                 with self.subTest(file=path.relative_to(ROOT), line=line, ref=ref):
                     check_link(path, ref, pages)
 
+    def test_performance_procedure_is_discoverable(self):
+        for page in (ROOT / "AGENTS.md", DOCS / "performance-ja.md"):
+            text = page.read_text(encoding="utf-8")
+            for item in (
+                "perf:manuscripts",
+                "perf:standard",
+                "perf:weekly",
+                "PERF_RESULT",
+                "baselines.json",
+            ):
+                with self.subTest(page=page, item=item):
+                    self.assertIn(item, text)
+        for page in (
+            ROOT / "README.md",
+            DOCS / "README.md",
+            DOCS / "development-ja.md",
+        ):
+            self.assertIn("performance-ja.md", page.read_text(encoding="utf-8"))
+
     def test_first_citation(self):
         guide = (DOCS / "getting-started-ja.md").read_text(encoding="utf-8")
         example = DOCS / "examples"

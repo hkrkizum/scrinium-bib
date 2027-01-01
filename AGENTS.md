@@ -47,3 +47,10 @@
   - `mise run QA` でフォーマットとリントを検査する。ドキュメントのみの変更ではこの検査でよい。
   - 実装を変更した場合は `mise run test` で本体のテストも実行する。ローカルのサービスや推論の変更は `mise run runtime:check`，デスクトップ版の変更は `mise run library:check` で検査する。
   - 大幅な変更時には [CI と同じ検査](docs/development-ja.md#変更を提出する) を実行する。デスクトップ用シェルで `mise run QA-full`，`mise run compare:check`，`mise run library:check`，`mise run library:e2e` を順に実行すること。`QA-full` は `architecture:check` と `runtime:check` を含む。
+
+## パフォーマンス測定と回帰判定
+
+- [手順と判定方法](docs/performance-ja.md)と[測定仕様](docs/internal/performance-qa-ja.md)を参照する。最初に正しい件数，順序，出力，資源の解放を検査する。計測中は他のビルドや性能試験を止め，同じビルド設定，入力，seed，反復回数，表示環境で比較する。
+- 画面変更は `mise run perf:quick`，検索・研究・画面の寿命は `mise run perf:standard`，原稿の同時利用は `mise run perf:manuscripts` を使う。復旧，10 万件の負荷，長時間の推移は `mise run perf:weekly` で調べる。実モデルの疎通は `mise run library:verify-model` で別に確認する。
+- GitHub Actions の Performance から実行 URL，コミット，`PERF_RESULT` の条件，中央値，p95，件数，未実施項目を残す。公開 main の同一条件で 5 回以上の正常な実行を集め，`python3 -B tests/performance/collect.py` に実行 ID を渡して候補を作る。[baselines.json](tests/performance/baselines.json) は出典を確認し，PR でレビューする。開発ブランチや手元の単発測定を混ぜず，基準を自動更新しない。
+- 短縮試験，欠測，`not_comparable` を速度やメモリの合格根拠にしない。ウォームアップ後の常駐量，使用中のヒープ，子プロセス，購読，キャッシュを区別する。負荷をかけた処理と待機対照の両方を記録してからリークの有無を判断する。

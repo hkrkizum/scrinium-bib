@@ -60,6 +60,7 @@ Word・Writer の標準は `[[cite:ID--青木2024]]`，Quarto の初期設定は
 
 ## 開発に参加する
 
+- [パフォーマンス測定と結果の読み方](performance-ja.md)
 - [各クレートの役割と依存方向](architecture-ja.md) · [画面を使わずにサービスを検査する](development-ja.md#画面を使わずにサービスを検査する)
 - [開発環境の準備とテスト](development-ja.md) · [変更の提出とプルリクエスト](development-ja.md#変更を提出する)
 - [デスクトップ版の E2E テスト](development-ja.md#実際のウィンドウで一連の操作を検査する) · [DOCX・ODT の検証](development-ja.md#原稿ファイルを検証する)
