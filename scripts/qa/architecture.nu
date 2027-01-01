@@ -1,7 +1,7 @@
 # Desktop and runtime have dedicated bylaw configurations. Verify all other
 # packages under their actual Cargo workspace, including command line tools.
 export def workspaces []: nothing -> list<any> {
-    let root = open Cargo.toml
+    let root = try { open Cargo.toml } catch {|err| error make $err.raw }
     let names = $root.workspace.members | path basename
     let standalone = glob crates/*/Cargo.toml | sort | each {|path|
         let name = $path | path dirname | path basename
@@ -35,7 +35,7 @@ export def bylaw-config [group: record]: nothing -> record {
         let binaries = glob $"crates/($name)/src/bin/*.rs" | sort | each {|path| $path | path parse | get stem }
         let modules = [$name ...$binaries] | each {|target| $"($target | str replace -a '-' '_')::**" }
         $selectors = $selectors | insert $name {modules: $modules}
-        $rules = $rules | append [
+        $rules ++= [
             {
                 id: $"($name)-edges"
                 kind: forbid-dependencies
@@ -79,17 +79,18 @@ def bylaw []: nothing -> nothing {
     if $env.SCRINIUM_PROFILE? != desktop {
         exec ./scripts/dev.nu desktop -c nu --no-config-file scripts/qa/architecture.nu bylaw
     }
-    cargo nextest run --locked --manifest-path crates/scrinium-bib/Cargo.toml --no-default-features --lib --test architecture
-    for group in (workspaces) {
-        print $"cargo-bylaw: ($group.manifest)"
-        let report = analyze $group {|path|
-            cargo bylaw check --config $path --format json | complete
+    try {
+        cargo nextest run --locked --manifest-path crates/scrinium-bib/Cargo.toml --no-default-features --lib --test architecture
+        for group in (workspaces) {
+            print $"cargo-bylaw: ($group.manifest)"
+            analyze $group {|path|
+                cargo bylaw check --config $path --format json | complete
+            } | cargo run --quiet --locked -p scrinium-qa --bin qa-tool -- bylaw ...$group.packages
         }
-        $report | cargo run --quiet --locked -p scrinium-qa --bin qa-tool -- bylaw ...$group.packages
-    }
-    cargo bylaw check --config bylaw.toml
-    cargo bylaw check --config bylaw-runtime.toml
-    cargo bylaw check --config bylaw-desktop.toml
+        cargo bylaw check --config bylaw.toml
+        cargo bylaw check --config bylaw-runtime.toml
+        cargo bylaw check --config bylaw-desktop.toml
+    } catch {|err| error make $err.raw }
 }
 
 def fast []: nothing -> nothing {
@@ -103,8 +104,10 @@ def fast []: nothing -> nothing {
         ...$crates
     ] {
         print $"Mille: ($directory)"
-        cd $directory
-        mille check --fail-on warning
+        try {
+            cd $directory
+            mille check --fail-on warning
+        } catch {|err| error make $err.raw }
     }
 }
 

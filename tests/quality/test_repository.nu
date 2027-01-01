@@ -33,7 +33,7 @@ def exercise [root: path, temp: path]: nothing -> nothing {
         check $script
         let tree = git write-tree | str trim
         let paths = git ls-files | lines
-        isolate $tree $paths (open qa/policy.toml).documentation {
+        isolate {tree: $tree, paths: $paths, policy: (open qa/policy.toml).documentation} {
         assert not ("README.md" | path exists)
         assert not ("AGENTS.md" | path exists)
         assert not ("docs" | path exists)
