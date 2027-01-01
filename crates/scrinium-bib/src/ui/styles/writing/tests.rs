@@ -162,7 +162,7 @@ fn list_actions_are_named_independently_of_manuscript_files() {
     ] {
         assert_ne!(label(key), key);
     }
-    for line in include_str!("../view/ja.tsv").lines() {
+    for line in include_str!("../../../../../reference-runtime/src/locale/styles/view/ja.tsv").lines() {
         if line.starts_with("paper-") || line.starts_with("sync-paper") {
             assert!(!line.contains("\u{539f}\u{7a3f}"));
         }

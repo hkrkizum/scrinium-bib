@@ -37,17 +37,10 @@ required-features = ["library"]
 default = ["library"]
 library = [
   "probe",
+  "dep:reference-runtime",
   "dep:async-channel",
-  "dep:candle-core",
-  "dep:candle-nn",
-  "dep:candle-transformers",
-  "dep:rten",
-  "dep:rten-tensor",
-  "dep:tokenizers",
   "dep:dirs",
   "dep:flate2",
-  "dep:fs4",
-  "dep:getrandom",
   "dep:time",
   "dep:sha2",
   "dep:toml",
@@ -60,21 +53,14 @@ library = [
   "dep:serde_json",
   "dep:reference-application",
   "dep:reference-citation",
-  "dep:reqwest",
   "dep:clipboard-win",
   "dep:reference-import",
-  "dep:reference-storage",
-  "dep:reference-word",
   "dep:reference-word-docx",
   "dep:tempfile",
   "dep:notify",
-  "dep:craft-odf",
   "dep:wordcraft-doc",
   "dep:wordcraft-docx",
   "dep:wordcraft-layout",
-  "dep:wordcraft-render",
-  "dep:wordcraft-pdf",
-  "dep:wordcraft-fonts",
 ]
 probe = ["dep:gpui", "dep:gpui_platform"]
 
@@ -82,30 +68,9 @@ probe = ["dep:gpui", "dep:gpui_platform"]
 embed-resource = "3"
 
 [dependencies]
-candle-core = { optional = true, version = "=0.11.1" }
-candle-nn = { optional = true, version = "=0.11.1" }
-candle-transformers = { optional = true, version = "=0.11.1" }
-craft-odf = { features = [
-  "text",
-], git = "https://github.com/storytold/craft-libs", optional = true, rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
-notify = { optional = true, version = "9" }
-rten = { optional = true, version = "=0.28.0" }
-rten-tensor = { optional = true, version = "=0.28.0" }
-tokenizers = { default-features = false, features = [
-  "fancy-regex",
-], optional = true, version = "=0.23.2" }
-wordcraft-doc = { git = "https://github.com/storytold/wordcraft", optional = true, rev = "e059dd7ec2d5477a367195d7789ad085a39a8368" }
-wordcraft-docx = { git = "https://github.com/storytold/wordcraft", optional = true, rev = "e059dd7ec2d5477a367195d7789ad085a39a8368" }
-wordcraft-fonts = { git = "https://github.com/storytold/wordcraft", optional = true, rev = "e059dd7ec2d5477a367195d7789ad085a39a8368" }
-wordcraft-layout = { git = "https://github.com/storytold/wordcraft", optional = true, rev = "e059dd7ec2d5477a367195d7789ad085a39a8368" }
-wordcraft-pdf = { git = "https://github.com/storytold/wordcraft", optional = true, rev = "e059dd7ec2d5477a367195d7789ad085a39a8368" }
-wordcraft-render = { git = "https://github.com/storytold/wordcraft", optional = true, rev = "e059dd7ec2d5477a367195d7789ad085a39a8368" }
-
 async-channel = { optional = true, version = "2" }
 dirs = { optional = true, version = "6" }
 flate2 = { optional = true, version = "1" }
-fs4 = { optional = true, version = "0.13" }
-getrandom = { optional = true, version = "0.4" }
 gpui = { optional = true, version = "=0.3.0" }
 gpui-kit = { optional = true, version = "=1.0.0" }
 gpui_platform = { features = [
@@ -113,21 +78,19 @@ gpui_platform = { features = [
   "x11",
 ], optional = true, version = "=0.3.0" }
 image = { default-features = false, optional = true, version = "0.25" }
+notify = { optional = true, version = "9" }
 reference-application = { optional = true, path = "../reference-application" }
 reference-citation = { optional = true, path = "../reference-citation" }
 reference-domain = { path = "../reference-domain" }
 reference-import = { optional = true, path = "../reference-import" }
 reference-pdf = { optional = true, path = "../reference-pdf" }
-reference-storage = { optional = true, path = "../reference-storage" }
-reference-word = { optional = true, path = "../reference-word" }
 reference-word-docx = { optional = true, path = "../reference-word-docx" }
-reqwest = { default-features = false, features = [
-  "blocking",
-  "rustls-tls-native-roots",
-], optional = true, version = "=0.12.28" }
 serde = { features = ["derive"], optional = true, version = "1" }
 serde_json = { optional = true, version = "1" }
 tempfile = { optional = true, version = "3" }
+wordcraft-doc = { git = "https://github.com/storytold/wordcraft", optional = true, rev = "e059dd7ec2d5477a367195d7789ad085a39a8368" }
+wordcraft-docx = { git = "https://github.com/storytold/wordcraft", optional = true, rev = "e059dd7ec2d5477a367195d7789ad085a39a8368" }
+wordcraft-layout = { git = "https://github.com/storytold/wordcraft", optional = true, rev = "e059dd7ec2d5477a367195d7789ad085a39a8368" }
 
 sha2 = { optional = true, version = "0.11" }
 time = { optional = true, version = "0.3" }
@@ -135,6 +98,8 @@ toml = { optional = true, version = "1" }
 
 unicode-normalization = { optional = true, version = "0.1" }
 unicode-segmentation  = { optional = true, version = "1" }
+
+reference-runtime = { optional = true, path = "../reference-runtime" }
 
 [profile.dev]
 debug       = 0
@@ -150,9 +115,13 @@ citationberg = { git = "https://github.com/typst/citationberg", rev = "06a591e2f
 krilla       = { git = "https://github.com/storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
 
 [dev-dependencies]
+reference-runtime = { features = [
+  "test-support",
+], path = "../reference-runtime" }
+reference-storage = { path = "../reference-storage" }
 serde = { features = ["derive"], version = "1" }
-syn   = { features = ["full", "visit"], version = "2" }
-toml  = "1"
+syn = { features = ["full", "visit"], version = "2" }
+toml = "1"
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 zbus = { default-features = false, features = ["async-io"], version = "5.19.3" }

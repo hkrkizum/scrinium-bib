@@ -2,7 +2,7 @@
 
 mod details;
 #[cfg(debug_assertions)]
-pub(crate) use documents::exercise;
+pub(crate) use crate::services::operations::documents::exercise;
 mod export;
 mod find;
 mod live;

@@ -1,0 +1,68 @@
+[workspace]
+
+[package]
+edition = "2024"
+name    = "reference-runtime"
+publish = false
+version = "0.13.1"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+expect_used = "forbid"
+panic       = "forbid"
+unreachable = "forbid"
+unwrap_used = "forbid"
+
+[features]
+test-support = []
+
+[dependencies]
+craft-odf = { features = [
+  "text",
+], git = "https://github.com/storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
+wordcraft-doc = { git = "https://github.com/storytold/wordcraft", rev = "e059dd7ec2d5477a367195d7789ad085a39a8368" }
+wordcraft-docx = { git = "https://github.com/storytold/wordcraft", rev = "e059dd7ec2d5477a367195d7789ad085a39a8368" }
+wordcraft-fonts = { git = "https://github.com/storytold/wordcraft", rev = "e059dd7ec2d5477a367195d7789ad085a39a8368" }
+wordcraft-layout = { git = "https://github.com/storytold/wordcraft", rev = "e059dd7ec2d5477a367195d7789ad085a39a8368" }
+wordcraft-pdf = { git = "https://github.com/storytold/wordcraft", rev = "e059dd7ec2d5477a367195d7789ad085a39a8368" }
+wordcraft-render = { git = "https://github.com/storytold/wordcraft", rev = "e059dd7ec2d5477a367195d7789ad085a39a8368" }
+
+async-channel = { version = "2" }
+dirs = { version = "6" }
+fs4 = { version = "0.13" }
+getrandom = { version = "0.4" }
+image = { default-features = false, version = "0.25" }
+reference-application = { path = "../reference-application" }
+reference-citation = { path = "../reference-citation" }
+reference-domain = { path = "../reference-domain" }
+reference-import = { path = "../reference-import" }
+reference-pdf = { path = "../reference-pdf" }
+reference-storage = { path = "../reference-storage" }
+reference-word = { path = "../reference-word" }
+reference-word-docx = { path = "../reference-word-docx" }
+reqwest = { default-features = false, features = [
+  "blocking",
+  "rustls-tls-native-roots",
+], version = "=0.12.28" }
+serde = { features = ["derive"], version = "1" }
+serde_json = { version = "1" }
+tempfile = { version = "3" }
+
+sha2 = { version = "0.11" }
+time = { version = "0.3" }
+toml = { version = "1" }
+
+reference-inference = { path = "../reference-inference" }
+reference-services  = { path = "../reference-services" }
+
+[profile.dev]
+debug       = 0
+incremental = false
+
+# Upstream fix for RUSTSEC-2026-0194 and -0195 until the next crates.io release.
+[patch.crates-io]
+# WordCraft PDF export relies on the upstream font subsetter fixes.
+citationberg = { git = "https://github.com/typst/citationberg", rev = "06a591e2f237d25e1dfdedac3f3d1494c496c52d" }
+krilla       = { git = "https://github.com/storytold/craft-libs", rev = "c09cc994ba803972cbf7ae7f0c911035a6f43ce4" }
