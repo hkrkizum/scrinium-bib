@@ -69,6 +69,13 @@ def fixture(d):
 
 
 class Screen(Desktop):
+    tracker = None
+
+    def wait(self, description, condition):
+        super().wait(description, condition)
+        if self.tracker is not None:
+            self.tracker.sample()
+
     def attach(self):
         with (Path.home() / "Xvfb_screen0").open("rb") as source:
             self.image = mmap.mmap(source.fileno(), 0, access=mmap.ACCESS_READ)
@@ -236,8 +243,15 @@ class Screen(Desktop):
         self.copy(str(self.db.parent / "trial.nbib"))
         self.key("ctrl+v")
         self.click(66, 356)
-        self.wait("preview", lambda: self.ink(50, 444, 260, 70))
-        self.key("Escape")
+        self.wait(
+            "one preview row and detail",
+            lambda: (
+                self.ink(130, 185, 205, 22)
+                and self.ink(809, 300, 63, 22)
+                and self.pixels(1400, 816, 1, 1)[0] < 45
+            ),
+        )
+        self.click(1537, 824)
         self.wait("import closed", self.home)
 
 
@@ -299,6 +313,7 @@ def measure(d, args, trace, book, creation):
     d.main = d.window()
     monitor = Session(d.app)
     first = monitor.sample()
+    d.tracker = monitor
     d.wait("first row", lambda: d.ink(518, 254, 104, 20))
     d.wait(
         "tracked publication",
@@ -307,13 +322,6 @@ def measure(d, args, trace, book, creation):
     sleep(1)
     d.original = d.toolbar_background()
     d.wait("ready", d.home)
-    if args.case == "M02":
-        # Direct SQL seeding invalidates the index. The read-only import
-        # preview must reject stale rows, so refresh via the real UI first.
-        d.search()
-        with closing(sqlite3.connect(d.db.as_uri() + "?mode=ro", uri=True)) as db:
-            if db.execute("SELECT count(*) FROM search_dirty").fetchone() != (0,):
-                raise RuntimeError("fixture search index is not ready")
     before = state(d, book)
     baseline = Lifetime.read(trace)
     steady = monitor.sample()
@@ -322,6 +330,7 @@ def measure(d, args, trace, book, creation):
     samples = defaultdict(list)
     observations = []
     working = []
+    residual_workers = residual_subscriptions = 0
     operations = 0
     result = {"creation": creation, "first": first, "steady": steady}
     if args.case == "T01":
@@ -345,9 +354,23 @@ def measure(d, args, trace, book, creation):
                 name = "edit_and_import"
                 d.edit()
             samples[name].append((monotonic() - start) * 1000)
+            closed = monotonic()
             working.append(monitor.sample())
-            sleep(1)
-            observations.append(monitor.sample())
+            sleep(max(0, closed + 1 - monotonic()))
+            snapshot = monitor.sample()
+            observations.append(snapshot)
+            # Each operation has its own grace period. A later successful
+            # close or the long final idle must not hide a missed deadline.
+            while True:
+                delta = Lifetime.read(trace).live - baseline.live
+                if (
+                    not snapshot["descendants"] and not delta
+                ) or monotonic() >= closed + 5:
+                    break
+                sleep(0.1)
+                snapshot = monitor.sample()
+            residual_workers = max(residual_workers, snapshot["descendants"])
+            residual_subscriptions = max(residual_subscriptions, abs(delta))
             operations += 1
         sleep(args.idle)
     now = monitor.sample()
@@ -370,9 +393,11 @@ def measure(d, args, trace, book, creation):
         duration_seconds=now["elapsed_seconds"],
         correct=state(d, book) == before,
         resources={
-            "remaining_subscriptions": end.live - baseline.live,
+            "remaining_subscriptions": max(
+                residual_subscriptions, abs(end.live - baseline.live)
+            ),
             "subscriptions": attached,
-            "owned_workers_after_deadline": now["descendants"],
+            "owned_workers_after_deadline": max(residual_workers, now["descendants"]),
             "requests": requests,
             "exports": exports,
         },
@@ -398,6 +423,18 @@ def run():
         d.key("alt+m")
         book, creation = fixture(d)
         d.attach()
+        if args.case == "M02":
+            with d.start(path=d.db):
+                # Direct SQL seeding invalidates the index. The read-only import
+                # preview must reject stale rows, so refresh via the real UI first.
+                d.search()
+                with closing(
+                    sqlite3.connect(d.db.as_uri() + "?mode=ro", uri=True)
+                ) as db:
+                    if db.execute("SELECT count(*) FROM search_dirty").fetchone() != (
+                        0,
+                    ):
+                        raise RuntimeError("fixture search index is not ready")
         trace = Path.home() / "trace"
         os.environ["SCRINIUM_PERF_TRACE"] = str(trace)
         with d.start(path=d.db):

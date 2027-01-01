@@ -326,9 +326,6 @@ def measure(case, cycles, idle, deadline):
         ):
             raise ValueError("incorrect_preview_fixture")
         data["cycles_completed"] = len(data["app_after_each_close_mib"])
-        data.setdefault("resources", {})["owned_workers_after_deadline"] = data[
-            "after_last_idle_children"
-        ]
         return data
     if case.startswith("L") or case in ("M02", "T01", "control"):
         args = [*PYTHON, HERE / "desktop.py", desktop_exe()]

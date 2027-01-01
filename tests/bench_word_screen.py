@@ -10,6 +10,7 @@ No real library, desktop or clipboard is used. Only JSON records go to stdout.
 """
 
 import argparse
+import hashlib
 import json
 import mmap
 import os
@@ -24,6 +25,7 @@ from unittest.mock import patch
 
 from bench_word_preview import memory
 from performance.metrics import retention
+from performance.observation import Lifetime, Session
 from test_library_e2e import Desktop, output, private_display, running, xdo
 from test_odt_drafts import odt, publish
 from test_word_drafts import exercise_drafts, write_draft
@@ -31,25 +33,20 @@ from test_word_drafts import exercise_drafts, write_draft
 SAMPLES = 3
 
 
-def anonymous_memory(pid):
-    # /proc/task/*/children is not present on all kernels. PPid also covers
-    # workers started by threads other than the application's main thread.
-    values = [memory(pid)["worker_anon_mib"]]
-    for status in Path("/proc").glob("[0-9]*/status"):
-        try:
-            if f"PPid:\t{pid}" in status.read_text(errors="replace").splitlines():
-                values.append(memory(status.parent.name)["worker_anon_mib"])
-        except OSError:
-            continue  # A process exited or its status is private.
+def memory_row(row):
+    """Keep the existing direct-child series, with a separate descendant total."""
+    app = row["anon_bytes"]
+
+    def with_children(key):
+        value = row[key]
+        return None if value is None else round((app + value) / 1048576, 1)
+
     return {
-        "app_mib": values[0],
-        "children": len(values) - 1,
-        "total_mib": None if None in values else round(sum(values), 1),
+        **row,
+        "app_mib": app / 1048576,
+        "total_mib": with_children("direct_child_anon_bytes"),
+        "tree_mib": with_children("child_tree_anon_bytes"),
     }
-
-
-def anon_mib(pid):
-    return anonymous_memory(pid)["total_mib"]
 
 
 def sample(path, count, revised):
@@ -141,7 +138,7 @@ def frame(pixels, offset, stride, native_odt):
     return None
 
 
-def measure(desktop, path, count, read, save_count):
+def measure(desktop, path, count, read, save_count, monitor):
     def until(target, action, app_samples=None):
         start = perf_counter()
         action()
@@ -167,7 +164,7 @@ def measure(desktop, path, count, read, save_count):
 
     desktop.wait("fit manuscript width", lambda: read() == "original")
     sleep(1)
-    idle = anon_mib(desktop.app.pid)
+    idle = memory_row(monitor.sample())["total_mib"]
     capture = []
     saves = []
     during = []
@@ -182,15 +179,18 @@ def measure(desktop, path, count, read, save_count):
         capture.append(round((perf_counter() - start) * 1000, 1))
         revised = i % 2 == 0
         sample(saved, count, revised)
+        expected_digest = hashlib.sha256(saved.read_bytes()).digest()
         state = "revised" if revised else "original"
         saves.append(until(state, lambda: saved.replace(path), during))
-    updated = anon_mib(desktop.app.pid)
+        if hashlib.sha256(path.read_bytes()).digest() != expected_digest:
+            raise AssertionError("preview changed a revision")
+    updated = memory_row(monitor.sample())["total_mib"]
 
     # Warm both adjacent pages before measuring a keyboard turn.
     until("next-page", lambda: key("Page_Down"))
     until(state, lambda: key("Page_Up"))
     sleep(1)
-    after = anon_mib(desktop.app.pid)
+    after = memory_row(monitor.sample())["total_mib"]
     for _ in range(SAMPLES):
         turns.append(until("next-page", lambda: key("Page_Down")))
         until(state, lambda: key("Page_Up"))
@@ -247,15 +247,54 @@ def exercise(desktop, path, count, save_count, cycles, idle, allocator_control):
         desktop.start(path=root / "library.sqlite3"),
     ):
         library = desktop.window()
+        monitor = Session(desktop.app)
+        first = monitor.sample()
         sleep(0.5)
-        before = anon_mib(desktop.app.pid)
+        steady = memory_row(monitor.sample())
+        before = steady["total_mib"]
+        baseline = Lifetime.read(trace) if trace.exists() else Lifetime()
+        observations = []
+        immediate = []
+        late = missing = 0
+
+        def close(expected):
+            nonlocal late, missing
+            monitor.sample()
+            desktop.key("Escape")
+            desktop.wait("closed", lambda: desktop.window() == library)
+            closed = perf_counter()
+            immediate.append(monitor.sample())
+            sleep(max(0, closed + 1 - perf_counter()))
+            row = memory_row(monitor.sample())
+            observations.append(row)
+            if hashlib.sha256(path.read_bytes()).digest() != expected:
+                raise AssertionError("preview changed the source")
+            while True:
+                delta = (
+                    Lifetime.read(trace).live - baseline.live if trace.exists() else 0
+                )
+                if (
+                    not row["descendants"] and not delta
+                ) or perf_counter() >= closed + 5:
+                    break
+                sleep(0.1)
+                row = monitor.sample()
+            late = max(late, row["descendants"])
+            missing = max(missing, abs(delta))
+
+        expected = hashlib.sha256(path.read_bytes()).digest()
         open_preview(desktop, library)
         with (
             (Path.home() / "Xvfb_screen0").open("rb") as raw,
             mmap.mmap(raw.fileno(), 0, access=mmap.ACCESS_READ) as pixels,
         ):
             result = measure(
-                desktop, path, count, screen(pixels, path.suffix == ".odt"), save_count
+                desktop,
+                path,
+                count,
+                screen(pixels, path.suffix == ".odt"),
+                save_count,
+                monitor,
             )
         after = result["preview_anon_mib"]
         result["allocator_control"] = env.get("GLIBC_TUNABLES")
@@ -263,13 +302,11 @@ def exercise(desktop, path, count, save_count, cycles, idle, allocator_control):
         result["anon_delta_mib"] = (
             round(after - before, 1) if None not in (before, after) else None
         )
-        desktop.key("Escape")
-        desktop.wait("closed", lambda: desktop.window() == library)
-        sleep(1)
-        observations = [anonymous_memory(desktop.app.pid)]
+        close(hashlib.sha256(path.read_bytes()).digest() if save_count else expected)
         result["closed_anon_mib"] = observations[0]["total_mib"]
         for _ in range(1, cycles):
             sample(path, count, False)
+            expected = hashlib.sha256(path.read_bytes()).digest()
             open_preview(desktop, library)
             with (
                 (Path.home() / "Xvfb_screen0").open("rb") as raw,
@@ -280,10 +317,7 @@ def exercise(desktop, path, count, save_count, cycles, idle, allocator_control):
                     "reopened document", lambda read=read: read() == "original"
                 )
             sleep(1)
-            desktop.key("Escape")
-            desktop.wait("closed again", lambda: desktop.window() == library)
-            sleep(1)
-            observations.append(anonymous_memory(desktop.app.pid))
+            close(expected)
         result["after_each_close_mib"] = [o["total_mib"] for o in observations]
         result["app_after_each_close_mib"] = [o["app_mib"] for o in observations]
         result["children_after_each_close"] = [o["children"] for o in observations]
@@ -292,17 +326,25 @@ def exercise(desktop, path, count, save_count, cycles, idle, allocator_control):
         )
         sleep(idle - 1)
         result["idle_after_close_s"] = idle
-        end = anonymous_memory(desktop.app.pid)
+        end = memory_row(monitor.sample())
+        result.update(
+            first=first,
+            steady=steady,
+            immediate=immediate,
+            after_each_close=observations,
+            after_idle=end,
+        )
         result["after_last_idle_mib"] = end["total_mib"]
         result["after_last_idle_app_mib"] = end["app_mib"]
         result["after_last_idle_children"] = end["children"]
-        events = trace.read_text().splitlines() if trace.exists() else []
-        opened = events.count("+subscription")
+        events = Lifetime.read(trace) if trace.exists() else Lifetime()
+        opened = events.attached - baseline.attached
         result["resources"] = {
-            "remaining_subscriptions": (opened - events.count("-subscription"))
+            "subscriptions": opened,
+            "remaining_subscriptions": max(missing, abs(events.live - baseline.live))
             if opened >= cycles
             else None,
-            "owned_workers_after_deadline": end["children"],
+            "owned_workers_after_deadline": max(late, end["descendants"]),
         }
     return result
 
