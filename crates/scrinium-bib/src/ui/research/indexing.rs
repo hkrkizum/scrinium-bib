@@ -1,9 +1,12 @@
 //! Adapt renderer failure codes and progress messages for the search panel.
 use super::*;
-use crate::services::semantic::{self, Failure};
-use std::{path::Path, sync::atomic::AtomicBool};
+use crate::services::semantic::Failure;
 
 pub(super) fn explain(error: Failure) -> String {
+    describe(&error)
+}
+
+pub(super) fn describe(error: &Failure) -> String {
     match error {
         Failure::Stopped => t("stopped").into(),
         Failure::Stale => t("stale").into(),
@@ -12,31 +15,13 @@ pub(super) fn explain(error: Failure) -> String {
         Failure::NoModel => t("model-off").into(),
         Failure::Empty => t("enter-text").into(),
         Failure::Protected => t("model-protect").into(),
-        Failure::Model(detail) => detail,
+        Failure::Model(detail) => detail.clone(),
     }
 }
 
 pub(super) fn notify(tx: &async_channel::Sender<String>, done: usize, total: usize, name: &str) {
     // The renderer can skip progress updates between frames.
     let _ = tx.try_send(format!("{}  {done} / {total}   {name}", t("indexing")));
-}
-
-pub(super) fn refresh(
-    path: &Path,
-    ids: &[ReferenceId],
-    force: bool,
-    stop: &AtomicBool,
-    tx: &async_channel::Sender<String>,
-) -> Result<(), String> {
-    semantic::pdf::refresh(
-        path,
-        ids,
-        force,
-        stop,
-        |done, total, name| notify(tx, done, total, name),
-        crate::ui::decode_index,
-    )
-    .map_err(explain)
 }
 
 pub(super) fn progress(done: usize, total: Option<usize>) -> String {
