@@ -275,3 +275,52 @@ fn measure_vector_checkpoints() -> Test {
     }
     Ok(())
 }
+
+#[test]
+fn every_destructive_operation_rejects_older_connections_including_aba() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db");
+    SqliteStore::open(&path)?;
+    let mut settings = Cache::open(&path)?;
+    settings.activate("small", "one", &[])?;
+    let mut stale = Cache::open(&path)?;
+    settings.put("small", "paper", "stamp", &[1.])?;
+    settings.activate("large", "two", &[])?;
+    assert!(stale.disable().is_err());
+    assert!(stale.clear().is_err());
+    assert!(stale.discard("small").is_err());
+    assert_eq!(settings.active()?.as_deref(), Some("two"));
+    settings.activate("small", "one", &[])?;
+    assert!(stale.clear().is_err());
+    assert!(stale.activate("other", "three", &[]).is_err());
+    assert_eq!(settings.get("small", "paper", "stamp", 1)?, Some(vec![1.]));
+    Ok(())
+}
+
+#[test]
+fn settings_review_survives_v1_upgrade_but_never_a_switch_or_restored_library() -> Test {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("db");
+    let other = dir.path().join("other");
+    SqliteStore::open(&path)?;
+    SqliteStore::open(&other)?;
+    let (_, initial) = Cache::review(&path)?;
+    assert!(!Cache::open(&other)?.matches(&initial));
+    let mut first = Cache::open(&path)?;
+    assert!(first.matches(&initial));
+    first.activate("small", "single", &[])?;
+    drop(first);
+    let legacy = Connection::open(sidecar(&path))?;
+    legacy.execute_batch("DROP TABLE control; PRAGMA user_version=1")?;
+    let (_, old) = Cache::review(&path)?;
+    assert_eq!(
+        legacy.pragma_query_value(None, "user_version", |r| r.get::<_, i32>(0))?,
+        1
+    );
+    let mut handle = Cache::open(&path)?;
+    assert!(handle.matches(&old));
+    handle.activate("small", "same-space-updated-options", &[])?;
+    assert!(!Cache::open(&path)?.matches(&old));
+    assert!(!Cache::open(&path)?.matches(&initial));
+    Ok(())
+}

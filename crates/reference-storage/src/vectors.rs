@@ -11,7 +11,11 @@ use std::{
 use tempfile::NamedTempFile;
 
 const ID: i32 = i32::from_be_bytes(*b"SVEC");
-const VERSION: i32 = 1;
+const VERSION: i32 = 2;
+const CONTROL: &str = "CREATE TABLE control (
+    owner TEXT PRIMARY KEY, revision TEXT NOT NULL,
+    pending TEXT NOT NULL DEFAULT '', failure TEXT NOT NULL DEFAULT ''
+) STRICT, WITHOUT ROWID";
 const TABLES: [(&str, &str); 3] = [
     ("selection", "CREATE TABLE selection (
         owner TEXT PRIMARY KEY, generation TEXT NOT NULL, profile TEXT NOT NULL
@@ -47,6 +51,7 @@ fn initialize(path: &Path) -> Result<()> {
         db.pragma_update(None, "auto_vacuum", "FULL")?;
         db.pragma_update(None, "application_id", ID)?;
         db.pragma_update(None, "user_version", VERSION)?;
+        db.execute_batch(CONTROL)?;
         for (_, sql) in TABLES {
             db.execute_batch(sql)?;
         }
@@ -65,10 +70,15 @@ fn connect(path: &Path, mode: OpenFlags) -> Result<Connection> {
     let db = Connection::open_with_flags(path, mode | OpenFlags::SQLITE_OPEN_NOFOLLOW)?;
     db.pragma_update(None, "trusted_schema", false)?;
     db.pragma_update(None, "foreign_keys", true)?;
-    let id: i32 = db.pragma_query_value(None, "application_id", |r| r.get(0))?;
+    let tx = db.unchecked_transaction()?;
+    let id: i32 = tx.pragma_query_value(None, "application_id", |r| r.get(0))?;
     let version: i32 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
     let objects: i64 = db.query_row("SELECT count(*) FROM sqlite_schema", [], |r| r.get(0))?;
-    if id != ID || version != VERSION || objects != TABLES.len() as i64 {
+    if id != ID
+        || !matches!(version, 1 | VERSION)
+        || objects != TABLES.len() as i64 + i64::from(version == VERSION)
+        || (version == VERSION && !schema::optional_table(&db, "control", CONTROL, invalid())?)
+    {
         return Err(invalid());
     }
     for (name, sql) in TABLES {
@@ -76,6 +86,13 @@ fn connect(path: &Path, mode: OpenFlags) -> Result<Connection> {
             return Err(invalid());
         }
     }
+    // Upgrade only after validating the complete v1 schema. Read-only probes
+    // must work without writing to a library opened for the first time.
+    if version == 1 && mode.contains(OpenFlags::SQLITE_OPEN_READ_WRITE) {
+        tx.execute_batch(CONTROL)?;
+        tx.pragma_update(None, "user_version", VERSION)?;
+    }
+    tx.commit()?;
     Ok(db)
 }
 
@@ -121,29 +138,62 @@ fn read(
 
 type Selection = Option<(String, String)>;
 
-fn selection(db: &Connection, owner: &str) -> Result<Selection> {
-    Ok(db
-        .query_row(
-            "SELECT generation,profile FROM selection WHERE owner=?1",
+/// Opaque library-bound settings receipt. A new random revision is issued
+/// for every settings write, even when a user switches A -> B -> A.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Revision {
+    owner: String,
+    selected: Selection,
+    serial: Option<String>,
+}
+
+impl Revision {
+    fn read(db: &Connection, owner: &str) -> Result<Self> {
+        let selected = db
+            .query_row(
+                "SELECT generation,profile FROM selection WHERE owner=?1",
+                [owner],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let version: i32 = db.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        let serial = if version == 1 {
+            None
+        } else {
+            db.query_row(
+                "SELECT revision FROM control WHERE owner=?1",
+                [owner],
+                |r| r.get(0),
+            )
+            .optional()?
+        };
+        Ok(Self {
+            owner: owner.to_owned(),
+            selected,
+            serial,
+        })
+    }
+
+    fn replace(db: &Connection, owner: &str) -> Result<Self> {
+        db.execute(
+            "INSERT INTO control(owner,revision) VALUES(?1,hex(randomblob(16)))
+                    ON CONFLICT(owner) DO UPDATE SET revision=excluded.revision",
             [owner],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )
-        .optional()?)
+        )?;
+        Self::read(db, owner)
+    }
 }
 
-// Always leave a fresh marker even when a first build has no active model
-// yet. An empty profile cannot be activated and contains no model paths.
-fn disable(db: &Connection, owner: &str) -> Result<Selection> {
-    let id = db.query_row(
-        "INSERT OR REPLACE INTO selection VALUES(?1,hex(randomblob(16)),'') RETURNING generation",
+fn disable(db: &Connection, owner: &str) -> Result<()> {
+    db.execute(
+        "INSERT OR REPLACE INTO selection VALUES(?1,hex(randomblob(16)),'')",
         [owner],
-        |r| r.get(0),
     )?;
-    Ok(Some((id, String::new())))
+    Ok(())
 }
 
-fn require_selection(db: &Connection, owner: &str, expected: &Selection) -> Result<()> {
-    if &selection(db, owner)? != expected {
+fn require_selection(db: &Connection, owner: &str, expected: &Revision) -> Result<()> {
+    if &Revision::read(db, owner)? != expected {
         return Err(StorageError::InvalidField(
             "model selection changed. Reload and resume",
         ));
@@ -174,20 +224,36 @@ pub enum Status {
 pub struct Cache {
     db: Connection,
     owner: String,
-    observed: Selection,
+    observed: Revision,
 }
 
 impl Cache {
     /// Read the selection without creating a cache. An unrecognized, unreadable
     /// or linked file is an error and must not be treated as an absent cache.
     pub fn probe(library: &Path) -> Result<Status> {
+        Self::review(library).map(|(status, _)| status)
+    }
+
+    /// Read the current choice and its authorization receipt at the same
+    /// snapshot. An absent sidecar is still bound to this library.
+    pub fn review(library: &Path) -> Result<(Status, Revision)> {
+        let owner = SqliteStore::retention_identity(library)?;
         let path = path_for(library)?;
         if local_entry(&path)?.is_none() {
-            return Ok(Status::Absent);
+            return Ok((
+                Status::Absent,
+                Revision {
+                    owner,
+                    selected: None,
+                    serial: None,
+                },
+            ));
         }
-        let db = connect(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        let owner = SqliteStore::retention_identity(library)?;
-        Ok(match selection(&db, &owner)? {
+        let mut db = connect(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let tx = db.transaction()?;
+        let receipt = Revision::read(&tx, &owner)?;
+        tx.commit()?;
+        let status = match receipt.selected.clone() {
             None => Status::Disabled { marker: None },
             Some((generation, profile)) if profile.is_empty() => Status::Disabled {
                 marker: Some(generation),
@@ -196,7 +262,14 @@ impl Cache {
                 generation,
                 profile,
             },
-        })
+        };
+        Ok((status, receipt))
+    }
+
+    /// Check the receipt shown in a settings form before starting a job.
+    /// The write itself will check this same receipt again under lock.
+    pub fn matches(&self, review: &Revision) -> bool {
+        &self.observed == review
     }
 
     /// Open a cache beside an initialized library. Never write to the library.
@@ -206,8 +279,10 @@ impl Cache {
         if local_entry(&path)?.is_none() {
             initialize(&path)?;
         }
-        let db = connect(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-        let observed = selection(&db, &owner)?;
+        let mut db = connect(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        let tx = db.transaction()?;
+        let observed = Revision::read(&tx, &owner)?;
+        tx.commit()?;
         Ok(Self {
             db,
             owner,
@@ -383,15 +458,15 @@ impl Cache {
              ON CONFLICT DO UPDATE SET generation=excluded.generation,profile=excluded.profile",
             (&self.owner, generation, profile),
         )?;
+        let observed = Revision::replace(&tx, &self.owner)?;
         tx.commit()?;
-        self.observed = Some((generation.into(), profile.into()));
+        self.observed = observed;
         Ok(())
     }
 
     /// Stop using a model without losing any cached work.
     pub fn disable(&mut self) -> Result<()> {
-        self.observed = disable(&self.db, &self.owner)?;
-        Ok(())
+        self.stop(false)
     }
 
     /// Forget a cancelled build. Never discard the current serving generation.
@@ -399,6 +474,7 @@ impl Cache {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        require_selection(&tx, &self.owner, &self.observed)?;
         if tx
             .prepare("SELECT 1 FROM selection WHERE owner=?1 AND generation=?2")?
             .exists((&self.owner, generation))?
@@ -409,17 +485,27 @@ impl Cache {
             "DELETE FROM spaces WHERE owner=?1 AND generation=?2",
             (&self.owner, generation),
         )?;
+        let observed = Revision::replace(&tx, &self.owner)?;
         tx.commit()?;
+        self.observed = observed;
         Ok(())
     }
 
     /// Remove this library's cached generations and selection together.
     pub fn clear(&mut self) -> Result<()> {
+        self.stop(true)
+    }
+
+    fn stop(&mut self, clear: bool) -> Result<()> {
         let tx = self
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let observed = disable(&tx, &self.owner)?;
-        tx.execute("DELETE FROM spaces WHERE owner=?1", [&self.owner])?;
+        require_selection(&tx, &self.owner, &self.observed)?;
+        disable(&tx, &self.owner)?;
+        if clear {
+            tx.execute("DELETE FROM spaces WHERE owner=?1", [&self.owner])?;
+        }
+        let observed = Revision::replace(&tx, &self.owner)?;
         tx.commit()?;
         self.observed = observed;
         Ok(())

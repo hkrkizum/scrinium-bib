@@ -39,6 +39,7 @@ pub(super) struct Panel {
     automatic: bool,
     pdf: bool,
     active: String,
+    shown: Option<Arc<semantic::Settings>>,
     loading: bool,
     unavailable: bool,
     preview: Option<Preview>,
@@ -53,6 +54,7 @@ impl Default for Panel {
             automatic: false,
             pdf: false,
             active: String::new(),
+            shown: None,
             loading: false,
             unavailable: false,
             preview: None,
@@ -73,7 +75,13 @@ enum Step {
 
 enum Update {
     Preview(Box<Preview>),
-    Done(String, Result<String, String>),
+    Done(String, Result<Arc<semantic::Settings>, String>),
+}
+
+fn read_settings(path: &std::path::Path) -> Result<Arc<semantic::Settings>, String> {
+    semantic::settings(path)
+        .map(Arc::new)
+        .map_err(indexing::explain)
 }
 
 impl Desk {
@@ -94,8 +102,9 @@ impl Desk {
             let mut path_text = String::new();
             let mut threads = semantic::jobs::Budget::Balanced.current().to_string();
             let mut batch = "1".to_owned();
-            let current = semantic::active(&path);
-            if let Ok(Some(m)) = &current {
+            let current = read_settings(&path);
+            panel.shown = current.as_ref().ok().cloned();
+            if let Some(m) = panel.shown.as_ref().and_then(|s| s.model.as_ref()) {
                 panel.automatic = m.automatic;
                 panel.pdf = m.include_pdf;
                 panel.active = m.label();
@@ -180,6 +189,9 @@ impl Desk {
         let Mode::Models(panel) = &self.mode else {
             return;
         };
+        let Some(shown) = panel.shown.clone() else {
+            return self.fail(t("stale"), cx);
+        };
         let selection = panel.inputs(self, cx);
         let checked = panel
             .preview
@@ -204,12 +216,7 @@ impl Desk {
         let (tx, rx) = async_channel::bounded(1);
         let task = cx.background_spawn(async move {
             let _priority = semantic::jobs::foreground();
-            let done = |message| {
-                Update::Done(
-                    message,
-                    semantic::active(&path).map(|m| m.map(|m| m.label()).unwrap_or_default()),
-                )
-            };
+            let done = |message| Update::Done(message, read_settings(&path));
             let change = match step {
                 Step::Disable => semantic::Change::Disable,
                 Step::Clear => semantic::Change::Clear,
@@ -232,12 +239,19 @@ impl Desk {
                     if checked.as_ref().ok_or(t("model-first"))?.generation()? != m.generation()? {
                         return Err(t("model-first").into());
                     }
-                    let stats =
-                        semantic::install(&path, &m, &ids, selection.pdf, &stop, |n, total| {
+                    let stats = semantic::install(
+                        &path,
+                        &shown,
+                        &m,
+                        &ids,
+                        selection.pdf,
+                        &stop,
+                        |n, total| {
                             // The renderer can skip progress updates between frames.
                             let _ = tx.try_send(indexing::progress(n, total));
-                        })
-                        .map_err(indexing::explain)?;
+                        },
+                    )
+                    .map_err(indexing::explain)?;
                     return Ok(done(format!(
                         "{}  {}  {} / {}",
                         t("saved"),
@@ -247,7 +261,7 @@ impl Desk {
                     )));
                 }
             };
-            semantic::change(&path, change).map_err(indexing::explain)?;
+            semantic::change(&path, &shown, change).map_err(indexing::explain)?;
             Ok::<_, String>(done(t("saved").into()))
         });
         cx.spawn(async move |desk, cx| {
@@ -284,8 +298,15 @@ impl Desk {
                         d.data.message = msg;
                         panel.unavailable = current.is_err();
                         match current {
-                            Ok(label) => panel.active = label,
-                            Err(e) => d.error = e,
+                            Ok(next) => {
+                                panel.active =
+                                    next.model.as_ref().map(Model::label).unwrap_or_default();
+                                panel.shown = Some(next);
+                            }
+                            Err(e) => {
+                                panel.shown = None;
+                                d.error = e;
+                            }
                         }
                     }
                 }
@@ -544,6 +565,12 @@ impl Panel {
                 h_flex()
                     .gap_2()
                     .flex_wrap()
+                    .child(button(
+                        "reload-settings",
+                        t("model-reload"),
+                        cx,
+                        |d, w, cx| d.model_settings(w, cx),
+                    ))
                     .child(
                         button("discard", t("model-discard"), cx, |d, _, cx| {
                             d.change_model(Step::Discard, cx)

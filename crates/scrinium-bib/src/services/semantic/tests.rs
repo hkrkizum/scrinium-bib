@@ -214,15 +214,31 @@ fn offline_switch_resume_and_japanese_query_when_requested() -> Test {
     let probe = prepare(&path, &m, &ids, false, &stop)?;
     assert_eq!(probe.count, 4);
     let before = std::fs::read(&path)?;
-    let interrupted = install(&path, &m, &ids, false, &stop, |n, _| {
-        if n == 1 {
-            stop.store(true, std::sync::atomic::Ordering::Release)
-        }
-    });
+    let interrupted = install(
+        &path,
+        &super::settings(&path)?,
+        &m,
+        &ids,
+        false,
+        &stop,
+        |n, _| {
+            if n == 1 {
+                stop.store(true, std::sync::atomic::Ordering::Release)
+            }
+        },
+    );
     assert!(interrupted.is_err());
     assert!(active(&path)?.is_none());
     stop.store(false, std::sync::atomic::Ordering::Release);
-    let ready = install(&path, &m, &ids, false, &stop, |_, _| {})?;
+    let ready = install(
+        &path,
+        &super::settings(&path)?,
+        &m,
+        &ids,
+        false,
+        &stop,
+        |_, _| {},
+    )?;
     assert_eq!(ready.reused, 1);
     assert_eq!(active(&path)?.ok_or("not active")?.dimension, 5);
     let mut job = Plan {
@@ -248,7 +264,18 @@ fn offline_switch_resume_and_japanese_query_when_requested() -> Test {
     );
     let mut invalid = m.clone();
     invalid.dimension = 6;
-    assert!(install(&path, &invalid, &ids, false, &stop, |_, _| {}).is_err());
+    assert!(
+        install(
+            &path,
+            &super::settings(&path)?,
+            &invalid,
+            &ids,
+            false,
+            &stop,
+            |_, _| {}
+        )
+        .is_err()
+    );
     assert_eq!(active(&path)?.ok_or("lost prior model")?.dimension, 5);
     assert_eq!(std::fs::read(&path)?, before);
     Ok(())
@@ -285,7 +312,15 @@ fn switch_real_dimensions_and_find_the_correct_pdf_page_when_requested() -> Test
             continue;
         };
         let model = Model::load(i, Path::new(&root), 1, 2)?;
-        let result = install(&path, &model, &ids, true, &stop, |_, _| {})?;
+        let result = install(
+            &path,
+            &super::settings(&path)?,
+            &model,
+            &ids,
+            true,
+            &stop,
+            |_, _| {},
+        )?;
         assert_eq!((result.total, result.reused), (6, 0));
         assert_eq!(active(&path)?.ok_or("inactive")?.dimension, dim);
         let job = Plan {
@@ -651,7 +686,15 @@ fn background_coalesces_changes_and_never_activates_a_model() -> Test {
     if let Some(root) = std::env::var_os("SCRINIUM_TEST_CUSTOM") {
         let mut model = Model::load(4, Path::new(&root), 1, 1)?;
         model.automatic = true;
-        install(&path, &model, &ids[1..], false, &stop, |_, _| {})?;
+        install(
+            &path,
+            &super::settings(&path)?,
+            &model,
+            &ids[1..],
+            false,
+            &stop,
+            |_, _| {},
+        )?;
         update()?;
         let docs = reference_storage::SqliteStore::read_selection(&path, &ids)?;
         assert_eq!(
@@ -766,7 +809,15 @@ fn prewarm_only_for_selected_neural_queries_and_reuse_process() -> Test {
         return Ok(());
     };
     let model = Model::load(4, Path::new(&root), 1, 1)?;
-    install(&path, &model, &ids, false, &stop, |_, _| {})?;
+    install(
+        &path,
+        &super::settings(&path)?,
+        &model,
+        &ids,
+        false,
+        &stop,
+        |_, _| {},
+    )?;
     super::pool::clear();
     assert!(!warm(None)?);
     assert!(!warm(Some(Method::Keywords))?);

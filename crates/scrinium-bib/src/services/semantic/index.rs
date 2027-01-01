@@ -26,7 +26,22 @@ pub(crate) struct Stats {
 }
 
 fn selection(path: &Path) -> Result<(Option<String>, Option<Model>), String> {
-    match Cache::probe(path).map_err(|e| e.to_string())? {
+    parse(Cache::probe(path).map_err(|e| e.to_string())?)
+}
+
+pub(crate) struct Settings {
+    pub model: Option<Model>,
+    revision: reference_storage::vectors::Revision,
+}
+
+pub(crate) fn settings(path: &Path) -> Result<Settings, Failure> {
+    let (status, revision) = Cache::review(path)?;
+    let model = parse(status)?.1;
+    Ok(Settings { model, revision })
+}
+
+fn parse(status: Status) -> Result<(Option<String>, Option<Model>), String> {
+    match status {
         Status::Absent => Ok((None, None)),
         Status::Disabled { marker } => Ok((marker, None)),
         Status::Active {
@@ -101,9 +116,12 @@ pub(crate) enum Change {
     Discard(String),
 }
 
-pub(crate) fn change(path: &Path, change: Change) -> Result<(), Failure> {
-    super::pool::clear();
+pub(crate) fn change(path: &Path, shown: &Settings, change: Change) -> Result<(), Failure> {
     let mut cache = Cache::open(path)?;
+    if !cache.matches(&shown.revision) {
+        return Err(Failure::Stale);
+    }
+    super::pool::clear();
     match change {
         Change::Disable => cache.disable()?,
         Change::Clear => cache.clear()?,
@@ -315,6 +333,7 @@ impl<'a> Session<'a> {
 
 pub(crate) fn install(
     path: &Path,
+    shown: &Settings,
     m: &Model,
     ids: &[ReferenceId],
     pdf: bool,
@@ -322,6 +341,9 @@ pub(crate) fn install(
     mut progress: impl FnMut(usize, Option<usize>),
 ) -> Result<Stats, Failure> {
     let mut session = Session::open(path, m, stop)?;
+    if !session.cache.matches(&shown.revision) {
+        return Err(Failure::Stale);
+    }
     let mut expected = Vec::new();
     let mut reused = 0;
     batches(path, m, ids, pdf, stop, |items| {
@@ -365,6 +387,23 @@ pub(crate) fn install(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_reopened_cache_must_still_match_the_displayed_settings()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use super::{Cache, Change, Failure, change, settings};
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("library");
+        reference_storage::SqliteStore::open(&path)?;
+        let first = settings(&path)?;
+        Cache::open(&path)?.activate("other", "updated", &[])?;
+        assert!(matches!(
+            change(&path, &first, Change::Clear),
+            Err(Failure::Stale)
+        ));
+        assert_eq!(Cache::open(&path)?.active()?.as_deref(), Some("updated"));
+        Ok(())
+    }
+
     #[test]
     fn check_free_space_before_writing_or_switching() {
         assert!(super::capacity(super::cost(384, 1000), 1000).is_err());

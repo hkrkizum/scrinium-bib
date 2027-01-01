@@ -418,3 +418,4 @@ model-balanced	バランス
 model-burst	高速処理
 model-auto	自動更新
 model-auto-help	有効にすると，登録・編集・取込後にバックグラウンドで索引を更新します。PDF を含める場合は添付後の本文も対象です。
+model-reload	設定を再読込

@@ -18,7 +18,7 @@ use self::{corpus::Item, engine::Encoder, index::Session};
 pub(crate) use self::{
     corpus::{Corpus, brief},
     index::cached_features,
-    index::{Change, Probe, active, change, generation, install, prepare},
+    index::{Change, Probe, Settings, active, change, generation, install, prepare, settings},
     model::Model,
 };
 pub(crate) use reference_application::pdf::{PDF_INDEX_REVISION, PdfHit, PdfSource, PdfState};
