@@ -14,6 +14,14 @@ paths           = ["src/error.rs"]
 [[layers]]
 allow           = ["error"]
 dependency_mode = "opt-in"
+external_allow  = ["image", "tempfile"]
+external_mode   = "opt-in"
+name            = "images"
+paths           = ["src/images.rs"]
+
+[[layers]]
+allow           = ["error"]
+dependency_mode = "opt-in"
 external_allow  = ["serde_json"]
 external_mode   = "opt-in"
 name            = "plan"
@@ -78,6 +86,7 @@ paths           = ["src/architecture.rs", "src/architecture/**"]
 [[layers]]
 allow = [
   "error",
+  "images",
   "baseline",
   "metrics",
   "performance",
@@ -94,9 +103,17 @@ name = "root"
 paths = ["src/lib.rs"]
 
 [[layers]]
-allow           = ["root", "error", "plan", "performance", "baseline", "architecture"]
+allow = [
+  "root",
+  "error",
+  "images",
+  "plan",
+  "performance",
+  "baseline",
+  "architecture",
+]
 dependency_mode = "opt-in"
-external_allow  = ["scrinium_qa", "serde_json"]
-external_mode   = "opt-in"
-name            = "qa-tool"
-paths           = ["src/bin/qa-tool.rs"]
+external_allow = ["scrinium_qa", "serde_json"]
+external_mode = "opt-in"
+name = "qa-tool"
+paths = ["src/bin/qa-tool.rs"]

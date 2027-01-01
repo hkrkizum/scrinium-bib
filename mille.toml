@@ -497,6 +497,7 @@ paths           = ["crates/scrinium-e2e/tests/**"]
 allow = []
 dependency_mode = "opt-in"
 external_allow = [
+  "image",
   "regex",
   "serde",
   "toml",

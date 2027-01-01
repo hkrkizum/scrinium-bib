@@ -1,4 +1,5 @@
 use ../read.nu [read-text]
+use ../../scripts/ci/scope.nu document-kind
 use std/assert
 
 # ATX headings and inline links used by the manuals, including images.
@@ -122,6 +123,21 @@ def check-example []: nothing -> nothing {
     assert equal ($sites.label | uniq | length) 2
 }
 
+# Decode every local image eligible under the shared policy, including unlinked files.
+def check-images []: nothing -> nothing {
+    let policy = try {
+        open qa/policy.toml | get documentation
+    } catch {|err|
+        error make $err.raw
+    }
+    let files = git ls-files -z --cached --others --exclude-standard -- ...$policy.image_roots | complete
+    if $files.exit_code != 0 { error make --unspanned $files.stderr }
+    let paths = $files.stdout | split row (char nul) | where {|path|
+        (document-kind $path $policy) in $policy.image_extensions
+    }
+    cargo run --quiet --locked -p scrinium-qa --bin qa-tool -- images ...$paths
+}
+
 def main []: nothing -> nothing {
     let root = $env.FILE_PWD | path dirname --num-levels 2
     try { cd $root } catch {|err| error make $err.raw }
@@ -143,6 +159,7 @@ def main []: nothing -> nothing {
     assert error { quarto "---\nformat: html\n" }
     assert error { quarto "text\n---\nformat: html\n---\nbody" }
     check-example
+    check-images
     let files = [
         README.md
         AGENTS.md
