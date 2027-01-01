@@ -40,6 +40,18 @@ Scrinium Bib の検索が遅いときや，画面を閉じてもメモリが戻�
 
 通常の推論制御試験は固定した入力を使います。[学習済みモデル](installation-ja.md#学習済みモデルのダウンロード)を使う場合は，`SCRINIUM_TEST_RTEN` に `model.onnx` と `tokenizer.json` のある検証用フォルダー，`SCRINIUM_RTEN_CANDIDATE` に信頼できる実行ファイルの絶対パスを指定し，`mise run library:verify-model` を実行します。この試験は起動と推論の疎通を確認します。検索精度を比較するには共通の評価用文献が必要です。
 
+### 編集と取込のどちらで増えているかを調べる
+
+M02 で警告が出た場合は，デスクトップビルドの実行ファイルを `APP` に設定し，同じビルドで次の試験を順に行います。各コマンドは別のアプリを起動し，32 回反復後に 60 秒待機します。標準の M02 は両操作を順に実行するので，分けた診断結果は基準値に含めません。
+
+```sh
+python3 -B tests/performance/desktop.py "$APP" M02 --cycles 32 --idle 60 --control
+python3 -B tests/performance/desktop.py "$APP" M02-editor --cycles 32 --idle 60
+python3 -B tests/performance/desktop.py "$APP" M02-import --cycles 32 --idle 60
+```
+
+`correct` が真であることを確認し，`resources` の残存数，`app_after_each_close_mib` の推移，`after_idle.anon_bytes` を比較します。上から順に無操作，著者欄の開閉と編集取消，取込プレビューの取消です。
+
 ## 基準値を収集する
 
 1. リポジトリの Actions → Performance → Run workflow で公開本家の `main`，`standard` を選びます。通常の定期実行も使えます。週次のケースは `weekly` で集めます。計測は直列です。先行分の終了後に次を実行してください。

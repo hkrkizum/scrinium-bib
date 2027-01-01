@@ -64,6 +64,24 @@ class Driver(unittest.TestCase):
                     self.assertIn("--no-tests", command)
                     self.assertIn("fail", command)
 
+    def test_edit_diagnostics_do_not_change_the_standard_sequence(self):
+        from unittest.mock import Mock, call
+
+        from performance.desktop import Screen
+
+        for case, expected in [
+            ("M02", [call.edit_authors(), call.import_preview()]),
+            ("M02-editor", [call.edit_authors()]),
+            ("M02-import", [call.import_preview()]),
+        ]:
+            screen = Mock()
+            Screen.edit(screen, case)
+            self.assertEqual(screen.method_calls, expected)
+        self.assertNotIn("M02-editor", run.plan("standard"))
+        self.assertNotIn("M02-import", run.plan("standard"))
+        with self.assertRaises(ValueError):
+            Screen.edit(Mock(), "other")
+
     def test_serial_plan(self):
         self.assertEqual(run.plan("quick"), ["L01", "L02", "L03"])
         self.assertEqual(run.plan("weekly"), ["S01", "S02", "S03", "A01", "T01"])

@@ -20,6 +20,12 @@ from performance.observation import Lifetime, Session, phase
 from test_extraction_e2e import study
 from test_library_e2e import Desktop, citation_id, output, private_display, running
 
+EDIT_CASES = {
+    "M02": "edit_and_import",
+    "M02-editor": "edit_authors",
+    "M02-import": "import_preview",
+}
+
 
 def fixture(d):
     with d.start():
@@ -233,7 +239,17 @@ class Screen(Desktop):
 
         self.wait("selected search hit", copied)
 
-    def edit(self):
+    def edit(self, case):
+        # Keep the original sequence for the public measurement. Each local
+        # diagnostic skips one half and is run in a separate process.
+        if case not in EDIT_CASES:
+            raise ValueError("unknown edit diagnostic")
+        if case != "M02-import":
+            self.edit_authors()
+        if case != "M02-editor":
+            self.import_preview()
+
+    def edit_authors(self):
         self.right_click(518, 264)
         self.wait("edit item", lambda: self.ink(529, 302, 52, 18))
         self.click(550, 306)
@@ -245,6 +261,8 @@ class Screen(Desktop):
         self.wait("expanded authors", lambda: self.pixels(1240, 630, 1, 1)[0] < 45)
         self.click(1536, 794)
         self.wait("returned to detail", lambda: self.ink(1230, 280, 154, 22))
+
+    def import_preview(self):
         self.click(342, 29)
         self.wait(
             "import", lambda: self.window() != self.main and self.ink(27, 346, 94, 20)
@@ -361,8 +379,8 @@ def measure(d, args, trace, book, creation):
                 name = "read_pdf"
                 d.pdf()
             else:
-                name = "edit_and_import"
-                d.edit()
+                name = EDIT_CASES[args.case]
+                d.edit(args.case)
             samples[name].append((monotonic() - start) * 1000)
             closed = monotonic()
             working.append(monitor.sample())
@@ -433,7 +451,7 @@ def run():
         d.key("alt+m")
         book, creation = fixture(d)
         d.attach()
-        if args.case == "M02":
+        if args.case in EDIT_CASES:
             with d.start(path=d.db):
                 # Direct SQL seeding invalidates the index. The read-only import
                 # preview must reject stale rows, so refresh via the real UI first.
@@ -456,7 +474,7 @@ def run():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("binary", type=Path)
-    parser.add_argument("case", choices=["L01", "L02", "L03", "M02", "T01"])
+    parser.add_argument("case", choices=["L01", "L02", "L03", *EDIT_CASES, "T01"])
     parser.add_argument("--cycles", type=int, default=4)
     parser.add_argument("--idle", type=int, default=1)
     parser.add_argument("--control", action="store_true")
