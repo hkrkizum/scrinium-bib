@@ -1,0 +1,213 @@
+# Baseline 7e33e02. Each row maps one ordered call in run() to a stable ID.
+# The two word_project calls cover the default DOCX and explicit ODT modes.
+# Comparative runs of a subset do not satisfy the complete scenario.
+
+[[scenario]]
+function    = "check_retired_commands"
+id          = "library.retired-commands"
+observation = "Four retired flags exit 2 without a desktop."
+source      = "tests/test_library_e2e.py"
+suite       = "library"
+
+[[scenario]]
+function    = "exercise"
+id          = "library.references"
+observation = "Two unique IDs survive restart, sort, copy and saved view."
+source      = "tests/test_library_e2e.py"
+suite       = "library"
+
+[[scenario]]
+function    = "exercise_workspace"
+id          = "library.workspace"
+observation = "Moving tabs preserves draft, toolbar and search focus."
+source      = "tests/test_workspace_e2e.py"
+suite       = "library"
+
+[[scenario]]
+function    = "exercise_research"
+id          = "library.research"
+observation = "Lakes retains inclusion, 120 and Japan across views."
+source      = "tests/test_research_e2e.py"
+suite       = "library"
+
+[[scenario]]
+function    = "exercise_discovery"
+id          = "library.discovery"
+observation = "Offline BM25 logs only boreal and preserves decisions."
+source      = "tests/test_discovery_e2e.py"
+suite       = "library"
+
+[[scenario]]
+function    = "exercise_analysis"
+id          = "library.analysis"
+observation = "Exports preserve IDs. Only approval adds one theme."
+source      = "tests/test_analysis_e2e.py"
+suite       = "library"
+
+[[scenario]]
+function    = "exercise_review"
+id          = "library.review"
+observation = "Two source records yield one study in PRISMA output."
+source      = "tests/test_review_e2e.py"
+suite       = "library"
+
+[[scenario]]
+function    = "exercise_appraisal"
+id          = "library.appraisal"
+observation = "Editing and deleting a score leaves risk intact."
+source      = "tests/test_appraisal_e2e.py"
+suite       = "library"
+
+[[scenario]]
+function    = "exercise_extraction"
+id          = "library.extraction"
+observation = "Page 5 links 120 to S3. Changed PDF triggers review."
+source      = "tests/test_extraction_e2e.py"
+suite       = "library"
+
+[[scenario]]
+function    = "exercise_projects"
+id          = "library.projects"
+observation = "CSL IDs are unique. Conflicts preserve files and copy."
+source      = "tests/test_projects_e2e.py"
+suite       = "library"
+
+[[scenario]]
+function    = "exercise_output"
+id          = "library.output"
+observation = "NLM and APA copies follow the row and style selection."
+source      = "tests/test_output_e2e.py"
+suite       = "library"
+
+[[scenario]]
+function    = "exercise_sidebar"
+id          = "library.sidebar"
+observation = "Rail rename preserves ridge. Manual order survives restart."
+source      = "tests/test_sidebar_e2e.py"
+suite       = "library"
+
+[[scenario]]
+function    = "exercise_writing"
+id          = "library.writing"
+observation = "Page 145 persists. Two sites publish one CSL entry."
+source      = "tests/test_writing_e2e.py"
+suite       = "library"
+
+[[scenario]]
+function    = "exercise_recovery"
+id          = "library.recovery"
+observation = "Offline restore recovers PDF, view, IDs and export."
+source      = "tests/test_recovery_e2e.py"
+suite       = "library"
+
+[[scenario]]
+function    = "exercise_updates"
+id          = "library.updates"
+observation = "Only the original registered file receives revised."
+source      = "tests/test_recovery_e2e.py"
+suite       = "library"
+
+[[scenario]]
+function    = "exercise_panel"
+id          = "manuscripts.panel"
+observation = "Preview contains Cloud atlas and leaves DOCX unchanged."
+source      = "tests/test_word_documents.py"
+suite       = "manuscripts"
+
+[[scenario]]
+function    = "exercise_commands"
+id          = "manuscripts.commands"
+observation = "Save conflicts fail. Find chord survives restart."
+source      = "tests/test_commands_e2e.py"
+suite       = "manuscripts"
+
+[[scenario]]
+function    = "exercise_repair"
+id          = "manuscripts.repair"
+observation = "Approval binds forest to cedar without editing the source."
+source      = "tests/test_project_scan_e2e.py"
+suite       = "manuscripts"
+
+[[scenario]]
+function    = "word_project"
+id          = "manuscripts.project-docx"
+observation = "Only approved Pandoc markers replace standard copies."
+source      = "tests/test_projects_e2e.py"
+suite       = "manuscripts"
+
+[[scenario]]
+function    = "word_project"
+id          = "manuscripts.project-odt"
+observation = "Invalid delimiters fail. Approved custom notation persists."
+source      = "tests/test_projects_e2e.py"
+suite       = "manuscripts"
+
+[[scenario]]
+function    = "exercise_documents"
+id          = "manuscripts.documents"
+observation = "Fields lock, submissions strip links, foreign inputs fail."
+source      = "tests/test_word_documents.py"
+suite       = "manuscripts"
+
+[[scenario]]
+function    = "exercise_drafts"
+id          = "manuscripts.drafts"
+observation = "DOCX copies and PDF cite 1, 2, 1. No stale PDF appears."
+source      = "tests/test_word_drafts.py"
+suite       = "manuscripts"
+
+[[scenario]]
+function    = "exercise_draft_panel"
+id          = "manuscripts.draft-panel"
+observation = "Last valid preview survives damage and follows repair."
+source      = "tests/test_word_drafts.py"
+suite       = "manuscripts"
+
+[[scenario]]
+function    = "exercise_find"
+id          = "manuscripts.find"
+observation = "Find follows repeated keys, edits and unused entries."
+source      = "tests/test_word_find.py"
+suite       = "manuscripts"
+
+[[scenario]]
+function    = "exercise_scroll"
+id          = "manuscripts.scroll"
+observation = "Page and zoom persist. Same-size rewrite returns to page 1."
+source      = "tests/test_word_scroll.py"
+suite       = "manuscripts"
+
+[[scenario]]
+function    = "exercise_odt"
+id          = "manuscripts.odt"
+observation = "ODT parts and PDF agree. Repair clears the missing key."
+source      = "tests/test_odt_drafts.py"
+suite       = "manuscripts"
+
+[[scenario]]
+function    = "exercise_licenses"
+id          = "manuscripts.licenses"
+observation = "Copies match license, CSL notice and PDF font credits."
+source      = "tests/test_licenses_e2e.py"
+suite       = "manuscripts"
+
+[[scenario]]
+function    = "exercise_theme"
+id          = "manuscripts.theme"
+observation = "Only saved dark mode persists. Reset restores white."
+source      = "tests/test_theme_e2e.py"
+suite       = "manuscripts"
+
+[[scenario]]
+function    = "exercise_font"
+id          = "manuscripts.font"
+observation = "Cancel discards preview. Fallback keeps preference."
+source      = "tests/test_font_e2e.py"
+suite       = "manuscripts"
+
+[[scenario]]
+function    = "exercise_language"
+id          = "manuscripts.language"
+observation = "Live switch retains input and bilingual palette actions."
+source      = "tests/test_language_e2e.py"
+suite       = "manuscripts"
