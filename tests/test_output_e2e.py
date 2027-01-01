@@ -98,8 +98,9 @@ def exercise_output(desktop):
         manager(desktop, main)
         cancel_style_edit(desktop)
         desktop.click(55, 832)
-        desktop.wait("manage styles", lambda: dark(49, 740, 65, 11))
-        desktop.click(98, 745)
+        # The menu is clamped to the window edge, below the content footer.
+        desktop.wait("manage styles", lambda: dark(49, 769, 65, 11))
+        desktop.click(98, 774)
         desktop.wait("duplicate style", lambda: dark(1460, 70, 10, 12))
         desktop.click(525, 76)
         desktop.type("My house format")
