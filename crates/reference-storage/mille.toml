@@ -161,7 +161,7 @@ paths           = ["src/predicates.rs"]
 [[layers]]
 allow           = ["index", "metadata", "migration", "store", "writers"]
 dependency_mode = "opt-in"
-external_allow  = ["reference_application", "reference_domain", "rusqlite"]
+external_allow  = ["reference_application", "reference_domain", "rusqlite", "tempfile"]
 external_mode   = "opt-in"
 name            = "records"
 paths           = ["src/records.rs"]
@@ -269,7 +269,7 @@ allow = [
   "store",
 ]
 dependency_mode = "opt-in"
-external_allow = ["reference_application", "reference_domain", "rusqlite", "serde_json", "sha2"]
+external_allow = ["reference_application", "reference_domain", "rusqlite", "serde_json", "sha2", "tempfile"]
 external_mode = "opt-in"
 name = "viewport"
 paths = ["src/viewport.rs", "src/viewport/**"]
