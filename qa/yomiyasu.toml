@@ -1,6 +1,8 @@
 # fd excludes hidden paths and ignored files and does not follow symlinks.
 # A bare name matches at any depth. Use e.g. "docs/export/**" for a path glob.
 exclude = [
+  # Internal notes retain link and image checks in qa:docs.
+  "docs/internal/**",
   # Agent installations and skill aliases
   ".agents",
   ".claude",

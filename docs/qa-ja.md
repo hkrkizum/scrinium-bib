@@ -48,7 +48,7 @@ mise run qa:full
 | fast | `lint:toml` | linux | TOML |
 | fast | `lint:yaml` | linux | YAML |
 | fast | `lint:rust-policy` | linux | Mille と安全規約 |
-| fast | `qa:docs` | linux | リンク，見出し，見本と表記 |
+| fast | `qa:docs` | linux | リンク，見出し，画像，見本と表記。yomiyasu による校正では `docs/internal/` 以下を除きます。 |
 | fast | `qa:repository` | linux | 配置，依存方向と循環 |
 | fast | `lint:ci` | linux | CI 判定，版，翻訳と自動化の回帰 |
 | fast | `qa:automation:rust` | linux | 画面を開かない QA とドライバーの試験 |

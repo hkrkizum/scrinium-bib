@@ -291,6 +291,8 @@ v0.13.0 の画面例は，公開した Linux 版を日本語で起動し，[仮�
 | `mise run yomiyasu -- --list` | 検査対象のファイルだけを一覧表示 |
 | `mise run yomiyasu -- --details` | 警告や参考情報を含む指摘を行番号付きで表示 |
 
+`docs/internal/` 以下の調査資料や実装メモは yomiyasu の対象から外しています。`mise run qa:docs` では内部資料も含めてリンク切れと画像の破損を確認します。
+
 対象の拡張子と除外パターンは [`qa/yomiyasu.toml`](../qa/yomiyasu.toml) の `extensions` と `exclude` で変更できます。初期設定では `.md`，`.markdown`，`.txt` を対象とし，エージェントのスキル，`target` などの生成物，`local` を除外します。隠しファイルと隠しディレクトリは検索せず，シンボリックリンクもたどりません。
 
 たとえば `exclude` に `"export"` を追加すると，どの階層でも同名のディレクトリを除外できます。`docs/export` 以下だけを除くには `"docs/export/**"` を指定してください。

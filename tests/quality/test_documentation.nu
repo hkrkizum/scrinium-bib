@@ -124,6 +124,15 @@ def check-example []: nothing -> nothing {
     assert equal ($sites.label | uniq | length) 2
 }
 
+# Internal notes still receive the link and image checks below.
+def check-yomiyasu-scope []: nothing -> nothing {
+    let paths = nu --no-config-file scripts/qa/yomiyasu.nu --list | lines | str replace --all \ /
+    for file in [README.md AGENTS.md docs/README.md docs/development-ja.md] {
+        assert ($file in $paths) $"Missing public document in yomiyasu: ($file)"
+    }
+    assert ($paths | all {|path| not ($path | str starts-with docs/internal/) }) "Internal notes must be excluded from yomiyasu"
+}
+
 # Decode every local image eligible under the shared policy, including unlinked files.
 def check-images []: nothing -> nothing {
     let policy = try {
@@ -167,6 +176,7 @@ def main []: nothing -> nothing {
     }
     assert error { quarto "---\nformat: html\n" }
     assert error { quarto "text\n---\nformat: html\n---\nbody" }
+    check-yomiyasu-scope
     check-example
     check-images
     let files = [
