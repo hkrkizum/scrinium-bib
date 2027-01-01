@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 from unittest.mock import patch
 
-from performance import run
+from performance import run, scenarios
 from performance.observation import phase
 from performance.scenarios import Failure, execute, require_time, series, soak, styles
 
@@ -27,6 +27,42 @@ class Driver(unittest.TestCase):
         self.assertEqual(text.strip(), "42")
         with self.assertRaises(Failure):
             child("raise AssertionError('private trace')")
+
+    def test_headless_cases_warm_and_measure_the_same_runtime_tests(self):
+        manifest = "crates/reference-runtime/Cargo.toml"
+        for case in ("Q03", "Q04", "S02", "S03"):
+            with (
+                self.subTest(case=case),
+                patch.object(scenarios.subprocess, "run") as build,
+            ):
+                scenarios.prepare([case])
+                warmed = [call.args[0] for call in build.call_args_list]
+                self.assertTrue(
+                    any(
+                        manifest in cmd and "--no-run" in cmd and "--lib" in cmd
+                        for cmd in warmed
+                    )
+                )
+            with (
+                self.subTest(case=case),
+                patch.object(
+                    scenarios, "execute", return_value=f"PERF_{case} {{}}"
+                ) as execute_case,
+                patch.object(scenarios, "target", return_value=Path(".")),
+                patch.object(scenarios, "workloads"),
+            ):
+                scenarios.measure(case, 1, 1, monotonic() + 10)
+                tests = [
+                    call.args[0]
+                    for call in execute_case.call_args_list
+                    if "-E" in call.args[0]
+                ]
+                self.assertEqual(len(tests), 5 if case == "S03" else 1)
+                for command in tests:
+                    self.assertIn(manifest, command)
+                    self.assertIn("--lib", command)
+                    self.assertIn("--no-tests", command)
+                    self.assertIn("fail", command)
 
     def test_serial_plan(self):
         self.assertEqual(run.plan("quick"), ["L01", "L02", "L03"])

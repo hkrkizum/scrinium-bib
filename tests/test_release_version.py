@@ -36,6 +36,8 @@ class ReleaseVersion(unittest.TestCase):
         for name in (
             "scrinium-bib",
             "reference-pdf",
+            "reference-inference",
+            "reference-runtime",
             "docx-compare",
             "pdf-compare",
             "inference-compare",
@@ -91,6 +93,9 @@ class ReleaseVersion(unittest.TestCase):
         self.assertIn(
             f'version    = "{NEXT}"  # release'.encode(), after["dist-workspace.toml"]
         )
+        for package in ("reference-inference", "reference-runtime"):
+            for filename in ("Cargo.toml", "Cargo.lock"):
+                self.assertIn(NEXT.encode(), after[f"crates/{package}/{filename}"])
         self.assertIn(NEXT.encode(), after["crates/docx-compare/Cargo.lock"])
         self.assertIn(b'version = "0.0.0"', after["crates/docx-compare/Cargo.lock"])
         self.assertTrue(after["Cargo.toml"].endswith(f'version = "{OLD}"\n'.encode()))
@@ -101,6 +106,10 @@ class ReleaseVersion(unittest.TestCase):
         for name in (
             "dist-workspace.toml",
             "crates/reference-pdf/Cargo.toml",
+            "crates/reference-inference/Cargo.toml",
+            "crates/reference-inference/Cargo.lock",
+            "crates/reference-runtime/Cargo.toml",
+            "crates/reference-runtime/Cargo.lock",
             "crates/scrinium-bib/Cargo.toml",
             "crates/docx-compare/Cargo.lock",
             "Cargo.lock",

@@ -16,6 +16,7 @@ from performance.observation import phase
 
 APP = ["--manifest-path", "crates/scrinium-bib/Cargo.toml", "--features", "library"]
 GUI = [*APP, "--bin", "scrinium-bib"]
+RUNTIME = ["--manifest-path", "crates/reference-runtime/Cargo.toml", "--lib"]
 CORE = ["-p", "reference-storage"]
 CLI = ["--release", "-p", "reference-cli"]
 PYTHON = [sys.executable, "-B"]
@@ -46,25 +47,24 @@ def prepare(cases):
         groups.append([*APP, "--example", "citation_performance"])
     for group in groups:
         subprocess.run(build + group, check=True)
-    # Warm both test binaries before starting the clock. Every test below
-    # also requests --no-tests fail so a rename cannot silently remove coverage.
-    if any(key in cases for key in ("Q02", "S01")):
-        for group in [
-            GUI,
-            [
-                *CORE,
-                "--lib",
-                "--test",
-                "transfer",
-                "--test",
-                "backup",
-                "--test",
-                "attachments",
-            ],
-        ]:
-            subprocess.run(
-                ["cargo", "nextest", "run", "--locked", "--no-run", *group], check=True
-            )
+    # Warm only the test binaries used by this suite. An empty filter must
+    # always fail during measurement, even if another case still has tests.
+    test_groups = []
+    if any(key in cases for key in ("Q03", "Q04", "S02", "S03")):
+        test_groups.append(RUNTIME)
+    storage = []
+    if "Q02" in cases:
+        storage.append("--lib")
+    if "S01" in cases:
+        storage.extend(["--test", "transfer", "--test", "attachments"])
+    if "S02" in cases:
+        storage.extend(["--test", "backup"])
+    if storage:
+        test_groups.append([*CORE, *storage])
+    for group in test_groups:
+        subprocess.run(
+            ["cargo", "nextest", "run", "--locked", "--no-run", *group], check=True
+        )
 
 
 def require_time(deadline, now, required=0):
@@ -374,7 +374,7 @@ def measure(case, cycles, idle, deadline):
         return data
     if case in ("Q03", "Q04"):
         name = "perf_q03_pdf_analysis" if case == "Q03" else "perf_q04_cache_boundaries"
-        return {"counters": marker(tests(GUI, name), case)}
+        return {"counters": marker(tests(RUNTIME, name), case)}
     if case == "S01":
         tests(
             [*CORE, "--test", "transfer"],
@@ -401,12 +401,12 @@ def measure(case, cycles, idle, deadline):
         tests([*CORE, "--test", "backup"])
         return {
             "counters": marker(
-                tests(GUI, "idle_same_day_checks_latest_generation_once"), case
+                tests(RUNTIME, "idle_same_day_checks_latest_generation_once"), case
             )
         }
     if case == "S03":
         tests(
-            GUI,
+            RUNTIME,
             "perf_unresponsive_pdf_worker",
             "perf_large_pdf",
             "perf_stalled_viewport_discards_cancelled_jobs_without_losing_live_work",

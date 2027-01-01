@@ -137,7 +137,7 @@ for file in [$binary ($weights | path join model.onnx) ($weights | path join tok
         error make --unspanned $"Missing local input: ($file)"
     }
 }
-cargo nextest run --locked --manifest-path crates/scrinium-bib/Cargo.toml --features library --bin scrinium-bib --no-tests fail --success-output immediate -E 'test(=services::semantic::tests::rten_candidate_round_trip)'
+cargo nextest run --locked --manifest-path crates/reference-runtime/Cargo.toml --lib --no-tests fail --success-output immediate -E 'test(=services::semantic::tests::rten_candidate_round_trip)'
 '''
 
 [tasks."clippy:pdf"]
@@ -148,6 +148,21 @@ run  = "cargo clippy --locked --manifest-path crates/reference-pdf/Cargo.toml --
 depends     = ["clippy:pdf"]
 description = "Test and lint the isolated Rust PDF renderer"
 run         = "cargo nextest run --locked --manifest-path crates/reference-pdf/Cargo.toml"
+
+[tasks."clippy:runtime"]
+hide = true
+run = [
+  "cargo clippy --locked --manifest-path crates/reference-inference/Cargo.toml --all-targets -- -D warnings",
+  "cargo clippy --locked --manifest-path crates/reference-runtime/Cargo.toml --all-targets -- -D warnings",
+]
+
+[tasks."runtime:check"]
+depends = ["clippy:runtime"]
+description = "Test and lint offline inference and headless services without GPUI"
+run = [
+  "cargo nextest run --locked --manifest-path crates/reference-inference/Cargo.toml",
+  "cargo nextest run --locked --manifest-path crates/reference-runtime/Cargo.toml --run-ignored all",
+]
 
 [tasks."clippy:desktop"]
 hide = true
@@ -219,7 +234,7 @@ description = "Check formatting and run linters"
 
 [tasks.QA-full]
 alias       = "QA-ci"
-depends     = ["check", "deny", "architecture:check"]
+depends     = ["check", "deny", "architecture:check", "runtime:check"]
 description = "Run application checks, dependency audits and architecture checks"
 
 [tasks.QA-fix]
@@ -240,6 +255,13 @@ hide        = true
 [tasks."fmt:rust"]
 hide = true
 run  = "cargo fmt --all -- --check"
+
+[tasks."fmt:runtime"]
+hide = true
+run = [
+  "cargo fmt --manifest-path crates/reference-inference/Cargo.toml -- --check",
+  "cargo fmt --manifest-path crates/reference-runtime/Cargo.toml -- --check",
+]
 
 [tasks."fmt:gpui"]
 hide = true
@@ -290,6 +312,13 @@ hide        = true
 hide = true
 run  = "cargo fmt --all"
 
+[tasks."fmt-write:runtime"]
+hide = true
+run = [
+  "cargo fmt --manifest-path crates/reference-inference/Cargo.toml",
+  "cargo fmt --manifest-path crates/reference-runtime/Cargo.toml",
+]
+
 [tasks."fmt-write:gpui"]
 hide = true
 run  = "cargo fmt --manifest-path crates/scrinium-bib/Cargo.toml"
@@ -323,6 +352,7 @@ hide = true
 run = "taplo fmt"
 wait_for = [
   "fmt-write:rust",
+  "fmt-write:runtime",
   "fmt-write:gpui",
   "fmt-write:pdf",
   "fmt-write:compare",
@@ -389,7 +419,7 @@ run = [
 
 [tasks."lint:rust"]
 depends     = ["clippy:*"]
-description = "Run Clippy on all five workspaces in the desktop shell"
+description = "Run Clippy on all workspaces in the desktop shell"
 
 [tasks."clippy:core"]
 hide = true
@@ -510,15 +540,15 @@ run         = "nu --no-config-file scripts/dist.nu linux"
 
 [tasks."fmt:python"]
 hide = true
-run  = "ruff format --no-cache --check tests scripts crates/scrinium-bib/notices.py crates/scrinium-bib/embedding.py crates/pdf-compare crates/docx-compare"
+run  = "ruff format --no-cache --check tests scripts crates/scrinium-bib/notices.py crates/reference-runtime/embedding.py crates/pdf-compare crates/docx-compare"
 
 [tasks."fmt-write:python"]
 hide = true
-run  = "ruff format --no-cache tests scripts crates/scrinium-bib/notices.py crates/scrinium-bib/embedding.py crates/pdf-compare crates/docx-compare"
+run  = "ruff format --no-cache tests scripts crates/scrinium-bib/notices.py crates/reference-runtime/embedding.py crates/pdf-compare crates/docx-compare"
 
 [tasks."lint:python"]
 hide = true
-run  = "ruff check --no-cache tests scripts crates/scrinium-bib/notices.py crates/scrinium-bib/embedding.py crates/pdf-compare crates/docx-compare"
+run  = "ruff check --no-cache tests scripts crates/scrinium-bib/notices.py crates/reference-runtime/embedding.py crates/pdf-compare crates/docx-compare"
 
 [tasks.PR]
 description = "Check a branch and open a GitHub pull request"

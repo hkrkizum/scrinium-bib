@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-WORKER = Path(__file__).resolve().parents[1] / "crates/scrinium-bib/embedding.py"
+WORKER = Path(__file__).resolve().parents[1] / "crates/reference-runtime/embedding.py"
 
 
 def run_worker(*lines, isolated=False):

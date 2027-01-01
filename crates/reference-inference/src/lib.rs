@@ -12,6 +12,6 @@ mod rten;
 /// Transport contract and validation of replies from all supported backends.
 pub mod session;
 
-pub use error::NativeResult;
-pub use model::Model;
-pub use session::{Session, Transport};
+pub use self::error::NativeResult;
+pub use self::model::Model;
+pub use self::session::{Session, Transport};

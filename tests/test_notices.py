@@ -14,6 +14,51 @@ import notices
 
 
 class Notices(unittest.TestCase):
+    def test_dependencies_below_local_service_crates_remain_in_notices(self):
+        # Cargo metadata omits a source URL for every local crate in this chain.
+        def package(name, local):
+            return {
+                "id": name,
+                "name": name,
+                "targets": [{"kind": ["lib"]}],
+                "source": None if local else "registry+test",
+            }
+
+        def node(name, *children):
+            return {
+                "id": name,
+                "deps": [
+                    {"pkg": child, "dep_kinds": [{"kind": None}]} for child in children
+                ],
+            }
+
+        graph = {
+            "resolve": {
+                "root": "scrinium-bib",
+                "nodes": [
+                    node("scrinium-bib", "reference-runtime"),
+                    node(
+                        "reference-runtime", "reference-inference", "reference-services"
+                    ),
+                    node("reference-services", "serde"),
+                    node("reference-inference", "rten", "serde"),
+                    node("serde"),
+                    node("rten"),
+                ],
+            },
+            "packages": [
+                package("scrinium-bib", True),
+                package("reference-runtime", True),
+                package("reference-inference", True),
+                package("reference-services", True),
+                package("serde", False),
+                package("rten", False),
+            ],
+        }
+        self.assertCountEqual(
+            [p["name"] for p in notices.dependencies(graph)], ["serde", "rten"]
+        )
+
     def test_rten_family_embeds_upstream_mit_terms(self):
         for name in ("rten", "rten-onnx", "rten-tensor", "rten-gemm"):
             text = notices.supplemental(f"{name} 0.28.0")

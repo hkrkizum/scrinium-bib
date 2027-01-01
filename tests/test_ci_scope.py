@@ -23,11 +23,17 @@ class Scope(unittest.TestCase):
         self.assertEqual(
             classify(docs + ["crates/reference-domain/tests/keys.rs"]), "core"
         )
+        self.assertEqual(
+            classify(["crates/reference-services/tests/public.rs"]), "core"
+        )
         for file in [
             "crates/reference-domain/src/lib.rs",
             "crates/reference-storage/src/advanced.rs",
             "crates/scrinium-bib/src/main.rs",
             "crates/reference-pdf/src/lib.rs",
+            "crates/reference-runtime/src/services/renderer.rs",
+            "crates/reference-inference/src/rten.rs",
+            "crates/reference-services/src/lib.rs",
             "tests/test_word_drafts.py",
             "crates/reference-word-docx/src/draft.rs",
         ]:

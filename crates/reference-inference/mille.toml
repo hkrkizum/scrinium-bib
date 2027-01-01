@@ -4,12 +4,17 @@ name      = "reference-inference"
 root      = "."
 
 [[layers]]
-allow           = ["error", "model"]
+allow = ["error", "model"]
 dependency_mode = "opt-in"
-external_allow  = ["candle_core", "candle_nn", "candle_transformers", "tokenizers"]
-external_mode   = "opt-in"
-name            = "candle"
-paths           = ["src/candle.rs"]
+external_allow = [
+  "candle_core",
+  "candle_nn",
+  "candle_transformers",
+  "tokenizers",
+]
+external_mode = "opt-in"
+name = "candle"
+paths = ["src/candle.rs"]
 
 [[layers]]
 allow           = []

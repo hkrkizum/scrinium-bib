@@ -14,7 +14,12 @@ IDENTIFIER = rf"(?:{NUMBER}|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
 VERSION = re.compile(
     rf"{NUMBER}\.{NUMBER}\.{NUMBER}(?:-{IDENTIFIER}(?:\.{IDENTIFIER})*)?"
 )
-APPLICATIONS = ("scrinium-bib", "reference-pdf")
+APPLICATIONS = (
+    "scrinium-bib",
+    "reference-pdf",
+    "reference-runtime",
+    "reference-inference",
+)
 COMPARISONS = ("docx-compare", "pdf-compare", "inference-compare")
 
 

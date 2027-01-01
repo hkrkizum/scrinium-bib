@@ -22,6 +22,9 @@ class RustPolicy(unittest.TestCase):
 
         for package in (
             "scrinium-bib",
+            "reference-pdf",
+            "reference-runtime",
+            "reference-inference",
             "docx-compare",
             "pdf-compare",
             "inference-compare",
@@ -61,6 +64,21 @@ class RustPolicy(unittest.TestCase):
                     self.assertTrue(
                         any(str(manifest) in cmd for cmd in commands), manifest
                     )
+
+    def test_headless_workspaces_are_tested_without_launching_gpui(self):
+        tasks = tomllib.loads(Path("mise.toml").read_text())["tasks"]
+        self.assertIn("runtime:check", tasks["QA-full"]["depends"])
+        check = tasks["runtime:check"]
+        self.assertIn("clippy:runtime", check["depends"])
+        for package in ("reference-inference", "reference-runtime"):
+            path = f"crates/{package}/Cargo.toml"
+            self.assertTrue(
+                any(
+                    cmd.startswith("cargo nextest run --locked") and path in cmd
+                    for cmd in check["run"]
+                ),
+                path,
+            )
 
     def test_dbus_uses_audited_registry_dependencies(self):
         lock = Path("crates/scrinium-bib/Cargo.lock").read_text(encoding="utf-8")

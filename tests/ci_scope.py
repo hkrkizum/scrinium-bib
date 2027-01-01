@@ -24,7 +24,7 @@ def classify(paths):
                 level = "compare"
             continue
         shared = re.fullmatch(
-            r"crates/reference-(application|domain|cli|import|storage|citation)/(src|tests)/.+\.rs",
+            r"crates/reference-(application|domain|cli|import|storage|citation|services)/(src|tests)/.+\.rs",
             name,
         )
         if shared and (shared[1] == "cli" or shared[2] == "tests"):
@@ -35,7 +35,8 @@ def classify(paths):
             shared
             or re.fullmatch(r"crates/scrinium-bib/(src|tests)/.+\.rs", name)
             or re.fullmatch(
-                r"crates/reference-(pdf|word|word-docx)/(src|tests)/.+\.rs", name
+                r"crates/reference-(pdf|word|word-docx|runtime|inference)/(src|tests)/.+\.rs",
+                name,
             )
             or name.startswith("tests/performance/")
             or name

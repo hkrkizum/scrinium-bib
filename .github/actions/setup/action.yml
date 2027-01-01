@@ -58,6 +58,9 @@ runs:
           path:${{ runner.temp }}/flake#${{ inputs.profile }} -c {0}
         workspaces: |
           ${{ inputs.profile == 'desktop' && '.' || '' }}
+          ${{ inputs.profile == 'desktop' &&
+          'crates/reference-inference' || '' }}
+          ${{ inputs.profile == 'desktop' && 'crates/reference-runtime' || '' }}
           ${{ inputs.lane == 'desktop' && 'crates/reference-pdf' || '' }}
           ${{ inputs.profile == 'desktop' && inputs.lane != 'core' &&
           'crates/docx-compare' || '' }}
