@@ -26,16 +26,20 @@ export def parse-diff [raw: string]: nothing -> list<any> {
     }
 }
 
-def git-output [...args: string]: nothing -> any {
+def git-output [...args: string]: nothing -> record {
     let output = git ...$args | complete
     if $output.exit_code != 0 { error make --unspanned 'Git object unavailable' }
-    $output.stdout
+    $output
+}
+
+def git-text [...args: string]: nothing -> string {
+    (git-output ...$args).stdout
 }
 
 # Compare both sides, including the deleted blob. Placement checks also run
 # on the checked-out tree regardless of the scope selected here.
 def valid-blob [id: string, kind: string]: nothing -> bool {
-    let data = git-output cat-file blob $id | into binary
+    let data = (git-output cat-file blob $id).stdout | into binary
     match $kind {
         text => {
             ($data | decode utf-8 | encode utf-8) == $data and not ($data | decode utf-8 | str contains (char nul))
@@ -81,10 +85,10 @@ export def select-scope [event: record]: nothing -> record {
     }
     try {
         for id in [$event.base $event.target] {
-            if (git-output cat-file '-t' $id | str trim) != commit { error make --unspanned 'Expected a commit' }
+            if (git-text cat-file '-t' $id | str trim) != commit { error make --unspanned 'Expected a commit' }
         }
         let changes = parse-diff (
-            (git-output
+            (git-text
                 diff
                 '--raw'
                 '-z'
@@ -99,8 +103,8 @@ export def select-scope [event: record]: nothing -> record {
         )
         let result = $full | update count ($changes | length)
         if ($changes | is-empty) { return ($result | update reason 'Empty diff') }
-        let before = git-output cat-file blob $"($event.base):qa/policy.toml"
-        let after = git-output cat-file blob $"($event.target):qa/policy.toml"
+        let before = git-text cat-file blob $"($event.base):qa/policy.toml"
+        let after = git-text cat-file blob $"($event.target):qa/policy.toml"
         let policy = $after | from toml
         if $before != $after or $policy.ci.default != full or not $policy.ci.enable_fast or $policy.documentation.git_mode != '100644' {
             return ($result | update reason 'Placement policy changed or Fast disabled')
@@ -115,7 +119,7 @@ export def select-scope [event: record]: nothing -> record {
 }
 
 def resolve [reference: string]: nothing -> string {
-    (git-output
+    (git-text
         rev-parse
         '--verify'
         '--end-of-options'
@@ -130,16 +134,20 @@ def summary [result: record]: nothing -> string {
 
 def main [
     action: string # ci, plan or local
-    base?: string # Comparison base for plan and local
-    target?: string # Comparison target, defaults to HEAD
+    ...refs: string # Comparison base and optional target, defaults to HEAD
 ]: nothing -> nothing {
+    if ($refs | length) > 2 or ($action == ci and ($refs | is-not-empty)) {
+        error make --unspanned 'Only plan and local accept a base and target'
+    }
     if $action in [plan local] {
+        let base = $refs.0?
+        let target = $refs.1?
         let result = try {
             let commit = resolve ($target | default HEAD)
             if $base == null { error make --unspanned 'Missing comparison base' }
             let from = resolve $base
             let ancestor = if $action == local {
-                git-output merge-base $from $commit | str trim
+                git-text merge-base $from $commit | str trim
             } else {
                 $from
             }

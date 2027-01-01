@@ -1,5 +1,5 @@
 # Accept the two UTC schedules and the explicit diagnostic case allowlist.
-export def plan [request: record, cases: list<any>]: nothing -> record {
+export def plan [request: record, ...cases: string]: nothing -> record {
     if $request.event == schedule {
         let suite = match $request.cron {
             '17 18 * * 1,4' => 'standard'
@@ -22,7 +22,8 @@ def main []: nothing -> nothing {
             suite: $env.SUITE
             scenario: $env.SCENARIO
         }
-        let selected = plan $request (open qa/policy.toml).ci.performance_cases
+        let cases = (open qa/policy.toml).ci.performance_cases
+        let selected = plan $request ...$cases
         let start = $env.SCRINIUM_CI_STARTED_UTC? | default (date now | format date '%s') | into int
         $"SCRINIUM_PERF_STARTED_UTC=($start)\n" | save --raw --append $env.GITHUB_ENV
         $"suite=($selected.suite)\nscenario=($selected.scenario)\n" | save --raw --append $env.GITHUB_OUTPUT

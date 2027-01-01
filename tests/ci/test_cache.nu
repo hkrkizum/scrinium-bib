@@ -61,18 +61,20 @@ def restore []: nothing -> nothing {
     ] {
         assert (($sample | last) in (report ($values | merge ($sample | first)) 90.0))
     }
-    touch other.rlib
-    assert not (compiled)
-    for path in [
-        target/debug/deps/liba.rmeta
-        crates/gui/target/debug/build/a/hash/out/liba.rlib
-    ] {
-        mkdir ($path | path dirname)
-        touch $path
-        assert (compiled)
-        assert ('Compiled dependencies restored' in (report $values 90.0))
-        rm $path
-    }
+    try {
+        touch other.rlib
+        assert not (compiled)
+        for path in [
+            target/debug/deps/liba.rmeta
+            crates/gui/target/debug/build/a/hash/out/liba.rlib
+        ] {
+            mkdir ($path | path dirname)
+            touch $path
+            assert (compiled)
+            assert ('Compiled dependencies restored' in (report $values 90.0))
+            rm $path
+        }
+    } catch {|err| error make --unspanned $"Dependency cache fixture failed: ($err.rendered)" }
 }
 
 def main []: nothing -> nothing {
