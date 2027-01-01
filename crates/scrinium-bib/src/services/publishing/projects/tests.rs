@@ -635,8 +635,8 @@ fn repeated_copies_skip_formatting_only_for_the_same_confirmed_publication() -> 
     let next = store.publish("Paper", &[a, b, a])?;
     assert_eq!(next.text, first.text);
     assert_eq!(next.added, 0);
-    let other = store.publish_with("Paper", &[b], Some("3"))?;
-    assert!(other.text.ends_with(", 3]"));
+    let other = store.publish_with("Paper", &[b], Some("p. 3"))?;
+    assert!(other.text.ends_with(", p. 3]"));
     assert_eq!(manage::formats(), count);
 
     // A change outside the copied subset must still update the complete file.

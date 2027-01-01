@@ -1121,7 +1121,10 @@ fn perf_q04_cache_boundaries() -> Test {
     model.batch = 16;
     Cache::open(&path)?.activate(&model.generation()?, &serde_json::to_string(&model)?, &[])?;
     let c = Counters::default();
-    let start = |_: &Path, _: &Model, _: &AtomicBool| Ok(Fixed(&c));
+    let start = |_: &Path, _: &Model, _: &AtomicBool| {
+        c.starts.set(c.starts.get() + 1);
+        Ok(Fixed(&c))
+    };
     let stop = AtomicBool::new(false);
     let plan = |n: usize, method| Plan {
         source: Corpus::Brief,
@@ -1140,10 +1143,19 @@ fn perf_q04_cache_boundaries() -> Test {
             None,
         )
     };
-    assert!(matches!(
-        run_fixed(257, Method::Hybrid),
-        Err(Failure::Stopped)
-    ));
+    match run_fixed(257, Method::Hybrid) {
+        Err(Failure::Stopped) => (),
+        Err(e) => return Err(format!("unexpected cancellation failure {e:?}").into()),
+        Ok(result) => {
+            return Err(format!(
+                "missing cancellation: {:?}, started {} encoded {}",
+                result.fallback,
+                c.starts.get(),
+                c.encoded.get()
+            )
+            .into());
+        }
+    }
     assert_eq!(c.drops.get(), 1);
     stop.store(false, Ordering::Release);
     let retry = run_fixed(257, Method::Semantic)?;
