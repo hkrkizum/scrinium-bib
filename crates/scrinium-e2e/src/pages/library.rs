@@ -114,8 +114,23 @@ pub(crate) fn sort(d: &Desktop, a: &str, b: &str) -> Result {
     d.ink("heading menu", 542, 452, 90, 10)?;
     d.click(610, 457)?;
     d.wait("order editor", || d.dark(910, 553, 5, 10, 40))?;
+    // GPUI binds the direction button to the column in the last painted row.
+    // A click issued before the promoted row is rendered can reverse the year.
+    let title = || d.pixels(600, 390, 135, 20);
+    d.wait_stable("initial sort priorities", || Ok(Some(title()?)))?;
+    let old = title()?;
     d.click(973, 442)?;
+    d.wait_stable("title promoted", || {
+        let row = title()?;
+        Ok((old != row).then_some(row))
+    })?;
+    let arrow = || d.pixels(786, 390, 80, 20);
+    let initial_arrow = arrow()?;
     d.click(806, 400)?;
+    d.wait_stable("direction reversed", || {
+        let row = arrow()?;
+        Ok((initial_arrow != row).then_some(row))
+    })?;
     d.click(923, 558)?;
     top("promoted ascending", a)?;
     d.key(&["ctrl+0"])?;
