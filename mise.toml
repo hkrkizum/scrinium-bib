@@ -452,9 +452,10 @@ hide        = true
 run         = "cargo deny --locked check bans licenses sources"
 
 [tasks."deny:product"]
-description = "Check bans, licenses and sources for the release graph"
+description = "Check the release graph and exact per-target indirect dependency exceptions"
 run = [
   "cargo deny --locked --config qa/deny-product.toml --manifest-path crates/scrinium-bib/Cargo.toml --features library --exclude-dev check --hide-inclusion-graph bans licenses sources",
+  "cargo run --locked --quiet -p scrinium-qa --bin qa-tool -- product-dependencies",
 ]
 
 [tasks.audit]

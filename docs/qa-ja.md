@@ -60,7 +60,7 @@ mise run qa:full
 | full | `qa:without-docs` | linux | 文書を除外した一時ディレクトリで CLI と GUI をビルドし，配布計画を照合 |
 | full | `lint:bylaw` | linux | 共通ワークスペース，GUI 内部と比較実験の依存 |
 | full | `deny:local` | linux | 既定の 11 件のライセンス，禁止依存と取得元 |
-| full | `deny:product` | linux | 配布版の禁止依存，ライセンス，取得元，依存の重複 |
+| full | `deny:product` | linux | 配布版の禁止依存，ライセンス，取得元，OS 別の重複 |
 | full | `audit` | linux | RustSec，撤回された版 |
 | full | `qa:audit:adapters` | linux | GUI 各構成と比較ツールなどの追加監査 |
 | full | `e2e:build` | linux | アプリ，試験ドライバーと出力見本 |
@@ -75,6 +75,24 @@ mise run qa:full
 | package | `linux (22.04)` | ubuntu-22.04 | Ubuntu 22.04 の起動 |
 | package | `linux (24.04)` | ubuntu-24.04 | Ubuntu 24.04 の起動 |
 | package | `windows` | windows | 起動，PDF，メモリ，導入，再導入と削除 |
+
+## 依存の追加と更新
+
+[15 パッケージ](development-ja.md#本体の構成とテスト)はルートの `Cargo.lock` と `target/` を共有します。画面を使わない既定の 11 件と，デスクトップ側の 4 件に分けて実行します。Full では，すべてのメンバーが一度ずつ nextest の対象になることも確認します。
+
+| 検査 | 依存の範囲 | 重複の扱い |
+| --- | --- | --- |
+| `mise run deny:local` | [既定の 11 件](../deny.toml)。CLI，QA と開発用の依存も含む | 指定した版の `syn` と `miniz_oxide` を除いて禁止 |
+| `mise run deny:product` | [配布版](../qa/deny-product.toml)。Linux GNU と Windows GNU の `scrinium-bib` に `library` を指定 | cargo-deny でビルド用の依存まで調べ，配布版の通常依存を OS ごとに再検査 |
+| `mise run qa:audit:adapters` | GUI と描画診断の脆弱性・取得元，[独立した比較実験 3 件](../qa/deny-experiments.toml) | 比較実験の重複は警告。製品の例外には加えない |
+
+`mise run qa:audit` でまとめて実行できます。RustSec と撤回済みの版の検査にはネットワークを使います。
+
+製品側で直接指定する通常依存は，クレート間でも OS 間でも同じ版に揃えます。既存の外部ライブラリが異なる版を必要とする場合だけ，[間接依存の一覧](../qa/product-duplicates.toml)に理由と OS 別の全バージョンを記録します。新しい重複，版の変更，解消した重複の記載が残っている場合は検査に失敗します。ビルド専用の依存，手続き型マクロとテスト用の依存はこの一覧には含めません。
+
+1. 失敗した OS と親クレートをログで確認します。たとえば `cargo tree --locked -p scrinium-bib --features library --target x86_64-unknown-linux-gnu -e normal,no-proc-macro -i miniz_oxide@0.8.9` で依存元をたどれます。
+2. 指定範囲の統一や依存元の更新で解消できるか確認します。解消時は不要な例外を削除します。
+3. 外部の制約が残る場合は，cargo-deny の対象を版単位で限定します。通常依存の重複は一覧と突き合わせ，両方の変更理由をレビューします。`skip-tree` による一括除外は認めません。
 
 ## 不合格を調べる
 

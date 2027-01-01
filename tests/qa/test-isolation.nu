@@ -75,6 +75,7 @@ def main []: nothing -> nothing {
             '--exclude-dev'
             '--features library'
             'bans licenses sources'
+            'qa-tool -- product-dependencies'
         ] { assert ($arg in $audit) }
         assert not ('--warn duplicate' in $audit)
         for name in $experiments {

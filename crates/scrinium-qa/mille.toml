@@ -84,6 +84,14 @@ name            = "architecture"
 paths           = ["src/architecture.rs", "src/architecture/**"]
 
 [[layers]]
+allow           = ["error"]
+dependency_mode = "opt-in"
+external_allow  = ["regex", "serde", "toml"]
+external_mode   = "opt-in"
+name            = "product"
+paths           = ["src/product.rs", "src/product/**"]
+
+[[layers]]
 allow = [
   "error",
   "images",
@@ -95,6 +103,7 @@ allow = [
   "scenarios",
   "workloads",
   "architecture",
+  "product",
 ]
 dependency_mode = "opt-in"
 external_allow = []
@@ -111,6 +120,7 @@ allow = [
   "performance",
   "baseline",
   "architecture",
+  "product",
 ]
 dependency_mode = "opt-in"
 external_allow = ["scrinium_qa", "serde_json"]

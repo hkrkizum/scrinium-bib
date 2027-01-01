@@ -6,6 +6,7 @@ pub mod metrics;
 pub mod performance;
 pub mod plan;
 mod process;
+pub mod product;
 mod scenarios;
 mod workloads;
 
