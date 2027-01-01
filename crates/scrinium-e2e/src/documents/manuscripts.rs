@@ -3,18 +3,17 @@
 mod inputs;
 #[path = "protocol.rs"]
 mod protocol;
+use self::inputs::native_variant;
+pub use self::inputs::{draft, native, odt, pad_zip, revision};
+use self::protocol::verify_pdf;
+pub use self::protocol::{check_odt_worker, frame, reply};
+#[cfg(test)]
+use self::protocol::{odt_page, pdf_text};
 use super::{Document, MAIN, MIB, Package, Result, W, fs};
 use crate::environment::{Owned, Profile};
-use inputs::native_variant;
-pub use inputs::{draft, native, odt, pad_zip, revision};
-use protocol::verify_pdf;
-pub use protocol::{check_odt_worker, frame, reply};
-use std::{collections::BTreeMap, io::Read, path::Path, time::Duration};
 #[cfg(test)]
-use {
-    protocol::{odt_page, pdf_text},
-    serde_json::json,
-};
+use serde_json::json;
+use std::{collections::BTreeMap, io::Read, path::Path, time::Duration};
 const ODF: &str = "urn:oasis:names:tc:opendocument:xmlns:";
 const MANIFEST: &str = "META-INF/manifest.xml";
 const HEADER: &str = "\u{539f}\u{7a3f} & form [@somthing-comment]";

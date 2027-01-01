@@ -4,13 +4,13 @@ use crate::{driver::Desktop, environment::Result, fixtures::read_db};
 use rusqlite::{Connection, MAIN_DB, backup::NO_PROGRESS};
 use std::{fs, path::PathBuf};
 mod analysis;
-pub use analysis::analysis;
+pub use self::analysis::analysis;
 mod extraction;
 mod screening;
-pub use extraction::extraction;
+pub use self::extraction::extraction;
 mod review;
-pub use review::review;
-pub use screening::{appraisal, discovery};
+pub use self::review::review;
+pub use self::screening::{appraisal, discovery};
 
 const SCREENED: [[&str; 4]; 2] = [
     ["Lakes", "boreal", "join", ""],

@@ -7,14 +7,14 @@ mod paper;
 #[path = "manuscripts/tests.rs"]
 mod tests;
 
-use crate::{documents::manuscripts as fixtures, driver::Desktop, environment::Result};
-pub use navigation::{find, scroll};
-use std::{fs, path::Path};
+pub use self::navigation::{find, scroll};
 #[cfg(test)]
-use {
+use self::{
     navigation::{find_mark, shorten, three_pages},
     paper::{diagnostic, paper_selection},
 };
+use crate::{documents::manuscripts as fixtures, driver::Desktop, environment::Result};
+use std::{fs, path::Path};
 
 fn copy_contains(d: &Desktop, label: &str, x: i32, y: i32, text: &str) -> Result {
     d.copy("no selection")?;

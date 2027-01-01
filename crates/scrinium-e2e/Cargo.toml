@@ -23,4 +23,4 @@ zip = { default-features = false, features = [
 ], version = "9.4.1" }
 
 [target.'cfg(unix)'.dependencies]
-nix = { features = ["process", "signal"], version = "0.31" }
+nix = { features = ["feature", "process", "signal"], version = "0.31" }

@@ -12,6 +12,8 @@ use tempfile::TempDir;
 /// Fallible assertion or operation in an isolated worker.
 pub type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+/// Fixed allocator configuration for diagnostic measurements only.
+pub const ALLOCATOR_CONTROL: &str = "glibc.malloc.arena_max=2:glibc.malloc.trim_threshold=131072:glibc.malloc.mmap_threshold=131072";
 /// Fresh home and XDG state for exactly one suite.
 pub struct Profile(TempDir);
 
@@ -41,6 +43,7 @@ impl Profile {
                         }
                     }
                 }
+                "GLIBC_TUNABLES" if value == ALLOCATOR_CONTROL => (),
                 "SCRINIUM_TEST_NO_WATCH" if value == "1" => (),
                 _ => return Err(format!("unapproved override {key}").into()),
             }
@@ -102,6 +105,20 @@ impl Owned {
         let label = command.get_program().to_string_lossy().into_owned();
         let child = command.spawn().map_err(|e| format!("spawn {label}: {e}"))?;
         Ok(Self { child, label })
+    }
+    /// Transfer ownership of piped input to the protocol driver.
+    pub fn take_stdin(&mut self) -> Result<std::process::ChildStdin> {
+        self.child
+            .stdin
+            .take()
+            .ok_or_else(|| "child input not piped".into())
+    }
+    /// Transfer ownership of piped output to the protocol driver.
+    pub fn take_stdout(&mut self) -> Result<std::process::ChildStdout> {
+        self.child
+            .stdout
+            .take()
+            .ok_or_else(|| "child output not piped".into())
     }
     /// Close stdin to let the X server wrapper release its lease.
     pub fn release_input(&mut self) {

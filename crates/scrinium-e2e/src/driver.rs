@@ -43,12 +43,25 @@ pub struct Desktop {
     display: String,
     auth: String,
     reports: PathBuf,
+    startup: Duration,
     id: RefCell<String>,
 }
 
 impl Desktop {
     /// Start a dedicated display. A foreground clipboard owner never escapes the suite.
     pub fn new(binary: &Path, reports: &Path) -> Result<Self> {
+        Self::private(binary, reports, WAIT, false)
+    }
+    /// A private XWD framebuffer for timing visible changes without launching an image tool.
+    pub fn measured(binary: &Path, reports: &Path, timeout: Duration) -> Result<Self> {
+        Self::private(binary, reports, timeout, true)
+    }
+    fn private(
+        binary: &Path,
+        reports: &Path,
+        startup: Duration,
+        framebuffer: bool,
+    ) -> Result<Self> {
         let binary = binary.canonicalize()?;
         if !binary.is_file() {
             return Err("expected a file for the test binary".into());
@@ -57,15 +70,14 @@ impl Desktop {
         let reports = reports.canonicalize()?;
         let profile = Profile::new()?;
         let home = profile.root();
+        let mut screen = "-screen 0 1602x911x24 -nolisten tcp -noreset -r".to_owned();
+        if framebuffer {
+            screen.push_str(" -fbdir .");
+        }
         let mut server = Owned::spawn(
             profile
                 .command("xvfb-run")
-                .args([
-                    "--auto-display",
-                    "--wait=0",
-                    "-s",
-                    "-screen 0 1602x911x24 -nolisten tcp -noreset -r",
-                ])
+                .args(["--auto-display", "--wait=0", "-s", &screen])
                 .arg(env::current_exe()?)
                 .arg("lease")
                 .stdin(Stdio::piped()),
@@ -99,6 +111,7 @@ impl Desktop {
             app: RefCell::new(None),
             clip: RefCell::new(None),
             reports,
+            startup,
             id: RefCell::new("setup".into()),
         };
         if d.has_wm()? {
@@ -180,7 +193,8 @@ impl Desktop {
             Ok(result)
         })
     }
-    fn alive(&self) -> Result {
+    /// Reject an unexpected exit during a timed observation.
+    pub fn alive(&self) -> Result {
         if let Some(app) = self.app.borrow_mut().as_mut() {
             app.alive()?
         }
@@ -266,7 +280,7 @@ impl Desktop {
         eprintln!("APP pid={}", app.pid());
         self.app.replace(Some(app));
         let result = (|| {
-            self.wait("visible library window", || {
+            self.wait_for("visible library window", self.startup, || {
                 Ok(!self
                     .output(
                         "xdotool",
@@ -275,7 +289,9 @@ impl Desktop {
                     )?
                     .is_empty())
             })?;
-            self.wait("rendered header", || self.varied(90, 18, 112, 28))?;
+            self.wait_for("rendered header", self.startup, || {
+                self.varied(90, 18, 112, 28)
+            })?;
             let result = body(self)?;
             self.key(&["alt+shift+c"])?;
             self.app

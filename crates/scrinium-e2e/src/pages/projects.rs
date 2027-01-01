@@ -5,9 +5,9 @@ use std::{fs, path::Path};
 
 mod isolated;
 mod manuscripts;
-pub use manuscripts::{project_docx, project_odt};
+pub use self::manuscripts::{project_docx, project_odt};
 mod repair;
-pub use repair::repair;
+pub use self::repair::repair;
 mod scan;
 
 fn ensure(valid: bool, error: &'static str) -> Result {

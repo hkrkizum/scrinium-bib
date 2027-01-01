@@ -14,7 +14,7 @@ paths           = ["src/environment.rs"]
 [[layers]]
 allow           = ["environment"]
 dependency_mode = "opt-in"
-external_allow  = ["data_encoding", "rusqlite"]
+external_allow  = ["data_encoding", "rusqlite", "sha2"]
 external_mode   = "opt-in"
 name            = "fixtures"
 paths           = ["src/fixtures.rs", "src/fixtures/**"]
@@ -27,6 +27,7 @@ allow = [
   "fixtures",
   "pages",
   "parity",
+  "perf",
   "runner",
   "scenarios",
 ]
@@ -95,6 +96,7 @@ paths           = ["src/runner.rs"]
 allow = ["environment"]
 dependency_mode = "opt-in"
 external_allow = [
+  "data_encoding",
   "quick_xml",
   "roxmltree",
   "serde_json",
@@ -105,3 +107,11 @@ external_allow = [
 external_mode = "opt-in"
 name = "documents"
 paths = ["src/documents/**"]
+
+[[layers]]
+allow           = ["driver", "environment", "documents", "fixtures", "pages"]
+dependency_mode = "opt-in"
+external_allow  = ["nix", "serde_json", "tempfile", "zip", "roxmltree", "sha2"]
+external_mode   = "opt-in"
+name            = "perf"
+paths           = ["src/perf.rs", "src/perf/**"]

@@ -2,9 +2,9 @@
 #[path = "render.rs"]
 mod render;
 
+use self::render::{parse_docx, parse_html};
 use super::{BTreeMap, Document, MAIN, MIB, Package, Path, Result, W, fs, one};
 use crate::environment::{Owned, Profile};
-use render::{parse_docx, parse_html};
 use serde_json::{Value, json};
 use std::{
     env,
