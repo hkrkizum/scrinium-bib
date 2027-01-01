@@ -1,4 +1,4 @@
-const DIST = ['dist:linux' 'dist:windows' 'linux (22.04)' 'linux (24.04)' 'windows']
+const DIST = [dist:linux dist:windows 'linux (22.04)' 'linux (24.04)' windows]
 
 # The common runner records each completed leaf. Package and runtime jobs
 # supply separate outputs so an incomplete matrix cannot look successful.
@@ -22,8 +22,8 @@ export def full-checks [policy: record]: nothing -> list<any> {
 }
 
 # Bind successful IDs to the entire policy, including its evidence version.
-export def policy-digest [policy: record]: nothing -> string {
-    $policy | to json --raw | hash sha256
+export def policy-digest []: record -> string {
+    to json --raw | hash sha256
 }
 
 def verify-ids [observed: list<any>, ...required: string]: nothing -> nothing {
@@ -51,7 +51,7 @@ export def aggregate [needs: record, context: record]: nothing -> record {
     # GitHub can omit the output entirely when the release step is skipped.
     let reuse = $plan.source? != null and $plan.source != ''
     let dispatch = $context.event == workflow_dispatch
-    let tag = $context.event == push and ($context.ref | str starts-with 'refs/tags/v')
+    let tag = $context.event == push and ($context.ref | str starts-with refs/tags/v)
     let fast = $plan.scope == fast
     if $fast and ($context.policy.ci.default != full or $context.policy.ci.enable_fast? != true) {
         error make --unspanned 'Fast is disabled or the placement policy is invalid'
@@ -102,7 +102,7 @@ export def aggregate [needs: record, context: record]: nothing -> record {
     {
         scope: full
         schema: $context.policy.ci.evidence_version
-        policy: (policy-digest $context.policy)
+        policy: ($context.policy | policy-digest)
         run: $context.run
         attempt: $context.attempt
         repo: $context.repo
@@ -120,8 +120,8 @@ def timing [observed: list<any>, ...needed: string]: nothing -> string {
     }
     let start = $env.SCRINIUM_QA_STARTED_UTC | into int
     let preparation = $start - ($env.SCRINIUM_CI_STARTED_UTC | into int)
-    let elapsed = (date now | format date '%s' | into int) - $start
-    let missing = $needed | where {|id| $id not-in $observed }
+    let elapsed = (date now | format date %s | into int) - $start
+    let missing = $needed | where $it not-in $observed
     [
         '### Common checks'
         $"Commit: ($env.GITHUB_SHA). CPU: ($cpu)"
@@ -142,13 +142,15 @@ def summarize [result: record]: nothing -> string {
     $"($header)($state) Checks: ($result.checks | length)\n\n($result.checks | str join ', ')\n"
 }
 
-def main [action: string]: nothing -> nothing {
+def main [
+    action: string # start, checks or complete
+]: nothing -> nothing {
     try {
         let policy = open qa/policy.toml
         if $action == start {
             let path = $env.RUNNER_TEMP | path join checked-ids.txt
             "" | save --raw $path
-            $"SCRINIUM_QA_EVIDENCE=($path)\nSCRINIUM_QA_STARTED_UTC=(date now | format date '%s')\n" | save --raw --append $env.GITHUB_ENV
+            $"SCRINIUM_QA_EVIDENCE=($path)\nSCRINIUM_QA_STARTED_UTC=(date now | format date %s)\n" | save --raw --append $env.GITHUB_ENV
             return
         }
         if $action == checks {

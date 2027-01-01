@@ -36,7 +36,7 @@ export def eligible [run: record, context: record]: nothing -> bool {
         $run.head_repository?.full_name? == $context.repo and
         $run.repository.id == $run.head_repository.id and
         $run.event == push and
-        $run.path == '.github/workflows/build.yml' and
+        $run.path == .github/workflows/build.yml and
         $run.head_branch == main and
         $run.head_sha == $context.sha and
         $run.status == completed and
@@ -56,7 +56,7 @@ def assets [run: record, artifacts: table]: nothing -> list<any> {
         scrinium-bib-windows-x64
         $"qa-evidence-($run.run_attempt)"
     ]
-    let valid = $artifacts | where {|a| $a.name in $names and ($a.expired | describe) == bool and not $a.expired }
+    let valid = $artifacts | where name in $names and ($it.expired | describe) == bool and not $it.expired
     for asset in $valid {
         let source = $asset.workflow_run
         if (
@@ -94,7 +94,7 @@ export def choose [context: record, client: record]: nothing -> record {
         if $proof.scope? != full or $proof.schema? != $context.policy.ci.evidence_version or $proof.checks? != (full-checks $context.policy) { continue }
         if (
             $proof.sha != $context.sha or $proof.repo != $context.repo or $proof.run != ($run.id | into string) or
-            $proof.attempt != ($run.run_attempt | into string) or $proof.policy != (policy-digest $context.policy) or
+            $proof.attempt != ($run.run_attempt | into string) or $proof.policy != ($context.policy | policy-digest) or
             $proof.artifacts != $ids
         ) {
             error make --unspanned 'Full evidence does not match the selected artifacts'
@@ -118,11 +118,18 @@ export def verify-archive [path: path, digest: string]: nothing -> nothing {
     if $digest != $"sha256:($actual)" { error make --unspanned 'Invalid Full evidence digest' }
 }
 
+def download-proof [id: int, archive: path]: nothing -> nothing {
+    let endpoint = $"repos/($REPO)/actions/artifacts/($id)/zip"
+    try {
+        gh api $endpoint out> $archive
+    } catch {|err| error make --unspanned $"Cannot download QA evidence ($id): ($err.msg)" }
+}
+
 def proof [asset: record]: nothing -> record {
     let temp = mktemp --directory | str trim
     let archive = $temp | path join evidence.zip
     try {
-        gh api $"repos/($REPO)/actions/artifacts/($asset.id)/zip" out> $archive
+        download-proof $asset.id $archive
         verify-archive $archive $asset.digest
         unzip -p $archive qa-evidence.json | from json
     } finally {
@@ -173,10 +180,12 @@ def check-tag [context: record]: nothing -> nothing {
     validate-tag $context {base: $base.merge_base_commit.sha, commit: $current.sha}
 }
 
-def main [action: string]: nothing -> nothing {
+def main [
+    action: string # plan, verify or publish
+]: nothing -> nothing {
     try {
         if $env.GITHUB_REPOSITORY != $REPO { error make --unspanned 'Expected the original release repository' }
-        let tag = $env.GITHUB_EVENT_NAME == push and ($env.GITHUB_REF | str starts-with 'refs/tags/v')
+        let tag = $env.GITHUB_EVENT_NAME == push and ($env.GITHUB_REF | str starts-with refs/tags/v)
         let mode = if $tag {
             'release'
         } else {

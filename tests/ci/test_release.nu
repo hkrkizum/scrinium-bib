@@ -13,7 +13,7 @@ const REPO = 'hkrkizum/scrinium-bib'
 # Never complete a missing pair using an artifact from an earlier attempt.
 def incomplete-pairs [data: record]: nothing -> nothing {
     let fetch = {|path|
-        if $path =~ '/workflows/' {
+        if $path =~ /workflows/ {
             {
                 workflow_runs: [
                     $data.run
@@ -22,7 +22,7 @@ def incomplete-pairs [data: record]: nothing -> nothing {
             }
         } else if $path =~ '/jobs\?' {
             {jobs: $data.jobs}
-        } else if $path =~ '/runs/31/' {
+        } else if $path =~ /runs/31/ {
             {
                 artifacts: ($data.assets | where id != 43)
             }
@@ -35,7 +35,7 @@ def incomplete-pairs [data: record]: nothing -> nothing {
 }
 
 def fixture []: nothing -> record {
-    let sha = '' | fill -c f -w 64
+    let sha = '' | fill --character f --width 64
     let repository = {full_name: $REPO, id: 7}
     let run = {
         id: 31
@@ -59,7 +59,7 @@ def fixture []: nothing -> record {
     let assets = [scrinium-bib-linux-x64 scrinium-bib-windows-x64 qa-evidence-2] | enumerate | each {|a|
         {
             id: (42 + $a.index) name: $a.item expired: false size_in_bytes: 100
-            digest: ('sha256:' + ('' | fill -c a -w 64)) workflow_run: $source
+            digest: ('sha256:' + ('' | fill --character a --width 64)) workflow_run: $source
         }
     }
     let jobs = [
@@ -78,7 +78,7 @@ def fixture []: nothing -> record {
     let proof = {
         scope: full
         schema: $policy.ci.evidence_version
-        policy: (policy-digest $policy)
+        policy: ($policy | policy-digest)
         run: '31'
         attempt: '2'
         sha: $sha
@@ -143,7 +143,7 @@ def test-files []: nothing -> nothing {
         let asset = $expected | first
         let digest = 'sha256:' + (open --raw $asset | hash sha256)
         verify-archive $asset $digest
-        assert error { verify-archive $asset 'sha256:000' }
+        assert error { verify-archive $asset sha256:000 }
         '' | save --force $asset
         let empty_hash = open --raw $asset | hash sha256
         $"($empty_hash)  ($asset)\n" | save --raw --force $"($asset).sha256"
@@ -158,11 +158,11 @@ def main []: nothing -> nothing {
     let data = fixture
     incomplete-pairs $data
     assert equal (select-fixture ($data | update assets [])) {}
-    let tag = {tag: 'v1.2.3-rc.1', version: '1.2.3-rc.1', sha: $data.context.sha}
+    let tag = {tag: v1.2.3-rc.1, version: 1.2.3-rc.1, sha: $data.context.sha}
     validate-tag $tag {base: $tag.sha commit: $tag.sha}
-    assert error { validate-tag ($tag | update tag 'v1.2.3') {base: $tag.sha commit: $tag.sha} }
-    assert error { validate-tag $tag {base: 'other' commit: $tag.sha} }
-    assert error { validate-tag $tag {base: $tag.sha commit: 'other'} }
+    assert error { validate-tag ($tag | update tag v1.2.3) {base: $tag.sha commit: $tag.sha} }
+    assert error { validate-tag $tag {base: other commit: $tag.sha} }
+    assert error { validate-tag $tag {base: $tag.sha commit: other} }
     assert (eligible $data.run $data.context)
     for change in [
         {event: workflow_dispatch}
@@ -218,7 +218,7 @@ def main []: nothing -> nothing {
         policy
         artifacts
     ] {
-        assert error { select-fixture ($data | update proof ($data.proof | update $key 'tampered')) }
+        assert error { select-fixture ($data | update proof ($data.proof | update $key tampered)) }
     }
     for asset in $data.assets {
         let others = $data.assets | where id != $asset.id

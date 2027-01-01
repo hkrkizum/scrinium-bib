@@ -11,12 +11,12 @@ def verify-cli [needs: record, ...ids: string]: nothing -> nothing {
             GITHUB_RUN_ATTEMPT: '2'
             GITHUB_OUTPUT: ($tmp | path join out)
             GITHUB_ENV: ($tmp | path join env)
-            SCRINIUM_CI_STARTED_UTC: (date now | format date "%s")
+            SCRINIUM_CI_STARTED_UTC: (date now | format date %s)
             GITHUB_SERVER_URL: 'https://github.com'
             GITHUB_STEP_SUMMARY: ($tmp | path join summary)
-            GITHUB_REPOSITORY: 'hkrkizum/scrinium-bib'
+            GITHUB_REPOSITORY: hkrkizum/scrinium-bib
             GITHUB_REF: refs/heads/main
-            GITHUB_SHA: ('' | fill -c a -w 64)
+            GITHUB_SHA: ('' | fill --character a --width 64)
             GITHUB_EVENT_NAME: push
             NEEDS: ($needs | update changes.outputs.version $version | to json --raw)
             RELEASE_TEST: ''
@@ -38,6 +38,7 @@ def verify-cli [needs: record, ...ids: string]: nothing -> nothing {
         nu --no-config-file $script complete
         let receipt = open ($tmp | path join qa-evidence.json)
         assert equal $receipt.scope full
+        assert equal $receipt.policy (open qa/policy.toml | to json --raw | hash sha256)
         assert equal $receipt.artifacts [42 43]
         assert ("CPU" in (open --raw $env.GITHUB_STEP_SUMMARY))
         assert ("Preparation" in (open --raw $env.GITHUB_STEP_SUMMARY))
@@ -56,7 +57,7 @@ def fixture [scope: string, ...checks: string]: nothing -> record {
             result: success
             outputs: {
                 scope: $scope
-                version: '1.2.3'
+                version: 1.2.3
                 source: ''
                 ids: ''
             }
@@ -77,8 +78,24 @@ def fixture [scope: string, ...checks: string]: nothing -> record {
         }
         windows: {
             result: $state
-            outputs: (if $full { {startup: 'success', installer: 'success'} } else { {} })
+            outputs: (if $full { {startup: success, installer: success} } else { {} })
         }
+    }
+}
+
+def verify-fast [context: record, fast: record]: nothing -> nothing {
+    for disabled in [false 'true' 1 null] {
+        let invalid = $context | update policy.ci.enable_fast $disabled
+        assert error { aggregate $fast $invalid }
+    }
+    assert error { aggregate $fast ($context | reject policy.ci.enable_fast) }
+    assert error { aggregate $fast ($context | update policy.ci.default fast) }
+    assert equal (aggregate $fast $context).scope fast
+    assert equal (aggregate ($fast | reject changes.outputs.source) $context).scope fast
+    assert error { aggregate ($fast | reject checks) $context }
+    assert equal (aggregate $fast ($context | update event pull_request)).scope fast
+    for event in [merge_group workflow_dispatch] {
+        assert error { aggregate $fast ($context | update event $event) }
     }
 }
 
@@ -90,9 +107,9 @@ def main []: nothing -> nothing {
         event: push
         ref: refs/heads/main
         release_test: ''
-        version: '1.2.3'
+        version: 1.2.3
         repo: hkrkizum/scrinium-bib
-        sha: ('' | fill -c a -w 64)
+        sha: ('' | fill --character a --width 64)
         run: '31'
         attempt: '2'
         policy: ($policy | upsert ci.enable_fast true)
@@ -103,28 +120,16 @@ def main []: nothing -> nothing {
     assert (($all_ids | length) > ($fast_ids | length))
     let fast = fixture fast ...$fast_ids
     let full = fixture full ...$all_ids
-    for disabled in [false 'true' 1 null] {
-        let invalid = $context | update policy.ci.enable_fast $disabled
-        assert error { aggregate $fast $invalid }
-    }
-    assert error { aggregate $fast ($context | reject policy.ci.enable_fast) }
-    assert error { aggregate $fast ($context | update policy.ci.default fast) }
-    assert equal (aggregate $fast $context).scope fast
-    assert equal (aggregate ($fast | reject changes.outputs.source) $context).scope fast
-    assert error { aggregate ($fast | reject checks) $context }
+    verify-fast $context $fast
     assert error { aggregate ($full | reject windows.result) $context }
     let receipt = aggregate $full $context
     assert equal $receipt.scope full
     assert equal $receipt.artifacts [42 43]
     assert equal ($receipt.checks | sort) (
         $all_ids
-        | append ['dist:linux' 'dist:windows' 'linux (22.04)' 'linux (24.04)' 'windows']
+        | append [dist:linux dist:windows 'linux (22.04)' 'linux (24.04)' windows]
         | sort
     )
-    assert equal (aggregate $fast ($context | update event pull_request)).scope fast
-    for event in [merge_group workflow_dispatch] {
-        assert error { aggregate $fast ($context | update event $event) }
-    }
     for needs in [$fast $full] {
         for check in [changes checks] {
             for state in [failure skipped cancelled timed_out ''] {
@@ -155,11 +160,11 @@ def main []: nothing -> nothing {
     }
     assert error { aggregate ($full | update package.outputs.windows '42') $context }
     assert error { aggregate ($full | update linux.outputs.noble '22.04') $context }
-    assert error { aggregate ($full | update windows.outputs.startup 'skipped') $context }
+    assert error { aggregate ($full | update windows.outputs.startup skipped) $context }
     assert error { aggregate $full ($context | update policy.check []) }
     let duplicate = $context.policy.check | append ($context.policy.check | first)
     assert error { aggregate $full ($context | update policy.check $duplicate) }
-    let reuse = $fast | update changes.outputs {scope: full version: '1.2.3' source: '22' ids: '42,43'} | update checks {result: skipped outputs: {}}
+    let reuse = $fast | update changes.outputs {scope: full version: 1.2.3 source: '22' ids: '42,43'} | update checks {result: skipped outputs: {}}
     assert error { aggregate $reuse $context }
     let tag = $context | update ref refs/tags/v1.2.3
     assert equal (aggregate $reuse $tag).scope reused
