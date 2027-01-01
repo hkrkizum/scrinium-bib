@@ -242,6 +242,12 @@ class DesktopBoundaries(unittest.TestCase):
         for module in ("events", "panel"):
             self.assertTrue((SRC / "ui/styles/updates" / f"{module}.rs").is_file())
 
+    def test_bibliography_screen_cannot_own_the_refresh_loop(self):
+        events = (SRC / "ui/styles/updates/events.rs").read_text()
+        self.assertIn("AutoRefresh::start", events)
+        for pattern in ("changes::subscribe", "Duration::", ".take()", "registry.run("):
+            self.assertNotIn(pattern, events)
+
     def test_ownership_of_rendering_and_citation(self):
         theme = (SRC / "widgets/theme.rs").read_text()
         self.assertIn("const ACCENT:", theme)

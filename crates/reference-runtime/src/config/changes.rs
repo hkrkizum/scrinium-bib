@@ -70,9 +70,49 @@ impl Subscription {
     }
 }
 
+/// End just one subscription while holding the same lock as committed writes.
+/// Closing the sender preserves a queued wakeup for the final drain.
+pub(crate) struct Unsubscribe(Arc<Mutex<Batch>>);
+
+impl Unsubscribe {
+    pub(crate) fn close(&self) {
+        let mut listeners = EXPORTS.lock().unwrap_or_else(|p| p.into_inner());
+        listeners.retain(|s| !Arc::ptr_eq(&s.pending, &self.0));
+    }
+}
+
+impl Subscription {
+    pub(crate) fn disconnect(&self) -> Unsubscribe {
+        Unsubscribe(self.pending.clone())
+    }
+}
+
+impl Drop for Subscription {
+    fn drop(&mut self) {
+        self.disconnect().close();
+    }
+}
+
+/// Listen for commits made after subscription.
 pub fn subscribe(db: &Path) -> Subscription {
+    listen_to_exports(db, false)
+}
+
+/// Check all destinations on startup for this listener alone.
+pub(crate) fn catch_up(db: &Path) -> Subscription {
+    listen_to_exports(db, true)
+}
+
+fn listen_to_exports(db: &Path, initial: bool) -> Subscription {
     let (notify, events) = async_channel::bounded(1);
-    let pending = Arc::new(Mutex::new(Batch::default()));
+    let pending = Arc::new(Mutex::new(Batch {
+        all: initial,
+        ..Batch::default()
+    }));
+    if initial {
+        // The newly created receiver is live and its queue is empty.
+        let _ = notify.try_send(());
+    }
     let mut listeners = EXPORTS.lock().unwrap_or_else(|p| p.into_inner());
     listeners.retain(|s| !s.notify.is_closed());
     listeners.push(Subscriber {

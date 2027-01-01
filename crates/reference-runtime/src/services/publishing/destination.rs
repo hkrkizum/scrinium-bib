@@ -171,6 +171,11 @@ impl Registry {
         Self::at(&config::config_dir(), db)
     }
 
+    #[cfg(test)]
+    pub(crate) fn isolated(root: &Path, db: &Path) -> Outcome<Self> {
+        Self::at(root, db)
+    }
+
     pub(super) fn at(root: &Path, db: &Path) -> Outcome<Self> {
         let db = db.canonicalize().map_err(|_| LOCAL)?;
         let id = digest(db.as_os_str().as_encoded_bytes());
