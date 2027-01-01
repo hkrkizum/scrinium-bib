@@ -159,7 +159,7 @@ mise run PR
 | [pdf-compare](../crates/pdf-compare/Cargo.toml) | Hayro と PDFium の描画・テキスト比較 | `mise run compare:check` |
 | [inference-compare](../crates/inference-compare/Cargo.toml) | E5 の推論エンジンとトークナイザーの比較 | `mise run compare:check` |
 
-`compare:check` は三つの比較ツールの全ターゲットに Clippy をかけます。Rust のテストは PDF と推論，Python のテストは DOCX と PDF で実行します。デスクトップ用シェルには画像比較に使う NumPy が含まれます。通常の検査に Word，PDFium，学習済みモデルや実論文は不要です。
+`compare:check` は三つの比較ツールの全ターゲットに Clippy をかけます。三つのツールとも Rust のテストを nextest で実行します。PDF の見本生成，計測，画像と文字の比較は Rust で実装し，Nushell で試行を制御します。通常の検査に Word，PDFium，学習済みモデルや実論文は不要です。
 
 実際の比較実験は [DOCX](internal/reviews/docx-25-results-ja.md)，[PDF](internal/research/pdf-17-ja.md)，[推論エンジン](../experiments/inference64/README.md)の手順を参照してください。推論の比較用クレートは既定で RTen を使います。実験用の GPU 構成はデスクトップ版には含めていません。
 

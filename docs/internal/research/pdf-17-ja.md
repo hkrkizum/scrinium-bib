@@ -73,7 +73,7 @@ Linux x86_64，AMD EPYC 9V74，4 CPU 相当，rustc 1.100.1。PDFium 8179 と pd
 - [Daniel Foreman-Mackey, corner.py, JOSS 1(2), 24](https://doi.org/10.21105/joss.00024)（[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)）
 - [総務省統計局「人口推計 2025 年 1 月報」](https://www.stat.go.jp/data/jinsui/pdf/202501.pdf)（[利用条件](https://www.stat.go.jp/info/riyou.html)）
 
-リポジトリのルートで実行する。生成と分析には ReportLab 4.4.9，Pillow 13.0.0，NumPy 2.3.5，DejaVu Serif 2.37，BIZ UDPGothic 1.051，pdftoppm 26.05.0 を使った。合成資料だけを再測定する場合は curl の 2 行と `public_cases.nu` を省く。計測用の Rust ワークスペースは通常のビルドや配布には含めない。
+v0.5.2 の掲載値は ReportLab 4.4.9，Pillow 13.0.0，NumPy 2.3.5，DejaVu Serif 2.37，BIZ UDPGothic 1.051，pdftoppm 26.05.0 で測定した。現在の手順では [Rust の見本生成器](../../../crates/pdf-compare/src/bin/fixtures.rs)と解析器を使う。Linux で両フォント，Poppler，Fontconfig，Nushell と Rust の開発環境を用意し，リポジトリのルートで実行する。合成資料だけを再測定する場合は curl の 2 行と `public_cases.nu` を省く。計測用の Rust ワークスペースは通常のビルドや配布には含めない。
 
 現在の `measure.nu` は試行ごとに `measure-pdf` を起動する。各回の子プロセスは計測対象の 1 件だけなので，終了を待ってから Linux の `getrusage(RUSAGE_CHILDREN)` でその試行のピーク RSS を取得できる。個々の測定値は幅と資料名ごとの `runs.json` に残す。
 
@@ -84,16 +84,23 @@ t=crates/pdf-compare
 d="$PWD/target/pdf-compare"
 mkdir -p "$d/in"
 export SCRINIUM_JA_FONT="$(fc-match -f '%{file}' 'BIZ UDPGothic')"
-python3 "$t/fixtures.py" "$d/in"
+export SCRINIUM_LATIN_FONT="$(fc-match -f '%{file}' 'DejaVu Serif')"
+cargo build --release --locked --manifest-path "$t/Cargo.toml" --target-dir "$t/target"
+"$t/target/release/fixtures" "$d/in"
 curl -fsSL https://www.theoj.org/joss-papers/joss.00024/10.21105.joss.00024.pdf -o "$d/in/joss.pdf"
 curl -fsSL https://www.stat.go.jp/data/jinsui/pdf/202501.pdf -o "$d/in/stat.pdf"
 nu --no-config-file "experiments/pdf-17/public_cases.nu" "$d/in"
 nu --no-config-file "experiments/pdf-17/pdfium.nu" linux "$d"
 cargo nextest run --release --locked --manifest-path "$t/Cargo.toml"
-cargo build --release --locked --manifest-path "$t/Cargo.toml" --target-dir "$t/target"
 export SCRINIUM_TEST_PDFIUM="$d/pdfium/libpdfium.so"
 nu --no-config-file "experiments/pdf-17/measure.nu" "$d/in" "$d/out" > "$d/timing.csv"
 "$t/target/release/analyze" "$d/in" "$d/out" 1200 > "$d/accuracy-1200.csv"
 "$t/target/release/analyze" "$d/in" "$d/out" 2400 > "$d/accuracy-2400.csv"
 "$t/target/release/gaps" "$d/in" "$d/out" > "$d/gaps.csv"
 ```
+
+### Rust 移植時の照合
+
+- 合成資料6種の正解テキストと検索条件12ファイル，Poppler で抽出した全17ページのテキストが旧版とバイト単位で一致した。Rust 版を2回実行して生成した18ファイルも一致した。
+- 幅1200で Hayro と PDFium 8179 が読み取った文字列と各5826個の文字の順序が旧版と一致し，各エンジンで全19件の検索語を確認した。座標の最大差は PDFium が1ピクセル，Hayro が0.000018ピクセルだった。PDF 内部の構造や画像の描画方法は変わるため，掲載値との単純な速度比較には使わない。
+- 解析器の照合では，同じ入力から得た CSV の140行が旧版と一致した。内訳は合成した観測値112行と，実寸の Hayro と Poppler の結果に一部加工した比較用の観測値を加えた28行。文字の対応付けも旧版と1220組で一致した。これは公開資料を含む全測定の再実行ではない。
