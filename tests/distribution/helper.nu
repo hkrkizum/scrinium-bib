@@ -1,5 +1,7 @@
 # Cross-compile the verifier separately from the staged application.
-def main [platform: string]: nothing -> nothing {
+def main [
+    platform: string # Build the isolated verifier for linux or windows.
+]: nothing -> nothing {
     let target = match $platform {
         linux => "x86_64-unknown-linux-musl"
         windows => "x86_64-pc-windows-gnu"
@@ -18,7 +20,7 @@ def main [platform: string]: nothing -> nothing {
             # The helper must work in both clean Ubuntu images without installing a runtime.
             let headers = readelf -lW $binary | collect
             let dynamic = readelf -dW $binary | collect
-            if $headers =~ 'INTERP' or $dynamic =~ 'NEEDED' {
+            if $headers =~ INTERP or $dynamic =~ NEEDED {
                 error make --unspanned "The Linux verifier must be fully static"
             }
         } else {

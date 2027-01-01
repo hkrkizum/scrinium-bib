@@ -12,7 +12,7 @@ def snapshot []: nothing -> list<any> {
 
 def task [--fails, ...args: string]: nothing -> string {
     let before = snapshot
-    let result = ^nu --no-config-file $env.VERSION_SCRIPT ...$args | complete
+    let result = nu --no-config-file $env.VERSION_SCRIPT ...$args | complete
     assert equal ($result.exit_code != 0) $fails $"Unexpected result for ($args): ($result.stderr)"
     if $fails or $args == [check] { assert equal (snapshot) $before }
     if $fails {
@@ -23,8 +23,9 @@ def task [--fails, ...args: string]: nothing -> string {
 }
 
 def fixture []: nothing -> nothing {
+    let core_dir = 'crates/core'
     try {
-        mkdir crates/core
+        mkdir $core_dir
         $'[workspace]
 members = ["crates/core"]
 [workspace.package]
@@ -35,7 +36,7 @@ version = "($OLD)"
         '[package]
 name = "core"
 version.workspace = true
-' | save crates/core/Cargo.toml
+' | save ($core_dir | path join Cargo.toml)
         $"[package]\r\nversion    = '($OLD)'  # release\r\n" | save dist-workspace.toml
         let external = $'[[package]]
 name = "other"
@@ -89,14 +90,14 @@ def reject-edit [path: path, before: string, --to: string = '']: nothing -> noth
         let changed = $initial | str replace $before $to
         assert not equal $initial $changed
         $changed | save --force $path
-        assert ((task --fails check) | str contains $path)
+        assert ($path in (task --fails check))
         $initial | save --force $path
     } catch {|err| error make --unspanned $"Invalid version test failed: ($err.rendered)" }
 }
 
 def exercise []: nothing -> nothing {
+    fixture
     try {
-        fixture
         let before = snapshot
         assert equal (task check) $OLD
         assert equal (task bump $NEXT) $NEXT
@@ -122,24 +123,27 @@ def exercise []: nothing -> nothing {
             }
         }
         for bad in [
-            'v1.2.3'
+            v1.2.3
+            1x2x3
+            1.2x3
             '1.2'
-            '1.2.03'
-            '1.2.3-x..1'
-            '1.2.3-01'
-            '1.2.3+meta'
+            1.2.03
+            1.2.3-x..1
+            1.2.3-01
+            1.2.3+meta
             "1.2.3\n"
-            '1.2.3-'
-            '65536.0.0'
-            '1.65536.0'
-            '1.2.65536'
-            ('1.2.3-' + ('' | fill -c a -w 123))
+            1.2.3-
+            65536.0.0
+            1.65536.0
+            1.2.65536
+            ('1.2.3-' + ('' | fill --character a --width 123))
         ] {
-            task --fails bump $bad | ignore
+            assert ('Expected X.Y.Z' in (task --fails bump $bad))
         }
         for good in [
-            '65535.65535.65535'
-            ('1.2.3-' + ('' | fill -c a -w 122))
+            65535.65535.65535
+            1.2.3-alpha-2.0
+            ('1.2.3-' + ('' | fill --character a --width 122))
             $OLD
         ] {
             assert equal (task bump $good) $good
@@ -155,7 +159,7 @@ version = "($OLD)"
             'version.workspace = true'
             --to $'version = "($OLD)"'
         )
-        reject-edit crates/scrinium-bib/Cargo.toml '../core' --to '../../vendor/core'
+        reject-edit crates/scrinium-bib/Cargo.toml ../core --to ../../vendor/core
         (reject-edit
             crates/scrinium-bib/Cargo.toml
             '"../core"'
@@ -163,24 +167,24 @@ version = "($OLD)"
         )
         mkdir crates/future
         touch crates/future/Cargo.toml
-        assert ((task --fails check) | str contains future)
+        assert ('future' in (task --fails check))
         rm --recursive crates/future
 
         # The second file changes after planning. The first write must roll back.
         let changes = [
             {
-                path: 'Cargo.toml'
+                path: Cargo.toml
                 before: (open --raw Cargo.toml)
-                after: 'new'
+                after: new
             }
-            {path: 'Cargo.lock', before: 'stale', after: 'new'}
+            {path: Cargo.lock, before: stale, after: new}
         ]
         assert error { apply-updates ...$changes }
         assert equal (snapshot) $before
         mv crates/pdf-compare/Cargo.lock other.lock
-        task --fails bump $NEXT | ignore
+        assert ('crates/pdf-compare/Cargo.lock' in (task --fails bump $NEXT))
         ln -s ../../other.lock crates/pdf-compare/Cargo.lock
-        task --fails bump $NEXT | ignore
+        assert ('crates/pdf-compare/Cargo.lock' in (task --fails bump $NEXT))
     } catch {|err| error make --unspanned $"Version exercise failed: ($err.rendered)" }
 }
 
