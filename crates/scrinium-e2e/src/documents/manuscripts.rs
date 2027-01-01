@@ -3,7 +3,7 @@
 mod inputs;
 #[path = "protocol.rs"]
 mod protocol;
-use self::inputs::native_variant;
+pub(super) use self::inputs::native_variant;
 pub use self::inputs::{draft, native, odt, pad_zip, revision};
 use self::protocol::verify_pdf;
 pub(crate) use self::protocol::worker;
@@ -20,14 +20,14 @@ const MANIFEST: &str = "META-INF/manifest.xml";
 const HEADER: &str = "\u{539f}\u{7a3f} & form [@somthing-comment]";
 const TITLES: [&str; 2] = ["Alpha sample", "Beta sample"];
 
-struct Fields {
-    lines: Vec<String>,
-    instructions: Vec<String>,
+pub(super) struct Fields {
+    pub(super) lines: Vec<String>,
+    pub(super) instructions: Vec<String>,
     locks: Vec<bool>,
     field_count: usize,
 }
 
-fn word(xml: &str) -> Result<Fields> {
+pub(super) fn word(xml: &str) -> Result<Fields> {
     let doc = Document::parse(xml)?;
     let elements = |name| doc.descendants().filter(move |n| n.has_tag_name((W, name)));
     let lines = elements("p")
@@ -68,7 +68,7 @@ fn odt_lines(xml: &str) -> Result<Vec<String>> {
         .collect())
 }
 
-fn parts(data: &[u8]) -> Result<BTreeMap<String, Vec<u8>>> {
+pub(super) fn parts(data: &[u8]) -> Result<BTreeMap<String, Vec<u8>>> {
     let mut archive = Package::open(data)?;
     let mut result = BTreeMap::new();
     let mut remaining = 32 * MIB;

@@ -1,4 +1,4 @@
-//! Report each standalone program's own high water mark, not the Python runner's.
+//! Report the peak resident memory of the standalone comparison process.
 
 /// Print peak resident size in KiB where available, after the round trip.
 pub fn report_peak() {

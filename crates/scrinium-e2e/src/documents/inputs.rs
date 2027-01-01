@@ -32,7 +32,7 @@ fn source(n: usize, title: &str) -> String {
     )
 }
 
-pub(super) fn native_variant(title: &str, extra: Option<&str>) -> Result<Vec<u8>> {
+pub(in crate::documents) fn native_variant(title: &str, extra: Option<&str>) -> Result<Vec<u8>> {
     let mut body = "<w:p><w:r><w:t>Example manuscript</w:t></w:r></w:p>".to_owned();
     for code in [
         r"CITATION SCR1 \l 1033",

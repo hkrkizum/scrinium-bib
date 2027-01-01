@@ -1,8 +1,10 @@
 //! Independent checks for trial DOCX packages and real bibliography renders.
+mod comparison;
 mod custom;
 mod legacy;
 pub mod manuscripts;
 mod quarto;
+mod viewer;
 
 use crate::environment::Result;
 use roxmltree::Document;
@@ -105,6 +107,8 @@ pub fn run(args: &[String]) -> Result {
             custom::check(&fs::read(path)?)?;
         }
         ("check-ooxml", []) => custom::check(&trial(path)?)?,
+        ("docx-compare", []) => return comparison::run(&path.canonicalize()?),
+        ("pdf-viewer", [folder]) => return viewer::run(&path.canonicalize()?, Path::new(folder)),
         ("quarto", _) => return quarto::run(path, rest),
         ("odt-worker", []) => return manuscripts::check_odt_worker(&path.canonicalize()?),
         ("native-docx", []) => {

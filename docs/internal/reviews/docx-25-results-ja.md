@@ -12,7 +12,7 @@
 
 [既存の試験用原稿](../../../crates/scrinium-e2e/src/documents/manuscripts.rs)に，書式で分割した仮引用を含む日英混在の段落と，埋め込み PNG を加えた。引用フィールドは A，B，A，A と B のグループの計 4 箇所。文献一覧は 1 箇所で，2 件の書誌にはそれぞれ `b:Comments` に Scrinium の識別情報が入っている。実在の原稿や個人のライブラリは使っていない。
 
-[比較プログラム](../../../crates/docx-compare/compare.py)は各出力を独立に展開し，段落の表示文字列，フィールド命令，資料タグと表題，タグと識別情報，図の数と画像データを入力と照合する。さらに Scrinium でも再度開いて Word 標準版を作成できるか検査する。識別情報だけが落ちた例と，表題だけが変化した例を検出する[単体テスト](../../../crates/docx-compare/test_compare.py)を用意した。
+[比較プログラム](../../../crates/scrinium-e2e/src/documents/comparison.rs)は各出力を独立に展開し，段落の表示文字列，フィールド命令，資料タグと表題，タグと識別情報，図の数と画像データを入力と照合する。さらに Scrinium でも再度開いて Word 標準版を作成できるか検査する。識別情報だけが落ちた例と，表題だけが変化した例を検出する[単体テスト](../../../crates/docx-compare/test_compare.py)を用意した。
 
 ## 結果
 
@@ -32,7 +32,7 @@
 ```sh
 python3 -B -m unittest discover -s crates/docx-compare
 cargo build --locked --release --bins --manifest-path crates/docx-compare/Cargo.toml
-python3 -B crates/docx-compare/compare.py crates/docx-compare/target/release
+cargo run --locked -p scrinium-e2e --bin desktop-qa -- docx-compare crates/docx-compare/target/release
 ```
 
 `CARGO_TARGET_DIR` を設定している場合は，最後の引数にその下の `release` ディレクトリを指定する。基準版と同じ条件にする場合は v0.8.0 の作業ツリーに `crates/docx-compare` を複製して実行する。

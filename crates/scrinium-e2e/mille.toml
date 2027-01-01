@@ -98,6 +98,7 @@ dependency_mode = "opt-in"
 external_allow = [
   "data_encoding",
   "quick_xml",
+  "tempfile",
   "roxmltree",
   "serde_json",
   "sha2",
