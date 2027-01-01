@@ -35,8 +35,8 @@ def main []: nothing -> nothing {
             suite: ''
             scenario: ''
         }
-        assert equal (plan $schedule ...$cases) {suite: standard scenario: L03}
-        assert equal (plan ($schedule | update cron '17 18 * * 6') ...$cases) {suite: weekly scenario: L03}
+        assert equal ($schedule | plan ...$cases) {suite: standard scenario: L03}
+        assert equal ($schedule | update cron '17 18 * * 6' | plan ...$cases) {suite: weekly scenario: L03}
         let dispatch = {
             event: workflow_dispatch
             cron: ''
@@ -44,20 +44,20 @@ def main []: nothing -> nothing {
             scenario: M02
         }
         for suite in $manual.suite.options {
-            assert equal (plan ($dispatch | update suite $suite) ...$cases) {suite: $suite scenario: M02}
+            assert equal ($dispatch | update suite $suite | plan ...$cases) {suite: $suite scenario: M02}
         }
         for event in [
-            ($schedule | update cron 'bad')
+            ($schedule | update cron bad)
             ($dispatch | update suite unknown)
             ($dispatch | update scenario L05)
             ($dispatch | update event push)
-        ] { assert error { plan $event ...$cases } }
+        ] { assert error { $event | plan ...$cases } }
         load-env {
             GITHUB_EVENT_NAME: workflow_dispatch CRON: '' SUITE: diagnose SCENARIO: L02
             GITHUB_ENV: ($tmp | path join env) GITHUB_OUTPUT: ($tmp | path join out)
         }
         nu --no-config-file scripts/ci/performance.nu
-        assert equal (open --raw $env.GITHUB_OUTPUT | lines) ['suite=diagnose' 'scenario=L02']
+        assert equal (open --raw $env.GITHUB_OUTPUT | lines) [suite=diagnose scenario=L02]
         assert ((open --raw $env.GITHUB_ENV) =~ '^SCRINIUM_PERF_STARTED_UTC=[0-9]+\n$')
     } finally {
         rm --recursive $tmp

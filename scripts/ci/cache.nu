@@ -69,7 +69,9 @@ export def report [values: record, end: float]: nothing -> string {
     ] | str join (char nl)
 }
 
-def main [stage: string]: nothing -> nothing {
+def main [
+    stage: string # start, cargo or report
+]: nothing -> nothing {
     try {
         match $stage {
             report => {

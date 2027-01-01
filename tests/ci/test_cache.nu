@@ -11,8 +11,8 @@ def key [values: record]: nothing -> string {
 def restore []: nothing -> nothing {
     let envs = cargo-env desktop
     assert equal $envs {CARGO_BUILD_JOBS: '2' CARGO_INCREMENTAL: '0' CARGO_TERM_COLOR: always}
-    assert equal (key $envs) 'f9f48f0d'
-    assert equal (key ($envs | reject CARGO_TERM_COLOR)) '1fd829d9'
+    assert equal (key $envs) f9f48f0d
+    assert equal (key ($envs | reject CARGO_TERM_COLOR)) 1fd829d9
     assert equal (cargo-env cross).CARGO_BUILD_JOBS '4'
     assert error { cargo-env other }
     let values = {
@@ -90,28 +90,33 @@ def main []: nothing -> nothing {
             $setup =~ '(?s)uses: ./.github/actions/nu.+cache.nu start.+install-nix-action@.+cache.nu cargo.+Swatinem/rust-cache@.+if: always\(\).+cache.nu report'
         )
         for item in [
-            'steps.nix.outputs.restored-key'
-            'steps.nix.outputs.hit-primary-key'
-            'steps.rust.outputs.cache-hit'
-            'steps.rust.outcome'
-            'steps.nix.outcome'
+            steps.nix.outputs.restored-key
+            steps.nix.outputs.hit-primary-key
+            steps.rust.outputs.cache-hit
+            steps.rust.outcome
+            steps.nix.outcome
             'shared-key: ${{ inputs.lane }}-${{ steps.cache.outputs.key }}'
             'save-if: ${{ steps.cache.outputs.save }}'
-            'scripts/dev/welcome.nu'
-            'scripts/dev/check-setup.nu'
-            'rust-toolchain.toml'
-            'crates/reference-runtime'
-            'crates/reference-inference'
-            'crates/reference-pdf'
-            'crates/docx-compare'
-            'crates/pdf-compare'
-            'crates/inference-compare'
-            'crates/scrinium-bib'
+            scripts/dev/welcome.nu
+            scripts/dev/check-setup.nu
+            rust-toolchain.toml
+            crates/reference-runtime
+            crates/reference-inference
+            crates/reference-pdf
+            crates/docx-compare
+            crates/pdf-compare
+            crates/inference-compare
+            crates/scrinium-bib
         ] { assert ($item in $setup) $item }
         cd $tmp
         restore
         let script = $original | path join scripts/ci/cache.nu
-        load-env {PROFILE: desktop GITHUB_OUTPUT: out GITHUB_ENV: env GITHUB_STEP_SUMMARY: summary}
+        load-env {
+            PROFILE: desktop
+            GITHUB_OUTPUT: out
+            GITHUB_ENV: env
+            GITHUB_STEP_SUMMARY: summary
+        }
         nu --no-config-file $script start
         assert equal (open --raw env | lines | length) 3
         nu --no-config-file $script cargo
@@ -119,10 +124,19 @@ def main []: nothing -> nothing {
         assert equal (
             open --raw out
             | lines
-            | where $it starts-with 'start='
+            | where $it starts-with start=
             | length
         ) 2
-        load-env {START: "10.5" RESTORE_START: "44.5" CLEAN: "true" NIX_RESULT: "success" NIX_LOOKUP: "true" NIX_RESTORED: "key" RESTORE_RESULT: "success" RESTORE_EXACT: "false"}
+        load-env {
+            START: "10.5"
+            RESTORE_START: "44.5"
+            CLEAN: "true"
+            NIX_RESULT: success
+            NIX_LOOKUP: "true"
+            NIX_RESTORED: key
+            RESTORE_RESULT: success
+            RESTORE_EXACT: "false"
+        }
         let end = nu --no-config-file $script report | complete
         assert equal $end.exit_code 0
         assert ("Nix | Hit | 34.0" in (open --raw summary))
