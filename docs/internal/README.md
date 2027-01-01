@@ -6,7 +6,7 @@
 
 ## QA の移行と検証
 
-[旧実行経路と検査台帳](research/qa-inventory-ja.md) · [文献登録の比較試験](research/qa-parity-ja.md) · [移行前の Build の所要時間](research/qa-timing-ja.md)
+[QA の移行結果と未確認項目](reviews/qa-results-77-ja.md) · [旧実行経路と検査台帳](research/qa-inventory-ja.md) · [文献登録の比較試験](research/qa-parity-ja.md) · [移行前の Build の所要時間](research/qa-timing-ja.md)
 
 ## 画面に依存しないサービスと保存の境界
 
