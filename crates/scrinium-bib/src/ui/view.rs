@@ -6,7 +6,7 @@ mod metadata;
 mod preview;
 pub(crate) mod shortcuts;
 mod sidebar;
-use crate::ui::sort;
+use crate::ui::{labels::SearchLabels as _, sort};
 
 use crate::ui::theme::rgb;
 use gpui::{App, Context, Div, Entity, FontWeight, Window, div, prelude::*, px, uniform_list};
@@ -1079,28 +1079,6 @@ impl LibraryView {
             .child(div().font_weight(FontWeight::SEMIBOLD).child(label(title)))
             .when_some(hint, |panel, hint| panel.child(caption(hint)));
         panel.child(message)
-    }
-}
-
-/// Localized caption and input hint for a search field.
-pub(super) trait SearchLabels {
-    fn labels(self) -> (&'static str, &'static str);
-}
-
-impl SearchLabels for SearchField {
-    fn labels(self) -> (&'static str, &'static str) {
-        match self {
-            Self::Advanced => ("advanced", "advanced-hint"),
-            Self::Title => ("title", "search-title"),
-            Self::Author => ("author", "search-author"),
-            Self::Container => ("publication", "search-container"),
-            Self::Year => ("year", "search-year"),
-            Self::Doi => ("DOI", "search-doi"),
-            Self::Pmid => ("PMID", "search-pmid"),
-            Self::Abstract => ("abstract", "search-abstract"),
-            Self::Tag => ("tag", "search-tag"),
-            Self::CitationKey => ("key", "search-key"),
-        }
     }
 }
 

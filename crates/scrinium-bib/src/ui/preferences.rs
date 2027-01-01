@@ -12,7 +12,7 @@ use crate::ui::{
     layout::Layout,
 };
 
-use super::{localization::InstallLanguage as _, view::SearchLabels as _};
+use super::labels::{InstallLanguage as _, SearchLabels as _};
 
 /// Adapt stored settings to the controls owned by a library window.
 pub(super) trait WindowConfig: Sized {

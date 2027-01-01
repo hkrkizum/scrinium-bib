@@ -2,7 +2,7 @@
 
 use crate::widgets::{dismiss, fonts, prompt, theme};
 use crate::{
-    config, contracts, i18n,
+    config, contracts,
     services::{word_documents, word_pages, worker},
 };
 
@@ -15,9 +15,8 @@ use scrinium_model::{form, pagination, selection};
 mod dock;
 mod window;
 use self::{
-    localization::InstallLanguage as _,
+    labels::{InstallLanguage as _, SearchLabels as _},
     preferences::{WindowConfig as _, WindowPreferences as _},
-    view::SearchLabels as _,
     window::{brand_image, window_options},
 };
 mod duplicates;
@@ -26,6 +25,7 @@ mod feedback;
 mod files;
 mod imports;
 mod inspector;
+mod labels;
 mod layout;
 mod libraries;
 mod licenses;

@@ -11,7 +11,7 @@ use gpui_kit::component::{
 };
 
 use super::{Area, Label, Layout, PdfFilter, SavedView, ViewLayout as _};
-use crate::ui::view::SearchLabels as _;
+use crate::ui::labels::SearchLabels as _;
 use crate::ui::{
     LibraryView,
     form::single_line,

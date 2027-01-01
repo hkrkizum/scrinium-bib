@@ -282,6 +282,17 @@ impl Request {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+/// Parse a representative EndNote record for identifier display tests.
+pub fn identifier_fixture() -> Result<reference_domain::Bibliography, Box<dyn std::error::Error>> {
+    let xml = "<record><title>Study</title><pmid>PMID: \u{ff10}123</pmid><doi>https://doi.org/10.1000/A?source=journal</doi></record>";
+    Ok(reference_import::parse(Format::EndNoteXml, xml.as_bytes())?
+        .into_iter()
+        .next()
+        .ok_or("missing EndNote record")?
+        .work)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -548,15 +559,4 @@ mod tests {
         ));
         Ok(())
     }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-/// Parse a representative EndNote record for identifier display tests.
-pub fn identifier_fixture() -> Result<reference_domain::Bibliography, Box<dyn std::error::Error>> {
-    let xml = "<record><title>Study</title><pmid>PMID: \u{ff10}123</pmid><doi>https://doi.org/10.1000/A?source=journal</doi></record>";
-    Ok(reference_import::parse(Format::EndNoteXml, xml.as_bytes())?
-        .into_iter()
-        .next()
-        .ok_or("missing EndNote record")?
-        .work)
 }
