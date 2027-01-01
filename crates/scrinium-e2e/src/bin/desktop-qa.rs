@@ -1,0 +1,26 @@
+//! An explicit binary, never a test harness in workspace runs.
+use scrinium_e2e::{
+    driver::{Desktop, lease},
+    environment::Result,
+    scenarios,
+};
+use std::{env, path::Path};
+fn main() -> Result {
+    let args: Vec<_> = env::args().skip(1).collect();
+    match args.as_slice() {
+        [cmd] if cmd == "lease" => lease(),
+        [case, binary, reports]
+            if matches!(
+                case.as_str(),
+                "pilot" | "pilot-timeout" | "pilot-wrong" | "pilot-exit"
+            ) =>
+        {
+            scrinium_e2e::environment::worker(|| {
+                let d = Desktop::new(Path::new(binary), Path::new(reports))?;
+                let result = scenarios::pilot(&d, case);
+                result.and(d.finish())
+            })
+        }
+        _ => Err("expected pilot BINARY REPORTS".into()),
+    }
+}

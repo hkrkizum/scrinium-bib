@@ -20,9 +20,41 @@ name            = "fixtures"
 paths           = ["src/fixtures.rs"]
 
 [[layers]]
-allow           = ["environment", "fixtures"]
+allow           = ["driver", "environment", "fixtures", "pages", "scenarios"]
 dependency_mode = "opt-in"
 external_allow  = []
 external_mode   = "opt-in"
 name            = "root"
 paths           = ["src/lib.rs"]
+
+[[layers]]
+allow           = ["environment"]
+dependency_mode = "opt-in"
+external_allow  = ["tempfile"]
+external_mode   = "opt-in"
+name            = "driver"
+paths           = ["src/driver.rs"]
+
+[[layers]]
+allow           = ["driver", "environment", "fixtures"]
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "pages"
+paths           = ["src/pages.rs"]
+
+[[layers]]
+allow           = ["driver", "pages", "environment"]
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "scenarios"
+paths           = ["src/scenarios.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["scrinium_e2e"]
+external_mode   = "opt-in"
+name            = "desktop-qa"
+paths           = ["src/bin/**"]

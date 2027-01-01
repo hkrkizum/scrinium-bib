@@ -103,6 +103,43 @@ def search_and_copy(desktop, title, key):
     print(f"Search and copy passed: {title} -> {key}")
 
 
+def pilot(desktop, case):
+    first, second = ("alpine", "ridge"), ("boreal", "forest")
+    with desktop.start():
+        desktop.wait(
+            "sort control in empty library",
+            lambda: min(desktop.pixels(362, 194, 65, 12)) < 100,
+        )
+        if case == "pilot-exit":
+            desktop.app.terminate()
+            desktop.wait("unexpected exit", lambda: False)
+        if case == "pilot-timeout":
+            desktop.wait_timeout = 0.2
+            desktop.wait("forced deadline", lambda: False)
+        ridge = register(desktop, *first)
+        desktop.click(1535, 91)
+        forest = register(desktop, *second)
+        if ridge == forest:
+            raise AssertionError("Distinct references share a citation ID")
+
+    with desktop.start(path=desktop.db):
+        with closing(sqlite3.connect(desktop.db.as_uri() + "?mode=ro", uri=True)) as db:
+            rows = db.execute(
+                "SELECT w.title, w.citation_key, c.token FROM works w "
+                "LEFT JOIN citation_ids c ON c.work_id = w.id ORDER BY w.title"
+            ).fetchall()
+            if [(t, k, citation_id(v)) for t, k, v in rows] != [
+                (*first, ridge),
+                (*second, forest),
+            ]:
+                raise AssertionError("Unexpected identity after restart")
+        if case == "pilot-wrong":
+            desktop.wait_timeout = 1
+        search_and_copy(desktop, first[0], forest if case == "pilot-wrong" else ridge)
+        search_and_copy(desktop, second[0], forest)
+    print("PASS library.pilot", flush=True)
+
+
 def exercise(desktop):
     from test_views_e2e import reopen_view, save_view, sort_titles
 
@@ -377,6 +414,8 @@ def run(binary, suite):
         if manager.poll() is not None:
             raise AssertionError("Failed to launch an isolated window manager")
         desktop.key("alt+m")  # Give the app and each dialog the full 1600x890.
+        if suite.startswith("pilot"):
+            return pilot(desktop, suite)
         if suite == "library":
             # Keep the saved view, export registration and restore in one DB.
             ridge, forest = exercise(desktop)
@@ -522,15 +561,33 @@ def main():
         metavar="{1,2}",
         default=os.environ.get("SCRINIUM_E2E_JOBS", "2"),
     )
+    parser.add_argument(
+        "--pilot", choices=("pilot", "pilot-exit", "pilot-timeout", "pilot-wrong")
+    )
+    parser.add_argument("--reports", type=Path)
     args = parser.parse_args()
     # argparse skips choices for a default taken from the environment.
     if args.jobs not in (1, 2):
         parser.error("--jobs / SCRINIUM_E2E_JOBS must be 1 or 2")
     if os.environ.pop("SCRINIUM_XVFB_ENTRY", None) == str(Path(__file__).resolve()):
         suite = os.environ["SCRINIUM_E2E_SUITE"]
-        if suite not in SUITES:
+        if suite not in (
+            *SUITES,
+            "pilot",
+            "pilot-exit",
+            "pilot-timeout",
+            "pilot-wrong",
+        ):
             parser.error("Unknown desktop suite")
         return run(args.binary, suite)
+    if args.pilot:
+        args.reports.mkdir(parents=True, exist_ok=True)
+        return launch_display(
+            args.binary,
+            Path(__file__).resolve(),
+            suite=args.pilot,
+            reports=args.reports,
+        )
     root = Path("target/e2e")
     root.mkdir(parents=True, exist_ok=True)
     reports = Path(mkdtemp(dir=root, prefix=f"jobs-{args.jobs}-"))

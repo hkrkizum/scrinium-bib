@@ -79,6 +79,14 @@ impl Owned {
         let child = command.spawn().map_err(|e| format!("spawn {label}: {e}"))?;
         Ok(Self { child, label })
     }
+    /// Close stdin to let the X server wrapper release its lease.
+    pub fn release_input(&mut self) {
+        self.child.stdin.take();
+    }
+    /// Deliberate unexpected exit in a fault-injection scenario.
+    pub fn interrupt(&mut self) -> Result {
+        Ok(self.child.kill()?)
+    }
     /// Identifier used for ownership checks and resource measurements.
     pub fn pid(&self) -> u32 {
         self.child.id()
@@ -131,5 +139,55 @@ impl Drop for Owned {
         if let Err(e) = self.child.wait() {
             eprintln!("reap {}: {e}", self.label);
         }
+    }
+}
+
+/// Run once in a dedicated suite process. Reap helpers orphaned by
+/// xvfb-run's displayfd subshell, even under a container init that never waits.
+pub fn worker(task: impl FnOnce() -> Result) -> Result {
+    #[cfg(target_os = "linux")]
+    nix::sys::prctl::set_child_subreaper(true)?;
+    let outcome = task();
+    #[cfg(target_os = "linux")]
+    {
+        use nix::{
+            errno::Errno,
+            sys::wait::{WaitPidFlag, WaitStatus, waitpid},
+        };
+        let drained = until(
+            "all helper processes reaped",
+            Duration::from_secs(3),
+            || loop {
+                match waitpid(None, Some(WaitPidFlag::WNOHANG)) {
+                    Err(Errno::ECHILD) => return Ok(true),
+                    Ok(WaitStatus::StillAlive) => return Ok(false),
+                    Err(Errno::EINTR) | Ok(_) => continue,
+                    Err(e) => return Err(e.into()),
+                }
+            },
+        );
+        if let Err(e) = drained {
+            eprintln!("cleanup: {e}");
+            return outcome.and(Err(e));
+        }
+    }
+    outcome
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    #[test]
+    fn double_fork_is_reaped_in_the_private_worker() -> Result {
+        worker(|| {
+            let status = Command::new("setsid").args(["-f", "true"]).status()?;
+            assert!(status.success());
+            Ok(())
+        })?;
+        assert!(matches!(
+            nix::sys::wait::waitpid(None, Some(nix::sys::wait::WaitPidFlag::WNOHANG)),
+            Err(nix::errno::Errno::ECHILD)
+        ));
+        Ok(())
     }
 }
