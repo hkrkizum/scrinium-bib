@@ -11,6 +11,7 @@ mod review;
 mod search;
 mod snapshot;
 mod sort;
+pub mod transfer;
 mod trash;
 mod viewport;
 mod worksheet;

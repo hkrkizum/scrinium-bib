@@ -37,6 +37,7 @@ allow = [
   "search",
   "snapshot",
   "sort",
+  "transfer",
   "trash",
   "viewport",
   "worksheet",
@@ -134,3 +135,11 @@ external_allow  = ["reference_domain"]
 external_mode   = "opt-in"
 name            = "snapshot"
 paths           = ["src/snapshot.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain"]
+external_mode   = "opt-in"
+name            = "transfer"
+paths           = ["src/transfer.rs"]

@@ -1,13 +1,13 @@
 //! Preview, approve and execute imports independently of window lifetime.
 mod lookup;
+mod preview;
 pub(crate) use self::lookup::Lookup;
+pub(crate) use self::preview::{Preview, PreviewRow};
 
 use crate::config;
+use reference_application::transfer::{Action, Selections, Status, Summary};
 use reference_domain::ReferenceId;
 use reference_import::Format;
-pub(crate) use reference_storage::transfer::{
-    Action, Choice, Effect, Field, Preview, PreviewRow, Selection, Selections, Status, Summary,
-};
 use reference_storage::{StorageError, transfer};
 use std::{
     path::{Path, PathBuf},
@@ -100,7 +100,7 @@ impl Request {
         fields: Selections,
         confirmed: bool,
     ) -> Option<Self> {
-        if actions.len() != plan.rows.len()
+        if actions.len() != plan.rows().len()
             || !may_apply(&actions, confirmed)
             || plan.conflicting_targets(&actions).is_some()
         {
@@ -135,7 +135,7 @@ impl Request {
                 let options = config::library(db).map_err(|_| "preset-unavailable")?;
                 query
                     .fetch(db, &options.key_template)
-                    .map(|p| Reply::Preview(Arc::new(p)))
+                    .map(|p| Reply::Preview(Arc::new(Preview(p))))
             }
             Self::Preview {
                 file,
@@ -165,7 +165,7 @@ impl Request {
                         }
                     })?,
                 };
-                Ok(Reply::Preview(Arc::new(plan)))
+                Ok(Reply::Preview(Arc::new(Preview(plan))))
             }
             Self::Apply(Approved {
                 plan,
@@ -176,12 +176,13 @@ impl Request {
                     .iter()
                     .filter(|&&action| action != Action::Skip)
                     .count();
+                let plan = &plan.0;
                 plan.check_destination(db)
                     .map_err(|error| import_error(error, "import-write-error"))?;
                 let _operation = crate::services::backups::before_import(db, count)
                     .map_err(|_| "profile-backup-error")?;
                 let result =
-                    transfer::apply_with_fields(db, &plan, &actions, &fields, cancel, |count| {
+                    transfer::apply_with_fields(db, plan, &actions, &fields, cancel, |count| {
                         // Intermediate counts can be dropped while the UI is busy.
                         let _ = progress.try_send(count);
                     });
@@ -223,7 +224,11 @@ mod tests {
         let db = dir.path().join("library.sqlite3");
         drop(reference_storage::SqliteStore::open(&db)?);
         let file = dir.path().join("study.ris");
-        let preview = || transfer::preview(&db, &file, Format::Ris, "lab", None).map(Arc::new);
+        let preview = || {
+            transfer::preview(&db, &file, Format::Ris, "lab", None)
+                .map(Preview)
+                .map(Arc::new)
+        };
         std::fs::write(&file, "TY  - JOUR\nID  - A\nTI  - Sample\nER  -\n")?;
         let plan = preview()?;
         assert!(Request::approved(plan.clone(), vec![], Selections::new(), true).is_none());
@@ -242,7 +247,7 @@ mod tests {
         assert_eq!(changed, Some(result.batch));
         std::fs::write(&file, "TY  - JOUR\nID  - A\nTI  - Updated\nER  -\n")?;
         let plan = preview()?;
-        assert_eq!(plan.rows[0].status, Status::Changed);
+        assert_eq!(plan.row(0).ok_or("row")?.status, Status::Changed);
         assert!(
             Request::approved(plan.clone(), vec![Action::Update], Selections::new(), false)
                 .is_none()
@@ -327,8 +332,8 @@ mod tests {
         let Reply::Preview(retry) = request()? else {
             return Err("preview missing".into());
         };
-        assert_eq!(retry.rows.len(), 1);
-        assert_eq!(retry.rows[0].record.work.title, "Two");
+        assert_eq!(retry.rows().len(), 1);
+        assert_eq!(retry.row(0).ok_or("row")?.record.work.title, "Two");
         assert_eq!(retry.resumed_from(), Some(prior.batch));
         std::fs::write(&file, raw.replace("One", "Different"))?;
         assert!(matches!(request(), Err("recovery36-source-mismatch")));
@@ -346,13 +351,13 @@ mod tests {
         drop(reference_storage::SqliteStore::open(&db)?);
         std::fs::write(&file, "TY  - JOUR\nTI  - Study\nL1  - article.pdf\nER  -\n")?;
         std::fs::write(&pdf, b"%PDF-1.7 A")?;
-        let plan = Arc::new(transfer::preview(
+        let plan = Arc::new(Preview(transfer::preview(
             &db,
             &file,
             Format::Ris,
             "study",
             Some(root),
-        )?);
+        )?));
         let apply = || {
             Request::approved(plan.clone(), vec![Action::Insert], Selections::new(), false)
                 .ok_or("insert")?
@@ -389,7 +394,7 @@ mod tests {
         let Reply::Preview(plan) = run(read())? else {
             return Err("preview missing".into());
         };
-        assert_eq!(plan.rows[0].status, Status::New);
+        assert_eq!(plan.row(0).ok_or("row")?.status, Status::New);
         let Reply::History(batches) = run(Request::History)? else {
             return Err("history missing".into());
         };
@@ -406,7 +411,12 @@ mod tests {
         let Reply::Preview(again) = run(read())? else {
             return Err("repeat preview missing".into());
         };
-        let id = again.rows[0].existing.as_ref().ok_or("missing match")?.id;
+        let id = again
+            .row(0)
+            .ok_or("row")?
+            .existing
+            .ok_or("missing match")?
+            .id;
         let Reply::Original(saved_id, text) = run(Request::Original(id))? else {
             return Err("missing original".into());
         };

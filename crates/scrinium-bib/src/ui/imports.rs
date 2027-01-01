@@ -3,8 +3,7 @@ mod profiles;
 mod reconcile;
 
 use crate::services::imports::{
-    Action, Lookup, Preview, PreviewRow, Reply, Request, Selections, Status, Summary,
-    changes_existing, choices, source_id,
+    Lookup, Preview, PreviewRow, Reply, Request, changes_existing, choices, source_id,
 };
 use crate::ui::theme::rgb;
 use gpui::{
@@ -18,6 +17,7 @@ use gpui_kit::component::{
     input::{Input, InputEvent, InputState},
     v_flex,
 };
+use reference_application::transfer::{Action, Selections, Status, Summary};
 use reference_domain::{Author, Bibliography, ReferenceId};
 use reference_import::Format;
 use std::{
@@ -352,12 +352,11 @@ impl ImportView {
                     .is_some_and(|flag| flag.load(Ordering::Relaxed));
                 match result {
                     Ok(Reply::Preview(plan)) => {
-                        this.actions = plan.rows.iter().map(|r| choices(r.status)[0]).collect();
+                        this.actions = plan.rows().map(|r| choices(r.status)[0]).collect();
                         this.fields.clear();
-                        this.counts =
-                            Counts::from_rows(plan.rows.iter().map(|r| (r.status, r.missing)));
+                        this.counts = Counts::from_rows(plan.rows().map(|r| (r.status, r.missing)));
                         this.counts.conflicts =
-                            plan.rows.iter().filter(|r| r.identifier_conflict()).count();
+                            plan.rows().filter(|r| r.identifier_conflict()).count();
                         this.plan = Some(plan);
                         this.history.clear();
                     }
@@ -568,8 +567,8 @@ fn redact(value: &str) -> &str {
     }
 }
 
-fn match_reason(row: &PreviewRow) -> Option<String> {
-    let current = &row.existing.as_ref()?.bibliography;
+fn match_reason(row: &PreviewRow<'_>) -> Option<String> {
+    let current = &row.existing?.bibliography;
     let incoming = &row.record.work;
     let mut matching = Vec::new();
     for (name, local, value, normalize) in [
@@ -597,7 +596,7 @@ fn match_reason(row: &PreviewRow) -> Option<String> {
         .then(|| format!("{}  {}", label("review-id-matching"), matching.join(" / ")))
 }
 
-fn comparison(row: &PreviewRow, proposed: Option<&Bibliography>) -> Div {
+fn comparison(row: &PreviewRow<'_>, proposed: Option<&Bibliography>) -> Div {
     let incoming = fields(proposed.unwrap_or(&row.record.work));
     let mut current = row
         .existing
@@ -922,7 +921,12 @@ impl ImportView {
             })
     }
 
-    fn row(&self, index: usize, row: &PreviewRow, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn row(
+        &self,
+        index: usize,
+        row: &PreviewRow<'_>,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
         let action = self.actions.get(index).copied().unwrap_or(Action::Skip);
         let review =
             row.missing > 0 || !row.record.warnings.is_empty() || row.identifier_conflict();
@@ -973,8 +977,8 @@ impl ImportView {
             }))
     }
 
-    fn details(&self, row: &PreviewRow, cx: &Context<Self>) -> Div {
-        let item = &row.record;
+    fn details(&self, row: &PreviewRow<'_>, cx: &Context<Self>) -> Div {
+        let item = row.record;
         let selected = self.selected;
         let retry_pdf = self.plan.as_ref().is_some_and(|p| p.pdf_retry(selected));
         let projected = self
@@ -1021,9 +1025,9 @@ impl ImportView {
                     row.existing
                         .as_ref()
                         .map(|r| r.citation_key.as_str())
-                        .unwrap_or(&row.key)
+                        .unwrap_or(row.key)
                 } else {
-                    &row.key
+                    row.key
                 },
                 label("import-record"),
                 redact(item.source_id.as_deref().unwrap_or("-"))
@@ -1124,7 +1128,7 @@ impl ImportView {
                 label("import-merged-review")
             )));
         }
-        if let Some(existing) = &row.existing {
+        if let Some(existing) = row.existing {
             let id = existing.id;
             let previous = self.previous.as_ref().filter(|(key, _)| *key == id);
             details = details
@@ -1207,16 +1211,10 @@ impl ImportView {
     fn review(&self, plan: &Preview, cx: &Context<Self>) -> Div {
         let list = uniform_list(
             "import-rows",
-            plan.rows.len(),
+            plan.rows().len(),
             cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
                 range
-                    .filter_map(|i| {
-                        this.plan
-                            .as_ref()?
-                            .rows
-                            .get(i)
-                            .map(|row| this.row(i, row, cx))
-                    })
+                    .filter_map(|i| this.plan.as_ref()?.row(i).map(|row| this.row(i, &row, cx)))
                     .collect::<Vec<_>>()
             }),
         )
@@ -1248,7 +1246,7 @@ impl ImportView {
             format!(
                 "{}   {} {}   {}   {}   UTF-8",
                 format_name(self.format),
-                plan.rows.len(),
+                plan.rows().len(),
                 label("count"),
                 source,
                 file
@@ -1270,7 +1268,7 @@ impl ImportView {
                     "{}  {} / {}",
                     label("import-progress"),
                     self.progress,
-                    plan.rows.len()
+                    plan.rows().len()
                 ))
                 .child(div().flex_1())
                 .child(
@@ -1359,8 +1357,7 @@ impl ImportView {
                                                     Arc::make_mut(plan).clear_approvals();
                                                     this.fields.clear();
                                                     this.actions = plan
-                                                        .rows
-                                                        .iter()
+                                                        .rows()
                                                         .map(|r| choices(r.status)[0])
                                                         .collect();
                                                 }
@@ -1385,8 +1382,8 @@ impl ImportView {
                             )
                             .child(list),
                     )
-                    .when_some(plan.rows.get(self.selected), |panel, row| {
-                        panel.child(self.details(row, cx))
+                    .when_some(plan.row(self.selected), |panel, row| {
+                        panel.child(self.details(&row, cx))
                     }),
             )
             .when_some(conflict, |panel, index| {

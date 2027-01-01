@@ -167,7 +167,7 @@ impl Lookup {
         Ok(())
     }
 
-    pub(crate) fn fetch(&self, db: &Path, template: &str) -> Result<transfer::Preview> {
+    pub(super) fn fetch(&self, db: &Path, template: &str) -> Result<transfer::Preview> {
         self.preview(db, template, get)
     }
 

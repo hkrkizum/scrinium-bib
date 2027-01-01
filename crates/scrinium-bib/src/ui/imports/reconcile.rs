@@ -1,7 +1,7 @@
 //! Field-level review for matched imports, including repeated values.
 use super::*;
-use crate::services::imports::{Choice, Effect, Field, Selection};
 use gpui_kit::component::checkbox::Checkbox;
+use reference_domain::reconcile::{Choice, Effect, Field, Selection};
 
 /// Localized import field prompts.
 pub(super) fn text(key: &'static str) -> &'static str {
@@ -15,7 +15,7 @@ enum Edit {
     Clear,
 }
 
-fn select(row: &PreviewRow, mut selected: Selection, edit: Edit) -> (Action, Selection) {
+fn select(row: &PreviewRow<'_>, mut selected: Selection, edit: Edit) -> (Action, Selection) {
     match edit {
         Edit::Fill => selected = row.fill_blanks(),
         Edit::Clear => selected.clear(),
@@ -89,13 +89,13 @@ impl ImportView {
         if self.busy || index != self.selected {
             return;
         }
-        let Some(row) = self.plan.as_ref().and_then(|plan| plan.rows.get(index)) else {
+        let Some(row) = self.plan.as_ref().and_then(|plan| plan.row(index)) else {
             return;
         };
         let Some(choice) = self.actions.get_mut(index) else {
             return;
         };
-        let (action, picks) = select(row, self.fields.remove(&index).unwrap_or_default(), edit);
+        let (action, picks) = select(&row, self.fields.remove(&index).unwrap_or_default(), edit);
         *choice = action;
         if !picks.is_empty() {
             self.fields.insert(index, picks);
@@ -107,7 +107,7 @@ impl ImportView {
     fn check_field(
         &self,
         index: usize,
-        row: &PreviewRow,
+        row: &PreviewRow<'_>,
         choice: Choice,
         selected: &Selection,
         cx: &Context<Self>,
@@ -157,8 +157,8 @@ impl ImportView {
     }
 
     /// Show eligible choices and the preserved citation key.
-    pub(super) fn reconciler(&self, row: &PreviewRow, cx: &Context<Self>) -> Option<Div> {
-        let existing = row.existing.as_ref()?;
+    pub(super) fn reconciler(&self, row: &PreviewRow<'_>, cx: &Context<Self>) -> Option<Div> {
+        let existing = row.existing?;
         let current = self.selected;
         let empty = Selection::new();
         let picked = self.fields.get(&current).unwrap_or(&empty);
@@ -278,7 +278,7 @@ mod tests {
         let Reply::Preview(changed) = run(preview())? else {
             return Err("missing change".into());
         };
-        let row = &changed.rows[0];
+        let row = &changed.row(0).ok_or("row")?;
         let (action, filled) = select(row, Selection::new(), Edit::Fill);
         assert_eq!(action, Action::Reconcile);
         assert_eq!(filled, Selection::from([Field::Abstract]));
@@ -300,9 +300,10 @@ mod tests {
         let Reply::Preview(replay) = run(preview())? else {
             return Err("missing replay".into());
         };
-        let existing = &replay.rows[0]
+        let existing = &replay
+            .row(0)
+            .ok_or("row")?
             .existing
-            .as_ref()
             .ok_or("missing work")?
             .bibliography;
         assert_eq!(existing.title, "Local");

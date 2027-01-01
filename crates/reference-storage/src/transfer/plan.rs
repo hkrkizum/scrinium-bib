@@ -12,43 +12,7 @@ use std::{
 
 pub(super) const CONFLICT: StorageError = StorageError::InvalidField(StorageError::STALE_IMPORT);
 
-/// Conservative outcome of matching a single source row.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Status {
-    /// No competing record or reserved key.
-    New,
-    /// Already imported or exactly identical.
-    Existing,
-    /// The same source identifier now contains a different record.
-    Changed,
-    /// Uncertain match, conflicting identifiers or repeated input.
-    Ambiguous,
-    /// Explicitly consolidated original. Never write without field approval.
-    Merged,
-    /// Already deleted. Never silently recreate it.
-    Trashed,
-    /// Incomplete bibliography.
-    Invalid,
-    /// The requested citation key is reserved.
-    KeyConflict,
-}
-
-/// Decision confirmed by the user for one preview row.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Action {
-    /// Ignore this row for now.
-    Skip,
-    /// Register a new work.
-    Insert,
-    /// Replace the displayed original, preserving the key.
-    Update,
-    /// Apply only explicitly selected fields on a verified match.
-    Reconcile,
-    /// Keep local edits and reconcile previously missing files.
-    Keep,
-    /// Explicitly register a separate publication using the proposed key.
-    Separate,
-}
+pub use reference_application::transfer::{Action, Status};
 
 /// One editable decision in a read-only preview.
 #[derive(Clone, Debug, PartialEq, Eq)]
