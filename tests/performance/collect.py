@@ -74,7 +74,10 @@ def verify_run(meta, rows):
     return {"commit": meta["head_sha"], "url": url}, rows
 
 
-def candidate(verified):
+MIN_RUNS = 5
+
+
+def series_by_metric(verified):
     seen = set()
     groups = {}
     for source, rows in verified:
@@ -82,23 +85,41 @@ def candidate(verified):
             raise ValueError("a repeated run is not an independent sample")
         seen.add(source["url"])
         for row in rows:
-            if row["status"] != "pass":
-                continue
             case = row["case"]
             key = run.conditions(row, case)
             for name, values in row["timings"].items():
-                if not values["median_ms"] or values.get("status") == "warn":
-                    continue
                 series = groups.setdefault(
                     (case, name), {"conditions": key, "medians_ms": [], "sources": []}
                 )
                 if series["conditions"] != key:
                     raise ValueError("incompatible measurement conditions")
+                if (
+                    row["status"] != "pass"
+                    or not values["median_ms"]
+                    or values.get("status") == "warn"
+                ):
+                    continue
                 series["sources"].append(source)
                 series["medians_ms"].append(values["median_ms"])
+    return groups
+
+
+def progress(verified):
+    """Show collection gaps without producing an installable threshold."""
     result = {}
-    for (case, name), series in groups.items():
-        if len(series["sources"]) >= 5:
+    for (case, name), series in series_by_metric(verified).items():
+        count = len(series["sources"])
+        result.setdefault(case, {})[name] = {
+            "accepted": count,
+            "remaining": max(0, MIN_RUNS - count),
+        }
+    return result
+
+
+def candidate(verified):
+    result = {}
+    for (case, name), series in series_by_metric(verified).items():
+        if len(series["sources"]) >= MIN_RUNS:
             result.setdefault(case, {})[name] = series
     return result
 
@@ -117,6 +138,11 @@ def fetch(number):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("runs", nargs="+", type=int)
+    parser.add_argument(
+        "--progress",
+        action="store_true",
+        help="count eligible runs and remaining samples per metric",
+    )
     args = parser.parse_args()
     verified = [fetch(n) for n in args.runs]
     for source, rows in verified:
@@ -124,8 +150,8 @@ def main():
         print(
             source["url"], first["suite"], first["cpu"], first["image"], file=sys.stderr
         )
-    result = candidate(verified)
-    if not result:
+    result = progress(verified) if args.progress else candidate(verified)
+    if not args.progress and not result:
         parser.error("no comparable series with five successful runs")
     print(json.dumps(result, allow_nan=False, indent=2, sort_keys=True))
 

@@ -110,6 +110,22 @@ class Baselines(unittest.TestCase):
         self.assertNotIn("L01", base)
         self.assertIn("Q01", base)
 
+    def test_progress_separates_incomplete_and_excluded_series(self):
+        from performance.collect import progress
+
+        sample_runs = [verify_run(*sample(n)) for n in range(1, 6)]
+        last = sample_runs[-1][1]
+        last[0]["status"] = "warn"
+        last[1]["timings"]["step"]["median_ms"] = 0
+        last[2]["timings"] = {}
+        report = progress(sample_runs)
+        self.assertEqual(report["L01"]["step"], {"accepted": 4, "remaining": 1})
+        self.assertEqual(report["L02"]["step"], report["L01"]["step"])
+        self.assertEqual(report["L03"]["step"], report["L01"]["step"])
+        self.assertEqual(report["Q01"]["step"], {"accepted": 5, "remaining": 0})
+        with self.assertRaises(ValueError):
+            progress([sample_runs[0], sample_runs[0]])
+
     def test_parse_only_result_lines(self):
         _, rows = sample(7)
         log = "step echo PERF_RESULT ignored\n" + "\n".join(

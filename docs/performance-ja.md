@@ -47,6 +47,10 @@ Scrinium Bib の検索が遅いときや，画面を閉じてもメモリが戻�
 3. GitHub CLI を使える環境で次のコマンドを実行します。`RUN_ID_1` などはそれぞれの実行 ID に置き換えてください。
 
 ```sh
+# 収集中は系列ごとの採用可能数と不足数を確認できます。
+python3 -B tests/performance/collect.py --progress RUN_ID_1 RUN_ID_2
+
+# 5 回以上揃った系列の候補を出力します。
 python3 -B tests/performance/collect.py RUN_ID_1 RUN_ID_2 RUN_ID_3 RUN_ID_4 RUN_ID_5 > candidate.json
 ```
 
