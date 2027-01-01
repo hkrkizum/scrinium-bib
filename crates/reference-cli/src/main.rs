@@ -20,13 +20,32 @@ use crate::fixture::seed;
 use crate::metrics::{PAGE, Profile, Result, SEED, ms, p95, request, slot, verify};
 
 fn main() -> Result {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let mut args: Vec<_> = std::env::args_os().skip(1).collect();
+    let count = fixture_size(&mut args)?;
     let (output, profile) = options(&args)?;
-    run(output, 100_000, 30, profile)
+    run(output, count, 30, profile)
+}
+
+fn fixture_size(args: &mut Vec<OsString>) -> Result<u32> {
+    let Some(i) = args.iter().position(|arg| arg == "--rows") else {
+        return Ok(100_000);
+    };
+    if i == 0 || args[i - 1] == "--keep" {
+        return Err("unexpected --rows".into());
+    }
+    let value = match args.get(i + 1).and_then(|arg| arg.to_str()) {
+        Some("1000") => 1_000,
+        Some("10000") => 10_000,
+        Some("100000") => 100_000,
+        _ => return Err("--rows must be 1000, 10000 or 100000".into()),
+    };
+    args.drain(i..=i + 1);
+    Ok(value)
 }
 
 fn options(args: &[OsString]) -> Result<(Option<&Path>, Profile)> {
-    const USAGE: &str = "usage: reference-cli benchmark [--rich | --skew] [--keep NEW_DIRECTORY]";
+    const USAGE: &str =
+        "usage: reference-cli benchmark [--rows N] [--rich | --skew] [--keep NEW_DIRECTORY]";
     let mut args = args.iter();
     if args.next().is_none_or(|arg| arg != "benchmark") {
         return Err(USAGE.into());
@@ -175,7 +194,7 @@ fn measure(
         };
         let mut pages = Vec::new();
         let mut counts = Vec::new();
-        for _ in 0..repeats {
+        for _ in 0..=repeats {
             let offset = match name {
                 "middle" => count / 2,
                 "last" => count - PAGE,
@@ -214,6 +233,8 @@ fn measure(
             counts.push(start.elapsed());
             verify(&empty, total, &[], generation)?;
         }
+        metrics::series(&format!("page_{name}"), total as usize, &mut pages);
+        metrics::series(&format!("count_{name}"), total as usize, &mut counts);
         let tail = p95(&mut pages);
         println!(
             "{name},{total},{:.3},{:.3},{:.3}",
@@ -239,7 +260,7 @@ fn exercise_edits(
     let original = page.page.records.remove(0);
     let mut selected = original.clone();
     let mut times = Vec::new();
-    for i in 1..=repeats {
+    for i in 0..=repeats {
         let mut changed = selected.bibliography.clone();
         changed.title = format!("Edited {i} {key}");
         let start = Instant::now();
@@ -254,6 +275,7 @@ fn exercise_edits(
             return Err("edited record changed identity or spelling".into());
         }
     }
+    metrics::series("edit_and_search", 1, &mut times);
     println!("edit_and_search_p95_ms={:.3}", ms(p95(&mut times)));
     // Measure writer and reader separately to catch work shifted to the writer.
     let mut writer = Library::new(SqliteStore::open(path)?);

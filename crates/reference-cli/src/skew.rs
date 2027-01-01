@@ -107,7 +107,7 @@ fn duplicates(path: &Path, repeats: u32) -> Result {
 }
 
 fn report(case: &str, mut samples: Vec<Duration>) {
-    let first = samples.remove(0);
+    let first = crate::metrics::series(case, 1, &mut samples);
     let tail = p95(&mut samples);
     let median = samples[(samples.len() - 1) / 2];
     println!("{case},{:.6},{:.6},{:.6}", ms(first), ms(median), ms(tail));
