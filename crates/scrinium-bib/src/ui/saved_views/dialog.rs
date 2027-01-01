@@ -9,7 +9,8 @@ use gpui_kit::component::{
     h_flex, v_flex,
 };
 
-use super::{Area, Label, Layout, PdfFilter, SavedView};
+use super::{Area, Label, Layout, PdfFilter, SavedView, ViewLayout as _};
+use crate::ui::view::SearchLabels as _;
 use crate::ui::{
     LibraryView,
     config::LibraryConfig,

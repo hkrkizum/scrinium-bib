@@ -22,13 +22,20 @@ pub(crate) use crate::config::{Origin, test_view};
 #[cfg(test)]
 use crate::contracts::SearchField;
 
-impl SavedView {
+/// Transfer only supported table settings between a saved view and a window.
+pub(super) trait ViewLayout: Sized {
+    fn capture(query: &Query, labels: &[Label], layout: &Layout) -> Result<Self, &'static str>;
+    fn restore_layout(
+        &self,
+        db: &Path,
+        current: &Layout,
+        name: &str,
+    ) -> Result<Layout, &'static str>;
+}
+
+impl ViewLayout for SavedView {
     /// Save the last submitted query, not an unsubmitted draft in the search box.
-    pub(super) fn capture(
-        query: &Query,
-        labels: &[Label],
-        layout: &Layout,
-    ) -> Result<Self, &'static str> {
+    fn capture(query: &Query, labels: &[Label], layout: &Layout) -> Result<Self, &'static str> {
         let scope = labels
             .iter()
             .find(|label| query.scope == Scope::Label(label.id));

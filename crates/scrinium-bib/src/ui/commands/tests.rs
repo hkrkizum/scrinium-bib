@@ -1,3 +1,4 @@
+use super::search::CommandSearch as _;
 use super::*;
 use std::collections::HashSet;
 

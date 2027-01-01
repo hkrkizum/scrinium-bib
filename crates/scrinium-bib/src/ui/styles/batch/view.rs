@@ -1,4 +1,5 @@
 //! Present the independent ways to construct an output batch.
+use crate::ui::view::SearchLabels as _;
 use std::ops::Range;
 
 use crate::ui::theme::rgb;

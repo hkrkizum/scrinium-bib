@@ -1082,8 +1082,13 @@ impl LibraryView {
     }
 }
 
-impl SearchField {
-    pub(super) fn labels(self) -> (&'static str, &'static str) {
+/// Localized caption and input hint for a search field.
+pub(super) trait SearchLabels {
+    fn labels(self) -> (&'static str, &'static str);
+}
+
+impl SearchLabels for SearchField {
+    fn labels(self) -> (&'static str, &'static str) {
         match self {
             Self::Advanced => ("advanced", "advanced-hint"),
             Self::Title => ("title", "search-title"),

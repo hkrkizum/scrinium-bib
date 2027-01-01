@@ -10,8 +10,13 @@ use crate::ui::label;
 #[cfg(test)]
 mod tests;
 
-impl Keymap {
-    pub(crate) fn display(&self, name: &'static str, fallback: &'static str) -> &str {
+/// Display the current binding alongside a localized shortcut label.
+pub(super) trait ShortcutLabel {
+    fn display(&self, name: &'static str, fallback: &'static str) -> &str;
+}
+
+impl ShortcutLabel for Keymap {
+    fn display(&self, name: &'static str, fallback: &'static str) -> &str {
         if let Some(&action) = ALL.iter().find(|a| a.text() == name) {
             let value = self.get(action);
             if value.is_empty() {

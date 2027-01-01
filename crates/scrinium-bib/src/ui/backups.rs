@@ -12,6 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(super) use crate::services::backups::Operation;
 #[cfg(test)]
 use crate::services::backups::history::{self, Trigger};
 use crate::services::backups::{
@@ -19,7 +20,6 @@ use crate::services::backups::{
     history::{Coverage, History, Integrity, Verification},
     now,
 };
-pub(super) use crate::services::backups::{Operation, before_change};
 #[cfg(test)]
 use crate::services::operations::fixtures::SqliteStore;
 use gpui::{Context, Window};
@@ -70,7 +70,11 @@ fn coverage_text(status: &Coverage) -> String {
     )
 }
 
-impl Verification {
+trait VerificationText {
+    fn message(self) -> &'static str;
+}
+
+impl VerificationText for Verification {
     fn message(self) -> &'static str {
         word(match self.result {
             Integrity::Verified => "verify-valid",

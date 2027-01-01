@@ -9,12 +9,17 @@ use crate::{
 mod backups;
 mod classification;
 mod commands;
-#[cfg(any(debug_assertions, test))]
+#[cfg(test)]
 use crate::services::research::samples as document_samples;
 use scrinium_model::{form, pagination, selection};
 mod dock;
 mod window;
-use self::window::{brand_image, window_options};
+use self::{
+    localization::InstallLanguage as _,
+    preferences::{WindowConfig as _, WindowPreferences as _},
+    view::SearchLabels as _,
+    window::{brand_image, window_options},
+};
 mod duplicates;
 mod editor_settings;
 mod feedback;
@@ -1065,7 +1070,6 @@ impl LibraryView {
                     Err(error) => self.results.notice = Some(error.message("action-failed")),
                 }
             }
-            #[cfg(test)]
             Event::Searched { .. } => return,
             Event::Index { .. }
             | Event::Rows { .. }
@@ -1129,18 +1133,7 @@ fn launch() -> Result<(), &'static str> {
 }
 
 fn open_library(path: PathBuf, cx: &mut App) {
-    let Ok((worker, events)) =
-        Worker::start(path.clone(), crate::services::publishing::publish, |db| {
-            if config::app()
-                .map_err(|_| Failure::Backup)?
-                .backup
-                .before_bulk_delete
-            {
-                backups::before_change(db).map_err(|_| Failure::Backup)?;
-            }
-            Ok(())
-        })
-    else {
+    let Ok((worker, events)) = Worker::local(path.clone()) else {
         eprintln!("Library worker unavailable.");
         cx.quit();
         return;
@@ -1171,15 +1164,6 @@ fn open_library(path: PathBuf, cx: &mut App) {
 }
 
 pub(super) fn run() {
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|a| a == word_pages::FLAG)
-    {
-        if word_pages::worker().is_err() {
-            std::process::exit(2);
-        }
-        return;
-    }
     #[cfg(debug_assertions)]
     if std::env::args_os()
         .nth(1)
@@ -1222,13 +1206,6 @@ pub(super) fn run() {
             eprintln!("{message}");
             std::process::exit(1);
         }
-        return;
-    }
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|arg| arg == "--pdf-render-worker")
-    {
-        viewer::render_worker();
         return;
     }
     // A retired integration must never create a database named after its flag.

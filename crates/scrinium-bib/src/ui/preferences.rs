@@ -12,17 +12,25 @@ use crate::ui::{
     layout::Layout,
 };
 
-impl LibraryConfig {
+use super::{localization::InstallLanguage as _, view::SearchLabels as _};
+
+/// Adapt stored settings to the controls owned by a library window.
+pub(super) trait WindowConfig: Sized {
+    fn split_for_window(self, db: &Path) -> (Self, EditorSettings, Layout);
+    fn blank(&self) -> Draft;
+}
+
+impl WindowConfig for LibraryConfig {
     /// All three consumers share one validated snapshot. The large maps can
     /// be released before the first frame and are never cloned into a draft.
-    pub(super) fn split_for_window(mut self, db: &Path) -> (Self, EditorSettings, Layout) {
+    fn split_for_window(mut self, db: &Path) -> (Self, EditorSettings, Layout) {
         let editor =
             EditorSettings::from_editor(db, std::mem::take(&mut self.editor)).unwrap_or_default();
         let layout = Layout::from_list(db, self.list.take());
         (self.for_window(), editor, layout)
     }
 
-    pub(super) fn blank(&self) -> Draft {
+    fn blank(&self) -> Draft {
         Draft {
             kind: ReferenceKind::from_code(&self.default_kind),
             ..Draft::default()
@@ -36,8 +44,15 @@ fn warn(window: &mut Window, cx: &mut App) {
         cx,
     );
 }
-impl Preferences {
-    pub(super) fn read_or_warn(
+
+/// Open a window with defaults and a warning when preferences cannot be read.
+pub(super) trait WindowPreferences: Sized {
+    fn read_or_warn(db: &Path, window: &mut Window, cx: &mut App)
+    -> (Self, EditorSettings, Layout);
+}
+
+impl WindowPreferences for Preferences {
+    fn read_or_warn(
         db: &Path,
         window: &mut Window,
         cx: &mut App,

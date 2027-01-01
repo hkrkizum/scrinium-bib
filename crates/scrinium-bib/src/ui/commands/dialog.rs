@@ -1,5 +1,5 @@
 //! Search and edit the same actions that key events dispatch.
-use super::{Action, Issue, Keymap, host::stroke};
+use super::{Action, Issue, Keymap, host::stroke, search::CommandSearch as _};
 use crate::ui::{
     LibraryView, config, label,
     theme::{ACCENT, ERROR, HOVER, INK, LINE, MUTED, TINT, rgb},

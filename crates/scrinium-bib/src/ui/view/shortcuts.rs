@@ -3,6 +3,7 @@
 use super::{ACCENT, INK, LINE, TINT, label, rgb};
 use crate::policy::keymap::{Action, Keymap};
 use crate::ui::LibraryView;
+use crate::ui::commands::ShortcutLabel as _;
 use gpui::Context;
 use gpui::{Div, FontWeight, Window, div, prelude::*, px};
 use gpui_kit::{

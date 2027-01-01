@@ -16,7 +16,12 @@ use std::{collections::BTreeSet, path::PathBuf};
 fn text(key: &'static str) -> &'static str {
     crate::i18n::duplicates(key).unwrap_or(key)
 }
-impl Impact {
+
+trait ImpactText {
+    fn summary(&self) -> String;
+}
+
+impl ImpactText for Impact {
     fn summary(&self) -> String {
         let number =
             |n: Option<usize>| n.map_or_else(|| text("unknown").to_owned(), |n| n.to_string());
