@@ -1629,3 +1629,69 @@ fn cancel_before_confirmation_does_not_parse_or_publish() -> TestResult {
     assert_eq!(transfer::PendingIndex::read(&db)?.batches().len(), 0);
     Ok(())
 }
+
+#[test]
+#[ignore = "weekly synthetic import, interruption and index verification"]
+fn perf_resume_large_import() -> TestResult {
+    use reference_application::{SearchFilter, SearchRequest, SearchSort};
+
+    const TOTAL: usize = 1_000;
+    const STOP: usize = 317;
+    let root = tempfile::tempdir()?;
+    let db = root.path().join("library.sqlite3");
+    let file = root.path().join("synthetic.xml");
+    let rows = (1..=TOTAL)
+        .map(|n| format!("<record><ref-type>17</ref-type><title>Example {n:04}</title><rec-number>{n}</rec-number></record>"))
+        .collect::<String>();
+    fs::write(&file, format!("<records>{rows}</records>"))?;
+    SqliteStore::open(&db)?;
+    let prepare = || transfer::preview(&db, &file, Format::EndNoteXml, "synthetic", None);
+    let mut actions = vec![Action::Insert; TOTAL];
+    let cancel = AtomicBool::new(false);
+    let first = transfer::apply(&db, &prepare()?, &actions, &cancel, |n| {
+        if n == STOP {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    })?;
+    assert_eq!((first.added, first.pending), (STOP, TOTAL - STOP));
+    let query = SearchRequest {
+        generation: 1,
+        sort: SearchSort::Registration,
+        offset: 0,
+        limit: 50,
+        filter: SearchFilter::TitleContains("example"),
+    };
+    let snapshot = Library::new(SqliteStore::open(&db)?).search(query)?;
+    assert_eq!(snapshot.total, STOP as u64);
+    let started = std::time::Instant::now();
+    let plan = prepare()?;
+    assert_eq!(plan.rows.len(), TOTAL);
+    assert!(
+        plan.rows[..STOP]
+            .iter()
+            .all(|r| r.status == Status::Existing)
+    );
+    assert!(plan.rows[STOP..].iter().all(|r| r.status == Status::New));
+    actions[..STOP].fill(Action::Keep);
+    let resumed = transfer::apply(&db, &plan, &actions, &AtomicBool::new(false), |_| {})?;
+    assert_eq!(
+        (resumed.added, resumed.matched, resumed.pending),
+        (TOTAL - STOP, STOP, 0)
+    );
+    let mut library = Library::new(SqliteStore::open(&db)?);
+    let records = library.list()?;
+    assert_eq!(records.len(), TOTAL);
+    for (i, chunk) in records.chunks(50).enumerate() {
+        let page = library.search(SearchRequest {
+            offset: u32::try_from(i * 50)?,
+            ..query
+        })?;
+        assert_eq!(page.total, TOTAL as u64);
+        assert_eq!(page.records, chunk);
+    }
+    println!(
+        "\nPERF_S01 {{\"committed\":{STOP},\"rows\":{TOTAL},\"resume_ms\":{}}}",
+        started.elapsed().as_secs_f64() * 1e3
+    );
+    Ok(())
+}
