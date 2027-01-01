@@ -8,22 +8,22 @@ from bench_word_screen import memory_row, retention
 class RetentionTests(unittest.TestCase):
     def test_tree_and_direct_children_are_distinct(self):
         row = memory_row(
-            dict(
-                anon_bytes=9 * 1048576,
-                direct_child_anon_bytes=2 * 1048576,
-                child_tree_anon_bytes=3 * 1048576,
-            )
+            {
+                "anon_bytes": 9 * 1048576,
+                "direct_child_anon_bytes": 2 * 1048576,
+                "child_tree_anon_bytes": 3 * 1048576,
+            }
         )
         self.assertEqual(
             (row["app_mib"], row["total_mib"], row["tree_mib"]), (9, 11, 12)
         )
         self.assertIsNone(
             memory_row(
-                dict(
-                    anon_bytes=1024,
-                    direct_child_anon_bytes=None,
-                    child_tree_anon_bytes=None,
-                )
+                {
+                    "anon_bytes": 1024,
+                    "direct_child_anon_bytes": None,
+                    "child_tree_anon_bytes": None,
+                }
             )["total_mib"]
         )
 

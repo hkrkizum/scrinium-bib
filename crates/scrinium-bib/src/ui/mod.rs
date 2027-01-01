@@ -457,7 +457,6 @@ impl LibraryView {
                     // The style manager never writes references or changes a search.
                     if this.style_session.closed(id) {
                         cx.notify();
-                        return;
                     }
                 });
                 return;

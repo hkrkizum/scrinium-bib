@@ -6,8 +6,8 @@ mod panel;
 mod tests;
 
 use super::contract::Manager;
+pub(crate) use crate::services::operations::journals::apply;
 use crate::services::operations::journals::{Result, data, label, storage};
-pub(crate) use crate::services::operations::journals::{apply, apply_at, path};
 use gpui::{Context, Window, prelude::*, px};
 use gpui_kit::component::WindowExt as _;
 impl Manager {

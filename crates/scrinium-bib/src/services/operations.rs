@@ -7,13 +7,6 @@ pub(crate) mod query;
 pub(crate) mod record;
 pub(crate) mod sources;
 pub(crate) mod styles;
-#[cfg(test)]
-pub(crate) mod fixtures {
-    pub(crate) use reference_storage::{
-        AttachmentMode, AttachmentRole, BackupStats, SqliteStore, StorageError,
-    };
-}
-
 use super::publishing::{Outcome, Registry, Status};
 use std::path::Path;
 pub(crate) fn refresh(path: &Path, batch: &crate::config::changes::Batch) -> Outcome<()> {
@@ -32,4 +25,11 @@ pub(crate) fn refresh(path: &Path, batch: &crate::config::changes::Batch) -> Out
         }
     }
     if held { Err("sync-held") } else { Ok(()) }
+}
+
+#[cfg(test)]
+pub(crate) mod fixtures {
+    pub(crate) use reference_storage::{
+        AttachmentMode, AttachmentRole, BackupStats, SqliteStore, StorageError,
+    };
 }
