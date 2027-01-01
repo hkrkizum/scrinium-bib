@@ -1,4 +1,6 @@
 //! Inspect selected inputs, then hand one reviewed change to the project store.
+use super::store::references::CHOICES;
+pub(super) use super::store::references::{candidates, search};
 use super::{panel::button, *};
 use gpui::{Entity, PathPromptOptions, div};
 use gpui_kit::component::{
@@ -8,8 +10,6 @@ use gpui_kit::component::{
 use reference_citation::quarto::scan;
 use reference_domain::{Author, Reference};
 use std::collections::{BTreeMap, BTreeSet};
-use super::store::references::CHOICES;
-pub(super) use super::store::references::{candidates, search};
 
 type Outcome<T> = Result<T, &'static str>;
 const CHANGED: &str = "project-changed";

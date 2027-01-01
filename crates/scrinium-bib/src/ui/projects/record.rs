@@ -8,13 +8,13 @@ mod tests;
 mod view;
 
 use self::portable::{Position, Snapshot, Style, VERSION};
+use super::store::references::{Entry, match_entries};
 use super::{LibraryView, Path, PathBuf, ReferenceId, label, store};
 use reference_citation::{catalog::Catalog, quarto};
 #[cfg(test)]
 use reference_storage::SqliteStore;
 use reference_word_docx::draft::{Draft, Syntax};
 use serde::{Deserialize, Serialize};
-use super::store::references::{Entry, match_entries};
 
 type Outcome<T> = Result<T, &'static str>;
 type Candidate = (String, Option<ReferenceId>);
