@@ -1,10 +1,11 @@
-const template = path self probe.rs.in
+const TEMPLATE = path self probe.rs.in
 
 # Generate a stand-alone experiment with pinned direct dependencies.
 export def prepare-db [work: path]: nothing -> nothing {
-    mkdir ($work | path join src)
-    cp $template ($work | path join src/main.rs)
-    '[workspace]
+    try {
+        mkdir ($work | path join src)
+        cp $TEMPLATE ($work | path join src/main.rs)
+        '[workspace]
 [package]
 name = "research-db"
 version = "0.0.0"
@@ -19,11 +20,28 @@ tempfile = { version = "=3.27.0", default-features = false }
 opt-level = 2
 strip = true
 ' | save ($work | path join Cargo.toml)
+    } catch {|err|
+        error make --unspanned $"Cannot prepare the database experiment in ($work): ($err.msg)"
+    }
+}
+
+def run-case [folder: path, trial: record]: nothing -> nothing {
+    try {
+        mkdir $folder
+        let probe = $trial.probe
+        for action in [load read] {
+            let result = ^$probe $action $folder $trial.engine $trial.size | complete
+            if $result.exit_code != 0 { error make --unspanned $result.stderr }
+            for row in ($result.stdout | lines) { print $"($trial.pass),($row)" }
+        }
+    } finally {
+        rm --recursive --force $folder
+    }
 }
 
 def compare [work: path]: nothing -> nothing {
     let target = $env.CARGO_TARGET_DIR? | default ($work | path join build) | path expand
-    cd $work
+    try { cd $work } catch {|err| error make --unspanned $"Cannot enter ($work): ($err.msg)" }
     for action in [test build] {
         let run = cargo $action --release --all-targets --target-dir $target | complete
         print --stderr $run.stderr $run.stdout
@@ -36,16 +54,15 @@ def compare [work: path]: nothing -> nothing {
         for size in [100 200 1000 10000] {
             for engine in $engines {
                 let folder = $work | path join $"case-($pass)-($size)-($engine)"
-                mkdir $folder
-                for action in [load read] {
-                    let result = ^$probe $action $folder $engine $size | complete
-                    if $result.exit_code != 0 { error make --unspanned $result.stderr }
-                    for row in ($result.stdout | lines) { print $"($pass),($row)" }
+                run-case $folder {
+                    probe: $probe
+                    pass: $pass
+                    engine: $engine
+                    size: $size
                 }
-                rm --recursive $folder
             }
         }
-        $engines = $engines | skip 1 | append $engines.0
+        $engines = $engines | skip 1 | append ($engines | first)
     }
 }
 
@@ -57,9 +74,7 @@ def main []: nothing -> nothing {
     try {
         prepare-db $work
         compare $work
-    } catch {|err|
+    } finally {
         rm --recursive --force $work
-        error make --unspanned $err.msg
     }
-    rm --recursive --force $work
 }

@@ -1,14 +1,18 @@
-const template = path self probe.rs.in
-const source = path self ../../crates/reference-pdf
+const TEMPLATE = path self probe.rs.in
+const SOURCE = path self ../../crates/reference-pdf
 
 # Inject the measurement only into a temporary copy of the locked PDF crate.
 export def prepare-pdf [work: path]: nothing -> nothing {
-    mkdir $work
-    for file in [Cargo.toml Cargo.lock src] {
-        cp --recursive ($source | path join $file) $work
+    try {
+        mkdir $work
+        for file in [Cargo.toml Cargo.lock src] {
+            cp --recursive ($SOURCE | path join $file) $work
+        }
+        cp $TEMPLATE ($work | path join src/probe.rs)
+        "\ninclude!(\"probe.rs\");\n" | save --append ($work | path join src/tests.rs)
+    } catch {|err|
+        error make --unspanned $"Cannot prepare the PDF experiment in ($work): ($err.msg)"
     }
-    cp $template ($work | path join src/probe.rs)
-    "\ninclude!(\"probe.rs\");\n" | save --append ($work | path join src/tests.rs)
 }
 
 def main []: nothing -> nothing {
@@ -22,9 +26,7 @@ def main []: nothing -> nothing {
         if $run.exit_code != 0 or $run.stdout !~ 'test result: ok\. 1 passed' {
             error make --unspanned "PDF measurement did not pass"
         }
-    } catch {|err|
+    } finally {
         rm --recursive --force $work
-        error make --unspanned $err.msg
     }
-    rm --recursive --force $work
 }
