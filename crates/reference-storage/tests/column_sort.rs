@@ -194,8 +194,12 @@ fn title_blanks_never_lead_and_edit_rebuild_and_restore_refresh_order() -> TestR
     let path = dir.path().join("library");
     let mut library = Library::new(SqliteStore::open(&path)?);
     let mut work = fixtures()?[0].bibliography();
-    work.title = "\t ".into();
+    // Historic imports may lack titles. New registrations reject blank titles.
     let missing = library.register("Missing", &work)?;
+    rusqlite::Connection::open(&path)?.execute(
+        "UPDATE works SET title = ?1 WHERE id = ?2",
+        rusqlite::params!["\t ", missing.0],
+    )?;
     work.title = "Zulu".into();
     work.container_title = Some("Zulu".into());
     work.authors = vec![Author::Organization("Zulu".into())];
