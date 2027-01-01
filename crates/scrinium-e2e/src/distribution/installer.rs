@@ -33,48 +33,8 @@ foreach ($view in @('Registry64','Registry32')) {
 'null'
 "#;
 
-// UI Automation addresses only controls on this PID. Never click Install.
-const PAGES: &str = r#"
-function Control($window,[string]$id) {
-    $match = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty,$id)
-    foreach ($control in $window.FindAll([Windows.Automation.TreeScope]::Descendants,$match)) {
-        if ($control.Current.ProcessId -eq $process.Id -and !$control.Current.IsOffscreen) { return $control }
-    }
-}
-function Advance($button) {
-    Owned $button
-    $label = $button.Current.Name.Replace('&','')
-    $ja = [string][char]0x6b21 + [char]0x3078
-    if (!$button.Current.IsEnabled -or !($label.StartsWith('Next') -or $label.StartsWith($ja))) { throw 'Unexpected welcome or license button' }
-    $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-}
-$dialog = Wait-For {
-    $w = Main-Window
-    if ($w -and $w.Current.Name.Contains('Scrinium Bib')) {
-        $nextButton = Control $w '1'
-        $back = Control $w '3'
-        if ($nextButton -and $nextButton.Current.IsEnabled -and (!$back -or !$back.Current.IsEnabled)) { $w }
-    }
-} 60
-$advance = Control $dialog '1'
-Advance $advance
-$agreement = Wait-For { Control $dialog '1034' } 60
-$license = Wait-For { Control $dialog '1000' } 60
-Owned $license
-$display = $license.GetCurrentPattern([Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(-1)
-$expected = [IO.File]::ReadAllText((Resolve-Path -LiteralPath 'LICENSE').Path)
-if (($display.Trim() -replace '\s+',' ') -cne ($expected.Trim() -replace '\s+',' ')) { throw 'Incorrect MIT license' }
-Owned $agreement
-$toggle = $agreement.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern)
-if ($toggle.Current.ToggleState -ne 'Off' -or $advance.Current.IsEnabled) { throw 'Expected unchecked mandatory agreement' }
-$toggle.Toggle()
-$accepted = Wait-For { $toggle.Current.ToggleState -eq 'On' -and $advance.Current.IsEnabled } 60
-Advance $advance
-$edit = Wait-For { Control $dialog '1019' } 60
-Owned $edit
-$directory = $edit.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).Current.Value
-@{ directory = $directory; text = $display } | ConvertTo-Json -Compress
-"#;
+// NSIS is driven by owned Win32 controls on the private installer process.
+const PAGES: &str = include_str!("wizard.ps1");
 
 fn registry() -> Result<Value> {
     powershell(REGISTRY, None, 15)

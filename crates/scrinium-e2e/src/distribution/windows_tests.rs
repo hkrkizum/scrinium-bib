@@ -82,3 +82,35 @@ fn registry_readback_must_include_version_location_and_quiet_uninstall() -> Resu
     }
     Ok(())
 }
+
+#[test]
+fn wizard_uses_bounded_owned_controls_and_stops_before_install() {
+    let pages = include_str!("wizard.ps1");
+    for forbidden in ["GetCurrentPattern", "SendKeys", "SetForegroundWindow"] {
+        assert!(!pages.contains(forbidden), "{forbidden}");
+    }
+    for guard in [
+        "GetWindowThreadProcessId",
+        "SendMessageTimeoutW",
+        "SMTO_ABORTIFHUNG",
+        "GetDlgItem",
+        "FindWindowExW",
+        "BM_GETCHECK",
+        "WM_GETTEXT",
+    ] {
+        assert!(pages.contains(guard), "{guard}");
+    }
+    let mut steps = pages.lines().map(str::trim);
+    for step in [
+        "Advance $advance",
+        "$agreement = Wait-For { Control 1034 } 60",
+        "$license = Wait-For { Control 1000 } 60",
+        "Click $agreement",
+        "Advance $advance",
+        "$edit = Wait-For { Control 1019 } 60",
+    ] {
+        assert!(steps.any(|line| line == step), "{step}");
+    }
+    assert_eq!(pages.matches("Advance $advance").count(), 2);
+    assert!(!steps.any(|line| line.contains("Click") || line.contains("Advance")));
+}
