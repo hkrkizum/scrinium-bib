@@ -43,7 +43,7 @@ v0.12.0 を起点に，段階 0 の比較試験と段階 1A の Rust API を実�
 cargo nextest run --locked -p reference-domain research
 cargo nextest run --locked -p reference-storage --test migration --test research
 cargo nextest run --locked --manifest-path crates/reference-pdf/Cargo.toml
-python3 -B -m unittest discover -s docs/internal/probes/search51
+python3 -B -m unittest discover -s experiments/search51
 ```
 
 画面から研究を操作する手順は[開発版のマニュアル](../research-ja.md)を参照。

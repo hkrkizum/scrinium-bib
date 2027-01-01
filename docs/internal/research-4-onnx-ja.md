@@ -115,7 +115,7 @@ Linux x86_64 の AMD EPYC 9V74 で，1 モデルにつき 1 プロセスを起�
 | 1 回目の直後の RSS（KiB） | 586,840 | 1,316,048 | 943,072 | 2,748,040 |
 | 8 回目の直後の RSS（KiB） | 586,960 | 1,316,060 | 943,084 | 2,748,048 |
 
-重みの検査後，検査したバイト列をそのまま ONNX Runtime に渡す。ファイルの再読込によるすり替えを避ける一方，重みを格納するメモリも必要になる。[先行試験のエンコーダー](probes/specter52/encode.py)とは読込方法が異なる。いずれも起動時の検査の時点で最大 RSS に達した。後半の反復で増加が続く様子は見られなかった。長文の大量処理や長時間の使用におけるメモリリークの有無は未判定。推論プロセスは処理後に終了する。
+重みの検査後，検査したバイト列をそのまま ONNX Runtime に渡す。ファイルの再読込によるすり替えを避ける一方，重みを格納するメモリも必要になる。[先行試験のエンコーダー](../../experiments/specter52/encode.py)とは読込方法が異なる。いずれも起動時の検査の時点で最大 RSS に達した。後半の反復で増加が続く様子は見られなかった。長文の大量処理や長時間の使用におけるメモリリークの有無は未判定。推論プロセスは処理後に終了する。
 
 Rust のビルドと並行して計測した各 1 回の参考値。small と base INT8 の重みは通常のファイルシステム，base FP32 は tmpfs に置いた。実時間には Python の起動，標準入出力，数値の変換などが含まれる。アプリ本体や SQLite の処理，画面の描画は含まない。
 
@@ -190,12 +190,12 @@ for precision, dimension, filename, weights, tokenizer in [
 
 ### 索引の再開と次元の切替を追試する
 
-デスクトップ開発環境のリポジトリ直下で，上で設定した `$exe` を使う。合成モデルの[生成スクリプト](probes/discovery56/fixture.py)だけが追加の `onnx` を必要とする。出力先に既存のディレクトリは指定できない。
+デスクトップ開発環境のリポジトリ直下で，上で設定した `$exe` を使う。合成モデルの[生成スクリプト](../../experiments/discovery56/fixture.py)だけが追加の `onnx` を必要とする。出力先に既存のディレクトリは指定できない。
 
 ```nu
 ^$exe -m pip install onnx==1.24.0
 let fixture = (mktemp --directory | path join tiny5)
-^$exe -I -B docs/internal/probes/discovery56/fixture.py $fixture
+^$exe -I -B experiments/discovery56/fixture.py $fixture
 let local = {
     SCRINIUM_EMBEDDING_PYTHON: $exe
     SCRINIUM_TEST_CUSTOM: ($fixture | path join model.toml)

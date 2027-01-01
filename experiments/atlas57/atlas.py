@@ -16,7 +16,7 @@ from pathlib import Path
 from statistics import mean
 
 HERE = Path(__file__).resolve().parent
-DOMAIN = HERE.parents[3] / "crates/reference-domain/src/lib.rs"
+DOMAIN = HERE.parents[1] / "crates/reference-domain/src/lib.rs"
 FIELDS = ("psychiatry", "machine_learning", "exercise")
 SAMPLE = "9cf6029edcb4df80c4de17f701ebe1a79cf5b23041cd9cd005736db34ba54a03"
 GENERATION = "861418b37164e8cda28d8c37aa900c99d6f2fee64b5953e16b79a65ddf3d42a0"

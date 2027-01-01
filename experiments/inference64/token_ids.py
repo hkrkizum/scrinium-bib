@@ -34,7 +34,7 @@ def check(db, root):
                 "test",
                 "--locked",
                 "--manifest-path",
-                "crates/inference-compare/Cargo.toml",
+                bench.HERE.parents[1] / "crates/inference-compare/Cargo.toml",
                 "matches_all_python_ids",
                 "--",
                 "--ignored",

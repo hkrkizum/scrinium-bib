@@ -157,7 +157,7 @@ def run(args):
             "-I",
             "-B",
             "-u",
-            str(HERE.parents[3] / "crates/reference-runtime/embedding.py"),
+            str(HERE.parents[1] / "crates/reference-runtime/embedding.py"),
         ]
     )
 

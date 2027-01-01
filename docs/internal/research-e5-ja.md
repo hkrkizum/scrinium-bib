@@ -6,7 +6,7 @@
 
 [初回の 8 手法](research-specter-ja.md)に，BM25 と small FP32 の組合せ，base の FP32・INT8，それぞれと BM25 の組合せを加えた。[公開論文の標本](research-oa-ja.md)は精神医学，機械学習，運動生理学・生化学の各 50 件。2024 年の英語論文のタイトルと抄録を使った。**PDF 本文や根拠ページの検索精度はこの表から判断できない。**
 
-[日英 18 主題の設問と暫定正例](probes/specter52/topics.json)を固定した。質問では同分野 50 件から検索し，推薦では正例の 62 論文を一つずつ起点にして自身を除いた同分野 49 件から主題の共通する論文を探した。採否の基準と正例は初回の検索前に AI が作成した。独立した専門家の判定は未実施。
+[日英 18 主題の設問と暫定正例](../../experiments/specter52/topics.json)を固定した。質問では同分野 50 件から検索し，推薦では正例の 62 論文を一つずつ起点にして自身を除いた同分野 49 件から主題の共通する論文を探した。採否の基準と正例は初回の検索前に AI が作成した。独立した専門家の判定は未実施。
 
 各欄は **Recall@10 / nDCG@10** の平均を百分率で示す。前者は正例のうち上位 10 件に含まれた割合，後者は正例が先頭に近いほど高い指標。「＋」は両手法の上位 10 件を使い，各順位を 1 から数えて `1 / (60 + 順位)` を足した RRF。同点は論文 ID 順。候補がない手法も 0 点で集計した。
 
@@ -45,7 +45,7 @@ Linux 共有環境，CPU 1 スレッド，1 件ずつ処理した。E5 は質問
 
 ## 再現と照合
 
-[集計 JSON](probes/specter52/e5-results.json) に全 5 課題と分野別の成績，主題を除いた差，base の計測記録を残した。[初回の測定](probes/specter52/results.json) と照合できる。次の手順で保存済みベクトルから全手法の集計と主題ごとの差を再現した。base は別プロセスで再推論した質問ベクトルも各版 36 件すべてバイト単位で一致した。
+[集計 JSON](../../experiments/specter52/e5-results.json) に全 5 課題と分野別の成績，主題を除いた差，base の計測記録を残した。[初回の測定](../../experiments/specter52/results.json) と照合できる。次の手順で保存済みベクトルから全手法の集計と主題ごとの差を再現した。base は別プロセスで再推論した質問ベクトルも各版 36 件すべてバイト単位で一致した。
 
 配布した検証用 `Scrinium-Bib-E5-OA150.zip` を展開し，Python 3.12，NumPy 2.3.5，Nushell でリポジトリ直下から実行する。DB は研究用の独立したものを指定する。モデル，PDF，DB はリポジトリに含めない。
 
@@ -57,7 +57,7 @@ Linux 共有環境，CPU 1 スレッド，1 件ずつ処理した。E5 は質問
 
 ```nu
 let db = (input "OA150-E5.sqlite3: " | path expand)
-cd docs/internal/probes/specter52
+cd experiments/specter52
 with-env { OPENBLAS_NUM_THREADS: "1", OMP_NUM_THREADS: "1" } {
     python3 -B -m unittest
     python3 -B compare.py $db $db --extended
@@ -65,7 +65,7 @@ with-env { OPENBLAS_NUM_THREADS: "1", OMP_NUM_THREADS: "1" } {
 }
 ```
 
-推論から再現する場合は[初回の手順](research-specter-ja.md#標本の取得と埋め込みからやり直す)で新規に 3 モデルの埋め込みと質問再試行用 DB を作る。公式の [multilingual-E5-base ONNX 版](https://huggingface.co/intfloat/multilingual-e5-base/tree/d128750597153bb5987e10b1c3493a34e5a4502a/onnx)（MIT）の `model.onnx`，`model_qint8_avx512_vnni.onnx`，`tokenizer.json` を重みの親ディレクトリ直下の `base/` に置く。計測時の `base_runs` 内での相対パスは `e5/`。small と分けるため再現時は `base/` を使い，[encode.py](probes/specter52/encode.py) で同じハッシュを検査する。初回手順の `with-env` 内で `$repeat` の作成と検査が終わった後に以下を実行する。
+推論から再現する場合は[初回の手順](research-specter-ja.md#標本の取得と埋め込みからやり直す)で新規に 3 モデルの埋め込みと質問再試行用 DB を作る。公式の [multilingual-E5-base ONNX 版](https://huggingface.co/intfloat/multilingual-e5-base/tree/d128750597153bb5987e10b1c3493a34e5a4502a/onnx)（MIT）の `model.onnx`，`model_qint8_avx512_vnni.onnx`，`tokenizer.json` を重みの親ディレクトリ直下の `base/` に置く。計測時の `base_runs` 内での相対パスは `e5/`。small と分けるため再現時は `base/` を使い，[encode.py](../../experiments/specter52/encode.py) で同じハッシュを検査する。初回手順の `with-env` 内で `$repeat` の作成と検査が終わった後に以下を実行する。
 
 ```nu
 for model in [e5-base-fp32 e5-base-int8] {

@@ -97,7 +97,7 @@
 
 以下の JSON Lines を参照。control は改修前，study は改修後。時間の単位は ms。
 
-- [検索と再検証](probes/search61/search.jsonl) と [1 万件の改修前の連続検索](probes/search61/control10k.jsonl)。kw はタイトルと抄録，pages は PDF 全文。study の先頭の 1 回は構築時。result は対象数，ベクトル再利用数，返却件数，先頭 5 件の ID。series の result は各回の経過時間と結果のハッシュ。verify は対象件数，全体再取得時間，表示条件を含む照合時間，文献状態のみの照合時間の順。
-- [BM25 の追加測定](probes/search61/repeat.jsonl)。cpu_ms は起動と計測準備を含む子プロセスのユーザー時間とシステム時間の和。
-- 書込予約の [改修前](probes/search61/before-lock.jsonl) と [改修後](probes/search61/after-lock.jsonl)。locked はプロジェクトの読取，reader は対照の文献 1 件の読取。
-- [Candle の数値比較](probes/search61/candle.jsonl) は検証資料の入力順。
+- [検索と再検証](../../experiments/search61/search.jsonl) と [1 万件の改修前の連続検索](../../experiments/search61/control10k.jsonl)。kw はタイトルと抄録，pages は PDF 全文。study の先頭の 1 回は構築時。result は対象数，ベクトル再利用数，返却件数，先頭 5 件の ID。series の result は各回の経過時間と結果のハッシュ。verify は対象件数，全体再取得時間，表示条件を含む照合時間，文献状態のみの照合時間の順。
+- [BM25 の追加測定](../../experiments/search61/repeat.jsonl)。cpu_ms は起動と計測準備を含む子プロセスのユーザー時間とシステム時間の和。
+- 書込予約の [改修前](../../experiments/search61/before-lock.jsonl) と [改修後](../../experiments/search61/after-lock.jsonl)。locked はプロジェクトの読取，reader は対照の文献 1 件の読取。
+- [Candle の数値比較](../../experiments/search61/candle.jsonl) は検証資料の入力順。

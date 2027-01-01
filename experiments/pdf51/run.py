@@ -8,7 +8,7 @@ from pathlib import Path
 
 def main():
     here = Path(__file__).resolve().parent
-    source = here.parents[3] / "crates" / "reference-pdf"
+    source = here.parents[1] / "crates" / "reference-pdf"
     with tempfile.TemporaryDirectory(prefix="research-pdf-") as folder:
         work = Path(folder)
         for path in ("Cargo.toml", "Cargo.lock"):

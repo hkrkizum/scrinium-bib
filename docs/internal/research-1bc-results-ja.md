@@ -39,8 +39,8 @@
 順位や速度を測るには[モデルの再現手順](research-specter-ja.md)を使う。収集と推論が完了したら，次のコマンドで同じフォルダーに `evaluation.sqlite3` を作れる。既存のファイルは上書きしない。
 
 ```sh
-python3 -B -m unittest discover -s docs/internal/probes/oa52
-python3 -B docs/internal/probes/oa52/package_db.py ../scrinium-oa52
+python3 -B -m unittest discover -s experiments/oa52
+python3 -B experiments/oa52/package_db.py ../scrinium-oa52
 ```
 
 評価専用 DB には `papers`（書誌，PDF の相対パスとハッシュ），`pages`（ページ別本文），`credits`（著作表示），`topics` と `relevant`（設問と判定），`embeddings` と `query_embeddings`（モデルと用途別のベクトル），`embedding_runs`（推論条件）を収録する。PDF ファイルは `pdf/` に置く。アプリのライブラリとしては開けない。

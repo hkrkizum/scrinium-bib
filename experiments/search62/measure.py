@@ -64,7 +64,7 @@ def elapsed(t):
 
 
 def measure(kind, args, inputs, queries):
-    worker = HERE.parents[3] / "crates/reference-runtime/embedding.py"
+    worker = HERE.parents[1] / "crates/reference-runtime/embedding.py"
     cmd = (
         [args.binary, "--candle-worker"]
         if kind == "candle"

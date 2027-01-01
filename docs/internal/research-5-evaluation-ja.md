@@ -53,10 +53,10 @@ DB 読込，画面描画，PDF，モデル推論，重複照合，ネットワ�
 [評価用 150 件のライブラリ](research-oa-library-ja.md)を専用フォルダーに復元し，[指定の E5 small INT8](research-4-onnx-ja.md) でタイトルと抄録の索引を作成して有効化する。アプリを閉じ，`library.sqlite3` とその隣の `library.sqlite3.vectors.sqlite3` がある状態で，リポジトリのルートから実行する。アプリは試験用ライブラリを更新するため，実際の研究用ライブラリを指定しない。
 
 ```nu
-python3 -B -m unittest discover -s docs/internal/probes/atlas57
+python3 -B -m unittest discover -s experiments/atlas57
 let library = (input "Test library.sqlite3: " | path expand)
-python3 -B docs/internal/probes/atlas57/atlas.py --library $library
-python3 -B docs/internal/probes/atlas57/atlas.py --timings
+python3 -B experiments/atlas57/atlas.py --library $library
+python3 -B experiments/atlas57/atlas.py --timings
 ```
 
-[評価スクリプト](probes/atlas57/atlas.py)は両ファイルを一時ディレクトリに複製し，複製を読み取り専用で開く。[標本一覧](probes/oa52/sample.csv)との PMCID の一致，タイトルと抄録の固定ハッシュ，使用中のモデル世代，文献ごとの入力とベクトルのハッシュ，次元とノルムを照合する。不足や不一致があればその場で停止する。[試験用の Rust コード](probes/atlas57/probe.rs.in)はローカルの `reference-domain` を直接リンクする。モデルのダウンロードや外部 API への送信は行わない。集計値は [results.json](probes/atlas57/results.json) に保存した。同じ環境で 2 回実行し，集計結果の一致を確認した。
+[評価スクリプト](../../experiments/atlas57/atlas.py)は両ファイルを一時ディレクトリに複製し，複製を読み取り専用で開く。[標本一覧](../../experiments/oa52/sample.csv)との PMCID の一致，タイトルと抄録の固定ハッシュ，使用中のモデル世代，文献ごとの入力とベクトルのハッシュ，次元とノルムを照合する。不足や不一致があればその場で停止する。[試験用の Rust コード](../../experiments/atlas57/probe.rs.in)はローカルの `reference-domain` を直接リンクする。モデルのダウンロードや外部 API への送信は行わない。集計値は [results.json](../../experiments/atlas57/results.json) に保存した。同じ環境で 2 回実行し，集計結果の一致を確認した。

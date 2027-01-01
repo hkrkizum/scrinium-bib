@@ -13,7 +13,7 @@
 
 ## 選び方と限界
 
-[Europe PMC の検索 API](https://europepmc.org/RestfulWebService) で初出日が 2024 年，英語，研究論文，抄録と PDF あり，オープンアクセス，CC BY という共通条件を指定した。分野ごとに次の条件を加えた。[取得処理](probes/oa52/corpus.py)の `QUERIES` と `FILTER` に検索式がある。
+[Europe PMC の検索 API](https://europepmc.org/RestfulWebService) で初出日が 2024 年，英語，研究論文，抄録と PDF あり，オープンアクセス，CC BY という共通条件を指定した。分野ごとに次の条件を加えた。[取得処理](../../experiments/oa52/corpus.py)の `QUERIES` と `FILTER` に検索式がある。
 
 - **精神医学**　Frontiers in Psychiatry，BMC Psychiatry，Translational Psychiatry，BJPsych Open，Psychiatry Research を対象にした。心理的要因，予防，教育や臨床に関する研究も含む。
 - **機械学習**　計算機科学や応用研究の 6 誌で，題名に machine learning，deep learning または neural network の単数形・複数形を含むもの。医療を含む応用研究が多い。機械学習の主要国際会議の代表標本とはいえない。
@@ -26,20 +26,20 @@
 ## 保存内容と権利
 
 - `corpus.sqlite3` の `papers` は ID，分野，タイトル，抄録，著者，誌名，日付，識別子，JSON 配列のキーワードと MeSH，PDF 相対パス，原本 URL，ハッシュなどを保持する。`pages` は論文 ID と 1 始まりの物理ページ番号ごとの本文，`attempts` は調査順位と採否。`pdf/` に原本をそのまま置く。
-- [権利情報の取得処理](probes/oa52/attribute.py)で，論文ごとの著者，題名，DOI，出典，変更内容，JATS のライセンス表記と URL，原文にある場合は著作権表示を `attribution.jsonl` に保存した。[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) が 149 件，[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) が 1 件。図表など第三者の権利条件は各原本でも確認する。
-- [標本一覧](probes/oa52/sample.csv)は採用した ID，分野，順位，PMCID，PDF と検索入力の各 SHA-256 を収める。入力のハッシュは整形済みタイトル，抄録，キーワード配列の文字列，MeSH 配列の文字列をこの順で JSON 化して求めた。PDF，本文，DB はリポジトリの外に保存する。
+- [権利情報の取得処理](../../experiments/oa52/attribute.py)で，論文ごとの著者，題名，DOI，出典，変更内容，JATS のライセンス表記と URL，原文にある場合は著作権表示を `attribution.jsonl` に保存した。[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) が 149 件，[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) が 1 件。図表など第三者の権利条件は各原本でも確認する。
+- [標本一覧](../../experiments/oa52/sample.csv)は採用した ID，分野，順位，PMCID，PDF と検索入力の各 SHA-256 を収める。入力のハッシュは整形済みタイトル，抄録，キーワード配列の文字列，MeSH 配列の文字列をこの順で JSON 化して求めた。PDF，本文，DB はリポジトリの外に保存する。
 
 ## 再現手順
 
 Python 3.12 と Poppler 25.03.0 の `pdftotext`，`pdfinfo` を使用した。空の出力先で，リポジトリのルートから次を実行する。2，3 番目のコマンドは公開 API と S3 に接続する。
 
 ```sh
-python3 -B -m unittest discover -s docs/internal/probes/oa52
-python3 -B docs/internal/probes/oa52/corpus.py --snapshot ../scrinium-oa52
-python3 -B docs/internal/probes/oa52/attribute.py ../scrinium-oa52
-python3 -B docs/internal/probes/oa52/verify.py ../scrinium-oa52
+python3 -B -m unittest discover -s experiments/oa52
+python3 -B experiments/oa52/corpus.py --snapshot ../scrinium-oa52
+python3 -B experiments/oa52/attribute.py ../scrinium-oa52
+python3 -B experiments/oa52/verify.py ../scrinium-oa52
 ```
 
 `--snapshot` は標本一覧を固定し，原本や検索入力が変わった場合は停止する。候補から抽出し直す場合は別の空の出力先でこの指定を省く。候補集合と検索式が分野別の JSON に残る。再索引やライセンス変更で候補が変わることがある。
 
-[オフライン検査](probes/oa52/verify.py)は SQLite の整合性と外部キーを調べ，標本一覧，出典表示，PDF のハッシュを突き合わせる。さらに各原本を読み直し，ページ数と全ページの抽出文字列を DB と照合する。抽出には Poppler を使っており，製品の Hayro の抽出品質や OCR の評価は含まない。
+[オフライン検査](../../experiments/oa52/verify.py)は SQLite の整合性と外部キーを調べ，標本一覧，出典表示，PDF のハッシュを突き合わせる。さらに各原本を読み直し，ページ数と全ページの抽出文字列を DB と照合する。抽出には Poppler を使っており，製品の Hayro の抽出品質や OCR の評価は含まない。

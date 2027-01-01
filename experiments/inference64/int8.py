@@ -1,8 +1,9 @@
 from pathlib import Path
 import sys, time, json, statistics, os
 
-sys.path.insert(0, "crates/reference-runtime")
-sys.path.insert(0, "docs/internal/probes/specter52")
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[1] / "crates/reference-runtime"))
+sys.path.insert(0, str(HERE.parent / "specter52"))
 import embedding
 from compare import judgments, metrics, rank
 from encode import FILE_SHA256, TOPICS, document, load_papers

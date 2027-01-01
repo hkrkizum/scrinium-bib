@@ -21,11 +21,11 @@
 [評価用の論文集合の再現手順](research-oa-ja.md#再現手順)で検査済みの `corpus.sqlite3`，`attribution.jsonl`，`pdf/` を使う。開発用シェルでリポジトリのルートから次を実行する。出力先は入力フォルダーの外にある未使用の名前にする。生成時はバックアップと復元検査用コピーの両方を置ける空き容量を確保する。
 
 ```sh
-python3 -B -m unittest discover -s docs/internal/probes/oa-library52
-python3 -B docs/internal/probes/oa-library52/run.py ../scrinium-oa52 ../scrinium-oa52-library
+python3 -B -m unittest discover -s experiments/oa-library52
+python3 -B experiments/oa-library52/run.py ../scrinium-oa52 ../scrinium-oa52-library
 ```
 
-[生成処理](probes/oa-library52/run.py)は論文集合を読み取り専用で開き，標本一覧，権利情報，原本の SHA-256 と照合する。[Rust 側](probes/oa-library52/probe.rs.in)は本体と同じ `Cargo.lock` を使い，公開 API で新規ライブラリへ外部リンクとして添付し，完全保存で全 PDF を回収する。再生成すると引用 ID や研究 ID が新しく発行される。既存の原稿と同じ ID を使うには同じバックアップから復元する。
+[生成処理](../../experiments/oa-library52/run.py)は論文集合を読み取り専用で開き，標本一覧，権利情報，原本の SHA-256 と照合する。[Rust 側](../../experiments/oa-library52/probe.rs.in)は本体と同じ `Cargo.lock` を使い，公開 API で新規ライブラリへ外部リンクとして添付し，完全保存で全 PDF を回収する。再生成すると引用 ID や研究 ID が新しく発行される。既存の原稿と同じ ID を使うには同じバックアップから復元する。
 
 Linux 上で別の一時フォルダーへ復元し，150 件の書誌と引用 ID，3 研究の所属・項目・9 ビュー・入力済み 1,050 セルを保存前と照合した。添付 150 件はすべて管理コピーになった。添付 ID と全 PDF の SHA-256 が一致し，欠落は 0 件，PDF の合計は 391,267,470 バイト。検証範囲は Rust API での復元まで。
 

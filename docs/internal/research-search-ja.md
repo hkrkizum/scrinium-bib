@@ -6,16 +6,16 @@
 
 ## 検証方法
 
-- [架空の文献と正解表](probes/search51/cases.json) に 16 件と 12 問を固定した。英語，日本語，日英横断，専門語，言い換え，本文限定の各 2 問。各問に主たる該当文献 1 件と部分的に関連する文献 1 件を割り当て，残りを非該当とした。日英横断は英語の報告を探す課題で，日本語の質問をそのまま入力する。人が判定した実文献での再現率は未測定。
+- [架空の文献と正解表](../../experiments/search51/cases.json) に 16 件と 12 問を固定した。英語，日本語，日英横断，専門語，言い換え，本文限定の各 2 問。各問に主たる該当文献 1 件と部分的に関連する文献 1 件を割り当て，残りを非該当とした。日英横断は英語の報告を探す課題で，日本語の質問をそのまま入力する。人が判定した実文献での再現率は未測定。
 - 1 文献は書誌断片 1 本と模擬本文 2 ページ。書誌は位置 0，本文は 1 または 2。18 個の紛らわしい主題から乱数種 51 で非該当文献を追加した。規模を増やしても既存の文献，正解，質問は変えない。実 PDF は 0 件。実際の文献長，ページ分布，抽出誤りは再現していない。
-- [試験コード](probes/search51/probe.py) は NFKC と casefold を適用し，英数字を単語，日本語を隣接 2 文字に分割する。[製品の書誌索引](../../crates/reference-storage/src/search_index.sql) は SQLite FTS5 の trigram で，短い検索語や識別子の扱いが異なる。[PDF 内の一致位置](../../crates/reference-pdf/src/search.rs) と同様，実装時には正規化前の原文範囲を保持する。DOI・PMID・引用 ID の完全一致は別に検査する。
+- [試験コード](../../experiments/search51/probe.py) は NFKC と casefold を適用し，英数字を単語，日本語を隣接 2 文字に分割する。[製品の書誌索引](../../crates/reference-storage/src/search_index.sql) は SQLite FTS5 の trigram で，短い検索語や識別子の扱いが異なる。[PDF 内の一致位置](../../crates/reference-pdf/src/search.rs) と同様，実装時には正規化前の原文範囲を保持する。DOI・PMID・引用 ID の完全一致は別に検査する。
 - BM25 は k1 = 1.2，b = 0.75。TF-IDF は出現回数と平滑化 IDF の積を使い，コサイン類似度で並べる。両者は同じ転置索引を構築する。LSA は同じ分割規則の TF-IDF に TruncatedSVD を適用し，64 次元，乱数種 51，L2 正規化で総当たりする。正解表は学習に使わない。
-- 正のスコアを持つ候補を文献ごとに最高得点の断片へ集約し，上位 10 件を取る。同点では位置の小さい断片，文献間では ID の小さい方を優先する。最初の 16 件に正解があるため，同点では正解に有利になる。範囲指定と同一文献の重複を[テスト](probes/search51/test_search.py)で確認し，性能測定は全件を対象とした。
+- 正のスコアを持つ候補を文献ごとに最高得点の断片へ集約し，上位 10 件を取る。同点では位置の小さい断片，文献間では ID の小さい方を優先する。最初の 16 件に正解があるため，同点では正解に有利になる。範囲指定と同一文献の重複を[テスト](../../experiments/search51/test_search.py)で確認し，性能測定は全件を対象とした。
 - Recall@10 は正解 2 件のうち上位に入った割合。nDCG@10 は関連度 2，1，0 に対して利得 3，1，0，順位 r の割引は 1/log₂(r+1)。位置一致率は上位 10 件に文献と指定位置の両方が一致する正解が何件あるかを 2 で割る。各値は 12 問の単純平均。本文限定 2 問の根拠ページの一致率は別に示す。
 
 ## モデルを導入しないときの測定結果
 
-[全結果](probes/search51/results.jsonl) の `all` と `groups` の値は順に Recall@10，nDCG@10，位置一致率。下表の本文列は `body` の位置一致率。
+[全結果](../../experiments/search51/results.jsonl) の `all` と `groups` の値は順に Recall@10，nDCG@10，位置一致率。下表の本文列は `body` の位置一致率。
 
 | 文献数 | 方式 | Recall | nDCG | 位置 | 本文 | 構築 ms | 中央値 ms | p95 ms | 最大 RSS MiB |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -43,7 +43,7 @@ Linux x86_64，Debian 13，AMD EPYC 9V74，CPU 割当上限 4，メモリ上限 
 リポジトリ直下から Nushell で実行する。各行の JSON は 1 方式・1 規模に対応する。
 
 ```nu
-cd docs/internal/probes/search51
+cd experiments/search51
 with-env { OPENBLAS_NUM_THREADS: "1", OMP_NUM_THREADS: "1", MKL_NUM_THREADS: "1" } {
     python3 -B -m unittest -v
     for n in [100 200 1000 10000] {
@@ -66,7 +66,7 @@ with-env { OPENBLAS_NUM_THREADS: "1", OMP_NUM_THREADS: "1", MKL_NUM_THREADS: "1"
 
 ## 追加検証　多言語 E5 の CPU 推論と順位統合
 
-[任意実行の試験コード](probes/search51/e5.py)で同じ 100・200 件を埋め込んだ。各規模の架空の文献を手元で再生成し，外部へ送信しない。重みとトークナイザーは [intfloat の公開版](https://huggingface.co/intfloat/multilingual-e5-small/tree/614241f622f53c4eeff9890bdc4f31cfecc418b3/onnx) を使用した。ローカルファイルは読込前に配布元の版と対応する SHA-256 と照合し，不一致を拒否する。
+[任意実行の試験コード](../../experiments/search51/e5.py)で同じ 100・200 件を埋め込んだ。各規模の架空の文献を手元で再生成し，外部へ送信しない。重みとトークナイザーは [intfloat の公開版](https://huggingface.co/intfloat/multilingual-e5-small/tree/614241f622f53c4eeff9890bdc4f31cfecc418b3/onnx) を使用した。ローカルファイルは読込前に配布元の版と対応する SHA-256 と照合し，不一致を拒否する。
 
 | 版 | ファイル名 | バイト数 |
 | --- | --- | ---: |
@@ -77,7 +77,7 @@ with-env { OPENBLAS_NUM_THREADS: "1", OMP_NUM_THREADS: "1", MKL_NUM_THREADS: "1"
 - 各断片に `passage: `，質問に `query: ` を付けた。1 件ずつ 512 トークン上限，マスク付き平均と L2 正規化で 384 次元に変換し，全断片との内積を計算する。長文は含まない。今回の INT8 は AVX512 VNNI 対応 CPU で試した。
 - 順位統合では BM25 と E5 でそれぞれ文献を重複なく上位 10 件まで選び，文献ごとに `1 / (60 + 順位)` の和で再整列した。位置は両方式のうち順位の良い方を採用し，同順位では BM25 を優先した。単独と統合で同じ採点を使う。
 - 1 プロセスにつき 1 規模・1 方式。埋め込みは 300 または 600 断片を 1 回，質問は 12 問を 1 周して採点後，5 周して 60 回の中央値と昇順 57 番目を記録した。質問の実時間には E5 のトークン化，推論，文献単位の順位付けを含み，BM25 と統合の処理は含まない。読込時間から SHA-256 照合と Python モジュール読込を除いた。
-- [実測値](probes/search51/e5-results.jsonl) の `dense` は E5 単独，`rrf` は順位統合。横断列は日本語の質問から英語の文献を探した 2 問の Recall@10。本文列は前表と同じ定義。
+- [実測値](../../experiments/search51/e5-results.jsonl) の `dense` は E5 単独，`rrf` は順位統合。横断列は日本語の質問から英語の文献を探した 2 問の Recall@10。本文列は前表と同じ定義。
 
 | 文献数 | 版 | 方式 | Recall | nDCG | 位置 | 横断 | 本文 |
 | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -106,7 +106,7 @@ with-env { OPENBLAS_NUM_THREADS: "1", OMP_NUM_THREADS: "1", MKL_NUM_THREADS: "1"
 試験環境は先の測定環境と同じ。Python 3.12，NumPy 2.3.5，onnxruntime 1.23.2，tokenizers 0.22.2 を使用した。Python の試験用環境に各パッケージを用意し，上記公開版の 3 ファイルを同じフォルダーへ保存する。試験コードはモデルを自動取得しない。`int8` のみ試す場合は `model.onnx` を省き，下記の一覧から `fp32` を外す。
 
 ```nu
-cd docs/internal/probes/search51
+cd experiments/search51
 let folder = input "Local ONNX directory: "
 with-env { OPENBLAS_NUM_THREADS: "1", OMP_NUM_THREADS: "1", MKL_NUM_THREADS: "1", TOKENIZERS_PARALLELISM: "false" } {
     python3 -B -m unittest -v

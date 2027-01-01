@@ -1,6 +1,6 @@
 # 段階 5G の追加実装計画
 
-[実装結果と採用案](research-5-inference-results-ja.md)・[仕様案](research-5-inference-spec-ja.md)・[候補選定](research-5-inference-decision-ja.md)・[入力長と動的 INT8 の実験記録](probes/inference64/README.md)
+[実装結果と採用案](research-5-inference-results-ja.md)・[仕様案](research-5-inference-spec-ja.md)・[候補選定](research-5-inference-decision-ja.md)・[入力長と動的 INT8 の実験記録](../../experiments/inference64/README.md)
 
 製品の既定値と既存索引を守り，候補は独立ビルドで試す。推論・保存の境界に失敗試験を先に置く。
 

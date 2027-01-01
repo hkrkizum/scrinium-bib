@@ -162,7 +162,7 @@ mise run PR
 
 `compare:check` は三つの比較ツールの全ターゲットに Clippy をかけます。Rust のテストは PDF と推論，Python のテストは DOCX と PDF で実行します。デスクトップ用シェルには画像比較に使う NumPy が含まれます。通常の検査に Word，PDFium，学習済みモデルや実論文は不要です。
 
-実際の比較実験は [DOCX](internal/docx-25-results-ja.md)，[PDF](internal/pdf-17/README.md)，[推論エンジン](internal/probes/inference64/README.md)の手順を参照してください。推論の比較用クレートは既定で RTen を使います。実験用の GPU 構成はデスクトップ版には含めていません。
+実際の比較実験は [DOCX](internal/docx-25-results-ja.md)，[PDF](internal/pdf-17/README.md)，[推論エンジン](../experiments/inference64/README.md)の手順を参照してください。推論の比較用クレートは既定で RTen を使います。実験用の GPU 構成はデスクトップ版には含めていません。
 
 本体，ローカルのサービス，推論，GUI，PDF レンダラーは[配布版の番号を共有](distribution-ja.md#検証済みのコミットにタグを付ける)します。比較ツールを含めて各ワークスペースの `Cargo.lock` をコミットします。共通ライブラリの依存を変更したら，そのライブラリを使うワークスペースでもロックファイルを更新してください。
 

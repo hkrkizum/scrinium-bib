@@ -4,7 +4,7 @@
 
 ## 何を比べたか
 
-[要求仕様](research-requirements-ja.md)の SE-03，NQ-05・06 と[計画](research-plan-ja.md)の段階 0A に対応する。[Rust の測定コード](probes/db51/probe.rs.in)は，生成したデータだけで動く。製品のワークスペース，依存ライブラリ，利用者のライブラリは変更しない。
+[要求仕様](research-requirements-ja.md)の SE-03，NQ-05・06 と[計画](research-plan-ja.md)の段階 0A に対応する。[Rust の測定コード](../../experiments/db51/probe.rs.in)は，生成したデータだけで動く。製品のワークスペース，依存ライブラリ，利用者のライブラリは変更しない。
 
 | 方式 | 書誌・判定・ページ本文 | ベクトル | 検索時の絞り込み |
 | --- | --- | --- | --- |
@@ -23,7 +23,7 @@
 
 Linux x86_64，AMD EPYC 9V74，CPU 上限 4 コア相当の共有環境で実行した。SQLite 3.55.0，DuckDB 2.0.1，Rust 1.100.1 の release ビルド（最適化 2）。DuckDB のスレッド数を 1，SQLite の補助スレッド数を 0 に設定し，ファイルをメモリ上の一時領域に置いた。3 方式の実行順を入れ替えながら，各条件を新しい DB で 3 周実行した。**同じ環境で別のビルドと推論も走っており，待ち時間の変動が大きい。** 数値は使用時の保証値にはできない。
 
-[実測値 216 行](probes/db51/results.csv)のうち，各周の中央値と 95 パーセンタイルをそれぞれ 3 周の中央値で要約した。時間はミリ秒。条件適用後に使えるベクトルは順に 31，61，317，3,181 本。ページ一致は 2，5，25，245 件。4 種の問い合わせについて全 3,024 回で参照実装の結果と一致し，単体テスト 4 件も成功した。
+[実測値 216 行](../../experiments/db51/results.csv)のうち，各周の中央値と 95 パーセンタイルをそれぞれ 3 周の中央値で要約した。時間はミリ秒。条件適用後に使えるベクトルは順に 31，61，317，3,181 本。ページ一致は 2，5，25，245 件。4 種の問い合わせについて全 3,024 回で参照実装の結果と一致し，単体テスト 4 件も成功した。
 
 | 文献数 | 方式 | 全体の上位 10 件 | 絞り込み後の上位 10 件 | 絞り込み後 P95 | ページ検索 | 年別集計 |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: |
@@ -62,12 +62,12 @@ DuckDB の保存サイズは小さかった。ただし，整数値の座標や�
 
 ## 再現
 
-Linux x86_64 の開発環境で Rust，Python 3 と [DuckDB 2.0.1](https://github.com/duckdb/duckdb/releases/tag/v2.0.1) の共有ライブラリを用意する。今回使った `libduckdb.so` の SHA-256 は `8c21ed8e6016bda56658332f00cc3c36c9fe37950a18ce5fd25d963d848e2b8b`。[実行スクリプト](probes/db51/run.py)は一時ディレクトリに独立した Cargo プロジェクトを作成し，テストの成功後に計測する。直接依存は固定し，推移的依存は実行時に解決する。初回は Cargo の依存取得が必要になる。
+Linux x86_64 の開発環境で Rust，Python 3 と [DuckDB 2.0.1](https://github.com/duckdb/duckdb/releases/tag/v2.0.1) の共有ライブラリを用意する。今回使った `libduckdb.so` の SHA-256 は `8c21ed8e6016bda56658332f00cc3c36c9fe37950a18ce5fd25d963d848e2b8b`。[実行スクリプト](../../experiments/db51/run.py)は一時ディレクトリに独立した Cargo プロジェクトを作成し，テストの成功後に計測する。直接依存は固定し，推移的依存は実行時に解決する。初回は Cargo の依存取得が必要になる。
 
 ```bash
 export DUCKDB_LIB_DIR=/absolute/path/to/duckdb
 export LD_LIBRARY_PATH="$DUCKDB_LIB_DIR:$(dirname "$(g++ -print-file-name=libstdc++.so.6)")${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-python3 -B docs/internal/probes/db51/run.py > db51.csv
+python3 -B experiments/db51/run.py > db51.csv
 ```
 
 出力の `all` は全体，`rank` は絞り込み後の上位検索，`phrase` はページ検索，`groups` は年別集計を表す。`load` は生成から DB を閉じるまで，`open` は接続と初期設定の時間。登録時の DuckDB では配列への変換用に一時文字列表を経由する。登録時間を実運用の取込速度には換算できない。

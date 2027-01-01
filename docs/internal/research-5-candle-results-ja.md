@@ -22,7 +22,7 @@ Python を別途インストールせずに使う場合は **Candle E5 small FP3
 
 ### 検索精度
 
-[同じ設問と暫定正例](probes/specter52/topics.json)を使い，各設問の分野 50 件内でコサイン類似度順に並べた。Hit@1 は先頭が正例だった割合，Recall@10 は正例のうち上位 10 件に入った割合，nDCG@10 は上位を重くみた順位指標。小規模な暫定評価であり，未知の分野への一般化や人手での網羅的な適合判定は行っていない。
+[同じ設問と暫定正例](../../experiments/specter52/topics.json)を使い，各設問の分野 50 件内でコサイン類似度順に並べた。Hit@1 は先頭が正例だった割合，Recall@10 は正例のうち上位 10 件に入った割合，nDCG@10 は上位を重くみた順位指標。小規模な暫定評価であり，未知の分野への一般化や人手での網羅的な適合判定は行っていない。
 
 | 方式 | 英 Hit@1 | 英 Recall@10 | 英 nDCG@10 | 日 Hit@1 | 日 Recall@10 | 日 nDCG@10 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -62,10 +62,10 @@ Candle と ONNX Runtime FP32 は 3 周とも，150 件と 36 問を合わせた 
 
 - [Rust の推論処理](../../crates/reference-inference/src/candle.rs) は同じ実行ファイルの子プロセスで動く。モデルとトークナイザーの SHA-256 を検証後，安全な API で重みを読み込む。外部 BLAS や Python を呼ばない。ライセンスの作成などビルド工程では Python を使う。公式重みは配布物に含めない。
 - 予備検証の Candle 0.9.2 が依存する zip 7 系は依存監査を通らなかった。Candle 0.11.1 に更新し，zip 9.8.2 に統一した。ONNX Runtime のキャッシュと世代を分けた。Candle で選べるのは small FP32 のみ。base と INT8 は引き続き ONNX Runtime で提供する。
-- [比較スクリプト](probes/search62/measure.py) は同じプロトコルで製品のワーカーを直接呼ぶ。今回の計測にはデスクトップの推論・検索モジュールを読み込む Rust の release 検証プログラムを使用した。下記では release 版のデスクトップ実行ファイルでも再測定できる。Linux 上で [評価用 DB](research-oa-ja.md) と [ONNX 用 Python 環境](research-4-onnx-ja.md) を用意し，モデルフォルダには `model.safetensors`，`tokenizer.json`，`model.onnx`，`model_qint8_avx512_vnni.onnx` を置く。
+- [比較スクリプト](../../experiments/search62/measure.py) は同じプロトコルで製品のワーカーを直接呼ぶ。今回の計測にはデスクトップの推論・検索モジュールを読み込む Rust の release 検証プログラムを使用した。下記では release 版のデスクトップ実行ファイルでも再測定できる。Linux 上で [評価用 DB](research-oa-ja.md) と [ONNX 用 Python 環境](research-4-onnx-ja.md) を用意し，モデルフォルダには `model.safetensors`，`tokenizer.json`，`model.onnx`，`model_qint8_avx512_vnni.onnx` を置く。
 
 ```sh
-python3 -I -B docs/internal/probes/search62/measure.py /path/to/scrinium-bib /path/to/models /path/to/corpus.sqlite3 --order candle fp32 int8
+python3 -I -B experiments/search62/measure.py /path/to/scrinium-bib /path/to/models /path/to/corpus.sqlite3 --order candle fp32 int8
 ```
 
-残りの実行順は `fp32 int8 candle` と `int8 candle fp32`。測定値は [推論](probes/search62/workers.jsonl) と [検索サービス](probes/search62/services.jsonl) に記録した。サービスの `result` は，先読みの比較では準備時間と検索時間（ms），再利用数，結果件数。PDF の準備ではファイル数，断片数，再利用数。PDF 検索では断片数，ベクトル再利用数，結果件数，上位 5 件の ID を記録した。
+残りの実行順は `fp32 int8 candle` と `int8 candle fp32`。測定値は [推論](../../experiments/search62/workers.jsonl) と [検索サービス](../../experiments/search62/services.jsonl) に記録した。サービスの `result` は，先読みの比較では準備時間と検索時間（ms），再利用数，結果件数。PDF の準備ではファイル数，断片数，再利用数。PDF 検索では断片数，ベクトル再利用数，結果件数，上位 5 件の ID を記録した。

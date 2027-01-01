@@ -21,7 +21,7 @@
 
 ## 合字と段組み
 
-[試作](probes/pdf51/probe.rs.in)では次の 2 点も確認した。
+[試作](../../experiments/pdf51/probe.rs.in)では次の 2 点も確認した。
 
 - **合字**　ToUnicode で `ﬁ` を表す合成 PDF で `field` を検索し，元の合字を保持した `ﬁeld` を取得した。
 - **段組み**　同じ高さの左右に `far left` と `right side` を置くと，列をまたいだ `left right` が現行の検索で一致した。[文字配置処理](../../crates/reference-pdf/src/text/layout.rs)が広い空隙に挿入する面積ゼロの空白で区切ると，この誤検出は消え，列内の空白を保てた。幅広い単語間隔や表でも同じ空白が発生しうる。複数段，罫線のない表，縦書き，文字の記録順と読順が異なる PDF で適合率と再現率を測ってから採否を決める。
@@ -54,9 +54,9 @@ Linux x86-64，AMD EPYC 9V74，CPU 上限 4 コア相当，メモリ上限 16 Gi
 
 ## 再現方法
 
-リポジトリのルートでデスクトップ用開発環境を使う。[計測スクリプト](probes/pdf51/run.py)は一時ディレクトリに PDF クレートとロックファイルを複製して試験を追加する。配布版の構成は変わらない。
+リポジトリのルートでデスクトップ用開発環境を使う。[計測スクリプト](../../experiments/pdf51/run.py)は一時ディレクトリに PDF クレートとロックファイルを複製して試験を追加する。配布版の構成は変わらない。
 
 ```sh
 cargo nextest run --locked --manifest-path crates/reference-pdf/Cargo.toml
-python3 -B docs/internal/probes/pdf51/run.py
+python3 -B experiments/pdf51/run.py
 ```
