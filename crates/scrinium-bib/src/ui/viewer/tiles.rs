@@ -1,40 +1,14 @@
 //! Device-pixel coverage for high zoom, independent of the page preview.
 use gpui::{Bounds, Context, Pixels, RenderImage, Window, canvas, point, prelude::*, px, size};
-use serde::{Deserialize, Serialize};
+
 use std::{collections::BTreeMap, sync::Arc};
 
 use super::{Failure, Reader, Request, selection::Layer};
 
-const EDGE: u32 = 1000;
-const MAX_AXIS: u32 = 32768;
+pub(super) use crate::services::renderer::Tile;
+use crate::services::renderer::{EDGE, MAX_AXIS};
 const MAX_TILES: usize = 20;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub(super) struct Tile {
-    pub page_width: u32,
-    pub page_height: u32,
-    pub x: u32,
-    pub y: u32,
-}
-
 impl Tile {
-    // Validate both untrusted worker replies and requests before any allocation.
-    pub(super) fn size(self) -> Option<(u32, u32)> {
-        if self.page_width > MAX_AXIS
-            || self.page_height > MAX_AXIS
-            || self.x >= self.page_width
-            || self.y >= self.page_height
-            || !self.x.is_multiple_of(EDGE)
-            || !self.y.is_multiple_of(EDGE)
-        {
-            return None;
-        }
-        Some((
-            (self.page_width - self.x).min(EDGE),
-            (self.page_height - self.y).min(EDGE),
-        ))
-    }
-
     fn bounds(self, page: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
         let (w, h) = self.size()?;
         let sx = f32::from(page.size.width) / self.page_width as f32;

@@ -165,7 +165,7 @@ class DesktopBoundaries(unittest.TestCase):
     def test_project_writes_are_owned_by_headless_services(self):
         registry = SRC / "services/publishing.rs"
         projects = registry.with_suffix("") / "projects.rs"
-        self.assertIn("struct Registry", registry.read_text())
+        self.assertIn("struct Registry", (projects.parent / "destination.rs").read_text())
         self.assertIn("fn publish_with(", projects.read_text())
         for module in ("events", "panel"):
             self.assertTrue((SRC / "ui/styles/updates" / f"{module}.rs").is_file())

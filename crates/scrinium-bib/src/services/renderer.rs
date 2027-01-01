@@ -1,6 +1,7 @@
 //! One renderer process per open PDF. Only raster bytes, plain text and
 //! page-local glyph bounds go to GPUI.
 
+pub(crate) mod queue;
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
@@ -10,8 +11,108 @@ use std::sync::{Arc, Mutex};
 use reference_pdf::{Document, Error as PdfError, MAX_CHARS, Reader};
 use serde::{Deserialize, Serialize};
 
-use super::tiles::Tile;
-use super::{MAX_PIXELS, RenderTarget, pixel_size, preview_size, selection::Glyph};
+use reference_pdf::Glyph;
+use std::time::{Duration, Instant};
+
+pub(crate) const MAX_PIXELS: u32 = 4_000_000;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct RenderTarget {
+    pub(crate) width: u32,
+    pub(crate) max_height: Option<u32>,
+}
+
+pub(crate) fn pixel_size(width: f32, height: f32, target: RenderTarget) -> Option<(u32, u32)> {
+    if !width.is_finite() || !height.is_finite() || width <= 0. || height <= 0. {
+        return None;
+    }
+    let ratio = height as f64 / width as f64;
+    let max_height = target.max_height.unwrap_or(4096).clamp(1, 4096) as f64;
+    let w = (target.width.min(4096) as f64)
+        .min((MAX_PIXELS as f64 / ratio).sqrt())
+        .min(max_height / ratio)
+        .max(1.);
+    let h = (w * ratio).round().clamp(1., max_height) as u32;
+    let w = w.round() as u32;
+    Some((w, h.min(MAX_PIXELS / w)))
+}
+
+// Use full-resolution tiles for large width/zoom targets and for pages
+// exceeding the raster budget. Page fit keeps its full uncapped preview.
+pub(crate) fn preview_size(width: u32, height: u32, target: RenderTarget) -> (u32, u32) {
+    let pixels = width * height;
+    let wide = target.max_height.is_none() && pixels > 2_400_000;
+    let capped =
+        target.width > width + 1 && target.max_height.is_none_or(|limit| limit > height + 1);
+    if wide || (pixels > 1_000_000 && capped) {
+        (width.div_ceil(2), height.div_ceil(2))
+    } else {
+        (width, height)
+    }
+}
+
+pub(crate) const THUMBNAIL: RenderTarget = RenderTarget {
+    width: 504,
+    max_height: Some(320),
+};
+
+pub(crate) const EDGE: u32 = 1000;
+pub(crate) const MAX_AXIS: u32 = 32768;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub(crate) struct Tile {
+    pub page_width: u32,
+    pub page_height: u32,
+    pub x: u32,
+    pub y: u32,
+}
+
+impl Tile {
+    // Validate both untrusted worker replies and requests before any allocation.
+    pub(crate) fn size(self) -> Option<(u32, u32)> {
+        if self.page_width > MAX_AXIS
+            || self.page_height > MAX_AXIS
+            || self.x >= self.page_width
+            || self.y >= self.page_height
+            || !self.x.is_multiple_of(EDGE)
+            || !self.y.is_multiple_of(EDGE)
+        {
+            return None;
+        }
+        Some((
+            (self.page_width - self.x).min(EDGE),
+            (self.page_height - self.y).min(EDGE),
+        ))
+    }
+}
+/// Render one physical page of a verified snapshot in the isolated worker.
+/// The caller runs this off the UI thread. Do not retain the PDF or its text.
+pub(crate) fn thumbnail(bytes: &[u8], page: usize) -> Result<(image::RgbaImage, usize), Failure> {
+    let process = Process::default();
+    let result = Session::from_bytes(bytes, &process).and_then(|mut session| {
+        let index = page
+            .checked_sub(1)
+            .filter(|i| *i < session.count)
+            .ok_or(Failure::Damaged)?;
+        let req = Request::Page {
+            index,
+            target: THUMBNAIL,
+        };
+        let (Reply::Image { width, height, .. }, pixels) = session.request(req, |n| {
+            if n > 504 * 320 * 4 {
+                return Err(Failure::TooLarge);
+            }
+            Ok(Vec::with_capacity(n))
+        })?
+        else {
+            return Err(Failure::Damaged);
+        };
+        let image = image::RgbaImage::from_raw(width, height, pixels).ok_or(Failure::Damaged)?;
+        Ok((image, session.count))
+    });
+    process.stop();
+    result
+}
 
 fn draw_tile(document: &mut Reader<'_>, index: usize, tile: Tile) -> Result<Vec<u8>, Failure> {
     let (w, h) = tile.size().ok_or(Failure::TooLarge)?;
@@ -52,7 +153,7 @@ impl From<PdfError> for Failure {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-pub(super) enum Request {
+pub(crate) enum Request {
     Extract {
         index: usize,
     },
@@ -72,7 +173,7 @@ pub(super) enum Request {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-pub(super) enum Reply {
+pub(crate) enum Reply {
     Text {
         index: usize,
         text: String,
@@ -170,7 +271,7 @@ fn serve(input: &mut impl Read, output: &mut impl Write) -> Result<(), Failure> 
     }
 }
 
-pub(super) fn child_main() {
+pub(crate) fn child_main() {
     let mut output = io::stdout().lock();
     if let Err(error) = serve(&mut io::stdin().lock(), &mut output) {
         // The reader may already have closed the window.
@@ -179,22 +280,106 @@ pub(super) fn child_main() {
 }
 
 #[derive(Default, Clone)]
-pub(super) struct Process(Arc<Mutex<Option<Child>>>);
+pub(crate) struct Process {
+    child: Arc<Mutex<Option<Child>>>,
+    stopped: Arc<AtomicBool>,
+}
+
+fn reap(mut child: Child) {
+    let _ = child.kill();
+    let _ = child.wait();
+}
 
 impl Process {
-    pub(super) fn stop(&self) {
-        if let Ok(mut guard) = self.0.lock()
-            && let Some(mut child) = guard.take()
+    fn register(&self, child: Child) -> Result<(), Failure> {
+        // A close can race with spawn. Never publish a handle after cancellation.
+        if let Ok(mut guard) = self.child.lock()
+            && !self.stopped.load(Ordering::Acquire)
+            && guard.is_none()
         {
-            // A crashed renderer has already exited. Reap it in either case.
-            let _ = child.kill();
-            let _ = child.wait();
+            *guard = Some(child);
+            return Ok(());
         }
+        reap(child);
+        Err(Failure::Stopped)
+    }
+
+    pub(crate) fn stop(&self) {
+        self.stopped.store(true, Ordering::Release);
+        if let Ok(mut guard) = self.child.lock()
+            && let Some(child) = guard.take()
+        {
+            reap(child);
+        }
+    }
+
+    // A blocked pipe cannot poll its caller's cancellation flag. A scoped
+    // observer may borrow it safely, even if a page never returns.
+    fn guard<T>(
+        &self,
+        cancelled: &AtomicBool,
+        limit: Duration,
+        op: impl FnOnce() -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
+        std::thread::scope(|scope| {
+            let (end, rx) = std::sync::mpsc::channel::<()>();
+            let started = Instant::now();
+            std::thread::Builder::new()
+                .name("pdf-cancel".into())
+                .spawn_scoped(scope, move || {
+                    while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+                        rx.recv_timeout(Duration::from_millis(40))
+                    {
+                        if cancelled.load(Ordering::Acquire) || started.elapsed() >= limit {
+                            self.stop();
+                            return;
+                        }
+                    }
+                })?;
+            let result = op();
+            drop(end);
+            if cancelled.load(Ordering::Acquire) || started.elapsed() >= limit {
+                Err(Failure::Stopped)
+            } else {
+                result
+            }
+        })
     }
 }
 
-pub(super) struct Session {
+// One watchdog per document. It sleeps indefinitely between requests.
+struct Deadline(std::sync::mpsc::SyncSender<bool>);
+impl Deadline {
+    fn new(process: Process) -> Result<Self, Failure> {
+        let (tx, rx) = std::sync::mpsc::sync_channel::<bool>(2);
+        std::thread::Builder::new()
+            .name("pdf-deadline".into())
+            .spawn(move || {
+                let mut armed = true;
+                loop {
+                    armed = if armed {
+                        match rx.recv_timeout(Duration::from_secs(45)) {
+                            Ok(next) => next,
+                            Err(_) => break,
+                        }
+                    } else if let Ok(next) = rx.recv() {
+                        next
+                    } else {
+                        break;
+                    };
+                }
+                process.stop();
+            })?;
+        Ok(Self(tx))
+    }
+    fn arm(&self, armed: bool) -> Result<(), Failure> {
+        self.0.send(armed).map_err(|_| Failure::Stopped)
+    }
+}
+
+pub(crate) struct Session {
     pub count: usize,
+    deadline: Deadline,
     input: std::process::ChildStdin,
     output: std::process::ChildStdout,
 }
@@ -220,7 +405,7 @@ fn raster_bytes(width: u32, height: u32, glyphs: &[Glyph]) -> Result<usize, Fail
 }
 
 impl Session {
-    pub(super) fn start(path: &Path, process: &Process) -> Result<Self, Failure> {
+    pub(crate) fn start(path: &Path, process: &Process) -> Result<Self, Failure> {
         let file = std::fs::File::open(path).map_err(|_| Failure::Missing)?;
         let stat = file.metadata()?;
         if !stat.is_file() || stat.len() > MAX_FILE {
@@ -229,7 +414,7 @@ impl Session {
         Self::start_stream(file, stat.len(), process)
     }
 
-    pub(super) fn from_bytes(bytes: &[u8], process: &Process) -> Result<Self, Failure> {
+    pub(crate) fn from_bytes(bytes: &[u8], process: &Process) -> Result<Self, Failure> {
         Self::start_stream(bytes, bytes.len() as u64, process)
     }
 
@@ -237,6 +422,7 @@ impl Session {
         if len > MAX_FILE {
             return Err(Failure::TooLarge);
         }
+        let deadline = Deadline::new(process.clone())?;
         let mut child = Command::new(std::env::current_exe()?)
             .arg("--pdf-render-worker")
             .stdin(Stdio::piped())
@@ -245,15 +431,18 @@ impl Session {
             .spawn()?;
         let mut input = child.stdin.take().ok_or(Failure::Stopped)?;
         let mut output = child.stdout.take().ok_or(Failure::Stopped)?;
-        *process.0.lock().map_err(|_| Failure::Stopped)? = Some(child);
+        process.register(child)?;
         send(&mut input, &len)?;
         if io::copy(&mut data.take(len), &mut input)? != len {
             return Err(Failure::Damaged);
         }
         input.flush()?;
-        match receive(&mut output)? {
+        let ready = receive(&mut output)?;
+        deadline.arm(false)?;
+        match ready {
             Reply::Ready(count @ 1..=1_000_000) => Ok(Self {
                 count,
+                deadline,
                 input,
                 output,
             }),
@@ -262,10 +451,20 @@ impl Session {
         }
     }
 
-    pub(super) fn request(
+    pub(crate) fn request(
         &mut self,
         request: Request,
-        reserve: impl FnOnce(usize) -> super::PixelBuffer,
+        reserve: impl FnOnce(usize) -> Result<Vec<u8>, Failure>,
+    ) -> Result<(Reply, Vec<u8>), Failure> {
+        self.deadline.arm(true)?;
+        let result = self.exchange(request, reserve);
+        self.deadline.arm(false)?;
+        result
+    }
+    fn exchange(
+        &mut self,
+        request: Request,
+        reserve: impl FnOnce(usize) -> Result<Vec<u8>, Failure>,
     ) -> Result<(Reply, Vec<u8>), Failure> {
         send(&mut self.input, &request)?;
         let reply = receive(&mut self.output)?;
@@ -325,12 +524,14 @@ pub(crate) fn extract_pages(bytes: &[u8], cancelled: &AtomicBool) -> Result<Vec<
         return Err(Failure::Stopped);
     }
     let process = Process::default();
-    let result = Session::from_bytes(bytes, &process).and_then(|mut session| {
-        collect_text(session.count, cancelled, |index| {
-            match session.request(Request::Extract { index }, |_| Err(Failure::Damaged))? {
-                (Reply::Text { text, .. }, _) => Ok(text),
-                _ => Err(Failure::Damaged),
-            }
+    let result = process.guard(cancelled, Duration::from_secs(300), || {
+        Session::from_bytes(bytes, &process).and_then(|mut session| {
+            collect_text(session.count, cancelled, |index| {
+                match session.request(Request::Extract { index }, |_| Err(Failure::Damaged))? {
+                    (Reply::Text { text, .. }, _) => Ok(text),
+                    _ => Err(Failure::Damaged),
+                }
+            })
         })
     });
     process.stop();
@@ -362,11 +563,91 @@ fn collect_text(
     Ok(pages)
 }
 
+pub(crate) fn decode_index(
+    bytes: &[u8],
+    stop: &std::sync::atomic::AtomicBool,
+) -> Result<Vec<String>, crate::services::semantic::pdf::Decode> {
+    use crate::services::semantic::pdf;
+    {
+        extract_pages(bytes, stop).map_err(|error| match error {
+            Failure::Locked => pdf::Decode::Locked,
+            Failure::Stopped => pdf::Decode::Stopped,
+            _ => pdf::Decode::Failed,
+        })
+    }
+}
+pub(crate) fn schedule_index(
+    path: &std::path::Path,
+    change: crate::services::semantic::jobs::Change,
+) {
+    crate::services::semantic::jobs::enqueue(path, change, decode_index);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
+    #[test]
+    fn perf_unresponsive_pdf_worker() -> Result<(), Box<dyn std::error::Error>> {
+        use std::time::{Duration, Instant};
+        for cancel in [true, false, true] {
+            let process = Process::default();
+            let stop = AtomicBool::new(false);
+            let mut child = Command::new("sleep")
+                .arg("10")
+                .stdout(Stdio::piped())
+                .spawn()?;
+            let mut out = child.stdout.take().ok_or("missing pipe")?;
+            process.register(child).map_err(|_| "registration failed")?;
+            let start = Instant::now();
+            std::thread::scope(|scope| {
+                let signal = &stop;
+                scope.spawn(move || {
+                    std::thread::sleep(Duration::from_millis(40));
+                    signal.store(cancel, Ordering::Release);
+                });
+                let result = process.guard(&stop, Duration::from_millis(220), || {
+                    receive::<Reply>(&mut out)
+                });
+                assert!(matches!(result, Err(Failure::Stopped)));
+            });
+            assert!(start.elapsed() < Duration::from_secs(2));
+            assert!(process.child.lock().is_ok_and(|child| child.is_none()));
+        }
+        index_frame_returns_only_selectable_text_for_each_physical_page()
+            .map_err(|_| "reader failed after cancellation")?;
+        Ok(())
+    }
+
+    #[test]
+    fn perf_large_pdf() -> Result<(), Failure> {
+        let pdf = synthetic_pdf_with_padding(16 * 1024 * 1024);
+        let mut input = Vec::new();
+        send(&mut input, &(pdf.len() as u64))?;
+        input.extend(pdf);
+        send(&mut input, &Request::Extract { index: 0 })?;
+        let mut output = Vec::new();
+        assert_eq!(
+            serve(&mut input.as_slice(), &mut output),
+            Err(Failure::Stopped)
+        );
+        let mut replies = output.as_slice();
+        assert!(matches!(receive(&mut replies)?, Reply::Ready(4)));
+        assert!(matches!(receive(&mut replies)?,Reply::Text{index:0,text} if text=="First page"));
+        let cancelled = AtomicBool::new(false);
+        assert_eq!(
+            collect_text(65, &cancelled, |_| Ok("a".repeat(1 << 20))),
+            Err(Failure::TooLarge)
+        );
+        Ok(())
+    }
+
     fn synthetic_pdf() -> Vec<u8> {
+        synthetic_pdf_with_padding(0)
+    }
+
+    fn synthetic_pdf_with_padding(padding: usize) -> Vec<u8> {
         let mut bytes = b"%PDF-1.7\n".to_vec();
         let mut offsets = Vec::new();
         let objects = [
@@ -387,6 +668,7 @@ mod tests {
             offsets.push(bytes.len());
             bytes.extend(format!("{} 0 obj\n{obj}\nendobj\n", id + 1).as_bytes());
         }
+        bytes.resize(bytes.len() + padding, b' ');
         let position = bytes.len();
         let count = offsets.len() + 1;
         bytes.extend(format!("xref\n0 {count}\n0000000000 65535 f \n").as_bytes());

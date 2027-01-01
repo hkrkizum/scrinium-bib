@@ -6,6 +6,7 @@ pub(crate) mod imports;
 pub(crate) mod operations;
 pub(crate) mod papers;
 pub(crate) mod publishing;
+pub(crate) mod renderer;
 pub(crate) mod research;
 pub(crate) mod samples;
 pub(crate) mod semantic;

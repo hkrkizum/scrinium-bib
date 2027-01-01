@@ -45,6 +45,7 @@ external_allow = [
   "reference_citation",
   "reference_domain",
   "serde",
+  "sha2",
   "tempfile",
   "toml",
 ]
@@ -277,6 +278,7 @@ external_allow = [
   "reference_word",
   "reference_word_docx",
   "serde",
+  "scrinium_model",
   "serde_json",
   "tempfile",
   "time",
@@ -288,6 +290,7 @@ paths = ["src/services/operations.rs", "src/services/operations/**"]
 
 [[layers]]
 allow = [
+  "desktop-renderer",
   "desktop-operations",
   "desktop-widgets",
   "desktop-backup",
@@ -310,7 +313,6 @@ allow = [
 ]
 dependency_mode = "opt-in"
 external_allow = [
-  "desktop-operations",
   "async_channel",
   "clipboard_win",
   "craft_odf",
@@ -400,6 +402,7 @@ paths = [
 
 [[layers]]
 allow = [
+  "desktop-renderer",
   "desktop-operations",
   "desktop-papers",
   "desktop-snapshot",
@@ -548,3 +551,17 @@ external_allow  = ["gpui", "image"]
 external_mode   = "opt-in"
 name            = "desktop-research-gallery"
 paths           = ["src/ui/research/gallery.rs"]
+
+[[layers]]
+allow = ["desktop-semantic"]
+dependency_mode = "opt-in"
+external_allow = [
+  "async_channel",
+  "image",
+  "reference_pdf",
+  "serde",
+  "serde_json",
+]
+external_mode = "opt-in"
+name = "desktop-renderer"
+paths = ["src/services/renderer.rs", "src/services/renderer/**"]

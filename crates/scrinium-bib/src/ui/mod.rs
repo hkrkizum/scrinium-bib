@@ -506,7 +506,7 @@ impl LibraryView {
         self.inspector.refresh(self.selected, self.edit_id());
         self.results.notice = None;
         self.feedback = None;
-        self.results.rows.clear();
+        self.results.window = Default::default();
         self.search_error = self.send(Command::Index(self.query.clone())).err();
         if self.search_error.is_some() {
             self.results.reordering = false;
@@ -540,7 +540,7 @@ impl LibraryView {
                 files::AttachmentsChanged::Finished(saved) => {
                     this.copying = this.copying.saturating_sub(1);
                     if *saved {
-                        config::changes::changed(&this.database);
+                        config::changes::attachment_changed(&this.database, id);
                         schedule_index(
                             &this.database,
                             crate::services::semantic::jobs::Change::Attachment(id),
@@ -850,7 +850,7 @@ impl LibraryView {
                     &self.database,
                     crate::services::semantic::jobs::Change::Paper(id),
                 );
-                config::changes::changed(&self.database);
+                config::changes::paper_changed(&self.database, id);
                 let message = if self.editing.is_some() {
                     "edited"
                 } else {
@@ -954,11 +954,16 @@ impl LibraryView {
                 result,
             } if generation == self.query.generation => {
                 self.results.pending = false;
-                if let Ok(rows) = result {
-                    if !self.results.wanted(start, rows.len()) {
+                if let Ok(chunk) = result {
+                    let Some(target) = self.results.wanted(start, chunk.rows.len()) else {
                         self.fetch_visible(cx);
                         return;
+                    };
+                    if !self.results.window.merge(&self.results.ids, target, chunk) {
+                        self.reload_in_place(cx);
+                        return;
                     }
+                    let rows = self.results.window.rows();
                     let links = rows
                         .iter()
                         .flat_map(|row| row.labels.iter().map(move |&label| (row.id, label)))
@@ -969,8 +974,6 @@ impl LibraryView {
                         links,
                         trash,
                     );
-                    self.results.start = start;
-                    self.results.rows = rows;
                     self.fetch_visible(cx);
                 } else {
                     self.search_error = result.err();
@@ -1255,19 +1258,4 @@ fn application_icon_is_shared_between_x11_windows() -> Result<(), &'static str> 
     Ok(())
 }
 
-fn decode_index(
-    bytes: &[u8],
-    stop: &std::sync::atomic::AtomicBool,
-) -> Result<Vec<String>, crate::services::semantic::pdf::Decode> {
-    use crate::services::semantic::pdf;
-    {
-        viewer::extract_pages(bytes, stop).map_err(|error| match error {
-            viewer::Failure::Locked => pdf::Decode::Locked,
-            viewer::Failure::Stopped => pdf::Decode::Stopped,
-            _ => pdf::Decode::Failed,
-        })
-    }
-}
-fn schedule_index(path: &std::path::Path, change: crate::services::semantic::jobs::Change) {
-    crate::services::semantic::jobs::enqueue(path, change, decode_index);
-}
+use crate::services::renderer::{decode_index, schedule_index};
