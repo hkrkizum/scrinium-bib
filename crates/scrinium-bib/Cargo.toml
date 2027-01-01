@@ -155,4 +155,4 @@ syn   = { features = ["full", "visit"], version = "2" }
 toml  = "1"
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-zbus = { default-features = false, features = ["async-io"], version = "5.19.2" }
+zbus = { default-features = false, features = ["async-io"], version = "5.19.3" }

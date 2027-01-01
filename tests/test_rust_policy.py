@@ -65,13 +65,21 @@ class RustPolicy(unittest.TestCase):
     def test_dbus_uses_audited_registry_dependencies(self):
         lock = Path("crates/scrinium-bib/Cargo.lock").read_text(encoding="utf-8")
         for pkg in tomllib.loads(lock)["package"]:
-            if pkg["name"] in ("zbus", "zvariant"):
+            if pkg["name"] in ("zbus", "zvariant", "zgvariant"):
                 with self.subTest(name=pkg["name"], version=pkg["version"]):
                     self.assertEqual(
                         pkg.get("source"),
                         "registry+https://github.com/rust-lang/crates.io-index",
                     )
                     self.assertIn("checksum", pkg)
+                    # RUSTSEC-2026-0751 and RUSTSEC-2026-0752. Both zbus
+                    # majors coexist in the Linux accessibility and portal stack.
+                    version = tuple(map(int, pkg["version"].split(".")))
+                    if pkg["name"] == "zgvariant":
+                        self.assertGreaterEqual(version, (2, 1, 0))
+                    if pkg["name"] == "zbus":
+                        floor = (5, 19, 3) if version[0] == 5 else (6, 12, 0)
+                        self.assertGreaterEqual(version, floor)
 
     def test_no_abi_exemption(self):
         exception = "#[allow(unsafe_code)]\nmod abi;"
