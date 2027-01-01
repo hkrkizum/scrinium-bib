@@ -6,7 +6,7 @@
 
 [今回のレビューと判断](headless-75-ja.md) · [画面ごとの処理](gui-boundaries-75-ja.md) · [保存側の判断と制約](storage-boundaries-75-ja.md) · [サービスごとの依存先と差し替え](injection-75-ja.md)
 
-[残課題と優先順位](headless-review-76-ja.md) · [v0.13.2〜v0.13.5 の実装計画](headless-plan-76-ja.md) · [性能結果の確認と基準値の収集](../performance-ja.md)
+[残課題と優先順位](headless-review-76-ja.md) · [v0.13.2〜v0.13.5 の実装計画](headless-plan-76-ja.md) · [実装結果と検証記録](headless-results-76-ja.md) · [性能結果の確認と基準値の収集](../performance-ja.md)
 
 ## v0.13.x の改善
 
