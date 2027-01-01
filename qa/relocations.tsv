@@ -76,7 +76,7 @@ tests/test_release_version.py	tests/release/test_release_version.nu	lint:ci
 tests/test_research_e2e.py	crates/scrinium-e2e/src/pages/research.rs	e2e:desktop
 tests/test_review_e2e.py	crates/scrinium-e2e/src/pages/research/review.rs	e2e:desktop
 tests/test_rust_policy.py	crates/scrinium-qa/src/architecture/tests.rs	lint:rust-policy
-tests/test_semantic_worker.py	crates/reference-runtime/tests/test_semantic_worker.py	lint:ci
+tests/test_semantic_worker.py	crates/reference-runtime/test_semantic_worker.py	lint:ci
 tests/test_sidebar_e2e.py	crates/scrinium-e2e/src/pages/sidebar.rs	e2e:desktop
 tests/test_theme_e2e.py	crates/scrinium-e2e/src/pages/settings.rs	e2e:desktop
 tests/test_ui_catalogs.py	tests/quality/test_ui_catalogs.nu	lint:ci

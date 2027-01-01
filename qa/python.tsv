@@ -9,8 +9,8 @@ crates/pdf-compare/fixtures.py	100644	migration	comparison-driver	pdf-compare	Nu
 crates/pdf-compare/gaps.py	100644	retained	complex-data-analysis	crates/pdf-compare/test_gaps.py,pdf-compare	pdf-compare	study-retired	crates/pdf-compare/analyze.py
 crates/pdf-compare/test_analyze.py	100644	retained	complex-data-analysis	mise.toml	pdf-compare	study-retired	crates/pdf-compare/analyze.py
 crates/pdf-compare/test_gaps.py	100644	retained	complex-data-analysis	mise.toml	pdf-compare	study-retired	crates/pdf-compare/gaps.py
-crates/reference-runtime/embedding.py	100644	product	optional-onnx	crates/reference-runtime/src/services/semantic/engine.rs,experiments/inference64/bench.py,experiments/inference64/int8.py,experiments/search62/measure.py,crates/reference-runtime/tests/test_semantic_worker.py	reference-runtime	compatible-worker-replacement	-
-crates/reference-runtime/tests/test_semantic_worker.py	100644	migration	private-onnx-parser	mise.toml	reference-runtime	retire-optional-worker	crates/reference-runtime/embedding.py
+crates/reference-runtime/embedding.py	100644	product	optional-onnx	crates/reference-runtime/src/services/semantic/engine.rs,experiments/inference64/bench.py,experiments/inference64/int8.py,experiments/search62/measure.py,crates/reference-runtime/test_semantic_worker.py	reference-runtime	compatible-worker-replacement	-
+crates/reference-runtime/test_semantic_worker.py	100644	migration	private-onnx-parser	mise.toml	reference-runtime	retire-optional-worker	crates/reference-runtime/embedding.py
 crates/scrinium-bib/notices.py	100644	product	license-attribution	crates/scrinium-bib/build.rs,tests/release/test_notices.py	scrinium-bib	equivalent-notices	-
 experiments/atlas57/atlas.py	100644	retained	complex-data-analysis	experiments/atlas57/README.md,experiments/atlas57/test_atlas.py	experiments	study-retired	-
 experiments/atlas57/test_atlas.py	100644	retained	complex-data-analysis	tests/quality/test_experiments.nu	experiments	study-retired	experiments/atlas57/atlas.py

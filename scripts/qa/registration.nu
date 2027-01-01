@@ -18,7 +18,7 @@ export def check-suites [paths: list<string>, tasks: record, policy: record]: no
         ...(open --raw tests/distribution/test-dist.nu | lines)
     ] | str join (char nl)
     for path in $paths {
-        if $path =~ '^tests/(.*/)?test[^/]*\.nu$|^(tests/|crates/[^/]+/tests/).*\.py$' and $path not-in $commands and $path not-in $called {
+        if $path =~ '^tests/(.*/)?test[^/]*\.nu$|^(tests/|crates/[^/]+/tests/|crates/reference-runtime/test_).*\.py$' and $path not-in $commands and $path not-in $called {
             error make --unspanned $"Unregistered suite ($path)"
         }
         if $path =~ '^crates/scrinium-bib/tests/[^/]+\.rs$' {

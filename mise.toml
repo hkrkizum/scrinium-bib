@@ -565,7 +565,7 @@ run = [
   "nu --no-config-file tests/release/test_release_version.nu",
   "nu --no-config-file tests/quality/test_desktop_boundaries.nu",
   "nu --no-config-file tests/quality/test_ui_catalogs.nu",
-  "python3 -B crates/reference-runtime/tests/test_semantic_worker.py",
+  "python3 -B crates/reference-runtime/test_semantic_worker.py",
 ]
 
 [tasks."lint:bylaw"]
