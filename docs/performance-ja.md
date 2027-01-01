@@ -51,9 +51,9 @@ Summary の **Dependency cache** で Nix と Cargo の復元状況と所要時�
 M02 で警告が出た場合は，デスクトップビルドの実行ファイルを `APP` に設定し，同じビルドで次の試験を順に行います。各コマンドは別のアプリを起動し，32 回反復後に 60 秒待機します。標準の M02 は両操作を順に実行するので，分けた診断結果は基準値に含めません。
 
 ```sh
-python3 -B tests/performance/desktop.py "$APP" M02 --cycles 32 --idle 60 --control
-python3 -B tests/performance/desktop.py "$APP" M02-editor --cycles 32 --idle 60
-python3 -B tests/performance/desktop.py "$APP" M02-import --cycles 32 --idle 60
+cargo run --locked -p scrinium-e2e --bin desktop-qa -- perf desktop "$APP" M02 --cycles 32 --idle 60 --control
+cargo run --locked -p scrinium-e2e --bin desktop-qa -- perf desktop "$APP" M02-editor --cycles 32 --idle 60
+cargo run --locked -p scrinium-e2e --bin desktop-qa -- perf desktop "$APP" M02-import --cycles 32 --idle 60
 ```
 
 `correct` が真であることを確認し，`resources` の残存数，`app_after_each_close_mib` の推移，`after_idle.anon_bytes` を比較します。上から順に無操作，著者欄の開閉と編集取消，取込プレビューの取消です。

@@ -503,25 +503,25 @@ Linux のデスクトップ開発シェルで次のコマンドを実行しま�
 
 ```sh
 mise run library:build
-python3 -B tests/bench_word_preview.py crates/scrinium-bib/target/debug/scrinium-bib
-python3 -B tests/bench_word_preview.py crates/scrinium-bib/target/debug/scrinium-bib --odt
-python3 -B tests/bench_word_screen.py crates/scrinium-bib/target/debug/scrinium-bib
-python3 -B tests/bench_word_screen.py crates/scrinium-bib/target/debug/scrinium-bib --odt
+cargo run --locked -p scrinium-e2e --bin desktop-qa -- perf word-preview crates/scrinium-bib/target/debug/scrinium-bib
+cargo run --locked -p scrinium-e2e --bin desktop-qa -- perf word-preview crates/scrinium-bib/target/debug/scrinium-bib --odt
+cargo run --locked -p scrinium-e2e --bin desktop-qa -- perf word-screen crates/scrinium-bib/target/debug/scrinium-bib
+cargo run --locked -p scrinium-e2e --bin desktop-qa -- perf word-screen crates/scrinium-bib/target/debug/scrinium-bib --odt
 ```
 
-- [描画プロセス](../tests/bench_word_preview.py) は，既定で DOCX，`--odt` を付けると ODT を読み込みます。起動から最初のページの画像が届くまでの時間と，同じ版の再描画時間を測ります。`--full-resolution` で高解像度を選べます。ここには引用スタイルの処理や GPUI の描画時間は含まれません。
-- [画面の計測](../tests/bench_word_screen.py) は同じ内容の DOCX と ODT（`--odt`）を使います。仮想画面に幅 540 ピクセルのウィンドウを開き，10 ページと 100 ページの原稿をそれぞれ計測します。原稿を置き換えてから最初のページの文字が変わるまで，読み込み済みのページへの移動，100% 表示への変更を既定で各 3 回測ります。`--saves 30` は置き換えだけを各 30 回に増やします。表示までの時間は入力と画面の検出を含む上限値です。JSON には各回の値，中央値，p95（30 回なら小さい順に 29 番目）をミリ秒で記録します。
+- [描画プロセス](../crates/scrinium-e2e/src/perf/word_preview.rs) は，既定で DOCX，`--odt` を付けると ODT を読み込みます。起動から最初のページの画像が届くまでの時間と，同じ版の再描画時間を測ります。`--full-resolution` で高解像度を選べます。ここには引用スタイルの処理や GPUI の描画時間は含まれません。
+- [画面の計測](../crates/scrinium-e2e/src/perf/word_screen.rs) は同じ内容の DOCX と ODT（`--odt`）を使います。仮想画面に幅 540 ピクセルのウィンドウを開き，10 ページと 100 ページの原稿をそれぞれ計測します。原稿を置き換えてから最初のページの文字が変わるまで，読み込み済みのページへの移動，100% 表示への変更を既定で各 3 回測ります。`--saves 30` は置き換えだけを各 30 回に増やします。表示までの時間は入力と画面の検出を含む上限値です。JSON には各回の値，中央値，p95（30 回なら小さい順に 29 番目）をミリ秒で記録します。
 - メモリの単位は MiB です。ライブラリだけの状態（`library_anon_mib`），表示後の待機中（`idle_anon_mib`），最後の保存が反映された直後（`updated_anon_mib`），隣のページを読み込んだ後（`preview_anon_mib`），プレビューを閉じて 1 秒後（`closed_anon_mib`）に，アプリと直接の子プロセスの `RssAnon` を合計します。更新中の `saving_app_anon_mib` は計測負荷を抑えるため本体だけを約 50 ミリ秒ごとに読み取った最大値です。これらの値は GPU メモリを含まず，瞬間的なピークを捉えられないことがあります。
-- 配布候補の実行ファイルを測るときは，最初の引数をそのパスに替えます。画面の計測にはさらに `--fixture-binary crates/scrinium-bib/target/debug/scrinium-bib` を指定します。試験用の執筆先を作るコマンドはデバッグ版にだけ含まれます。比較時は他のビルドを止め，画面幅，フォント，ビルド種別を揃えます。
+- 配布候補の実行ファイルを測るときは，`word-preview` または `word-screen` の直後にそのパスを指定します。画面の計測にはさらに `--fixture-binary crates/scrinium-bib/target/debug/scrinium-bib` を指定します。試験用の執筆先を作るコマンドはデバッグ版にだけ含まれます。比較時は他のビルドを止め，画面幅，フォント，ビルド種別を揃えます。
 
 上の手順でデバッグ版を用意すると，次のコマンドでリリース版を計測できます。
 
 ```sh
 cargo build --locked --release --manifest-path crates/scrinium-bib/Cargo.toml --features library --bin scrinium-bib
-python3 -B tests/bench_word_preview.py crates/scrinium-bib/target/release/scrinium-bib
-python3 -B tests/bench_word_preview.py crates/scrinium-bib/target/release/scrinium-bib --odt
-python3 -B tests/bench_word_screen.py crates/scrinium-bib/target/release/scrinium-bib --fixture-binary crates/scrinium-bib/target/debug/scrinium-bib --saves 30
-python3 -B tests/bench_word_screen.py crates/scrinium-bib/target/release/scrinium-bib --fixture-binary crates/scrinium-bib/target/debug/scrinium-bib --saves 30 --odt
+cargo run --locked -p scrinium-e2e --bin desktop-qa -- perf word-preview crates/scrinium-bib/target/release/scrinium-bib
+cargo run --locked -p scrinium-e2e --bin desktop-qa -- perf word-preview crates/scrinium-bib/target/release/scrinium-bib --odt
+cargo run --locked -p scrinium-e2e --bin desktop-qa -- perf word-screen crates/scrinium-bib/target/release/scrinium-bib --fixture-binary crates/scrinium-bib/target/debug/scrinium-bib --saves 30
+cargo run --locked -p scrinium-e2e --bin desktop-qa -- perf word-screen crates/scrinium-bib/target/release/scrinium-bib --fixture-binary crates/scrinium-bib/target/debug/scrinium-bib --saves 30 --odt
 ```
 
 ### Windows 配布版の起動とメモリを確認する
@@ -539,8 +539,8 @@ Linux ではデスクトップ用の Nix シェルで実行します。前節の
 ```nu
 let binary = 'crates/scrinium-bib/target/release/scrinium-bib'
 let fixture = 'crates/scrinium-bib/target/debug/scrinium-bib'
-python3 -B tests/bench_word_screen.py $binary --fixture-binary $fixture --pages 100 --saves 1 --cycles 32 --idle 60
-python3 -B tests/bench_word_screen.py $binary --fixture-binary $fixture --pages 100 --saves 1 --cycles 32 --idle 60 --allocator-control
+cargo run --locked -p scrinium-e2e --bin desktop-qa -- perf word-screen $binary --fixture-binary $fixture --pages 100 --saves 1 --cycles 32 --idle 60
+cargo run --locked -p scrinium-e2e --bin desktop-qa -- perf word-screen $binary --fixture-binary $fixture --pages 100 --saves 1 --cycles 32 --idle 60 --allocator-control
 ```
 
 `app_after_each_close_mib` は各回の終了 1 秒後の本体の匿名メモリ，`children_after_each_close` は子プロセス数です。最後の待機後も別に記録します。16 回以上のとき，最初の 4 分の 1 を除き，残る 3 区間の本体の中央値を比較します。差の幅が 2 MiB 以内を `stable`，それを超えて連続して増える場合を `growing`，その他を `variable` とします。回数不足や欠測は `insufficient` です。小さな増加も長い反復で確認してください。
