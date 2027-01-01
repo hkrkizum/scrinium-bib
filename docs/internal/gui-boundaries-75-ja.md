@@ -35,7 +35,7 @@ git grep -n -F background_spawn 60c0f3c -- 'crates/scrinium-bib/src/ui/*.rs' 'cr
 | 以前の実装箇所 | 現在の入口と検証事項 |
 | --- | --- |
 | `word_panel.rs` の再読込，`word_panel/exercise.rs` | [documents](../../crates/reference-runtime/src/services/operations/documents.rs) の `Refresh::run` で変更なしと失敗を区別する。一時的な失敗時だけ 200 ms 待ち，1 回再試行する。時計と取消通知を注入できる |
-| `word_panel/export.rs`，`word_panel/state.rs`，`word_panel/details.rs` | `documents::publish` は出力先，拡張子，元原稿の版を照合し，新しいファイルを作る。出力済みのパス，描画記録の検証結果，メタデータ検査の結果を分けて返す。`Selection` は表示対象の文献と添付を解決する |
+| `word_panel/export.rs`，`word_panel/state.rs`，`word_panel/details.rs` | `Reviewed::publish` は出力先，拡張子，元原稿の版を照合し，新しいファイルを作る。出力済みのパス，描画記録の検証結果，メタデータ検査の結果を分けて返す。`Selection` は表示対象の文献と添付を解決する |
 | `projects/dialog.rs`，`projects/dialog/impact.rs` | [projects](../../crates/reference-runtime/src/services/operations/projects.rs) の `Registration::run` は QMD・YAML から見つけた候補を返す。候補発見時点で採用しない。`change_syntax` は承認した原稿のパス，変更前後の構文と内容を再照合する |
 | `projects/check.rs`，`projects/panel.rs` | `projects::check` が章の選択と検査後の版照合を行う。`registered_citation` は現在のプロジェクトに登録済みのキーを確認する。`Action::run` は保存後の修復再検査の結果を保存結果に添えて返す |
 | `styles.rs`，`styles/detail.rs`，`styles/launcher.rs`，`styles/preflight.rs`，`styles/recommend.rs`，`styles/editing.rs`，`style_smoke.rs` | [formatting](../../crates/reference-runtime/src/services/operations/formatting.rs) の `load`，`Choice`，`Request::run` が対象を取得し，書式と見本を解決する。比較先の失敗で主結果を破棄しない。投稿前検査，推薦，個人用 CSL の比較，見本の一括検査も同じモジュールから呼べる |
@@ -46,7 +46,7 @@ git grep -n -F background_spawn 60c0f3c -- 'crates/scrinium-bib/src/ui/*.rs' 'cr
 
 ## 画面に残る処理と再利用時の注意
 
-- `styles/updates/events.rs` は変更通知を購読し，650 ms の間に届いた通知をまとめて `operations::refresh` に渡す。`backups.rs` は入力の有無を観測し，`word_panel/watch.rs` は表示中の原稿の監視を管理する。GUI を起動しないクライアントで自動実行も必要な場合，そのクライアントが購読や実行の契機を用意する。
+- `styles/updates/events.rs` は[自動更新](../../crates/reference-runtime/src/services/operations/updates.rs)の開始と通知を扱う。購読，集約，終了時の処理は v0.13.4 相当でサービスに移した。`backups.rs` は入力の有無を観測し，`word_panel/watch.rs` は表示中の原稿の監視を管理する。GUI を起動しないクライアントでも，書誌の更新は `AutoRefresh` で購読できる。入力の有無や原稿の監視は利用するクライアントが決める。
 - `layout.rs`，`layout/label_order.rs`，`editor_settings.rs` はペイン幅，サイドバーの表示順，編集欄の設定を `config` 経由で保存する。`word_panel/pages/history.rs` は読書位置と倍率を端末に保存し，`widgets/dismiss.rs` は性能計測用の記録を出す。画面固有のファイル入出力は残っている。本文や書誌の出力とは別に扱う。
 - 一部の操作は失敗理由を翻訳用の固定キーで返す。呼出し側は翻訳した表示文言で承認や再試行を判断しない。新しい分岐を追加するときは，`Decision`，`Update`，`Published` のように結果の型で区別する。
 - [原稿](../../crates/reference-runtime/src/services/operations/documents/tests.rs)，[登録と承認](../../crates/reference-runtime/src/services/operations/projects/tests.rs)，[書誌の出力](../../crates/reference-runtime/src/services/operations/formatting/quarto_tests.rs)，[名前付き設定](../../crates/reference-runtime/src/services/operations/presets/tests.rs)の試験では，画面を作らず，入力の差替えや別クライアントからの変更を再現する。IME 入力中の操作抑止，表示先を閉じた後の挙動，クリップボードの内容は画面側で確認する。
