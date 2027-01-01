@@ -203,8 +203,14 @@ impl LibraryView {
         let Some(target) = self.writing.catalog.active.clone() else {
             return false;
         };
+        let Some(worker) = &self.worker else {
+            self.results.notice = Some("action-failed");
+            cx.notify();
+            return true;
+        };
         let request = ProjectCopy {
             publication: PublishRequest {
+                session: worker.publication_session(),
                 db: self.database.clone(),
                 target,
                 ids,

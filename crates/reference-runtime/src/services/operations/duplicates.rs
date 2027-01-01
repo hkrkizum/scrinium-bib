@@ -390,6 +390,15 @@ mod tests {
         assert_eq!(review.perform(&b, Action::Undo), Err("changed"));
         assert!(review.can_undo());
         assert_eq!(SqliteStore::open_existing(&b)?.list()?.len(), 1);
+        // Recreating a file can immediately reuse the old inode on Linux.
+        #[cfg(unix)]
+        if a.metadata()?.created().is_ok() {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            std::fs::remove_file(&a)?;
+            std::fs::copy(&b, &a)?;
+            assert_eq!(review.perform(&a, Action::Undo), Err("changed"));
+            assert_eq!(SqliteStore::open_existing(&a)?.list()?.len(), 1);
+        }
         let old = dir.path().join("old");
         std::fs::rename(&a, &old)?;
         std::fs::copy(&old, &a)?;

@@ -152,7 +152,7 @@ impl Link {
 }
 
 /// Run on the database worker. Only publication data reaches the store.
-pub fn publish(request: &crate::contracts::PublishRequest) -> Outcome<projects::Published> {
+pub(super) fn publish(request: &crate::contracts::PublishRequest) -> Outcome<projects::Published> {
     match request.locator.as_deref() {
         Some(page) => {
             projects::publish_with(&request.db, &request.target, &request.ids, Some(page))
@@ -218,15 +218,8 @@ impl Registry {
             return Err(SOURCE);
         }
         let current = source.records(&self.db)?;
-        let selected = works
-            .iter()
-            .map(|work| (work.id, work))
-            .collect::<BTreeMap<_, _>>();
-        if current.len() != works.len()
-            || current
-                .iter()
-                .any(|work| selected.get(&work.id) != Some(&work))
-        {
+        // Even an unchanged set of IDs can produce a different document.
+        if current != works {
             return Err(SOURCE);
         }
         let keys = keys(works);

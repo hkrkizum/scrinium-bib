@@ -4,5 +4,7 @@ mod clipboard;
 pub mod research;
 mod search;
 
-pub use self::clipboard::{Copies, KeyCopy, ProjectCopy, PublishRequest, Ticket};
+pub use self::clipboard::{
+    Copies, KeyCopy, ProjectCopy, PublicationSession, PublishRequest, Ticket,
+};
 pub use self::search::{Query, Scope, SearchField};

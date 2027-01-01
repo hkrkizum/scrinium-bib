@@ -7,7 +7,7 @@ use std::thread::{self, JoinHandle};
 
 #[cfg(test)]
 use crate::contracts::ProjectCopy;
-use crate::contracts::PublishRequest;
+use crate::contracts::{PublicationSession, PublishRequest};
 pub use crate::contracts::{Query, Scope, SearchField};
 use reference_application::Library;
 #[cfg(test)]
@@ -29,6 +29,7 @@ pub fn storage_failure(error: StorageError) -> Failure {
 }
 /// Sole sender for the database thread. Dropping it closes the request queue.
 pub struct Worker {
+    session: PublicationSession,
     commands: queue::Sender,
     thread: JoinHandle<()>,
 }
@@ -106,13 +107,18 @@ impl Worker {
         indexing: Indexing,
         open: impl FnOnce(&Path) -> Result<SqliteStore, StorageError> + Send + 'static,
     ) -> std::io::Result<(Self, async_channel::Receiver<Event<P>>)> {
+        // Capture before returning the session to its caller. A queued write
+        // must not follow a replacement made before the new thread starts.
+        let opening = LibraryFile::capture(&path);
+        let session = PublicationSession::default();
+        let owner = session.clone();
         let (commands, requests) = queue::channel();
         let (events, receiver) = async_channel::unbounded();
         let thread = thread::Builder::new()
             .name("library".into())
             .spawn(move || {
                 let opened = || -> Result<_, StorageError> {
-                    let file = LibraryFile::capture(&path)?;
+                    let file = opening?;
                     let store = open(&path)?;
                     if LibraryFile::capture(&path)? != file {
                         return Err(StorageError::InvalidField("changed library"));
@@ -131,7 +137,8 @@ impl Worker {
                 // A publication opens a separate connection. Never redirect a stale
                 // request to a different library, even if its row IDs match.
                 let publish = |request: &PublishRequest| {
-                    if request.db != path
+                    if !owner.owns(request)
+                        || request.db != path
                         || LibraryFile::capture(&path).as_ref().ok() != Some(&file)
                     {
                         return Err("sync-library");
@@ -154,7 +161,7 @@ impl Worker {
                         continue;
                     }
                     let purge = matches!(command, Command::DeletePermanently(_));
-                    let event = execute(&mut library, command, &publish, || before_delete(&path));
+                    let event = execute(&mut library, command, publish, || before_delete(&path));
                     if matches!(event, Event::Index { .. }) && !requests.finish_search() {
                         continue;
                     }
@@ -180,7 +187,19 @@ impl Worker {
                     }
                 }
             })?;
-        Ok((Self { commands, thread }, receiver))
+        Ok((
+            Self {
+                commands,
+                thread,
+                session,
+            },
+            receiver,
+        ))
+    }
+
+    /// Bind a publication to the current catalog before queueing it.
+    pub fn publication_session(&self) -> PublicationSession {
+        self.session.clone()
     }
 
     /// Report a full or disconnected queue without blocking the UI.
@@ -227,6 +246,7 @@ mod tests {
         worker
             .send(Command::Publish(ProjectCopy {
                 publication: PublishRequest {
+                    session: worker.publication_session(),
                     db: other,
                     target: "Paper".into(),
                     ids: vec![ReferenceId(1)],
@@ -246,6 +266,40 @@ mod tests {
             }
         ));
         assert!(received.try_recv().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn a_queued_publication_belongs_to_one_open_session() -> TestResult {
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("library.sqlite3");
+        drop(SqliteStore::open(&db)?);
+        let (original, _) = Worker::local(db.clone())?;
+        let request = ProjectCopy {
+            publication: PublishRequest {
+                session: original.publication_session(),
+                db: db.clone(),
+                target: "Paper".into(),
+                ids: vec![ReferenceId(1)],
+                locator: None,
+            },
+            selection: vec![],
+            generation: 1,
+            ticket: crate::contracts::Copies::default().start(),
+        };
+        original.shutdown().map_err(|_| "original session")?;
+        let (worker, events) = Worker::start(db, |_| Ok(()), |_| Ok(()))?;
+        worker
+            .send(Command::Publish(request))
+            .map_err(|_| "closed")?;
+        worker.shutdown().map_err(|_| "shutdown")?;
+        assert!(matches!(
+            events.recv_blocking()?,
+            Event::Published {
+                result: Err("sync-library"),
+                ..
+            }
+        ));
         Ok(())
     }
 
@@ -274,6 +328,7 @@ mod tests {
         let mut copies = crate::contracts::Copies::default();
         let request = ProjectCopy {
             publication: PublishRequest {
+                session: worker.publication_session(),
                 db,
                 target: "Report".into(),
                 ids: vec![ReferenceId(7)],

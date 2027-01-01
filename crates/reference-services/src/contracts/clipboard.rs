@@ -48,8 +48,20 @@ impl KeyCopy {
     }
 }
 
+/// Identity of one open catalog. Reopening a path starts a new session.
+#[derive(Clone, Default)]
+pub struct PublicationSession(std::sync::Arc<()>);
+
+impl PublicationSession {
+    /// Only copies of this session authorize a queued publication.
+    pub fn owns(&self, request: &PublishRequest) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &request.session.0)
+    }
+}
+
 /// Only these fields are needed to commit a citation to a project.
 pub struct PublishRequest {
+    pub session: PublicationSession,
     pub db: PathBuf,
     pub target: String,
     pub ids: Vec<ReferenceId>,

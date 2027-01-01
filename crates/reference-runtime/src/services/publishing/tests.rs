@@ -675,6 +675,16 @@ fn tracking_rejects_mixed_exports_and_mislabeled_files_without_poisoning_the_reg
     );
     assert!(registry.list()?.is_empty());
     assert_eq!(fs::read_to_string(&path)?, export.content());
+    let pair = SqliteStore::read_selection(&db, &[a, b])?;
+    let ordered = quarto::prepare(&pair)?;
+    let pair_path = root.path().join("ordered.json");
+    ordered.save(&pair_path)?;
+    assert!(
+        registry
+            .track(&pair_path, Source::Fixed(vec![b.0, a.0]), &pair, &ordered)
+            .is_err()
+    );
+    assert!(registry.list()?.is_empty());
     let link = registry.track(&path, Source::Fixed(vec![a.0]), &first, &export)?;
     let invalid = root.path().join("wrong.bib");
     fs::copy(&path, &invalid)?;

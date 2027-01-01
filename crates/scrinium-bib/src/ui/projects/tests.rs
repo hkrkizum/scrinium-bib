@@ -96,6 +96,7 @@ fn context_copy_follows_the_clicked_work_and_suppresses_late_results() {
     let clicked = [ReferenceId(7)];
     let request = ProjectCopy {
         publication: PublishRequest {
+            session: Default::default(),
             db: PathBuf::from("library.sqlite3"),
             target: "Report".into(),
             ids: clicked.to_vec(),
