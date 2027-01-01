@@ -9,8 +9,11 @@ version.workspace = true
 workspace = true
 
 [dependencies]
+regex      = "1"
+serde      = { features = ["derive"], version = "1" }
 serde_json = "1"
 tempfile   = { default-features = false, version = "3" }
+toml       = "1"
 
 [target.'cfg(unix)'.dependencies]
 nix = { features = ["process", "signal"], version = "0.31" }

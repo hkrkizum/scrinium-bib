@@ -1,9 +1,15 @@
 //! Local entry point. Network requests and publication belong to Nushell.
-use scrinium_qa::{Result, baseline, performance, plan};
+use scrinium_qa::{Result, architecture, baseline, performance, plan};
 
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.as_slice() {
+        [action] if action == "architecture" => {
+            architecture::check(&std::io::read_to_string(std::io::stdin())?)
+        }
+        [action, packages @ ..] if action == "bylaw" => {
+            architecture::verify(&serde_json::from_reader(std::io::stdin())?, packages)
+        }
         [action, suite, selection] if action == "plan" => {
             println!(
                 "{}",
@@ -26,6 +32,6 @@ fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&report)?);
             Ok(())
         }
-        _ => Err("expected collect, plan, measure or report".into()),
+        _ => Err("expected architecture, bylaw, collect, plan, measure or report".into()),
     }
 }

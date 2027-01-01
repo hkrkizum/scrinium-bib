@@ -68,6 +68,14 @@ name            = "performance"
 paths           = ["src/performance.rs", "src/performance/**"]
 
 [[layers]]
+allow           = ["error"]
+dependency_mode = "opt-in"
+external_allow  = ["regex", "serde", "serde_json", "toml"]
+external_mode   = "opt-in"
+name            = "architecture"
+paths           = ["src/architecture.rs", "src/architecture/**"]
+
+[[layers]]
 allow = [
   "error",
   "baseline",
@@ -77,6 +85,7 @@ allow = [
   "process",
   "scenarios",
   "workloads",
+  "architecture",
 ]
 dependency_mode = "opt-in"
 external_allow = []
@@ -85,7 +94,7 @@ name = "root"
 paths = ["src/lib.rs"]
 
 [[layers]]
-allow           = ["root", "error", "plan", "performance", "baseline"]
+allow           = ["root", "error", "plan", "performance", "baseline", "architecture"]
 dependency_mode = "opt-in"
 external_allow  = ["scrinium_qa", "serde_json"]
 external_mode   = "opt-in"

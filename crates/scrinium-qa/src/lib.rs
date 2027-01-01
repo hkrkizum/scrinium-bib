@@ -1,4 +1,5 @@
 //! Offline verification for QA records. No product dependencies.
+pub mod architecture;
 pub mod baseline;
 pub mod metrics;
 pub mod performance;
