@@ -59,7 +59,10 @@ fn reopen_named_view_restores_filters_and_order_without_pane_or_page_state() -> 
     assert_eq!(query.offset, 0);
     assert_eq!(query.limit, scrinium_model::pagination::PAGE_SIZE);
     assert_eq!(query.generation, 0);
-    let restored = saved.restore_layout(&db, &other, "Bird")?;
+    let (_, list) = presets::VIEWS
+        .load(&db)?
+        .open("Bird", &[group()], other.saved())?;
+    let restored = Layout::restore(&db, &list).ok_or("layout")?;
     assert_eq!(restored.columns, layout.columns);
     assert_eq!(restored.right, other.right);
     assert_eq!(Layout::load(&db).columns, layout.columns);
@@ -85,7 +88,10 @@ fn reopening_a_saved_view_does_not_revert_sidebar_changes_from_another_window() 
         cfg.views.insert("Bird".into(), view.clone());
         Ok(())
     })?;
-    let restored = view.restore_layout(&db, &current, "Bird")?;
+    let (_, list) = presets::VIEWS
+        .load(&db)?
+        .open("Bird", &[group()], current.saved())?;
+    let restored = Layout::restore(&db, &list).ok_or("layout")?;
     assert_eq!(Layout::load(&db).saved().tag_order, [42, 41]);
     assert_eq!(restored.saved().tag_order, [42, 41]);
     Ok(())
@@ -114,10 +120,19 @@ fn a_missing_scope_or_changed_source_never_opens_all_works() -> TestResult {
     );
     assert!(SavedView::capture(&applied(), &[], &layout).is_err());
     config::update_library(&db, |cfg| {
+        cfg.views.insert("Changed".into(), view.clone());
+        Ok(())
+    })?;
+    let original = presets::VIEWS.load(&db)?;
+    config::update_library(&db, |cfg| {
         cfg.views.insert("Changed".into(), test_view());
         Ok(())
     })?;
-    assert!(view.restore_layout(&db, &layout, "Changed").is_err());
+    assert!(
+        original
+            .open("Changed", &[group()], layout.saved())
+            .is_err()
+    );
     assert!(config::library(&db)?.list.is_none());
     view.filters.term = "title:/[/".into();
     assert!(view.query(&[group()]).is_err());

@@ -5,6 +5,7 @@ pub mod files;
 pub mod formatting;
 pub mod journals;
 pub mod libraries;
+pub mod presets;
 pub mod projects;
 pub mod query;
 pub mod record;

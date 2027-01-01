@@ -2,7 +2,8 @@
 
 use std::collections::BTreeMap;
 
-pub(crate) enum Edit<'a, T> {
+/// One requested change to a named definition.
+pub enum Edit<'a, T> {
     New(&'a str, T),
     Rename(&'a str, &'a str),
     Update(&'a str, T),

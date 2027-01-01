@@ -29,7 +29,8 @@ fn edits_preserve_other_settings_and_cannot_replace_a_changed_definition() -> Re
 }
 
 #[test]
-fn rename_and_update_preserve_identity_but_delete_and_recreate_invalidate_the_selection() -> Result {
+fn rename_and_update_preserve_identity_but_delete_and_recreate_invalidate_the_selection() -> Result
+{
     let dir = tempfile::tempdir()?;
     let db = dir.path().join("source.sqlite3");
     let mut current = SEARCHES.load(&db)?;
@@ -59,7 +60,10 @@ fn reopening_merges_columns_with_latest_panes_and_rejects_a_recreated_view() -> 
     let stale = VIEWS.load(&db)?;
     current.edit(Delete("All"))?;
     current.edit(New("All", view.clone()))?;
-    assert!(matches!(stale.open("All", &[], SavedList::default()), Err("preset-stale")));
+    assert!(matches!(
+        stale.open("All", &[], SavedList::default()),
+        Err("preset-stale")
+    ));
     assert!(config::library(&db)?.list.is_none());
     config::update_library(&db, |settings| {
         settings.list = Some(SavedList {
@@ -86,7 +90,10 @@ fn profiles_are_isolated_from_named_queries_and_invalid_inputs_cannot_replace_ei
     profiles.edit(New("A", profile(Format::Ris, "study", "")?))?;
     let mut searches = SEARCHES.load(&db)?;
     searches.edit(New("A", "year:2025".into()))?;
-    assert_eq!(searches.edit(Update("A", "title:/[/".into())), Err("saved-search-error"));
+    assert_eq!(
+        searches.edit(Update("A", "title:/[/".into())),
+        Err("saved-search-error")
+    );
     assert_eq!(searches.entries()["A"], "year:2025");
     assert_eq!(PROFILES.load(&db)?.entries()["A"].source, "study");
     Ok(())
