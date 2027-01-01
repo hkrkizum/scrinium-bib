@@ -5,6 +5,7 @@ pub(crate) mod journals;
 pub(crate) mod libraries;
 pub(crate) mod query;
 pub(crate) mod record;
+pub(crate) mod repair;
 pub(crate) mod sources;
 pub(crate) mod styles;
 use super::publishing::{Outcome, Registry, Status};

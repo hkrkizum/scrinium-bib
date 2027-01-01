@@ -7,163 +7,11 @@ use gpui_kit::component::{
     input::{Input, InputEvent, InputState},
     v_flex,
 };
-use reference_citation::quarto::scan;
 use reference_domain::{Author, Reference};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-type Outcome<T> = Result<T, &'static str>;
-const CHANGED: &str = "project-changed";
-
-#[derive(Default)]
-pub(super) struct Audit {
-    pub(super) positions: usize,
-    pub(super) sites: BTreeMap<String, Vec<String>>,
-    pub(super) missing: BTreeSet<String>,
-    keys: Vec<String>,
-    stale: BTreeSet<String>,
-    complete: bool,
-    wildcard: bool,
-    plan: store::Repairs,
-}
-
-impl Audit {
-    pub(super) fn inputs_current(&self) -> bool {
-        self.plan
-            .inputs
-            .iter()
-            .all(|(f, d)| store::fingerprint(f).as_ref() == Ok(d))
-    }
-
-    pub(super) fn can_remove(&self, key: &str) -> bool {
-        !self.wildcard
-            && !self.sites.contains_key(key)
-            && (self.complete || self.plan.inputs.is_empty())
-    }
-
-    pub(super) fn quarto(
-        &mut self,
-        files: &[PathBuf],
-        keys: &[String],
-        path: &Path,
-    ) -> Outcome<()> {
-        for file in files {
-            let file = file.canonicalize().map_err(|_| CHANGED)?;
-            self.plan
-                .inputs
-                .push((file.clone(), store::fingerprint(&file)?));
-        }
-        let report = scan::check_project(files, keys, path);
-        self.positions = report.positions;
-        self.complete =
-            report.complete() && report.bibliography == scan::BibliographyStatus::Confirmed;
-        self.wildcard = report.all;
-        self.missing.extend(report.missing);
-        for item in report.occurrences {
-            let title = item.file.file_name().unwrap_or_default().to_string_lossy();
-            self.sites.entry(item.key).or_default().push(format!(
-                "{}{} {}",
-                title,
-                if item.nocite { " (nocite)" } else { "" },
-                item.line
-            ));
-        }
-        if !self.inputs_current() {
-            return Err(CHANGED);
-        }
-        Ok(())
-    }
-
-    fn inspect(db: &Path, p: &store::Project, files: &[PathBuf]) -> Outcome<Self> {
-        p.verify_output()?;
-        p.verify_filter()?;
-        let mut audit = Self {
-            stale: p.stale_keys(db)?.into_iter().collect(),
-            ..Self::default()
-        };
-        if p.is_manuscript() {
-            audit
-                .plan
-                .inputs
-                .push((p.path.clone(), store::fingerprint(&p.path)?));
-            let (draft, paragraphs) =
-                reference_word_docx::draft::Draft::preview_with(&p.path, &p.syntax)
-                    .map_err(|_| "project-document-unsupported")?;
-            audit.complete = paragraphs.iter().all(|p| p.issues.is_empty());
-            audit.positions = draft.sites().len();
-            for (i, para) in paragraphs.iter().enumerate() {
-                for (range, n) in &para.sites {
-                    let snippet = para
-                        .text
-                        .get(..range.start)
-                        .ok_or(CHANGED)?
-                        .chars()
-                        .rev()
-                        .take(16)
-                        .collect::<Vec<_>>()
-                        .into_iter()
-                        .rev()
-                        .collect::<String>();
-                    for key in &draft.sites().get(*n).ok_or(CHANGED)?.keys {
-                        audit.sites.entry(key.clone()).or_default().push(format!(
-                            "{} {}  {}{}",
-                            label("project-syntax-paragraph"),
-                            i + 1,
-                            snippet,
-                            draft.sites()[*n].text
-                        ));
-                        if !p.keys.contains(key) {
-                            audit.missing.insert(key.clone());
-                        }
-                    }
-                }
-            }
-        } else if !files.is_empty() {
-            audit.quarto(files, &p.all_keys(), &p.path)?;
-        }
-        if !audit.inputs_current() {
-            return Err(CHANGED);
-        }
-        audit.reorder(p);
-        Ok(audit)
-    }
-
-    pub(super) fn choose(&mut self, key: &str, id: ReferenceId) {
-        self.plan.targets.insert(key.to_owned(), Some(id));
-    }
-
-    pub(super) fn unresolved(&self) -> usize {
-        self.stale
-            .union(&self.missing)
-            .filter(|key| !self.plan.targets.contains_key(*key))
-            .count()
-    }
-
-    fn reorder(&mut self, p: &store::Project) {
-        self.keys = self
-            .stale
-            .union(&self.missing)
-            .cloned()
-            .chain(
-                p.keys
-                    .iter()
-                    .filter(|k| !self.stale.contains(*k) && !self.missing.contains(*k))
-                    .cloned(),
-            )
-            .collect();
-    }
-}
-
-// A successful write must not be reported as failed if the following
-// read-only inspection cannot be completed.
-pub(super) fn recheck(db: &Path, project: &store::Project, files: &[PathBuf]) -> &'static str {
-    match Audit::inspect(db, project, files) {
-        Ok(audit) if audit.unresolved() == 0 && audit.complete => "repair36-checked",
-        Ok(audit) if audit.unresolved() == 0 && audit.plan.inputs.is_empty() => {
-            "repair36-registration"
-        }
-        _ => "repair36-incomplete",
-    }
-}
+use crate::services::operations::repair::CHANGED;
+pub(super) use crate::services::operations::repair::{Audit, recheck};
 
 fn describe(work: &Reference) -> String {
     let b = &work.bibliography;
@@ -296,7 +144,7 @@ impl LibraryView {
                 error: None,
             };
             if let Some(audit) = ready {
-                for key in audit.plan.targets.keys() {
+                for key in audit.plan().targets.keys() {
                     view.picked
                         .insert(key.clone(), label("record-match").into());
                 }
@@ -323,7 +171,7 @@ impl LibraryView {
                 .on_ok(|_, _, _| false)
                 .on_cancel(move |_, _, cx| {
                     guard.update(cx, |view, cx| {
-                        if view.audit.plan.targets.is_empty()
+                        if view.audit.plan().targets.is_empty()
                             || view.error == Some("repair-unsaved")
                         {
                             return true;
@@ -460,7 +308,7 @@ impl Panel {
             cx.notify();
             return;
         }
-        let change = store::Change::Repair(self.audit.plan.clone());
+        let change = store::Change::Repair(self.audit.plan().clone());
         let project = self.project.clone();
         let db = self.db.clone();
         self.busy = true;
@@ -500,7 +348,7 @@ impl Panel {
             "repair-issues" => self.audit.missing.contains(key) || self.audit.stale.contains(key),
             "manuscript-cited" => self.audit.sites.contains_key(key),
             "manuscript-unused" => self.audit.complete && self.audit.can_remove(key),
-            "repair-plan" => self.audit.plan.targets.contains_key(key),
+            "repair-plan" => self.audit.plan().targets.contains_key(key),
             _ => true,
         }
     }
@@ -508,7 +356,7 @@ impl Panel {
 
 impl Render for Panel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let plan = &self.audit.plan;
+        let plan = self.audit.plan();
         let blocked = self.busy || self.project.stage == store::Stage::Archived;
         let chosen = self.selected.is_some();
         let mut controls = h_flex().flex_wrap().gap_1();
@@ -663,7 +511,9 @@ impl Render for Panel {
                             .label(label("project-remove"))
                             .disabled(blocked)
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.audit.plan.targets.insert(remove.clone(), None);
+                                if !this.audit.remove(&this.project, &remove) {
+                                    return;
+                                }
                                 this.picked
                                     .insert(remove.clone(), label("project-remove").into());
                                 cx.notify();
@@ -678,7 +528,7 @@ impl Render for Panel {
                             .label(label("repair-reset"))
                             .disabled(blocked)
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.audit.plan.targets.remove(&clear);
+                                this.audit.clear(&clear);
                                 this.picked.remove(&clear);
                                 cx.notify();
                             })),
@@ -739,7 +589,7 @@ impl Render for Panel {
                 )
             })
             .when(!a.complete && !self.busy, |v| {
-                v.child(label(if a.plan.inputs.is_empty() {
+                v.child(label(if a.plan().inputs.is_empty() {
                     "repair-no-input"
                 } else {
                     "repair-partial"
@@ -819,30 +669,7 @@ impl LibraryView {
             cx.notify();
             return;
         }
-        let mut audit = Audit {
-            complete: true,
-            wildcard: true,
-            ..Audit::default()
-        };
-        audit.plan.inputs.push(source);
-        for (key, candidate) in entries {
-            if let Some(id) = candidate {
-                if !project
-                    .keys
-                    .iter()
-                    .zip(&project.ids)
-                    .any(|(k, n)| k == &key && *n == id)
-                {
-                    audit.plan.targets.insert(key.clone(), Some(id));
-                    if !project.keys.contains(&key) {
-                        audit.missing.insert(key);
-                    }
-                }
-            } else {
-                audit.missing.insert(key);
-            }
-        }
-        audit.reorder(&project);
+        let audit = Audit::from_record(&project, source, entries);
         self.open_audit(project, Some(audit), None, window, cx);
     }
 }
@@ -866,7 +693,7 @@ fn submission_repair_preserves_both_chapters_and_rejects_a_changed_input()
     assert_eq!(audit.unresolved(), 2);
     audit.choose("alias", ReferenceId(1));
     audit.choose("other", ReferenceId(2));
-    let review = store::preview(&db, p, store::Change::Repair(audit.plan))?;
+    let review = store::preview(&db, p, store::Change::Repair(audit.plan().clone()))?;
     assert_eq!(review.repair_inputs().as_deref(), Some(chapters.as_slice()));
     std::fs::write(&chapters[1], "changed")?;
     assert!(store::apply(&db, &review).is_err());

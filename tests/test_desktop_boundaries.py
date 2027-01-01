@@ -135,6 +135,16 @@ class DesktopBoundaries(unittest.TestCase):
         self.assertTrue({"network", "storage"}.issubset(targets))
         self.assertIn("reqwest", policy["selectors"]["network"]["external_crates"])
 
+    def test_manuscript_repair_does_not_scan_files_in_gpui(self):
+        view = (SRC / "ui/projects/repair.rs").read_text()
+        for blocked in (
+            "scan::check_project",
+            "store::fingerprint",
+            "Draft::preview_with",
+            ".targets.insert(",
+        ):
+            self.assertNotIn(blocked, view)
+
     def test_post_commit_work_survives_the_view(self):
         for source in (SRC / "ui").rglob("*.rs"):
             code = source.read_text().split("#[cfg(test)]\nmod tests")[0]
