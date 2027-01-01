@@ -2,6 +2,7 @@
 //! identifier can become part of the fixed provider endpoint.
 #[cfg(test)]
 mod tests;
+use super::Preview;
 use reference_application::identifiers::{doi as normalized_doi, pmid as normalized_pmid};
 use reference_import::Format;
 use reference_storage::transfer;
@@ -167,7 +168,7 @@ impl Lookup {
         Ok(())
     }
 
-    pub(super) fn fetch(&self, db: &Path, template: &str) -> Result<transfer::Preview> {
+    pub(super) fn fetch(&self, db: &Path, template: &str) -> Result<Preview> {
         self.preview(db, template, get)
     }
 
@@ -177,8 +178,11 @@ impl Lookup {
         db: &Path,
         template: &str,
         fetch: impl FnOnce(Url) -> Result<Vec<u8>>,
-    ) -> Result<transfer::Preview> {
+    ) -> Result<Preview> {
         let bytes = fetch(self.url()?)?;
+        if bytes.len() > MAX_BYTES {
+            return Err("lookup-invalid");
+        }
         self.validate(&bytes)?;
         transfer::preview_download(
             db,
@@ -187,6 +191,7 @@ impl Lookup {
             self.source(),
             template,
         )
+        .map(Preview)
         .map_err(|error| super::import_error(error, "import-read-error"))
     }
 }

@@ -455,12 +455,17 @@ name = "service-tests"
 paths = ["crates/reference-services/tests/**"]
 
 [[layers]]
-allow           = ["runtime", "domain"]
+allow = ["runtime", "domain"]
 dependency_mode = "opt-in"
-external_allow  = ["reference_runtime", "reference_domain", "tempfile"]
-external_mode   = "opt-in"
-name            = "runtime-tests"
-paths           = ["crates/reference-runtime/tests/**"]
+external_allow = [
+  "async_channel",
+  "reference_runtime",
+  "reference_domain",
+  "tempfile",
+]
+external_mode = "opt-in"
+name = "runtime-tests"
+paths = ["crates/reference-runtime/tests/**"]
 
 [[layers]]
 allow = ["qa"]

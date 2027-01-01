@@ -205,7 +205,7 @@ impl Request {
                 let options = config::library(db).map_err(|_| "preset-unavailable")?;
                 query
                     .fetch(db, &options.key_template)
-                    .map(|p| Reply::Preview(Arc::new(Preview(p))))
+                    .map(|p| Reply::Preview(Arc::new(p)))
             }
             Self::Preview {
                 file,

@@ -65,3 +65,26 @@ fn local_client_can_publish_and_detect_an_edit_before_writing()
     assert_eq!(std::fs::read(target)?, saved);
     Ok(())
 }
+
+#[test]
+fn injected_lookup_can_be_approved_and_saved_without_a_second_fetch()
+-> Result<(), Box<dyn std::error::Error>> {
+    use reference_runtime::services::imports::{Decisions, Lookup, Reply, Request};
+    use std::sync::{Arc, atomic::AtomicBool};
+    let dir = tempfile::tempdir()?;
+    let path = libraries::create(&dir.path().join("study.sqlite3"))?;
+    let lookup = Lookup::parse("123456").ok_or("invalid PMID")?;
+    let mut calls = 0;
+    let plan = Arc::new(lookup.preview(&path, "", |_| {
+        calls += 1;
+        Ok(b"PMID- 123456\nTI  - Public study\nDP  - 2024\nFAU - Doe, Jane\n".to_vec())
+    })?);
+    let actions = Decisions::defaults(&plan).snapshot();
+    let approved = Request::approved(plan, actions, Default::default(), false).ok_or("approval")?;
+    let (reply, committed) =
+        approved.submit(&path, &AtomicBool::new(false), async_channel::bounded(1).0);
+    assert!(matches!(reply?,Reply::Completed(summary) if summary.added==1));
+    assert!(committed);
+    assert_eq!(calls, 1);
+    Ok(())
+}

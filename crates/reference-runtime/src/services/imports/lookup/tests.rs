@@ -112,6 +112,10 @@ fn exactly_one_matching_record_is_required_before_comparing_the_library() -> Tes
             Err("lookup-invalid")
         ));
     }
+    assert!(matches!(
+        doi.preview(&db, "", |_| Ok(vec![b'x'; MAX_BYTES + 1])),
+        Err("lookup-invalid")
+    ));
     assert!(transfer::history(&db)?.is_empty());
     Ok(())
 }
@@ -128,22 +132,54 @@ fn fixed_responses_use_import_preview_and_only_explicit_confirmation_writes() ->
         Ok(RIS.as_bytes().to_vec())
     })?;
     assert!(transfer::history(&db)?.is_empty());
-    assert_eq!(plan.rows.len(), 1);
-    assert_eq!(plan.rows[0].status, transfer::Status::New);
-    let apply = transfer::apply(
+    assert_eq!(plan.rows().len(), 1);
+    assert_eq!(
+        plan.row(0).ok_or("missing DOI record")?.status,
+        transfer::Status::New
+    );
+    let request = super::super::Request::approved(
+        std::sync::Arc::new(plan),
+        vec![transfer::Action::Insert],
+        Default::default(),
+        false,
+    )
+    .ok_or("approval")?;
+    let reply = request.run(
         &db,
-        &plan,
-        &[transfer::Action::Insert],
         &std::sync::atomic::AtomicBool::new(false),
-        |_| {},
+        async_channel::bounded(1).0,
     )?;
-    assert_eq!(apply.added, 1);
+    assert!(matches!(reply,super::super::Reply::Completed(summary) if summary.added==1));
     let repeated = doi.preview(&db, "", |_| Ok(RIS.as_bytes().to_vec()))?;
-    assert_eq!(repeated.rows[0].status, transfer::Status::Existing);
+    assert_eq!(
+        repeated.row(0).ok_or("missing repeat")?.status,
+        transfer::Status::Existing
+    );
     let linked = pmid.preview(&db, "", |_| Ok(NBIB.as_bytes().to_vec()))?;
-    assert_eq!(linked.rows[0].record.work.pmid.as_deref(), Some("123456"));
-    assert!(linked.rows[0].existing.is_some());
-    assert!(!linked.rows[0].fill_blanks().is_empty());
+    assert_eq!(
+        linked
+            .row(0)
+            .ok_or("missing PMID record")?
+            .record
+            .work
+            .pmid
+            .as_deref(),
+        Some("123456")
+    );
+    assert!(
+        linked
+            .row(0)
+            .ok_or("missing PMID record")?
+            .existing
+            .is_some()
+    );
+    assert!(
+        !linked
+            .row(0)
+            .ok_or("missing PMID record")?
+            .fill_blanks()
+            .is_empty()
+    );
     assert_eq!(transfer::history(&db)?.len(), 1);
     Ok(())
 }
@@ -159,13 +195,29 @@ fn opt_in_live_lookup_checks_public_identifiers_only() -> Test {
     for input in ["10.1038/171737a0", "13054692"] {
         let request = Lookup::parse(input).ok_or("public example")?;
         let plan = request.fetch(&db, "")?;
-        assert_eq!(plan.rows.len(), 1);
-        assert_eq!(plan.rows[0].record.work.year, Some(1953));
+        assert_eq!(plan.rows().len(), 1);
         assert_eq!(
-            plan.rows[0].record.work.container_title.as_deref(),
+            plan.row(0).ok_or("missing DOI record")?.record.work.year,
+            Some(1953)
+        );
+        assert_eq!(
+            plan.row(0)
+                .ok_or("missing DOI record")?
+                .record
+                .work
+                .container_title
+                .as_deref(),
             Some("Nature")
         );
-        assert_eq!(plan.rows[0].record.work.authors.len(), 2);
+        assert_eq!(
+            plan.row(0)
+                .ok_or("missing DOI record")?
+                .record
+                .work
+                .authors
+                .len(),
+            2
+        );
     }
     assert!(transfer::history(&db)?.is_empty());
     Ok(())
