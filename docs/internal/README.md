@@ -112,7 +112,7 @@ Scrinium Bib は Word や Writer で保存した原稿を読み取り，仮引�
 | 機能 | 設計と評価 |
 | --- | --- |
 | 文献管理 | [書誌項目と文献タイプの比較](scrinium-metadata-ja.md) · [実装計画](scrinium-plan-ja.md) · [統合試験と 10 万件の計測](library-results-ja.md) |
-| 出力スタイル | [競合調査と実装計画](scrinium-style-plan-ja.md)（[HTML 版](scrinium-style-plan-ja.html)） · [整形時間とメモリの計測](style-performance-ja.md) |
+| 出力スタイル | [競合調査と実装計画](scrinium-style-plan-ja.md)（[6 書式の比較](scrinium-style-plan-ja.md#出力スタイルの比較と実装計画)） · [整形時間とメモリの計測](style-performance-ja.md) |
 
 ### 初期の要求と試験記録
 

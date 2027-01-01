@@ -47,6 +47,108 @@ EndNote では [ライブラリでの選択と Word 文書の選択](https://rs.
 
 この 6 系統を初版の**検証対象候補**とする。全誌の最新投稿規定への準拠を意味しない。比較には [CSL スタイル集の固定版](https://github.com/citation-style-language/styles/tree/5719b8d1fc6028ed6e0fc667a2415928d58fd531)，[citeproc-js](https://citeproc-js.readthedocs.io/en/latest/running.html)（npm citeproc 2.5.0）と [Pandoc](https://pandoc.org/MANUAL.html#citation-rendering) 3.1.11.1 の `--citeproc` を使った。両方ともローカルで処理した。6 系統とも書式を定義した独立スタイルを直接指定した。Scrinium Bib や競合製品本体での出力ではない。
 
+### 出力スタイルの比較と実装計画
+
+旧 HTML 版で左右に並べていた 6 書式の表示例を，書式別にまとめた。英文論文は上記の架空の 1 件。和文の合成文献は A と B を同時に引用し，C を引用した後に A を再引用した。句読点の重なりを含めて整形結果を残す。
+
+書式とロケールの出典は [Citation Style Language](https://citationstyles.org/)（[CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/)）。
+
+#### NLM / Vancouver　引用順
+
+| 英文 | A＋B | C | A 再引用 |
+| --- | --- | --- | --- |
+| (1) | (1,2) | (3) | (1) |
+
+英文の文献表
+
+1. Rowan M, Finch O, Marlow I, Vale T, Linden A, Wren J, et al. Indexing field notes in a simulated lunar archive. J Fict Arch. 2024 Apr 15;8:142–9. doi:10.0000/example.2024.001 PubMed PMID: 00000000.
+
+和文の文献表
+
+1. 山田太郎. うつ症状の回答パターンと尺度得点. 試験用雑誌. 2024.
+2. 山田太郎. PHQ-9 と HAM-D の一致度と κ. 試験用雑誌. 2024.
+3. 試験用研究班. 試験用の評価方法報告書. 2025.
+
+#### APA　第 7 版
+
+| 英文 | A＋B | C | A 再引用 |
+| --- | --- | --- | --- |
+| (Rowan et al., 2024) | (山田, 2024b, 2024a) | (試験用研究班, 2025) | (山田, 2024b) |
+
+英文の文献表
+
+Rowan, M., Finch, O., Marlow, I., Vale, T., Linden, A., Wren, J., Hale, C., Aster, E., Reed, N., & Bell, F. (2024). Indexing field notes in a simulated lunar archive. *Journal of Fictional Archives*, *8*, 142–149. https://doi.org/10.0000/example.2024.001
+
+和文の文献表
+
+- 山田太郎. (2024a). PHQ-9 と HAM-D の一致度と κ. *試験用雑誌*.
+- 山田太郎. (2024b). うつ症状の回答パターンと尺度得点. *試験用雑誌*.
+- 試験用研究班. (2025). *試験用の評価方法報告書*.
+
+#### AMA　第 11 版
+
+| 英文 | A＋B | C | A 再引用 |
+| --- | --- | --- | --- |
+| <sup>1</sup> | <sup>1,2</sup> | <sup>3</sup> | <sup>1</sup> |
+
+英文の文献表
+
+1. Rowan M, Finch O, Marlow I, et al. Indexing field notes in a simulated lunar archive. *J Fict Arch*. 2024;8:142-149. doi:10.0000/example.2024.001
+
+和文の文献表
+
+1. 山田太郎. うつ症状の回答パターンと尺度得点. 試験用雑誌. Published online 2024.
+2. 山田太郎. PHQ-9 と HAM-D の一致度と κ. 試験用雑誌. Published online 2024.
+3. 試験用研究班. 試験用の評価方法報告書. 2025.
+
+#### Nature
+
+| 英文 | A＋B | C | A 再引用 |
+| --- | --- | --- | --- |
+| <sup>1</sup> | <sup>1,2</sup> | <sup>3</sup> | <sup>1</sup> |
+
+英文の文献表
+
+1. Rowan, M. *et al.* Indexing field notes in a simulated lunar archive. *J Fict Arch* **8**, 142–149 (2024).
+
+和文の文献表
+
+1. 山田太郎. うつ症状の回答パターンと尺度得点. 試験用雑誌 (2024).
+2. 山田太郎. PHQ-9 と HAM-D の一致度と κ. 試験用雑誌 (2024).
+3. 試験用研究班. 試験用の評価方法報告書. (2025).
+
+#### SIST02　日本語
+
+| 英文 | A＋B | C | A 再引用 |
+| --- | --- | --- | --- |
+| (1) | (1, 2) | (3) | (1) |
+
+英文の文献表
+
+(1) Rowan, Mira, Finch, Owen, Marlow, Iris, Vale, Theo, Linden, Ada, Wren, Jules, Hale, Clara, Aster, Evan, Reed, Nina, Bell, Felix. Indexing field notes in a simulated lunar archive. Journal of Fictional Archives. 2024, 巻 8, ページ. 142–149.
+
+和文の文献表
+
+- (1) 山田太郎. うつ症状の回答パターンと尺度得点. 試験用雑誌. 2024.
+- (2) 山田太郎. PHQ-9 と HAM-D の一致度と κ. 試験用雑誌. 2024.
+- (3) 試験用研究班. 試験用の評価方法報告書. 2025.
+
+#### Elsevier　番号順・論文名あり
+
+| 英文 | A＋B | C | A 再引用 |
+| --- | --- | --- | --- |
+| [1] | [1,2] | [3] | [1] |
+
+英文の文献表
+
+[1] M. Rowan, O. Finch, I. Marlow, T. Vale, A. Linden, J. Wren, C. Hale, E. Aster, N. Reed, F. Bell, Indexing field notes in a simulated lunar archive., J Fict Arch 8 (2024) 142–149. https://doi.org/10.0000/example.2024.001.
+
+和文の文献表
+
+- [1] 山田太郎, うつ症状の回答パターンと尺度得点, 試験用雑誌 (2024).
+- [2] 山田太郎, PHQ-9 と HAM-D の一致度と κ, 試験用雑誌 (2024).
+- [3] 試験用研究班, 試験用の評価方法報告書, 2025.
+
 ### 試験で判明した注意点
 
 - **親が必要な書式がある。** たとえば [Vancouver - NLM](https://github.com/citation-style-language/styles/blob/5719b8d1fc6028ed6e0fc667a2415928d58fd531/dependent/vancouver-nlm.csl) は，本文と文献表の整形規則を親の `nlm-citation-sequence` に委ねている。親がなければ必要な名前と ID を示す。参考文献の ISSN は掲載誌の検索に使い，原稿の投稿先を自動で決める根拠にはしない。
@@ -112,7 +214,9 @@ EndNote では [ライブラリでの選択と Word 文書の選択](https://rs.
 
 実装時は `mise run QA-full` と `mise run library:check` を通す。同梱可能とするスタイルは処理系の版と試験の合否を明記し，検証していない外部 CSL はプレビュー可能でも同じ保証を付けない。
 
-## 7　第 2 段階と第 3 段階
+## 7　その次に実装するもの
+
+### 第 2 段階と第 3 段階
 
 [出力スタイルの検索と編集の手引き](../style-editing-ja.md)に，実装した操作と対応範囲をまとめた。以下に当初の計画を残す。
 
