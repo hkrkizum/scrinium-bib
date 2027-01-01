@@ -1,3 +1,4 @@
+use ../read.nu [read-text]
 use std/assert
 
 # ATX headings and inline links used by the manuals, including images.
@@ -43,12 +44,10 @@ def scan [source: string]: nothing -> record {
     {headings: $headings, links: $links}
 }
 
-def check-link [
-    file: path
-    link: record
-    root: path
-    pages: record
-]: nothing -> nothing {
+def check-link [origin: record, link: record]: nothing -> nothing {
+    let file = $origin.file
+    let root = $origin.root
+    let pages = $origin.pages
     let context = $"($file):($link.line): ($link.ref)"
     let parts = $link.ref | split row '#' --number 2
     let relative = $parts | first | split row '?' | first | url decode
@@ -63,16 +62,20 @@ def check-link [
     if ($parts | length) == 2 {
         let fragment = $parts | last | url decode
         if $fragment != "" and ($target | str ends-with '.md') {
-            let page = $pages | get --optional $target | default { scan (open --raw $target) }
+            let page = $pages | get --optional $target | default { scan (read-text $target) }
             if $fragment not-in $page.headings { error make --unspanned $"Unknown heading: ($context)" }
         } else if $fragment =~ '^L\d+$' {
             let number = $fragment | str substring 1.. | into int
-            if $number < 1 or $number > (open --raw $target | lines | length) {
+            if $number < 1 or $number > (read-text $target | lines | length) {
                 error make --unspanned $"Source line outside file: ($context)"
             }
         }
     }
-    if ($target | str ends-with '.png') and (open --raw $target | first 8) != 0x[89 50 4e 47 0d 0a 1a 0a] {
+    if ($target | str ends-with '.png') and (try {
+        open --raw $target | first 8
+    } catch {|err|
+        error make $err.raw
+    }) != 0x[89 50 4e 47 0d 0a 1a 0a] {
         error make --unspanned $"Invalid PNG signature: ($context)"
     }
 }
@@ -85,11 +88,11 @@ def quarto [source: string]: nothing -> record {
 }
 
 def check-example []: nothing -> nothing {
-    let guide = open --raw docs/getting-started-ja.md
-    let bib = open --raw examples/getting-started/forest.bib
-    let draft = open --raw examples/getting-started/forest.qmd
+    let guide = read-text docs/getting-started-ja.md
+    let bib = read-text examples/getting-started/forest.bib
+    let draft = read-text examples/getting-started/forest.qmd
     assert (
-        '../examples/getting-started/forest.bib' in (open --raw docs/installation-ja.md)
+        '../examples/getting-started/forest.bib' in (read-text docs/installation-ja.md)
     )
     assert ('../examples/getting-started/forest.bib' in $guide)
     assert ('../examples/getting-started/forest.qmd' in $guide)
@@ -107,7 +110,7 @@ def check-example []: nothing -> nothing {
     let sample = $guide | parse --regex ('\[\[cite:(?<id>' + $id + ')--\x{9752}\x{6728}2024\]\]') | first
     assert (($sentence | str replace $marker $"[@($sample.id)]") in $guide)
 
-    let examples = open --raw docs/writing-ja.md | parse --regex '(?s)\x60{3}markdown\n(?<example>.*?)\n\x60{3}'
+    let examples = read-text docs/writing-ja.md | parse --regex '(?s)\x60{3}markdown\n(?<example>.*?)\n\x60{3}'
     let labeled = $examples | where example =~ 'scrinium\.lua'
     assert equal ($labeled | length) 1
     let block = quarto ($labeled | first | get example)
@@ -121,7 +124,7 @@ def check-example []: nothing -> nothing {
 
 def main []: nothing -> nothing {
     let root = $env.FILE_PWD | path dirname --num-levels 2
-    cd $root
+    try { cd $root } catch {|err| error make $err.raw }
     let demo = scan "## PDF / Notes\n~~~md\n## Example\n[demo](removed.md)\n~~~\n\u{60}[demo](gone.md)\u{60} [read](#pdf--notes) ![view](view.png)\n[site](https://example.com)\n## PDF / Notes\n"
     assert equal $demo.headings [pdf--notes pdf--notes-1]
     assert equal $demo.links [
@@ -129,13 +132,13 @@ def main []: nothing -> nothing {
         {line: 6, ref: "view.png"}
     ]
     for item in [AGENTS.md docs/performance-ja.md] {
-        let text = open --raw $item
+        let text = read-text $item
         for term in [perf:manuscripts perf:standard perf:weekly PERF_RESULT baselines.json] {
             assert ($term in $text) $"Missing ($term) in ($item)"
         }
     }
     for item in [README.md docs/README.md docs/development-ja.md] {
-        assert ('performance-ja.md' in (open --raw $item)) $"Missing performance link in ($item)"
+        assert ('performance-ja.md' in (read-text $item)) $"Missing performance link in ($item)"
     }
     assert error { quarto "---\nformat: html\n" }
     assert error { quarto "text\n---\nformat: html\n---\nbody" }
@@ -147,10 +150,10 @@ def main []: nothing -> nothing {
         ...(glob experiments/**/README.md)
     ]
     let pages = $files | path expand | reduce --fold {} {|file, index|
-        $index | insert $file (scan (open --raw $file))
+        $index | insert $file (scan (read-text $file))
     }
     let count = $pages | items {|file, page|
-        for link in $page.links { check-link $file $link $root $pages }
+        for link in $page.links { check-link {file: $file, root: $root, pages: $pages} $link }
         $page.links | length
     } | math sum
     print $"Documentation: ($files | length) files, ($count) links, tutorial and labeled citations passed."

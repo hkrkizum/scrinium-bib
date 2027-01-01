@@ -1,9 +1,10 @@
+use ../read.nu [read-text read-config]
 use std/assert
 const GUI = 'crates/scrinium-bib'
 const RUNTIME = 'crates/reference-runtime'
 
 def direct [name: string, --required]: nothing -> list<any> {
-    let package = open $"crates/($name)/Cargo.toml"
+    let package = read-config $"crates/($name)/Cargo.toml"
     let platform = $package.target? | default {} | values
     [$package ...$platform] | each {|section|
         $section.dependencies? | default {} | transpose name spec | each {|row|
@@ -20,7 +21,7 @@ def direct [name: string, --required]: nothing -> list<any> {
 }
 
 def model-build []: nothing -> nothing {
-    let package = open ($GUI | path join Cargo.toml)
+    let package = read-config ($GUI | path join Cargo.toml)
     assert equal $package.lib.path 'src/domain/mod.rs'
     assert equal (direct scrinium-bib --required) [reference-domain]
     for module in [form selection pagination picks] {
@@ -81,7 +82,7 @@ def cargo-boundaries []: nothing -> nothing {
 
 def bylaw-model []: nothing -> nothing {
     for file in [bylaw.toml bylaw-desktop.toml] {
-        let cfg = open $file
+        let cfg = read-config $file
         assert equal $cfg.analysis.manifest_path ($GUI | path join Cargo.toml)
         assert equal $cfg.analysis.incomplete deny
         assert ('no-cycles' in $cfg.rule.kind)
@@ -107,7 +108,7 @@ def modules [selectors: record, name: string]: nothing -> list<any> {
 }
 
 def bylaw-runtime []: nothing -> nothing {
-    let cfg = open bylaw-runtime.toml
+    let cfg = read-config bylaw-runtime.toml
     assert equal $cfg.analysis.manifest_path ($RUNTIME | path join Cargo.toml)
     assert equal $cfg.analysis.target_kinds [library]
     assert equal $cfg.analysis.incomplete deny
@@ -140,7 +141,7 @@ def only []: list<any> -> record {
 }
 
 def bylaw-desktop []: nothing -> nothing {
-    let cfg = open bylaw-desktop.toml
+    let cfg = read-config bylaw-desktop.toml
     let rules = $cfg.rule | group-by id
     let targets = ($rules.all-screens-use-services | only).to
     assert ('network' in $targets and 'storage' in $targets)
@@ -163,8 +164,8 @@ def bylaw-desktop []: nothing -> nothing {
 
 # Acyclicity and unknown targets are checked by qa-tool on every layer.
 def layers []: nothing -> nothing {
-    let app = (open ($GUI | path join mille.toml)).layers | group-by name
-    let runtime = (open ($RUNTIME | path join mille.toml)).layers
+    let app = (read-config ($GUI | path join mille.toml)).layers | group-by name
+    let runtime = (read-config ($RUNTIME | path join mille.toml)).layers
     let domain = $app.desktop-domain | only
     assert equal $domain.external_allow [reference_domain]
     assert equal $domain.allow []
@@ -214,7 +215,7 @@ def layers []: nothing -> nothing {
 # Negative dependency checks cannot establish anything about a blank file.
 def source-text [path: path]: nothing -> string {
     let source = try {
-        open --raw $path
+        read-text $path
     } catch {|err| error make --unspanned $"Cannot inspect ($path): ($err.msg)" }
     assert ($source | str trim | is-not-empty) $"Empty source: ($path)"
     $source
@@ -271,7 +272,7 @@ def ui-boundaries []: nothing -> nothing {
 }
 
 def commands []: nothing -> nothing {
-    let tasks = (open mise.toml).tasks
+    let tasks = (read-config mise.toml).tasks
     let verify = $tasks.library:verify-model.run
     assert ('library:verify-model' not-in $tasks.library:check.depends)
     for item in [

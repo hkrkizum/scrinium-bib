@@ -1,8 +1,11 @@
 # Compare actual registered commands and discovered suites, not just names in a policy.
-export def check-suites [paths: list<string>, tasks: record, policy: record]: nothing -> nothing {
-    let root = (open Cargo.toml).workspace.members | each {|dir| $"($dir)/Cargo.toml" }
-    let commands = $policy.check | where scope in [fast full] | each {|row|
-        $tasks | get $row.task | get -o run | default []
+export def check-suites [paths: list<string>, config: record]: nothing -> nothing {
+    let manifest = try { open Cargo.toml } catch {|err| error make $err.raw }
+    let root = $manifest.workspace.members | each {|dir| $"($dir)/Cargo.toml" }
+    let commands = $config.policy.check | where scope in [fast full] | each {|row|
+        let command = $config.tasks | get -o $row.task
+        if $command == null {error make --unspanned $"Missing task ($row.task)"}
+        $command.run? | default []
     } | flatten | str join (char nl)
     let manifests = $paths | where $it ends-with '/Cargo.toml'
     for path in $root {
@@ -13,10 +16,12 @@ export def check-suites [paths: list<string>, tasks: record, policy: record]: no
     for path in ($manifests | where $it not-in $root) {
         if not ($direct | any {|line| $path in $line }) { error make --unspanned $"Unregistered manifest ($path)" }
     }
-    let called = [
-        ...(open --raw scripts/qa/architecture.nu | lines)
-        ...(open --raw tests/distribution/test-dist.nu | lines)
-    ] | str join (char nl)
+    let called = try {
+        [
+            ...(open --raw scripts/qa/architecture.nu | lines)
+            ...(open --raw tests/distribution/test-dist.nu | lines)
+        ] | str join (char nl)
+    } catch {|err| error make $err.raw }
     for path in $paths {
         if $path =~ '^tests/(.*/)?test[^/]*\.nu$|^(tests/|crates/[^/]+/tests/|crates/reference-runtime/test_).*\.py$' and $path not-in $commands and $path not-in $called {
             error make --unspanned $"Unregistered suite ($path)"

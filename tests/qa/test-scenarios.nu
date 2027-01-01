@@ -1,3 +1,4 @@
+use ../read.nu [read-text read-config]
 # Keep the order of the recorded workflow independent from the driver's output.
 use std/assert
 
@@ -23,12 +24,12 @@ def check [rows: list<any>, source: string]: nothing -> nothing {
 }
 
 def main []: nothing -> nothing {
-    let rows = (open tests/qa/scenarios.toml).scenario
-    let source = open --raw crates/scrinium-e2e/src/scenarios.rs
+    let rows = (read-config tests/qa/scenarios.toml).scenario
+    let source = read-text crates/scrinium-e2e/src/scenarios.rs
     check $rows $source
     for bad in [
         ($rows | drop)
-        ($rows | append $rows.0)
+        ($rows | append ($rows | first))
         ($rows | update 0.owner 'legacy')
     ] {
         assert error { check $bad $source }

@@ -1,10 +1,11 @@
+use ../read.nu [read-text read-config]
 # Keep the Nix input closure small, even when Git cannot consume SHA-256 repositories.
 use std/assert
 
 def main []: nothing -> nothing {
-    let bootstrap = open --raw scripts/dev.nu
-    let watch = open --raw .envrc
-    let flake = open --raw flake.nix
+    let bootstrap = read-text scripts/dev.nu
+    let watch = read-text .envrc
+    let flake = read-text flake.nix
     for path in [scripts/dev/check-setup.nu scripts/dev/welcome.nu] {
         assert (($path | path type) == file)
         for text in [$bootstrap $watch $flake] {
@@ -26,7 +27,7 @@ def main []: nothing -> nothing {
         assert (($path | path type) == file)
     }
     assert (
-        (open dist-workspace.toml | to json)
+        (read-config dist-workspace.toml | to json)
         | str contains 'scripts/release/dist.nu'
     )
 }

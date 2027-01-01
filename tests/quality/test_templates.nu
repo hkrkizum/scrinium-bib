@@ -1,22 +1,31 @@
+use ../read.nu [read-text read-config]
 use std/assert
 use ../../experiments/db51/run.nu prepare-db
 use ../../experiments/pdf51/run.nu prepare-pdf
 
 def verify [work: path, root: path]: nothing -> nothing {
-    cd $work
+    try { cd $work } catch {|err| error make $err.raw }
     let db = $work | path join db
     let pdf = $work | path join pdf
     prepare-db $db
     prepare-pdf $pdf
-    assert equal (open db/Cargo.toml).package.name research-db
-    assert equal (open --raw db/src/main.rs) (open --raw ($root | path join experiments/db51/probe.rs.in))
-    assert equal (open --raw pdf/src/probe.rs) (open --raw ($root | path join experiments/pdf51/probe.rs.in))
-    assert equal (open --raw pdf/Cargo.lock) (open --raw ($root | path join crates/reference-pdf/Cargo.lock))
-    assert ('include!("probe.rs");' in (open --raw pdf/src/tests.rs))
+    assert equal (read-config db/Cargo.toml).package.name research-db
+    assert equal (read-text db/src/main.rs) (read-text ($root | path join experiments/db51/probe.rs.in))
+    assert equal (read-text pdf/src/probe.rs) (read-text ($root | path join experiments/pdf51/probe.rs.in))
+    assert equal (read-text pdf/Cargo.lock) (read-text ($root | path join crates/reference-pdf/Cargo.lock))
+    assert ('include!("probe.rs");' in (read-text pdf/src/tests.rs))
+    check-templates $root
+    compile-atlas $root
+}
+
+def check-templates [root: path]: nothing -> nothing {
     for template in (glob ($root | path join 'experiments/*/probe.rs.in')) {
         let result = rustfmt --edition 2024 --emit stdout $template | complete
         assert equal $result.exit_code 0 $"Cannot parse ($template): ($result.stderr)"
     }
+}
+
+def compile-atlas [root: path]: nothing -> nothing {
     let domain = $root | path join crates/reference-domain/src/lib.rs
     let atlas = $root | path join experiments/atlas57/probe.rs.in
     rustc --edition=2024 --crate-name reference_domain --crate-type rlib -Funsafe_code $domain

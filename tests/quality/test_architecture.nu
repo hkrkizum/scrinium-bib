@@ -1,11 +1,12 @@
+use ../read.nu [read-config]
 use std/assert
 use ../../scripts/qa/architecture.nu [workspaces bylaw-config analyze]
 
-def policy [cfg: record, id: string, scope: string]: nothing -> nothing {
-    let rows = $cfg.check | where id == $id
+def policy [cfg: record, expected: record]: nothing -> nothing {
+    let rows = $cfg.check | where id == $expected.id
     assert equal ($rows | length) 1
     let check = $rows | first
-    assert equal $check.scope $scope
+    assert equal $check.scope $expected.scope
     assert equal $check.status active
 }
 
@@ -16,7 +17,11 @@ def headless []: nothing -> nothing {
     } | sort
     assert equal ($groups.packages | flatten | sort) $expected
     for group in $groups {
-        let config = bylaw-config $group | to toml | from toml
+        let config = try {
+            bylaw-config $group | to toml | from toml
+        } catch {|err|
+            error make $err.raw
+        }
         assert equal $config.analysis.incomplete deny
         assert equal $config.analysis.target_kinds [library binary]
         assert equal $config.analysis.packages $group.packages
@@ -53,7 +58,7 @@ def manifests [tasks: record]: nothing -> nothing {
         pdf-compare
         inference-compare
     ] {
-        let package = open $"crates/($name)/Cargo.toml"
+        let package = read-config $"crates/($name)/Cargo.toml"
         assert ('workspace' in $package)
         assert equal $package.package.name $name
     }
@@ -68,7 +73,7 @@ def manifests [tasks: record]: nothing -> nothing {
         | flatten
         | where {|cmd| $cmd | str starts-with $pair.command }
         for path in $paths {
-            if 'workspace' in (open $path) {
+            if 'workspace' in (read-config $path) {
                 assert ($commands | any {|cmd| $path in $cmd }) $path
             }
         }
@@ -81,7 +86,7 @@ def manifests [tasks: record]: nothing -> nothing {
             ($cmd | str starts-with 'cargo nextest run --locked') and $path in $cmd
         }) $path
     }
-    let desktop = open crates/scrinium-bib/Cargo.toml
+    let desktop = read-config crates/scrinium-bib/Cargo.toml
     assert equal $desktop.package.default-run scrinium-bib
     assert ('library' in $desktop.features.default)
     assert ('word' not-in $desktop.features)
@@ -124,7 +129,7 @@ def registry []: nothing -> nothing {
     assert (patched zbus '5.19.3')
     assert not (patched zbus '6.11.99')
     assert (patched zbus '6.12.0')
-    let packages = open --raw crates/scrinium-bib/Cargo.lock | from toml | get package
+    let packages = read-config crates/scrinium-bib/Cargo.lock | get package
     for row in ($packages | where name in [zbus zvariant zgvariant]) {
         assert equal $row.source 'registry+https://github.com/rust-lang/crates.io-index'
         assert ($row.checksum | is-not-empty)
@@ -134,14 +139,14 @@ def registry []: nothing -> nothing {
 
 def main []: nothing -> nothing {
     headless
-    let tasks = (open mise.toml).tasks
+    let tasks = (read-config mise.toml).tasks
     manifests $tasks
     registry
-    let cfg = open qa/policy.toml
-    policy $cfg 'lint:rust-policy' fast
-    policy $cfg 'lint:bylaw' full
-    policy $cfg 'runtime:check' full
-    policy $cfg 'clippy:core' fast
+    let cfg = read-config qa/policy.toml
+    policy $cfg {id: 'lint:rust-policy', scope: fast}
+    policy $cfg {id: 'lint:bylaw', scope: full}
+    policy $cfg {id: 'runtime:check', scope: full}
+    policy $cfg {id: 'clippy:core', scope: fast}
     assert equal $tasks.lint:rust-policy.run 'nu --no-config-file scripts/qa/architecture.nu fast'
     assert equal $tasks.lint:bylaw.run 'nu --no-config-file scripts/qa/architecture.nu bylaw'
     print "Rust scope, tools and analysis contracts verified"
