@@ -43,7 +43,7 @@ mise run qa:full
 | fast | `lint:actions` | linux | GitHub Actions の構文 |
 | fast | `lint:dist` | linux | 版同期，ライセンス，配布計画 |
 | fast | `lint:nix` | linux | Nix 式 |
-| fast | `lint:nu` | linux | Nu スクリプト |
+| fast | `lint:nu` | linux | `nu-lint check --format compact` の全診断を表示し，警告またはエラーが1件でもあれば失敗します。助言だけなら通ります。 |
 | fast | `lint:python` | linux | 実験を含む Ruff |
 | fast | `lint:toml` | linux | TOML |
 | fast | `lint:yaml` | linux | YAML |

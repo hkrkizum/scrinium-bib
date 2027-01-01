@@ -399,11 +399,7 @@ run  = "cargo clippy --locked --workspace --all-targets -- -D warnings"
 
 [tasks."lint:nu"]
 hide = true
-run = [
-  "nu-lint check scripts",
-  "nu-lint check tests",
-  "nu-lint check experiments",
-]
+run  = "nu --no-config-file scripts/qa/lint-nu.nu scripts tests experiments"
 
 [tasks."lint:toml"]
 env  = { RUST_LOG = "WARN" }
@@ -555,6 +551,7 @@ run = [
   "nu --no-config-file tests/ci/test_scope.nu",
   "nu --no-config-file tests/qa/test-external.nu",
   "nu --no-config-file tests/qa/test-isolation.nu",
+  "nu --no-config-file tests/qa/test-nu-lint.nu",
   "nu --no-config-file tests/qa/test-plan.nu",
   "nu --no-config-file tests/qa/test-registration.nu",
   "nu --no-config-file tests/qa/test-scenarios.nu",
