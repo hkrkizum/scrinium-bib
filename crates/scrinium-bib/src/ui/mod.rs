@@ -102,45 +102,73 @@ impl TextField {
     }
 }
 
+enum AuthorInputs {
+    Person(TextField, TextField),
+    Group(TextField),
+}
+
 struct AuthorFields {
-    saved: bool,
-    organization: bool,
-    family: TextField,
-    given: TextField,
-    group: TextField,
+    draft: form::AuthorDraft,
+    inputs: Option<AuthorInputs>,
 }
 
 impl AuthorFields {
-    fn new(author: Option<Author>, window: &mut Window, cx: &mut Context<LibraryView>) -> Self {
-        let saved = author.is_some();
-        let organization = matches!(author, Some(Author::Organization(_)));
-        let (family, given, group) = match author {
-            Some(Author::Person { family, given }) => (family, given, String::new()),
-            Some(Author::Organization(name)) => (String::new(), String::new(), name),
-            None => Default::default(),
-        };
+    fn new(author: Option<Author>) -> Self {
         Self {
-            organization,
-            saved,
-            family: TextField::new("family", family, window, cx),
-            given: TextField::new("given", given, window, cx),
-            group: TextField::new("organization", group, window, cx),
+            draft: author.into(),
+            inputs: None,
         }
     }
 
+    fn open(&mut self, window: &mut Window, cx: &mut Context<LibraryView>) {
+        use std::mem::take;
+        let draft = &mut self.draft;
+        self.inputs.get_or_insert_with(|| {
+            if draft.organization {
+                AuthorInputs::Group(TextField::new(
+                    "organization",
+                    take(&mut draft.group),
+                    window,
+                    cx,
+                ))
+            } else {
+                AuthorInputs::Person(
+                    TextField::new("family", take(&mut draft.family), window, cx),
+                    TextField::new("given", take(&mut draft.given), window, cx),
+                )
+            }
+        });
+    }
+
+    fn snapshot(&self, cx: &App) -> form::AuthorDraft {
+        let mut draft = self.draft.clone();
+        match &self.inputs {
+            Some(AuthorInputs::Person(family, given)) => {
+                draft.family = family.value(cx);
+                draft.given = given.value(cx);
+            }
+            Some(AuthorInputs::Group(group)) => draft.group = group.value(cx),
+            None => {}
+        }
+        draft
+    }
+
+    fn close(&mut self, cx: &App) {
+        self.draft = self.snapshot(cx);
+        self.inputs = None;
+    }
+
     fn author(&self, cx: &App) -> Result<Option<Author>, FormError> {
-        let family = self.family.value(cx);
-        let given = self.given.value(cx);
-        let group = self.group.value(cx);
-        let (author, hidden) = if self.organization {
-            (
-                Author::Organization(group),
-                !family.trim().is_empty() || !given.trim().is_empty(),
-            )
-        } else {
-            (Author::Person { family, given }, !group.trim().is_empty())
-        };
-        form::checked_author(author, self.saved || hidden)
+        self.snapshot(cx).checked()
+    }
+
+    fn composing(&self, cx: &App) -> bool {
+        let active = |field: &TextField| field.input.read(cx).is_composing();
+        match &self.inputs {
+            Some(AuthorInputs::Person(family, given)) => active(family) || active(given),
+            Some(AuthorInputs::Group(group)) => active(group),
+            None => false,
+        }
     }
 }
 
@@ -170,13 +198,17 @@ impl Editor {
         cx: &mut Context<LibraryView>,
     ) -> Self {
         let kind = draft.kind.unwrap_or(ReferenceKind::JournalArticle);
+        let mut collapsed = std::collections::HashSet::new();
+        if draft.authors.len() >= 10 {
+            collapsed.insert(inspector::Section::Authors);
+        }
         let authors = if draft.authors.is_empty() {
-            vec![AuthorFields::new(None, window, cx)]
+            vec![AuthorFields::new(None)]
         } else {
             draft
                 .authors
                 .into_iter()
-                .map(|author| AuthorFields::new(Some(author), window, cx))
+                .map(|author| AuthorFields::new(Some(author)))
                 .collect()
         };
         Self {
@@ -187,7 +219,7 @@ impl Editor {
             key: TextField::new("key-auto", draft.key, window, cx),
             year: TextField::new("2024", draft.year, window, cx),
             authors,
-            collapsed: Default::default(),
+            collapsed,
             container: TextField::new("", draft.container_title, window, cx),
             doi: TextField::new("10.1234/example", draft.doi, window, cx),
             pmid: TextField::new("12345678", draft.pmid, window, cx),
@@ -204,6 +236,25 @@ impl Editor {
             }),
             message: None,
             saving: false,
+        }
+    }
+
+    fn sync_author_inputs(&mut self, window: &mut Window, cx: &mut Context<LibraryView>) {
+        let closed = self.collapsed.contains(&inspector::Section::Authors);
+        // All rows follow the same section. Avoid scanning on every frame.
+        if self
+            .authors
+            .first()
+            .is_none_or(|row| row.inputs.is_none() == closed)
+        {
+            return;
+        }
+        for row in &mut self.authors {
+            if closed {
+                row.close(cx);
+            } else {
+                row.open(window, cx);
+            }
         }
     }
 
@@ -272,11 +323,7 @@ impl Editor {
         .any(composing)
             || self.abstract_text.read(cx).is_composing()
             || self.metadata.composing(cx)
-            || self.authors.iter().any(|row| {
-                [&row.family, &row.given, &row.group]
-                    .into_iter()
-                    .any(composing)
-            })
+            || self.authors.iter().any(|row| row.composing(cx))
     }
 }
 

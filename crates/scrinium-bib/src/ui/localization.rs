@@ -1,5 +1,5 @@
 //! Apply locale changes to the live controls without resetting their input.
-use crate::ui::{Editor, LibraryView, i18n::Language, label};
+use crate::ui::{AuthorInputs, Editor, LibraryView, i18n::Language, label};
 impl Language {
     pub(crate) fn install(self) {
         self.activate();
@@ -22,9 +22,14 @@ impl Editor {
         hint(&self.title, "title-hint");
         hint(&self.key, "key-auto");
         for author in &self.authors {
-            hint(&author.family, "family");
-            hint(&author.given, "given");
-            hint(&author.group, "organization");
+            match &author.inputs {
+                Some(AuthorInputs::Person(family, given)) => {
+                    hint(family, "family");
+                    hint(given, "given");
+                }
+                Some(AuthorInputs::Group(group)) => hint(group, "organization"),
+                None => {}
+            }
         }
         self.abstract_text.update(cx, |input, cx| {
             input.set_placeholder(label("abstract-hint"), window, cx)

@@ -25,7 +25,7 @@ use gpui_kit::{
 use reference_application::PdfFilter;
 
 use crate::ui::{
-    AuthorFields, Editor, LibraryView, TextField,
+    AuthorFields, AuthorInputs, Editor, LibraryView, TextField,
     inspector::Section,
     label, pagination,
     worker::{Scope, SearchField},
@@ -346,10 +346,11 @@ impl LibraryView {
                 .label(label("add-author"))
                 .disabled(editor.saving)
                 .on_click(cx.listener(|this, _, window, cx| {
-                    let row = AuthorFields::new(None, window, cx);
-                    row.family
-                        .input
-                        .update(cx, |field, cx| field.focus(window, cx));
+                    let mut row = AuthorFields::new(None);
+                    row.open(window, cx);
+                    if let Some(AuthorInputs::Person(family, _)) = &row.inputs {
+                        family.input.update(cx, |field, cx| field.focus(window, cx));
+                    }
                     this.editor.authors.push(row);
                     cx.notify();
                 })),
@@ -364,11 +365,15 @@ impl LibraryView {
                         .child((index + 1).to_string()),
                 )
                 .children([("person", false), ("group", true)].map(|(name, group)| {
-                    choice(name, row.organization == group)
+                    choice(name, row.draft.organization == group)
                         .disabled(editor.saving)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(row) = this.editor.authors.get_mut(index) {
-                                row.organization = group;
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if let Some(row) = this.editor.authors.get_mut(index)
+                                && row.draft.organization != group
+                            {
+                                row.close(cx);
+                                row.draft.organization = group;
+                                row.open(window, cx);
                                 cx.notify();
                             }
                         }))
@@ -426,23 +431,20 @@ impl LibraryView {
                             }
                         })),
                 );
-            let fields = if row.organization {
-                h_flex().child(editor.input("organization", &row.group))
-            } else {
-                h_flex()
+            let fields = match &row.inputs {
+                None => h_flex(),
+                Some(AuthorInputs::Group(group)) => {
+                    h_flex().child(editor.input("organization", group))
+                }
+                Some(AuthorInputs::Person(family, given)) => h_flex()
                     .gap_3()
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(editor.input("family", &row.family)),
+                            .child(editor.input("family", family)),
                     )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(editor.input("given", &row.given)),
-                    )
+                    .child(div().flex_1().min_w_0().child(editor.input("given", given))),
             };
             v_flex()
                 .id(("author", index))
@@ -1098,6 +1100,7 @@ impl SearchField {
 impl Render for LibraryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use crate::ui::layout::Side;
+        self.editor.sync_author_inputs(window, cx);
         let width = self.available_width(window);
         self.layout.fit_group(f32::from(width));
         let show_list = self.list_visible(window);
