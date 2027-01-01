@@ -127,6 +127,14 @@ class DesktopBoundaries(unittest.TestCase):
         )
         self.assertEqual(len(order), len(layers))
 
+    def test_desktop_accesses_external_storage_and_http_only_through_services(self):
+        policy = tomllib.loads(Path("bylaw-desktop.toml").read_text())
+        targets = next(
+            r["to"] for r in policy["rule"] if r["id"] == "all-screens-use-services"
+        )
+        self.assertTrue({"network", "storage"}.issubset(targets))
+        self.assertIn("reqwest", policy["selectors"]["network"]["external_crates"])
+
     def test_post_commit_work_survives_the_view(self):
         for source in (SRC / "ui").rglob("*.rs"):
             code = source.read_text().split("#[cfg(test)]\nmod tests")[0]

@@ -120,7 +120,8 @@ impl Panel {
                     Output::Submission | Output::Pdf | Output::Odt | Output::Csl,
                 ) => {
                     let result = t.current().ok().and_then(|p| {
-                        crate::ui::projects::record::rendered(t.database(), &p, revision).ok()
+                        crate::services::operations::record::rendered(t.database(), &p, revision)
+                            .ok()
                     });
                     if result.is_none() {
                         warning = Some(crate::ui::label("record-not-rendered").to_owned());

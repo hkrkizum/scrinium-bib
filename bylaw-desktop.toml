@@ -35,6 +35,9 @@ modules = ["scrinium_bib::policy::**"]
 [selectors.widgets]
 modules = ["scrinium_bib::widgets::**"]
 
+[selectors.network]
+external_crates = ["reqwest"]
+
 [selectors.storage]
 external_crates = ["reference_storage"]
 
@@ -69,7 +72,7 @@ from  = "ui"
 id    = "all-screens-use-services"
 kind  = "forbid-dependencies"
 scope = "actual"
-to    = ["storage"]
+to    = ["storage", "network"]
 
 [[rule]]
 from  = "contracts"
