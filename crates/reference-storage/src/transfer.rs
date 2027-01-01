@@ -578,6 +578,7 @@ pub fn apply_tracked(
                 };
                 let role = AttachmentRole::imported(i);
                 if let Some(relative) = attachment_path(path) {
+                    let reused = plan.recheck_copy(n, i);
                     crate::writers::yield_to_foreground(&store.db);
                     match store.import_attachment_named(
                         id,
@@ -590,7 +591,7 @@ pub fn apply_tracked(
                             verify_only,
                             check_target: &confirm_work,
                             record_copy: &|tx, receipt| {
-                                copies::published(tx, batch, position, i, receipt)
+                                copies::published(tx, batch, position, i, receipt, reused)
                             },
                             row: n,
                             slot: i,
@@ -598,7 +599,7 @@ pub fn apply_tracked(
                             cancel,
                         }),
                     ) {
-                        Ok(item) => completed.add(i, item, plan.recheck_copy(n, i))?,
+                        Ok(item) => completed.add(i, item, reused)?,
                         Err(StorageError::AttachmentHashMismatch) => mismatched += 1,
                         // Invalid or unavailable PDFs stay in the missing count.
                         Err(StorageError::Attachment | StorageError::Backup(_)) => {}

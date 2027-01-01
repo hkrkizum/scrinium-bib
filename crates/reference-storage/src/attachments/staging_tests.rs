@@ -299,21 +299,22 @@ fn managed_retirement_measures_two_writer_leases_and_a_concurrent_tag()
 #[path = "../../../../tests/fixtures/interruption.rs"]
 mod interruption;
 
+fn two_file_plan(root: &Path) -> Result<crate::transfer::Preview> {
+    preview(
+        &root.join("library"),
+        &root.join("input.xml"),
+        Parser::new(Format::EndNoteXml, fixture),
+        "source",
+        Some(root),
+    )
+}
+
 #[test]
 fn process_exit_during_second_copy_preserves_first_receipt_and_releases_staging()
 -> std::result::Result<(), Box<dyn std::error::Error>> {
     use crate::transfer::{PendingIndex, history};
     use reference_application::ReferenceStore;
 
-    let plan = |root: &Path| {
-        preview(
-            &root.join("library"),
-            &root.join("input.xml"),
-            Parser::new(Format::EndNoteXml, fixture),
-            "source",
-            Some(root),
-        )
-    };
     let cancel = AtomicBool::new(false);
     if interruption::child() {
         let root = std::env::current_dir()?;
@@ -329,7 +330,7 @@ fn process_exit_during_second_copy_preserves_first_receipt_and_releases_staging(
         });
         apply(
             &root.join("library"),
-            &plan(&root)?,
+            &two_file_plan(&root)?,
             &[Action::Insert],
             &cancel,
             |_| {},
@@ -363,7 +364,7 @@ fn process_exit_during_second_copy_preserves_first_receipt_and_releases_staging(
     );
 
     fs::remove_file(root.join("one.pdf"))?;
-    let retry = plan(root)?.resume(stopped.batch)?;
+    let retry = two_file_plan(root)?.resume(stopped.batch)?;
     assert!(retry.recheck_copy(0, 0));
     fs::write(root.join("two.pdf"), b"%PDF-1.7 changed")?;
     let resume = |p| apply(&db, p, &[Action::Keep], &cancel, |_| {});
@@ -373,7 +374,7 @@ fn process_exit_during_second_copy_preserves_first_receipt_and_releases_staging(
     ));
     assert_eq!(store.attachments(work.id)?, saved);
     assert_eq!(history(&db)?, std::slice::from_ref(&stopped));
-    let done = resume(&plan(root)?.resume(stopped.batch)?)?;
+    let done = resume(&two_file_plan(root)?.resume(stopped.batch)?)?;
     assert_eq!((done.attached, done.missing, done.reused), (2, 0, 1));
     let files = store.attachments(work.id)?;
     assert_eq!(files.len(), 2);
@@ -381,7 +382,7 @@ fn process_exit_during_second_copy_preserves_first_receipt_and_releases_staging(
     assert_eq!(fs::read(&files[1].path)?, b"%PDF-1.7 changed");
     assert_eq!(fs::read_dir(managed_dir(&store.db)?)?.count(), 2);
     assert_eq!(store.list()?, [work]);
-    assert!(plan(root)?.resume(done.batch).is_err());
+    assert!(two_file_plan(root)?.resume(done.batch).is_err());
     Ok(())
 }
 
@@ -423,5 +424,116 @@ fn failed_copy_receipt_rolls_back_the_attachment_and_its_file() -> Result<()> {
     assert!(store.attachments(ReferenceId(1))?.is_empty());
     assert_eq!(fs::read_dir(managed_dir(&store.db)?)?.count(), 0);
     assert_eq!(fs::read_dir(staging_dir(&store.db)?)?.count(), 0);
+    Ok(())
+}
+
+fn interrupt_keep(inherited: bool) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    use crate::transfer::history;
+
+    let cancel = AtomicBool::new(false);
+    if interruption::child() {
+        let root = std::env::current_dir()?;
+        let db = root.join("library");
+        let mut plan = two_file_plan(&root)?;
+        if inherited {
+            plan = plan.resume(history(&db)?[0].batch)?;
+        }
+        assert_eq!(plan.recheck_copy(0, 0), inherited);
+        // Only the second file needs copying. The first was rehashed.
+        on_copy(|| {
+            interruption::stop_at("after-verification");
+            Ok(())
+        });
+        apply(&db, &plan, &[Action::Keep], &cancel, |_| {})?;
+        return Err("both attachments finished".into());
+    }
+
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let db = root.join("library");
+    let first = root.join("one.pdf");
+    fs::write(root.join("input.xml"), "two attachments")?;
+    fs::write(&first, b"%PDF-1.7 first")?;
+    let store = SqliteStore::open(&db)?;
+    let initial = apply(
+        &db,
+        &two_file_plan(root)?,
+        &[Action::Insert],
+        &cancel,
+        |_| {},
+    )?;
+    assert_eq!((initial.attached, initial.missing), (1, 1));
+    let saved = store.attachments(ReferenceId(1))?;
+    drop(store);
+
+    fs::write(root.join("two.pdf"), b"%PDF-1.7 second")?;
+    if inherited {
+        fs::remove_file(&first)?;
+    }
+    interruption::interrupt(root, "after-verification")?;
+    if !inherited {
+        fs::remove_file(&first)?;
+    }
+    let store = SqliteStore::open_existing(&db)?;
+    assert_eq!(store.attachments(ReferenceId(1))?, saved);
+    let stopped = history(&db)?.remove(0);
+    assert!(stopped.stopped);
+    assert_eq!(stopped.resumed_from, inherited.then_some(initial.batch));
+    let retry = two_file_plan(root)?.resume(stopped.batch)?;
+    let done = apply(&db, &retry, &[Action::Keep], &cancel, |_| {})?;
+    assert_eq!((done.attached, done.missing, done.reused), (2, 0, 1));
+    assert_eq!(
+        (stopped.attached, stopped.missing, stopped.reused),
+        (1, 1, usize::from(inherited))
+    );
+    let files = store.attachments(ReferenceId(1))?;
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0], saved[0]);
+    assert_eq!(fs::read(&files[1].path)?, b"%PDF-1.7 second");
+    assert_eq!(fs::read_dir(managed_dir(&store.db)?)?.count(), 2);
+    Ok(())
+}
+
+#[test]
+fn process_exit_after_keep_retains_verification_in_a_fresh_batch()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    interrupt_keep(false)
+}
+
+#[test]
+fn process_exit_after_resume_counts_a_reverified_copy_without_its_source()
+-> std::result::Result<(), Box<dyn std::error::Error>> {
+    interrupt_keep(true)
+}
+
+#[test]
+fn matching_external_link_cannot_issue_a_managed_copy_receipt() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let db = root.join("library");
+    let store = SqliteStore::open(&db)?;
+    let first = root.join("one.pdf");
+    fs::write(root.join("input.xml"), "two attachments")?;
+    fs::write(&first, b"%PDF-1.7 first")?;
+    let import = |action| {
+        apply(
+            &db,
+            &two_file_plan(root)?,
+            &[action],
+            &AtomicBool::new(false),
+            |_| {},
+        )
+    };
+    import(Action::Insert)?;
+    // A link can have the same origin and bytes, but it is not a managed copy.
+    store.db.execute(
+        "UPDATE attachments SET mode='external',path=?1 WHERE origin='one.pdf'",
+        [text(&first)?],
+    )?;
+    let kept = import(Action::Keep)?;
+    assert_eq!((kept.attached, kept.missing, kept.reused), (0, 2, 0));
+    fs::remove_file(&first)?;
+    let retry = two_file_plan(root)?.resume(kept.batch)?;
+    assert!(!retry.recheck_copy(0, 0));
     Ok(())
 }

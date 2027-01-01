@@ -66,14 +66,15 @@ pub(super) fn read(
     Ok(())
 }
 
-// Publish the count and the proof in the same transaction as the managed
-// file. On restart an unfinished row may no longer have its source files.
+// Commit the count and proof with publication or verification of the
+// managed file. On restart the source files may no longer be available.
 pub(super) fn published(
     tx: &Transaction<'_>,
     batch: i64,
     position: i64,
     slot: usize,
     receipt: CopyReceipt,
+    reused: bool,
 ) -> Result<()> {
     let remaining: i64 = tx.query_row(
         "UPDATE import_lines SET attached=attached+1, missing=missing-1
@@ -81,8 +82,8 @@ pub(super) fn published(
         (batch, position),
         |row| row.get(0),
     )?;
-    if remaining > 0 {
-        insert(tx, batch, position, slot, &receipt, false)?;
+    if remaining > 0 || reused {
+        insert(tx, batch, position, slot, &receipt, reused)?;
     }
     Ok(())
 }
@@ -139,9 +140,9 @@ impl Completed {
         position: i64,
         expected: usize,
     ) -> Result<()> {
-        // Replace provisional receipts with the final set, including files
-        // verified without copying. Completed rows only retain reuse counts.
-        if expected > 1 && installed(tx)? {
+        // Replace provisional receipts with the final set. Completed rows
+        // only retain the receipts needed to count reused copies.
+        if installed(tx)? {
             tx.execute(
                 "DELETE FROM scrinium_import_copies WHERE batch=?1 AND position=?2",
                 (batch, position),

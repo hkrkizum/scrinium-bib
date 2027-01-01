@@ -120,6 +120,15 @@ struct Change<'a> {
 }
 
 impl Change<'_> {
+    fn writer<'db>(&self, db: &'db mut Connection) -> Result<Transaction<'db>> {
+        let tx = crate::writers::foreground(db)?;
+        check_schema(&tx, false)?;
+        if let Some(review) = self.import {
+            (review.check_target)(&tx)?;
+        }
+        Ok(tx)
+    }
+
     fn prior(&self, db: &Connection) -> Result<Option<Attachment>> {
         require_active(db, self.work)?;
         if let Some(review) = self.replacing {
@@ -365,11 +374,7 @@ impl SqliteStore {
         } = change;
         local_path(source)?;
         checkpoint(cancel)?;
-        let tx = crate::writers::foreground(&mut self.db)?;
-        check_schema(&tx, false)?;
-        if let Some(review) = import {
-            (review.check_target)(&tx)?;
-        }
+        let tx = change.writer(&mut self.db)?;
         let prior = change.prior(&tx)?;
         if let Some(review) = import
             && review.verify_only
@@ -389,6 +394,9 @@ impl SqliteStore {
         if origin.is_some()
             && let Some(old) = &prior
         {
+            if old.mode != AttachmentMode::Managed {
+                return Err(Invalid);
+            }
             if !old.missing {
                 drop(tx);
                 let expected = old.sha256.as_deref().ok_or(Invalid)?;
@@ -408,9 +416,24 @@ impl SqliteStore {
                 if checked_pdf_while(&old.path, cancel)? != expected {
                     return Err(StorageError::AttachmentHashMismatch);
                 }
-                let read = self.db.transaction()?;
-                if change.prior(&read)? != prior {
+                // A new batch needs its own proof even if no bytes moved.
+                // Reacquire the writer only after hashing has finished.
+                let tx = if import.is_some() {
+                    crate::writers::yield_to_foreground(&self.db);
+                    change.writer(&mut self.db)?
+                } else {
+                    self.db.transaction()?
+                };
+                if change.prior(&tx)? != prior {
                     return Err(Invalid);
+                }
+                if let Some(review) = import {
+                    let receipt = CopyReceipt {
+                        id: old.id,
+                        sha: expected.to_owned(),
+                    };
+                    (review.record_copy)(&tx, receipt)?;
+                    tx.commit()?;
                 }
                 return Ok(old.clone());
             }
@@ -469,11 +492,7 @@ impl SqliteStore {
             if origin.is_some() {
                 crate::writers::yield_to_foreground(&self.db);
             }
-            let tx = crate::writers::foreground(&mut self.db)?;
-            check_schema(&tx, false)?;
-            if let Some(review) = import {
-                (review.check_target)(&tx)?;
-            }
+            let tx = change.writer(&mut self.db)?;
             if change.prior(&tx)? != prior || source_stamp(source)? != stamp {
                 return Err(Invalid);
             }
