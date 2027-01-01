@@ -19,6 +19,7 @@ pub(crate) struct Probe {
     pub bytes: u64,
     pub peak: u64,
     pub millis: u128,
+    pub retained: Option<(u64, u64)>,
 }
 pub(crate) struct Stats {
     pub total: usize,
@@ -52,7 +53,7 @@ pub(crate) fn settings(path: &Path) -> Result<Settings, Failure> {
     })
 }
 
-fn parse(status: Status) -> Result<(Option<String>, Option<Model>), String> {
+pub(super) fn parse(status: Status) -> Result<(Option<String>, Option<Model>), String> {
     match status {
         Status::Absent => Ok((None, None)),
         Status::Disabled { marker } => Ok((marker, None)),
@@ -237,11 +238,14 @@ pub(crate) fn prepare(
     }
     let count = ids.len() + pages;
     let bytes = cost(m.dimension, count);
+    // Re-read after an interruption even if the form has remained open.
+    let retained = settings(path)?.usage.retained_generation(&m.generation()?);
     let start = Instant::now();
     let worker = super::pool::Lease::acquire(path, m, stop)?;
     let peak = worker.peak();
     worker.park();
     Ok(Probe {
+        retained,
         count,
         pages,
         bytes,

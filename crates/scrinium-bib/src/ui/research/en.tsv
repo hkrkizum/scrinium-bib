@@ -434,3 +434,4 @@ index-queued	Index update queued. Reload settings to check progress.
 index-old	Obsolete vectors eligible for cleanup
 index-prune	Delete reviewed versions only
 index-pruned	Obsolete vectors removed
+index-trial	Stored vectors for this trial model

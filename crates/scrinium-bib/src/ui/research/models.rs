@@ -562,6 +562,14 @@ impl Panel {
                     t("model-time"),
                     p.millis
                 )));
+            if let Some((count, bytes)) = p.retained {
+                panel = panel.child(muted(format!(
+                    "{}  {} ({:.2} MiB)",
+                    t("index-trial"),
+                    count,
+                    bytes as f64 / 1048576.
+                )));
+            }
         }
         panel
             .child(

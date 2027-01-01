@@ -434,3 +434,4 @@ index-queued	自動更新を予約しました。設定を再読込すると最�
 index-old	整理できる旧版のベクトル
 index-prune	確認した旧版だけを削除
 index-pruned	削除した旧版のベクトル数
+index-trial	試行した世代の保存済みベクトル

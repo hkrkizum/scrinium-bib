@@ -543,6 +543,14 @@ pub struct Usage {
     pub pending: bool,
     /// Last background error category, never the user's text or paths.
     pub failure: String,
+    generations: std::collections::BTreeMap<String, (u64, u64)>,
+}
+
+impl Usage {
+    /// Vector count and payload size for the trial generation if retained.
+    pub fn retained_generation(&self, generation: &str) -> Option<(u64, u64)> {
+        self.generations.get(generation).copied()
+    }
 }
 
 /// The exact keys reviewed for deletion. Inactive builds are outside the plan.
@@ -565,7 +573,18 @@ impl Cleanup {
 }
 
 /// Only the worker that last claimed an update can acknowledge it.
-pub struct Ticket(String);
+pub struct Ticket {
+    token: String,
+    resume: bool,
+}
+
+impl Ticket {
+    /// An unfinished earlier batch requires a sweep, including when another
+    /// process acquired it between our initial check and the write lock.
+    pub fn resume_required(&self) -> bool {
+        self.resume
+    }
+}
 
 impl Cache {
     /// Read a settings snapshot's footprint without creating a sidecar.
@@ -601,6 +620,7 @@ impl Cache {
                     usage.active = n;
                     usage.active_bytes = bytes;
                 } else {
+                    usage.generations.insert(generation, (n, bytes));
                     usage.retained += n;
                     usage.retained_bytes += bytes;
                 }
@@ -691,6 +711,9 @@ impl Cache {
             .db
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         require_selection(&tx, &self.owner, &self.observed)?;
+        let resume = tx
+            .prepare("SELECT 1 FROM control WHERE owner=?1 AND pending<>''")?
+            .exists([&self.owner])?;
         let token = tx.query_row(
             "INSERT INTO control(owner,revision,pending) VALUES(?1,hex(randomblob(16)),hex(randomblob(16)))
              ON CONFLICT(owner) DO UPDATE SET pending=excluded.pending RETURNING pending",
@@ -698,7 +721,7 @@ impl Cache {
         let observed = Revision::read(&tx, &self.owner)?;
         tx.commit()?;
         self.observed = observed;
-        Ok(Ticket(token))
+        Ok(Ticket { token, resume })
     }
 
     /// Mark a successful batch complete, or keep its failure for the next
@@ -707,7 +730,7 @@ impl Cache {
         self.db.execute(
             "UPDATE control SET failure=?3, pending=CASE WHEN ?3='' THEN '' ELSE pending END
              WHERE owner=?1 AND pending=?2",
-            (&self.owner, &ticket.0, failure.unwrap_or_default()),
+            (&self.owner, &ticket.token, failure.unwrap_or_default()),
         )?;
         Ok(())
     }

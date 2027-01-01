@@ -340,6 +340,8 @@ fn maintenance_keeps_active_fingerprints_and_resumable_builds() -> Test {
     let usage = Cache::usage(&file, &Cache::review(&file)?.1)?;
     assert_eq!((usage.active, usage.active_bytes), (100, 800));
     assert_eq!((usage.retained, usage.retained_bytes), (1, 4));
+    assert_eq!(usage.retained_generation("staged"), Some((1, 4)));
+    assert_eq!(usage.retained_generation("current"), None);
     let plan = cache.inspect(&keys)?;
     assert_eq!((plan.count(), plan.bytes()), (99, 792));
     let mut other = Cache::open(&file)?;
@@ -367,11 +369,13 @@ fn unfinished_work_survives_restart_and_an_older_worker_cannot_acknowledge_it() 
     let mut cache = Cache::open(&file)?;
     cache.activate("current", "active", &[])?;
     let first = cache.begin_update()?;
+    assert!(!first.resume_required());
     drop(cache);
     let usage = || Cache::usage(&file, &Cache::review(&file)?.1);
     assert!(usage()?.pending);
     let mut cache = Cache::open(&file)?;
     let next = cache.begin_update()?;
+    assert!(next.resume_required());
     cache.end_update(&first, None)?;
     assert!(usage()?.pending);
     cache.end_update(&next, Some("database"))?;

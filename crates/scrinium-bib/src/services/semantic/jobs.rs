@@ -137,27 +137,27 @@ impl Batch {
     // Only an explicitly enabled automatic index can trigger startup work.
     // Persist one marker per library burst before the debounce interval.
     fn claim(path: &Path, startup: bool) -> Result<Option<(Self, bool)>, Failure> {
-        if !active(path)?.is_some_and(|m| m.automatic) {
+        let (status, revision) = Cache::review(path)?;
+        if !super::index::parse(status)?.1.is_some_and(|m| m.automatic) {
             return Ok(None);
         }
         let mut cache = Cache::open(path)?;
-        let resume = cache.needs_update()?;
-        if startup && !resume {
+        if !cache.matches(&revision) {
+            return Err(Failure::Stale);
+        }
+        if startup && !cache.needs_update()? {
             return Ok(None);
         }
         let ticket = cache.begin_update()?;
+        let resume = ticket.resume_required();
         Ok(Some((Self { cache, ticket }, resume)))
     }
 
-    fn finish(self, path: &Path, mut error: Option<&'static str>) {
+    fn finish(self, path: &Path, error: Option<&'static str>) {
         if self.cache.end_update(&self.ticket, error).is_err() {
-            error = Some("database");
-        }
-        let mut s = state();
-        if let Some(reason) = error {
-            s.failures.insert(path.to_owned(), reason);
+            state().failures.insert(path.to_owned(), "database");
         } else {
-            s.failures.remove(path);
+            state().failures.remove(path);
         }
     }
 }
@@ -170,14 +170,23 @@ fn drain(decode: pdf::Decoder) {
                 s.running = false;
                 return;
             };
-            if !batches.contains_key(&path) {
+            // Mark every library before waiting for idle, even while a
+            // previous library still has a long reconciliation in progress.
+            if let Some((path, change)) = s
+                .pending
+                .0
+                .iter()
+                .find(|(p, _)| !batches.contains_key(p))
+                .cloned()
+            {
                 drop(s);
                 let claim = Batch::claim(&path, change == Change::Resume);
                 let mut s = state();
                 match claim {
-                    Ok(None) => {
+                    Ok(None) if change == Change::Resume => {
                         s.pending.0.remove(&(path, change));
                     }
+                    Ok(None) => s.pending.remove(&path),
                     Ok(Some((batch, resume))) => {
                         if resume {
                             s.pending.add(&path, Change::Reconcile(0));
