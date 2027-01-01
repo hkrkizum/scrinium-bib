@@ -1,8 +1,13 @@
 # Scrinium Bib マニュアル
 
-このマニュアルは v0.13.0（Alpha）向けです。[配布版の入手と起動](distribution-ja.md) · [旧版からの更新](distribution-ja.md#旧版からの更新) · [v0.12.0 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.12.0/docs) · [v0.11.5 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.11.5/docs) · [v0.10.4 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.10.4/docs) · [v0.10.3 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.10.3/docs) · [v0.10.2 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/44697d3281248fa5dbf4c02ccdd55501a887bbc9c2cce16893ec7b05558b84f5/docs)
+このマニュアルは v0.13.0（Alpha）向けです。[配布版の入手と起動](distribution-ja.md) · [旧版からの更新](distribution-ja.md#旧版からの更新) · [開発環境](development-ja.md)
 
-[v0.9.0 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.9.0/docs) · [v0.9.0 の Writer 拡張機能](https://github.com/hkrkizum/scrinium-bib/blob/v0.9.0/docs/writer-ja.md)
+| 目的 | 使う場所 | 保存されるもの |
+| --- | --- | --- |
+| 気になる論文をまとめる | 左の[コレクションとタグ](library-guide-ja.md#文献を登録して分類する) | ライブラリ内の分類 |
+| 同じ条件で探し直す | 左の[保存ビュー](writing-ja.md#検索範囲と列を保存する) | 検索条件，表示列，並び順 |
+| 論文を読み比べる | 左の[研究プロジェクト](research-ja.md) | 研究別の判定，メモ，値，根拠ページ |
+| 原稿に引用する | 上部の[執筆先](writing-ja.md) | 原稿や書誌ファイルと文献の対応 |
 
 ## はじめて使う
 
@@ -12,11 +17,16 @@
 2. [登録した論文を検索し，参考文献をメモ帳に貼り付ける](getting-started-ja.md#参考文献をコピーする)
 3. [Word・Writer で仮引用を整形する](getting-started-ja.md#word-と-writer-で引用する) または [Quarto で書誌を自動更新する](getting-started-ja.md#quarto-で引用する)
 
-ライブラリ画面で操作を探すには Ctrl+Shift+P でコマンドパレットを開きます。新しいプロジェクトは Ctrl+Shift+N で作成できます。[ショートカットキー一覧](library-guide-ja.md#ショートカットキーを確認する)を開くには，Ctrl+K に続けて Ctrl+S を押します。マニュアルでは初期設定のキーを示します。
+ライブラリ画面で操作を探すには Ctrl+Shift+P でコマンドパレットを開きます。新しい執筆プロジェクトは Ctrl+Shift+N で作成できます。[ショートカットキー一覧](library-guide-ja.md#ショートカットキーを確認する)を開くには，Ctrl+K に続けて Ctrl+S を押します。マニュアルでは初期設定のキーを示します。
 
 ## 研究のために論文を比較する
 
 [研究プロジェクト](research-ja.md)では，同じ論文を複数の研究に追加し，研究ごとに独自の項目を設けて比較できます。旧版のライブラリを使う場合は，[更新前の準備](distribution-ja.md#旧版からの更新)を済ませてください。
+
+- [1 件の文献で研究ノートを試す](getting-started-ja.md#研究ノートを作る) · [表，ボード，比較表を使い分ける](research-ja.md#表示を保存する)
+- [PDF 全文を検索する](research-ja.md#pdf-本文だけにある語句を探す) · [値と原文を一緒に記録する](research-ja.md#pdf-を見ながら値と根拠を記録する)
+- [日本語で英語の文献を探す](research-ja.md#日本語で英語の論文を探す) · [モデルを設定する](research-ja.md#モデルを設定する) · [文献マップを読む](research-ja.md#文献マップからテーマを見つけて記録する)
+- [レビューで選別する](research-ja.md#システマティックレビューを進める) · [測定値とバイアスリスクを記録する](research-ja.md#群別の測定値とバイアスリスクを記録する) · [PRISMA 集計を確認する](research-ja.md#集計から該当する報告へ戻る)
 
 ## 原稿に引用を入れる
 
@@ -56,3 +66,9 @@ Word・Writer の標準は `[[cite:ID--青木2024]]`，Quarto の初期設定は
 - [配布物の検査](distribution-ja.md#開発環境で検証する) · [リリース手順](distribution-ja.md#リリースを公開する)
 
 設計の経緯，計測結果や旧版の試作は，[内部資料の一覧](internal/README.md)を参照してください。
+
+## 以前の版
+
+[v0.12.0 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.12.0/docs) · [v0.11.5 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.11.5/docs) · [v0.10.5 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.10.5/docs) · [v0.10.4 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.10.4/docs) · [v0.10.3 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.10.3/docs) · [v0.10.2 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/44697d3281248fa5dbf4c02ccdd55501a887bbc9c2cce16893ec7b05558b84f5/docs)
+
+[v0.9.0 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.9.0/docs) · [v0.9.0 の Writer 拡張機能](https://github.com/hkrkizum/scrinium-bib/blob/v0.9.0/docs/writer-ja.md)

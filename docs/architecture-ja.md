@@ -6,7 +6,7 @@
 
 ## クレートの役割と依存先
 
-12 クレートのうち，文献の共通規則を持つのは `reference-domain` です。`reference-application` が利用者の操作を手順にし，保存や入出力を担当するクレートがその手順で使う処理を実装します。`scrinium-bib` は実行時にこれらを組み合わせます。性能測定と比較実験の 3 クレートは開発専用です。
+13 クレートのうち，文献の共通規則を持つのは `reference-domain` です。`reference-application` が利用者の操作を手順にし，保存や入出力を担当するクレートがその手順で使う処理を実装します。`scrinium-bib` は実行時にこれらを組み合わせます。性能測定用の CLI と 3 つの比較ツールは開発専用です。
 
 表の右列は，本番コードから直接参照できる自前のクレートです。右列では名前の先頭の `reference-` を省略しました。Cargo のワークスペースと検査範囲の対応は[本体の構成とテスト](development-ja.md#本体の構成とテスト)を参照してください。
 
@@ -24,6 +24,7 @@
 | [reference-cli](../crates/reference-cli/src/main.rs) | 合成データでライブラリの性能を測る開発用コマンド | domain，application，storage |
 | [docx-compare](../crates/docx-compare/src/bin/) | Scrinium Bib と WordCraft の DOCX 読み書きを比較する実験 | word-docx |
 | [pdf-compare](../crates/pdf-compare/src/bin/) | Hayro と PDFium の描画結果と抽出文字を比較する実験 | なし |
+| [inference-compare](../crates/inference-compare/src/main.rs) | 推論エンジンごとの出力と処理時間を比較する実験 | なし |
 
 ドメインには画面，データベース，サービスへの依存を持ち込まず，比較ツールも製品の依存先から外します。取込結果を整形する試験では，[引用クレートの開発用依存](../crates/reference-citation/Cargo.toml)として `reference-import` を使います。
 
@@ -90,7 +91,7 @@ DOI と解決先 URL の不一致は[共通のリンク判定](../crates/referen
 
 [BM25 のキャッシュ](../crates/reference-storage/src/terms.rs) は添付ごとに区切った本文断片の語頻度を保持します。検索時に対象集合に合わせて順位を計算します。
 
-[ベクトルのキャッシュ](../crates/reference-storage/src/vectors.rs) はライブラリと別の SQLite ファイルです。書誌・判定・原稿の保存先から分離し，バックアップには含めません。[設定と検証方法](internal/research-4-onnx-ja.md)と[研究の開発計画](internal/research-plan-ja.md)を参照してください。
+[ベクトルのキャッシュ](../crates/reference-storage/src/vectors.rs) はライブラリと別の SQLite ファイルです。書誌・判定・原稿の保存先から分離し，バックアップには含めません。[モデルの有効化と切り替え](research-ja.md#モデルを設定する)，[推論の比較条件と結果](internal/research-5-inference-results-ja.md)を参照してください。
 
 [研究の分析サービス](../crates/scrinium-bib/src/services/semantic/atlas.rs)はビューの絞り込み後の文献を読みます。[引用・共著関係](../crates/reference-domain/src/relations.rs)は明示された識別子や著者欄から求めます。[文献マップ，テーマと選別の優先順位](../crates/reference-domain/src/analysis.rs)には対象全件のタイトル・抄録を使います。有効なモデルの検索用ベクトルが全件そろえば再利用し，そろわない場合は全件を TF-IDF で計算します。分析で推論プロセスは起動しません。[段階 5 の設計と制約](internal/research-5-results-ja.md)を参照してください。
 

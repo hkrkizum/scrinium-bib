@@ -1,6 +1,6 @@
 # Scrinium Bib
 
-Scrinium Bib は，論文や書籍の書誌情報と PDF を手元の PC で管理する，Windows・Linux 向けの文献管理アプリです。Word・LibreOffice Writer では原稿を保存するたびに引用と文献一覧を確認でき，Quarto では引用をコピーするとプロジェクトの書誌が更新されます。
+Scrinium Bib は，Windows・Linux 向けの文献管理アプリです。手元の PC で論文と PDF を整理し，研究ごとに結果を比較して，Word・LibreOffice Writer・Quarto の原稿に引用できます。
 
 [配布版をダウンロード](https://github.com/hkrkizum/scrinium-bib/releases/latest) · [はじめての Scrinium Bib](docs/getting-started-ja.md) · [マニュアル一覧](docs/README.md) · [開発に参加する](docs/development-ja.md) · [不具合の報告・機能の提案](https://github.com/hkrkizum/scrinium-bib/issues)
 
@@ -9,17 +9,18 @@ Scrinium Bib は，論文や書籍の書誌情報と PDF を手元の PC で管�
 >
 > **v0.13.0 への更新**　v0.12.0 のライブラリを開くと，データベース形式が 9 から 17 に更新されます。更新後のファイルは旧版で開けません。[移行前の準備と旧版に戻す手順](docs/distribution-ja.md#旧版からの更新)を確認してください。
 
-v0.13.0 では，[研究プロジェクト](docs/research-ja.md)に論文を集め，独自項目での比較，PDF の根拠ページの記録，論文の選別，PRISMA 集計ができます。[文献マップ](docs/research-ja.md#研究の文献を分析する)から次に読む論文を探せます。[意味検索](docs/research-ja.md#モデルを設定する)は任意で，標準の RTen INT8 なら Python のインストールは不要です。
+![左でコレクションやタグを選び，中央の文献一覧から「森林の観察」を開いた画面。右に添付 PDF，引用 ID，著者，掲載誌，DOI，抄録が表示されます](docs/images/library-lancet.png)
 
-v0.12.0 以降は，各文献に[固定の引用 ID](docs/writing-ja.md#引用-id-とラベルを使い分ける)を発行し，日本語の引用ラベルを付けられます。旧版の手順は [v0.12.0 のマニュアル](https://github.com/hkrkizum/scrinium-bib/tree/v0.12.0/docs)を参照してください。以前の原稿を使うときは，[更新手順と互換性](docs/distribution-ja.md#旧版からの更新)をご確認ください。[旧 Writer 拡張機能](https://github.com/hkrkizum/scrinium-bib/tree/v0.9.0/docs)で挿入した引用は自動変換されません。
-
-![コレクションとタグ，複数列で並べ替えた文献一覧，選択した論文の著者・掲載誌・DOI・抄録](docs/images/library-lancet.png)
-
-原稿の引用キーが見つからないときは，[引用の点検・一括修復](docs/writing-ja.md#引用をまとめて点検して修復する)で対応する文献を指定できます。[投稿前チェックで記録を保存](docs/writing-ja.md#投稿時の記録を残して改訂後や別の端末で比較する)すると，改訂後の書誌や引用位置との差を確認できます。
+| やりたいこと | 最初の操作 |
+| --- | --- |
+| 論文を集める | 「取込」で [EndNote XML・RIS・NBIB・BibTeX](docs/library-guide-ja.md) を開き，重複候補を確認します。 |
+| 添付 PDF から記述を探す | 左の「研究プロジェクト」→「文献・PDF 検索」で [本文を検索](docs/research-ja.md#pdf-本文だけにある語句を探す)します。研究を作る前でも使えます。 |
+| 複数の論文を比較する | 文献にチェックを付け，左の「研究プロジェクト」で[研究ノートを作ります](docs/getting-started-ja.md#研究ノートを作る)。 |
+| 原稿に引用する | 上部の「執筆先」を設定し，文献の行を選んで [Ctrl+Shift+C](#プロジェクトで引用を管理する) を押します。 |
 
 ## ダウンロードと起動
 
-[GitHub Releases](https://github.com/hkrkizum/scrinium-bib/releases/latest) から，お使いの OS に合う配布ファイルと，名前の末尾に `.sha256` が付いた検証用ファイルを取得します。[SHA-256 を確認](docs/distribution-ja.md#アプリを起動する)してください。Windows ではインストーラと ZIP のどちらかを選べます。v0.11.2 以前の Windows 版は ZIP のみです。
+[GitHub Releases](https://github.com/hkrkizum/scrinium-bib/releases/latest) から，お使いの OS に合う配布ファイルと，名前の末尾に `.sha256` が付いた検証用ファイルを取得します。[SHA-256 を確認](docs/distribution-ja.md#アプリを起動する)してください。Windows ではインストーラと ZIP のどちらかを選べます。
 
 | 対象 | 配布ファイル | 起動方法 |
 | --- | --- | --- |
@@ -40,9 +41,19 @@ Linux 版はキーボード処理を内蔵しています。実行には glibc 2
 3. 一覧で文献の行を選び，右の「文献詳細」で内容を確認します。「PDF を追加」から論文のファイルを添付できます。
 4. 参考文献を 1 件貼り付けるには，「文献詳細」の「出力」でスタイルを選び，参考文献の「コピー」を押します。複数件をまとめるには，上部の[「引用・文献表」](docs/output-styles-ja.md)を使います。
 
-### プロジェクトで引用を管理する
+## 研究ごとに論文を比較する
 
-画面上部の「執筆先」→「新規プロジェクト…」（Ctrl+Shift+N）でプロジェクトを作成します。文献の行を選んで **Ctrl+Shift+C** を押し，原稿の引用位置に Ctrl+V で貼り付けます。
+[研究プロジェクト](docs/research-ja.md)では，論文ごとに問いや気づき，測定値を記録できます。同じ論文を複数の研究に追加しても，判定やメモは研究ごとに残ります。書誌と添付 PDF は共通です。
+
+![森林調査ノートの表。文献ごとに一次判定，問い，気づき，自由記述を並べて比較](docs/images/research-table.png)
+
+- [表・ボード・比較表](docs/research-ja.md#表示を保存する)を切り替えて論文を見比べ，[根拠となった PDF のページ](docs/research-ja.md#pdf-を見ながら値と根拠を記録する)に戻れます。
+- [レビューの選別と集計](docs/research-ja.md#システマティックレビューを進める)では，検索元，重複，除外理由を記録し，PRISMA の集計から各文献を確認できます。
+- 語句検索と BM25 はモデル不要です。[意味検索・統合検索](docs/research-ja.md#モデルを設定する)はライブラリごとに有効にできます。標準の RTen E5 small INT8 は Python 不要で，別途モデルとトークナイザー（合計約 129 MiB）を用意します。
+
+## プロジェクトで引用を管理する
+
+研究で「採用」にした文献も，原稿で引用するときに執筆先へ登録します。画面上部の「執筆先」→「新規プロジェクト…」（Ctrl+Shift+N）でプロジェクトを作成します。文献の行を選んで **Ctrl+Shift+C** を押し，原稿の引用位置に Ctrl+V で貼り付けます。
 
 Word・Writer の標準では `[[cite:ID--青木2024]]` の形で貼り付けます。`[@memo]` のようなメモは本文に残ります。「執筆先」→「仮引用の記法…」で[記法を変更](docs/writing-ja.md#仮引用の記法を選ぶ)できます。Quarto の初期設定は `[@ID]` です。[日本語のラベルを付ける方法](docs/writing-ja.md#日本語文献を-quarto-2-で使う)もあります。`ID` には文献ごとに異なる英数字が入るので，コピーした文字列をそのまま使ってください。
 
@@ -54,6 +65,8 @@ Word・Writer の標準では `[[cite:ID--青木2024]]` の形で貼り付けま
 一覧で Ctrl+C を押すと，[設定した形式で引用 ID をコピー](docs/settings-ja.md#入力と再利用)します。この操作ではプロジェクトに文献は追加されません。
 
 操作を探すには，ライブラリ画面で **Ctrl+Shift+P** を押し，コマンドパレットに「原稿」などと入力します。[ショートカットキー一覧](docs/library-guide-ja.md#ショートカットキーを確認する)は Ctrl+K に続けて Ctrl+S を押すと開きます。ここでは初期設定のキーを示しています。
+
+[原稿プレビュー](docs/writing-ja.md#書きながら引用を確認する)では，保存した原稿の引用と文献一覧を確認できます。未解決の引用は[点検・一括修復](docs/writing-ja.md#引用をまとめて点検して修復する)で対応を指定します。
 
 ## 文献を整理する
 
@@ -68,6 +81,8 @@ Word・Writer の標準では `[[cite:ID--青木2024]]` の形で貼り付けま
 ## データを保護する
 
 「設定」→「バックアップ」で自動保存先を指定します。**自動保存には PDF 本体が含まれません。** 画面上部の「バックアップ」で[完全バックアップ](docs/settings-ja.md#手動で完全保存する)を作成し，外部リンク先を含む PDF の回収結果を確認してください。
+
+自動保存を有効にすると，研究の判定やメモ，索引化した PDF の本文も保存されます。保存先の共有範囲にご注意ください。
 
 原稿，Quarto の書誌ファイル，執筆先の登録情報，追加したスタイルや誌名辞書は完全バックアップの対象外です。[別の場所に移すときの手順](docs/settings-ja.md#原稿と執筆先を移す)に沿って別途保管してください。
 
