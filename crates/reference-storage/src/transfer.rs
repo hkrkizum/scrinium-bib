@@ -108,14 +108,53 @@ fn preview_input(
     if source.trim().is_empty() {
         return Err(StorageError::InvalidField("source"));
     }
+    let cancel = AtomicBool::new(false);
+    let (fingerprint, records) = parse_input(&input, format, &cancel)?;
+    let (target, mut conn) = target::Target::read(db)?;
+    let mut plan = Preview {
+        target,
+        input,
+        rows: Vec::new(),
+        format,
+        source: source.into(),
+        root: root.map(Path::to_owned),
+        digest: fingerprint,
+        key_template: key_template.into(),
+        pdf_template: pdf_template.into(),
+        retry: None,
+        approvals: Default::default(),
+    };
+    let mut rows = Vec::with_capacity(records.len());
+    compare_input(&mut conn, &plan, records, &cancel, |_, row| {
+        rows.push(row);
+        Ok(())
+    })?;
+    plan.rows = rows;
+    Ok(plan)
+}
+
+fn checking(cancel: &AtomicBool) -> Result<()> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(StorageError::ImportCancelled);
+    }
+    Ok(())
+}
+
+fn parse_input(
+    input: &Input,
+    format: Format,
+    cancel: &AtomicBool,
+) -> Result<(String, Vec<reference_import::ImportedRecord>)> {
+    checking(cancel)?;
     let contents;
-    let bytes: &[u8] = match &input {
+    let bytes: &[u8] = match input {
         Input::File(path) => {
             contents = fs::read(path)?;
             &contents
         }
         Input::Download(bytes) => bytes,
     };
+    checking(cancel)?;
     let mut records = parse(format, bytes)
         .map_err(|_| StorageError::InvalidField("import format or encoding"))?;
     if matches!(input, Input::Download(_)) {
@@ -134,15 +173,27 @@ fn preview_input(
         }
         record.attachments.clear();
     }
-    let fingerprint = digest(bytes);
-    let (target, mut conn) = target::Target::read(db)?;
+    checking(cancel)?;
+    Ok((digest(bytes), records))
+}
+
+// Consume hydrated rows in small groups. Confirmation can drop each row
+// immediately instead of retaining a second full set of local matches.
+fn compare_input(
+    conn: &mut Connection,
+    plan: &Preview,
+    records: Vec<reference_import::ImportedRecord>,
+    cancel: &AtomicBool,
+    mut accept: impl FnMut(usize, PreviewRow) -> Result<()>,
+) -> Result<()> {
     let mut seen = matching::Seen::in_file(&records);
-    let mut rows = Vec::with_capacity(records.len());
+    let mut index = 0;
     let mut records = records.into_iter();
     let mut checked = None;
     // Rollback-journal readers block a writer at COMMIT. Keep filesystem
     // checks outside each snapshot and release it between groups of records.
     while records.len() != 0 {
+        checking(cancel)?;
         let group = records
             .by_ref()
             .take(64)
@@ -150,36 +201,84 @@ fn preview_input(
                 let pdfs = record
                     .attachments
                     .iter()
-                    .map(|v| pdf::fingerprint(root, v))
+                    .map(|v| pdf::fingerprint(plan.root.as_deref(), v, cancel))
                     .collect();
                 (record, pdfs)
             })
             .collect::<Vec<_>>();
+        checking(cancel)?;
         let tx = conn.transaction()?;
         let epoch = version(&tx)?;
         if checked != Some(epoch) {
-            target.check(&tx)?;
+            plan.target.check(&tx)?;
             crate::migration::check_preview(&tx)?;
             checked = Some(epoch);
         }
         for (record, pdfs) in group {
-            rows.push(seen.compare(&tx, record, format, source, pdfs, key_template)?);
+            checking(cancel)?;
+            accept(
+                index,
+                seen.compare(
+                    &tx,
+                    record,
+                    plan.format,
+                    &plan.source,
+                    pdfs,
+                    &plan.key_template,
+                )?,
+            )?;
+            index += 1;
         }
         tx.commit()?;
     }
-    Ok(Preview {
-        target,
-        input,
+    checking(cancel)
+}
+
+fn confirm_input(db: &Path, plan: &Preview, cancel: &AtomicBool) -> Result<()> {
+    let (fingerprint, records) = parse_input(&plan.input, plan.format, cancel)?;
+    if fingerprint != plan.digest {
+        return Err(CONFLICT);
+    }
+    let (target, mut conn) = target::Target::read(db)?;
+    if target != plan.target {
+        return Err(StorageError::ImportTargetChanged);
+    }
+    let Some(batch) = plan.resumed_from() else {
+        if records.len() != plan.rows.len() {
+            return Err(CONFLICT);
+        }
+        return compare_input(&mut conn, plan, records, cancel, |index, row| {
+            plan.check_row(index, &row)
+        });
+    };
+    // Resume needs all original positions to match the approved PDF receipts.
+    let mut rows = Vec::with_capacity(records.len());
+    compare_input(&mut conn, plan, records, cancel, |_, row| {
+        rows.push(row);
+        Ok(())
+    })?;
+    let current = Preview {
         rows,
-        format,
-        source: source.into(),
-        root: root.map(Path::to_owned),
+        target,
+        input: plan.input.clone(),
+        format: plan.format,
+        source: plan.source.clone(),
+        root: plan.root.clone(),
         digest: fingerprint,
-        key_template: key_template.into(),
-        pdf_template: pdf_template.into(),
+        key_template: plan.key_template.clone(),
+        pdf_template: plan.pdf_template.clone(),
         retry: None,
         approvals: Default::default(),
-    })
+    }
+    .resume(batch)?;
+    if current.retry != plan.retry || current.rows.len() != plan.rows.len() {
+        return Err(CONFLICT);
+    }
+    for (index, row) in current.rows.iter().enumerate() {
+        checking(cancel)?;
+        plan.check_row(index, row)?;
+    }
+    Ok(())
 }
 
 /// Most recent batches first. A missing line after interruption stays pending.
@@ -394,6 +493,15 @@ pub fn apply_tracked(
     progress: impl Fn(usize),
     committed: impl FnOnce(i64),
 ) -> Result<Summary> {
+    // An already paused retry still records its position in the existing
+    // continuation chain. Validate that parent and its source before doing so.
+    let paused = AtomicBool::new(false);
+    let review_cancel = if plan.resumed_from().is_some() && cancel.load(Ordering::Relaxed) {
+        &paused
+    } else {
+        cancel
+    };
+    checking(review_cancel)?;
     let mut notify = Some(committed);
     plan.target.check_file(db)?;
     if actions.len() != plan.rows.len()
@@ -421,30 +529,8 @@ pub fn apply_tracked(
         version: version(&store.db)?,
         recheck: false,
     };
-    let current = preview_input(
-        db,
-        plan.input.clone(),
-        plan.format,
-        &plan.source,
-        plan.root.as_deref(),
-        &plan.key_template,
-        &plan.pdf_template,
-    )?;
-    if current.target != plan.target {
-        return Err(StorageError::ImportTargetChanged);
-    }
-    let current = match plan.resumed_from() {
-        Some(batch) => current.resume(batch)?,
-        None => current,
-    };
-    if current.digest != plan.digest || current.retry != plan.retry {
-        return Err(CONFLICT);
-    }
-    plan.check_pdfs(&current)?;
-    if current.rows != plan.rows {
-        return Err(CONFLICT);
-    }
-    drop(current);
+    confirm_input(db, plan, review_cancel)?;
+    checking(review_cancel)?;
     let tx = confirmation.reserve(&mut store.db)?;
     let batch = resume::start(&tx, plan)?;
     resume::prepare_index(&tx)?;

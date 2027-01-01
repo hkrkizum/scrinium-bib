@@ -1,6 +1,6 @@
 //! Fingerprint source files and compare them with the reviewed import.
-use super::plan::{CONFLICT, Preview};
-use crate::attachments::{checked_pdf, relative_source};
+use super::plan::{CONFLICT, Preview, PreviewRow};
+use crate::attachments::{checked_pdf_while, relative_source};
 use crate::{Result, StorageError};
 use std::path::{Path, PathBuf};
 
@@ -24,9 +24,13 @@ pub(super) fn attachment_path(input: &str) -> Option<PathBuf> {
     Some(String::from_utf8(bytes).ok()?.into())
 }
 
-pub(super) fn fingerprint(root: Option<&Path>, input: &str) -> Option<String> {
+pub(super) fn fingerprint(
+    root: Option<&Path>,
+    input: &str,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Option<String> {
     let (_, path) = relative_source(root?, &attachment_path(input)?).ok()?;
-    checked_pdf(&path).ok()
+    checked_pdf_while(&path, cancel).ok()
 }
 
 impl Preview {
@@ -68,11 +72,13 @@ impl Preview {
         self.approvals.clear();
     }
 
-    pub(super) fn check_pdfs(&self, current: &Preview) -> Result<()> {
-        for (row, (prior, fresh)) in self.rows.iter().zip(&current.rows).enumerate() {
-            if let Some(slot) = prior.pdfs.iter().zip(&fresh.pdfs).position(|(a, b)| a != b) {
-                return Err(StorageError::ImportAttachmentChanged { row, slot });
-            }
+    pub(super) fn check_row(&self, row: usize, fresh: &PreviewRow) -> Result<()> {
+        let prior = self.rows.get(row).ok_or(CONFLICT)?;
+        if let Some(slot) = prior.pdfs.iter().zip(&fresh.pdfs).position(|(a, b)| a != b) {
+            return Err(StorageError::ImportAttachmentChanged { row, slot });
+        }
+        if prior != fresh {
+            return Err(CONFLICT);
         }
         Ok(())
     }

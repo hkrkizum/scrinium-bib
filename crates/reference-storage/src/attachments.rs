@@ -4,7 +4,7 @@ use std::{fs, io, path::Path, sync::atomic::AtomicBool};
 
 use self::paths::{file_name, reject_owned_source, staging_dir, text, valid_token};
 pub(super) use self::records::{load, read_attachment, require_active};
-use self::staging::{Staged, UNINTERRUPTED, checked_pdf_while, checkpoint};
+use self::staging::{Staged, UNINTERRUPTED, checkpoint};
 use reference_application::Cleanup;
 use reference_domain::{CitationKey, ReferenceId};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, params};
@@ -30,7 +30,7 @@ pub use self::records::{Attachment, AttachmentMode, AttachmentReview, Attachment
 pub use self::relink::RelinkReview;
 pub(super) use self::retire::queue_work;
 use self::retire::{cleanup, remove_unused};
-pub(super) use self::staging::{checked_pdf, digest};
+pub(super) use self::staging::{checked_pdf, checked_pdf_while, digest};
 
 /// A writer lock excludes concurrent publishers while cleaning incomplete copies.
 pub(super) fn recover(tx: &Transaction<'_>) -> Result<()> {

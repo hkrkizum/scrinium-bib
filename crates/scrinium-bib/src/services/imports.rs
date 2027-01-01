@@ -127,6 +127,7 @@ pub(crate) enum Request {
 pub(crate) enum Reply {
     Preview(Arc<Preview>),
     Completed(Summary),
+    Cancelled,
     AttachmentChanged(String),
     History(Vec<Summary>),
     Original(ReferenceId, Option<String>),
@@ -227,6 +228,11 @@ impl Request {
                 actions,
                 fields,
             }) => {
+                if plan.0.resumed_from().is_none()
+                    && cancel.load(std::sync::atomic::Ordering::Relaxed)
+                {
+                    return Ok(Reply::Cancelled);
+                }
                 let count = actions
                     .iter()
                     .filter(|&&action| action != Action::Skip)
@@ -254,6 +260,7 @@ impl Request {
                 }
                 match result {
                     Ok(summary) => Ok(Reply::Completed(summary)),
+                    Err(StorageError::ImportCancelled) => Ok(Reply::Cancelled),
                     Err(StorageError::ImportAttachmentChanged { row, slot }) => {
                         let path = plan
                             .rows

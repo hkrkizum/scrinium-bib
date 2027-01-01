@@ -1603,3 +1603,29 @@ fn acknowledgment_does_not_clear_a_later_row_of_an_active_batch() -> TestResult 
     assert_eq!(PendingIndex::read(&db)?.batches().count(), 0);
     Ok(())
 }
+
+#[test]
+fn cancel_before_confirmation_does_not_parse_or_publish() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let db = tmp.path().join("library");
+    let file = tmp.path().join("input.ris");
+    SqliteStore::open(&db)?;
+    fs::write(&file, ITEMS)?;
+    let plan = preview(&db, &file)?;
+    fs::remove_file(&file)?;
+    let mut notified = false;
+    let result = transfer::apply_tracked(
+        &db,
+        &plan,
+        &[Action::Insert; 2],
+        &transfer::Selections::new(),
+        &AtomicBool::new(true),
+        |_| {},
+        |_| notified = true,
+    );
+    assert!(matches!(result, Err(StorageError::ImportCancelled)));
+    assert!(!notified);
+    assert!(transfer::history(&db)?.is_empty());
+    assert_eq!(transfer::PendingIndex::read(&db)?.batches().len(), 0);
+    Ok(())
+}

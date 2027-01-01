@@ -49,7 +49,7 @@ pub(crate) fn checked_pdf(path: &Path) -> Result<String> {
     checked_pdf_while(path, &UNINTERRUPTED)
 }
 
-pub(super) fn checked_pdf_while(path: &Path, cancel: &AtomicBool) -> Result<String> {
+pub(crate) fn checked_pdf_while(path: &Path, cancel: &AtomicBool) -> Result<String> {
     if !local_entry(path)?.is_some_and(|meta| meta.is_file()) {
         return Err(Invalid);
     }

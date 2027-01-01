@@ -378,6 +378,9 @@ impl ImportView {
                             })
                         });
                     }
+                    Ok(Reply::Cancelled) => {
+                        this.message = "import-stopped";
+                    }
                     Ok(Reply::Completed(summary)) => {
                         this.reset();
                         this.message = completion_label(summary.pending + summary.missing, stopped);
