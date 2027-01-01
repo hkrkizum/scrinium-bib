@@ -1,9 +1,20 @@
 //! Local entry point. Network requests and publication belong to Nushell.
-use scrinium_qa::{Result, baseline};
+use scrinium_qa::{Result, baseline, performance, plan};
 
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.as_slice() {
+        [action, suite, selection] if action == "plan" => {
+            println!(
+                "{}",
+                serde_json::to_string(&plan::cases(suite, selection)?)?
+            );
+            Ok(())
+        }
+        [action, suite, selection, workspace, desktop] if action == "measure" => {
+            performance::measure(suite, selection, workspace.into(), desktop.into())
+        }
+        [action] if action == "report" => performance::publish(),
         [action, directory, mode, cpu, runs @ ..] if action == "collect" => {
             let progress = match mode.as_str() {
                 "progress" => true,
@@ -15,6 +26,6 @@ fn main() -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&report)?);
             Ok(())
         }
-        _ => Err("expected collect DIRECTORY MODE CPU RUN_ID ...".into()),
+        _ => Err("expected collect, plan, measure or report".into()),
     }
 }

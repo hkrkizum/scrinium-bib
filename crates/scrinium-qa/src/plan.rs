@@ -1,5 +1,5 @@
 //! Versioned input and execution contract shared by measurement and collection.
-use crate::Result;
+use crate::error::Result;
 use serde_json::{Map, Value, json};
 
 pub(crate) const MEMORY: &[&str] = &["L01", "L02", "L03", "M01-docx", "M01-odt", "M02"];

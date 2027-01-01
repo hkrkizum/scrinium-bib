@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Result, plan};
+use crate::{error::Result, plan};
 use serde_json::{Value, json};
 
 fn sample(id: u64, cpu: &str) -> Result<(Value, Vec<Value>)> {

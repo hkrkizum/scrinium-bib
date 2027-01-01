@@ -1,6 +1,11 @@
 //! Offline verification for QA records. No product dependencies.
 pub mod baseline;
+mod metrics;
+pub mod performance;
 pub mod plan;
+mod process;
+mod scenarios;
+mod workloads;
 
-/// Reject malformed records explicitly, preserving I/O and parsing errors.
-pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+mod error;
+pub use crate::error::Result;

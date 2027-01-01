@@ -1,5 +1,5 @@
 //! Validate public Performance evidence without changing reviewed baselines.
-use crate::{Result, plan};
+use crate::{error::Result, plan};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},

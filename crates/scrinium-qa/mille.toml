@@ -6,23 +6,88 @@ root      = "."
 [[layers]]
 allow           = []
 dependency_mode = "opt-in"
-external_allow  = ["serde_json"]
-external_mode   = "opt-in"
-name            = "analysis"
-paths           = ["src/baseline.rs", "src/baseline/**/*.rs", "src/plan.rs"]
-
-[[layers]]
-allow           = ["analysis"]
-dependency_mode = "opt-in"
 external_allow  = []
 external_mode   = "opt-in"
-name            = "root"
-paths           = ["src/lib.rs"]
+name            = "error"
+paths           = ["src/error.rs"]
 
 [[layers]]
-allow           = ["root", "analysis"]
+allow           = ["error"]
+dependency_mode = "opt-in"
+external_allow  = ["serde_json"]
+external_mode   = "opt-in"
+name            = "plan"
+paths           = ["src/plan.rs"]
+
+[[layers]]
+allow           = ["error", "plan"]
+dependency_mode = "opt-in"
+external_allow  = ["serde_json"]
+external_mode   = "opt-in"
+name            = "baseline"
+paths           = ["src/baseline.rs", "src/baseline/**"]
+
+[[layers]]
+allow           = ["error", "baseline"]
+dependency_mode = "opt-in"
+external_allow  = ["serde_json"]
+external_mode   = "opt-in"
+name            = "metrics"
+paths           = ["src/metrics.rs", "src/metrics/**"]
+
+[[layers]]
+allow           = ["error", "baseline", "metrics"]
+dependency_mode = "opt-in"
+external_allow  = ["serde_json"]
+external_mode   = "opt-in"
+name            = "scenarios"
+paths           = ["src/scenarios.rs", "src/scenarios/**"]
+
+[[layers]]
+allow           = ["error"]
+dependency_mode = "opt-in"
+external_allow  = ["nix", "tempfile"]
+external_mode   = "opt-in"
+name            = "process"
+paths           = ["src/process.rs", "src/process_tests.rs"]
+
+[[layers]]
+allow           = ["error", "process", "scenarios"]
+dependency_mode = "opt-in"
+external_allow  = ["serde_json", "tempfile"]
+external_mode   = "opt-in"
+name            = "workloads"
+paths           = ["src/workloads.rs"]
+
+[[layers]]
+allow           = ["error", "workloads", "plan", "scenarios", "baseline", "metrics"]
+dependency_mode = "opt-in"
+external_allow  = ["serde_json", "tempfile"]
+external_mode   = "opt-in"
+name            = "performance"
+paths           = ["src/performance.rs", "src/performance/**"]
+
+[[layers]]
+allow = [
+  "error",
+  "baseline",
+  "metrics",
+  "performance",
+  "plan",
+  "process",
+  "scenarios",
+  "workloads",
+]
+dependency_mode = "opt-in"
+external_allow = []
+external_mode = "opt-in"
+name = "root"
+paths = ["src/lib.rs"]
+
+[[layers]]
+allow           = ["root", "error", "plan", "performance", "baseline"]
 dependency_mode = "opt-in"
 external_allow  = ["scrinium_qa", "serde_json"]
 external_mode   = "opt-in"
-name            = "tool"
+name            = "qa-tool"
 paths           = ["src/bin/qa-tool.rs"]
