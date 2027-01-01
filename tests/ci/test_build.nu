@@ -50,6 +50,34 @@ def verify [build: record]: nothing -> nothing {
     assert ('GITHUB_OUTPUT' in (command $jobs.linux runtime))
     assert ('GITHUB_OUTPUT' in (command $jobs.windows startup))
     assert ('GITHUB_OUTPUT' in (command $jobs.windows installer))
+    let helpers = $jobs.package.steps | where {|s| $s.id? == 'qa-helper' } | first
+    assert equal $helpers.with.name 'distribution-qa-${{ matrix.platform }}'
+    assert equal $helpers.with.path 'target/distribution-qa/*'
+    assert ('tests/distribution/helper.nu' in (command $jobs.package helper))
+    for os in [windows linux] {
+        let job = $jobs | get $os
+        let helper = $job.steps | where {|s| $s.id? == 'qa-helper' } | first
+        assert equal $helper.with.name $"distribution-qa-($os)"
+        assert equal $helper.with.path 'target/distribution-qa'
+        assert equal $helper.with.digest-mismatch error
+    }
+    let linux = command $jobs.linux runtime
+    assert (
+        'xvfb-run' in $linux and 'desktop-qa distribution linux "$stem/scrinium-bib"' in $linux
+    )
+    let startup = command $jobs.windows startup
+    assert ('desktop-qa.exe distribution bundle package' in $startup)
+    assert ('desktop-qa.exe distribution windows package/scrinium-bib.exe' in $startup)
+    assert (
+        'desktop-qa.exe distribution installer "$setup" package' in (command $jobs.windows installer)
+    )
+    let archive = $jobs.package.steps | where {|s| $s.id? == archive } | first
+    assert equal ($archive.with.path | lines) [
+        'target/distrib/*-setup.exe'
+        'target/distrib/*.zip'
+        'target/distrib/*.tar.gz'
+        'target/distrib/*.sha256'
+    ]
     let gate = $jobs.complete
     assert equal $gate.name 'QA complete'
     assert equal $gate.needs [changes checks package linux windows]
@@ -87,6 +115,7 @@ def main []: nothing -> nothing {
         assert equal ($text | split row 'mise run -j 1 qa:full' | length) 2
         let build = $text | from yaml
         verify $build
+        assert error { verify ($build | update jobs.windows.steps ($build.jobs.windows.steps | where {|step| $step.id? != 'qa-helper' })) }
         assert error { verify ($build | update jobs.linux.strategy.matrix.ubuntu ['22.04']) }
         assert error { verify ($build | update jobs.checks.steps ($build.jobs.checks.steps | where {|step| $step.id? != external })) }
         assert error { verify ($build | update jobs.complete.needs [checks package linux windows]) }

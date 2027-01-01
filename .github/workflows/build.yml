@@ -184,6 +184,20 @@ jobs:
           nix develop --no-update-lock-file "$FLAKE#cross" -c mise trust
           nix develop --no-update-lock-file "$FLAKE#cross" \
             -c mise run "dist:$PLATFORM"
+      - id: helper
+        name: Build the separate verification program
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          nix develop --no-update-lock-file "$FLAKE#cross" \
+            -c nu --no-config-file tests/distribution/helper.nu "$PLATFORM"
+      - id: qa-helper
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: distribution-qa-${{ matrix.platform }}
+          path: target/distribution-qa/*
+          if-no-files-found: error
+          retention-days: 7
       - id: archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
@@ -225,13 +239,19 @@ jobs:
           artifact-ids: ${{ needs.package.outputs.linux }}
           merge-multiple: true
           digest-mismatch: error
+      - id: qa-helper
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: distribution-qa-linux
+          path: target/distribution-qa
+          digest-mismatch: error
       - name: Install runtime libraries and a private software display
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
           apt-get update
           apt-get install -y --no-install-recommends \
-            python3 xvfb xauth xdotool fonts-noto-cjk libfontconfig1 \
+            xvfb xauth xdotool fonts-noto-cjk libfontconfig1 \
             libwayland-client0 libvulkan1 libegl1 mesa-vulkan-drivers
       - id: runtime
         name: Launch the verified Linux release and dismiss the chooser
@@ -242,8 +262,9 @@ jobs:
           set -- /usr/share/vulkan/icd.d/lvp_icd*.json
           test -f "$1"
           export VK_ICD_FILENAMES="$1"
+          chmod +x target/distribution-qa/desktop-qa
           timeout 90s xvfb-run -a -s '-screen 0 1280x800x24 -nolisten tcp' \
-            python3 -B tests/test_linux_startup.py "$stem/scrinium-bib"
+            target/distribution-qa/desktop-qa distribution linux "$stem/scrinium-bib"
           . /etc/os-release
           echo "$VERSION_CODENAME=$VERSION_ID" >> "$GITHUB_OUTPUT"
   windows:
@@ -260,6 +281,12 @@ jobs:
           artifact-ids: ${{ needs.package.outputs.windows }}
           merge-multiple: true
           digest-mismatch: error
+      - id: qa-helper
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: distribution-qa-windows
+          path: target/distribution-qa
+          digest-mismatch: error
       - id: startup
         name: Exercise the Windows app and PDF renderer
         env:
@@ -267,9 +294,10 @@ jobs:
         shell: bash
         run: |
           sha256sum --check ./*.zip.sha256
-          python -m zipfile -e ./*.zip package
-          python tests/test_distribution.py package
-          python tests/windows_startup.py package/scrinium-bib.exe
+          mkdir package
+          C:/Windows/System32/tar.exe -xf ./*.zip -C package
+          target/distribution-qa/desktop-qa.exe distribution bundle package
+          target/distribution-qa/desktop-qa.exe distribution windows package/scrinium-bib.exe
           echo "result=success" >> "$GITHUB_OUTPUT"
       - id: installer
         name: Verify user install, reinstall and safe removal
@@ -277,7 +305,7 @@ jobs:
         run: |
           setup=scrinium-bib-x86_64-pc-windows-gnu-setup.exe
           sha256sum --check "$setup.sha256"
-          python tests/test_windows_installer.py "$setup" package
+          target/distribution-qa/desktop-qa.exe distribution installer "$setup" package
           echo "result=success" >> "$GITHUB_OUTPUT"
   complete:
     name: QA complete
