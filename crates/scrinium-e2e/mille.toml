@@ -45,12 +45,19 @@ name            = "driver"
 paths           = ["src/driver.rs"]
 
 [[layers]]
-allow           = ["documents", "driver", "environment", "fixtures"]
+allow = ["documents", "driver", "environment", "fixtures"]
 dependency_mode = "opt-in"
-external_allow  = ["data_encoding", "roxmltree", "rusqlite", "serde_json", "sha2", "toml"]
-external_mode   = "opt-in"
-name            = "pages"
-paths           = ["src/pages.rs", "src/pages/**"]
+external_allow = [
+  "data_encoding",
+  "roxmltree",
+  "rusqlite",
+  "serde_json",
+  "sha2",
+  "toml",
+]
+external_mode = "opt-in"
+name = "pages"
+paths = ["src/pages.rs", "src/pages/**"]
 
 [[layers]]
 allow           = ["driver", "pages", "environment"]

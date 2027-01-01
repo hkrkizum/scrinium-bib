@@ -122,6 +122,9 @@ pub fn suite(d: &Desktop, suite: &str) -> Result {
 
             use crate::pages::settings;
             scenario(d, "manuscripts.commands", settings::commands)?;
+            scenario(d, "manuscripts.repair", pages::projects::repair)?;
+            scenario(d, "manuscripts.project-docx", pages::projects::project_docx)?;
+            scenario(d, "manuscripts.project-odt", pages::projects::project_odt)?;
             scenario(d, "manuscripts.documents", pages::manuscripts::documents)?;
             scenario(d, "manuscripts.drafts", pages::manuscripts::drafts)?;
             scenario(
