@@ -1,5 +1,6 @@
 //! Move a live GPUI entity, including its draft, workers and close policy.
 //! The library is always tab zero and owns the lifetime of the main window.
+pub(super) mod dialog;
 mod tabs;
 use self::tabs::Tabs;
 use super::{
@@ -18,6 +19,7 @@ use gpui_kit::component::{
 };
 use std::rc::Rc;
 
+type Restore = Rc<dyn Fn(&mut Window, &mut App)>;
 type Guard = Rc<dyn Fn(&mut Window, &mut App) -> bool>;
 
 #[derive(Clone)]
@@ -25,6 +27,7 @@ struct Panel {
     view: AnyView,
     title: String,
     guard: Option<Guard>,
+    restore: Option<Restore>,
     minimum: gpui::Size<gpui::Pixels>,
 }
 struct Host {
@@ -58,6 +61,7 @@ pub(super) fn main(
             view: library.into(),
             title: label("dock-library").into(),
             guard: None,
+            restore: None,
             minimum: size(px(930.), px(640.)),
         }],
         pending: None,
@@ -120,6 +124,7 @@ pub(super) fn open<V: Render>(
             view: view.into(),
             title,
             guard: cx.global_mut::<Host>().building.take(),
+            restore: None,
             minimum,
         };
         Popup::host(panel, window, cx)
@@ -274,6 +279,13 @@ impl Workspace {
         }
         let panel = self.items[self.tabs.active].clone();
         let id = panel.view.entity_id();
+        if let Some(restore) = panel.restore {
+            self.pending = Some(id);
+            self.remove(id, cx);
+            self.pending = None;
+            restore(window, cx);
+            return;
+        }
         self.pending = Some(id);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
@@ -327,7 +339,16 @@ impl Workspace {
                     desk.select(index, cx);
                 }
             }))
-            .child(div().size_full().min_w(min).child(item.view.clone()))
+            .child(
+                div()
+                    .id("dock-dialog-body")
+                    .size_full()
+                    .min_w(min)
+                    .when(item.restore.is_some(), |d| {
+                        d.overflow_y_scroll().p_4().bg(rgb(0xffffff))
+                    })
+                    .child(item.view.clone()),
+            )
     }
     fn strip(&self, cx: &Context<Self>) -> impl IntoElement {
         let mut tabs = h_flex()
@@ -397,7 +418,11 @@ impl Workspace {
                     Button::new("dock-float")
                         .small()
                         .ghost()
-                        .label(label("dock-float"))
+                        .label(label(if self.items[self.tabs.active].restore.is_some() {
+                            "dock-restore"
+                        } else {
+                            "dock-float"
+                        }))
                         .on_click(cx.listener(|desk, _, w, cx| desk.detach(w, cx))),
                 )
                 .child(

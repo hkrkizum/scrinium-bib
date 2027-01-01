@@ -5,6 +5,7 @@ mod model;
 mod row;
 mod saved;
 
+use crate::ui::dock::dialog::{self as dock_dialog, Editor as _};
 use std::{cell::Cell, path::PathBuf};
 
 use crate::ui::theme::rgb;
@@ -38,7 +39,10 @@ impl LibraryView {
 
     /// Open an isolated search draft for the current scope.
     pub(crate) fn open_search(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.search.read(cx).is_composing() || window.has_active_dialog(cx) {
+        if self.search.read(cx).is_composing()
+            || window.has_active_dialog(cx)
+            || dock_dialog::resume::<SearchDialog>(cx)
+        {
             return;
         }
         let library = cx.weak_entity();
@@ -46,15 +50,27 @@ impl LibraryView {
         let database = self.database.clone();
         let editor =
             cx.new(|cx| SearchDialog::new(library, database, self.query.field, text, window, cx));
+        dock_dialog::escape(&editor, window, cx);
+        SearchDialog::present(editor, window, cx);
+    }
+}
+
+impl dock_dialog::Editor for SearchDialog {
+    const TITLE: &'static str = "detailed-search";
+    const WIDTH: f32 = 740.;
+    fn locked(&self, cx: &gpui::App) -> bool {
+        self.composing(cx) || self.presets.composing(cx)
+    }
+    fn present(editor: Entity<Self>, window: &mut Window, cx: &mut gpui::App) {
         let first = Cell::new(true);
         window.open_dialog(cx, move |dialog, window, cx| {
             if first.replace(false) {
                 editor.update(cx, |editor, cx| editor.focus(window, cx));
             }
             dialog
-                .title(label("detailed-search"))
+                .title(label(Self::TITLE))
                 .centered()
-                .w(px(740.))
+                .w(px(Self::WIDTH))
                 .overlay_closable(false)
                 .child(editor.clone())
         });
@@ -190,7 +206,7 @@ impl SearchDialog {
             })
             .is_ok()
         {
-            window.close_dialog(cx);
+            dock_dialog::close(window, cx);
         }
     }
 
@@ -279,6 +295,7 @@ impl SearchDialog {
                 })),
             )
             .child(div().flex_1())
+            .children(dock_dialog::pin(self, cx))
             .child(
                 Button::new("query-reset")
                     .small()
@@ -391,7 +408,9 @@ impl Render for SearchDialog {
                         Button::new("query-cancel")
                             .outline()
                             .label(label("cancel"))
-                            .on_click(|_, window, cx| window.close_dialog(cx)),
+                            .on_click(
+                                cx.listener(|_, _, window, cx| dock_dialog::close(window, cx)),
+                            ),
                     ),
             )
     }

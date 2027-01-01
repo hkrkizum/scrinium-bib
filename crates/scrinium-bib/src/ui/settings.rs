@@ -7,6 +7,7 @@ mod pages;
 mod tests;
 mod transfer;
 
+use crate::ui::dock::dialog::{self as dock_dialog, Editor as _};
 use std::path::PathBuf;
 
 use crate::ui::theme::rgb;
@@ -45,7 +46,7 @@ const PAGES: [(Page, &str, IconName); 6] = [
 impl LibraryView {
     /// Start a new draft without disturbing the open reference or search.
     pub(crate) fn open_settings(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if window.has_active_dialog(cx) {
+        if window.has_active_dialog(cx) || dock_dialog::resume::<Settings>(cx) {
             return;
         }
         let view = cx.weak_entity();
@@ -65,12 +66,24 @@ impl LibraryView {
             loaded,
             busy: false,
         });
+        dock_dialog::escape(&panel, window, cx);
+        Settings::present(panel, window, cx);
+    }
+}
+
+impl dock_dialog::Editor for Settings {
+    const TITLE: &'static str = "prefs-heading";
+    const WIDTH: f32 = 822.;
+    fn locked(&self, cx: &gpui::App) -> bool {
+        self.busy || self.composing(cx)
+    }
+    fn present(panel: Entity<Self>, window: &mut Window, cx: &mut gpui::App) {
         window.open_dialog(cx, move |dialog, _, cx| {
             let busy = panel.read(cx).busy;
             dialog
-                .title(label("prefs-heading"))
+                .title(label(Self::TITLE))
                 .centered()
-                .w(px(822.))
+                .w(px(Self::WIDTH))
                 .overlay_closable(false)
                 .close_button(!busy)
                 .keyboard(!busy)
@@ -146,7 +159,7 @@ impl Settings {
         match self.view.update(cx, |view, cx| {
             view.apply_preferences(&self.original, prefs, window, cx)
         }) {
-            Ok(Ok(())) => window.close_dialog(cx),
+            Ok(Ok(())) => dock_dialog::close(window, cx),
             Ok(Err(error)) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                 self.message = Some(("prefs-stale", ERROR));
                 cx.notify();
@@ -238,6 +251,7 @@ impl Settings {
                         this.replace(Preferences::default(), "prefs-defaulted", window, cx);
                     })),
             )
+            .children(dock_dialog::pin(self, cx))
             .child(
                 div()
                     .flex_1()
@@ -258,7 +272,7 @@ impl Settings {
                     .outline()
                     .label(label("cancel"))
                     .disabled(self.busy)
-                    .on_click(|_, window, cx| window.close_dialog(cx)),
+                    .on_click(cx.listener(|_, _, window, cx| dock_dialog::close(window, cx))),
             )
     }
 }

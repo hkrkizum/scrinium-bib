@@ -393,3 +393,4 @@ dock-float	別ウィンドウに戻す
 dock-split	左右に分割
 dock-single	分割を解除
 dock-close	タブを閉じる
+dock-restore	ダイアログに戻す

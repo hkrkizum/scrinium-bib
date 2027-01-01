@@ -393,3 +393,4 @@ dock-float	Move to window
 dock-split	Split side by side
 dock-single	Single pane
 dock-close	Close tab
+dock-restore	Move to dialog
