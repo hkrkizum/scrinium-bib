@@ -29,6 +29,7 @@ pub fn storage_failure(error: StorageError) -> Failure {
 }
 /// Sole sender for the database thread. Dropping it closes the request queue.
 pub struct Worker {
+    pub(super) database: PathBuf,
     session: PublicationSession,
     commands: queue::Sender,
     thread: JoinHandle<()>,
@@ -114,6 +115,7 @@ impl Worker {
         let owner = session.clone();
         let (commands, requests) = queue::channel();
         let (events, receiver) = async_channel::unbounded();
+        let database = path.clone();
         let thread = thread::Builder::new()
             .name("library".into())
             .spawn(move || {
@@ -189,6 +191,7 @@ impl Worker {
             })?;
         Ok((
             Self {
+                database,
                 commands,
                 thread,
                 session,

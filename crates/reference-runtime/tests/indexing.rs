@@ -10,6 +10,7 @@ use reference_runtime::{
         child::WorkerProgram,
         committed::Indexing,
         operations::{
+            close_library,
             files::{self, Action, AttachmentMode, AttachmentRole},
             libraries,
         },
@@ -113,8 +114,12 @@ fn closing_a_worker_and_cancelling_another_library_preserves_commits_and_recover
     let notifications_b = changes::subscribe(&b);
     fs::write(first.join("blocked"), b"")?;
     let one = submit(&a, &left)?;
+    // Leave the active group empty while a different library gets its ticket.
+    left.schedule(&a, Change::Reconcile(0));
     wait_for(|| first.join("reading").exists())?;
     let two = submit(&b, &right)?;
+    close_library(None, None)?;
+    assert!(semantic::settings(&b)?.usage.pending);
     left.cancel(&a);
     drop(right);
     for (inbox, id) in [(notifications_a, one), (notifications_b, two)] {
@@ -125,10 +130,87 @@ fn closing_a_worker_and_cancelling_another_library_preserves_commits_and_recover
     wait_for(|| semantic::settings(&b).is_ok_and(|s| s.usage.active == 2 && !s.usage.pending))?;
     check(&b, two, "second")?;
     assert!(semantic::settings(&a)?.usage.pending);
+    assert_eq!(semantic::settings(&a)?.usage.failure, "cancelled");
     fs::remove_file(first.join("blocked"))?;
     left.schedule(&a, Change::Resume);
     wait_for(|| semantic::settings(&a).is_ok_and(|s| !s.usage.pending))?;
     check(&a, one, "first")
+}
+
+#[test]
+fn shutdown_records_queued_changes_while_another_library_is_decoding() -> Test {
+    const WRITER: &str = "SCRINIUM_INDEX_WRITER";
+    if let Some(root) = std::env::var_os(WRITER) {
+        let root = PathBuf::from(root);
+        let (a, _) = setup(&root.join("first"))?;
+        let (b, right) = setup(&root.join("second"))?;
+        let disabled = libraries::create(&root.join("disabled.sqlite3"))?;
+        let (reading, started) = std::sync::mpsc::channel();
+        // Block inside this process so no orphan decoder survives its exit.
+        let left = Indexing::with_decoder(WorkerProgram::unavailable(), move |_, stop| {
+            reading.send(()).map_err(|_| pdf::Decode::Failed)?;
+            wait_for(|| stop.load(std::sync::atomic::Ordering::Acquire))
+                .map_err(|_| pdf::Decode::Failed)?;
+            Err(pdf::Decode::Stopped)
+        });
+        submit(&a, &left)?;
+        started.recv_timeout(Duration::from_secs(15))?;
+        right.schedule(&b, Change::Resume);
+        let id = submit(&b, &right)?;
+        right.schedule(&disabled, Change::Paper(id));
+        let (closed, done) = std::sync::mpsc::channel();
+        let shutdown = std::thread::spawn(move || closed.send(close_library(None, None)).is_ok());
+        done.recv_timeout(Duration::from_secs(5))??;
+        assert!(shutdown.join().map_err(|_| "shutdown thread")?);
+        assert!(semantic::settings(&a)?.usage.failure.is_empty());
+        return Ok(());
+    }
+
+    let dir = tempfile::tempdir()?;
+    let status = std::process::Command::new(std::env::current_exe()?)
+        .env(WRITER, dir.path())
+        .args([
+            "--exact",
+            "shutdown_records_queued_changes_while_another_library_is_decoding",
+        ])
+        .status()?;
+    assert!(status.success());
+    let disabled = semantic::settings(&dir.path().join("disabled.sqlite3"))?;
+    assert!(disabled.model.is_none());
+    assert!(!disabled.usage.pending);
+    let root = dir.path().join("second");
+    let b = root.join("library.sqlite3");
+    assert!(semantic::settings(&b)?.usage.pending);
+    let indexing = Indexing::new(WorkerProgram::from_path(root.join("worker"))?);
+    indexing.schedule(&b, Change::Resume);
+    wait_for(|| semantic::settings(&b).is_ok_and(|s| !s.usage.pending))?;
+    check(&b, ReferenceId(1), "second")
+}
+
+#[test]
+fn closing_retries_an_unrecorded_change_without_blocking_unrelated_libraries() -> Test {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join("retry");
+    let (path, indexing) = setup(&root)?;
+    let sidecar = root.join("library.sqlite3.vectors.sqlite3");
+    let backup = root.join("cache");
+    fs::rename(&sidecar, &backup)?;
+    fs::create_dir(&sidecar)?;
+    let pause = semantic::jobs::foreground();
+    let id = submit(&path, &indexing)?;
+    let other = libraries::create(&dir.path().join("other.sqlite3"))?;
+    let (worker, _) = Worker::local(other)?;
+    close_library(Some(worker), None)?;
+    assert!(close_library(None, None).is_err());
+    assert!(close_library(None, None).is_err());
+    fs::remove_dir(&sidecar)?;
+    fs::rename(&backup, &sidecar)?;
+    close_library(None, None)?;
+    let usage = semantic::settings(&path)?.usage;
+    assert!(usage.pending && usage.failure.is_empty());
+    drop(pause);
+    wait_for(|| semantic::settings(&path).is_ok_and(|s| !s.usage.pending))?;
+    check(&path, id, "retry")
 }
 
 #[test]

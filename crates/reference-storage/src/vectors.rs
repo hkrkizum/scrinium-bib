@@ -706,6 +706,14 @@ impl Cache {
             .exists([&self.owner])?)
     }
 
+    /// Check whether this library still has the given worker's restart marker.
+    pub fn owns_update(&self, ticket: &Ticket) -> Result<bool> {
+        Ok(self
+            .db
+            .prepare("SELECT 1 FROM control WHERE owner=?1 AND pending=?2")?
+            .exists((&self.owner, &ticket.token))?)
+    }
+
     /// Mark a background batch before its idle delay. A crash leaves a
     /// restart marker; user metadata and model settings are not modified.
     pub fn begin_update(&mut self) -> Result<Ticket> {

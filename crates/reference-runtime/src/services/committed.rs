@@ -1,6 +1,7 @@
 //! After-commit operations survive a closed panel or a detached receiver.
 pub use super::renderer::Indexing;
 use super::semantic::jobs::Change;
+pub(crate) use super::semantic::jobs::persist_pending as persist_indexes;
 use crate::config::changes;
 use reference_domain::ReferenceId;
 use std::path::Path;

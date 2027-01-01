@@ -112,15 +112,8 @@ impl Execution {
     pub(crate) fn enqueue(&self, path: &Path, change: Change) {
         let mut s = state();
         s.pending.add(path, change, self);
-        if !s.running {
-            s.running = std::thread::Builder::new()
-                .name("index-updates".into())
-                .spawn(drain)
-                .is_ok();
-            if !s.running {
-                s.failures.insert(path.to_owned(), "worker");
-            }
-        }
+        s.deferred.remove(path);
+        s.start(path);
     }
 
     /// Signal active work and mark queued work for durable recovery.
@@ -148,6 +141,10 @@ struct Group {
     cancelled: bool,
 }
 impl Group {
+    fn has_changes(&self) -> bool {
+        self.changes.iter().any(|c| *c != Change::Resume)
+    }
+
     fn add(&mut self, change: Change) {
         let sweep = Change::Reconcile(0);
         if self.changes.contains(&sweep) {
@@ -189,6 +186,11 @@ impl Pending {
     fn contains(&self, path: &Path) -> bool {
         self.groups.iter().any(|g| g.path == path)
     }
+    fn has_changes(&self, path: &Path) -> bool {
+        self.groups
+            .iter()
+            .any(|g| g.path == path && g.has_changes())
+    }
     #[cfg(test)]
     pub(super) fn len(&self) -> usize {
         self.groups.iter().map(|g| g.changes.len()).sum()
@@ -198,24 +200,51 @@ impl Pending {
 #[derive(Default)]
 struct State {
     pending: Pending,
+    // Preserve failed claims without spinning until a new commit or shutdown.
+    deferred: BTreeSet<PathBuf>,
     failures: BTreeMap<PathBuf, &'static str>,
     running: bool,
     active: Option<Arc<AtomicBool>>,
     interactive: usize,
     touched: Option<Instant>,
 }
+impl State {
+    fn start(&mut self, path: &Path) {
+        if !self.running {
+            self.running = std::thread::Builder::new()
+                .name("index-updates".into())
+                .spawn(drain)
+                .is_ok();
+            if !self.running {
+                self.failures.insert(path.to_owned(), "worker");
+            }
+        }
+    }
+}
 static QUEUE: std::sync::LazyLock<Mutex<State>> = std::sync::LazyLock::new(Mutex::default);
 fn state() -> std::sync::MutexGuard<'static, State> {
     QUEUE.lock().unwrap_or_else(|p| p.into_inner())
 }
-pub struct Priority;
+/// Keep automatic work paused until the last guard from [`foreground`] drops.
+///
+/// ```compile_fail
+/// drop(reference_runtime::services::semantic::jobs::Priority);
+/// ```
+///
+/// ```compile_fail
+/// drop(reference_runtime::services::semantic::jobs::Priority(()));
+/// ```
+#[must_use = "hold this guard for the duration of the foreground operation"]
+pub struct Priority(());
+
+/// Pause automatic indexing while interactive work is in progress.
 pub fn foreground() -> Priority {
     let mut s = state();
     s.interactive += 1;
     if let Some(stop) = s.active.take() {
         stop.store(true, Ordering::Release);
     }
-    Priority
+    Priority(())
 }
 impl Drop for Priority {
     fn drop(&mut self) {
@@ -254,7 +283,11 @@ struct Batch {
 impl Batch {
     // Only an explicitly enabled automatic index can trigger startup work.
     // Persist one marker per library burst before the debounce interval.
-    fn claim(path: &Path, startup: bool) -> Result<Option<(Self, bool)>, Failure> {
+    fn claim(
+        path: &Path,
+        startup: bool,
+        current: Option<&Self>,
+    ) -> Result<Option<(Self, bool)>, Failure> {
         let (status, revision) = Cache::review(path)?;
         if !super::index::parse(status)?.1.is_some_and(|m| m.automatic) {
             return Ok(None);
@@ -263,18 +296,24 @@ impl Batch {
         if !cache.matches(&revision) {
             return Err(Failure::Stale);
         }
+        if let Some(batch) = current
+            && cache.owns_update(&batch.ticket)?
+        {
+            return Ok(None);
+        }
         let imports = PendingIndex::read(path)?;
         if startup && imports.batches().len() == 0 && !cache.needs_update()? {
             return Ok(None);
         }
         let ticket = cache.begin_update()?;
-        let resume = ticket.resume_required();
+        // A model reinstall can clear an active marker, even for the same profile.
+        let resume = current.is_some() || ticket.resume_required();
         Ok(Some((
             Self {
                 cache,
                 ticket,
                 imports,
-                error: None,
+                error: current.and_then(|batch| batch.error),
             },
             resume,
         )))
@@ -290,23 +329,64 @@ impl Batch {
         }
     }
 }
-// A library has just one durable update ticket, even when several hosts
-// contribute work. One failed group keeps the marker but never drops its peers.
-fn claim(path: &Path, startup: bool, batches: &mut BTreeMap<PathBuf, Batch>) {
-    let result = Batch::claim(path, startup);
+// Only shutdown and the drain thread use these tickets. Always acquire them
+// before the queue, and release the queue before doing any database I/O.
+type Batches = BTreeMap<PathBuf, Batch>;
+fn tickets() -> std::sync::MutexGuard<'static, Batches> {
+    static TICKETS: Mutex<Batches> = Mutex::new(Batches::new());
+    TICKETS.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Persist accepted updates without waiting for decoding, inference or idle.
+pub(crate) fn persist_pending(libraries: &[PathBuf]) -> Result<(), Failure> {
+    let mut batches = tickets();
+    let paths = {
+        let s = state();
+        s.pending
+            .groups
+            .iter()
+            .filter(|g| libraries.is_empty() || libraries.contains(&g.path))
+            .filter(|g| g.has_changes() || batches.contains_key(&g.path))
+            .map(|g| g.path.clone())
+            .collect::<BTreeSet<_>>()
+    };
+    // One broken sidecar must not prevent recovery of another library.
+    let mut result = Ok(());
+    for path in paths {
+        result = result.and(claim(&path, &mut batches));
+    }
+    result
+}
+
+fn claim(path: &Path, batches: &mut Batches) -> Result<(), Failure> {
+    let current = batches.get(path);
+    let startup = current.is_none() && !state().pending.has_changes(path);
+    let result = Batch::claim(path, startup, current);
     let mut s = state();
+    if result.is_ok() {
+        s.deferred.remove(path);
+        s.failures.remove(path);
+    }
     let groups = &mut s.pending.groups;
     match result {
+        Ok(None) if current.is_some() => s.start(path),
         Ok(None) if startup => groups.retain_mut(|g| {
             if g.path == path {
                 g.changes.remove(&Change::Resume);
             }
-            !g.changes.is_empty()
+            g.path != path || !g.changes.is_empty()
         }),
         Ok(None) => groups.retain(|g| g.path != path),
         Err(error) => {
-            groups.retain(|g| g.path != path);
+            if current.is_none() {
+                if s.pending.has_changes(path) {
+                    s.deferred.insert(path.to_owned());
+                } else {
+                    s.pending.groups.retain(|g| g.path != path);
+                }
+            }
             s.failures.insert(path.to_owned(), category(&error));
+            return Err(error);
         }
         Ok(Some((batch, resume))) => {
             // Explicit import requests keep their own worker. Only recovered
@@ -325,50 +405,55 @@ fn claim(path: &Path, startup: bool, batches: &mut BTreeMap<PathBuf, Batch>) {
             if let Some(group) = groups.iter_mut().find(|g| g.path == path) {
                 if resume {
                     group.add(Change::Reconcile(0));
-                } else if batch.imports.batches().len() > 0 {
+                } else if !startup || batch.imports.batches().len() > 0 {
                     group.changes.remove(&Change::Resume);
                     for change in recovered {
                         group.add(change);
                     }
                 }
             }
-            groups.retain(|g| !g.changes.is_empty());
+            // Only a new batch may discard empty startup groups. An existing
+            // batch may have its last change out for decoding.
+            if current.is_none() {
+                groups.retain(|g| g.path != path || !g.changes.is_empty());
+            }
+            s.start(path);
+            drop(s);
             batches.insert(path.to_owned(), batch);
         }
     }
+    Ok(())
 }
 
 fn drain() {
-    let mut batches = BTreeMap::new();
     let idle = Duration::from_secs(1);
     loop {
+        let mut batches = tickets();
         let mut s = state();
-        if s.pending.groups.is_empty() {
-            s.running = false;
-            return;
-        }
         // Claim all libraries before waiting for idle. Never hold the queue
         // mutex across database operations, decoder callbacks or inference.
         if let Some(group) = s
             .pending
             .groups
             .iter()
-            .find(|g| !batches.contains_key(&g.path))
+            .find(|g| !batches.contains_key(&g.path) && !s.deferred.contains(&g.path))
         {
             let path = group.path.clone();
-            let startup = group.changes.contains(&Change::Resume);
             drop(s);
-            claim(&path, startup, &mut batches);
+            // Claim failures are already visible through settings.
+            let _ = claim(&path, &mut batches);
             continue;
         }
+        if batches.is_empty() {
+            s.running = false;
+            return;
+        }
         let busy = s.interactive != 0 || s.touched.is_some_and(|t| t.elapsed() < idle);
-        let Some(index) = s
-            .pending
-            .groups
-            .iter()
-            .position(|g| g.cancelled || (!busy && g.touched.elapsed() >= idle))
-        else {
+        let Some(index) = s.pending.groups.iter().position(|g| {
+            batches.contains_key(&g.path) && (g.cancelled || (!busy && g.touched.elapsed() >= idle))
+        }) else {
             drop(s);
+            drop(batches);
             std::thread::sleep(Duration::from_millis(100));
             continue;
         };
@@ -383,11 +468,18 @@ fn drain() {
         let stop = group.stop.clone();
         s.active = Some(stop.clone());
         drop(s);
+        drop(batches);
         let next = update(&path, change, &stop, &execution);
+        let mut batches = tickets();
         let mut s = state();
         let paused = s.active.take().is_none();
-        // Only the drain thread removes groups. Enqueuers only append.
-        let Some(mut group) = s.pending.groups.remove(index) else {
+        // Shutdown can discard inactive groups, so locate this exact attempt.
+        let groups = &mut s.pending.groups;
+        let Some(mut group) = groups
+            .iter()
+            .position(|g| Arc::ptr_eq(&g.stop, &stop))
+            .and_then(|index| groups.remove(index))
+        else {
             continue;
         };
         let error = if group.cancelled {
@@ -415,10 +507,13 @@ fn drain() {
         {
             batch.error = Some(error);
         }
+        // Retire the ticket before acknowledging it outside the lock. A
+        // concurrent follow-up can claim a newer ticket that finish cannot clear.
         if !s.pending.contains(&path)
             && let Some(batch) = batches.remove(&path)
         {
             drop(s);
+            drop(batches);
             batch.finish(&path);
         }
     }
@@ -496,6 +591,92 @@ pub(super) fn update(
 #[cfg(test)]
 mod tests {
     use super::*;
+    type Test<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    fn automatic(path: &Path) -> Test<Cache> {
+        SqliteStore::open(path)?;
+        let mut model = super::super::Model::preset(0, path.parent().ok_or("directory")?)?;
+        model.automatic = true;
+        let mut cache = Cache::open(path)?;
+        cache.activate(&model.generation()?, &serde_json::to_string(&model)?, &[])?;
+        Ok(cache)
+    }
+
+    fn wait_for(ready: impl Fn() -> bool) -> Test {
+        let start = Instant::now();
+        while !ready() {
+            if start.elapsed() > Duration::from_secs(10) {
+                return Err("background claim timed out".into());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_later_commit_recovers_changes_from_a_failed_background_claim() -> Test {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("library");
+        let _pause = foreground();
+        let execution = Execution::host(|_, _| Err(pdf::Decode::Stopped));
+        let first = Change::Paper(ReferenceId(1));
+        execution.enqueue(&path, first);
+        wait_for(|| last_failure(&path) == Some("database"))?;
+        let cache = automatic(&path)?;
+        execution.enqueue(&path, Change::Paper(ReferenceId(2)));
+        wait_for(|| cache.needs_update().is_ok_and(|pending| pending))?;
+        assert!(state().pending.groups.iter().any(|g| {
+            g.path == path
+                && (g.changes.contains(&first) || g.changes.contains(&Change::Reconcile(0)))
+        }));
+        execution.cancel(&path);
+        wait_for(|| !state().pending.contains(&path))
+    }
+
+    #[test]
+    fn shutdown_revalidates_paused_tickets_after_reinstall_or_supersession() -> Test {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("library");
+        let mut cache = automatic(&path)?;
+        let _pause = foreground();
+        let execution = Execution::host(|_, _| Err(pdf::Decode::Stopped));
+        execution.enqueue(&path, Change::Paper(ReferenceId(1)));
+        wait_for(|| cache.needs_update().is_ok_and(|pending| pending))?;
+        let profile = cache.active()?.ok_or("profile")?;
+        let generation = cache.active_generation()?.ok_or("generation")?;
+        cache.activate(&generation, &profile, &[])?;
+        assert!(!cache.needs_update()?);
+        persist_pending(std::slice::from_ref(&path))?;
+        assert!(cache.needs_update()?);
+        let other = cache.begin_update()?;
+        cache.end_update(&other, None)?;
+        assert!(!cache.needs_update()?);
+        persist_pending(std::slice::from_ref(&path))?;
+        assert!(cache.needs_update()?);
+        let other = cache.begin_update()?;
+        persist_pending(std::slice::from_ref(&path))?;
+        cache.end_update(&other, None)?;
+        assert!(cache.needs_update()?);
+        cache.disable()?;
+        persist_pending(std::slice::from_ref(&path))?;
+        assert!(!cache.needs_update()?);
+        execution.cancel(&path);
+        wait_for(|| !state().pending.contains(&path))
+    }
+
+    #[test]
+    fn nested_guards_hold_priority_until_each_is_released() {
+        let first = foreground();
+        let second = foreground();
+        // Other tests can have interactive work of their own.
+        assert!(state().interactive >= 2);
+        drop(first);
+        assert!(state().interactive >= 1);
+        let released = Instant::now();
+        drop(second);
+        assert!(state().touched.is_some_and(|t| t >= released));
+    }
+
     #[test]
     fn a_burst_is_coalesced_without_losing_the_last_change_or_other_libraries() {
         let mut queue = Pending::default();
@@ -539,26 +720,26 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("library");
         SqliteStore::open(&path)?;
-        assert!(Batch::claim(&path, true)?.is_none());
+        assert!(Batch::claim(&path, true, None)?.is_none());
         let mut model = super::super::Model::preset(0, dir.path())?;
         model.automatic = true;
         let mut cache = Cache::open(&path)?;
         cache.activate(&model.generation()?, &serde_json::to_string(&model)?, &[])?;
-        assert!(Batch::claim(&path, true)?.is_none());
-        let (first, resume) = Batch::claim(&path, false)?.ok_or("new")?;
+        assert!(Batch::claim(&path, true, None)?.is_none());
+        let (first, resume) = Batch::claim(&path, false, None)?.ok_or("new")?;
         assert!(!resume);
         drop(first);
-        let (mut again, resume) = Batch::claim(&path, true)?.ok_or("resume")?;
+        let (mut again, resume) = Batch::claim(&path, true, None)?.ok_or("resume")?;
         assert!(resume);
         again.error = Some("model");
         again.finish(&path);
         let usage = super::super::settings(&path)?.usage;
         assert!(usage.pending);
         assert_eq!(usage.failure, "model");
-        let (last, resume) = Batch::claim(&path, true)?.ok_or("retry")?;
+        let (last, resume) = Batch::claim(&path, true, None)?.ok_or("retry")?;
         assert!(resume);
         last.finish(&path);
-        assert!(Batch::claim(&path, true)?.is_none());
+        assert!(Batch::claim(&path, true, None)?.is_none());
         assert_eq!(super::super::settings(&path)?.usage.failure, "");
 
         // Process exit before the application can schedule the import.
@@ -579,31 +760,30 @@ mod tests {
             &AtomicBool::new(false),
             |_| {},
         )?;
-        let (mut job, resume) = Batch::claim(&path, true)?.ok_or("import receipt")?;
+        let (mut job, resume) = Batch::claim(&path, true, None)?.ok_or("import receipt")?;
         assert!(!resume);
         assert_eq!(job.imports.batches().collect::<Vec<_>>(), [receipt.batch]);
         job.error = Some("model");
         job.finish(&path);
 
-        // Even an immediate cancellation must preserve the durable import.
+        // A completion already in flight must not clear the next marker,
+        // even when the new import is immediately cancelled during shutdown.
+        let previous = cache.begin_update()?;
         let execution = Execution::host(|_, _| Err(pdf::Decode::Stopped));
         let foreground = foreground();
         execution.enqueue(&path, Change::Import(receipt.batch, -1));
         execution.cancel(&path);
+        persist_pending(std::slice::from_ref(&path))?;
+        cache.end_update(&previous, None)?;
+        assert!(cache.needs_update()?);
         drop(foreground);
-        let start = Instant::now();
-        while super::super::settings(&path)?.usage.failure != "cancelled" {
-            if start.elapsed() > Duration::from_secs(10) {
-                return Err("cancelled import was not preserved".into());
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        wait_for(|| super::super::settings(&path).is_ok_and(|s| s.usage.failure == "cancelled"))?;
         assert_eq!(PendingIndex::read(&path)?.batches().len(), 1);
-        let (job, resume) = Batch::claim(&path, true)?.ok_or("retry import")?;
+        let (job, resume) = Batch::claim(&path, true, None)?.ok_or("retry import")?;
         assert!(resume);
         job.finish(&path);
         assert_eq!(PendingIndex::read(&path)?.batches().len(), 0);
-        assert!(Batch::claim(&path, true)?.is_none());
+        assert!(Batch::claim(&path, true, None)?.is_none());
         Ok(())
     }
 }

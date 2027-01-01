@@ -104,6 +104,7 @@ fn apply(registry: &Registry, batch: &Batch) -> Report {
 /// A single subscription. Dropping it stops new work and drains accepted
 /// changes on its own thread. A short-lived CLI can call finish before exit.
 pub struct AutoRefresh {
+    pub(super) database: PathBuf,
     stop: Unsubscribe,
     worker: Option<JoinHandle<()>>,
 }
@@ -156,6 +157,7 @@ impl AutoRefresh {
                 }
             })?;
         Ok(Self {
+            database: path.to_owned(),
             stop,
             worker: Some(worker),
         })
