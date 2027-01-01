@@ -12,7 +12,6 @@ from contextlib import closing
 from pathlib import Path
 
 import numpy as np
-
 from encode import (
     ALL_MODELS,
     MODELS,

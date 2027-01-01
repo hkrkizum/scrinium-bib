@@ -1,6 +1,10 @@
-import sqlite3, math, statistics, os
-from tokenizers import Tokenizer
+import math
+import os
+import sqlite3
+import statistics
 from pathlib import Path
+
+from tokenizers import Tokenizer
 
 t = Tokenizer.from_file(str(Path(os.environ["E5_DIR"]) / "tokenizer.json"))
 t.no_padding()

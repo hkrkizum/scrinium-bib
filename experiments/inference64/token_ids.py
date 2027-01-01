@@ -4,13 +4,12 @@ import hashlib
 import itertools
 import json
 import os
-from pathlib import Path
 import subprocess
 import tempfile
-
-from tokenizers import Tokenizer
+from pathlib import Path
 
 import bench
+from tokenizers import Tokenizer
 
 
 def check(db, root):

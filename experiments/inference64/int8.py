@@ -1,5 +1,9 @@
+import json
+import os
+import statistics
+import sys
+import time
 from pathlib import Path
-import sys, time, json, statistics, os
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "crates/reference-runtime"))
@@ -10,20 +14,23 @@ from encode import FILE_SHA256, TOPICS, document, load_papers
 
 base = Path(os.environ["E5_DIR"]).resolve()
 m = embedding.Encoder(
-    dict(
-        model=str(base / "model.onnx"),
-        tokenizer=str(base / "tokenizer.json"),
-        model_sha256=FILE_SHA256["e5/model_qint8_avx512_vnni.onnx"],
-        tokenizer_sha256=FILE_SHA256["e5/tokenizer.json"],
-        max_length=512,
-        precision="int8",
-        threads=2,
-        batch=1,
-        dimension=384,
-        pooling="mean",
-    )
+    {
+        "model": str(base / "model.onnx"),
+        "tokenizer": str(base / "tokenizer.json"),
+        "model_sha256": FILE_SHA256["e5/model_qint8_avx512_vnni.onnx"],
+        "tokenizer_sha256": FILE_SHA256["e5/tokenizer.json"],
+        "max_length": 512,
+        "precision": "int8",
+        "threads": 2,
+        "batch": 1,
+        "dimension": 384,
+        "pooling": "mean",
+    }
 )
-import numpy as np, onnxruntime, tokenizers
+
+import numpy as np
+import onnxruntime
+import tokenizers
 
 print(onnxruntime.__version__, tokenizers.__version__)
 papers = load_papers(Path(os.environ["OA_DB"]).resolve())
@@ -35,13 +42,11 @@ queries = np.array(m.encode(qs))
 docs = [document(p, "passage") for p in papers]
 sizes = [len(m.tokenizer.encode(d).ids) for d in docs]
 natural = list(range(len(docs)))
-bucket = sum(
-    [
-        sorted(natural[j : j + 128], key=lambda i: sizes[i])
-        for j in range(0, len(docs), 128)
-    ],
-    [],
-)
+bucket = [
+    index
+    for j in range(0, len(docs), 128)
+    for index in sorted(natural[j : j + 128], key=lambda i: sizes[i])
+]
 for trial, order in enumerate([natural, natural, bucket]):
     if trial == 1:
         m.batch = 4

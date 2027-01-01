@@ -1,9 +1,8 @@
 import math
 import unittest
 
-import numpy as np
-
 import compare
+import numpy as np
 
 
 class RankingTests(unittest.TestCase):

@@ -492,16 +492,27 @@ cargo clippy --fix ...$flags --allow-dirty --locked --workspace --all-targets
 hide = true
 run  = ["nu-lint fix scripts", "nu-lint fix crates/pdf-compare"]
 
+[tasks."fix:python"]
+hide = true
+run  = "nu --no-config-file scripts/qa/python.nu fix"
+
 [tasks."fix:nix"]
 hide = true
 run  = "statix fix ."
 
 [tasks.test]
-depends = ["test:PR", "test:docx"]
+depends = ["test:PR", "test:docx", "test:experiments"]
 description = "Run workspace tests with nextest and doctests with Cargo"
 run = [
   "cargo nextest run --locked --workspace",
   "cargo test --locked --workspace --doc",
+]
+
+[tasks."test:experiments"]
+description = "Run isolated offline experiment suites and exercise Rust templates"
+run = [
+  "nu --no-config-file tests/quality/test_experiments.nu",
+  "nu --no-config-file tests/quality/test_templates.nu",
 ]
 
 [tasks."test:docx"]
@@ -559,15 +570,15 @@ run         = "nu --no-config-file scripts/dist.nu linux"
 
 [tasks."fmt:python"]
 hide = true
-run  = "ruff format --no-cache --check tests scripts crates/scrinium-bib/notices.py crates/reference-runtime/embedding.py crates/pdf-compare crates/docx-compare"
+run  = "nu --no-config-file scripts/qa/python.nu format"
 
 [tasks."fmt-write:python"]
 hide = true
-run  = "ruff format --no-cache tests scripts crates/scrinium-bib/notices.py crates/reference-runtime/embedding.py crates/pdf-compare crates/docx-compare"
+run  = "nu --no-config-file scripts/qa/python.nu write"
 
 [tasks."lint:python"]
 hide = true
-run  = "ruff check --no-cache tests scripts crates/scrinium-bib/notices.py crates/reference-runtime/embedding.py crates/pdf-compare crates/docx-compare"
+run  = "nu --no-config-file scripts/qa/python.nu lint"
 
 [tasks.PR]
 description = "Check a branch and open a GitHub pull request"
