@@ -5,7 +5,7 @@ def check-packages [line: string, rule: record]: nothing -> nothing {
     let flag = if $workspace { '--exclude' } else { '-p' }
     let start = [cargo nextest run '--locked'] | append (if $workspace { ['--workspace'] } else { [] })
     let targets = if $rule.task == product:check { ['--all-targets' '--run-ignored' all] } else { [] }
-    let end = $targets | append ['--no-tests' fail]
+    let end = $targets | append ['--ignore-default-filter' '--no-tests' fail]
     let args = $line | split row ' '
     let selectors = $args | skip ($start | length) | drop ($end | length) | chunks 2 | each {|pair| $pair | str join ' ' } | sort
     let expected = $rule.names | each {|name| $"($flag) ($name)" } | sort
@@ -50,10 +50,14 @@ export def check-suites [paths: list<string>, config: record]: nothing -> nothin
     let docs = $scheduled | where command =~ \bcargo\s+test\b
     if $docs != [
         {task: 'qa:test:core', command: 'cargo test --locked --doc'}
+        {
+            task: 'product:check'
+            command: 'cargo test --locked -p reference-runtime --doc'
+        }
     ] {
-        error make --unspanned 'Expected all core doctests'
+        error make --unspanned 'Expected all core and runtime doctests'
     }
-    let experiments = $manifests | where $it not-in $root | each {|path| $"cargo nextest run --locked --manifest-path ($path)" } | sort
+    let experiments = $manifests | where $it not-in $root | each {|path| $"cargo nextest run --locked --manifest-path ($path) --ignore-default-filter" } | sort
     let actual = $direct | where task == compare:check | get command | each {|line| $line | str replace --regex ' --no-tests fail$' '' } | sort
     if $actual != $experiments or ($direct | length) != 3 + ($experiments | length) {
         error make --unspanned 'Unexpected nextest run or unregistered comparison manifest'

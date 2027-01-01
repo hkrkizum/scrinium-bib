@@ -49,6 +49,14 @@ def --wrapped main [...args: string] {
         let failure = nu --no-config-file scripts/qa/e2e.nu build | complete
         assert ($failure.exit_code != 0)
         assert equal (open --raw $env.CALLS | lines | where $it !~ '--no-deps') [$expected]
+        hide-env CARGO_BUILD_TARGET FAIL_METADATA
+        '' | save --raw --force $env.CALLS
+        let host = rustc --print host-tuple | str trim
+        let native = nu --no-config-file scripts/build/desktop.nu | complete
+        assert equal $native.exit_code 0 $native.stderr
+        assert equal (open --raw $env.CALLS | lines) [
+            ($expected | str replace x86_64-unknown-linux-gnu $host)
+        ]
     } finally {
         rm --recursive $temp
     }

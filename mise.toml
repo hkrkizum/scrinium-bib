@@ -145,7 +145,8 @@ description = "Lint and test desktop, runtime, PDF and inference together"
 run = [
   "cargo clippy --locked -p reference-runtime -p reference-inference -p reference-pdf -p scrinium-bib --all-targets -- -D warnings",
   "cargo clippy --locked -p scrinium-bib --no-default-features --features probe --bin scrinium-gpui-probe -- -D warnings",
-  "cargo nextest run --locked -p reference-runtime -p reference-inference -p reference-pdf -p scrinium-bib --all-targets --run-ignored all --no-tests fail",
+  "cargo nextest run --locked -p reference-runtime -p reference-inference -p reference-pdf -p scrinium-bib --all-targets --run-ignored all --ignore-default-filter --no-tests fail",
+  "cargo test --locked -p reference-runtime --doc",
 ]
 
 [tasks."pdf:check"]
@@ -195,9 +196,9 @@ run = [
 depends = ["clippy:compare"]
 description = "Check DOCX, PDF and inference benchmarks offline"
 run = [
-  "cargo nextest run --locked --manifest-path crates/docx-compare/Cargo.toml --no-tests fail",
-  "cargo nextest run --locked --manifest-path crates/pdf-compare/Cargo.toml --no-tests fail",
-  "cargo nextest run --locked --manifest-path crates/inference-compare/Cargo.toml",
+  "cargo nextest run --locked --manifest-path crates/docx-compare/Cargo.toml --ignore-default-filter --no-tests fail",
+  "cargo nextest run --locked --manifest-path crates/pdf-compare/Cargo.toml --ignore-default-filter --no-tests fail",
+  "cargo nextest run --locked --manifest-path crates/inference-compare/Cargo.toml --ignore-default-filter",
   "nu --no-config-file tests/quality/test-pdf-comparison.nu",
 ]
 
@@ -548,7 +549,7 @@ run         = "nu --no-config-file scripts/qa/architecture.nu bylaw"
 
 [tasks."qa:automation:rust"]
 description = "Test the Rust QA and driver contracts without a display"
-run         = "cargo nextest run --locked -p scrinium-e2e -p scrinium-qa --no-tests fail"
+run         = "cargo nextest run --locked -p scrinium-e2e -p scrinium-qa --ignore-default-filter --no-tests fail"
 
 [tasks."qa:docs"]
 depends     = ["lint:yomiyasu"]
@@ -569,7 +570,7 @@ run         = "nu --no-config-file scripts/dev/check-setup.nu --desktop"
 [tasks."qa:test:core"]
 description = "Test core crates, services, CLI and integration tests"
 run = [
-  "cargo nextest run --locked --workspace --exclude scrinium-qa --exclude scrinium-e2e --exclude reference-runtime --exclude reference-inference --exclude reference-pdf --exclude scrinium-bib --no-tests fail",
+  "cargo nextest run --locked --workspace --exclude scrinium-qa --exclude scrinium-e2e --exclude reference-runtime --exclude reference-inference --exclude reference-pdf --exclude scrinium-bib --ignore-default-filter --no-tests fail",
   "cargo test --locked --doc",
 ]
 

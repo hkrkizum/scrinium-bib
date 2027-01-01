@@ -46,6 +46,14 @@ def main []: nothing -> nothing {
         }
         assert error { check-suites $paths $broken }
     }
+    for name in [qa:automation:rust qa:test:core product:check compare:check] {
+        let task = $tasks | get --optional $name
+        let removed = [$task.run] | flatten | each {|line| $line | str replace ' --ignore-default-filter' '' }
+        let incomplete = $config | update tasks ($tasks | update $name ($task | update run $removed))
+        assert error { check-suites $paths $incomplete }
+    }
+    let without_guards = $tasks.product:check.run | where $it !~ 'cargo test --locked'
+    assert error { check-suites $paths ($config | update tasks.product:check.run $without_guards) }
     let repeated = $tasks.compare:check.run | append ($tasks.compare:check.run | first)
     assert error { check-suites $paths ($config | update tasks.compare:check.run $repeated) }
     for flag in ['--all-targets' '-p reference-runtime' '--run-ignored all'] {
