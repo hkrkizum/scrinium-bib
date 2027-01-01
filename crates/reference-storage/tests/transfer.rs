@@ -1842,3 +1842,144 @@ fn perf_resume_large_import() -> TestResult {
     );
     Ok(())
 }
+
+#[path = "../../../tests/fixtures/interruption.rs"]
+mod interruption;
+
+#[test]
+fn process_exit_after_first_import_commit_rechecks_a_new_match_on_resume() -> TestResult {
+    use transfer::PendingIndex;
+
+    let cancel = AtomicBool::new(false);
+    if interruption::child() {
+        let db = Path::new("library");
+        SqliteStore::open(db)?;
+        transfer::apply_tracked(
+            db,
+            &preview(db, Path::new("input.ris"))?,
+            &[Action::Insert; 2],
+            &transfer::Selections::new(),
+            &cancel,
+            |_| {},
+            |_| interruption::stop_at("row"),
+        )?;
+        return Err("import finished".into());
+    }
+
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("library");
+    let file = dir.path().join("input.ris");
+    fs::write(&file, ITEMS)?;
+    interruption::interrupt(dir.path(), "row")?;
+    let stopped = transfer::history(&db)?.remove(0);
+    assert!(stopped.stopped);
+    assert_eq!((stopped.added, stopped.pending), (1, 1));
+    let library = Library::new(SqliteStore::open_existing(&db)?);
+    let first = library.list()?.remove(0);
+    assert_eq!(first.bibliography.title, "Study one");
+    let pending = PendingIndex::read(&db)?;
+    assert_eq!(pending.batches().collect::<Vec<_>>(), [stopped.batch]);
+    let retry = preview(&db, &file)?.resume(stopped.batch)?;
+    assert_eq!(retry.rows.len(), 1);
+    assert_eq!(retry.rows[0].status, Status::New);
+
+    let mut other = Library::new(SqliteStore::open_existing(&db)?);
+    let mut edited = first.bibliography.clone();
+    edited.title = "Independent correction".into();
+    other.edit(&first, &edited)?;
+    let second = other.register("local", &retry.rows[0].record.work)?;
+    assert!(
+        transfer::apply(&db, &retry, &[Action::Insert], &cancel, |_| {})
+            .is_err_and(|e| e.is_stale_import())
+    );
+    assert_eq!(transfer::history(&db)?.len(), 1);
+    let fresh = preview(&db, &file)?.resume(stopped.batch)?;
+    assert_eq!(fresh.rows[0].existing.as_ref().map(|r| r.id), Some(second));
+    let done = transfer::apply(&db, &fresh, &[Action::Keep], &cancel, |_| {})?;
+    assert_eq!((done.added, done.matched, done.pending), (0, 1, 0));
+    let records = library.list()?;
+    assert_eq!(records.len(), 2);
+    assert!(
+        records
+            .iter()
+            .any(|r| r.id == first.id && r.bibliography == edited)
+    );
+    assert!(preview(&db, &file)?.resume(done.batch).is_err());
+    Ok(())
+}
+
+#[test]
+fn process_exit_before_index_acknowledgement_replays_only_pending_imports() -> TestResult {
+    use reference_storage::vectors::Cache;
+    use transfer::PendingIndex;
+
+    // Use deterministic vectors to isolate the two durable commits from
+    // inference. Restart after either commit must converge on the same cache.
+    let index = |db: &Path| -> TestResult {
+        let store = SqliteStore::open_existing(db)?;
+        let pending = PendingIndex::read(db)?;
+        let mut cache = Cache::open(db)?;
+        let ticket = cache.begin_update()?;
+        for batch in pending.batches() {
+            for (_, id) in store.import_page(batch, -1)? {
+                let work = SqliteStore::read_selection(db, &[id])?.remove(0);
+                cache.put(
+                    "model",
+                    &id.0.to_string(),
+                    &work.bibliography.title,
+                    &[1., 0.],
+                )?;
+            }
+        }
+        interruption::stop_at("vectors");
+        cache.end_update(&ticket, None)?;
+        interruption::stop_at("acknowledgement");
+        pending.acknowledge()?;
+        Ok(())
+    };
+    if interruption::child() {
+        return index(Path::new("library"));
+    }
+    for site in ["vectors", "acknowledgement"] {
+        let dir = tempfile::tempdir()?;
+        let db = dir.path().join("library");
+        let file = dir.path().join("input.ris");
+        fs::write(&file, ITEMS)?;
+        let store = SqliteStore::open(&db)?;
+        Cache::open(&db)?.activate("model", "profile", &[])?;
+        let batch = transfer::apply(
+            &db,
+            &preview(&db, &file)?,
+            &[Action::Insert; 2],
+            &AtomicBool::new(false),
+            |_| {},
+        )?
+        .batch;
+        interruption::interrupt(dir.path(), site)?;
+        let verify = || -> TestResult {
+            let cache = Cache::open(&db)?;
+            let (_, revision) = Cache::review(&db)?;
+            assert_eq!(Cache::usage(&db, &revision)?.active, 2);
+            let rows = store.import_page(batch, -1)?;
+            assert_eq!(rows.len(), 2);
+            for ((_, id), title) in rows.iter().zip(["Study one", "Study two"]) {
+                assert_eq!(
+                    cache.get("model", &id.0.to_string(), title, 2)?,
+                    Some(vec![1., 0.])
+                );
+            }
+            Ok(())
+        };
+        verify()?;
+        assert_eq!(Cache::open(&db)?.needs_update()?, site == "vectors");
+        assert_eq!(
+            PendingIndex::read(&db)?.batches().collect::<Vec<_>>(),
+            [batch]
+        );
+        index(&db)?;
+        verify()?;
+        assert!(!Cache::open(&db)?.needs_update()?);
+        assert_eq!(PendingIndex::read(&db)?.batches().len(), 0);
+    }
+    Ok(())
+}

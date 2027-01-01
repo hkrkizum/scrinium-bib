@@ -965,3 +965,47 @@ fn interrupted_rotation_rechecks_remaining_bytes_and_rejects_foreign_files() -> 
     assert_eq!(fs::read(tmp.path().join("external.pdf"))?, LINK);
     Ok(())
 }
+
+#[path = "../../../tests/fixtures/interruption.rs"]
+mod interruption;
+
+#[test]
+fn process_exit_after_snapshot_requires_new_review_for_replaced_rescue_pdf() -> TestResult {
+    if interruption::child() {
+        let root = std::env::current_dir()?;
+        let store = library(&root)?;
+        store.automatic_backup(root.join("snapshot"))?;
+        interruption::stop_at("snapshot");
+        return Err("snapshot finished".into());
+    }
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    interruption::interrupt(root, "snapshot")?;
+    let db = root.join("library.sqlite3");
+    let store = SqliteStore::open_existing(&db)?;
+    let managed = store.attachments(ReferenceId(1))?.remove(0);
+    let snapshot = root.join("snapshot");
+    let target = root.join("restored");
+    let options = reference_storage::RestoreOptions {
+        library: Some(db),
+        allow_partial: true,
+        ..Default::default()
+    };
+    let review = SqliteStore::review_restore(&snapshot, &options)?;
+    assert!(review.missing().is_empty());
+    let replacement = b"%PDF-1.7\nother\n%%EOF";
+    assert_eq!(replacement.len(), FIRST.len());
+    fs::write(&managed.path, replacement)?;
+    assert!(SqliteStore::restore_reviewed(&snapshot, &target, &options, &review).is_err());
+    assert!(!target.exists());
+    let changed = SqliteStore::review_restore(&snapshot, &options)?;
+    assert_eq!(changed.missing().len(), 1);
+    assert_eq!(changed.missing()[0].id, managed.id);
+    let saved = SqliteStore::restore_reviewed(&snapshot, &target, &options, &changed)?;
+    let restored = SqliteStore::open_existing(saved.database)?;
+    let files = restored.attachments(ReferenceId(1))?;
+    assert!(files[0].missing);
+    assert_eq!(fs::read(&files[1].path)?, LINK);
+    assert_eq!(fs::read(&managed.path)?, replacement);
+    Ok(())
+}
