@@ -144,6 +144,22 @@ jobs:
               -c env SCRINIUM_E2E_JOBS="$jobs" mise run library:e2e || status=1
           done
           exit "$status"
+      - name: Verify desktop lifecycle
+        timeout-minutes: 5
+        if: >-
+          github.repository == 'hkrkizum/scrinium-bib' &&
+          github.event.repository.visibility == 'public' &&
+          (env.SCOPE == 'desktop' || env.SCOPE == 'full') &&
+          (github.event_name == 'pull_request' ||
+          (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+          (github.event_name == 'workflow_dispatch' &&
+          github.ref_type == 'branch' &&
+          inputs.compare_e2e && inputs.release_test == 'none'))
+        env:
+          SCRINIUM_PERF_PREPARED: "1"
+        run: >-
+          nix develop --no-update-lock-file "$FLAKE#desktop"
+          -c mise run perf:quick
       - name: Save desktop test diagnostics
         if: failure() && (env.SCOPE == 'desktop' || env.SCOPE == 'full')
         # actions/upload-artifact v7.0.2

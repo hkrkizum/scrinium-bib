@@ -37,6 +37,17 @@ def classify(paths):
             or re.fullmatch(
                 r"crates/reference-(pdf|word|word-docx)/(src|tests)/.+\.rs", name
             )
+            or name.startswith("tests/performance/")
+            or name
+            in {
+                "tests/test_performance.py",
+                "tests/test_perf_driver.py",
+                "tests/test_desktop_metrics.py",
+                "tests/bench_library_screen.py",
+                "tests/bench_word_screen.py",
+                "tests/ci_performance.py",
+                "tests/test_ci_performance.py",
+            }
             or re.fullmatch(r"tests/test_(.+_e2e|word_.+|odt_drafts)\.py", name)
         ):
             level = "desktop"

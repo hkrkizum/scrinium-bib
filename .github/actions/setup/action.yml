@@ -2,6 +2,10 @@
 name: Scrinium environment
 description: Restore the pinned Nix environment and compiled Rust dependencies
 inputs:
+  save-cache:
+    description: Permit saving on trusted refs
+    default: 'true'
+    required: false
   profile:
     description: Nix shell (desktop or cross)
     required: true
@@ -28,9 +32,10 @@ runs:
           ${{ hashFiles('flake.lock', 'flake.nix', 'nix/**',
           'rust-toolchain.toml', 'scripts/welcome.nu') }}
         SAVE: >-
-          ${{ github.ref == 'refs/heads/main' ||
+          ${{ inputs.save-cache == 'true' &&
+          (github.ref == 'refs/heads/main' ||
           (github.event_name == 'workflow_dispatch' &&
-          github.ref_type == 'branch') }}
+          github.ref_type == 'branch')) }}
       run: |
         test -n "$KEY"
         echo "key=ubuntu24-${{ runner.arch }}-$KEY" >> "$GITHUB_OUTPUT"
