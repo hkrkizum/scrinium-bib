@@ -9,10 +9,10 @@ def main []: nothing -> nothing {
     for path in [scripts/dev/check-setup.nu scripts/dev/welcome.nu] {
         assert (($path | path type) == file)
         for text in [$bootstrap $watch $flake] {
-            assert ($text | str contains $path)
+            assert ($path in $text)
         }
     }
-    assert ($bootstrap | str contains 'path join scripts dev')
+    assert ('path join scripts dev' in $bootstrap)
     for path in [scripts/dev.nu scripts/git-hooks/prepare-commit-msg] {
         assert (git ls-files -s -- $path | str starts-with '100755 ')
     }
@@ -26,8 +26,5 @@ def main []: nothing -> nothing {
     ] {
         assert (($path | path type) == file)
     }
-    assert (
-        (read-config dist-workspace.toml | to json)
-        | str contains 'scripts/release/dist.nu'
-    )
+    assert ('scripts/release/dist.nu' in (read-config dist-workspace.toml | to json))
 }

@@ -40,7 +40,7 @@ def exercise [root: path, temp: path]: nothing -> nothing {
         assert ("tests/one.py" | path exists)
         "temporary" | save --raw --force tests/one.py
     }
-        assert equal (open --raw docs/page.md) "text"
+        assert equal (open --raw docs/page.md) text
         assert ((open --raw tests/one.py) =~ "import two")
 
         for name in [
@@ -152,9 +152,7 @@ def main []: nothing -> nothing {
     let temp = mktemp --directory
     try {
         hide-env --ignore-errors GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
-        $env.GITHUB_ACTIONS = 'false'
-        $env.GIT_CONFIG_GLOBAL = '/dev/null'
-        $env.GIT_CONFIG_NOSYSTEM = '1'
+        load-env {GITHUB_ACTIONS: 'false' GIT_CONFIG_GLOBAL: /dev/null GIT_CONFIG_NOSYSTEM: '1'}
         exercise $root $temp
     } finally {
         rm --recursive --force $temp

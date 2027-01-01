@@ -90,7 +90,7 @@ if (open --raw data) != "committed" or $env.PR_CASE == fail { exit 1 }
         "Manual" | save README.md
         git add README.md
         git commit -qm "Only a document"
-        exercise docs "qa:fast"
+        exercise docs qa:fast
         if (git ls-remote origin refs/heads/topic | is-not-empty) { error make --unspanned "Pushed after failed Fast" }
         git switch -q main
         git switch -q -C topic
@@ -111,7 +111,7 @@ if (open --raw data) != "committed" or $env.PR_CASE == fail { exit 1 }
         exercise checkout "Checkout rejected"
         rm $hook
 
-        exercise fail "qa:full"
+        exercise fail qa:full
         exercise cancel Cancelled
         exercise blank "Empty title or body"
         exercise duplicate "already exists"
