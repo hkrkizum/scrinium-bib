@@ -7,22 +7,21 @@ def direct [name: string, --required]: nothing -> list<any> {
     let package = read-config $"crates/($name)/Cargo.toml"
     let platform = $package.target? | default {} | values
     [$package ...$platform] | each {|section|
-        $section.dependencies? | default {} | transpose name spec | each {|row|
-            let dep = $row.spec
-            if ($dep | describe | str starts-with 'record') {
+        $section.dependencies? | default {} | items {|key, dep|
+            if ($dep | describe | str starts-with record) {
                 if not $required or not ($dep.optional? | default false) {
-                    $dep.package? | default $row.name
+                    $dep.package? | default $key
                 }
             } else {
-                $row.name
+                $key
             }
         }
-    } | flatten | uniq | sort
+    } | flatten | compact | uniq | sort
 }
 
 def model-build []: nothing -> nothing {
     let package = read-config ($GUI | path join Cargo.toml)
-    assert equal $package.lib.path 'src/domain/mod.rs'
+    assert equal $package.lib.path src/domain/mod.rs
     assert equal (direct scrinium-bib --required) [reference-domain]
     for module in [form selection pagination picks] {
         assert ($GUI | path join src domain $"($module).rs" | path exists)
@@ -80,24 +79,22 @@ def cargo-boundaries []: nothing -> nothing {
     }
 }
 
-def bylaw-model []: nothing -> nothing {
-    for file in [bylaw.toml bylaw-desktop.toml] {
-        let cfg = read-config $file
-        assert equal $cfg.analysis.manifest_path ($GUI | path join Cargo.toml)
-        assert equal $cfg.analysis.incomplete deny
-        assert ('no-cycles' in $cfg.rule.kind)
-        assert equal $cfg.selectors.model.modules ['scrinium_model::**']
-        let rule = $cfg.rule | where kind == 'only-dependencies' | first
-        assert equal $rule.from model
-        assert equal $rule.allowed [model domain]
-        assert not $rule.allow_self
-        if $file == bylaw.toml {
-            assert equal $cfg.analysis.target_kinds [library]
-            assert $cfg.analysis.no_default_features
-        } else {
-            assert equal $cfg.analysis.target_kinds [library binary]
-            assert ('library' in $cfg.analysis.features)
-        }
+def bylaw-model [file: path]: nothing -> nothing {
+    let cfg = read-config $file
+    assert equal $cfg.analysis.manifest_path ($GUI | path join Cargo.toml)
+    assert equal $cfg.analysis.incomplete deny
+    assert ('no-cycles' in $cfg.rule.kind)
+    assert equal $cfg.selectors.model.modules ['scrinium_model::**']
+    let rule = $cfg.rule | where kind == only-dependencies | first
+    assert equal $rule.from model
+    assert equal $rule.allowed [model domain]
+    assert not $rule.allow_self
+    if $file == bylaw.toml {
+        assert equal $cfg.analysis.target_kinds [library]
+        assert $cfg.analysis.no_default_features
+    } else {
+        assert equal $cfg.analysis.target_kinds [library binary]
+        assert ('library' in $cfg.analysis.features)
     }
 }
 
@@ -119,7 +116,7 @@ def bylaw-runtime []: nothing -> nothing {
         )
     }
     assert ($cfg.rule | any {|r|
-        $r.kind == 'forbid-dependencies' and $r.from? == 'config' and 'storage' in $r.to
+        $r.kind == forbid-dependencies and $r.from? == config and 'storage' in $r.to
     })
     let rule = $cfg.rule | where id == service-cycles | first
     assert equal $rule.kind no-cycles
@@ -221,21 +218,25 @@ def source-text [path: path]: nothing -> string {
     $source
 }
 
+def production-code []: string -> string {
+    str replace --regex '(?s)#\[cfg\(test\)\]\nmod tests.*$' ''
+}
+
 def ui-boundaries []: nothing -> nothing {
     let src = $GUI | path join src
     let ui = $src | path join ui
     let repair = source-text ($ui | path join projects repair.rs)
     for blocked in [
-        'scan::check_project'
-        'store::fingerprint'
-        'Draft::preview_with'
+        scan::check_project
+        store::fingerprint
+        Draft::preview_with
         '.targets.insert('
     ] {
         assert ($blocked not-in $repair)
     }
     for source in (glob ($ui | path join '**/*.rs')) {
         let text = source-text $source
-        let code = $text | split row "#[cfg(test)]\nmod tests" | first
+        let code = $text | production-code
         for effect in [
             'paper_changed('
             'attachment_changed('
@@ -244,7 +245,7 @@ def ui-boundaries []: nothing -> nothing {
             'Change::Attachment('
             'Change::Paper('
         ] { assert ($effect not-in $code) $source }
-        for dep in ['quarto::citation(' 'reference_word_docx::' 'reference_import::'] {
+        for dep in ['quarto::citation(' reference_word_docx:: reference_import::] {
             assert ($dep not-in $text) $source
         }
     }
@@ -257,7 +258,7 @@ def ui-boundaries []: nothing -> nothing {
     assert (
         'style_session.refresh = Some(updates)' in $events and 'AutoRefresh::start' in $events
     )
-    for blocked in ['changes::subscribe' 'Duration::' '.take()' 'registry.run('] { assert ($blocked not-in $events) }
+    for blocked in [changes::subscribe Duration:: '.take()' 'registry.run('] { assert ($blocked not-in $events) }
     let view = source-text ($ui | path join mod.rs)
     assert (
         'this.style_session.refresh.take()' in $view and 'worker.shutdown()' not-in $view
@@ -317,11 +318,15 @@ def main []: nothing -> nothing {
     }
     assert error { source-text $blank }
     assert error { [] | only }
-    assert error { [{id: a} {id: a}] | only }
+    let duplicate = {id: a}
+    assert error { [$duplicate $duplicate] | only }
+    assert equal ("fn first() {}\n#[cfg(test)]\nmod tests {\n}" | production-code) "fn first() {}\n"
+    assert equal ("#[cfg(test)]\nfn test_only() {}" | production-code) "#[cfg(test)]\nfn test_only() {}"
     assert error { modules {} missing }
     model-build
     cargo-boundaries
-    bylaw-model
+    bylaw-model bylaw.toml
+    bylaw-model bylaw-desktop.toml
     bylaw-runtime
     bylaw-desktop
     layers

@@ -12,9 +12,11 @@ def policy [cfg: record, expected: record]: nothing -> nothing {
 
 def headless []: nothing -> nothing {
     let groups = workspaces
-    let expected = glob crates/*/Cargo.toml | path dirname | path basename | where {|name|
-        $name not-in [scrinium-bib reference-runtime]
-    } | sort
+    let expected = glob crates/*/Cargo.toml
+    | path dirname
+    | path basename
+    | where $it not-in [scrinium-bib reference-runtime]
+    | sort
     assert equal ($groups.packages | flatten | sort) $expected
     for group in $groups {
         let config = try {
@@ -29,11 +31,11 @@ def headless []: nothing -> nothing {
         assert equal ($config.rule | first).id workspace-cycles
         for name in $group.packages {
             assert ($"($name)-edges" in $config.rule.id)
-            let binary = glob $"crates/($name)/src/bin/*.rs" | path parse | get -o stem | default []
+            let binary = glob $"crates/($name)/src/bin/*.rs" | path parse | get --optional stem | default []
             let selector = $config.selectors | get --optional $name
             assert ($selector != null) $"Missing selector: ($name)"
             for target in [$name ...$binary] {
-                assert ($"($target | str replace -a '-' '_')::**" in $selector.modules)
+                assert ($"($target | str replace --all '-' _)::**" in $selector.modules)
             }
         }
     }
@@ -68,10 +70,10 @@ def manifests [tasks: record]: nothing -> nothing {
     ] {
         let commands = $tasks
         | transpose id task
-        | where {|r| $r.id | str starts-with $pair.prefix }
+        | where id starts-with $pair.prefix
         | each {|r| $r.task.run? | default [] }
         | flatten
-        | where {|cmd| $cmd | str starts-with $pair.command }
+        | where $it starts-with $pair.command
         for path in $paths {
             if 'workspace' in (read-config $path) {
                 assert ($commands | any {|cmd| $path in $cmd }) $path
@@ -98,7 +100,7 @@ def manifests [tasks: record]: nothing -> nothing {
 }
 
 def version [text: string]: nothing -> record {
-    match ($text | split row '.' | each {|part| $part | into int }) {
+    match ($text | split row . | each {|part| $part | into int }) {
         [$major, $minor, $patch] => {
             {major: $major, minor: $minor, patch: $patch}
         }
@@ -111,10 +113,10 @@ def patched [name: string, text: string]: nothing -> bool {
     # RUSTSEC-2026-0751 and RUSTSEC-2026-0752 cover both D-Bus major versions.
     let v = version $text
     let min = match $name {
-        zgvariant => { version '2.1.0' }
-        zbus if $v.major == 5 => { version '5.19.3' }
-        zbus => { version '6.12.0' }
-        _ => { version '0.0.0' }
+        zgvariant => { version 2.1.0 }
+        zbus if $v.major == 5 => { version 5.19.3 }
+        zbus => { version 6.12.0 }
+        _ => { version 0.0.0 }
     }
     $v.major > $min.major or ($v.major == $min.major and (
         $v.minor > $min.minor or ($v.minor == $min.minor and $v.patch >= $min.patch)
@@ -123,15 +125,15 @@ def patched [name: string, text: string]: nothing -> bool {
 
 def registry []: nothing -> nothing {
     assert error { patched zbus '5.19' }
-    assert error { patched zbus '6.12.0.1' }
-    assert not (patched zgvariant '2.0.99')
-    assert not (patched zbus '5.19.2')
-    assert (patched zbus '5.19.3')
-    assert not (patched zbus '6.11.99')
-    assert (patched zbus '6.12.0')
+    assert error { patched zbus 6.12.0.1 }
+    assert not (patched zgvariant 2.0.99)
+    assert not (patched zbus 5.19.2)
+    assert (patched zbus 5.19.3)
+    assert not (patched zbus 6.11.99)
+    assert (patched zbus 6.12.0)
     let packages = read-config crates/scrinium-bib/Cargo.lock | get package
     for row in ($packages | where name in [zbus zvariant zgvariant]) {
-        assert equal $row.source 'registry+https://github.com/rust-lang/crates.io-index'
+        assert equal $row.source registry+https://github.com/rust-lang/crates.io-index
         assert ($row.checksum | is-not-empty)
         assert (patched $row.name $row.version) $"Outdated package: ($row.name) ($row.version)"
     }
