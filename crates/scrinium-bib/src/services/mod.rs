@@ -2,6 +2,7 @@
 
 pub(crate) mod backups;
 pub(crate) mod batch;
+pub(crate) mod committed;
 pub(crate) mod imports;
 pub(crate) mod operations;
 pub(crate) mod papers;

@@ -17,7 +17,7 @@ use crate::i18n::file_text as text;
 pub(super) use crate::services::operations::files::row_pdf;
 use crate::services::operations::files::{
     Action, Attachment, AttachmentMode, AttachmentReview, AttachmentRole, RelinkReview,
-    StorageError, can_open, default_role, execute, preferred_mode, run_configured,
+    StorageError, can_open, default_role, execute, preferred_mode,
 };
 #[cfg(test)]
 use crate::services::operations::fixtures::SqliteStore;
@@ -25,7 +25,7 @@ use crate::ui::theme::rgb;
 #[cfg(test)]
 use crate::{
     i18n::cleanup_warning,
-    services::operations::files::{added_message, preferred_pdf, run},
+    services::operations::files::{added_message, preferred_pdf, run, run_configured},
 };
 use gpui::{
     App, Bounds, Context, Div, ExternalPaths, FontWeight, PathPromptOptions, PromptButton,
@@ -97,15 +97,9 @@ impl Files {
         self.message = text(progress).to_owned();
         let db = self.db.clone();
         let selected = self.selected;
-        let task = cx.background_executor().spawn(async move {
-            let result = execute(&db, selected, action);
-            if result.as_ref().is_ok_and(|outcome| outcome.changed)
-                && let Some(id) = selected
-            {
-                super::schedule_index(&db, crate::services::semantic::jobs::Change::Attachment(id));
-            }
-            result
-        });
+        let task = cx
+            .background_executor()
+            .spawn(async move { execute(&db, selected, action) });
         cx.spawn_in(window, async move |view, cx| {
             let result = task.await;
             // A closed window has no recipient for the completed task.

@@ -226,6 +226,16 @@ impl Worker {
                         continue;
                     }
                     let committed = purge && matches!(event, Event::TrashChanged(Ok(())));
+                    use super::committed::Commit;
+                    match &event {
+                        Event::Registered(Ok(id)) | Event::Edited(Ok(id)) => {
+                            Commit::Paper(*id).announce(&path)
+                        }
+                        Event::LabelSaved(Ok(_))
+                        | Event::MembershipSet(Ok(()))
+                        | Event::TrashChanged(Ok(())) => Commit::Organization.announce(&path),
+                        _ => {}
+                    }
                     // Losing the window must not cancel queued writes.
                     let _ = events.try_send(event);
                     if committed && !events.is_closed() {
@@ -1150,11 +1160,13 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("library.sqlite");
         let (worker, events) = start_new(path.clone())?;
+        let changes = crate::config::changes::subscribe(&path);
         drop(events);
         for key in ["alpha", "beta"] {
             worker.send(register(key)).map_err(|_| "queue closed")?;
         }
         worker.shutdown().map_err(|_| "shutdown failed")?;
+        assert_eq!(changes.take().papers.len(), 2);
         let library = Library::new(SqliteStore::open(path)?);
         assert_eq!(library.list()?.len(), 2);
         Ok(())

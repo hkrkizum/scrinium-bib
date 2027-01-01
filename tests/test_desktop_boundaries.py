@@ -85,6 +85,7 @@ class DesktopBoundaries(unittest.TestCase):
             "services",
             "worker",
             "operations",
+            "committed",
             "renderer",
             "publishing",
             "batch",
@@ -123,6 +124,19 @@ class DesktopBoundaries(unittest.TestCase):
             ).static_order()
         )
         self.assertEqual(len(order), len(layers))
+
+    def test_post_commit_work_survives_the_view(self):
+        for source in (SRC / "ui").rglob("*.rs"):
+            code = source.read_text().split("#[cfg(test)]\nmod tests")[0]
+            for effect in (
+                "paper_changed(",
+                "attachment_changed(",
+                "run_with_index(",
+                "Change::Import(",
+                "Change::Attachment(",
+                "Change::Paper(",
+            ):
+                self.assertNotIn(effect, code, source)
 
     def test_full_qa_runs_architecture_once_and_keeps_commit_checks_light(self):
         tasks = tomllib.loads(Path("mise.toml").read_text())["tasks"]

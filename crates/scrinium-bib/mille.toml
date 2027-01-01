@@ -81,7 +81,15 @@ name            = "desktop-i18n"
 paths           = ["src/i18n.rs"]
 
 [[layers]]
-allow = ["desktop-contracts"]
+allow           = ["desktop-config", "desktop-renderer", "desktop-semantic"]
+dependency_mode = "opt-in"
+external_allow  = ["reference_domain"]
+external_mode   = "opt-in"
+name            = "desktop-committed"
+paths           = ["src/services/committed.rs"]
+
+[[layers]]
+allow = ["desktop-contracts", "desktop-committed", "desktop-config"]
 dependency_mode = "opt-in"
 external_allow = [
   "async_channel",
@@ -241,7 +249,7 @@ name = "desktop-backup"
 paths = ["src/services/backups.rs", "src/services/backups/**"]
 
 [[layers]]
-allow = ["desktop-config", "desktop-backup"]
+allow = ["desktop-config", "desktop-backup", "desktop-committed"]
 dependency_mode = "opt-in"
 external_allow = [
   "async_channel",
@@ -259,6 +267,7 @@ paths = ["src/services/imports.rs", "src/services/imports/**"]
 [[layers]]
 allow = [
   "desktop-backup",
+  "desktop-committed",
   "desktop-config",
   "desktop-documents",
   "desktop-i18n",
@@ -407,6 +416,7 @@ paths = [
 allow = [
   "desktop-renderer",
   "desktop-operations",
+  "desktop-committed",
   "desktop-papers",
   "desktop-snapshot",
   "desktop-samples",

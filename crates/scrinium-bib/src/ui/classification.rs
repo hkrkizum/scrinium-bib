@@ -226,7 +226,6 @@ impl LibraryView {
             return;
         };
         if result.is_ok() {
-            crate::config::changes::changed(&self.database);
             self.classification.form = None;
         }
         self.classification.feedback =

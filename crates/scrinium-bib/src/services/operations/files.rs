@@ -272,7 +272,10 @@ pub(crate) fn run_configured(
         }
     };
     if cleanup {
-        let warning = cleanup_warning(store.pending_attachment_cleanup().unwrap_or(1));
+        let warning = store
+            .pending_attachment_cleanup()
+            .map(cleanup_warning)
+            .unwrap_or_else(|_| crate::i18n::label("cleanup-unreadable").to_owned());
         if !warning.is_empty() {
             message.push_str("    ");
             message.push_str(&warning);
@@ -347,9 +350,20 @@ pub(crate) fn execute(
     } else {
         Default::default()
     };
+    let repair = matches!(action, Action::Repair(_));
+    let inline = matches!(action, Action::AttachPdf(_));
     let outcome = run_configured(db, selected, action, &settings)?;
     if outcome.changed {
-        crate::config::changes::attachments(db);
+        use crate::services::committed::Commit;
+        match selected {
+            Some(id) if !repair => Commit::Attachment(id),
+            _ => Commit::RepairedLinks,
+        }
+        .announce(db);
+        // Inline writes return their new list directly to the active editor.
+        if !inline {
+            crate::config::changes::attachments(db);
+        }
     }
     Ok(outcome)
 }

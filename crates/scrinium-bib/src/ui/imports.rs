@@ -326,17 +326,7 @@ impl ImportView {
         let (tx, rx) = async_channel::bounded(1);
         // Accepted writes finish and notify the library even if the preview closes.
         let owner = applying.then(|| cx.entity());
-        let job = cx.background_spawn(async move {
-            let mut committed = false;
-            let result = request.run_with_index(&db, &cancel, tx, |batch| {
-                committed = true;
-                super::schedule_index(
-                    &db,
-                    crate::services::semantic::jobs::Change::Import(batch, -1),
-                )
-            });
-            (result, committed)
-        });
+        let job = cx.background_spawn(async move { request.submit(&db, &cancel, tx) });
         cx.spawn(async move |view, cx| {
             while let Ok(progress) = rx.recv().await {
                 if view

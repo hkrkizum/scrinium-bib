@@ -179,7 +179,21 @@ impl Request {
         self.run_with_index(db, cancel, progress, |_| {})
     }
 
-    pub(crate) fn run_with_index(
+    pub(crate) fn submit(
+        self,
+        db: &Path,
+        cancel: &AtomicBool,
+        progress: async_channel::Sender<usize>,
+    ) -> (Result<Reply, &'static str>, bool) {
+        let mut committed = false;
+        let result = self.run_with_index(db, cancel, progress, |batch| {
+            committed = true;
+            super::committed::Commit::Import(batch).announce(db);
+        });
+        (result, committed)
+    }
+
+    fn run_with_index(
         self,
         db: &Path,
         cancel: &AtomicBool,

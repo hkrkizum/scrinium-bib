@@ -82,6 +82,18 @@ impl Review {
         path: &std::path::Path,
         action: Action,
     ) -> Result<&'static str, StorageError> {
+        let result = self.apply(path, action);
+        if self.committed {
+            crate::services::committed::Commit::Merged.announce(path);
+        }
+        result
+    }
+
+    fn apply(
+        &mut self,
+        path: &std::path::Path,
+        action: Action,
+    ) -> Result<&'static str, StorageError> {
         self.committed = false;
         let mut store = SqliteStore::open_existing(path)?;
         let no_pair = StorageError::InvalidField("no duplicate candidate");
