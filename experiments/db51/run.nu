@@ -25,29 +25,37 @@ strip = true
     }
 }
 
+def write-rows [pass: int]: string -> nothing {
+    let rows = $in | lines
+    for row in $rows { print $"($pass),($row)" }
+}
+
 def run-case [folder: path, trial: record]: nothing -> nothing {
+    let probe = $trial.probe
     try {
         mkdir $folder
-        let probe = $trial.probe
         for action in [load read] {
             let result = ^$probe $action $folder $trial.engine $trial.size | complete
             if $result.exit_code != 0 { error make --unspanned $result.stderr }
-            for row in ($result.stdout | lines) { print $"($trial.pass),($row)" }
+            $result.stdout | write-rows $trial.pass
         }
     } finally {
         rm --recursive --force $folder
     }
 }
 
-def compare [work: path]: nothing -> nothing {
+def compare [work: path, diagnostics: closure]: nothing -> nothing {
     let target = $env.CARGO_TARGET_DIR? | default ($work | path join build) | path expand
     try { cd $work } catch {|err| error make --unspanned $"Cannot enter ($work): ($err.msg)" }
     for action in [test build] {
         let run = cargo $action --release --all-targets --target-dir $target | complete
-        print --stderr $run.stderr $run.stdout
+        do $diagnostics $run
         if $run.exit_code != 0 { error make --unspanned $"Cargo ($action) failed" }
     }
-    let probe = $target | path join release research-db
+    run-series $work ($target | path join release research-db)
+}
+
+def run-series [work: path, probe: path]: nothing -> nothing {
     print 'pass,engine,n,case,first_ms,p50_ms,p95_ms,bytes,rss_kib,hwm_kib,returned'
     mut engines = [sqlite duckdb both]
     for pass in 1..3 {
@@ -71,9 +79,11 @@ def main []: nothing -> nothing {
         error make --unspanned "Set DUCKDB_LIB_DIR to the directory of libduckdb.so"
     }
     let work = mktemp --directory
+    # Keep Cargo diagnostics separate from CSV rows on stdout.
+    let diagnostics = {|run| print --stderr $run.stderr $run.stdout }
     try {
         prepare-db $work
-        compare $work
+        compare $work $diagnostics
     } finally {
         rm --recursive --force $work
     }

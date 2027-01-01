@@ -1,7 +1,7 @@
 #!/usr/bin/env nu
 
 # Run serially, reversing the order of the two engines in each round.
-def collect-runs [release: path, trial: record]: nothing -> nothing {
+def collect-runs [release: path, trial: record]: nothing -> table {
     let pdf = $trial.pdf
     let width = $trial.width
     let folder = $trial.folder
@@ -32,7 +32,7 @@ def collect-runs [release: path, trial: record]: nothing -> nothing {
     try {
         $runs | to json --raw | save --raw --force $file
     } catch {|err| error make --unspanned $"Cannot save ($file): ($err.msg)" }
-    for engine in [pdfium hayro] {
+    [pdfium hayro] | each {|engine|
         let summary = ^$driver summary $file $engine | complete
         if $summary.exit_code != 0 {
             error make --unspanned $"Failed to summarize ($engine): ($summary.stderr)"
@@ -45,7 +45,7 @@ def collect-runs [release: path, trial: record]: nothing -> nothing {
         let metrics = try {
             $summary.stdout | from json
         } catch {|err| error make --unspanned $"Invalid summary from ($engine): ($err.msg)" }
-        $row | merge $metrics | select width case engine open_ms first_ms open_first_ms warm_ms text_ms peak_mib | to csv --noheaders | print --no-newline
+        $row | merge $metrics | select width case engine open_ms first_ms open_first_ms warm_ms text_ms peak_mib
     }
 }
 
@@ -61,18 +61,18 @@ def main [
         $release | path expand
     }
     let pdfs = try {
-        ls --all $corpus | where type == file and name ends-with '.pdf' | get name | sort
+        ls --all $corpus | where type == file and name ends-with .pdf | get name | sort
     } catch {|err|
         error make --unspanned $"Cannot list ($corpus): ($err.msg)"
     }
-    if $nu.os-info.name != 'linux' or ($pdfs | is-empty) {
+    if $nu.os-info.name != linux or ($pdfs | is-empty) {
         error make --unspanned 'Linux and PDF fixtures required'
     }
     print 'width,case,engine,open_ms,first_ms,open_first_ms,warm_ms,text_ms,peak_mib'
     for width in [1200 2400] {
         for pdf in $pdfs {
             let folder = $output | path join ($width | into string) ($pdf | path parse | get stem)
-            collect-runs $binaries {pdf: $pdf, width: $width, folder: $folder}
+            collect-runs $binaries {pdf: $pdf, width: $width, folder: $folder} | to csv --noheaders | print --no-newline
         }
     }
 }

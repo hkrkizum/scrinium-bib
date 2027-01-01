@@ -17,16 +17,16 @@ export def prepare-pdf [work: path]: nothing -> nothing {
 
 def main []: nothing -> nothing {
     let work = mktemp --directory
-    try {
+    let run = try {
         prepare-pdf $work
         let manifest = $work | path join Cargo.toml
-        let run = cargo test --locked --lib --manifest-path $manifest -- --exact tests::measure_page_text --nocapture | complete
-        print --stderr $run.stderr
-        print $run.stdout
-        if $run.exit_code != 0 or $run.stdout !~ 'test result: ok\. 1 passed' {
-            error make --unspanned "PDF measurement did not pass"
-        }
+        cargo test --locked --lib --manifest-path $manifest -- --exact tests::measure_page_text --nocapture | complete
     } finally {
         rm --recursive --force $work
+    }
+    print --stderr $run.stderr
+    print $run.stdout
+    if $run.exit_code != 0 or $run.stdout !~ 'test result: ok\. 1 passed' {
+        error make --unspanned "PDF measurement did not pass"
     }
 }
