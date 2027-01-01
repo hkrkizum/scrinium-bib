@@ -8,7 +8,15 @@ use std::{
 /// Choose a trusted binary at the composition root. The default host must
 /// handle the worker flags before launching any user interface.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct WorkerProgram(Option<PathBuf>);
+pub struct WorkerProgram(Program);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum Program {
+    #[default]
+    Host,
+    Trusted(PathBuf),
+    Unavailable,
+}
 
 impl WorkerProgram {
     /// Use an explicitly trusted worker for a host without worker entry points.
@@ -18,14 +26,23 @@ impl WorkerProgram {
         if !path.is_absolute() || !path.is_file() {
             return Err(io::ErrorKind::InvalidInput.into());
         }
-        Ok(Self(Some(path)))
+        Ok(Self(Program::Trusted(path)))
+    }
+
+    /// For hosts without a worker. Never fall back to launching the current process.
+    pub fn unavailable() -> Self {
+        Self(Program::Unavailable)
     }
 
     pub(super) fn command(&self) -> io::Result<Command> {
-        Ok(match &self.0 {
-            Some(path) => Command::new(path),
-            None => Command::new(std::env::current_exe()?),
-        })
+        match &self.0 {
+            Program::Trusted(path) => Ok(Command::new(path)),
+            Program::Host => Ok(Command::new(std::env::current_exe()?)),
+            Program::Unavailable => Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "No worker program configured",
+            )),
+        }
     }
 }
 
@@ -65,6 +82,10 @@ mod tests {
 
     #[test]
     fn only_a_trusted_absolute_program_can_replace_the_host() -> io::Result<()> {
+        assert!(matches!(
+            WorkerProgram::unavailable().command(),
+            Err(e) if e.kind() == io::ErrorKind::Unsupported
+        ));
         assert!(WorkerProgram::from_path("worker").is_err());
         let root = tempfile::tempdir()?;
         assert!(WorkerProgram::from_path(root.path()).is_err());
