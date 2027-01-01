@@ -135,6 +135,10 @@ def exercise [root: path, temp: path]: nothing -> nothing {
     "def entry():\n    from one import later\n" | save --raw --force tests/two.py
     git add tests/two.py
     check $script "New Python dependency"
+    ($header + $one + ($two | str replace "\t-\n" "\ttests/one.py\n")) | save --raw --force qa/python.tsv
+    git add qa/python.tsv
+    check $script "Python dependency cycle"
+    git restore --staged -- qa/python.tsv
     git restore --staged -- tests/two.py
     git update-index --force-remove tests/one.py
     check $script "Stale Python registration"

@@ -130,7 +130,7 @@ def check-python [files: table, ledger: table]: nothing -> nothing {
     }
     let cyclic = cycles $graph
     print $"Python: ($paths | length) registered files. Modules in cycles: ($cyclic | length)."
-    if ($cyclic | is-not-empty) { print ($cyclic | str join ', ') }
+    if ($cyclic | is-not-empty) { error make --unspanned $"Python dependency cycle: ($cyclic | str join ', ')" }
 }
 
 def check-invocations [path: string, content: string, ledger: table]: nothing -> nothing {
@@ -140,13 +140,10 @@ def check-invocations [path: string, content: string, ledger: table]: nothing ->
     for call in $calls {
         let args = $call.args | str replace --regex '^(?:-[BIPs]+[ \t]+)*' ''
         if $args =~ '^--version\b' { continue }
-        if $path in [scripts/welcome.nu scripts/dev/welcome.nu] and $args =~ "^= try" { continue }
-        if $path in [scripts/yomiyasu.nu scripts/qa/yomiyasu.nu] and $args =~ '^\$linter\b' { continue }
-        if $path in [scripts/dist.nu scripts/release/dist.nu] and $args =~ '^\$smoke\b' { continue }
+        if $path in [scripts/dev/welcome.nu] and $args =~ "^= try" { continue }
+        if $path in [scripts/qa/yomiyasu.nu] and $args =~ '^\$linter\b' { continue }
         if $path == tests/quality/test_experiments.nu and $args =~ '^-m (unittest discover|pydoc) ' { continue }
-        if $path == mise.toml and $args =~ '^-m unittest discover -s (tests|crates/(docx|pdf)-compare)\b' { continue }
-        if $path in [scripts/dist.nu scripts/release/dist.nu .github/workflows/build.yml] and $args =~ '^-m zipfile -e ' { continue }
-        if $path == .github/workflows/build.yml and $args =~ '^xvfb xauth ' { continue }
+        if $path == mise.toml and $args =~ '^-m unittest discover -s (crates/pdf-compare)\b' { continue }
         let target = $args | str replace --regex '["\x27,\s].*$' ''
         if $target in $ledger.path { continue }
         error make --unspanned $"Unexpected Python invocation in ($path): ($target)"
@@ -158,11 +155,10 @@ def check-inputs [files: table, ledger: table]: nothing -> nothing {
         tests/quality/test_documentation.nu
         tests/quality/test_repository.nu
         scripts/qa/repository.nu
-        tests/ci_scope.py
-        tests/test_ci_scope.py
+        tests/qa/test-external.nu
+        tests/qa/test-registration.nu
         scripts/ci/scope.nu
         tests/ci/test_scope.nu
-        tests/test_ci_performance.py
         tests/ci/test_cache.nu
     ]
     for file in $files {
