@@ -1,5 +1,6 @@
 //! After-commit operations survive a closed panel or a detached receiver.
-use super::{renderer::schedule_index, semantic::jobs::Change};
+pub use super::renderer::Indexing;
+use super::semantic::jobs::Change;
 use crate::config::changes;
 use reference_domain::ReferenceId;
 use std::path::Path;
@@ -14,7 +15,13 @@ pub enum Commit {
 }
 
 impl Commit {
+    /// Announce a desktop commit and schedule any automatic index work.
     pub fn announce(self, db: &Path) {
+        self.announce_with_indexing(db, &Indexing::default());
+    }
+
+    /// Publish one commit independently of the lifetime of its submitting view.
+    pub fn announce_with_indexing(self, db: &Path, indexing: &Indexing) {
         let index = match self {
             Self::Paper(id) => {
                 changes::paper_changed(db, id);
@@ -34,6 +41,6 @@ impl Commit {
             }
             Self::Organization => return changes::changed(db),
         };
-        schedule_index(db, index);
+        indexing.schedule(db, index);
     }
 }

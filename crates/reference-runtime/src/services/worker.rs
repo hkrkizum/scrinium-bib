@@ -1,5 +1,7 @@
 mod queue;
 
+use super::committed::{Commit, Indexing};
+
 use std::path::{Path, PathBuf};
 use std::thread::{self, JoinHandle};
 
@@ -46,17 +48,33 @@ impl Worker {
         Self,
         async_channel::Receiver<Event<super::publishing::projects::Published>>,
     )> {
+        Self::local_with_indexing(path, Indexing::default())
+    }
+
+    /// Start a local catalog whose committed updates retain the chosen workers.
+    pub fn local_with_indexing(
+        path: PathBuf,
+        indexing: Indexing,
+    ) -> std::io::Result<(
+        Self,
+        async_channel::Receiver<Event<super::publishing::projects::Published>>,
+    )> {
         use crate::{config, services::backups};
-        Worker::start(path, crate::services::publishing::publish, |db| {
-            if config::app()
-                .map_err(|_| Failure::Backup)?
-                .backup
-                .before_bulk_delete
-            {
-                backups::before_change(db).map_err(|_| Failure::Backup)?;
-            }
-            Ok(())
-        })
+        Worker::start_with_indexing(
+            path,
+            crate::services::publishing::publish,
+            |db| {
+                if config::app()
+                    .map_err(|_| Failure::Backup)?
+                    .backup
+                    .before_bulk_delete
+                {
+                    backups::before_change(db).map_err(|_| Failure::Backup)?;
+                }
+                Ok(())
+            },
+            indexing,
+        )
     }
 
     /// Execute writes together with injected publication and backup operations
@@ -66,7 +84,17 @@ impl Worker {
         publish: impl Fn(&PublishRequest) -> Result<P, &'static str> + Send + 'static,
         before_delete: impl Fn(&Path) -> Result<(), Failure> + Send + 'static,
     ) -> std::io::Result<(Self, async_channel::Receiver<Event<P>>)> {
-        Self::start_with(path, publish, before_delete, |path| {
+        Self::start_with_indexing(path, publish, before_delete, Indexing::default())
+    }
+
+    /// Inject publication, backup and indexing for an alternate host.
+    pub fn start_with_indexing<P: Send + 'static>(
+        path: PathBuf,
+        publish: impl Fn(&PublishRequest) -> Result<P, &'static str> + Send + 'static,
+        before_delete: impl Fn(&Path) -> Result<(), Failure> + Send + 'static,
+        indexing: Indexing,
+    ) -> std::io::Result<(Self, async_channel::Receiver<Event<P>>)> {
+        Self::start_with(path, publish, before_delete, indexing, |path| {
             SqliteStore::open_existing(path)
         })
     }
@@ -75,6 +103,7 @@ impl Worker {
         path: PathBuf,
         publish: impl Fn(&PublishRequest) -> Result<P, &'static str> + Send + 'static,
         before_delete: impl Fn(&Path) -> Result<(), Failure> + Send + 'static,
+        indexing: Indexing,
         open: impl FnOnce(&Path) -> Result<SqliteStore, StorageError> + Send + 'static,
     ) -> std::io::Result<(Self, async_channel::Receiver<Event<P>>)> {
         let (commands, requests) = queue::channel();
@@ -112,14 +141,15 @@ impl Worker {
                         continue;
                     }
                     let committed = purge && matches!(event, Event::TrashChanged(Ok(())));
-                    use super::committed::Commit;
                     match &event {
                         Event::Registered(Ok(id)) | Event::Edited(Ok(id)) => {
-                            Commit::Paper(*id).announce(&path)
+                            Commit::Paper(*id).announce_with_indexing(&path, &indexing)
                         }
                         Event::LabelSaved(Ok(_))
                         | Event::MembershipSet(Ok(()))
-                        | Event::TrashChanged(Ok(())) => Commit::Organization.announce(&path),
+                        | Event::TrashChanged(Ok(())) => {
+                            Commit::Organization.announce_with_indexing(&path, &indexing)
+                        }
                         _ => {}
                     }
                     // Losing the window must not cancel queued writes.
@@ -237,6 +267,7 @@ mod tests {
             path.clone(),
             no_publish,
             |_| Ok(()),
+            Indexing::default(),
             move |path| {
                 let _ = blocked.recv();
                 SqliteStore::open_existing(path)

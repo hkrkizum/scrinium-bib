@@ -139,12 +139,25 @@ impl Request {
         stop: &AtomicBool,
         progress: impl FnMut(usize, Option<usize>),
     ) -> Result<Update, Error> {
-        self.run_with(stop, progress, renderer::schedule_index)
+        self.run_with_indexing(stop, &renderer::Indexing::default(), progress)
+    }
+
+    /// Keep trials, installation and deferred retries on the selected workers.
+    pub fn run_with_indexing(
+        self,
+        stop: &AtomicBool,
+        indexing: &renderer::Indexing,
+        progress: impl FnMut(usize, Option<usize>),
+    ) -> Result<Update, Error> {
+        self.run_with(stop, indexing, progress, |path, change| {
+            indexing.schedule(path, change)
+        })
     }
 
     fn run_with(
         self,
         stop: &AtomicBool,
+        indexing: &renderer::Indexing,
         progress: impl FnMut(usize, Option<usize>),
         schedule: impl FnOnce(&Path, jobs::Change),
     ) -> Result<Update, Error> {
@@ -192,7 +205,10 @@ impl Request {
             Step::Discard => semantic::Change::Discard(trial?.model.generation()?),
             Step::Try => {
                 let model = self.selection.resolve()?;
-                let probe = semantic::prepare(path, &model, &ids()?, self.selection.pdf, stop)?;
+                let probe =
+                    indexing
+                        .inference(path)
+                        .prepare(&model, &ids()?, self.selection.pdf, stop)?;
                 return Ok(Update::Preview(Arc::new(Preview {
                     inputs: self.selection,
                     model,
@@ -205,8 +221,7 @@ impl Request {
                 if checked.generation()? != model.generation()? {
                     return Err(Error::TrialRequired);
                 }
-                let stats = semantic::install(
-                    path,
+                let stats = indexing.inference(path).install(
                     shown,
                     &model,
                     &ids()?,
@@ -321,6 +336,7 @@ mod tests {
             }
             .run_with(
                 &AtomicBool::new(stopped),
+                &renderer::Indexing::default(),
                 |_, _| {},
                 |_, _| queued.set(true),
             )

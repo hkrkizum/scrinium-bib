@@ -1,6 +1,7 @@
 //! File commands return committed state separately from the next view snapshot.
 pub mod plan;
 use crate::i18n::{cleanup_warning, file_text as text};
+use crate::services::committed::{Commit, Indexing};
 use reference_domain::ReferenceId;
 use reference_domain::attachment::AttachmentHealth as Health;
 pub use reference_domain::attachment::{
@@ -351,6 +352,16 @@ pub fn execute(
     selected: Option<ReferenceId>,
     action: Action,
 ) -> Result<Outcome, FileFailure> {
+    execute_with_indexing(db, selected, action, &Indexing::default())
+}
+
+/// Perform one file command and queue its committed changes with these workers.
+pub fn execute_with_indexing(
+    db: &Path,
+    selected: Option<ReferenceId>,
+    action: Action,
+    indexing: &Indexing,
+) -> Result<Outcome, FileFailure> {
     let settings = if matches!(action, Action::Add(..) | Action::AttachPdf(_)) {
         crate::config::library(db).map_err(|_| FileFailure::Unavailable)?
     } else {
@@ -360,12 +371,11 @@ pub fn execute(
     let inline = matches!(action, Action::AttachPdf(_));
     let outcome = run_configured(db, selected, action, &settings)?;
     if outcome.changed {
-        use crate::services::committed::Commit;
         match selected {
             Some(id) if !repair => Commit::Attachment(id),
             _ => Commit::RepairedLinks,
         }
-        .announce(db);
+        .announce_with_indexing(db, indexing);
         // Inline writes return their new list directly to the active editor.
         if !inline {
             crate::config::changes::attachments(db);

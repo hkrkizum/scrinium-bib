@@ -4,7 +4,10 @@ mod preview;
 pub use self::lookup::Lookup;
 pub use self::preview::{Preview, PreviewRow};
 
-use crate::config;
+use crate::{
+    config,
+    services::committed::{Commit, Indexing},
+};
 use reference_application::transfer::{Action, Selections, Status, Summary};
 use reference_domain::ReferenceId;
 pub use reference_import::Format;
@@ -171,10 +174,21 @@ impl Request {
         cancel: &AtomicBool,
         progress: async_channel::Sender<usize>,
     ) -> (Result<Reply, &'static str>, bool) {
+        self.submit_with_indexing(db, cancel, progress, &Indexing::default())
+    }
+
+    /// Notify and index even partial commits through the caller's worker context.
+    pub fn submit_with_indexing(
+        self,
+        db: &Path,
+        cancel: &AtomicBool,
+        progress: async_channel::Sender<usize>,
+        indexing: &Indexing,
+    ) -> (Result<Reply, &'static str>, bool) {
         let mut committed = false;
         let result = self.run_with_index(db, cancel, progress, |batch| {
             committed = true;
-            super::committed::Commit::Import(batch).announce(db);
+            Commit::Import(batch).announce_with_indexing(db, indexing);
         });
         (result, committed)
     }

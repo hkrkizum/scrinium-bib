@@ -3,7 +3,10 @@
 use super::{ScopeStamp, notes};
 use crate::{
     contracts::{Query, research::Failure as ProjectError},
-    services::semantic::{self, Corpus, PdfHit, PdfSource, PdfState},
+    services::{
+        renderer::Indexing,
+        semantic::{self, Corpus, PdfHit, PdfSource, PdfState},
+    },
 };
 use reference_domain::{
     ReferenceId,
@@ -268,6 +271,17 @@ impl Request {
         self,
         stop: &AtomicBool,
         decode: semantic::pdf::Decoder,
+        progress: impl FnMut(Progress<'_>),
+    ) -> Result<Matches, Error> {
+        let indexing = Indexing::with_decoder(Default::default(), decode);
+        self.run_with_indexing(stop, &indexing, progress)
+    }
+
+    /// Use a single host context for document extraction and semantic search.
+    pub fn run_with_indexing(
+        self,
+        stop: &AtomicBool,
+        indexing: &Indexing,
         mut progress: impl FnMut(Progress<'_>),
     ) -> Result<Matches, Error> {
         running(stop)?;
@@ -280,7 +294,7 @@ impl Request {
             )?;
             ids.retain(|id| !self.outside.contains(id));
             running(stop)?;
-            let mut out = self.search(&ids, stop, decode, &mut progress)?;
+            let mut out = self.search(&ids, stop, indexing, &mut progress)?;
             running(stop)?;
             if !out.files.is_empty() {
                 let (ready, n) = out.coverage();
@@ -294,9 +308,10 @@ impl Request {
         &self,
         ids: &[ReferenceId],
         stop: &AtomicBool,
-        decode: semantic::pdf::Decoder,
+        indexing: &Indexing,
         progress: &mut impl FnMut(Progress<'_>),
     ) -> Result<Matches, Error> {
+        let decode = |bytes: &[u8], stop: &AtomicBool| indexing.decode(bytes, stop);
         let mut out = Matches {
             log: self.log.clone(),
             ..Default::default()
@@ -348,8 +363,7 @@ impl Request {
                 |i, n, name| sink.borrow_mut()(Progress::File(i, n, name)),
                 decode,
             );
-            let data = semantic::run(
-                &self.path,
+            let data = indexing.inference(&self.path).run(
                 &plan,
                 ids,
                 stop,
@@ -602,6 +616,34 @@ mod tests {
             out,
             Err(Error::Search(semantic::Failure::Stopped))
         ));
+        Ok(())
+    }
+
+    #[test]
+    fn interactive_refresh_uses_a_host_decoder_with_owned_state() -> Test {
+        use reference_storage::{AttachmentMode, AttachmentRole, SqliteStore};
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("papers");
+        super::super::samples::seed(&path)?;
+        let file = dir.path().join("source.pdf");
+        std::fs::write(&file, b"%PDF-1.7\nbody\n%%EOF")?;
+        let work = ReferenceId(1);
+        SqliteStore::open_existing(&path)?.attach(
+            work,
+            &file,
+            AttachmentRole::Main,
+            AttachmentMode::External,
+        )?;
+        let mut job = input(&path, vec![work]);
+        job.target = Target::Pdf;
+        job.method = Some(Method::Keywords);
+        let text = String::from("custom extraction");
+        let indexing =
+            Indexing::with_decoder(Default::default(), move |_, _| Ok(vec![text.clone()]));
+        let out = job
+            .request("custom".into(), "2026-01-01".into(), "Seed")?
+            .run_with_indexing(&AtomicBool::new(false), &indexing, |_| {})?;
+        assert_eq!(out.hits.len(), 1);
         Ok(())
     }
 

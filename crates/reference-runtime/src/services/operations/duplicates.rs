@@ -1,5 +1,11 @@
 //! Recheck the impact and safety copy before changing a duplicate pair.
-use crate::{config, services::backups};
+use crate::{
+    config,
+    services::{
+        backups,
+        committed::{Commit, Indexing},
+    },
+};
 use reference_domain::Reference;
 use reference_storage::{
     SqliteStore,
@@ -164,6 +170,16 @@ impl Review {
         path: &std::path::Path,
         action: Action,
     ) -> Result<&'static str, &'static str> {
+        self.perform_with_indexing(path, action, &Indexing::default())
+    }
+
+    /// Publish committed merges and repairs using the caller's worker context.
+    pub fn perform_with_indexing(
+        &mut self,
+        path: &std::path::Path,
+        action: Action,
+        indexing: &Indexing,
+    ) -> Result<&'static str, &'static str> {
         let result = self.apply(path, action).map_err(|error| {
             self.keeper = None;
             match error {
@@ -173,7 +189,7 @@ impl Review {
             }
         });
         if self.committed {
-            crate::services::committed::Commit::Merged.announce(path);
+            Commit::Merged.announce_with_indexing(path, indexing);
         }
         result
     }
