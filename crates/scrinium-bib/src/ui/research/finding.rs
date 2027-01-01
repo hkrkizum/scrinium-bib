@@ -27,7 +27,7 @@ mod tests {
             quote: quote.into(),
             excerpt: quote.into(),
         };
-        let search = |other: usize| {
+        let search = |other: usize, quote: &str| {
             let mut out = Matches::default();
             out.ranked(
                 Method::Hybrid,
@@ -43,7 +43,7 @@ mod tests {
                             terms: vec!["sleep".into()],
                         }),
                         semantic: Some(semantic::Evidence {
-                            page: Some(make(other, "other topic")),
+                            page: Some(make(other, quote)),
                             score: 1.,
                             terms: vec![],
                         }),
@@ -57,7 +57,7 @@ mod tests {
             );
             out
         };
-        let out = search(2);
+        let out = search(2, "other topic");
         assert_eq!(out.ranked_work, BTreeSet::from([ReferenceId(9)]));
         assert_eq!(out.hits.len(), 2);
         assert_eq!(out.hits[0].page, 1);
@@ -65,7 +65,12 @@ mod tests {
         assert_eq!(out.hits[1].page, 2);
         assert!(out.reasons[1].contains("cos"));
         assert!(!out.reasons[1].contains("sleep"));
-        let same = search(1);
+        let separate = search(1, "other topic");
+        assert_eq!(separate.ranked_work.len(), 1);
+        assert_eq!(separate.hits.len(), 2);
+        assert_eq!(separate.hits[1].quote, "other topic");
+        assert!(separate.reasons[1].contains("cos"));
+        let same = search(1, "sleep");
         assert_eq!(same.hits.len(), 1);
         assert!(same.reasons[0].contains("sleep") && same.reasons[0].contains("cos"));
     }
@@ -542,10 +547,7 @@ impl Matches {
             if let Some(evidence) = result.semantic {
                 if let Some(hit) = evidence.page {
                     if let Some(previous) = page.take() {
-                        if previous.attachment_id == hit.attachment_id
-                            && previous.sha256 == hit.sha256
-                            && previous.page == hit.page
-                        {
+                        if previous.same_passage(&hit) {
                             page = Some(previous);
                         } else {
                             self.hits.push(previous);

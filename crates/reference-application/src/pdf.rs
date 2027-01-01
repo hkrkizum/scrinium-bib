@@ -107,6 +107,17 @@ pub struct PdfHit {
     pub quote: String,
 }
 
+impl PdfHit {
+    /// Merge reasons only when they point to the same range of one PDF revision.
+    pub fn same_passage(&self, other: &Self) -> bool {
+        self.work_id == other.work_id
+            && self.attachment_id == other.attachment_id
+            && self.sha256 == other.sha256
+            && self.page == other.page
+            && self.range == other.range
+    }
+}
+
 /// A literal search and the coverage verified for that search.
 #[derive(Debug, Default)]
 pub struct PdfMatches {
@@ -114,4 +125,53 @@ pub struct PdfMatches {
     pub files: Vec<PdfSource>,
     /// Only matches from the exact ready versions listed above.
     pub hits: Vec<PdfHit>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hybrid_evidence_combines_only_the_same_passage() {
+        let hit = PdfHit {
+            work_id: ReferenceId(7),
+            title: "Paper".into(),
+            attachment_id: 1,
+            name: "a.pdf".into(),
+            sha256: "rev".into(),
+            page: 8,
+            range: 14..72,
+            excerpt: String::new(),
+            quote: String::new(),
+        };
+        assert!(hit.same_passage(&hit));
+        for other in [
+            PdfHit {
+                range: 14..73,
+                ..hit.clone()
+            },
+            PdfHit {
+                range: 71..95,
+                ..hit.clone()
+            },
+            PdfHit {
+                range: 84..95,
+                ..hit.clone()
+            },
+            PdfHit {
+                page: 9,
+                ..hit.clone()
+            },
+            PdfHit {
+                attachment_id: 2,
+                ..hit.clone()
+            },
+            PdfHit {
+                sha256: "other".into(),
+                ..hit.clone()
+            },
+        ] {
+            assert!(!hit.same_passage(&other));
+        }
+    }
 }
