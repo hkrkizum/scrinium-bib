@@ -1,5 +1,7 @@
 # Scrinium Bib マニュアル
 
+検査の選び方と失敗時の調べ方は[品質検査の手引き](qa-ja.md)を参照してください。
+
 このマニュアルは v0.13.1（Alpha）向けです。[インストール](installation-ja.md) · [学習済みモデルのダウンロードと配置](installation-ja.md#学習済みモデルのダウンロード) · [旧版からの更新](distribution-ja.md#旧版からの更新) · [開発環境](development-ja.md)
 
 | 目的 | 使う場所 | 保存されるもの |

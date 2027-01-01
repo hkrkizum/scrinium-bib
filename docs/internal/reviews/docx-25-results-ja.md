@@ -12,7 +12,7 @@
 
 [既存の試験用原稿](../../../crates/scrinium-e2e/src/documents/manuscripts.rs)に，書式で分割した仮引用を含む日英混在の段落と，埋め込み PNG を加えた。引用フィールドは A，B，A，A と B のグループの計 4 箇所。文献一覧は 1 箇所で，2 件の書誌にはそれぞれ `b:Comments` に Scrinium の識別情報が入っている。実在の原稿や個人のライブラリは使っていない。
 
-[比較プログラム](../../../crates/scrinium-e2e/src/documents/comparison.rs)は各出力を独立に展開し，段落の表示文字列，フィールド命令，資料タグと表題，タグと識別情報，図の数と画像データを入力と照合する。さらに Scrinium でも再度開いて Word 標準版を作成できるか検査する。識別情報だけが落ちた例と，表題だけが変化した例を検出する[単体テスト](../../../crates/docx-compare/test_compare.py)を用意した。
+[比較プログラム](../../../crates/scrinium-e2e/src/documents/comparison.rs)は各出力を独立に展開し，段落の表示文字列，フィールド命令，資料タグと表題，タグと識別情報，図の数と画像データを入力と照合する。さらに Scrinium でも再度開いて Word 標準版を作成できるか検査する。識別情報だけが落ちた例と，表題だけが変化した例を検出する[単体テスト](../../../crates/scrinium-e2e/src/documents/comparison.rs)を用意した。
 
 ## 結果
 

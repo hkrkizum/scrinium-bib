@@ -190,6 +190,7 @@ run = [
 depends = ["clippy:compare"]
 description = "Check DOCX, PDF and inference benchmarks offline"
 run = [
+  "cargo nextest run --locked --manifest-path crates/docx-compare/Cargo.toml --no-tests fail",
   "cargo nextest run --locked --manifest-path crates/pdf-compare/Cargo.toml",
   "cargo nextest run --locked --manifest-path crates/inference-compare/Cargo.toml",
   "python3 -B -m unittest discover -s crates/pdf-compare",
@@ -558,6 +559,7 @@ run = [
   "nu --no-config-file tests/qa/test-external.nu",
   "nu --no-config-file tests/qa/test-isolation.nu",
   "nu --no-config-file tests/qa/test-plan.nu",
+  "nu --no-config-file tests/qa/test-registration.nu",
   "nu --no-config-file tests/qa/test-scenarios.nu",
   "nu --no-config-file tests/dev/test-layout.nu",
   "nu --no-config-file tests/release/test_release_version.nu",
@@ -688,7 +690,7 @@ depends = ["lint:rust-policy"]
 
 [tasks."test:docx"]
 description = "Exercise Office document structure and legacy citations"
-run = "cargo nextest run --locked -p scrinium-e2e --lib --no-tests fail -E 'test(documents::)'"
+run         = "cargo nextest run --locked -p scrinium-e2e --lib --no-tests fail -E 'test(documents::)'"
 
 [tasks."qa:test:integration"]
 depends = ["qa:test:core", "test:PR", "test:experiments"]
@@ -698,4 +700,4 @@ depends = ["lint"]
 
 [tasks."qa:without-docs"]
 description = "Build product binaries and check dist plan in an isolated tree"
-run = "nu --no-config-file scripts/qa/repository.nu --without-docs"
+run         = "nu --no-config-file scripts/qa/repository.nu --without-docs"

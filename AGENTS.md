@@ -43,14 +43,14 @@
 
 ## 実装方針・品質保証
 
-- 作業完了時，`mise.toml`に定義されたQAタスクを実行すること
-  - `mise run QA` でフォーマットとリントを検査する。ドキュメントのみの変更ではこの検査でよい。
-  - 実装を変更した場合は `mise run test` で本体のテストも実行する。ローカルのサービスや推論の変更は `mise run runtime:check`，デスクトップ版の変更は `mise run library:check` で検査する。
-  - 大幅な変更時には [CI と同じ検査](docs/development-ja.md#変更を提出する) を実行する。デスクトップ用シェルで `mise run QA-full`，`mise run compare:check`，`mise run library:check`，`mise run library:e2e` を順に実行すること。`QA-full` は `architecture:check` と `runtime:check` を含む。
+- [品質検査の選び方](docs/qa-ja.md)と `mise run qa:plan` で必要な検査を確認する。TDD 中は対象を絞ってよい。実行した範囲，未実施の理由，失敗と再試行を報告する。
+- コミット前は `mise run qa:fast` を実行する。ルートの README.md と AGENTS.md，docs 内の規約に合った文書と画像だけなら Fast でよい。見本や設定も変える場合，判定できない場合，大幅な変更ではデスクトップ用シェルで `mise run qa:full` を実行する。CI は手元と独立に差分全体を判定し，Full では `qa:external` と Linux・Windows 配布の検査を追加する。
+- 文書は docs，利用者の見本は examples，比較研究は experiments に置く。実験を加えたら実験一覧と実行手順，入力の出典，オフライン試験，Ruff の対象を照合する。新しい検査には台帳の担当と検出漏れを防ぐ負例を加える。
+- 実行制御は Nu と mise，E2E と観測・判定は安全な Rust を使う。新規の Python は複雑なデータ解析と機械学習の比較実験に限り，[用途と解消条件](qa/python.tsv)を登録する。E2E 移行時は同じ入力で正常系と負例を比較し，すべての観測点が揃い，旧版を呼ぶ経路がなくなってから旧実装を撤去する。
 
 ## パフォーマンス測定と回帰判定
 
 - [手順と判定方法](docs/performance-ja.md)と[測定仕様](docs/internal/plans/performance-qa-ja.md)を参照する。最初に正しい件数，順序，出力，資源の解放を検査する。計測中は他のビルドや性能試験を止め，同じビルド設定，入力，seed，反復回数，表示環境で比較する。
 - 画面変更は `mise run perf:quick`，検索・研究・画面の寿命は `mise run perf:standard`，原稿の同時利用は `mise run perf:manuscripts` を使う。復旧，10 万件の負荷，長時間の推移は `mise run perf:weekly` で調べる。実モデルの疎通は `mise run library:verify-model` で別に確認する。
-- GitHub Actions の Performance から実行 URL，コミット，`PERF_RESULT` の条件，中央値，p95，件数，未実施項目を残す。公開 main の定期実行で，同一条件かつ同じ CPU 型番の正常な結果が 5 回以上揃ったら，`python3 -B tests/performance/collect.py` に実行 ID を渡して候補を作る。[baselines.json](tests/performance/baselines.json) は出典を確認し，基準値用の別 PR でレビューする。開発ブランチや手元の単発測定を混ぜず，基準を自動更新しない。
+- GitHub Actions の Performance から実行 URL，コミット，`PERF_RESULT` の条件，中央値，p95，件数，未実施項目を残す。公開 main の定期実行で，同一条件かつ同じ CPU 型番の正常な結果が 5 回以上揃ったら，`nu --no-config-file scripts/ci/collect-performance.nu` に実行 ID を渡して候補を作る。[baselines.json](tests/performance/baselines.json) は出典を確認し，基準値用の別 PR でレビューする。開発ブランチや手元の単発測定を混ぜず，基準を自動更新しない。
 - 短縮試験，欠測，`not_comparable` を速度やメモリの合格根拠にしない。ウォームアップ後の常駐量，使用中のヒープ，子プロセス，購読，キャッシュを区別する。負荷をかけた処理と待機対照の両方を記録してからリークの有無を判断する。
