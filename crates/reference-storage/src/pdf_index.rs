@@ -30,7 +30,23 @@ fn checked_file(attachment: &Attachment) -> Result<std::fs::File> {
     Ok(file)
 }
 
+thread_local! {
+    static DIGEST_TOTALS: std::cell::Cell<(u64,u64)> = const { std::cell::Cell::new((0,0)) };
+}
+
+fn check(stop: &AtomicBool) -> Result<()> {
+    if stop.load(Ordering::Acquire) {
+        return Err(std::io::Error::from(std::io::ErrorKind::Interrupted).into());
+    }
+    Ok(())
+}
+
 pub(super) fn fingerprint(attachment: &Attachment) -> Result<String> {
+    fingerprint_while(attachment, &AtomicBool::new(false))
+}
+
+fn fingerprint_while(attachment: &Attachment, stop: &AtomicBool) -> Result<String> {
+    check(stop)?;
     let mut file = checked_file(attachment)?.take(MAX_FILE + 1);
     let mut header = [0; 5];
     file.read_exact(&mut header)?;
@@ -41,6 +57,7 @@ pub(super) fn fingerprint(attachment: &Attachment) -> Result<String> {
     sha.update(header);
     let mut buf = [0; 64 * 1024];
     loop {
+        check(stop)?;
         let n = file.read(&mut buf)?;
         if n == 0 {
             break;
@@ -50,6 +67,13 @@ pub(super) fn fingerprint(attachment: &Attachment) -> Result<String> {
     if file.limit() == 0 {
         return Err(StorageError::Attachment);
     }
+    DIGEST_TOTALS.with(|totals| {
+        let (n, bytes) = totals.get();
+        totals.set((
+            n.saturating_add(1),
+            bytes.saturating_add(MAX_FILE + 1 - file.limit()),
+        ));
+    });
     Ok(sha.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
@@ -72,7 +96,7 @@ fn scope_set(scope: Option<&[ReferenceId]>) -> Option<HashSet<ReferenceId>> {
     scope.map(|ids| ids.iter().copied().collect())
 }
 
-fn verified(db: &Connection, attachment: Attachment) -> Result<PdfSource> {
+fn verified(db: &Connection, attachment: Attachment, stop: &AtomicBool) -> Result<PdfSource> {
     let id = attachment.id;
     let title = db.query_row(
         "SELECT title FROM works WHERE id=?1",
@@ -90,7 +114,7 @@ fn verified(db: &Connection, attachment: Attachment) -> Result<PdfSource> {
     if source.attachment.missing {
         return Ok(source);
     }
-    let Ok(digest) = fingerprint(&source.attachment) else {
+    let Ok(digest) = fingerprint_while(&source.attachment, stop) else {
         source.state = PdfState::Failed;
         return Ok(source);
     };
@@ -135,13 +159,29 @@ fn current(db: &Connection, source: &PdfSource) -> Result<()> {
 }
 
 impl SqliteStore {
+    /// Completed PDF fingerprint passes and bytes read on the calling thread.
+    /// Take differences around a synchronous request to measure redundant I/O.
+    pub fn pdf_digest_totals() -> (u64, u64) {
+        DIGEST_TOTALS.with(std::cell::Cell::get)
+    }
+
     /// Enumerate active files without reading file contents. An empty scope selects no works.
     pub fn pdf_attachments(&self, scope: Option<&[ReferenceId]>) -> Result<Vec<Attachment>> {
-        let selected = scope_set(scope);
+        if scope == Some(&[]) {
+            return Ok(Vec::new());
+        }
+        // Stay beneath SQLite's host parameter limit even on older builds.
+        let ids = scope.filter(|ids| ids.len() <= 128).unwrap_or_default();
+        let selected = scope_set(scope.filter(|_| ids.is_empty()));
+        let filter = if ids.is_empty() {
+            String::new()
+        } else {
+            format!(" AND a.work_id IN ({})", vec!["?"; ids.len()].join(","))
+        };
         let digest = attachments::missing::digest_column(&self.db)?;
         let mut sql=self.db.prepare(&format!("SELECT work_id,name,role,mode,path,{digest},id,origin
-            FROM attachments a WHERE NOT EXISTS(SELECT 1 FROM trash t WHERE t.work_id=a.work_id) ORDER BY id"))?;
-        let mut rows = sql.query([])?;
+            FROM attachments a WHERE NOT EXISTS(SELECT 1 FROM trash t WHERE t.work_id=a.work_id){filter} ORDER BY id"))?;
+        let mut rows = sql.query(rusqlite::params_from_iter(ids.iter().map(|id| id.0)))?;
         let mut files = Vec::new();
         while let Some(row) = rows.next()? {
             let work = ReferenceId(row.get(0)?);
@@ -154,30 +194,56 @@ impl SqliteStore {
 
     /// Recheck the current bytes of one active PDF.
     pub fn pdf_source(&self, attachment_id: i64) -> Result<PdfSource> {
+        self.pdf_source_while(attachment_id, &AtomicBool::new(false))
+    }
+
+    /// Recheck the bytes, polling cancellation between input blocks.
+    pub fn pdf_source_while(&self, attachment_id: i64, stop: &AtomicBool) -> Result<PdfSource> {
+        check(stop)?;
         let file = attachments::load(&self.db, attachment_id)?;
         attachments::require_active(&self.db, file.work_id)?;
-        verified(&self.db, file)
+        let source = verified(&self.db, file, stop)?;
+        check(stop)?;
+        Ok(source)
     }
 
     /// Recompute coverage even when external edits preserve size and timestamps.
     pub fn pdf_sources(&self, scope: Option<&[ReferenceId]>) -> Result<Vec<PdfSource>> {
         self.pdf_attachments(scope)?
             .into_iter()
-            .map(|file| verified(&self.db, file))
+            .map(|file| verified(&self.db, file, &AtomicBool::new(false)))
             .collect()
     }
 
     /// Read the exact revision reviewed by the user or background worker.
     pub fn pdf_bytes(&self, source: &PdfSource) -> Result<Vec<u8>> {
+        self.pdf_bytes_while(source, &AtomicBool::new(false))
+    }
+
+    /// Read verified decoder input, checking for cancellation between blocks.
+    pub fn pdf_bytes_while(&self, source: &PdfSource, stop: &AtomicBool) -> Result<Vec<u8>> {
+        check(stop)?;
         current(&self.db, source)?;
         let digest = source.sha256.as_ref().ok_or(StorageError::Attachment)?;
         let file = checked_file(&source.attachment)?;
         let mut bytes = Vec::with_capacity(file.metadata()?.len().min(MAX_FILE) as usize);
-        file.take(MAX_FILE + 1).read_to_end(&mut bytes)?;
+        let mut file = file.take(MAX_FILE + 1);
+        let mut buf = [0; 64 * 1024];
+        let mut sha = Sha256::new();
+        loop {
+            check(stop)?;
+            let n = file.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            sha.update(&buf[..n]);
+            bytes.extend_from_slice(&buf[..n]);
+        }
         if bytes.len() as u64 > MAX_FILE {
             return Err(StorageError::Attachment);
         }
-        if Sha256::digest(&bytes)
+        if sha
+            .finalize()
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect::<String>()
@@ -193,13 +259,29 @@ impl SqliteStore {
     pub fn index_pdf(
         &mut self,
         source: &PdfSource,
-        mut state: PdfState,
+        state: PdfState,
         pages: &[String],
     ) -> Result<()> {
+        self.index_pdf_while(source, state, pages, &AtomicBool::new(false))
+    }
+
+    /// Publish an extraction atomically, interrupting long projections and hash passes.
+    pub fn index_pdf_while(
+        &mut self,
+        source: &PdfSource,
+        mut state: PdfState,
+        pages: &[String],
+        stop: &AtomicBool,
+    ) -> Result<()> {
+        check(stop)?;
         if !pages.is_empty() && !matches!(state, PdfState::Ready | PdfState::NoText) {
             return Err(StorageError::Attachment);
         }
-        let projected: Vec<_> = pages.iter().map(|p| text::projection(p)).collect();
+        let mut projected = Vec::with_capacity(pages.len());
+        for page in pages {
+            check(stop)?;
+            projected.push(text::projection(page));
+        }
         let blank = projected.iter().filter(|s| s.is_empty()).count();
         if matches!(state, PdfState::Ready | PdfState::NoText) {
             state = if blank == pages.len() {
@@ -211,7 +293,7 @@ impl SqliteStore {
         let code = state_code(state)?;
         let id = source.attachment.id;
         current(&self.db, source)?;
-        let digest = fingerprint(&source.attachment)?;
+        let digest = fingerprint_while(&source.attachment, stop)?;
         if Some(&digest) != source.sha256.as_ref() {
             return Err(StorageError::AttachmentHashMismatch);
         }
@@ -228,6 +310,7 @@ impl SqliteStore {
                 "INSERT INTO pdf_pages(attachment_id,page,raw,folded) VALUES (?1,?2,?3,?4)",
             )?;
             for (idx, (raw, folded)) in pages.iter().zip(projected).enumerate() {
+                check(stop)?;
                 if !folded.is_empty() {
                     sql.execute((id, idx as i64 + 1, raw, folded))?;
                 }
@@ -243,20 +326,27 @@ impl SqliteStore {
         &self,
         ids: &[ReferenceId],
         stop: &AtomicBool,
+        visit: impl FnMut(PdfHit) -> std::result::Result<(), E>,
+    ) -> std::result::Result<Option<Vec<PdfSource>>, E> {
+        self.visit_pdf_pages_with_refresh(ids, stop, |_, _, _| Ok(false), visit)
+    }
+
+    /// Verify and optionally refresh the scope in the same operation as
+    /// ranking. Only files re-read after extraction are eligible for use.
+    pub fn visit_pdf_pages_with_refresh<E: From<StorageError>>(
+        &self,
+        ids: &[ReferenceId],
+        stop: &AtomicBool,
+        prepare: impl FnMut(usize, usize, &PdfSource) -> std::result::Result<bool, E>,
         mut visit: impl FnMut(PdfHit) -> std::result::Result<(), E>,
     ) -> std::result::Result<Option<Vec<PdfSource>>, E> {
-        if stop.load(Ordering::Acquire) {
+        let Some(files) = self.verified_files(ids, stop, prepare)? else {
             return Ok(None);
-        }
-        let mut files = Vec::new();
-        if ids.is_empty() {
-            return Ok(Some(files));
-        }
-        for file in self.pdf_attachments(Some(ids))? {
+        };
+        for source in &files {
             if stop.load(Ordering::Acquire) {
                 return Ok(None);
             }
-            let source = verified(&self.db, file)?;
             if source.state == PdfState::Ready {
                 let mut after = 0;
                 let expected = source
@@ -267,12 +357,11 @@ impl SqliteStore {
                     if stop.load(Ordering::Acquire) {
                         return Ok(None);
                     }
-                    let page = self.indexed_page_after(&source, after)?;
+                    let page = self.indexed_page_after(source, after)?;
                     after = page.page;
                     visit(page)?;
                 }
             }
-            files.push(source);
         }
         Ok((!stop.load(Ordering::Acquire)).then_some(files))
     }
@@ -313,9 +402,20 @@ impl SqliteStore {
         page: usize,
         range: Range<usize>,
     ) -> Result<PdfHit> {
+        self.pdf_fragment_while(source, page, range, &AtomicBool::new(false))
+    }
+
+    /// Check the winning attachment again, interruptibly, before presenting evidence.
+    pub fn pdf_fragment_while(
+        &self,
+        source: &PdfSource,
+        page: usize,
+        range: Range<usize>,
+        stop: &AtomicBool,
+    ) -> Result<PdfHit> {
         if source.state != PdfState::Ready
             || range.is_empty()
-            || self.pdf_source(source.attachment.id)? != *source
+            || self.pdf_source_while(source.attachment.id, stop)? != *source
         {
             return Err(StorageError::Attachment);
         }
@@ -378,32 +478,11 @@ impl SqliteStore {
         ids: &[ReferenceId],
         limit: usize,
         stop: &AtomicBool,
-        mut prepare: impl FnMut(usize, usize, &PdfSource) -> std::result::Result<bool, E>,
+        prepare: impl FnMut(usize, usize, &PdfSource) -> std::result::Result<bool, E>,
     ) -> std::result::Result<Option<PdfMatches>, E> {
-        let mut files = Vec::new();
-        let mut refreshed = false;
-        if !ids.is_empty() && !stop.load(Ordering::Acquire) {
-            let attachments = self.pdf_attachments(Some(ids))?;
-            let total = attachments.len();
-            for (i, file) in attachments.into_iter().enumerate() {
-                if stop.load(Ordering::Acquire) {
-                    return Ok(None);
-                }
-                let source = verified(&self.db, file)?;
-                if stop.load(Ordering::Acquire) {
-                    return Ok(None);
-                }
-                refreshed |= prepare(i + 1, total, &source)?;
-                files.push(source);
-            }
-        }
-        if stop.load(Ordering::Acquire) {
+        let Some(files) = self.verified_files(ids, stop, prepare)? else {
             return Ok(None);
-        }
-        if refreshed {
-            // The read-only variant never requests another refresh.
-            return Ok(self.search_pdf_with_coverage(query, ids, limit, stop)?);
-        }
+        };
         let ready = files
             .iter()
             .filter(|file| file.state == PdfState::Ready)
@@ -411,6 +490,42 @@ impl SqliteStore {
             .collect();
         let hits = self.literal_hits(query, Some(ids), limit, Some(ready), stop)?;
         Ok((!stop.load(Ordering::Acquire)).then_some(PdfMatches { files, hits }))
+    }
+
+    fn verified_files<E: From<StorageError>>(
+        &self,
+        ids: &[ReferenceId],
+        stop: &AtomicBool,
+        mut prepare: impl FnMut(usize, usize, &PdfSource) -> std::result::Result<bool, E>,
+    ) -> std::result::Result<Option<Vec<PdfSource>>, E> {
+        let mut refreshed = false;
+        loop {
+            if stop.load(Ordering::Acquire) {
+                return Ok(None);
+            }
+            let attachments = self.pdf_attachments(Some(ids))?;
+            let total = attachments.len();
+            let mut files = Vec::with_capacity(total);
+            let mut dirty = false;
+            for (i, file) in attachments.into_iter().enumerate() {
+                if stop.load(Ordering::Acquire) {
+                    return Ok(None);
+                }
+                let source = verified(&self.db, file, stop)?;
+                if stop.load(Ordering::Acquire) {
+                    return Ok(None);
+                }
+                if !refreshed {
+                    dirty |= prepare(i + 1, total, &source)?;
+                }
+                files.push(source);
+            }
+            if !dirty {
+                return Ok((!stop.load(Ordering::Acquire)).then_some(files));
+            }
+            // Extraction may have taken minutes. Revalidate the complete scope once.
+            refreshed = true;
+        }
     }
 
     fn literal_hits(

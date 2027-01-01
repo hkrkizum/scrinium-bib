@@ -154,19 +154,19 @@ fn at06_disabled_semantics_do_not_allocate_cache_or_break_exact_ids() -> Test {
         source: Corpus::Metadata,
         seeds: vec![],
     };
-    assert!(run(&path, &job, &ids, &stop, |_, _| {}).is_err());
+    assert!(run(&path, &job, &ids, &stop, |_, _| {}, None).is_err());
     job.method = Method::Hybrid;
-    let out = run(&path, &job, &ids, &stop, |_, _| {})?;
+    let out = run(&path, &job, &ids, &stop, |_, _| {}, None)?;
     assert_eq!(out.rows.len(), 1);
     assert!(out.fallback.is_some());
     job.method = Method::Keywords;
     for term in ["https://doi.org/10.1234/test.1", "PMID:0041", "item1"] {
         job.term = term.into();
-        let result = run(&path, &job, &ids, &stop, |_, _| {})?;
+        let result = run(&path, &job, &ids, &stop, |_, _| {}, None)?;
         assert_eq!(result.rows[0].work, ids[1]);
         assert!(result.rows[0].direct);
         assert!(
-            run(&path, &job, &ids[..1], &stop, |_, _| {})?
+            run(&path, &job, &ids[..1], &stop, |_, _| {}, None)?
                 .rows
                 .iter()
                 .all(|r| r.work == ids[0])
@@ -193,7 +193,7 @@ fn at07_scoped_recommendations_exclude_the_seed_and_keep_report_ids() -> Test {
     let stop = AtomicBool::new(false);
     let before = std::fs::read(&path)?;
     assert!(
-        run(&path, &job, &ids[..1], &stop, |_, _| {})?
+        run(&path, &job, &ids[..1], &stop, |_, _| {}, None)?
             .rows
             .is_empty()
     );
@@ -247,14 +247,14 @@ fn offline_switch_resume_and_japanese_query_when_requested() -> Test {
         source: Corpus::Brief,
         seeds: vec![],
     };
-    let result = run(&path, &job, &ids[..3], &stop, |_, _| {})?;
+    let result = run(&path, &job, &ids[..3], &stop, |_, _| {}, None)?;
     assert_eq!(result.rows[0].work, ids[1]);
     assert!(result.rows.iter().all(|row| row.work != ids[3]));
     assert_eq!(result.reused, 3);
     job.method = Method::Hybrid;
     job.seeds = vec![ids[0]];
     job.term.clear();
-    let result = run(&path, &job, &ids[..3], &stop, |_, _| {})?;
+    let result = run(&path, &job, &ids[..3], &stop, |_, _| {}, None)?;
     assert_eq!(result.rows[0].work, ids[2]);
     assert!(
         result
@@ -329,7 +329,7 @@ fn switch_real_dimensions_and_find_the_correct_pdf_page_when_requested() -> Test
             source: Corpus::Pages,
             seeds: vec![],
         };
-        let out = run(&path, &job, &ids, &stop, |_, _| {})?;
+        let out = run(&path, &job, &ids, &stop, |_, _| {}, None)?;
         assert_eq!(out.reused, 2);
         assert!(out.fallback.is_none());
         assert_eq!(out.rows.len(), 1);
@@ -354,7 +354,11 @@ fn switch_real_dimensions_and_find_the_correct_pdf_page_when_requested() -> Test
         source: Corpus::Pages,
         seeds: vec![],
     };
-    assert!(run(&path, &job, &ids, &stop, |_, _| {})?.rows.is_empty());
+    assert!(
+        run(&path, &job, &ids, &stop, |_, _| {}, None)?
+            .rows
+            .is_empty()
+    );
     Cache::open(&path)?.clear()?;
     assert!(active(&path)?.is_none());
     Ok(())
@@ -458,13 +462,13 @@ fn invalid_cache_is_a_failure_and_never_the_no_model_fallback() -> Test {
         seeds: vec![],
     };
     assert!(matches!(
-        run(&path, &job, &ids, &stop, |_, _| {})?.fallback,
+        run(&path, &job, &ids, &stop, |_, _| {}, None)?.fallback,
         Some(Failure::NoModel)
     ));
     let cache = dir.path().join("db.vectors.sqlite3");
     std::fs::write(&cache, b"other data")?;
     assert!(active(&path).is_err());
-    let found = run(&path, &job, &ids, &stop, |_, _| {})?;
+    let found = run(&path, &job, &ids, &stop, |_, _| {}, None)?;
     assert!(matches!(found.fallback, Some(Failure::Model(_))));
     assert_eq!(found.rows.len(), 1);
     assert_eq!(std::fs::read(&cache)?, b"other data");
@@ -525,7 +529,7 @@ fn refresh_rechecks_equal_stamps_and_never_counts_the_previous_revision() -> Tes
         source: Corpus::Pages,
         seeds: vec![],
     };
-    let ranked = run(&path, &job, &ids, &stop, |_, _| {})?;
+    let ranked = run(&path, &job, &ids, &stop, |_, _| {}, None)?;
     assert_eq!(ranked.files, literal.files);
     assert_eq!(ranked.rows.len(), 1);
     refresh(true, |_, _| Err(pdf::Decode::Locked))?;
@@ -830,7 +834,7 @@ fn prewarm_only_for_selected_neural_queries_and_reuse_process() -> Test {
         source: Corpus::Brief,
         seeds: vec![],
     };
-    run(&path, &plan, &ids, &stop, |_, _| {})?;
+    run(&path, &plan, &ids, &stop, |_, _| {}, None)?;
     assert_eq!(super::pool::idle_pid(), Some(pid));
     stop.store(true, std::sync::atomic::Ordering::Release);
     assert!(!warm(Some(Method::Hybrid))?);
@@ -874,7 +878,10 @@ fn prepared_pdf_blocks_survive_scope_changes_and_only_refresh_modified_files() -
         source: Corpus::Pages,
         seeds: vec![],
     };
-    assert_eq!(run(&path, &plan, &ids, &stop, |_, _| {})?.rows.len(), 2);
+    assert_eq!(
+        run(&path, &plan, &ids, &stop, |_, _| {}, None)?.rows.len(),
+        2
+    );
     pdf::refresh(
         &path,
         &ids[..1],
@@ -884,7 +891,10 @@ fn prepared_pdf_blocks_survive_scope_changes_and_only_refresh_modified_files() -
         |_, _| Ok(vec!["replacement".into()]),
     )?;
     assert_eq!(prepare(&ids)?, (2, 1));
-    assert_eq!(run(&path, &plan, &ids, &stop, |_, _| {})?.rows.len(), 1);
+    assert_eq!(
+        run(&path, &plan, &ids, &stop, |_, _| {}, None)?.rows.len(),
+        1
+    );
     stop.store(true, Ordering::Release);
     assert!(matches!(prepare(&ids), Err(Failure::Stopped)));
     Ok(())
@@ -953,7 +963,7 @@ fn rten_candidate_round_trip() -> Test {
             source: Corpus::Brief,
             seeds: vec![],
         };
-        let out = run(&path, &plan, &ids, &stop, |_, _| {})?;
+        let out = run(&path, &plan, &ids, &stop, |_, _| {}, None)?;
         assert!(out.fallback.is_none() && out.model.is_some());
         assert_eq!(out.reused, ids.len());
         let first = out.rows.first().ok_or("no search hits")?;
@@ -1119,7 +1129,17 @@ fn perf_q04_cache_boundaries() -> Test {
         term: String::new(),
         seeds: ids[..n].to_vec(),
     };
-    let run_fixed = |n, method| run_with(&path, &plan(n, method), &ids, &stop, |_, _| {}, &start);
+    let run_fixed = |n, method| {
+        run_with(
+            &path,
+            &plan(n, method),
+            &ids,
+            &stop,
+            |_, _| {},
+            &start,
+            None,
+        )
+    };
     assert!(matches!(
         run_fixed(257, Method::Hybrid),
         Err(Failure::Stopped)
@@ -1156,9 +1176,16 @@ fn perf_q04_cache_boundaries() -> Test {
     }
     // No weights are installed. Even the real factory must be unnecessary.
     assert!(
-        run(&path, &plan(129, Method::Semantic), &ids, &stop, |_, _| {})?
-            .model
-            .is_some()
+        run(
+            &path,
+            &plan(129, Method::Semantic),
+            &ids,
+            &stop,
+            |_, _| {},
+            None
+        )?
+        .model
+        .is_some()
     );
     assert_eq!(
         (c.starts.get(), c.drops.get(), c.encoded.get()),

@@ -307,7 +307,7 @@ impl Request {
             ..Default::default()
         };
         let term = &self.log.query;
-        if self.target == Target::Pdf && (self.force || self.method.is_some() || term.is_empty()) {
+        if self.target == Target::Pdf && self.method.is_none() && (self.force || term.is_empty()) {
             semantic::pdf::refresh(
                 &self.path,
                 ids,
@@ -316,7 +316,7 @@ impl Request {
                 |done, total, name| progress(Progress::File(done, total, name)),
                 decode,
             )?;
-            if self.method.is_none() && term.is_empty() {
+            if term.is_empty() {
                 progress(Progress::Prepare(None));
                 match semantic::precompute_pages(&self.path, ids, stop, |n| {
                     progress(Progress::Prepare(Some(n)))
@@ -344,9 +344,23 @@ impl Request {
                 source,
                 seeds: self.seeds.clone(),
             };
-            let data = semantic::run(&self.path, &plan, ids, stop, |done, total| {
-                progress(Progress::Vectors(done, total))
-            })?;
+            // File preparation and ranking share a synchronous progress sink.
+            let sink = std::cell::RefCell::new(progress);
+            let mut prepare = semantic::pdf::refresher(
+                &self.path,
+                self.force,
+                stop,
+                |i, n, name| sink.borrow_mut()(Progress::File(i, n, name)),
+                decode,
+            );
+            let data = semantic::run(
+                &self.path,
+                &plan,
+                ids,
+                stop,
+                |done, total| sink.borrow_mut()(Progress::Vectors(done, total)),
+                Some(&mut prepare),
+            )?;
             out.ranked(method, data);
             return Ok(out);
         }
@@ -593,6 +607,78 @@ mod tests {
             out,
             Err(Error::Search(semantic::Failure::Stopped))
         ));
+        Ok(())
+    }
+
+    #[test]
+    fn verified_search_passes() -> Test {
+        use reference_storage::{AttachmentMode, AttachmentRole, SqliteStore};
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("papers");
+        super::super::samples::seed(&path)?;
+        let mut db = SqliteStore::open_existing(&path)?;
+        let file = dir.path().join("source.pdf");
+        let mut bytes = b"%PDF-1.5".to_vec();
+        bytes.resize(1024 * 1024, b'x');
+        std::fs::write(&file, &bytes)?;
+        db.attach(
+            ReferenceId(1),
+            &file,
+            AttachmentRole::Main,
+            AttachmentMode::External,
+        )?;
+        let stop = AtomicBool::new(false);
+        let search = |term: &str, method: Option<Method>, reader: semantic::pdf::Decoder| {
+            let mut job = input(&path, vec![ReferenceId(1)]);
+            job.target = Target::Pdf;
+            job.method = method;
+            job.request(term.into(), "2026-01-01".into(), "Seed")?
+                .run(&stop, reader, |_| {})
+        };
+        let first = search("study", None, |_, _| {
+            Ok(vec!["".into(), "study trial".into()])
+        })?;
+        assert_eq!(first.hits.len(), 1);
+        let before = SqliteStore::pdf_digest_totals();
+        let mut counts = Vec::new();
+        let mut start = before.0;
+        for (term, method) in [
+            ("study", None),
+            ("study", Some(Method::Keywords)),
+            ("absent", Some(Method::Keywords)),
+        ] {
+            let out = search(term, method, |_, _| Err(semantic::pdf::Decode::Stopped))?;
+            assert_eq!(out.hits.len(), usize::from(term == "study"));
+            if let Some(hit) = out.hits.first() {
+                assert_eq!(hit.page, 2);
+                assert_eq!(hit.sha256, first.hits[0].sha256);
+            }
+            let next = SqliteStore::pdf_digest_totals().0;
+            counts.push(next - start);
+            start = next;
+        }
+        assert_eq!(counts, [1, 2, 1]);
+        let after = SqliteStore::pdf_digest_totals();
+        assert_eq!(after.1 - before.1, 4 * 1024 * 1024);
+        bytes[100] = b'y';
+        let stamp = std::fs::metadata(&file)?.modified()?;
+        std::fs::write(&file, &bytes)?;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&file)?
+            .set_modified(stamp)?;
+        let replaced = search("study", Some(Method::Keywords), |_, _| {
+            Ok(vec!["other".into()])
+        })?;
+        assert!(replaced.hits.is_empty());
+        assert_ne!(replaced.files[0].sha256, first.hits[0].sha256);
+        println!(
+            "\nPERF_Q03 {}",
+            serde_json::json!({
+                "hashes":after.0-before.0, "pdf_bytes":after.1-before.1,
+                "literal_hashes":counts[0],"bm25_hit_hashes":counts[1],"bm25_miss_hashes":counts[2],
+            })
+        );
         Ok(())
     }
 }

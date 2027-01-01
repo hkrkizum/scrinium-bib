@@ -244,9 +244,9 @@ impl Candidates {
             };
             let p = self.positions.get(index).ok_or(Failure::Stale)?;
             let file = sources.get(&p.attachment).ok_or(Failure::Stale)?;
-            db.pdf_fragment(file, p.page, p.range.clone())
+            db.pdf_fragment_while(file, p.page, p.range.clone(), stop)
                 .map(Some)
-                .map_err(|_| Failure::Stale)
+                .map_err(|_| pdf::interrupted(stop))
         };
         let mut rows = Vec::new();
         for r in self.ranker.finish(scores, 1001) {
@@ -446,23 +446,33 @@ pub(crate) fn prewarm(
     Ok(true)
 }
 
-pub(crate) fn run(
+pub(crate) fn run<'a>(
     path: &Path,
     plan: &Plan,
     ids: &[ReferenceId],
     stop: &AtomicBool,
     progress: impl FnMut(usize, Option<usize>),
+    refresh: Option<&'a mut pdf::Refresh<'a>>,
 ) -> Result<Output, Failure> {
-    run_with(path, plan, ids, stop, progress, &pool::Lease::acquire)
+    run_with(
+        path,
+        plan,
+        ids,
+        stop,
+        progress,
+        &pool::Lease::acquire,
+        refresh,
+    )
 }
 
-fn run_with<E: Encoder>(
+fn run_with<'a, E: Encoder>(
     path: &Path,
     plan: &Plan,
     ids: &[ReferenceId],
     stop: &AtomicBool,
     mut progress: impl FnMut(usize, Option<usize>),
     acquire: &index::Factory<'_, E>,
+    refresh: Option<&'a mut pdf::Refresh<'a>>,
 ) -> Result<Output, Failure> {
     if stop.load(Ordering::Acquire) {
         return Err(Failure::Stopped);
@@ -551,25 +561,36 @@ fn run_with<E: Encoder>(
             .then(|| reference_storage::terms::TermCache::open(path).ok())
             .flatten(),
     );
-    let files = corpus::visit(path, plan.source, &ids, &term, stop, width, |mut items| {
-        if let Some(engine) = &mut dense {
-            let result = engine.compare(&items, recommend, |n| progress(n, total));
-            if optional_model(result, plan.method, stop, &mut fallback)?.is_none() {
-                dense = None;
+    let files = corpus::visit(
+        path,
+        corpus::Scan {
+            source: plan.source,
+            refresh,
+        },
+        &ids,
+        &term,
+        stop,
+        width,
+        |mut items| {
+            if let Some(engine) = &mut dense {
+                let result = engine.compare(&items, recommend, |n| progress(n, total));
+                if optional_model(result, plan.method, stop, &mut fallback)?.is_none() {
+                    dense = None;
+                }
             }
-        }
-        for item in &mut items {
-            if !item.extra.is_empty() {
-                item.text.push(' ');
-                item.text.push_str(&item.extra);
+            for item in &mut items {
+                if !item.extra.is_empty() {
+                    item.text.push(' ');
+                    item.text.push_str(&item.extra);
+                }
             }
-        }
-        let singles = candidates.ranker.singles();
-        blocks.visit(items, singles, stop, |item, data| {
-            candidates.push(item, data)
-        })?;
-        Ok(())
-    })?;
+            let singles = candidates.ranker.singles();
+            blocks.visit(items, singles, stop, |item, data| {
+                candidates.push(item, data)
+            })?;
+            Ok(())
+        },
+    )?;
     if stop.load(Ordering::Acquire) {
         return Err(Failure::Stopped);
     }
