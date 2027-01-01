@@ -1,5 +1,5 @@
 //! Offline E5-small inference inside a disposable copy of the desktop executable.
-use super::NativeResult as Result;
+use super::error::NativeResult as Result;
 use super::model::unit;
 use candle_core::{DType, Device, Tensor};
 use candle_nn::VarBuilder;

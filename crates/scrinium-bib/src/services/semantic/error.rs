@@ -1,8 +1,6 @@
 //! Shared status vocabulary for retrieval, inference and background preparation.
 use reference_storage::StorageError;
 
-pub(super) type NativeResult<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
-
 #[derive(Debug)]
 pub(crate) enum Failure {
     NoModel,

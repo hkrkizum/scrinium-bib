@@ -3,6 +3,7 @@ use super::{
     Model,
     engine::{Encoder, Worker},
 };
+use crate::services::child::WorkerProgram;
 use std::{
     path::Path,
     sync::{
@@ -19,9 +20,10 @@ pub(super) struct Key {
     profile: String,
     stamps: [(u64, SystemTime); 2],
     python: std::path::PathBuf,
+    program: WorkerProgram,
 }
 impl Key {
-    pub(super) fn new(path: &Path, m: &Model) -> Result<Self, String> {
+    pub(super) fn new(path: &Path, m: &Model, program: &WorkerProgram) -> Result<Self, String> {
         let stamp = |file: &Path| -> Result<_, String> {
             let meta = file.metadata().map_err(|e| e.to_string())?;
             Ok((meta.len(), meta.modified().map_err(|e| e.to_string())?))
@@ -30,6 +32,7 @@ impl Key {
             library: reference_storage::SqliteStore::retention_identity(path)
                 .map_err(|e| e.to_string())?,
             profile: serde_json::to_string(m).map_err(|e| e.to_string())?,
+            program: program.clone(),
             stamps: [stamp(&m.model)?, stamp(&m.tokenizer)?],
             python: std::env::var_os("SCRINIUM_EMBEDDING_PYTHON")
                 .map(std::path::PathBuf::from)
@@ -51,7 +54,7 @@ static EPOCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0
 
 #[cfg(test)]
 pub(super) fn idle_pid() -> Option<u32> {
-    IDLE.lock().ok()?.as_ref().map(|slot| slot.worker.pid())
+    IDLE.lock().ok()?.as_mut()?.worker.pid()
 }
 
 pub(super) fn clear() {
@@ -68,6 +71,15 @@ pub(super) struct Lease {
 }
 impl Lease {
     pub(super) fn acquire(path: &Path, m: &Model, stop: &AtomicBool) -> Result<Self, String> {
+        Self::acquire_with(path, m, stop, &WorkerProgram::default())
+    }
+
+    pub(super) fn acquire_with(
+        path: &Path,
+        m: &Model,
+        stop: &AtomicBool,
+        program: &WorkerProgram,
+    ) -> Result<Self, String> {
         let guard = loop {
             if stop.load(Ordering::Acquire) {
                 return Err("Stopped".into());
@@ -79,7 +91,7 @@ impl Lease {
             }
         };
         let epoch = EPOCH.load(Ordering::Acquire);
-        let key = Key::new(path, m)?;
+        let key = Key::new(path, m, program)?;
         let mut idle = IDLE.lock().unwrap_or_else(|p| p.into_inner()).take();
         let ready = idle.as_mut().is_some_and(|old| {
             valid(&key, &old.key, old.since.elapsed().as_secs()) && old.worker.alive()
@@ -88,7 +100,7 @@ impl Lease {
             Some(old) if ready => old.worker,
             other => {
                 drop(other);
-                Worker::start(m, stop)?
+                Worker::start(m, stop, program)?
             }
         };
         Ok(Self {
@@ -99,7 +111,7 @@ impl Lease {
         })
     }
     pub(super) fn peak(&self) -> u64 {
-        self.worker.peak_mib
+        self.worker.peak_mib()
     }
     pub(super) fn park(self) {
         let mut slot = IDLE.lock().unwrap_or_else(|p| p.into_inner());

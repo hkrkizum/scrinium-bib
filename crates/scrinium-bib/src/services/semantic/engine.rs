@@ -1,11 +1,13 @@
 //! The executable ships a fixed worker program. Model files are data only.
 //! Leases own the process and pipes. Failed requests drop their worker.
-use super::model::{Model, unit};
-use serde::Deserialize;
+use super::model::Model;
+use crate::services::child::{self, Managed, WorkerProgram};
+pub(super) use reference_inference::session::check_vectors;
+use reference_inference::{Session, Transport};
 use std::{
     io::{BufRead, BufReader, Write},
     path::PathBuf,
-    process::{Child, ChildStdin, Command, Stdio},
+    process::{ChildStdin, Command},
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError},
@@ -24,33 +26,12 @@ pub(super) trait Encoder {
     fn encode(&mut self, texts: &[String], stop: &AtomicBool) -> Result<Vec<Vec<f32>>, String>;
 }
 
-pub(super) fn check_vectors(
-    rows: Vec<Vec<f32>>,
-    n: usize,
-    dimension: usize,
-) -> Result<Vec<Vec<f32>>, String> {
-    if n == 0 || rows.len() != n || rows.iter().any(|v| !unit(v, dimension)) {
-        return Err("Invalid embedding shape, norm or value".into());
-    }
-    Ok(rows)
-}
+pub(super) struct Worker(Session<Channel>);
 
-#[derive(Deserialize)]
-struct Response {
-    ready: Option<bool>,
-    backend: Option<String>,
-    peak_mib: Option<u64>,
-    vectors: Option<Vec<Vec<f32>>>,
-    error: Option<String>,
-}
-
-pub(super) struct Worker {
-    child: Child,
+struct Channel {
+    child: Managed,
     input: ChildStdin,
     output: Receiver<String>,
-    dimension: usize,
-    batch: usize,
-    pub peak_mib: u64,
 }
 
 fn python() -> Result<PathBuf, String> {
@@ -72,21 +53,9 @@ fn python() -> Result<PathBuf, String> {
         .ok_or_else(|| "Python not found. Set SCRINIUM_EMBEDDING_PYTHON".into())
 }
 
-// Only the test harness may replace its own executable with a trusted build.
-#[cfg(test)]
-thread_local! {
-    pub(super) static CANDIDATE: std::cell::OnceCell<PathBuf> = const { std::cell::OnceCell::new() };
-}
-
-pub(super) fn command(m: &Model) -> Result<Command, String> {
+pub(super) fn command(m: &Model, program: &WorkerProgram) -> Result<Command, String> {
     if m.candle || m.rten {
-        let executable = std::env::current_exe().map_err(|e| e.to_string())?;
-        #[cfg(test)]
-        let executable = CANDIDATE
-            .with(|cell| cell.get().cloned())
-            .filter(|_| m.rten)
-            .unwrap_or(executable);
-        let mut cmd = Command::new(executable);
+        let mut cmd = program.command().map_err(|e| e.to_string())?;
         cmd.arg(if m.rten {
             "--rten-worker"
         } else {
@@ -110,47 +79,46 @@ pub(super) fn command(m: &Model) -> Result<Command, String> {
 
 impl Worker {
     #[cfg(test)]
-    pub(super) fn pid(&self) -> u32 {
-        self.child.id()
+    pub(super) fn pid(&mut self) -> Option<u32> {
+        self.0.transport_mut().map(|channel| channel.child.0.id())
     }
 
     pub(super) fn alive(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
+        self.0
+            .transport_mut()
+            .is_some_and(|channel| matches!(channel.child.0.try_wait(), Ok(None)))
     }
-    pub fn start(m: &Model, stop: &AtomicBool) -> Result<Self, String> {
-        m.validate()?;
-        if stop.load(Ordering::Acquire) {
-            return Err("Stopped".into());
-        }
+
+    pub(super) fn peak_mib(&self) -> u64 {
+        self.0.peak_mib()
+    }
+
+    pub(super) fn start(
+        m: &Model,
+        stop: &AtomicBool,
+        program: &WorkerProgram,
+    ) -> Result<Self, String> {
+        Session::start(m, stop, |model| Channel::open(model, program)).map(Self)
+    }
+}
+
+impl Encoder for Worker {
+    fn encode(&mut self, texts: &[String], stop: &AtomicBool) -> Result<Vec<Vec<f32>>, String> {
+        self.0.encode(texts, stop)
+    }
+}
+
+impl Channel {
+    fn open(m: &Model, program: &WorkerProgram) -> Result<Self, String> {
         if !m.model.is_file() || !m.tokenizer.is_file() {
             return Err("Missing model weights or tokenizer.json".into());
         }
-        let mut cmd = command(m)?;
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x08000000);
-        }
-        let mut child = cmd
-            .env("OPENBLAS_NUM_THREADS", "1")
+        let mut cmd = command(m, program)?;
+        cmd.env("OPENBLAS_NUM_THREADS", "1")
             .env("OMP_NUM_THREADS", m.threads.to_string())
-            .env("TOKENIZERS_PARALLELISM", "false")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| e.to_string())?;
-        let input = child.stdin.take().ok_or("No stdin")?;
-        let stdout = child.stdout.take().ok_or("No stdout")?;
+            .env("TOKENIZERS_PARALLELISM", "false");
+        let (child, input, stdout) = child::spawn(cmd).map_err(|e| e.to_string())?;
         let (tx, output) = mpsc::sync_channel(1);
-        let mut worker = Self {
-            child,
-            input,
-            output,
-            dimension: m.dimension,
-            batch: m.request_limit(),
-            peak_mib: 0,
-        };
         std::thread::Builder::new()
             .name("embedding-response".into())
             .spawn(move || {
@@ -161,19 +129,16 @@ impl Worker {
                 }
             })
             .map_err(|e| e.to_string())?;
-        let ready = worker.send(&serde_json::to_value(m).map_err(|e| e.to_string())?, stop)?;
-        let expected = m.backend();
-        if ready.ready != Some(true) || ready.backend.as_deref() != Some(expected) {
-            return Err("Embedding probe failed".into());
-        }
-        worker.peak_mib = ready.peak_mib.unwrap_or(0);
-        Ok(worker)
+        Ok(Self {
+            child,
+            input,
+            output,
+        })
     }
+}
 
-    fn send(&mut self, msg: &serde_json::Value, stop: &AtomicBool) -> Result<Response, String> {
-        if stop.load(Ordering::Acquire) {
-            return Err("Stopped".into());
-        }
+impl Transport for Channel {
+    fn exchange(&mut self, msg: &serde_json::Value, stop: &AtomicBool) -> Result<String, String> {
         writeln!(&mut self.input, "{msg}").map_err(|e| e.to_string())?;
         let before = Instant::now();
         loop {
@@ -181,14 +146,7 @@ impl Worker {
                 return Err("Stopped".into());
             }
             match self.output.recv_timeout(Duration::from_millis(100)) {
-                Ok(line) => {
-                    let response: Response =
-                        serde_json::from_str(&line).map_err(|e| e.to_string())?;
-                    if let Some(reason) = response.error {
-                        return Err(reason);
-                    }
-                    return Ok(response);
-                }
+                Ok(line) => return Ok(line),
                 Err(RecvTimeoutError::Timeout) if before.elapsed() < Duration::from_secs(300) => {}
                 _ => {
                     return Err(
@@ -198,37 +156,5 @@ impl Worker {
                 }
             }
         }
-    }
-}
-impl Encoder for Worker {
-    fn encode(&mut self, texts: &[String], stop: &AtomicBool) -> Result<Vec<Vec<f32>>, String> {
-        if texts.is_empty() || texts.len() > self.batch {
-            return Err("Invalid inference batch".into());
-        }
-        let res = self.send(&serde_json::json!({"texts":texts}), stop)?;
-        check_vectors(
-            res.vectors.ok_or("Missing vectors")?,
-            texts.len(),
-            self.dimension,
-        )
-    }
-}
-impl Drop for Worker {
-    fn drop(&mut self) {
-        // A failed probe or an interrupted ONNX call may have already exited.
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn rejects_empty_or_incomplete_worker_responses() {
-        assert!(check_vectors(vec![], 0, 384).is_err());
-        assert!(check_vectors(vec![vec![1.]], 2, 1).is_err());
-        assert!(check_vectors(vec![vec![f32::NAN]], 1, 1).is_err());
-        assert!(check_vectors(vec![vec![1., 0.]], 1, 2).is_ok());
     }
 }

@@ -1,10 +1,11 @@
 //! Keep previous generations readable until the entire staging set is verified.
 use super::{
-    Failure,
+    Failure, Inference,
     corpus::{self, Corpus, Item},
     engine::{Encoder, check_vectors},
     model::{Model, digest, unit},
 };
+use crate::services::child::WorkerProgram;
 use reference_domain::ReferenceId;
 use reference_storage::vectors::{Cache, Status};
 use std::{
@@ -261,33 +262,47 @@ pub(crate) fn prepare(
     pdf: bool,
     stop: &AtomicBool,
 ) -> Result<Probe, Failure> {
-    m.validate()?;
-    let mut pages = 0;
-    if pdf {
-        let db = reference_storage::SqliteStore::reader(path)?;
-        db.visit_pdf_pages(ids, stop, |page| {
-            pages += corpus::fragments(&page.quote, width(m)).len();
-            Ok::<_, Failure>(())
-        })?
-        .ok_or(Failure::Stopped)?;
+    Inference::new(path, WorkerProgram::default()).prepare(m, ids, pdf, stop)
+}
+
+impl Inference<'_> {
+    /// Estimate storage and probe the requested model without activating it.
+    pub fn prepare(
+        &self,
+        m: &Model,
+        ids: &[ReferenceId],
+        pdf: bool,
+        stop: &AtomicBool,
+    ) -> Result<Probe, Failure> {
+        let path = self.path;
+        m.validate()?;
+        let mut pages = 0;
+        if pdf {
+            let db = reference_storage::SqliteStore::reader(path)?;
+            db.visit_pdf_pages(ids, stop, |page| {
+                pages += corpus::fragments(&page.quote, width(m)).len();
+                Ok::<_, Failure>(())
+            })?
+            .ok_or(Failure::Stopped)?;
+        }
+        let count = ids.len() + pages;
+        let bytes = cost(m.dimension, count);
+        // Re-read after an interruption even if the form has remained open.
+        let (_, revision) = Cache::review(path)?;
+        let retained = Cache::usage(path, &revision)?.retained_generation(&m.generation()?);
+        let start = Instant::now();
+        let worker = super::pool::Lease::acquire_with(path, m, stop, &self.program)?;
+        let peak = worker.peak();
+        worker.park();
+        Ok(Probe {
+            retained,
+            count,
+            pages,
+            bytes,
+            peak,
+            millis: start.elapsed().as_millis(),
+        })
     }
-    let count = ids.len() + pages;
-    let bytes = cost(m.dimension, count);
-    // Re-read after an interruption even if the form has remained open.
-    let (_, revision) = Cache::review(path)?;
-    let retained = Cache::usage(path, &revision)?.retained_generation(&m.generation()?);
-    let start = Instant::now();
-    let worker = super::pool::Lease::acquire(path, m, stop)?;
-    let peak = worker.peak();
-    worker.park();
-    Ok(Probe {
-        retained,
-        count,
-        pages,
-        bytes,
-        peak,
-        millis: start.elapsed().as_millis(),
-    })
 }
 
 fn fingerprints(items: &[Item], recommend: bool) -> Vec<(String, String)> {
@@ -454,53 +469,72 @@ pub(crate) fn install(
     ids: &[ReferenceId],
     pdf: bool,
     stop: &AtomicBool,
-    mut progress: impl FnMut(usize, Option<usize>),
+    progress: impl FnMut(usize, Option<usize>),
 ) -> Result<Stats, Failure> {
-    let mut session = Session::open(path, m, stop)?;
-    if !session.cache.matches(&shown.revision) {
-        return Err(Failure::Stale);
-    }
-    // An explicit installation must validate the runtime even with a full cache.
-    session.encoder()?;
-    let mut expected = Vec::new();
-    let mut reused = 0;
-    batches(path, m, ids, pdf, stop, |items| {
-        let previous = expected.len();
-        let stats = session.scan(
-            &items,
-            false,
-            |n, _| {
-                progress(previous + n, (!pdf).then_some(ids.len()));
-            },
-            |_, _| {},
-        )?;
-        reused += stats.reused;
-        expected.extend(fingerprints(&items, false));
-        Ok(())
-    })?;
-    // Recheck after the last inference, retaining only one set of keys.
-    let mut seen = 0;
-    batches(path, m, ids, pdf, stop, |items| {
-        let end = seen + items.len();
-        if expected.get(seen..end) != Some(fingerprints(&items, false).as_slice()) {
+    Inference::new(path, WorkerProgram::default()).install(shown, m, ids, pdf, stop, progress)
+}
+
+impl Inference<'_> {
+    /// Verify the reviewed generation, checkpoint batches and activate the complete set.
+    pub fn install(
+        &self,
+        shown: &Settings,
+        m: &Model,
+        ids: &[ReferenceId],
+        pdf: bool,
+        stop: &AtomicBool,
+        mut progress: impl FnMut(usize, Option<usize>),
+    ) -> Result<Stats, Failure> {
+        let path = self.path;
+        let acquire = |p: &Path, model: &Model, signal: &AtomicBool| {
+            super::pool::Lease::acquire_with(p, model, signal, &self.program)
+        };
+        let mut session = Session::with_factory(path, m, stop, &acquire)?;
+        if !session.cache.matches(&shown.revision) {
             return Err(Failure::Stale);
         }
-        seen = end;
-        Ok(())
-    })?;
-    if seen != expected.len() {
-        return Err(Failure::Stale);
+        // An explicit installation must validate the runtime even with a full cache.
+        session.encoder()?;
+        let mut expected = Vec::new();
+        let mut reused = 0;
+        batches(path, m, ids, pdf, stop, |items| {
+            let previous = expected.len();
+            let stats = session.scan(
+                &items,
+                false,
+                |n, _| {
+                    progress(previous + n, (!pdf).then_some(ids.len()));
+                },
+                |_, _| {},
+            )?;
+            reused += stats.reused;
+            expected.extend(fingerprints(&items, false));
+            Ok(())
+        })?;
+        // Recheck after the last inference, retaining only one set of keys.
+        let mut seen = 0;
+        batches(path, m, ids, pdf, stop, |items| {
+            let end = seen + items.len();
+            if expected.get(seen..end) != Some(fingerprints(&items, false).as_slice()) {
+                return Err(Failure::Stale);
+            }
+            seen = end;
+            Ok(())
+        })?;
+        if seen != expected.len() {
+            return Err(Failure::Stale);
+        }
+        session.check()?;
+        let profile = serde_json::to_string(m).map_err(|e| e.to_string())?;
+        session
+            .cache
+            .activate(&session.gen_id, &profile, &expected)?;
+        session.park();
+        Ok(Stats {
+            total: seen,
+            reused,
+        })
     }
-    session.check()?;
-    let profile = serde_json::to_string(m).map_err(|e| e.to_string())?;
-    session
-        .cache
-        .activate(&session.gen_id, &profile, &expected)?;
-    session.park();
-    Ok(Stats {
-        total: seen,
-        reused,
-    })
 }
 
 #[cfg(test)]

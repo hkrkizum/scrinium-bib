@@ -1,0 +1,60 @@
+[project]
+languages = ["rust"]
+name      = "reference-inference"
+root      = "."
+
+[[layers]]
+allow           = ["error", "model"]
+dependency_mode = "opt-in"
+external_allow  = ["candle_core", "candle_nn", "candle_transformers", "tokenizers"]
+external_mode   = "opt-in"
+name            = "candle"
+paths           = ["src/candle.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "error"
+paths           = ["src/error.rs"]
+
+[[layers]]
+allow           = []
+dependency_mode = "opt-in"
+external_allow  = ["serde", "serde_json", "sha2", "toml"]
+external_mode   = "opt-in"
+name            = "model"
+paths           = ["src/model.rs"]
+
+[[layers]]
+allow           = ["candle", "error", "model", "rten"]
+dependency_mode = "opt-in"
+external_allow  = ["serde", "serde_json", "tokenizers"]
+external_mode   = "opt-in"
+name            = "native"
+paths           = ["src/native.rs"]
+
+[[layers]]
+allow           = ["candle", "error", "model", "native", "rten", "session"]
+dependency_mode = "opt-in"
+external_allow  = []
+external_mode   = "opt-in"
+name            = "root"
+paths           = ["src/lib.rs"]
+
+[[layers]]
+allow           = ["error", "model"]
+dependency_mode = "opt-in"
+external_allow  = ["rten", "rten_tensor", "tokenizers"]
+external_mode   = "opt-in"
+name            = "rten"
+paths           = ["src/rten.rs"]
+
+[[layers]]
+allow           = ["model"]
+dependency_mode = "opt-in"
+external_allow  = ["serde", "serde_json"]
+external_mode   = "opt-in"
+name            = "session"
+paths           = ["src/session.rs"]

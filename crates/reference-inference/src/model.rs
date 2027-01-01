@@ -5,40 +5,63 @@ use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Model {
+/// A data-only profile. Call validate after editing a field or deserializing.
+pub struct Model {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    /// Select the pinned Candle FP32 preset.
     pub candle: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    /// Select the pinned RTen INT8 preset.
     pub rten: bool,
+    /// Human-readable model identifier.
     pub name: String,
+    /// Pinned model revision.
     pub revision: String,
+    /// Local path to the weights.
     pub model: PathBuf,
+    /// Local path to the tokenizer configuration.
     pub tokenizer: PathBuf,
+    /// Expected lowercase digest of the weights.
     pub model_sha256: String,
+    /// Expected lowercase digest of the tokenizer.
     pub tokenizer_sha256: String,
+    /// Number of scalar components in a vector.
     pub dimension: usize,
+    /// Maximum sequence length in tokens.
     pub max_length: usize,
+    /// Weight precision.
     pub precision: String,
+    /// Reduction of token embeddings to a single vector.
     pub pooling: String,
+    /// Normalization applied after pooling.
     pub normalization: String,
+    /// Similarity metric used for this profile.
     pub distance: String,
+    /// Prefix for free-text queries.
     pub query_prefix: String,
+    /// Prefix for corpus entries.
     pub passage_prefix: String,
+    /// Prefix for recommendation seeds.
     pub recommendation_prefix: String,
     #[serde(default = "one")]
+    /// CPU thread limit per worker.
     pub threads: usize,
     #[serde(default = "one")]
+    /// Maximum number of rows per inference step.
     pub batch: usize,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    /// Allow background index preparation.
     pub automatic: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    /// Include extracted PDF text in background preparation.
     pub include_pdf: bool,
 }
 fn one() -> usize {
     1
 }
 
-pub(super) fn digest(data: impl AsRef<[u8]>) -> String {
+/// Return a lowercase SHA-256 digest for a model file or cache key.
+pub fn digest(data: impl AsRef<[u8]>) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut hex = String::with_capacity(64);
     for byte in Sha256::digest(data) {
@@ -48,16 +71,19 @@ pub(super) fn digest(data: impl AsRef<[u8]>) -> String {
     hex
 }
 
-pub(super) fn unit(v: &[f32], dimension: usize) -> bool {
+/// Check the vector dimension and the tolerance for unit length.
+pub fn unit(v: &[f32], dimension: usize) -> bool {
     v.len() == dimension
         && (v.iter().map(|x| f64::from(*x).powi(2)).sum::<f64>() - 1.).abs() < 0.001
 }
 
 impl Model {
     // Existing numbers identify the original ORT and Candle presets.
-    pub(crate) const STANDARD: usize = 6;
+    /// Preset identifier for RTen INT8.
+    pub const STANDARD: usize = 6;
 
-    pub(super) fn backend(&self) -> &'static str {
+    /// Protocol identifier expected in the worker handshake.
+    pub fn backend(&self) -> &'static str {
         if self.rten {
             "rten"
         } else if self.candle {
@@ -69,7 +95,8 @@ impl Model {
 
     // Candle can sort a short lookahead window before choosing tensor shapes.
     // Keep interactive queries, singletons and external protocols unchanged.
-    pub(super) fn request_limit(&self) -> usize {
+    /// Maximum number of rows per request, including Candle lookahead.
+    pub fn request_limit(&self) -> usize {
         if self.candle && self.batch > 1 {
             self.batch.max(self.batch.saturating_mul(4).min(16))
         } else {
@@ -77,14 +104,21 @@ impl Model {
         }
     }
 
-    pub(crate) fn preset(i: usize, root: &Path) -> Result<Self, String> {
+    /// Resolve a built-in profile, preferring an existing named INT8 graph.
+    pub fn preset(i: usize, root: &Path) -> Result<Self, String> {
+        let named = matches!(i, 0 | 2 | Self::STANDARD)
+            && root.join("model_qint8_avx512_vnni.onnx").is_file();
+        Self::profile(i, root, named)
+    }
+
+    fn profile(i: usize, root: &Path, named: bool) -> Result<Self, String> {
         if i == Self::STANDARD {
-            let mut profile = Self::preset(0, root)?;
+            let mut profile = Self::profile(0, root, named)?;
             profile.rten = true;
             return Ok(profile);
         }
         if i == 5 {
-            let mut profile = Self::preset(1, root)?;
+            let mut profile = Self::profile(1, root, false)?;
             profile.candle = true;
             profile.model = root.join("model.safetensors");
             profile.model_sha256 =
@@ -120,7 +154,7 @@ impl Model {
             name: name.into(),
             revision: revision.into(),
             dimension,
-            model: if quantized && int8.is_file() {
+            model: if quantized && named {
                 int8
             } else {
                 root.join("model.onnx")
@@ -143,12 +177,8 @@ impl Model {
         })
     }
 
-    pub(crate) fn load(
-        i: usize,
-        path: &Path,
-        threads: usize,
-        batch: usize,
-    ) -> Result<Self, String> {
+    /// Resolve and validate a local profile or preset with the specified CPU limits.
+    pub fn load(i: usize, path: &Path, threads: usize, batch: usize) -> Result<Self, String> {
         if !path.is_absolute() {
             return Err("Choose an absolute local path".into());
         }
@@ -175,10 +205,12 @@ impl Model {
         Ok(m)
     }
 
-    pub(crate) fn validate(&self) -> Result<(), String> {
+    /// Check the profile without opening files or starting an engine.
+    pub fn validate(&self) -> Result<(), String> {
         if self.candle || self.rten {
             let root = self.model.parent().ok_or("Missing model folder")?;
-            let mut pinned = Self::preset(if self.rten { Self::STANDARD } else { 5 }, root)?;
+            let mut pinned =
+                Self::profile(if self.rten { Self::STANDARD } else { 5 }, root, false)?;
             if self.rten {
                 if self.batch != 1 {
                     return Err("RTen INT8 requires batch size 1".into());
@@ -250,17 +282,19 @@ impl Model {
         Ok(())
     }
 
-    pub(crate) fn preset_index(&self) -> Option<usize> {
+    /// Identify a built-in generation independently of its file location.
+    pub fn preset_index(&self) -> Option<usize> {
         let base = self.model.parent()?;
         let generation = self.generation().ok()?;
         [0, 1, 2, 3, 5, Self::STANDARD].into_iter().find(|&i| {
-            Self::preset(i, base)
+            Self::profile(i, base, false)
                 .and_then(|m| m.generation())
                 .is_ok_and(|key| key == generation)
         })
     }
 
-    pub(crate) fn label(&self) -> String {
+    /// Format the model identity for a review.
+    pub fn label(&self) -> String {
         format!(
             "{}{} {} / {}D / {}",
             if self.rten {
@@ -276,7 +310,8 @@ impl Model {
             self.revision
         )
     }
-    pub(crate) fn generation(&self) -> Result<String, String> {
+    /// Identify equivalent embeddings independently of paths and throughput settings.
+    pub fn generation(&self) -> Result<String, String> {
         self.validate()?;
         // Moving identical weights or changing throughput does not invalidate vectors.
         let mut canonical = self.clone();

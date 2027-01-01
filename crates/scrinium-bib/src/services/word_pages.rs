@@ -1,4 +1,4 @@
-//! The desktop binary also serves as the isolated WordCraft renderer.
+//! The selected binary serves as the isolated WordCraft renderer.
 //! Private pipes carry one immutable document, its page map and RGBA pages.
 //! Publishing PDF uses a separate, one-shot process and no cached raster.
 mod engine;
@@ -6,9 +6,10 @@ pub(crate) mod map;
 mod stream;
 
 pub(crate) use self::map::Atlas;
+use super::child::{self, Managed, WorkerProgram};
 use std::{
     io::{self, Read, Write},
-    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    process::{Child, ChildStdin, ChildStdout},
     sync::{
         Arc, Mutex, TryLockError,
         atomic::{AtomicBool, Ordering},
@@ -57,45 +58,20 @@ pub(crate) fn worker() -> io::Result<()> {
 }
 
 struct Process {
-    child: Child,
+    child: Managed,
     input: Option<ChildStdin>,
     output: ChildStdout,
     map: Option<Arc<Atlas>>,
 }
 
-impl Drop for Process {
-    fn drop(&mut self) {
-        // Exiting the tab and rejecting bad frames both retire the worker.
-        // The process might already have exited; reap it in either case.
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
 impl Process {
-    fn spawn(mode: &str) -> io::Result<Self> {
-        let mut command = Command::new(std::env::current_exe()?);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        }
-        let mut child = command
-            .args([FLAG, mode])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()?;
-        let input = child.stdin.take();
-        let Some(output) = child.stdout.take() else {
-            // Defensive cleanup if the platform failed to connect a pipe.
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(io::ErrorKind::BrokenPipe.into());
-        };
+    fn spawn(mode: &str, program: &WorkerProgram) -> io::Result<Self> {
+        let mut command = program.command()?;
+        command.args([FLAG, mode]);
+        let (child, input, output) = child::spawn(command)?;
         Ok(Self {
             child,
-            input,
+            input: Some(input),
             output,
             map: None,
         })
@@ -110,7 +86,7 @@ impl Process {
         cap: u16,
     ) -> io::Result<Page> {
         let input = self.input.as_mut().ok_or(io::ErrorKind::BrokenPipe)?;
-        guarded(&mut self.child, cancel, || {
+        guarded(&mut self.child.0, cancel, || {
             stream::request(
                 input,
                 &mut self.output,
@@ -138,7 +114,7 @@ fn guarded<T>(
             while matches!(rx.recv_timeout(POLL), Err(mpsc::RecvTimeoutError::Timeout)) {
                 if cancel.load(Ordering::Acquire) || start.elapsed() >= TIMEOUT {
                     // Killing a child that exited during this check can fail.
-                    // Process::drop will always wait for it.
+                    // The shared process owner will always wait for it.
                     let _ = child.kill();
                     return Err(if cancel.load(Ordering::Acquire) {
                         io::ErrorKind::Interrupted
@@ -161,12 +137,19 @@ fn guarded<T>(
 pub(crate) struct Book {
     bytes: Vec<u8>,
     process: Mutex<Option<Process>>,
+    program: WorkerProgram,
 }
 
 impl Book {
     pub(crate) fn new(bytes: Vec<u8>) -> Self {
+        Self::with_program(bytes, WorkerProgram::default())
+    }
+
+    /// Defer launching the selected page worker until the first request.
+    pub fn with_program(bytes: Vec<u8>, program: WorkerProgram) -> Self {
         Self {
             bytes,
+            program,
             process: Mutex::new(None),
         }
     }
@@ -212,7 +195,7 @@ impl Book {
         };
         let process = match slot.as_mut() {
             Some(existing) => existing,
-            None => slot.insert(Process::spawn("stream")?),
+            None => slot.insert(Process::spawn("stream", &self.program)?),
         };
         let result = process.page(&self.bytes, index, cancel, compact, cap);
         if result.is_err() {
@@ -223,13 +206,18 @@ impl Book {
 }
 
 pub(crate) fn pdf(bytes: Vec<u8>) -> io::Result<Vec<u8>> {
+    pdf_with_program(bytes, &WorkerProgram::default())
+}
+
+/// Render once using the host-selected worker without retaining any pages.
+pub fn pdf_with_program(bytes: Vec<u8>, program: &WorkerProgram) -> io::Result<Vec<u8>> {
     if bytes.len() > LIMIT {
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    let mut process = Process::spawn("pdf")?;
+    let mut process = Process::spawn("pdf", program)?;
     let mut data = Vec::new();
     let mut input = process.input.take().ok_or(io::ErrorKind::BrokenPipe)?;
-    guarded(&mut process.child, &AtomicBool::new(false), || {
+    guarded(&mut process.child.0, &AtomicBool::new(false), || {
         input.write_all(&bytes)?;
         drop(input);
         drop(bytes);
@@ -238,7 +226,7 @@ pub(crate) fn pdf(bytes: Vec<u8>) -> io::Result<Vec<u8>> {
             .read_to_end(&mut data)
     })?;
     if data.len() > LIMIT
-        || !process.child.wait()?.success()
+        || !process.child.0.wait()?.success()
         || !data.starts_with(b"%PDF-")
         || !data.trim_ascii_end().ends_with(b"%%EOF")
     {
@@ -250,6 +238,26 @@ pub(crate) fn pdf(bytes: Vec<u8>) -> io::Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_program_does_not_leave_a_book_busy_or_publish_a_pdf() -> io::Result<()> {
+        let root = tempfile::tempdir()?;
+        let path = root.path().join("worker");
+        std::fs::write(&path, b"")?;
+        let program = WorkerProgram::from_path(path)?;
+        drop(root);
+        let book = Book::with_program(vec![0], program.clone());
+        let cancel = AtomicBool::new(false);
+        for _ in 0..2 {
+            let result = book.page_at(0, &cancel, false);
+            assert!(result.is_err_and(|e| e.kind() == io::ErrorKind::NotFound));
+            assert!(book.process.try_lock().is_ok_and(|s| s.is_none()));
+        }
+        assert!(
+            pdf_with_program(vec![0], &program).is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+        );
+        Ok(())
+    }
 
     #[test]
     fn cancellation_skips_spawn_even_if_a_prefetch_has_the_lock() {

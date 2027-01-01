@@ -1,5 +1,5 @@
 //! RTen E5-small INT8. Dynamic quantization must see only one sequence.
-use super::NativeResult as Result;
+use super::error::NativeResult as Result;
 use super::model::unit;
 use rten::{Model, NodeId};
 use rten_tensor::{Tensor, prelude::*};

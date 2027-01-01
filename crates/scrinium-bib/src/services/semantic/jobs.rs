@@ -361,7 +361,13 @@ mod tests {
         use reference_storage::transfer::{self, Action};
         let file = dir.path().join("sample.ris");
         std::fs::write(&file, "TY  - JOUR\nTI  - Paper\nER  -\n")?;
-        let plan = transfer::preview(&path, &file, transfer::Format::Ris, "lab", None)?;
+        let plan = transfer::preview(
+            &path,
+            &file,
+            reference_import::parser(transfer::Format::Ris),
+            "lab",
+            None,
+        )?;
         let receipt = transfer::apply(
             &path,
             &plan,

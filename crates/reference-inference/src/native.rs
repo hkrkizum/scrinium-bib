@@ -1,5 +1,5 @@
 //! Bounded protocol for the two pinned Rust engines. Never load an arbitrary graph.
-use super::NativeResult as Result;
+use super::error::NativeResult as Result;
 use super::{
     candle,
     model::{Model, digest},
@@ -57,7 +57,9 @@ fn frame(input: &mut impl BufRead, limit: u64) -> Result<Option<Vec<u8>>> {
     Ok(Some(line))
 }
 
-pub(super) fn serve(expected: &str, mut input: impl BufRead, out: &mut impl Write) -> Result<()> {
+/// Read a profile followed by batches from a bounded JSON-lines stream.
+/// Verify the native preset and the bytes of both files before loading weights.
+pub fn serve(expected: &str, mut input: impl BufRead, out: &mut impl Write) -> Result<()> {
     let profile: Model = serde_json::from_slice(&frame(&mut input, 65536)?.ok_or("No profile")?)?;
     profile.validate()?;
     if expected != profile.backend() || !(profile.candle || profile.rten) {
@@ -102,7 +104,8 @@ pub(super) fn serve(expected: &str, mut input: impl BufRead, out: &mut impl Writ
     Ok(())
 }
 
-pub(crate) fn run(expected: &str) {
+/// Serve a native worker on standard I/O without reporting local paths or text.
+pub fn run(expected: &str) {
     let mut out = io::stdout().lock();
     if serve(expected, io::stdin().lock(), &mut out).is_err() {
         // A closed pipe means the parent cancelled. Never echo paths or user text.

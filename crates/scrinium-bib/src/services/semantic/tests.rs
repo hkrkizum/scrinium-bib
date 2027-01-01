@@ -1,4 +1,5 @@
 use super::model::*;
+use crate::services::child::WorkerProgram;
 
 type Test = Result<(), Box<dyn std::error::Error>>;
 
@@ -75,7 +76,7 @@ fn real_offline_model_when_requested() -> Test {
     use super::engine::{Encoder, Worker};
     let model = Model::load(0, std::path::Path::new(&root), 1, 2)?;
     let stop = std::sync::atomic::AtomicBool::new(false);
-    let mut worker = Worker::start(&model, &stop)?;
+    let mut worker = Worker::start(&model, &stop, &WorkerProgram::default())?;
     let vectors = worker.encode(
         &[
             "query: exercise".into(),
@@ -641,14 +642,28 @@ fn reused_worker_obeys_deadline_and_runtime_profile() -> Test {
     let mut model = Model::preset(0, tmp.path())?;
     std::fs::write(&model.model, b"abc")?;
     std::fs::write(&model.tokenizer, b"xyz")?;
-    let key = Key::new(&path, &model)?;
-    assert!(valid(&key, &Key::new(&path, &model)?, 29));
+    let key = Key::new(&path, &model, &WorkerProgram::default())?;
+    assert!(valid(
+        &key,
+        &Key::new(&path, &model, &WorkerProgram::default())?,
+        29
+    ));
     assert!(!valid(&key, &key, 30));
+    let program = WorkerProgram::from_path(std::env::current_exe()?)?;
+    assert!(!valid(&key, &Key::new(&path, &model, &program)?, 0));
     model.threads += 1;
-    assert!(!valid(&key, &Key::new(&path, &model)?, 0));
+    assert!(!valid(
+        &key,
+        &Key::new(&path, &model, &WorkerProgram::default())?,
+        0
+    ));
     model.threads -= 1;
     std::fs::write(&model.model, b"replacement")?;
-    assert!(!valid(&key, &Key::new(&path, &model)?, 0));
+    assert!(!valid(
+        &key,
+        &Key::new(&path, &model, &WorkerProgram::default())?,
+        0
+    ));
     Ok(())
 }
 
@@ -789,7 +804,7 @@ fn candle_profile_is_pinned_and_separate_from_onnx() -> Test {
 fn candle_dispatch_uses_the_same_executable_and_never_loads_unverified_files() -> Test {
     let dir = tempfile::tempdir()?;
     let model = Model::load(5, dir.path(), 2, 1)?;
-    let cmd = super::engine::command(&model)?;
+    let cmd = super::engine::command(&model, &WorkerProgram::default())?;
     assert_eq!(cmd.get_program(), std::env::current_exe()?);
     assert_eq!(
         cmd.get_args().next(),
@@ -907,7 +922,7 @@ fn prepared_pdf_blocks_survive_scope_changes_and_only_refresh_modified_files() -
 fn rten_worker_needs_no_python_and_rejects_bad_weights_and_other_engines() -> Test {
     let dir = tempfile::tempdir()?;
     let model = Model::load(Model::STANDARD, dir.path(), 2, 1)?;
-    let cmd = super::engine::command(&model)?;
+    let cmd = super::engine::command(&model, &WorkerProgram::default())?;
     assert_eq!(cmd.get_program(), std::env::current_exe()?);
     assert_eq!(
         cmd.get_args().next(),
@@ -943,17 +958,19 @@ fn rten_candidate_round_trip() -> Test {
     let model = Model::load(Model::STANDARD, Path::new(&root), 2, 1)?;
     let binary = Path::new(&candidate);
     assert!(binary.is_absolute() && binary.is_file());
-    super::engine::CANDIDATE
-        .with(|cell| cell.set(binary.to_owned()))
-        .map_err(|_| "candidate already selected")?;
+    let program = WorkerProgram::from_path(binary)?;
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("db");
+    let inference = super::Inference::new(&path, program);
     let ids = seed(&path)?;
     let stop = AtomicBool::new(false);
     let shown = super::settings(&path)?;
-    assert_eq!(prepare(&path, &model, &ids, false, &stop)?.count, ids.len());
+    assert_eq!(
+        inference.prepare(&model, &ids, false, &stop)?.count,
+        ids.len()
+    );
     assert!(active(&path)?.is_none());
-    let ready = install(&path, &shown, &model, &ids, false, &stop, |_, _| {})?;
+    let ready = inference.install(&shown, &model, &ids, false, &stop, |_, _| {})?;
     assert_eq!((ready.total, ready.reused), (ids.len(), 0));
     let search = || -> Result<Vec<ReferenceId>, Box<dyn std::error::Error>> {
         assert_eq!(
@@ -966,7 +983,7 @@ fn rten_candidate_round_trip() -> Test {
             source: Corpus::Brief,
             seeds: vec![],
         };
-        let out = run(&path, &plan, &ids, &stop, |_, _| {}, None)?;
+        let out = inference.run(&plan, &ids, &stop, |_, _| {}, None)?;
         assert!(out.fallback.is_none() && out.model.is_some());
         assert_eq!(out.reused, ids.len());
         let first = out.rows.first().ok_or("no search hits")?;

@@ -1,10 +1,10 @@
 //! One renderer process per open PDF. Only raster bytes, plain text and
-//! page-local glyph bounds go to GPUI.
+//! page-local glyph bounds go to the caller.
 
 pub(crate) mod queue;
+use super::child::{self, Managed, WorkerProgram};
 use std::io::{self, Read, Write};
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -88,7 +88,16 @@ impl Tile {
 /// Render one physical page of a verified snapshot in the isolated worker.
 /// The caller runs this off the UI thread. Do not retain the PDF or its text.
 pub(crate) fn thumbnail(bytes: &[u8], page: usize) -> Result<(image::RgbaImage, usize), Failure> {
-    let process = Process::default();
+    thumbnail_with_program(bytes, page, WorkerProgram::default())
+}
+
+/// Render one preview using the host-selected PDF program.
+pub fn thumbnail_with_program(
+    bytes: &[u8],
+    page: usize,
+    program: WorkerProgram,
+) -> Result<(image::RgbaImage, usize), Failure> {
+    let process = Process::with_program(program);
     let result = Session::from_bytes(bytes, &process).and_then(|mut session| {
         let index = page
             .checked_sub(1)
@@ -281,17 +290,21 @@ pub(crate) fn child_main() {
 
 #[derive(Default, Clone)]
 pub(crate) struct Process {
-    child: Arc<Mutex<Option<Child>>>,
+    child: Arc<Mutex<Option<Managed>>>,
+    program: WorkerProgram,
     stopped: Arc<AtomicBool>,
 }
 
-fn reap(mut child: Child) {
-    let _ = child.kill();
-    let _ = child.wait();
-}
-
 impl Process {
-    fn register(&self, child: Child) -> Result<(), Failure> {
+    /// Bind this reader and its cancellation handle to a trusted PDF worker.
+    pub fn with_program(program: WorkerProgram) -> Self {
+        Self {
+            program,
+            ..Self::default()
+        }
+    }
+
+    fn register(&self, child: Managed) -> Result<(), Failure> {
         // A close can race with spawn. Never publish a handle after cancellation.
         if let Ok(mut guard) = self.child.lock()
             && !self.stopped.load(Ordering::Acquire)
@@ -300,16 +313,13 @@ impl Process {
             *guard = Some(child);
             return Ok(());
         }
-        reap(child);
         Err(Failure::Stopped)
     }
 
     pub(crate) fn stop(&self) {
         self.stopped.store(true, Ordering::Release);
-        if let Ok(mut guard) = self.child.lock()
-            && let Some(child) = guard.take()
-        {
-            reap(child);
+        if let Ok(mut guard) = self.child.lock() {
+            drop(guard.take());
         }
     }
 
@@ -380,8 +390,14 @@ impl Deadline {
 pub(crate) struct Session {
     pub count: usize,
     deadline: Deadline,
-    input: std::process::ChildStdin,
-    output: std::process::ChildStdout,
+    connection: Connection<std::process::ChildStdin, std::process::ChildStdout>,
+}
+
+// Keep framing and validation independent of subprocess management.
+struct Connection<W, R> {
+    count: usize,
+    input: W,
+    output: R,
 }
 
 // Validate both layers before passing worker-provided geometry to GPUI.
@@ -423,32 +439,17 @@ impl Session {
             return Err(Failure::TooLarge);
         }
         let deadline = Deadline::new(process.clone())?;
-        let mut child = Command::new(std::env::current_exe()?)
-            .arg("--pdf-render-worker")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()?;
-        let mut input = child.stdin.take().ok_or(Failure::Stopped)?;
-        let mut output = child.stdout.take().ok_or(Failure::Stopped)?;
+        let mut command = process.program.command()?;
+        command.arg("--pdf-render-worker");
+        let (child, input, output) = child::spawn(command)?;
         process.register(child)?;
-        send(&mut input, &len)?;
-        if io::copy(&mut data.take(len), &mut input)? != len {
-            return Err(Failure::Damaged);
-        }
-        input.flush()?;
-        let ready = receive(&mut output)?;
+        let connection = Connection::open(data, len, input, output)?;
         deadline.arm(false)?;
-        match ready {
-            Reply::Ready(count @ 1..=1_000_000) => Ok(Self {
-                count,
-                deadline,
-                input,
-                output,
-            }),
-            Reply::Failed(error) => Err(error),
-            _ => Err(Failure::TooLarge),
-        }
+        Ok(Self {
+            count: connection.count,
+            deadline,
+            connection,
+        })
     }
 
     pub(crate) fn request(
@@ -457,10 +458,31 @@ impl Session {
         reserve: impl FnOnce(usize) -> Result<Vec<u8>, Failure>,
     ) -> Result<(Reply, Vec<u8>), Failure> {
         self.deadline.arm(true)?;
-        let result = self.exchange(request, reserve);
+        let result = self.connection.exchange(request, reserve);
         self.deadline.arm(false)?;
         result
     }
+}
+
+impl<W: Write, R: Read> Connection<W, R> {
+    fn open(data: impl Read, len: u64, mut input: W, mut output: R) -> Result<Self, Failure> {
+        send(&mut input, &len)?;
+        if io::copy(&mut data.take(len), &mut input)? != len {
+            return Err(Failure::Damaged);
+        }
+        input.flush()?;
+        let ready = receive(&mut output)?;
+        match ready {
+            Reply::Ready(count @ 1..=1_000_000) => Ok(Self {
+                count,
+                input,
+                output,
+            }),
+            Reply::Failed(error) => Err(error),
+            _ => Err(Failure::TooLarge),
+        }
+    }
+
     fn exchange(
         &mut self,
         request: Request,
@@ -520,10 +542,19 @@ impl Session {
 /// Extract the exact verified snapshot without rasterizing it. Only call on a
 /// background thread. A cancellation or failure discards this whole attachment.
 pub(crate) fn extract_pages(bytes: &[u8], cancelled: &AtomicBool) -> Result<Vec<String>, Failure> {
+    extract_with_program(bytes, cancelled, WorkerProgram::default())
+}
+
+/// Extract all pages using the host-selected PDF program, or return no pages on failure.
+pub fn extract_with_program(
+    bytes: &[u8],
+    cancelled: &AtomicBool,
+    program: WorkerProgram,
+) -> Result<Vec<String>, Failure> {
     if cancelled.load(Ordering::Relaxed) {
         return Err(Failure::Stopped);
     }
-    let process = Process::default();
+    let process = Process::with_program(program);
     let result = process.guard(cancelled, Duration::from_secs(300), || {
         Session::from_bytes(bytes, &process).and_then(|mut session| {
             collect_text(session.count, cancelled, |index| {
@@ -587,9 +618,50 @@ pub(crate) fn schedule_index(
 mod tests {
     use super::*;
 
+    #[test]
+    fn invalid_worker_replies_are_rejected_before_requesting_memory() -> Result<(), Failure> {
+        let mut response = Vec::new();
+        send(&mut response, &Reply::Ready(2))?;
+        send(
+            &mut response,
+            &Reply::Text {
+                index: 1,
+                text: "wrong page".into(),
+            },
+        )?;
+        let mut commands = Vec::new();
+        let mut link = Connection::open(&b"snapshot"[..], 8, &mut commands, response.as_slice())?;
+        let mut allocated = false;
+        let result = link.exchange(Request::Extract { index: 0 }, |_| {
+            allocated = true;
+            Ok(Vec::new())
+        });
+        assert!(matches!(result, Err(Failure::Damaged)));
+        assert!(!allocated);
+        let mut input = commands.as_slice();
+        assert_eq!(receive::<u64>(&mut input)?, 8);
+        assert_eq!(&input[..8], b"snapshot");
+        assert!(matches!(
+            receive::<Request>(&mut &input[8..])?,
+            Request::Extract { index: 0 }
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn short_snapshots_and_failed_handshakes_never_publish_a_session() -> Result<(), Failure> {
+        let mut response = Vec::new();
+        send(&mut response, &Reply::Failed(Failure::Locked))?;
+        let open = |n| Connection::open(&b"test"[..], n, Vec::new(), response.as_slice());
+        assert!(matches!(open(5), Err(Failure::Damaged)));
+        assert!(matches!(open(4), Err(Failure::Locked)));
+        Ok(())
+    }
+
     #[cfg(unix)]
     #[test]
     fn perf_unresponsive_pdf_worker() -> Result<(), Box<dyn std::error::Error>> {
+        use std::process::{Command, Stdio};
         use std::time::{Duration, Instant};
         for cancel in [true, false, true] {
             let process = Process::default();
@@ -599,7 +671,9 @@ mod tests {
                 .stdout(Stdio::piped())
                 .spawn()?;
             let mut out = child.stdout.take().ok_or("missing pipe")?;
-            process.register(child).map_err(|_| "registration failed")?;
+            process
+                .register(Managed(child))
+                .map_err(|_| "registration failed")?;
             let start = Instant::now();
             std::thread::scope(|scope| {
                 let signal = &stop;

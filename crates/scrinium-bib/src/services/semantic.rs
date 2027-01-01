@@ -1,18 +1,14 @@
 //! Offline inference, scoped retrieval and resumable library indexes.
 pub(crate) mod atlas;
-mod candle;
 mod corpus;
 mod engine;
 mod error;
 mod index;
 pub(crate) mod jobs;
 pub(crate) mod literal;
-mod model;
-pub(crate) mod native;
 mod overview;
 pub(crate) mod pdf;
 mod pool;
-mod rten;
 mod terms;
 #[cfg(test)]
 mod tests;
@@ -20,7 +16,6 @@ mod tests;
 use self::{
     corpus::Item,
     engine::Encoder,
-    error::NativeResult,
     index::Session,
     terms::{Blocks, DEFAULT_WIDTH},
 };
@@ -30,15 +25,17 @@ pub(crate) use self::{
     index::{
         Change, Cleanup, Probe, Settings, active, change, generation, inspect, install, prepare,
     },
-    model::Model,
     overview::settings,
     terms::precompute_pages,
 };
+use super::child::WorkerProgram;
 pub(crate) use reference_application::pdf::{PDF_INDEX_REVISION, PdfHit, PdfSource, PdfState};
 use reference_domain::{
     ReferenceId,
     discovery::{Centroid, Method, Ranker, unit_cosine},
 };
+use reference_inference::model;
+pub(crate) use reference_inference::{Model, native};
 use reference_storage::SqliteStore;
 use std::{
     path::Path,
@@ -271,21 +268,7 @@ pub(crate) fn prewarm(
     recommendation: bool,
     stop: &AtomicBool,
 ) -> Result<bool, Failure> {
-    if recommendation
-        || !matches!(method, Some(Method::Semantic | Method::Hybrid))
-        || stop.load(Ordering::Acquire)
-    {
-        return Ok(false);
-    }
-    let Some(model) = active(path)? else {
-        return Ok(false);
-    };
-    let worker = pool::Lease::acquire(path, &model, stop)?;
-    if stop.load(Ordering::Acquire) || active(path)?.as_ref() != Some(&model) {
-        return Ok(false);
-    }
-    worker.park();
-    Ok(true)
+    Inference::new(path, WorkerProgram::default()).prewarm(method, recommendation, stop)
 }
 
 pub(crate) fn run<'a>(
@@ -296,15 +279,65 @@ pub(crate) fn run<'a>(
     progress: impl FnMut(usize, Option<usize>),
     refresh: Option<&'a mut pdf::Refresh<'a>>,
 ) -> Result<Output, Failure> {
-    run_with(
-        path,
-        plan,
-        ids,
-        stop,
-        progress,
-        &pool::Lease::acquire,
-        refresh,
-    )
+    Inference::new(path, WorkerProgram::default()).run(plan, ids, stop, progress, refresh)
+}
+
+/// Scope interactive model operations to a library and a trusted native worker.
+pub struct Inference<'p> {
+    path: &'p Path,
+    program: WorkerProgram,
+}
+
+impl<'p> Inference<'p> {
+    /// Construct a handle without opening a database or spawning a process.
+    pub fn new(path: &'p Path, program: WorkerProgram) -> Self {
+        Self { path, program }
+    }
+
+    /// Warm up the selected backend only when the planned operation needs it.
+    pub fn prewarm(
+        &self,
+        method: Option<Method>,
+        recommendation: bool,
+        stop: &AtomicBool,
+    ) -> Result<bool, Failure> {
+        let path = self.path;
+        if recommendation
+            || !matches!(method, Some(Method::Semantic | Method::Hybrid))
+            || stop.load(Ordering::Acquire)
+        {
+            return Ok(false);
+        }
+        let Some(model) = active(path)? else {
+            return Ok(false);
+        };
+        let worker = pool::Lease::acquire_with(path, &model, stop, &self.program)?;
+        if stop.load(Ordering::Acquire) || active(path)?.as_ref() != Some(&model) {
+            return Ok(false);
+        }
+        worker.park();
+        Ok(true)
+    }
+
+    /// Run scoped retrieval with the selected worker and an optional PDF refresh.
+    pub fn run<'a>(
+        &self,
+        plan: &Plan,
+        ids: &[ReferenceId],
+        stop: &AtomicBool,
+        progress: impl FnMut(usize, Option<usize>),
+        refresh: Option<&'a mut pdf::Refresh<'a>>,
+    ) -> Result<Output, Failure> {
+        run_with(
+            self.path,
+            plan,
+            ids,
+            stop,
+            progress,
+            &|path, m, stop| pool::Lease::acquire_with(path, m, stop, &self.program),
+            refresh,
+        )
+    }
 }
 
 fn run_with<'a, E: Encoder>(
