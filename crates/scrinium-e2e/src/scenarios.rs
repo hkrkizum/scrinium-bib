@@ -103,6 +103,14 @@ pub fn suite(d: &Desktop, suite: &str) -> Result {
             let (_ridge, _forest) = scenario(d, "library.references", |d| references(d, None))?;
             scenario(d, "library.workspace", pages::workspace::exercise)?;
         }
+        "manuscripts" => {
+            use crate::pages::settings;
+            scenario(d, "manuscripts.commands", settings::commands)?;
+            scenario(d, "manuscripts.licenses", settings::licenses)?;
+            scenario(d, "manuscripts.theme", settings::theme)?;
+            scenario(d, "manuscripts.font", settings::font)?;
+            scenario(d, "manuscripts.language", settings::language)?;
+        }
         _ => return Err(format!("unknown suite {suite}").into()),
     }
     Ok(())
