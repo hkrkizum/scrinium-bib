@@ -362,11 +362,14 @@ mod tests {
             }),
         )?;
         let mut rows = 0;
+        let mut elapsed = std::time::Duration::ZERO;
         let mut window = reference_application::ListWindow::default();
         let ids: Vec<_> = (1..=200).rev().map(ReferenceId).collect();
         for range in [0..150, 50..200, 0..150] {
             let missing = window.missing(&ids, range.clone());
+            let start = std::time::Instant::now();
             let page = store.versioned_rows(&ids[missing], false)?;
+            elapsed += start.elapsed();
             rows += page.rows.len();
             assert!(window.merge(&ids, range.clone(), page));
             assert!(
@@ -378,7 +381,8 @@ mod tests {
             );
         }
         let statements = count.load(Ordering::Relaxed);
-        println!("\nPERF_Q02 {{\"rows\":{rows},\"statements\":{statements}}}");
+        let db_ms = elapsed.as_secs_f64() * 1e3;
+        println!("\nPERF_Q02 {{\"rows\":{rows},\"statements\":{statements},\"db_ms\":{db_ms}}}");
         assert_eq!((rows, statements), (250, 3));
         let other = Connection::open(dir.path().join("library.sqlite"))?;
         other.execute("UPDATE works SET title='Changed' WHERE id=100", [])?;

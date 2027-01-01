@@ -41,7 +41,7 @@ pub(super) fn measure(path: &Path, count: u32, repeats: u32) -> Result {
                 query.generation,
             )?;
         }
-        report(&format!("page_{name}"), pages);
+        report(&format!("page_{name}"), count as usize, pages);
         drop(library);
 
         let mut library = Library::new(SqliteStore::open(path)?);
@@ -55,7 +55,7 @@ pub(super) fn measure(path: &Path, count: u32, repeats: u32) -> Result {
                 return Err(format!("unexpected IDs for {name}").into());
             }
         }
-        report(&format!("all_ids_{name}"), indices);
+        report(&format!("all_ids_{name}"), count as usize, indices);
     }
     memory("before_duplicates");
     duplicates(path, repeats)?;
@@ -100,14 +100,14 @@ fn duplicates(path: &Path, repeats: u32) -> Result {
             return Err("dismissal lost on rescan".into());
         }
     }
-    report("scan_and_first_pair", first);
-    report("dismiss_and_next_pair", next);
-    report("drop_scan", cancel);
+    report("scan_and_first_pair", 1, first);
+    report("dismiss_and_next_pair", 1, next);
+    report("drop_scan", 1, cancel);
     Ok(())
 }
 
-fn report(case: &str, mut samples: Vec<Duration>) {
-    let first = crate::metrics::series(case, 1, &mut samples);
+fn report(case: &str, count: usize, mut samples: Vec<Duration>) {
+    let first = crate::metrics::series(case, count, &mut samples);
     let tail = p95(&mut samples);
     let median = samples[(samples.len() - 1) / 2];
     println!("{case},{:.6},{:.6},{:.6}", ms(first), ms(median), ms(tail));
