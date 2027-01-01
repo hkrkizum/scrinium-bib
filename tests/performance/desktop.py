@@ -23,6 +23,10 @@ from test_library_e2e import Desktop, citation_id, output, private_display, runn
 
 def fixture(d):
     with d.start():
+        # dwm publishes its X11 identity before it has finished grabbing
+        # shortcuts. Confirm monocle layout with a mapped client, otherwise
+        # the second window can open tiled at 879 px instead of 1600 px.
+        d.key("alt+m")
         creation = Session(d.app).sample()
     seed(d.db, 1)
     data = study()
@@ -210,9 +214,17 @@ class Screen(Desktop):
         self.wait("reader closed", self.home)
 
     def search(self):
+        # With one row, an old frame and the filtered list look identical.
+        # Observe a no-hit transition first and leave the verified row in
+        # place. Clearing the query here could close the next context menu.
+        self.key("ctrl+f", "ctrl+a")
+        self.type("nomatchfixture")
+        self.key("Return")
+        self.wait("empty result", lambda: not self.ink(518, 254, 104, 20))
         self.key("ctrl+f", "ctrl+a")
         self.type("Ordinary")
         self.key("Return")
+        self.wait("returned to rows", lambda: self.ink(518, 254, 104, 20))
         self.copy("pending")
 
         def copied():
@@ -220,8 +232,6 @@ class Screen(Desktop):
             return self.clipboard() == self.key_id
 
         self.wait("selected search hit", copied)
-        self.key("ctrl+f", "ctrl+a", "BackSpace", "Return")
-        self.wait("returned to rows", lambda: self.ink(518, 254, 104, 20))
 
     def edit(self):
         self.right_click(518, 264)
