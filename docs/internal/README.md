@@ -4,6 +4,10 @@
 
 [見本・実験・文書の移行記録](reviews/documentation-77-ja.md) · [比較実験の再現手順](../../experiments/README.md)
 
+## マージ前の独立レビュー
+
+[発見した問題と再現結果](reviews/merge-review-79-ja.md) · [R01〜R14 の修正計画](plans/merge-fixes-80-ja.md)
+
 ## QA の移行と検証
 
 [QA の移行結果と未確認項目](reviews/qa-results-77-ja.md) · [旧実行経路と検査台帳](research/qa-inventory-ja.md) · [文献登録の比較試験](research/qa-parity-ja.md) · [移行前の Build の所要時間](research/qa-timing-ja.md)
