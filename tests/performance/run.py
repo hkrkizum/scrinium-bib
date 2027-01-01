@@ -438,11 +438,11 @@ def report():
     return int(any(row["status"] in ("error", "fail") for row in rows))
 
 
-def main():
+def main(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["prepare", "report", *PLANS])
     parser.add_argument("suite", nargs="?", choices=PLANS)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     selected = os.environ.get("SCRINIUM_PERF_CASE", "L03")
     if args.action == "report":
         return report()
@@ -484,9 +484,19 @@ def main():
     return 0 if os.environ.get("SCRINIUM_PERF_DEFER_REPORT") == "1" else report()
 
 
-if __name__ == "__main__":
+def entry(argv):
     try:
-        sys.exit(main())
+        return main(argv)
     except (OSError, KeyError, TypeError, ValueError):
         print("::error::Performance run missing or invalid")
-        sys.exit(1)
+        if path := os.environ.get("GITHUB_STEP_SUMMARY"):
+            with open(path, "a", encoding="utf-8") as out:
+                print(
+                    "## Scrinium Bib performance\n\n**error** / missing_or_invalid_run. Check setup and the selected suite. No measurements accepted.",
+                    file=out,
+                )
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(entry(sys.argv[1:]))

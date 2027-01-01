@@ -160,6 +160,19 @@ class Driver(unittest.TestCase):
                     }
                 )
 
+    def test_missing_manifest_fails_and_reaches_job_summary(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "step.md"
+            with (
+                patch.dict(
+                    os.environ,
+                    {"GITHUB_STEP_SUMMARY": str(path), "SCRINIUM_PERF_OUT": folder},
+                ),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(run.entry(["report"]), 1)
+            self.assertIn("missing_or_invalid_run", path.read_text())
+
     def test_partial_run_is_not_previous_success_and_report_is_bounded(self):
         with (
             TemporaryDirectory() as folder,
