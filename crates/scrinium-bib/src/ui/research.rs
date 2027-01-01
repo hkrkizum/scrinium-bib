@@ -142,11 +142,10 @@ impl LibraryView {
             window_min_size: Some(size(px(760.), px(510.))),
             ..crate::ui::window_options()
         };
-        let task = gpui_kit::open_window(options, cx, move |window, cx| {
-            window.set_window_title(t("title"));
+        let task = crate::ui::dock::open(options, t("title"), cx, move |window, cx| {
             cx.new(|cx: &mut Context<Desk>| {
                 let close = cx.entity();
-                window.on_window_should_close(cx, move |_, cx| {
+                crate::ui::dock::guard(cx, move |_, cx| {
                     close.update(cx, |desk, cx| {
                         if desk.busy {
                             return false;
@@ -174,7 +173,7 @@ impl LibraryView {
                         if matches!(desk.mode, Mode::Browse) && desk.atlas.quick.is_some() {
                             desk.switch_analysis(None, cx);
                         } else if matches!(desk.mode, Mode::Browse) {
-                            window.remove_window()
+                            crate::ui::dock::close(window, cx)
                         } else {
                             desk.cancel(cx)
                         }

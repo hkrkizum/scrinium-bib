@@ -82,7 +82,7 @@ fn header(
                 .size(px(34.))
                 .flex_shrink_0(),
         )
-        .when(!LibraryView::narrow(window), |bar| {
+        .when(!view.narrow(window), |bar| {
             bar.child(
                 div()
                     .font_weight(FontWeight::BOLD)
@@ -111,7 +111,7 @@ fn header(
                         .ghost()
                         .small()
                         .icon(IconName::HardDrive)
-                        .when(!LibraryView::narrow(window), |button| {
+                        .when(!view.narrow(window), |button| {
                             button.label(crate::i18n::file_text("backup"))
                         })
                         .tooltip(crate::i18n::file_text("backup-title"))
@@ -154,9 +154,7 @@ fn header(
                         .small()
                         .ghost()
                         .icon(IconName::Settings)
-                        .when(!LibraryView::narrow(window), |b| {
-                            b.label(label("prefs-heading"))
-                        })
+                        .when(!view.narrow(window), |b| b.label(label("prefs-heading")))
                         .tooltip(label("prefs-heading"))
                         .on_click(
                             cx.listener(|this, _, window, cx| this.open_settings(window, cx)),

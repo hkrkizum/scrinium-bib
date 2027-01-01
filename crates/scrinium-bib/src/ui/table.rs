@@ -256,7 +256,7 @@ impl LibraryView {
             && !key.modifiers.modified()
             && self.inspector.edit_visible(
                 !self.inspector_visible(window),
-                Self::narrow(window),
+                self.narrow(window),
                 self.show_editor,
             )
             && !self.editor.saving

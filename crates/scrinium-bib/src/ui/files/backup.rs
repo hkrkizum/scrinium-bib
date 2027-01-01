@@ -90,14 +90,13 @@ pub(crate) fn open_backup(db: PathBuf, cx: &mut Context<crate::ui::LibraryView>)
         window_min_size: Some(size(px(590.), px(475.))),
         ..crate::ui::window_options()
     };
-    let opening = gpui_kit::open_window(options, cx, move |window, cx| {
-        window.set_window_title(text("backup-title"));
+    let opening = crate::ui::dock::open(options, text("backup-title"), cx, move |window, cx| {
         cx.new(|cx: &mut Context<Wizard>| {
             let closing = cx.entity();
-            window.on_window_should_close(cx, move |_, cx| !closing.read(cx).busy);
+            crate::ui::dock::guard(cx, move |_, cx| !closing.read(cx).busy);
             crate::ui::dismiss::on_escape(window, cx, |this, window, cx| {
                 if !this.blocked(cx) {
-                    window.remove_window();
+                    crate::ui::dock::close(window, cx);
                 }
             });
             let paths = LABELS.map(|label| {
@@ -729,7 +728,7 @@ impl Render for Wizard {
                             .label(text("cancel"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 if !this.blocked(cx) {
-                                    window.remove_window();
+                                    crate::ui::dock::close(window, cx);
                                 }
                             })),
                     ),

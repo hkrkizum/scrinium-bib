@@ -263,9 +263,9 @@ impl LibraryView {
     ) -> impl IntoElement + use<> {
         let owner = cx.entity();
         let writing = &self.writing;
-        let compact = window.viewport_size().width < px(1250.);
-        let wide = window.viewport_size().width >= px(1400.);
-        let narrow = Self::narrow(window);
+        let compact = self.available_width(window) < px(1250.);
+        let wide = self.available_width(window) >= px(1400.);
+        let narrow = self.narrow(window);
         let current = writing.catalog.active();
         let manuscript = current.is_some_and(store::Project::is_manuscript);
         let title = if writing.changing {

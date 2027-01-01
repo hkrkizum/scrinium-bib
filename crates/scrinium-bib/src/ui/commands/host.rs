@@ -155,7 +155,7 @@ impl LibraryView {
                 editable
                     && self.inspector.edit_visible(
                         !self.inspector_visible(window),
-                        Self::narrow(window),
+                        self.narrow(window),
                         self.show_editor,
                     )
             }
@@ -199,7 +199,7 @@ impl LibraryView {
         }
         match action {
             Find => {
-                if Self::narrow(window) {
+                if self.narrow(window) {
                     self.show_editor = false;
                 }
                 self.search.update(cx, |field, cx| {

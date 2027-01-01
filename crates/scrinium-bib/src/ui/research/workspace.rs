@@ -84,7 +84,12 @@ impl Desk {
             )
             .child(button("find", t("find"), cx, |d, w, cx| d.lookup(w, cx)).disabled(locked))
             .child(muted(t("separate")));
-        list.child(button("close", t("close"), cx, |_, w, _| w.remove_window()).disabled(locked))
+        list.child(
+            button("close", t("close"), cx, |_, w, cx| {
+                crate::ui::dock::close(w, cx)
+            })
+            .disabled(locked),
+        )
     }
 
     fn enrollment(&self, new: bool, cx: &Context<Self>) -> Div {

@@ -88,8 +88,7 @@ pub(super) fn open_import(db: PathBuf, library: &Window, cx: &mut Context<Librar
         window_min_size: Some(size(px(880.), px(580.))),
         ..crate::ui::window_options()
     };
-    let task = gpui_kit::open_window(options, cx, move |window, cx| {
-        window.set_window_title(label("import-title"));
+    let task = crate::ui::dock::open(options, label("import-title"), cx, move |window, cx| {
         cx.new(|cx| ImportView::new(db, events, window, cx))
     });
     crate::ui::feedback::observe_window(
@@ -176,7 +175,7 @@ impl ImportView {
         })
         .detach();
         let closing = cx.entity();
-        window.on_window_should_close(cx, move |_, cx| closing.read(cx).applying.is_none());
+        crate::ui::dock::guard(cx, move |_, cx| closing.read(cx).applying.is_none());
         crate::ui::dismiss::on_escape(window, cx, |this, window, cx| {
             if this.applying.is_some() {
                 return;
@@ -184,7 +183,7 @@ impl ImportView {
             if this.profiles.cancel() {
                 cx.notify();
             } else {
-                window.remove_window();
+                crate::ui::dock::close(window, cx);
             }
         });
         Self {
@@ -866,11 +865,9 @@ impl ImportView {
                             })),
                     )
                     .child(div().flex_1())
-                    .child(
-                        button("import-close")
-                            .ghost()
-                            .on_click(cx.listener(|_, _, window, _| window.remove_window())),
-                    ),
+                    .child(button("import-close").ghost().on_click(
+                        cx.listener(|_, _, window, cx| crate::ui::dock::close(window, cx)),
+                    )),
             )
             .when(self.busy, |panel| panel.child(caption("import-reading")))
             .when(!self.message.is_empty(), |panel| {
@@ -1286,42 +1283,41 @@ impl ImportView {
                         })),
                 );
         } else {
-            controls = controls
-                .child(
-                    button("import-back")
-                        .disabled(self.busy)
-                        .ghost()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.reset();
-                            cx.notify();
-                        })),
-                )
-                .child(div().flex_1())
-                .child(format!(
-                    "{}{}    {} {}",
-                    selected,
-                    label("selected"),
-                    label("import-updated"),
-                    updates
-                ))
-                .child(
-                    Button::new("import-apply")
-                        .primary()
-                        .label(if self.confirm && !self.fields.is_empty() {
-                            reconcile::text("confirm")
-                        } else if self.confirm {
-                            label("import-confirm")
-                        } else {
-                            label("import-apply")
-                        })
-                        .disabled(self.busy || selected == 0 || conflict.is_some())
-                        .on_click(cx.listener(|this, _, _, cx| this.apply(cx))),
-                )
-                .child(
-                    button("cancel")
-                        .outline()
-                        .on_click(cx.listener(|_, _, window, _| window.remove_window())),
-                );
+            controls =
+                controls
+                    .child(
+                        button("import-back")
+                            .disabled(self.busy)
+                            .ghost()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.reset();
+                                cx.notify();
+                            })),
+                    )
+                    .child(div().flex_1())
+                    .child(format!(
+                        "{}{}    {} {}",
+                        selected,
+                        label("selected"),
+                        label("import-updated"),
+                        updates
+                    ))
+                    .child(
+                        Button::new("import-apply")
+                            .primary()
+                            .label(if self.confirm && !self.fields.is_empty() {
+                                reconcile::text("confirm")
+                            } else if self.confirm {
+                                label("import-confirm")
+                            } else {
+                                label("import-apply")
+                            })
+                            .disabled(self.busy || selected == 0 || conflict.is_some())
+                            .on_click(cx.listener(|this, _, _, cx| this.apply(cx))),
+                    )
+                    .child(button("cancel").outline().on_click(
+                        cx.listener(|_, _, window, cx| crate::ui::dock::close(window, cx)),
+                    ));
         }
         v_flex()
             .flex_1()

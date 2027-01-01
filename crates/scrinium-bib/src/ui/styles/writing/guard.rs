@@ -50,7 +50,10 @@ impl Manager {
         if !self.dirty() {
             return true;
         }
-        self.protect(window, cx, |window, _, _| window.remove_window());
+        let id = cx.entity_id();
+        self.protect(window, cx, move |window, cx, _| {
+            crate::ui::dock::finish(id, window, cx)
+        });
         false
     }
 

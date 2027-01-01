@@ -41,7 +41,7 @@ leave-more	Other drafts will be reviewed separately.
 leave-return	Resume
 leave-save	Save
 leave-discard	Discard
-leave-busy	Wait for operations to finish and close other windows first.
+leave-busy	Wait for operations to finish, then close all tabs and windows except the library.
 leave-ime	Finish or cancel text composition first.
 selection-conflict	Selection changed. Select the references again.
 collections	Collections
@@ -387,3 +387,9 @@ repair36-checked	Repair saved. Citations and bibliography checked for the select
 repair36-registration	Repair saved. Bibliography checked. Draft text still needs review.
 research	Research projects
 research-error	Cannot open research projects.
+dock-library	Library
+dock-pin	Move to tab
+dock-float	Move to window
+dock-split	Split side by side
+dock-single	Single pane
+dock-close	Close tab

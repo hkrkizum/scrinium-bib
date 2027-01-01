@@ -318,6 +318,8 @@ paths = [
   "src/ui/classification.rs",
   "src/ui/commands/**",
   "src/ui/commands.rs",
+  "src/ui/dock/**",
+  "src/ui/dock.rs",
   "src/ui/duplicates/**",
   "src/ui/duplicates.rs",
   "src/ui/editor_settings.rs",

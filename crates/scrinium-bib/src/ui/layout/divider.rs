@@ -19,8 +19,8 @@ use gpui_kit::{
 impl LibraryView {
     fn panes(&self, window: &Window) -> Panes {
         self.layout.panes(
-            f32::from(window.viewport_size().width),
-            Self::narrow(window),
+            f32::from(self.available_width(window)),
+            self.narrow(window),
             self.show_editor,
             self.query.in_trash(),
         )

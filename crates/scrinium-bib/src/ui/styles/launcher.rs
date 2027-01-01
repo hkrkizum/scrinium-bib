@@ -248,35 +248,39 @@ impl LibraryView {
             return;
         }
         let selection = self.style_selection();
-        if let Some((handle, weak)) = self.style_session.active.clone()
+        if let Some((_, weak)) = self.style_session.active.clone()
             && let Some(entity) = weak.upgrade()
-            && handle
-                .update(cx, |_, w, cx| {
-                    w.activate_window();
-                    entity.update(cx, |this, cx| {
-                        if w.has_active_dialog(cx) || this.editor.is_some() || this.plan.is_some() {
-                            this.status = label("styles-reload-blocked").into();
-                            cx.notify();
-                            return;
-                        }
-                        this.switch_mode(lists, w, cx);
-                        // Reopening a list must never replace a working copy with
-                        // whatever happens to be selected in the library.
-                        if (!lists || this.sample) && manuscript_requested(&ids, batch.is_some()) {
-                            this.reload(
-                                ids.clone(),
-                                selection.clone(),
-                                batch.clone(),
-                                Reload::Launch,
-                                w,
-                                cx,
-                            )
-                        }
-                    });
-                })
-                .is_ok()
         {
-            return;
+            let resume = |w: &mut Window, cx: &mut gpui::App| {
+                w.activate_window();
+                entity.update(cx, |this, cx| {
+                    if w.has_active_dialog(cx) || this.editor.is_some() || this.plan.is_some() {
+                        this.status = label("styles-reload-blocked").into();
+                        cx.notify();
+                        return;
+                    }
+                    this.switch_mode(lists, w, cx);
+                    // Reopening a list must never replace a working copy with
+                    // whatever happens to be selected in the library.
+                    if (!lists || this.sample) && manuscript_requested(&ids, batch.is_some()) {
+                        this.reload(
+                            ids.clone(),
+                            selection.clone(),
+                            batch.clone(),
+                            Reload::Launch,
+                            w,
+                            cx,
+                        )
+                    }
+                });
+            };
+            if crate::ui::dock::activate(entity.entity_id(), cx) {
+                resume(window, cx);
+                return;
+            }
+            if cx.with_window(entity.entity_id(), resume).is_some() {
+                return;
+            }
         }
         self.style_session.opening = true;
         let owner = cx.weak_entity();
@@ -292,20 +296,25 @@ impl LibraryView {
             window_min_size: Some(size(px(840.), px(600.))),
             ..crate::ui::window_options()
         };
-        let opening = gpui_kit::open_window(options, cx, move |w, cx| {
-            let view = cx.new(|cx| Manager::new(owner, main, db, choice, w, cx));
-            let closing = view.downgrade();
-            w.on_window_should_close(cx, move |window, cx| {
-                closing
-                    .upgrade()
-                    .is_none_or(|view| view.update(cx, |this, cx| this.allow_close(window, cx)))
-            });
-            view.update(cx, |this, cx| {
-                this.switch_mode(lists, w, cx);
-                this.reload(ids, selection, batch, Reload::Launch, w, cx)
-            });
-            view
-        });
+        let opening = crate::ui::dock::open(
+            options,
+            label(if lists { "paper-open" } else { "style-manager" }),
+            cx,
+            move |w, cx| {
+                let view = cx.new(|cx| Manager::new(owner, main, db, choice, w, cx));
+                let closing = view.downgrade();
+                crate::ui::dock::guard(cx, move |window, cx| {
+                    closing
+                        .upgrade()
+                        .is_none_or(|view| view.update(cx, |this, cx| this.allow_close(window, cx)))
+                });
+                view.update(cx, |this, cx| {
+                    this.switch_mode(lists, w, cx);
+                    this.reload(ids, selection, batch, Reload::Launch, w, cx)
+                });
+                view
+            },
+        );
         cx.spawn(async move |view, cx| {
             let result = opening.await;
             // Do not retain a strong reference to either window.
@@ -336,7 +345,9 @@ impl LibraryView {
 impl Manager {
     pub(super) fn switch_mode(&mut self, lists: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.list_mode = lists;
-        window.set_window_title(label(if lists { "paper-open" } else { "style-manager" }));
+        if !crate::ui::dock::is_main(window, cx) {
+            window.set_window_title(label(if lists { "paper-open" } else { "style-manager" }));
+        }
         cx.notify();
     }
 }

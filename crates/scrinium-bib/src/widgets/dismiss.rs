@@ -1,6 +1,12 @@
 //! Escape belongs to the innermost control before its containing window.
-use gpui::{App, Context, InputPreference, KeystrokeEvent, Window};
+use gpui::{App, Context, EntityId, Global, InputPreference, KeystrokeEvent, Window, WindowId};
 use gpui_kit::component::{WindowExt as _, input::AnyInputState};
+
+/// Override the creation window only while a view is hosted elsewhere.
+/// A hidden tab must never handle another tab's Escape.
+#[derive(Default)]
+pub(crate) struct Hosts(pub std::collections::HashMap<EntityId, Option<WindowId>>);
+impl Global for Hosts {}
 
 fn plain_escape(event: &KeystrokeEvent) -> bool {
     event.keystroke.key == "escape"
@@ -38,9 +44,14 @@ pub(crate) fn on_escape<T: 'static>(
 ) {
     let id = window.window_handle().window_id();
     let view = cx.weak_entity();
+    let key = cx.entity_id();
     let subscription = App::observe_keystrokes(cx, move |event, window, cx| {
         if plain_escape(event)
-            && window.window_handle().window_id() == id
+            && cx
+                .try_global::<Hosts>()
+                .and_then(|h| h.0.get(&key).copied())
+                .unwrap_or(Some(id))
+                == Some(window.window_handle().window_id())
             && !window.has_active_prompt()
             && !window.has_active_dialog(cx)
             && let Some(view) = view.upgrade()
@@ -48,7 +59,13 @@ pub(crate) fn on_escape<T: 'static>(
             view.update(cx, |this, cx| dismiss(this, window, cx));
         }
     });
-    cx.on_release(move |_, _| drop(subscription)).detach();
+    cx.on_release(move |_, cx| {
+        drop(subscription);
+        if cx.has_global::<Hosts>() {
+            cx.global_mut::<Hosts>().0.remove(&key);
+        }
+    })
+    .detach();
 }
 
 #[cfg(test)]

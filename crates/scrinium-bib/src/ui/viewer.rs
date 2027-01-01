@@ -379,7 +379,12 @@ pub(crate) fn open_pdf(path: PathBuf, cx: &mut App) {
         window_min_size: Some(size(px(740.), px(520.))),
         ..crate::ui::window_options()
     };
-    let open = gpui_kit::open_window(options, cx, move |window, cx| {
+    let name = path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let open = crate::ui::dock::open(options, name, cx, move |window, cx| {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         window.set_window_title(&format!("{name}  |  Scrinium Bib"));
         cx.new(|cx| Reader::new(Source::Local(path), window, cx))
@@ -407,7 +412,7 @@ impl Reader {
                 if this.selection.take().is_some() {
                     cx.notify();
                 } else {
-                    window.remove_window();
+                    crate::ui::dock::close(window, cx);
                 }
             });
         }

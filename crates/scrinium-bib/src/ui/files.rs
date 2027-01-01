@@ -898,14 +898,13 @@ pub(super) fn open_for_library(
         window_min_size: Some(size(px(720.), px(455.))),
         ..crate::ui::window_options()
     };
-    let opening = gpui_kit::open_window(options, cx, move |window, cx| {
-        window.set_window_title(text("window"));
+    let opening = crate::ui::dock::open(options, text("window"), cx, move |window, cx| {
         cx.new(|cx: &mut Context<Files>| {
             let closing = cx.entity();
-            window.on_window_should_close(cx, move |_, cx| !closing.read(cx).busy);
-            crate::ui::dismiss::on_escape(window, cx, |this, window, _| {
+            crate::ui::dock::guard(cx, move |_, cx| !closing.read(cx).busy);
+            crate::ui::dismiss::on_escape(window, cx, |this, window, cx| {
                 if !this.busy {
-                    window.remove_window();
+                    crate::ui::dock::close(window, cx);
                 }
             });
             let mode = preferred_mode(&crate::config::library(&db).unwrap_or_default());

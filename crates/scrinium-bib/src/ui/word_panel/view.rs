@@ -345,7 +345,7 @@ impl Render for Panel {
             self.resolve_destination(window, cx);
             self.pages.tick(window, cx);
         }
-        let small = window.viewport_size().width < px(640.);
+        let small = crate::ui::dock::width(window, cx) < px(640.);
         let raw = self
             .comparison
             .as_ref()

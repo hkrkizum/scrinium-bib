@@ -67,7 +67,7 @@ impl Session {
             .as_ref()
             .is_some_and(|(handle, _)| handle.window_id() == id)
         {
-            self.active = None;
+            // A pinned manager outlives its original window. Keep the weak handle.
             self.detail.invalidate();
             return true;
         }
@@ -188,7 +188,7 @@ impl Manager {
             } else if this.plan.is_some() {
                 this.act(Action::Cancel, window, cx);
             } else if this.allow_close(window, cx) {
-                window.remove_window();
+                crate::ui::dock::close(window, cx);
             }
         });
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(label("style-search")));
@@ -892,6 +892,7 @@ impl Manager {
                                 library.open_detail(work, main, cx);
                             }
                             library.resume_edit(main, cx);
+                            crate::ui::dock::activate(cx.entity_id(), cx);
                             true
                         })
                         .unwrap_or(false)
