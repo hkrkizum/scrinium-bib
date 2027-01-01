@@ -143,7 +143,6 @@ def check-invocations [path: string, content: string, ledger: table]: nothing ->
         if $path in [scripts/dev/welcome.nu] and $args =~ "^= try" { continue }
         if $path in [scripts/qa/yomiyasu.nu] and $args =~ '^\$linter\b' { continue }
         if $path == tests/quality/test_experiments.nu and $args =~ '^-m (unittest discover|pydoc) ' { continue }
-        if $path == mise.toml and $args =~ '^-m unittest discover -s (crates/pdf-compare)\b' { continue }
         let target = $args | str replace --regex '["\x27,\s].*$' ''
         if $target in $ledger.path { continue }
         error make --unspanned $"Unexpected Python invocation in ($path): ($target)"

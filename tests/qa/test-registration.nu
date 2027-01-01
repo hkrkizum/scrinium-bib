@@ -18,6 +18,7 @@ def main []: nothing -> nothing {
         crates/new/Cargo.toml
         crates/nonstandard/Cargo.toml
         crates/another/tests/new.py
+        crates/pdf-compare/legacy.py
     ] {
         assert error { check-suites ($paths | append $extra) $config }
     }

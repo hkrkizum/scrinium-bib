@@ -58,3 +58,19 @@ external_allow  = ["serde_json"]
 external_mode   = "opt-in"
 name            = "root"
 paths           = ["src/lib.rs"]
+
+[[layers]]
+allow = ["root"]
+dependency_mode = "opt-in"
+external_allow = [
+  "ab_glyph_rasterizer",
+  "flate2",
+  "pdf_compare",
+  "pdf_writer",
+  "serde_json",
+  "subsetter",
+  "ttf_parser",
+]
+external_mode = "opt-in"
+name = "fixtures"
+paths = ["src/bin/fixtures.rs", "src/bin/fixtures/**"]

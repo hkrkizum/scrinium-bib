@@ -23,6 +23,7 @@ export def check-suites [paths: list<string>, config: record]: nothing -> nothin
         ] | str join (char nl)
     } catch {|err| error make $err.raw }
     for path in $paths {
+        if $path =~ '(?i)^crates/pdf-compare/.*\.py$' { error make --unspanned $"PDF comparison must use Rust: ($path)" }
         if $path =~ '^tests/(.*/)?test[^/]*\.nu$|^(tests/|crates/[^/]+/tests/|crates/reference-runtime/test_).*\.py$' and $path not-in $commands and $path not-in $called {
             error make --unspanned $"Unregistered suite ($path)"
         }

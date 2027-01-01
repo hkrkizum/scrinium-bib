@@ -191,9 +191,8 @@ depends = ["clippy:compare"]
 description = "Check DOCX, PDF and inference benchmarks offline"
 run = [
   "cargo nextest run --locked --manifest-path crates/docx-compare/Cargo.toml --no-tests fail",
-  "cargo nextest run --locked --manifest-path crates/pdf-compare/Cargo.toml",
+  "cargo nextest run --locked --manifest-path crates/pdf-compare/Cargo.toml --no-tests fail",
   "cargo nextest run --locked --manifest-path crates/inference-compare/Cargo.toml",
-  "python3 -B -m unittest discover -s crates/pdf-compare",
   "nu --no-config-file tests/quality/test-pdf-comparison.nu",
 ]
 

@@ -231,12 +231,24 @@ name = "inference-compare"
 paths = ["crates/inference-compare/src/**"]
 
 [[layers]]
-allow           = []
+allow = []
 dependency_mode = "opt-in"
-external_allow  = ["pdf_compare", "hayro", "nix", "pdfium_render", "serde_json"]
-external_mode   = "opt-in"
-name            = "pdf-compare"
-paths           = ["crates/pdf-compare/src/**"]
+external_allow = [
+  "ab_glyph_rasterizer",
+  "flate2",
+  "pdf_compare",
+  "pdf_writer",
+  "serde_json",
+  "subsetter",
+  "ttf_parser",
+  "hayro",
+  "nix",
+  "pdfium_render",
+  "unicase",
+]
+external_mode = "opt-in"
+name = "pdf-compare"
+paths = ["crates/pdf-compare/src/**"]
 
 [[layers]]
 allow           = ["domain"]
