@@ -621,3 +621,42 @@ fn committed_projects_are_readable_during_writes_without_replaying_recovery() ->
     assert_eq!(fs::read(pending)?, b"interrupted publication");
     Ok(())
 }
+
+#[test]
+fn repeated_copies_skip_formatting_only_for_the_same_confirmed_publication() -> Test {
+    let dir = tempfile::tempdir()?;
+    let (store, a, b) = fixture(dir.path())?;
+    let path = dir.path().join("refs.json");
+    store.create("Paper", &path, Format::CslJson)?;
+    let before = manage::formats();
+    let first = store.publish("Paper", &[a, b])?;
+    let count = manage::formats();
+    assert_eq!(count, before + 1);
+    let next = store.publish("Paper", &[a, b, a])?;
+    assert_eq!(next.text, first.text);
+    assert_eq!(next.added, 0);
+    let other = store.publish_with("Paper", &[b], Some("3"))?;
+    assert!(other.text.ends_with(", 3]"));
+    assert_eq!(manage::formats(), count);
+
+    // A change outside the copied subset must still update the complete file.
+    let db = &store.registry.db;
+    let old = SqliteStore::read_selection(db, &[a])?.remove(0);
+    let mut revised = old.bibliography.clone();
+    revised.title = "A revised title".into();
+    Library::new(SqliteStore::open_existing(db)?).edit(&old, &revised)?;
+    store.publish("Paper", &[b])?;
+    assert_eq!(manage::formats(), count + 1);
+    assert!(fs::read_to_string(&path)?.contains("A revised title"));
+    let prior = fs::metadata(&path)?.modified()?;
+    let mut bytes = fs::read(&path)?;
+    bytes[1] ^= 1;
+    fs::write(&path, &bytes)?;
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&path)?
+        .set_modified(prior)?;
+    assert!(matches!(store.publish("Paper", &[b]), Err(EXTERNAL)));
+    assert_eq!(fs::read(path)?, bytes);
+    Ok(())
+}

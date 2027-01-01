@@ -269,7 +269,7 @@ allow = [
   "store",
 ]
 dependency_mode = "opt-in"
-external_allow = ["reference_application", "reference_domain", "rusqlite", "serde_json"]
+external_allow = ["reference_application", "reference_domain", "rusqlite", "serde_json", "sha2"]
 external_mode = "opt-in"
 name = "viewport"
 paths = ["src/viewport.rs", "src/viewport/**"]

@@ -97,3 +97,37 @@ fn batch_never_creates_or_repairs_a_library_or_widens_an_invalid_query() -> Test
     assert_eq!(std::fs::read(&path)?, stale);
     Ok(())
 }
+
+#[test]
+fn publication_seal_includes_order_aliases_metadata_and_active_membership() -> TestResult {
+    use reference_domain::{Author, MetadataField};
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("papers");
+    let mut library = Library::new(SqliteStore::open(&path)?);
+    let mut work = fixtures()?[0].bibliography();
+    let a = library.register("A", &work)?;
+    let b = library.register("B", &work)?;
+    let reader = SqliteStore::reader(&path)?;
+    let (records, original) = reader.versioned_selection(&[b, a, b])?;
+    assert_eq!(records.iter().map(|r| r.id).collect::<Vec<_>>(), [b, a, b]);
+    assert_eq!(reader.selection_stamp(&[b, a, b])?, original);
+    assert_ne!(reader.selection_stamp(&[a, b, b])?, original);
+    assert_ne!(reader.selection_stamp(&[b, a])?, original);
+    let previous = reader.selection_stamp(&[a])?;
+    work.authors
+        .push(Author::Organization("Research Group".into()));
+    library.edit(&records[1], &work)?;
+    let (current, author) = reader.versioned_selection(&[a])?;
+    assert_ne!(previous, author);
+    work.metadata.push(MetadataField {
+        name: "url".into(),
+        value: "https://example.org/new".into(),
+        author: None,
+    });
+    library.edit(&current[0], &work)?;
+    assert_ne!(reader.selection_stamp(&[a])?, author);
+    library.move_to_trash(&[b])?;
+    assert!(reader.selection_stamp(&[b, a, b]).is_err());
+    assert!(reader.versioned_selection(&[b, a, b]).is_err());
+    Ok(())
+}

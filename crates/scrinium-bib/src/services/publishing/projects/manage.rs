@@ -118,7 +118,7 @@ impl Store {
         if !self.read(&self.catalog_path()?)?.projects.contains(before) {
             return Err(CHANGED);
         }
-        let (next, data) = self.prepare(before, &change)?;
+        let (next, data, _) = self.prepare(before, &change)?;
         let old = if before.is_manuscript() {
             before.word_entries()?
         } else {
@@ -146,7 +146,7 @@ impl Store {
         if !catalog.projects.contains(&review.before) {
             return Err(CHANGED);
         }
-        let (next, data) = self.prepare(&review.before, &review.change)?;
+        let (next, data, _) = self.prepare(&review.before, &review.change)?;
         if next.proof(&self.registry.db, &review.change)? != review.proof {
             return Err(CHANGED);
         }
@@ -154,7 +154,7 @@ impl Store {
         Ok(catalog)
     }
 
-    pub(super) fn prepare(&self, before: &Project, change: &Change) -> Outcome<(Project, String)> {
+    pub(super) fn check_inputs(&self, before: &Project) -> Outcome<()> {
         if self
             .registry
             .list()?
@@ -165,7 +165,16 @@ impl Store {
         }
         self.check_output_path(&before.path)?;
         before.verify_identity(&self.registry.db)?;
-        before.verify_output()?;
+        before.verify_output()
+    }
+
+    pub(super) fn prepare(
+        &self,
+        before: &Project,
+        change: &Change,
+    ) -> Outcome<(Project, String, Option<[u8; 32]>)> {
+        self.check_inputs(before)?;
+        let mut revision = None;
         let mut next = before.clone();
         match change {
             Change::Add(ids) => {
@@ -215,8 +224,9 @@ impl Store {
                 String::new()
             }
         } else {
-            let works =
-                SqliteStore::read_selection(&self.registry.db, &next.ids).map_err(|_| SOURCE)?;
+            let (works, stamp) = SqliteStore::reader(&self.registry.db)
+                .and_then(|db| db.versioned_selection(&next.ids))
+                .map_err(|_| SOURCE)?;
             let offered = keys(&works);
             if !offered
                 .iter()
@@ -231,14 +241,15 @@ impl Store {
                 return Err(KEY);
             }
             let export = next.export(&works)?;
-            if !snapshot::unchanged(&self.registry.db, &works) {
+            if next.stamp(&self.registry.db)? != stamp {
                 return Err(SOURCE);
             }
+            revision = Some(stamp);
             export.content().to_owned()
         };
         let data = before.compose(data)?;
         next.digest = digest(data.as_bytes());
-        Ok((next, data))
+        Ok((next, data, revision))
     }
 
     pub(super) fn write_output(
@@ -295,11 +306,23 @@ impl Store {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static FORMATS:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};
+}
+
+#[cfg(test)]
+pub(super) fn formats() -> usize {
+    FORMATS.with(std::cell::Cell::get)
+}
+
 impl Project {
     fn export(&self, works: &[reference_domain::Reference]) -> Outcome<quarto::Export> {
         if works.len() != self.keys.len() {
             return Err(KEY);
         }
+        #[cfg(test)]
+        FORMATS.with(|n| n.set(n.get() + 1));
         let mut published = works.to_vec();
         for (work, key) in published.iter_mut().zip(&self.keys) {
             // A manually approved key must not be aliased again during publication.

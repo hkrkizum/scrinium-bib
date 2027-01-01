@@ -119,33 +119,92 @@ impl SqliteStore {
 
     fn available_references(&self, ids: &[ReferenceId]) -> Result<Vec<Reference>> {
         let tx = self.db.unchecked_transaction()?;
-        let mut selected = Vec::with_capacity(ids.len());
-        for page in ids.chunks(500) {
-            let slots = std::iter::repeat_n("?", page.len())
-                .collect::<Vec<_>>()
-                .join(",");
-            let records = read_records(
-                &tx,
-                &format!(
-                    "WHERE w.id IN ({slots}) AND NOT EXISTS (SELECT 1 FROM trash WHERE work_id=w.id)"
-                ),
-                "w.id",
-                params_from_iter(page.iter().map(|id| id.0)),
-            )?;
-            let repeated = records.len() != page.len();
-            let mut by_id: HashMap<_, _> = records.into_iter().map(|r| (r.id, r)).collect();
-            for id in page {
-                let record = if repeated {
-                    by_id.get(id).cloned()
-                } else {
-                    by_id.remove(id)
-                };
-                selected.extend(record);
-            }
-        }
+        let selected = selected_in(&tx, ids)?;
         tx.commit()?;
         Ok(selected)
     }
+
+    /// Read complete ordered records and their change token from the same snapshot.
+    pub fn versioned_selection(&self, ids: &[ReferenceId]) -> Result<(Vec<Reference>, [u8; 32])> {
+        let tx = self.db.unchecked_transaction()?;
+        let stamp = selection_stamp(&tx, ids)?;
+        let selected = selected_in(&tx, ids)?;
+        if selected.len() != ids.len() {
+            return Err(rusqlite::Error::QueryReturnedNoRows.into());
+        }
+        tx.commit()?;
+        Ok((selected, stamp))
+    }
+
+    /// Compare published inputs without loading or formatting all references.
+    /// The token covers order, repeated IDs, public identity and all metadata.
+    /// Missing and trashed works are errors, never a smaller valid selection.
+    pub fn selection_stamp(&self, ids: &[ReferenceId]) -> Result<[u8; 32]> {
+        selection_stamp(&self.db, ids)
+    }
+}
+
+// Match the fields of records::read_records, including authors and arbitrary
+// metadata. Data versions cannot be compared across different SQLite handles.
+fn selection_stamp(db: &Connection, ids: &[ReferenceId]) -> Result<[u8; 32]> {
+    use sha2::{Digest, Sha256};
+    let mut stmt = db.prepare_cached(
+        "SELECT json_array(
+            w.id, w.citation_key, w.citation_label, hex(c.token), w.kind, w.title, w.year,
+            w.container_title,w.doi,d.pmid,d.abstract_text,
+            (SELECT json_group_array(json_array(family,given_name,organization) ORDER BY position)
+             FROM authors WHERE work_id=w.id),
+            (SELECT json_group_array(json_array(name,value,author) ORDER BY position)
+             FROM work_metadata WHERE work_id=w.id))
+         FROM json_each(?1) j JOIN works w ON w.id=j.value
+         LEFT JOIN citation_ids c ON c.work_id=w.id
+         LEFT JOIN work_details d ON d.work_id=w.id
+         WHERE NOT EXISTS(SELECT 1 FROM trash WHERE work_id=w.id) ORDER BY j.key",
+    )?;
+    let input = serde_json::to_string(&ids.iter().map(|id| id.0).collect::<Vec<_>>())
+        .map_err(|_| StorageError::InvalidField("selection"))?;
+    let mut rows = stmt.query([input])?;
+    let mut hash = Sha256::new();
+    for _ in ids {
+        let data: String = rows
+            .next()?
+            .ok_or(rusqlite::Error::QueryReturnedNoRows)?
+            .get(0)?;
+        hash.update((data.len() as u64).to_be_bytes());
+        hash.update(data.as_bytes());
+    }
+    if rows.next()?.is_some() {
+        return Err(StorageError::InvalidField("selection"));
+    }
+    Ok(hash.finalize().into())
+}
+
+fn selected_in(tx: &Transaction<'_>, ids: &[ReferenceId]) -> Result<Vec<Reference>> {
+    let mut selected = Vec::with_capacity(ids.len());
+    for page in ids.chunks(500) {
+        let slots = std::iter::repeat_n("?", page.len())
+            .collect::<Vec<_>>()
+            .join(",");
+        let records = read_records(
+            tx,
+            &format!(
+                "WHERE w.id IN ({slots}) AND NOT EXISTS (SELECT 1 FROM trash WHERE work_id=w.id)"
+            ),
+            "w.id",
+            params_from_iter(page.iter().map(|id| id.0)),
+        )?;
+        let repeated = records.len() != page.len();
+        let mut by_id: HashMap<_, _> = records.into_iter().map(|r| (r.id, r)).collect();
+        for id in page {
+            let record = if repeated {
+                by_id.get(id).cloned()
+            } else {
+                by_id.remove(id)
+            };
+            selected.extend(record);
+        }
+    }
+    Ok(selected)
 }
 
 impl ListStore for SqliteStore {

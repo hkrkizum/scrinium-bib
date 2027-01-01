@@ -622,11 +622,78 @@ impl Store {
             return Err("project-word-group-limit");
         }
         before.verify_filter()?;
-        let (next, data) = self.prepare(before, &Change::Add(ids.to_owned()))?;
+        if let Some(revision) = before.confirmed_revision(&file, ids)? {
+            self.check_inputs(before)?;
+            let text = before.copy_text(&self.registry.db, ids, locator)?;
+            if before.stamp(&self.registry.db)? == revision {
+                if self.catalog_path()? != file {
+                    return Err(LIBRARY);
+                }
+                before.verify_output()?;
+                return Ok(Published {
+                    catalog,
+                    text,
+                    added: 0,
+                });
+            }
+        }
+        let (next, data, revision) = self.prepare(before, &Change::Add(ids.to_owned()))?;
         let added = next.ids.len() - before.ids.len();
+        let text = next.copy_text(&self.registry.db, ids, locator)?;
+        let key = revision.and_then(|stamp| next.receipt(&file).ok().map(|seal| (seal, stamp)));
+        self.write_output(&file, &mut catalog, next, &data, None)?;
+        LAST_PUBLICATION.with(|last| *last.borrow_mut() = key);
+        Ok(Published {
+            catalog,
+            text,
+            added,
+        })
+    }
+}
+
+// A database worker publishes in order. Retain just two digests for its last
+// successful bibliography. This optimization never authorizes a write.
+type Receipt = (String, [u8; 32]);
+thread_local! {
+    static LAST_PUBLICATION:std::cell::RefCell<Option<Receipt>>=const{std::cell::RefCell::new(None)};
+}
+
+impl Project {
+    fn receipt(&self, catalog: &Path) -> Outcome<String> {
+        // The catalog path binds both this library and its export identity.
+        // Project serialization covers target, aliases, keys, seed and file digest.
+        Ok(digest(
+            &serde_json::to_vec(&(catalog, self)).map_err(|_| LOCAL)?,
+        ))
+    }
+
+    fn stamp(&self, db: &Path) -> Outcome<[u8; 32]> {
+        SqliteStore::reader(db)
+            .and_then(|reader| reader.selection_stamp(&self.ids))
+            .map_err(|_| SOURCE)
+    }
+
+    fn confirmed_revision(&self, file: &Path, ids: &[ReferenceId]) -> Outcome<Option<[u8; 32]>> {
+        if self.is_manuscript() || self.stage != Stage::Writing || self.ids.is_empty() {
+            return Ok(None);
+        }
+        let members = self.ids.iter().collect::<HashSet<_>>();
+        if !ids.iter().all(|id| members.contains(id)) {
+            return Ok(None);
+        }
+        let seal = self.receipt(file)?;
+        Ok(LAST_PUBLICATION.with(|last| {
+            last.borrow()
+                .as_ref()
+                .filter(|(id, _)| id == &seal)
+                .map(|(_, stamp)| *stamp)
+        }))
+    }
+
+    fn copy_text(&self, db: &Path, ids: &[ReferenceId], locator: Option<&str>) -> Outcome<String> {
         let mut index = HashMap::new();
-        for (id, key) in next.ids.iter().zip(&next.keys) {
-            if !index.contains_key(id) || !next.bindings.contains_key(key) {
+        for (id, key) in self.ids.iter().zip(&self.keys) {
+            if !index.contains_key(id) || !self.bindings.contains_key(key) {
                 index.insert(id, key);
             }
         }
@@ -636,12 +703,6 @@ impl Store {
             .filter(|id| seen.insert(*id))
             .map(|id| index.get(id).copied().cloned().ok_or(SOURCE))
             .collect::<Outcome<Vec<_>>>()?;
-        let text = next.citation_for(&self.registry.db, &selected, locator)?;
-        self.write_output(&file, &mut catalog, next, &data, None)?;
-        Ok(Published {
-            catalog,
-            text,
-            added,
-        })
+        self.citation_for(db, &selected, locator)
     }
 }
