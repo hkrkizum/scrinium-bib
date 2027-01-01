@@ -35,15 +35,15 @@
 | 読取中に別の接続で列と値を追加する | 一つの読取トランザクションから検証済みの研究を作る。編集権限のない利用者にも同じ範囲判定を使える | [割込みの再現](../../crates/reference-storage/src/snapshot.rs) |
 | 言語を変えた後に保存済みビューで検索する | 採否，未入力，欠損，真偽値は表示ラベルと分離した。従来の文字列条件はそのまま残し，利用者が判定条件に変更できる | [対象と並べ替え](../../crates/reference-domain/src/worksheet.rs) |
 | 研究の重複候補と通常の重複検査で識別子の評価がずれる | DOI と PMID の正規化を共通化し，主識別子だけでなく追加の識別子も含めて矛盾を判定する | [識別子の比較](../../crates/reference-domain/src/identity.rs)，[通常の重複検査](../../crates/reference-storage/tests/duplicates.rs) |
-| 語句と意味の最上位が別ページにある。検索前に外部 PDF が置き換わる | 順位は文献単位で統合する。方式別の位置を保持し，実際に照合した版の検索範囲を返す。ページ取得中にも中止できる | [検索根拠](../../crates/scrinium-bib/src/services/semantic/tests.rs)，[ページの照合](../../crates/reference-storage/tests/pdf_index.rs) |
+| 語句と意味の最上位が別ページにある。検索前に外部 PDF が置き換わる | 順位は文献単位で統合する。方式別の位置を保持し，実際に照合した版の検索範囲を返す。ページ取得中にも中止できる | [検索根拠](../../crates/reference-runtime/src/services/semantic/tests.rs)，[ページの照合](../../crates/reference-storage/tests/pdf_index.rs) |
 | 計算後に別の画面で文献の追加，抄録・引用ラベル・判定・ビュー・独自項目の変更がある | 研究全体の版を確定時に再検査する。表示外の文献の変更でも古い候補を破棄する。手動のラベル付けは引き続き利用できる | [テーマの確定](../../crates/reference-storage/tests/worksheet.rs) |
-| モデル索引の読取に失敗する | 未選択と区別し，別形式のファイルを上書きしない。明示された引用関係の表示は索引から切り離した | [分析とモデルの選択](../../crates/scrinium-bib/src/services/research.rs) |
-| 保存に成功した後，画面の再読込だけが失敗する | 再送で同じ操作を繰り返さないように，保存の成否と再読込の要否を型で渡す | [操作結果](../../crates/scrinium-bib/src/contracts/research.rs) |
+| モデル索引の読取に失敗する | 未選択と区別し，別形式のファイルを上書きしない。明示された引用関係の表示は索引から切り離した | [分析とモデルの選択](../../crates/reference-runtime/src/services/research.rs) |
+| 保存に成功した後，画面の再読込だけが失敗する | 再送で同じ操作を繰り返さないように，保存の成否と再読込の要否を型で渡す | [操作結果](../../crates/reference-services/src/contracts/research.rs) |
 
 ### 責務と検査の境界
 
 - 研究 ID と研究名を持つ `ResearchProject` に，画面や接続を持たせない。所属する報告，採否，項目，セル，ビューをまとめた [ResearchSnapshot](../../crates/reference-domain/src/project.rs) が，研究の読取モデルとして整合性を検証し，対象の選択と集計を行う。計算結果を確定するときは `ProjectRevision` を使う。
-- [研究サービス](../../crates/scrinium-bib/src/services/research/commands.rs)が型付きの操作を受け，登録と再読込を分ける。PDF の受け渡しには[アプリケーションの型](../../crates/reference-application/src/pdf.rs)を使い，画面に接続を渡さない。SQLite の更新と，別ファイルにあるモデル選択の変更は一つのトランザクションにはならない。モデルの世代は計算の前後と確定直前に確認する。
+- [研究サービス](../../crates/reference-runtime/src/services/research/commands.rs)が型付きの操作を受け，登録と再読込を分ける。PDF の受け渡しには[アプリケーションの型](../../crates/reference-application/src/pdf.rs)を使い，画面に接続を渡さない。SQLite の更新と，別ファイルにあるモデル選択の変更は一つのトランザクションにはならない。モデルの世代は計算の前後と確定直前に確認する。
 - [Mille](../../crates/scrinium-bib/mille.toml)で研究画面と研究サービスを分け，表，ギャラリー，集計を個別に制約する。[cargo-bylaw](../../bylaw-desktop.toml)で研究画面から保存層への依存と，表・ギャラリー・分析の循環を検査する。[構文検査](../../crates/scrinium-bib/tests/architecture.rs)は条件付きコードも読み，研究画面の下位モジュール間の循環を検出する。画面の全メソッド間の呼出グラフまでは検査しない。
 
 ### 検証の範囲

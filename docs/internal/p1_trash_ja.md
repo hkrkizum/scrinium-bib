@@ -52,7 +52,7 @@ mise run QA-full
 | LIB-03，QRT-01 の一部 | [TRASH-01](../../crates/reference-storage/tests/trash.rs) | 再起動後に復元し，完全削除後はキーを予約する。競合，重複，途中失敗，未知のスキーマを拒否する | 6 件合格。著者と分類を保持し，古い番号や処理途中の失敗で一部だけ変更されることはなかった | 合格 |
 | FIND-01・02 | [TRASH-02](../../crates/reference-storage/tests/search.rs)，[TRASH-03](../../crates/reference-storage/src/trash.rs) | 異なる接続と索引再構築の前後で短語，表題，引用キー，分類，ページ数を照合する | 追加の 3 件合格。通常の検索とごみ箱を分離し，完全削除した文献だけを一時索引から除いた | 合格 |
 | DATA-03 | [TRASH-04](../../crates/reference-storage/tests/migration.rs) | 旧版から直接移行し，復旧用コピーを検査する。失敗時に元の状態を保つ | Linux で 12 件合格。第 2 版の分類を保持し，移行の再試行でも既存のコピーを保持した | 合格 |
-| LIB-03 | [TRASH-05](../../crates/scrinium-bib/src/domain/selection.rs)，[TRASH-06](../../crates/scrinium-bib/src/services/worker.rs) | 確認後に選択や表示対象を変える。別の接続で復元・再移動した文献を古い情報で削除する | 追加の 3 件合格。確認の使い回しを拒否し，変更済みの対象に競合を通知した | 合格 |
+| LIB-03 | [TRASH-05](../../crates/scrinium-bib/src/domain/selection.rs)，[TRASH-06](../../crates/reference-runtime/src/services/worker.rs) | 確認後に選択や表示対象を変える。別の接続で復元・再移動した文献を古い情報で削除する | 追加の 3 件合格。確認の使い回しを拒否し，変更済みの対象に競合を通知した | 合格 |
 
 ## 第 3 版でのオフライン画面試験
 

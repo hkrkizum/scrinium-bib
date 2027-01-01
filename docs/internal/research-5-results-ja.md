@@ -29,7 +29,7 @@
 
 ## テーマの計算と保存
 
-[分析サービス](../../crates/scrinium-bib/src/services/semantic/atlas.rs)はタイトルと抄録を使う。検索に使う[ベクトル索引](../../crates/scrinium-bib/src/services/semantic/index.rs)の選択世代，文献ごとの入力，次元とノルムを照合し，対象全件がそろったときだけ再利用する。未設定，不足，読み取り失敗，利用者による語句方式の指定時は，全件を TF-IDF で計算する。モデルの自動取得，追加推論，PDF 本文の混入はない。
+[分析サービス](../../crates/reference-runtime/src/services/semantic/atlas.rs)はタイトルと抄録を使う。検索に使う[ベクトル索引](../../crates/reference-runtime/src/services/semantic/index.rs)の選択世代，文献ごとの入力，次元とノルムを照合し，対象全件がそろったときだけ再利用する。未設定，不足，読み取り失敗，利用者による語句方式の指定時は，全件を TF-IDF で計算する。モデルの自動取得，追加推論，PDF 本文の混入はない。
 
 [分析処理](../../crates/reference-domain/src/analysis.rs)では入力順を維持し，ゼロベクトルを分類と順位付けから外す。全報の組合せを保持する距離行列は作らない。
 

@@ -26,9 +26,9 @@ let app = (input "Scrinium Bib executable: ")
 
 環境変数はアプリの起動前に設定する。別のシェルやデスクトップから起動する場合も同じ変数を渡す。仮想環境内の `bin/python` がシンボリックリンクなら，リンクのパスをそのまま指定する。リンク先を指定すると，仮想環境のパッケージを見つけられないことがある。
 
-[起動処理](../../crates/scrinium-bib/src/services/semantic/engine.rs)は変数が未設定のとき，`PATH` 内の絶対パスのディレクトリから `python3`（Windows では `python.exe`）を探す。Python の隔離モード `-I` では，利用者用の `site-packages` と `PYTHONPATH` が無効になる。
+[起動処理](../../crates/reference-runtime/src/services/semantic/engine.rs)は変数が未設定のとき，`PATH` 内の絶対パスのディレクトリから `python3`（Windows では `python.exe`）を探す。Python の隔離モード `-I` では，利用者用の `site-packages` と `PYTHONPATH` が無効になる。
 
-アプリの[推論処理](../../crates/scrinium-bib/embedding.py)は別プロセスで動く。起動時に指定の重みとトークナイザーを読み，実際に使うバイト列の SHA-256 を確認する。質問と候補は標準入出力で受け渡す。推論時にネットワーク接続は不要。隔離モードは OS のサンドボックスではないので，Python，依存パッケージ，モデルには信頼できる配布元を使う。
+アプリの[推論処理](../../crates/reference-runtime/embedding.py)は別プロセスで動く。起動時に指定の重みとトークナイザーを読み，実際に使うバイト列の SHA-256 を確認する。質問と候補は標準入出力で受け渡す。推論時にネットワーク接続は不要。隔離モードは OS のサンドボックスではないので，Python，依存パッケージ，モデルには信頼できる配布元を使う。
 
 ## E5 のファイルを選ぶ
 
@@ -39,7 +39,7 @@ let app = (input "Scrinium Bib executable: ")
 | [intfloat/multilingual-e5-small](https://huggingface.co/intfloat/multilingual-e5-small/tree/614241f622f53c4eeff9890bdc4f31cfecc418b3/onnx) | `614241f622f53c4eeff9890bdc4f31cfecc418b3` | 384 | INT8 129.16 MiB，FP32 464.77 MiB |
 | [intfloat/multilingual-e5-base](https://huggingface.co/intfloat/multilingual-e5-base/tree/d128750597153bb5987e10b1c3493a34e5a4502a/onnx) | `d128750597153bb5987e10b1c3493a34e5a4502a` | 768 | INT8 282.07 MiB，FP32 1,074.93 MiB |
 
-[プリセット定義](../../crates/scrinium-bib/src/services/semantic/model.rs)が照合する SHA-256 は次のとおり。INT8 版は AVX-512 VNNI 向け。今回は同命令を利用できる CPU で試した。対応が不明な環境では FP32 版での動作を先に確認する。
+[プリセット定義](../../crates/reference-inference/src/model.rs)が照合する SHA-256 は次のとおり。INT8 版は AVX-512 VNNI 向け。今回は同命令を利用できる CPU で試した。対応が不明な環境では FP32 版での動作を先に確認する。
 
 ```text
 dd476dd0c2514e9b9be83aeb3853fac0763e0bdf4a71645407587d77c48a2d88  small/model_qint8_avx512_vnni.onnx
@@ -217,4 +217,4 @@ with-env ($local | merge $models) {
 }
 ```
 
-[追加試験](../../crates/scrinium-bib/src/services/semantic/tests.rs)で 384 → 768 → 5 次元に切り替え，同じページと文字範囲が返ることを検査する。ページ本文はテストで直接登録する。モデルを指定する環境変数を省くと対応する試験は早期終了するので，通常のテスト件数だけでは実モデルでの成功を判断できない。
+[追加試験](../../crates/reference-runtime/src/services/semantic/tests.rs)で 384 → 768 → 5 次元に切り替え，同じページと文字範囲が返ることを検査する。ページ本文はテストで直接登録する。モデルを指定する環境変数を省くと対応する試験は早期終了するので，通常のテスト件数だけでは実モデルでの成功を判断できない。

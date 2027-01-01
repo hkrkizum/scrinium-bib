@@ -88,7 +88,7 @@ mise run QA-full
 | FIND-01・02 | `tag_search_combines_with_collection_paging_changes_and_trash` | 同名のコレクションとタグを作り，タグを改名してごみ箱へ移す | タグに一致する文献は 2 件，コレクション内は 1 件。改名後の 1 件を移すと通常 0 件，ごみ箱 1 件 | 合格 |
 | FIND-02 | `changing_only_metadata_refreshes_each_field_locally_and_on_other_connections` | 表題を変えずに 6 項目を編集し，別の接続と再構築後も照合する | すべての項目で編集後は A だけが一致。元に戻すと 0 件 | 合格 |
 | LIB-01，DATA-03 | [FIND-05](../../crates/reference-storage/tests/registration.rs)，[FIND-06](../../crates/reference-storage/tests/edit.rs) | 先頭のゼロと改行を保存し，片方を消す。保存失敗と同時編集を試す | 旧版の編集内容による上書きを拒否。保存失敗時に書誌と著者をまとめて復旧 | 合格 |
-| FIND-01・02 | [FIND-07](../../crates/scrinium-bib/src/domain/form.rs)，[FIND-08](../../crates/scrinium-bib/src/services/worker.rs) | 9 項目の切替と解除，分類内とごみ箱での絞り込みを確認する | 検索語を消しても選択中のタグ内は 1 件。移動後の抄録検索はタグ内 0 件，ごみ箱 1 件 | 合格 |
+| FIND-01・02 | [FIND-07](../../crates/scrinium-bib/src/domain/form.rs)，[FIND-08](../../crates/reference-runtime/src/services/worker.rs) | 9 項目の切替と解除，分類内とごみ箱での絞り込みを確認する | 検索語を消しても選択中のタグ内は 1 件。移動後の抄録検索はタグ内 0 件，ごみ箱 1 件 | 合格 |
 
 ### Linux でのオフライン画面試験
 

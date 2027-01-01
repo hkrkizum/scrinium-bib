@@ -1,7 +1,7 @@
 from pathlib import Path
 import sys, time, json, statistics, os
 
-sys.path.insert(0, "crates/scrinium-bib")
+sys.path.insert(0, "crates/reference-runtime")
 sys.path.insert(0, "docs/internal/probes/specter52")
 import embedding
 from compare import judgments, metrics, rank

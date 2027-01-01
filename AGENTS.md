@@ -14,6 +14,8 @@
 ## 新しい操作を追加するとき
 
 - 先に画面を作らずに操作できるサービス API と回帰試験を用意する。入力の制約，優先順，競合時の判断はドメインで検査する。サービスは規則と入出力を組み合わせ，結果を値で返す。
+- 保存や取込解析の契約は `reference-application` に置く。保存先を差し替えられる操作と，検索・コピー・研究などで受け渡す型は `reference-services` に置き，[公開 API の試験](crates/reference-services/tests/public.rs)で確認する。
+- 端末の設定，SQLite，HTTP，描画や推論のプロセスは `reference-runtime` で組み合わせる。推論の応答検証とネイティブの計算は `reference-inference` で扱う。いずれも GPUI に依存させない。[依存先の差し替え方法](docs/internal/injection-75-ja.md)を参照する。
 - GUI は選択，入力，ダイアログ，表示，フォーカス，画面の寿命を扱う。画面のコールバックで永続化，外部取得，索引更新，業務上の再試行を組み立てない。コミット後の処理は，元の画面を閉じても完了させる。
 - [依存方向](docs/architecture-ja.md)を確認する。モジュールの追加時には Mille の許可範囲と cargo-bylaw の検査対象も確認する。検査のためだけに共有層への例外を広げない。
 - 性能の比較には[共通の試験](docs/internal/performance-qa-ja.md)を使う。新しい計測は再現できる入力，正しさの判定，対象とする資源の所有者を明記する。
@@ -43,5 +45,5 @@
 
 - 作業完了時，`mise.toml`に定義されたQAタスクを実行すること
   - `mise run QA` でフォーマットとリントを検査する。ドキュメントのみの変更ではこの検査でよい。
-  - 実装を変更した場合は `mise run test` で本体のテストも実行する。デスクトップ版の変更は `mise run library:check` で検査する。
-  - 大幅な変更時には [CI と同じ検査](docs/development-ja.md#変更を提出する) を実行する。デスクトップ用シェルで `mise run QA-full`，`mise run compare:check`，`mise run library:check`，`mise run library:e2e` を順に実行すること。`QA-full` は `architecture:check` を含む。
+  - 実装を変更した場合は `mise run test` で本体のテストも実行する。ローカルのサービスや推論の変更は `mise run runtime:check`，デスクトップ版の変更は `mise run library:check` で検査する。
+  - 大幅な変更時には [CI と同じ検査](docs/development-ja.md#変更を提出する) を実行する。デスクトップ用シェルで `mise run QA-full`，`mise run compare:check`，`mise run library:check`，`mise run library:e2e` を順に実行すること。`QA-full` は `architecture:check` と `runtime:check` を含む。

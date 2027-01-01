@@ -4,11 +4,13 @@
 
 [開発環境](#linuxwsl2-で開発を始める) · [プルリクエスト](#変更を提出する) · [画面試験](#実際のウィンドウで一連の操作を検査する) · [原稿の検証](#原稿ファイルを検証する) · [ビルド](#linux-と-windows-の-x64-版をビルドする)
 
-Scrinium Bib は Quarto の書誌ファイルを更新し，Word や Writer で保存した原稿を読み取ります。原稿の整形とプレビューに Word，LibreOffice，専用のアドインは不要です。Rust のコードは [crates/](../crates/) に集め，[用途ごとに 6 つの Cargo ワークスペース](#本体の構成とテスト)に分けています。
+Scrinium Bib は Quarto の書誌ファイルを更新し，Word や Writer で保存した原稿を読み取ります。原稿の整形とプレビューに Word，LibreOffice，専用のアドインは不要です。Rust のコードは [crates/](../crates/) に集め，[用途ごとに 8 つの Cargo ワークスペース](#本体の構成とテスト)に分けています。
 
 | 目的 | Nix のシェル | 主なコマンド |
 | --- | --- | --- |
 | 本体のテスト，依存方向の検査と監査 | `default` または `desktop` | `mise run QA-full` |
+| 画面を使わずに文献や研究の操作を試す | `default` または `desktop` | `cargo nextest run --locked -p reference-services --test public` |
+| ローカルのサービスと推論の検査 | `default` または `desktop` | `mise run runtime:check` |
 | 全ワークスペースの Clippy 検査 | `desktop` | `mise run lint:rust` |
 | DOCX・PDF・推論の比較ツールを検査する | `desktop` | `mise run compare:check` |
 | アプリを起動する | `desktop` | `mise run library` |
@@ -77,7 +79,7 @@ direnv も同じスクリプトで作った flake を使います。nix-direnv �
 
 [開発規約](../AGENTS.md) に沿って作業ブランチを作成し，先に失敗するテストか再現手順を用意します。テストデータには架空の文献を使ってください。
 
-**`QA-full` は本体の検査と監査に加え，`architecture:check` で依存方向も調べます。** [GitHub Actions の Build](../.github/workflows/build.yml) で全検査を選んだときの checks ジョブを再現するには，デスクトップ用シェルで次の順に実行します。CI では日本語 PDF の検査用に `fonts-noto-cjk` もインストールします。
+**`QA-full` は本体の検査と監査に加え，`runtime:check` でローカルのサービスと推論を，`architecture:check` で依存方向を検査します。** [GitHub Actions の Build](../.github/workflows/build.yml) で全検査を選んだときの checks ジョブを再現するには，デスクトップ用シェルで次の順に実行します。CI では日本語 PDF の検査用に `fonts-noto-cjk` もインストールします。
 
 ```sh
 mise run QA-full
@@ -97,9 +99,9 @@ mise run library:e2e
 | ログの表示 | 変更例 | 実行する検査 |
 | --- | --- | --- |
 | `docs` | README，マニュアル，画面例，練習用ファイル | 文書の表記，リンク，画像，引用例，検査範囲の回帰テスト。Nix は起動しません |
-| `core` | CLI の Rust コード，ドメイン・ストレージ・取込・引用などの結合テスト | `mise run QA-full`。文書検査，Clippy，nextest，Mille と cargo-bylaw による依存方向の検査，依存関係の監査を含みます |
+| `core` | CLI の Rust コード，ドメイン・サービス・保存・取込・引用などの結合テスト | `mise run QA-full`。文書検査，Clippy，nextest，Mille と cargo-bylaw による依存方向の検査，依存関係の監査を含みます |
 | `compare` | DOCX・PDF・推論の比較ツール | `core` に加え `compare:check`。デスクトップ版のビルドや画面操作は省略します |
-| `desktop` | GUI から使う共通コード，GPUI，PDF，Word・Writer の原稿処理，画面の E2E | `compare` に加え Quarto の書誌出力検査，`library:check` と `library:e2e` |
+| `desktop` | GUI から使う共通コード，ローカルのサービス，推論，GPUI，PDF，Word・Writer の原稿処理，画面の E2E | `compare` に加え Quarto の書誌出力検査，`library:check` と `library:e2e` |
 | `full` | ビルド設定，依存関係，CI，OS 別の処理を含むアプリのソース，分類できない変更 | `desktop` に加え [Linux・Windows の配布と起動の検査](distribution-ja.md#リリースを公開する) |
 
 複数の範囲にまたがる場合は広い方を選びます。差分が空の場合や比較元を取得できない場合は全検査に進みます。ローカルで分類と文書リンクを確認するには `mise run lint:ci` を実行してください。
@@ -143,11 +145,13 @@ mise run PR
 
 ## 本体の構成とテスト
 
-ディレクトリの位置と Cargo の検査範囲は別々に決まります。ルートで `cargo nextest run --locked --workspace` を実行すると，対象は本体の 8 クレートです。GUI や比較ツールの依存関係を取得せずに本体を開発できます。
+ディレクトリの位置と Cargo の検査範囲は別々に決まります。ルートで `cargo nextest run --locked --workspace` を実行すると，対象は全 16 クレートのうち本体の 9 クレートです。GUI や比較ツールの依存関係を取得せずに本体を開発できます。
 
 | ワークスペース | 役割 | 主な検査 |
 | --- | --- | --- |
-| [ルート](../Cargo.toml) | 文献管理と開発用 CLI | `mise run QA-full` |
+| [ルート](../Cargo.toml) | 文献管理，共通サービス，開発用 CLI | `mise run test`。`QA-full` にも含みます |
+| [reference-runtime](../crates/reference-runtime/Cargo.toml) | 端末の設定，SQLite，HTTP，描画や推論を使うサービス | `mise run runtime:check`。`QA-full` にも含みます |
+| [reference-inference](../crates/reference-inference/Cargo.toml) | 推論の応答検証と RTen・Candle の実装 | `mise run runtime:check`。`QA-full` にも含みます |
 | [scrinium-bib](../crates/scrinium-bib/Cargo.toml) | デスクトップアプリと描画診断 | `mise run library:check`，`mise run library:e2e` |
 | [reference-pdf](../crates/reference-pdf/Cargo.toml) | Hayro による PDF 閲覧と検索 | `mise run pdf:check`。デスクトップの検査にも含みます |
 | [docx-compare](../crates/docx-compare/Cargo.toml) | DOCX 出力の比較 | `mise run compare:check` |
@@ -158,13 +162,17 @@ mise run PR
 
 実際の比較実験は [DOCX](internal/docx-25-results-ja.md)，[PDF](internal/pdf-17/README.md)，[推論エンジン](internal/probes/inference64/README.md)の手順を参照してください。推論の比較用クレートは既定で RTen を使います。実験用の GPU 構成はデスクトップ版には含めていません。
 
-本体，GUI，PDF レンダラーは[配布版の番号を共有](distribution-ja.md#検証済みのコミットにタグを付ける)します。比較ツールを含めて各ワークスペースの `Cargo.lock` をコミットします。共通ライブラリの依存を変更したら，そのライブラリを使うワークスペースでもロックファイルを更新してください。
+本体，ローカルのサービス，推論，GUI，PDF レンダラーは[配布版の番号を共有](distribution-ja.md#検証済みのコミットにタグを付ける)します。比較ツールを含めて各ワークスペースの `Cargo.lock` をコミットします。共通ライブラリの依存を変更したら，そのライブラリを使うワークスペースでもロックファイルを更新してください。
 
-本体のワークスペースには，外部依存のない `reference-domain`，登録・一覧取得・検索を扱う `reference-application`，文献ファイルを解析する `reference-import`，引用と文献表を整形する `reference-citation`，SQLite を同梱する `reference-storage`，Word の引用フィールドと文書内の書誌を扱う `reference-word`，保存済み DOCX と ODT を処理する `reference-word-docx`，合成データで性能を測る `reference-cli` があります。テストの実行に画面，GPU，Office は不要です。Rust のバージョンとコンポーネントは Nix と Windows の rustup で [rust-toolchain.toml](../rust-toolchain.toml) を共有します。
+本体では，外部依存のない `reference-domain` が文献や研究の規則を，`reference-application` が操作の手順と保存側に求める契約を定めます。`reference-services` は，この二つを使って文献の登録，研究の評価，添付，書誌の出力などを組み合わせます。
+
+文献ファイルの解析には `reference-import`，保存には SQLite を同梱する `reference-storage`，引用と文献表の整形には `reference-citation` を使います。`reference-word` は引用フィールドと文書内の書誌を，`reference-word-docx` は保存済み DOCX と ODT を扱います。`reference-cli` は合成データで性能を測る開発用コマンドです。
+
+テストの実行に画面，GPU，Office は不要です。Rust のバージョンとコンポーネントは Nix と Windows の rustup で [rust-toolchain.toml](../rust-toolchain.toml) を共有します。
 
 Nix の標準シェルとデスクトップ用シェルには `cargo-nextest` が入っています。`mise run test` は，PR 作成タスクと DOCX の構造検査を行い，本体の単体テストと結合テストを nextest で，ドキュメントテストを Cargo で実行します。
 
-PDF ビューアの描画と文字抽出は独立したワークスペース [`reference-pdf`](../crates/reference-pdf/Cargo.toml) で扱います。デスクトップ版はこのクレートを通して Hayro を使います。本体のテストや `reference-cli` のビルドには PDF 関連の依存を含めません。本体の Rust テストだけを実行するときは次のコマンドを使います。
+PDF ビューアの描画と文字抽出は独立したワークスペース [`reference-pdf`](../crates/reference-pdf/Cargo.toml) で扱います。デスクトップ版と `reference-runtime` はこのクレートを通して Hayro を使います。本体のテストや `reference-cli` のビルドには PDF 関連の依存を含めません。本体の Rust テストだけを実行するときは次のコマンドを使います。
 
 ```sh
 cargo nextest run --locked --workspace
@@ -173,20 +181,39 @@ cargo test --locked --workspace --doc
 
 すべてのワークスペースで，テストを含めて `unsafe` をビルド時に禁止します。Clippy では `unwrap()`，`expect()`，`panic!()`，`unreachable!()` も禁止します。いずれも `forbid` に設定しているため，`#[allow(...)]` で解除できません。本体にクレートを追加するときは，その `Cargo.toml` の `[lints]` に `workspace = true` を指定します。
 
+### 画面を使わずにサービスを検査する
+
+- **保存先や外部処理を自分で選ぶ場合**は，[公開 API の試験](../crates/reference-services/tests/public.rs)を参照してください。メモリ上の保存先で登録の成功，保存先の異常，編集時の競合を再現できます。研究の操作と応答も [reference-services の契約](../crates/reference-services/src/contracts/research.rs)を使います。
+- **実際の SQLite や端末の設定を使う場合**は，[reference-runtime](../crates/reference-runtime/src/lib.rs) を利用します。[ローカルの試験](../crates/reference-runtime/tests/local_client.rs)は一時ディレクトリにライブラリを作成し，登録，書誌の出力，編集後の古い情報での出力拒否を確認します。
+- **推論の通信だけを検査する場合**は，[Transport](../crates/reference-inference/src/session.rs) でワーカーの応答を再現できます。
+
+次の試験はどれも GPUI をビルドせずに実行できます。上から順に，共通サービスの公開 API，ローカルのサービスを使う例，推論を検査します。
+
+```sh
+cargo nextest run --locked -p reference-services --test public
+cargo nextest run --locked --manifest-path crates/reference-runtime/Cargo.toml --test local_client
+cargo nextest run --locked --manifest-path crates/reference-inference/Cargo.toml
+```
+
+PDF や原稿の描画，ネイティブ推論を実際に動かすときは，対応するワーカーを起動できる実行ファイルが必要です。デスクトップ版以外のプログラムから指定する方法は[子プロセスの選択](internal/injection-75-ja.md#子プロセスを選ぶ)を参照してください。
+
 ### デスクトップ版の依存方向
 
 [設計と依存方向](architecture-ja.md)に，全クレートの役割，依存先，機能を追加する場所をまとめました。
 
 [起動処理](../crates/scrinium-bib/src/main.rs)から各モジュールを組み合わせます。文献そのものの規則は共通の [reference-domain](../crates/reference-domain/src/lib.rs) に置きます。デスクトップ版で入力欄の値を文献に変換する処理や，選択と削除の規則は独立したライブラリ [scrinium_model](../crates/scrinium-bib/src/domain/mod.rs) に置きます。このライブラリが通常の依存先として使えるのは `reference-domain` だけです。
 
+表のパスは `crates/` からの相対パスです。
+
 | 変更したい内容 | 配置先 | 依存の扱い |
 | --- | --- | --- |
-| 入力の検証，引用の選択順，ページ位置，削除の確認 | `src/domain/` | 画面や DB のハンドルを受け取らず，値と判定結果を返す |
-| 検索条件やコピー結果などの受け渡し | `src/contracts/` | 画面とサービスの両方から参照できる型を定義する |
-| キー割り当て，保存ビュー，設定値の規則 | `src/policy/` | 設定ファイルの読み書きは `src/config/` に任せる |
-| 文献の検索・更新，書誌の出力，原稿の解析とページ描画 | `src/services/` | 画面を参照せず，処理結果を呼び出し元に返す。原稿の処理からページ描画を利用できる |
-| 翻訳と表示部品 | `src/i18n.rs`，`src/widgets/` | 共通の文言や配色を個々の画面に置かない |
-| 操作と画面の更新 | `src/ui/` | 画面からモデルやサービスを呼び出す。画面間の相互参照は作らない |
+| 入力の検証，引用の選択順，ページ位置，削除の確認 | `scrinium-bib/src/domain/` | 画面や DB のハンドルを受け取らず，値と判定結果を返す |
+| 検索条件，コピー結果，研究の操作と応答 | `reference-services/src/contracts/` | `reference-runtime` はこの型を再公開する |
+| 登録，編集，研究の採否，承認や書誌出力の手順 | `reference-services/src/` | 保存先や外部処理を呼び出し側から受け取る |
+| キー割り当て，保存ビュー，設定値の規則 | `reference-runtime/src/policy/` | 設定ファイルの読み書きは同じクレートの `src/config/` に任せる |
+| 接続の開始，書誌の保存，原稿の読取とページ描画 | `reference-runtime/src/services/` | 画面を参照せず，処理結果を呼び出し元に返す |
+| 翻訳と表示部品 | `reference-runtime/src/locale/`，`scrinium-bib/src/widgets/` | 共通の文言や配色を個々の画面に置かない |
+| 操作と画面の更新 | `scrinium-bib/src/ui/` | 画面からモデルやサービスを呼び出す。画面間の相互参照は作らない |
 
 例として，選択した文献を並べる規則は [picks.rs](../crates/scrinium-bib/src/domain/picks.rs) にあります。一覧は選択操作を伝え，読み取り専用の ID 列を取り出します。Quarto の引用文字列は [reference-citation](../crates/reference-citation/src/quarto.rs) で組み立てます。
 
@@ -194,12 +221,19 @@ cargo test --locked --workspace --doc
 
 1. [ルートの Mille 設定](../mille.toml)でクレート間の依存先を，[クレート別の設定](../crates/scrinium-bib/mille.toml)で内部の依存先を制限します。[構文検査](../crates/scrinium-bib/tests/architecture.rs)も同じ設定を使い，グループ化したインポート，`crate::` や `super::` から始まる参照，実行環境では無効な条件付きコードを確認します。`ui` 直下の機能同士については，明示したモジュール参照の循環も検出します。
 2. 既定の機能を無効にしてモデルのテストを実行します。画面への依存を追加すると，この構成ではコンパイルできません。
-3. [検査プログラム](../tests/architecture.py)で本体，PDF 描画，三つの比較ツールの各ワークスペースに対し cargo-bylaw を実行します。公開範囲の指定や再公開しか根拠がない参照を除き，モジュール間の循環と各クレート内の依存方向を検査します。同じ層の中の循環も対象です。
-4. デスクトップ版では cargo-bylaw で [モデル単独](../bylaw.toml)と [GUI を有効にした構成](../bylaw-desktop.toml)の名前を解決し，モデル内の循環，画面への逆依存，層をまたぐ循環を検査します。解析が不完全な場合も失敗します。別のファイルで実装した同じ型のメソッド間の呼び出しまで，すべての循環を検出できるわけではありません。
+3. [検査プログラム](../tests/architecture.py)で本体，PDF 描画，推論と三つの比較ツールの各ワークスペースに対し cargo-bylaw を実行します。公開範囲の指定や再公開しか根拠がない参照を除き，モジュール間の循環と各クレート内の依存方向を検査します。同じ層の中の循環も対象です。
+4. [ローカルのサービス](../bylaw-runtime.toml)では，設定，契約，サービス，文言，規則から GPUI を参照していないことを検査します。設定から保存クレートへの依存と，これらの層の循環も検査します。
+5. デスクトップ版では cargo-bylaw で [モデル単独](../bylaw.toml)と [GUI を有効にした構成](../bylaw-desktop.toml)の名前を解決し，モデル内の循環，画面への逆依存，層をまたぐ循環を検査します。解析が不完全な場合も失敗します。別のファイルで実装した同じ型のメソッド間の呼び出しまで，すべての循環を検出できるわけではありません。
 
 [デスクトップ用シェル](../flake.nix)に [cargo-bylaw v0.1.1](https://github.com/danielgerlag/cargo-bylaw/tree/v0.1.1) が含まれます。[Nix のパッケージ定義](../nix/cargo-bylaw.nix)でソースと依存関係のハッシュを固定し，アプリと同じ Rust ツールチェーンでビルドします。初回は時間がかかります。次回からは Nix ストアの成果物を再利用します。GitHub Actions も既存のデスクトップ用 Nix キャッシュを使います。配布物には含めません。
 
-デスクトップ用シェルでモデルだけを短時間で確認するには `cargo bylaw check --config bylaw.toml`，GUI を含めるには `cargo bylaw check --config bylaw-desktop.toml` をリポジトリのルートで実行します。
+対象を絞る場合は，デスクトップ用シェルでリポジトリのルートから次のいずれかを実行します。
+
+| 対象 | コマンド |
+| --- | --- |
+| モデル単独 | `cargo bylaw check --config bylaw.toml` |
+| ローカルのサービス | `cargo bylaw check --config bylaw-runtime.toml` |
+| GUI を含むデスクトップ版 | `cargo bylaw check --config bylaw-desktop.toml` |
 
 ### クレートや依存を追加するとき
 
@@ -217,7 +251,7 @@ cargo test --locked --workspace --doc
 | `mise run lint:yomiyasu` | 日本語の表現と Markdown の書式を検査 |
 | `mise run QA` | 全ワークスペースの書式，Mille，本体の Clippy，スクリプト，配布計画を検査。自動修正は行わない |
 | `mise run lint:coverage` | Rust ファイルのレイヤー割り当てと Cargo の依存宣言を検査 |
-| `mise run lint:rust` | デスクトップ用シェルで全 6 ワークスペースの Clippy を実行。描画診断単独のビルド構成も検査 |
+| `mise run lint:rust` | デスクトップ用シェルで全 8 ワークスペースの Clippy を実行。描画診断単独のビルド構成も検査 |
 | `mise run version:check` | 本体，配布設定，各ワークスペースの版番号を読み取り専用で検査 |
 | `mise run check` | 環境確認，整形検査，Clippy，Mille，設定の検査，本体のテストと依存ポリシーの確認 |
 | `cargo nextest run --locked -p reference-storage --test registration` | 一時ファイルを使って文献の登録，保存，復元を検査 |
@@ -225,7 +259,7 @@ cargo test --locked --workspace --doc
 | `cargo nextest run --locked -p reference-storage --test advanced --test persistent_index` | 詳細検索，PDF の有無による絞り込み，索引の永続化と更新を検査 |
 | `mise run perf:library` | [合成文献 10 万件で検索と一覧取得を計測](internal/library-results-ja.md)。一時ファイルを使い，各条件を 30 回ずつ実行 |
 | `mise run perf:styles` | デスクトップ用シェルで[引用と文献表の整形時間](internal/style-performance-ja.md)を計測 |
-| `mise run QA-full`（旧名 `QA-ci` も使用可） | `check`，`deny`，`architecture:check` を実行。本体の依存ポリシーと `audit` による RustSec 勧告・公開撤回の検査を含む。ネットワークが必要 |
+| `mise run QA-full`（旧名 `QA-ci` も使用可） | `check`，`deny`，`architecture:check`，`runtime:check` を実行。本体の依存ポリシーと `audit` による RustSec 勧告・公開撤回の検査を含む。ネットワークが必要 |
 | `mise run fmt` | Rust，Python，Nushell，TOML，YAML，Nix を整形して書き戻す |
 | `mise run build` | 本体のワークスペースをホスト向けにリリースビルド |
 | `./scripts/dev.nu check` | ディスプレイを使わず，Nix 内でツール，SQLite，描画ライブラリ，日本語フォント，WSL 用ドライバー定義を検査 |
@@ -539,7 +573,7 @@ GUI のビルド時に [notices.py](../crates/scrinium-bib/notices.py) が，対
 
 `mise run dist:plan` は[権利表示のテスト](../tests/test_notices.py)と引用スタイルの帰属表示の照合を行います。配布候補では[実行ファイルからの読み出し](distribution-ja.md#実行ファイル単体で検査する)も確認します。
 
-- WordCraft と craft-libs の更新時は，デスクトップ版の [Cargo.toml](../crates/scrinium-bib/Cargo.toml) で固定したリビジョンと `notices.py` の `WORKSPACES` を照合します。両プロジェクトのライセンスと `NOTICE`，WordCraft の同梱フォント 4 系統の OFL，krilla のライセンスと ICC プロファイルの表示を確認します。
+- WordCraft と craft-libs の更新時は，[デスクトップ版](../crates/scrinium-bib/Cargo.toml)と[ローカルのサービス](../crates/reference-runtime/Cargo.toml)で固定したリビジョンと `notices.py` の `WORKSPACES` を照合します。両プロジェクトのライセンスと `NOTICE`，WordCraft の同梱フォント 4 系統の OFL，krilla のライセンスと ICC プロファイルの表示を確認します。
 - 本体の `LICENSE` と CSL の `NOTICE.txt` を収録します。Hayro を更新するときは，各クレートのライセンスに加えて，Foxit 標準フォント，Adobe CMap，ICC プロファイルの出典と権利表示を確認します。Kurbo 由来のコードや PDF.js，Apache PDFBox，OpenJPEG からの移植部分の表示も見直し，[権利表示のテスト](../tests/test_notices.py)と[配布物の検査](../tests/test_distribution.py)を更新します。
 - Rust の通常依存をたどり，ビルド専用と手続きマクロを除きます。各クレートのルートにあるライセンス，権利表示，manifest で指定したファイルを収録します。本文が見つからない場合は [supplemental.json](../crates/scrinium-bib/supplemental.json) の同名・同版の記録を使います。登録がなければビルドが失敗するので，公開元の該当版の原文と URL を確認して追加します。
 - MPL 2.0 の第 3.2 条に対応するため，`option-ext` はライセンスに加えて同じ版のソース，元の Cargo マニフェスト，配布元の URL を収録します。更新時はソースの構成を再確認します。

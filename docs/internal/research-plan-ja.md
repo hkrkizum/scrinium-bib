@@ -23,11 +23,11 @@
 | --- | --- | --- |
 | ライブラリ | [固定の引用 ID](../../crates/reference-storage/src/citation_ids.sql)，書誌，添付，ごみ箱 | 研究への参加は文献を参照する。編集可能なラベル，DOI，著者年は結合に使わない |
 | 日常の分類 | [コレクション・タグ](../../crates/reference-application/src/labels.rs)，[仮想一覧](../../crates/reference-application/src/viewport.rs) | 選択した集合を一度だけ追加できるようにする。元の分類の変更で研究の参加者を増減させない |
-| 執筆 | [書誌の更新と修復](../../crates/scrinium-bib/src/services/publishing/)，[保存した引用リスト](../../crates/scrinium-bib/src/services/papers.rs) | 「執筆先へ送る」で対象・追加・既存・衝突を確認し，承認後に既存の書出処理に渡す。研究の除外や取り外しで引用や書誌を削除しない |
-| 一覧と検索 | [検索投影](../../crates/reference-storage/src/index.rs)，[詳細検索](../../crates/reference-storage/src/advanced.rs)，[保存ビュー](../../crates/scrinium-bib/src/policy/) | 項目の定義と値を研究ごとに保存。集計・検索・推薦の前に研究の範囲を絞る。既存の DOI・PMID・引用 ID 検索を保つ |
+| 執筆 | [書誌の更新と修復](../../crates/reference-runtime/src/services/publishing/)，[保存した引用リスト](../../crates/reference-runtime/src/services/papers.rs) | 「執筆先へ送る」で対象・追加・既存・衝突を確認し，承認後に既存の書出処理に渡す。研究の除外や取り外しで引用や書誌を削除しない |
+| 一覧と検索 | [検索投影](../../crates/reference-storage/src/index.rs)，[詳細検索](../../crates/reference-storage/src/advanced.rs)，[保存ビュー](../../crates/reference-runtime/src/policy/) | 項目の定義と値を研究ごとに保存。集計・検索・推薦の前に研究の範囲を絞る。既存の DOI・PMID・引用 ID 検索を保つ |
 | 原文 | [Hayro の文字列検索](../../crates/reference-pdf/src/search.rs)，[PDF 表示](../../crates/scrinium-bib/src/ui/viewer/)，[添付](../../crates/reference-storage/src/attachments.rs) | 全添付のページ索引，正規化前の範囲への変換，抜粋と原本の版の照合を追加 |
 | 復旧 | [SQLite の更新時退避](../../crates/reference-storage/src/migration.rs)，[バックアップ](../../crates/reference-storage/src/backup/) | 研究記録も SQLite の正本に含める。自動保存は PDF を含めず，手動の完全保存は外部リンクも回収。復元後は添付照合を先に行う |
-| 実行 | [ワーカー](../../crates/scrinium-bib/src/services/worker.rs)，[書込の待機制御](../../crates/reference-storage/src/writers.rs) | 一括処理は短い書込単位に分け，読込・推論中は書込ロックを保持しない。中断，再開，失敗箇所だけの再試行を用意 |
+| 実行 | [ワーカー](../../crates/reference-runtime/src/services/worker.rs)，[書込の待機制御](../../crates/reference-storage/src/writers.rs) | 一括処理は短い書込単位に分け，読込・推論中は書込ロックを保持しない。中断，再開，失敗箇所だけの再試行を用意 |
 
 ## 設計の判断
 

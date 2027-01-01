@@ -188,7 +188,7 @@ Linux ではパッケージ作成時に，Windows では Actions の Windows ラ
 
 ### 検証済みのコミットにタグを付ける
 
-版番号の基準はルートの [Cargo.toml](../Cargo.toml) にある `[workspace.package].version` です。本体の各クレートはこの値を継承します。デスクトップ版，PDF レンダラー，[cargo-dist](../dist-workspace.toml) の版番号と各 `Cargo.lock` のローカルパッケージは [更新タスク](../scripts/release_version.py) で同期します。比較ツール自身は `0.0.0` のままです。外部依存は更新しません。
+版番号の基準はルートの [Cargo.toml](../Cargo.toml) にある `[workspace.package].version` です。本体の各クレートはこの値を継承します。デスクトップ版，ローカルのサービス，推論，PDF レンダラー，[cargo-dist](../dist-workspace.toml) の版番号と各 `Cargo.lock` のローカルパッケージは [更新タスク](../scripts/release_version.py) で同期します。比較ツール自身は `0.0.0` のままです。外部依存は更新しません。
 
 版番号には `0.12.0` や `0.12.0-rc.1` のような形式を使います。Windows のバージョン情報に合わせて各数値は 0 から 65535，投稿記録に合わせて全体で 128 文字以内とします。ビルドメタデータ（`+build` など）は使えません。
 

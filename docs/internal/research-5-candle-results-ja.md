@@ -60,7 +60,7 @@ Candle と ONNX Runtime FP32 は 3 周とも，150 件と 36 問を合わせた 
 
 ## 実装と再測定
 
-- [Rust の推論処理](../../crates/scrinium-bib/src/services/semantic/candle.rs) は同じ実行ファイルの子プロセスで動く。モデルとトークナイザーの SHA-256 を検証後，安全な API で重みを読み込む。外部 BLAS や Python を呼ばない。ライセンスの作成などビルド工程では Python を使う。公式重みは配布物に含めない。
+- [Rust の推論処理](../../crates/reference-inference/src/candle.rs) は同じ実行ファイルの子プロセスで動く。モデルとトークナイザーの SHA-256 を検証後，安全な API で重みを読み込む。外部 BLAS や Python を呼ばない。ライセンスの作成などビルド工程では Python を使う。公式重みは配布物に含めない。
 - 予備検証の Candle 0.9.2 が依存する zip 7 系は依存監査を通らなかった。Candle 0.11.1 に更新し，zip 9.8.2 に統一した。ONNX Runtime のキャッシュと世代を分けた。Candle で選べるのは small FP32 のみ。base と INT8 は引き続き ONNX Runtime で提供する。
 - [比較スクリプト](probes/search62/measure.py) は同じプロトコルで製品のワーカーを直接呼ぶ。今回の計測にはデスクトップの推論・検索モジュールを読み込む Rust の release 検証プログラムを使用した。下記では release 版のデスクトップ実行ファイルでも再測定できる。Linux 上で [評価用 DB](research-oa-ja.md) と [ONNX 用 Python 環境](research-4-onnx-ja.md) を用意し，モデルフォルダには `model.safetensors`，`tokenizer.json`，`model.onnx`，`model_qint8_avx512_vnni.onnx` を置く。
 
