@@ -7,6 +7,7 @@ from pathlib import Path
 
 GUI = Path("crates/scrinium-bib")
 SRC = GUI / "src"
+RUNTIME = Path("crates/reference-runtime")
 
 
 class DesktopBoundaries(unittest.TestCase):
@@ -19,6 +20,7 @@ class DesktopBoundaries(unittest.TestCase):
         self.assertLess(verify.index("error make"), verify.index("cargo nextest"))
         self.assertIn("--no-tests fail", verify)
         self.assertIn("rten_candidate_round_trip", verify)
+        self.assertIn(f"--manifest-path {RUNTIME}/Cargo.toml --lib", verify)
 
     def test_model_build_reaches_only_the_shared_domain(self):
         package = tomllib.loads((GUI / "Cargo.toml").read_text())
@@ -60,56 +62,93 @@ class DesktopBoundaries(unittest.TestCase):
                 self.assertTrue(config["analysis"]["no_default_features"])
             else:
                 self.assertIn("library", config["analysis"]["features"])
-                self.assertTrue(
-                    any(
-                        rule["kind"] == "forbid-dependencies"
-                        and rule.get("from") == "config"
-                        and "storage" in rule["to"]
-                        for rule in config["rule"]
-                    )
-                )
+
+    def test_bylaw_checks_config_and_services_in_their_own_library(self):
+        config = tomllib.loads(Path("bylaw-runtime.toml").read_text())
+        self.assertEqual(
+            config["analysis"]["manifest_path"], str(RUNTIME / "Cargo.toml")
+        )
+        self.assertEqual(config["analysis"]["target_kinds"], ["library"])
+        self.assertEqual(config["analysis"]["incomplete"], "deny")
+        self.assertIn("no-cycles", {rule["kind"] for rule in config["rule"]})
+        for layer in ("services", "config", "contracts", "policy"):
+            self.assertIn(
+                f"reference_runtime::{layer}::**", config["selectors"][layer]["modules"]
+            )
+        self.assertTrue(
+            any(
+                rule["kind"] == "forbid-dependencies"
+                and rule.get("from") == "config"
+                and "storage" in rule["to"]
+                for rule in config["rule"]
+            )
+        )
 
     def test_mille_layer_directions(self):
-        layers = {
-            layer["name"]: layer
-            for layer in tomllib.loads((GUI / "mille.toml").read_text())["layers"]
-        }
+        def checked_layers(crate):
+            layers = {
+                layer["name"]: layer
+                for layer in tomllib.loads((crate / "mille.toml").read_text())["layers"]
+            }
+            # Include paths that are not compiled on the CI host.
+            for name, layer in layers.items():
+                self.assertLessEqual(set(layer["allow"]), layers.keys(), name)
+            order = list(
+                TopologicalSorter(
+                    {n: layer["allow"] for n, layer in layers.items()}
+                ).static_order()
+            )
+            self.assertEqual(len(order), len(layers))
+            return layers
+
+        layers = checked_layers(GUI)
+        runtime = checked_layers(RUNTIME)
         self.assertEqual(
             layers["desktop-domain"]["external_allow"], ["reference_domain"]
         )
         self.assertEqual(layers["desktop-domain"]["allow"], [])
-        for name in (
-            "contracts",
-            "policy",
-            "config",
-            "services",
-            "worker",
-            "operations",
-            "committed",
-            "renderer",
-            "publishing",
-            "batch",
-            "papers",
-            "snapshot",
-            "samples",
-            "pages",
-            "documents",
-            "i18n",
-        ):
-            layer = layers[f"desktop-{name}"]
+        self.assertLessEqual(
+            {
+                f"desktop-{name}"
+                for name in (
+                    "contracts",
+                    "policy",
+                    "config",
+                    "services",
+                    "worker",
+                    "operations",
+                    "committed",
+                    "renderer",
+                    "publishing",
+                    "batch",
+                    "papers",
+                    "snapshot",
+                    "samples",
+                    "pages",
+                    "documents",
+                    "i18n",
+                    "child",
+                    "backup",
+                    "import",
+                    "semantic",
+                    "research-service",
+                )
+            },
+            runtime.keys(),
+        )
+        for layer in runtime.values():
             self.assertNotIn("desktop-ui", layer["allow"])
             self.assertFalse(
-                set(layer["external_allow"]) & {"gpui", "gpui_kit", "gpui_platform"}
+                set(layer["external_allow"])
+                & {"gpui", "gpui_kit", "gpui_platform", "scrinium_bib"}
             )
         for name in ("contracts", "policy"):
-            layer = layers[f"desktop-{name}"]
-            self.assertLessEqual(
-                set(layer["allow"]), {"domain", "application", "desktop-contracts"}
-            )
-            self.assertLessEqual(
-                set(layer["external_allow"]),
-                {"serde", "reference_domain", "reference_application"},
-            )
+            layer = runtime[f"desktop-{name}"]
+            self.assertLessEqual(set(layer["allow"]), {"desktop-contracts"})
+            allowed = {"serde", "reference_domain", "reference_application"}
+            if name == "contracts":
+                allowed.add("reference_services")
+            self.assertLessEqual(set(layer["external_allow"]), allowed)
 
         self.assertFalse(
             set(layers["desktop-ui"]["external_allow"])
@@ -117,15 +156,6 @@ class DesktopBoundaries(unittest.TestCase):
         )
         for name in ("desktop-dock", "desktop-window"):
             self.assertNotIn("desktop-ui", layers[name]["allow"])
-        # Check all edges including paths not compiled on the CI host.
-        for name, layer in layers.items():
-            self.assertLessEqual(set(layer["allow"]), layers.keys(), name)
-        order = list(
-            TopologicalSorter(
-                {n: layer["allow"] for n, layer in layers.items()}
-            ).static_order()
-        )
-        self.assertEqual(len(order), len(layers))
 
     def test_desktop_accesses_external_storage_and_http_only_through_services(self):
         policy = tomllib.loads(Path("bylaw-desktop.toml").read_text())
@@ -180,7 +210,7 @@ class DesktopBoundaries(unittest.TestCase):
         )
         script = Path("scripts/check-architecture.nu").read_text()
         self.assertIn("exec ./scripts/dev.nu desktop -c", script)
-        for path in ("bylaw.toml", "bylaw-desktop.toml"):
+        for path in ("bylaw.toml", "bylaw-desktop.toml", "bylaw-runtime.toml"):
             self.assertEqual(script.count(f"cargo bylaw check --config {path}"), 1)
         flake = Path("flake.nix").read_text()
         self.assertIn("nix/cargo-bylaw.nix", flake)
@@ -203,7 +233,7 @@ class DesktopBoundaries(unittest.TestCase):
         )
 
     def test_project_writes_are_owned_by_headless_services(self):
-        registry = SRC / "services/publishing.rs"
+        registry = RUNTIME / "src/services/publishing.rs"
         projects = registry.with_suffix("") / "projects.rs"
         self.assertIn(
             "struct Registry", (projects.parent / "destination.rs").read_text()

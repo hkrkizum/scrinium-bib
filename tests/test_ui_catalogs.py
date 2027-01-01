@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-UI = ROOT / "crates/scrinium-bib/src/ui"
+LOCALE = ROOT / "crates/reference-runtime/src/locale"
 
 
 def strings(path):
@@ -22,13 +22,15 @@ def strings(path):
 
 class CatalogTests(unittest.TestCase):
     def test_catalogs(self):
-        sources = {p: p.with_name(p.name[:-6] + "en.tsv") for p in UI.rglob("*ja.tsv")}
+        sources = {
+            p: p.with_name(p.name[:-6] + "en.tsv") for p in LOCALE.rglob("*ja.tsv")
+        }
         sources[ROOT / "crates/reference-domain/src/fields-ja.tsv"] = (
-            UI / "fields-en.tsv"
+            LOCALE / "fields-en.tsv"
         )
-        self.assertEqual(set(sources.values()), set(UI.rglob("*en.tsv")))
+        self.assertEqual(set(sources.values()), set(LOCALE.rglob("*en.tsv")))
         for source, target in sources.items():
-            with self.subTest(path=target.relative_to(UI)):
+            with self.subTest(path=target.relative_to(LOCALE)):
                 original = strings(source)
                 english = strings(target)
                 self.assertEqual(list(original), list(english))
