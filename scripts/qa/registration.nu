@@ -3,7 +3,7 @@
 def check-packages [line: string, rule: record]: nothing -> nothing {
     let workspace = $rule.task == qa:test:core
     let flag = if $workspace { '--exclude' } else { '-p' }
-    let start = [cargo nextest run '--locked'] | append (if $workspace { ['--workspace'] } else { [] })
+    let start = [nu '--no-config-file' scripts/qa/nextest.nu '--' '--locked'] | append (if $workspace { ['--workspace'] } else { [] })
     let targets = if $rule.task == product:check { ['--all-targets' '--run-ignored' all] } else { [] }
     let end = $targets | append ['--ignore-default-filter' '--no-tests' fail]
     let args = $line | split row ' '
@@ -34,7 +34,7 @@ export def check-suites [paths: list<string>, config: record]: nothing -> nothin
     if not ($qa | all {|name| $"crates/($name)" in $defaults and $"crates/($name)" in $manifest.workspace.members }) {
         error make --unspanned 'Missing QA workspace members'
     }
-    let direct = $scheduled | where command =~ \bcargo\s+nextest\b
+    let direct = $scheduled | where command =~ '\b(cargo\s+nextest|nextest\.nu)\b'
     for rule in [
         {task: 'qa:automation:rust', names: $qa}
         {task: 'product:check', names: $product}
@@ -57,8 +57,8 @@ export def check-suites [paths: list<string>, config: record]: nothing -> nothin
     ] {
         error make --unspanned 'Expected all core and runtime doctests'
     }
-    let experiments = $manifests | where $it not-in $root | each {|path| $"cargo nextest run --locked --manifest-path ($path) --ignore-default-filter" } | sort
-    let actual = $direct | where task == compare:check | get command | each {|line| $line | str replace --regex ' --no-tests fail$' '' } | sort
+    let experiments = $manifests | where $it not-in $root | each {|path| $"nu --no-config-file scripts/qa/nextest.nu -- --locked --manifest-path ($path) --ignore-default-filter --no-tests fail" } | sort
+    let actual = $direct | where task == compare:check | get command | sort
     if $actual != $experiments or ($direct | length) != 3 + ($experiments | length) {
         error make --unspanned 'Unexpected nextest run or unregistered comparison manifest'
     }

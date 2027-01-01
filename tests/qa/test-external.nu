@@ -3,9 +3,9 @@ use ../../scripts/qa/external.nu [verify-file verify-manual model-targets]
 def main []: nothing -> nothing {
     try {
         let tasks = open mise.toml | get tasks
-        let tests = $tasks.product:check.run | where $it starts-with 'cargo nextest run' | first
+        let tests = $tasks.product:check.run | where $it starts-with 'nu --no-config-file scripts/qa/nextest.nu --' | first
         let compiled = model-targets --product | str join ' '
-        assert equal $tests $"cargo nextest run --locked ($compiled) --run-ignored all --ignore-default-filter --no-tests fail"
+        assert equal $tests $"nu --no-config-file scripts/qa/nextest.nu -- --locked ($compiled) --run-ignored all --ignore-default-filter --no-tests fail"
         assert equal (model-targets) ['-p' reference-runtime '--lib']
         assert equal $tasks.library:verify-model.run 'nu --no-config-file scripts/qa/external.nu verify'
         with-env {SCRINIUM_TEST_RTEN: '' SCRINIUM_RTEN_CANDIDATE: ''} {

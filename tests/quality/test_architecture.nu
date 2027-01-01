@@ -132,7 +132,10 @@ def manifests [tasks: record]: nothing -> nothing {
         }
     }
     let product = $tasks.product:check.run
-    for cmd in ['cargo clippy --locked' 'cargo nextest run --locked'] {
+    for cmd in [
+        'cargo clippy --locked'
+        'nu --no-config-file scripts/qa/nextest.nu -- --locked'
+    ] {
         let runs = $product | where $it starts-with $cmd | where $it !~ '--features probe'
         assert equal ($runs | length) 1
         assert ('--all-targets' in ($runs | first))
