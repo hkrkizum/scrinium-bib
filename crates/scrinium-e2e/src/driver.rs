@@ -334,31 +334,37 @@ impl Desktop {
     }
     /// Set a sentinel or fixture value. Keep xclip in foreground mode.
     pub fn copy(&self, value: &str) -> Result {
-        let mut input = tempfile::tempfile_in(self.home())?;
-        input.write_all(value.as_bytes())?;
-        input.rewind()?;
         self.clip.take();
-        let clip = Owned::spawn(
-            self.command("xclip")
-                .args(["-selection", "clipboard", "-in", "-quiet"])
-                .stdin(input),
-        )?;
-        self.clip.replace(Some(clip));
         self.wait_for("clipboard sentinel", TOOL, || {
-            self.clip
+            if self.clip.borrow().is_none() {
+                let mut input = tempfile::tempfile_in(self.home())?;
+                input.write_all(value.as_bytes())?;
+                input.rewind()?;
+                let clip = Owned::spawn(
+                    self.command("xclip")
+                        .args(["-selection", "clipboard", "-in", "-quiet"])
+                        .stdin(input)
+                        .stderr(Stdio::null()),
+                )?;
+                self.clip.replace(Some(clip));
+            }
+            let observed = self.clipboard()?;
+            let exit = self
+                .clip
                 .borrow_mut()
                 .as_mut()
                 .ok_or("missing clipboard owner")?
-                .alive()?;
-            let seen = self.clipboard()?;
-            if seen != value {
-                eprintln!(
-                    "expected clipboard bytes {}, observed {:?}",
-                    value.len(),
-                    seen
-                );
+                .poll()?
+                .map(|s| s.success());
+            match selection(exit, &observed, value)? {
+                Selection::Ready => Ok(true),
+                Selection::Wait => Ok(false),
+                Selection::Reclaim => {
+                    eprintln!("clipboard: previous write superseded the sentinel before input");
+                    self.clip.take();
+                    Ok(false)
+                }
             }
-            Ok(seen == value)
         })
     }
     /// Read the private UTF-8 clipboard.
@@ -377,6 +383,45 @@ impl Desktop {
         self.server.release_input();
         self.server.close(TOOL)?;
         eprintln!("cleanup_ms={}", start.elapsed().as_millis());
+        Ok(())
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Selection {
+    Wait,
+    Reclaim,
+    Ready,
+}
+
+// xclip exits successfully if a late result from the previous action replaces
+// its selection. Only re-arm before input, never after sending the shortcut.
+fn selection(exit: Option<bool>, observed: &str, expected: &str) -> Result<Selection> {
+    match exit {
+        Some(false) => Err("xclip failed during selection acquisition".into()),
+        Some(true) => Ok(Selection::Reclaim),
+        None if observed == expected => Ok(Selection::Ready),
+        None => Ok(Selection::Wait),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn losing_the_sentinel_before_input_requires_reacquisition() -> Result {
+        assert_eq!(
+            selection(Some(true), "previous", "pending")?,
+            Selection::Reclaim
+        );
+        assert_eq!(
+            selection(Some(true), "pending", "pending")?,
+            Selection::Reclaim
+        );
+        assert!(selection(Some(false), "pending", "pending").is_err());
+        assert_eq!(selection(None, "previous", "pending")?, Selection::Wait);
+        assert_eq!(selection(None, "pending", "pending")?, Selection::Ready);
         Ok(())
     }
 }
