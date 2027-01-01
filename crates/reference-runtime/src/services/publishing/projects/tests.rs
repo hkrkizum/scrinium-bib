@@ -662,3 +662,64 @@ fn repeated_copies_skip_formatting_only_for_the_same_confirmed_publication() -> 
     assert_eq!(fs::read(path)?, bytes);
     Ok(())
 }
+
+#[test]
+fn process_exit_after_bibliography_rename_recovers_membership_without_rewriting() -> Test {
+    use crate::interruption;
+
+    if interruption::child() {
+        let root = std::env::current_dir()?;
+        let db = root.join("library.sqlite3");
+        let ids = Library::new(SqliteStore::open_existing(&db)?)
+            .list()?
+            .into_iter()
+            .map(|work| work.id)
+            .collect::<Vec<_>>();
+        Store::at(&root, &db)?.publish("Paper", &ids)?;
+        return Err("catalog update finished".into());
+    }
+    for edited in [false, true] {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let (store, a, b) = fixture(root)?;
+        let path = root.join("refs.json");
+        store.create("Paper", &path, Format::CslJson)?;
+        let before = store.publish("Paper", &[a])?.catalog;
+        let old = store.preview(before.active().ok_or(LOCAL)?, Change::Add(vec![b]))?;
+        let catalog = store.catalog_path()?;
+        let pending = catalog.with_extension("pending");
+        interruption::interrupt(root, "output")?;
+        assert!(pending.exists());
+        assert_eq!(Store::committed(&catalog)?, before);
+        assert_eq!(store.published(), Err(BUSY));
+        let bytes = fs::read_to_string(&path)?;
+        let keys = quarto::existing::keys(Format::CslJson, &bytes)?;
+        assert_eq!(keys, [public_id(&store, a)?, public_id(&store, b)?]);
+        let reopened = Store::at(root, &store.registry.db)?;
+        if edited {
+            fs::write(&path, "author edits")?;
+            assert_eq!(reopened.load()?, before);
+            assert!(matches!(reopened.publish("Paper", &[b]), Err(EXTERNAL)));
+            assert_eq!(fs::read_to_string(&path)?, "author edits");
+        } else {
+            // Identical bytes alone would not detect a second replacement.
+            fs::File::options()
+                .write(true)
+                .open(&path)?
+                .set_modified(std::time::UNIX_EPOCH)?;
+            let modified = path.metadata()?.modified()?;
+            let recovered = reopened.load()?;
+            let project = recovered.active().ok_or(LOCAL)?;
+            assert_eq!(project.ids, [a, b]);
+            assert_eq!(project.keys, keys);
+            assert_eq!(project.digest, digest(bytes.as_bytes()));
+            assert_eq!(reopened.apply(&old), Err(CHANGED));
+            assert_eq!(reopened.publish("Paper", &[b])?.added, 0);
+            assert_eq!(reopened.published()?, recovered);
+            assert_eq!(fs::read_to_string(&path)?, bytes);
+            assert_eq!(path.metadata()?.modified()?, modified);
+        }
+        assert!(!pending.exists());
+    }
+    Ok(())
+}

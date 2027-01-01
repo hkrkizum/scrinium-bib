@@ -441,6 +441,8 @@ impl Store {
                 return Err(error);
             }
         }
+        #[cfg(test)]
+        crate::interruption::stop_at("output");
         fs::rename(pending, path).map_err(|_| LOCAL)?;
         Ok(())
     }
