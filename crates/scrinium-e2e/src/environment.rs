@@ -95,16 +95,34 @@ pub fn until(label: &str, timeout: Duration, mut observe: impl FnMut() -> Result
 pub struct Owned {
     child: Child,
     label: String,
+    #[cfg(unix)]
+    owns_group: bool,
 }
 
 impl Owned {
-    /// Place the child and its helpers in their own process group on Unix.
+    /// A supervised suite inherits its deadline group down to the last helper.
+    /// Standalone commands have a separate group owned by this handle.
     pub fn spawn(command: &mut Command) -> Result<Self> {
         #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(command, 0);
+        let owns_group = {
+            use nix::unistd::{getpgrp, getpid, getppid};
+            // Only the group leader launched by the named supervisor shares
+            // its group. An inherited environment variable alone is insufficient.
+            let supervised = getpgrp() == getpid()
+                && env::var("SCRINIUM_QA_SUPERVISOR").is_ok_and(|id| id == getppid().to_string());
+            if !supervised {
+                std::os::unix::process::CommandExt::process_group(command, 0);
+            }
+            !supervised
+        };
         let label = command.get_program().to_string_lossy().into_owned();
         let child = command.spawn().map_err(|e| format!("spawn {label}: {e}"))?;
-        Ok(Self { child, label })
+        Ok(Self {
+            child,
+            label,
+            #[cfg(unix)]
+            owns_group,
+        })
     }
     /// Transfer ownership of piped input to the protocol driver.
     pub fn take_stdin(&mut self) -> Result<std::process::ChildStdin> {
@@ -171,7 +189,9 @@ impl Drop for Owned {
             return;
         }
         #[cfg(unix)]
-        if let Ok(pid) = i32::try_from(self.pid()) {
+        if self.owns_group
+            && let Ok(pid) = i32::try_from(self.pid())
+        {
             use nix::{
                 sys::signal::{Signal, killpg},
                 unistd::Pid,
@@ -217,4 +237,32 @@ pub fn worker(task: impl FnOnce() -> Result) -> Result {
         }
     }
     outcome
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn supervised_workers_keep_helpers_in_the_deadline_group() -> Result {
+    use nix::unistd::{Pid, getpgid, getpgrp, getpid};
+    use std::os::unix::process::CommandExt;
+    if env::var_os("SCRINIUM_TEST_GROUP_CHILD").is_some() {
+        assert_eq!(getpgrp(), getpid());
+        let helper = Owned::spawn(Command::new("sleep").arg("10"))?;
+        assert_eq!(
+            getpgid(Some(Pid::from_raw(helper.pid().try_into()?)))?,
+            getpgrp()
+        );
+        return Ok(());
+    }
+    let status = Command::new(env::current_exe()?)
+        .args([
+            "--exact",
+            "environment::supervised_workers_keep_helpers_in_the_deadline_group",
+            "--nocapture",
+        ])
+        .process_group(0)
+        .env("SCRINIUM_TEST_GROUP_CHILD", "1")
+        .env("SCRINIUM_QA_SUPERVISOR", std::process::id().to_string())
+        .status()?;
+    assert!(status.success());
+    Ok(())
 }

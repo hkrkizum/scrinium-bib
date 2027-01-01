@@ -59,7 +59,9 @@ pub(crate) fn execute(
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
-        command.process_group(0);
+        command
+            .process_group(0)
+            .env("SCRINIUM_QA_SUPERVISOR", std::process::id().to_string());
     }
     let mut child = Group(command.spawn()?);
     let status = loop {

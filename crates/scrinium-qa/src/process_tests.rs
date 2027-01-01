@@ -40,3 +40,15 @@ fn an_expired_budget_cannot_start_a_child_and_deadlines_stop_the_whole_group() -
     assert!(deadline.elapsed() < Duration::from_secs(5));
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn measurement_process_receives_its_group_owners_pid() -> Result<()> {
+    let output = execute(
+        Command::new("printenv").arg("SCRINIUM_QA_SUPERVISOR"),
+        Instant::now() + Duration::from_secs(5),
+        false,
+    )?;
+    assert_eq!(output.trim(), std::process::id().to_string());
+    Ok(())
+}

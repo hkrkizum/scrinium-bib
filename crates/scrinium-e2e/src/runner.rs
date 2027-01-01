@@ -45,6 +45,7 @@ fn run_one(binary: &Path, dir: &Path, suite: &str) -> Result {
     let mut task = Owned::spawn(
         Command::new(env::current_exe()?)
             .arg("worker")
+            .env("SCRINIUM_QA_SUPERVISOR", std::process::id().to_string())
             .arg(suite)
             .arg(binary)
             .arg(&path)
