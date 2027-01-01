@@ -20,18 +20,51 @@ export def schedule [policy: record, scope: string]: nothing -> table {
     $selected
 }
 
+# Bind every receipt to the command actually executed. External preparation is
+# explicit because invoking the user-facing task alone would skip input checks.
+def validate-binding [row: record, tasks: record]: nothing -> nothing {
+    let task = match $row.id {
+        'test:quarto' => 'external:quarto'
+        'library:verify-model' => 'external:verify-model'
+        _ => $row.id
+    }
+    let os = match $row.id {
+        'linux (22.04)' => 'ubuntu-22.04'
+        'linux (24.04)' => 'ubuntu-24.04'
+        windows => 'windows'
+        _ => 'linux'
+    }
+    if $row.task != $task or $row.os != $os {
+        error make --unspanned $"Wrong command or platform for ($row.id)"
+    }
+    let package = $os != linux or $task in [dist:linux dist:windows]
+    let external = $task in [external:quarto external:verify-model]
+    if ($row.scope == package) != $package or ($row.scope == external) != $external {
+        error make --unspanned $"Wrong CI scope for ($row.id)"
+    }
+    if $os != linux { return }
+    let binding = $tasks | get -o $task
+    if ($binding.run? | is-empty) and ($row.id != format or ($binding.depends? | is-empty)) {
+        error make --unspanned $"Missing implementation for ($row.id)"
+    }
+    if $external {
+        let mode = if $task == external:quarto { 'quarto' } else { 'rten' }
+        if $binding.run != $"nu --no-config-file scripts/qa/external.nu ($mode)" {
+            error make --unspanned $"Missing preparation for ($row.id)"
+        }
+    }
+}
+
 export def validate [policy: record, tasks: record]: nothing -> nothing {
     let rows = $policy.check
     if $policy.ci.default != full or ($rows | length) != ($rows.id | uniq | length) or ($rows | length) != ($rows.task | uniq | length) {
         error make --unspanned 'Invalid QA default or duplicate checks'
     }
     for row in $rows {
-        if $row.status != active or $row.scope not-in [fast full external package] or $row.os not-in [linux windows ubuntu-22.04 ubuntu-24.04] {
+        if $row.status != active or $row.scope not-in [fast full external package] {
             error make --unspanned $"Invalid check ($row.id)"
         }
-        if $row.scope == package and $row.group == package { continue }
-        let task = $tasks | get $row.task
-        if ($task.run? | is-empty) and ($row.id != format or ($task.depends? | is-empty)) { error make --unspanned $"Missing implementation for ($row.id)" }
+        validate-binding $row $tasks
     }
     let must = [
         format

@@ -59,6 +59,17 @@ def main []: nothing -> nothing {
     ] {
         assert error { validate ($policy | update check $wrong) $tasks }
     }
+    for id in [qa:docs test:quarto library:verify-model windows] {
+        let index = $checks | enumerate | where item.id == $id | first | get index
+        let swapped = $checks | update $index {|row| $row | update task 'version:check' }
+        assert error { validate ($policy | update check $swapped) $tasks }
+        let wrong_os = $checks | update $index {|row| $row | update os 'ubuntu-22.04' }
+        assert error { validate ($policy | update check $wrong_os) $tasks }
+    }
+    for wrapper in [external:quarto external:verify-model] {
+        let swapped = $tasks | update $wrapper {run: 'nu --no-config-file scripts/release/release_version.nu check'}
+        assert error { validate $policy $swapped }
+    }
     assert error { validate $policy ($tasks | reject 'qa:docs') }
     assert error { validate $policy ($tasks | update qa:docs.run '') }
     assert error { schedule $policy missing }
