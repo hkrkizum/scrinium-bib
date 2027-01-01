@@ -173,8 +173,11 @@ enum View {
 
 fn detect(
     kind: Format,
-    mut has: impl FnMut(usize, usize, usize, usize) -> Result<bool>,
+    mut visible: impl FnMut(usize, usize, usize, usize) -> Result<bool>,
 ) -> Result<Option<View>> {
+    // Frame::attach starts at the outer edge reported by xdotool. The client
+    // starts one pixel inside dwm's border at (51, 61) on the private display.
+    let mut has = |x: usize, y: usize, w, h| visible(x + 1, y + 1, w, h);
     // Writer has no default page margins. The second page's heading is wider
     // than the first line, and only the revised first page has a long lead.
     let (x, top, lead, zoom) = match kind {

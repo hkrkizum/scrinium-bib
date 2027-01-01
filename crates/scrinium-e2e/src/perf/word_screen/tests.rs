@@ -82,8 +82,8 @@ fn rank_and_retention_match_the_existing_memory_series() -> Result {
 #[test]
 fn original_save_navigation_and_zoom_require_distinct_visible_ink() -> Result {
     for (kind, x, top, lead, zoom) in [
-        (Format::Docx, 71, 112, 199, 145),
-        (Format::Odt, 10, 52, 103, 220),
+        (Format::Docx, 72, 113, 200, 146),
+        (Format::Odt, 11, 53, 104, 221),
     ] {
         let check = |spots: &[(usize, usize)]| {
             detect(kind, |left, top, _, _| Ok(spots.contains(&(left, top))))
@@ -97,7 +97,7 @@ fn original_save_navigation_and_zoom_require_distinct_visible_ink() -> Result {
         );
         assert_eq!(check(&[(x + 190, top)])?, Some(View::NextPage));
         assert_eq!(
-            check(&[(23, zoom), (x + 190, top)])?,
+            check(&[(24, zoom), (x + 190, top)])?,
             Some(View::ActualSize)
         );
     }
